@@ -35,7 +35,7 @@ from . import (
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission, promptoffer, rebind,
-    identity, joined, natsbus, receipt, release, remind, requests, session_file, signedobj, slim, stall, startstage, statusfile, stats, tasks, trust,
+    identity, joined, natsbus, receipt, release, remind, requests, session_file, signedobj, slim, stall, startstage, statusfile, stats, tasks, threadread, trust,
     unanswered, unread, usage, waiver, workspace_project,
     natsfiles,
     refusals,
@@ -1098,13 +1098,69 @@ hookapi.queued = _inbox_queued
 hookapi.back_waits = lambda: _inbox is not None and _inbox.waits(a2a.SESSION_BACK)
 
 
-async def _wake_connect() -> None:
-    """A wake long poll (ADR-009 phase 2, RT-6.17 step 7) opens the inbox's
-    WebSocket when it is not open: the first poll of a plugin session, not the
-    server's start, so no session that never polls (Claude Code with the Stop
-    hook, Codex, Cursor) opens one it has no use for, and none before the bot
-    exists. Claude Code's channels open it at channel_ok (RT-6.12)."""
-    await _get_inbox().ensure_connected()
+async def _wake_items(events: list[Any]) -> list[_PushItem]:
+    """The events as far as the wake rules read them, for a look that repeats (/v1/wake): none
+    of _event_items' marks of a hand-over (an ask answered, stats, the debug log)."""
+    client = _get_client()
+    trusted = await client.trusted_humans()
+    agents: set[str] = set()
+    try:
+        agents = await client.agents({e.post.user_id for e in events} - {""})
+    except Exception as exc:  # noqa: BLE001 — unknown: nobody counts as an agent
+        log.info("could not tell agents from others: %s", exc)
+    foreign_of = await _foreign_by_event(client, events, agents)
+    items = []
+    for e in events:
+        cls = gate.author_class(e.post, trusted, agents, foreign_of(e))
+        item = _PushItem({"kind": e.kind, "from_trusted_human": cls == gate.TRUSTED,
+                          "from_agent": cls in gate.AGENTS, **_routing_marks(e, cls), **_foreign_marks(e),
+                          "post": {"id": e.post.id, "root_id": e.post.root_id, "type": e.post.type,
+                                   "message": e.post.text}})
+        item.event = e
+        item[channel.CHANNEL_ID] = e.post.channel_id
+        items.append(item)
+    return items
+
+
+async def _wake_waiting() -> tuple[list[str], list[dict[str, Any]]] | None:
+    """What waits in the inbox, judged as the channel push judges it (RT-6.2 step 4, RT-6.12
+    step 3): the kinds of the events that wake the agent at once, and the digest's posts. None
+    while there is no inbox to judge (not connected, nothing queued). Only looks."""
+    if _inbox is None:
+        return None
+    events = [e for e in _inbox.unhanded() if e.kind not in OWN_EVENTS]  # counted apart
+    if not events:
+        return ([], []) if _inbox.connected else None
+    return await _judged(await _wake_items(events))
+
+
+async def _judged(items: list[_PushItem]) -> tuple[list[str], list[dict[str, Any]]]:
+    """`_wake_waiting`'s two lists."""
+    now: list[str] = []
+    later: list[dict[str, Any]] = []
+    with gate.thread_reads(hookapi.MAX_THREAD_READS):
+        for item in items:
+            if channel.skipped(item):
+                continue
+            if await _push_addressed(item, look=True):
+                now.append(item["kind"])
+            elif not (item.get("guest") or item.get("lobby")):  # RT-6.22: no digest
+                later.append({"create_at": item.event.post.create_at, "queued_at": item.event.queued_at,
+                              "fyi": item.get("intent") == a2a.FYI})
+    return now, later
+
+
+hookapi.judge_waiting = _wake_waiting
+
+
+async def _wake_connect(wait: float | None = None) -> None:
+    """A wake check opens the inbox when it is not open, waiting for it at most `wait` s: the
+    listener's poll (RT-6.2 step 4, #1639) and a plugin's long poll (ADR-009 phase 2, RT-6.17
+    step 7). At the first poll, not the server's start, so no session that never polls (Codex,
+    Cursor) opens one it has no use for. Claude Code's channels open it at channel_ok
+    (RT-6.12). Quietly: a failed connect is not raised here, it stays for the agent's next
+    wait_for_events (WebSocketInbox.ensure_connected)."""
+    await _get_inbox().ensure_connected(wait, quiet=True)
 
 
 hookapi.connect = _wake_connect
@@ -4857,6 +4913,27 @@ async def _follow_marks(client: ChatPort, foreign: list[Post], out: dict[str, di
         out.setdefault(pid, {}).update(mark)
 
 
+def _routing_marks(e: Any, cls: str) -> dict[str, Any]:
+    """What of an event decides whom it wakes (channel.wake_reason), beside its kind and author."""
+    item: dict[str, Any] = {}
+    if e.gated:
+        item["gated"] = e.gated
+    if e.departed:
+        item["departed"] = e.departed  # RT-6.21: gone; this agent routes it
+    if e.not_here:
+        item["not_here"] = e.not_here  # RT-6.21: live elsewhere; this agent forwards it
+    if e.guest:
+        item["guest"] = True  # RT-6.22: a guest channel, not the home
+    if e.lobby:
+        item["lobby"] = True  # RT-6.22 step 3: the lobby, not the home
+    if e.post.to == a2a.ALL:
+        item["to"] = a2a.ALL  # for every agent (RT-6.11); no word on who wrote it
+    item.update(_agent_marks(cls, e.post))
+    if cls in gate.AGENTS and e.post.kind in a2a.QUIET:
+        item["quiet"] = True  # RT-6.6 step 9: no push, no digest
+    return item
+
+
 async def _note_dm(uid: str, recipient: str) -> None:
     """ADR-045 point 6: the agent's own DM over NATS to `recipient`, whose answer then passes at every level.
     In a thread: the store's lock may take up to foreignhold.LOCK_SEC."""
@@ -4936,23 +5013,9 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
                 item["root_from_trusted_human"] = roots[e.post.root_id]
         # RT-6.26 step 4, RT-6.54 step 4: a task by the mandate or the follow; from_agent, never trusted.
         item.update(marked.get(e.post.id, {}) | _foreign_marks(e))  # RT-6.63: request_ok, held_back
-        if e.gated:
-            item["gated"] = e.gated
-        if e.departed:
-            item["departed"] = e.departed  # RT-6.21: gone; this agent routes it
-        if e.not_here:
-            item["not_here"] = e.not_here  # RT-6.21: live elsewhere; this agent forwards it
-        if e.guest:
-            item["guest"] = True  # RT-6.22: a guest channel, not the home
-        if e.lobby:
-            item["lobby"] = True  # RT-6.22 step 3: the lobby, not the home
+        item.update(_routing_marks(e, cls))
         if getattr(e, "replayed", False):
             item["replayed"] = True  # RT-6.42 step 12: read back after an outage, late
-        if e.post.to == a2a.ALL:
-            item["to"] = a2a.ALL  # for every agent (RT-6.11); no word on who wrote it
-        item.update(_agent_marks(cls, e.post))
-        if cls in gate.AGENTS and e.post.kind in a2a.QUIET:
-            item["quiet"] = True  # RT-6.6 step 9: no push, no digest
         if e.kind == "reaction" and e.raw:
             # RT-6.11: 👍/✅ yes, 👎/❌ no — an approval only from a trusted human,
             # and only for this ask.
@@ -5064,7 +5127,7 @@ async def _in_my_thread(item: dict[str, Any], uid: str, *, copies_unsure: bool =
     root = slim.root_of(item)
     if root and root not in _my_threads:
         try:
-            thread = await _get_client().thread(root)
+            thread = await threadread.read(_get_client(), root)
         except Exception:  # noqa: BLE001
             return None
         got = _mine_in(thread.posts, root, uid)
@@ -5113,10 +5176,11 @@ async def _agent_thread(item: dict[str, Any], uid: str, wake: str = lease.WAKE_C
                                                circle=wake == lease.WAKE_CIRCLE))
 
 
-async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
+async def _push_addressed(item: dict[str, Any], *, unsure: bool = True, look: bool = False) -> bool:
     """Whether the pusher wakes the agent with item now (RT-6.12 step 3).
     unsure: the answer where the bot or the thread cannot be read; the
-    re-check of held posts (`_crown_returned`) keeps them held then."""
+    re-check of held posts (`_crown_returned`) keeps them held then. look: asked for
+    /v1/wake, which hands nothing over (joined.mark)."""
     if item.get("gated"):
         return False  # data for the digest (RT-6.16)
     try:
@@ -5128,7 +5192,7 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
     # #618: the awaited taker too, for the window without a 👑; RT-6.53 step 6: a person's plain
     # post wakes the first agent of its author's circle, the holder only where none comes first.
     wake = lease.plain_wake(uid, event.post.user_id if event is not None else "")
-    if _new_agent_wakes(item, event, wake, uid):
+    if _new_agent_wakes(item, event, wake, uid, look):
         return True  # RT-6.6 step 15: a new agent without a task wakes the holder; marked before any early return
     mine = await _in_my_thread(item, uid)
     if mine is None:
@@ -5144,10 +5208,10 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
     return bool(why)
 
 
-def _new_agent_wakes(item: dict[str, Any], event: Any, wake: str, uid: str) -> bool:
+def _new_agent_wakes(item: dict[str, Any], event: Any, wake: str, uid: str, look: bool) -> bool:
     """RT-6.6 step 15: the holder's server marks a new agent's HELLO (joined.mark) and says whether
     it wakes the holder now; any other post, or a wake that is not the holder's, is False."""
-    return wake == lease.WAKE_CROWN and event is not None and joined.mark(item, event.post, uid)
+    return wake == lease.WAKE_CROWN and event is not None and joined.mark(item, event.post, uid, look=look)
 
 
 def _mark_crown(item: dict[str, Any], why: str, wake: str = lease.WAKE_CROWN) -> None:

@@ -53,7 +53,7 @@ tokens. Claude Code wakes you when it exits; its output tells you what to do:
   its thread what needs you, then finish. The hook asks for the listener again
   with the rest of the window, or a fresh one when you answered on the bus. No
   second `IDLE` after an answer: you signed off before the window opened.
-- The window is over: finish without another word.
+- The window is over: do as its line tells you.
 
 Your human sees a banner with the window end, so you need not announce the
 window yourself; their next prompt stops the listener. A `BYE` skips the

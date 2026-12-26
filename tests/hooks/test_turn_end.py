@@ -3,12 +3,13 @@ RT-6.4 bus unavailable (docs/arc42/06-runtime-view.md)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
 import time
 
-from hook_rig import CHANNEL, IN_PROJECT, ME, PROJECT, ROOT, TEAM, hook_api, presence_of
+from hook_rig import CHANNEL, IN_PROJECT, ME, PROJECT, ROOT, TEAM, MmChat, hook_api, presence_of
 from choirbus import hookapi, login as login_mod, ownpost
 
 STOP = "hooks/stop-inbox-check.sh"
@@ -445,6 +446,33 @@ def listen(run, window=4, **env):
                CB_MM_BOT_USERNAME="agent-test", **IN_PROJECT, **env)
 
 
+def wake_route(patch, route):
+    """GET /v1/wake answered by `route`, with the slot and the watch over its caller it has as itself."""
+    patch.setattr(hookapi, "_HEAVY_ROUTES", hookapi._HEAVY_ROUTES | {route})
+    patch.setitem(hookapi._ROUTES, ("GET", "/v1/wake"), route)
+    patch.setattr(hookapi, "wake", route)
+
+
+def wakes(run, monkeypatch, **env) -> bool:
+    """Whether the first check the server answers wakes the listener. It ends at that answer, not after
+    a time, so a slow server changes nothing (#1702)."""
+    real, quiet = hookapi.wake, []
+
+    async def once(client, query, body):
+        if quiet:
+            return 200, {"wake": True, "reason": "test", "count": 0, "text": "the check before was quiet"}
+        status, got = await real(client, query, body)
+        if not got["wake"]:
+            quiet.append(got)
+        return status, got
+
+    with monkeypatch.context() as patch:
+        wake_route(patch, once)
+        r = listen(run, window=WAKES, **env)
+    assert ("for you" in r.stdout) is not ("check before was quiet" in r.stdout), r.stdout
+    return "for you" in r.stdout
+
+
 def test_listener_ignores_posts_not_for_it(mm, run):
     """RT-6.2 step 4: a post for nobody in particular does not wake a member."""
     other_post(mm, "general chatter about lunch")
@@ -713,13 +741,13 @@ def test_coordinator_leaves_a_reply_in_an_agents_thread_to_it(mm, run, monkeypat
         monkeypatch.setattr(gate, "_reach", None)  # the roster read afresh
         mm.posts = list(reversed(posts))
         other_post(mm, message, root_id=root, user_id=PERSON)
-        assert ("for you" in listen(run, window=WAKES if woken else 4, **env).stdout) is woken, (root, message, env)
+        assert wakes(run, monkeypatch, **env) is woken, (root, message, env)
     mm.presence[OTHER] = "offline"  # gone from the roster: not reachable
     for root in (ask, named):
         monkeypatch.setattr(gate, "_reach", None)
         mm.posts = list(reversed(answered))
         other_post(mm, "postgres", root_id=root, user_id=PERSON)
-        assert "for you" in listen(run, window=WAKES).stdout, root
+        assert wakes(run, monkeypatch), root
 
 
 def test_listener_knows_its_threads_beyond_the_last_posts(mm, run, monkeypatch):
@@ -745,12 +773,12 @@ def test_listener_knows_its_threads_beyond_the_last_posts(mm, run, monkeypatch):
         {"id": "f" * 26, "user_id": OTHER, "root_id": theirs, "create_at": old + 1, "message": "on it", "type": ""},
     ]
     other_post(mm, "after lunch", root_id=mine, user_id=PERSON)
-    assert "for you" in listen(run, window=WAKES).stdout
+    assert wakes(run, monkeypatch)
     d = run.state_dir
     (d / f"coord-{ME}.env").write_text(f"CROWN_UNTIL={int(time.time()) + 600}\n")
     mm.posts = []
     other_post(mm, "after lunch", root_id=theirs, user_id=PERSON)
-    assert "for you" not in listen(run).stdout
+    assert not wakes(run, monkeypatch)
 
 
 def test_listener_digest_for_the_rest(mm, run):
@@ -766,6 +794,125 @@ def test_listener_ends_with_the_window(mm, run):
     r = run(LISTEN, "--until", str(int(time.time()) + 1), CB_LISTEN_POLL_SEC="1", **IN_PROJECT)
     assert r.code == 0 and "nothing new" in r.stdout
     assert window(run)["ENDED"] == "over"
+
+
+# --- RT-6.2 step 4 on a slow server (#1702) ---
+
+def wake_stats(run) -> list[str]:
+    lines = (run.state_dir / f"stats-{ME}.jsonl").read_text().splitlines()
+    return [row["reason"] for row in map(json.loads, lines) if row["k"] == "wake"]
+
+
+REACTIONS = MmChat.reactions
+
+
+def slow_reactions(mm, run, monkeypatch, sec):
+    """An open ask with a new 👍, whose reactions take `sec` s to read; the reads begun."""
+    run.state_dir.mkdir(parents=True, exist_ok=True)
+    (run.state_dir / f"asks-{ME}.env").write_text(f"ASK={ASK} {int(time.time())}\n")
+    mm.reactions[ASK] = [{"user_id": HUMAN, "post_id": ASK, "emoji_name": "+1"}]
+    begun = []
+
+    async def slow(self, post_id):
+        begun.append(post_id)
+        await asyncio.sleep(sec)
+        return await REACTIONS(self, post_id)
+
+    monkeypatch.setattr(MmChat, "reactions", slow)
+    return begun
+
+
+def test_listener_waits_for_a_check_longer_than_a_hooks_call(mm, run, monkeypatch):
+    """A check that takes longer than CB_BUS_MAX_TIME's default of 3 s wakes the agent with its first answer."""
+    begun = slow_reactions(mm, run, monkeypatch, 3.5)
+    r = listen(run, window=WAKES)
+    assert "1 reaction(s) to your ask(s)" in r.stdout and len(begun) == 1, (r.stdout, begun)
+
+
+def test_listener_says_when_the_last_check_got_no_answer(mm, run, monkeypatch):
+    """No answer to the last check is not "nothing new": the agent looks once itself, and the count tells the two
+    apart. A time the person set for a call holds for the check too."""
+    begun = slow_reactions(mm, run, monkeypatch, 30)
+    r = listen(run, window=4, CB_BUS_MAX_TIME="1")
+    assert r.code == 0 and "nothing new" not in r.stdout
+    assert "did not answer the last check" in r.stdout and "Call wait_for_events(timeout_sec=1) once" in r.stdout
+    assert len(begun) >= 2 and window(run)["ENDED"] == "over"
+    asks = run.state_dir / f"asks-{ME}.env"
+    asks.unlink()
+    assert "nothing new" in listen(run, window=3).stdout
+    assert wake_stats(run) == ["unanswered", "over"]
+
+
+def test_an_answer_after_an_unanswered_check_counts(mm, run, monkeypatch):
+    """Each check looks at the whole window, so one that is answered makes up for those before it."""
+    begun = slow_reactions(mm, run, monkeypatch, 0)
+    real = hookapi.wake
+
+    async def first_fails(client, query, body):
+        begun.append("check")
+        if len(begun) == 1:
+            raise RuntimeError("the bus is down")
+        return 200, {"wake": False, "reason": "", "count": 0, "text": ""}
+
+    with monkeypatch.context() as patch:
+        wake_route(patch, first_fails)
+        r = listen(run, window=5)
+    assert len(begun) >= 2 and "nothing new" in r.stdout, (begun, r.stdout)
+    assert hookapi.wake is real
+
+
+def test_a_slow_check_ends_with_the_window(mm, run, monkeypatch):
+    slow_reactions(mm, run, monkeypatch, 30)
+    begun = time.time()
+    r = listen(run, window=3)
+    assert "did not answer" in r.stdout and time.time() - begun < 10
+
+
+def test_a_stopped_listener_leaves_nothing_running(mm, run, monkeypatch, tmp_path):
+    """RT-6.3 step 1: told to stop in the middle of a slow check, or of the wait between two, the listener ends at
+    once and takes curl and the sleep with it (either would hold its output open). The server gives the check up."""
+    real, ended = hookapi.wake, []
+
+    async def watched(client, query, body):
+        try:
+            return await real(client, query, body)
+        except asyncio.CancelledError:
+            ended.append("given up")
+            raise
+
+    wake_route(monkeypatch, watched)
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
+           "CB_MM_CHAT_URL": mm.url, "CB_MM_BOT_TOKEN": "bot-token-for-tests", "CB_MM_BOT_USER_ID": ME,
+           "CB_MM_TEAM_ID": TEAM, "CB_LISTEN_POLL_SEC": "40", **IN_PROJECT}
+    mm.own_post("IDLE · x", 1000)
+    for sec in (30, 0):
+        begun = slow_reactions(mm, run, monkeypatch, sec)
+        mm.reactions[ASK] = []
+        with hook_api(env) as bus:
+            p = subprocess.Popen(["bash", str(ROOT / LISTEN), "--until", str(int(time.time()) + 60)],
+                                 env=env | bus, stdout=subprocess.PIPE, text=True)
+            deadline = time.time() + 20
+            while not begun and time.time() < deadline:
+                time.sleep(0.05)
+            time.sleep(0.5)  # the quiet answer is read, the wait has begun
+            at = time.time()
+            p.terminate()
+            out, _ = p.communicate(timeout=10)
+            assert p.returncode == 0 and "nothing to do" in out and time.time() - at < 5, (sec, out)
+            while sec and not ended and time.time() < at + 5:
+                time.sleep(0.05)
+    assert ended == ["given up"]
+    assert not list(run.state_dir.glob(".cb-bus.*"))
+
+
+def test_without_a_place_for_the_answers_the_call_stays_as_it_was(tmp_path):
+    """No file can be made (a sandbox): cb_bus then runs curl in the foreground, with the short time."""
+    lib = f'source "{ROOT}/cli/choirbus-lib.sh"; cb_bus_can_stop "$1"; echo "$? ${{cb_bus_stops:-none}}"'
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "TMPDIR": str(tmp_path / "gone")}
+    for where, said in ((tmp_path / "gone", "1 none"), (tmp_path, "0 1")):
+        got = subprocess.run(["bash", "-c", lib, "x", str(where)], env=env, capture_output=True, text=True)
+        assert got.stdout.strip() == said, got
+    assert not list(tmp_path.glob(".cb-bus.*"))
 
 
 # --- RT-6.3 -------------------------------------------------------------------
@@ -1148,3 +1295,24 @@ def test_an_older_newest_is_no_install_hint(mm, run, monkeypatch):
     r = run(STOP)
     assert "names v0.104.0 as newest" in r.banner, r.banner
     assert "marketplace" not in r.banner
+
+
+def test_listener_takes_a_queued_plain_post_with_the_digest(mm, run, monkeypatch):
+    """RT-6.2 step 4 (#1510): over the inbox's queue, a plain post queued before the listener
+    started does not wake it at once and is not lost: it comes with the digest."""
+    from choirbus import server
+    from choirbus.model import Post
+    from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
+
+    chan = "c" * 26
+    inbox = WebSocketInbox(client=None, watched_channel_ids={chan})
+    p = Post(id="q", channel_id=chan, root_id="", user_id=OTHER, message="general chatter",
+             create_at=int((time.time() - 10) * 1000))
+    inbox._queue.put_nowait(ClassifiedEvent(kind="watched_channel", post=p))
+    monkeypatch.setattr(server, "_inbox", inbox)
+    monkeypatch.setattr(server, "_get_client", lambda: MmChat(mm))
+    monkeypatch.setattr(hookapi, "connect", None)
+    r = listen(run, window=3)
+    assert "window over" in r.stdout, r.stdout
+    r = listen(run, window=WAKES, CB_LISTEN_DIGEST_SEC="5")
+    assert "Bus digest: 1 post(s)" in r.stdout, r.stdout
