@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 import unsigned_world as w
+from test_ownerkeys import _pin_line
 from test_pinning import OWN_PHONE
 from unsigned_world import ALICE, AT, BOB, DAY, ENTRY, FRIEND, HOME, NOW, OWN, SIGNED_ENTRY
 
@@ -397,6 +398,18 @@ def test_it_holds_on_when_every_passkey_is_gone_again() -> None:
     client = SimpleNamespace(own_attestation=lambda: SimpleNamespace(owner_anchor=ALICE, owner_name="alice"))
     assert foreignask.owner(client) == ("", "")              # nobody may answer an ask there
     assert foreignask.judged_owner(client, w.setting()) == ALICE
+    assert foreignask.judged_owner(client, rec.Setting()) == ""
+
+
+def test_it_holds_on_where_the_fixed_pin_names_another_person(monkeypatch: pytest.MonkeyPatch) -> None:
+    w.send(APPROVED)
+    assert w.setting().level == "approved"
+    monkeypatch.setenv("CB_OWNER_PIN", _pin_line(OWN, anchor=BOB))
+    client = SimpleNamespace(own_attestation=lambda: SimpleNamespace(owner_anchor=ALICE, owner_name="alice"))
+    got = w.setting()
+    assert w.trust.load().pinned and (got.level, got.unsigned) == ("approved", True)
+    assert foreignask.owner(client) == ("", "")              # nobody is asked
+    assert foreignask.judged_owner(client, got) == ALICE
     assert foreignask.judged_owner(client, rec.Setting()) == ""
 
 

@@ -76,8 +76,9 @@ def owner(client: Any) -> tuple[str, str]:
 
 def judged_owner(client: Any, setting: Setting) -> str:
     """The anchor whose agents and setting a judgement goes by: `owner`'s; under an unsigned setting (RT-6.64) the
-    attested one also while the host's pins are closed (every passkey removed, the key list not read yet), so that
-    the setting holds there. No ask goes out then and no answer counts: `owner` alone says who may."""
+    attested one also while the host's pins are closed (every passkey removed, the key list not read yet) or its
+    fixed pin (`CB_OWNER_PIN`) names another person, so that the setting holds there. No ask goes out
+    then and no answer counts: `owner` alone says who may."""
     return owner(client)[0] or (_attested(client) if setting.unsigned else "")
 
 

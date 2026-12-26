@@ -10,7 +10,7 @@ import { anchorNames, approvedAfter, FOREIGN_NAMES, settingOfRecord } from "./fo
 import { FOREIGN_LABEL } from "./ForeignRequests"
 import { loginOld } from "./freshLogin"
 import { StaleLogin, type SignItem } from "./signRun"
-import { FOLLOW_LABEL, followLook, signFollow } from "./TrustFollow"
+import { FOLLOW_LABEL, followLook, followSays, signFollow } from "./TrustFollow"
 import { nowSec } from "./TrustParts"
 import { signerNow } from "./useApprovals"
 import type { Foreign } from "./useForeign"
@@ -52,12 +52,18 @@ async function signOne({ api, me, view }: SignAllIn, row: FollowRow): Promise<nu
 const wouldHold = (home: MemberHome, s: SavedFollow, now: number): boolean =>
   home.state !== "retired" && followLook(s, home.owner_anchor, now).value === "Coordinator"
 
+/** A follow's line: all that is signed with it. */
+function followLine(home: MemberHome, s: SavedFollow, names: Record<string, string>): SignItem["lines"][number] {
+  const [text, ...more] = followSays(s, names[home.owner] ?? s.owner)
+  return { home: home.name, text, more }
+}
+
 function followItems(i: SignAllIn, now: number, read: Read): SignItem[] {
   return (i.data?.member ?? []).flatMap((home) => {
     const s = i.follows[home.name]
     if (!s?.unsigned || !wouldHold(home, s, now)) return []
     return [{
-      id: `follow ${home.name}`, what: FOLLOW_LABEL, lines: [{ home: home.name, text: "Coordinator" }],
+      id: `follow ${home.name}`, what: FOLLOW_LABEL, lines: [followLine(home, s, i.data?.names ?? {})],
       on: false, until: null, seen: JSON.stringify(s), sign: (check) => signOne(read(), { home, choice: s, check: beforeSending(read, check) }),
     }]
   })

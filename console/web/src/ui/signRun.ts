@@ -8,7 +8,8 @@ import { failureText } from "./TrustParts"
 export interface SignItem {
   id: string
   what: string
-  lines: { home: string; text: string }[]
+  /** What is signed, home by home; `more`: further texts of the same home. */
+  lines: { home: string; text: string; more?: string[] }[]
   on: boolean
   until: number | null
   /** The record behind the row: another word, another record or another content. */

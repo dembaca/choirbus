@@ -28,6 +28,12 @@ describe("the dialog after the first passkey (RT-6.64 step 8)", () => {
     expect(box).not.toMatch(/<p[ >]/) // it explains itself
   })
 
+  it("shows each thing a follow says on a line of its own beside the home, as plain text", () => {
+    const box = html([row("recipes", "open", { lines: [{ home: "recipes", text: "Coordinator: <b>Erin</b>", more: ["Sandboxed only: no", "Hosts: mac1"] }] })])
+    expect(box).toContain('<span class="foreign-after__home">recipes</span><div class="sign__says">'
+      + "<div>Coordinator: &lt;b&gt;Erin&lt;/b&gt;</div><div>Sandboxed only: no</div><div>Hosts: mac1</div></div>")
+  })
+
   it("while it waits: the row in hand, the place, no second gesture", () => {
     const box = html([row("recipes", "now"), foreign("open")], {}, { busy: true })
     expect(box).toContain('sign__row--now" aria-current="step"')

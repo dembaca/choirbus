@@ -31,6 +31,16 @@ function State({ row }: { row: SignRow }) {
   )
 }
 
+/** What the setting says for one home, each text on a line of its own. */
+function Line({ line: { home, text, more = [] } }: { line: SignRow["item"]["lines"][number] }) {
+  return (
+    <li>
+      <span className="foreign-after__home">{home}</span>
+      <div className="sign__says">{[text, ...more].map((t) => <div key={t}>{t}</div>)}</div>
+    </li>
+  )
+}
+
 function Row({ row }: { row: SignRow }) {
   const { item, state } = row
   const now = state === "now"
@@ -41,7 +51,7 @@ function Row({ row }: { row: SignRow }) {
       <div>
         <span className="sign__what">{item.what}</span>
         <ul className="foreign-after">
-          {item.lines.map((l) => <li key={l.home}><span className="foreign-after__home">{l.home}</span><span>{l.text}</span></li>)}
+          {item.lines.map((l) => <Line key={l.home} line={l} />)}
         </ul>
       </div>
       <State row={row} />

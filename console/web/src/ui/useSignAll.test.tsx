@@ -30,7 +30,7 @@ const LISTED: KeysView = { ...NONE, keys: [{ credential_id: "b2xk", alg: "ES256"
 const member = (name: string, owner = "erin") => ({ name, owner: `s-${owner}`, owner_anchor: owner, state: "active" as const })
 const data = {
   owned: [{ name: "garden", public: false }], member: [member("recipes"), member("docs", "carol")], offered: [],
-  names: { s1: "Bob Smith" }, member_anchors: { s1: "bob.smith" },
+  names: { s1: "Bob Smith", "s-erin": "Erin Miller" }, member_anchors: { s1: "bob.smith" },
 } as unknown as HomesAnswer
 const follow = (patch: Partial<SavedFollow> = {}): SavedFollow => ({
   on: true, whose: "owner", sandboxed: true, repo: "github.com/acme/*", hosts: "", until: NOW + 80 * DAY, owner: "erin", unsigned: true, ...patch,
@@ -67,10 +67,21 @@ afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
 describe("RT-6.64 step 8: which settings wait for a signature", () => {
   it("one row per record: each follow, then the foreign requests with every home", () => {
     expect(dueItems(input(), NOW).map((i) => [i.id, i.on, i.lines])).toEqual([
-      ["follow recipes", false, [{ home: "recipes", text: "Coordinator" }]],
-      ["follow docs", false, [{ home: "docs", text: "Coordinator" }]],
+      ["follow recipes", false, [{ home: "recipes", text: "Coordinator: Erin Miller (the owner now)", more: ["Sandboxed only: yes", "Repo: github.com/acme/*"] }]],
+      ["follow docs", false, [{ home: "docs", text: "Coordinator: carol (the owner now)", more: ["Sandboxed only: yes", "Repo: github.com/acme/*"] }]],
       ["foreign", true, [{ home: "garden", text: "People I approve: Bob Smith" }, { home: "recipes", text: "Nobody" }, { home: "docs", text: "People I approve" }]],
     ])
+  })
+
+  it.each<[string, Partial<SavedFollow>, string[]]>([
+    ["the default conditions", {}, ["Coordinator: Erin Miller (the owner now)", "Sandboxed only: yes"]],
+    ["the home's owner, whoever it is", { whose: "any" }, ["Coordinator: Home owner (whoever it is)", "Sandboxed only: yes"]],
+    ["not sandboxed", { sandboxed: false }, ["Coordinator: Erin Miller (the owner now)", "Sandboxed only: no"]],
+    ["repo and hosts as they go into the record", { repo: " GitHub.com/Acme/* ", hosts: "Mac1,  build-2 mac1" },
+      ["Coordinator: Erin Miller (the owner now)", "Sandboxed only: yes", "Repo: github.com/acme/*", "Hosts: mac1, build-2"]],
+  ])("a follow's row names all the record says: %s", (_what, patch, says) => {
+    const [item] = dueItems(input({ follows: { recipes: follow({ repo: "", ...patch }) }, foreign: foreign(null) }), NOW)
+    expect(item.lines.map((l) => [l.home, l.text, ...(l.more ?? [])])).toEqual([["recipes", ...says]])
   })
 
   it("none without a passkey to sign with, whatever the reason", () => {
@@ -430,6 +441,7 @@ describe("RT-6.64 step 8: a row signs what it shows, as storage holds it at that
     it("a follow with other conditions waits for its own click, and the rest after it", async () => {
       const p = await during(way, () => { docs({ repo: "github.com/acme/app" }) })
       expect([states(p), p.now().run?.rows[1].changed, sent()]).toEqual([["ok", "open", "open"], true, ["follow recipes"]])
+      expect(p.now().run?.rows[1].item.lines[0].more).toContain("Repo: github.com/acme/app")
       p.now().act.sign()
       await idle(p)
       expect([states(p), loadFollows("ann").docs.repo]).toEqual([["ok", "ok", "ok"], "github.com/acme/app"])

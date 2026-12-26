@@ -249,8 +249,10 @@
 .sign__row--now { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
 .sign__what { font-weight: 600; }
 .sign__row .foreign-after { margin: 2px 0 0; max-height: none; overflow: visible; }
-.sign__row .foreign-after li { padding: 1px 0; }
+.sign__row .foreign-after li { flex-wrap: wrap; gap: 0 12px; padding: 1px 0; }
 .sign__row .foreign-after__home { flex-basis: 96px; font-family: var(--mono); }
+/* below the home where the row is too narrow for both */
+.sign__says { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
 .sign__state { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
 .sign__mark { box-sizing: border-box; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; border: 1px dashed var(--muted); color: var(--muted); }
 .sign__mark--now { border: 2px solid var(--accent); color: var(--accent); background: var(--surface); }

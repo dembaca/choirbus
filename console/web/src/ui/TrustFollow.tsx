@@ -122,6 +122,20 @@ function conditionsOf(c: FollowChoice, owner: string) {
   return { persons: anyOwner ? [] : [owner], anyOwner, sandboxed: c.sandboxed, repo: repoOf(c.repo), hosts: hostsOf(c.hosts) }
 }
 
+const ANY_OWNER = "Home owner (whoever it is)"
+const ownerNow = (name: string): string => `${name} (the owner now)`
+const SANDBOXED = "Sandboxed only"
+
+/** All that the record of a follow says, one text each, in the form's words and as it goes into the record; repo and
+ * hosts only where set. `ownerName`: the person it names. */
+export function followSays(c: FollowChoice, ownerName: string): string[] {
+  const { anyOwner, sandboxed, repo, hosts } = conditionsOf(c, "")
+  return [
+    `Coordinator: ${anyOwner ? ANY_OWNER : ownerNow(ownerName)}`, `${SANDBOXED}: ${sandboxed ? "yes" : "no"}`,
+    ...(repo === "" ? [] : [`Repo: ${repo}`]), ...(hosts.length === 0 ? [] : [`Hosts: ${hosts.join(", ")}`]),
+  ]
+}
+
 /** Builds the record for `choice`, has the passkey sign it (or, for a person who never had one, asks the key list
  * once more), sends it to the home's trust subject and only then keeps what was sent in this browser; a cancelled
  * gesture or a refused send keeps nothing. The person followed is named by `owner_anchor` exactly as the login
@@ -194,12 +208,12 @@ function Conditions({ h, c, set, ownerName }: { h: string; c: FollowChoice; set:
       <div className="homes-create">
         <Field label="Whose coordinator">
           <select aria-label={`Whose coordinator in ${h}`} value={c.whose} onChange={(e) => { set({ whose: e.target.value === "any" ? "any" : "owner" }) }}>
-            <option value="owner">{ownerName} (the owner now)</option>
-            <option value="any">Home owner (whoever it is)</option>
+            <option value="owner">{ownerNow(ownerName)}</option>
+            <option value="any">{ANY_OWNER}</option>
           </select>
         </Field>
         <label className="homes-create__check">
-          <input type="checkbox" aria-label={`Sandboxed agents only in ${h}`} checked={c.sandboxed} onChange={(e) => { set({ sandboxed: e.target.checked }) }} />Sandboxed only
+          <input type="checkbox" aria-label={`Sandboxed agents only in ${h}`} checked={c.sandboxed} onChange={(e) => { set({ sandboxed: e.target.checked }) }} />{SANDBOXED}
         </label>
         <Field label="Repo (pattern on the git remote, optional)">
           <input type="text" title={REPO_NOTE} maxLength={FOLLOW_REPO_MAX} aria-label={`Repo pattern for ${h}`} placeholder="github.com/acme/*" value={c.repo} onChange={(e) => { set({ repo: e.target.value }) }} />
