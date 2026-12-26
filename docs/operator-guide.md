@@ -131,7 +131,9 @@ client and the groups.
    check answers 501. From 0.132.0 the same client reads the members of the Keycloak groups a
    home names ([a home's Keycloak groups (RT-6.61)](arc42/06-runtime-view.md#661-a-homes-keycloak-groups)),
    for the bridge and the home owner's view.
-6. **Optional, groups as home members** (0.132.0): the groups a home's owner may name are a
+6. **Optional, groups as home members** (0.132.0): **prepared, not for use yet**
+   ([#1328](https://github.com/dembaca/choirbus/issues/1328)): set neither `CB_AUTH_HOME_GROUPS_FILE` nor
+   `CB_AUTH_HOME_GROUP_PARENT`. What they would do: the groups a home's owner may name are a
    list you set, a file of full paths, one per line (`#` comments; nothing is trimmed, since a
    space is part of a name), in `CB_AUTH_HOME_GROUPS_FILE`, and one parent whose subgroups are
    all allowed, in `CB_AUTH_HOME_GROUP_PARENT`. **Every home owner sees the names on that

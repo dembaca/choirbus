@@ -203,6 +203,12 @@ def memory_name() -> str:
     return keystore.owner_keys_entry(*got) if got else ""
 
 
+def own_login() -> str:
+    """The username of this host's own login, which the attested owner must equal (#1397); "" while not known.
+    It says whose the host is, never that an owner is attested: no key and no record counts by it."""
+    return _login()
+
+
 def bind(owner: Callable[[], str], login: Callable[[], str]) -> None:
     """The server's way to the owner's anchor (the attestation record names it) and to the username of
     this host's own Keycloak login, which that anchor must equal (#1397); each "" while not known."""
@@ -601,7 +607,7 @@ def _counting(name: str, owner: str, entry: dict[str, Any], rec: Record | None, 
     if rec is None:
         why = (f"no record read yet: the owner's key list of this installation (console {entry['origin']}) is not "
                "read yet, so nothing counts; it comes with the login service's record once the session is on the bus")
-        return _closed("the owner's key list is not read yet: nothing counts"), {**info, "problem": why}
+        return _closed("the owner's key list is not read yet: nothing counts", unread=True), {**info, "problem": why}
     if (rec.rp, rec.origin) != (entry["rp_id"], entry["origin"]):
         why = ("the record names another relying party id or origin than the memory's: nothing counts; if the "
                f"console moved on purpose, delete the file {name} in the login store to start the memory anew")
@@ -620,6 +626,7 @@ def from_pin(pin: ownerpin.OwnerPin, owner: str, rec: Record | None, source: str
     """The fixed pin's keys that the record also lists. Nothing counts when the pin's anchor is not
     the owner's, no record is read, or the record names another relying party id or origin."""
     info: dict[str, Any] = {"source": "pin", "via": source}
+    unread = rec is None and pin.anchor == owner == _login()
     if pin.anchor != owner:
         why = "the pin's anchor is not this session's owner"
     elif rec is None:
@@ -628,7 +635,7 @@ def from_pin(pin: ownerpin.OwnerPin, owner: str, rec: Record | None, source: str
         why = "the record names another relying party id or origin than the pin"
     else:
         return _intersect(pin, rec, info)
-    return _closed(f"{why}: nothing counts"), {**info, "problem": why}
+    return _closed(f"{why}: nothing counts", unread=unread), {**info, "problem": why}
 
 
 def _intersect(pin: ownerpin.OwnerPin, rec: Record, info: dict[str, Any]) -> tuple[trust.State, dict[str, Any]]:
@@ -713,11 +720,12 @@ def _resolve(file_state: trust.State, who: tuple[str, str], rec: Record | None, 
         return _closed(f"the fixed pin ({got.source}) cannot be used: {got.problem}"), {"source": "pin", "problem": got.problem}
     if got.pin is not None:
         if not owner:
-            return _closed("the fixed pin cannot be checked: this session's owner is not known yet"), {"source": "pin"}
+            why = "the fixed pin cannot be checked: this session's owner is not known yet"
+            return _closed(why, unread=True), {"source": "pin"}
         return from_pin(got.pin, owner, rec, got.source)
     if why := _owner_unsure(owner, login, rec):
         named = {"attested_owner": owner, "own_login": login} if owner and login else {}
-        return _closed(why), {"source": "memory", "problem": why, **named}
+        return _closed(why, unread=not owner), {"source": "memory", "problem": why, **named}
     if not owner:
         return file_state, {}
     state, info = from_memory(owner, rec, now)

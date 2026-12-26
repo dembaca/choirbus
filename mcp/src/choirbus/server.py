@@ -1665,6 +1665,7 @@ async def rejoin() -> bool:
         if not lease.has_left():
             return False
         lease.set_left(False)
+        ownpost.returned()
         _mark_port_left(False)
         if _nats_task is None or _nats_task.done():
             _start_nats()
