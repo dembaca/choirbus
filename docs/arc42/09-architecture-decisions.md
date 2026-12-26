@@ -4146,6 +4146,55 @@ know whole, so its owner would see no prompt at all until the console is updated
    `env-names.md`, the website, and the risks of a captured console server (RISK-12), a captured bridge (RISK-36) and the
    prompt's text on NATS (RISK-38).
 
+**Amendment 2026-12-25 (built for 0.133.0): an answer in the DM counts only for a prompt that was asked before it.**
+The amendment of 2026-12-23 tells an old no from the console apart by the prompt it names (`prompt_ref`), since "the
+prompt itself is in no stream, so there is no time to compare". An answer in the direct message names no prompt beyond
+Claude Code's five letters, which come again. For it there is a time after all, and the host now compares it
+(RT-6.13 step 7):
+
+- **The answer's time** is the one the NATS server stamped on the person's direct message.
+- **The prompt's time** is the server's time of the moment the host adds the prompt, as the host knows it
+  (`NatsBus.server_clock`): the stamp on the echo of a presence this connection sent, plus the time the host's
+  clocks say has passed since that sending, unrounded, and never behind a stamp the host has been delivered. The
+  server stamps a message after it was sent, so this time is never behind the server's; it is ahead by what the
+  presence took to get there, which only makes an answer older. The host's time of day is not in it.
+- **Which echo.** The presence carries a random id of its sending in the NATS header `Cb-Send`, and the connection
+  keeps its clocks of that moment under the id (at most 8, forgotten by a new connection). An echo counts once, by
+  its id. No key in the body: every reader of a presence reads the body alone and strictly by its own keys, so
+  older hosts, the bridge, the console and the login service are unaffected, and no `Needs:` line is due. Never
+  `Nats-Msg-Id`, which the stream compares across agents (ADR-014 point 16). Rejected: the newest stamp alone
+  (after a start or a new connection it is the stamp of a message delivered again, and it stands still while
+  nothing comes); any presence that comes after the stored ones were read, counted from its arrival (after a
+  sleep an old one still lies in the socket, and the time would be behind); the own echo without an id (with
+  two presences on their way the first echo would be taken for the second); the host's time of day on either
+  side; a time in the bridge's answer to the prompt's request (a change of the body between host and bridge).
+- **When it is known.** Only with such an echo on this connection, and only while the wall clock says that no more
+  than 90 s have passed since the last one came. The monotonic clock stands still while a machine sleeps, so the
+  time passed is the larger of the two clocks' spans, and a wall clock set back makes the time unknown. A wrong
+  host clock can so make the time unknown or later, never earlier: an older answer never becomes a newer one by it.
+- **The rule:** an answer in the DM that is not newer than its prompt counts for nothing, a no too, and the prompt
+  stays open. Where the prompt's time is not known, a yes does not count and a no does.
+- **A `yes <id>` as a message of its own** is bound to its prompt by the id alone. For it the prompt's time is the
+  moment the bridge's answer that names the post arrives: before that the person has seen no DM, so a yes that is
+  there earlier was not written to this prompt. After a lost answer no such yes counts; the person allows at the
+  terminal or signs in the console. A no keeps counting by its id and the time of the add: it only ever refuses.
+  The price, accepted: a person who answers in the seconds a late answer of the bridge takes answers again.
+- **At most 10 s ahead.** An echo that comes more than 10 s after its sending says nothing: a presence that waited
+  in the send buffer is stamped late, and with the time since its sending on top the host's time would run ahead by
+  the whole wait, so that no answer to a prompt of that time would count, a no neither. The time is then not
+  known until the next echo, unless an earlier echo still counts (a late one leaves the last good one in place,
+  for its 90 s), and with an unknown time a no counts.
+- **What is left.** The host's time runs ahead of the server's by what its last presence took to reach the server,
+  10 s at most, so an answer given within that span after the prompt is taken for an older one and is given again. On a
+  connection's first moments, and after a sleep until the next presence has come back, a yes is given again or at
+  the terminal. A host whose wall clock is set back by less than a sleep lasted, during that sleep, counts the
+  sleep short; that needs both at once and is not covered.
+- **An answer to an id that is not open** gets its line as before, whatever its age: where the bridge holds no
+  prompt under the id it refuses the line, and where it still holds one the person learns that the answer reached
+  nobody and the id is free again. An older answer to the host's own open prompt sends nothing that closes it.
+- **The console's answers are unchanged:** a yes is bound by its signature, a no by `prompt_ref`.
+- **No body changes.** The one change on the bus is the header above.
+
 **Amendment 2026-12-26 (the coordinator's, #1680; built for 0.133.0): whose prompt it is.** The person's next prompt
 closes the prompts that an interrupted turn left open, but not a subagent's, which may still wait. Claude Code's request
 to the channel does not say who asks, so the plugin has one more hook, `PermissionRequest`
@@ -9628,6 +9677,28 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
    session takes a login it finds in the store ([RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) step 10). The login service,
    its theft guard and the console's route are unchanged, and the test rig's stand-in login
    follows the protocol.
+10. **Amendment 2026-12-25 (#1617, #1618, the owner's lab test of 0.132.0): the dialog's short
+   link, and its wait.** Keycloak's authorization URL broke over several lines in the terminal, so
+   a click opened only part of it; and a session that came on the bus by the device login still
+   heard "not signed in" after 5 minutes.
+   - **The short link.** The dialog's URL is the listener's own `http://127.0.0.1:<port>/l/<token>`,
+     a 302 to the authorization URL while the sign-in waits, as often as it is opened, 410 once the
+     redirect came ([RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) step 3). The token
+     is a secret of its own, never `state` (16 bytes, compared in constant time, nowhere in a log,
+     `repr`, the tool's answer, a hook or the status line). It gives another process on the
+     machine nothing point 5 does not already: what it leads to carries `state` and the PKCE
+     challenge, never the verifier, and a process that starts a sign-in of its own still stops at
+     the password page. Both routes want `Host: 127.0.0.1:<port>` exactly, against DNS rebinding.
+     `state`, PKCE and `redirect_uri` are unchanged; the realm is unchanged.
+   - **The disadvantage, taken knowingly:** the dialog shows only `127.0.0.1`, no longer Keycloak's
+     address; its text names Keycloak's host, and the person checks the address in the browser
+     before the password. The MCP specification asks for `https` in URL mode only as a SHOULD
+     outside development; a loopback `http` link is what RFC 8252 uses for the redirect already.
+     Whether Claude Code's dialog takes the `http://127.0.0.1` link is tried with the owner in the
+     lab before the merge.
+   - **The wait.** The sign-in ends as soon as the login holds a token, whichever way (point 2.5
+     as amended); "I'm done" waits for it at most 20 s and then says the bus still waits, until
+     when, and that `/choirbus:join` tries again; the sign-in goes on to its 5 minutes.
 
 **Alternatives:**
 
@@ -9646,7 +9717,7 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
 **Consequences:**
 
 - In Claude Code the join is one command, one dialog and one sign-in in the browser, without a
-  code to type; under corral the person ⌘-clicks the link.
+  code to type; under corral the person ⌘-clicks or copies the short link (point 10).
 - Clients without the dialog keep the device login, now with the code in a line at every prompt
   and the waiting login in the console.
 - The bus's Keycloak client allows the standard flow too; the operator changes it at the rollout,
