@@ -651,7 +651,8 @@ class View:
             self.prompt_book, token=token, now=self.fleet.server_now,
             owner_of=lambda a: token if a in own else "", # the page signs the row's home: the one the answer goes to, where there is one
             home_of=lambda a: self.fleet.verdict_home(a, token) or self.fleet.home_of(a),
-            name_of=self.fleet.shown_name,
+            # to show only; the id stands beside it, and is what is signed
+            name_of=lambda a: self.fleet.alias_of(a) or self.fleet.shown_name(a),
             offers=lambda a: prompt_answer.offers(self.fleet, token, a)),
             "state": self.bus()["state"]}
 
