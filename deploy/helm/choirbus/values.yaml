@@ -392,6 +392,8 @@ console:
   # The login service's admin API (CB_CONSOLE_DIRECTORY_API) and its CA; empty: the Homes page is off.
   directoryApi: ""
   directoryCa: {}
+  # The dashboard the service tiles on the Stats page link to (CB_CONSOLE_GRAFANA_URL); empty: no link.
+  grafanaUrl: ""
   trustedProxies: ""
   # The unattended metrics page (both secrets or neither): the metrics user's seed and the scrape token.
   metrics:

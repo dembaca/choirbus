@@ -6,14 +6,19 @@ import type { Approvals } from "./useApprovals"
 
 const COLUMN = "Signed approvals"
 
-export interface Pair { busy: boolean; discard: () => void; sign: () => void }
+export interface Pair {
+  busy: boolean; discard: () => void; sign: () => void
+  /** What is picked goes out without a signature (RT-6.64): the button says "Save". */
+  unsigned?: boolean
+}
+export const SAVE = "Save"
 
 /** "Sign" and "Discard" for what is picked and not yet signed. */
 export function SignPair({ a }: { a: Pair }) {
   return (
     <>
       <button type="button" disabled={a.busy} onClick={a.discard}>Discard</button>
-      <button type="button" className="homes-primary" disabled={a.busy} onClick={a.sign}>Sign</button>
+      <button type="button" className="homes-primary" disabled={a.busy} onClick={a.sign}>{a.unsigned ? SAVE : "Sign"}</button>
     </>
   )
 }

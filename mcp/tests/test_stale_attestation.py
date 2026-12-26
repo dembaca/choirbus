@@ -10,8 +10,10 @@ one was written: one log line says so, one says when it is there again, and noth
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
+from typing import Any
 
 import pytest
 from test_lost_posts import _spy_hellos
@@ -62,6 +64,45 @@ async def test_a_record_expired_within_the_leeway_is_not_named(
     await _publish(rig, -5)
     await until(lambda: bob.attestation_known(AGENT), what="the record")
     await asyncio.sleep(0.6)
+    assert _lines(caplog, LOST) == 0 and not bob.attestation_outlived(AGENT)
+
+
+async def test_an_attestation_lost_on_a_living_connection_comes_with_the_replay_its_gap_starts(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """#1615 against #1401 (RT-6.35 step 3b): the loss #1615 inferred heals without a re-read of its
+    own. The newer record goes missing on the host; the next presence jumps the delivery number,
+    the bus reconnects as lost, the login service makes the presence consumer anew, and its replay
+    brings the record. One extra login, no `@presence`, and the outlived line is never written."""
+    from test_presence_lost import _paused_presence
+
+    caplog.set_level(logging.WARNING, logger="choirbus.natsbus")
+    hellos = _spy_hellos(monkeypatch)
+    ref: list[Any] = []
+    rig.logins["bob"].hook = _paused_presence(rig, ref)
+    bob, _ = await rig.agent("bob")
+    ref.append(bob)
+    first, newer = int(time.time() + 900), int(time.time() + 1800)
+    await rig.admin.publish(f"presence.attest.{AGENT}.v1", body(exp=first))
+    await rig.admin.publish(f"presence.u1.{AGENT}", encode_presence("online"))
+    await rig.admin.flush()
+    await until(lambda: (a := bob.attestation_of(AGENT)) is not None and a.exp == first, what="the record")
+    real, dropped = bob._on_presence_msg, []
+
+    async def lossy(msg: Any) -> None:  # the newer record goes missing once, as on a dying socket
+        if msg.subject == f"presence.attest.{AGENT}.v1" and not dropped and json.loads(msg.data)["exp"] == newer:
+            dropped.append(msg)
+            return
+        await real(msg)
+
+    monkeypatch.setattr(bob, "_on_presence_msg", lossy)
+    await rig.admin.publish(f"presence.attest.{AGENT}.v1", body(exp=newer))
+    await rig.admin.publish(f"presence.u1.{AGENT}", encode_presence("online"))
+    await rig.admin.flush()
+    await until(lambda: (a := bob.attestation_of(AGENT)) is not None and a.exp == newer, timeout=15,
+                what="the record from the replay")
+    assert len(dropped) == 1 and "gap on presence" in caplog.text
+    assert [h.get("lost", False) for h in hellos] == [False, True]
+    assert not any("@presence" in h.get("since", {}) for h in hellos[1:])
     assert _lines(caplog, LOST) == 0 and not bob.attestation_outlived(AGENT)
 
 

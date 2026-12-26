@@ -227,7 +227,8 @@ class ChatPort(Protocol):
     async def trust_closed(self) -> bool:
         """Whether trust is closed now (RT-6.41 step 6): this session takes its trusted
         humans from the login service alone (plan B piece 4) and holds no fresh own
-        attestation. Then the gate and the owner split are on and nobody is a peer,
+        attestation, or its host pins its owner's keys and none counts now (RT-6.55
+        step 10). Then the gate and the owner split are on and nobody is a peer,
         whatever the host configured (gate.active, owners.names_in_doubt); False where
         the chat's trust decides (the Mattermost adapter always)."""
         ...
