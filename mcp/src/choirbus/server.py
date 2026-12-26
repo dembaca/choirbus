@@ -9,6 +9,7 @@ import inspect
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import signal
@@ -40,7 +41,7 @@ from . import (
     refusals,
 )
 from .a2a import attachment_props, props_view, with_debug
-from .buserror import BusError
+from .buserror import BusError, BusRuntimeError
 from .compose import BusClient
 from .homes import guest_ids
 from .ids import NATS_POST, InvalidId, dm_seq, mm_id, mm_name, post_id_arg
@@ -408,13 +409,15 @@ async def _bus_up(client: BusClient, timeout: float = ARRIVAL_WAIT_SEC) -> bool:
 
 
 async def _arrival(client: BusClient) -> None:
-    """Once the bus is up: `joined as guest` in each guest channel, then, once per process, the
-    auto-HELLO's wait. Never raises."""
+    """Once the bus is up: the note of a return (RT-6.59 step 4), `joined as guest` in each guest
+    channel, then, once per process, the auto-HELLO's wait. Never raises."""
     global _auto_hello_done
     try:
-        if not await _bus_up(client):
+        # a return is told whenever the bus comes up, however late; a first start waits its time
+        if not await _bus_up(client, math.inf if _return_untold else ARRIVAL_WAIT_SEC):
             log.info("arrival: the bus did not come up")
             return
+        _tell_return()
         home = client.work_channel_name
         told = await arrival.guests_joined(client, home)
         if told:
@@ -1092,6 +1095,7 @@ def _inbox_queued() -> list[unread.Pending]:
 
 
 hookapi.queued = _inbox_queued
+hookapi.back_waits = lambda: _inbox is not None and _inbox.waits(a2a.SESSION_BACK)
 
 
 async def _wake_connect() -> None:
@@ -1595,10 +1599,6 @@ NO_REGISTRATION = ("no Mattermost bot registers since 0.118.0 (ADR-032): a sessi
 @tool()
 async def session_end(name: str = "") -> str:
     """Close the inbox and leave the bus: bus and heartbeat stop, /choirbus:join returns (RT-6.59)."""
-    global _inbox
-    if _inbox is not None:
-        await _inbox.close()
-        _inbox = None
     await _leave_bus()
     return _out("session_end", {"ok": True, "ended": ""})
 
@@ -1642,12 +1642,48 @@ def _leave_or_join() -> asyncio.Lock:
     return _leave_lock
 
 
+async def _close_inbox() -> None:
+    """RT-6.59 step 2: the read under way ends (WebSocketInbox.close). Before the bus stops, so that the port
+    keeps a person's post that comes in meanwhile for the inbox of the join. Dropped after the close, whatever
+    becomes of it: a push under way still moves the read mark of this inbox, else the join brings its post again."""
+    global _inbox
+    if _inbox is None:
+        return
+    try:
+        await _inbox.close()
+    except Exception as exc:  # noqa: BLE001 — leaving never fails the sign-off
+        log.info("leave: closing the inbox failed: %s", type(exc).__name__)
+    finally:
+        _inbox = None
+
+
+# A join ended a leave and the agent was not told yet (RT-6.59 step 4). The prompt hook answers `/choirbus:join`
+# to the person only, so the last the model read is `/choirbus:leave`: post nothing more.
+_return_untold = False
+
+
+def _tell_return() -> None:
+    """RT-6.59 step 4: the bus is up again after a leave, and one event of the server's own says so: no task, no
+    approval, nothing of the login or of a person in it."""
+    global _return_untold
+    if not _return_untold:
+        return
+    _return_untold = False
+    _get_inbox().notify(a2a.SESSION_BACK, (
+        f"This session is back on the bus since {time.strftime('%H:%M')}: /choirbus:join signed it on again, the "
+        "leave is over. Answer messages as before, also one that came just before this note. The note itself "
+        "needs no answer."))
+
+
 async def _leave_bus() -> None:
-    """RT-6.59 step 2: a start under way ends, the heartbeat stops and the NATS bus says bye in
-    the presence. Never raises."""
+    """RT-6.59 step 2: the inbox closes, a start under way ends, the heartbeat stops and the NATS bus says
+    bye in the presence. The note of an earlier return that nobody collected goes with the inbox. Never raises."""
+    global _return_untold
     async with _leave_or_join():
         lease.set_left(True)
+        _return_untold = False
         _mark_port_left(True)
+        await _close_inbox()
         try:
             await _stop_nats_start()
             await _guests_left()  # RT-6.22 step 9: before the presence's bye
@@ -1660,11 +1696,13 @@ async def _leave_bus() -> None:
 async def rejoin() -> bool:
     """RT-6.59 step 4: `/choirbus:join` after a leave starts the NATS bus and the heartbeat again.
     False when the session had not left. The bus's start runs in the background, as at the
-    server's start (_nats_start), and only one runs at a time."""
+    server's start (_nats_start), and only one runs at a time; the agent is told once it is up (_tell_return)."""
+    global _return_untold
     async with _leave_or_join():
         if not lease.has_left():
             return False
         lease.set_left(False)
+        _return_untold = True
         ownpost.returned()
         _mark_port_left(False)
         if _nats_task is None or _nats_task.done():
@@ -4437,6 +4475,8 @@ async def wait_for_events(
     With an ask waiting on a human in a channel session the result ends with
     {kind: hint, text}: end the turn, the answer is pushed (RT-6.11).
     """
+    if lease.has_left():  # RT-6.59 step 2: the answer of a stopped bus, also while it still stops: a read on it
+        raise identity.NoName("no NATS name yet")  # would last its whole timeout and hold the pusher back
     inbox = _get_inbox()
     _tool_idle.clear()  # the pusher steps aside while the agent waits itself
     try:
@@ -5212,6 +5252,8 @@ async def _push_wait(timeout: float) -> list[dict[str, Any]]:
     it (_push_delivered), or given back (_push_give_back), so a connection that
     ends meanwhile loses nothing and no later hand-over passes them."""
     await _tool_idle.wait()
+    if lease.has_left():  # RT-6.59 step 2: asked again every few seconds until the join
+        raise BusRuntimeError("this session left the bus, /choirbus:join brings it back")
     inbox = _get_inbox()
     events = await inbox.take(timeout_sec=timeout, max_events=10)
     try:

@@ -1085,6 +1085,10 @@ edits: Callable[[], list[unread.Pending]] = _no_edits
 # count of a session without a bot (#812).
 queued: Callable[[], list[unread.Pending]] = _no_edits
 
+# Set by server.py: the note that the session is back still waits in the inbox (RT-6.59 step 4).
+# It wakes, but is no unread message: neither /v1/pending nor the turn end counts it.
+back_waits: Callable[[], bool] = lambda: False  # noqa: E731
+
 # Set by server.py: opens the inbox's WebSocket if it is not open, so a post
 # rings a waiting long poll (ADR-009 phase 2, RT-6.17 step 7). Called before a
 # check of a long poll, never raises into it.
@@ -1719,6 +1723,8 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
         return 200, turnend.wake_stall()
     if ctx_waits:
         return 200, turnend.wake_crown_ctx()
+    if back_waits():
+        return 200, turnend.wake_back()
     _, fresh = await ask_reactions(client, query, body)
     if fresh["fresh"] > 0:
         return 200, turnend.wake_reactions(fresh["fresh"])
