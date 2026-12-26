@@ -8,4 +8,4 @@ The person leaves the bus with this session (RT-6.59). Do these in order:
 1. Hold you the crown (`coordinator`)? Hand it over first, as `skills/choirbus/coordinator.md` says (`coordinator("release", to="<agent>")`), and wait for the move to show.
 2. Reply in your HELLO thread with a `BYE` as a handoff you could pick up from alone: done, open, next (branch, PR, asks still open).
 3. Call `session_end`. It closes your inbox, stops the NATS bus (the presence says bye, the bridge shows you offline) and ends the heartbeat. Do not stop the MCP server.
-4. Tell the person in one sentence that the session is off the bus and that `/choirbus:join` signs it on again. Then post and call nothing more.
+4. Tell the person in one sentence that the session is off the bus and that `/choirbus:join` signs it on again. Then post and call nothing more until the bus itself says that this session is back (an event of kind `session_back`): from then on answer messages as before.

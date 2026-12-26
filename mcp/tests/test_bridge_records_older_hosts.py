@@ -165,7 +165,48 @@ PROVEN = {
         # #1380 (0.132.0, RT-6.13 step 11, review): natsbus's `_publish` says when a body is on the connection
         # (`written`), which this walk reaches; no reader of a bridge record changed: the tags pass again;
         # merged with #1495's foreignrecord and foreignmark above: the tags pass again
-        "0d8a5dfd6e30a205dfe9db8e5c01663883c35c03394e945dc2d76154b7ebece2",
+        # #1495 (0.132.0): signedobj gained the `foreign-requests` kind and the trust handler hands such a
+        # record to foreignrecord.py, which this walk reaches through natsbus; no reader of a bridge record
+        # changed: the tags pass again; #1495: `clean_ask` drops the line of a held foreign request's mark
+        # (foreignmark.py), which no ask before it carries: the tags pass again;
+        # #1380: a request goes out as UTF-8 (_encoded), which the walk reaches from here; the reader is as it was.
+        # the merge of the Manage page's branch (#1515) into the Asks page (#1495): the tags pass again
+        # #1495 part 2 (RT-6.63):
+        # the presence body gained `foreign_requests` (encode_presence) and foreignmark.shown_context reads the
+        # card's scope, which this walk reaches; an older reader ignores the key: the tags pass again; the same
+        # (RT-6.63 step 4): decode_attestation reads the optional `home_public` (absent: public), which this walk
+        # reaches; an older reader ignores the key: the tags pass again; #1495 (review of #1521): keystore's
+        # HostFile.set_aside and the inverted read paths, the foreign gate's release and the mark's Mattermost ids,
+        # which this walk reaches; no reader of a bridge record changed: the tags pass again; #1521's smoke run
+        # and reviews: a2a.visible, the hand-over's process marks and the setting in doubt (foreignhold,
+        # foreignrecord), which this walk reaches; no reader of a bridge record changed: the tags pass again;
+        # the mark carries the held post's text (foreignmark, #1495), which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again;
+        # CodeScene's read of #1521: the gate's calls out and the owner's answer moved to foreignpost and
+        # foreignanswer, no reader's behaviour: the tags pass again; the reads of #1521 by 57wv (the store
+        # that cannot be read, the lost "No"s, the owner's anchor alone, the Manage note), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again; the read of bc277002a (the lost-No
+        # mark on every way, one timer for the posts waiting unkept, a Busy answer taken anew), the same: again
+        # #1495 (0.132.0, RT-6.63 step 4): trust.State says that the login service's word is only not read yet
+        # (`unread`), ownerkeys sets it and foreignrecord counts its wait by foreignterm's clock, which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        # #1615: natsbus says an outlived attestation at the heartbeat (`_note_stale_records`), which
+        # this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1659 (0.133.0): natsbus gained STOP_SEND_WAIT_SEC and STOP_BYE_FLUSH_SEC (NatsBus.stop's bye),
+        # module names this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1538 (0.133.0): ownerkeys never drops the owner's key list record and remembers whose it dropped, which
+        # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again
+        # #1416 (0.133.0): natsbus's renewal rule became the function `renewal_place`, which the console and
+        # the bridge apply too; the rule is unchanged and no reader of a bridge record changed: the tags pass again;
+        # merged with #1615 above (dev at 639c9a72b), the digest recomputed: the tags pass again
+        # merged with #1659 and #1538 above (PR #1541 at 2a135b53e), the digest recomputed: the tags pass again
+        # #1401 (0.133.0, RT-6.38 step 2): natsbus judges the presence consumer's delivery numbers
+        # (`_presence_order`, `_presence_gap`, PRESENCE_GAP_SEC) and waits longer for the sync before
+        # it announces (MEMBER_SYNC_WAIT_SEC), which this walk reaches; no reader of a bridge record
+        # changed: the tags pass again
+        # merged with #1482 (fix/1416-crown-since at bdb46a83e) above, the digest recomputed: the tags pass again
+        # merged with #1626 (fix/early-presence-twice at 42c9358f8) above, the digest recomputed: the tags pass again
+        "eb0bcefd8c0eb4d75ea2095adf2452ab09238922e284d38247998d6a5d674f27",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -187,7 +228,7 @@ PROVEN = {
     "bridge_records/bridge_signal.json":
         "bbe4ca75d32e3e6e467e839738dcdc9584cf23c22acc4e82991253d282427924",
     "bridge_records/bridge_signal_prefix_pieces.json":
-        "755e26107a300e9c707fbfdb1112dda4ac36ca9cb9f9663ccc3cd45eb35f617c",
+        "bb2f0a951950955ef978f1dd7a40a88687c2cc05903b14919607c7f9bdf51449",
     "bridge_records/dm_relay.json":
         "b5a0a05931705f281646c49e16def4a1cf33754e4130d756cb119c81cace32b7",
     "bridge_records/goal_record.json":
@@ -303,13 +344,14 @@ def test_every_host_reads_the_record_of_a_bot_that_is_gone(host: str, monkeypatc
 @pytest.mark.parametrize("host", HOSTS)
 @pytest.mark.parametrize("name, prefix, pieces", [
     ("bridge_signal.json", "", frozenset({6, 7})),
-    ("bridge_signal_prefix_pieces.json", "ab-", frozenset({6, 7, 8, 10, 14})),
+    ("bridge_signal_prefix_pieces.json", "ab-", frozenset({6, 7, 8, 10, 13, 14})),
 ])
 def test_every_host_reads_the_bridge_signal(host: str, name: str, prefix: str, pieces: frozenset[int],
                                             monkeypatch: pytest.MonkeyPatch) -> None:
     """Without `bot_prefix` and with it (the agents' own bots); `pieces` 6 and 7 are
-    always named since ADR-032. The second is what a wired bridge writes since 0.132.0, piece 14
-    among them (#1380): an older host reads the signal whole and has no use for that number."""
+    always named since ADR-032. The second is what a wired bridge writes since 0.133.0, piece 14
+    (#1380, from 0.132.0) and 13 (a thread read by its bus id, #1629) among them: an older host
+    reads the signal whole and has no use for those numbers."""
     mods, from_tag = _readers(host, monkeypatch)
     assert mods["natsbus"].decode_bridge_signal_pieces(_raw(name), "home") == (float(EXP), prefix, pieces)
     check_proven(from_tag, _digests, PROVEN)
