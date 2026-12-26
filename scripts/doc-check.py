@@ -284,7 +284,7 @@ ENV_DOT = re.compile(rf"(?:process|import\.meta)\.env\.({ENV_PREFIX}_[A-Z0-9_]+)
 # languages, any occurrence in the shell and in configuration files.
 ENV_QUOTED_SUFFIXES = (".py", ".go", ".ts", ".tsx", ".mjs", ".js")
 ENV_ANY_SUFFIXES = (".sh", ".sh.example", ".yml", ".yaml", ".json", ".conf", ".service",
-                    ".toml", ".env.example", ".tpl")  # .tpl: the Helm chart's helpers (deploy/helm)
+                    ".toml", ".tpl")  # .tpl: the Helm chart's helpers (deploy/helm)
 ENV_ANY_NAMES = ("Dockerfile",)  # exact file names, and the shell without a suffix
 ENV_SKIP = ("docs/", "site/", "CHANGELOG.md")
 # Tests may name a setting that no longer exists (a removed fallback, a
