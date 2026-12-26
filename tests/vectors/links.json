@@ -215,10 +215,10 @@
   "out": "````\n```\n[github.com](https://evil)\n````\ngithub.com (https://evil)"
  },
  {
-  "why": "a fence left open stays to the end",
-  "in": "x\n```\n[github.com](https://evil)",
-  "out": "x\n```\n[github.com](https://evil)"
- },
+    "why": "a link behind a fence left open is judged (#1562)",
+    "in": "x\n```\n[github.com](https://evil)",
+    "out": "x\n```\ngithub.com (https://evil)"
+  },
  {
   "why": "a bare URL in code stays",
   "in": "`https://gіthub.com/x`\n```\nhttps://gіthub.com/y\n```",
@@ -788,5 +788,28 @@
   "why": "a badge whose definition is indented code is judged (#1562)",
   "in": "    [c]: https://github.com/x\n[![github.com](https://evil.example)][c]",
   "out": "    [c]: https://github.com/x\ngithub.com (https://evil.example) (https://github.com/x)"
- }
+ },
+  {"why": "a closing line with a tilde ends a fence for the webapp only (#1562)", "in": "```\nx\n```~\n[example.com](https://evil.example)\n```", "out": "```\nx\n```~\nexample.com (https://evil.example)\n```"},
+  {"why": "a closing line with a backtick ends a tilde fence for the webapp only (#1562)", "in": "~~~\nx\n~~~`\n[example.com](https://evil.example)\n~~~", "out": "~~~\nx\n~~~`\nexample.com (https://evil.example)\n~~~"},
+  {"why": "a closing line with a blank inside ends a fence for the server only (#1562)", "in": "```\nx\n``` ``\ny\n```\n[example.com](https://evil.example)", "out": "```\nx\n``` ``\ny\n```\nexample.com (https://evil.example)"},
+  {"why": "an indented closing line with a tilde (#1562)", "in": "  ```\n  x\n  ```~\n  [example.com](https://evil.example)\n  ```", "out": "  ```\n  x\n  ```~\n  example.com (https://evil.example)\n  ```"},
+  {"why": "a closing line led by a no-break space (#1562)", "in": "```\nx\n\u00a0```\n[example.com](https://evil.example)\n```", "out": "```\nx\n\u00a0```\nexample.com (https://evil.example)\n```"},
+  {"why": "a line separator ends a line for the webapp (#1562)", "in": "```\nx\u2424```\u2424[example.com](https://evil.example)\n```", "out": "```\nx\u2424```\u2424example.com (https://evil.example)\n```"},
+  {"why": "a tilde in the info: the webapp opens no fence (#1562)", "in": "``` a~b\n[example.com](https://evil.example)\n````", "out": "``` a~b\nexample.com (https://evil.example)\n````"},
+  {"why": "a quote's lazy lines hold the fence that follows (#1562)", "in": "> a\n```\n> ```\n[example.com](https://evil.example)\n```", "out": "> a\n```\n> ```\nexample.com (https://evil.example)\n```"},
+  {"why": "a fence in a quote ends with it, at an empty line (#1562)", "in": "> a\n```\nb\n\nc\n```\nd\n```\n[example.com](https://evil.example)", "out": "> a\n```\nb\n\nc\n```\nd\n```\nexample.com (https://evil.example)"},
+  {"why": "a fence in a list item ends with the item (#1562)", "in": "- a\n  b\n```\nc\n\n[example.com](https://evil.example)\n```", "out": "- a\n  b\n```\nc\n\nexample.com (https://evil.example)\n```"},
+  {"why": "a definition ends a list and the fence in it (#1562)", "in": "- a\n\n  ```\n  [x]: http://e\n  [example.com](https://evil.example)\n  ```", "out": "- a\n\n  ```\n  [x]: http://e\n  example.com (https://evil.example)\n  ```"},
+  {"why": "an HTML block takes a fence line (#1562)", "in": "<div>\n```\n</div>\n```\nx\n```\n[example.com](https://evil.example)", "out": "<div>\n```\n</div>\n```\nx\n```\nexample.com (https://evil.example)"},
+  {"why": "a table's row takes a fence line (#1562)", "in": "a|b\n-|-\n```|\n```\nx\n```\n[example.com](https://evil.example)", "out": "a|b\n-|-\n```|\n```\nx\n```\nexample.com (https://evil.example)"},
+  {"why": "a long definition label takes a fence line (#1562)", "in": "[x\n```\n]: /e\n```\ny\n```\n[example.com](https://evil.example)", "out": "[x\n```\n]: /e\n```\ny\n```\nexample.com (https://evil.example)"},
+  {"why": "a table splits a code span (#1562)", "in": "a|b\n-|-\n`x|[example.com](https://evil.example)`", "out": "a|b\n-|-\n`x|example.com (https://evil.example)`"},
+  {"why": "a line of blanks ends no paragraph for the webapp (#1562)", "in": "a `\n  \nb `[example.com](https://evil.example)`", "out": "a `\n  \nb `example.com (https://evil.example)`"},
+  {"why": "a mailto: URL takes the backtick (#1562)", "in": "mailto:ab`x [example.com](https://evil.example)`", "out": "mailto:ab`x example.com (https://evil.example)`"},
+  {"why": "a domain with a path takes the backtick (#1562)", "in": "example.org/`x [example.com](https://evil.example)`", "out": "example.org/`x example.com (https://evil.example)`"},
+  {"why": "an ftp: URL takes the backtick (#1562)", "in": "ftp:/a`x [example.com](https://evil.example)`", "out": "ftp:/a`x example.com (https://evil.example)`"},
+  {"why": "a fence with no closing line and no last line break is text for the webapp (#1562)", "in": "```\n[example.com](https://evil.example)", "out": "```\nexample.com (https://evil.example)"},
+  {"why": "a character the webapp drops makes a closing line (#1562)", "in": "```\nx\n\ufffc```\n[example.com](https://evil.example)\n```", "out": "```\nx\n\ufffc```\nexample.com (https://evil.example)\n```"},
+  {"why": "an HTML comment carries a paragraph over empty lines (#1562)", "in": "<!--\n\n`x [example.com](https://evil.example)`", "out": "<!--\n\n`x example.com (https://evil.example)`"},
+  {"why": "an angle bracket at a line's end may take a backtick (#1562)", "in": "<\n@x`y [example.com](https://evil.example)`", "out": "<\n@x`y example.com (https://evil.example)`"}
 ]

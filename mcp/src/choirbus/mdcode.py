@@ -4,13 +4,22 @@ The mention and link guards leave only unambiguous code as written; whatever mig
 text is guarded, so one `@` too many rather than one too few. The bridge's copy is
 services/bridge/internal/linkguard/code.go; tests/vectors/mentions.json holds both to it.
 
+Mattermost has two parsers, the server's (mentions) and the webapp's, `marked` (what people
+see, links included). Code is what both read as code.
+
 Code is:
-- a fence at line start, closed by the same character at least as long, else to the end;
+- a fence at line start, closed by the same character at least as long; one that nothing
+  closes is none, since the webapp reads it as text where no line break ends the post;
 - an indented fence, only if closed at its own indent with no less indented line before, and,
   from four spaces on, inside a list item;
 - a code span within one line, with no link, `<…>`, address and no leftover or escaped
-  backtick earlier in the same paragraph.
-Indented code blocks are not code here.
+  backtick earlier in the same paragraph, none right behind what may start a URL, and no `|`
+  in it where the line may be a table's row.
+A fence is in doubt where the parsers may see another block start: a tilde in its info, a
+quote or a list that may hold it, a table, an HTML block or a long definition above it. A
+line that closes a fence for one parser only ends the code before it. After either, no later
+fence is trusted, and after an HTML block's start no span either. Indented code blocks are
+not code here.
 """
 
 from __future__ import annotations
@@ -26,8 +35,21 @@ _OPEN = re.compile(r"([ \t]*)(`{3,}+|~{3,}+)[^`]*+")
 # `\d` and `\s` are ASCII only here, as in the bridge's patterns.
 _IN_ITEM = re.compile(r"[ \t]*+(?:(?:[-+*]|\d{1,9}[.)])[ \t]++)++(?:`{3,}+|~{3,}+)[^`]*+", re.ASCII)
 _ITEM = re.compile(r" {0,3}(?:[-+*]|(\d{1,9})[.)]) {1,4}(?=[^ \t])", re.ASCII)
+# The same as the webapp reads a line (`_flat`): a fence, a quote, a list item, an HTML block.
+_WEB_OPEN = re.compile(r" {0,3}(?:`{3,}+|~{3,}+)[^`~]*+")
+_QUOTE = re.compile(r" *+(?:(?:[-+*]|\d++\.) ++)*+>", re.ASCII)
+_MARKER = re.compile(r"( *+)(?:[-+*]|\d++\.) ", re.ASCII)
+_HTML = re.compile(r" *+(?:(?:[-+*]|\d++\.|>) *+)*+<(!--|\w++(?!:/))", re.ASCII)
+# The tags that start no HTML block for the webapp.
+_INLINE = frozenset("a em strong small s cite q dfn abbr data time code var samp kbd sub sup i b u "
+                    "mark ruby rt rp bdi bdo span br wbr ins del img".split())
+# A line that may be a definition: it ends a list for the webapp.
+_DEFINES = re.compile(r"[ \t\xa0]*+\[(?:[^\]]*+$|.*?\]:)")
+# The webapp takes U+2424 as a line break and drops U+FFFC, the server neither: nothing from
+# such a line on is beyond doubt.
+_WEB_ODD = re.compile("[\u2424\ufffc]")
 # What may take a later backtick: a link, a `<…>` form, an address.
-_TAKES = re.compile(r"://|www\d{0,3}\.|<(?=\S)|\](?=[(\[])", re.I | re.ASCII)
+_TAKES = re.compile(r"://|www\d{0,3}\.|<(?! )|\](?=[(\[])", re.I | re.ASCII)
 # What the bridge's TrimSpace takes: Python's `str.strip` takes U+001C to U+001F too.
 _SPACE = "".join(c for c in map(chr, range(0x3001)) if c.isspace() and not "\x1c" <= c <= "\x1f")
 # A vertical tab or form feed: Mattermost cuts a paragraph that starts with one short at its
@@ -42,11 +64,31 @@ def _indent(line: str) -> int:
     return len(head) + 3 * head.count("\t")
 
 
-def _closes(line: str, run: str) -> bool:
-    """`line`, its indent cut, closes the fence `run` as Mattermost reads it."""
-    if not line.startswith(run):
-        return False
-    return not line[len(run):].strip(_SPACE).strip(run[0])
+def _flat(line: str) -> str:
+    """`line` as the webapp reads its blanks."""
+    return line.replace("\xa0", " ").replace("\t", "    ")
+
+
+def _web_closes(line: str, run: str) -> bool:
+    """`line` closes the fence `run` for the webapp."""
+    flat = _flat(line)
+    web = flat.lstrip(" ")
+    return len(flat) - len(web) <= 3 and web.startswith(run) and not web[len(run):].lstrip("`~").strip(" ")
+
+
+def _closes(line: str, run: str) -> bool | None:
+    """`line` closes the fence `run`: True for both parsers, False for neither, None where
+    they differ."""
+    bare = line.lstrip(" \t")
+    server = (_indent(line) <= 3 and bare.startswith(run)
+              and not bare[len(run):].strip(_SPACE).strip(run[0]))
+    return server if server == _web_closes(line, run) and not _WEB_ODD.search(line) else None
+
+
+def _html(flat: str) -> bool:
+    """The line may open an HTML block, which takes fence lines for the webapp."""
+    m = _HTML.match(flat)
+    return m is not None and m[1] not in _INLINE
 
 
 def _escapes(text: str, i: int) -> bool:
@@ -60,10 +102,16 @@ class _Scan:
         found = [m for m in _LINE.finditer(text) if m.end() > m.start()]
         self.starts = [m.start() for m in found]
         self.lines = [m.group(0).rstrip("\r\n") for m in found]
+        self.piped = ["|" in line for line in self.lines]  # looked for once: a line has many spans
         self.out: list[tuple[int, int]] = []
         self.no_fence = False  # a fence line was in doubt: no later one is trusted
         self.in_item = False  # a list item holds a fence: no indented one until the item ends
         self.tainted = False  # the paragraph holds what may take a backtick
+        # what may hold a later fence for the webapp: a quote; a list, by its markers' indent
+        self.quoted = False
+        self.marker = -1
+        self.raw = False  # an HTML block may run from here on, over empty lines too
+        self.bracket = -1  # the next `]` found, each looked for once
         # by where a list item's text starts: its last line, and the least indent after it
         self.items: dict[int, tuple[int, int]] = {}
         self.noted = 0  # the lines `items` holds
@@ -77,33 +125,75 @@ class _Scan:
     def _line(self, i: int) -> int:
         line = self.lines[i]
         if not line.strip(" \t"):
-            self.tainted = False
+            # the webapp goes on with a paragraph over a line of blanks
+            self.tainted = self.raw or self.tainted and bool(line)
             return i + 1
         if line[0] not in " \t":
             self.in_item = False
+        flat = _flat(line)
+        self._held(i, flat)
         m = _OPEN.fullmatch(line)
+        if not m and _WEB_OPEN.fullmatch(flat):
+            self.no_fence = True
         if m and not self.no_fence:
-            last = self._indented(i, m[1], m[2]) if m[1] else self._top(i, m[2])
+            last = None if self._disputed(i, m) else self._closing(i, m[1], m[2])
             if last is not None:
                 return self._fence(i, last)
             self.no_fence = True
         elif _IN_ITEM.fullmatch(line):
             self.in_item = True
-        self._spans(self.starts[i], line)
+        self._spans(i)
         return i + 1
 
+    def _held(self, i: int, flat: str) -> None:
+        """Note what the line opens that may hold a later fence for the webapp."""
+        if i and not self.lines[i - 1] and not flat.startswith(" "):
+            self.quoted, self.marker = False, -1
+        self.quoted = self.quoted or bool(_QUOTE.match(flat))
+        if m := _MARKER.match(flat):
+            self.marker = max(self.marker, len(m[1]))
+        if _html(flat) or _WEB_ODD.search(flat):
+            self.raw = self.tainted = True
+        if self.raw or self._long_label(i, flat):
+            self.no_fence = True
+
+    def _long_label(self, i: int, flat: str) -> bool:
+        """A definition whose label runs over lines, which takes them for the webapp."""
+        if not flat.lstrip(" ").startswith("[") or "]" in flat:
+            return False
+        if self.bracket < self.starts[i]:
+            found = self.text.find("]", self.starts[i])
+            self.bracket = len(self.text) if found < 0 else found
+        return self.text.startswith("]:", self.bracket)
+
+    def _disputed(self, i: int, m: re.Match[str]) -> bool:
+        """The parsers may not both start a block at this fence line."""
+        line = self.lines[i]
+        if "~" in line[m.end(2):] or self.quoted or len(m[1]) <= self.marker:
+            return True
+        return bool(i) and self.piped[i] and self.piped[i - 1]  # a table's row
+
+    def _closing(self, i: int, head: str, run: str) -> int | None:
+        return self._indented(i, head, run) if head else self._top(i, run)
+
     def _fence(self, first: int, last: int) -> int:
-        end = self.starts[last] + len(self.lines[last]) if last < len(self.lines) else len(self.text)
+        end = self.starts[last] + len(self.lines[last])
         self.out.append((self.starts[first], end))
         self.tainted = False
         return last + 1
 
-    def _top(self, i: int, run: str) -> int:
-        """The closing line of a fence at line start, len(lines) for none."""
+    def _top(self, i: int, run: str) -> int | None:
+        """The last line of a fence at line start: its closing one, or the one before a line
+        that closes it for one parser only; None where the webapp finds no closing line."""
         for j in range(i + 1, len(self.lines)):
-            if _indent(self.lines[j]) <= 3 and _closes(self.lines[j].lstrip(" \t"), run):
+            shut = _closes(self.lines[j], run)
+            if shut is None:
+                self.no_fence = True
+                later = (self.lines[k] for k in range(j, len(self.lines)))
+                return j - 1 if any(_web_closes(line, run) for line in later) else None
+            if shut:
                 return j
-        return len(self.lines)
+        return None
 
     def _indented(self, i: int, head: str, run: str) -> int | None:
         """The closing line of an indented fence, None where it is in doubt."""
@@ -111,13 +201,17 @@ class _Scan:
         if self._in_doubt(i, head):
             return None
         for j in range(i + 1, len(self.lines)):
-            if not self.lines[j].strip(" \t"):
+            line = self.lines[j]
+            if _WEB_ODD.search(line) or self.marker >= 0 and _DEFINES.match(line):
+                return None
+            if not line.strip(" \t"):
                 continue
-            at = _indent(self.lines[j])
+            at = _indent(line)
             if at < width:
                 return None
-            if at <= width + 3 and _closes(self.lines[j].lstrip(" \t"), run):
-                return j if at == width else None
+            shut = at <= width + 3 and _closes(line.lstrip(" \t"), run)
+            if shut is not False:
+                return j if shut and at == width else None
         return None
 
     def _in_doubt(self, i: int, head: str) -> bool:
@@ -158,27 +252,37 @@ class _Scan:
         in_paragraph = bool(j and self.lines[j - 1].strip(" \t"))
         return 0 if m[1] not in (None, "1") and in_paragraph else m.end()
 
-    def _spans(self, start: int, line: str) -> None:
-        j = 0
+    def _spans(self, i: int) -> None:
+        line = self.lines[i]
+        j, url = 0, False  # url: what may start a URL, which takes a backtick, up to here
         while j < len(line):
             if _escapes(line, j):
-                self.tainted = self.tainted or line[j + 1] == "`"
+                # `\<` is no escape for the webapp
+                self.tainted = self.tainted or line[j + 1] == "`" or bool(_TAKES.match(line, j + 1))
+                url = url or line[j + 1] in ":/"
                 j += 2
             elif line[j] == "`":
-                j = self._span(start, line, j)
+                self.tainted = self.tainted or url
+                j, url = self._span(i, j), False
             else:
                 self.tainted = self.tainted or bool(_TAKES.match(line, j))
+                url = line[j] not in " \t" and (url or line[j] in ":/")
                 j += 1
 
-    def _span(self, start: int, line: str, j: int) -> int:
+    def _span(self, i: int, j: int) -> int:
         """The backtick run at j: a span where one closes it on the line, else a leftover."""
+        start, line = self.starts[i], self.lines[i]
         n = len(line) - j - len(line[j:].lstrip("`"))
         close = None if self.tainted else re.compile(rf"(?<!`)`{{{n}}}(?!`)").search(line, j + n)
-        if not close:
+        if not close or self._celled(i, line[j:close.end()]):
             self.tainted = True
             return j + n
         self.out.append((start + j, start + close.end()))
         return close.end()
+
+    def _celled(self, i: int, span: str) -> bool:
+        """A table's row, which the webapp splits at each `|`, may hold the span."""
+        return "|" in span and any(self.piped[max(i - 1, 0):i] + self.piped[i + 1:i + 2])
 
 
 def code_ranges(text: str) -> list[tuple[int, int]]:
