@@ -14,7 +14,7 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable, Collection
-from dataclasses import InitVar, dataclass, field
+from dataclasses import InitVar, dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
 
@@ -52,6 +52,8 @@ class ClassifiedEvent:
     channel_type: str | None = None
     # RT-6.16: why the post wakes nobody here; "" when it is not gated.
     gated: str = ""
+    # RT-6.16 step 4: the gate judged it and it addresses nobody here; whether it counts is asked at each count.
+    unaddressed: bool = False
     # RT-6.21: the departed agents it mentions, for the agent that answers.
     departed: str = ""
     # RT-6.21: the live agents it mentions that are not in its channel,
@@ -695,7 +697,7 @@ class WebSocketInbox:
                 # ADR-007 step 3, amendment step 2: the receipt this agent owes (RT-6.12 step 7). An edit
                 # that newly wakes this agent (it passed `_edit_may_wake`, once per post) is receipted
                 # like a new post (#892).
-                await self._receipt(event, kind, channel_type)
+                await self._receipt(event, event.kind, channel_type)
             self._foreign.queued(event)  # RT-6.63 step 7: a post handed on counts once it is in the queue
             await self._put(event)
         finally:
@@ -806,6 +808,22 @@ class WebSocketInbox:
             return
         event.gated = f"from {who}, not trusted by me: approves nothing"
 
+    async def as_written(self, event: ClassifiedEvent, channel_type: str | None) -> bool:
+        """RT-6.2 step 4: a name behind a zero-width mark (a bridge's copy, mirror.go `defuse`) makes a mention for the
+        foreign-request gate alone (RT-6.63). A post that gate let through is classified again by its text as it
+        stands, so an old copy wakes nobody. False: then it is not for this agent (RT-6.22)."""
+        post, me = event.post, self._bot_user_id
+        names = identity.own_names(self.client)
+        if event.kind != "mention" or not unread.marked_name_alone(post.message, me, self._bot_username, names):
+            return True
+        kind = classify_post(replace(post, message=""), bot_user_id=me, bot_username="", channel_type=channel_type,
+                             watched_channel_ids=self.watched_channel_ids)
+        self._addressed.discard(post.id)
+        if not kind or await self._drop(post, kind):
+            return False
+        event.kind = kind
+        return True
+
     async def _gate(self, event: ClassifiedEvent, channel_type: str | None) -> None:
         """RT-6.16: with trusted humans configured, a post by anyone else that
         would wake this worker is gated: queued as data only, and answered in
@@ -837,8 +855,9 @@ class WebSocketInbox:
             if event.kind not in ("mention", "dm") and post.root_id and self.in_my_thread:
                 mine = await self.in_my_thread({"post": {"root_id": post.root_id}}, me)
                 if mine is None:
-                    return  # unsure: as before
+                    return  # unsure: as before, the push wakes rather than holds
             why = gate.wake_reason(event.kind, post, bool(mine))
+            event.unaddressed = not why
             # A foreign agent (ADR-001) wakes the worker as a request when it
             # names it or answers in its thread; only its broadcasts are gated.
             if not why or (cls == gate.FOREIGN and why != "broadcast"):
@@ -991,8 +1010,11 @@ class WebSocketInbox:
         from a chat's unread counters (#812): the DM lane's DMs, mentions, replies in own
         threads and reactions to an open ask are all queued events."""
         found: dict[str, list[ClassifiedEvent]] = {}
+        me = self._bot_user_id or ""
         for e in self._waiting():
-            if not e.gated and e.kind not in OWN_EVENTS:
+            if e.gated or gate.digest_only(me, e):
+                continue
+            if e.kind not in OWN_EVENTS:
                 found.setdefault(e.post.channel_id, []).append(e)
         return [unread.Pending(UnreadChannel(cid, channel_type(events[0])), len(events),
                                [e.post for e in events]) for cid, events in found.items()]
