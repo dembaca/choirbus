@@ -9,8 +9,8 @@ import { shellTokens } from "./shell"
  * stands in a monospaced box, the language name small above it instead of the fence lines,
  * bash and sh coloured (shell.ts). "Raw" below holds the whole decision as it is signed.
  * From a fence that is never closed on, the box holds the text as written, fence line and
- * all. A fence line that says more than a language name stays as written. In a box and in such
- * a line long white space is named instead of shown (gaps.tsx). A character that is not seen
+ * all. A fence line that says more than a language name stays as written. Long white space is named
+ * instead of shown (gaps.tsx). A character that is not seen
  * keeps its place in the text and is shown by its number (CSS), and no character is ever
  * replaced. */
 
@@ -72,7 +72,7 @@ function marked(text: string, far: (ch: string) => boolean): ReactNode[] {
   })
 }
 
-function code(body: string, language: string | null): ReactNode {
+function code(body: string, language: string | null, far = foreign): ReactNode {
   const tokens = language === "bash" || language === "sh" ? shellTokens(body) : [{ kind: "plain", text: body }]
   const part = (from: number, to: number): ReactNode => {
     let at = 0
@@ -81,8 +81,8 @@ function code(body: string, language: string | null): ReactNode {
       at += t.text.length
       if (!piece) return null
       return t.kind === "plain"
-        ? <Fragment key={i}>{marked(piece, foreign)}</Fragment>
-        : <span key={i} className={`asks__t-${t.kind}`}>{marked(piece, foreign)}</span>
+        ? <Fragment key={i}>{marked(piece, far)}</Fragment>
+        : <span key={i} className={`asks__t-${t.kind}`}>{marked(piece, far)}</span>
     })
   }
   return gapped(body, part)
@@ -111,14 +111,14 @@ export function Decision({ text }: { text: string }) {
   return (<>
     <div className="asks__text asks__decision">
       {parts.map((part, i) => typeof part === "string"
-        ? <Fragment key={i}>{marked(part, foreign)}</Fragment>
+        ? <Fragment key={i}>{code(part, null)}</Fragment>
         : <Block key={i} block={part} />)}
     </div>
     <Count text={text} counts={foreign} what="from another character set" />
     {tidied && (
       <details className="asks__raw">
         <summary>Raw</summary>
-        <div className="asks__text asks__rawtext">{marked(text, outsideAscii)}</div>
+        <div className="asks__text asks__rawtext">{code(text, null, outsideAscii)}</div>
         <Count text={text} counts={(ch) => ch.codePointAt(0)! > 0x7f} what="outside ASCII" />
       </details>
     )}

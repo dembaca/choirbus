@@ -3,9 +3,10 @@ import "./gaps.css"
 
 /* White space long enough to hide what comes after it is named and takes no room
  * (#1692): the characters stay in the text, at no size. Used by the decision's box
- * (Decision.tsx) and the code blocks of an ask's Markdown (markdown.tsx), where also a
- * stranger's text stands, which nothing normalised. So not only U+0020 and the tab count:
- * also a no-break or ideographic space, a line separator, the empty Braille pattern. */
+ * (Decision.tsx), an ask's Markdown (markdown.tsx), where also a stranger's text stands,
+ * which nothing normalised, and its need. So not only U+0020 and the tab count: also a
+ * no-break or ideographic space, a line separator, the empty Braille pattern and the Hangul
+ * fillers, and where no character is shown by its number every default-ignorable one. */
 
 /** Spaces or tabs within a line, a tab counted as 8, before they are named. */
 export const GAP_MAX = 8
@@ -16,13 +17,24 @@ export const BLANK_MAX = 2
 
 export interface Gap { start: number; end: number; label: string; lines: boolean }
 
-const SPACE = String.raw`[ \t\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\u2800]`
+const SPACES = String.raw` \t\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\u2800\u115f\u1160\u3164\uffa0`
 /* blank lines from a line's start, or else a run of spaces: linear, the first is tried there only */
-const BLANKS_OR_SPACE = new RegExp(String.raw`(?<![^\n])(?:${SPACE}*\r?\n)+|${SPACE}+`, "g")
+const runsOf = (set: string): RegExp => new RegExp(String.raw`(?<![^\n])(?:[${set}]*\r?\n)+|[${set}]+`, "gu")
+/** The blank characters of the decision, where a hidden one is shown by its number. */
+const SPACE_RUNS = runsOf(SPACES)
+/** The same with every character that is then not seen at all. */
+const UNSEEN_RUNS = runsOf(String.raw`${SPACES}\p{Default_Ignorable_Code_Point}`)
+const UNSEEN = new RegExp(String.raw`^[${SPACES}\r\n\p{Default_Ignorable_Code_Point}]*$`, "u")
+/** A character the browser does not collapse in running text. */
+const KEPT = /[^ \t\r\n]/
+
+/** Whether nothing of `text` is seen. */
+export const unseen = (text: string): boolean => UNSEEN.test(text)
 
 function blankGap(run: string): string | null {
   const n = run.split("\n").length - 1
-  return n > BLANK_MAX ? `${n} blank lines` : null
+  // few lines, each of which may still be long
+  return n > BLANK_MAX ? `${n} blank lines` : spaceGap(run.replace(/[\r\n]/g, ""), true)
 }
 
 function spaceGap(run: string, indent: boolean): string | null {
@@ -33,8 +45,8 @@ function spaceGap(run: string, indent: boolean): string | null {
 }
 
 /** The stretches of `body` to name, in order. */
-export function gaps(body: string): Gap[] {
-  return [...body.matchAll(BLANKS_OR_SPACE)].flatMap((m) => {
+export function gaps(body: string, runs: RegExp = SPACE_RUNS): Gap[] {
+  return [...body.matchAll(runs)].flatMap((m) => {
     const run = m[0]
     const lines = run.endsWith("\n")
     const label = lines ? blankGap(run) : spaceGap(run, m.index === 0 || body[m.index - 1] === "\n")
@@ -42,12 +54,10 @@ export function gaps(body: string): Gap[] {
   })
 }
 
-/** `text` with its gaps named, the stretches between them drawn by `draw`. `scanned` is
- * `text`, or, where `text` lacks the line break of its last line, `text` with it. */
-export function gapped(text: string, draw: (from: number, to: number) => ReactNode, scanned = text): ReactNode[] {
+function drawn(text: string, found: Gap[], draw: (from: number, to: number) => ReactNode): ReactNode[] {
   let at = 0
   const out: ReactNode[] = []
-  for (const gap of gaps(scanned)) {
+  for (const gap of found) {
     out.push(<Fragment key={`to${gap.start}`}>{draw(at, gap.start)}</Fragment>,
       <span key={gap.start} className={gap.lines ? "asks__gap asks__gap--lines" : "asks__gap"} data-gap={gap.label}>
         <span className="asks__ch">{text.slice(gap.start, gap.end)}</span>
@@ -56,4 +66,20 @@ export function gapped(text: string, draw: (from: number, to: number) => ReactNo
   }
   out.push(<Fragment key="rest">{draw(at, text.length)}</Fragment>)
   return out
+}
+
+/** `text` with its gaps named, the stretches between them drawn by `draw`. */
+export const gapped = (text: string, draw: (from: number, to: number) => ReactNode): ReactNode[] =>
+  drawn(text, gaps(text), draw)
+
+/** A code block's or its info's `text` in the Markdown. `scanned` is `text`, or, where
+ * `text` lacks the line break of its last line, `text` with it. */
+export const codeText = (text: string, scanned = text): ReactNode[] =>
+  drawn(text, gaps(scanned, UNSEEN_RUNS), (a, b) => text.slice(a, b))
+
+/** Running text, where the browser collapses ASCII white space itself: only a run that
+ * holds another character is named. A text without one stays the string it is. */
+export function running(text: string): ReactNode {
+  const found = gaps(text, UNSEEN_RUNS).filter((g) => KEPT.test(text.slice(g.start, g.end)))
+  return found.length === 0 ? text : drawn(text, found, (a, b) => text.slice(a, b))
 }

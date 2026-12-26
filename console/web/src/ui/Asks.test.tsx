@@ -245,6 +245,32 @@ describe("Asks (#285)", () => {
     expect(textOf(decisionBox(html))).toBe("rm -rf build")
   })
 
+  it.each(["\u2800", "\u3164", "\u115f", "\u1160", "\uffa0", "\u034f"])(
+    "names a run of the unseen %j in every part of the card (#1692)", (ch) => {
+      const flood = `a${ch.repeat(300)}b\n\n${`${ch}\n`.repeat(50)}\nc`
+      const html = unfolded({ ...base, context: flood, recommendation: flood, where: `w${ch.repeat(100)}` })
+      const labels = [...html.matchAll(/data-gap="([^"]*)"/g)].map((m) => m[1])
+      expect(labels.filter((l) => l === "300 spaces")).toHaveLength(2)
+      expect(labels).toContain("100 spaces")
+      expect(html.replace(/<span class="asks__ch">[^<]*<\/span>/g, "")).not.toContain(ch.repeat(9))
+    })
+
+  it.each(["\u2800", "\u3164", "\u115f", "\u1160", "\uffa0"])(
+    "counts 900 lines each holding one %j as blank lines, in every code block (#1692)", (ch) => {
+      const block = `\`\`\`\nx\n${`${ch}\n`.repeat(900)}y\n\`\`\``
+      for (const over of [{ context: block }, { recommendation: block }, { decision: block }]) {
+        const html = unfolded({ ...base, ...over })
+        expect([...html.matchAll(/data-gap="([^"]*)"/g)].map((m) => m[1])).toContain("900 blank lines")
+      }
+    })
+
+  it("names a run of empty Braille patterns in a decision outside a box, Raw included (#1692)", () => {
+    const decision = `go${"\u2800".repeat(300)}now\n\`\`\`sh\nls\n\`\`\``
+    const html = unfolded({ ...base, decision })
+    expect([...html.matchAll(/data-gap="([^"]*)"/g)].map((m) => m[1])).toEqual(["300 spaces", "300 spaces"])
+    expect(rawOf(html)).toBe(decision)
+  })
+
   it("names long white space in a fence line that stays as written (#1692)", () => {
     const decision = `\`\`\`run${" ".repeat(90)}this\nls\n\`\`\``
     const box = decisionBox(unfolded({ ...base, decision }))

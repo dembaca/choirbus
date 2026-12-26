@@ -9,6 +9,7 @@ import { answerDisabled, overNats } from "./ThreadDrawer"
 import { since } from "../clock"
 import { repliesByOthers, unread, type Reads } from "../reads"
 import { SpeechBubbleIcon } from "./icons"
+import { running } from "./gaps"
 import { Markdown } from "./markdown"
 import { Decision } from "./Decision"
 import { DEFAULT_PREFS, type AskState, type Prefs } from "../prefs"
@@ -446,7 +447,7 @@ function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, chil
       <div className="asks__row" {...(box ? {} : toggling(open, onToggle))}>
         <RowChips ask={ask} />
         <span className="asks__main">
-          <span className="asks__need">{title ?? ask.need}</span>
+          <span className="asks__need">{running(title ?? ask.need)}</span>
           <span className="asks__meta small muted">
             <AgentLabel name={askerName(ask, cards)} /> · {ask.home} · asked{" "}
             {ask.human ?? "no listed human"} · {ask.kind}

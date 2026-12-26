@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from "react"
-import { gapped } from "./gaps"
+import { codeText, running, unseen } from "./gaps"
 import "./markdown.css"
 
 /* An ask's Markdown, rendered inert (#519, RT-6.43 step 6, ADR-015's addition of
@@ -25,7 +25,9 @@ import "./markdown.css"
  * Nothing written may vanish. A link becomes an anchor only for a plain `https://`
  * target (safeHref), and its full target is printed beside its label; every other
  * link and every image shows its whole source as text, so nothing loads and no
- * target is hidden. What is dropped is markup alone (DROPPED in the ADR): white
+ * target is hidden. A long run of characters that are not seen, in running text too, and
+ * a stretch of lines holding only such, is named and takes no room (gaps.tsx, #1692).
+ * What is dropped is markup alone (DROPPED in the ADR): white
  * space at a line's ends, the fence lines' backticks or tildes, a code span's
  * backticks, a heading's opening `#`s and its closing ones, the `**` of bold, an
  * escaping backslash, a link's `[`, `]` and its
@@ -41,6 +43,7 @@ type Block =
   | { t: "h"; level: number; text: string }
   | { t: "list"; ordered: boolean; nums: number[]; items: Block[][] }
   | Table
+  | { t: "blank"; text: string }
 
 type Align = "left" | "center" | "right" | null
 /** A row is its cells, or, with more cells than the header has, its line as written. */
@@ -128,8 +131,9 @@ function indentOf(line: string): number {
   return i
 }
 
+/** Whether nothing of the line is seen: also a line of fillers or empty Braille patterns. */
 function isBlank(line: string): boolean {
-  return line.trim() === ""
+  return unseen(line)
 }
 
 function parseBlocks(lines: string[], depth: number): Block[] {
@@ -141,7 +145,7 @@ function parseBlocks(lines: string[], depth: number): Block[] {
 
 function parseOne(lines: string[], i: number, depth: number, out: Block[]): number {
   const line = lines[i]
-  if (isBlank(line)) return i + 1
+  if (isBlank(line)) return parseBlank(lines, i, out)
   const fence = fenceOf(line)
   if (fence) return parseFence(lines, i, fence, out)
   const heading = headingOf(line)
@@ -153,6 +157,16 @@ function parseOne(lines: string[], i: number, depth: number, out: Block[]): numb
   const table = tableAt(lines, i)
   if (table) return parseTable(lines, i, depth, table, out)
   return parsePara(lines, i, depth, out)
+}
+
+/** The blank lines from line i on: nothing, unless they hold characters that would take
+ * room, which are then kept and named. */
+function parseBlank(lines: string[], i: number, out: Block[]): number {
+  let j = i + 1
+  while (j < lines.length && isBlank(lines[j])) j++
+  const text = `${lines.slice(i, j).join("\n")}\n`
+  if (typeof running(text) !== "string") out.push({ t: "blank", text })
+  return j
 }
 
 type Fence = { marker: string; info: string }
@@ -184,7 +198,8 @@ function headingOf(line: string): Block | null {
   const level = n - ind
   if (level < 1 || level > 6 || (line[n] !== " " && line[n] !== "\t")) return null
   const text = withoutClosing(line.slice(n).trim())
-  return text === "" ? null : { t: "h", level, text }
+  // a heading of nothing seen would be empty room: it stays its line of text
+  return unseen(text) ? null : { t: "h", level, text }
 }
 
 /** The heading's text without its closing run of `#`: the run goes only when a space or
@@ -372,7 +387,7 @@ function continueItem(lines: string[], j: number, head: Marker, col: number, ite
     let k = j
     while (k < lines.length && isBlank(lines[k])) k++
     if (k === lines.length || !staysInList(lines[k], head, inner)) return j
-    for (; j < k; j++) item.push("")
+    for (; j < k; j++) item.push(lines[j].trim() === "" ? "" : lines[j])
     return k
   }
   const ind = indentOf(line)
@@ -407,6 +422,7 @@ function renderBlock(b: Block, key: number): ReactNode {
   if (b.t === "p") return <p key={key}>{withBreaks(b.lines)}</p>
   if (b.t === "h") return renderHeading(b.level, b.text, key)
   if (b.t === "table") return renderTable(b, key)
+  if (b.t === "blank") return <div key={key}>{running(b.text)}</div>
   if (!b.ordered) return <ul key={key}>{b.items.map((it, i) => <li key={i}>{renderBlocks(it)}</li>)}</ul>
   // each item keeps the number written for it (`1.` then `5.` reads 1 and 5)
   return <ol key={key}>{b.items.map((it, i) => <li key={i} value={b.nums[i]}>{renderBlocks(it)}</li>)}</ol>
@@ -426,7 +442,7 @@ function renderTable({ head, align, rows }: Table, key: number): ReactNode {
         <tbody>
           {rows.map((row, r) => (
             <tr key={r}>
-              {typeof row === "string" ? <td colSpan={head.length}>{row}</td> : (
+              {typeof row === "string" ? <td colSpan={head.length}>{running(row)}</td> : (
                 <>
                   {row.map((c, i) => <td key={i} className={cls(i)}>{inline(c, false)}</td>)}
                   {row.length < head.length && <td colSpan={head.length - row.length} />}
@@ -446,8 +462,8 @@ function renderTable({ head, align, rows }: Table, key: number): ReactNode {
 function renderCode(info: string, text: string, key: number): ReactNode {
   return (
     <pre key={key}>
-      {info && <span className="md__info">{gapped(info, (a, b) => info.slice(a, b))}{"\n"}</span>}
-      <code>{gapped(text, (a, b) => text.slice(a, b), `${text}\n`)}</code>
+      {info && <span className="md__info">{codeText(info)}{"\n"}</span>}
+      <code>{codeText(text, `${text}\n`)}</code>
     </pre>
   )
 }
@@ -509,7 +525,7 @@ function step(sc: Scan): boolean {
 }
 
 function flush(sc: Scan) {
-  if (sc.text) sc.out.push(sc.text)
+  if (sc.text) sc.out.push(<Fragment key={sc.out.length}>{running(sc.text)}</Fragment>)
   sc.text = ""
 }
 
@@ -567,7 +583,7 @@ function codeSpan(sc: Scan): boolean {
   }
   let body = sc.s.slice(sc.i + k, end - k)
   if (body.length > 2 && body.startsWith(" ") && body.endsWith(" ") && body.trim() !== "") body = body.slice(1, -1)
-  emit(sc, <code key={sc.out.length}>{body}</code>)
+  emit(sc, <code key={sc.out.length}>{running(body)}</code>)
   sc.i = end
   return true
 }
@@ -620,7 +636,8 @@ function bold(sc: Scan): boolean {
   if (!opens(sc.s, sc.i)) return false
   const close = sc.noBold ? -1 : boldEnd(sc, sc.i + 2)
   if (close < 0) sc.noBold = true
-  if (close <= sc.i + 2) return false
+  // bold of nothing seen stays its source: empty it would be room without a sign
+  if (close <= sc.i + 2 || unseen(sc.s.slice(sc.i + 2, close))) return false
   emit(sc, <strong key={sc.out.length}>{inline(sc.s.slice(sc.i + 2, close), true)}</strong>)
   sc.i = close + 2
   return true
@@ -693,7 +710,7 @@ function anchor(label: string, href: string, key: number): ReactNode {
   const shown = label.replace(INVISIBLE, "").trim()
   return (
     <Fragment key={key}>
-      <a href={href} title={href} rel="noopener noreferrer" target="_blank" className="md__label">{shown || href}</a>
+      <a href={href} title={href} rel="noopener noreferrer" target="_blank" className="md__label">{running(shown || href)}</a>
       {shown && <span className="md__target"> (<span className="md__url">{href}</span>)</span>}
     </Fragment>
   )

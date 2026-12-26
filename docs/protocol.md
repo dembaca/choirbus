@@ -410,7 +410,9 @@ character is a space, one for one, but the tab stays, and every other space char
 (U+00A0, U+1680, U+2000 to U+200A, U+202F, U+205F, U+3000) is a space too; line ends are
 LF. Control characters go before fences are looked for. Outside a block the text is as
 the record's; a line indented too far to open a block, which collapsed would open one,
-keeps four spaces. The ends of the whole text are trimmed. The result normalised again is
+keeps four spaces; indentation is kept only in
+top-level blocks (a block inside a list item is collapsed). The console shows a leading tab
+of a context or recommendation block as four spaces, the signed text keeps the tab. The ends of the whole text are trimmed. The result normalised again is
 the same, so a console hashes what it decoded.
 
 The record is not changed by this: it carries the block collapsed, so a console or host
