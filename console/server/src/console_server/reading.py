@@ -1,6 +1,7 @@
 """Whether a login's records arrive from the bus, as the page is told (RT-6.43 step 15, #1520)."""
 from __future__ import annotations
 
+import math
 import time
 from typing import Any
 
@@ -23,6 +24,31 @@ class Failing:
     @property
     def long(self) -> bool:
         return self._since is not None and time.monotonic() - self._since >= UNREAD_SEC
+
+
+class Pace:
+    """The waits before the connects that replace a connection given up (a send's flush got no PONG in time): none
+    for the first, then 1 s, doubling up to `cap`, so a slow server is not hammered; none again once `cap` passed
+    without one."""
+
+    def __init__(self, cap: float) -> None:
+        self._cap = cap
+        self._due = False
+        self._wait = 0.0
+        self._calm_at = -math.inf                # monotonic
+
+    def given_up(self) -> None:
+        self._due = True
+
+    def wait(self) -> float:
+        """Seconds to wait before the next connect; 0 after a connection that ended by itself."""
+        if not self._due:
+            return 0.0
+        self._due = False
+        now = time.monotonic()
+        self._wait = 0.0 if now >= self._calm_at else min(max(1.0, self._wait * 2), self._cap)
+        self._calm_at = now + self._wait + self._cap
+        return self._wait
 
 
 def _delivers(reader: Any) -> bool:
