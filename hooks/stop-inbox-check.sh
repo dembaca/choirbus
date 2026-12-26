@@ -271,7 +271,7 @@ go_idle() {
 # one `~channel post <root> by <author>` each, `; ` between, those not reminded
 # of yet (?unanswered=1). Reading marks nothing: the hook marks the posts it
 # blocks for (POST /v1/reminded, UNANSWERED_IDS), so each blocks once.
-LAST_MSG="" LAST_HEAD="" LAST_AT=0 SIGNED_OFF=0 RELEASE_NEWEST="" RELEASE_LINE="" RELEASE_OLDER=""
+LAST_MSG="" LAST_HEAD="" LAST_AT=0 BACK=false SIGNED_OFF=0 RELEASE_NEWEST="" RELEASE_LINE="" RELEASE_OLDER=""
 UNANSWERED="" UNANSWERED_N=0 UNANSWERED_IDS="[]"
 # CARD_REMINDER: the one reminder to announce while the card states no task (RT-6.14 step 1);
 # given once, marked by POST /v1/card/reminded.
@@ -289,6 +289,7 @@ my_last_post() {
   RELEASE_LINE="$(jq -r '.release.line // ""' <<<"$CB_BUS_BODY" 2>/dev/null | head -n1 | cut -c1-400)" || RELEASE_LINE=""
   RELEASE_OLDER="$(jq -r '.release.older // false' <<<"$CB_BUS_BODY" 2>/dev/null)" || RELEASE_OLDER=""
   CARD_REMINDER="$(jq -r '.card // ""' <<<"$CB_BUS_BODY" 2>/dev/null | head -n1 | cut -c1-600)" || CARD_REMINDER=""
+  BACK="$(jq -r '.back // false' <<<"$CB_BUS_BODY" 2>/dev/null)" || BACK=false
   LAST_AT="$(jq -r '.at // 0' <<<"$CB_BUS_BODY" 2>/dev/null)" || return 1
   LAST_MSG="$(jq -r '.message // ""' <<<"$CB_BUS_BODY" 2>/dev/null)" || return 1
   LAST_HEAD="${LAST_MSG#"$CB_CROWN"}"
@@ -453,12 +454,13 @@ fi
 # or two of the others, so in a project channel stay reachable for a while
 # before going fully idle. Needs a project channel and a reachable bus —
 # listening on a dead one would hold nothing; CB_LISTEN_SEC=0 turns it off. A
-# BYE ends the session's part in the coordination, so it skips the window.
+# BYE ends the session's part in the coordination, so it skips the window, except
+# one from before this server started (BACK: the session was resumed).
 # Started as a channel (RT-6.12) and confirmed by the agent,
 # the MCP server pushes messages into the session itself: nothing to listen for.
 if [[ -n "$LF" && "$LISTEN_SEC" -gt 0 && "$have_post" -eq 1 ]] && ! cb_channel_push &&
   [[ "$CB_BUS_PROJECT" == 1 ]] &&
-  ! [[ "$LAST_HEAD" =~ ^BYE([^A-Za-z]|$) ]]; then
+  { [[ "$BACK" == true ]] || ! [[ "$LAST_HEAD" =~ ^BYE([^A-Za-z]|$) ]]; }; then
   now="$(date +%s)"
   # A listener is already waiting in the background: let the turn end and keep
   # the 👂 status. Without this the hook would ask again on every stop.

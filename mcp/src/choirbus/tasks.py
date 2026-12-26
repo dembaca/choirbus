@@ -99,9 +99,20 @@ def mentions(message: str) -> list[str]:
     agents, not only the registrar's prefix, so a person's `@cb-…` or `@<readable name>` names an
     agent too (RT-6.6 step 5). Read as departed.mentioned does (no `a@agent-x.example`)."""
     out: list[str] = []
-    for m in _MENTION.findall(message or ""):
+    for m in _MENTION.findall(a2a.visible(message or "")):
         name = m.rstrip(".").lower()
         if name not in out and is_agent_name(name):
+            out.append(name)
+    return out
+
+
+def person_mentions(message: str) -> list[str]:
+    """The names a post @-mentions that are no agent's (`mentions` has those), each once, lower case: a
+    person's username as the chat writes it. ADR-045 point 6 reads by them whom a root addressed."""
+    out: list[str] = []
+    for m in _MENTION.findall(a2a.visible(message or "")):
+        name = m.rstrip(".").lower()
+        if name not in out and not is_agent_name(name):
             out.append(name)
     return out
 

@@ -11,6 +11,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // AliasMax is the longest an agent's readable name may be (#413): 32, the old
@@ -391,13 +392,14 @@ func (n aliasReads) lastPerSubject(ctx context.Context, filter string, each func
 // past its deadline skips the alias and still writes its record — the alias
 // is never a gate, and a reconnect burst cannot make the tail fail.
 func (s *Service) issueAliasAndAttest(ctx context.Context, at Attester, tr Trust,
-	agent, home, owner string, hello Hello, anchor string, now time.Time, exp int64,
+	agent, home string, id token.Identity, hello Hello, anchor string, now time.Time, exp int64,
 ) (Attestation, error) {
+	keyList := s.ownerKeyList(ctx, id.Subject, anchor) // before the lock, which every login waits for
 	readable := ""
 	select {
 	case s.aliasMu <- struct{}{}: // one scan-and-publish at a time
 		defer func() { <-s.aliasMu }()
-		readable = s.readableName(ctx, at, owner, hello.Project, agent)
+		readable = s.readableName(ctx, at, id.Owner, hello.Project, agent)
 	case <-time.After(aliasScanBudget):
 		// the lock is held longer than the alias's whole budget: no alias for
 		// this credential (ADR-018 says so), the record still written — on the
@@ -406,28 +408,30 @@ func (s *Service) issueAliasAndAttest(ctx context.Context, at Attester, tr Trust
 		// the request itself is done: the record write below fails with it,
 		// as any other login at its deadline does (never the alias's doing).
 	}
-	return s.attest(ctx, at, tr, agent, home, readable, s.homeOwner(ctx, home),
-		directory.Trusted{Anchor: anchor, Name: owner},
-		hello.Trusted, hello.TrustedCut, now.Unix(), exp)
+	facts := s.homeFacts(ctx, home)
+	return s.attest(ctx, at, tr, Attestation{Agent: agent, Home: home, Alias: readable,
+		HomeOwner: facts.Owner, HomePublic: facts.Public, OwnerKeyList: keyList,
+		Owner: directory.Trusted{Anchor: anchor, Name: id.Owner}, Iat: now.Unix(), Exp: exp},
+		hello.Trusted, hello.TrustedCut)
 }
 
-// HomeOwners gives a home's owner as an anchor (directory.Channels): the attestation states it
-// beside the home (ADR-030 part C), so a host reads who owns the home its crown is for.
-type HomeOwners interface {
-	HomeOwnerAnchor(ctx context.Context, home string) (string, error)
+// Homes gives a home's facts (directory.Channels): the attestation states them beside the home,
+// so a host reads who owns the home its crown is for (ADR-030 part C) and whether it is public.
+type Homes interface {
+	Home(ctx context.Context, home string) (directory.HomeFacts, error)
 }
 
-// homeOwner is the anchor of the granted home's owner, "" for none or when it cannot be read: a
-// login never fails over it (the record then states none, and a host that needs it follows nobody).
-func (s *Service) homeOwner(ctx context.Context, home string) string {
-	ho, ok := s.channels.(HomeOwners)
+// homeFacts are the granted home's facts, none for no home. A login never fails over them: the
+// record then states what could be read. A host that needs the owner and finds none follows
+// nobody; one that finds no home_public counts the home as public.
+func (s *Service) homeFacts(ctx context.Context, home string) directory.HomeFacts {
+	h, ok := s.channels.(Homes)
 	if !ok || home == "" {
-		return ""
+		return directory.HomeFacts{}
 	}
-	anchor, err := ho.HomeOwnerAnchor(ctx, home)
+	facts, err := h.Home(ctx, home)
 	if err != nil {
-		s.log.Warn("auth callout", "event", "home owner not read", "home", home, "reason", err.Error())
-		return ""
+		s.log.Warn("auth callout", "event", "home not read", "home", home, "reason", err.Error())
 	}
-	return anchor
+	return facts
 }
