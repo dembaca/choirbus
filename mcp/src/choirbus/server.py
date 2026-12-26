@@ -5202,7 +5202,7 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True, look: bo
         return unsure
     root = slim.root_of(item)
     event = getattr(item, "event", None)
-    await _view_before_judging([] if event is None else [event])
+    await _view_before_judging([] if event is None or look else [event])  # /v1/wake does not wait (#1577)
     # #618: the awaited taker too, for the window without a 👑; RT-6.53 step 6: a person's plain
     # post wakes the first agent of its author's circle, the holder only where none comes first.
     wake = _plain_wake(uid, event.post if event is not None else None)
