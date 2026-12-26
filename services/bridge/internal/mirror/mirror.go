@@ -423,6 +423,12 @@ func (m *Mirror) react(ctx context.Context, sender, ref, post, emoji string) err
 		}
 		return m.Store.SetOwnReaction(ctx, m.Home, ref, emoji, sender, true)
 	}
+	return m.countedReact(ctx, sender, ref, post, emoji)
+}
+
+// countedReact counts sender in the bridge bot's reaction, which the first one
+// counted sets.
+func (m *Mirror) countedReact(ctx context.Context, sender, ref, post, emoji string) error {
 	n, err := m.Store.Reaction(ctx, m.Home, ref, emoji, sender, true)
 	if err != nil {
 		return err
@@ -462,6 +468,12 @@ func (m *Mirror) unreact(ctx context.Context, sender, ref, post, emoji string) e
 			return err
 		}
 	}
+	return m.countedUnreact(ctx, sender, ref, post, emoji)
+}
+
+// countedUnreact takes sender out of the bridge bot's reaction, which goes with
+// the last one counted.
+func (m *Mirror) countedUnreact(ctx context.Context, sender, ref, post, emoji string) error {
 	n, err := m.Store.Reaction(ctx, m.Home, ref, emoji, sender, false)
 	if err != nil {
 		return err

@@ -1,8 +1,8 @@
 """RT-6.65 (#1524): answers to open asks are read back after a restart, whole or not at all.
 
 The pure evaluation (`backlog`), the hello's start, `lost` and `cuts`, the record's `cut`, the crash rule, the
-24 h, the signature on a pinned host, and, for a held foreign request (RT-6.63 step 7), the backlog read before
-the old ask is closed and asked anew. Three cases run against a real nats-server (CB_TEST_NATS=1)."""
+24 h and the signature on a pinned host; that an answer read back for the ask of a held foreign request releases
+nothing is in test_foreignslot (RT-6.63 step 7). Three cases run against a real nats-server (CB_TEST_NATS=1)."""
 
 from __future__ import annotations
 
@@ -26,10 +26,6 @@ from choirbus.natsbus import NatsBus, NatsSettings, PersonEvent, PersonMessage
 
 YES, NO = "+1", "-1"
 ASK = 40
-
-
-def ANY(who: str, emoji: str) -> bool:
-    return True
 
 
 def _r(seq: int, emoji: str = YES, kind: str = REACTION, anchor: str = "dembaca") -> Item:
@@ -74,7 +70,7 @@ def test_more_than_two_hundred_events_are_all_held_and_evaluated(tmp_path: Path)
     [(ch, keep, dropped)] = b.due(1001.0, ready=True)
     assert ch == "home" and len(keep) == 300 and dropped == []
     b.finish()
-    assert b.settled.is_set() and b.whole and b.take_answered("home", ASK, ANY) and not b.take_answered("home", ASK, ANY)
+    assert b.settled.is_set() and b.whole and {(i.target, i.answer) for i in keep} == {(ASK, True)}
 
 
 # --- whole or lapsed -----------------------------------------------------------------------------
@@ -100,7 +96,7 @@ def test_a_backlog_not_known_to_be_whole_lets_its_answers_lapse(tmp_path: Path,
     [(_ch, keep, dropped)] = b.due(1000.0 + backlog.SETTLE_SEC, ready=True)
     assert keep == [] and _seqs(dropped) == [ASK + 1]
     b.finish()
-    assert b.settled.is_set() and not b.whole and not b.take_answered("home", ASK, ANY)
+    assert b.settled.is_set() and not b.whole and not any(i.answer for i in keep)  # its answer lapsed
 
 
 def test_a_start_of_zero_is_never_whole(tmp_path: Path) -> None:
@@ -227,7 +223,7 @@ async def test_a_read_back_answer_from_someone_no_longer_trusted_approves_nothin
         await w.inbox.close()
 
 
-# --- a held foreign request: the backlog before a new ask (RT-6.63 step 7) --------------------------
+# --- a held foreign request: an answer read back releases nothing (RT-6.63 step 7, #1707) -----------
 
 def _held_request() -> foreignhold.Held:
     return foreignhold.Held(post="p1", root="", channel="home", kind="mention", source="person", who="erin",
@@ -235,23 +231,12 @@ def _held_request() -> foreignhold.Held:
                             by="an earlier process")
 
 
-@pytest.mark.parametrize("case", [
-    ("dembaca", "two", True),     # the owner's keycap: no new ask
-    ("bob", "two", False),        # another person's: the owner is asked anew
-    ("dembaca", YES, False),      # no answer of the server's ask
-    ("dembaca", "four", False),   # a keycap the ask does not offer
-])
-async def test_a_held_requests_old_ask_is_asked_anew_only_when_the_backlog_holds_no_answer(
-        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: tuple[str, str, bool]) -> None:
-    """Only the owner's valid answer counts (RT-6.63 step 7): `take_answered` hears who and what."""
-    who, emoji, answered = case
+async def test_a_held_requests_old_ask_is_asked_anew_whatever_the_backlog_holds(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """An ask an earlier process sent is closed and asked anew by the new one, also where a whole backlog holds the
+    owner's answer to it (RT-6.65, RT-6.63 step 7): only the process that sent an ask knows its slot."""
     cleared: list[str] = []
     asked: list[str] = []
-    b = Backlog(tmp_path / "m.json", {}, now=1000.0)
-    b.answered[("home", 40)] = [(who, emoji)]
-
-    async def backlog_answered(ask: str, counts: Any) -> bool:
-        return b.take_answered("home", 40, counts)
 
     async def close_ask(client: Any, held: Any) -> None:
         pass
@@ -264,22 +249,9 @@ async def test_a_held_requests_old_ask_is_asked_anew_only_when_the_backlog_holds
     monkeypatch.setattr(foreignhold, "clear_ask", lambda key, ask, **kw: cleared.append(ask) or True)
     monkeypatch.setattr(foreigngate, "close_ask", close_ask)
     monkeypatch.setattr(foreigngate.foreignsweep, "ask", ask)
-    client = SimpleNamespace(backlog_answered=backlog_answered)
-    g = foreigngate.Gate(inbox=SimpleNamespace(client=client, _bot_user_id="bot1"))
+    g = foreigngate.Gate(inbox=SimpleNamespace(client=SimpleNamespace(), _bot_user_id="bot1"))
     await g._ask_again(_held_request(), SimpleNamespace(), SimpleNamespace())
-    assert (cleared, asked) == (([], []) if answered else (["n1:home:40"], ["p1"]))
-
-
-async def test_the_port_waits_for_the_verdict_and_tells_an_answer_once(tmp_path: Path) -> None:
-    b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=time.time())
-    b.answered[("home", ASK)] = [("dembaca", "one")]
-    port = SimpleNamespace(_bus=SimpleNamespace(backlog=b))
-    waiting = asyncio.ensure_future(nats_port.NatsPort.backlog_answered(port, f"n1:home:{ASK}", ANY))  # type: ignore[arg-type]
-    await asyncio.sleep(0.05)
-    assert not waiting.done()  # no verdict yet: it waits
-    b.settled.set()
-    assert await waiting
-    assert not await nats_port.NatsPort.backlog_answered(port, f"n1:home:{ASK}", ANY)  # type: ignore[arg-type]
+    assert (cleared, asked) == (["n1:home:40"], ["p1"])
 
 
 # --- the record's `cut` and the hello --------------------------------------------------------------
@@ -324,6 +296,38 @@ async def test_every_login_gets_a_fresh_cuts_id_and_an_earlier_logins_record_mat
     assert _seqs(keep) == [ASK + 1]
     assert bus._backlog_task is not None
     bus._backlog_task.cancel()
+
+
+async def test_a_login_retried_after_the_people_consumer_was_made_anew_asks_for_the_same_start_with_a_new_cuts(
+        tmp_path: Path) -> None:
+    """RT-6.65 step 1 (#1524): the login service made the people consumer anew at a login that then failed, or the
+    connection fell after it; every later attempt until the backlog's verdict (`finish`) asks again for the same
+    people start and with a new `cuts` id; only after the verdict neither is sent."""
+    bus = NatsBus(NatsSettings(servers=("nats://127.0.0.1:1",), home="home"), FakeLogin(), "alice", lambda e: None)
+    bus.backlog = b = Backlog(tmp_path / "m.json", {"home": [ASK]})
+    start = {"@hu.home": (ASK - 1, 0)}
+    seen: list[str] = []
+    try:
+        seen.append(bus._backlog_cuts())  # the first login: the service makes the people consumer anew ...
+        assert bus._backlog_since() == start
+        b.logged_in(time.time())
+        b.add("home", _r(ASK + 1), pending=3)  # ... it began to deliver, then the connection fell
+        bus._stood = True
+        for _attempt in range(3):  # logins that fail: no logged_in, no verdict in between
+            seen.append(bus._backlog_cuts())
+            assert bus._backlog_since() == start
+        assert all(natsbus.CUTS_ID_RE.fullmatch(c) for c in seen) and len(set(seen)) == len(seen)
+        b.logged_in(time.time())  # the last one succeeds: a login alone is no verdict
+        assert b.cuts_id == seen[-1] and bus._backlog_since() == start
+        b.add("home", _r(ASK + 1), pending=0)  # the consumer made anew delivers the backlog again
+        b.cut = (seen[-1], frozenset())
+        [(_ch, keep, _d)] = b.due(time.time(), ready=True)
+        assert _seqs(keep) == [ASK + 1]
+        b.finish()
+        assert b.settled.is_set() and bus._backlog_since() == {} and bus._backlog_cuts() == ""
+    finally:
+        if bus._backlog_task is not None:
+            bus._backlog_task.cancel()
 
 
 # --- against a real nats-server ---------------------------------------------------------------------
@@ -404,8 +408,7 @@ async def test_a_backlog_that_comes_before_the_channel_record_is_held_not_droppe
     assert people == [] and not bus.backlog.settled.is_set()
     await _publish_record(rig, bus, bus.backlog.cuts_id)
     await until(lambda: len(people) == 1, timeout=5, what="the held answer")
-    assert people[0].stream_seq == yes and people[0].replayed and bus.backlog.whole
-    assert bus.backlog.take_answered("home", ask, ANY)
+    assert people[0].stream_seq == yes and people[0].replayed and bus.backlog.whole  # the answer handed on
 
 
 
@@ -577,7 +580,7 @@ def test_a_yes_withdrawn_after_the_login_is_no_answer(tmp_path: Path) -> None:
     [(_ch, keep, dropped)] = b.due(1005.0, ready=True)
     assert _seqs(keep) == [61] and _seqs(dropped) == [45, 60]
     b.finish()
-    assert not b.take_answered("home", ASK, ANY)
+    assert not any(i.answer for i in keep)  # no answer handed on
 
 
 def test_a_new_streams_new_posts_below_the_start_arrive(tmp_path: Path) -> None:
@@ -624,7 +627,7 @@ def test_a_quick_restart_hands_on_nothing_the_previous_process_handled(tmp_path:
     [(_ch, keep, dropped)] = b.due(1001.0 if whole else 1000.5 + backlog.SETTLE_SEC, ready=True)
     assert _seqs(keep) == [ASK + 5] and _seqs(dropped) == [ASK + 3, ASK + 4]
     b.finish()
-    assert not b.take_answered("home", ASK, ANY)
+    assert not any(i.answer for i in keep)  # the yes 43 the previous process handled: not handed on again
 
 
 # --- the fourth review of #1553 -----------------------------------------------------------------------
@@ -648,6 +651,7 @@ def test_a_backlog_is_whole_only_where_each_logins_consumer_begins_at_number_1(t
         d = _delivery(ASK + 1 + n, "reaction")
         assert bus._backlog_holds(d._replace(ack=natsbus.Ack(ASK + 1 + n, cseq, now - 99, 0)))
     b.cut = (b.cuts_id, frozenset())
-    assert len(b.due(now + backlog.SETTLE_SEC, ready=True)) == 1
+    [(_ch, keep, _dropped)] = b.due(now + backlog.SETTLE_SEC, ready=True)
     b.finish()
-    assert b.whole == whole and b.take_answered("home", ASK, ANY) == whole
+    read_back = [i for i in keep if i.answer and not i.live]  # what came live after a later login goes on anyway
+    assert b.whole == whole and _seqs(read_back) == ([ASK + 1] if whole else [])

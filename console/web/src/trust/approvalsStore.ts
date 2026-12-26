@@ -21,7 +21,7 @@ export interface SavedApprovals {
 
 /** The homes known to lack the newest record at `now` (seconds): those still running an earlier one, and
  * those a send failed for while this one runs. */
-export function lacking(s: SavedApprovals, now: number): string[] {
+export function lacking(s: Pick<SavedApprovals, "old" | "until" | "failed">, now: number): string[] {
   const behind = Object.entries(s.old).filter(([, until]) => until > now).map(([home]) => home)
   return [...new Set([...(now < s.until ? s.failed : []), ...behind])].sort()
 }

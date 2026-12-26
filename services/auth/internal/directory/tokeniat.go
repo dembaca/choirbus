@@ -3,7 +3,24 @@ package directory
 import (
 	"context"
 	"errors"
+	"fmt"
 )
+
+// ErrFailed marks an error of the directory that reaches the login callout as
+// it is, without the callout's own token.ErrDirectory: the guard of the
+// account record (Anchors.NewestToken, Anchors.TokenApprover), which the
+// identity record reads after the credential is built. The login service's
+// metrics count both as the reason `directory` (ADR-044 point 1). The
+// directory's own error stays inside for errors.Is.
+var ErrFailed = errors.New("directory: not read or written")
+
+// failed wraps a directory error in ErrFailed; nil stays nil.
+func failed(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", ErrFailed, err)
+}
 
 // tokenIatPrefix keys, per identity (by `sub`), the issue time of the newest
 // Keycloak token whose account record the login service wrote (RT-6.42,
@@ -68,7 +85,8 @@ func (s *Store) NewestToken(ctx context.Context, sub string, iat int64, approver
 // NewestToken makes Anchors the callout's guard of the account record
 // (callout.TokenGuard).
 func (a Anchors) NewestToken(ctx context.Context, sub string, iat int64, approver bool) (bool, error) {
-	return a.Store.NewestToken(ctx, sub, iat, approver)
+	ok, err := a.Store.NewestToken(ctx, sub, iat, approver)
+	return ok, failed(err)
 }
 
 // TokenApprover is the approver flag kept with the newest token of the
@@ -85,5 +103,6 @@ func (s *Store) TokenApprover(ctx context.Context, sub string) (bool, error) {
 
 // TokenApprover makes Anchors the callout's guard (callout.TokenGuard).
 func (a Anchors) TokenApprover(ctx context.Context, sub string) (bool, error) {
-	return a.Store.TokenApprover(ctx, sub)
+	ok, err := a.Store.TokenApprover(ctx, sub)
+	return ok, failed(err)
 }

@@ -249,8 +249,8 @@ func (s *sources) failed(host string, now time.Time) {
 }
 
 // The send-only credential's limit per person (ADR-024 amendment 2026-12-13): a non-operator's
-// console login is the console's server connecting for one send, so a person's sends are
-// callout requests of the gateway's one source. The source's bucket cannot tell them apart
+// console login is the console's server connecting for the sends of one signature (#1603), so a
+// person's connects are callout requests of the gateway's one source. The source's bucket cannot tell them apart
 // (it runs before the token is known), so after the token check each person has a small
 // bucket of their own for **credentials** (each lasts SendCredentialLife, so the bucket also
 // bounds how long a person can publish), and one person cannot use up the gateway's
@@ -259,7 +259,7 @@ const (
 	// DefaultSendRate is 12 credentials a minute and DefaultSendBurst the most at once.
 	DefaultSendRate  = 12.0 / 60.0
 	DefaultSendBurst = 6
-	// SendCredentialLife is how long a send-only credential lasts: one send's connection, not
+	// SendCredentialLife is how long a send-only credential lasts: one signature's connection, not
 	// the 10 minutes of the login window (the credential ends with the window if that is sooner).
 	SendCredentialLife = 60 * time.Second
 )

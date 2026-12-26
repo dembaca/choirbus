@@ -398,14 +398,15 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
       onPick={noop} onSend={noop} onCancel={noop} />)).not.toContain(">Send<")
   })
 
-  it("a send under way disables every button and ignores a pick or a Cancel", () => {
+  it("a send under way shows Sending… in place of the buttons and ignores a pick or a Cancel", () => {
     const busy = answerStep(answerStep(ANSWER_START, { type: "pick", at: 0 }), { type: "sending" })
     expect(busy.busy).toBe(true)
     expect(answerStep(busy, { type: "pick", at: 1 })).toBe(busy)
     expect(answerStep(busy, { type: "cancel" })).toBe(busy)
     const html = renderToStaticMarkup(<AnswerView answers={["go", "no-go"]} state={busy}
       onPick={noop} onSend={noop} onCancel={noop} />)
-    expect(html.match(/<button[^>]* disabled/g)).toHaveLength(4)   // two answers, Send, Cancel
+    expect(html).not.toContain("<button")   // #1598: the buttons give way
+    expect(html).toContain('role="status" tabindex="-1"><p class="small muted">Sending…</p>')
     const sent = answerStep(busy, { type: "done", outcome: { kind: "sent" } })
     expect(answerStep(sent, { type: "pick", at: 1 })).toBe(sent)     // one went out: no second pick
   })
@@ -460,6 +461,20 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
       fresh={0} onThread={noop} login={login} />)
     expect(elsewhere).not.toContain("Log in again")
     expect(elsewhere).toContain("Disabled:")
+  })
+
+  it("every group of answer buttons looks disabled while an answer is sent, the primary one too (#1568)", () => {
+    const at = (rule: string): number => css.indexOf(`\n${rule} {`)
+    for (const group of [".asks__foreign-buttons", ".asks__confirm"]) {
+      const rule = css.slice(at(`${group} button:disabled`)).split("}")[0]
+      expect(at(`${group} button:disabled`)).toBeGreaterThan(at(`${group} button`)) // the plain rule sets the hand cursor
+      expect(rule).toContain("opacity: .55")
+      expect(rule).toContain("cursor: not-allowed")
+    }
+    // it stands beside the disabled rule and must not take the look back
+    const yes = css.slice(at(".asks__foreign-buttons .asks__foreign-yes")).split("}")[0]
+    expect(yes).toContain("--accent")
+    expect(yes).not.toMatch(/opacity|cursor/)
   })
 
   it("the panel is prominent: an inverse button and a marked edge", () => {

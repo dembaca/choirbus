@@ -383,8 +383,9 @@ func (h *handler) outsideRule(ctx context.Context, id token.Identity) (string, e
 // boundName is who holds the person's chat name in the account index, after the
 // enrolment a member the directory does not know yet is owed (RT-6.50 step 1): when the
 // identity is unknown, or known but the index holds no name for it (an enrolment that
-// stopped half way, the brake or the directory down, left it so), Enrol runs, which is
-// idempotent. why is set when the enrolment refuses.
+// stopped half way, the brake or the directory down, left it so), or holds it for this
+// `sub` but not yet in the record (a sign-in of theirs is writing it now, #1537, or
+// stopped there), Enrol runs, which is idempotent. why is set when the enrolment refuses.
 func (h *handler) boundName(ctx context.Context, id token.Identity) (sub string, state directory.NameState, why string, err error) {
 	_, _, known, err := h.store.Identity(ctx, id.Subject)
 	if err != nil {
@@ -396,7 +397,8 @@ func (h *handler) boundName(ctx context.Context, id token.Identity) (sub string,
 		}
 	}
 	sub, state, err = h.store.ResolveName(ctx, "mattermost", id.Owner)
-	if err == nil && state == directory.NameUnknown && known && h.cfg.Enrol != nil {
+	unfinished := state == directory.NameUnknown || state == directory.NameMoving && sub == id.Subject
+	if err == nil && unfinished && known && h.cfg.Enrol != nil {
 		if why, err = h.enrol(ctx, id); why != "" || err != nil {
 			return "", 0, why, err
 		}

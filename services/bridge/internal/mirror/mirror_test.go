@@ -59,6 +59,7 @@ type fakeStore struct {
 	posts     map[uint64]Post
 	reactions map[string]int // a bit set of senders per post/emoji
 	own       map[string]bool
+	senders   map[string]int // senderBit
 }
 
 func (f *fakeStore) OwnReaction(_ context.Context, home, seq, emoji, sender string) (bool, error) {
@@ -109,11 +110,15 @@ func (f *fakeStore) Reaction(_ context.Context, home, seq, emoji, sender string,
 	return bits.OnesCount(uint(set)), nil
 }
 
+// senderBit gives each sender a bit of its own.
 func (f *fakeStore) senderBit(sender string) int {
-	if sender == "agent-c" {
-		return 1
+	if f.senders == nil {
+		f.senders = map[string]int{}
 	}
-	return 0
+	if _, ok := f.senders[sender]; !ok {
+		f.senders[sender] = len(f.senders)
+	}
+	return f.senders[sender]
 }
 
 func newMirror(t *testing.T) (*Mirror, *fakeSink, *fakeStore) {

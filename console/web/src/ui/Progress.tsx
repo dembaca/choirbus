@@ -5,6 +5,7 @@ import { since } from "../clock"
 import type { Prefs } from "../prefs"
 import { SCOPE_LABEL } from "./AgentList"
 import { AskLink } from "./AskLink"
+import { answerShown, stopped, useReading, type Read } from "./BusReading"
 import { aliasText } from "./agents"
 import "./Progress.css"
 
@@ -172,17 +173,20 @@ function stamp(at: number): string {
   return new Date(at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
 }
 
+const goalsIn = (answer: GoalsAnswer | null): number => answer?.groups.reduce((n, g) => n + g.goals.length, 0) ?? 0
+
 /** The goals answer, read again every 30 s, and the time of its reading. */
 function useGoals(api: ConsoleApi, prefs: Prefs, onFail: (what: string, error: unknown) => void,
   initial: GoalsAnswer | null): { answer: GoalsAnswer | null; now: number } {
-  const [answer, setAnswer] = useState<GoalsAnswer | null>(initial)
+  const reading = useReading()
+  const [got, setGot] = useState<Read<GoalsAnswer>>({ answer: initial, under: reading })
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     let gone = false
     const load = async () => {
       try {
-        const got = await api.goals(prefs.goalsBy, prefs.scope)
-        if (!gone) { setAnswer(got); setNow(Date.now()) }
+        const answer = await api.goals(prefs.goalsBy, prefs.scope)
+        if (!gone) { setGot({ answer, under: reading }); setNow(Date.now()) }
       } catch (error: unknown) {
         if (!gone) onFail("goals", error)
       }
@@ -191,8 +195,8 @@ function useGoals(api: ConsoleApi, prefs: Prefs, onFail: (what: string, error: u
     // a record comes with the hourly check or when a step changes: every 30 s is enough
     const timer = setInterval(load, 30_000)
     return () => { gone = true; clearInterval(timer) }
-  }, [api, onFail, prefs.goalsBy, prefs.scope])
-  return { answer, now }
+  }, [api, onFail, prefs.goalsBy, prefs.scope, reading])
+  return { answer: answerShown(got, goalsIn(got.answer) > 0, reading), now }
 }
 
 export function Progress({ api, prefs, onPrefs, onFail, initial = null }: {
@@ -207,7 +211,7 @@ export function Progress({ api, prefs, onPrefs, onFail, initial = null }: {
   const fold = (key: string, folded: boolean) => onPrefs({ goalsFolded: { ...prefs.goalsFolded, [key]: folded } })
   const foldSection = (key: string, folded: boolean) =>
     onPrefs({ goalSections: { ...prefs.goalSections, [key]: folded } })
-  const shown = answer ? answer.groups.reduce((n, g) => n + g.goals.length, 0) : 0
+  const shown = goalsIn(answer)
   return (
     <>
       <div className="page-head">
@@ -271,7 +275,8 @@ function ProgressControls({ prefs, onPrefs, answer }: {
 
 /** "Reading the goals…" before the first answer, why the page is empty after it. */
 function Emptiness({ answer, shown, scope }: { answer: GoalsAnswer | null; shown: number; scope: Scope }) {
-  if (answer === null) return <p className="goal-empty">Reading the goals…</p>
+  const reading = useReading()
+  if (answer === null) return stopped(reading) ? null : <p className="goal-empty">Reading the goals…</p>
   if (shown > 0) return null
   return (
     <p className="goal-empty" role="status">

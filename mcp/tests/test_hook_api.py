@@ -231,7 +231,7 @@ async def test_last_post_from_the_file_else_the_channel(api):
     (d / f"last-{UID}.env").write_text("CHANNEL=c\nID=z\nAT=5000\nMSG=BYE · gone\n")
     client.calls.clear()
     assert (await h.get("/v1/last-post")).json() == {"at": 5000, "message": "BYE · gone",
-                                                     "signed_off": True}
+                                                     "signed_off": True, "back": True}
     assert client.calls == []
     (d / f"last-{UID}.env").unlink()
     client.posts = [post("a", "hi")]

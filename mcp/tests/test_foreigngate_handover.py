@@ -461,7 +461,7 @@ def test_in_doubt_a_known_record_holds_back_with_no_ask_for_at_most_the_wait(mon
     _no_home(monkeypatch)                                                    # a disconnect
     got = asyncio.run(foreignrecord.current(NOW + 120))
     assert got.wait and got.home == HOME
-    monkeypatch.setattr(foreignrecord, "_doubt_since", time.monotonic() - foreignrecord.WAIT_SEC - 1, raising=False)
+    monkeypatch.setattr(foreignrecord._doubt, "waited", lambda: foreignrecord.WAIT_SEC + 1)
     got = asyncio.run(foreignrecord.current(NOW + 120))
     assert not got.wait and got.level == foreignrecord.AS_TODAY
 
@@ -478,7 +478,7 @@ def test_in_doubt_a_checked_nobody_keeps_counting(monkeypatch: pytest.MonkeyPatc
     _setting("nobody", ())
     assert asyncio.run(foreignrecord.current(NOW + 120)).level == "nobody"
     _no_home(monkeypatch)
-    monkeypatch.setattr(foreignrecord, "_doubt_since", time.monotonic() - foreignrecord.WAIT_SEC - 1, raising=False)
+    monkeypatch.setattr(foreignrecord._doubt, "waited", lambda: foreignrecord.WAIT_SEC + 1)
     got = asyncio.run(foreignrecord.current(NOW + 120))
     assert got.level == "nobody" and got.home == HOME
 

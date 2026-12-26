@@ -156,6 +156,9 @@ CROWN_CUT = ("the bridge's crown record of ~{home} lists only the first {max} ca
              "them with an owner, and the home's rule needs the rest: no holder")
 CROWN_OWNER_DIFFERS = ("the owner of {name} as this session reads it is not the one the bridge's "
                        "crown record of ~{home} names: no holder")
+CROWN_RECORD_OUTLIVED = ("the record of {name} has expired on this server and their presence is newer, so "
+                        "a newer record did not arrive: it heals with their next login, usually in under "
+                        "15 minutes; no holder of ~{home} until then")
 CROWN_NOT_SYNCED = ("this session's bus is not synced ({why}): the crown of ~{home} is not judged "
                     "here, no holder")
 CROWN_CACHE_SEC = 30  # a crown record read is kept at most this long; it lives 120 s
@@ -456,8 +459,16 @@ async def _record_holder(client: ChatPort, m: Mandate,
     for c in record.candidates[:order.index(name) + 1] if names else ():
         agent = await owners.known(client, c.name)
         if agent is not None and (bool(agent.owner) != bool(c.owner) or (agent.by_anchor and agent.owner != c.owner)):
-            return "", CROWN_OWNER_DIFFERS.format(name=c.name, home=m.home), None
+            return "", _differs_why(client, c.name).format(name=c.name, home=m.home), None
     return name, "", circles[name].owner
+
+
+def _differs_why(client: ChatPort, name: str) -> str:
+    """The text of an owner that differs: the plain one where the port says `name`'s record here
+    is outlived (#1615); a port without the word keeps the general one."""
+    fn = getattr(client, "record_outlived", None)
+    outlived = fn is not None and fn(name)
+    return CROWN_RECORD_OUTLIVED if outlived else CROWN_OWNER_DIFFERS
 
 
 async def _crown(client: ChatPort, m: Mandate, now: float) -> tuple[attest.CrownRecord | None, str]:

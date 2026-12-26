@@ -9,6 +9,7 @@ import { httpApi } from "./api/http"
 import { mockApi } from "./api/mock"
 import type { ConsoleApi } from "./api/types"
 import { applyStoredTheme } from "./theme"
+import { announceFreshLogin } from "./ui/freshLogin"
 
 applyStoredTheme()  // before the first render: no flash of the other theme
 
@@ -22,8 +23,11 @@ const api: ConsoleApi = base || import.meta.env.PROD
   ? httpApi(base ?? "/")
   : mockApi()
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <App api={api} initialMe={null} />
-  </StrictMode>,
-)
+// A pop-up that the Manage page opened for a fresh login tells that page and does not start (#1594).
+if (!announceFreshLogin()) {
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+      <App api={api} initialMe={null} />
+    </StrictMode>,
+  )
+}

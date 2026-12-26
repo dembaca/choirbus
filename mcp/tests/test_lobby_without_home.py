@@ -93,9 +93,18 @@ def _stand_ins(monkeypatch: pytest.MonkeyPatch, chat: Any) -> list[str]:
     return seen
 
 
-async def _judged(monkeypatch: pytest.MonkeyPatch, away: bool, where: str, guest: str = "") -> dict[str, Any]:
+@pytest.fixture
+def at_ms() -> int:
+    """The time of a test's posts, taken once: two reads that are compared carry the same one.
+    Now, not a fixed date: the rules that go by a post's age (a day) see a new post."""
+    return int(time.time() * 1000)
+
+
+async def _judged(monkeypatch: pytest.MonkeyPatch, away: bool, where: str, guest: str = "", *,
+                  at_ms: int) -> dict[str, Any]:
     """Each post in `where` as the agent gets it: the event's items, and whether it wakes it as
-    the home's crown holder (_stand_ins). `guest`: a session with that guest channel and no lobby."""
+    the home's crown holder (_stand_ins). `guest`: a session with that guest channel and no lobby.
+    `at_ms`: the posts' time, the test's one (the fixture): an item carries it to the minute."""
     chat = Chat(away)
     if guest:
         chat.channel_name, chat.guests = "", {guest}
@@ -105,7 +114,7 @@ async def _judged(monkeypatch: pytest.MonkeyPatch, away: bool, where: str, guest
     for n, (what, user, message, props) in enumerate(LOBBY_POSTS):
         events = await _queued(chat, post_of({
             "id": f"{n:026d}", "user_id": user, "channel_id": where, "root_id": "", "message": message,
-            "create_at": int(time.time() * 1000), "props": props}))
+            "create_at": at_ms, "props": props}))
         items = [{k: v for k, v in i.items() if k != "at"} | {channel.CHANNEL_ID: where}
                  for i in await server._event_items(events)]
         out[what] = {"items": items, "lobby": [e.lobby for e in events], "gated": [e.gated for e in events],
@@ -124,12 +133,13 @@ async def _queued(chat: Any, post: Any) -> list[Any]:
     return [inbox._queue.get_nowait() for _ in range(inbox._queue.qsize())]
 
 
-async def test_in_the_lobby_nothing_counts_more_while_the_home_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_in_the_lobby_nothing_counts_more_while_the_home_is_missing(monkeypatch: pytest.MonkeyPatch,
+                                                                           at_ms: int) -> None:
     """The same posts in the lobby, with the home and without it: the same items, marks and wakes.
     Neither a mandate nor a follow is asked about one, and no plain post wakes the crown."""
     monkeypatch.setenv("CB_TRUSTED_HUMANS", "dembaca")
-    there = await _judged(monkeypatch, False, LOBBY_ID)
-    away = await _judged(monkeypatch, True, LOBBY_ID)
+    there = await _judged(monkeypatch, False, LOBBY_ID, at_ms=at_ms)
+    away = await _judged(monkeypatch, True, LOBBY_ID, at_ms=at_ms)
     assert away == there
     assert away["judged"] == []
     for what, got in away.items():
@@ -142,17 +152,31 @@ async def test_in_the_lobby_nothing_counts_more_while_the_home_is_missing(monkey
     assert away["another owner's TASK naming me"]["items"][0]["foreign"]
     assert away["a stranger naming me"]["items"] == [] or away["a stranger naming me"]["gated"][0]
     # the comparison sees a difference where there is one: the same posts in the home are the home's
-    home = await _judged(monkeypatch, False, WORK)
+    home = await _judged(monkeypatch, False, WORK, at_ms=at_ms)
     assert home["judged"] and home != there
 
 
-async def test_in_a_guest_channel_nothing_counts_more_without_home_and_lobby(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_in_a_guest_channel_nothing_counts_more_without_home_and_lobby(monkeypatch: pytest.MonkeyPatch,
+                                                                              at_ms: int) -> None:
     """The same with a guest channel and no lobby configured (#1326)."""
     monkeypatch.setenv("CB_TRUSTED_HUMANS", "dembaca")
     guest = "g" * 26
-    there = await _judged(monkeypatch, False, guest, guest)
-    assert await _judged(monkeypatch, True, guest, guest) == there
-    assert await _judged(monkeypatch, False, WORK, guest) != there  # the home's posts do count more
+    there = await _judged(monkeypatch, False, guest, guest, at_ms=at_ms)
+    assert await _judged(monkeypatch, True, guest, guest, at_ms=at_ms) == there
+    assert await _judged(monkeypatch, False, WORK, guest, at_ms=at_ms) != there  # the home's posts do count more
+
+
+async def test_a_minute_change_between_the_two_reads_changes_nothing(monkeypatch: pytest.MonkeyPatch,
+                                                                    at_ms: int) -> None:
+    """The comparisons above read the same posts twice. An item carries its post's time to the
+    minute (`post.at`), so both reads take the test's one time: the clock passing a minute
+    between them (here by 61 s) makes no difference."""
+    monkeypatch.setenv("CB_TRUSTED_HUMANS", "dembaca")
+    clock = [time.time()]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    there = await _judged(monkeypatch, False, LOBBY_ID, at_ms=at_ms)
+    clock[0] += 61
+    assert await _judged(monkeypatch, True, LOBBY_ID, at_ms=at_ms) == there
 
 
 SWITCHES = ("ask-mode coordinator", "`ask-mode coordinator`", "mandate: \U0001F451 of ~hub")

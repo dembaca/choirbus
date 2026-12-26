@@ -59,7 +59,7 @@ def _approval(w: World, **kw: Any) -> tuple[str, bytes]:
 
 
 async def _send(w: World, choice: str, card: str, proof: bytes = b"", seq: int = 900) -> None:
-    await w.port._on_console_answer(AnswerEvent("home", OWNER, seq, time.time(), ConsoleAnswer(SEQ, choice, card, proof)))
+    await w.port._on_console_answer(AnswerEvent("home", OWNER, seq, w.when(), ConsoleAnswer(SEQ, choice, card, proof)))
 
 
 def test_the_decoder_takes_a_proof_up_to_8_kib_and_nothing_else_over_1_kib() -> None:
@@ -250,7 +250,7 @@ class _Nonces:
     def __init__(self) -> None:
         self.spent: list[str] = []
 
-    def claim(self, nonce: str, exp: int, now: int) -> bool:
+    def claim(self, nonce: str, exp: int, now: int, **_kw: Any) -> bool:
         if nonce in self.spent:
             return False
         self.spent.append(nonce)
@@ -273,7 +273,7 @@ def _signing(w: World, monkeypatch: pytest.MonkeyPatch) -> _Nonces:
     passes approvals.verify; the nonces are kept in memory."""
     nonces = _Nonces()
     monkeypatch.setattr(w.port, "_verify_proof",
-                        lambda ask, got, anchor, card: ("", (got.proof.decode(), 2_000_000_000)))
+                        lambda ask, got, anchor, card, bound=None: ("", (got.proof.decode(), 2_000_000_000)))
     monkeypatch.setattr(w.port, "_nonces", nonces)
     return nonces
 

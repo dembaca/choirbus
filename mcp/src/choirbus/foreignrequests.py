@@ -75,7 +75,8 @@ def judge(setting: Setting, sender: Sender, owner: str, *, public: bool = False,
     """Which verdict `setting` gives a post of `sender` to an agent of `owner` (this host's owner's anchor, ""
     when it cannot be read), ADR-045 points 1 and 6: the first of RULES that speaks. `public`: the home is
     public, where "Home members" reads as "People I approve". `owner_waits`: the owner is not read because this
-    agent's attestation is not read now, while a record is known (not because it names another owner)."""
+    agent's attestation or the owner's key list is not read now, while a record is known (not because it names
+    another owner)."""
     if sender.anchor == UNBOUND:
         return Verdict(REFUSE, "an account bound to nobody")
     case = _Case(setting, replace(sender, anchor=anchor(sender.anchor)), anchor(owner), public, owner_waits)
@@ -87,7 +88,7 @@ def _outside(c: _Case) -> Verdict | None:
 
 
 def _no_owner(c: _Case) -> Verdict | None:
-    """No owner read: held and judged again while the attestation is not read and a record is known, else as
+    """No owner read: held and judged again while the attestation or key list is not read and a record is known, else as
     today (an attestation that names another owner than the pinned one; no record)."""
     if c.owner:
         return None

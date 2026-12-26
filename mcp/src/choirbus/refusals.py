@@ -9,6 +9,7 @@ result. While the `copy` op is asked about a post its report is held."""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import re
 from collections.abc import Callable, Iterable, Mapping
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from . import session_file
+from .model import Post
 
 log = logging.getLogger(__name__)
 
@@ -92,6 +94,11 @@ def render(lines: Iterable[str]) -> str:
     more = len(all_lines) - MAX_LINES
     rest = [f"And {more} more refused posts, not listed."] if more > 0 else []
     return "\n".join(all_lines[:MAX_LINES] + rest)
+
+
+def reworded(post: Post, lines: Iterable[str]) -> Post:
+    """The mirror_refused event's post with its text from its lines (RT-6.47 step 13)."""
+    return dataclasses.replace(post, message=render(lines))
 
 
 class Reports:

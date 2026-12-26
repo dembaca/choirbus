@@ -9,6 +9,7 @@ import inspect
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import signal
@@ -40,7 +41,7 @@ from . import (
     refusals,
 )
 from .a2a import attachment_props, props_view, with_debug
-from .buserror import BusError
+from .buserror import BusError, BusRuntimeError
 from .compose import BusClient
 from .homes import guest_ids
 from .ids import NATS_POST, InvalidId, dm_seq, mm_id, mm_name, post_id_arg
@@ -408,13 +409,15 @@ async def _bus_up(client: BusClient, timeout: float = ARRIVAL_WAIT_SEC) -> bool:
 
 
 async def _arrival(client: BusClient) -> None:
-    """Once the bus is up: `joined as guest` in each guest channel, then, once per process, the
-    auto-HELLO's wait. Never raises."""
+    """Once the bus is up: the note of a return (RT-6.59 step 4), `joined as guest` in each guest
+    channel, then, once per process, the auto-HELLO's wait. Never raises."""
     global _auto_hello_done
     try:
-        if not await _bus_up(client):
+        # a return is told whenever the bus comes up, however late; a first start waits its time
+        if not await _bus_up(client, math.inf if _return_untold else ARRIVAL_WAIT_SEC):
             log.info("arrival: the bus did not come up")
             return
+        _tell_return()
         home = client.work_channel_name
         told = await arrival.guests_joined(client, home)
         if told:
@@ -1092,6 +1095,7 @@ def _inbox_queued() -> list[unread.Pending]:
 
 
 hookapi.queued = _inbox_queued
+hookapi.back_waits = lambda: _inbox is not None and _inbox.waits(a2a.SESSION_BACK)
 
 
 async def _wake_connect() -> None:
@@ -1208,7 +1212,7 @@ async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
     untrusted -= set(follows)
     marks = await mandate.task_marks(client, posts, untrusted) if home else {}
     return tasks.build(posts, names, untrusted=untrusted, coordinators=coordinators,
-                       mandated=marks, followed=follows)
+                       mandated=marks, followed=follows, bots=await lease.bot_agents(client, posts))
 
 
 async def _followed_roots(client: ChatPort, roots: list[Post], untrusted: set[str], home: bool) -> dict[str, str]:
@@ -1582,7 +1586,8 @@ async def session_start(
     if compose.has_nats_side(client):
         identity.settle(client)
         return _out("session_start", {"registered": False, "no_bot": identity.NO_BOT_STATE,
-                                      **_hook_warning()})
+                                      **_joined_warning(_hook_warning().get("warning", ""),
+                                                        *hookapi.standing_notes())})
     return _out("session_start", {"registered": False, "refused": NO_REGISTRATION, **_hook_warning()})
 
 
@@ -1595,10 +1600,6 @@ NO_REGISTRATION = ("no Mattermost bot registers since 0.118.0 (ADR-032): a sessi
 @tool()
 async def session_end(name: str = "") -> str:
     """Close the inbox and leave the bus: bus and heartbeat stop, /choirbus:join returns (RT-6.59)."""
-    global _inbox
-    if _inbox is not None:
-        await _inbox.close()
-        _inbox = None
     await _leave_bus()
     return _out("session_end", {"ok": True, "ended": ""})
 
@@ -1648,12 +1649,75 @@ def _leave_or_join() -> asyncio.Lock:
     return _leave_lock
 
 
+async def _close_inbox() -> None:
+    """RT-6.59 step 2: the read under way ends (WebSocketInbox.close). Before the bus stops, so that the port
+    keeps a person's post that comes in meanwhile for the inbox of the join. Dropped after the close, whatever
+    becomes of it: a push under way still moves the read mark of this inbox, else the join brings its post again."""
+    global _inbox
+    if _inbox is None:
+        return
+    try:
+        await _inbox.close()
+    except Exception as exc:  # noqa: BLE001 — leaving never fails the sign-off
+        log.info("leave: closing the inbox failed: %s", type(exc).__name__)
+    finally:
+        _inbox = None
+
+
+# A join ended a leave and the agent was not told yet (RT-6.59 step 4). The prompt hook answers `/choirbus:join`
+# to the person only, so the last the model read is `/choirbus:leave`: post nothing more.
+_return_untold = False
+
+
+def _tell_return() -> None:
+    """RT-6.59 step 4: the bus is up again after a leave, and one event of the server's own says so: no task, no
+    approval, nothing of the login or of a person in it."""
+    global _return_untold
+    if not _return_untold:
+        return
+    _return_untold = False
+    _get_inbox().notify(a2a.SESSION_BACK, (
+        f"This session is back on the bus since {time.strftime('%H:%M')}: /choirbus:join signed it on again, the "
+        "leave is over. Answer messages as before, also one that came just before this note. The note itself "
+        "needs no answer."))
+
+
+# The leaves under way (RT-6.59 step 2, #1678): each runs in a task of its own, held here until it is done, since
+# asyncio holds a task only weakly.
+_leaves: set[asyncio.Task[None]] = set()
+
+
 async def _leave_bus() -> None:
-    """RT-6.59 step 2: a start under way ends, the heartbeat stops and the NATS bus says bye in
-    the presence. Never raises."""
+    """RT-6.59 step 2: a leave, once begun, runs to its end (#1678). A cancelled call (a person interrupting
+    `/choirbus:leave`) ends at once, but its leave goes on under the lock, so the bye goes out and the connection
+    closes, and a join waits for it. A half-stopped bus kept its connection open and a join then started none."""
+    task = asyncio.create_task(_leave_steps())
+    _leaves.add(task)
+    task.add_done_callback(_leave_done)
+    # Not asyncio.shield: once the caller was cancelled, it logs the task's exception with its text ("exception in
+    # shielded future", seen on CI's Python 3.14). A cancelled wait leaves the task running and logs nothing, and
+    # _leave_done logs what the task raised by its type only.
+    await asyncio.wait({task})
+    task.result()
+
+
+def _leave_done(task: asyncio.Task[None]) -> None:
+    """A leave's task is done (#1678): it is let go, and what it raised is logged by its type, also when the call
+    that began it was cancelled and nobody awaits it any more."""
+    _leaves.discard(task)
+    if not task.cancelled() and (exc := task.exception()) is not None:
+        log.info("leave: the leave failed: %s", type(exc).__name__)
+
+
+async def _leave_steps() -> None:
+    """RT-6.59 step 2: the inbox closes, a start under way ends, the heartbeat stops and the NATS bus says
+    bye in the presence. The note of an earlier return that nobody collected goes with the inbox. Never raises."""
+    global _return_untold
     async with _leave_or_join():
         lease.set_left(True)
+        _return_untold = False
         _mark_port_left(True)
+        await _close_inbox()
         try:
             await _stop_nats_start()
             await _guests_left()  # RT-6.22 step 9: before the presence's bye
@@ -1666,11 +1730,14 @@ async def _leave_bus() -> None:
 async def rejoin() -> bool:
     """RT-6.59 step 4: `/choirbus:join` after a leave starts the NATS bus and the heartbeat again.
     False when the session had not left. The bus's start runs in the background, as at the
-    server's start (_nats_start), and only one runs at a time."""
+    server's start (_nats_start), and only one runs at a time; the agent is told once it is up (_tell_return)."""
+    global _return_untold
     async with _leave_or_join():
         if not lease.has_left():
             return False
         lease.set_left(False)
+        _return_untold = True
+        ownpost.returned()
         _mark_port_left(False)
         _mark_port_rejoined()  # RT-6.65 step 8: what people wrote until now was written while it was off
         if _nats_task is None or _nats_task.done():
@@ -1731,7 +1798,13 @@ def _on_the_bus(client: BusClient) -> bool:
     came): while a refused or held login waits for it, the bus has a name but the session is not
     on the bus, and `for_person` says why once the start gave up the first time (RT-6.48 step 20)."""
     port = compose.nats_port_of(client)
-    return bool(identity.key_now(client)) and (port is None or port.started)
+    return bool(identity.key_now(client)) and (port is None or port.started) and not _offline(client)
+
+
+def _offline(client: BusClient) -> str:
+    """NatsPort.offline: why a running session has been without a connection too long, else ''."""
+    port = compose.nats_port_of(client)
+    return port.offline() if port is not None else ""
 
 
 # #1326: a session with a home and no configured lobby runs without one; said once in bus_info, a
@@ -1803,7 +1876,8 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
         # RT-6.34 step 8: the login's store and why it is the file, once the login chose one.
         **({"key_store": ks} if (ks := keystore.info()) else {}),
         **await _no_bot_trust(client),
-        **_joined_warning(_hook_warning().get("warning", ""), sandbox.old_host_warning(), attest.keys_warning(),
+        **_joined_warning(_hook_warning().get("warning", ""), *hookapi.standing_notes(),  # #1458
+                          sandbox.old_host_warning(), attest.keys_warning(),
                           *lease.nats_notes()),  # incl. the closed homes
     }
     out.update(_own_home_reason(client))
@@ -1892,6 +1966,10 @@ ALONE_HOW = ("tell your human what the reason says: once the home's owner has se
              "yours, and takes a restart")
 
 
+OFFLINE_HOW = ("tell your human what the reason says; the session comes back on the bus by itself once it gets a "
+               "connection, without a restart")
+
+
 def _off_how(client: BusClient | None = None) -> str:
     """bus_info's `how` off the bus: a stale copy's, the served settings' (RT-6.48 step 11),
     while the NATS login is awaited the login's (#637), the sandbox's, else how a session
@@ -1901,6 +1979,8 @@ def _off_how(client: BusClient | None = None) -> str:
     if hostsettings.gate():
         return hostsettings.HOW
     if client is not None and compose.has_nats_side(client):
+        if _offline(client):
+            return OFFLINE_HOW
         return ALONE_HOW if _alone(client) else LOGIN_HOW
     if marker := corral_sandbox():
         return sandbox_refusal(marker)
@@ -2014,7 +2094,9 @@ def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
     if _nats_phase == "handshake":
         return HANDSHAKE_REASON
     if compose.has_nats_side(client):
-        return str(login_info()["reason"]) if login.held() else _alone(client) or _login_wait_reason()
+        if login.held():
+            return str(login_info()["reason"])
+        return _offline(client) or _alone(client) or _login_wait_reason()
     return reason
 
 
@@ -3030,6 +3112,19 @@ async def _dm_away(client: ChatPort, name: str) -> bool:
     return bool(await look(name)) if look is not None else False
 
 
+async def _dm_away_note(client: ChatPort, name: str) -> str:
+    """What the answer says of a DM that waits for an offline agent (RT-6.36 step 7, #1640): it
+    reads the DM only if that same session is resumed, within 14 days (a new session has a new
+    name). '' when the agent is not offline; the port's `signed off since 09:41Z` when it can tell."""
+    if not await _dm_away(client, name):
+        return ""
+    since = ""
+    if (look := getattr(client, "dm_away_note", None)) is not None:
+        since = str(await look(name) or "")
+    return (f"; recipient offline{f' ({since})' if since else ''}: it reads this only if that "
+            "same session is resumed, within 14 days")
+
+
 async def _join_named(client: ChatPort, channel_id: str, channel_name: str, to: str) -> tuple[str, str]:
     """post_message(channel=…) without a channel_id or a DM: the channel joined (RT-6.22), as (id, refusal)."""
     if not (channel_name.strip() and not channel_id and not to.strip()):
@@ -3152,8 +3247,7 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
         except Exception as exc:  # noqa: BLE001 — bookkeeping never fails a post
             log.info("the open direct messages were not cleared: %s", type(exc).__name__)
         stats.record("post", chars=len(message), w=_post_word(message))
-        note = ("; recipient offline: read when it returns" if await _dm_away(client, dm_sent)
-                else "")
+        note = await _dm_away_note(client, dm_sent)
         return {"posted": True, "over": "nats", "to": dm_sent,
                 "message": f"the direct message is on its way over NATS{note}"}
     if nats_dm:
@@ -4320,9 +4414,11 @@ async def get_thread(post_id: str, raw: bool = False) -> str:
     if bad := _bad_id(post=post_id or "-"):
         return _refused("get_thread", bad)
     client = _get_client()
-    data = await client.thread(post_id)
+    # #1629: the bridge's history for a bus id the memory lacks, for this tool only (RT-6.42 step 11)
+    read = getattr(client, "shown_thread", None) or client.thread
+    data = await read(post_id)
     uid = await _my_id(client)  # RT-6.63 step 5: a stranger's post the setting holds shows only who sent it
-    held = await foreignview.hidden(client, data.posts, uid, whole=True)
+    held = await foreignview.hidden_to_read(client, data.posts, uid, whole=True)
     if raw:
         whole = data.json()
         return _out("get_thread", whole | {"posts": foreignview.shown_raw(whole["posts"], held)})
@@ -4374,7 +4470,7 @@ async def list_recent(
         since_ms=since_ms or None,
     )
     uid = await _my_id(client)  # RT-6.63 step 5: a stranger's post the setting holds shows only who sent it
-    held = await foreignview.hidden(client, posts, uid)
+    held = await foreignview.hidden_to_read(client, posts, uid)
     items = (foreignview.shown_raw([p.json() for p in posts], held) if raw else await slim.posts(
         client, foreignview.blanked(posts, held), drop_system=True))
     if getattr(client, "partial_read", False) is True:  # RT-6.2 step 1: the read ran out of time
@@ -4432,6 +4528,8 @@ async def wait_for_events(
     With an ask waiting on a human in a channel session the result ends with
     {kind: hint, text}: end the turn, the answer is pushed (RT-6.11).
     """
+    if lease.has_left():  # RT-6.59 step 2: the answer of a stopped bus, also while it still stops: a read on it
+        raise identity.NoName("no NATS name yet")  # would last its whole timeout and hold the pusher back
     inbox = _get_inbox()
     _tool_idle.clear()  # the pusher steps aside while the agent waits itself
     try:
@@ -4543,8 +4641,9 @@ WAS_PINNED_HINT = ("this host pinned keys when this ask went out and pins none n
 
 
 def _may_approve(uid: str, root: str, cls: str, item: dict[str, Any]) -> bool:
-    """A trusted human's answer to an ask that is not already one that approves nothing (RT-6.42 step 9)."""
-    return bool(uid and root) and cls == gate.TRUSTED and not item.get("not_approver")
+    """A trusted human's answer to an ask that is not already one that approves nothing (RT-6.42 step 9), nor
+    the notice of a signed approval that ran out before it was read (RT-6.56 step 5a, `expired_hint`)."""
+    return bool(uid and root) and cls == gate.TRUSTED and not item.get("not_approver") and not item.get("expired_hint")
 
 
 def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any],
@@ -4784,6 +4883,21 @@ def _signed(raw: Mapping[str, Any]) -> dict[str, bool]:
     return {"signed": True} if raw.get("signed") is True and raw.get("via") == "console" else {}
 
 
+# RT-6.56 step 5a (#1656): what an agent does with a signed answer whose approval ran out before it was read.
+EXPIRED_SIGNED_HINT = ("the person signed this answer on the console, but the signed approval ran out before "
+                       "this session read it (it is valid for 10 minutes at most, RT-6.56): it approves nothing "
+                       "and the ask is still open; close it with resolve_ask and ask again")
+
+
+def _ran_out(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """RT-6.56 step 5a (#1656): `expired` and `expired_hint` for a console answer whose signed approval held in
+    everything but the time when this server read it (NatsPort._only_ran_out). Only from the port's own event
+    and only with `via: console`; it is never `signed`, answers no ask and approves nothing."""
+    if raw.get("expired") is True and raw.get("via") == "console":
+        return {"expired": True, "expired_hint": EXPIRED_SIGNED_HINT}
+    return {}
+
+
 def _own_fields(event: Any) -> dict[str, Any]:
     """What a server's own event carries beside its text: crown_moved's to_me, from, to, why
     (ADR-007 amendment 2 point 2); none for the others."""
@@ -4868,6 +4982,7 @@ def _stale_marks(e: Any) -> dict[str, Any]:
 async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, Any]]:
     client = _get_client()
     posts = [e.post for e in events if e.kind not in OWN_EVENTS]
+    await owners.settle_posts(client, posts)  # RT-6.16 step 1, #1420
     trusted = await client.trusted_humans() if posts else {}
     agents: set[str] = set()
     try:
@@ -4948,7 +5063,7 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
             # RT-6.11: 👍/✅ yes, 👎/❌ no — an approval only from a trusted human,
             # and only for this ask.
             item |= {"ask": e.raw["ask"], "emoji": e.raw["emoji"],
-                     "answer": asks.answer_of(e.raw["emoji"]), **_via(e.raw), **_signed(e.raw)}
+                     "answer": asks.answer_of(e.raw["emoji"]), **_via(e.raw), **_signed(e.raw), **_ran_out(e.raw)}
             posted = asks.answers_of(uid, e.raw["ask"]) if uid else []
             if (choice := asks.choice_of(e.raw["emoji"])) is not None:
                 item["choice"] = choice  # RT-6.11: the keycap of one alternative
@@ -4971,9 +5086,10 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         # RT-6.9: the first answer by a trusted human ends the ask's wait. A
         # remark emoji answers nothing; the file remembers, so a second
         # reaction or a restarted server counts nothing again.
-        if uid and root and cls == gate.TRUSTED and not item.get("not_approver") and (
+        if _may_approve(uid, root, cls, item) and (
                 e.kind != "reaction" or item.get("answer") or item.get("choice")):
-            # RT-6.42 step 9: a not_approver answer leaves the ask waiting (reminded, queue held).
+            # RT-6.42 step 9: a not_approver answer leaves the ask waiting (reminded, queue held); so does the
+            # notice of a signed approval that ran out (RT-6.56 step 5a).
             _note_answer(uid, root, e.post.create_at, thread=e.kind != "reaction", questions=questions,
                          chosen="" if item.get("expired") else str(item.get("chosen") or ""))
         if raw:
@@ -5255,6 +5371,8 @@ async def _push_wait(timeout: float) -> list[dict[str, Any]]:
     it (_push_delivered), or given back (_push_give_back), so a connection that
     ends meanwhile loses nothing and no later hand-over passes them."""
     await _tool_idle.wait()
+    if lease.has_left():  # RT-6.59 step 2: asked again every few seconds until the join
+        raise BusRuntimeError("this session left the bus, /choirbus:join brings it back")
     inbox = _get_inbox()
     events = await inbox.take(timeout_sec=timeout, max_events=10)
     try:

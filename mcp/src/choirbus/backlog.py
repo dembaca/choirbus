@@ -48,6 +48,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import secrets
 import time
@@ -62,6 +63,7 @@ log = logging.getLogger(__name__)
 
 WINDOW_SEC = 24 * 3600   # an ask older than this is answered too late (asks.APPROVAL_SEC)
 CRASH_SEC = 3600.0       # after a crash the consumer would still run so long (RT-6.35 step 7)
+CLOCK_BACK_SEC = 60.0    # a crash whose last sign of life lies up to this far ahead is fresh still: a clock set back
 SETTLE_SEC = 30.0        # the backlog is whole within this, or its answers lapse (10 s of it the pause)
 SKEW_SEC = 5.0           # stored up to this long before the login is new still: a local clock ahead delivers
 DONE_CAP = 256           # the events past the durable position the file names as handled; past it the position moves
@@ -100,8 +102,9 @@ class Marks:
     told: dict[str, int] = field(default_factory=dict)
 
     def fresh_crash(self, now: float) -> bool:
-        """A crash whose consumer would still run today: what came past `seq` counts as today."""
-        return not self.clean and 0 < now - self.at < CRASH_SEC
+        """A crash whose consumer would still run today: what came past `seq` counts as today. A last sign of life
+        up to CLOCK_BACK_SEC ahead of `now` counts too (a clock set back a little since)."""
+        return not self.clean and -CLOCK_BACK_SEC <= now - self.at < CRASH_SEC
 
 
 def marks_path(key: str) -> Path:
@@ -143,9 +146,10 @@ def _told_kept(told: dict[str, int], now: float) -> dict[str, int]:
 
 def save_marks(path: Path, marks: Marks) -> None:
     """Written whole (a temporary file renamed); a failure is logged, the bus goes on. `carried` for a host of
-    before `today`: the positions past which nothing counts as today."""
+    before `today`: the positions past which nothing counts as today. `at` in whole ms, rounded down, so it never
+    lies ahead of the time it stands for."""
     carried = sorted(ch for ch, s in marks.seq.items() if marks.today.get(ch, NEVER) > s + 1)
-    body = json.dumps({"seq": marks.seq, "at": round(marks.at, 3), "clean": marks.clean, "carried": carried,
+    body = json.dumps({"seq": marks.seq, "at": math.floor(marks.at * 1000) / 1000, "clean": marks.clean, "carried": carried,
                        "today": marks.today, "done": marks.done, "stamp": marks.stamp, "told": marks.told})
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -467,7 +471,6 @@ class Backlog:
                        for ch, start in starts(asks, self.prior, self.now).items()}
         self.cuts_id = ""  # the id of the login the record must name; "" once no hello asks any more
         self.cut: tuple[str, frozenset[str]] | None = None  # the record's `cut` as read last
-        self.answered: dict[tuple[str, int], list[tuple[str, str]]] = {}
         self.settled = asyncio.Event()
         self.whole = True  # every channel's backlog was whole (`due`)
         self.login_at = 0.0   # the last login that succeeded: SETTLE_SEC runs from it
@@ -599,7 +602,7 @@ class Backlog:
         keep = survivors(c.items, c.asks, processed, today) if whole else self._lapsed(c, processed, today)
         if whole:
             c.off.update({i.seq: how for i in keep if (how := _how_off(i, c.asks, today))})
-        self._note(ch, keep, whole)
+        self._note(ch, whole)
         dropped = _others(c.items, keep)
         c.items, c.judged = [], True
         self.whole = self.whole and whole
@@ -654,13 +657,10 @@ class Backlog:
         """The channel's verdict and what came meanwhile are handed on: its deliveries go the usual way."""
         self._chans[ch].done = True
 
-    def _note(self, ch: str, keep: list[Item], whole: bool) -> None:
-        """The asks a whole backlog answered (`take_answered`); a lapse is logged."""
-        if whole:
-            for i in keep:
-                if i.answer and i.kind != UNREACTION:
-                    self.answered.setdefault((ch, i.target), []).append((i.anchor, i.emoji))
-        else:
+    @staticmethod
+    def _note(ch: str, whole: bool) -> None:
+        """A lapse is logged."""
+        if not whole:
             log.info("backlog: the answers read back in %s lapse: the backlog is not known to be whole", ch)
 
     def finish(self) -> None:
@@ -670,11 +670,6 @@ class Backlog:
         if not self._open():
             self.cuts_id = ""
             self.settled.set()
-
-    def take_answered(self, ch: str, seq: int, counts: Callable[[str, str], bool]) -> bool:
-        """Whether the whole backlog held an answer to that ask that `counts` (person's anchor, emoji or
-        choice) takes: the asked person's valid answer alone (once: a second call says no)."""
-        return any(counts(who, emoji) for who, emoji in self.answered.pop((ch, seq), []))
 
     def handled(self, ch: str, seq: int, at: float = 0.0) -> None:
         """The bus's cursor of `ch` passed `seq` (a person's event handed on or dropped; `at` its server time,

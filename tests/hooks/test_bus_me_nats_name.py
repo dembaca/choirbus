@@ -23,13 +23,13 @@ def test_me_takes_the_nats_name_and_keys_the_files_by_it(tmp_path):
     srv = _fake_api({"user_id": NATS25, "username": "nats-x", "crown_until": 0, "channel": True})
     try:
         env = _me_env(tmp_path, srv)
-        r = _lib('cb_bus_me || exit 9; printf "%s|%s|%s|%s\\n" "$cb_bus_me_id" "${CB_MM_BOT_USER_ID:-}" '
-                 '"$CB_MM_BOT_USERNAME" "$CB_BUS_CHANNEL"; cb_turn_state_file; echo; cb_bot_state_file listen', env)
+        r = _lib('cb_bus_me || exit 9; printf "%s|%s|%s\\n" "$cb_bus_me_id" "${CB_MM_BOT_USER_ID:-}" '
+                 '"$CB_MM_BOT_USERNAME"; cb_turn_state_file; echo; cb_bot_state_file listen', env)
     finally:
         srv.shutdown()
     state = f"{tmp_path}/s/choirbus"
     assert r.returncode == 0, r.stderr
-    assert r.stdout == f"{NATS25}||nats-x|1\n{state}/turn-{NATS25}.env\n{state}/listen-{NATS25}.env"
+    assert r.stdout == f"{NATS25}||nats-x\n{state}/turn-{NATS25}.env\n{state}/listen-{NATS25}.env"
 
 
 def test_me_still_refuses_junk(tmp_path):

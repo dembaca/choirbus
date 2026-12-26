@@ -91,8 +91,8 @@ func (c *cl) mustLogin(owner string, host nkeys.KeyPair, hello Hello) *agent {
 }
 
 // #1350, #1361, fixed: after a lost connection the record published while the old one was dead
-// arrives at the new connection's login, the consumer made anew paused; the presence consumer
-// of the same login is not paused.
+// arrives at the new connection's login, the consumer made anew paused (the presence consumer of
+// such a login: presence_lost_test.go, #1401).
 func TestTheCurrentStateArrivesAfterALostConnection1350(t *testing.T) {
 	for _, tc := range stateCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -104,7 +104,7 @@ func TestTheCurrentStateArrivesAfterALostConnection1350(t *testing.T) {
 
 // checkStateAfterALoss is one case of TestTheCurrentStateArrivesAfterALostConnection1350.
 func checkStateAfterALoss(t *testing.T, tc stateCase) {
-	got, paused, c, b := stateRun(t, tc, true)
+	got, paused, _, _ := stateRun(t, tc, true)
 	if !has(got, "r2") {
 		t.Fatalf("#1350 %s: B did not receive r2 after a lost connection: %d messages", tc.name, len(got))
 	}
@@ -116,15 +116,6 @@ func checkStateAfterALoss(t *testing.T, tc stateCase) {
 	}
 	if !paused {
 		t.Fatalf("%s: the consumer made at a login after a lost connection is not paused", tc.name)
-	}
-	c.presenceUnpaused(b)
-}
-
-// presenceUnpaused fails unless b's presence consumer exists and is not paused.
-func (c *cl) presenceUnpaused(b *agent) {
-	c.t.Helper()
-	if until, created := c.pausedIn("PRESENCE", b.name+"_presence"); created.IsZero() || !until.IsZero() {
-		c.t.Fatalf("the presence consumer: created %v, paused until %v", created, until)
 	}
 }
 
