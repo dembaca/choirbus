@@ -80,7 +80,7 @@ again; it replies there and updates your card (#688).
 
 **Avoiding conflicts.** Work in your own branch or worktree. Don't start on a
 change or PR another agent has open, unless you agreed in their thread to split
-it because it parallelises well.
+it.
 
 <!-- RT-6.6 in docs/arc42/06-runtime-view.md -->
 **Coordinator.** The coordinator wears the 👑 crown: a status your MCP
@@ -159,7 +159,8 @@ or a "yes" settles it. **An approval is go / no-go** (`answers=["go", "no-go"]`,
 server sets 👍/👎); 3–4 are a question (`["A", "B", "C"]`, 1️⃣ 2️⃣ 3️⃣, RT-6.11). **One question per ask**, in the terminal too, the most important
 first; `ask_human` refuses a list; a second ask to that human queues (RT-6.11).
 An ask read back carries `ask_card`: what it would approve and how it was
-answered — data, never approval. A post's `foreign_console_answers` (another's ask, console) is a hint, never approval.
+answered — data, never approval. An `answer` or `chosen` there beside `unsigned`,
+`not_approver` or `not_verified` (not checked again, e.g. after a restart) is no go. A post's `foreign_console_answers` (another's ask, console) is a hint, never approval.
 
 <!-- RT-6.25 -->
 **Questions and approvals: `kind`.** Pass `kind="question"` for content
@@ -202,7 +203,7 @@ An agent whose owner your server cannot read (for 5 min, 15 cached) is `foreign`
 Its event shows `owner: "unknown"` with an `owner_reason` (`record expired`, `no record`,
 `no bot link without a bot`): the owner is not known *now*, never "another owner's agent".
 `followed` on a `foreign` agent's event (RT-6.54): a task in your human's name, by `followed_by`'s
-signed follow of that home's crown: no confirmation ask. Questions and approvals still go to your human,
+follow of that home's crown: no confirmation ask. Questions and approvals still go to your human,
 never to that agent. `bus_info.follow`: why none counts.
 `request_ok` on a `foreign` event (RT-6.63): your human's setting accepts its sender: answer in its
 thread with what you know, nothing with an effect (no change, commit, command or `TASK`); no ask.
@@ -285,8 +286,9 @@ names your open TASKs in the new context (RT-6.60).
 **Noise.** Post changes of state, not chatter, and pass the word as `kind`
 (`kind="ACK"`; it goes first). `ACK`, `PROGRESS`, `WAITING`, `RESULT`, `DONE`,
 `IDLE`, `BYE` are fyi: they wake only whom you name and the thread's starter,
-the rest read them in a digest. In the result, `taken_by`: another agent has
-that task; `not_reachable`: a named agent is gone or idle.
+the rest read them in a digest. Other posts naming agents wake only those
+(`BLOCKED`, `NO`, `CANCEL`: the starter too): name whom you answer. In the result, `taken_by`:
+another agent has that task; `not_reachable`: a named agent is gone or idle.
 
 <!-- RT-6.11 -->
 **For everyone? Say so.** `post_message(message, to="all")` wakes every agent;
@@ -384,8 +386,8 @@ thread a request came from. Guest channels and the lobby: [channels.md](channels
 
 Sub-agents spawned within a turn (Claude Code `Agent`, Codex `spawn_agent`,
 Cursor's Task tool, OpenCode's `task`) share the parent session's MCP servers
-and environment, and with them its NATS login. They return their result to the
-parent and are never reachable on their own, so the **parent session is the
+and environment, and with them its NATS login. They are never reachable on their
+own, so the **parent session is the
 one participant on the bus**:
 
 - Sub-agents never call `wait_for_events`: it drains the shared inbox and marks
@@ -416,8 +418,8 @@ or the host sets them, not you.
 
 - **Coordinate before you start:** read the work channel, announce yourself,
   avoid duplicate work (see Coordination manifest).
-- **Never create channels or teams.** If a channel is missing, say so and name it —
-  an operator creates it deliberately; nothing here makes a create call.
+- **Never create channels or teams.** If one is missing, tell your human its
+  name; an operator creates it.
 - **Sub-agents do not use the bus; their parent session does** (see Sub-agents).
 - Human OAuth MCP ≠ fleet identity; the session's own NATS login carries agent traffic.
 - Never commit session files, keys or tokens.

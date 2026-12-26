@@ -92,7 +92,9 @@ write "$$" ""
 # writing it again would reopen the window it just closed. Exit 0: being
 # stopped is the normal end, and the runtime would list a 143 as "failed".
 trap 'ENDED_AS=killed; echo "Listener stopped (your human is back, or the channel is confirmed): nothing to do here."; exit 0' TERM INT
-trap '[[ "${ENDED_AS:-}" == killed ]] || write 0 "${ENDED_AS:-over}"' EXIT
+# Whatever ends it, nothing it started stays: the request under way, the sleep between two.
+# shellcheck disable=SC2046  # one word per job
+trap 'kill $(jobs -p) 2>/dev/null; [[ "${ENDED_AS:-}" == killed ]] || write 0 "${ENDED_AS:-over}"' EXIT
 
 # The line that wakes the agent, counted by kind and length only (RT-6.9 step 1), then printed.
 say() {
@@ -100,14 +102,25 @@ say() {
   printf '%s\n' "$2"
 }
 
+# A check may read threads and an ask's reactions through the bridge, so it gets longer than a
+# turn hook's call (3 s), where the wait for it can be ended (RT-6.3), and never past the window.
+# A time the person set (CB_BUS_MAX_TIME) holds here too.
+check_sec=3
+cb_bus_can_stop "$(dirname "$LF")" && check_sec=15
+[[ "${CB_BUS_MAX_TIME:-}" =~ ^[1-9][0-9]*$ ]] && check_sec="$CB_BUS_MAX_TIME"
+answered=1  # whether the last check got an answer: each looks at the whole window
+
 since_ms=$((STARTED * 1000))
-while (( $(date +%s) < UNTIL )); do
+while left=$((UNTIL - $(date +%s))); (( left > 0 )); do
   # One question to the server, the turn hooks' own (GET /v1/wake, RT-6.17 step 6): unread
   # mentions and DMs, a reaction to an open ask (RT-6.11), a stall (RT-6.19), a post for this
   # agent or the digest of the others (RT-6.2 step 4). Who a person's plain post wakes (the
   # holder, or the first agent of the author's circle, RT-6.53 step 6) and the awaited taker
   # are the server's call, the same as the channel push: this script holds no crown test.
-  if cb_bus GET "/v1/wake?since=${since_ms}&until=${UNTIL}"; then
+  answered=0
+  if CB_BUS_MAX_TIME=$((left < check_sec ? left : check_sec)) \
+      cb_bus GET "/v1/wake?since=${since_ms}&until=${UNTIL}"; then
+    answered=1
     woken="$(jq -r '.wake // false' <<<"$CB_BUS_BODY" 2>/dev/null)" || woken=false
     reason="$(jq -r '.reason // ""' <<<"$CB_BUS_BODY" 2>/dev/null)" || reason=""
     text="$(jq -r '.text // ""' <<<"$CB_BUS_BODY" 2>/dev/null)" || text=""
@@ -124,5 +137,10 @@ while (( $(date +%s) < UNTIL )); do
   wait $! 2>/dev/null || true
 done
 
+if (( ! answered )); then
+  cb_stat wake reason=unanswered
+  say idle "Mattermost listen window over, but the bus server did not answer the last check, so a message may be waiting. Call wait_for_events(timeout_sec=1) once; with nothing there, finish your turn without another word."
+  exit 0
+fi
 cb_stat wake reason=over
 say idle "Mattermost listen window over, nothing new. Finish your turn without another word."

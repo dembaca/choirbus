@@ -6,6 +6,7 @@ import { AgentLabel, StateBar } from "./AgentList"
 import { AskLink } from "./AskLink"
 import { unknownYet, useReading } from "./BusReading"
 import { headline } from "./JoinPending"
+import { running } from "./gaps"
 import "./Glance.css"
 
 const STATUS_NAMES: ReadonlyArray<[string, string]> = [
@@ -84,7 +85,7 @@ export function Glance({ answer, asks, asksLoaded = true, cards, folded, onFold,
                   <li key={ask.id}>
                     <AskLink ask={ask} onShow={onShowAsk} className="glance__need">
                       <span className="glance__need-top">
-                        <span className="glance__need-text">{ask.need}</span>
+                        <span className="glance__need-text">{running(ask.need)}</span>
                         <span className="glance__need-age small">{since(ask.at)} ago</span>
                       </span>
                       <span className="glance__need-by muted small">

@@ -79,17 +79,19 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     expect(late).not.toContain("Renew")
   })
 
-  it("says in the last 5 days how many are left, and nothing where All holds (#1493)", () => {
+  it("marks its end and Renew amber in the last 7 days, and nothing where All holds (#1493)", () => {
     storage()
     const day = 86400
-    saveApprovals("ann", saved({ until: NOW + 6 * day, exp: NOW + 6 * day }))
+    saveApprovals("ann", saved({ until: NOW + 8 * day, exp: NOW + 8 * day }))
     expect(box()).toContain("until ")
-    expect(box()).not.toContain("ends in")
-    expect(box(NOW + day)).toContain("ends in 5 days")
-    expect(box(NOW + 3 * day)).toContain("ends in 3 days")
-    expect(box(NOW + 6 * day - 100)).toContain("ends in 1 day<")
+    expect(box()).not.toContain("term-soon")
+    expect(box()).not.toContain("approvals-renew--soon")
+    expect(box(NOW + day)).toContain("term-soon")
+    expect(box(NOW + day)).toContain("approvals-renew--soon")
+    expect(box(NOW + day)).not.toContain("ends in")
     saveApprovals("ann", saved({ default: "all", until: NOW + day, exp: NOW + day }))
-    expect(box()).not.toContain("ends in")
+    expect(box()).not.toContain("term-soon")
+    expect(box()).not.toContain("approvals-renew--soon")
   })
 
   it("keeps a change pending until signed, and asks only on the way to Off", () => {

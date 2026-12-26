@@ -116,6 +116,28 @@ describe("the Homes page", () => {
     expect(html).not.toContain("agent")
   })
 
+  it("marks a mandate's end amber in its last 7 days (#1493)", () => {
+    const at = new Date().toISOString()
+    const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+    const of = (until: string) => renderToStaticMarkup(row(home({ agents: { mandate: { home: "ops", until, by: "dion", at } } })))
+    expect(of(inDays(3))).toMatch(/class="term-soon">.*until \d+ \w+</)
+    expect(of(inDays(20))).not.toContain("term-soon")
+    expect(of(inDays(20))).toContain(`>until ${inDays(20)}<`)
+  })
+
+  it("marks a mandate's end with one mark only: the clock on the days before, the hourglass in its last 24 h (#1493, #1264)", () => {
+    const at = new Date().toISOString()
+    const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+    const of = (until: string) => renderToStaticMarkup(row(home({ agents: { mandate: { home: "ops", until, by: "dion", at } } })))
+    const days = of(inDays(3))
+    expect(days).toContain('class="term-soon"')
+    expect(days).not.toContain("homes-mandate--soon")
+    const last = of(inDays(1))
+    expect(last).toContain("homes-mandate--soon")
+    expect(last).not.toContain("term-soon")
+    expect(last).toContain(`>until ${inDays(1)}<`)
+  })
+
   it("opens the forms below the row on Edit", () => {
     const html = renderToStaticMarkup(row(home(), { open: true }))
     expect(html).toContain('aria-expanded="true"')

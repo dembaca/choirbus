@@ -138,7 +138,7 @@ def test_a_refusal_names_the_rule_and_never_the_input() -> None:
 def test_an_offer_is_as_the_file_says(case: Obj) -> None:
     got = make(case["tool"], case["preview"], case["description"])
     assert (got.allow, list(got.reasons), got.call) == (case["allow"], case["reasons"], case["call"])
-    assert got.description == (None if case["call"] is None else case["description"])
+    assert got.description == (None if case["call"] is None else case.get("sent", case["description"]))
     plain = make(case["tool"], case["preview"], case["description"], UNPINNED)
     assert (plain.allow, plain.reasons, plain.call) == ("plain", got.reasons, got.call)
 
@@ -159,8 +159,33 @@ def test_a_tools_name_outside_the_form(name: Any) -> None:
 
 @pytest.mark.parametrize("description", [None, 5, ["d"], "a\ud800"])
 def test_a_description_that_is_no_text_goes_nowhere(description: Any) -> None:
-    got = make("mcp__x__y", {"q": 1}, description)
+    got = make("WebFetch", {"q": 1}, description)
     assert (got.allow, got.reasons, got.call) == ("terminal", ("unreadable",), None)
+
+
+def test_the_help_text_of_an_mcp_servers_tool_is_not_sent() -> None:
+    """RT-6.13 step 11 (#1680): what goes on and is hashed is an empty one; every other tool keeps its own."""
+    for tool, sent in (("mcp__x__y", ""), ("mcp__x__Bash", ""), ("Bash", "d"), ("WebFetch", "d"), ("mcp_x", "d")):
+        for asked in (PINNED, UNPINNED):
+            got = make(tool, {"q": 1}, "d", asked)
+            assert got.description == sent and got.digest == signedobj.prompt_digest(got.salt, '{"q":1}', sent)
+    assert reasons("mcp__x__y", {"q": 1}, None) == ("unreadable",)  # no text at all: in doubt the terminal
+
+
+MCP_CALLS: list[tuple[Obj, str]] = [
+    ({"password": "hunter2"}, "credential"), ({"q": "password: hunter2"}, "credential"), ({"path": "~/.ssh/id_rsa"}, "credential"),
+    ({"q": "[REDACTED]"}, "marked"), ({"path": "a", "content": "x"}, "file content"), ({"q\u0430": 1}, "odd key"),
+    ({"q": "x" * 5000}, "size"), ({}, "empty call")]
+
+
+@pytest.mark.parametrize("args, why", MCP_CALLS, ids=[why for _, why in MCP_CALLS])
+def test_the_call_of_an_mcp_servers_tool_is_judged_as_before(args: Obj, why: str) -> None:
+    """RT-6.13 step 11 (#1680): only the help text no longer counts. What the call holds takes the signature
+    away whatever that text is, and the same call without it is refused for the same reason."""
+    for help_text in ("", "Sends a word", "password: hunter2 " * 900):
+        got = make("mcp__x__y", args, help_text)
+        assert (got.allow, got.reasons) == ("terminal", (why,))
+    assert make("WebFetch", args, "").reasons == (why,)
 
 
 def test_bashs_description_in_the_call() -> None:

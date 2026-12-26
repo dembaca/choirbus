@@ -97,13 +97,34 @@ func PersonRecordSubject(presence, login string) string {
 	return presence + "." + PersonDeliverToken + "." + login + ".v1"
 }
 
+// ServiceStatusToken is the second token of the central services' status
+// records (RT-6.66): <presence>.service.<service>.v1, four tokens, so the
+// three-token <presence>.*.* of every presence consumer does not match them.
+const ServiceStatusToken = "service"
+
+// ServiceStatusSubject is the status record of one central service ("auth",
+// "bridge") on PRESENCE (RT-6.66): written by that service alone, read by the
+// operators' presence consumers (personFilters) and by nobody else.
+func ServiceStatusSubject(presence, service string) string {
+	return presence + "." + ServiceStatusToken + "." + service + ".v1"
+}
+
+// ServiceStatusFilter is the one filter that delivers the status records, an
+// operator's (personFilters); no agent's, member's, bridge's or metrics
+// consumer carries it (status_test.go).
+func ServiceStatusFilter(presence string) string {
+	return ServiceStatusSubject(presence, "*")
+}
+
 // personFilters: the login's own record, every agent's presence and
-// attestation, and for each visible channel its crown claims, memberships and
-// ask records. The theft notices come on a consumer of their own, from the
-// notices bucket (RT-6.34), not from PRESENCE.
+// attestation, the central services' status records (RT-6.66), and for each
+// visible channel its crown claims, memberships and ask records. The theft
+// notices come on a consumer of their own, from the notices bucket (RT-6.34),
+// not from PRESENCE. No two filters overlap (NATS refuses such a consumer):
+// the four-token ones differ in their second token.
 func (m *Manager) personFilters(login string, channels []string) []string {
 	p := m.cfg.Presence
-	f := []string{PersonRecordSubject(p, login), p + ".*.*", p + ".attest.*.v1"}
+	f := []string{PersonRecordSubject(p, login), p + ".*.*", p + ".attest.*.v1", ServiceStatusFilter(p)}
 	for _, ch := range channels {
 		f = append(f, p+".crown."+ch+".*", p+".member."+ch+".*", p+".ask."+ch+".*", p+".askhint."+ch+".*")
 	}

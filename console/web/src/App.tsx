@@ -5,7 +5,7 @@ import { usePolled, useWhile } from "./polled"
 import { useAsks } from "./useAsks"
 import { readEvery, usePrompts } from "./usePrompts"
 import type {
-  AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, Reading, TheftNotice,
+  AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, Reading, ServicesAnswer, TheftNotice,
 } from "./api/types"
 import { AGENT_STATES } from "./api/types"
 import { SignedOutError, Unavailable, signedOutState, startLogin, watchSignedOut } from "./api/http"
@@ -23,6 +23,7 @@ import { loadReads, saveReads, type Reads } from "./reads"
 import { Glance } from "./ui/Glance"
 import { GraphStrip, graphHeightPatch, graphPatch, listedMark } from "./ui/GraphStrip"
 import { Stats } from "./ui/Stats"
+import { useServices } from "./ui/Services"
 import { Progress } from "./ui/Progress"
 import { Homes } from "./ui/Homes"
 import { AddAgentDrawer, useAddAgent } from "./ui/AddAgent"
@@ -257,6 +258,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   }, [api, fail])
   // the per-agent stats are the operators' (a member's reader reads no STATS, ADR-035)
   usePolled(operatorReads(readsOn, member), loadAgentStats, every)
+  // the service tiles of the Stats page and the mark on its tab (ADR-044)
+  const services = useServices(api, operatorReads(readsOn, member))
   // An ask opens or closes between those reads: when an agent comes, goes or
   // states a different number of open asks, the asks are read again, 250 ms
   // later, so a burst of card changes costs one read.
@@ -435,7 +438,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
         view={view} setView={setView}
         openAsks={open} asksLoaded={asksLoaded} forMe={forMe} warnings={warnings} joins={joins.count}
         conn={conn} operator={me?.username ?? "…"} homesOnly={homesOnly} member={member}
-        theme={theme} onToggleTheme={toggle}
+        services={services} theme={theme} onToggleTheme={toggle}
       />
       <main className="stage">
         <SignedOutNotice />
@@ -473,8 +476,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                 loaded={reading === "yes"} onClearFocus={() => { go({ view: "asks" }) }} /></>}
               onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }}
               focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }}
-              prefs={prefs} onPrefs={setPrefs} onFollow={(home) => { go(followPlace(home)) }} />}
-            <ProgressOrStats view={view} api={api} me={me} cards={cards} reads={counts} unread={unread} prefs={prefs} onPrefs={setPrefs} onFail={fail}
+              prefs={prefs} onPrefs={setPrefs} onFollow={(home) => { go(followPlace(home)) }} onManage={() => { go({ view: "homes" }) }} />}
+            <ProgressOrStats view={view} api={api} me={me} cards={cards} reads={counts} unread={unread} prefs={prefs} onPrefs={setPrefs} onFail={fail} services={services}
               onAddAgent={openAddAgent} follow={place.follow} onMe={(who) => { setMe((prev) => keepAnchor(prev, who)) }} />
           </div>
         </div>
@@ -530,8 +533,9 @@ function inColumnOrder(all: AgentCard[]): AgentCard[] {
 }
 
 /** The Progress (#326) or the Stats view, whichever is the place's; neither for another view. */
-function ProgressOrStats({ view, api, me, cards, reads, unread, prefs, onPrefs, onFail, onAddAgent, follow, onMe }: {
+function ProgressOrStats({ view, api, me, cards, reads, unread, prefs, onPrefs, onFail, onAddAgent, follow, onMe, services }: {
   view: View
+  services: ServicesAnswer | null
   /** `/v1/me` as it answered after the Manage page's fresh login in a pop-up (#1594). */
   onMe: (me: Operator) => void
   /** The home whose follow form the Manage page opens (RT-6.54 step 9, nav.followPlace). */
@@ -549,7 +553,7 @@ function ProgressOrStats({ view, api, me, cards, reads, unread, prefs, onPrefs, 
   onAddAgent: (home: string) => void
 }) {
   if (view === "progress") return <Progress api={api} prefs={prefs} onPrefs={onPrefs} onFail={onFail} />
-  if (view === "stats") return <Stats api={api} unread={unread} onFail={onFail} range={prefs.range} onRange={(range) => onPrefs({ range })} />
+  if (view === "stats") return <Stats api={api} unread={unread} onFail={onFail} range={prefs.range} onRange={(range) => onPrefs({ range })} services={services} />
   if (view === "homes") return <Homes api={api} me={me} cards={reads ? cards : undefined} onAddAgent={onAddAgent} follow={follow} onMe={onMe} />
   return null
 }

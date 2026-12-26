@@ -34,12 +34,12 @@ from pathlib import Path
 from typing import Any, NamedTuple, TypeVar
 from urllib.parse import quote, urlsplit
 
-from choirbus import approvallevel, ids, signedobj
+from choirbus import approvallevel, ids, pinning, signedobj
 from choirbus.natsbus import NO_OWNER, OpenAsk
 from choirbus.served import Refused
 
 from . import (answers, askcards, auth, early, keys, prompts, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, pin,
-               served, stats_view, telemetry, trustsend, verdicts)
+               served, service_health, stats_view, telemetry, trustsend, verdicts)
 from .metrics_service import MetricsService
 from .auth import Endpoints
 from .fleet import Fleet
@@ -87,6 +87,7 @@ T = TypeVar("T")
 # a refusal's status before the publish, else 409
 _REFUSAL_STATUS = {"unknown": 404, "expired": 410, "unavailable": 503}
 ANSWER_PATH = "/v1/asks/answer"
+SERVICES_PATH = "/v1/services"      # the service tiles of the Stats page (ADR-044)
 DIRECTORY_EVERY_SEC = 60.0          # a send-only person: the login service is asked for their anchor and homes this seldom
 HOMES_ACT_BURST = 10                # acts per person within the window (the login
 HOMES_ACT_WINDOW_SEC = 10.0         # service's own bound is 2/s, burst 10)
@@ -230,6 +231,9 @@ class Console:
         self._discovery: asyncio.Task | None = None  # type: ignore[type-arg]
         self._streams: dict[str, int] = {}  # session token → open streams
         self._reach: tuple[float, bool] | None = None  # (when asked, answer)
+        # the service tiles on the Stats page (ADR-044)
+        self.nats_check = service_health.NatsCheck()
+        self.started = int(time.time())
         # the served settings (RT-6.48): the pin checked once, here at the
         # start (a changed pin is a changed configuration, so a restart), the
         # answer built once, and the endpoint's own rate bound
@@ -250,7 +254,8 @@ class Console:
             served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace,
             HOMES_PATH: self._homes_list, HOMES_ACT_PATH: self._homes_act,
             MY_AGENTS_PATH: self._my_agents, KEYS_PATH: self._keys_list, KEYS_ACT_PATH: self._keys_act,
-            joinpending.PATH: self._join_pending, joinpending.LIST_PATH: self._join_pending_list}
+            joinpending.PATH: self._join_pending, joinpending.LIST_PATH: self._join_pending_list,
+            SERVICES_PATH: self._services}
         self.answer_bounds = answers.Bounds()  # RT-6.43 step 14: per person
         # #1380: per person and behavior, so a no never waits for a yes
         self.verdict_bounds = {b: answers.Bounds() for b in verdicts.BEHAVIORS}
@@ -742,52 +747,97 @@ class Console:
         return (self._trust_refused("unavailable", 503) if view.directory_down
                 else self._trust_refused("refused", 403))
 
+    async def _unsigned_refused(self, headers: dict[str, str], view: View,
+                                record: pinning.Checked) -> httpd.Response | None:
+        """Why a record without a signature is not sent (RT-6.64 step 1a), None when it may: 403 `signer` for
+        another name than the login's own anchor, 503 `keys_unread` when the login service's key list of the
+        person could not be read, 403 `passkey` when it lists a key or a removed one. Read anew for each send:
+        a passkey made a moment ago, in this tab or another, ends it."""
+        if record.obj["signer"] != view.anchor():
+            return self._trust_refused("signer", 403)
+        got = await self._as_person(headers)
+        if isinstance(got, httpd.Response):
+            return got if got.status == 401 else self._trust_refused("keys_unread", 503)
+        assert self.directory is not None
+        try:
+            answer = await self.directory.keys_list(got[1])
+        except homes.Unreachable as exc:
+            log.warning("console trust: the key list: %s", exc)
+            return self._trust_refused("keys_unread", 503)
+        if answer.status != 200:
+            return self._trust_refused("keys_unread", 503)
+        return None if trustsend.never_a_key(answer.doc) else self._trust_refused("passkey", 403)
+
     async def _trust_send(self, query: dict[str, str],
                           headers: dict[str, str]) -> httpd.Response:
-        """`POST /v1/trust/send` (RT-6.52 step 6, ADR-024, #817 slice 5): a person's signed
+        """`POST /v1/trust/send` (RT-6.52 step 6, ADR-024, #817 slice 5): a person's own
         object, published as it came under that person's own NATS credential on
         `<trust>.<home>.<anchor>`: the person's follow record for that home (RT-6.54; from 0.130.0 a
         host reads no other object there, ADR-038). The page's own fetch only (403), a session (401), JSON of at most 16.5 KiB (415, 413,
         400), an envelope of at most 8 KiB (413, nothing published), a Keycloak login of at
         most 10 minutes (403 `login_stale`, with the path of a fresh login: the carrier right
         lasts that long), sixty sends a minute per person (429). The anchor is the login's
-        own record's, never the body's; the console reads no envelope and answers only
+        own record's, never the body's; the console judges no signed envelope and answers only
         `{"sent": true}`, with no NATS ack: whether the host takes the object is the host's
         word (its `bus_info`). A publish NATS refuses is 403 `login_stale` once the login's window is
         over (the carrier right ended with it: a fresh login settles that), within it 403
         `refused` (no right in that home: a login would not help); no connection or a refusal that
         cannot be told apart 503. A person outside the operators group never sends over a reader: their send
         goes over the send-only connection of the login's access token (the login service's send-only
-        credential, `SendOnly.send`, one connection for the homes of a signature), under the anchor the login service's `GET /v1/homes` answered;
-        none known is 503. One INFO line names home and anchor; never the envelope."""
+        credential, `SendOnly.send`, one connection for the homes of a signature), under the anchor the
+        login service's `GET /v1/homes` answered;
+        none known is 503. One INFO line names home and anchor; never the envelope. An envelope without
+        a signature goes only where `_unsigned_refused` finds nothing against it (RT-6.64)."""
+        asked = self._trust_asked(headers)
+        if isinstance(asked, httpd.Response):
+            return asked
+        person, req, record = asked
+        view = self._view(self._session_token(headers))
+        if record is not None and (no := await self._unsigned_refused(headers, view, record)):
+            return no
+        access = "" if person.operator else await self._outsider_access(headers, view, req)
+        if isinstance(access, httpd.Response):
+            return access
+        sent = await view.trust_send(req, access)
+        if sent == "sent":
+            log.info("console trust: home %s by %s: sent", req.home, view.anchor())
+        return self._trust_answer(sent, person)
+
+    def _trust_asked(self, headers: dict[str, str]
+                     ) -> tuple[auth.Operator, trustsend.Request, pinning.Checked | None] | httpd.Response:
+        """Who sends, and what: the page's own fetch, a session, a body as it must be, a fresh login, a send
+        left in this minute; or the refusal."""
         if not self._same_origin(headers):
             return self._trust_refused("cross_site", 403)
         person = self._operator(headers)
         if person is None:
             return _unauthorized()
-        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
-            return self._trust_refused("media_type", 415)
-        raw = headers.get(":body", "").encode("latin-1")
-        try:
-            req = trustsend.decode_request(raw)
-        except trustsend.TooLarge:
-            return self._trust_refused("body", 413)
-        except trustsend.BadRequest as exc:
-            return httpd.Response.json({"state": "body", "why": str(exc)}, status=400,
-                                       headers=API_HEADERS)
+        asked = self._trust_request(headers)
+        if isinstance(asked, httpd.Response):
+            return asked
         if not answers.login_fresh(person.auth_time):
             return httpd.Response.json({"state": "login_stale", "login": FRESH_LOGIN},
                                        status=403, headers=API_HEADERS)
         if not self.trust_bounds.take(person.sub or person.username):
             return self._trust_refused("rate", 429)
-        view = self._view(self._session_token(headers))
-        access = ""
-        if not person.operator:
-            got = await self._outsider_access(headers, view, req)
-            if isinstance(got, httpd.Response):
-                return got
-            access = got
-        sent = await view.trust_send(req, access)
+        return (person, *asked)
+
+    def _trust_request(self, headers: dict[str, str]
+                       ) -> tuple[trustsend.Request, pinning.Checked | None] | httpd.Response:
+        """The body's request, and its record where that has no signature; or the refusal."""
+        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return self._trust_refused("media_type", 415)
+        try:
+            req = trustsend.decode_request(headers.get(":body", "").encode("latin-1"))
+            return req, trustsend.unsigned_record(req.envelope)
+        except trustsend.TooLarge:
+            return self._trust_refused("body", 413)
+        except trustsend.BadRequest as exc:
+            return httpd.Response.json({"state": "body", "why": str(exc)}, status=400,
+                                       headers=API_HEADERS)
+
+    def _trust_answer(self, sent: str, person: auth.Operator) -> httpd.Response:
+        """The answer to what became of the publish."""
         if sent == "refused":
             # NATS says no. Past the login's window the carrier right ended with it: a fresh
             # login settles that. Within it the person has no right in that home: a login
@@ -798,7 +848,6 @@ class Console:
             return self._trust_refused("refused", 403)
         if sent != "sent":
             return self._trust_refused("unavailable", 503)
-        log.info("console trust: home %s by %s: sent", req.home, view.anchor())
         return httpd.Response.json({"sent": True}, status=200, headers=API_HEADERS)
 
     def _answerer(self, headers: dict[str, str]) -> auth.Operator | httpd.Response:
@@ -1843,7 +1892,27 @@ class Console:
         now = time.monotonic()
         if self._reach is None or now - self._reach[0] > REACH_CACHE_SEC:
             self._reach = (now, await reachable(self.settings))
+            self.nats_check.saw(self._reach[1], time.monotonic() - now)
         return self._reach[1]
+
+    async def _services(self, query: dict[str, str],
+                        headers: dict[str, str]) -> httpd.Response:
+        """`GET /v1/services` (RT-6.66, ADR-044): the four tiles of the Stats page and the
+        link to Grafana; operators only."""
+        if refused := self._not_operator(headers):
+            return refused
+        view = self._view(self._session_token(headers))
+        if self.settings.nats_url:
+            await self._nats_reachable()
+        seen = view.fleet
+        agents = sum(c["state"] != "offline" for c in seen.cards(view.anchor())) if seen.synced else None
+        age = time.monotonic() - seen.last_delivery_at if seen.last_delivery_at else None
+        tiles = [view.services.tile("auth", seen.server_now),
+                 service_health.nats_tile(self.nats_check, agents),
+                 view.services.tile("bridge", seen.server_now),
+                 service_health.console_tile(self.pin.status, self.started, age)]
+        return httpd.Response.json({"services": tiles, "grafana": self.settings.grafana_url or None},
+                                   headers=API_HEADERS)
 
 
 _LABEL = re.compile(r"[A-Za-z0-9_-]{8}")      # a state's first 8 characters

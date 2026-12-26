@@ -750,6 +750,8 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 				// home record for the bridge (#318) and the answers to the
 				// bridge's requests, in its own inbox
 				"presence.homestate.*.v1", "presence.home.*.v1", "_INBOX_bridge.>",
+				// the login service's own status record (RT-6.66)
+				"presence.service.auth.v1",
 				// the theft notices for the console (RT-6.34): their bucket and
 				// each console login's consumer on it
 				"$JS.API.STREAM.CREATE."+notices.Stream, "$JS.API.STREAM.INFO."+notices.Stream,
@@ -859,6 +861,12 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 	}
 	if err := mgr.EnsurePerson(ctx5(t), "person-alice", consumers.Identity{Anchor: "alice"}, loginToken(newHost()), []string{"home"}, 8); err != nil {
 		t.Fatalf("a console login's consumers: %v", err)
+	}
+	// The service's own status record (RT-6.66): the documented right takes it
+	// into PRESENCE; the bridge's record is not this user's to write.
+	if err := (NATSAttester{NC: nc, Stream: consumers.PresenceStream}).Publish(ctx5(t),
+		consumers.ServiceStatusSubject("presence", "auth"), []byte(`{"v":1}`)); err != nil {
+		t.Fatalf("the status record: %v", err)
 	}
 	served, stopServe := context.WithCancel(context.Background())
 	defer stopServe()
