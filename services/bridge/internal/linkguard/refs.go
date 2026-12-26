@@ -1,9 +1,20 @@
 package linkguard
 
 import (
+	"cmp"
+	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+)
+
+const (
+	// labelMax: a label with brackets of its own is read as a reference's text up to
+	// this length.
+	labelMax = 1000
+	// defsMax: a label with more definitions than this is written out whatever each says.
+	defsMax = 8
 )
 
 // refGrowthMax is the most characters a text may gain from writing out
@@ -18,22 +29,30 @@ const refGrowthMax = 16384
 // once and not at every usage.
 type refState struct {
 	grown int
-	odd   map[string]bool
+	odd   map[string]string
 }
 
 // refs writes out a reference link whose definition makes it odd: at its usage,
 // as an odd inline link is; the definition line stays (links.py _refs).
-func refs(text string) string {
-	defs := definitions(text)
+func refs(text string, grown *int) string {
+	defs, lines := definitions(text)
 	if len(defs) == 0 {
 		return text
 	}
 	r := []rune(text)
-	shut := brackets(r)
+	shut, code, c := brackets(r), codeAt(r), newCursor(r)
+	defined := definitionLines(r, lines)
 	var out strings.Builder
-	st := refState{odd: map[string]bool{}}
+	st := refState{grown: *grown, odd: map[string]string{}}
+	defer func() { *grown = st.grown }()
 	for i := 0; i < len(r); {
-		n, rep := refAt(r, shut, i, defs, &st)
+		var n int
+		var rep string
+		if to, ok := code[i]; ok {
+			n, rep = to-i, string(r[i:to])
+		} else if r[i] == '!' || r[i] == '[' {
+			n, rep = usage(c, shut, i, defs, defined, &st)
+		}
 		if n == 0 {
 			out.WriteRune(r[i])
 			i++
@@ -45,66 +64,131 @@ func refs(text string) string {
 	return out.String()
 }
 
-// refAt is the token at i of the pass over reference links: code, left as it
-// is, or a usage `[text][ref]`, `[text][]`, `[text]` (not before `(` or `:`)
-// with the label of an odd definition.
-func refAt(r []rune, shut []int, i int, defs map[string]string, st *refState) (int, string) {
-	switch r[i] {
-	case '`':
-		if n := codeLen(r, i); n > 0 {
-			return n, string(r[i : i+n])
-		}
-	case '!', '[':
-		return usage(r, shut, i, defs, st)
-	}
-	return 0, ""
-}
-
-func usage(r []rune, shut []int, i int, defs map[string]string, st *refState) (int, string) {
-	p := i
-	if r[p] == '!' {
-		p++
-	}
-	text, end, ok := bracket(r, shut, p)
+// usage is the token at i of the pass over reference links: a usage
+// `[text][ref]`, `[text][]`, `[text]` (not before `(` or `:`) with the label of
+// an odd definition.
+func usage(c *cursor, shut []int, i int, defs map[string][]string, defined map[int]bool, st *refState) (int, string) {
+	text, end, ok := usageText(c, shut, i)
 	if !ok {
 		return 0, ""
 	}
-	ref, refEnd := "", end
-	if t, e, ok := bracket(r, shut, end); ok && notFollowed(r, e) {
-		ref, refEnd = t, e
-	} else if !notFollowed(r, end) {
+	ref, refEnd, ok := reference(c, shut, defined[i], end)
+	if !ok {
 		return 0, ""
 	}
-	if ref == "" {
-		ref = text
+	// shown is what is judged: nothing of an image's text in a label
+	shown := text
+	if c.skips(i) {
+		shown = ""
 	}
-	if url, found := defs[norm(ref)]; found && st.isOdd(text, ref, url) {
-		if st.grown > refGrowthMax {
-			return refEnd - i, removed(text)
-		}
-		rep := writtenOut(text, url)
-		d := utf8.RuneCountInString(rep) - (refEnd - i)
-		if st.grown+d > refGrowthMax {
-			st.grown = refGrowthMax + 1
-			return refEnd - i, removed(text)
-		}
-		st.grown += d
-		return refEnd - i, rep
+	url := st.oddRef(defs, shown, cmp.Or(ref, text))
+	// Mattermost may take `[text]` alone where the ref is undefined or over lines
+	if url == "" && ref != "" && (strings.Contains(ref, "\n") || len(defs[label(ref)]) == 0) {
+		refEnd = end
+		url = st.oddRef(defs, shown, text)
 	}
-	return refEnd - i, string(r[i:refEnd])
+	if url == "" {
+		// Mattermost may read a link further in: read on from there
+		return 0, ""
+	}
+	return refEnd - i, st.replaced(text, url, refEnd-i)
 }
 
-func (st *refState) isOdd(text, ref, url string) bool {
+// skips: the usage at i is an image's in a label that is judged elsewhere.
+func (c *cursor) skips(i int) bool {
+	if c.r[i] == '!' {
+		i++
+	}
+	return c.badges[i] || c.later[i]
+}
+
+// label is a ref as its definitions are filed: a quote's marks aside.
+func label(ref string) string { return norm(quoteRE.ReplaceAllString(ref, "\n")) }
+
+// oddRef is the first URL of ref's definitions that is odd under shown, "" for none.
+func (st *refState) oddRef(defs map[string][]string, shown, ref string) string {
+	return st.oddURL(shown, ref, defs[label(ref)])
+}
+
+// usageText is the `[text]` of a usage at i and where it ends. Brackets inside the text
+// count only before a ref, else the inner pair is the usage.
+func usageText(c *cursor, shut []int, i int) (string, int, bool) {
+	r, p := c.r, i
+	if r[p] == '!' {
+		p++
+	}
+	if text, end, ok := bracket(r, shut, p); ok {
+		return text, end, true
+	}
+	k, found := c.pairs[p]
+	if !found || !beforeRef(r, p, k) {
+		return "", 0, false
+	}
+	return string(r[p+1 : k]), k + 1, true
+}
+
+// beforeRef: the text from the `[` at p to the `]` at k, brackets and all, is short enough
+// and stands before a ref.
+func beforeRef(r []rune, p, k int) bool {
+	return k-p <= labelMax && k+1 < len(r) && r[k+1] == '['
+}
+
+// replaced is what stands for an odd usage of size runes: written out, or past the growth
+// bound the label alone.
+func (st *refState) replaced(text, url string, size int) string {
+	if st.grown > refGrowthMax {
+		return removed(text)
+	}
+	rep := writtenOut(text, url)
+	d := utf8.RuneCountInString(rep) - size
+	if st.grown+d > refGrowthMax {
+		st.grown = refGrowthMax + 1
+		return removed(text)
+	}
+	st.grown += d
+	return rep
+}
+
+// reference reads what follows the text of a usage that ends at end: a `[ref]`, or
+// nothing; false before the `:` of a line that is a definition and no usage (defined)
+// and before an inline link's destination.
+func reference(c *cursor, shut []int, defined bool, end int) (string, int, bool) {
+	r := c.r
+	if ref, e, ok := bracket(r, shut, end); ok {
+		return ref, e, true
+	}
+	if definitionAfter(r, defined, end) || c.destination(end).ok {
+		return "", 0, false
+	}
+	return "", end, true
+}
+
+// definitionAfter: the text that ends at end starts a line that is a definition.
+func definitionAfter(r []rune, defined bool, end int) bool {
+	return defined && end < len(r) && r[end] == ':'
+}
+
+// oddURL is the first of a label's URLs that is odd under text, "" for none.
+func (st *refState) oddURL(text, ref string, urls []string) string {
+	if len(urls) == 0 {
+		return ""
+	}
 	key := text + "\x00" + ref
-	o, seen := st.odd[key]
-	if !seen {
-		o = odd(text, url)
-		st.odd[key] = o
+	found, seen := st.odd[key]
+	if !seen && len(urls) > defsMax {
+		found = urls[0]
+		st.odd[key] = found
+	} else if !seen {
+		for _, url := range urls {
+			if odd(text, url) {
+				found = url
+				break
+			}
+		}
+		st.odd[key] = found
 	}
-	return o
+	return found
 }
-
-func notFollowed(r []rune, p int) bool { return p >= len(r) || r[p] != '(' && r[p] != ':' }
 
 // bracket reads `[text]` at p: text holds no bracket unescaped and no line
 // break (a backslash takes the next character). It gives the text and the end.
@@ -118,22 +202,24 @@ func bracket(r []rune, shut []int, p int) (string, int, bool) {
 }
 
 // brackets gives for each position the `]` a label read from there ends at, -1
-// where it meets a bracket or a line break or the end first: one pass from the
+// where it meets a bracket or a blank line or the end first: one pass from the
 // back, so that `[\` repeated does not read to the end from every `[`.
 func brackets(r []rune) []int {
 	shut := make([]int, len(r)+2)
 	shut[len(r)], shut[len(r)+1] = -1, -1
+	blank := false // only blanks from here to the next line break
 	for k := len(r) - 1; k >= 0; k-- {
-		switch r[k] {
-		case '\\':
-			shut[k] = shut[k+2]
-		case ']':
-			shut[k] = k
-		case '[', '\n':
+		switch {
+		case r[k] == '\n' && blank, r[k] == '[':
 			shut[k] = -1
+		case r[k] == '\\':
+			shut[k] = shut[k+2]
+		case r[k] == ']':
+			shut[k] = k
 		default:
 			shut[k] = shut[k+1]
 		}
+		blank = r[k] == '\n' || blank && (r[k] == ' ' || r[k] == '\t' || r[k] == '\r')
 	}
 	return shut
 }
@@ -147,8 +233,8 @@ func norm(ref string) string {
 			b.WriteByte(' ')
 		}
 		for _, c := range f {
-			if c == 'ß' {
-				b.WriteString("ss")
+			if c == 'ß' || c == 'ẞ' {
+				b.WriteString("SS")
 				continue
 			}
 			b.WriteRune(fold(c))
@@ -165,116 +251,111 @@ func fold(c rune) rune {
 	return least
 }
 
-// definitions are the `[ref]: url` lines outside fences, by normalised label;
-// the first of a label counts.
-func definitions(text string) map[string]string {
-	defs := map[string]string{}
-	for _, line := range strings.Split(unfenced(text), "\n") {
-		if ref, url, ok := definition(line); ok {
-			if _, seen := defs[norm(ref)]; !seen {
-				defs[norm(ref)] = url
-			}
+// definitions are the URLs of the `[ref]: url` lines outside code, by label. A
+// definition counts also behind quote and list marks and in the middle of a
+// paragraph, and whatever follows a title's first character: any of a label's
+// may be the one Mattermost takes.
+func definitions(text string) (map[string][]string, map[string]int) {
+	defs := map[string][]string{}
+	seen := map[[2]string]bool{}
+	lines := map[string]int{}
+	code := CodeRanges(text)
+	for _, at := range definitionRE.FindAllStringSubmatchIndex(text, -1) {
+		k := sort.Search(len(code), func(k int) bool { return code[k].To > at[0] })
+		if k < len(code) && code[k].From <= at[0] {
+			continue
+		}
+		m := submatches(text, at)
+		if blankLineRE.MatchString(m[1]) {
+			continue
+		}
+		def := [2]string{norm(quoteRE.ReplaceAllString(m[1], "\n")), m[2] + m[3]}
+		lines[def[0]]++
+		if !seen[def] {
+			seen[def] = true
+			defs[def[0]] = append(defs[def[0]], def[1])
 		}
 	}
-	return defs
+	return defs, lines
 }
 
-// unfenced is the text without its fences, each from three backticks to as many.
-func unfenced(text string) string {
-	if !strings.Contains(text, "```") {
-		return text
-	}
-	r := []rune(text)
-	var out strings.Builder
-	for i := 0; i < len(r); {
-		if r[i] == '`' {
-			if n := codeLen(r, i); n > 0 && r[i+1] == '`' && r[i+2] == '`' {
-				i += n
-				continue
-			}
+// definitionLines is where the `[` stands of each line that is a definition and no usage
+// of its label: one Mattermost takes for sure (at the start of the text, after a blank
+// line or after another such one), or the only such line of its label, which links to
+// nothing else.
+func definitionLines(r []rune, lines map[string]int) map[int]bool {
+	text := string(r)
+	out := map[int]bool{}
+	// listed: a quote or list mark may stand before the next definition
+	pos, runes, open, listed := 0, 0, true, true
+	for pos < len(text) {
+		end, sure := definitionAt(text, pos, open, listed, lines)
+		if sure >= 0 {
+			out[runes+utf8.RuneCountInString(text[pos:sure])] = true
+			open, listed = true, false
+		} else {
+			open = strings.Trim(text[pos:end], " \t\r>\n") == ""
+			listed = open
 		}
-		out.WriteRune(r[i])
-		i++
+		runes += utf8.RuneCountInString(text[pos:end])
+		pos = end
 	}
-	return out.String()
+	return out
 }
 
-// definition reads a line `   [ref]: <url> "title"`: up to three spaces, a
-// label, a colon, the destination (in angle brackets or up to a blank), an
-// optional title, nothing else.
-func definition(line string) (string, string, bool) {
-	r := []rune(line)
-	ref, p, ok := defLabel(r)
-	if !ok {
-		return "", "", false
+// definitionAt reads the line at pos: where the next one starts, and where the `[` of a
+// definition that counts as one stands, -1 for none.
+func definitionAt(text string, pos int, open, listed bool, lines map[string]int) (int, int) {
+	line := len(text)
+	if nl := strings.IndexByte(text[pos:], '\n'); nl >= 0 {
+		line = pos + nl + 1
 	}
-	for p < len(r) && (r[p] == ' ' || r[p] == '\t') {
-		p++
+	m := strictRE.FindStringSubmatchIndex(text[pos:])
+	if m == nil {
+		return line, -1
 	}
-	if url, ok := defAngle(r, p); ok {
-		return ref, url, true
+	label := text[pos+m[4] : pos+m[5]]
+	// sure: at a paragraph's start, a mark before it only where one may stand
+	sure := open && (listed || strings.Trim(text[pos:pos+m[3]], " \t") == "")
+	if blankLineRE.MatchString(label) || !counts(sure, label, lines) {
+		return line, -1
 	}
-	q := p
-	for q < len(r) && !isSpace(r[q]) {
-		q++
-	}
-	if q > p && defTail(r, q) {
-		return ref, string(r[p:q]), true
-	}
-	return "", "", false
+	return pos + m[1], pos + m[3]
 }
 
-// defLabel reads the start of a definition, `   [ref]:`, and gives the label
-// and where the rest begins.
-func defLabel(r []rune) (string, int, bool) {
-	p := 0
-	for p < len(r) && p < 3 && r[p] == ' ' {
-		p++
-	}
-	if p >= len(r) || r[p] != '[' {
-		return "", 0, false
-	}
-	k := p + 1
-	for k < len(r) && r[k] != ']' {
-		k++
-	}
-	if k == p+1 || k+1 >= len(r) || r[k+1] != ':' {
-		return "", 0, false
-	}
-	return string(r[p+1 : k]), k + 2, true
+// counts: a line that reads as a definition counts as one: Mattermost takes it for sure,
+// or it is the only such line of its label.
+func counts(sure bool, label string, lines map[string]int) bool {
+	return sure || lines[norm(quoteRE.ReplaceAllString(label, "\n"))] < 2
 }
 
-// defAngle reads `<url>` at p when only a title or nothing follows.
-func defAngle(r []rune, p int) (string, bool) {
-	if p >= len(r) || r[p] != '<' {
-		return "", false
-	}
-	q := p + 1
-	for q < len(r) && r[q] != '<' && r[q] != '>' {
-		q++
-	}
-	if q < len(r) && r[q] == '>' && defTail(r, q+1) {
-		return string(r[p+1 : q]), true
-	}
-	return "", false
-}
-
-// defTail is what may follow a definition's destination: blanks, or blanks and
-// a title and blanks.
-func defTail(r []rune, p int) bool {
-	blank := func(p int) int {
-		for p < len(r) && (r[p] == ' ' || r[p] == '\t') {
-			p++
+// submatches are the texts of a match's groups, "" for one that did not take part.
+func submatches(text string, at []int) []string {
+	out := make([]string, len(at)/2)
+	for i := range out {
+		if at[2*i] >= 0 {
+			out[i] = text[at[2*i]:at[2*i+1]]
 		}
-		return p
 	}
-	k := blank(p)
-	if k >= len(r) {
-		return true
-	}
-	if k == p {
-		return false
-	}
-	t := title(r, k)
-	return t > k && blank(t) >= len(r)
+	return out
 }
+
+const (
+	defMarks = "(?:[ \t]*(?:>|[-+*]|\\d{1,9}[.)]))*[ \t]*"
+	// strictMarks: a list mark is one only before a blank
+	strictMarks = "(?:[ \t]*(?:>|(?:[-+*]|\\d{1,9}[.)])[ \t]))*[ \t]*"
+	refLabel    = `\[((?:\\.|[^\\\[\]\n]|\n)+)\]:[ \t]*`
+	refURL      = `(?:\n(?:[ \t]*>)*[ \t]*)?(?:<([^<>\n]*)>|([^ \t\r\n\f\v]+))`
+	// strictURL: refURL without a parenthesis, an unbalanced one ends it for Mattermost
+	strictURL = `(?:\n(?:[ \t]*>)*[ \t]*)?(?:<([^<>\n]*)>|([^ \t\r\n\f\v()<][^ \t\r\n\f\v()]*))`
+)
+
+var (
+	definitionRE = regexp.MustCompile("(?m)^" + defMarks + refLabel + refURL + `(?:[ \t\r]*$|[ \t]+["'(])`)
+	// strictRE: a definition Mattermost takes, at the start of a text, with its line
+	// break; group 1 is where the `[` stands
+	strictRE = regexp.MustCompile("^" + strictMarks + "()" + refLabel + strictURL +
+		`(?:[ \t]+(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\((?:\\.|[^()\\\n])*\)))?[ \t\r]*(?:\n|$)`)
+	labelAtRE   = regexp.MustCompile("^" + refLabel)
+	blankLineRE = regexp.MustCompile(`\n[ \t\r]*\n`)
+)

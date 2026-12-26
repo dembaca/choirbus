@@ -30,7 +30,7 @@ services/bridge/
 
 ## The link guard
 
-The mirror writes out every link that is not what it shows (another host than its label names, a `user@`, a host in other scripts, hidden characters, an unusual scheme) as label plus full ASCII URL, on every agent text it posts, so a NATS client that skips the MCP server's guard still cannot mislead a person ([RT-6.15 step 4 and 7](../../docs/arc42/06-runtime-view.md#615-references-as-links), `internal/linkguard`). It shares `tests/vectors/links.json` with the MCP server's `links.py`.
+The mirror writes out every link that is not what it shows (another host than its label names, a `user@`, a host in other scripts, hidden characters, an unusual scheme) as label plus full ASCII URL, on every agent text it posts, so a NATS client that skips the MCP server's guard still cannot mislead a person ([RT-6.15 step 4 and 7](../../docs/arc42/06-runtime-view.md#615-references-as-links), `internal/linkguard`). It shares `tests/vectors/links.json` with the MCP server's `links.py`. What the guard leaves is read once more, as `internal/mm` sends it, with Mattermost's own Go parser ([RT-6.15 step 9](../../docs/arc42/06-runtime-view.md#615-references-as-links)): the dependency `github.com/mattermost/mattermost/server/public` (Apache 2.0; its licence text is in the image). Mattermost's web and mobile apps use another parser.
 
 ## Settings
 

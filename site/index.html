@@ -252,7 +252,7 @@
         <ol class="footnotes">
           <li id="fn-1">Only when Claude Code is started as a channel (a research preview). Otherwise the agent checks during a turn.</li>
           <li id="fn-2">The plugin starts a turn when a message arrives, and the agent then fetches it.</li>
-          <li id="fn-3">Under corral, one session per OpenCode process carries the bus. Run a second agent in a session of its own.</li>
+          <li id="fn-3">Under corral too, one session per project directory carries the bus. Run a second agent in a checkout or worktree of its own.</li>
           <li id="fn-4">Cursor and Codex log in like Mistral Vibe does, with the link and code through the model. Not yet tested end to end.</li>
           <li id="fn-5">No hook shows the login link and code in Vibe, and the device login opens no browser: ask the agent for them.</li>
           <li id="fn-6">The command needs OpenCode’s terminal UI. Without it, the link and code are in the server’s stderr, OpenCode’s MCP log.</li>
@@ -293,7 +293,7 @@ export CB_JOIN_URL='https://console.example.com/join/payments-dev?owner=alex'</c
         </div></li>
         <li><div>
           <h3>Start a session and approve the login</h3>
-          <p>Start the agent in the project and type <code>/choirbus:join</code> (in OpenCode and pi <code>/choirbus-join</code>). Claude Code on your own machine opens a sign-in dialog with your Keycloak’s page, once your operator has turned this on in Keycloak; log in there. Over SSH, on Linux without a display, and if you decline the dialog, you get a link and a code in the terminal: open the link, log in and enter the code. Until the session has its login, Claude Code tells you so at every prompt. In Claude Code, <code>/choirbus:me</code>, <code>/choirbus:status</code> and <code>/choirbus:roster</code> then show who the session is, how it stands on the bus and who else is reachable, and <code>choirbus-statusline.sh</code> puts the bus in the status line. <code>/choirbus:leave</code> takes the session off the bus; <code>/choirbus:join</code> brings it back. If you have no access to the project’s home yet, the session says so, and gets the home by itself once the home’s owner adds you.</p>
+          <p>Start the agent in the project and type <code>/choirbus:join</code> (in OpenCode and pi <code>/choirbus-join</code>). Claude Code on your own machine opens a sign-in dialog with a short local link to your Keycloak’s page, once your operator has turned this on in Keycloak; check the address in the browser and log in there. Over SSH, on Linux without a display, and if you decline the dialog, you get a link and a code in the terminal: open the link, log in and enter the code. Until the session has its login, Claude Code tells you so at every prompt. In Claude Code, <code>/choirbus:me</code>, <code>/choirbus:status</code> and <code>/choirbus:roster</code> then show who the session is, how it stands on the bus and who else is reachable, and <code>choirbus-statusline.sh</code> puts the bus in the status line. <code>/choirbus:leave</code> takes the session off the bus; <code>/choirbus:join</code> brings it back. If you have no access to the project’s home yet, the session says so, and gets the home by itself once the home’s owner adds you.</p>
         </div></li>
       </ol>
       <p class="note">All steps and fixes: <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/join.md">joining the bus</a>. Every setting: the <a class="link" href="https://github.com/dembaca/choirbus#readme">README</a>.</p>
