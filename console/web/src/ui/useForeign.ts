@@ -9,6 +9,7 @@ import {
   entriesOf, foreignBox, foreignElsewhere, highestStated, NO_FOREIGN_PICKS, statedForeign, type ForeignPicks,
   type ForeignSetting,
 } from "./foreignState"
+import { useWaiting, type Waiting } from "./rateWait"
 import { failureText } from "./TrustParts"
 import { signerNow, type Note } from "./useApprovals"
 import { loginOld, thenFresh } from "./freshLogin"
@@ -24,12 +25,16 @@ export interface ForeignIn {
 const nowSec = (): number => Math.floor(Date.now() / 1000)
 const keep = (anchor: string) => (r: SavedForeign): void => { saveForeign(anchor, r) }
 
+const patient = (anchor: string, waiting: Waiting | undefined) =>
+  waiting && { waiting, latest: () => loadForeign(anchor) }
+
 /** Signs one record with one gesture, sends it to every target and keeps it in this browser. */
 export async function signForeign(i: {
   api: ConsoleApi; anchor: string; signerKey: string; rp: string; now: number; targets: Targets
   setting: ForeignSetting; last: SavedForeign | null
   /** The highest number the agents state (`statedForeign`): a record signed elsewhere. */
   stated?: number
+  waiting?: Waiting
 }): Promise<Sent<SavedForeign>> {
   // a running number: a host takes only a newer one, so it never repeats or goes back in this browser
   const iat = Math.max(i.now, (i.last?.iat ?? 0) + 1, (i.stated ?? 0) + 1)
@@ -44,7 +49,9 @@ export async function signForeign(i: {
     exp: iat + LIFE["foreign-requests"], took: [], old: held(i.last, i.now), failed: [],
   }
   const to = [...new Set([...i.targets.required, ...i.targets.other, ...Object.keys(record.old)])]
-  return sendRecord({ api: i.api, record, homes: to, required: i.targets.required, keep: keep(i.anchor) })
+  return sendRecord({
+    api: i.api, record, homes: to, required: i.targets.required, keep: keep(i.anchor), patient: patient(i.anchor, i.waiting),
+  })
 }
 
 const targets = ({ data, mine }: ForeignIn): Targets => targetsOf(data === null ? [] : approvalHomes(data), mine ?? null)
@@ -76,7 +83,7 @@ function useRun(setSaved: (s: SavedForeign) => void) {
     } catch (e: unknown) { setNote({ text: failureText(e), login: null }); return false }
     finally { setBusy(false) }
   }
-  return { busy, note, setNote, setBusy, run }
+  return { busy, note, setNote, setBusy, run, waiting: useWaiting(setNote) }
 }
 
 interface Acting {
@@ -108,7 +115,7 @@ function signNext(at: Acting, picks: ForeignPicks, settled: () => void): Promise
   const job = signForeign({
     api: input.api, anchor, signerKey: signer.key, rp: signer.rp, now: nowSec(), targets: targets(input),
     setting: foreignBox(foreignElsewhere(last, input.mine) ? null : last, picks).draft, last,
-    stated: statedForeign(input.mine, nowSec()),
+    stated: statedForeign(input.mine, nowSec()), waiting: signing.waiting(input.me),
   })
   return signing.run(job, settled)
 }
@@ -120,6 +127,7 @@ function sendMissing(at: Acting): void {
   const { input, anchor, signing } = at
   void signing.run(sendRecord({
     api: input.api, record: last, homes: lacking(last, nowSec()), required: targets(input).required, keep: keep(anchor),
+    patient: patient(anchor, signing.waiting(input.me)),
   }), () => {})
 }
 

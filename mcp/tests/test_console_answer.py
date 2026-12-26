@@ -352,6 +352,13 @@ class World:
         self.inbox = WebSocketInbox(client=client, watched_channel_ids={WORK},  # type: ignore[arg-type]
                                     source=NatsEvents(self.port))
         self._seq = 500
+        self._at = 0.0
+
+    def when(self) -> float:
+        """The stream's time of the next answer: later than every one before it, also for two in one
+        millisecond (an answer at the same time is the same one)."""
+        self._at = max(time.time(), self._at + 0.002)
+        return self._at
 
     def card(self, ask: str = ASK_ID) -> str:
         """The hash a console computes from the record the session publishes (natsbus's own
@@ -365,13 +372,13 @@ class World:
                      proof: bytes = b"") -> None:
         self._seq += 1
         await self.port._on_console_answer(AnswerEvent(
-            where, anchor, self._seq, time.time() if at is None else at,
+            where, anchor, self._seq, self.when() if at is None else at,
             ConsoleAnswer(ask, choice, self.card(f"n1:{where}:{ask}") if card is None else card, proof)))
 
     async def chat(self, emoji: str, *, anchor: str = "dembaca") -> None:
         """The bridge's event of a person's reaction on the ask's Mattermost copy (RT-6.42)."""
         self._seq += 1
-        await self.port._on_person(PersonEvent("home", anchor, self._seq, time.time(),
+        await self.port._on_person(PersonEvent("home", anchor, self._seq, self.when(),
                                                PersonMessage("reaction", "q" * 26, anchor, emoji=emoji, ref=SEQ)))
 
     async def items(self, timeout: float = 1.0) -> list[tuple[Any, dict[str, Any]]]:
