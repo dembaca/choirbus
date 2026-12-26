@@ -79,6 +79,7 @@ client and the groups.
    | Valid redirect URIs | `http://127.0.0.1/*`, exactly: the host's loopback, any port (RFC 8252). No other entry, no `localhost`, no wildcard host |
    | PKCE method | empty (optional). The host always sends `S256`; set to `S256` Keycloak demands PKCE of the device grant too and refuses every host before 0.131.0 |
    | Authentication flow overrides → Browser flow | from 0.131.0, a flow of its own: a copy of the realm's *browser* flow **without** its *Cookie* step and without every other step that signs in without a page (the identity provider redirector, Kerberos/SPNEGO, X.509), so the username and password (and your second factor) are asked every time. Without it, the Keycloak session a person's browser holds from the console signs the bus's client in silently, and any process on their machine that starts a sign-in to a loopback of its own gets their offline token ([ADR-040 point 5](arc42/09-architecture-decisions.md#adr-040-a-join-through-the-harnesss-sign-in-dialog-the-console-showing-a-waiting-device-login)) |
+   | Authentication flow overrides → Browser flow, a Keycloak passkey (sign-in) | optional, from 0.133.0: no change to the client's flow: our test realm's is one username and password form, a copy of the realm's flow also has the second-factor sub-flow, which needs one more step for a passkey. The passkey is a setting of the realm ([below](#a-keycloak-passkey-sign-in-instead-of-the-password)) |
    | Direct access grants, implicit flow, service accounts | off |
    | Client scopes | `offline_access` assigned; every person holds the `offline_access` role. Without it there is no refresh token and the login is refused |
    | Audience mapper | adds the client itself to `aud` in the access token |
@@ -86,6 +87,39 @@ client and the groups.
    | Full scope allowed | optional: off only where a person's token still exceeds the bus server's limit (very many app roles of other clients; #1447). **Before** you switch it off, assign to the client's dedicated scope (Client scopes → the dedicated scope → Scope → Assign role) `offline_access` and every client role the bus reads where a role mapper writes it into `groups`: the one behind `auth.memberGroup` and `auth.operatorGroup` and, where set, `auth.approverGroup` and `auth.directoryAdminGroup` (`CB_AUTH_MEMBER_GROUP`, `CB_AUTH_OPERATOR_GROUP`, `CB_AUTH_APPROVER_GROUP`, `CB_AUTH_DIRECTORY_ADMIN_GROUP`). A role left out is missing from the next refreshed token, and the login service refuses that login; it comes back by itself once the role is assigned ([upgrading guide](guides/upgrading-guide.md#upgrading-to-01320-the-lobby-is-set-not-assumed)). Check with Client scopes → Evaluate for a member: the access token carries `offline_access` and each of those roles. On, Keycloak's default, the token carries the person's roles of every app of the realm |
    | User attribute mapper | `username` as `preferred_username`, in the access token |
    | LDAP id mapper | **required where Mattermost logs people in over LDAP**, else none: a user attribute mapper to the claim `ldap_id`, in the access token, of the LDAP attribute **Mattermost uses as its ID attribute** (System Console → AD/LDAP → ID Attribute; `uid` at many sites), not Keycloak's own `LDAP_ID` (`entryUUID`) unless Mattermost uses that. Only the LDAP federation writes it: a read-only attribute mapper in the federation, never one a person can edit. Without it the bridge binds no account (its log: `accounts: the accounts are swept … bound 0`), and a home's channel gets nobody |
+
+   <a id="a-keycloak-passkey-sign-in-instead-of-the-password"></a>
+   **A Keycloak passkey (sign-in) instead of the password, optional** (#1616). The same page then also offers
+   a passkey, one touch with the user verified, still no silent sign-in: the flow has no cookie step, so every
+   approval stays a deliberate act. It is a credential of the person's Keycloak account, used only to sign in,
+   and a separate one from the console's signing keys on "Your Passkeys" ([RT-6.55](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
+   An installation that leaves the switch off changes nothing. In the bus's realm:
+
+   - *Authentication* → *Policies* → *WebAuthn Passwordless Policy*: set *User Verification Requirement* to
+     *Required* (without it Keycloak accepts a bare touch), then turn on *Enable Passkeys* at the bottom of the
+     tab (Keycloak 26.4). In Keycloak 26.8 the switch is also under *Realm settings* → *Login* → *Enable
+     Passkeys*, beside a new *Passkey Mediation*: keep `conditional` (the default) or `none`, **never `silent`**,
+     which tries to sign in without the person's act.
+   - *Authentication* → *Required actions* → *Webauthn Register Passwordless* on. A person then registers a
+     passkey once, after signing in with the password, from *Account Console* → *Signing in*, or because you
+     added the required action to the user.
+   - **In a copy of the realm's browser flow, add the step `conditional-credential`, together with user
+     verification `required`.** The client's flow is a copy of the realm's (above), so it also has the
+     second-factor sub-flow `… Browser - Conditional 2FA`: a passkey sign-in there still asks for the
+     one-time code, unless that sub-flow has the step *Condition - credential* (provider id
+     `conditional-credential`), *Required*, after *Condition - user configured*, with config
+     `credentials` = `webauthn-passwordless`. Keycloak 26.4's built-in browser flow has it
+     (`DefaultAuthenticationFlows.java`, tag 26.4.2); a flow without it, for example a copy made
+     from an older or changed flow, does not. The step checks the credential type, not user verification: without *User Verification
+     Requirement* `required` a bare touch would then skip the second factor. Our test realm's flow is
+     one username and password form and needs none of this.
+   - *Enable Passkeys* is realm-wide: the button then shows on every login page of the realm, also the
+     console's. It needs a host name for Keycloak: WebAuthn takes no IP address as a relying-party id, so on
+     an issuer like `http://127.0.0.1:8081` the button does not work (the test stack leaves it off; the quick
+     start profile, on `https://localhost`, turns it on).
+   - **Approve only a login you started yourself; the page does not say which machine asked.** Keycloak's
+     consent page names the client and its scopes, not the code or the device, and a link with `?user_code=`
+     skips the code page ([RISK-29](arc42/11-risks-and-technical-debt.md#111-risk-register)).
 
 3. **The console's client,** for example `choirbus-console`, only with the console. It
    differs from the bus's client, also in its audience.

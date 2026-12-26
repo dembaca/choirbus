@@ -362,6 +362,26 @@ natsops() {
 # bootstrap admin of .env.
 kc() { docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh "$@"; }
 
+# A Keycloak passkey (sign-in) for the bus's browser flow (#1616, ADR-040 point 5): the flow's
+# Username Password Form shows the passkey button once the realm's WebAuthn Passwordless Policy
+# has "Enable Passkeys" on; the flow itself stays as it is. User verification is required
+# (Keycloak then rejects an assertion without it), and the required action that registers a
+# passkey is on, so an administrator or the Account Console can offer it. Set on every run, so a
+# realm made before gets it. WebAuthn takes no IP address as a relying-party id: the button is on
+# where the issuer has a host name (the quick start profile, https://localhost) and off on the
+# plain stack's http://127.0.0.1, whose issuer must not change.
+seed_passkeys() {
+    local on=false
+    if quickstart; then on=true; fi
+    kc update realms/bus -s webAuthnPolicyPasswordlessUserVerificationRequirement=required \
+        -s "webAuthnPolicyPasswordlessPasskeysEnabled=$on"
+    if ! kc get authentication/required-actions/webauthn-register-passwordless -r bus >/dev/null 2>&1; then
+        kc create authentication/register-required-action -r bus \
+            -s providerId=webauthn-register-passwordless -s 'name=Webauthn Register Passwordless' >/dev/null
+    fi
+    kc update authentication/required-actions/webauthn-register-passwordless -r bus -s enabled=true
+}
+
 # The console's own client and the operators' group (README): the
 # test realm the login service's tests import has neither. alice is in both
 # groups, so she approves devices and operates the console.
@@ -442,6 +462,7 @@ JSON
     # where a person approves from a chat message (#634).
     if quickstart; then life=600; fi
     kc update realms/bus -s "oauth2DeviceCodeLifespan=$life"
+    seed_passkeys
     local uid gid
     uid=$(kc get users -r bus -q username=alice --fields id | jq -r '.[0].id')
     gid=$(kc get groups -r bus -q search=ops --fields id,name | jq -r '.[] | select(.name == "ops") | .id')
