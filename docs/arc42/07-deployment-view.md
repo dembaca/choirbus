@@ -69,7 +69,7 @@ rules instead:
 console on port 443 and NATS on port 4222, never one shared port (no routing by SNI, ALPN
 or WebSocket). The chart's `nats.expose.port` (0.128.0) may put NATS on another port, e.g. 443
 for agents behind a firewall that lets only 443 out; NATS then needs a host name of its own,
-since 443 is the console's, and the pod stays on 4222. From 0.129.0 `nats.websocket` adds the other way, for a cluster whose HTTPS gateway ends TLS: a WebSocket listener without TLS on the pod's 8080, reached only from the gateway, which agents dial as `wss://<host name>` (ADR-033 point 7, amended 2026-12-17: one login limit for the gateway, the gateway's hop in the clear inside the cluster). The chart's NATS also has a monitoring listener, from 0.130.0 (#1195), on `127.0.0.1:8222` alone: the readiness probe asks its `/healthz` with `wget` inside the container, since a TCP check on 4222 ends before the TLS handshake and NATS logged `TLS handshake error: EOF` at every probe; no Service or network policy names that port, so `varz` and `connz` are not reachable outside the pod. `nats.probes.readiness.tcp: true` goes back to the TCP check for an image without `wget`, and then no monitoring listener runs. The hosts' `CB_NATS_URL` is then `tls://<host name>:4222` (or that port) and With `nats.exporter.enabled` (0.133.0, ADR-044) an exporter sidecar reads that listener too, which is then written whatever the probe's type, and serves `/metrics` on 7777 to the peers of `networkPolicy.nats.metricsFrom` only ([section 8.4](08-crosscutting-concepts.md#84-metrics-of-the-central-components)).
+since 443 is the console's, and the pod stays on 4222. From 0.129.0 `nats.websocket` adds the other way, for a cluster whose HTTPS gateway ends TLS: a WebSocket listener without TLS on the pod's 8080, reached only from the gateway, which agents dial as `wss://<host name>` (ADR-033 point 7, amended 2026-12-17: one login limit for the gateway, the gateway's hop in the clear inside the cluster). The chart's NATS also has a monitoring listener, from 0.130.0 (#1195), on `127.0.0.1:8222` alone: the readiness probe asks its `/healthz` with `wget` inside the container, since a TCP check on 4222 ends before the TLS handshake and NATS logged `TLS handshake error: EOF` at every probe; no Service or network policy names that port, so `varz` and `connz` are not reachable outside the pod. `nats.probes.readiness.tcp: true` goes back to the TCP check for an image without `wget`, and then no monitoring listener runs. The hosts' `CB_NATS_URL` is then `tls://<host name>:4222` (or that port) and
 the console's address `https://<host name>`, which a host takes from its join URL
 `https://<host name>/join[/<home>]` from 0.114.0
 ([joining with one URL (RT-6.51)](06-runtime-view.md#651-joining-with-one-url)); the console
@@ -87,6 +87,8 @@ addresses. The bridge's signed records go behind the same host name, on 443 unde
 holds; the reverse proxy in front of 443 sends `GET /register/v1/…` to the bridge's main
 listener. The slash commands' `POST` routes and their listener are gone since 0.115.0
 (ADR-029): a home's owner sets the ask mode, mandate and debug in the console.
+
+With `nats.exporter.enabled` (0.133.0, ADR-044) an exporter sidecar reads that listener too, which is then written whatever the probe's type, and serves `/metrics` on 7777 to the peers of `networkPolicy.nats.metricsFrom` only ([section 8.4](08-crosscutting-concepts.md#84-metrics-of-the-central-components)).
 
 | Path on `https://<host name>` | Routed to | Read by |
 |---|---|---|
