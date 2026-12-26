@@ -88,7 +88,7 @@
   "mcp/src/choirbus/server.py::_typing_for_task": [17],
   "mcp/src/choirbus/server.py::_unmention": [16],
   "mcp/src/choirbus/server.py::ask_human": [31],
-  "mcp/src/choirbus/server.py::post_as_bot": [52],
+  "mcp/src/choirbus/server.py::post_as_bot": [51],
   "mcp/src/choirbus/server.py::reply_as_bot": [21],
   "mcp/src/choirbus/session_file.py::_move": [19],
   "mcp/src/choirbus/session_file.py::copy_state_once": [19],

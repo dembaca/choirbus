@@ -249,6 +249,15 @@ REPLAY_SEEN_MAX = 5000  # people's events the replay remembers by count, not tim
 MM_CHANNEL_MAX = 10_000  # Mattermost post ids whose channel is kept for thread and reactions
 
 
+def _clock_of(server_time: float, now: float) -> str:
+    """A server time as `09:41Z` for what an answer says of an agent that is gone (RT-6.36 step 7):
+    `2026-12-24 09:41Z` when it is more than 12 hours before `now` or of another UTC day."""
+    seen = datetime.fromtimestamp(server_time, timezone.utc)
+    today = datetime.fromtimestamp(now, timezone.utc)
+    dated = now - server_time > 12 * 3600 or seen.date() != today.date()
+    return seen.strftime("%Y-%m-%d %H:%MZ" if dated else "%H:%MZ")
+
+
 def _holder_owner(circle: owners.Owner | None) -> tuple[str, str, str]:
     """(owner as people read it, owner anchor, the home's owner anchor) of the crown's holder
     (RT-6.53 step 2, CrownView.holder_owner, holder_anchor and home_owner, ADR-030 part C): the
@@ -953,6 +962,7 @@ class NatsPort:
         # for the gate's release and handed to nobody: channel -> that sequence.
         self._rewound: dict[str, int] = {}
         self._rewind_done = False  # once per process: a reconnect reads nothing again
+        self._dm_mark_checked = False  # the `@dm` mark is looked at once, at the first channel post (#1640)
         # Events that came over NATS from a person without a fresh approver record, judged as
         # they came, for the reads (`unapproved`): key -> monotonic time, kept as long as an ask
         self._unapproved: OrderedDict[tuple[str, ...], float] = OrderedDict()
@@ -1755,6 +1765,20 @@ class NatsPort:
         if me := identity.key_now(self):
             watermark.hold(me, watermark.DM_LANE, event.post.create_at, event.post.id)
 
+    def _start_dm_mark(self, seq: int, at_ms: int) -> None:
+        """The first event this process hands over, with no `@dm` mark yet, sets it to that event (RT-6.36 step 7,
+        #1640): the login service deletes the `_dm` consumer at a bye and makes it anew from the hello's `@dm`
+        start, which only a mark gives; a session that never got a DM has none. DMs and channel posts share the
+        BUS stream, so the sequence is the DM lane's unit too; a DM sent after it is replayed after a return. An
+        existing mark stays; nothing on the bus yet is a loss (no start to name)."""
+        from . import watermark
+
+        if self._dm_mark_checked or at_ms < self._born_ms or not (me := identity.key_now(self)):
+            return  # a post from before this process started is a replay: it says nothing of this session's start
+        self._dm_mark_checked = True
+        if watermark.DM_LANE not in watermark.read(me) and 0 < seq < 1 << 63 and at_ms > 0:
+            watermark.advance(me, watermark.DM_LANE, dm_post_id(seq), at_ms)
+
     def _keep_dm(self, event: PostEvent) -> None:
         """Kept, the oldest MAX_UNHEARD_DMS; the later ones are left to the next server process, which reads on
         from the first of them: the read mark stops there."""
@@ -2077,6 +2101,59 @@ class NatsPort:
         found |= {n for n in fresh if self.alias_of(n).lower() == want}
         found |= self._named_by_bot(fresh, want)
         return next(iter(found)) if len(found) == 1 else ""
+
+    def _kept_hits(self, bus: BusLike, want: str) -> tuple[list[str], bool]:
+        """(the kept, not fresh names `want` names, whether a fresh agent names it too): by the
+        NATS name itself or by the readable name of any record the bus kept (attestations_of,
+        24 h; alias_of knows the fresh one only), RT-6.36 step 7 (#1640)."""
+        snap = bus.presence_snapshot()
+        named = [n for n in snap
+                 if (n.lower() == want and is_nats_user(n))
+                 or any((a.alias or "").lower() == want for a in bus.attestations_of(n))]
+        fresh = any(bus.presence_of(n) != "offline" for n in named)
+        return [n for n in named if bus.presence_of(n) == "offline" and bus.dm_lane_of(n)], fresh
+
+    def named_signed_off(self, to: str) -> str:
+        """The one signed-off or lapsed NATS name `to` names (RT-6.36 step 7, #1640): a kept
+        presence that states a DM lane (a day), by its NATS name or its readable name. '' for
+        none, for two, and whenever a fresh agent names it too (`named` decides then)."""
+        bus = self._live()
+        want = to.strip().lstrip("@").lower()
+        if bus is None or not want:
+            return ""
+        if not getattr(bus, "synced", True):  # a running agent of the name may not be read yet: it must win
+            return ""
+        hits, fresh = self._kept_hits(bus, want)
+        return hits[0] if len(hits) == 1 and not fresh else ""
+
+    def dm_unreachable(self, to: str) -> str:
+        """Why a DM to `to` cannot wait for a signed-off agent, '' when it is no such case and
+        the DM goes on as before (RT-6.36 step 7, #1640): the name fits two signed-off agents; its
+        presence is past the kept day (or states no DM lane); or it has the form of a NATS name that no
+        agent is known by. Person names and other usernames are none of these."""
+        bus = self._live()
+        want = to.strip().lstrip("@").lower()
+        if bus is None or not want:
+            return ""
+        hits, fresh = self._kept_hits(bus, want)
+        if fresh:
+            return ""
+        loading = not getattr(bus, "synced", True)  # the presences are not read yet (start, reconnect)
+        if loading and (hits or (is_nats_user(want) and not self.bridge_part(want))):
+            return (f"the list of agents is still loading: nothing sent to {want}; "
+                    "try again in a moment")
+        if len(hits) > 1:
+            return (f"{to.strip()} is ambiguous: it names {len(hits)} signed-off agents "
+                    f"({', '.join(sorted(hits))}); nothing sent: address one by its NATS name")
+        if hits:  # exactly one: `named_signed_off` sends it over NATS, nothing to say
+            return ""
+        snap = bus.presence_snapshot()
+        if not is_nats_user(want) or self.bridge_part(want):  # a bridge bot is dm_relay's to judge
+            return ""
+        if want not in snap:
+            return f"no agent of that name is known: nothing sent to {want}"
+        return (f"{want} was last seen {_clock_of(snap[want][0], bus.server_now or time.time())}, more than a day ago or without a DM lane: "
+                "nothing sent; a session that returns has another name unless it is resumed")
 
     def names_of(self, name: str) -> list[str]:
         """The names a NATS name is reached by that only its session owns (#402, #413): the
@@ -2914,6 +2991,17 @@ class NatsPort:
         bus = self._bus if self._fatal is None else None
         return bus is not None and bus.connected and bus.presence_of(name) == "offline"
 
+    async def dm_away_note(self, name: str) -> str:
+        """What the answer says of an offline recipient (RT-6.36 step 7, #1640): `signed off since
+        09:41Z` or `not seen since 09:41Z` (the server's clock; with the date when older than 12 h or of another day), '' when it is not offline."""
+        bus = self._bus if self._fatal is None else None
+        if bus is None or not bus.connected or bus.presence_of(name) != "offline":
+            return ""
+        seen = bus.presence_snapshot().get(name)
+        if seen is None:
+            return ""
+        return f"{'signed off' if seen[1] == 'bye' else 'not seen'} since {_clock_of(seen[0], bus.server_now or time.time())}"
+
     async def dm_relay(self, to: str, message: str, *, props: dict[str, Any] | None = None) -> str:
         """A direct message through the bridge with this session's own bot (RT-6.36 step 7,
         #460): for a session with no Mattermost path of its own, the bridge posts into the DM
@@ -2940,6 +3028,8 @@ class NatsPort:
         username = to.strip().lstrip("@").lower()
         if a2a.kind_of({"props": props or {}, "message": message}) == a2a.ASK:
             raise ValueError("an ask is for a person: use ask_human")
+        if why := self.dm_unreachable(username):  # RT-6.36 step 7 (#1640): said, not relayed
+            raise ValueError(why)
         if name := self.bridge_part(username):
             raise ValueError(f"@{username} is the bridge's bot of {name}, which reads no DM lane "
                              "yet (a release before #460): mention it in its home")
@@ -2990,6 +3080,8 @@ class NatsPort:
             return ""
         if found := self.named(name):
             return found
+        if found := self.named_signed_off(name):
+            return found  # kept presence, no fresh agent of the name (RT-6.36 step 7, #1640)
         if self.bridge_part(name):
             return ""  # the bridge's bot of no fresh name: direct_channel_with_bot refuses it
         return ""  # no Mattermost read: direct_channel_with_bot refuses it
@@ -3299,6 +3391,8 @@ class NatsPort:
 
     def _hand_post(self, post: Post, ch: str, seq: int) -> None:
         """The post to the inbox, unless the rewound consumer replays it (RT-6.63 step 7)."""
+        if ch != DM_SINCE:
+            self._start_dm_mark(seq, post.create_at)
         if self._replayed_for_gate(ch, seq, post.create_at):
             return
         tell = self._tell_dm if ch == DM_SINCE else self._tell

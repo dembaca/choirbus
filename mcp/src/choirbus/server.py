@@ -3024,6 +3024,19 @@ async def _dm_away(client: ChatPort, name: str) -> bool:
     return bool(await look(name)) if look is not None else False
 
 
+async def _dm_away_note(client: ChatPort, name: str) -> str:
+    """What the answer says of a DM that waits for an offline agent (RT-6.36 step 7, #1640): it
+    reads the DM only if that same session is resumed, within 14 days (a new session has a new
+    name). '' when the agent is not offline; the port's `signed off since 09:41Z` when it can tell."""
+    if not await _dm_away(client, name):
+        return ""
+    since = ""
+    if (look := getattr(client, "dm_away_note", None)) is not None:
+        since = str(await look(name) or "")
+    return (f"; recipient offline{f' ({since})' if since else ''}: it reads this only if that "
+            "same session is resumed, within 14 days")
+
+
 async def _join_named(client: ChatPort, channel_id: str, channel_name: str, to: str) -> tuple[str, str]:
     """post_message(channel=…) without a channel_id or a DM: the channel joined (RT-6.22), as (id, refusal)."""
     if not (channel_name.strip() and not channel_id and not to.strip()):
@@ -3146,8 +3159,7 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
         except Exception as exc:  # noqa: BLE001 — bookkeeping never fails a post
             log.info("the open direct messages were not cleared: %s", type(exc).__name__)
         stats.record("post", chars=len(message), w=_post_word(message))
-        note = ("; recipient offline: read when it returns" if await _dm_away(client, dm_sent)
-                else "")
+        note = await _dm_away_note(client, dm_sent)
         return {"posted": True, "over": "nats", "to": dm_sent,
                 "message": f"the direct message is on its way over NATS{note}"}
     if nats_dm:
