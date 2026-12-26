@@ -327,7 +327,7 @@ async def _basis(client: ChatPort, now: float) -> Basis:
     return await asyncio.to_thread(unsignedfollow.basis, home, now)
 
 
-NO_PIN = ("this host has no pinned key: your human registers a passkey in the console's \"Your Passkeys\" page (it "
+NO_PIN = ("this host has no pinned key: your human registers a passkey on the console's page \"Manage\", under \"Your Passkeys\" (it "
           "follows nobody until then)")
 
 
