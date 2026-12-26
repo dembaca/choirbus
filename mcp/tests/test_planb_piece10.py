@@ -999,7 +999,11 @@ async def test_against_a_real_server_the_prompt_goes_out_and_the_answer_comes_ba
         await rig.admin.flush()
         await until(lambda: 10 in bus.bridge_pieces("home"), what="the bridge's signal naming piece 10")
         await server._permission_request(REQUEST)
-        assert [a["payload"]["op"] for a in asked] == ["prompt"] and server._relay.get("abcde") is not None
+        assert [a["payload"]["op"] for a in asked] == ["prompt"]
+        pending = server._relay.get("abcde")
+        assert pending is not None and pending.named is not None
+        # The host's idea of the server's time runs ahead by what its presence took (ADR-022); a person is slower.
+        await until(lambda: time.time() > pending.named, what="the prompt's time to pass")
         await rig.admin.publish(f"bus.hu.dm.{name}.dembaca", json.dumps(
             {"v": 1, "kind": "post", "text": "yes abcde", "name": "dembaca", "mm": ANSWER, "files": 0}).encode())
         await rig.admin.flush()
