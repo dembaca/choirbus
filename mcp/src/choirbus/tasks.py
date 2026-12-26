@@ -106,9 +106,13 @@ def mentions(message: str) -> list[str]:
     return out
 
 
+def _no_roster() -> tuple[str, Mapping[str, str]] | None:
+    return None
+
+
 # This session's NATS name and every name of an agent awake in its home's roster now -> that
 # agent's NATS name; None without a NATS roster. Set by lease.
-live_roster: Callable[[], tuple[str, Mapping[str, str]] | None] = lambda: None
+live_roster: Callable[[], tuple[str, Mapping[str, str]] | None] = _no_roster
 
 
 def names_another(message: str, author: str) -> bool:
