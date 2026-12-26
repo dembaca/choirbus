@@ -129,6 +129,24 @@ async def test_a_close_during_the_connect_is_an_ordinary_error_to_who_waits(inbo
         await asyncio.wait_for(waiting, 1)
 
 
+async def test_a_close_during_the_connect_is_no_error_to_a_wake_check(inbox, monkeypatch):
+    """RT-6.59 step 2, RT-6.2 step 4 (#1639, #1667): a quiet caller, which hands the agent nothing,
+    is told only that the inbox is not open; the close raises to no listener's check."""
+    _hanging(inbox, monkeypatch)
+    waiting = asyncio.create_task(inbox.ensure_connected(60, quiet=True))
+    await asyncio.sleep(0.01)
+    await inbox.close()
+    assert await asyncio.wait_for(waiting, 1) is False
+
+    async def fine():
+        return None
+
+    # a close that was no leave (a reconnect): the next check opens the inbox again
+    monkeypatch.setattr(inbox, "_open", fine)
+    assert await inbox.ensure_connected(1, quiet=True) is True
+    assert inbox.connected and inbox.events.opens == 2
+
+
 async def test_a_close_right_after_the_connect_leaves_no_call_on_the_closed_inbox(inbox, monkeypatch):
     """RT-6.59 step 2 (#1667): the connect got through, but the close came before the call that waited ran on."""
     closing = []
