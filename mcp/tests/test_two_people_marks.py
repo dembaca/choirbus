@@ -97,7 +97,9 @@ async def test_after_a_bye_the_next_process_starts_after_the_mark_and_nothing_ha
     b.add("home", Item(41, "dembaca", POST, 0, at=2.0), pending=0)
     b.cut = (b.cuts_id, frozenset())
     [(_ch, keep, dropped)] = b.due(time.time(), ready=True)
-    assert keep == [] and _seqs(dropped) == [41]  # after a clean end only answers to open asks come back
+    # after a clean end only answers to open asks come back, and a post from while no process ran, marked so: the
+    # port keeps of those what is for the agent (step 8, #1645)
+    assert _seqs(keep) == [41] and dropped == [] and b.off("home", 41) == backlog.OFF
     assert bus._backlog_task is not None
     bus._backlog_task.cancel()
 
