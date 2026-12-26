@@ -187,7 +187,16 @@ PROVEN = {
         # that cannot be read, the lost "No"s, the owner's anchor alone, the Manage note), which this walk
         # reaches; no reader of a bridge record changed: the tags pass again; the read of bc277002a (the lost-No
         # mark on every way, one timer for the posts waiting unkept, a Busy answer taken anew), the same: again
-        "1e0d41761152ecbfb86d09a2488f44fb06913a2ec201d316fbbd0e939987a3f8",
+        # #1495 (0.132.0, RT-6.63 step 4): trust.State says that the login service's word is only not read yet
+        # (`unread`), ownerkeys sets it and foreignrecord counts its wait by foreignterm's clock, which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        # #1615: natsbus says an outlived attestation at the heartbeat (`_note_stale_records`), which
+        # this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1659 (0.133.0): natsbus gained STOP_SEND_WAIT_SEC and STOP_BYE_FLUSH_SEC (NatsBus.stop's bye),
+        # module names this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1538 (0.133.0): ownerkeys never drops the owner's key list record and remembers whose it dropped, which
+        # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again
+        "51d04ac65d372cf790a3796ccd4ee1ce9ebce5622b863688721ae7e597aa606b",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
