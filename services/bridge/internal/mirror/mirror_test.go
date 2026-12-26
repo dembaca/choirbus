@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math/bits"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -626,13 +627,32 @@ func TestACutPostKeepsNoLiveMention(t *testing.T) {
 	}
 }
 
-// TestDefusingManyAtSignsTakesLinearTime: a run of @ as long as a bus message (#1562).
+// TestDefusingManyAtSignsTakesLinearTime: a run of @ as long as a bus message and twice
+// that takes no more than three times as long: linear work doubles, quadratic work takes
+// four times as long. A ratio, not a time, so -race and a slow runner do not move it; a
+// short time below the floor counts as the floor, and only a miss is timed again (#1562).
 func TestDefusingManyAtSignsTakesLinearTime(t *testing.T) {
-	for _, text := range []string{strings.Repeat("@", 1<<16), strings.Repeat("@", 1<<16) + "channel", strings.Repeat("`@` ", 1<<14)} {
+	const floor = 10 * time.Millisecond
+	took := func(text string) time.Duration {
+		runtime.GC()
 		start := time.Now()
 		DefuseMentions(text)
-		if d := time.Since(start); d > 500*time.Millisecond {
-			t.Errorf("DefuseMentions of %.20q took %v", text, d)
+		return time.Since(start)
+	}
+	for name, text := range map[string]func(size int) string{
+		"@":        func(n int) string { return strings.Repeat("@", n) },
+		"@channel": func(n int) string { return strings.Repeat("@", n) + "channel" },
+		"code":     func(n int) string { return strings.Repeat("`@` ", n/4) },
+	} {
+		short, long := text(1<<16), text(1<<17)
+		half, full := took(short), took(long)
+		for range 2 {
+			if full > 3*max(half, floor) {
+				half, full = min(half, took(short)), min(full, took(long))
+			}
+		}
+		if full > 3*max(half, floor) {
+			t.Errorf("DefuseMentions of %s: %d bytes took %v, %d bytes %v, want linear time", name, len(short), half, len(long), full)
 		}
 	}
 }
