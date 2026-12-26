@@ -52,6 +52,7 @@ func TestRunRefusesInvalidConfiguration(t *testing.T) {
 		{"port not a number", "CB_AUTH_LISTEN_ADDR", "host:abc"},
 		{"port out of range", "CB_AUTH_LISTEN_ADDR", ":99999"},
 		{"unparsable shutdown timeout", "CB_AUTH_SHUTDOWN_TIMEOUT", "soon"},
+		{"metrics address without a port", "CB_AUTH_METRICS_LISTEN_ADDR", "no-port"},
 	}
 
 	for _, tc := range cases {
