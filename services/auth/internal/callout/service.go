@@ -125,7 +125,8 @@ type Hello struct {
 	Since map[string]uint64 `json:"since,omitempty"`
 	// Lost says the host's previous connection in its process was lost, not renewed on
 	// schedule (#1363): the consumers this login makes anew start paused
-	// (consumers.AfterLoss), so they deliver once the new connection has subscribed. A
+	// (consumers.AfterLoss), so they deliver once the new connection has subscribed; the
+	// presence consumer is among them (#1401: made anew after a loss, RT-6.38 step 2). A
 	// service before it ignores the field (json.Unmarshal keeps no unknown field), and a
 	// host before it sends none: no pause, as before.
 	Lost bool `json:"lost,omitempty"`
@@ -668,7 +669,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	}
 	if at, tr := s.attestHooks(); at != nil {
 		att, err := s.issueAliasAndAttest(ctx, at, tr, agent, home,
-			id.Owner, hello, anchor, now, uc.Expires)
+			id, hello, anchor, now, uc.Expires)
 		if err != nil {
 			return "", who, fmt.Errorf("attestation: %w", err)
 		}

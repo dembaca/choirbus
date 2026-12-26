@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 from fakes import WORK
 import test_planb_gate9_audit as gate9
-from test_natsbus import Rig, _api, _consumer_specs, until
+from test_natsbus import Rig, _api, _consumer_specs, until, server_has_subs
 from test_planb_piece4 import _agent4, _publish
 
 from choirbus import identity, lease, natsbus
@@ -84,7 +84,7 @@ async def _bridge(rig: Rig) -> None:
 
     for kind in ("history", "header"):
         await rig.admin.subscribe(f"req.{kind}.>", cb=answer)
-    await rig.admin.flush()
+    await server_has_subs(rig.admin)
 
 
 async def _world(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> dict[str, NatsPort]:
