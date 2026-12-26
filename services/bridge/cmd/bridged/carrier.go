@@ -63,7 +63,10 @@ func (c *carrier) oldestUndelivered() (oldest time.Time, waiting bool) {
 	defer c.mu.Unlock()
 	for _, h := range c.running {
 		at, ok := h.reader.Undelivered()
-		if ok && (!waiting || at.Before(oldest)) {
+		if !ok {
+			continue
+		}
+		if !waiting || at.Before(oldest) {
 			oldest, waiting = at, true
 		}
 	}
