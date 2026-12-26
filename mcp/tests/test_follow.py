@@ -166,7 +166,7 @@ def test_each_use_judges_the_kept_record_against_the_pins_as_they_are_then(world
     world.state = trust.State(True, (), problem="the file does not decode")
     assert "cannot be used" in _now()[1]
     world.state = trust.UNPINNED
-    assert "follows nobody" in _now()[1]
+    assert "follows nobody" in _now()[1]     # RT-6.64 (proposed, ADR-025's amendment of 2026-12-24): unsigned would count here
 
 
 def test_a_host_without_a_pin_keeps_nothing(world: SimpleNamespace) -> None:
@@ -521,7 +521,7 @@ def test_the_carrier_drops_every_other_kind_with_a_debug_line(
         for seq, raw in enumerate([*others, b"not json", bytes(9000)], start=1):
             _deliver(raw, seq)
     assert follow._kept == {} and trust.load() == before
-    dropped = [r for r in caplog.records if "no follow record dropped" in r.getMessage()]
+    dropped = [r for r in caplog.records if "of no kind this host reads dropped" in r.getMessage()]
     assert len(dropped) == 5 and all(r.levelname == "DEBUG" for r in dropped)
     assert not [r for r in caplog.records if r.levelno >= 30]
     _deliver(_raw(_obj()), 9)  # a follow record after them is still kept

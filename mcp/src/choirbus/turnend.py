@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
-from . import a2a, config, files
+from . import a2a, config, files, unread
 from .model import Mark
 
 # Drain rounds per turn before a counter wait_for_events cannot clear counts
@@ -74,19 +74,20 @@ def listen_sec(*, coordinator: bool) -> int:
     return min(int(raw) if raw.isdigit() else default, MAX_LISTEN_SEC)
 
 
-def listens(last_message: str, *, project: bool) -> bool:
+def listens(last_message: str, *, project: bool, back: bool = False) -> bool:
     """The listen gates (RT-6.2 step 3): a project channel, the agent has
-    posted in the work channel, and its latest post there is no BYE."""
-    return project and bool(last_message) and a2a.status_word(last_message) != "BYE"
+    posted in the work channel, and its latest post there is no BYE, or one
+    the session is back from (hookapi._back)."""
+    return project and bool(last_message) and (back or a2a.status_word(last_message) != "BYE")
 
 
 def listen_window(last_message: str, last_at_ms: int, *, project: bool, coordinator: bool,
-                  since: int, now: float | None = None) -> tuple[int, int]:
+                  since: int, now: float | None = None, back: bool = False) -> tuple[int, int]:
     """The listen window after a turn as (start, end) in epoch s, (0, 0) for
     none: the running one (started at `since`) goes on unless the agent posted
     since it started, else a new one starts now — as the Stop hook keeps it."""
     sec = listen_sec(coordinator=coordinator)
-    if sec <= 0 or not listens(last_message, project=project):
+    if sec <= 0 or not listens(last_message, project=project, back=back):
         return 0, 0
     now = time.time() if now is None else now
     start = since if 0 < since and last_at_ms // 1000 <= since else int(now)
@@ -146,7 +147,7 @@ def named(post: Mapping[str, Any], username: str) -> bool:
     """A mention of the agent, @channel/@all/@here, or a post for all agents."""
     if post.get("to") == "all":
         return True
-    words = {w.rstrip(".") for w in _MENTION.findall(str(post.get("message") or "").lower())}
+    words = {w.rstrip(".") for w in _MENTION.findall(a2a.visible(str(post.get("message") or "")).lower())}
     return bool(words & {"@" + username.lower(), *_BROADCAST})
 
 
@@ -160,7 +161,10 @@ def _coordinator_of(coordinator: bool, plain: Callable[[Mapping[str, Any]], bool
 def _called(p: Mapping[str, Any], username: str, coord: bool) -> bool:
     """The post names the agent, or (RT-6.6 step 15) is a new agent's fyi HELLO with an open task,
     which wakes the holder as the push does."""
-    return named(p, username) or (coord and bool(p.get("joined_open")))
+    message = str(p.get("message") or "")
+    # As the push reads it: a marked name alone calls nobody; a broadcast or a post for all does.
+    marked = unread.marked_name_alone(message, "", username) and not (p.get("to") == "all" or unread.everyone(message))
+    return (not marked and named(p, username)) or (coord and bool(p.get("joined_open")))
 
 
 def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]], *,
@@ -237,6 +241,13 @@ def wake_crown_ctx() -> dict[str, Any]:
             "text": "Bus: your context is high, your server names whom to hand the crown to. "
                     "Collect it with wait_for_events(timeout_sec=1), then follow coordinator.md "
                     "(a handover), and finish your turn."}
+
+
+def wake_back() -> dict[str, Any]:
+    """`/choirbus:join` signed the session on again (RT-6.59 step 4)."""
+    return {"wake": True, "reason": "session_back", "count": 1,
+            "text": "Bus: this session is back on the bus. Collect the note with "
+                    "wait_for_events(timeout_sec=1); it needs no answer. Then finish your turn."}
 
 
 def wake_reactions(count: int) -> dict[str, Any]:

@@ -225,5 +225,30 @@
     "no-go"
    ]
   }
+ },
+ {
+  "why": "a foreign request held back (ADR-045): the mark in scope and context, an approach question to an older console",
+  "accepted": true,
+  "rule": "ok",
+  "ask": {
+   "cls": "approach",
+   "kind": "question",
+   "object": "n1:projekt-x:4711",
+   "scope": "foreign_request/1",
+   "decision": "Let it answer?",
+   "answers": [
+    "Yes, and here",
+    "Once",
+    "No"
+   ],
+   "mm": "n1:projekt-x:4712",
+   "title": "A request from ann-laptop-abc23",
+   "asked": 1800000100,
+   "context": "Someone of another circle asks one of your agents.\n\nforeign_request: {\"from\":\"agent\",\"home\":\"projekt-x\",\"iat\":0,\"post\":\"n1:projekt-x:4711\",\"record\":\"\",\"v\":1,\"who\":\"ann-laptop-abc23\"}",
+   "recommendation": "",
+   "where": "~projekt-x"
+  },
+  "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"agent\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":0,\\\"post\\\":\\\"n1:projekt-x:4711\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":1,\\\"who\\\":\\\"ann-laptop-abc23\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:projekt-x:4711\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from ann-laptop-abc23\",\"v\":3,\"where\":\"~projekt-x\"}",
+  "sha256": "3185da1918ef078e5b4f87a05d42be13244f53a25334928965fa4efeef85b859"
  }
 ]

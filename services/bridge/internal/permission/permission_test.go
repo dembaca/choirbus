@@ -37,6 +37,7 @@ type fakePoster struct {
 	byID     map[string]mm.Post
 	clock    int64
 	n        int
+	onCreate func() // run first in Create, outside the lock
 }
 
 type created struct{ dm, text, root, id string }
@@ -46,6 +47,9 @@ func (f *fakePoster) DirectChannel(_ context.Context, user string) (string, erro
 }
 
 func (f *fakePoster) Create(_ context.Context, dm, text, root string, _ map[string]any) (string, error) {
+	if f.onCreate != nil {
+		f.onCreate()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failMake != nil {

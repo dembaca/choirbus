@@ -77,8 +77,13 @@ func TestDecodeClaimSince(t *testing.T) {
 		`{"v":1}`:                       {},
 	} {
 		got, err := DecodeClaim([]byte(body))
-		if err != nil || !got.Since.Equal(want) || got.Take || got.To != "" {
+		if err != nil || !onlySince(got, want) {
 			t.Errorf("%s: %+v %v, want since %v", body, got, err, want)
 		}
 	}
+}
+
+// onlySince: the claim carries since want and neither take nor to.
+func onlySince(got Claim, want time.Time) bool {
+	return got.Since.Equal(want) && !got.Take && got.To == ""
 }

@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 
-from conftest import ROOT
+from hook_rig import ROOT
 from test_state_key_shell import NATS25, _fake_api, _key_env, _lib
 
 STATUSLINE = ROOT / "cli" / "choirbus-statusline.sh"
@@ -23,13 +23,13 @@ def test_me_takes_the_nats_name_and_keys_the_files_by_it(tmp_path):
     srv = _fake_api({"user_id": NATS25, "username": "nats-x", "crown_until": 0, "channel": True})
     try:
         env = _me_env(tmp_path, srv)
-        r = _lib('cb_bus_me || exit 9; printf "%s|%s|%s|%s\\n" "$cb_bus_me_id" "${CB_MM_BOT_USER_ID:-}" '
-                 '"$CB_MM_BOT_USERNAME" "$CB_BUS_CHANNEL"; cb_turn_state_file; echo; cb_bot_state_file listen', env)
+        r = _lib('cb_bus_me || exit 9; printf "%s|%s|%s\\n" "$cb_bus_me_id" "${CB_MM_BOT_USER_ID:-}" '
+                 '"$CB_MM_BOT_USERNAME"; cb_turn_state_file; echo; cb_bot_state_file listen', env)
     finally:
         srv.shutdown()
     state = f"{tmp_path}/s/choirbus"
     assert r.returncode == 0, r.stderr
-    assert r.stdout == f"{NATS25}||nats-x|1\n{state}/turn-{NATS25}.env\n{state}/listen-{NATS25}.env"
+    assert r.stdout == f"{NATS25}||nats-x\n{state}/turn-{NATS25}.env\n{state}/listen-{NATS25}.env"
 
 
 def test_me_still_refuses_junk(tmp_path):
@@ -63,4 +63,4 @@ def test_a_503_names_the_servers_reason(tmp_path):
     env["CB_BUS_BODY"] = json.dumps({"error": "no bus session"})
     r = subprocess.run(["bash", "-c", 'source "$1"; cb_bus_explain', "_", str(lib)], env=env,
                        capture_output=True, text=True, timeout=30)
-    assert r.stderr == "choirbus: no bot yet: register with the MCP tool session_start first\n"
+    assert r.stderr == "choirbus: no bus session: the tool bus_info says why\n"

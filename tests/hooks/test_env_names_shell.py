@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import ROOT
+from hook_rig import ROOT
 
 LIB = ROOT / "cli" / "choirbus-lib.sh"
 
