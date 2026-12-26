@@ -1,164 +1,137 @@
 """RT-6.13 step 5 (#1680): the person's next prompt closes the permission prompts the turn before left
 open, since a turn they interrupt runs no Stop hook. One that may still wait stays open: a subagent's,
-one in doubt, one asked later. Closing allows nothing."""
+one in doubt, one asked later. Closing allows nothing. All of it over the hook API's routes."""
 from __future__ import annotations
 
-import time
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 import pytest
-from prompt_host import BASH, ID, WRITE, Host, deny, once, pinned_state, signed
+from prompt_host import BASH, ID, WRITE, deny, pinned_state, signed
+from prompt_turns import Turns, session
 
-from choirbus import hookapi, lease, promptorigin, server
+from choirbus import promptorigin
 
-
-class Clock:
-    """The time the prompts, the reports and the hook API see."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.now = float(int(time.time()))
-        monkeypatch.setattr(time, "time", lambda: self.now)
-
-    def later(self, sec: float) -> None:
-        self.now += sec
+SECOND, THIRD = "fghij", "kmnop"
 
 
 @pytest.fixture
-def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
-    return Clock(monkeypatch)
+async def turns(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> AsyncIterator[Turns]:
+    async with session(monkeypatch, tmp_path) as made:
+        yield made
 
 
-@pytest.fixture
-def host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, clock: Clock) -> Host:
-    async def no_status(*_a: Any) -> None:
-        return None
-
-    promptorigin.forget()
-    monkeypatch.setattr(lease, "set_status", no_status)
-    return Host(monkeypatch, tmp_path)
-
-
-async def _reported(host: Host, tool: str = "Bash", *, subagent: bool = False) -> None:
-    """The PermissionRequest hook's word."""
-    body = {"tool": tool, "subagent": subagent}
-    assert await hookapi.permission_asked(host.port, {}, body) == (200, {})
-
-
-async def _asked(host: Host, *, subagent: bool = False, params: dict[str, Any] = BASH) -> dict[str, Any]:
-    """Claude Code opens a prompt: the channel's request and the hook's report."""
-    asked = await host.asks(params)
-    await _reported(host, params["tool_name"], subagent=subagent)
-    return asked
-
-
-async def _works(host: Host, **more: Any) -> None:
-    """The prompt hook's `working`, and the lines it leaves to the background."""
-    assert (await hookapi.presence(host.port, {}, {"state": "working", "label": "x", **more}))[0] == 200
-    await once(lambda: not server._background)
-
-
-async def _prompts(host: Host, clock: Clock) -> None:
-    """The person sends the next prompt, a minute later."""
-    clock.later(60)
-    await _works(host, prompt_at=int(clock.now))
-
-
-async def test_the_next_prompt_closes_what_the_turn_before_left(host: Host, clock: Clock) -> None:
-    await _asked(host)
-    await _prompts(host, clock)
+async def test_the_next_prompt_closes_what_the_turn_before_left(turns: Turns) -> None:
+    host = turns.host
+    await turns.asked()
+    await turns.person_prompts()
     assert not host.is_open() and host.bridge.told() == [(True, "terminal")]
     assert "Answered in the terminal" in host.bridge.notes[0]["text"]
     assert ("closed at next prompt", "answered in the terminal") in host.log
     assert host.claude == []  # nothing goes to Claude Code: nothing allowed, no dialog touched
 
 
-async def test_a_later_answer_over_the_bus_is_refused(host: Host, clock: Clock) -> None:
+async def test_a_later_answer_over_the_bus_is_refused(turns: Turns) -> None:
+    host = turns.host
     host.pins = pinned_state()
-    asked = await _asked(host)
-    await _prompts(host, clock)
-    host.bridge.notes.clear()
-    await host.answered(signed(asked))
+    made = await turns.asked()
+    await turns.person_prompts()
+    await host.answered(signed(made))
     await host.answered(deny())
     await host.dm(f"yes {ID}")
     assert host.claude == [] and not host.is_open()
     assert [why for step, why in host.log if step == "unknown id"] and "verdict sent" not in dict(host.log)
 
 
-async def test_a_prompt_of_the_running_turn_stays(host: Host, clock: Clock) -> None:
-    """`working` without the person's prompt, as the Stop hook's block or a pushed message sends it."""
-    await _asked(host)
-    clock.later(60)
-    await _works(host)
-    assert host.is_open() and host.bridge.notes == []
+# --- the three cases in which a prompt must stay open
+
+
+async def test_case_a_a_subagent_waits_and_the_person_writes_on(turns: Turns) -> None:
+    """A background subagent waits at its dialog across the person's prompts; it still takes an answer."""
+    await turns.asked(subagent=True)
+    for _ in range(2):
+        await turns.person_prompts()
+    assert turns.host.is_open() and turns.host.bridge.notes == []
+    await turns.host.answered(deny())
+    assert turns.host.claude == ["deny"]
+
+
+async def test_case_b_the_report_is_missing(turns: Turns) -> None:
+    await turns.host.asks()
+    await turns.reported("Write")  # another tool's report says nothing about it
+    await turns.person_prompts()
+    assert turns.host.is_open() and turns.host.bridge.notes == []
+
+
+@pytest.mark.parametrize("subagent", [False, True])
+async def test_case_c_the_report_comes_after_the_persons_prompt(turns: Turns, subagent: bool) -> None:
+    """Nobody can say yet whose prompt it is. A report closes nothing by itself, whoever asks."""
+    await turns.host.asks()
+    turns.later(2)
+    await turns.works(prompt_at=int(turns.now))
+    await turns.reported(subagent=subagent)
+    assert turns.host.is_open() and turns.host.bridge.notes == []
+
+
+# --- which prompts, and since when
+
+
+async def test_a_prompt_of_the_running_turn_stays(turns: Turns) -> None:
+    """`working` without the person's prompt, as a pushed message or a subagent's report sends it."""
+    await turns.asked()
+    turns.later(60)
+    await turns.works()
+    assert turns.host.is_open() and turns.host.bridge.notes == []
 
 
 @pytest.mark.parametrize("late", [0, 0.4, 5])
-async def test_a_prompt_asked_after_the_hook_started_stays(host: Host, clock: Clock, late: float) -> None:
+async def test_a_prompt_asked_after_the_hook_started_stays(turns: Turns, late: float) -> None:
     """The hook knows whole seconds only: one of the same second stays too."""
-    began = int(clock.now)
-    clock.later(late)
-    await _asked(host)
-    clock.later(3)
-    await _works(host, prompt_at=began)
-    assert host.is_open()
+    began = int(turns.now)
+    turns.later(late)
+    await turns.asked()
+    turns.later(3)
+    await turns.works(prompt_at=began)
+    assert turns.host.is_open()
 
 
-async def test_a_clock_ahead_of_the_servers_closes_nothing_of_the_future(host: Host, clock: Clock) -> None:
+async def test_a_clock_ahead_of_the_servers_closes_nothing_of_the_future(turns: Turns) -> None:
     """The server's own time is the limit, so nothing asked in the very moment of the call closes."""
-    await _asked(host)
-    await _works(host, prompt_at=int(clock.now) + 3600)
-    assert host.is_open()
-
-
-async def test_a_subagents_prompt_stays_until_the_turn_ends(host: Host, clock: Clock) -> None:
-    """A background subagent waits at its dialog across the person's prompts."""
-    await _asked(host, subagent=True)
-    await _prompts(host, clock)
-    assert host.is_open() and host.bridge.notes == []
-    await host.answered(deny())
-    assert host.claude == ["deny"]
-
-
-async def test_a_prompt_nobody_reported_stays(host: Host, clock: Clock) -> None:
-    await host.asks()
-    await _reported(host, "Write")  # another tool's report says nothing about it
-    await _prompts(host, clock)
-    assert host.is_open()
+    await turns.asked()
+    await turns.works(prompt_at=int(turns.now) + 3600)
+    assert turns.host.is_open()
 
 
 @pytest.mark.parametrize("subagents", [[False, True], [True, False], [False]])
 async def test_two_prompts_for_one_tool_close_only_when_both_are_the_main_conversations(
-        host: Host, clock: Clock, subagents: list[bool]) -> None:
-    """The hook names no request: with a subagent's report beside it, or one too few, which is whose is open."""
-    await host.asks()
-    await host.asks(BASH | {"request_id": "fghij"})
+        turns: Turns, subagents: list[bool]) -> None:
+    """The hook names no request: with a subagent's report beside it, or one too few, whose is whose is open."""
+    await turns.host.asks()
+    await turns.host.asks(BASH | {"request_id": SECOND})
     for subagent in subagents:
-        await _reported(host, subagent=subagent)
-    await _prompts(host, clock)
-    assert set(server._relay.pending) == {ID, "fghij"}
+        await turns.reported(subagent=subagent)
+    await turns.person_prompts()
+    assert turns.open() == {ID, SECOND}
 
 
-async def test_a_subagents_prompt_for_another_tool_or_time_keeps_nothing_open(host: Host, clock: Clock) -> None:
-    await _asked(host, subagent=True)
-    clock.later(promptorigin.NEAR_SEC + 1)
-    await _asked(host, params=BASH | {"request_id": "fghij"})
-    await _asked(host, params=WRITE | {"request_id": "kmnop"})
-    await _prompts(host, clock)
-    assert set(server._relay.pending) == {ID}
+async def test_a_subagents_prompt_for_another_tool_or_time_keeps_nothing_open(turns: Turns) -> None:
+    await turns.asked(subagent=True)
+    turns.later(promptorigin.NEAR_SEC + 1)
+    await turns.asked(params=BASH | {"request_id": SECOND})
+    await turns.asked(params=WRITE | {"request_id": THIRD})
+    await turns.person_prompts()
+    assert turns.open() == {ID}
 
 
 @pytest.mark.parametrize("bad", ["1", 1.5, True, 0, -1])
-async def test_a_prompt_at_that_is_no_time_is_refused(host: Host, clock: Clock, bad: object) -> None:
-    await _asked(host)
-    clock.later(60)
-    with pytest.raises(hookapi.BadRequest):
-        await hookapi.presence(host.port, {}, {"state": "working", "prompt_at": bad})
-    assert host.is_open()
+async def test_a_prompt_at_that_is_no_time_is_refused(turns: Turns, bad: object) -> None:
+    await turns.asked()
+    turns.later(60)
+    assert await turns.post("/v1/presence", {"state": "working", "prompt_at": bad}) == 400
+    assert turns.host.is_open()
 
 
 @pytest.mark.parametrize("bad", [{}, {"tool": "", "subagent": True}, {"tool": "Bash"}, {"tool": "Bash", "subagent": 1}])
-async def test_a_report_out_of_form_is_refused(host: Host, bad: dict[str, Any]) -> None:
-    with pytest.raises(hookapi.BadRequest):
-        await hookapi.permission_asked(host.port, {}, bad)
-
+async def test_a_report_out_of_form_is_refused(turns: Turns, bad: dict[str, Any]) -> None:
+    assert await turns.post("/v1/permission/asked", bad) == 400

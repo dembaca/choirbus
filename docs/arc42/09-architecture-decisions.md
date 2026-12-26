@@ -4134,6 +4134,16 @@ know whole, so its owner would see no prompt at all until the console is updated
    `env-names.md`, the website, and the risks of a captured console server (RISK-12), a captured bridge (RISK-36) and the
    prompt's text on NATS (RISK-38).
 
+**Amendment 2026-12-26 (the coordinator's, #1680; built for 0.133.0): whose prompt it is.** The person's next prompt
+closes the prompts that an interrupted turn left open, but not a subagent's, which may still wait. Claude Code's request
+to the channel does not say who asks, so the plugin has one more hook, `PermissionRequest`
+(`hooks/permission-request.sh`). It runs `async`, so it can neither answer nor delay the dialog, and tells the session's own
+server the tool's name and whether a subagent asks, never the call
+([RT-6.13 step 5](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)). It decides only which prompts
+close, and closing allows nothing: which answer counts stays as above. One risk remains: when a subagent's report is
+lost and the main conversation has, within 10 s, one report more than requests for the same tool, the subagent's prompt
+closes on the bus too early; the terminal's dialog stays.
+
 ## ADR-023: A person's own homes, and what an administrator may do to a home
 
 **Status:** Accepted 2026-12-08 (bus ask n1:ai-agent-bus-dev:12288); built 0.114.0 to 0.116.0
