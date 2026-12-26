@@ -10017,6 +10017,8 @@ it: with `nats.probes.readiness.tcp: true` the chart writes no monitoring port a
    | `choirbus_auth_credentials_live` (agents whose last credential has not expired; 15 minutes each) | gauge | `Service.handle`, its branch that issues the credential (not `Service.authorize`: it stands at complexity 31 in `scripts/complexity-baseline.json`, which may not grow), names held in memory only |
    | `choirbus_auth_blocked_sessions` (sessions the theft watch refuses now) | gauge | `services/auth/internal/theft/guard.go`: a new method of `Guard` |
    | `choirbus_auth_keycloak_up` | gauge | a new probe of the signing keys' address once a minute, beside `token/keys.go`: `newKeys` (the existing refresh is hourly, too slow) |
+   | `choirbus_auth_stream_bytes` (each stream and key-value bucket the login service makes, by its fixed name; one that cannot be read has no series) | gauge; `stream` | `STREAM.INFO` once a minute while the page is on, a right the service holds already for each (`internal/app/streamsizes.go`) |
+   | `choirbus_auth_stream_limit_bytes` (absent for a stream without a byte limit) | gauge; `stream` | the same read |
    | `choirbus_bridge_connected` | gauge; `to` = nats, mattermost | the connection from `cmd/bridged/main.go`: `connect`; `internal/mmws/mmws.go`: `Reader.Up` |
    | `choirbus_bridge_homes_stuck` | gauge | `cmd/bridged/health.go`: `health.stuckOn` |
    | `choirbus_bridge_failed` (the presence reader or the identity records stopped; the bridge then stops itself) | gauge | `cmd/bridged/health.go`: `health.failed`, set in `cmd/bridged/main.go` |
@@ -10029,11 +10031,13 @@ it: with `nats.probes.readiness.tcp: true` the chart writes no monitoring port a
    `services/bridge` (bridge rows).
 
    The `reason` values come from the error `handle` gets, by `errors.Is`. Sentinel errors exist for five
-   of them, all in `internal/callout`: `brake` (`ErrStopped`), `rate_limited` (`ErrTooMany`), `no_home`
-   (`ErrNoHome`), `not_member` (`ErrNotMember`) and `copied_session` (`ErrCopiedUse`). A refused token
-   and an unreachable directory reach `handle` as wrapped text without a sentinel: `token` and
-   `directory` need new sentinels in `internal/token` and `internal/directory`, else they count as
-   `other`.
+   of them in `internal/callout`: `brake` (`ErrStopped`), `rate_limited` (`ErrTooMany`), `no_home`
+   (`ErrNoHome`), `not_member` (`ErrNotMember`) and `copied_session` (`ErrCopiedUse`). For the other two
+   the code already had sentinels, though no single one: the token check returns one of six refusal
+   errors, and the callout marks a failed directory read or write with `token.ErrDirectory`. Added
+   with the page: `token.ErrRefused`, which each of the six refusals matches (`token`), and
+   `directory.ErrFailed` for the errors of the account record's guard, which reached `handle` without
+   `token.ErrDirectory` (`directory`, with `token.ErrDirectory`). Anything else counts as `other`.
 
 2. **Nine alert rules.** They use metric names and `absent()`, never the scraper's `job` label, so they
    work for scraped and for remote-written series. Thresholds are chart values.
@@ -10046,7 +10050,7 @@ it: with `nats.probes.readiness.tcp: true` the chart writes no monitoring port a
    | A session is blocked by the theft watch | Ask the owner whether two networks are theirs (`CB_AUTH_CALLOUT_SAME_NETWORKS`), else treat the login as copied. |
    | Live agents at or below half of the last hour's peak (peak 3 or more), 20 min | Ask a person whether their agents can log in; check Keycloak's log. |
    | NATS metrics absent for 5 min | Look at the NATS pod: the bus is down. |
-   | `KV_BUS_BRIDGE` or any other stream at 85 % or more of its size limit for 15 min, except the streams of a chart value of exceptions, empty by default. Every stream drops its oldest messages when full ([section 8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights)), so a full one loses records silently; `KV_BUS_BRIDGE` alone refuses new ones, so the bridge stops noting what it copied | Raise the limit or check who writes so much. |
+   | `KV_BUS_BRIDGE` or any other stream at 85 % or more of its size limit for 15 min (`choirbus_auth_stream_bytes` against `choirbus_auth_stream_limit_bytes`, which the login service reads itself, so the rule needs neither the exporter nor the chart's NATS), except the streams of a chart value of exceptions, empty by default. Every stream drops its oldest messages when full ([section 8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights)), so a full one loses records silently; `KV_BUS_BRIDGE` alone refuses new ones, so the bridge stops noting what it copied | Raise the limit or check who writes so much. |
    | The bridge's metrics are absent, a connection is down for 5 min, or a home is stuck or a post undelivered for 15 min | Read the bridge's log, which names the home. |
    | The console's metrics are absent or it is not ready, 5 min | Look at its pod and at NATS. |
 

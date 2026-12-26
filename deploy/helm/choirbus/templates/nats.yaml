@@ -1,3 +1,6 @@
+{{- if and .Values.nats.exporter.enabled (not .Values.nats.bundled) }}
+{{- fail "nats.exporter.enabled needs nats.bundled: the exporter is a sidecar of the chart's own NATS pod; for a NATS server of your own, run an exporter beside it yourself" }}
+{{- end }}
 {{- if .Values.nats.bundled }}
 {{- $c := dict "root" . "component" "nats" -}}
 {{- $n := .Values.nats -}}
@@ -6,6 +9,10 @@
 {{- $tcpProbe := $nr.tcp -}}
 {{- if $np.liveness }}{{ fail "nats.probes.liveness: NATS has only a readiness probe (nats.probes.readiness)" }}{{ end -}}
 {{- $name := include "choirbus.name" $c -}}
+{{- $exporter := "" -}}
+{{- if $n.exporter.enabled -}}
+{{- $exporter = include "choirbus.pinned" (dict "ref" $n.exporter.image "path" "nats.exporter.image") -}}
+{{- end -}}
 {{- $reloader := "" -}}
 {{- if $n.reloader.enabled -}}
 {{- $reloader = include "choirbus.pinned" (dict "ref" (required "nats.reloader.image: an image with nats-server-config-reloader, pinned by digest (or nats.reloader.enabled=false: the pod then restarts on every configuration change)" $n.reloader.image) "path" "nats.reloader.image") -}}
@@ -25,9 +32,10 @@
 {{- end -}}
 {{- $conf = $conf | replace "store_dir: \"<JETSTREAM_STORE_DIR>\"" (printf "store_dir: \"/data/jetstream\"\n  max_file_store: %s" $n.storage.maxFileStore) | replace "timeout: 3s" (printf "timeout: %s" $n.limits.authorizationTimeout) -}}
 {{- $conf = printf "%s\nmax_connections: %d\nmax_control_line: %d\npid_file: \"/var/run/nats/nats.pid\"\n" $conf (int $n.limits.maxConnections) (int $n.limits.maxControlLine) -}}
-{{- if not $tcpProbe }}
-{{- /* Monitoring for the readiness probe alone (#1195): on loopback, reached only inside the pod. */ -}}
-{{- $conf = printf "%s\n# Monitoring for the readiness probe (/healthz): loopback only, never outside the pod.\nhttp: \"127.0.0.1:8222\"\n" $conf -}}
+{{- if or (not $tcpProbe) $exporter }}
+{{- /* Monitoring for the readiness probe (#1195) and the exporter (ADR-044): on loopback, reached only inside the pod. */ -}}
+{{- $for := ternary "the readiness probe (/healthz) and the metrics exporter" "the readiness probe (/healthz)" (ne $exporter "") -}}
+{{- $conf = printf "%s\n# Monitoring for %s: loopback only, never outside the pod.\nhttp: \"127.0.0.1:8222\"\n" $conf $for -}}
 {{- end }}
 {{- $ws := default dict $n.websocket -}}
 {{- if $ws.enabled -}}
@@ -134,6 +142,23 @@ spec:
             - {name: tls, mountPath: /etc/nats/tls, readOnly: true}
             - {name: run, mountPath: /var/run/nats}
         {{- end }}
+        {{- if $exporter }}
+        - name: exporter
+          image: {{ $exporter | quote }}
+          # Only the server's totals and the streams: never -connz or -jsz=consumers, whose
+          # connection and consumer names carry agent names (ADR-044, point 5).
+          args: ["-varz", "-jsz=streams", "-port=7777", "http://127.0.0.1:8222"]
+          ports:
+            - {name: metrics, containerPort: 7777}
+          resources: {{- toYaml $n.exporter.resources | nindent 12 }}
+          securityContext:
+            # A user of its own: with the reloader the pod shares its process namespace, and the
+            # server's user could read its files (the TLS key, the streams) through /proc.
+            runAsUser: {{ add .Values.secretMounts.uid 1 }}
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+        {{- end }}
       volumes:
         - name: config
           configMap: {name: {{ $name }}}
@@ -186,6 +211,10 @@ spec:
     {{- if $ws.enabled }}
     # The gateway's backend (nats.websocket): no TLS, reached only by nats.websocket.from.
     - {name: websocket, port: 8080, targetPort: websocket}
+    {{- end }}
+    {{- if $exporter }}
+    # The exporter's page (nats.exporter): no token, reached only by networkPolicy.nats.metricsFrom.
+    - {name: metrics, port: 7777, targetPort: metrics}
     {{- end }}
 {{- if eq $n.expose.type "LoadBalancer" }}
 ---

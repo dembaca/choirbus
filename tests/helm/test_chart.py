@@ -6,6 +6,7 @@ Needs `helm` on the path; without it every test is skipped.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -1439,3 +1440,388 @@ def test_admin_expose_node_ports_only_behind_the_policies():
     none = admin_service(render(*EXPOSE, "--set", f"{key}=false"))["spec"]
     assert none["allocateLoadBalancerNodePorts"] is False
     assert "true, false or empty" in fails(*EXPOSE, "--set-string", f"{key}=false")
+
+
+# --- metrics pages and the NATS exporter (ADR-044, #1406): off by default --------------------
+
+PEER = {"ipBlock": {"cidr": "10.9.0.0/24"}}
+PAGES = {"auth": ("CB_AUTH_METRICS_LISTEN_ADDR", ":8081", 8081),
+         "bridge": ("CB_BRIDGE_METRICS_LISTEN_ADDR", "0.0.0.0:8096", 8096)}
+
+
+def scraped(who: str) -> list[str]:
+    switch = "nats.exporter.enabled" if who == "nats" else f"{who}.metrics.enabled"
+    return ["--set", f"{switch}=true", "--set", f"networkPolicy.{who}.metricsFrom[0].ipBlock.cidr=10.9.0.0/24"]
+
+
+def workload(docs: list[dict], who: str) -> dict:
+    return of_kind(docs, "StatefulSet" if who == "nats" else "Deployment", who)["spec"]["template"]["spec"]
+
+
+def container_ports(docs: list[dict], who: str) -> list[int]:
+    return [p["containerPort"] for c in workload(docs, who)["containers"] for p in c.get("ports", [])]
+
+
+def service_ports(docs: list[dict], who: str) -> list[int]:
+    return [p["port"] for p in of_kind(docs, "Service", who)["spec"]["ports"]]
+
+
+def ingress_from(docs: list[dict], who: str, port: int) -> list[list[dict] | None]:
+    spec = next(d["spec"] for d in docs if d["kind"] == "NetworkPolicy"
+                and d["spec"]["podSelector"]["matchLabels"]["app.kubernetes.io/name"] == f"choirbus-{who}")
+    return [r.get("from") for r in spec["ingress"] or [] if port in [p["port"] for p in r["ports"]]]
+
+
+def test_no_metrics_page_and_no_exporter_by_default():
+    docs = render()
+    for who, port in (("auth", 8081), ("bridge", 8096), ("nats", 7777)):
+        assert port not in container_ports(docs, who) + service_ports(docs, who)
+        assert ingress_from(docs, who, port) == []
+    for who, (name, _, _) in PAGES.items():
+        assert name not in env_of(docs, who)
+    assert [c["name"] for c in workload(docs, "nats")["containers"]] == ["nats", "reloader"]
+    # A peer list alone opens nothing.
+    docs = render("--set", "networkPolicy.auth.metricsFrom[0].ipBlock.cidr=10.9.0.0/24")
+    assert ingress_from(docs, "auth", 8081) == []
+
+
+@pytest.mark.parametrize("who", PAGES)
+def test_a_services_metrics_page_listens_and_only_its_peers_reach_it(who):
+    name, addr, port = PAGES[who]
+    docs = render(*scraped(who))
+    assert env_of(docs, who)[name] == addr
+    assert port in container_ports(docs, who) and port in service_ports(docs, who)
+    assert ingress_from(docs, who, port) == [[PEER]]
+    (other,) = set(PAGES) - {who}
+    assert PAGES[other][2] not in container_ports(docs, other)
+
+
+def test_the_metrics_page_leaves_the_admin_api_rule_alone():
+    docs = render(*ADMIN, *scraped("auth"))
+    assert ingress_from(docs, "auth", 8081) == [[PEER]]
+    assert ingress_from(docs, "auth", 8443) == [[{"ipBlock": {"cidr": "10.8.0.0/24"}}]]
+
+
+@pytest.mark.parametrize("who", ["auth", "bridge", "nats"])
+def test_metrics_need_their_peers_while_policies_are_on(who):
+    switch = scraped(who)[:2]
+    assert f"networkPolicy.{who}.metricsFrom" in fails(*switch)
+    render(*switch, "--set", "networkPolicy.enabled=false")
+
+
+@pytest.mark.parametrize("who", PAGES)
+def test_the_metrics_address_is_the_charts_own_setting(who):
+    name = PAGES[who][0]
+    assert f"{name} is set by the chart" in fails("--set", f"{who}.extraEnv.{name}=:9")
+
+
+def test_the_exporter_reads_totals_and_streams_and_nothing_that_names_agents():
+    docs = render(*scraped("nats"))
+    c = next(c for c in workload(docs, "nats")["containers"] if c["name"] == "exporter")
+    assert c["args"] == ["-varz", "-jsz=streams", "-port=7777", "http://127.0.0.1:8222"]
+    assert re.fullmatch(r"natsio/prometheus-nats-exporter:[\w.]+@sha256:[0-9a-f]{64}", c["image"])
+    assert c["securityContext"]["runAsUser"] == 65533  # not the server's: the process namespace is shared
+    assert "volumeMounts" not in c and "readinessProbe" not in c and "livenessProbe" not in c
+    assert 7777 in container_ports(docs, "nats") and 7777 in service_ports(docs, "nats")
+    assert ingress_from(docs, "nats", 7777) == [[PEER]]
+    assert not any(p["port"] == 8222 for d in docs if d["kind"] == "Service" for p in d["spec"]["ports"])
+
+
+def test_the_external_nats_service_never_carries_the_exporter():
+    docs = render(*scraped("nats"), "--set", "nats.expose.type=LoadBalancer")
+    (ext,) = [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"] == "t-nats-external"]
+    assert [p["port"] for p in ext["spec"]["ports"]] == [4222]
+
+
+def test_the_exporter_writes_the_monitoring_port_also_with_the_tcp_probe():
+    tcp = ["--set", "nats.probes.readiness.tcp=true"]
+    assert "127.0.0.1:8222" not in nats_conf(*tcp)
+    assert 'http: "127.0.0.1:8222"' in nats_conf(*tcp, *scraped("nats"))
+
+
+def test_the_exporter_image_is_pinned_by_digest():
+    err = fails(*scraped("nats"), "--set", "nats.exporter.image=natsio/prometheus-nats-exporter:latest")
+    assert "nats.exporter.image" in err and "pinned by digest" in err
+
+
+def test_the_exporter_without_the_charts_nats_stops_the_render():
+    err = fails("--set", "nats.bundled=false", "--set", "nats.exporter.enabled=true")
+    assert "nats.exporter.enabled" in err and "nats.bundled" in err
+
+
+# --- scrape objects, alert rules, dashboard (ADR-044) ---------------------------------------
+
+EVERY_PAGE = ("--set", "auth.metrics.enabled=true", "--set-json", 'networkPolicy.auth.metricsFrom=[{"podSelector":{}}]',
+         "--set", "bridge.metrics.enabled=true", "--set-json", 'networkPolicy.bridge.metricsFrom=[{"podSelector":{}}]',
+         "--set", "nats.exporter.enabled=true", "--set-json", 'networkPolicy.nats.metricsFrom=[{"podSelector":{}}]')
+CONSOLE_PAGE = (*CONSOLE, *METRICS, "--set-json", 'networkPolicy.console.metricsFrom=[{"podSelector":{}}]')
+SCRAPE = ("--set", "monitoring.scrape.enabled=true")
+RULES = ("--set", "monitoring.rules.enabled=true")
+DASHBOARD = ("--set", "monitoring.dashboard.enabled=true")
+MONITORING_KINDS = {"ServiceMonitor", "VMServiceScrape", "PrometheusRule", "VMRule"}
+
+
+def _rules(*extra: str) -> list[dict]:
+    (obj,) = [d for d in render(*extra, *RULES) if d["kind"] in ("PrometheusRule", "VMRule")]
+    (group,) = obj["spec"]["groups"]
+    return group["rules"]
+
+
+def _dashboard(*extra: str) -> dict:
+    (cm,) = [d for d in render(*extra, *DASHBOARD)
+             if d["kind"] == "ConfigMap" and d["metadata"]["labels"].get("grafana_dashboard") == "1"
+             and "choirbus.json" in d["data"]]
+    return json.loads(cm["data"]["choirbus.json"])
+
+
+def test_monitoring_is_off_by_default_also_with_every_page_on():
+    docs = render(*EVERY_PAGE, *CONSOLE_PAGE)
+    assert not MONITORING_KINDS & {d["kind"] for d in docs}
+    assert not [d for d in docs if "grafana_dashboard" in d["metadata"].get("labels", {})]
+
+
+@pytest.mark.parametrize(("kind", "scrape", "rule", "api"), [
+    ("prometheus-operator", "ServiceMonitor", "PrometheusRule", "monitoring.coreos.com/v1"),
+    ("victoriametrics", "VMServiceScrape", "VMRule", "operator.victoriametrics.com/v1beta1"),
+])
+def test_the_kind_value_names_the_objects(kind, scrape, rule, api):
+    docs = render(*EVERY_PAGE, *CONSOLE_PAGE, *SCRAPE, *RULES, "--set", f"monitoring.kind={kind}",
+                  "--set", "monitoring.scrape.console=true")
+    ours = [d for d in docs if d["kind"] in MONITORING_KINDS]
+    assert sorted(d["kind"] for d in ours) == sorted([scrape] * 4 + [rule])
+    assert {d["apiVersion"] for d in ours} == {api}
+
+
+def test_each_scrape_object_selects_one_service_with_the_port():
+    docs = render(*EVERY_PAGE, *CONSOLE_PAGE, *SCRAPE, "--set", "monitoring.scrape.console=true")
+    services = [d for d in docs if d["kind"] == "Service"]
+    for monitor in (d for d in docs if d["kind"] == "ServiceMonitor"):
+        want = monitor["spec"]["selector"]["matchLabels"].items()
+        hit = [s for s in services if want <= s["metadata"]["labels"].items()
+               and any(p["name"] == "metrics" for p in s["spec"]["ports"])]
+        assert len(hit) == 1, monitor["metadata"]["name"]
+
+
+def test_the_consoles_scrape_is_its_own_switch_and_sends_the_token():
+    off = render(*EVERY_PAGE, *CONSOLE_PAGE, *SCRAPE)
+    assert "t-console" not in [d["metadata"]["name"] for d in off if d["kind"] == "ServiceMonitor"]
+    for kind, key in (("prometheus-operator", "authorization"), ("victoriametrics", "bearerTokenSecret")):
+        docs = render(*CONSOLE_PAGE, *SCRAPE, "--set", "monitoring.scrape.console=true",
+                      "--set", f"monitoring.kind={kind}")
+        (monitor,) = [d for d in docs if d["kind"] in MONITORING_KINDS]
+        endpoint = monitor["spec"]["endpoints"][0]
+        secret = endpoint[key].get("credentials", endpoint[key])
+        assert secret["name"] and secret["key"]
+
+
+@pytest.mark.parametrize(("extra", "says"), [
+    ((*SCRAPE,), "needs a metrics page"),
+    ((*RULES,), "needs a metrics page"),
+    ((*DASHBOARD,), "needs a metrics page"),
+    ((*EVERY_PAGE, *RULES, "--set", "monitoring.kind=prometheus"), "monitoring.kind"),
+    ((*EVERY_PAGE, *SCRAPE, "--set", "monitoring.scrape.console=true"), "monitoring.scrape.console needs"),
+    ((*CONSOLE, *METRICS, *SCRAPE, "--set", "monitoring.scrape.console=true"),
+     "networkPolicy.console.metricsFrom"),
+    ((*CONSOLE_PAGE, *SCRAPE, "--set", "monitoring.scrape.console=true",
+      "--set", "console.metrics.listenAddr=127.0.0.1:8748"), "inside the pod"),
+])
+def test_monitoring_values_that_cannot_work_stop_the_render(extra, says):
+    assert says in fails(*extra)
+
+
+def test_nine_alerts_each_with_a_sentence_and_no_job_label():
+    rules = _rules(*EVERY_PAGE, *CONSOLE_PAGE)
+    assert len({r["alert"] for r in rules}) == 9
+    for r in rules:
+        assert r["annotations"]["summary"].endswith("."), r["alert"]
+        assert "job" not in r["expr"]
+
+
+def test_rules_cover_only_the_pages_that_are_on():
+    exprs = " ".join(r["expr"] for r in _rules("--set", "bridge.metrics.enabled=true", "--set-json",
+                                               'networkPolicy.bridge.metricsFrom=[{"podSelector":{}}]'))
+    assert "choirbus_bridge_" in exprs
+    assert "choirbus_auth_" not in exprs and "jetstream_" not in exprs and "choirbus_console_" not in exprs
+
+
+def test_the_stream_rule_needs_no_exporter_and_leaves_out_the_four():
+    (rule,) = [r for r in _rules("--set", "auth.metrics.enabled=true", "--set-json",
+                                 'networkPolicy.auth.metricsFrom=[{"podSelector":{}}]')
+               if r["alert"] == "ChoirbusStreamFull"]
+    kept = '{stream!~"ASKCARDS|TRUST|KEYS|PROMPTS"}'
+    assert rule["expr"] == (f"choirbus_auth_stream_bytes{kept} / choirbus_auth_stream_limit_bytes{kept} > 0.85")
+
+
+def test_thresholds_are_values():
+    rules = _rules(*EVERY_PAGE, "--set", "monitoring.rules.thresholds.streamFullRatio=0.5",
+                   "--set", "monitoring.rules.thresholds.keycloakDownFor=1m")
+    by_name = {r["alert"]: r for r in rules}
+    assert by_name["ChoirbusStreamFull"]["expr"].endswith("> 0.5")
+    assert by_name["ChoirbusKeycloakDown"]["for"] == "1m"
+
+
+def test_the_dashboard_has_no_texts_and_only_the_tiles_of_pages_that_are_on():
+    all_on = _dashboard(*EVERY_PAGE, *CONSOLE_PAGE)
+    assert not [p for p in all_on["panels"] if "description" in p or p["type"] == "text" or "choirbusPage" in p]
+    stats = [p["title"] for p in all_on["panels"] if p["type"] == "stat"]
+    assert stats == ["Login service", "Keycloak", "NATS", "Bridge", "Console"]
+    bridge = _dashboard("--set", "bridge.metrics.enabled=true", "--set-json",
+                        'networkPolicy.bridge.metricsFrom=[{"podSelector":{}}]')
+    assert [p["title"] for p in bridge["panels"]] == [
+        "Status", "Bridge", "Bridge and asks", "Oldest undelivered post", "Stuck homes"]
+
+
+RULES_TEST = Path(__file__).with_name("rules_test.yaml")
+TILE_TEST = Path(__file__).with_name("tile_test.yaml")
+needs_promtool = pytest.mark.skipif(shutil.which("promtool") is None, reason="promtool is not installed")
+
+
+def _operator_rules() -> dict:
+    """The PrometheusRule's spec with every metrics page on."""
+    (obj,) = [d for d in render(*EVERY_PAGE, *CONSOLE_PAGE, *RULES) if d["kind"] == "PrometheusRule"]
+    return obj["spec"]
+
+
+def test_every_alert_has_a_case_that_fires_and_one_that_stays_quiet():
+    """Holds rules_test.yaml to the rendered rules also where promtool is not installed."""
+    rules = [r for g in _operator_rules()["groups"] for r in g["rules"]]
+    fired: list[tuple] = []
+    quiet = set()
+    for t in yaml.safe_load(RULES_TEST.read_text())["tests"]:
+        for case in t["alert_rule_test"]:
+            quiet |= set() if case["exp_alerts"] else {case["alertname"]}
+            fired += [(case["alertname"], e["exp_labels"]["severity"], e["exp_labels"].get("cause"),
+                       e["exp_annotations"]["summary"])
+                      for e in case["exp_alerts"]]
+    # every rule fires in some case (the bridge's three differ by cause), no case expects another text
+    assert set(fired) == {(r["alert"], r["labels"]["severity"], r["labels"].get("cause"), r["annotations"]["summary"])
+                          for r in rules}
+    assert quiet == {r["alert"] for r in rules}
+
+
+@needs_promtool
+def test_promtool_checks_and_tests_the_rules(tmp_path):
+    (tmp_path / "rules.yaml").write_text(yaml.safe_dump(_operator_rules()))
+    shutil.copy(RULES_TEST, tmp_path / "rules_test.yaml")
+    for args in (["check", "rules", "--lint-fatal", "rules.yaml"], ["test", "rules", "rules_test.yaml"]):
+        r = subprocess.run(["promtool", *args], cwd=tmp_path, capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_tile_test_asks_for_the_dashboards_expression():
+    expr = _bridge_tile(_dashboard(*EVERY_PAGE))["targets"][0]["expr"]
+    asked = {q["expr"] for t in yaml.safe_load(TILE_TEST.read_text())["tests"] for q in t["promql_expr_test"]}
+    assert asked == {expr}
+
+
+@needs_promtool
+def test_promtool_reads_the_bridge_tile_as_down_ok_or_stuck():
+    r = subprocess.run(["promtool", "test", "rules", str(TILE_TEST)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def _bridge_tile(dashboard: dict) -> dict:
+    (tile,) = [p for p in dashboard["panels"] if p["type"] == "stat" and p["title"] == "Bridge"]
+    return tile
+
+
+def _tile_value(expr: str, nats: int, mattermost: int, failed: int, stuck: int) -> int:
+    """The Bridge tile's expression worked out for one set of the bridge's numbers."""
+    for promql, plain in (("min(choirbus_bridge_connected)", str(min(nats, mattermost))),
+                          ("max(choirbus_bridge_homes_stuck)", str(stuck)),
+                          ("max(choirbus_bridge_failed)", str(failed)),
+                          ("== bool", "=="), ("> bool", ">"), ("or vector(0)", "")):
+        expr = expr.replace(promql, plain)
+    return int(eval(expr, {"__builtins__": {}}))  # noqa: S307 - the chart's own arithmetic
+
+
+@pytest.mark.parametrize(("numbers", "text", "color"), [
+    ((1, 1, 0, 0), "OK", "green"),
+    ((1, 1, 0, 3), "STUCK", "orange"),
+    ((0, 1, 0, 0), "DOWN", "red"),
+    ((1, 0, 0, 2), "DOWN", "red"),
+    ((1, 1, 1, 0), "DOWN", "red"),
+    ((1, 1, 1, 2), "DOWN", "red"),
+])
+def test_the_bridge_tile_tells_stuck_homes_from_a_bridge_that_is_down(numbers, text, color):
+    tile = _bridge_tile(_dashboard(*EVERY_PAGE))
+    value = _tile_value(tile["targets"][0]["expr"], *numbers)
+    shown = tile["fieldConfig"]["defaults"]["mappings"][0]["options"][str(value)]
+    assert (shown["text"], shown["color"]) == (text, color)
+
+
+def test_no_two_rules_share_their_name_and_labels():
+    """promtool's duplicate-rules lint: rules under one alert name differ by a label."""
+    pairs = [(r["alert"], tuple(sorted(r["labels"].items())))
+             for g in _operator_rules()["groups"] for r in g["rules"]]
+    assert sorted(pairs) == sorted(set(pairs))
+
+
+# --- the NATS dashboard -----------------------------------------------------------------------
+
+# What the pinned exporter (0.20.3) writes with -varz and -jsz=streams, the only flags the chart gives
+# it. gnatsd_varz_*: collector/collector.go builds one gauge per number (and per time of a known key)
+# of the server's /varz, whose fields are Varz in nats-server's server/monitor.go (v2.15.3).
+# jetstream_*: the descriptions in collector/jsz.go, those it sends for ?streams=true (no
+# jetstream_consumer_*, and no jetstream_stream_limit_*, which needs config=true).
+# process_*: exporter/exporter.go registers client_golang's process collector.
+EXPORTED = {
+    **{f"gnatsd_varz_{f}": "/varz" for f in (
+        "start", "connections", "total_connections", "subscriptions", "slow_consumers",
+        "in_msgs", "out_msgs", "in_bytes", "out_bytes", "mem", "cpu")},
+    **{f"jetstream_server_{f}": "jsz.go" for f in ("total_streams", "total_consumers", "max_storage")},
+    **{f"jetstream_account_{f}": "jsz.go" for f in ("storage_used", "memory_used")},
+    **{f"jetstream_stream_{f}": "jsz.go" for f in ("total_bytes", "total_messages", "consumer_count")},
+    "process_start_time_seconds": "exporter.go",
+}
+EXPORTER_ON = ("--set", "nats.exporter.enabled=true",
+               "--set-json", 'networkPolicy.nats.metricsFrom=[{"podSelector":{}}]')
+
+
+def _nats_dashboards(*extra: str) -> list[dict]:
+    return [json.loads(d["data"]["nats.json"]) for d in render(*extra)
+            if d["kind"] == "ConfigMap" and "nats.json" in d.get("data", {})]
+
+
+def _metrics_of(expr: str) -> set[str]:
+    """The metric names an expression reads: what is left without strings, label lists, ranges,
+    functions and the operators' words."""
+    bare = re.sub(r'"[^"]*"|\{[^}]*\}|\[[^\]]*\]|\b(?:by|on)\s*\([^)]*\)', " ", expr)
+    return set(re.findall(r"\b[a-z_][a-z0-9_]*\b(?!\s*\()", bare)) - {"and", "or", "bool"}
+
+
+def test_every_tile_of_the_nats_dashboard_reads_only_what_the_exporter_writes():
+    (dash,) = _nats_dashboards(*EXPORTER_ON, *DASHBOARD)
+    tiles = [p for p in dash["panels"] if p["type"] != "row"]
+    read = [_metrics_of(t["expr"]) for p in tiles for t in p["targets"]]
+    assert all(read) and set().union(*read) <= set(EXPORTED), set().union(*read) - set(EXPORTED)
+    assert [p["title"] for p in tiles] == [
+        "NATS", "Server uptime", "Exporter uptime", "Connections", "Subscriptions", "Slow consumers",
+        "Messages per second", "Bytes per second", "Connections", "New connections per 5 min", "Subscriptions",
+        "Streams", "Stored bytes per stream", "Messages per stream", "Consumers",
+        "Consumers per stream", "JetStream storage used", "Server memory", "Server CPU"]
+
+
+def test_the_nats_dashboard_has_no_texts_and_the_same_selectable_data_source():
+    (dash,) = _nats_dashboards(*EXPORTER_ON, *DASHBOARD)
+    assert not [p for p in dash["panels"] if "description" in p or p["type"] == "text"]
+    assert dash["templating"] == _dashboard(*EXPORTER_ON)["templating"]
+    assert {p["datasource"]["uid"] for p in dash["panels"] if p["type"] != "row"} == {"${datasource}"}
+    assert dash["uid"] != _dashboard(*EXPORTER_ON)["uid"]
+
+
+@pytest.mark.parametrize("extra", [
+    (*DASHBOARD, "--set", "auth.metrics.enabled=true",
+     "--set-json", 'networkPolicy.auth.metricsFrom=[{"podSelector":{}}]'),  # no exporter
+    EXPORTER_ON,  # no dashboard switch
+    (),
+])
+def test_no_nats_dashboard_without_exporter_and_dashboard_switch(extra):
+    assert not _nats_dashboards(*extra)
+
+
+def test_without_the_bundled_nats_there_is_no_nats_dashboard():
+    # the exporter is refused there (above), so only the main dashboard can be on
+    assert not _nats_dashboards(*DASHBOARD, "--set", "nats.bundled=false", "--set", "auth.natsUrl=tls://n:4222",
+                                "--set", "bridge.natsUrl=tls://n:4222", "--set", "auth.metrics.enabled=true",
+                                "--set-json", 'networkPolicy.auth.metricsFrom=[{"podSelector":{}}]')
