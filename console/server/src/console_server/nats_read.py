@@ -64,7 +64,7 @@ from choirbus import natsbus
 from choirbus.natsbus import NO_OWNER
 from choirbus.natsbus import connect_reason as _connect_reason
 
-from . import answers, askcards, config, early, goals, groups, notices, prompt_answer, prompts, trustsend, verdicts
+from . import answers, askcards, config, early, goals, groups, notices, prompt_answer, prompts, reading, trustsend, verdicts
 from .auth import Refused, Tokens
 from .dedupe import Dedupe
 from .fleet import ASK_EXPIRED_SEC, Fleet
@@ -655,7 +655,7 @@ class View:
             home_of=lambda a: self.fleet.verdict_home(a, token) or self.fleet.home_of(a),
             name_of=self.fleet.shown_name,
             offers=lambda a: prompt_answer.offers(self.fleet, token, a)),
-            "state": self.bus()["state"]}
+            "state": self.bus()["state"], "reads": reading.reads(self.reader)}
 
     def goals(self, by: str, scope: str) -> dict[str, Any]:
         """`/v1/goals` (#326, RT-6.43 step 13): the goal records of the homes this login may
@@ -678,7 +678,7 @@ class View:
         return goals.answer(self.goal_book, visible=set(self.fleet.channels()),
                             scope_homes=scope_homes, by=by, scope=scope, anchor=anchor,
                             owners=owners, name=self.fleet.shown_name, alias=self.fleet.alias_of,
-                            now=self.fleet.server_now, reading=self.bus()["state"])
+                            now=self.fleet.server_now, reading=reading.unread_state(self.reader, self.bus()["state"]))
 
     def bus(self) -> dict[str, Any]:
         """What the browser sees of this session's reading (``/v1/me``)."""
@@ -851,10 +851,10 @@ class SendOnly(_Publisher):
         self._closing: set[asyncio.Task[None]] = set()
 
     def wipe(self) -> None:
-        self._drop()
-        if self._key is not None:
+        if self._key is not None:    # first: the erasing never depends on the close
             self._key.wipe()
             self._key = None
+        self._drop()
 
     async def send(self, access: str, req: trustsend.Request, anchor: str) -> str:
         """``sent``; ``refused`` when the bus refused the connect (no right any more: no agent of theirs, a
@@ -933,11 +933,16 @@ class SendOnly(_Publisher):
             self._timer = None
 
     def _drop(self) -> None:
-        """Close the kept connection now, without waiting for it."""
+        """Close the kept connection now, without waiting for it. Outside the loop nothing can be
+        awaited: it stays for the armed timer, which closes it once the loop runs again."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
         self._disarm()
         nc, self._nc = self._nc, None
         if nc is not None:
-            task = asyncio.get_running_loop().create_task(self._close(nc))
+            task = loop.create_task(self._close(nc))
             self._closing.add(task)
             task.add_done_callback(self._closing.discard)
 
@@ -1007,6 +1012,7 @@ class PersonReader(_Publisher):
         self._prompts_logged = False
         self._notices = Dedupe()
         self._started = time.time()
+        self.failing = reading.Failing()
 
     # --- the seam: one connection with this login's key -------------------------
 
@@ -1098,6 +1104,7 @@ class PersonReader(_Publisher):
                 raise
             except Exception as exc:  # noqa: BLE001
                 access = None
+                self.failing.failed()
                 if "authorization" in str(exc).lower():
                     # NATS says the same for a refusal (no operator, no
                     # anchor, too many logins) and for a login service that
@@ -1128,6 +1135,7 @@ class PersonReader(_Publisher):
             except Exception as exc:  # noqa: BLE001
                 log.warning("console: login %.10s…: subscribe failed (%s)",
                             self.login, connect_reason(exc))
+                self.failing.failed()
                 self._nc = old
                 await nc.close()
                 await asyncio.sleep(backoff)
@@ -1135,6 +1143,7 @@ class PersonReader(_Publisher):
                 continue
             await early.retire(old, self._answering)
             backoff = 1.0
+            self.failing.passed()
             self.connects += 1
             self.view.count("bus_connect")
             if self._record.is_set():
@@ -1226,6 +1235,7 @@ class PersonReader(_Publisher):
         except Exception as exc:  # noqa: BLE001 - the realm or the network, passing
             self.view.count("credential_renewal_failure")
             self.state = "waiting: the renewal is failing"
+            self.failing.failed()
             log.warning("console: login %.10s…: renewal failed (%s); retrying in %.0f s",
                         self.login, type(exc).__name__, backoff)
             await asyncio.sleep(backoff)
