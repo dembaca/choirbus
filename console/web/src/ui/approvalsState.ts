@@ -29,6 +29,18 @@ export function statedText(mine: readonly MyAgent[] | null | undefined, home: st
   return [...APPROVAL_LEVELS].reverse().filter((l) => said.has(l)).map((l) => LEVEL_NAMES[l]).join(", ")
 }
 
+/** The level in force in `home` as far as the console knows: what her agents there state, else what this
+ * browser signed and the home has taken; null where neither tells. `own`: the home has a level of its own, by
+ * this browser's record; null where this browser does not know (nothing it signed holds there). */
+export function levelShown(
+  stated: string, home: string, held: { took: string[] } | null, base: Setting,
+): { text: string; own: boolean | null } | null {
+  const known = held?.took.includes(home) === true
+  const own = known ? base.homes[home] !== undefined : null
+  if (stated !== "—") return { text: stated, own }
+  return known ? { text: LEVEL_NAMES[levelIn(base, home)], own } : null
+}
+
 /** What the person picked on the page and has not signed: the default, and per home a level or "" ("Default"). */
 export interface Picks { def: ApprovalLevel | null; homes: Record<string, ApprovalLevel | ""> }
 export const NO_PICKS: Picks = { def: null, homes: {} }

@@ -46,6 +46,17 @@ export function SunIcon() {
   )
 }
 
+/** A mandate's last 24 h (#1264): an hourglass, a mark of its own (no other one means "ends soon").
+ * Decorative: its wrapper carries the label. */
+export function HourglassIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6 2h12M6 22h12M7 2v4l5 6-5 6v4M17 2v4l-5 6 5 6v4" />
+    </svg>
+  )
+}
+
 export function MoonIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -89,3 +100,30 @@ export function SpeechBubbleIcon({ size = 14, label = "Thread" }: { size?: numbe
     </svg>
   )
 }
+
+/** A row's actions as marks; decorative, the button carries the name and the tooltip. */
+function RowIcon({ d, size = 16 }: { d: string; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  )
+}
+/** A bot's face with a plus: "Add agent". */
+export const BotIcon = () => <RowIcon d="M5 9h9a2.5 2.5 0 0 1 2.5 2.5v6A2.5 2.5 0 0 1 14 20H5a2.5 2.5 0 0 1-2.5-2.5v-6A2.5 2.5 0 0 1 5 9zM9.5 3.3a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4zM9.5 5.7V9M7 13.5v2M12 13.5v2M20 3.5v6M17 6.5h6" />
+export const PencilIcon = () => <RowIcon d="M4 20l1-4L16.5 4.5l3 3L8 19l-4 1zM14.5 6.5l3 3" />
+export const TrashIcon = () => <RowIcon d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v6M14 11v6" />
+/** A passkey's badge. */
+export const KeyIcon = () => <RowIcon size={14} d="M8 11a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM11 12l9-9M16 7l3 3" />
+/** A badge's "Remove", and "Cancel". */
+export const CrossIcon = () => <RowIcon size={12} d="M5 5l14 14M19 5L5 19" />
+/** Something others get (the Manage page's "What others get"). */
+export const CheckIcon = () => <RowIcon size={14} d="M5 12.5l4.5 4.5L19 7.5" />
+export const RenewIcon = () => <RowIcon size={14} d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7" />
+/** An approval class: a pencil where it needs a signature, struck through where it does not. */
+export const SignIcon = ({ signed }: { signed: boolean }) =>
+  <RowIcon d={`M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16zM13.5 6.5l4 4${signed ? "" : "M3 3l18 18"}`} />
+
+/** The coordinator of another home, in its row and under "Edit" alike. */
+export const Crown = () => <span role="img" aria-label="Coordinator">👑</span>

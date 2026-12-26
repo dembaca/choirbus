@@ -5,7 +5,9 @@ import type { ApprovalLevel } from "../trust/signedobj"
 import { approvalHomes, sendAgain, signApprovals, targetsOf, type SignResult } from "./approvalsSign"
 import { boxState, holding, newerElsewhere, NO_PICKS, pairHome, statedNumber, type Picks, type Setting } from "./approvalsState"
 import { followSignerOf } from "./TrustFollow"
+import { useWaiting, type Waiting } from "./rateWait"
 import { failureText, loadKey } from "./TrustParts"
+import { loginOld, thenFresh } from "./freshLogin"
 
 export interface ApprovalsIn {
   api: ConsoleApi; me: Operator; data: HomesAnswer | null
@@ -13,6 +15,8 @@ export interface ApprovalsIn {
    * they state shows in the rows. Undefined until it was read, null where the service has no such list. */
   mine?: readonly MyAgent[] | null
   now?: number
+  /** Told the person as `/v1/me` answered after a fresh login in the pop-up (freshLogin.ts). */
+  onMe?: (me: Operator) => void
 }
 
 export interface Note { text: string; login: string | null }
@@ -25,7 +29,7 @@ type Wanted = "picked" | "off" | "renew" | "again"
  * signed before and leaves a pick that is not signed yet. */
 export const settlesPick = (wanted: Wanted): boolean => wanted !== "again"
 
-type Signing = ApprovalsIn & { view: KeysView | null; draft: Setting }
+type Signing = ApprovalsIn & { view: KeysView | null; draft: Setting; waiting?: Waiting }
 
 const nowSec = (): number => Math.floor(Date.now() / 1000)
 
@@ -41,11 +45,8 @@ function useSaved(anchor: string): [SavedApprovals | null, (s: SavedApprovals | 
   return [saved, setSaved]
 }
 
-const oldLogin = (me: Operator): Note | null => me.loginFreshUntil !== undefined && Date.now() >= me.loginFreshUntil
-  ? { text: "Your login is older than 10 minutes: sign in again, then sign.", login: me.freshLogin ?? null } : null
-
 /** The passkey to sign with, or why none can. */
-function signerNow(me: Operator, view: KeysView | null): { key: string; rp: string } | Note {
+export function signerNow(me: Operator, view: KeysView | null): { key: string; rp: string } | Note {
   const signer = followSignerOf(view, loadKey(me.anchor ?? "")?.cred ?? null, location.hostname)
   return signer.key === null ? { text: signer.why ?? "", login: null } : { key: signer.key, rp: signer.rp }
 }
@@ -59,7 +60,7 @@ function signNew(props: Signing, setting: Setting, last: SavedApprovals | null):
   return signApprovals({
     api: props.api, anchor: props.me.anchor ?? "", signerKey: signer.key, rp: signer.rp, now: nowSec(), last,
     level: setting.def, homes: Object.entries(setting.homes).map(([home, level]) => ({ home, level })),
-    targets: targets(props), stated: statedNumber(props.mine, nowSec()),
+    targets: targets(props), stated: statedNumber(props.mine, nowSec()), waiting: props.waiting,
   })
 }
 
@@ -76,7 +77,9 @@ function start(props: Signing, wanted: Wanted, last: SavedApprovals | null): Pro
   if (wanted === "picked" || wanted === "off") return signNew(props, props.draft, last)
   if (newerElsewhere(last, props.mine)) return null // neither an old setting nor an old record goes out again
   if (wanted === "again" && resendable(last)) {
-    return sendAgain({ api: props.api, anchor: props.me.anchor ?? "", last, now: nowSec(), targets: targets(props) })
+    return sendAgain({
+      api: props.api, anchor: props.me.anchor ?? "", last, now: nowSec(), targets: targets(props), waiting: props.waiting,
+    })
   }
   const setting = known(last, props.mine)
   return setting === null ? null : signNew(props, setting, last) // null: nothing left to renew
@@ -84,13 +87,28 @@ function start(props: Signing, wanted: Wanted, last: SavedApprovals | null): Pro
 
 const keepPick = (): void => {}
 
+type Run = (job: Promise<SignResult>, settled: () => void) => Promise<boolean>
+
+/** The click's job with the login fresh: run it, or keep what storage holds, or say why nothing goes out. */
+function begin(props: Signing, wanted: Wanted, { run, done, setSaved, setNote }: {
+  run: Run; done: () => void; setSaved: (s: SavedApprovals | null) => void; setNote: (n: Note | null) => void
+}): Promise<boolean> {
+  const last = loadApprovals(props.me.anchor ?? "")
+  const job = start(props, wanted, last)
+  if (job instanceof Promise) return run(job, settlesPick(wanted) ? done : keepPick)
+  if (job === null) setSaved(last)
+  else setNote(job)
+  return Promise.resolve(false)
+}
+
 /** One signing or sending at a time. Read from storage at the click, so a tab that was left open never signs
  * what another has replaced. */
 function useSigning(setSaved: (s: SavedApprovals | null) => void, done: () => void) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
+  const waiting = useWaiting(setNote)
 
-  const run = async (job: Promise<SignResult>, settled: () => void): Promise<void> => {
+  const run = async (job: Promise<SignResult>, settled: () => void): Promise<boolean> => {
     setBusy(true)
     setNote(null)
     try {
@@ -98,16 +116,16 @@ function useSigning(setSaved: (s: SavedApprovals | null) => void, done: () => vo
       // once kept, the record counts as signed; the homes that lack it stay listed with "Send again"
       if (got.saved) { setSaved(got.saved); settled() }
       setNote(got.problem === null ? null : { text: got.problem, login: got.login })
-    } catch (e: unknown) { setNote({ text: failureText(e), login: null }) }
-    setBusy(false)
+      return got.saved !== null
+    } catch (e: unknown) { setNote({ text: failureText(e), login: null }); return false }
+    finally { setBusy(false) }
   }
-  const sign = (props: Signing, wanted: Wanted): void => {
-    if (busy) return
-    const last = loadApprovals(props.me.anchor ?? "")
-    const job = oldLogin(props.me) ?? start(props, wanted, last)
-    if (job === null) setSaved(last)
-    else if (job instanceof Promise) void run(job, settlesPick(wanted) ? done : keepPick)
-    else setNote(job)
+  /** Whether a record was signed or sent and kept. A login older than 10 minutes first gets a fresh one in a
+   * pop-up; then the same draft goes on (RT-6.52 step 1b). */
+  const sign = (props: Signing, wanted: Wanted): Promise<boolean> => {
+    if (busy) return Promise.resolve(false)
+    if (loginOld(props.me)) return thenFresh(props, { setBusy, setNote }, (me) => sign({ ...props, me }, wanted))
+    return begin({ ...props, waiting: waiting(props.me) }, wanted, { run, done, setSaved, setNote })
   }
   return { busy, note, sign, clear: () => { setNote(null) } }
 }
@@ -133,20 +151,20 @@ export function useApprovals(input: ApprovalsIn) {
   const signing = useSigning(setSaved, useCallback(() => { setPicks(NO_PICKS) }, []))
   const now = Math.floor((input.now ?? Date.now()) / 1000)
   const state = shown(saved, picks, input.mine, now)
-  const go = (wanted: Wanted): void => { signing.sign({ ...input, view, draft: state.draft }, wanted) }
+  const go = (wanted: Wanted): Promise<boolean> => signing.sign({ ...input, view, draft: state.draft }, wanted)
   const pick = (next: (was: Picks) => Picks): void => { setPicks(next); signing.clear() }
   return {
-    ...state, anchor, now, mine: input.mine, asking, editing, setView, busy: signing.busy, note: signing.note,
+    ...state, anchor, now, mine: input.mine, asking, editing, view, setView, go, busy: signing.busy, note: signing.note,
     pick: (def: ApprovalLevel) => { pick((was) => ({ ...was, def })) },
     pickHome: (home: string, level: ApprovalLevel | "") => { pick((was) => ({ ...was, homes: { ...was.homes, [home]: level } })) },
     edit: (home: string | null) => { setEditing(home) },
     pairAt: (own: string | null) => pairHome(state, [own, editing]),
     discard: () => { pick(() => NO_PICKS) },
-    sign: () => { if (state.asks) setAsking(true); else go("picked") },
-    confirmOff: () => { setAsking(false); go("off") },
+    sign: () => { if (state.asks) setAsking(true); else void go("picked") },
+    confirmOff: () => { setAsking(false); void go("off") },
     cancelOff: () => { setAsking(false) },
-    renew: () => { go("renew") },
-    again: () => { go("again") },
+    renew: () => { void go("renew") },
+    again: () => { void go("again") },
   }
 }
 

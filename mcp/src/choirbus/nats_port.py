@@ -121,6 +121,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import heapq
 import hmac
 import json
 import logging
@@ -133,7 +134,7 @@ from collections.abc import Set as AbstractSet
 from datetime import datetime, timezone
 from functools import partial
 from types import MappingProxyType
-from typing import Any, NamedTuple, Protocol, cast
+from typing import Any, NamedTuple, Protocol, TypeGuard, cast
 
 from . import (
     a2a,
@@ -187,6 +188,7 @@ MAX_DM_RECEIPTS = 256  # direct messages whose receipts the sender keeps (_dm_re
 MAX_QUEUE = 10_000  # events a subscriber or a merged stream holds
 MAX_UNHEARD_PEOPLE = 200  # a person's events kept while no inbox listens (#450)
 UNHEARD_PEOPLE_MS = 24 * 3600 * 1000  # and handed over at most a day after them
+MAX_UNHEARD_DMS = 1000  # direct messages kept while no inbox listens (RT-6.36 step 7)
 START_RETRY_SEC = 1.0  # first wait of a start that failed; doubles up to START_RETRY_MAX_SEC
 START_RETRY_MAX_SEC = 30.0
 RENEW_KEEPS_PLACE = (0, 131, 0)  # the first release that reads a renewal as keeping its place (RT-6.38 step 1)
@@ -201,6 +203,10 @@ _NATS_ID = MIRROR_PROP  # after the props prefix: the NATS post the bridge's cop
 _ASK_CARD = "ask_card"  # the ask's attachments (its card, a debug card after it) as JSON text
 _DEBUG_CARD = "debug_card"  # a post's debug card (RT-6.31 step 5), when it is no ask, as JSON text
 _ASK_SIGNED = "ask_signed"  # "1": only a signed answer releases the ask (#1312); the bridge adds a console line
+# The held post a host's ask is about (RT-6.63 step 6): the bridge links it, where the card has it as code. Never
+# a DM's id.
+_ASK_REQUEST = "ask_request"
+_REQUEST_ID = re.compile(r"n1:[a-z0-9][a-z0-9_-]{0,63}:[0-9]{1,18}|[a-z0-9]{26}")
 _ASK_ANSWERS = "ask_answers"  # the alternatives by position as JSON text (props.ask_answers)
 _ASK_TO = "ask_to"  # the username the ask or its reminder mentions first: the one mention kept
 _MENTION_HEAD = re.compile(r"@([A-Za-z0-9._-]+)")
@@ -446,6 +452,7 @@ class BusLike(Protocol):
     def attestations_of(self, agent: str) -> list[Attestation]: ...
     def attestation_covering(self, agent: str, at: float) -> Attestation | None: ...
     def attestation_known(self, agent: str) -> bool: ...
+    def attestation_outlived(self, agent: str) -> bool: ...
     def records_on(self) -> bool: ...
 
     def presence_of(self, agent: str) -> str: ...
@@ -532,6 +539,11 @@ def parse_post_id(value: str) -> tuple[str, int] | None:
     """(channel name, stream sequence) of a NATS post id, None for any other."""
     m = NATS_POST.fullmatch(value or "")
     return (m["channel"], int(m["seq"])) if m else None
+
+
+def _before_process(upto: int, created_ms: int, born_ms: int) -> bool:
+    """Without a read mark (`upto` 0), a replayed post written before this process started (RT-6.63 step 7)."""
+    return upto == 0 and created_ms < born_ms
 
 
 def dm_post_id(seq: int) -> str:
@@ -683,7 +695,15 @@ def ask_wire(props: Mapping[str, Any] | None, message: str, prefix: str) -> dict
         out[f"{prefix}{_ASK_TO}"] = m.group(1)
     if (props or {}).get("ask_signed") is True:
         out[f"{prefix}{_ASK_SIGNED}"] = "1"
-    return out
+    return out | _request_wire(props, prefix)
+
+
+def _request_wire(props: Mapping[str, Any] | None, prefix: str) -> dict[str, natsbus.Prop]:
+    """The held post a host's ask names (`ask_request`), {} for any other ask or a text that is no post's id."""
+    request = (props or {}).get("ask_request")
+    if not isinstance(request, str) or not _REQUEST_ID.fullmatch(request):
+        return {}
+    return {f"{prefix}{_ASK_REQUEST}": request}
 
 
 def _json_list(value: object) -> list[Any] | None:
@@ -710,7 +730,8 @@ def read_props(wire: Mapping[str, natsbus.Prop], prefix: str, asks: bool = False
         cards = _json_list(out.pop(f"{prefix}{_ASK_CARD}"))
         if cards and all(isinstance(c, Mapping) for c in cards):
             out["attachments"] = cards
-        out.pop(f"{prefix}{_ASK_SIGNED}", None)  # the bridge's note for people, nothing a reader needs
+        out.pop(f"{prefix}{_ASK_SIGNED}", None)  # the bridge's notes for people, nothing a reader needs
+        out.pop(f"{prefix}{_ASK_REQUEST}", None)
         answers = _json_list(out.pop(f"{prefix}{_ASK_ANSWERS}", None))
         if answers and all(isinstance(a, str) for a in answers):
             out["ask_answers"] = answers
@@ -911,6 +932,7 @@ class NatsPort:
         # subscriber. The backfill cannot be relied on for them, its read goes to the bridge's
         # history, which may refuse it (#450).
         self._unheard_people: list[PostEvent | ReactionEvent] = []
+        self._unheard_dms: dict[str, PostEvent] = {}  # the same for DMs, by id: no backfill reads them
         self._catching_up: set[asyncio.Task[None]] = set()
         self._owed: dict[str, int] = {}  # channel -> start of a catch-up that failed: tried again
         self._no_catch_up: set[str] = set()  # channels a bot-less session skipped the catch-up of, logged
@@ -927,6 +949,11 @@ class NatsPort:
         self._replaying: dict[str, asyncio.Task[None]] = {}
         self._replay_seen: OrderedDict[tuple[str, ...], None] = OrderedDict()
         self._born_ms = int(time.time() * 1000)
+        # RT-6.63 step 7: after a restart the home's consumer starts at the oldest held post (foreignrewind.rewind);
+        # what it replays up to the read mark's sequence (0: what came before this process) is kept in the memory
+        # for the gate's release and handed to nobody: channel -> that sequence.
+        self._rewound: dict[str, int] = {}
+        self._rewind_done = False  # once per process: a reconnect reads nothing again
         # Events that came over NATS from a person without a fresh approver record, judged as
         # they came, for the reads (`unapproved`): key -> monotonic time, kept as long as an ask
         self._unapproved: OrderedDict[tuple[str, ...], float] = OrderedDict()
@@ -1128,6 +1155,11 @@ class NatsPort:
                 key = bot if BOT_RE.fullmatch(bot) else "" if bot else self._name_before(login, owner)
                 since = (_since_from_read_mark(key, {self._s.home, *self._asked_extra()} - {""})
                          if key else {})
+                if key and not self._rewind_done:  # RT-6.63 step 7: the held posts read again, handed to nobody
+                    from . import foreignrewind  # late: it reads the store
+
+                    self._rewind_done = True
+                    since, self._rewound = foreignrewind.rewind(since, key, self._s.home)
                 bus = NatsBus(self._s, login, owner, self._on_event, on_fatal=self._on_fatal,
                               on_person=self._on_person, on_notice=self._on_notice,
                               session=self._session, since=since, **self._bus_options)
@@ -1678,10 +1710,12 @@ class NatsPort:
     def subscribe(self) -> asyncio.Queue[ChatEvent | NatsPortError | None]:
         q: asyncio.Queue[ChatEvent | NatsPortError | None] = asyncio.Queue(MAX_QUEUE)
         floor = int(time.time() * 1000) - UNHEARD_PEOPLE_MS  # a day back, as the backfill reads
-        for ev in self._unheard_people:  # the inbox drops what its backfill read too (_seen_ids)
-            if _event_ms(ev) >= floor:
-                q.put_nowait(ev)
+        people = [ev for ev in self._unheard_people if _event_ms(ev) >= floor]
+        # By time; the inbox drops what its backfill read too (_seen_ids).
+        for ev in heapq.merge(people, self._unheard_dms.values(), key=_event_ms):
+            q.put_nowait(ev)
         self._unheard_people.clear()
+        self._unheard_dms.clear()
         self._subs.append(q)
         return q
 
@@ -1696,9 +1730,10 @@ class NatsPort:
             unread: list[PostEvent | ReactionEvent] = []
             while not q.empty():
                 ev = q.get_nowait()
-                if (isinstance(ev, PostEvent) and is_person(ev.post.user_id)) or (
-                        isinstance(ev, ReactionEvent) and is_person(ev.reaction.user_id)):
+                if _of_person(ev):
                     unread.append(ev)
+                elif isinstance(ev, PostEvent) and parse_dm_id(ev.post.id) is not None:
+                    self._keep_dm(ev)
             self._unheard_people[:0] = unread
             del self._unheard_people[:-MAX_UNHEARD_PEOPLE]
         self._lost(_put_last(q, None))
@@ -1709,6 +1744,28 @@ class NatsPort:
             self._unheard_people.append(event)
             del self._unheard_people[:-MAX_UNHEARD_PEOPLE]
         self._tell(event)
+
+    def _tell_dm(self, event: PostEvent) -> None:
+        """A direct message (RT-6.36 step 7): to the subscribers, or kept for the next one while none listens.
+        The read mark is held before it, so the next server process reads it again if this one ends first."""
+        from . import watermark
+
+        if not self._subs:
+            self._keep_dm(event)
+        self._tell(event)
+        if me := identity.key_now(self):
+            watermark.hold(me, watermark.DM_LANE, event.post.create_at, event.post.id)
+
+    def _keep_dm(self, event: PostEvent) -> None:
+        """Kept, the oldest MAX_UNHEARD_DMS; the later ones are left to the next server process, which reads on
+        from the first of them: the read mark stops there."""
+        from . import watermark
+
+        if len(self._unheard_dms) < MAX_UNHEARD_DMS:
+            self._unheard_dms.setdefault(event.post.id, event)
+        elif (me := identity.key_now(self)) and watermark.pin(me, event.post.id, event.post.create_at):
+            log.warning("nats: %d direct messages wait and no inbox reads them: those from %s on come after the "
+                        "next start of this server", MAX_UNHEARD_DMS, event.post.id)
 
     def _tell(self, item: ChatEvent | NatsPortError | None) -> None:
         for q in list(self._subs):
@@ -3239,12 +3296,19 @@ class NatsPort:
         if entry is not None and entry[0] == ch and not entry[1].done() \
                 and self._bus is not None and ev.sender == self._bus.name:
             entry[1].set_result(post)
-        self._tell(PostEvent(post=self.with_links(post),
-                             channel_type="D" if ch == DM_SINCE else None,  # a DM: no channel
-                             edited=False,
-                             # a DM written before this session started, read back by the `@dm`
-                             # read mark after a restart (#460): an old TASK is to check, not do
-                             replayed=ch == DM_SINCE and post.create_at < self._born_ms))
+        self._hand_post(post, ch, ev.stream_seq)
+
+    def _hand_post(self, post: Post, ch: str, seq: int) -> None:
+        """The post to the inbox, unless the rewound consumer replays it (RT-6.63 step 7)."""
+        if self._replayed_for_gate(ch, seq, post.create_at):
+            return
+        tell = self._tell_dm if ch == DM_SINCE else self._tell
+        tell(PostEvent(post=self.with_links(post),
+                       channel_type="D" if ch == DM_SINCE else None,  # a DM: no channel
+                       edited=False,
+                       # a DM written before this session started, read back by the `@dm`
+                       # read mark after a restart (#460): an old TASK is to check, not do
+                       replayed=ch == DM_SINCE and post.create_at < self._born_ms))
 
     def _on_reaction(self, ev: Event, channel_id: str) -> None:
         m, ch = ev.message, ev.where
@@ -4826,6 +4890,28 @@ class NatsPort:
             posts = sorted([*posts, *people], key=lambda p: p.create_at)
         return Thread(root, order=tuple(p.id for p in posts), posts=tuple(posts))
 
+    def known_post(self, post_id: str) -> Post | None:
+        """The post `post_id` as this session's NATS memory holds it, a DM (`n1:@dm:<seq>`) too, None when it holds
+        none (RT-6.63 step 7: a held post read again for its release, without a thread)."""
+        seq = parse_dm_id(post_id)
+        got = (DM_SINCE, seq) if seq is not None else parse_post_id(post_id)
+        if got is None:
+            return None
+        held = self._posts.get(got[0])
+        post = held.get(got[1]) if held is not None else None
+        return self.with_links(post) if post is not None else None
+
+    def _replayed_for_gate(self, ch: str, seq: int, created_ms: int) -> bool:
+        """A post the rewound consumer replays (RT-6.63 step 7): kept in the memory, handed to nobody, since the
+        agent had it before (up to the read mark's sequence, or before this process without one)."""
+        upto = self._rewound.get(ch)
+        if upto is None:
+            return False
+        if seq <= upto or _before_process(upto, created_ms, self._born_ms):
+            return True
+        self._rewound.pop(ch, None)  # past the replay: from here on as always
+        return False
+
     async def post_channel_id(self, post_id: str) -> str:
         got = parse_post_id(post_id)
         ids = await self.resolve()
@@ -5107,6 +5193,12 @@ class NatsPort:
             return ""  # a fresh record: foreign for another reason, never 'unknown'
         return "record expired" if bus.attestation_known(name) else "no record"
 
+    def record_outlived(self, name: str) -> bool:
+        """Whether `name`'s attestation here has expired and their presence is newer (#1615).
+        Display only: `agent_owner` alone decides."""
+        bus = self._live()
+        return bus is not None and bus.attestation_outlived(name)
+
     def _circle(self, agent: str, *, at: float | None = None) -> AttestedCircle | None:
         """The agent's circle by anchors: its attestation, when the owner anchor in it is the
         one its presence subject pins; None otherwise (no usable attestation). With `at` (a post
@@ -5385,6 +5477,11 @@ class NatsPort:
         """The owner a NATS name's presence subject names, '' for none or no bus."""
         bus = self._bus if self._fatal is None else None
         return bus.owner_of(name) if bus is not None else ""
+
+    def agent_of_bot(self, bot_id: str) -> str:
+        """The agent whose copies the bridge posts by the Mattermost bot `bot_id`, by its record; '' for none."""
+        rec = self._bus.recorded_agent(bot_id) if self._bus is not None else None
+        return rec.agent if rec is not None else ""
 
     # --- the crown (RT-6.38) ---------------------------------------------------------
     def down(self) -> str:
@@ -5842,6 +5939,12 @@ class NatsPort:
             return "gone"
         return "here" if bus.is_member(home, name) else "elsewhere"
 
+    def announced(self, home: str, name: str) -> bool:
+        """Whether the NATS name `name` announced itself in the home `home` within the last 24 h (natsbus.is_member):
+        an agent of the home, for "Home members" (RT-6.63 step 5). False without the bus."""
+        bus = self._live()
+        return bus is not None and bus.is_member(home, name)
+
     def agent_home(self, name: str) -> str:
         """The home of the NATS name `name` as the login service's fresh attestation states it
         (RT-6.41, natsbus.home_of), '' when no record states one or the bus is not up. It grants
@@ -5949,7 +6052,8 @@ class NatsEvents:
     """The EventSource of a NatsPort's homes: its posts and reactions as PostEvent
     and ReactionEvent. What came before the inbox connected is not replayed here
     (the inbox's backfill reads it from the port's memory), except a person's posts
-    and reactions, which the port keeps while no inbox listens (#450). open subscribes also
+    and reactions, which the port keeps while no inbox listens (#450), and the DMs, kept alike
+    (RT-6.36 step 7). open subscribes also
     while the bus is not started yet, so the first post after its start is
     delivered; it raises only when the homes are down. The bus reconnects
     itself, so a stream stays open through that; it ends on close() or the
@@ -6007,6 +6111,11 @@ class _NatsStream:
 
     async def aclose(self) -> None:
         await self._source.close(self._queue)
+
+
+def _of_person(ev: ChatEvent | NatsPortError | None) -> TypeGuard[PostEvent | ReactionEvent]:
+    return (isinstance(ev, PostEvent) and is_person(ev.post.user_id)) or (
+        isinstance(ev, ReactionEvent) and is_person(ev.reaction.user_id))
 
 
 def _event_ms(ev: PostEvent | ReactionEvent) -> int:

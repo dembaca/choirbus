@@ -4,7 +4,7 @@ import type { Ask, MyAgent } from "../api/types"
 import { followPlace, asPlace, placeOfSearch, searchOf } from "../nav"
 import { ANSWER_START, answerStep, AnswerView } from "./Asks"
 import { followsNow, offerFor, type FollowOffers } from "./AskFollow"
-import { agentsText, FOLLOW_DEFAULT, OtherHomes, type SavedFollow } from "./TrustFollow"
+import { agentsText, FOLLOW_DEFAULT, followsIn, offersSave, OtherHomes, type SavedFollow } from "./TrustFollow"
 
 const NOW = 1_800_000_000
 const ASK = { id: "n1:projekt-x:7", by: "agent-a", home: "projekt-x", kind: "approval", forMe: true, end: "open" } as unknown as Ask
@@ -13,7 +13,7 @@ const offers = (saved: Record<string, SavedFollow> = {}, onFollow = vi.fn()): Fo
   ({ member: [HOME], names: { "sub-alice": "alice" }, saved, mine: new Set(["agent-a"]), onFollow })
 const noop = () => {}
 
-describe("RT-6.54 step 9: an ask's \"Yes, and follow here\"", () => {
+describe("RT-6.54 step 9: an ask's \"Yes, and accept tasks from <owner> here\"", () => {
   it("is offered for the person's own yes-or-no ask in a home of another person she does not follow", () => {
     const o = offerFor(ASK, ["yes", "no"], offers(), NOW)
     expect(o).toMatchObject({ home: "projekt-x", owner: "alice" })
@@ -59,12 +59,12 @@ describe("RT-6.54 step 9: an ask's \"Yes, and follow here\"", () => {
     const offer = { home: "projekt-x", owner: "alice", go: noop }
     const idle = renderToStaticMarkup(<AnswerView answers={["yes", "no"]} state={ANSWER_START}
       follow={{ offer, picked: false }} onPick={noop} onSend={noop} onCancel={noop} />)
-    expect(idle).toContain("Yes, and follow alice here")
+    expect(idle).toContain("Yes, and accept tasks from alice here")
     expect(idle).not.toContain("with your passkey")
     const picked = answerStep(ANSWER_START, { type: "pick", at: 0 })
     const html = renderToStaticMarkup(<AnswerView answers={["yes", "no"]} state={picked}
       follow={{ offer, picked: true }} onPick={noop} onSend={noop} onCancel={noop} />)
-    for (const t of ["Send “yes”?", "to follow alice", "in projekt-x", "counts for this one ask",
+    for (const t of ["Send “yes”?", "to accept tasks from alice", "in projekt-x", "counts for this one ask",
       "only once you", "with your passkey"]) expect(html.replace(/\s+/g, " ")).toContain(t)
     expect(html.match(/aria-pressed="true"/g)).toHaveLength(1)              // the third button, not the plain yes
     // the plain yes picked: the offer stays a button, the confirm says nothing of a follow
@@ -73,7 +73,7 @@ describe("RT-6.54 step 9: an ask's \"Yes, and follow here\"", () => {
     expect(plain).not.toContain("with your passkey")
     // without an offer the view is as before
     expect(renderToStaticMarkup(<AnswerView answers={["yes", "no"]} state={ANSWER_START}
-      onPick={noop} onSend={noop} onCancel={noop} />)).not.toContain("follow")
+      onPick={noop} onSend={noop} onCancel={noop} />)).not.toContain("accept tasks from")
   })
 })
 
@@ -84,7 +84,7 @@ describe("RT-6.54 step 8: what her own agents in a home state", () => {
   it("counts the agents whose presence is known, per home", () => {
     const agents = [a("a1", "projekt-x", true, true), a("a2", "projekt-x", true, false), a("a3", "projekt-x", false, false),
       a("a4", "projekt-x"), a("b1", "other", true, true)]
-    expect(agentsText(agents, "projekt-x")).toBe("Your agents here now: 2 of 3 on a host with your key pinned, 1 of 3 following the crown.")
+    expect(agentsText(agents, "projekt-x")).toBe("Your agents here now: 2 of 3 on a host with your key pinned, 1 of 3 accepting its coordinator's tasks.")
     expect(agentsText([a("a4", "projekt-x")], "projekt-x")).toBeNull()   // not known is not "0 of 1"
     expect(agentsText(undefined, "projekt-x")).toBeNull()
     expect(agentsText(agents, "empty")).toBeNull()
@@ -95,8 +95,35 @@ describe("RT-6.54 step 8: what her own agents in a home state", () => {
     vi.stubGlobal("localStorage", { getItem: () => null, setItem: noop, removeItem: noop })
     const html = renderToStaticMarkup(<OtherHomes api={{} as never} me={me} names={{ "sub-alice": "alice" }} member={[HOME]}
       agents={[a("a1", "projekt-x", true, false)]} open="projekt-x" />)
-    expect(html).toContain("1 of 1 on a host with your key pinned, 0 of 1 following the crown.")
-    expect(html).toContain("Follow the crown")                          // the form is open
+    expect(html).toContain("1 of 1 on a host with your key pinned, 0 of 1 accepting its coordinator&#x27;s tasks.")
+    expect(html).toContain('aria-label="Accept tasks from in projekt-x"')                          // the form is open
+    vi.unstubAllGlobals()
+  })
+})
+
+describe("another home's passkey button (#1496)", () => {
+  const off = FOLLOW_DEFAULT, on = { ...FOLLOW_DEFAULT, on: true }
+  const stored: SavedFollow = { ...on, until: NOW + 60, owner: "alice" }
+
+  it("is offered only where there is something to sign", () => {
+    expect(offersSave(off, undefined, false)).toBe(false)
+    expect(offersSave(off, { ...stored, on: false }, false)).toBe(false)
+    expect(offersSave(on, undefined, false)).toBe(true)          // differs from what is stored
+    expect(offersSave(on, stored, false)).toBe(true)             // renew, or a changed condition
+    expect(offersSave(off, stored, false)).toBe(true)            // end what is stored
+    expect(offersSave(off, undefined, true)).toBe(true)          // end what another browser signed
+    expect(followsIn([{ name: "a", home: "projekt-x", last_login: 0, follows: true }], "projekt-x")).toBe(true)
+    expect(followsIn([{ name: "a", home: "other", last_login: 0, follows: true }], "projekt-x")).toBe(false)
+  })
+
+  it("on Off shows neither the end date nor the button, unless an agent there still follows", () => {
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: noop, removeItem: noop })
+    const row = (follows: boolean) => renderToStaticMarkup(<OtherHomes api={{} as never} me={{ username: "ann", anchor: "ann" } as never}
+      names={{}} member={[HOME]} open="projekt-x" agents={[{ name: "a", home: "projekt-x", last_login: 0, pinned: true, follows }]} />)
+    expect(row(false)).not.toContain("with passkey")
+    expect(row(false)).not.toContain("signed, until")
+    expect(row(true)).toContain('aria-label="Stop with passkey for projekt-x"')
+    expect(row(true)).not.toContain("signed, until")
     vi.unstubAllGlobals()
   })
 })
