@@ -1,6 +1,7 @@
 import type { AgentCard, ConsoleApi, HomesAnswer, Operator } from "../api/types"
 import { APPROVAL_LEVELS, type ApprovalLevel } from "../trust/signedobj"
-import { RenewIcon, SignIcon } from "./icons"
+import { ClockIcon, RenewIcon, SignIcon } from "./icons"
+import { endsSoon, shortDay } from "./term"
 import { SignPair } from "./ApprovalsHome"
 import { approvalHomes } from "./approvalsSign"
 import { LEVEL_NAMES } from "./approvalsState"
@@ -25,8 +26,6 @@ const CLASSES: { name: string; example: string; signed: readonly ApprovalLevel[]
 export const OFF_QUESTION = "Turn signing off?"
 export const OFF_WARNING = "Be aware that anyone with access to your Mattermost account can approve as you without a second authentication factor."
 
-const day = (sec: number): string => new Date(sec * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
-
 export function OffDialog({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
   return (
     <div className="approvals-scrim" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel() } }}>
@@ -42,18 +41,15 @@ export function OffDialog({ onCancel, onConfirm }: { onCancel: () => void; onCon
   )
 }
 
-/** In the last 5 days of a setting that ends (`earliestEnd`) its end stands out (#1493). */
-const SOON_SEC = 5 * 86400
-
+/** The end of a setting that ends (`earliestEnd`); in its last 7 days it and "Renew" turn amber (#1493). */
 function Term({ until, now }: { until: number; now: number }) {
-  const left = until - now
-  if (left > SOON_SEC) return <span className="homes-note">until {day(until)}</span>
-  const days = Math.max(1, Math.ceil(left / 86400))
-  return <strong className="approvals-ends">ends in {days} {days === 1 ? "day" : "days"}</strong>
+  if (!endsSoon(until, now)) return <span className="homes-note">until {shortDay(until)}</span>
+  return <span className="term-soon"><ClockIcon />until {shortDay(until)}</span>
 }
 
 function Head({ a, f, s, inRow }: { a: Approvals; f: Foreign; s: SettingsSigning; inRow: boolean }) {
   const ends = s.pending ? null : earliestEnd(a.held, f.saved, a.now)
+  const soon = endsSoon(ends, a.now)
   return (
     <div className="homes-card__head">
       <div className="homes-card__title"><h2>{BOX_TITLE}</h2></div>
@@ -61,7 +57,7 @@ function Head({ a, f, s, inRow }: { a: Approvals; f: Foreign; s: SettingsSigning
         <div className="approvals-buttons">
           {ends !== null && <Term until={ends} now={a.now} />}
           {s.renewable && (
-            <button type="button" className="homes-icon approvals-renew" title="Renew" aria-label="Renew" disabled={s.busy} onClick={s.renew}><RenewIcon /></button>
+            <button type="button" className={`homes-icon approvals-renew${soon ? " approvals-renew--soon" : ""}`} title="Renew" aria-label="Renew" disabled={s.busy} onClick={s.renew}><RenewIcon /></button>
           )}
           {s.pending && !inRow && <SignPair a={s} />}
         </div>

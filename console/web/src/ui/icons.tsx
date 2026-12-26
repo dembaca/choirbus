@@ -114,8 +114,8 @@ export const CrossIcon = () => <RowIcon size={12} d="M5 5l14 14M19 5L5 19" />
 /** Something others get (the Manage page's "What others get"). */
 export const CheckIcon = () => <RowIcon size={14} d="M5 12.5l4.5 4.5L19 7.5" />
 export const RenewIcon = () => <RowIcon size={14} d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7" />
-/** A clock: something is signed and not yet taken over everywhere. */
-export const ClockIcon = ({ label }: { label: string }) =>
+/** A clock: not yet over, or (labelled) signed and not yet taken over everywhere. */
+export const ClockIcon = ({ label }: { label?: string }) =>
   <RowIcon size={13} label={label} d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM12 7v5l3.5 2" />
 /** An approval class: a pencil where it needs a signature, struck through where it does not. */
 export const SignIcon = ({ signed }: { signed: boolean }) =>
