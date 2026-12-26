@@ -971,16 +971,24 @@ def _field(cards: list[dict[str, Any]], key: str) -> set[str]:
     return {c[key] for c in cards}
 
 
-_RENEWAL_VECTORS = Path(__file__).resolve().parents[3] / "tests" / "vectors" / "crown-renewal.json"
+_VECTORS = Path(__file__).resolve().parents[3] / "tests" / "vectors"
+_RENEWAL_CASES = [*json.loads((_VECTORS / "crown-renewal.json").read_text())["cases"],
+                  *json.loads((_VECTORS / "crown-since.json").read_text())["cases"]]
 
 
-@pytest.mark.parametrize("case", json.loads(_RENEWAL_VECTORS.read_text())["cases"], ids=lambda c: c["name"])
+def _since_claim(ev: dict[str, Any]) -> bytes:
+    """A vector event's claim body: `since` as it stands (any JSON value); without one a plain claim."""
+    return json.dumps({"v": 1, "since": ev["since"]}).encode() if "since" in ev else encode_claim()
+
+
+@pytest.mark.parametrize("case", _RENEWAL_CASES, ids=lambda c: c["name"])
 def test_the_renewal_vectors_order_as_on_the_hosts(case: dict[str, Any]) -> None:
     """#1416 (RT-6.38 step 1): the console orders claims and renewals as the hosts and the
-    bridge do, from the shared cases (tests/vectors/crown-renewal.json)."""
+    bridge do, from the shared cases (tests/vectors/crown-renewal.json, and crown-since.json for
+    how a reader takes a claim's `since`, #1573's review)."""
     f = Fleet()
     for seq, ev in enumerate(case["events"], 1):
-        feed(f, (f"presence.crown.home.{ev['name']}", encode_claim(since=float(ev.get("since", 0.0))),
+        feed(f, (f"presence.crown.home.{ev['name']}", _since_claim(ev),
                  ack("PRESENCE", "console", seq, seq, float(ev["at"]))))
     now, n = float(case["now"]), len(case["events"])
     for i, name in enumerate(sorted({ev["name"] for ev in case["events"]})):
