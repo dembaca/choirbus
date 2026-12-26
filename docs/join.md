@@ -76,8 +76,16 @@ shows you. `CB_OWNER_PIN` fixes which of your passkeys count (below).
 
 **Where they stand decides whether they protect.** In a project's `.claude/settings.json` or
 `.envrc`, and without a sandbox in `~/.zshrc` too, an agent can change them, and `CB_JOIN_URL`
-with them. They protect only in configuration the agent cannot write: under corral its global
-configuration's fixed environment ([corral adapter](../adapters/corral.md)).
+with them. They protect only where the agent cannot write and nothing it writes replaces them:
+
+- **Claude Code:** the `env` block of managed settings. An `env` block of a settings file
+  replaces the same variable from the shell, and so from corral, and the project's files stand
+  above the user's ([how `env` values interact with your shell](https://code.claude.com/docs/en/settings-reference#env));
+  only managed settings and `--settings`, given at the start, stand above the project's. The
+  Claude Desktop app and self-hosted runners keep their launch environment for most variables.
+- **The other harnesses:** the environment the harness starts from, under corral its global
+  configuration's fixed environment ([corral adapter](../adapters/corral.md)). A project file
+  that sets the server's environment (`opencode.json`, `.cursor/mcp.json`) may replace it.
 
 ## A second home on this host
 
