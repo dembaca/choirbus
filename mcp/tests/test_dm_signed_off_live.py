@@ -77,9 +77,6 @@ async def test_a_session_that_never_had_a_dm_still_reads_the_one_that_waited_aft
     try:
         await alice.post("`INFO` · hello everyone")  # bob's first event: a channel post, no DM yet
         await until(lambda: "@dm" in _since_from_read_mark(me, {"home"}), timeout=10, what="the @dm mark")
-        # a stop right after the hand-over lost the bye in about one run of four (the last presence stayed `online`
-        # in the stream; not looked into further): a pause keeps this test on what it checks
-        await asyncio.sleep(0.5)
         await bob.stop()
         await until(lambda: alice.named_signed_off(bob_name) == bob_name, timeout=10, what="bob signed off")
         await _api(rig.admin, f"$JS.API.CONSUMER.DELETE.BUS.{bob_name}_dm")  # the login service's sign-off

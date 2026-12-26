@@ -8,8 +8,6 @@ Run: CB_TEST_NATS=1 CB_NATS_SERVER=<path to nats-server 2.15.3> uv run --directo
 
 from __future__ import annotations
 
-import asyncio
-
 from test_dm_signed_off_live import _posts
 from test_natsbus import Rig, _api, _login_service, until
 from test_nats_port import _agent
@@ -25,9 +23,6 @@ from choirbus.natsbus import NatsSettings
 async def _sign_off(rig: Rig, alice: NatsPort, bob: NatsPort) -> None:
     """bob ends (the bus stops with its `bye`) and the login service removes its DM consumer."""
     bob_name = rig.names["bob"]
-    # a stop right after the start can lose the bye (#1659, fixed on another branch): a pause keeps these tests
-    # on what they check
-    await asyncio.sleep(0.5)
     await bob.stop()
     await until(lambda: alice.named_signed_off(bob_name) == bob_name, timeout=10, what="bob signed off")
     await _api(rig.admin, f"$JS.API.CONSUMER.DELETE.BUS.{bob_name}_dm")
@@ -65,15 +60,10 @@ async def _leave_dm_rejoin(rig: Rig) -> list[PostEvent]:
 
 
 async def test_a_session_with_only_its_hello_gets_the_dm_stored_when_it_left(rig: Rig) -> None:
-    """RT-6.59 step 3: the own HELLO is the session's first post and sets its `@dm` mark."""
+    """RT-6.59 step 3: the own HELLO is the session's first post and sets its `@dm` mark; the steps are those
+    of a plain restart too (a stop and a new process of the same agent, no `/choirbus:leave`)."""
     got = await _leave_dm_rejoin(rig)
     assert [(p.post.message, p.replayed) for p in got] == [("`PING` · are you there", True)]
-
-
-async def test_the_same_across_a_plain_restart(rig: Rig) -> None:
-    """RT-6.59 step 3: a stop and a new process of the same agent, no `/choirbus:leave`, take the same way."""
-    got = await _leave_dm_rejoin(rig)
-    assert len(got) == 1
 
 
 async def test_a_brand_new_agent_gets_no_dm_from_before_it_existed(rig: Rig) -> None:
