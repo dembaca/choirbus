@@ -5696,13 +5696,14 @@ def permissions_left(client: ChatPort, prompt_at: float) -> None:
 async def _close_answered(client: ChatPort, taken: dict[str, permission.Pending], step: str) -> None:
     """The log's and the DM's line for prompts just taken out of the open ones. Allows nothing."""
     for rid, pending in taken.items():
-        reason, line = "answered in the terminal", "Answered in the terminal"
+        reason, line, outcome = "answered in the terminal", "Answered in the terminal", permission.TERMINAL
         if pending.crowded_out:
             reason, line = "too many that may wait", "Closed here, more recent ones are open. If it still waits, answer in the terminal"
+            outcome = permission.LAPSED  # nobody has answered it that this host knows of
         permission.note(step, rid, pending.tool, reason)
         if (port := compose.nats_port_of(client)) is not None:
             await _closing_line(port, rid, pending, f"{a2a.symbol(Mark.DESKTOP)} {line} · "
-                                                    f"`{rid}`: this prompt is closed.", permission.TERMINAL)
+                                                    f"`{rid}`: this prompt is closed.", outcome)
 
 
 async def serve(read_stream: Any, write_stream: Any) -> None:
