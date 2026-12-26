@@ -440,6 +440,33 @@ func TestWhatIsNoPersonsOwnPostIsDropped(t *testing.T) {
 	r.none(t)
 }
 
+// RT-6.42 step 14 (#1620): the reaction the bridge's bot puts on an ask for a
+// console answer is display only: live or read by the catch-up, set or taken
+// back, it is carried onto NATS as nothing, so no host counts it.
+func TestTheBridgesAnswerReactionIsNoAnswer(t *testing.T) {
+	r := newRig(t, nil)
+	r.connect(1)
+	r.none(t)
+	wm, ok, err := r.kv.Watermark(context.Background(), "home")
+	if !ok || err != nil {
+		t.Fatalf("watermark %d %v %v", wm, ok, err)
+	}
+	ask := pid(1)
+	var read []any
+	for _, emoji := range []string{"+1", "-1", "one", "two", "three", "four"} {
+		for _, added := range []bool{true, false} {
+			r.send(&mmws.Reaction{PostID: ask, UserID: botID, ChannelID: cid, EmojiName: emoji, CreateAt: wm + 1, Added: added})
+		}
+		read = append(read, map[string]any{"user_id": botID, "post_id": ask, "emoji_name": emoji, "create_at": wm + 200})
+	}
+	r.none(t)
+	r.up.Store(0)
+	r.mm.setPosts(map[string]any{"id": ask, "user_id": botID, "channel_id": cid, "message": "may I?",
+		"create_at": wm - 1000, "update_at": wm + 200, "metadata": map[string]any{"reactions": read}})
+	r.connect(2)
+	r.none(t)
+}
+
 // RT-6.42 step 3 (points 3, 4, 10): without a record, with a record that
 // does not decode, the account is carried under "-".
 func TestAnUnboundAccountIsCarriedUnderTheDash(t *testing.T) {

@@ -412,7 +412,7 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
     meta["from_trusted_human"] = "true" if item.get("from_trusted_human") else "false"
     meta["from_agent"] = "true" if item.get("from_agent") else "false"
     for key in ("trusted_human", "ask", "emoji", "answer", "to", "intent", "departed",
-                "not_here", "owner", "root_from_trusted_human", "advice", "mandated",
+                "not_here", "owner", "owner_reason", "root_from_trusted_human", "advice", "mandated",
                 "mandated_by", "followed", "followed_by", "follow_pending", "not_followed",  # RT-6.54 step 4a
                 "choice", "chosen", "via", "to_me", "from", "why",  # to_me, from, why: crown_moved
                 "ctx", "candidate",  # crown_ctx (RT-6.6 step 16)
