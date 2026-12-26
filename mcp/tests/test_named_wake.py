@@ -140,6 +140,25 @@ def test_only_a_named_agent_that_is_awake_now_leaves_the_thread_asleep(rows, sle
     assert _wakes(_item(_post("@agent-named rebase")), my_root=True) is not sleeps
 
 
+async def test_a_roster_that_cannot_be_read_wakes_the_thread_and_keeps_the_post(monkeypatch):
+    """In doubt wake, never silent: roster_rows raising loses no post."""
+    _roster_of(monkeypatch, _row(NAMED, "agent-named", "cb-named"))
+
+    def broken(_home):
+        raise RuntimeError("no rows")
+
+    monkeypatch.setattr(lease._nats_source, "roster_rows", broken)
+    post = _post("@agent-named rebase")
+    assert _wakes(_item(post))
+    assert _heard(post)
+    inbox = WebSocketInbox(client=Chat(_root(ME), post))
+    inbox._bot_user_id = ME
+    event = ClassifiedEvent(kind="watched_channel", post=post)
+    event.for_named = await inbox._for_named(event)
+    inbox._queue.put_nowait(event)
+    assert sum(row.waiting for row in inbox.queued()) == 1
+
+
 def test_a_post_naming_me_by_my_bridge_bot_is_not_one_for_others(monkeypatch):
     _roster_of(monkeypatch, _row(NAMED, "agent-named", "cb-named"))
     post = _post("@cb-me and @cb-named rebase")
