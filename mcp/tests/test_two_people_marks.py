@@ -194,7 +194,7 @@ def test_a_held_post_does_not_bring_what_was_handed_after_it_again_after_a_crash
     for seq in range(11, 20):
         nxt.add("home", Item(seq, "dembaca", POST, 0, at=1.0), pending=19 - seq)
     keep, dropped = _judge(nxt)
-    assert _seqs(keep) == [11] and dropped == []
+    assert _seqs(keep) == [11] and _seqs(dropped) == list(range(12, 20))  # the cursor passes them
     assert done == {"home": list(range(12, 20))}
 
 
@@ -315,3 +315,254 @@ def test_a_channel_the_settings_no_longer_name_loses_its_position_but_one_the_cr
     alone = nats_port._backlog_of("bot1", {}, ["home"])
     assert alone is not None and alone.starts() == {"home": 40}
     assert backlog.load_marks(path).seq == {"home": 40}
+
+
+# --- the fifth review of #1553 ------------------------------------------------------------------------
+
+ASKED = 50  # the open ask the answers below bear on
+
+
+def _go(seq: int, choice: str = "go", signed: bool = True, done: bool = False) -> Item:
+    """dembaca's console answer to ASKED, `signed` with a proof, `done` by the previous process."""
+    return Item(seq, "dembaca", backlog.ANSWER, ASKED, "+1" if choice == "go" else "-1", signed=signed, done=done)
+
+
+def _thumb(seq: int, emoji: str = "+1", done: bool = False, kind: str = REACTION) -> Item:
+    return Item(seq, "dembaca", kind, ASKED, emoji, done=done)
+
+
+@pytest.mark.parametrize(("items", "goes_on"), [
+    ([_go(60), _thumb(61)], [60, 61]),                       # the signed go keeps its proof beside the 👍
+    ([_go(60), _go(61, signed=False), _thumb(62)], [60, 62]),  # an unsigned go between is the same word
+    ([_go(60), _thumb(61, "-1"), _thumb(62)], [62]),          # a 👎 between: the go was taken back
+    ([_go(60), _go(61, "no"), _thumb(62)], [62]),             # a console no between: the same
+    ([_go(60), _thumb(61, "-1")], [61]),                      # a no after it: the no alone
+    ([_go(60, signed=False), _thumb(61)], [61]),              # nothing signed: the latest alone
+    # what the previous process handed over (`done`) counts for the last word and never goes on
+    ([_thumb(60), _thumb(61, "-1", done=True)], []),          # a yes waiting, the no after it handed over
+    ([_go(60), _thumb(61, "-1", done=True)], []),             # the same with a signed go
+    ([_thumb(60), _thumb(61, done=True, kind=backlog.UNREACTION)], []),  # a 👍 waiting, its withdrawal handed over
+    ([_thumb(60), _thumb(61, "-1", done=True), _thumb(62, done=True)], []),  # yes, no, yes: the first yes not
+    ([_go(60), _thumb(61, done=True)], [60]),                 # a signed go waiting, then its 👍 handed over
+    ([_go(59), _go(60, signed=False), _thumb(61, done=True)], [59, 60]),  # the waiting word keeps its proof
+    # a 👎 taken back no longer stands: the signed go and the 👍 are one run again
+    ([_go(60), _thumb(61, "-1"), _thumb(62, "-1", kind=backlog.UNREACTION), _thumb(63)], [60, 63]),
+    ([_thumb(60), _thumb(61, done=True)], [60]),              # the same 👍 again, handed over: the waiting one goes on
+    ([_thumb(60, "-1"), _go(61), _thumb(62, "-1", done=True)], []),  # a no again handed over: the go stays taken back
+    ([_thumb(60, done=True), _thumb(61, "-1"), _thumb(62, "-1", kind=backlog.UNREACTION), _thumb(63, done=True)], []),
+])
+def test_a_signed_go_before_the_same_word_unsigned_goes_on_and_never_past_a_no(items: list[Item],
+                                                                                 goes_on: list[int]) -> None:
+    """RT-6.65 step 4: per person and ask the latest answer alone, but a signed console go followed by the same word
+    unsigned (a 👍 in the chat) hands on both, so a pinned host still gets the proof. A different word between them
+    (a 👎, a console no) means the go was taken back: it never comes back to life. What the previous process handed
+    over (`done`) counts for the last word but never goes on: where it is the last word, the newest waiting one of
+    the same word before it goes on in its place, none past another word that still stands; a withdrawn one ends no
+    run."""
+    assert _seqs(backlog.survivors(items, frozenset({ASKED}), 0, backlog.NEVER)) == goes_on
+
+
+def test_the_withdrawal_of_a_thumb_handed_over_is_told_also_after_an_earlier_one_that_waited() -> None:
+    """RT-6.65 step 4: dembaca's 👍 at 60 waited and was taken back at 61, the 👍 at 62 was handed over (`done`) and
+    taken back at 63. What the withdrawal at 63 bears on is the 👍 at 62, the newest before it: it is told; the
+    withdrawal at 61, of a 👍 never handed on, is not."""
+    items = [_thumb(60), _thumb(61, kind=backlog.UNREACTION), _thumb(62, done=True), _thumb(63, kind=backlog.UNREACTION)]
+    assert _seqs(backlog.survivors(items, frozenset({ASKED}), 0, backlog.NEVER)) == [63]
+
+
+@pytest.mark.parametrize(("items", "processed", "told"), [
+    ([_thumb(60, done=True), _thumb(61), _thumb(62, kind=backlog.UNREACTION)], 0, [62]),  # the first 👍 handed over
+    ([_thumb(60), _thumb(61), _thumb(62, kind=backlog.UNREACTION)], 60, [62]),            # the first 👍 before the mark
+    ([_thumb(60), _thumb(61), _thumb(62, kind=backlog.UNREACTION)], 0, []),               # neither handed on
+    ([_thumb(60, done=True), _go(61), _thumb(62, kind=backlog.UNREACTION)], 0, [61, 62]),  # a go between stands
+])
+def test_the_withdrawal_of_the_same_thumb_twice_is_told_when_either_was_handed_on(
+        items: list[Item], processed: int, told: list[int]) -> None:
+    """RT-6.65 step 4: dembaca's 👍 came twice, at 60 and 61, and was taken back at 62. The withdrawal takes back
+    both, so it is told when one of them was handed on (`done`, or at most `processed`), not only the newest."""
+    assert _seqs(backlog.survivors(items, frozenset({ASKED}), processed, backlog.NEVER)) == told
+
+
+def _answer_body(proof: str = "") -> bytes:
+    body = {"v": 1, "kind": "answer", "ask": ASKED, "choice": "go", "card": "a" * 64, "name": "dembaca"}
+    return json.dumps(body | ({"proof": proof} if proof else {})).encode()
+
+
+@pytest.mark.parametrize("clean", [False, True])
+async def test_a_signed_go_and_then_a_thumb_hand_on_the_signed_go(tmp_path: Path, clean: bool) -> None:
+    """RT-6.65: dembaca answers the open ask 50 with a signed console go at 60 and a 👍 at 61, either after the
+    previous process handled 59 and crashed (a fresh crash) or while no process ran (a clean end long ago). The next
+    process hands on the signed go with its proof, then the 👍: the inbox's rules decide, the proof is not lost."""
+    path = tmp_path / "m.json"
+    at = time.time() - (5 if not clean else 5 * 3600)
+    path.write_text(json.dumps({"seq": {"home": 59}, "at": at, "clean": clean}))
+    answers: list[natsbus.AnswerEvent] = []
+    people: list[int] = []
+    bus, _ = _unit_bus()
+    bus.on_answer = answers.append
+    bus._on_person = lambda e: people.append(e.stream_seq)
+    bus.backlog = b = Backlog(path, {"home": [ASKED]})
+    assert b.starts() == {"home": 49}
+    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    bus._presence_read = True
+    b.cuts_id = "a" * 32
+    b.cut = (b.cuts_id, frozenset())
+    await bus._on_person_deliver("home", "bus.ans.home.dembaca", _hu(bus, 60, 1, 1), _answer_body("c2lnbmVk"))
+    await bus._on_person_deliver("home", "bus.hu.home.dembaca", _hu(bus, 61, 2, 0), _reaction_body(ASKED))
+    await bus._backlog_tick()
+    assert [(a.stream_seq, a.answer.choice, a.answer.proof) for a in answers] == [(60, "go", b"signed")]
+    assert people == [61]
+
+
+NS = int(time.time() - 600) * 10**9 + 123_456_789  # sub-millisecond: whole ms would hide the first case
+
+
+def _ack_ns(bus: NatsBus, sseq: int, cseq: int, pending: int = 0) -> str:
+    return f"$JS.ACK.BUS.{bus.name}_hu_home.1.{sseq}.{cseq}.{NS + sseq * 10**9}.{pending}"
+
+
+async def _deliver(bus: NatsBus, seqs: tuple[int, int, int], body: bytes) -> None:
+    """dembaca's event at (stream sequence, consumer sequence, pending)."""
+    await bus._on_person_deliver("home", "bus.hu.home.dembaca", _ack_ns(bus, *seqs), body)
+
+
+async def test_the_newest_handled_event_read_back_is_no_new_stream(monkeypatch: pytest.MonkeyPatch,
+                                                                    tmp_path: Path) -> None:
+    """RT-6.65 step 1: process 1 hands on 40 (stored at a time with sub-millisecond digits) and ends. Process 2 reads
+    from before the older open ask 12, and 40 comes again: stored no later than the newest handled event (`stamp`,
+    whole milliseconds on both sides), so the stream is the same and the position stays."""
+    path = tmp_path / "m.json"
+    w, bus, _b = _wired(monkeypatch, path)
+    try:
+        await w.inbox.ensure_connected()
+        await _deliver(bus, (40, 1, 0), _reaction_body(SEQ + 400, "eyes"))
+        await asyncio.sleep(0.05)
+        assert backlog.load_marks(path).seq == {"home": 40}
+    finally:
+        await w.inbox.close()
+    _w2, bus2, b2 = _wired(monkeypatch, path, {"home": [12]}, ask=False)
+    assert b2.starts() == {"home": 11}
+    await _deliver(bus2, (40, 1, 1), _reaction_body(SEQ + 400, "eyes"))
+    assert b2.prior.seq == {"home": 40}, "the position fell away"
+
+
+async def test_what_the_previous_process_did_does_not_come_at_a_reconnect(monkeypatch: pytest.MonkeyPatch,
+                                                                          tmp_path: Path) -> None:
+    """RT-6.65 step 7: the previous process handed 61 over past the held 60 and crashed. The next one skips 61 at the
+    backlog, and its cursor passes it with the verdict: a reconnect that starts after the cursor brings it no more."""
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps({"seq": {"home": 59}, "at": time.time(), "clean": False, "today": {"home": 60},
+                                "done": {"home": [61]}, "stamp": {"home": (NS + 61 * 10**9) / 1e9 + 1}}))
+    w, bus, b = _wired(monkeypatch, path, ask=False)
+    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    bus._presence_read = True
+    b.cuts_id = "a" * 32
+    b.cut = (b.cuts_id, frozenset())
+    try:
+        await w.inbox.ensure_connected()
+        await _deliver(bus, (60, 1, 1), _post_body("p" * 26))
+        await _deliver(bus, (61, 2, 0), _post_body("r" * 26))
+        await bus._backlog_tick()
+        await asyncio.sleep(0.05)
+        first = await w.inbox.take(timeout_sec=1)
+        assert [e.post.id for e in first] == ["p" * 26]
+        await w.inbox.ack(first)
+        assert bus._last_seq["hu.home"] == 61
+        await _deliver(bus, (61, 1, 0), _post_body("r" * 26))  # the reconnect starts after the cursor
+        await asyncio.sleep(0.05)
+        assert await w.inbox.take(timeout_sec=0.5) == [], "61 was handed over by the previous process"
+    finally:
+        await w.inbox.close()
+
+
+def _crashed(path: Path, done: list[int]) -> Backlog:
+    """The next process after a fresh crash of one that handled 59 and, past the 60 still waiting, `done`."""
+    path.write_text(json.dumps({"seq": {"home": 59}, "at": time.time() - 5, "clean": False, "today": {"home": 60},
+                                "done": {"home": done}}))
+    return Backlog(path, {"home": [ASKED]})
+
+
+def test_a_thumb_waiting_and_the_same_thumb_again_handed_over_comes_after_a_crash(tmp_path: Path) -> None:
+    """RT-6.65 steps 4 and 7: dembaca's 👍 at 60 waited in the queue when the same 👍 came again at 61 (a resend) and
+    was dropped as a repeat (`done`); the process crashed. The next process still hands on the yes at 60."""
+    b = _crashed(tmp_path / "m.json", [61])
+    b.add("home", Item(60, "dembaca", REACTION, ASKED, "+1", at=1.0), pending=1)
+    b.add("home", Item(61, "dembaca", REACTION, ASKED, "+1", at=1.0), pending=0)
+    keep, _dropped = _judge(b)
+    assert _seqs(keep) == [60]
+
+
+@pytest.mark.parametrize("events", [
+    [(60, REACTION, "+1"), (61, REACTION, "-1")],             # the 👍 waited at the foreign gate, 👎 handed over
+    [(60, REACTION, "+1"), (61, backlog.UNREACTION, "+1")],   # the 👍 waited in the queue, taken back
+    [(60, REACTION, "+1"), (61, REACTION, "-1"), (62, REACTION, "+1")],  # yes, no, yes: both handed over
+])
+def test_a_no_the_previous_process_handed_over_keeps_a_waiting_yes_from_coming_back(
+        tmp_path: Path, events: list[tuple[int, str, str]]) -> None:
+    """RT-6.65 steps 4 and 7: dembaca's 👍 at 60 still waited (at the foreign gate's busy store, or in the queue)
+    when the 👎 or its withdrawal at 61 (and a 👍 at 62) was handed over, and the process crashed. The next process
+    skips those but counts them for the last word: the 👍 at 60 does not come back, and the cursor passes them all."""
+    b = _crashed(tmp_path / "m.json", [s for s, _k, _e in events if s > 60])
+    for n, (seq, kind, emoji) in enumerate(events):
+        b.add("home", Item(seq, "dembaca", kind, ASKED, emoji, at=1.0), pending=len(events) - 1 - n)
+    keep, dropped = _judge(b)
+    assert keep == [] and _seqs(dropped) == [s for s, _k, _e in events]
+
+
+async def test_a_signed_go_waiting_comes_back_when_its_thumb_was_handed_over(tmp_path: Path) -> None:
+    """RT-6.65: the signed console go at 60 still waited when the 👍 at 61 was handed over, and the process crashed.
+    The next process hands on the go with its proof; the 👍 not again."""
+    answers: list[natsbus.AnswerEvent] = []
+    people: list[int] = []
+    bus, _ = _unit_bus()
+    bus.on_answer = answers.append
+    bus._on_person = lambda e: people.append(e.stream_seq)
+    bus.backlog = b = _crashed(tmp_path / "m.json", [61])
+    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    bus._presence_read = True
+    b.cuts_id = "a" * 32
+    b.cut = (b.cuts_id, frozenset())
+    await bus._on_person_deliver("home", "bus.ans.home.dembaca", _hu(bus, 60, 1, 1), _answer_body("c2lnbmVk"))
+    await bus._on_person_deliver("home", "bus.hu.home.dembaca", _hu(bus, 61, 2, 0), _reaction_body(ASKED))
+    await bus._backlog_tick()
+    assert [(a.stream_seq, a.answer.proof) for a in answers] == [(60, b"signed")] and people == []
+    assert bus._last_seq["hu.home"] == 61
+
+
+async def test_a_thumb_waiting_in_the_queue_and_taken_back_does_not_come_after_the_end(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """RT-6.65 step 7: process 1 queues dembaca's 👍 at 60 on the open ask and drops its withdrawal at 61 (done);
+    nobody takes the 👍 before the process ends. Process 2 reads both back: the withdrawal counts, nothing goes on."""
+    path = tmp_path / "m.json"
+    un = json.dumps({"v": 1, "name": "dembaca", "kind": "unreaction", "mm": "q" * 26, "emoji": "+1",
+                     "ref": SEQ}).encode()
+
+    async def both(bus: NatsBus, cseq: int) -> None:
+        await bus._on_person_deliver("home", "bus.hu.home.dembaca", _hu(bus, 60, cseq, 1), _reaction_body(SEQ))
+        await bus._on_person_deliver("home", "bus.hu.home.dembaca", _hu(bus, 61, cseq + 1), un)
+
+    w, bus, _b = _wired(monkeypatch, path)
+    try:
+        await w.inbox.ensure_connected()
+        await bus._on_person_deliver("home", "bus.hu.home.dembaca", _hu(bus, 59, 1), _reaction_body(SEQ + 400, "eyes"))
+        await asyncio.sleep(0.05)
+        await w.inbox.ack(await w.inbox.take(timeout_sec=1, max_events=1))
+        await both(bus, 2)
+        await asyncio.sleep(0.05)
+        marks = backlog.load_marks(path)
+        assert marks.seq == {"home": 59} and marks.done == {"home": [61]}
+    finally:
+        await w.inbox.close()
+    w2, bus2, b2 = _wired(monkeypatch, path, {"home": [SEQ]}, ask=False)
+    bus2.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    bus2._presence_read = True
+    b2.cuts_id = "a" * 32
+    b2.cut = (b2.cuts_id, frozenset())
+    try:
+        await w2.inbox.ensure_connected()
+        await both(bus2, 1)
+        await bus2._backlog_tick()
+        await asyncio.sleep(0.05)
+        assert await w2.inbox.take(timeout_sec=0.5) == []
+    finally:
+        await w2.inbox.close()
