@@ -5,7 +5,7 @@
 .drawer--detail { background: var(--surface); padding: 0; }
 @media (min-width: 800px) { .drawer--detail { width: min(620px, 100%); } }
 .detail { display: flex; flex-direction: column; gap: 14px; padding: 0 18px 20px; }
-.detail .panel { background: var(--bg); box-shadow: none; border-radius: var(--radius); }
+.detail .panel { --md-bg: var(--bg); background: var(--bg); box-shadow: none; border-radius: var(--radius); }
 .detail .panel__head { padding: 0 0 8px; border-bottom: 0; }
 .detail .detail__rows-panel, .detail .thread { padding: 12px 14px; }
 
@@ -153,7 +153,8 @@
 .thread__word--done { color: var(--done); background: var(--done-bg); }
 .thread__text { grid-column: 3; min-width: 0; display: flex; flex-direction: column; }
 .thread__author { color: var(--muted); font-size: 12px; }
-.thread__message { white-space: pre-wrap; overflow-wrap: anywhere; }
+.thread__message { min-width: 0; overflow-wrap: anywhere; }
+.thread__cut { align-self: flex-start; color: var(--muted); font-size: 12px; }
 
 @media (max-width: 640px) {
   .thread__post { grid-template-columns: 44px minmax(0, 1fr); }

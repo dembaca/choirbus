@@ -1,18 +1,28 @@
 import { Fragment, type ReactNode } from "react"
 import "./markdown.css"
 
-/* An ask's Markdown, rendered inert (#519, RT-6.43 step 6, ADR-015's addition of
- * 2026-12-03). The console shows an ask's need, context, recommendation and where
- * with it; the decision a human approves is never Markdown, it stays plain text.
+/* Markdown rendered inert, for an ask (#519, RT-6.43 step 6, ADR-015's addition of
+ * 2026-12-03) and for a post in a thread (#1464). The console shows an ask's need,
+ * context, recommendation and where with it, and a post's text; the decision a human
+ * approves is never Markdown, it stays plain text.
  *
- * An ask is written by an agent, so its text is untrusted. This renderer turns it
+ * Both are written by agents, so the text is untrusted. This renderer turns it
  * straight into React nodes and never parses HTML: `<script>`, `<img onerror=…>` and
  * every other tag stay escaped text, and nothing here uses dangerouslySetInnerHTML.
- * It knows paragraphs (the ask's line breaks kept), fenced code blocks (kept whole,
+ * It knows paragraphs (the written line breaks kept), fenced code blocks (kept whole,
  * verbatim, the info string shown above), ordered and unordered lists with nesting
  * (the written numbers kept), ATX headings (`#` to `######` and a space, also right
- * after a line of text, as in CommonMark), GFM pipe tables, `**bold**`, `` `code` ``
- * and links; block quotes, setext headings and italics stay literal text.
+ * after a line of text, as in CommonMark), block quotes, GFM pipe tables, `**bold**`,
+ * `*italics*`, `~~strikethrough~~`, `` `code` `` and links; setext headings and
+ * underscores (`__init__`) stay literal text.
+ *
+ * A block quote is lines that start (at most three spaces in) with `>` and then a
+ * space, a tab, nothing or more `>` before one of those: `>= 3` stays text. A line
+ * without the marker ends the quote (no lazy lines), and a quote with nothing in it
+ * stays as written. Italics and strikethrough are stricter than CommonMark, since
+ * a `*` is often a glob or a pointer: they open only at the start, after white space,
+ * a bracket or a quote, and close only before white space, punctuation or the end
+ * (opensAt, closesAt).
  *
  * A table (#1463) is a header row, a delimiter row with as many cells (`---`, `:` for
  * the alignment), each with a `|` and at most MAX_COLUMNS columns, then every line with
@@ -26,18 +36,20 @@ import "./markdown.css"
  * link and every image shows its whole source as text, so nothing loads and no
  * target is hidden. What is dropped is markup alone (DROPPED in the ADR): white
  * space at a line's ends, the fence lines' backticks or tildes, a code span's
- * backticks, a heading's opening `#`s and its closing ones, the `**` of bold, an
- * escaping backslash, a link's `[`, `]` and its
- * target's parentheses (printed again around it), a list marker (the browser draws
- * the number), a table's cell `|`, its delimiter row and the white space at a cell's
- * ends, and invisible or direction characters in a link's label. The
- * parser is linear: no regular expression that can backtrack, every search either
- * consumes the text it read or is cached. */
+ * backticks, a heading's opening `#`s and its closing ones, a quote's `>` and the
+ * space after it, the `**` of bold, the `*` of italics, the `~~` of strikethrough,
+ * an escaping backslash, a link's `[`, `]` and its target's parentheses (printed
+ * again around it), a list marker (the browser draws the number), a table's cell `|`,
+ * its delimiter row and the white space at a cell's ends, and invisible or direction
+ * characters in a link's label. The parser is linear: no regular expression that can
+ * backtrack, every search either consumes the text it read, stops at the next place
+ * that could open the same mark, or is cached. */
 
 type Block =
   | { t: "p"; lines: string[] }
   | { t: "code"; info: string; text: string }
   | { t: "h"; level: number; text: string }
+  | { t: "quote"; blocks: Block[] }
   | { t: "list"; ordered: boolean; nums: number[]; items: Block[][] }
   | Table
 
@@ -45,7 +57,7 @@ type Align = "left" | "center" | "right" | null
 /** A row is its cells, or, with more cells than the header has, its line as written. */
 type Table = { t: "table"; head: string[]; align: Align[]; rows: (string[] | string)[] }
 
-/** Lists nested deeper than this are shown as their text. */
+/** Lists and quotes nested deeper than this are shown as their text. */
 const MAX_DEPTH = 8
 /** A table with more columns than this is shown as its text. */
 const MAX_COLUMNS = 50
@@ -53,15 +65,15 @@ const MAX_COLUMNS = 50
 const MAX_LABEL = 500
 const MAX_TARGET = 2048
 
-/** The ask's text as blocks: paragraphs, code blocks, headings, lists and tables. */
+/** The text as blocks: paragraphs, code blocks, headings, quotes, lists and tables. */
 export function Markdown({ text, className }: { text: string; className?: string }) {
   const blocks = parseBlocks(splitLines(text), 0)
   return <div className={className ? `md ${className}` : "md"}>{renderBlocks(blocks)}</div>
 }
 
-/** One line of the ask, such as its need: bold, code and links, no blocks. */
+/** One line, such as an ask's need: emphasis, code and links, no blocks. */
 export function MarkdownInline({ text }: { text: string }) {
-  return <>{inline(text, false)}</>
+  return <>{inline(text)}</>
 }
 
 /** An anchor's authority: ASCII letters, digits, hyphens and dots between
@@ -148,6 +160,7 @@ function parseOne(lines: string[], i: number, depth: number, out: Block[]): numb
     out.push(heading)
     return i + 1
   }
+  if (depth < MAX_DEPTH && quoted(line) !== null) return parseQuote(lines, i, depth, out)
   if (depth < MAX_DEPTH && markerOf(line)) return parseList(lines, i, depth, out)
   const table = tableAt(lines, i)
   if (table) return parseTable(lines, i, depth, table, out)
@@ -211,6 +224,32 @@ function parseFence(lines: string[], i: number, fence: Fence, out: Block[]): num
   return j + 1
 }
 
+/** A quote line's text behind its `>` and one space, or null when the line is none:
+ * the run of `>` must end at a space, a tab or the line's end (`>= 3` is text). */
+function quoted(line: string): string | null {
+  const ind = indentOf(line)
+  if (ind > 3 || line[ind] !== ">") return null
+  let n = ind
+  while (line[n] === ">") n++
+  if (n < line.length && line[n] !== " " && line[n] !== "\t") return null
+  return expandIndent(line.slice(line[ind + 1] === " " ? ind + 2 : ind + 1))
+}
+
+/** A block quote: its lines without the marker, parsed again as blocks one level
+ * deeper. With nothing inside, it stays its text, so nothing written vanishes. */
+function parseQuote(lines: string[], i: number, depth: number, out: Block[]): number {
+  const inner: string[] = []
+  let j = i
+  for (; j < lines.length; j++) {
+    const body = quoted(lines[j])
+    if (body === null) break
+    inner.push(body)
+  }
+  if (inner.every(isBlank)) out.push({ t: "p", lines: lines.slice(i, j).map((l) => l.trim()) })
+  else out.push({ t: "quote", blocks: parseBlocks(inner, depth + 1) })
+  return j
+}
+
 function parsePara(lines: string[], i: number, depth: number, out: Block[]): number {
   const para = [lines[i].trim()]
   let j = i + 1
@@ -221,7 +260,7 @@ function parsePara(lines: string[], i: number, depth: number, out: Block[]): num
 
 function endsPara(line: string, depth: number): boolean {
   return isBlank(line) || fenceOf(line) !== null || headingOf(line) !== null ||
-    (depth < MAX_DEPTH && interruptsPara(line))
+    (depth < MAX_DEPTH && (quoted(line) !== null || interruptsPara(line)))
 }
 
 /** A table line's cells, or null when it has no `|` that splits it. The `|` a line may
@@ -388,7 +427,8 @@ function continueItem(lines: string[], j: number, head: Marker, col: number, ite
 /** Whether an unindented line j goes on the item's text: it starts no block of its own. */
 function continuesText(lines: string[], j: number): boolean {
   const line = lines[j]
-  return markerOf(line) === null && fenceOf(line) === null && headingOf(line) === null && !tableAt(lines, j)
+  return markerOf(line) === null && fenceOf(line) === null && headingOf(line) === null && quoted(line) === null &&
+    !tableAt(lines, j)
 }
 
 function staysInList(line: string, head: Marker, inner: number): boolean {
@@ -406,6 +446,7 @@ function renderBlock(b: Block, key: number): ReactNode {
   if (b.t === "p") return <p key={key}>{withBreaks(b.lines)}</p>
   if (b.t === "h") return renderHeading(b.level, b.text, key)
   if (b.t === "table") return renderTable(b, key)
+  if (b.t === "quote") return <blockquote key={key}>{renderBlocks(b.blocks)}</blockquote>
   if (!b.ordered) return <ul key={key}>{b.items.map((it, i) => <li key={i}>{renderBlocks(it)}</li>)}</ul>
   // each item keeps the number written for it (`1.` then `5.` reads 1 and 5)
   return <ol key={key}>{b.items.map((it, i) => <li key={i} value={b.nums[i]}>{renderBlocks(it)}</li>)}</ol>
@@ -420,14 +461,14 @@ function renderTable({ head, align, rows }: Table, key: number): ReactNode {
     <div key={key} className="md__table" role="group" aria-label="Table" tabIndex={0}>
       <table>
         <thead>
-          <tr>{head.map((c, i) => <th key={i} className={cls(i)}>{inline(c, false)}</th>)}</tr>
+          <tr>{head.map((c, i) => <th key={i} className={cls(i)}>{inline(c)}</th>)}</tr>
         </thead>
         <tbody>
           {rows.map((row, r) => (
             <tr key={r}>
               {typeof row === "string" ? <td colSpan={head.length}>{row}</td> : (
                 <>
-                  {row.map((c, i) => <td key={i} className={cls(i)}>{inline(c, false)}</td>)}
+                  {row.map((c, i) => <td key={i} className={cls(i)}>{inline(c)}</td>)}
                   {row.length < head.length && <td colSpan={head.length - row.length} />}
                 </>
               )}
@@ -449,22 +490,22 @@ function renderCode(info: string, text: string, key: number): ReactNode {
   )
 }
 
-/** A heading inside the ask card, below the page's own `h1` and the card's captions:
+/** A heading inside an ask card or a post, below the page's own `h1` and the captions:
  * `#` is an `h3`, `##` an `h4`, `###` an `h5`, deeper ones `h6`; the written level stays
  * in the class, so the card's sizes follow it. Its text is inline Markdown. */
 function renderHeading(level: number, text: string, key: number): ReactNode {
   const className = `md__h md__h${level}`
-  const body = inline(text, false)
+  const body = inline(text)
   if (level === 1) return <h3 key={key} className={className}>{body}</h3>
   if (level === 2) return <h4 key={key} className={className}>{body}</h4>
   if (level === 3) return <h5 key={key} className={className}>{body}</h5>
   return <h6 key={key} className={className}>{body}</h6>
 }
 
-/** The paragraph's lines, the ask's own line breaks kept as `<br>`. */
+/** The paragraph's lines, the written line breaks kept as `<br>`. */
 function withBreaks(lines: string[]): ReactNode[] {
   return lines.map((line, i) => (
-    <Fragment key={i}>{i > 0 && <br />}{inline(line, false)}</Fragment>
+    <Fragment key={i}>{i > 0 && <br />}{inline(line)}</Fragment>
   ))
 }
 
@@ -472,21 +513,25 @@ function withBreaks(lines: string[]): ReactNode[] {
 
 type Found = { from: number; at: number }
 
+type Mark = "**" | "*" | "~~"
+
+const TAG = { "**": "strong", "*": "em", "~~": "del" } as const
+
 type Scan = {
   s: string
   i: number
   text: string
   out: ReactNode[]
-  inBold: boolean
+  inside: Mark[]            // the marks this text already stands in: none nests in itself
   noRun: Set<number>        // backtick run lengths that have no closing run left
-  noBold: boolean           // no closing `**` left
+  noClose: Set<Mark>        // marks with no closing delimiter left
   found: Map<string, Found> // the nearest `]` last found, and from where
   target: Found             // the last `](`'s position (from) and its target's closing `)` (at)
 }
 
-/** One line's inline Markdown: escapes, code spans, bold, links and images. */
-function inline(s: string, inBold: boolean): ReactNode[] {
-  const sc: Scan = { s, i: 0, text: "", out: [], inBold, noRun: new Set(), noBold: false, found: new Map(), target: { from: -1, at: -1 } }
+/** One line's inline Markdown: escapes, code spans, emphasis, links and images. */
+function inline(s: string, inside: Mark[] = []): ReactNode[] {
+  const sc: Scan = { s, i: 0, text: "", out: [], inside, noRun: new Set(), noClose: new Set(), found: new Map(), target: { from: -1, at: -1 } }
   while (sc.i < s.length) {
     if (!step(sc)) sc.text += s[sc.i++]
   }
@@ -496,13 +541,18 @@ function inline(s: string, inBold: boolean): ReactNode[] {
 
 function step(sc: Scan): boolean {
   const c = sc.s[sc.i]
-  const next = sc.s[sc.i + 1]
   if (c === "\\") return escaped(sc)
   if (c === "`") return codeSpan(sc)
-  if (c === "*" && next === "*" && !sc.inBold) return bold(sc)
   if (c === "[") return link(sc, sc.i)
-  if (c === "!" && next === "[") return link(sc, sc.i + 1)
-  return false
+  if (c === "!" && sc.s[sc.i + 1] === "[") return link(sc, sc.i + 1)
+  const mark = markAt(sc.s, sc.i)
+  return mark !== null && !sc.inside.includes(mark) && emphasis(sc, mark)
+}
+
+/** The mark that could start at `j`: `**`, `~~` or one `*`. */
+function markAt(s: string, j: number): Mark | null {
+  if (s[j] === "*") return s[j + 1] === "*" ? "**" : "*"
+  return s[j] === "~" && s[j + 1] === "~" ? "~~" : null
 }
 
 function flush(sc: Scan) {
@@ -594,32 +644,70 @@ function charBefore(s: string, at: number): string | undefined {
   return pair !== undefined && pair > 0xffff ? String.fromCodePoint(pair) : s[at - 1]
 }
 
-/** Whether the `**` at `j` may open bold (left-flanking) or close it (right-flanking). */
-const opens = (s: string, j: number) => leftFlanking(charBefore(s, j), charAt(s, j + 2))
-const closes = (s: string, j: number) => leftFlanking(charAt(s, j + 2), charBefore(s, j))
+// Where `*` and `~~` may open (the character before) and close (the one after).
+const BEFORE = /[\s([{"'„“‚‘«»—–]/u
+const AFTER = /[\s.,;:!?)\]}"'…“”‘’«»—–]/u
+// What never follows an opening `*`: a glob (`*.py`, `*/`, `*_test.go`), `count(*)`.
+const GLOB = /[\s*./\\_\-,;:)\]}]/u
 
-/** The closing `**` at or after `from`, skipping code spans and escapes, or -1.
- * Only a right-flanking `**` closes, as in CommonMark. */
-function boldEnd(sc: Scan, from: number): number {
-  let j = from
-  while (j < sc.s.length - 1) {
-    const c = sc.s[j]
-    if (c === "*" && sc.s[j + 1] === "*" && closes(sc.s, j)) return j
-    j = c === "\\" ? j + 2 : c === "`" ? pastCode(sc, j) : j + 1
+/** Whether the mark at `j` may open. `**` by CommonMark's left-flanking rule; `*` and
+ * `~~` only at a word's start, and not as `"*"`. */
+function opensAt(s: string, j: number, mark: Mark): boolean {
+  if (mark === "**") return leftFlanking(charBefore(s, j), charAt(s, j + 2))
+  const before = charBefore(s, j)
+  const after = charAt(s, j + mark.length)
+  if (after === undefined || (before !== undefined && !BEFORE.test(before))) return false
+  if (mark === "~~") return after !== "~" && !SPACE.test(after)
+  return after !== before && !GLOB.test(after)
+}
+
+/** Whether the mark at `j` may close: right-flanking for `**`; `*` and `~~` only at a
+ * word's end. */
+function closesAt(s: string, j: number, mark: Mark): boolean {
+  if (mark === "**") return leftFlanking(charAt(s, j + 2), charBefore(s, j))
+  const before = charBefore(s, j)
+  const after = charAt(s, j + mark.length)
+  if (before === undefined || SPACE.test(before) || before === mark[0]) return false
+  if (mark === "*" && before === "/") return false
+  return after === undefined || AFTER.test(after)
+}
+
+/** Just past what starts at `j`: an escape, a code span, a whole link, else one
+ * character. A mark inside any of them closes nothing, so no code and no link's
+ * target is cut apart. */
+function past(sc: Scan, j: number): number {
+  const c = sc.s[j]
+  if (c === "\\") return j + 2
+  if (c === "`") return pastCode(sc, j)
+  const paren = c === "[" ? linkEnd(sc, j) : -1
+  return paren < 0 ? j + 1 : paren + 1
+}
+
+/** The closing mark at or after `from`; -1 when there is none left, -2 when another
+ * opening of the same mark comes first (it pairs instead, as in CommonMark). */
+function closeOf(sc: Scan, mark: Mark, from: number): number {
+  for (let j = from; j < sc.s.length; j = past(sc, j)) {
+    if (!sc.s.startsWith(mark, j) || (mark === "*" && !single(sc.s, j))) continue
+    if (closesAt(sc.s, j, mark)) return j
+    if (opensAt(sc.s, j, mark)) return -2
   }
   return -1
 }
 
-/** **bold**: its content parsed again for code and links, not for bold. A `**`
- * inside a code span does not close it. Only a left-flanking `**` opens, so
- * `rm logs/** but keep data/**` and `2 ** 10` stay text. */
-function bold(sc: Scan): boolean {
-  if (!opens(sc.s, sc.i)) return false
-  const close = sc.noBold ? -1 : boldEnd(sc, sc.i + 2)
-  if (close < 0) sc.noBold = true
-  if (close <= sc.i + 2) return false
-  emit(sc, <strong key={sc.out.length}>{inline(sc.s.slice(sc.i + 2, close), true)}</strong>)
-  sc.i = close + 2
+/** A `*` that is no part of a longer run. */
+const single = (s: string, j: number) => s[j - 1] !== "*" && s[j + 1] !== "*"
+
+/** **bold**, *italics* and ~~strikethrough~~: the content parsed again, without the
+ * same mark. `rm logs/** but keep data/**`, `2 ** 10` and `*.py` stay text. */
+function emphasis(sc: Scan, mark: Mark): boolean {
+  if (sc.noClose.has(mark) || (mark === "*" && !single(sc.s, sc.i)) || !opensAt(sc.s, sc.i, mark)) return false
+  const from = sc.i + mark.length
+  const close = closeOf(sc, mark, from)
+  if (close === -1) sc.noClose.add(mark)
+  if (close <= from) return false
+  const Tag = TAG[mark]
+  emit(sc, <Tag key={sc.out.length}>{inline(sc.s.slice(from, close), [...sc.inside, mark])}</Tag>)
+  sc.i = close + mark.length
   return true
 }
 
@@ -650,19 +738,24 @@ function targetEnd(sc: Scan, close: number): number {
 }
 
 
+/** The `)` that ends the link whose `[` is at `open`, or -1 when it is none. A label
+ * holding a `[` is no link: a linked image stays its source. */
+function linkEnd(sc: Scan, open: number): number {
+  const close = nearest(sc, "]", open + 1)
+  if (close < 0 || close - open > MAX_LABEL || sc.s[close + 1] !== "(") return -1
+  if (sc.s.slice(open + 1, close).includes("[")) return -1
+  return targetEnd(sc, close)
+}
+
 /** [label](target) and ![alt](src), with `open` at the `[`. A link becomes an
  * anchor only for a safe target (safeHref). A refused link and every image show
- * their whole source as text, so no target is hidden from the reader. A label
- * holding a `[` is no link: a linked image stays its source. */
+ * their whole source as text, so no target is hidden from the reader. */
 function link(sc: Scan, open: number): boolean {
-  const close = nearest(sc, "]", open + 1)
-  if (close < 0 || close - open > MAX_LABEL || sc.s[close + 1] !== "(") return false
-  const label = sc.s.slice(open + 1, close)
-  if (label.includes("[")) return false
-  const paren = targetEnd(sc, close)
+  const paren = linkEnd(sc, open)
   if (paren < 0) return false
+  const close = nearest(sc, "]", open + 1)
   const href = open === sc.i ? safeHref(sc.s.slice(close + 2, paren).trim()) : null
-  if (href) emit(sc, anchor(label, href, sc.out.length))
+  if (href) emit(sc, anchor(sc.s.slice(open + 1, close), href, sc.out.length))
   else sc.text += sc.s.slice(sc.i, paren + 1)
   sc.i = paren + 1
   return true

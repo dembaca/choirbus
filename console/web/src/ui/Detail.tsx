@@ -9,7 +9,7 @@ import {
 import { AgentLabel, Context, NameSub, SharedMark, nameTitle } from "./AgentList"
 import { AskLink } from "./AskLink"
 import { CrownIcon } from "./icons"
-import { MarkdownInline } from "./markdown"
+import { Markdown, MarkdownInline } from "./markdown"
 import "./Detail.css"
 
 type Fail = (what: string, error: unknown) => void
@@ -317,61 +317,23 @@ export function busWord(message: string): { word: string | null; rest: string } 
     : { word: null, rest: message }
 }
 
-// Where emphasis may open and close: after the start, a space or an opening
-// bracket or quote; before a space, punctuation or the end. Inside a word
-// (`f(*args, **kwargs)`, `*.py`) nothing is emphasis. Underscores never are:
-// `__init__.py` and `__main__` are names, far more often than bold.
-const OPEN = String.raw`(^|[\s(\[{"'])`
-const CLOSE = String.raw`(?=$|[\s.,;:!?)\]}"'])`
-const BOLD = new RegExp(String.raw`${OPEN}\*\*(?=[^\s*])((?:(?!\*\*)[^\n])+?)(?<=[^\s*])\*\*${CLOSE}`, "gm")
-const ITALIC = new RegExp(String.raw`${OPEN}\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*${CLOSE}`, "gm")
-const STRIKE = new RegExp(String.raw`${OPEN}~~(?=\S)((?:(?!~~)[^\n])+?)(?<=\S)~~${CLOSE}`, "gm")
-// A link's text is bounded, so a run of brackets costs little; one glued to a
-// word (`arr[0](x)`) is code, not a link.
-const LINK = /(^|[^\w\]!])!?\[([^\]\n]{0,300})\]\(([^()\s]{1,2000})\)/g
-// Code: a fence's content and an inline span's stay verbatim.
-const CODE = /```[^\n]*\n([\s\S]*?)```|`([^`\n]+)`/g
-
-function plainProse(text: string): string {
-  return text
-    .replace(LINK, (_all, before: string, label: string, url: string) =>
-      `${before}${label ? `${label} (${url})` : url}`)
-    .replace(BOLD, "$1$2")
-    .replace(ITALIC, "$1$2")
-    .replace(STRIKE, "$1$2")
-    .replace(/^#{2,6} +/gm, "")   // a heading; a lone "# of agents" stays
-    .replace(/^> /gm, "")          // a quote; ">= 3" stays
-}
-
-/** A post's markdown as plain text: code spans and fences keep their
- * content verbatim, bold, italics and strikethrough become their text, a
- * link `text (url)`, heading and quote marks go — and every other character
- * stays. The result is rendered as text by React, never as HTML. */
-export function plainText(markdown: string): string {
-  let out = ""
-  let last = 0
-  for (const m of markdown.matchAll(CODE)) {
-    out += plainProse(markdown.slice(last, m.index)) + (m[1] ?? m[2] ?? "")
-    last = (m.index ?? 0) + m[0].length
-  }
-  return out + plainProse(markdown.slice(last))
-}
-
-/** One post: time, its bus word as a chip, author and plain text —
- * worked out once per message. */
+/** One post: time, its bus word as a chip, author and its text as inert Markdown
+ * (markdown.tsx, the asks' renderer), parsed once per message. A cut post's marker
+ * stands after the Markdown, so outside a code block or table the cut left open. */
 export function PostRow({ post }: { post: Post }) {
-  const { word, text } = useMemo(() => {
+  const { word, body } = useMemo(() => {
     const { word, rest } = busWord(post.message)
-    return { word, text: plainText(rest) }
+    return { word, body: <Markdown text={rest} className="thread__message" /> }
   }, [post.message])
   return (
     <li className="thread__post">
       <span className="thread__time">{clock(post.at)}</span>
       <span className={"thread__word" + (word ? ` thread__word--${wordTone(word)}` : "")}>{word ?? ""}</span>
-      <span className="thread__text">
+      <div className="thread__text">
         <span className="thread__author mono">{post.author}</span>
-        <span className="thread__message">{text}</span>
-      </span>
+        {body}
+        {post.truncated && <span className="thread__cut">truncated</span>}
+      </div>
     </li>
   )
 }

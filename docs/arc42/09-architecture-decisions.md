@@ -2105,8 +2105,17 @@ agent.
   title) and, since 0.132.0, GFM pipe tables (#1463: at most 50 columns; as in GFM a table may follow a line of text
   with no blank line, since agents write one under a caption and nothing is lost either way; unlike GFM a row with
   more cells than the header is not cut but spans the table as its text; a short row ends in one spanning empty cell,
-  so the elements stay linear in the text; a wide table scrolls in its own box, a shade at an edge only while columns are hidden past it); block quotes, setext headings and
-  italics stay text. **A link** becomes an anchor only for `https://`, all
+  so the elements stay linear in the text; a wide table scrolls in its own box, a shade at an edge only while columns are hidden past it) and, since #1464, block
+  quotes, `*italics*` and `~~strikethrough~~`, in asks and in posts alike. A quote is a line starting `>` followed by
+  a space, a tab, the line's end or more `>` before one of those (`>= 3` stays text), ends at the first line without
+  it, counts into the eight levels of lists, and with nothing in it stays text. Italics and strikethrough are stricter
+  than CommonMark, since a `*` is often a glob or a pointer: they open only at the start, after white space, a bracket,
+  a quote mark or a dash (`*` never before `. / \ _ - , ; : ) ] }` or as `"*"`), close only before white space,
+  punctuation or the end, and a later opening of the same mark takes the closer (so does bold's). No mark closes
+  inside a code span or a link, so no target is cut apart. Setext headings and underscores (`__init__`) stay text.
+  **Posts in a thread** (#1464) go through the same renderer; a post marked `truncated` shows that marker after the
+  rendered text, outside a code block or table the cut left open. No route serves posts yet (the amendment of
+  2026-12-11 below), so today this shows on the mock only. **A link** becomes an anchor only for `https://`, all
   printable ASCII, no backslash, a plain host (letters, digits, hyphens; no userinfo, `%`, empty host or IPv6
   literal), with a letter unless a dotted-quad IPv4 address, never a last label that is a number (a browser reads it
   as IPv4); loopback (`https://localhost`, `https://127.0.0.1`) is allowed on purpose, kept simple, since the target
@@ -2114,8 +2123,8 @@ agent.
   target each isolated (`unicode-bidi: isolate`), and invisible and direction characters dropped from the label (at
   least `natsbus._CARD_CONTROL`, a test comparing the copies). A refused link and every image show their whole
   source as text, so no target is hidden and no image loads. **Nothing written vanishes:** every character shows in
-  order except a fixed set of markup (line-end white space, fences, code span backticks, heading `#`s, `**`, escaping
-  backslashes, a link's brackets, list markers, a table's cell pipes, delimiter row and cell-end white space,
+  order except a fixed set of markup (line-end white space, fences, code span backticks, heading `#`s, a quote's `>` and the space after it,
+  `**`, the `*` of italics, `~~`, escaping backslashes, a link's brackets, list markers, a table's cell pipes, delimiter row and cell-end white space,
   invisible characters in a label), each pinned by a test. The parser
   stays linear (no backtracking, lists at most eight deep). Rejected: a library with an HTML sanitizer (a new
   dependency and an HTML path where none is needed), escaping everything (long asks unreadable), Markdown in the
@@ -2486,7 +2495,8 @@ subject, so no NATS filter selects one thread. Direct messages are read only by 
    most every 15 s. A refused read for a home no longer visible drops the thread and says so; a 429 keeps it. Nothing
    to disk, no text in a log line, metric or `/v1/stats` (a log line names home, root, the count and the person,
    never text); `no-store`; the browser keeps only the read count.
-6. **Shown inert, marked as data:** plain text, no HTML, no Markdown, under the page's Content Security Policy; a post
+6. **Shown inert, marked as data:** the asks' inert Markdown renderer (#1464, the owner's note of 2026-12-23; before,
+   this point said plain text), no HTML, under the page's Content Security Policy; a post
    that tells the reader to approve something approves nothing, and a person's post looks different from an agent's.
 7. **Secrets in a thread are shown as written:** posts pass no secret check (`secret_scan` covers tool errors and
    files), and a partial mask would look complete where it is not and break "nothing written vanishes". Operators who

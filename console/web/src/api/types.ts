@@ -568,6 +568,8 @@ export interface Post {
   at: number
   /** The bus word first when the post carries one. */
   message: string
+  /** The text was cut: `message` is its beginning. */
+  truncated?: boolean
 }
 
 export interface ThreadPage {
