@@ -743,7 +743,8 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	guard := &theft.Guard{Log: log}
 	svc.SetWatcher(guard)
 	// The metrics page's numbers and the minute's probe of Keycloak (ADR-044), with the page only.
-	watchMetrics(runCtx, s.Metrics, tc, svc, guard, log)
+	watchMetrics(runCtx, s.Metrics, metricsParts{token: tc, svc: svc, guard: guard,
+		streams: &streamSizes{names: ownStreams(s.DirectoryBucket), info: jsStreamInfo(js)}}, log)
 	svc.SetAttester(callout.NATSAttester{NC: jsnc, Stream: consumers.PresenceStream}.WithAlias()) // #413
 	svc.SetKeysPublisher(callout.NATSAttester{NC: jsnc, Stream: consumers.KeysStream})            // RT-6.55
 	// Plan B's record for hosts before 0.118.0, beside every credential (RT-6.39 step 5).
@@ -810,22 +811,37 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	return err
 }
 
+// metricsParts are what the metrics page reads.
+type metricsParts struct {
+	token   token.Config
+	svc     *callout.Service
+	guard   *theft.Guard
+	streams *streamSizes
+}
+
 // watchMetrics puts the login service's numbers on the metrics page reg (ADR-044 point 1;
 // docs/arc42/08-crosscutting-concepts.md, section 8.4): the callout's logins, their duration
-// and the live agents, the sessions the theft watch refuses now, and whether Keycloak answers
-// at the signing keys' address, probed once a minute until ctx ends. Without a page (reg nil)
-// it does nothing, and nothing probes Keycloak.
-func watchMetrics(ctx context.Context, reg *metrics.Registry, tc token.Config, svc *callout.Service,
-	guard *theft.Guard, log *slog.Logger) {
+// and the live agents, the sessions the theft watch refuses now, whether Keycloak answers
+// at the signing keys' address, probed once a minute, and the size and byte limit of the
+// service's own streams and buckets, read once a minute; both until ctx ends. Without a
+// page (reg nil) it does nothing: nothing probes Keycloak and no stream is read.
+func watchMetrics(ctx context.Context, reg *metrics.Registry, p metricsParts, log *slog.Logger) {
 	if reg == nil {
 		return
 	}
-	reg.Add(svc.MetricFamilies)
+	reg.Add(p.svc.MetricFamilies)
 	reg.Add(func() []metrics.Family {
 		return []metrics.Family{metrics.Gauge("choirbus_auth_blocked_sessions",
 			"Keycloak sessions the theft watch refuses now, after they alternated between networks.",
-			float64(guard.Blocked()))}
+			float64(p.guard.Blocked()))}
 	})
+	watchKeycloak(ctx, reg, p.token, log)
+	reg.Add(p.streams.families)
+	go p.streams.run(ctx, streamSizesEvery)
+}
+
+// watchKeycloak probes Keycloak once a minute for the page (choirbus_auth_keycloak_up).
+func watchKeycloak(ctx context.Context, reg *metrics.Registry, tc token.Config, log *slog.Logger) {
 	probe, err := token.NewProbe(tc, func(up bool, err error) {
 		if up {
 			log.Info("Keycloak answers", "event", "keycloak up", "url", tc.JWKSURL)
