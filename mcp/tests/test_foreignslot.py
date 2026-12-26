@@ -19,7 +19,7 @@ from test_foreigngate_rejudge import _judging
 from test_foreigngate_release import Port, _person_post, quick  # noqa: F401
 from test_foreignrequests_judge import host  # noqa: F401
 
-from choirbus import asks, foreignanswer, foreigngate, foreignhold, foreignpost, foreignsweep, websocket_inbox
+from choirbus import asks, backlog, foreignanswer, foreigngate, foreignhold, foreignpost, foreignsweep, websocket_inbox
 from choirbus.foreignslot import Sent, Slots
 from choirbus.model import Reaction
 from choirbus.websocket_inbox import WebSocketInbox
@@ -533,3 +533,38 @@ def test_the_reason_never_waits_for_the_store(case: Case) -> None:
         raise foreignhold.Busy("not read")
     case.monkeypatch.setattr(foreignhold, "load", busy)
     assert foreignhold.uncounted(case.key, FIRST) == "the store is not read"
+
+
+# --- RT-6.65 (#1524): an owner's answer read back from the backlog for the ask of a held foreign request ------------
+
+def test_an_answer_read_back_after_a_restart_releases_nothing_and_the_new_process_asks_again(
+        case: Case, tmp_path: Any) -> None:
+    """RT-6.65 with RT-6.63 step 7 (#1524, the rule of #1707): the owner answered the old ask while no session ran,
+    and a whole backlog holds that answer. The new process did not send that ask, so it closes it and asks anew; the
+    old answer, read back, releases nothing; the answer to the new ask does."""
+    mine = foreigngate.owner(case.client)[0]
+    assert mine  # the owner's answer would count, if any answer to that ask did
+    b = backlog.Backlog(tmp_path / "marks.json", {}, now=time.time())
+    b.answered[(HOME, 801)] = [(mine, "two")]  # FIRST, "Once", in the backlog read back whole
+
+    async def backlog_answered(ask: str, counts: Callable[[str, str], bool]) -> bool:
+        return b.take_answered(HOME, int(ask.rsplit(":", 1)[1]), counts)
+    case.client.backlog_answered = backlog_answered  # type: ignore[attr-defined]  # offered, as #1553 first read it
+    case.waiting()
+    foreignhold.update(case.key, ask=FIRST, by="an earlier process", wants_ask=False, iat=NEWEST,
+                       **foreignhold.as_read(case.old))
+    case.sent(FIRST)
+    case.asked.append(None)  # the old ask took the first id
+    case.landed.set()
+
+    async def run() -> None:
+        await case.g.connected()  # the new process's start: the old ask closed, the post asked about anew
+        assert case.held().ask == SECOND and (FIRST, "white_check_mark") in case.client.marked
+        await case.once(FIRST)  # the old answer, read back
+        await asyncio.sleep(0.05)
+        assert case.delivered() == [] and not case.held().answer
+        case.sent(SECOND)
+        await case.once(SECOND)
+        await asyncio.sleep(0.05)
+    asyncio.run(run())
+    assert case.delivered() == [case.old.message]
