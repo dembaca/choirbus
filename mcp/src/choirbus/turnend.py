@@ -171,6 +171,15 @@ def _called(p: Mapping[str, Any], username: str, coord: bool) -> bool:
     return (not marked and named(p, username)) or (coord and bool(p.get("joined_open")))
 
 
+def _wakes_thread(p: Mapping[str, Any], mine: bool) -> bool:
+    """A reply in a thread of the agent's wakes it, `mine` where it started the thread: an fyi post
+    only its starter (RT-6.14), an agent's post for the agents it names nobody, but a BLOCKED, NO or
+    CANCEL one the starter (step 8)."""
+    if p.get("names_others"):
+        return mine and bool(p.get("starter_too"))
+    return mine or not p.get("fyi")
+
+
 def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]], *,
          me: str, username: str, since_ms: int, coordinator: bool, digest_sec: float,
          now: float | None = None,
@@ -179,7 +188,8 @@ def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]]
     (RT-6.2 step 4): a post named for the agent, one naming an absent agent
     its server answers (RT-6.21), one in a thread it posted in, or holding the
     👑 one that names no agent (RT-6.6 step 5), wakes it at once unless it is an agent's
-    fyi post in a thread the agent did not start (RT-6.14) or gated (RT-6.16);
+    fyi post in a thread the agent did not start (RT-6.14), an agent's post that names
+    others (names_others, step 8; BLOCKED, NO or CANCEL still wakes the starter) or gated (RT-6.16);
     holding the 👑, a human's reply in another agent's thread (agent_thread)
     wakes it in no way but a name (RT-6.6 step 5);
     `plain` (RT-6.53 step 6, #1057) decides per post instead of `coordinator`: a person's plain
@@ -204,7 +214,7 @@ def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]]
                                       or (bool(root) and root in threads) or bool(p.get("my_thread")))
         mine = (bool(root) and root in roots) or bool(p.get("my_root"))
         if not p.get("gated") and (_called(p, username, coord) or p.get("absent")
-                                   or (seen and (mine or not p.get("fyi")))):
+                                   or (seen and _wakes_thread(p, mine))):
             addressed += 1
         else:
             others.append(p)

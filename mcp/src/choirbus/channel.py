@@ -50,6 +50,7 @@ from mcp_types import INVALID_REQUEST
 
 from . import a2a, files, joined, life, permission, session_file, slim, stats, tasks
 from . import config
+from .model import Post
 
 log = logging.getLogger(__name__)
 
@@ -262,6 +263,50 @@ def wakes(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: bool,
                             my_root=my_root, routes=routes, agent_thread=agent_thread))
 
 
+def names_others(post: Post) -> bool:
+    """RT-6.14 step 8: what an agent's post says wakes only the agents it names: it names one this
+    bus knows beside its author (tasks.names_another), and is neither fyi (its own rule), for all
+    agents nor a broadcast. The caller knows whether the author is an agent."""
+    if post.intent == a2a.FYI or post.to == a2a.ALL or broadcast(post.message):
+        return False
+    return tasks.names_another(post.message, post.user_id)
+
+
+def wakes_starter(post: Post) -> bool:
+    """A `BLOCKED`, `NO` or `CANCEL` post: it wakes its thread's starter, who waits on it, also where it
+    names others (RT-6.14 step 8)."""
+    return (post.kind or a2a.word(post.message) or "").upper() in ("BLOCKED", "NO", "CANCEL")
+
+
+def for_the_named(item: Mapping[str, Any], my_root: bool) -> bool:
+    """RT-6.14 step 8: the item is an agent's post for the agents it names (names_others), which
+    leaves this thread asleep; a BLOCKED, NO or CANCEL one not where this agent started it
+    (`my_root`). Only in the own home: a guest channel and the lobby have no digest to carry it."""
+    if item.get("guest") or item.get("lobby"):
+        return False
+    return bool(item.get("names_others")) and not (my_root and item.get("starter_too"))
+
+
+# What wakes by itself: for this agent alone, or one the server raises (RT-6.19).
+_OWN_KINDS = ("mention", "dm", "reaction", "stall")
+
+
+def _addressed(item: Mapping[str, Any]) -> bool:
+    """RT-6.2 step 4: for this agent or for all, outside a guest channel."""
+    return any((item.get("kind") in (*_OWN_KINDS, a2a.HOME_ACCESS, a2a.SESSION_BACK), item.get("to") == a2a.ALL,
+                item.get("departed"), item.get("not_here"),
+                broadcast(str((item.get("post") or {}).get("message", "")))))
+
+
+def _guest_reason(item: Mapping[str, Any], in_my_thread: bool, my_root: bool) -> str:
+    """wake_reason in a guest channel (RT-6.22)."""
+    if item.get("kind") in _OWN_KINDS:
+        return ADDRESSED
+    if not in_my_thread:
+        return ""
+    return ADDRESSED if my_root or item.get("intent") != a2a.FYI else ""
+
+
 def _held(item: Mapping[str, Any]) -> bool:
     """A post that wakes nobody here: one the inbox gated (RT-6.16), or an agent's ask to
     a human or its link post that does not name this agent (RT-6.6 step 5, #666): the
@@ -291,7 +336,10 @@ def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: boo
     the one that answers it (RT-6.21). An agent's fyi post
     (RT-6.14) wakes only whom it names and the author of its thread's root,
     who waits for it; the coordinator and others in the thread get it in the
-    digest. In a guest channel (item guest, RT-6.22) only a mention, a DM, a
+    digest. An agent's post that names agents (item names_others,
+    RT-6.14 step 8) wakes only those: the rest of its thread, its starter
+    included, gets it in the digest; a BLOCKED or NO one still wakes the starter.
+    In a guest channel (item guest, RT-6.22) only a mention, a DM, a
     reaction or a reply in its own thread wakes it: no broadcast, no
     coordinator, and what does not wake goes into no digest either. In the
     lobby while it is not the home (item lobby, RT-6.22 step 3) a broadcast
@@ -306,14 +354,11 @@ def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: boo
     if _held(item):
         return ""
     if item.get("guest"):
-        if item.get("kind") in ("mention", "dm", "reaction", "stall"):
-            return ADDRESSED
-        return ADDRESSED if in_my_thread and (my_root or item.get("intent") != a2a.FYI) else ""
-    if (item.get("kind") in ("mention", "dm", "reaction", "stall", a2a.HOME_ACCESS, a2a.SESSION_BACK)
-            or item.get("to") == a2a.ALL
-            or item.get("departed") or item.get("not_here")
-            or broadcast(str((item.get("post") or {}).get("message", "")))):
+        return _guest_reason(item, in_my_thread, my_root)
+    if _addressed(item):
         return ADDRESSED
+    if for_the_named(item, my_root):
+        return ""
     where = str(item.get(CHANNEL_ID) or "")
     if item.get("lobby"):
         coordinator = False  # RT-6.22 step 3: not the home, no routing here

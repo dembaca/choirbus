@@ -20,7 +20,7 @@ from typing import Any
 from . import (a2a, askroute, asks, backlog, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost,
                receipt, stats, unread, watermark, refusals)
 from .buserror import BusRuntimeError
-from .channel import broadcast
+from .channel import broadcast, names_others
 from .compose import BusClient
 from .events import ChatEvent, EventSource, MembershipEvent, PostEvent, ReactionEvent
 from .homes import guest_ids, lobby_ids, watched_channel_ids
@@ -55,6 +55,11 @@ class ClassifiedEvent:
     gated: str = ""
     # RT-6.16 step 4: the gate judged it and it addresses nobody here; whether it counts is asked at each count.
     unaddressed: bool = False
+    # RT-6.14 step 8: the post named an agent that was awake when it arrived here (channel.names_others), so it wakes
+    # only those: kept for every later judging of this event, whatever that agent does since. None: not yet told.
+    named_awake: bool | None = None
+    # RT-6.14 step 8: another agent's post for the agents it names: here only for the digest.
+    for_named: bool = False
     # RT-6.21: the departed agents it mentions, for the agent that answers.
     departed: str = ""
     # RT-6.21: the live agents it mentions that are not in its channel,
@@ -161,6 +166,12 @@ def _lane(post: Post) -> str:
     """The read watermark this post moves (watermark.lane): its channel's, or in a
     home over NATS, for a NATS post, the channel's NATS lane (RT-6.36)."""
     return watermark.lane(post.channel_id, post.id)
+
+
+def _named_only(event: ClassifiedEvent) -> bool:
+    """RT-6.14 step 8: counted nowhere here; the server that answers for a gone or absent named
+    agent (RT-6.21) counts it."""
+    return event.for_named and not (event.departed or event.not_here)
 
 
 @dataclass
@@ -725,10 +736,13 @@ class WebSocketInbox:
     async def _classified(self, event: ClassifiedEvent, channel_type: str | None, kind: str = "") -> None:
         """A classified post judged (RT-6.63, RT-6.16), its departed agents told (RT-6.21) and queued; a live one
         (`kind`) also receipted. Not now when its follow is not settled (foreigngate.Gate.judge)."""
+        if event.named_awake is None:  # before the gate, which may blank a held post's text
+            event.named_awake = names_others(event.post)
         backlog.judging(event.mark)
         try:
             if not await self._foreign.judge(event, channel_type):
                 return
+            event.for_named = await self._for_named(event)
             await self._departed(event)
             if kind:
                 # ADR-007 step 3, amendment step 2: the receipt this agent owes (RT-6.12 step 7). An edit
@@ -996,7 +1010,21 @@ class WebSocketInbox:
         home = not (event.guest or event.lobby)  # a broadcast is receipted in the home only (#893)
         if event.kind == "mention" or (home and (broadcast(post.message) or post.to == a2a.ALL)):
             return True
-        return bool(await self._in_own_thread(post, event.kind))
+        return bool(await self._in_own_thread(post, event.kind)) and not event.for_named
+
+    async def _for_named(self, event: ClassifiedEvent) -> bool:
+        """RT-6.14 step 8: another agent's post for the agents it names, not this one
+        (gate.left_to_named). Unsure about its author: not."""
+        named = names_others(event.post) if event.named_awake is None else event.named_awake
+        if event.kind in (*ADDRESSED, "reaction") or not named:
+            return False
+        try:
+            if not await self.client.agents({event.post.user_id}):
+                return False
+            return await gate.left_to_named(self.client, event.post, self._bot_user_id, named=True)
+        except Exception as exc:  # noqa: BLE001 — unsure: it counts as before
+            log.info("named agents of post %s not judged: %s", event.post.id or None, exc)
+            return False
 
     async def _departed(self, event: ClassifiedEvent) -> None:
         """RT-6.21: a mention of an agent that is gone or not in the channel.
@@ -1102,7 +1130,7 @@ class WebSocketInbox:
         found: dict[str, list[ClassifiedEvent]] = {}
         me = self._bot_user_id or ""
         for e in self._waiting():
-            if e.gated or gate.digest_only(me, e):
+            if e.gated or gate.digest_only(me, e) or _named_only(e):
                 continue
             if e.kind not in OWN_EVENTS:
                 found.setdefault(e.post.channel_id, []).append(e)

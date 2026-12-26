@@ -1071,7 +1071,7 @@ async def _last(client: ChatPort, query: Mapping[str, str],
 def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
           agent_threads: Collection[str] = (),
           mine: Mapping[str, tuple[bool, bool]] | None = None,
-          joined_open: Collection[str] = ()) -> dict[str, Any]:
+          joined_open: Collection[str] = (), home: bool = True) -> dict[str, Any]:
     intent = post.intent or ""
     out: dict[str, Any] = {
         "id": post.id,
@@ -1088,6 +1088,9 @@ def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
         "quiet": post.kind in a2a.QUIET and post.user_id in agents,
         "gated": post.id in gated,
         "names_agent": bool(tasks.mentions(post.message)),
+        # RT-6.14 step 8: an agent's post for the agents it names; BLOCKED, NO or CANCEL wakes its starter too.
+        "names_others": home and post.user_id in agents and channel.names_others(post),
+        "starter_too": channel.wakes_starter(post),
         # RT-6.6 step 15: another agent's new HELLO that leaves it free for a TASK wakes the holder,
         # another owner's within the budget (_joined_open).
         "joined_open": post.id in joined_open,
@@ -1267,12 +1270,8 @@ async def posts(client: ChatPort, query: Mapping[str, str], body: Mapping[str, A
     cid = await _channel(client, query.get("channel", ""))
     # RT-6.63 step 5: a post held from this agent shows only who sent it
     raw = await foreignview.shown(client, await _raw_posts(client, cid, since, limit), uid)
-    authors = {p.user_id for p in raw if p.user_id and p.intent == a2a.FYI}
-    try:
-        agents = await client.agents(authors) if authors else set()
-    except Exception as exc:  # noqa: BLE001 — nobody counts as an agent then
-        log.info("hook API: fyi authors unknown: %s", type(exc).__name__)
-        agents = set()
+    agents = await _agent_authors(client, raw)
+    home = await gate.in_own_home(client, cid)  # RT-6.14 step 8: names_others counts only there
     for p in raw:
         gate.saw(p)  # its author posted in its thread (RT-6.6 step 5)
     with gate.thread_reads(MAX_THREAD_READS):  # RT-6.6 step 5: a busy channel, bounded cost
@@ -1286,7 +1285,18 @@ async def posts(client: ChatPort, query: Mapping[str, str], body: Mapping[str, A
     opened = await _joined_open(client, raw, agents)
     # Which channel this is, for choirbus-poll.sh to say: as asked, else the work channel's name.
     return 200, {"channel": query.get("channel", "") or client.work_channel_name,
-                 "posts": [_slim(p, agents, gated, absent, agent_threads, mine, opened) for p in raw]}
+                 "posts": [_slim(p, agents, gated, absent, agent_threads, mine, opened, home) for p in raw]}
+
+
+async def _agent_authors(client: ChatPort, raw: Sequence[Post]) -> set[str]:
+    """The authors that are agents, of the posts where it decides something: an fyi post (RT-6.14)
+    or one for the agents it names (step 8); none where that cannot be read."""
+    authors = {p.user_id for p in raw if p.user_id and (p.intent == a2a.FYI or channel.names_others(p))}
+    try:
+        return await client.agents(authors) if authors else set()
+    except Exception as exc:  # noqa: BLE001 — nobody counts as an agent then
+        log.info("hook API: agent authors unknown: %s", type(exc).__name__)
+        return set()
 
 
 async def _raw_posts(client: ChatPort, cid: str, since: str, limit: str) -> list[Post]:

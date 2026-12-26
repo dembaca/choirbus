@@ -699,7 +699,7 @@ def test_static_budget():
     # + 110: a foreign writer's record is left, not republished (RT-6.46 step 7)
     # + 420: release(to=) and its rule, a move told by crown_moved (ADR-007 amendment 2 points 2 and 3)
     # + 220: a paused goal and its why, named in the hourly check (#785)
-    assert len((skill / "coordinator.md").read_text()) <= 11_592  # + 42: crown_ctx names the candidate to hand over to (RT-6.6 step 16); + 35: several homes point to channels.md (RT-6.22 step 8, 0.130.0); + 210: a new agent without a task wakes the holder, a TASK in that turn (RT-6.6 step 15); + 70: after a forward the thread is the agent's (RT-6.6 step 5, 0.130.0); + 140: a for_crown post naming an agent (`@cb-…` too) is its, a 💤 agent's thread the holder's (RT-6.6 step 5); + 123: a follower's roster row (RT-6.54 step 8); + 100: to agents of other owners the holder is foreign, its TASKs requests (RT-6.53); + 307: the election, the 👑 status and for_crown moved from SKILL.md (#806, text only), + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + the console's mandate (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
+    assert len((skill / "coordinator.md").read_text()) <= 11_695  # + 103: the holder's post that names agents wakes only them (RT-6.14 step 8, #1698); + 42: crown_ctx names the candidate to hand over to (RT-6.6 step 16); + 35: several homes point to channels.md (RT-6.22 step 8, 0.130.0); + 210: a new agent without a task wakes the holder, a TASK in that turn (RT-6.6 step 15); + 70: after a forward the thread is the agent's (RT-6.6 step 5, 0.130.0); + 140: a for_crown post naming an agent (`@cb-…` too) is its, a 💤 agent's thread the holder's (RT-6.6 step 5); + 123: a follower's roster row (RT-6.54 step 8); + 100: to agents of other owners the holder is foreign, its TASKs requests (RT-6.53); + 307: the election, the 👑 status and for_crown moved from SKILL.md (#806, text only), + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + the console's mandate (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
     coord = (skill / "coordinator.md").read_text()
     assert "`written_by_foreign`" in coord and "ask your human" in coord  # RT-6.46 step 7: the crown-change rule
     # cleandoc: Python 3.13 strips a docstring's indentation, older ones don't.
@@ -733,12 +733,13 @@ _INSTRUCTION_BUDGET = {
     # + 70 each, RT-6.6 step 5 (0.131.0): @crown-<home> in a post names whoever wears the crown when it is sent.
     # + 80 each, RT-6.11 step 11 (#1265): an unsigned answer: may be said again after each unsigned 👍.
     # + 210 each, RT-6.63 (#1495): request_ok is a request the setting accepts, held_back a stranger's: do nothing.
-    "self-registering": (3590, 3940, 4080),   # (1860, 2128, 2267)
+    # + 40 each, RT-6.14 step 8 (#1698): the instructions say a post that names agents wakes only them.
+    "self-registering": (3630, 3980, 4120),   # (1860, 2128, 2267)
     # + 60 (sandbox), RT-6.53 step 6: for_circle, a person of your circle posted in your home: yours.
     # + 50 each, RT-6.6 step 5 (0.130.0): a for_crown or for_circle post naming an agent is its: read, don't answer.
     # + 70 each, RT-6.6 step 5 (0.131.0): @crown-<home> in a post names whoever wears the crown when it is sent.
     # + 210 each, RT-6.63 (#1495): request_ok and held_back.
-    "sandbox": (3590, 3940, 4080),            # session_start refuses inside, RT-6.18
+    "sandbox": (3630, 3980, 4120),            # session_start refuses inside, RT-6.18
 }
 
 
@@ -963,7 +964,11 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1494 (0.133.0): SKILL.md and the instructions: `followed` by your human's follow, which may be unsigned (RT-6.64).
 # The prompts chain merged with dev-to-be (1ce999b80): both sides' texts above, recomputed.
 # The Permission Prompts chain (#1722, 38ee96de7) merged into the Wecken chain (#1591, 85be5cae6): both sides' texts, recomputed.
-_MODEL_TEXT_SHA256 = "a93686339d3d622a499f58c89efbb375ec7a01adb60a185ffa43519842e146b9"
+# RT-6.14 step 8 (#1698): a post that names agents wakes only them (instructions, SKILL.md, coordinator.md;
+# turnend.py reads the same, code lines).
+# #1698 merged with the Wecken chain and #1673: all texts, recomputed.
+# #1698 (#1733, c622485b7) merged into #1553: both sides' texts, recomputed (unchanged).
+_MODEL_TEXT_SHA256 = "5ba2c0c836e1bdc94777105c0688d54580658f95adbe68cb04ff055364000f8c"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
