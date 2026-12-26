@@ -22,7 +22,7 @@ from typing import Any
 
 import pytest
 
-from console_server import auth, config, nats_read
+from console_server import auth, config, nats_read, reading
 from console_server.app import Console
 from console_server.nats_read import PersonReader, View
 from choirbus import stats
@@ -460,6 +460,99 @@ async def test_a_refused_connect_is_retried_until_the_credential_ends() -> None:
     assert view.bus()["state"] == r.state
     assert not r.holds_secrets
     assert len(dialer.tokens) >= 2 and calls and ended == []
+
+
+async def reads_of(dialer: Dialer, state: str, unread_sec: float = 10.0) -> tuple[str, str]:
+    """What `/v1/prompts` tells the page once a login's reading says `state`, and the state."""
+    async def renew(refresh: str) -> auth.Tokens:
+        return auth.Tokens("fresh", refresh)
+    r, view = reader_with(dialer, renew)
+    with mock.patch.object(nats_read, "BACKOFF_MAX_SEC", 0.02), \
+            mock.patch.object(reading, "UNREAD_SEC", unread_sec):
+        r.start()
+        try:
+            await until(lambda: r.state.startswith(state))
+            return view.prompts()["reads"], view.prompts()["state"]
+        finally:
+            await r.aclose()
+
+
+async def test_a_login_under_way_or_refused_for_a_moment_is_no_unread_bus() -> None:
+    """RT-6.43 step 15 (#1520): the page is told `wait`, so it neither says that nothing is read
+    nor calls a list empty: a connect under way, the own record on its way, a first refusal."""
+    assert reader_with(Dialer(), None)[1].prompts()["reads"] == "wait"
+    assert (await reads_of(Dialer(), "waiting: for the login"))[0] == "wait"
+    for outcome, state in (("authz", "waiting: the bus refused"), ("down", "waiting: the bus is unreachable")):
+        assert await reads_of(Dialer(*[outcome] * 50), state) == ("wait", mock.ANY)
+
+
+async def test_connects_that_keep_failing_are_an_unread_bus_until_one_reads() -> None:
+    """RT-6.43 step 15 (#1520): `no` once connects failed for UNREAD_SEC, counted from the first
+    in a row; `yes` again with the login's own record, and a later failure counts anew."""
+    dialer = Dialer(*["authz"] * 3, "ok", *["authz"] * 200)
+    gate = asyncio.Event()
+
+    async def renew(refresh: str) -> auth.Tokens:
+        if len(dialer.tokens) == 3:
+            await gate.wait()
+        return auth.Tokens("fresh", refresh)
+    r, view = reader_with(dialer, renew)
+    with mock.patch.object(nats_read, "BACKOFF_MAX_SEC", 0.02), \
+            mock.patch.object(reading, "UNREAD_SEC", 0.1):
+        r.start()
+        try:
+            await until(lambda: view.prompts()["reads"] == "no")
+            assert r.state.startswith("waiting: the bus refused")
+            gate.set()
+            await until(lambda: bool(dialer.conns))
+            await until(lambda: r.state.startswith("waiting: for the login"))
+            assert view.prompts()["reads"] == "wait"
+            await dialer.conns[0].subs[r.deliver_presence](record(r, 1))
+            assert view.prompts()["reads"] == "yes"
+            # the connection goes: a reconnect under way first, then an unread bus again
+            await dialer.conns[0].close()
+            await until(lambda: view.prompts()["reads"] == "wait")
+            await until(lambda: view.prompts()["reads"] == "no")
+        finally:
+            gate.set()
+            await r.aclose()
+
+
+async def test_a_refused_renewal_reads_on_while_the_connection_before_it_stands() -> None:
+    """RT-6.43 steps 4 and 15 (#1520): the state says `waiting: …`, yet the old connection
+    delivers until its credential's end, so the page says nothing; then it does at once."""
+    dialer = Dialer("ok", *["authz"] * 200)
+
+    async def renew(refresh: str) -> auth.Tokens:
+        return auth.Tokens("fresh", refresh)
+    r, view = reader_with(dialer, renew, renew_sec=0.05)
+    with mock.patch.object(nats_read, "BACKOFF_MAX_SEC", 0.02), \
+            mock.patch.object(nats_read, "RENEW_MIN_SEC", 0.05), \
+            mock.patch.object(reading, "UNREAD_SEC", 0.1):
+        r.start()
+        try:
+            await until(lambda: bool(dialer.conns))
+            await dialer.conns[0].subs[r.deliver_presence](record(r, 1))
+            await until(lambda: len(dialer.tokens) > 12)
+            assert r.state.startswith("waiting: the bus refused")
+            assert view.prompts()["reads"] == "yes"
+            assert "not reading the bus" not in view.goals("home", "mine")["reading"]["reason"]
+            dialer.conns[0].is_closed = True
+            assert view.prompts()["reads"] == "no"
+            assert "not reading the bus" in view.goals("home", "mine")["reading"]["reason"]
+        finally:
+            await r.aclose()
+
+
+async def test_a_reading_that_ended_needs_a_new_login() -> None:
+    """RT-6.43 steps 4 and 15 (#1520): after `refused: …` nothing more is tried: `ended`. Without
+    the own record in time the bus is not read either (`no`); without a reader, never."""
+    with mock.patch.object(nats_read, "CREDENTIAL_SEC", 0.1):
+        said, state = await reads_of(Dialer(*["authz"] * 50), "refused:")
+    assert said == "ended" and "too many logins" in state
+    with mock.patch.object(nats_read, "RECORD_WAIT_SEC", 0.05):
+        assert (await reads_of(Dialer(), "waiting: no record"))[0] == "no"
+    assert View("presence").prompts()["reads"] == "no"
 
 
 async def test_an_outage_at_renewal_recovers() -> None:
