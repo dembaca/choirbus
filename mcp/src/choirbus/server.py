@@ -34,7 +34,7 @@ from . import (
     __version__, a2a, approvalclass, approvallevel, approvals, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, crownmove, ctxhandover, debug, departed, documents, files, foreigngate, foreignhold, foreignmark, foreignview, foreignrecord, gate,
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
-    owners, ownpost, permission, promptoffer, rebind,
+    owners, ownpost, permission, promptoffer, promptorigin, rebind,
     identity, joined, natsbus, receipt, release, remind, requests, session_file, signedobj, slim, stall, startstage, statusfile, stats, tasks, trust,
     unanswered, unread, usage, waiver, workspace_project,
     natsfiles,
@@ -5328,6 +5328,7 @@ async def _permission_request(params: dict[str, Any]) -> None:
     rid = str(params.get("request_id", ""))
     tool = str(params.get("tool_name", ""))
     permission.note("request received", rid, tool)  # RT-6.13 step 6: the relay log
+    promptorigin.relayed(tool)  # step 5: whose it is, the hook says
     _relay.drop(rid)
     try:
         client = _get_client()
@@ -5732,14 +5733,33 @@ async def _push_intercept(item: dict[str, Any]) -> bool:
 
 
 async def permissions_obsolete(client: ChatPort) -> None:
-    """The turn ended (RT-6.13 step 5; hookapi.presence, idle or listening):
-    no prompt can still be open, the terminal answered each one left. The bridge writes
-    the line under each (RT-6.13 step 7) and a late `yes <id>` gets the unknown-id reply."""
-    for rid, pending in _relay.take_all().items():
-        permission.note("closed at turn end", rid, pending.tool, "answered in the terminal")
+    """The turn ended (RT-6.13 step 5; hookapi.presence, idle or listening): the terminal answered
+    every prompt of the main conversation. A background subagent may wait on at its own, so all
+    close only when the turn's report names none; without a report in doubt. The bridge writes the
+    line under each (RT-6.13 step 7) and a late `yes <id>` gets the unknown-id reply."""
+    ended = _relay.take_all() if background.subagents() == 0 else _relay.take_left()
+    await _close_answered(client, ended, "closed at turn end")
+
+
+def permissions_left(client: ChatPort, prompt_at: float) -> None:
+    """The person sent a new prompt (RT-6.13 step 5, #1680; hookapi.presence, working): the prompts the
+    turn before left open are over, also when it was interrupted and no Stop hook ran. They are closed at
+    once; the lines under them go out in the background, since the person's prompt waits for this answer."""
+    if left := _relay.take_left(prompt_at):
+        _in_background(_close_answered(client, left, "closed at next prompt"))
+
+
+async def _close_answered(client: ChatPort, taken: dict[str, permission.Pending], step: str) -> None:
+    """The log's and the DM's line for prompts just taken out of the open ones. Allows nothing."""
+    for rid, pending in taken.items():
+        reason, line, outcome = "answered in the terminal", "Answered in the terminal", permission.TERMINAL
+        if pending.crowded_out:
+            reason, line = "too many that may wait", "Closed here, more recent ones are open. If it still waits, answer in the terminal"
+            outcome = permission.LAPSED  # nobody has answered it that this host knows of
+        permission.note(step, rid, pending.tool, reason)
         if (port := compose.nats_port_of(client)) is not None:
-            await _closing_line(port, rid, pending, f"{a2a.symbol(Mark.DESKTOP)} Answered in the terminal · "
-                                                    f"`{rid}`: this prompt is closed.", permission.TERMINAL)
+            await _closing_line(port, rid, pending, f"{a2a.symbol(Mark.DESKTOP)} {line} · "
+                                                    f"`{rid}`: this prompt is closed.", outcome)
 
 
 async def serve(read_stream: Any, write_stream: Any) -> None:
