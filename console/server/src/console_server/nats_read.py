@@ -27,7 +27,7 @@ the refresh token of the operator's ordinary Keycloak session and connects
 again with the same key: the consumers keep their position. A credential
 capped at the login's window is renewed at its ``exp`` instead (``_renew_after``). The new
 connection subscribes while the old one still stands, then the old one
-closes; a delivery seen on both is dropped the second time, so no repeat
+is drained (``early.retire``) and closes; a delivery seen on both is dropped the second time, so no repeat
 reads as a consumer made anew. A refresh the realm refuses, a refreshed
 token without the operators' group or of another ``sub``, ends the
 session. A connect the login service refuses (not an operator, unknown to
@@ -714,6 +714,7 @@ class Conn(Protocol):
     async def subscribe(self, subject: str, *args: Any, **kwargs: Any) -> Any: ...
     async def publish(self, subject: str, payload: bytes = b"", *args: Any, **kwargs: Any) -> None: ...
     async def flush(self, *args: Any, **kwargs: Any) -> None: ...
+    async def drain(self) -> None: ...
     async def close(self) -> None: ...
 
     @property
