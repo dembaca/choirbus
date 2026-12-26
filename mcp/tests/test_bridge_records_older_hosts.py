@@ -206,12 +206,23 @@ PROVEN = {
         # the bridge apply too; the rule is unchanged and no reader of a bridge record changed: the tags pass again;
         # merged with #1615 above (dev at 639c9a72b), the digest recomputed: the tags pass again
         # merged with #1659 and #1538 above (PR #1541 at 2a135b53e), the digest recomputed: the tags pass again
+        # #1420 (0.133.0): NatsBus notes when `synced` turned True (`synced_for`), which this walk reaches;
+        # no reader of a bridge record changed: the tags pass again
+        # #1419: NatsBus gained `outage` (reached the same way), no reader's behaviour: the tags pass.
         # #1401 (0.133.0, RT-6.38 step 2): natsbus judges the presence consumer's delivery numbers
         # (`_presence_order`, `_presence_gap`, PRESENCE_GAP_SEC) and waits longer for the sync before
         # it announces (MEMBER_SYNC_WAIT_SEC), which this walk reaches; no reader of a bridge record
         # changed: the tags pass again
         # merged with #1482 (fix/1416-crown-since at bdb46a83e) above, the digest recomputed: the tags pass again
         # merged with #1626 (fix/early-presence-twice at 42c9358f8) above, the digest recomputed: the tags pass again
+        # #1692: card_block's former body is card_flat (the record's); card_block, which keeps code blocks, is new
+        # beside it, both reached through natsbus; no reader of a bridge record changed: the tags pass
+        # merged with a00c3a8b9 (#1697, through #1691) above, the digest recomputed: the tags pass again
+        # 0.133.0 (RT-6.13 step 7): NatsBus sends its own presence with the header `Cb-Send`, keeps the stamp
+        # of its echo and says the server's time from it (`server_clock`, `_sending`, `_note_echo`; an echo that took
+        # more than ECHO_MAX_SEC says nothing), which this walk reaches; no body and no reader of a bridge record changed: the tags pass again
+        # merged with #1600 (at 46adfd6c2, dev 30ca3a4a9 in it) above, the digest recomputed: the tags pass again
+        # merged with #1697 (283160c09, through #1691) above, the digest recomputed: the tags pass again
         # merged with #1494 above (#1665 at 5f5d3ab14 into #1546), the digest recomputed: the tags pass again
         # #1674 (0.133.0): ownerkeys dates its reports for `bus_info` and drops one whose key is gone, which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
@@ -233,7 +244,14 @@ PROVEN = {
         # (`_checked_now`, `record_checked`), which this walk reaches through the presence; no reader of a bridge
         # record changed: the tags pass again
         # merged with #1531 (at 1472c127d) and dev 5479b2cd9 above, the digest recomputed: the tags pass again
-        "487994f3e9163976b7c6c3aff592b9eda3a5c5c00a6314fad2c8e82890ee7581",
+        # #1573 (0.133.0): natsbus reads a crown claim's withdrawal (`_on_withdrawal`), no reader of a bridge record changed: the tags pass again
+        # merged with #1641 (0ae8f37b4) above, the digest recomputed: the tags pass again
+        # #1419: NatsBus gained `outage` (reached the same way), no reader's behaviour: the tags pass.
+        # merged with #1576 (7d3b87dd6) above, the digest recomputed: the tags pass again
+        # merged with #1420 (#1489) on #1488 at 466c45eb4, the digest recomputed: the tags pass again
+        # merged dev-to-be (#1552 at 22ebda8ad) into #1539 above, the digest recomputed: the tags pass again
+        # the prompts chain merged with dev-to-be (1ce999b80) above, the digest recomputed: the tags pass again
+        "1f00b1c0e6d5608acbde6dd272cf0e35690082fda46234c406b15eada3f01d19",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

@@ -106,6 +106,7 @@ def _keys(anchor: str = ME, *, empty: bool = False, **kw: Any) -> tuple[str, byt
 async def start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Callable[[], Process]]:
     make_host(tmp_path, monkeypatch)
     monkeypatch.setattr(nats_port, "CHANNEL_RECORD_WAIT_SEC", 0.05)
+    monkeypatch.setattr(nats_port, "SENDER_WAIT_SEC", 0.05)  # #1420: here the records often never come
     monkeypatch.setattr(foreigngate, "RETRY_SEC", 0.05)
     monkeypatch.setattr(foreigngate, "SWEEP_WAIT_SEC", 0.01)
     login, running = FakeLogin(), []
