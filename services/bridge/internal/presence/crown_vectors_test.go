@@ -67,9 +67,10 @@ type renewalVector struct {
 func epoch(s float64) time.Time { return time.Unix(0, 0).Add(secs(s)) }
 
 // replayVector feeds a vector's claims and renewals to c and marks each
-// claimant fresh in snap at now.
-func replayVector(t *testing.T, c *Claims, snap *Snapshot, now time.Time, v renewalVector) {
+// claimant fresh in snap at the vector's now.
+func replayVector(t *testing.T, c *Claims, snap *Snapshot, v renewalVector) {
 	t.Helper()
+	now := epoch(v.Now)
 	for i, ev := range v.Events {
 		msg := map[string]any{"v": 1}
 		if ev.Since != nil {
@@ -103,7 +104,7 @@ func TestTheRenewalVectorsOrderAsOnTheMCPServer(t *testing.T) {
 			c.Begin()
 			c.Commit()
 			snap := New()
-			replayVector(t, c, snap, now, v)
+			replayVector(t, c, snap, v)
 			c.Seed(now)
 			var got []string
 			for _, k := range c.Qualified("home", snap, CrownWindow, nil) {
