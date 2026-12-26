@@ -194,7 +194,9 @@ PROVEN = {
         # this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1659 (0.133.0): natsbus gained STOP_SEND_WAIT_SEC and STOP_BYE_FLUSH_SEC (NatsBus.stop's bye),
         # module names this walk reaches; no reader of a bridge record changed: the tags pass again
-        "ac4dfffb4c9cb0735baf280642db6278948275bf1ff18073e66e91490ca7be96",
+        # #1538 (0.133.0): ownerkeys never drops the owner's key list record and remembers whose it dropped, which
+        # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again
+        "0d158d0f74287eddd103e973886c1d8baf25ac1ed308264be0ed94a555ae9142",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
