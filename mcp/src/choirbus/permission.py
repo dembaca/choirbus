@@ -18,9 +18,12 @@ A verdict counts only from a trusted human (server-verified author, RT-6.8):
 `yes <id>` / `no <id>`, or 👍/👎 on the prompt post. On a host that pins keys only the
 no counts there, a yes needs the terminal (ADR-022, step 10).
 
-Claude Code says nothing when the terminal answers first. An open dialog lets
-no turn end, so the turn's end (the Stop hook's presence idle or listening)
-closes every prompt still open, with a note in the DM.
+Claude Code says nothing when the terminal answers first. An open dialog of the
+main conversation lets no turn end, so the turn's end (the Stop hook's presence
+idle or listening) closes its prompts, with a note in the DM; those of a
+subagent, which may wait on in the background, only when none runs any more. A
+turn the person interrupts runs no Stop hook: their next prompt closes what the
+main conversation left (step 5).
 
 Each step leaves one JSON line in the relay log (`note`), so a prompt that got
 no DM can be told from one Claude Code never sent.
@@ -42,6 +45,7 @@ import contextlib
 import fnmatch
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -52,7 +56,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeVar
 from urllib.parse import unquote, urlsplit
 
-from . import a2a, asks, attach, config, owners, secret_scan, session_file, stats
+from . import a2a, asks, attach, config, owners, promptorigin, secret_scan, session_file, stats
 from .model import Answer, Mark
 
 if TYPE_CHECKING:
@@ -73,6 +77,9 @@ REPLY = re.compile(r"^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$", re.I)
 # A verdict counts as long as a yes on an ask (RT-6.11); and Claude Code says
 # nothing when the terminal answered first: forget then.
 MAX_AGE_SEC = float(asks.APPROVAL_SEC)
+# Prompts that may still wait, a subagent's or one in doubt, stay open past a turn: the newest ones only.
+# Those answered at the terminal look open too, and the bridge takes no 17th of an agent (RT-6.13 step 5).
+MAYBE_WAITING_MAX = 4
 # A post holds 16383 characters; Claude Code caps each field at 3,500.
 PREVIEW_CHARS = 12000
 CUT = " ⋯ cut"
@@ -679,6 +686,7 @@ class Pending:
     asked: asyncio.Event = field(default_factory=asyncio.Event)  # the request is over, answered or not
     again: tuple[str, str] | None = None  # a closing line (text, outcome) to send once more after it
     checking: asyncio.Lock = field(default_factory=asyncio.Lock)  # one signature at a time
+    crowded_out: bool = False  # closed by MAYBE_WAITING_MAX alone: it may still wait at the terminal
 
     def went_out(self) -> None:
         self.out = True
@@ -743,8 +751,22 @@ class Relay:
             if request_id in ("", rid) and pending.awaited_by(sender):
                 await pending.asked.wait()
 
+    def take_left(self, before: float = math.inf) -> dict[str, Pending]:
+        """The prompts of the main conversation asked before the person's new prompt, or all of its own at
+        the turn's end, now closed (RT-6.13 step 5): it waits at none of them any more. Of those that are
+        not surely its own (promptorigin.of_main) the newest MAYBE_WAITING_MAX stay."""
+        self._expire()
+        old = {r: p for r, p in self.pending.items() if p.at < before}
+        maybe = sorted((r for r, p in old.items() if not promptorigin.of_main(p.tool, p.at)), key=lambda r: old[r].at)
+        for rid in maybe[:-MAYBE_WAITING_MAX]:
+            old[rid].crowded_out = True
+        taken = {r: p for r, p in old.items() if r not in maybe[-MAYBE_WAITING_MAX:]}
+        for rid in taken:
+            del self.pending[rid]
+        return taken
+
     def take_all(self) -> dict[str, Pending]:
-        """Every open prompt, now closed: the turn ended (RT-6.13 step 5)."""
+        """Every open prompt, now closed: the turn ended and no subagent runs (RT-6.13 step 5)."""
         self._expire()
         taken, self.pending = self.pending, {}
         self.lapsed.clear()

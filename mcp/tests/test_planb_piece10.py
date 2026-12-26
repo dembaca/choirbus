@@ -28,6 +28,7 @@ from test_planb_piece6 import _att
 from test_planb_piece7 import Carrier, _world
 
 from choirbus import (
+    background,
     channel,
     compose,
     lease,
@@ -473,6 +474,7 @@ async def test_on_a_yes_read_on_mattermost_never_answers_a_prompt_the_bridge_dme
 async def test_on_the_turns_end_closes_the_prompt_through_the_bridge(world: World) -> None:
     """RT-6.13 step 5 with piece 10: the line goes to the bridge, Mattermost is not called."""
     await _prompted(world)
+    background.record((0, 0))  # the Stop hook: no subagent runs on
     await server.permissions_obsolete(world.port)
     (note,) = world.ops("note")
     assert note["close"] is True and "Answered in the terminal" in note["text"]
@@ -645,6 +647,7 @@ async def test_the_relay_over_nats_leaves_one_line_per_step_in_the_real_log(real
     await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="hello"))
     await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="Yes abcde"))
     await server._permission_request(secret | {"request_id": "klmno"})
+    background.record((0, 0))
     await server.permissions_obsolete(w.port)  # closed at turn end
     write = {"request_id": "pqrst", "tool_name": "Write", "description": "DESCRIPTION-TEXT",
              "input_preview": '{"file_path": "/r/.env", "content": "PW=x"}'}
