@@ -222,7 +222,9 @@ PROVEN = {
         # merged with the crown chain (#1539 at 036069782) and dev (356d8e4e7) into #1553, the rule of #1707 taken
         # over (no answer read back for a held foreign request's ask; no reader of a bridge record changed), the
         # digest recomputed: the tags pass again
-        "d0c19cf257d0213de51f506593f2f6b35faab36ec57b097fefc4ef0e2f2108a4",
+        # kg43's review of #1553 (a held post handed on lets the people mark pass; Backlog.answered gone), which
+        # this walk reaches; no reader of a bridge record changed: the tags pass again
+        "cb5b89655ddd6896c8528208d892079fdf803d72c020df8abd8fe2dfaa2d067d",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
