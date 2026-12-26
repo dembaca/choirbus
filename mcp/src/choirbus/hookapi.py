@@ -61,7 +61,8 @@ instead, served next to the WebSocket inbox in the server's event loop:
                             decision, words and listen window for a turn plugin (RT-6.20)
     GET  /v1/wake           {wake, reason: dm|stall|reaction|addressed|digest|'', count, text}
                             (?since=MS&until=S): the listener's decision inside the
-                            listen window (RT-6.20); ?wait=S (at most MAX_WAIT_SEC,
+                            listen window (RT-6.20), the inbox opened for it (RT-6.2
+                            step 4); ?wait=S (at most MAX_WAIT_SEC,
                             until optional): a long poll held until that decision
                             wakes or S passed, reason "replaced" when a newer one
                             took over (ADR-009 phase 1, RT-6.17 step 7)
@@ -1089,24 +1090,31 @@ queued: Callable[[], list[unread.Pending]] = _no_edits
 # It wakes, but is no unread message: neither /v1/pending nor the turn end counts it.
 back_waits: Callable[[], bool] = lambda: False  # noqa: E731
 
-# Set by server.py: opens the inbox's WebSocket if it is not open, so a post
-# rings a waiting long poll (ADR-009 phase 2, RT-6.17 step 7). Called before a
-# check of a long poll, never raises into it.
-connect: Callable[[], Awaitable[None]] | None = None
+
+# A wake check without ?wait= joins the inbox's connect for this long: the shell's request
+# gives up after CB_BUS_MAX_TIME (3 s). The connect goes on by itself.
+CONNECT_WAIT_SEC = 1.0
+
+# Set by server.py: opens the inbox if it is not open and waits for that at most the seconds
+# given (None: until it is through), so a DM and what came before the listener started are
+# queued for the check (RT-6.2 step 4) and a post rings a waiting long poll (ADR-009 phase 2,
+# RT-6.17 step 7). Called by a wake check: the listener's after its gates, a long poll's before
+# each check. Never raises into it; a failed connect stays for the agent's next wait_for_events.
+connect: Callable[[float | None], Awaitable[None]] | None = None
 
 
-async def _inbox_open() -> None:
-    """The inbox connected for a long poll, as far as it can be: the poll
-    still looks without it (the check every RECHECK_SEC finds what the socket
-    would have rung)."""
+async def _inbox_open(wait: float | None = None) -> None:
+    """The inbox connected for a wake check (waited for at most `wait` s), as far as it can
+    be: the check still looks without it (the listener's next poll, a long poll's check every
+    RECHECK_SEC, finds what the inbox has queued by then)."""
     if connect is None:
         return
     try:
-        await connect()
+        await connect(wait)
     except asyncio.CancelledError:
         raise
-    except Exception as exc:  # noqa: BLE001 — no bus yet, no token, Mattermost down: the check goes on
-        log.info("wake long poll: inbox not connected: %s", exc)
+    except Exception as exc:  # noqa: BLE001 — no bus yet, no token, the bus down: the check goes on
+        log.info("wake check: inbox not connected: %s", exc)
 
 
 async def counted(client: ChatPort) -> list[unread.Pending]:
@@ -1713,11 +1721,16 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
     (RT-6.19)? Only inside the listen window ending at ?until=S and while its
     gates hold (RT-6.2 step 3). Only looks: the agent collects with
     wait_for_events, which marks read. The long poll (?wait=S) asks it again
-    whenever the inbox queues something (HookAPI._long_poll, RT-6.17 step 7)."""
+    whenever the inbox queues something (HookAPI._long_poll, RT-6.17 step 7).
+    Past its gates a check without ?wait= opens the inbox first (#1639), waiting at
+    most CONNECT_WAIT_SEC: a DM, and a mention older than `since`, are only in its
+    queue. A session past its window or one that left the bus opens nothing."""
     since, until = _wake_query(query)
     _, message, _ = await _last(client, query, body)
     if (until is not None and until <= time.time()) or not _listens(client, await _uid(client), message):
         return 200, turnend.no_wake()
+    if "wait" not in query:  # a long poll opened it before this check (_wake_check); wait=0 opens nothing
+        await _inbox_open(CONNECT_WAIT_SEC)
     count = sum(r.waiting for r in await counted(client)) + _home_waits()
     waits = 1 if stall.waiting() else 0  # a stall event for the coordinator (RT-6.19)
     ctx_waits = 1 if ctxhandover.waiting() else 0  # the holder's context reminder (RT-6.6 step 16)
