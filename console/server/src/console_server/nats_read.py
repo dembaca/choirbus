@@ -1230,10 +1230,14 @@ class PersonReader(_Publisher):
     def _give_up(self, nc: Conn) -> None:
         """The connection in use given up is a lost one: ``_hold`` ends and ``_loop`` connects again, at a
         ``reading.Pace``. Not left to nats-py's callback: its close may hang on a line that takes nothing."""
-        if self._nc is nc and self._ended is not None and not self._ended.done():
+        if self._nc is nc:
+            self._end_hold()
+        super()._give_up(nc)
+
+    def _end_hold(self) -> None:
+        if self._ended is not None and not self._ended.done():
             self._pace.given_up()
             self._ended.set_result(None)
-        super()._give_up(nc)
 
     def _capped(self) -> bool:
         """The last record's credential ends with its answer right and was cut short of a
