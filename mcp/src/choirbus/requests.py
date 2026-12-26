@@ -26,9 +26,10 @@ import re
 import secrets
 import time
 from dataclasses import dataclass
+from collections.abc import Callable
 from typing import Any, Mapping
 
-from .natsbus import MAX_BODY, NatsBus, NatsBusError
+from .natsbus import MAX_BODY, NatsBus, NatsBusError, _nothing
 
 REQUEST_SEC = 5.0  # how long a request waits for the bridge's answer, in all
 HISTORY_SEC = 35.0  # a history read may take the bridge up to 30 s: give it headroom
@@ -52,13 +53,18 @@ class RequestError(NatsBusError):
     ``code`` is the answer's machine-readable case when it carried one (the bridge's
     ``code`` field, e.g. ``not_this_channel``), else empty: a caller that must tell one
     refusal from another matches the code, never the text, which a reword would break
-    (RT-6.42 step 11)."""
+    (RT-6.42 step 11).
+
+    ``refused`` is True only when the bridge itself answered with an error; after any other
+    failure it may have done what was asked."""
 
     code: str
+    refused: bool
 
-    def __init__(self, message: str, *, code: str = "") -> None:
+    def __init__(self, message: str, *, code: str = "", refused: bool = False) -> None:
         super().__init__(message)
         self.code = code
+        self.refused = refused
 
 
 def default_timeout(kind: str) -> float:
@@ -101,7 +107,7 @@ def _decode_answer(body: bytes | bytearray, request: str, kind: str) -> dict[str
         code = answer.get("code")
         if not isinstance(code, str) or not _CODE.fullmatch(code):
             code = ""
-        raise RequestError(str(error)[:200], code=code)
+        raise RequestError(str(error)[:200], code=code, refused=True)
     return answer
 
 
@@ -148,10 +154,30 @@ async def _collect(answers: asyncio.Queue[Any], asked: _Asked) -> list[Any]:
             raise RequestError(f"the bridge's {asked.kind} answer has more than {MAX_PARTS} parts")
 
 
+def _utf8(text: str) -> bytes:
+    """`text` as UTF-8, which has no form for half of a surrogate pair: two halves side by side become
+    their character and a lone one U+FFFD, as the bridge read both while they went out as escapes."""
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError:
+        return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace").encode("utf-8")
+
+
+def _encoded(request_id: str, kind: str, payload: Mapping[str, Any] | None) -> bytes:
+    """The request's bytes: JSON in UTF-8, characters outside ASCII as they are. As escapes they took up to
+    three times the room, and a long permission prompt passed the bridge's bound."""
+    return _utf8(json.dumps({"v": 1, "request": request_id, "kind": kind, "payload": dict(payload or {})},
+                            separators=(",", ":"), ensure_ascii=False))
+
+
+def fits(kind: str, payload: Mapping[str, Any] | None) -> bool:
+    """Whether a request with this payload is within the bytes its kind may have."""
+    return len(_encoded("0" * _REQUEST_ID, kind, payload)) <= _body_max(kind)
+
+
 def _body(request_id: str, kind: str, payload: Mapping[str, Any] | None) -> bytes:
     """The request as it goes out; ``ValueError`` when it is larger than its kind may be."""
-    body = json.dumps({"v": 1, "request": request_id, "kind": kind,
-                       "payload": dict(payload or {})}, separators=(",", ":")).encode()
+    body = _encoded(request_id, kind, payload)
     if len(body) > _body_max(kind):
         raise ValueError(f"the {kind} request's body is larger than its kind may be")
     return body
@@ -173,7 +199,7 @@ async def _unsubscribe(sub: Any) -> None:
 
 async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = None, *,
                   timeout: float | None = None, prefix: str | None = None,
-                  most: int | None = None) -> dict[str, Any]:
+                  most: int | None = None, written: Callable[[], None] = _nothing) -> dict[str, Any]:
     """Ask the bridge for one ``kind`` and collect its answer (``default_timeout``:
     ``HISTORY_SEC`` for a history read, ``REQUEST_SEC`` for the other kinds).
 
@@ -185,6 +211,8 @@ async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = N
     stream that never ends (no ``last`` before the deadline) are errors, as is a
     bridge that answers with an ``error``. ``most`` is the bytes its parts may add up to
     when a request needs more than its kind's (``default_total``): a document's does.
+    ``written`` is called once the request is on the connection: whatever fails before it,
+    the bridge does not have the request.
 
     Raises ``RequestError`` when the bus is not connected, when nothing answers within
     ``timeout``, when the bridge answers with an error (the scaffold answers "not
@@ -208,7 +236,7 @@ async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = N
     sub = await nc.subscribe(answer_subject, cb=on_answer)
     try:
         await nc.flush()  # subscribed before the request goes out
-        await bus._publish(subject, body)  # noqa: SLF001 - same path as a post, same rights check
+        await bus._publish(subject, body, written)  # noqa: SLF001 - same path as a post, same rights check
         parts = await _collect(answers, _Asked(request_id, kind, timeout, most or default_total(kind)))
         return parts[0] if len(parts) == 1 else {"parts": parts}
     finally:

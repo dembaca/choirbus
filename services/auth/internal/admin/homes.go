@@ -319,6 +319,8 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 	out := map[string]any{"owned": owned, "offered": offered, "member": member, "names": names,
 		"limit": h.cfg.HomesPerPerson, "held": h.homesHeld(chs, id.Subject),
 		"retired_term_sec": int64(h.cfg.HomesRetiredTerm / time.Second)}
+	// for the owner alone, so from the owned records only
+	h.addMemberAnchors(r.Context(), out, owned)
 	if err := h.addChatPeople(r.Context(), out, id.Subject, owned, memberChannels(chs, member)); err != nil {
 		h.storeError(w, err)
 		return
@@ -332,6 +334,38 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 		out["anchor"] = anchor
 	}
 	reply(w, http.StatusOK, out)
+}
+
+// addMemberAnchors puts `member_anchors` into the list's answer: the `sub` of every member of the
+// caller's owned homes to that person's anchor as the identity record holds it (anchorRaw, a dot
+// kept), the form a host reads a person's `<bus>.hu.<home>.<anchor>` post as and names them by
+// (#1495, ADR-045 point 5, RT-6.50 step 4). The caller passes owned homes only. A member the
+// directory holds no anchor for, or whose identity cannot be read now, is left out: the page then
+// cannot confirm that person, and the rest of the list is still the caller's. Left out while it
+// would be empty.
+func (h *handler) addMemberAnchors(ctx context.Context, out map[string]any, owned []directory.Channel) {
+	anchors := map[string]string{}
+	for _, sub := range liveMembers(owned) {
+		if anchor, err := h.anchorRaw(ctx, sub); err == nil && anchor != "" {
+			anchors[sub] = anchor
+		}
+	}
+	if len(anchors) > 0 {
+		out["member_anchors"] = anchors
+	}
+}
+
+// liveMembers are the members of the homes that are not retired (a retired home has no posts),
+// each once.
+func liveMembers(chs []directory.Channel) []string {
+	var subs []string
+	for _, c := range chs {
+		if c.Retired == nil {
+			subs = append(subs, c.Members...)
+		}
+	}
+	slices.Sort(subs)
+	return slices.Compact(subs)
 }
 
 // appendMember adds the row of a home the caller belongs to, directly or through the groups, and
@@ -406,13 +440,19 @@ type myAgentRow struct {
 	// read, not fresh or unreadable: "not known", never "no".
 	Follows *bool `json:"follows,omitempty"`
 	Pinned  *bool `json:"pinned,omitempty"`
+	// The level of signed approvals in the agent's home by the same presence (RT-6.52 step 13, since
+	// 0.132.0); left out too for a host without pins, an older one and a malformed statement.
+	Approvals *directory.AgentApprovals `json:"approvals,omitempty"`
+	// The number of the person's foreign-requests record in force at the agent's host, by the same
+	// presence (RT-6.52 step 13, since 0.132.0; #1495); left out too for none and a malformed statement.
+	ForeignRequests *directory.AgentForeignRequests `json:"foreign_requests,omitempty"`
 }
 
 // flagsWait bounds the presence reads of one `GET /v1/my-agents`: the list never waits longer
 // for what is a label.
 const flagsWait = 2 * time.Second
 
-// withFlags adds the follow flags of each row's presence (RT-6.54 step 8). A read that fails
+// withFlags adds what each row's presence states (RT-6.54 step 8, RT-6.52 step 13). A read that fails
 // costs that row's flags (and, once the time is up, the remaining rows'), never the list.
 func (h *handler) withFlags(ctx context.Context, anchor string, rows []myAgentRow) {
 	if h.cfg.Presence == nil || len(rows) == 0 {
@@ -421,7 +461,7 @@ func (h *handler) withFlags(ctx context.Context, anchor string, rows []myAgentRo
 	ctx, cancel := context.WithTimeout(ctx, flagsWait)
 	defer cancel()
 	for i := range rows {
-		follows, pinned, ok, err := h.cfg.Presence.TrustFlags(ctx, anchor, rows[i].Name)
+		said, ok, err := h.cfg.Presence.TrustFlags(ctx, anchor, rows[i].Name)
 		if err != nil {
 			h.cfg.Log.Warn("my agents: a presence was not read", "reason", err.Error())
 			if ctx.Err() != nil {
@@ -430,7 +470,8 @@ func (h *handler) withFlags(ctx context.Context, anchor string, rows []myAgentRo
 			continue
 		}
 		if ok {
-			rows[i].Follows, rows[i].Pinned = &follows, &pinned
+			rows[i].Follows, rows[i].Pinned, rows[i].Approvals = &said.Follows, &said.Pinned, said.Approvals
+			rows[i].ForeignRequests = said.ForeignRequests
 		}
 	}
 }

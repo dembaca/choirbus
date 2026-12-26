@@ -31,14 +31,15 @@ from collections import deque
 import httpx
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, TypeVar
 from urllib.parse import quote, urlsplit
 
+from choirbus import approvallevel, ids, signedobj
 from choirbus.natsbus import NO_OWNER, OpenAsk
 from choirbus.served import Refused
 
 from . import (answers, askcards, auth, early, keys, prompts, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, pin,
-               served, stats_view, telemetry, trustsend)
+               served, stats_view, telemetry, trustsend, verdicts)
 from .metrics_service import MetricsService
 from .auth import Endpoints
 from .fleet import Fleet
@@ -81,7 +82,10 @@ HOMES_ACT_PATH = "/v1/homes/act"
 KEYS_PATH = "/v1/keys"                # a person's own passkeys (RT-6.55 step 4)
 KEYS_ACT_PATH = "/v1/keys/act"
 POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/notices/confirm-all", "/v1/asks/answer", HOMES_ACT_PATH,
-              KEYS_ACT_PATH, trustsend.PATH, joinpending.PATH)
+              KEYS_ACT_PATH, trustsend.PATH, joinpending.PATH, verdicts.PATH)
+T = TypeVar("T")
+# a refusal's status before the publish, else 409
+_REFUSAL_STATUS = {"unknown": 404, "expired": 410, "unavailable": 503}
 ANSWER_PATH = "/v1/asks/answer"
 DIRECTORY_EVERY_SEC = 60.0          # a send-only person: the login service is asked for their anchor and homes this seldom
 HOMES_ACT_BURST = 10                # acts per person within the window (the login
@@ -135,6 +139,45 @@ def _follow_fields(row: Mapping[str, object]) -> dict[str, bool]:
     if isinstance(follows, bool) and isinstance(pinned, bool):
         return {"follows": follows, "pinned": pinned}
     return {}
+
+
+def _approvals_field(row: Mapping[str, object]) -> dict[str, dict[str, object]]:
+    """A `my-agents` row's `approvals` (RT-6.52 step 13), the level of signed approvals the agent's
+    presence states: whole and of the login service's form, else nothing; only `asks` costs no more
+    than itself, since the level and the number protect a page that is behind. A key it does not know
+    is left out. The agent's own word, for display only."""
+    said = row.get("approvals")
+    if not isinstance(said, dict) or said.get("level") not in signedobj.APPROVAL_LEVELS:
+        return {}
+    numbers = {key: said[key] for key in ("until", "iat") if key in said}
+    if not all(map(_is_number, numbers.values())):
+        return {}
+    # a record in force has an end and a number; without one the level is `all`
+    whole = "iat" in numbers if "until" in numbers else said["level"] == "all"
+    return {"approvals": {"level": said["level"], **numbers, **_waived_asks(said.get("asks"))}} if whole else {}
+
+
+def _foreign_requests_field(row: Mapping[str, object]) -> dict[str, dict[str, object]]:
+    """A `my-agents` row's `foreign_requests` (RT-6.52 step 13, #1495), the number of the record in force at the
+    agent's host: only `iat`, of a signed object's form, else nothing. The agent's own word."""
+    said = row.get("foreign_requests")
+    if not isinstance(said, dict) or not _is_number(said.get("iat")):
+        return {}
+    return {"foreign_requests": {"iat": said["iat"]}}
+
+
+def _waived_asks(said: object) -> dict[str, object]:
+    """`approvals.asks`, the open asks for which an unsigned approval is enough: at most ASKS_MAX ids of a
+    post on the bus, none twice, else none of them."""
+    if not isinstance(said, list) or not 0 < len(said) <= approvallevel.ASKS_MAX:
+        return {}
+    whole = all(isinstance(i, str) and ids.NATS_POST.fullmatch(i) for i in said) and len(set(said)) == len(said)
+    return {"asks": said} if whole else {}
+
+
+def _is_number(n: object) -> bool:
+    """A whole number as a signed object holds it, no boolean."""
+    return type(n) is int and 1 <= n <= signedobj.INT_MAX
 
 
 def _anchor_field(view: View) -> dict[str, str]:
@@ -202,12 +245,14 @@ class Console:
                                       Awaitable[httpd.Response]]] = {
             "/v1/notices/confirm": self._confirm_notice,
             "/v1/notices/confirm-all": self._confirm_all_notices, ANSWER_PATH: self._answer,
-            trustsend.PATH: self._trust_send,
+            trustsend.PATH: self._trust_send, verdicts.PATH: self._verdict,
             served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace,
             HOMES_PATH: self._homes_list, HOMES_ACT_PATH: self._homes_act,
             MY_AGENTS_PATH: self._my_agents, KEYS_PATH: self._keys_list, KEYS_ACT_PATH: self._keys_act,
             joinpending.PATH: self._join_pending, joinpending.LIST_PATH: self._join_pending_list}
         self.answer_bounds = answers.Bounds()  # RT-6.43 step 14: per person
+        # #1380: per person and behavior, so a no never waits for a yes
+        self.verdict_bounds = {b: answers.Bounds() for b in verdicts.BEHAVIORS}
         self.early_limits = early.Limits()  # early renewals of all sessions (#1349)
         self.trust_bounds = trustsend.Bounds()  # RT-6.52 step 6: per person
         self.join_pending = joinpending.Entries()  # RT-6.51 step 12: the logins that wait, in memory only
@@ -258,7 +303,8 @@ class Console:
                                  post_limits={trustsend.PATH: trustsend.REQUEST_MAX,
                                               joinpending.PATH: joinpending.REQUEST_MAX,
                                               # an answer with a signed approval (RT-6.56)
-                                              ANSWER_PATH: answers.REQUEST_PROOF_MAX},
+                                              ANSWER_PATH: answers.REQUEST_PROOF_MAX,
+                                              verdicts.PATH: verdicts.ALLOW_MAX},
                                  host=self.settings.listen_host,
                                  port=self.settings.listen_port)
         await self._http.start()
@@ -570,23 +616,108 @@ class Console:
         what was checked before that wait is checked again, and a repeat that was published
         meanwhile is answered with its result. A renewal still to come is 503 `unavailable`,
         try again: no login would help."""
-        state, target = view.answer_check(req)
+        return await self._with_right(view, lambda: view.answer_check(req), lambda _t: req.home,
+                                      lambda: self._repeated(who, req))
+
+    async def _with_right(self, view: View, check: "Callable[[], tuple[str, T | None]]",
+                          home_of: "Callable[[T], str]",
+                          repeated: "Callable[[], Awaitable[answers.Result | None]]"
+                          ) -> "T | httpd.Response":
+        """``check``'s target once the login's credential carries its answer right, or the refusal
+        (``_answerable``): for an ask and for a permission prompt."""
+        state, target = check()
         if target is None:
-            return self._answer_refused(state, {"unknown": 404, "expired": 410}.get(state, 409))
+            return self._answer_refused(state, _REFUSAL_STATUS.get(state, 409))
         if view.answer_right():
             return target
-        if await early.renew_for_answer(view.reader, req.home):
-            repeated = await self._repeated(who, req)
-            if repeated is not None:
-                return httpd.Response.json(repeated.doc, status=repeated.status, headers=API_HEADERS)
-            state, target = view.answer_check(req)
+        home = home_of(target)
+        if await early.renew_for_answer(view.reader, home):
+            first = await repeated()
+            if first is not None:
+                return httpd.Response.json(first.doc, status=first.status, headers=API_HEADERS)
+            state, target = check()
         if target is None:
-            return self._answer_refused(state, {"unknown": 404, "expired": 410}.get(state, 409))
+            return self._answer_refused(state, _REFUSAL_STATUS.get(state, 409))
         if view.answer_right():
             return target
-        if early.renewal_pending(view.reader, req.home):
+        if early.renewal_pending(view.reader, home):
             return self._answer_refused("unavailable", 503)
         return self._answer_refused(*answers.without_right(view, FRESH_LOGIN))
+
+    def _verdict_request(self, raw: bytes) -> verdicts.Request | httpd.Response:
+        """The browser's verdict request, or its refusal: 409 `proof`, 413 or 400."""
+        try:
+            return verdicts.decode_request(raw)
+        except verdicts.Proof:
+            return self._answer_refused("proof", 409)
+        except verdicts.TooBig:
+            return self._answer_refused("body", 413)
+        except verdicts.BadRequest as exc:
+            return self._answer_refused("body", 400, {"why": str(exc)})
+
+    async def _verdict(self, query: dict[str, str],
+                       headers: dict[str, str]) -> httpd.Response:
+        """`POST /v1/prompts/answer` (#1380): the answer of an agent's owner to its permission
+        prompt, published under that person's own NATS credential on `<bus>.ans.<home>.<anchor>`.
+        The checks and states, in their order, are ADR-015's table "the console's route for a
+        permission prompt's answer"; a repeat within a minute is answered right after the login
+        and the shape; the rights and the login are those of `_answer`. The server passes a
+        proof on unread: whether an allow counts is the asking host's check. An allow without a
+        proof publishes nothing. One INFO line names home, agent, request, behavior and anchor;
+        never the proof, the salt, the call or the description."""
+        posted = self._verdict_posted(headers)
+        if isinstance(posted, httpd.Response):
+            return posted
+        who, req = posted
+        bounds = self.verdict_bounds[req.behavior]
+        repeated = await self._repeated(who, req, bounds)
+        if repeated is not None:
+            return httpd.Response.json(repeated.doc, status=repeated.status, headers=API_HEADERS)
+        view = self._view(self._session_token(headers))
+        target = await self._with_right(view, lambda: view.verdict_check(req), lambda t: t.home,
+                                        lambda: self._repeated(who, req, bounds))
+        if isinstance(target, httpd.Response):
+            return target
+        slot = bounds.take(who, target)
+        if slot is None:
+            return self._answer_refused("rate", 429)
+        return await self._send_verdict(view, who, target, bounds, slot)
+
+    def _verdict_posted(self, headers: dict[str, str]
+                        ) -> "tuple[str, verdicts.Request] | httpd.Response":
+        """(who posts, the request) of a verdict POST, or the refusal of the login or the shape."""
+        if not self._same_origin(headers):
+            return self._answer_refused("cross_site", 403)
+        operator = self._answerer(headers)
+        if isinstance(operator, httpd.Response):
+            return operator
+        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return self._answer_refused("media_type", 415)
+        req = self._verdict_request(headers.get(":body", "").encode("latin-1"))
+        if isinstance(req, httpd.Response):
+            return req
+        return operator.sub or operator.username, req
+
+    async def _send_verdict(self, view: View, who: str, req: verdicts.Request,
+                            bounds: answers.Bounds, slot: "asyncio.Future[answers.Result]"
+                            ) -> httpd.Response:
+        """The publish of a checked verdict and what came of it."""
+        try:
+            sent, outcome = await view.answer_prompt(req)
+        except BaseException:
+            bounds.forget(who, req)
+            slot.cancel()
+            raise
+        if sent in ("unavailable", "refused"):
+            return self._answer_not_sent(who, req, slot, sent, view, bounds)
+        log.info("console verdict: home %s agent %s request %s %s by %s: %s", req.home, req.agent,
+                 req.request, req.behavior, view.anchor(), sent)
+        doc: dict[str, Any] = {"state": "refused" if sent == "rejected" else sent}
+        if sent == "confirmed":
+            doc["outcome"] = outcome
+        result = answers.Result(202 if sent == "sent" else 200, doc)
+        slot.set_result(result)
+        return httpd.Response.json(result.doc, status=result.status, headers=API_HEADERS)
 
     def _trust_refused(self, state: str, status: int) -> httpd.Response:
         return httpd.Response.json({"state": state}, status=status, headers=API_HEADERS)
@@ -617,7 +748,7 @@ class Console:
         host reads no other object there, ADR-038). The page's own fetch only (403), a session (401), JSON of at most 16.5 KiB (415, 413,
         400), an envelope of at most 8 KiB (413, nothing published), a Keycloak login of at
         most 10 minutes (403 `login_stale`, with the path of a fresh login: the carrier right
-        lasts that long), twelve sends a minute per person (429). The anchor is the login's
+        lasts that long), sixty sends a minute per person (429). The anchor is the login's
         own record's, never the body's; the console reads no envelope and answers only
         `{"sent": true}`, with no NATS ack: whether the host takes the object is the host's
         word (its `bus_info`). A publish NATS refuses is 403 `login_stale` once the login's window is
@@ -681,9 +812,10 @@ class Console:
             return self._answer_refused("not_operator", 403)
         return operator
 
-    def _answer_not_sent(self, who: str, req: answers.Request,
+    def _answer_not_sent(self, who: str, req: "answers.Request | verdicts.Request",
                          slot: "asyncio.Future[answers.Result]", sent: str,
-                         view: View | None = None) -> httpd.Response:
+                         view: View | None = None,
+                         bounds: answers.Bounds | None = None) -> httpd.Response:
         """Nothing reached the agent: never 202 `sent` (#628). NATS refused the publish: once
         the credential's answer right ended (its own record's `answer_until` passed; no
         fresh-login window since 0.127.0, #1167) 403 `login_stale` with the path of a fresh login;
@@ -694,7 +826,7 @@ class Console:
         connection, a refusal that cannot be told apart, or one while a credential the
         fresh-login window cut is being renewed (#1167, `View.answer_renewing`), or an early
         renewal is still to come (#1349), 503. The next try is no repeat."""
-        self.answer_bounds.forget(who, req)
+        (bounds or self.answer_bounds).forget(who, req)
         if sent == "refused" and _renewing(view, req.home):
             sent = "unavailable"
         stale = view is None or not view.answer_right()
@@ -709,11 +841,12 @@ class Console:
         slot.set_result(answers.Result(503, {"state": sent}))
         return self._answer_refused("unavailable", 503)
 
-    async def _repeated(self, who: str, req: answers.Request) -> answers.Result | None:
+    async def _repeated(self, who: str, req: answers.Bounded,
+                        bounds: answers.Bounds | None = None) -> answers.Result | None:
         """The first try's result for the same answer within a minute; None when there is
         none, also when that first try was cancelled (its request ended without an answer),
         so this one goes on as a new try rather than dropping its connection."""
-        first = self.answer_bounds.repeat(who, req)
+        first = (bounds or self.answer_bounds).repeat(who, req)
         if first is None:
             return None
         try:
@@ -849,9 +982,10 @@ class Console:
         """`GET /v1/my-agents` (RT-6.50 step 10, #927): the person's own agents that hold a
         credential now, as the login service lists them for her token: only name, readable name
         (`alias`, from 0.121.0, left out when it has none or is not of an alias's form), home,
-        last credential and the two follow flags of its presence (RT-6.54 step 8) of each,
-        whatever else the answer holds. The page is open to a person
-        outside the operators group; the filter is the login service's, never a parameter."""
+        last credential and, from its presence, the two follow flags (RT-6.54 step 8) and the
+        level of signed approvals (RT-6.52 step 13) and the number of the foreign-requests record
+        (#1495) of each, whatever else the answer holds. The
+        page is open to a person outside the operators group; the filter is the login service's, never a parameter."""
         got = await self._as_person(headers)
         if isinstance(got, httpd.Response):
             return got
@@ -868,7 +1002,8 @@ class Console:
             rows = doc.get("agents") if isinstance(doc, dict) else None
             doc = {"agents": [
                 {"name": r["name"], "home": r.get("home", ""), "last_login": r.get("last_login", 0),
-                 **_alias_field(r.get("alias")), **_follow_fields(r)}
+                 **_alias_field(r.get("alias")), **_follow_fields(r), **_approvals_field(r),
+                 **_foreign_requests_field(r)}
                 for r in (rows if isinstance(rows, list) else [])
                 if isinstance(r, dict) and isinstance(r.get("name"), str)]}
         return httpd.Response.json(doc, answer.status, API_HEADERS)

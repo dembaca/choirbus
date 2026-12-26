@@ -59,6 +59,7 @@ type fakeStore struct {
 	posts     map[uint64]Post
 	reactions map[string]int // a bit set of senders per post/emoji
 	own       map[string]bool
+	senders   map[string]int // senderBit
 }
 
 func (f *fakeStore) OwnReaction(_ context.Context, home, seq, emoji, sender string) (bool, error) {
@@ -109,11 +110,15 @@ func (f *fakeStore) Reaction(_ context.Context, home, seq, emoji, sender string,
 	return bits.OnesCount(uint(set)), nil
 }
 
+// senderBit gives each sender a bit of its own.
 func (f *fakeStore) senderBit(sender string) int {
-	if sender == "agent-c" {
-		return 1
+	if f.senders == nil {
+		f.senders = map[string]int{}
 	}
-	return 0
+	if _, ok := f.senders[sender]; !ok {
+		f.senders[sender] = len(f.senders)
+	}
+	return f.senders[sender]
 }
 
 func newMirror(t *testing.T) (*Mirror, *fakeSink, *fakeStore) {
@@ -433,16 +438,25 @@ func TestTheOwnBotsCopyNeutralisesTheSenderMark(t *testing.T) {
 
 type fakePostLinks struct {
 	seen, channels []string
+	requests       []string // the held post each session was given, "" for none
 	sessions       int
 }
 
-func (f *fakePostLinks) Session(_ context.Context, channelID string) (func(string) string, func()) {
+func (f *fakePostLinks) Session(_ context.Context, channelID, request string) (_, _ func(string) string, _ func()) {
 	f.sessions++
-	return func(text string) string {
+	f.requests = append(f.requests, request)
+	text := func(text string) string {
 		f.seen = append(f.seen, text)
 		f.channels = append(f.channels, channelID)
 		return strings.ReplaceAll(text, "ID", "[post](/team/pl/ID)")
-	}, func() {}
+	}
+	card := func(s string) string {
+		if s = text(s); request != "" {
+			s = strings.ReplaceAll(s, "`"+request+"`", "[the request](/team/pl/copy)")
+		}
+		return s
+	}
+	return text, card, func() {}
 }
 
 func TestPostIdsAreLinkedInTheBridgeBotsTextAndTheOwnBotsAlike(t *testing.T) {

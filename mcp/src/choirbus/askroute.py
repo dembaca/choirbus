@@ -240,11 +240,12 @@ def decided(need: str, decision: str, answers: list[str],
     all of need without a decision, when it is the question itself. Its other
     sentences beside a decision are the situation, like context: they may tell
     what is merged, released or installed. Behind a bare go-ahead (`bare_go`: "Go ahead
-    as described?") what is described is what the answer releases: the need's other
+    as described?"), also one beside a need that asks nothing, what is described is what the answer releases: the need's other
     sentences and `described`, the context and the recommendation, count too (#1379)."""
     picks = " ".join(answers)
     texts = (decision, asked, picks) if decision.strip() else (need, picks)
-    return (*texts, need, *described) if bare_go(decision, asked or need) else texts
+    question = asked if decision.strip() else asked or need
+    return (*texts, need, *described) if bare_go(decision, question) else texts
 
 
 def classify(declared: str, *texts: str) -> tuple[str, str | None]:

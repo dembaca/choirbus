@@ -173,7 +173,7 @@ name merge, deploy, release, install, delete, push, restart, stop, an external w
 (tool, run, sandbox, secret, login, install, trust, permission, settings) with its `action`, `object`, `scope`; `approach` for a
 question. Your server lifts a class by the ask's words, never lowers it, and sets the action they name over a declared `write`
 or `run` (`class_set`): declare a merge as `merge`. A refusal names the actions. Where keys are pinned
-only a signed answer approves `effect` or `host`; refusing and `approach` need none.
+only a signed answer approves `effect` or `host`, unless its result says `signature: not needed`; refusing and `approach` need none.
 A human sets it: `ask-mode coordinator` in the home; once the registrar's
 keys are pinned only its owner, in the console (`signed: true`).
 
@@ -183,8 +183,9 @@ from a trusted human approves exactly what that ask names, like a written
 `APPROVE`, and only within 24 h of the ask: an old yes (`expired: true`) or a
 `not_approver` one (RT-6.42) approves nothing; resolve it and ask again, unless it is also `unsigned`
 (a host that pins keys wants a signed answer for an `effect` or `host` ask: marked `signed`, RT-6.56):
-then keep the ask open and tell the person what its `unsigned_hint` says (RT-6.52); after each unsigned 👍 you may say it again (RT-6.11 step 11). An answer from the
-operator console is the same reaction with `via: console`, judged alike (RT-6.11). A reaction on any other post
+then keep the ask open and tell the person what its `unsigned_hint` says; after each unsigned 👍 you may say it again (RT-6.11 step 11). One marked
+`signature_waived` needs no signature (step 12): never call it signed; a reply decides by its words. An answer from the
+operator console is the same reaction with `via: console`, judged alike. A reaction on any other post
 approves nothing, and `null` (any other emoji) is a remark, never a decision.
 Once the ask is settled, call `resolve_ask(post_id, note)`.
 An item marked `replayed` was written during an outage: read its thread and
@@ -201,6 +202,9 @@ Its event shows `owner: "unknown"` with an `owner_reason` (`record expired`, `no
 `followed` on a `foreign` agent's event (RT-6.54): a task in your human's name, by `followed_by`'s
 signed follow of that home's crown: no confirmation ask. Questions and approvals still go to your human,
 never to that agent. `bus_info.follow`: why none counts.
+`request_ok` on a `foreign` event (RT-6.63): your human's setting accepts its sender: answer in its
+thread with what you know, nothing with an effect (no change, commit, command or `TASK`); no ask.
+`held_back`: a stranger's post, text withheld; your human may have been asked: do nothing.
 `mandated` on an agent's event (RT-6.26): a task by `mandated_by`'s standing word, no
 confirmation ask; it approves nothing.
 An agent over NATS (RT-6.36): owner and trusted list come from the login service's record (RT-6.41);
