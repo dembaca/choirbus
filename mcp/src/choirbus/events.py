@@ -10,8 +10,8 @@ nothing of the wire: the tools asked for raw=true show the post's own JSON
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Protocol, TypeAlias
+from dataclasses import dataclass, field
+from typing import Any, Protocol, TypeAlias
 
 from .model import Post, Reaction
 
@@ -27,6 +27,8 @@ class PostEvent:
     edited: bool
     # RT-6.42 step 12: read back through the bridge's history after an outage, not live
     replayed: bool = False
+    # RT-6.65: a person's event over NATS, a backlog.Pin the inbox lets go once handed over or dropped
+    mark: Any = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,8 @@ class ReactionEvent:
     # RT-6.56: a console answer whose signed approval this server checked against the pinned keys
     # (approvals.verify). Set only by the port's own check, never read from a message.
     signed: bool = False
+    # RT-6.65: a person's event over NATS, a backlog.Pin the inbox lets go once handed over or dropped
+    mark: Any = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,8 @@ class RemarkEvent:
     post: Post
     channel_id: str
     replayed: bool = False  # read back after a restart, not live
+    # RT-6.65: a backlog.Pin, as of PostEvent.mark
+    mark: Any = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
