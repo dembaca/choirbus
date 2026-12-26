@@ -949,14 +949,15 @@ class WebSocketInbox:
         return asks.is_open(self._bot_user_id, ask) and not asks.is_foreign(self._bot_user_id, ask)
 
     async def _other_reactions(self, r: Reaction) -> list[Reaction]:
-        """The reactions with another emoji the reads show of `r`'s person on its ask; none when they
-        cannot be read: then the withdrawal is told."""
+        """The reactions with another emoji the reads show of `r`'s person on its ask, without that of a signed
+        go that ran out (_read_of_a_notice); none when they cannot be read: then the withdrawal is told."""
         try:
             found = await self.client.reactions(r.post_id)
         except Exception as exc:  # noqa: BLE001 — unsure: the approval is gone
             log.info("the reactions on ask %s were not read: %s", r.post_id, exc)
             return []
-        return [x for x in found if x.user_id == r.user_id and x.emoji_name != r.emoji_name]
+        mine = [x for x in found if x.user_id == r.user_id and x.emoji_name != r.emoji_name]
+        return [x for x in mine if not self._read_of_a_notice(x)]
 
     def _drop_unheard(self, r: Reaction, word: asks.Word) -> bool:
         """RT-6.11 step 3: the person's answer `word` that only waits in the queue goes, as if never given: its
