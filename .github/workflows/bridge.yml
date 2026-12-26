@@ -9,6 +9,10 @@ on:
     paths:
       - 'services/bridge/**'
       - 'tests/vectors/links.json'
+      - 'tests/vectors/permission-prompt.json'
+      - 'tests/vectors/console-answer.json'
+      - 'tests/vectors/crown-handover.json'
+      - 'tests/vectors/mentions.json'
       - '.github/workflows/bridge.yml'
   pull_request:
     # A pull request into `dev` runs only while it carries
@@ -18,6 +22,10 @@ on:
     paths:
       - 'services/bridge/**'
       - 'tests/vectors/links.json'
+      - 'tests/vectors/permission-prompt.json'
+      - 'tests/vectors/console-answer.json'
+      - 'tests/vectors/crown-handover.json'
+      - 'tests/vectors/mentions.json'
       - '.github/workflows/bridge.yml'
   # By hand, to publish the image of main again; the publish job below still
   # refuses any other branch.
