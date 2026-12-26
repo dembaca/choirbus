@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -42,6 +43,30 @@ type Reader struct {
 	StuckAfter time.Duration
 	// PausedEvery is how often a home paused by ADR-016 decision 4 asks again (default 30 s).
 	PausedEvery time.Duration
+	// since is when the post now waiting first failed or was paused, nil with
+	// none; the metrics page reads it from another goroutine.
+	since atomic.Pointer[time.Time]
+}
+
+// MarkUndelivered keeps at as the waiting post's start, unless one is kept: a
+// reader that starts again gets the same unacked post, which is as old as before.
+func (r *Reader) MarkUndelivered(at time.Time) { r.since.CompareAndSwap(nil, &at) }
+
+// Undelivered is when the post this home waits to deliver first failed or was
+// paused; false while none waits.
+func (r *Reader) Undelivered() (time.Time, bool) {
+	if at := r.since.Load(); at != nil {
+		return *at, true
+	}
+	return time.Time{}, false
+}
+
+// delivered ends a post's wait, however it ended: in Mattermost or skipped.
+func (r *Reader) delivered(err error) error {
+	if err == nil {
+		r.since.Store(nil)
+	}
+	return err
 }
 
 // foldTick is how often the reader lists the console answers counted beyond a
@@ -140,17 +165,18 @@ func (r *Reader) retry(ctx context.Context, m *nats.Msg,
 	for {
 		err := r.one(ctx, m, channelID)
 		if err == nil {
-			return nil
+			return r.delivered(nil)
 		}
 		var refused *mirror.Refused
 		if errors.As(err, &refused) {
 			r.Log.Warn("bridge: refused, skipped", "home", r.Home,
 				"subject", m.Subject, "error", err)
-			return r.skipRefused(ctx, m, refused.Status)
+			return r.delivered(r.skipRefused(ctx, m, refused.Status))
 		}
 		if ctx.Err() != nil {
 			return nil
 		}
+		r.MarkUndelivered(since)
 		if errors.Is(err, homes.ErrOpenChannel) {
 			if !r.pause(ctx, &paused, err) {
 				return nil

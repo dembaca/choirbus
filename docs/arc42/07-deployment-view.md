@@ -91,7 +91,8 @@ listener. The slash commands' `POST` routes and their listener are gone since 0.
 | `GET /register/v1/release`, `GET /register/v1/modes/<channel id>`, `/mandates/<channel id>`, `/debug/<channel id>`, `/crowns/<channel id>` | the bridge's main listener (`CB_BRIDGE_LISTEN_ADDR`): its signed records | the hosts, `CB_RECORDS_URL` = `https://<host name>` |
 | every other path | the operator console | browsers and the hosts' `CB_SETTINGS_URL` |
 
-Nothing else comes in from outside: the bridge's `/healthz`, the login service's admin API
+Nothing else comes in from outside: the bridge's `/healthz` and its metrics page (a listener of its own,
+`CB_BRIDGE_METRICS_LISTEN_ADDR`, off unless set, no token, ADR-044), the login service's admin API
 and its health answer stay inside (the admin API from the VPN only), and no route of the
 console lies under `/register/`. Behind the proxy the bridge sees the proxy as every
 client on the main listener: `CB_BRIDGE_TRUSTED_PROXIES` names the proxy's address, so the

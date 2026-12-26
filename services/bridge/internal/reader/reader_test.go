@@ -2,6 +2,7 @@ package reader
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -397,6 +398,11 @@ func TestAPausedHomeWaitsAndIsNeverStuck(t *testing.T) {
 	}
 	mustPublish(t, nc, "bus.ch.home.agent-a", `{"v":1,"kind":"post","text":"waits"}`)
 	time.Sleep(400 * time.Millisecond) // many times StuckAfter
+	// undelivered, so it counts in the age, since its first paused attempt
+	since, waits := r.Undelivered()
+	if !waits || time.Since(since) < 300*time.Millisecond {
+		t.Fatalf("a paused post's age: %v %v", since, waits)
+	}
 	select {
 	case got := <-s.got:
 		t.Fatalf("mirrored into an open channel: %+v", got)
@@ -407,4 +413,78 @@ func TestAPausedHomeWaitsAndIsNeverStuck(t *testing.T) {
 	}
 	open.Store(false)
 	until(t, s, mirror.SenderMark+"**agent-a**\n\nwaits")
+	untilDelivered(t, r)
+}
+
+// untilDelivered waits for the reader to hold no waiting post.
+func untilDelivered(t *testing.T, r *Reader) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, waits := r.Undelivered(); !waits {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the age stays after the delivery")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A stuck post's age runs from its first failed attempt, stays when the reader
+// starts again, and ends when the post goes through.
+func TestAStuckPostHasAnAgeUntilItIsDelivered(t *testing.T) {
+	nc, js := lab(t)
+	kv := operatorBucket(t, nc, js)
+	s := &sink{got: make(chan [3]string, 8), react: make(chan string, 4)}
+	m := &mirror.Mirror{Home: "home", Prefix: "a2a.", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Sink: s, Store: kv, Links: mirror.LinksNone{}, Owners: noOwners{}, Usernames: noOwners{}, Answers: kv}
+	var down atomic.Bool
+	down.Store(true)
+	stuck := make(chan bool, 4)
+	r := &Reader{Home: "home", Deliver: "deliver.bridge.home", Stream: "BUS", Log: m.Log, Mirror: m,
+		Store: kv, Prefix: "bus", PropsPrefix: "a2a.", StuckAfter: 50 * time.Millisecond,
+		Stuck: func(on bool) { stuck <- on }}
+	channel := func(context.Context) (string, error) {
+		if down.Load() {
+			return "", errors.New("mattermost is down")
+		}
+		return "chan", nil
+	}
+	run := func() (context.CancelFunc, chan error) {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		r.Ready = make(chan struct{})
+		go func() { done <- r.Run(ctx, nc, channel) }()
+		select {
+		case <-r.Ready:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the reader did not subscribe")
+		}
+		return cancel, done
+	}
+	if _, waits := r.Undelivered(); waits {
+		t.Fatal("a post waits before any came")
+	}
+	cancel, done := run()
+	mustPublish(t, nc, "bus.ch.home.agent-a", `{"v":1,"kind":"post","text":"stuck"}`)
+	select {
+	case <-stuck:
+	case <-time.After(10 * time.Second):
+		t.Fatal("never stuck")
+	}
+	first, waits := r.Undelivered()
+	if !waits {
+		t.Fatal("a stuck post has no age")
+	}
+	cancel()
+	<-done
+	cancel, _ = run() // the unacked post comes back
+	defer cancel()
+	if since, waits := r.Undelivered(); !waits || !since.Equal(first) {
+		t.Fatalf("after a restart: %v %v, want %v", since, waits, first)
+	}
+	down.Store(false)
+	until(t, s, mirror.SenderMark+"**agent-a**\n\nstuck")
+	untilDelivered(t, r)
 }
