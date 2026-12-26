@@ -3973,7 +3973,8 @@ host asked.
       could still ask for the Keycloak password.
     - A prompt that is gone, never was, or belongs to another person gives one and the same sentence: "No open prompt
       with this id for you. It may be answered or expired; look at the terminal." A prompt closed in the last 30
-      minutes shows its outcome, to its owner only.
+      minutes shows its outcome, to its owner only. *Changed (0.133.0, #1520):* while the console does not read the
+      bus for this login it says that, not this sentence ([RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 15).
     - Answered or expired: the line under the prompt in the DM stays as today.
     - *Settled:* the bridge adds its line after the link guard and the defused mentions, so its own link stays whole. The line under an unsigned yes says
       for `signed`: "Allow it at the terminal, or on the console's Asks page": it holds without a link too.
