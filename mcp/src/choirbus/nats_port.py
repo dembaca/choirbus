@@ -5627,9 +5627,15 @@ class NatsPort:
         return bool(self._account_anchor(user_id))
 
     async def trust_closed(self) -> bool:
-        """Piece 4 on and no fresh own attestation (RT-6.41 step 6): the gate and the owner
+        """Piece 4 on and no fresh own attestation (RT-6.41 step 6), or a pinned host of which
+        no key counts now, so that nobody is trusted (RT-6.55 step 10): the gate and the owner
         split stay on and nobody is a peer, whatever the host configured (fail closed)."""
-        return self._piece4() and self._own_attestation() is None
+        if not self._piece4():
+            return False
+        att = self._own_attestation()  # on a pinned host its trusted list is the live pins'
+        if att is None:
+            return True
+        return not att.trusted and trust.pinned()
 
     def _judge_on_mattermost(self, event: ChatEvent) -> None:
         """Piece 4: a post or reaction that comes on Mattermost (a DM, a channel without the

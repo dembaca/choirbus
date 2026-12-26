@@ -127,6 +127,11 @@ and smoke row 13 walks 0.114.0's join path on it
   `https://localhost:9747/join/web-app?owner=alice`.
 - **Device grants live 600 s** instead of the test realm's 30 s, so a person can approve
   from a chat message (`seed_keycloak` sets the realm's lifespan).
+- **A Keycloak passkey (sign-in) is on** (`seed_passkeys` in `seed.sh`, #1616): the realm's
+  WebAuthn Passwordless Policy has "Enable Passkeys" on, since this profile's issuer has a host
+  name; on the plain stack's `http://127.0.0.1` issuer it stays off, as WebAuthn takes no IP
+  address as a relying-party id. User verification is required and the required action
+  "Webauthn Register Passwordless" is on in both. It is no key of the console's (RT-6.55).
 - **The walker** (service `walker`, profile `walk`, [`walk.py`](walk.py)): a throwaway
   host. It runs this checkout's MCP server installed from `mcp/uv.lock` as a host installs it
   (`walker.Dockerfile`), as its own user in the loopback namespace, where `localhost` names

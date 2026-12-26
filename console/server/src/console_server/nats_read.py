@@ -64,7 +64,7 @@ from choirbus import natsbus
 from choirbus.natsbus import NO_OWNER
 from choirbus.natsbus import connect_reason as _connect_reason
 
-from . import answers, askcards, config, early, goals, groups, notices, prompt_answer, prompts, reading, trustsend, verdicts
+from . import answers, askcards, config, early, goals, groups, notices, prompt_answer, prompts, reading, service_health, trustsend, verdicts
 from .auth import Refused, Tokens
 from .dedupe import Dedupe
 from .fleet import ASK_EXPIRED_SEC, Fleet
@@ -292,6 +292,8 @@ class View:
         # the full ask cards of the asks in the records (#667 part 2, RT-6.43 steps 6 and 14)
         self.card_book = askcards.CardBook()
         self.prompt_book = prompts.PromptBook()
+        # the status records of the login service and the bridge (ADR-044, an operator's reader)
+        self.services = service_health.ServiceBook(presence_subject)
         self.fleet.card_lookup = self.card_book.card
         self.wakes: set[asyncio.Event] = set()
         self.reader: PersonReader | None = None
@@ -1289,6 +1291,8 @@ class PersonReader(_Publisher):
             if view.fleet.on_delivery(msg.subject, msg.data, msg.reply,
                                       settings.presence_stream, consumer):
                 view.fire()
+            view.services.on_delivery(msg.subject, msg.data, msg.reply,
+                                      settings.presence_stream, consumer)
             self.early.delivered(view.fleet.delivered_home(msg.subject, self.anchor))
 
         async def stats(msg: Any) -> None:

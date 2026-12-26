@@ -41,6 +41,6 @@ def test_every_host_keeps_an_attestation_that_speaks_of_a_key_list(host: str, va
     read = mods["natsbus"].decode_attestation(json.dumps(record | {"owner_key_list": value}).encode(), AGENT)
     without = mods["natsbus"].decode_attestation(json.dumps(record).encode(), AGENT)
     assert (read.owner_anchor, read.home, read.cut, read.exp) == ("alice", "home", False, 1_800_000_900.0)
-    if host != "today":  # today's host may come to read the key
+    if from_tag:  # today's host reads the key, and stands in for a tag this checkout lacks
         assert read == without
     check_proven(from_tag, _digests, PROVEN)

@@ -159,6 +159,8 @@ class Settings:
     # system trusts
     directory_api: str = ""
     directory_ca_file: str = ""
+    # the dashboard the Stats page's service tiles link to (ADR-044); "": no link
+    grafana_url: str = ""
 
 
 def find() -> Settings:
@@ -243,6 +245,7 @@ def find() -> Settings:
         marketplace_name=market_name,
         directory_api=given("CB_CONSOLE_DIRECTORY_API").rstrip("/"),
         directory_ca_file=given("CB_CONSOLE_DIRECTORY_CA_FILE"),
+        grafana_url=given("CB_CONSOLE_GRAFANA_URL"),
     )
     check_pin(settings)
     if bool(settings.metrics_nkey_file) != bool(settings.metrics_token_file):
@@ -489,6 +492,7 @@ def _check(s: Settings) -> None:
                           " (or CB_CONSOLE_LOGIN_OFF=1 for tests)")
     _check_operator_group(s)
     _check_directory(s)
+    _check_grafana(s)
     if s.login_off and s.listen_host not in ("127.0.0.1", "::1", "localhost"):
         raise ConfigError("CB_CONSOLE_LOGIN_OFF=1 refuses a non-loopback"
                           " CB_CONSOLE_ADDR: it would serve without a login")
@@ -536,6 +540,20 @@ def _check_directory(s: Settings) -> None:
     if parts.path not in ("", "/"):
         raise ConfigError("CB_CONSOLE_DIRECTORY_API: the login service's address alone,"
                           " without a path")
+
+
+def _check_grafana(s: Settings) -> None:
+    """CB_CONSOLE_GRAFANA_URL is a link the operator's browser opens: http(s) with a host and
+    no user (a `javascript:` URL or a password would reach the page)."""
+    if not s.grafana_url:
+        return
+    try:
+        parts = urlsplit(s.grafana_url)
+        _ = parts.port
+    except ValueError:
+        raise ConfigError("CB_CONSOLE_GRAFANA_URL: not a URL") from None
+    if parts.scheme not in ("https", "http") or not parts.hostname or "@" in parts.netloc:
+        raise ConfigError("CB_CONSOLE_GRAFANA_URL: an https:// or http:// URL with a host and no user")
 
 
 def _check_subjects(s: Settings) -> None:
