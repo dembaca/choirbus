@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 from fakes import BOT, WORK, FakeBus, FakeRegistrar
-from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, until  # the rig fixture comes from conftest.py
+from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, until, server_has_subs  # the rig fixture comes from conftest.py
 from test_planb_piece1 import _record
 
 from choirbus import a2a, compose, files, gate, login, natsbus, owners, server
@@ -1566,7 +1566,7 @@ async def _empty_history(rig: Rig) -> Any:
         await rig.admin.publish(f"deliver.{agent}.req.{body['request']}", json.dumps(
             {"v": 1, "request": body["request"], "kind": "history", "result": result}).encode())
     sub = await rig.admin.subscribe("req.history.>", cb=answer)
-    await rig.admin.flush()  # held by the server before the port asks on its own connection
+    await server_has_subs(rig.admin)
     return sub
 
 
