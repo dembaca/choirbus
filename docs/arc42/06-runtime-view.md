@@ -2117,9 +2117,11 @@ The rule that an operator reads the guest channels of agents that trust them onl
     check behind the readiness path: the NATS server answers);
     `choirbus_console_release_pin_verified` (1 or 0, the check of the release
     pin at the console's start, RT-6.48 step 5; no series without a pin); and
-    `choirbus_bus_asks_oldest_age_seconds`, the age of the oldest of the asks
-    `choirbus_bus_asks_open` counts, by the server's clock (no series without
-    one, or while the reading is not live).
+    `choirbus_bus_asks_oldest_age_seconds`, the age, by the server's clock, of
+    the oldest of the asks `choirbus_bus_asks_open` counts that no trusted
+    human answered yet; an unanswered one past 24 h still counts, an answered
+    one never does (no series without such an ask, or while the reading is not
+    live).
 
     **The unattended page** (the owner's go, #158): with `CB_CONSOLE_METRICS_NKEY_SEED_FILE` and `CB_CONSOLE_METRICS_TOKEN_FILE` (both or neither, the start refuses a pair torn in half) the console runs a service reading of its own — one fleet and one stats book, no person, no anchor, no login — fed by two push consumers the **login service makes** at its start (`CB_AUTH_CONSOLE_METRICS` there, default off: `console-metrics_presence`, filtering `presence.*.*` and `presence.ask.*.*`, delivered to `deliver.metrics.presence`, and `console-metrics_stats`, 7 days back, on `deliver.metrics.stats`). The account that consumes them is a static nkey of the NATS configuration, a fourth in `auth_users`, **subscribe-only** on the two deliver subjects: no publish, no JetStream right, no directory, no person's record — the narrowing of the owner's go. A Bearer scrape token (the token file, compared constant-time) gates **a listener of the unattended page's own**, `CB_CONSOLE_METRICS_LISTEN_ADDR` (host:port, default 127.0.0.1:8748 — the owner's ask said loopback): the token's page serves the service reading there alone, every other path on it 404, and without or with a wrong token 401, plain, no operator session to fall back on. The main listener's /metrics stays the operator's session page; the 
 11. **The agents list's groups and the panel** (#283, ADR-015 points 6 and 10).

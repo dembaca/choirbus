@@ -333,3 +333,27 @@ def test_no_open_ask_leaves_the_age_out() -> None:
     _families, series = page(telemetry.render(telemetry.Telemetry(), 0, 0, [], view))
     assert series["choirbus_bus_asks_open"] == 0.0
     assert "choirbus_bus_asks_oldest_age_seconds" not in series
+
+
+def _asking(*asks: tuple[int, bool]) -> View:
+    """A live reading of A's ask record, each ask as (age in seconds, answered)."""
+    view = View("presence", "stats")
+    view.reader = SimpleNamespace(state="reading", anchor=None)
+    record = encode_ask_record([OpenAsk(chr(ord("m") + i) * 26, "approval", "dion", "?",
+                                        int(NOW) - age, answered)
+                                for i, (age, answered) in enumerate(asks)], int(NOW))
+    assert view.fleet.on_delivery(f"presence.ask.dev.{A}", record,
+                                  ack("PRESENCE", "c", 1, NOW), "PRESENCE", "c")
+    return view
+
+
+@pytest.mark.parametrize(("asks", "age"), [
+    (((30, False), (600, True)), 30.0),
+    (((30, False), (90000, True)), 30.0),     # answered, though /v1/asks says "expired"
+    (((30, False), (90000, False)), 90000.0),
+    (((600, True),), None)])
+def test_the_oldest_age_counts_unanswered_asks_alone(
+        asks: tuple[tuple[int, bool], ...], age: float | None) -> None:
+    _families, series = page(telemetry.render(telemetry.Telemetry(), 0, 0, [], _asking(*asks)))
+    assert series.get("choirbus_bus_asks_oldest_age_seconds") == age
+    assert series["choirbus_bus_asks_open"] == len(asks)

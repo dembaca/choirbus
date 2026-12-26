@@ -213,13 +213,21 @@ def _asks(view: "View", live: bool) -> list[str]:
         "# TYPE choirbus_bus_asks_open gauge",
         *([f"choirbus_bus_asks_open {len(rows)}"] if live else []),
         "# HELP choirbus_bus_asks_oldest_age_seconds The age of the oldest of those"
-        " open asks. No series without an open ask or while the reading is not live.",
+        " asks that no trusted human answered yet, one past 24 h included. No series"
+        " without such an ask or while the reading is not live.",
         "# TYPE choirbus_bus_asks_oldest_age_seconds gauge",
         *_oldest_age(view, rows),
     ]
 
 
+def _unanswered(view: "View", row: dict[str, Any]) -> bool:
+    """By the record's own flag: a row past 24 h says "expired", answered or not."""
+    ask = view.fleet.open_ask(row["by"], row["id"])
+    return ask is not None and not ask.answered
+
+
 def _oldest_age(view: "View", rows: list[dict[str, Any]]) -> list[str]:
+    rows = [row for row in rows if _unanswered(view, row)]
     if not rows:
         return []
     age = view.fleet.server_now - min(row["at"] for row in rows) / 1000
