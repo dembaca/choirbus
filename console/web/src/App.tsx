@@ -23,7 +23,7 @@ import { Progress } from "./ui/Progress"
 import { Homes } from "./ui/Homes"
 import { AddAgentDrawer, useAddAgent } from "./ui/AddAgent"
 import { isOpen, statsByAgent } from "./ui/agents"
-import { agentOf, askPlace, asPlace, focusOf, loadedDeepLink, loadedPlace, neighbour, pushPlace, replacePlace,
+import { promptFocusOf, agentOf, askPlace, asPlace, focusOf, loadedDeepLink, loadedPlace, neighbour, pushPlace, replacePlace,
   followPlace, type Place } from "./nav"
 import { DEFAULT_PREFS, linkedPrefs, loadPrefs, picked, savePrefs, type Linked, type Prefs } from "./prefs"
 import { useTheme } from "./theme"
@@ -149,8 +149,9 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   const [asks, setAsks] = useState<Ask[]>([])
   // The theft notices about the operator's own login key (RT-6.34), read with the asks.
   const [notices, setNotices] = useState<TheftNotice[]>([])
-  // The permission prompts of the operator's own agents, read only (RT-6.43)
+  // The permission prompts of the operator's own agents (RT-6.43 step 15)
   const [prompts, setPrompts] = useState<PermissionPrompt[]>([])
+  const [promptsLoaded, setPromptsLoaded] = useState(false)
   /** The fleet stream's first snapshot came: the cards are the whole fleet. */
   const [fleetSeen, setFleetSeen] = useState(false)
   const [me, setMe] = useState<Operator | null>(initialMe)
@@ -232,7 +233,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   // 30 s later; another person's when the server has learnt it from the login service): until
   // it does, /v1/me is asked again on the plan of anchorWait.ts (operators every 5 s for a
   // minute, others every 30 s for five minutes), so the pages that need the anchor (the Manage
-  // page's key panes, "Your signing keys") appear without a reload (RT-6.43 step 2); afterwards
+  // page's key panes, "Your Passkeys") appear without a reload (RT-6.43 step 2); afterwards
   // today's "not known yet" line stays. A member's right to answer is waited for too (#1341).
   useLaterMe(api, me, setMe)
 
@@ -268,6 +269,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   const loadPrompts = useCallback(async () => {
     try {
       setPrompts(await api.prompts())
+      setPromptsLoaded(true)
     } catch { /* none shown until the next read; an older server has no /v1/prompts */ }
   }, [api])
   usePolled(readsOn, loadPrompts, 30_000)
@@ -335,7 +337,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   // that left) closes; an ask whose agent is gone stays, alone
   useEffect(() => {
     if (!fleetSeen || agent !== null || focus !== null) return
-    if (place.ask ? askRow === null && asksSeen : place.agent !== undefined) {
+    if (staleDrawer(place, askRow, asksSeen)) {
       go({ view: place.view }, false)
     }
   }, [fleetSeen, agent, askRow, asksSeen, place, focus, go])
@@ -500,12 +502,14 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
               </div>
             )}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
-              notices={<><JoinPendingView waiting={joins.waiting} now={joins.now} /><Notices notices={notices} onSeen={seeNotice} onSeenAll={seeAllNotices} /><PermissionPrompts prompts={prompts} /></>}
+              notices={<><JoinPendingView waiting={joins.waiting} now={joins.now} /><Notices notices={notices} agentLogins={joins.waiting?.agent_logins} onSeen={seeNotice} onSeenAll={seeAllNotices} /><PermissionPrompts prompts={prompts} api={api} operator={me} onAnswered={() => { void loadPrompts() }}
+                focus={promptFocusOf(place)}
+                loaded={promptsLoaded} onClearFocus={() => { go({ view: "asks" }) }} /></>}
               onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }}
               focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }}
               prefs={prefs} onPrefs={setPrefs} onFollow={(home) => { go(followPlace(home)) }} />}
             <ProgressOrStats view={view} api={api} me={me} cards={cards} reads={readsOn} prefs={prefs} onPrefs={setPrefs} onFail={fail}
-              onAddAgent={openAddAgent} follow={place.follow} />
+              onAddAgent={openAddAgent} follow={place.follow} onMe={(who) => { setMe((prev) => keepAnchor(prev, who)) }} />
           </div>
         </div>
       </main>
@@ -525,10 +529,17 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   )
 }
 
+/** A drawer the place names that nothing can fill. A link to a permission prompt names an agent and no drawer. */
+function staleDrawer(place: Place, askRow: Ask | null, asksSeen: boolean): boolean {
+  if (place.prompt !== undefined) return false
+  return place.ask ? askRow === null && asksSeen : place.agent !== undefined
+}
+
 /** What a place shows: on the Asks page the ask to unfold (#669), never a drawer;
  * elsewhere the drawer's ask and its agent, looked up live. */
 function placeShows(place: Place, asks: readonly Ask[], cards: readonly AgentCard[]):
   { focus: ReturnType<typeof focusOf>; askRow: Ask | null; agent: AgentCard | null } {
+  if (place.prompt !== undefined) return { focus: null, askRow: null, agent: null }   // a prompt's link: no drawer
   const focus = focusOf(place)
   if (focus) return { focus, askRow: null, agent: null }
   const askRow = asks.find((a) => a.id === place.ask) ?? null
@@ -544,9 +555,11 @@ function inColumnOrder(all: AgentCard[]): AgentCard[] {
 }
 
 /** The Progress (#326) or the Stats view, whichever is the place's; neither for another view. */
-function ProgressOrStats({ view, api, me, cards, reads, prefs, onPrefs, onFail, onAddAgent, follow }: {
+function ProgressOrStats({ view, api, me, cards, reads, prefs, onPrefs, onFail, onAddAgent, follow, onMe }: {
   view: View
-  /** The home whose Crown form the Manage page opens (RT-6.54 step 9, nav.followPlace). */
+  /** `/v1/me` as it answered after the Manage page's fresh login in a pop-up (#1594). */
+  onMe: (me: Operator) => void
+  /** The home whose follow form the Manage page opens (RT-6.54 step 9, nav.followPlace). */
   follow?: string
   api: ConsoleApi
   me: Operator | null
@@ -560,6 +573,6 @@ function ProgressOrStats({ view, api, me, cards, reads, prefs, onPrefs, onFail, 
 }) {
   if (view === "progress") return <Progress api={api} prefs={prefs} onPrefs={onPrefs} onFail={onFail} />
   if (view === "stats") return <Stats api={api} onFail={onFail} range={prefs.range} onRange={(range) => onPrefs({ range })} />
-  if (view === "homes") return <Homes api={api} me={me} cards={reads ? cards : undefined} onAddAgent={onAddAgent} follow={follow} />
+  if (view === "homes") return <Homes api={api} me={me} cards={reads ? cards : undefined} onAddAgent={onAddAgent} follow={follow} onMe={onMe} />
   return null
 }

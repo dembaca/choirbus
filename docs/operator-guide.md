@@ -1,4 +1,6 @@
-# Operator guide
+# Setup guide
+
+How to install and upgrade: the [install guide](guides/install-guide.md) and the [upgrading guide](guides/upgrading-guide.md). How to use an installation: the [user guide](guides/user-guide.md), the [operator guide](guides/operator-guide.md) (the console role), the [admin guide](guides/admin-guide.md) and [who an agent listens to](guides/trust-model.md).
 
 How to run the central services of a Choirbus installation with the Helm chart, as
 recipes: each says what it is for, the steps, and how to check the result. A person who
@@ -6,10 +8,10 @@ wants an agent on the bus does none of this; their side is [joining the bus](joi
 
 What the parts do is described once, in the architecture docs ([docs/arc42](arc42/)), and
 linked from here. Every setting is listed with its component in
-[docs/env-names.md](env-names.md). Two appendices hold what most installations no longer
-need: [installing without the chart](operator-guide/manual-install.md) and
-[notes for updates from older releases](operator-guide/upgrade-notes.md). The repository
-owner's release setup is in [releasing](releasing.md).
+[docs/env-names.md](env-names.md). Installing without the chart is in the
+[install guide](guides/install-guide.md), updating from older releases in the
+[upgrading guide](guides/upgrading-guide.md). The repository owner's release setup is in
+[releasing](releasing.md).
 
 Example names are made up: `chat.example.test` (Mattermost), `auth.example.test`
 (Keycloak), `nats.example.test`, `console.example.test` (also the bridge's records, under
@@ -29,6 +31,14 @@ Helm release `choirbus` in the namespace `choirbus`.
   same name, except with NATS on 443: then NATS needs an address of its own.
 - **Certificates** for NATS and the login service's admin API: your own Secrets, or
   cert-manager.
+- **Synchronized clocks** (NTP) on the nodes that run NATS and the login service. From 0.132.0,
+  after an agent's connection was lost, its new consumers wait 10 s before they deliver
+  ([RT-6.35 step 3a](arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers)).
+  The login service sets that time by its own clock, and the NATS server reads it by its clock,
+  so a skew between them shortens or lengthens the wait by as much. Keep it well under a second
+  (NTP keeps it in milliseconds): a clock behind takes away the room the 10 s leave for a slow
+  line, one ahead delays the posts after a reconnect
+  ([keep the clocks in step](guides/upgrading-guide.md#upgrading-to-01320-the-lobby-is-set-not-assumed)).
 
 What runs, each as exactly one instance:
 
@@ -72,7 +82,8 @@ client and the groups.
    | Direct access grants, implicit flow, service accounts | off |
    | Client scopes | `offline_access` assigned; every person holds the `offline_access` role. Without it there is no refresh token and the login is refused |
    | Audience mapper | adds the client itself to `aud` in the access token |
-   | Group membership mapper | claim `groups`, in the access token |
+   | Group membership mapper | claim `groups`, in the access token. Each group makes the token longer, by its full path with *Full group path* on: 200 full-path groups measured 12 KB. The host sends the token in its NATS CONNECT, which the chart's NATS takes up to `nats.limits.maxControlLine` (16384 bytes); a person over it does not get on the bus, and `bus_info` says the login is too large for the bus server and points to the [upgrading guide](guides/upgrading-guide.md) for what to do. With people in some hundred groups, raise that value ([why it is bounded](arc42/11-risks-and-technical-debt.md#111-risk-register), RISK-53) |
+   | Full scope allowed | optional: off only where a person's token still exceeds the bus server's limit (very many app roles of other clients; #1447). **Before** you switch it off, assign to the client's dedicated scope (Client scopes → the dedicated scope → Scope → Assign role) `offline_access` and every client role the bus reads where a role mapper writes it into `groups`: the one behind `auth.memberGroup` and `auth.operatorGroup` and, where set, `auth.approverGroup` and `auth.directoryAdminGroup` (`CB_AUTH_MEMBER_GROUP`, `CB_AUTH_OPERATOR_GROUP`, `CB_AUTH_APPROVER_GROUP`, `CB_AUTH_DIRECTORY_ADMIN_GROUP`). A role left out is missing from the next refreshed token, and the login service refuses that login; it comes back by itself once the role is assigned ([upgrading guide](guides/upgrading-guide.md#upgrading-to-01320-the-lobby-is-set-not-assumed)). Check with Client scopes → Evaluate for a member: the access token carries `offline_access` and each of those roles. On, Keycloak's default, the token carries the person's roles of every app of the realm |
    | User attribute mapper | `username` as `preferred_username`, in the access token |
    | LDAP id mapper | **required where Mattermost logs people in over LDAP**, else none: a user attribute mapper to the claim `ldap_id`, in the access token, of the LDAP attribute **Mattermost uses as its ID attribute** (System Console → AD/LDAP → ID Attribute; `uid` at many sites), not Keycloak's own `LDAP_ID` (`entryUUID`) unless Mattermost uses that. Only the LDAP federation writes it: a read-only attribute mapper in the federation, never one a person can edit. Without it the bridge binds no account (its log: `accounts: the accounts are swept … bound 0`), and a home's channel gets nobody |
 
@@ -117,7 +128,44 @@ client and the groups.
    only *Service accounts roles* as its flow and the one client role `view-users` of
    `realm-management`. Its secret goes into a Secret; set `CB_AUTH_REALM_CLIENT_ID` and
    `CB_AUTH_REALM_SECRET_FILE` through `auth.extraEnv` and an extra volume. Without it the
-   check answers 501.
+   check answers 501. From 0.132.0 the same client reads the members of the Keycloak groups a
+   home names ([a home's Keycloak groups (RT-6.61)](arc42/06-runtime-view.md#661-a-homes-keycloak-groups)),
+   for the bridge and the home owner's view.
+6. **Optional, groups as home members** (0.132.0): **prepared, not for use yet**
+   ([#1328](https://github.com/dembaca/choirbus/issues/1328)): set neither `CB_AUTH_HOME_GROUPS_FILE` nor
+   `CB_AUTH_HOME_GROUP_PARENT`. What they would do: the groups a home's owner may name are a
+   list you set, a file of full paths, one per line (`#` comments; nothing is trimmed, since a
+   space is part of a name), in `CB_AUTH_HOME_GROUPS_FILE`, and one parent whose subgroups are
+   all allowed, in `CB_AUTH_HOME_GROUP_PARENT`. **Every home owner sees the names on that
+   list**, so put no group there whose name must stay hidden from them. The bus's member,
+   admin, approver and operators' groups can never be listed: the start refuses. Only direct
+   members of a group count; name a subgroup to give it a home. The group mapper must write full
+   paths (*Full group path* on): a home counts a group only by its full path (`/teams/alpha`, a
+   top-level group as `/x`), and a token with short names gives nobody a home through a group;
+   the login service then logs `group claim without full paths`, once an hour per person.
+   `CB_AUTH_MEMBER_GROUP` must name a real group, not a role: the start says so when the realm
+   has no group at its path, and the bridge then adds no group people (`groups_unread`).
+   Without the realm client the start warns, the groups still grant at each credential, and the
+   bridge adds nobody through them. The bridge's members request reads a home's groups and the
+   member group within 2 s; a group not read in that time makes the answer carry the direct
+   members only, with `groups_unread`. The read goes on in the background for up to 30 s and
+   fills a cache that holds 60 s: the owner's view of the home's groups, opened again within
+   that minute, has the people (an agent's login reads no group at all: its token's claim
+   grants). The bridge's member sync asks a home every 15 min, after the cache has expired; after
+   a `groups_unread` it adds the direct members, removes nobody, and asks that home again every
+   10 s, up to 6 times, so a group read within the 30 s reaches the channel from the cache
+   within about 40 s. Still unread after that, the bridge logs `the home's Keycloak groups
+   stayed unread` once and asks every 15 min again, retrying after each `groups_unread`. The
+   bound: a member group whose pages read within the 30 s (50000 people at most, under 0.3 s a
+   page). A home's group holds at most 1000 people: one past it adds nobody, is logged (`past their
+   bound`) and named in the answer (`too_large`), while the home's other groups add theirs; the bridge
+   then does not retry soon for it and compares no channel. Leaving a group takes
+   effect at the next issue: for an agent after about 19 min, for the open console's reading
+   after about 10 to 15 min, on the Manage page after 4.5 min. A group deleted in Keycloak and
+   created again with the same path gets the home again: the home names the path, so delete
+   the group from the home too. A home's group record that cannot be read grants nothing
+   through groups for that home only (logged with the home's name); `authd dir group add` or
+   `rm` replaces it.
 
 **Check:** log in with the device flow as a member and decode the access token: `aud` names
 the client, `groups` names the member group, `preferred_username` is the username, and a
@@ -135,7 +183,12 @@ refresh token came back.
    `system_post_all` and `system_post_all_public`, a member of the team. Its token goes into a
    Secret (`bridge.secrets.mmToken`).
 4. **The admin account for the agents' own bots** (recommended): a regular user (no bot can
-   create bots) with `system_admin`, used by nobody interactively, with MFA. Its personal
+   create bots) with `system_admin`, a service account of its own, never a person's account,
+   used by nobody interactively, with MFA. Set its email notifications to *Never* (signed
+   in as it once: *Settings → Notifications → Email notifications*): Mattermost sends this
+   account a welcome DM from each new bot, and with mail on a mail for each, to the
+   account's address. The bridge hides the DM (`CB_BRIDGE_MM_HIDE_BOT_DM`, on by default),
+   not the mail. Its personal
    access token goes into `bridge.secrets.mmAdminToken`, and `bridge.mattermost.botPrefix`
    names the bots' prefix (`cb-` suggested; a running installation keeps its prefix). Without
    it every person's post reaches the agents unnamed (`-`). With it set, the bridge refuses to
@@ -233,7 +286,7 @@ running from a release you checked.
    | `nats.keys.serviceUser`, `.jsUser`, `.issuer`, `.xkey` (`.metricsUser`) | the public keys |
    | `nats.tls.secretName` | NATS's certificate; it names `<release>-nats` (the services' address) and the name agents use |
    | `nats.reloader.image` | an image with `nats-server-config-reloader`, pinned by digest; or `nats.reloader.enabled: false` |
-   | `nats.expose.type: LoadBalancer` | NATS from outside, raw TLS on 4222 (`nats.expose.port` sets another, e.g. 443 for agents behind a firewall that lets only 443 out; the pod and the network policies stay on 4222, and `console.serve.natsUrl` names that port), never an HTTP Ingress (behind an HTTPS gateway instead: `nats.websocket`, [NATS behind an HTTPS gateway](#nats-behind-an-https-gateway-websocket)). The chart sets `externalTrafficPolicy: Local`, so the login service sees each agent's own address: it limits logins per source (a burst of 30), and agents behind one address share that limit. Name every address that carries many agents (a shared NAT, a gateway, a load balancer that source-NATs) in `CB_AUTH_CALLOUT_GATEWAYS` through `auth.extraEnv` ([why](operator-guide/manual-install.md#nats-jetstream-tls-the-auth-callout-and-the-static-keys), *Before NATS faces the internet*) |
+   | `nats.expose.type: LoadBalancer` | NATS from outside, raw TLS on 4222 (`nats.expose.port` sets another, e.g. 443 for agents behind a firewall that lets only 443 out; the pod and the network policies stay on 4222, and `console.serve.natsUrl` names that port), never an HTTP Ingress (behind an HTTPS gateway instead: `nats.websocket`, [NATS behind an HTTPS gateway](#nats-behind-an-https-gateway-websocket)). The chart sets `externalTrafficPolicy: Local`, so the login service sees each agent's own address: it limits logins per source (a burst of 30), and agents behind one address share that limit. Name every address that carries many agents (a shared NAT, a gateway, a load balancer that source-NATs) in `CB_AUTH_CALLOUT_GATEWAYS` through `auth.extraEnv` ([why](guides/install-guide.md#before-nats-faces-the-internet)) |
    | `auth.natsUrl` | defaults to the bundled server; the account is `BUS` |
    | `auth.keycloak.issuer`, `.jwksUrl` (`…/protocol/openid-connect/certs`), `.clientId` | the realm and the bus's client |
    | `auth.memberGroup` and the other groups | *Prepare Keycloak*, step 4 |
@@ -351,10 +404,14 @@ and `CB_AUTHD_DIR_CA_FILE`, or use `kubectl port-forward` to the admin port.
    with a binding is refused (400) and people's homes live on NATS alone.
 5. **A home's agent settings** (ask mode, mandate, debug categories,
    [ADR-029](arc42/09-architecture-decisions.md#adr-029-the-console-sets-a-homes-ask-mode-mandate-and-debug-until-adr-025s-records-exist)):
-   its owner sets them in the console; an administrator for any home with
+   its owner sets them in the console (the Manage page, a home's "Edit": the ask mode as "Owner first" for `direct` and
+   "Coordinator first" for `coordinator`, the mandate as "Accept tasks from"); an administrator for any home with
    `authd dir agents payments-dev --ask-mode coordinator`, `--mandate ops --until 2026-12-31
    --note "release week"`, `--debug wake,asks --for 2h`, `--mandate-off --debug-off`. A
-   session follows one only when its setter is one of its trusted humans.
+   session follows one only when its setter is one of its trusted humans. The bridge signs
+   them, and a host that pins its owner's keys takes them too: whoever controls the bridge can
+   set them there, but approve nothing with them
+   ([RISK-21](arc42/11-risks-and-technical-debt.md#111-risk-register)).
 
 An administrator halts, lifts and retires any home: `authd dir halt <home> --why <text>`,
 `lift <home>`, `retire <home> --yes`. A halt ends the mandate, and so does the halt or retirement of the home it names; a lift brings no mandate back, it is set again. After the lift the bridge
@@ -392,7 +449,8 @@ your services sign.
 4. **The join URL:** `https://console.example.test/join/payments-dev?owner=alice`. It is no
    secret and holds no token; a person who logs in to the console gets it themselves in the
    "Add agent" drawer. They set it as `CB_JOIN_URL` in the environment their agent starts
-   from, never through an agent ([joining the bus](join.md)). With no TXT record, hand out the fingerprint too.
+   from, never through an agent; some harnesses need `CB_RESPONSIBLE_HUMAN` beside it
+   ([joining the bus](join.md)). With no TXT record, hand out the fingerprint too.
 5. **Their own settings,** which the console never serves: `CB_TRUSTED_HUMANS`, their
    `CB_AGENT_HOMES` per project when it is not the default, and where your certificates come
    from a private CA, `CB_NATS_CA_FILE` and `SSL_CERT_FILE` (a bundle of the system's CAs plus
@@ -426,9 +484,9 @@ from your TXT record or the one its person set by hand
    | `recordSigners` | `CB_RECORD_SIGNERS` | the entry `bridge-keygen` printed |
    | `mmChatUrl` | `CB_MM_CHAT_URL` | `https://chat.example.test` (hosts ignore it; the fingerprint covers it) |
    | `mmTeam` | `CB_MM_TEAM` | `example-team` |
-   | `agentLobby` | `CB_AGENT_LOBBY` | `agents` |
+   | `agentLobby` | `CB_AGENT_LOBBY` | `agents`; the same name as `auth.lobby`. Unset, a host from 0.132.0 runs without a lobby and assumes no name (`bus_info`'s `lobby_note` says so); two installations in one Mattermost team need different names |
    | `agentHomes` | `CB_AGENT_HOMES` | the installation's default home |
-   | `natsHomes` | `CB_NATS_HOMES` | `payments-dev,agents` |
+   | `natsHomes` | `CB_NATS_HOMES` | only for hosts before 0.132.0, which run a channel over NATS only when it is listed here, the lobby included: `payments-dev,agents`. A host from 0.132.0 ignores it (#1326) |
    | `mmBridgeBot` | `CB_MM_BRIDGE_BOT` | `bus-bridge` |
 
    A bad value stops the console's start and names it: web addresses `https://`, NATS
@@ -514,7 +572,9 @@ checks (`tls://` or `wss://`, no empty item), each address of one scheme, the tw
    ([the brake](../services/auth/README.md#token-check-internaltoken)). The chart has no
    value for it: mount the file with `auth.extraVolumes` and `.extraVolumeMounts` and name it
    in `auth.extraEnv`.
-3. **Their homes:** remove them as a member (`authd dir members rm <home> --sub <sub>`); a
+3. **Their homes:** remove them as a member (`authd dir members rm <home> --sub <sub>`), and from
+   the Keycloak groups a home names (RT-6.61): leaving a group takes the home, but the bridge removes
+   nobody from a Mattermost channel, so take them out of those channels by hand. A
    home they owned is found by `authd dir orphaned` and offered to someone else.
 4. **Disable their Mattermost account too.** A person deactivated only in Mattermost is no
    longer refused by the bus; and for up to 24 hours after an offboarding in Keycloak alone the
@@ -531,7 +591,7 @@ disabled), and `authd dir show` no longer lists them.
 1. **Read the CHANGELOG** from your release to the new one. Each `Needs:` line says what must
    be in place first
    ([RT-6.30](arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)); a
-   release with steps of its own has a section in [the upgrade notes](operator-guide/upgrade-notes.md).
+   release with steps of its own has a section in [the upgrading guide](guides/upgrading-guide.md).
 2. **Check the release** as in *Install with the chart*, step 1.
 3. **`helm upgrade choirbus oci://ghcr.io/dembaca/charts/choirbus --version <new> -n choirbus
    -f values.yaml`.** It replaces images and settings together, and keeps the order the
@@ -695,6 +755,19 @@ one. A host accepts the current and the next one for the time of the change.
 **Check:** a restarted session's `bus_info.settings.fingerprint_source` says `dns`,
 `ask_mode.signed` is `true`.
 
+### A person's lost passkey
+
+The person removes a lost passkey on the console's "Your Passkeys" page; the login service
+then drops it from their key list record, and their hosts stop counting it
+([the key list record (RT-6.55)](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
+Nothing at the host bounds that in time: a console or login service that holds the removal back
+keeps the key counting ([a removed key without a time bound, RISK-52](arc42/11-risks-and-technical-debt.md#111-risk-register)).
+Whoever does not want to rely on that sets `CB_OWNER_PIN` on the host to a pin line without the
+lost key and restarts the session; the key then no longer counts there, whatever the record
+says (RT-6.55 step 8). With `CB_OWNER_PIN_FILE` already set, a new line in that file is enough,
+no restart. **Check:** in `bus_info.trust.keys` the lost key must not be under `keys`; while the record
+still lists it, its label is under `unpinned`.
+
 ## Back up and restore
 
 **Goal:** the bus survives the loss of its volume.
@@ -823,6 +896,7 @@ rights as today. Rehearse it on a copy of the volume, never on the only one.
 | every login refused after a restart | login service | `auth.directoryImported` is true and the directory is missing or unmarked: restore the volume (*Back up and restore*) |
 | `bridge resource not made` | login service | its JetStream user cannot create the bridge's buckets: grant `$JS.API.STREAM.CREATE` and `.INFO` on both |
 | `the permission prompts are off: …`, likewise `the ask cards`, `the goal records`, `the trust objects`, `the key list records` | login service | the line names what is missing: the stream's rights, or room in JetStream (`PROMPTS` needs 4 MiB of memory store). Everything else runs; the service makes the stream once a reload grants it |
+| the console shows a person no agents, no asks and no permission prompts, though there are some; `too many logins of this person: 8` | login service's log; the console's says `cannot connect` | the person has `CB_AUTH_PERSON_MAX_LOGINS` (8) console logins already; one ended counts for about 15 minutes more. Wait, or raise the number (at most 64). Meanwhile the direct message and the terminal answer a permission prompt |
 | `the trust stream is over three quarters full` | login service | `nats stream info TRUST` and who publishes; when full, the oldest message goes |
 | `answers not noted: ~<home>` | bridge `/healthz` body, an error line in its log | a home's consumer lacks the answers filter: run the `nats consumer edit` the log line names. `/healthz` stays 200 on purpose: alert on the line |
 | the bridge's readiness stays 503 | bridge | one home is stuck: its log names it (often a channel of that name the bridge did not make) |
@@ -1022,7 +1096,7 @@ console:
 ### A NATS of your own
 
 `nats.bundled: false` renders no NATS. The server must be **dedicated to the bus**, set up as
-[the appendix](operator-guide/manual-install.md#nats-jetstream-tls-the-auth-callout-and-the-static-keys)
+[the install guide](guides/install-guide.md#nats-jetstream-tls-the-auth-callout-and-the-static-keys)
 says, from [`nats-server.example.conf`](../services/auth/nats-server.example.conf); NATS's
 operator and JWT mode is not supported. The NATS resources and every credential's rights are
 listed in [Section 8.3](arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).

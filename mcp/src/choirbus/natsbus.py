@@ -49,8 +49,9 @@ from typing import AbstractSet, Any, NamedTuple, Protocol, cast
 
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
+from nats.errors import Error as NatsError
 
-from . import a2a, askhint, askstate, ids
+from . import a2a, askhint, askstate, foreignmark, ids, refusals, secret_scan
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -60,6 +61,10 @@ log = logging.getLogger(__name__)
 # How long closing a superseded connection may take: it runs under the send
 # lock, and a close that never answers must not block the next post.
 CLOSE_SEC = 5.0
+# A planned renewal first stops the delivery and lets the handlers of what already came finish, at
+# most this long: the consumers ask for no ack, so a message pushed to a connection that closes
+# with its handler still queued is gone (RT-6.36 step 2, #1348).
+DRAIN_SEC = 5.0
 
 MAX_BODY = 65536  # the BUS stream's max_msg_size
 HEARTBEAT_SEC = 30.0
@@ -101,7 +106,22 @@ MAX_AGE_SEC = 86400.0  # the PRESENCE stream's max_age: older claims and presenc
 MEMBER_RENEW_SEC = 6 * 3600.0  # a membership is announced again this often (the stream keeps 24 h)
 MEMBER_SYNC_WAIT_SEC = 10.0  # how long an announcement waits for the bus to be synced
 PRESENCE_FRESH_KEY = "@presence"  # key of the hello's `since`: this session has not read the presence stream
+# key of the hello's `since` (value 1): every lane of the credential it names no start for has handed
+# nothing in this session (#1446, consumers.SinceUnhandled); sent only at a later login of a process
+UNHANDLED_KEY = "@unhandled"
 RENEW_SEC = 14 * 60.0  # the login service's credential lives 15 minutes: renew a minute before
+# #1363 (RT-6.35 step 3a): at a scheduled renewal the old connection must answer a round trip
+# within this, else it was already dead (a WLAN change not noticed yet) and the hello says lost
+RENEW_CHECK_SEC = 2.0
+# #1363 (RT-6.35 step 3a): a person's event whose server time lies more than this before the
+# connection's setup (by the wall clock, which runs on through a sleep) is a late one: marked
+# `replayed`, as the bridge's replay of the outage marked it; a short drop marks nothing
+PEOPLE_LATE_SEC = 60.0
+# While the own home is not granted (HOME_MISSING), a session renews sooner for a while, to see that
+# the person was let in (RT-6.10 step 8): spread, so sessions started together do not log in together.
+HOME_LOOK_SEC = 120.0
+HOME_LOOK_JITTER = 0.25  # of HOME_LOOK_SEC, to either side
+HOME_LOOK_WINDOW_SEC = 3600.0  # so long after the home was found missing; then RENEW_SEC again
 SEND_WAIT_SEC = 10.0  # a send waits this long for a planned reconnect
 KEYS_STREAM = "KEYS"  # the owner's key list record's own stream (RT-6.55), consumer `<name>_keys`
 TRUST_STREAM = "TRUST"  # consumers.TrustStream: the carrier of the follow records (RT-6.54)
@@ -113,8 +133,9 @@ DELIVER = "deliver"  # consumers.DeliverPrefix / callout.DeliverPrefix
 
 CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")  # Go checkToken
 AGENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")  # Go consumers.agentRE
-# plan B's highest piece (1 to 15; 14, "registration ends", has none): a bridge signal's
-# `pieces` and an older login service's plan B record name pieces up to it (ADR-032).
+# plan B's highest piece (1 to 15): a bridge signal's `pieces` and an older login service's plan B
+# record name pieces up to it (ADR-032). 14 is the signed answer to a permission prompt
+# (nats_port.SIGNED_PROMPT_PIECE, #1380), which a bridge names since 0.132.0.
 MAX_PIECE = 15
 # #274: an agent's name is its hash alone (no prefix by default), 25 characters: never 26,
 # the length of a Mattermost id, so a NATS name and a Mattermost id never read alike
@@ -203,6 +224,14 @@ _SUBSCRIBE_DENIED_RE = re.compile(r'permissions violation for subscription to "(
 _HOME_FEEDS = {"goals": "goal record", "trust": "trust object"}
 
 
+def _take_trust_object(data: bytes, sender: str) -> bool:
+    """A record of the trust carrier to the module of its kind; False when neither takes it."""
+    from . import approvallevel, follow, foreignrecord  # as in NatsBus._on_trust_msg
+
+    return (follow.offer(data, sender=sender) or approvallevel.offer(data, sender=sender)
+            or foreignrecord.offer(data, sender=sender))
+
+
 def feed_refused(text: str, name: str) -> str:
     """"goals" or "trust" when a server error is the refused subscription on exactly
     `deliver.<name>.goals` or `deliver.<name>.trust`, else "": the login service denies
@@ -235,6 +264,45 @@ def login_failure(exc: Exception) -> bool:
             or bool(_REFUSED_CREDENTIAL.search(str(exc))))
 
 
+# #1447: nats-server refuses a CONNECT longer than its max_control_line (4096 bytes by default)
+# before any login; the CONNECT carries the access token, which a person's many groups or app
+# roles make that long. Tried again soon it is the same CONNECT, so it is tried again rarely: a
+# session comes back without a restart once the limit is raised or the token is smaller.
+_CONTROL_LINE = re.compile(r"maximum control line exceeded", re.I)
+CONTROL_LINE_RETRY_SEC = 300.0
+CONTROL_LINE_WHY = ("the login is too large for the bus server (its CONNECT is longer than the "
+                    "server's max_control_line)")
+CONTROL_LINE_STEP = ("ask the operator to raise max_control_line (docs/guides/upgrading-guide.md, 0.132.0, "
+                     "says what else helps and what to do first); the session tries again every 5 minutes")
+
+
+def control_line_exceeded(exc: BaseException) -> bool:
+    """Whether the server refused the CONNECT as longer than its max_control_line (#1447): nats-py's
+    plain `Error` with the server's text, raised during the handshake."""
+    if isinstance(exc, ConnectBoth):
+        return control_line_exceeded(exc.first) or control_line_exceeded(exc.second)
+    return isinstance(exc, NatsError) and bool(_CONTROL_LINE.search(str(exc)))
+
+
+def _control_line_wait() -> float:
+    """The pause before a CONNECT over the server's max_control_line is tried again (#1447): about
+    CONTROL_LINE_RETRY_SEC, stretched so a home's agents do not knock in step."""
+    return CONTROL_LINE_RETRY_SEC * random.uniform(0.9, 1.1)
+
+
+def _news(failures: int) -> bool:
+    """Whether a reconnect failure is logged at warning: the first three, then every tenth."""
+    return failures <= 3 or failures % 10 == 0
+
+
+def nats_refused(exc: Exception) -> bool:
+    """Whether NATS itself refused the CONNECT's credential (#1316), not one of the host's own
+    login errors, which say their reason themselves. NATS gives no further reason."""
+    if isinstance(exc, ConnectBoth):
+        return nats_refused(exc.first) and nats_refused(exc.second)
+    return not isinstance(exc, LoginError) and login_failure(exc)
+
+
 def reconnect_waits(jitter: Callable[[], float] | None = None, *,
                     cap: float = RECONNECT_MAX_SEC) -> Iterator[float]:
     """The wait before each reconnect attempt (RT-6.36 step 2): one second, doubling to
@@ -251,6 +319,10 @@ def reconnect_waits(jitter: Callable[[], float] | None = None, *,
 
 class NatsBusError(Exception):
     """A bus operation failed. The text never holds a token or a seed."""
+
+
+def _nothing() -> None:
+    """Nobody asks when a publish was written."""
 
 
 class PublishRefused(NatsBusError):
@@ -684,7 +756,9 @@ _CARD_SHED = ("capabilities", "usage", "release", "project", "task", "model", "b
 def encode_presence(status: str, bot: str = "", bot_name: str = "",
                     card: PresenceCard | None = None, dm: bool = False,
                     shown: Mapping[str, Any] | None = None,
-                    dm_lane: bool = False, follows: bool = False, pinned: bool = False) -> bytes:
+                    dm_lane: bool = False, follows: bool = False, pinned: bool = False,
+                    approvals: Mapping[str, Any] | None = None,
+                    foreign_requests: Mapping[str, Any] | None = None) -> bytes:
     """The presence body; `bot` is the agent's Mattermost bot id (RT-6.37) and `name` that
     bot's username, the name people and coordinator("who") know the agent by (the operator
     console shows it, ADR-015); each left out when ''. `card`: the HELLO card's data
@@ -700,7 +774,11 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     left out when False, which every sender reads as "no lane". `follows` (RT-6.54 step 8):
     this host's follow record counts for the home's crown holder now; `pinned`: this host holds
     a live pin of its owner's key. Booleans only, no key material and nothing of the record;
-    each left out when False, which an older reader and the console read as "no".
+    each left out when False, which an older reader and the console read as "no". `approvals`
+    (RT-6.52 step 13): what approvallevel.stated says, left out on a host without pins; its
+    `asks` go first when the body would pass PRESENCE_BODY_MAX, the rest of it never.
+    `foreign_requests` (RT-6.52 step 13, RT-6.63): `{"iat": n}` of the record in force, as
+    foreignrecord.stated says; left out without one.
     """
     if status not in _STATUSES:
         raise MessageError("unknown status")
@@ -711,6 +789,10 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
         body["name"] = bot_name
     body.update({key: True for key, on in (("dm", dm), ("dm_lane", dm_lane), ("follows", follows),
                                            ("pinned", pinned)) if on})
+    if approvals is not None:
+        body["approvals"] = dict(approvals)
+    if foreign_requests is not None:
+        body["foreign_requests"] = dict(foreign_requests)
     if card is not None:
         clean = clean_card(card)
         for key in _CARD_KEYS:
@@ -722,7 +804,14 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
         clean_status = clean_shown(shown)
         if clean_status is not None:
             body["shown"] = clean_status
+    return _shed_presence(body)
+
+
+def _shed_presence(body: dict[str, Any]) -> bytes:
     out = _dumps(body).encode()
+    if len(out) > PRESENCE_BODY_MAX and "approvals" in body:  # RT-6.52 step 13: a hint, before any of the card
+        body["approvals"] = {k: v for k, v in body["approvals"].items() if k != "asks"}
+        out = _dumps(body).encode()
     for key in _CARD_SHED:  # #352: never past the stream's limit, whatever the card holds
         if len(out) <= PRESENCE_BODY_MAX:
             break
@@ -882,6 +971,34 @@ def decode_relay(data: bytes, bot: str, where: str, stream_seq: int, time: float
                       obj.get("cut") is True, stream_seq, time, owner, anchor)
 
 
+def decode_relay_or_refusal(data: bytes, bot: str, where: str, stream_seq: int,
+                            time: float) -> RelayEvent | refusals.Refusal:
+    """What the relay subject carries: a forwarded DM (`decode_relay`, `v` 1), or the bridge's
+    report of a refused post (`v` 2, RT-6.47 step 13). A DM's words are only ever its `text`, so
+    a DM that spells out a report stays a DM. Anything else raises as `decode_relay` does."""
+    try:
+        return decode_relay(data, bot, where, stream_seq, time)
+    except MessageError:
+        report = _report(data)
+        if report is None:
+            raise
+    try:
+        return refusals.parse(report)
+    except ValueError as exc:
+        raise MessageError(str(exc)) from None
+
+
+def _report(data: bytes) -> dict[str, Any] | None:
+    """The body as a `v` 2 object, None for anything else (`_obj` reads `v` 1 only)."""
+    if len(data) > MAX_BODY:
+        return None
+    try:
+        obj = json.loads(data.decode("utf-8"), object_pairs_hook=_pairs)
+    except (MessageError, ValueError, RecursionError):
+        return None
+    return obj if isinstance(obj, dict) and type(obj.get("v")) is int and obj["v"] == 2 else None
+
+
 def project_word() -> str:
     """The host's project word of its readable name (#413): `CB_AGENT_PROJECT`
     when the human or the host set it — another word, or empty for none
@@ -934,6 +1051,9 @@ class Attestation:
     # The anchor of the granted home's owner (ADR-030 part C, RT-6.41): the login service's word,
     # '' when the record states none (an older service, an ownerless home, a malformed value).
     home_owner: str = ""
+    # Whether the granted home is public (RT-6.63 step 4, ADR-045 point 6): the login service's word; True when
+    # the record states none or a malformed one, so "Home members" reads as "People I approve" there.
+    home_public: bool = True
 
 
 def _person(obj: Any, what: str) -> tuple[str, str]:
@@ -970,6 +1090,11 @@ def _attested_home_owner(obj: dict[str, Any]) -> str:
     return raw if isinstance(raw, str) and OWNER_RE.fullmatch(raw) else ""
 
 
+def _attested_home_public(obj: dict[str, Any]) -> bool:
+    """RT-6.63 step 4: `home_public`, public unless the record says false (absent or malformed: public)."""
+    return obj.get("home_public") is not False
+
+
 def decode_attestation(data: bytes, agent: str) -> Attestation:
     """Strict: anything that is not a well-formed v1 attestation of `agent` raises MessageError."""
     obj = _obj(data)  # refuses any `v` but 1, as for every message
@@ -991,7 +1116,7 @@ def decode_attestation(data: bytes, agent: str) -> Attestation:
     return Attestation(owner_anchor=owner[0], owner_name=owner[1],
                        trusted=tuple(_person(t, "a trusted entry") for t in trusted),
                        cut=cut, exp=float(_int(obj, "exp")), home=home, alias=_attested_alias(obj),
-                       home_owner=_attested_home_owner(obj))
+                       home_owner=_attested_home_owner(obj), home_public=_attested_home_public(obj))
 
 
 # An agent's readable name as the service issues it (#413): lower-case, a
@@ -1175,7 +1300,10 @@ def card_cut(a: OpenAsk) -> bool:
     """Whether the record's bounds cut the ask's wording (RT-6.11 step 8): a title, context,
     recommendation, decision, where or answer longer than its bound once normalised the same
     way (spaces collapsed, ends trimmed: that changes no word), or answers the record cannot
-    carry at all. A console showing such an ask showed less than the chat."""
+    carry at all. A console showing such an ask showed less than the chat. The ask for a held foreign request is
+    always one: its mark, with the request's text, stands only in the full card (RT-6.63 step 6)."""
+    if foreignmark.shown_context(a.context, a.scope) != a.context:
+        return True
     texts = ((a.title, ASK_TITLE_MAX, card_text), (a.context, ASK_CONTEXT_MAX, card_block),
              (a.recommendation, ASK_RECOMMENDATION_MAX, card_block),
              (a.decision, ASK_DECISION_MAX, card_block), (a.where, ASK_WHERE_MAX, card_text),
@@ -1195,7 +1323,8 @@ def clean_ask(a: OpenAsk) -> OpenAsk:
         human=a.human if a.human == NO_OWNER or HUMAN_TOKEN_RE.fullmatch(a.human or "") else NO_OWNER,
         title=card_text(a.title, ASK_TITLE_MAX) or "",
         asked=max(0, int(a.asked)), answered=bool(a.answered),
-        context=card_block(a.context, ASK_CONTEXT_MAX) or "",
+        # the mark's line of a held foreign request (ADR-045) only in the full card, never in the record
+        context=card_block(foreignmark.shown_context(a.context, a.scope), ASK_CONTEXT_MAX) or "",
         recommendation=card_block(a.recommendation, ASK_RECOMMENDATION_MAX) or "",
         decision=card_block(a.decision, ASK_DECISION_MAX) or "",
         where=card_text(a.where, ASK_WHERE_MAX) or "", answers=answers, chosen=chosen,
@@ -1716,6 +1845,77 @@ def decode_console_answer(data: bytes) -> ConsoleAnswer:
     return ConsoleAnswer(ask, choice, card, raw)
 
 
+# --- a person's answer to a permission prompt from the console (RT-6.13 step 11, #1380) -------
+# On the same subject, `<bus>.ans.<home>.<anchor>`, with a kind of its own.
+_VERDICT_KEYS = {"v", "kind", "agent", "request", "behavior"}
+_REQUEST_ID_RE = re.compile(r"[a-km-z]{5}")  # Claude Code's ids: five letters a-z without l
+
+
+@dataclass(frozen=True)
+class ConsoleVerdict:
+    """What a person answered to an agent's permission prompt, by its form alone: whether an `allow`
+    counts is `approvals.verify_verdict`'s word over `proof`. The person is the subject's last token."""
+
+    agent: str
+    request: str  # Claude Code's id of the prompt
+    behavior: str  # "allow", always with a proof, or "deny", never with one
+    proof: bytes = field(default=b"", repr=False)  # the signed verdict's envelope, not yet checked
+    prompt_ref: str = ""  # the prompt a deny means (signedobj.prompt_ref), "" when it names none
+
+
+def _is_verdict(data: bytes) -> bool:
+    """Whether a `<bus>.ans` body says it is a verdict; MessageError when it is over the bound or no
+    strict JSON object of version 1."""
+    if len(data) > ANSWER_PROOF_MAX:
+        raise MessageError("answer too big")
+    return _obj(data).get("kind") == "verdict"
+
+
+def _verdict_proof(obj: dict[str, Any]) -> bytes:
+    """An allow's proof, b"" for a deny: an allow without one is no verdict at all, nor a deny with one."""
+    from .signedobj import SignedObjectError, unb64u  # read only with a verdict
+
+    if ("proof" in obj) is not (obj["behavior"] == "allow"):
+        raise MessageError("an allow has a proof and a deny has none")
+    if "proof" not in obj:
+        return b""
+    try:
+        proof = unb64u(obj["proof"])
+    except SignedObjectError:
+        proof = b""
+    if not proof:
+        raise MessageError("proof is not base64url")
+    return proof
+
+
+def _verdict_ref(obj: dict[str, Any]) -> str:
+    """The prompt a deny names, "" for none; an allow names its prompt in what is signed."""
+    if "prompt_ref" not in obj:
+        return ""
+    ref = obj["prompt_ref"]
+    if obj["behavior"] == "allow":
+        raise MessageError("an allow has no prompt_ref")
+    if not isinstance(ref, str) or not _CARD_HASH_RE.fullmatch(ref):
+        raise MessageError("prompt_ref is not a SHA-256 in hex")
+    return ref
+
+
+def decode_console_verdict(data: bytes) -> ConsoleVerdict:
+    """Strict (tests/vectors/permission-prompt.json, `verdicts`): at most ANSWER_PROOF_MAX bytes, exactly
+    the kind's keys, none twice at any depth, none null; else MessageError, whose text holds none of it."""
+    if not _is_verdict(data):
+        raise MessageError("unknown kind")
+    obj = _obj(data)
+    _exact(obj, _VERDICT_KEYS, ("proof", "prompt_ref"))
+    if not agent_ok(obj["agent"]):
+        raise MessageError("agent is not an agent's name")
+    if not isinstance(obj["request"], str) or not _REQUEST_ID_RE.fullmatch(obj["request"]):
+        raise MessageError("request is not a prompt's id")
+    if obj["behavior"] not in ("allow", "deny"):
+        raise MessageError("behavior is neither allow nor deny")
+    return ConsoleVerdict(obj["agent"], obj["request"], obj["behavior"], _verdict_proof(obj), _verdict_ref(obj))
+
+
 @dataclass(frozen=True)
 class AccountRecord:
     """The login service's record of a Mattermost account (RT-6.42 step 3): the person it is
@@ -1872,6 +2072,49 @@ def closed_text(h: ClosedHome) -> str:
     since = f" since {datetime.fromtimestamp(h.at, timezone.utc):%Y-%m-%d %H:%M} UTC" if h.at > 0 else ""
     why = clean_why(h.why)
     return f"~{h.channel} is {h.state} by {by}{since}" + (f": {why}" if why else "")
+
+
+# What the newest credential says of this session's own home (NatsBus.home_grant, RT-6.10 step 8):
+# granted; closed (halted or retired, RT-6.50 step 8); or missing: not granted, for a home that
+# does not exist as for one the person is no member of. '' until the first verdict.
+# Missing too: granted, but with no chat id yet, since nothing can be sent there before it has one.
+HOME_GRANTED, HOME_CLOSED, HOME_MISSING = "granted", "closed", "missing"
+
+
+# A session whose home is away and that has no other channel (RT-6.10 step 8): no lobby is assumed (#1326).
+# "None granted", not "no lobby": one may be configured. Whichever a later credential grants first, the home,
+# a guest channel or the lobby, brings the session on the bus (#1423).
+NONE_GRANTED = "guest channel or lobby: none granted that it can use"
+ALONE = (f"until then this session is off the bus, since it has no other channel ({NONE_GRANTED}); the home, or a "
+         "guest channel or lobby of its settings granted later, comes by itself, without a restart")
+
+
+def _meanwhile(home: str, alone: bool) -> str:
+    return ALONE if alone else ("until then you run only in your granted channels, and nothing meant for "
+                                f"~{home} is sent elsewhere")
+
+
+def home_missing_text(home: str, alone: bool = False) -> str:
+    """Why nothing goes to or comes from the own home while the login service does not grant it
+    (RT-6.10 step 8). The same words for a home that does not exist: never whether it does, nor
+    who its owner is. `alone`: the session has no other channel."""
+    return (f"access to your home ~{home} is missing: its owner can add your person on the console's Homes "
+            f"page; {_meanwhile(home, alone)}")
+
+
+def home_no_chat_text(home: str, alone: bool = False) -> str:
+    """The same while the login service grants the own home, but its directory holds no Mattermost id
+    for it (RT-6.10 step 8): only a person with access is told so."""
+    return (f"your home ~{home} has no Mattermost channel yet, so nothing can be sent there: the bridge makes "
+            "it once Mattermost is on for the home (its owner sets that on the console's Homes page); "
+            f"{_meanwhile(home, alone)}")
+
+
+def other_channels(s: NatsSettings, ids: Mapping[str, str]) -> list[str]:
+    """The guests and the lobby the session asks for that the channel record `ids` names with a chat id:
+    what is left to it while its own home is away."""
+    asked = [*s.guests, *([s.lobby_channel] if s.lobby else [])]
+    return [ch for ch in dict.fromkeys(asked) if ch != s.home and ids.get(ch)]
 
 
 _BOT_RECORD_KEYS = {"v", "agent", "bot", "username", "owner_account", "iat", "exp"}
@@ -2067,10 +2310,13 @@ def crown_holder(claims: Mapping[str, int], presence: Mapping[str, tuple[float, 
 def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
                 since: Mapping[str, int | tuple[int, int]], *, fresh_presence: bool = False,
                 trusted: tuple[str, ...] = (), trusted_cut: bool = False,
-                session: str = "", lobby_name: str = "", project: str = "") -> str:
+                session: str = "", lobby_name: str = "", project: str = "", lost: bool = False) -> str:
     """The CONNECT `auth_token` the login service reads (callout.Hello). It holds the
     access token: never log it. A `since` value is a sequence, or the bus's
-    (sequence, server time) pair (#213): the hello carries the sequence only."""
+    (sequence, server time) pair (#213): the hello carries the sequence only. `lost` says the
+    previous connection of this process was lost, not renewed (#1363, RT-6.35 step 3a): the
+    login service then makes the consumers it restarts paused until this connection has
+    subscribed. An older login service ignores the field."""
     hello: dict[str, Any] = {"token": token}
     if home:
         hello["home"] = home
@@ -2090,6 +2336,16 @@ def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
         hello["session"] = session  # #163: the session's own part of the name, when the key is shared
     if project:
         hello["project"] = project  # #413: the host's project word of its readable name
+    if lost:
+        hello["lost"] = True
+    if known := _since_known(since, fresh_presence):
+        hello["since"] = known
+    return json.dumps(hello, separators=(",", ":"))
+
+
+def _since_known(since: Mapping[str, int | tuple[int, int]], fresh_presence: bool) -> dict[str, int]:
+    """The hello's `since`: the positive sequences of `since` and, for a new session,
+    PRESENCE_FRESH_KEY."""
     known = {}
     for ch, value in since.items():
         seq = value[0] if isinstance(value, tuple) else value
@@ -2097,9 +2353,7 @@ def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
             known[ch] = seq
     if fresh_presence:
         known[PRESENCE_FRESH_KEY] = 1  # the login service reads the presence stream afresh (RT-6.35)
-    if known:
-        hello["since"] = known
-    return json.dumps(hello, separators=(",", ":"))
+    return known
 
 
 # --- the bus ---------------------------------------------------------------------------------------
@@ -2127,6 +2381,8 @@ def connect_reason(exc: BaseException) -> str:
         if isinstance(e, (RedirectRefused, ConnectBoth)):
             # Our own text, fixed above: the operator sees why, not a bare timeout (#85).
             return str(e)
+        if type(e) is NatsError:
+            return _nats_text(e)
         if isinstance(e, ssl.SSLCertVerificationError):
             # Both set by OpenSSL, absent on one raised by hand: this runs in the retry loops.
             code = getattr(e, "verify_code", None)
@@ -2145,6 +2401,20 @@ def connect_reason(exc: BaseException) -> str:
             return f"TLS: {reason or type(e).__name__}"
         e = e.__cause__ or e.__context__
     return type(exc).__name__
+
+
+# What of a server's error text may go into a log: one line of printable ASCII, 200 characters in all.
+_NATS_TEXT = re.compile(r"nats: [ -~]{1,194}")
+
+
+def _nats_text(e: NatsError) -> str:
+    """nats-py's plain `Error` in words (#1447): it carries the server's -ERR text (`nats: '<text>'`),
+    which names no credential of the client. Anything secret-shaped is redacted first; what is then
+    not one short printable line stays the type name."""
+    if _CONTROL_LINE.search(str(e)):
+        return f"{CONTROL_LINE_WHY}: {CONTROL_LINE_STEP}"
+    redacted = secret_scan.redact(str(e)) or ""
+    return redacted if _NATS_TEXT.fullmatch(redacted) else type(e).__name__
 
 
 _SECURE_SCHEMES = frozenset({"tls", "wss"})   # TLS is verified; wss is TLS inside the WebSocket
@@ -2402,6 +2672,8 @@ class PersonEvent:
     stream_seq: int
     time: float  # the server's timestamp, seconds since the epoch
     message: PersonMessage
+    # #1363: older than the connection's setup by PEOPLE_LATE_SEC: a replay after an outage
+    replayed: bool = False
 
 
 @dataclass(frozen=True)
@@ -2413,6 +2685,15 @@ class AnswerEvent:
     stream_seq: int
     time: float  # the server's timestamp, seconds since the epoch: the answer's time
     answer: ConsoleAnswer
+
+
+@dataclass(frozen=True)
+class VerdictEvent:
+    """A person's answer to a permission prompt, on an AnswerEvent's subject and never one (RT-6.13 step 11)."""
+
+    where: str  # the channel name
+    anchor: str  # the subject's last token as a person: always an anchor, never UNBOUND
+    verdict: ConsoleVerdict
 
 
 @dataclass(frozen=True)
@@ -2467,9 +2748,13 @@ EventCallback = Callable[[Event], Awaitable[None] | None]
 PersonCallback = Callable[[PersonEvent], Awaitable[None] | None]
 RelayCallback = Callable[["RelayEvent"], Awaitable[None] | None]
 AnswerCallback = Callable[[AnswerEvent], Awaitable[None] | None]
+VerdictCallback = Callable[[VerdictEvent], None]  # nothing to await: a signature's check must not hold up the people
 NoticeCallback = Callable[[Notice], Awaitable[None] | None]
 FatalCallback = Callable[[NatsBusError], Awaitable[None] | None]
 DM_SINCE = "@dm"  # the key of `since` for direct messages (no channel name can look like it)
+# The start of the hello's `since` key for a channel's people (`<name>_hu_<channel>`, RT-6.42):
+# "@hu." and the channel (consumers.SinceHu), sent only from this process's own hand-overs (#1363)
+HU_SINCE = "@hu."
 
 
 def _drop_subscriptions(nc: Any) -> None:
@@ -2529,8 +2814,12 @@ class NatsBus:
         # A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):
         # `where` is DM_SINCE and the sender is that bot, not a NATS name.
         self.on_relay_dm: RelayCallback | None = None
+        # RT-6.47 step 13: the bridge says it did not write a post of this agent to Mattermost.
+        self.on_mirror_refused: Callable[[refusals.Refusal], None] | None = None
         # A person's answer from the console on the people consumer (RT-6.11 step 8).
         self.on_answer: AnswerCallback | None = None
+        # A person's answer to a permission prompt, on the same subject (RT-6.13 step 11).
+        self.on_verdict: VerdictCallback | None = None
         self._drops = DropLog(log)  # console answers' drops: once a minute per reason and home
         self._heartbeat_sec = heartbeat_sec
         self._gap_sec = gap_reconnect_sec
@@ -2543,10 +2832,23 @@ class NatsBus:
         self._connected = False
         self._stopping = False
         self._fatal: NatsBusError | None = None
+        self.login_refused = False  # NATS refused the last connect's credential (#1316)
+        self.too_large = False  # the last connect's CONNECT was over the server's max_control_line (#1447)
         self._wake = asyncio.Event()
         self._ready = asyncio.Event()  # cleared during a planned reconnect: sends wait for it
         self._ready.set()
         self._planned = False
+        # #1363 (RT-6.35 step 3a): the previous connection of this process was lost, not renewed
+        # on schedule; the hello says so until a connection has logged in and subscribed, and only
+        # once one has stood in this process (`_stood`): a first connect that failed lost nothing
+        self._lost = False
+        self._stood = False
+        # #1350 (RT-6.54 step 3): this connection's login is a later one of the process and no new
+        # session, so a trust delivery with consumer sequence 1 proves a login service that makes
+        # the trust consumer anew at every login (follow.replayed)
+        self._later_login = False
+        # the newest BUS stream sequence handed to the agent in this process, on any consumer
+        self._bus_handed = 0
         self._tasks: list[asyncio.Task[None]] = []
         self._renew_task: asyncio.Task[None] | None = None
         self._gap_task: asyncio.Task[None] | None = None
@@ -2609,10 +2911,16 @@ class NatsBus:
         self._trust_flags: dict[str, tuple[bool, bool]] = {}
         from . import ownerkeys  # RT-6.55: which owner's key list record counts at this host
 
-        ownerkeys.bind(self._own_owner_anchor)
+        ownerkeys.bind(self._own_owner_anchor, self._own_login)
+        from . import approvallevel  # RT-6.52 step 12: the home whose level of signed approvals holds
+
+        approvallevel.bind(self._level_home)
         # Plan B piece 9: the status the bridge shows for this agent, stated in every presence
         # (`shown`); None or a failing source states none, and the bridge shows nothing of it.
         self.shown_source: Callable[[], Mapping[str, Any] | None] | None = None
+        # RT-6.52 step 13: the open asks that need no signature at a level, stated in every presence
+        # beside that level, read in a thread; the MCP server sets it, None states none.
+        self.waived_source: Callable[[Any], list[str]] | None = None
         self._presence_soon = asyncio.Event()  # presence_soon: the heartbeat sends now
         self._dm: dict[str, bool] = {}  # agent -> its newest presence states DMs over NATS
         # agent -> its newest presence states that it reads its DM lane (RT-6.36 step 7): a
@@ -2656,6 +2964,7 @@ class NatsBus:
         self._presence_cseq = 0  # the presence consumer's last delivery number: a lower one is a consumer made anew
         self._own_echo = time.monotonic()  # when this agent's own presence last came back (monotonic, never server time)
         self._own_echo_wall = time.time()  # the same moment by the wall clock, which runs on through a sleep (#539)
+        self._open_wall = self._own_echo_wall  # when the current connection was set up (#1363)
         # RT-6.42: account -> (stream sequence, server time, record); None: a message there that
         # does not decode (a stray answer erased it): unbound and no approver, fail closed.
         self._accounts: dict[str, tuple[int, float, AccountRecord | None]] = {}
@@ -2680,6 +2989,19 @@ class NatsBus:
         # RT-6.50 step 8: (stream seq, server time, closed homes, exp) of the newest home state record
         self._home_state: tuple[int, float, tuple[ClosedHome, ...], float] | None = None
         self._chan_event = asyncio.Event()
+        # RT-6.10 step 8: the verdict on the own home (HOME_*), kept over a reconnect until the next
+        # credential's records are read, and the records (stream sequences) it was made from.
+        self._home_grant = ""
+        self._home_judged: tuple[int, int] | None = None
+        self._home_known = asyncio.Event()
+        self._opened_at = 0.0  # when the connection was made (monotonic): its credential's age
+        self._looks_until = 0.0  # till when a missing home is looked for sooner; 0: not (any more)
+        self._client_ip = ""  # this host as the server's INFO last named it; never logged
+        self.on_home_grant: Callable[[str], None] | None = None  # the verdict changed (the port)
+        # The guests and the lobby of the settings the last judged channel record names, with their chat
+        # ids; None before the first. Judged with the home, so the port never sees one without the other.
+        self.other_grants: dict[str, str] | None = None
+        self.on_other_grants: Callable[[], None] | None = None  # they changed (the port)
         self._last_anchor: dict[str, str] = {}  # account -> the anchor of its last record that decoded
 
     def __repr__(self) -> str:
@@ -2730,6 +3052,38 @@ class NatsBus:
                 out[ch] = (self._last_seq[ch], self._last_time.get(ch, 0))
         return out
 
+    def _hello_since(self) -> dict[str, tuple[int, int]]:
+        """The hello's `since` (RT-6.35 step 3): `since()` and the people's cursors of this
+        process under HU_SINCE + channel (#1363; never from a read mark, so a new session starts
+        its people with new messages). After a lost connection (`_lost`) every consumer whose
+        key has no cursor yet starts after the newest BUS sequence this process handed over
+        (`_bus_handed`): a post the host never got on such a channel came after the last one it
+        got anywhere, and without a start its kept consumer would have sent the gap's posts to
+        the dead socket alone. Nothing is filled before the first hand-over, nor for a guest or the
+        lobby the last credential did not grant: what stood there before it comes is not new (#1423).
+
+        When a granted lane is still without a start after that, in a session that has read its
+        presence (a later login of this process, never a new session's first), the hello carries
+        UNHANDLED_KEY (#1446, RT-6.36 step 2): every lane of the credential it names no start for
+        has handed nothing in this session, so the login service makes each such consumer anew at
+        the start of its own configuration, and a post it pushed to a connection that dropped it at
+        a renewal's unsubscribe comes again. One marker, not a key per lane: the hello stays small
+        (#1447). A lane granted only now has no consumer yet and starts at the stream's next
+        message. An older login service ignores the key."""
+        out = self.since()
+        people = {HU_SINCE + ch: f"hu.{ch}" for ch in self.channels}
+        for key, mark in people.items():
+            if self._last_seq.get(mark):
+                out[key] = (self._last_seq[mark], self._last_time.get(mark, 0))
+        fed = [ch for ch in self.channels if not self._not_granted(ch)]
+        lanes = [*fed, *(HU_SINCE + ch for ch in fed), DM_SINCE]
+        if self._lost and self._bus_handed:
+            for key in lanes:
+                out.setdefault(key, (self._bus_handed, 0))
+        if self._presence_read and any(key not in out for key in lanes):
+            out[UNHANDLED_KEY] = (1, 0)
+        return out
+
     def _handed(self, where: str, stream_seq: int, at: int) -> None:
         """The message at `stream_seq` (server time `at`, ms) was handed over: the cursor
         follows it (#213). Called only once the delivered event's callback returned, so a
@@ -2737,6 +3091,7 @@ class NatsBus:
         before it: a reconnect or the host's read mark brings it again."""
         self._last_seq[where] = stream_seq
         self._last_time[where] = at
+        self._bus_handed = max(self._bus_handed, stream_seq)
 
     def _stream_reset(self, where: str, consumer_seq: int, stream_seq: int, at: int) -> None:
         """A BUS stream made anew restarts its sequences, as a presence consumer made anew does
@@ -2765,6 +3120,8 @@ class NatsBus:
         except Exception as exc:
             # A first connect that fails is no end: the supervisor connects again with backoff
             # (a send raises "not connected" until it has).
+            self.login_refused = nats_refused(exc)
+            self.too_large = control_line_exceeded(exc)
             log.warning("nats bus: first connect failed, retrying: %s", connect_reason(exc))
             retry = True
         self._loop = asyncio.get_running_loop()
@@ -2790,7 +3147,7 @@ class NatsBus:
         self._tasks = []
         nc = self._nc
         if nc is not None and self._connected:
-            if self.ask_source is not None:
+            if self.ask_source is not None and not self._home_away():
                 try:  # at the bye an empty list once: the console drops the asks at once (RT-6.43 step 5)
                     await nc.publish(self._ask_subject, encode_ask_record((), self._iat()))
                 except Exception as exc:  # noqa: BLE001 — the record runs out by its exp anyway
@@ -2825,13 +3182,15 @@ class NatsBus:
         self._synced = False  # the stored presences are read again from this connection
         self._own_echo = time.monotonic()  # a new connection gets the window to see its own presence
         self._own_echo_wall = time.time()
+        self._open_wall = self._own_echo_wall  # a person's event older than this is late (#1363)
+        self._before_login()
         token = await self._login.access_token()
         key = self._login.nkey()
-        hello = build_hello(token, self._s.home, self._s.guests, self._s.lobby, self.since(),
+        hello = build_hello(token, self._s.home, self._s.guests, self._s.lobby, self._hello_since(),
                             fresh_presence=not self._presence_read, trusted=self._s.trusted,
                             trusted_cut=self._s.trusted_cut, session=self._session,
                             lobby_name=self._s.lobby_channel if self._s.lobby else "",
-                            project=project_word())
+                            project=project_word(), lost=self._lost & self._stood)
         del token
         refused: list[str] = []
         self._feeds_denied.clear()
@@ -2839,7 +3198,9 @@ class NatsBus:
         nc = await connect_in_order(self._s, lambda servers, window: self._dial(servers, window, hooks))
         del hello
         self._nc = nc
+        self._opened_at = time.monotonic()  # not before: the login may have waited for its approval
         self._watch_read_loop(nc)
+        self._note_address(nc.client_ip)
         self._gaps.reset()
         self._stale.clear()
         self._cancel_gap_timer()  # this connection starts from `since`: the held-back gap is covered
@@ -2853,7 +3214,7 @@ class NatsBus:
                 # login service makes the consumer, and the subscription is the agent's own.
                 await nc.subscribe(f"{DELIVER}.{name}.hu.{ch}", cb=self._person_handler(ch))
             await nc.subscribe(f"{DELIVER}.{name}.dm", cb=self._handler(DM_SINCE))
-            await nc.subscribe(f"{DELIVER}.{name}.presence", cb=self._on_presence_msg)
+            await nc.subscribe(f"{DELIVER}.{name}.presence", cb=self._on_presence)
             await nc.subscribe(f"{DELIVER}.{name}.goals", cb=self._on_goal_msg)
             # The trust objects of this home (ADR-024, RT-6.52 step 10b): the login service makes the
             # consumer only for an agent with a home; an older one makes none and this stays quiet.
@@ -2870,10 +3231,11 @@ class NatsBus:
                 raise NameMismatch("the credential's agent name is not the computed one; nothing sent")
             # Before the presence, which states whether this host follows (RT-6.54 step 8)
             self._tell_carrier()
+            approvals = await self._watch_level()
             # #699: this presence states the status now, so an early one still kept from the
             # outage is sent by it; a change after it is asked for anew
             self._presence_soon.clear()
-            await nc.publish(self._presence_subject, self._presence_body("online"))
+            await nc.publish(self._presence_subject, self._presence_body("online", approvals))
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if self._presence_subject in self._denied:
                 # A host and a login service of different releases (RT-6.37): the presence
@@ -2887,12 +3249,27 @@ class NatsBus:
             self._nc = None
             raise
         self._connected = True
+        self.login_refused = False
+        self.too_large = False
+        self._lost = False  # logged in and subscribed: the next hello says lost only after a new loss
+        self._stood = True
         self._member_now.set()  # announce the memberships again on this connection
         if nc.is_closed:  # lost while subscribing
             self._connected = False
             self._wake.set()
         else:
             self._schedule_renew()
+
+    def _before_login(self) -> None:
+        """#1350 (RT-6.54 step 3): whether this login can prove a replaying login service, and after
+        a lost connection no kept follow record counts until the trust carrier's replay is through
+        (follow.lost, which waits for that proof). The old connection is closed by now: nothing it
+        still held can mark the carrier read."""
+        from . import follow  # as in _on_trust_msg
+
+        self._later_login = self._stood and self._presence_read
+        if self._lost and self._stood:
+            follow.lost()
 
     async def _dial(self, servers: tuple[str, ...], window: float | None, hooks: _DialHooks) -> NatsClient:
         """One NATS client connected to `servers` (one scheme), within `window` seconds (None: the
@@ -2930,7 +3307,8 @@ class NatsBus:
                 m = _PUBLISH_DENIED_RE.search(text)
                 if m:
                     self._denied = [*self._denied[-63:], m.group(1)]
-            log.warning("nats bus: %s", connect_reason(exc))
+            if not control_line_exceeded(exc):  # the caller says that one, once (#1447)
+                log.warning("nats bus: %s", connect_reason(exc))
 
         # tls://: the TLS handshake comes first, before any NATS protocol, with the certificate
         # verified. nats-py otherwise upgrades only when the server's INFO says tls_required,
@@ -3004,10 +3382,36 @@ class NatsBus:
             self._renew_task.cancel()
         self._renew_task = asyncio.create_task(self._renew_after())
 
+    def _renew_wait(self) -> float:
+        """How old this connection's credential gets: RENEW_SEC, or less while the own home is
+        missing and looked for (RT-6.10 step 8)."""
+        if time.monotonic() >= self._looks_until:
+            return self._renew_sec
+        spread = random.uniform(1 - HOME_LOOK_JITTER, 1 + HOME_LOOK_JITTER)
+        return min(self._renew_sec, HOME_LOOK_SEC * spread)
+
+    def _end_looks(self, why: str) -> None:
+        """RENEW_SEC again, for as long as the home stays missing."""
+        if self._looks_until:
+            log.info("nats bus: the missing home is not looked for sooner any more: %s", why)
+        self._looks_until = 0.0
+
+    def _note_address(self, ip: str | None) -> None:
+        """This host's address as the server sees it. Another one than before ends the looks: a host
+        that changes networks would else log in from both within minutes, which the login service's
+        theft watch may take for a copied login (RT-6.34). One the server does not name is no change."""
+        if not ip:
+            return
+        if self._client_ip and ip != self._client_ip:
+            self._end_looks("this host's network changed")
+        self._client_ip = ip
+
     async def _renew_after(self) -> None:
-        await asyncio.sleep(self._renew_sec)
+        wait = self._renew_wait()
+        await asyncio.sleep(max(0.0, self._opened_at + wait - time.monotonic()))
         if not self._stopping:
-            log.info("nats bus: renewing the connection before its credential expires")
+            log.info("nats bus: renewing the connection %s", "to see whether the home is granted"
+                     if wait < self._renew_sec else "before its credential expires")
             self._planned = True
             self._wake.set()
 
@@ -3028,13 +3432,9 @@ class NatsBus:
             if self._stopping:
                 return
             planned = self._planned
+            self._lost |= not planned  # a lost connection (a gap, an echo, a flush, a dead socket)
             if planned:
-                self._planned = False
-                self._ready.clear()  # a send now waits for the new connection
-            if planned:
-                # A send under way is not cut off: the old connection closes when it is done.
-                async with self._send_lock:
-                    await self._close_old()
+                await self._close_for_renewal()
             else:
                 await self._close_old()
             # The server being away is retried soon; a login failure, which may need a
@@ -3044,8 +3444,9 @@ class NatsBus:
             failures = 0
             if not planned:
                 # A jittered moment before the first attempt: a home whose agents lost
-                # the same server must not knock in step (#222 review).
-                await asyncio.sleep(next(server_waits))
+                # the same server must not knock in step (#222 review); a CONNECT over the
+                # server's limit waits its long pause (#1447).
+                await asyncio.sleep(_control_line_wait() if self.too_large else next(server_waits))
             try:
                 while not self._stopping:
                     try:
@@ -3063,19 +3464,113 @@ class NatsBus:
                         return
                     except Exception as exc:
                         failures += 1
-                        login_failed = login_failure(exc)
-                        wait = next(login_waits if login_failed else server_waits)
-                        # The first tries are news; a long outage is not a warning a turn.
-                        if failures <= 3 or failures % 10 == 0:
-                            log.warning("nats bus: reconnect failed (%s), next in %.1f s: %s",
-                                        "login" if login_failed else "server", wait,
-                                        connect_reason(exc))
-                        else:
-                            log.debug("nats bus: reconnect failed (%s), next in %.1f s",
-                                      "login" if login_failed else "server", wait)
-                        await asyncio.sleep(wait)
+                        await asyncio.sleep(self._reconnect_failed(exc, failures, login_waits, server_waits))
             finally:
                 self._ready.set()
+
+    def _reconnect_failed(self, exc: Exception, failures: int, login_waits: Iterator[float],
+                          server_waits: Iterator[float]) -> float:
+        """A reconnect that failed: what the bus keeps of it, its log line, and the wait before the
+        next. A CONNECT over the server's max_control_line waits about five minutes and is logged
+        once until its reason changes (#1447)."""
+        was_large = self.too_large
+        self.login_refused = nats_refused(exc)
+        self.too_large = control_line_exceeded(exc)
+        self._end_looks("a login or a connection failed")
+        if self.too_large:
+            wait = _control_line_wait()
+            (log.debug if was_large else log.warning)(
+                "nats bus: reconnect failed, next in %.0f s: %s", wait, connect_reason(exc))
+            return wait
+        login_failed = login_failure(exc)
+        wait = next(login_waits if login_failed else server_waits)
+        # The first tries are news; a long outage is not a warning a turn; a changed reason is.
+        if was_large or _news(failures):
+            log.warning("nats bus: reconnect failed (%s), next in %.1f s: %s",
+                        "login" if login_failed else "server", wait, connect_reason(exc))
+        else:
+            log.debug("nats bus: reconnect failed (%s), next in %.1f s",
+                      "login" if login_failed else "server", wait)
+        return wait
+
+    async def _close_for_renewal(self) -> None:
+        """The scheduled renewal's close: sends wait for the new connection, and a send under way is
+        not cut off (the old connection closes when it is done). The old connection must answer a
+        round trip within RENEW_CHECK_SEC first: a dead one the host has not noticed yet (a WLAN
+        change) makes this a lost connection (#1363), so the hello says `lost`, and it closes at
+        once. From a living one what came already is handed over before the close (#1348), and it is
+        asked again then: one that died meanwhile is lost too."""
+        self._planned = False
+        self._ready.clear()  # a send now waits for the new connection
+        async with self._send_lock:  # queued before any send that comes after the renewal began
+            await self._judge_old()
+            if self._lost or not self._feeds():
+                await self._close_renewed()
+                return
+        left = await self._drain_feeds()  # without the lock: a handler may send
+        async with self._send_lock:
+            await self._judge_old()
+            await self._close_renewed()
+        for t in left:
+            t.cancel()
+
+    async def _close_renewed(self) -> None:
+        """The close, then the wakes that came since the renewal began: each is a loss (a gap, a missing
+        echo, a failed flush, a drop), answered by the connection the supervisor makes next, so its hello
+        says `lost`. None is a renewal's: the timer of this one has ended (_renew_after), and the next is
+        only started by _open. A stop's wake is no loss."""
+        await self._close_old()
+        self._lost |= self._wake.is_set() and not self._stopping
+        self._wake.clear()
+
+    async def _judge_old(self) -> None:
+        """A connection that does not answer before its renewal's close is a lost one; a handler still
+        busy with what came says nothing about the connection."""
+        if not await self._answers(self._nc):
+            log.info("nats bus: the connection did not answer before its renewal: taken as lost")
+            self._lost = True
+
+    @staticmethod
+    async def _answers(nc: NatsClient | None) -> bool:
+        """Whether `nc` answers a round trip within RENEW_CHECK_SEC."""
+        if nc is None or getattr(nc, "is_closed", False):
+            return False
+        try:
+            await asyncio.wait_for(nc.flush(timeout=int(RENEW_CHECK_SEC) + 1), RENEW_CHECK_SEC)
+        except Exception:  # noqa: BLE001 — a timeout, a closed or broken connection: no answer
+            return False
+        return True
+
+    def _feeds(self) -> list[Any]:
+        """The subscriptions of the open connection but those of a request's answer."""
+        subs = getattr(self._nc, "_subs", None) if self._connected else None
+        answers = f"{DELIVER}.{self.name}.req."
+        return [s for s in list(subs.values()) if not str(getattr(s, "subject", "")).startswith(answers)] \
+            if isinstance(subs, dict) else []
+
+    async def _drain_feeds(self) -> list[asyncio.Task[None]]:
+        """Before a planned renewal closes the connection (#1348): end the delivery (the server
+        keeps what comes from here on for the next connection, the durable consumers keep their
+        position while nobody listens) and let the handlers of what came already finish, at most
+        DRAIN_SEC. Without the send lock, since a handler may send. The drains still under way are
+        returned: they are cancelled only once the connection is closed, as a cancelled flush
+        ends its read loop. The answer to a request still under way (requests.request) is no feed:
+        nobody keeps it for the next connection."""
+        feeds = self._feeds()
+        if not feeds:
+            return []
+
+        async def drain(sub: Any) -> None:
+            try:
+                await sub.drain()
+            except Exception as exc:  # noqa: BLE001 — the connection closes anyway
+                log.debug("nats bus: a feed was not drained: %s", type(exc).__name__)
+
+        _done, left = await asyncio.wait([asyncio.create_task(drain(s)) for s in feeds], timeout=DRAIN_SEC)
+        if left:
+            log.warning("nats bus: %d feeds still busy after %.0f s: the renewal goes on without them",
+                        len(left), DRAIN_SEC)
+        return list(left)
 
     async def _close_old(self) -> None:
         old, self._nc, self._connected = self._nc, None, False
@@ -3107,11 +3602,12 @@ class NatsBus:
                 pass
             soon = self._presence_soon.is_set()
             self._presence_soon.clear()
+            approvals = await self._watch_level()  # before the presence, which states what holds now
             nc = self._nc
             sent = False
             if nc is not None and self._connected:
                 try:
-                    await nc.publish(self._presence_subject, self._presence_body("online"))
+                    await nc.publish(self._presence_subject, self._presence_body("online", approvals))
                     sent = True
                 except Exception as exc:
                     log.warning("nats bus: heartbeat: %s", type(exc).__name__)
@@ -3125,6 +3621,24 @@ class NatsBus:
                 continue
             if soon:
                 await asyncio.sleep(PRESENCE_SOON_SEC)  # a burst of changes sends one a while
+
+    async def _watch_level(self) -> dict[str, Any] | None:
+        """RT-6.52 step 12: a new host's entry of the signed approvals starts once the owner's keys are
+        known, not when somebody first asks, so a setting signed after that counts at once; and a
+        record whose entry was locked as it came is stored now. Returns what the next presence states of
+        it (step 13), None on a host without pins. In a thread, never raises."""
+        from . import approvallevel, foreignrecord  # as in _on_trust_msg
+
+        try:  # RT-6.63: the number of the foreign-requests record in force, stated beside
+            self._foreign_stated = await foreignrecord.stated()
+        except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
+            log.info("nats bus: the foreign-requests record was not read (%s): not stated", type(exc).__name__)
+            self._foreign_stated = None
+        try:
+            return await approvallevel.stated(open_asks=self.waived_source)
+        except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
+            log.info("nats bus: the level of signed approvals was not read (%s): not stated", type(exc).__name__)
+            return None
 
     def presence_soon(self) -> None:
         """Plan B piece 9: the status this presence states changed, so the next presence goes
@@ -3162,9 +3676,10 @@ class NatsBus:
         self._wake.set()
 
     # --- sending ---------------------------------------------------------------------
-    async def _publish(self, subject: str, body: bytes) -> None:
+    async def _publish(self, subject: str, body: bytes, written: Callable[[], None] = _nothing) -> None:
         """Publish and wait until the server has handled it: a publish the server refuses
-        (no right on the subject) is an error here, not a silent success."""
+        (no right on the subject) is an error here, not a silent success. `written` is called once the
+        body is on the connection: before it nobody can have it, after it somebody may."""
         if self._fatal is not None:
             raise self._fatal
         waited = False
@@ -3183,13 +3698,15 @@ class NatsBus:
                     if not waited and not self._ready.is_set():
                         continue  # the renewal took the lock first: wait for it, outside the lock
                     raise NatsBusError("not connected")
-                await self._publish_locked(nc, subject, body)
+                await self._publish_locked(nc, subject, body, written)
                 return
 
-    async def _publish_locked(self, nc: NatsClient, subject: str, body: bytes) -> None:
+    async def _publish_locked(self, nc: NatsClient, subject: str, body: bytes,
+                              written: Callable[[], None] = _nothing) -> None:
         self._denied = [d for d in self._denied if d != subject]
         try:
             await nc.publish(subject, body)  # never a Nats-Msg-Id header
+            written()
             await self._sync(nc)
         except TimeoutError:
             # The line stopped answering: nats-py matches PONGs to flushes in order, so a
@@ -3244,11 +3761,12 @@ class NatsBus:
         return ch
 
     def _sendable(self, ch: str) -> str:
-        """`_asked`, and not a home the login service closed (RT-6.50 step 8): a send there is
-        refused with the reason before it goes out, instead of the server's bare permission
-        refusal. Only the sends: the membership and the crown claim go on as before, so one
-        closed home stops no other channel's."""
+        """`_asked`, and not a home the login service closed (RT-6.50 step 8) or does not grant
+        (RT-6.10 step 8): a send or a crown claim there is refused with the reason before it goes
+        out, instead of the server's bare permission refusal; it never goes to another channel."""
         self._asked(ch)
+        if ch == self._s.home and self._home_grant == HOME_MISSING:
+            raise NatsBusError(self.home_missing_why())
         for h in self.closed_homes():
             if h.channel == ch:
                 raise NatsBusError(f"{closed_text(h)}; the login service grants it to no one, "
@@ -3272,8 +3790,31 @@ class NatsBus:
             if exp <= max(self._server_now, ack.time):  # past its time: as if it never came
                 log.warning("nats bus: ignored an expired channel record (seq %d)", ack.stream_seq)
             else:
+                self._keep_ids(chans)
                 self._chan_record = (ack.stream_seq, ack.time, chans)
+                self._forget_cursors()
                 self._chan_event.set()
+
+    def _keep_ids(self, chans: dict[str, str]) -> None:
+        """A channel in use stays when its chat id goes (its owner turned Mattermost off for it): still
+        granted, it keeps the id of the record before, by which the session knows it (RT-6.10 step 8)."""
+        before = self._chan_record[2] if self._chan_record is not None else {}
+        for ch, cid in chans.items():
+            chans[ch] = cid or before.get(ch, "")
+
+    def _not_granted(self, ch: str) -> bool:
+        """Whether the channel record read last leaves out this guest or the lobby; the own home has a
+        verdict of its own (home_grant)."""
+        return ch != self._s.home and self._chan_record is not None and ch not in self._chan_record[2]
+
+    def _forget_cursors(self) -> None:
+        """RT-6.10 step 8 (#1423): a guest or the lobby that is not granted loses its hand-over cursors, so
+        that at its return the hello names no start and nothing said meanwhile is replayed."""
+        for ch in self.channels:
+            if self._not_granted(ch):
+                for key in (ch, f"hu.{ch}"):
+                    self._last_seq.pop(key, None)
+                    self._last_time.pop(key, None)
 
     def closed_homes(self) -> tuple[ClosedHome, ...]:
         """The homes of this agent the login service closed (RT-6.50 step 8), from its newest
@@ -3339,7 +3880,7 @@ class NatsBus:
         since (a renewal, step 1) is the server time of the claim whose place it keeps."""
         if to and not self.agent_ok(to):
             raise ValueError("invalid agent name")
-        await self._publish(f"{self._s.presence}.crown.{self._asked(channel)}.{self.name}",
+        await self._publish(f"{self._s.presence}.crown.{self._sendable(channel)}.{self.name}",
                             encode_claim(take, to, since))
 
     async def member(self, channel: str) -> None:
@@ -3379,6 +3920,8 @@ class NatsBus:
         """Announce each membership on its own: a channel the login service did not grant
         (a guest the human is not in) is refused, and the others go out all the same."""
         for ch in list(self._memberships):
+            if self._home_away() if ch == self._s.home else self._not_granted(ch):
+                continue  # announced again once it is granted (_set_home_grant, or at that connection)
             try:
                 await self._publish(f"{self._s.presence}.member.{ch}.{self.name}", encode_claim())
                 # Recorded here as well: the echo of the presence consumer comes later, and
@@ -3491,6 +4034,8 @@ class NatsBus:
             self._ask_now.clear()
             if self._stopping or not self.connected or self.ask_source is None:
                 continue
+            if self._home_away():
+                continue  # the asks are the home's: no record of them while it is not granted
             try:
                 await self.publish_asks()
             except asyncio.CancelledError:
@@ -3602,11 +4147,12 @@ class NatsBus:
         raises NatsBusError when it was not sent."""
         await self._publish(f"{self._s.stats}.{self.name}", body)
 
-    def _presence_body(self, status: str) -> bytes:
+    def _presence_body(self, status: str, approvals: Mapping[str, Any] | None = None) -> bytes:
         """This agent's presence body, with the card's data card_source states now (RT-6.37):
         a change shows with the next heartbeat. A failing source sends no card, never no
         presence. The DM flag (plan B piece 3) is read the same way: a failing source states
-        none, so a DM to this agent stays on Mattermost."""
+        none, so a DM to this agent stays on Mattermost. `approvals` is what _watch_level said just
+        before; a bye states none."""
         card = None
         if self.card_source is not None:
             try:
@@ -3628,7 +4174,8 @@ class NatsBus:
         follows, pinned = self._own_trust_flags()
         return encode_presence(status, self._bot, self._bot_name, card, dm=dm, shown=shown,
                                dm_lane=True,  # RT-6.36 step 7: this bus reads its DM lane
-                               follows=follows, pinned=pinned)
+                               follows=follows, pinned=pinned, approvals=approvals,
+                               foreign_requests=getattr(self, "_foreign_stated", None) if status != "bye" else None)
 
     def _own_trust_flags(self) -> tuple[bool, bool]:
         """(follows, pinned) for this presence (RT-6.54 step 8); a failing source states neither."""
@@ -3784,18 +4331,28 @@ class NatsBus:
             return None
         return att.home
 
+    def _level_home(self) -> str:
+        """The home this session's own attestation states, whose level of signed approvals holds
+        (approvallevel, RT-6.52 step 12); "" for none, and while the connection is lost: an attestation
+        is only as fresh as the last message, and a withdrawal would not arrive."""
+        return "" if self._lost else self.home_of(self.name) or ""
+
     def _tell_carrier(self) -> None:
         """Whether this connection gets the trust objects: without them the end of a follow would
         not arrive, so no kept record counts meanwhile (follow.carrier, RT-6.54 step 3)."""
         from . import follow  # as in _on_trust_msg
 
-        follow.carrier("trust" not in self._feeds_denied)
+        # both feeds denied: the home is not granted, not only a consumer that was not made
+        follow.carrier("trust" not in self._feeds_denied, home=not self._feeds_denied >= set(_HOME_FEEDS))
 
     async def _on_trust_msg(self, msg: Any) -> None:
         """A person's signed object from the carrier (`<trust>.<home>.<anchor>`). A follow record
         (RT-6.54) is judged here against the host's pins and kept in memory (follow.offer): it
-        pins nothing. Any other kind (an `owner-key`, `key-added`, `key-removed` an older console
+        pins nothing. The state is the process's, not the connection's: a replay counts on
+        whichever connection it arrives, a record seen twice changes nothing (#1350). Any other kind (an `owner-key`, `key-added`, `key-removed` an older console
         sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038).
+        A `chat-approvals` is judged and remembered (approvallevel.offer, RT-6.52 step 12), a
+        `foreign-requests` kept (foreignrecord.offer, RT-6.52 step 1d).
         A message that is not the TRUST consumer's is dropped."""
         from . import follow  # it imports the crown's view (lease), which this module must not
 
@@ -3803,16 +4360,19 @@ class NatsBus:
         if ack is None:
             log.warning("nats bus: dropped a trust object without this consumer's JetStream metadata")
             return
+        if ack.consumer_seq == 1 and self._later_login:
+            follow.replayed()  # made anew at a later login: this login service replays (#1350)
+        since = follow.reading()  # a connection lost while this message is judged ends its reading
         data = bytes(msg.data)
         try:
             # the subject's last token is the publisher's own anchor (the login service grants no other)
             sender = owner_of_token(str(msg.subject).rpartition(".")[2])
-            is_follow = len(data) <= TRUST_MAX_BYTES and await asyncio.to_thread(
-                follow.offer, data, sender=sender)
+            taken = len(data) <= TRUST_MAX_BYTES and await asyncio.to_thread(_take_trust_object, data, sender)
         finally:
-            follow.delivered(ack.pending)  # after the record itself: the last one of a replay counts with it
-        if not is_follow:
-            log.debug("nats bus: a trust object that is no follow record dropped (seq %d)", ack.stream_seq)
+            # after the record itself: the last one of a replay counts with it
+            follow.delivered(ack.pending, first=ack.consumer_seq == 1, since=since)
+        if not taken:
+            log.debug("nats bus: a trust object of no kind this host reads dropped (seq %d)", ack.stream_seq)
 
     async def _on_goal_msg(self, msg: Any) -> None:
         ack = parse_ack(msg.reply, GOALS_STREAM, f"{self.name}_goals")
@@ -4126,6 +4686,11 @@ class NatsBus:
         att = self.attestation_of(self.name)
         return att.owner_anchor if att is not None else ""
 
+    def _own_login(self) -> str:
+        """The person of this host's own Keycloak login (the token's `preferred_username`), whom the
+        login service must attest as the owner for the owner's keys to count (RT-6.55 step 7a, #1397)."""
+        return self._owner
+
     def _on_account_msg(self, account: str, msg: Any, ack: Any) -> None:
         """RT-6.42 step 3: the newest message counts; one that does not decode erases the record
         (unbound, no approver) until the login service writes it again. Since 0.118.0 it writes
@@ -4380,13 +4945,14 @@ class NatsBus:
         if ack.stream_seq <= self._last_seq.get(DM_SINCE, 0):
             return  # a repeat after a restart from `since`
         try:
-            event = decode_relay(data, bot, DM_SINCE, ack.stream_seq, ack.time)
+            event = decode_relay_or_refusal(data, bot, DM_SINCE, ack.stream_seq, ack.time)
         except MessageError as exc:
             log.warning("nats bus: dropped a malformed relayed direct message (seq %d): %s",
                         ack.stream_seq, exc)
             self._handed(DM_SINCE, ack.stream_seq, at)
             return
-        callback = self.on_relay_dm
+        callback: Callable[[Any], Any] | None = (
+            self.on_mirror_refused if isinstance(event, refusals.Refusal) else self.on_relay_dm)
         if callback is not None:
             try:
                 res = callback(event)
@@ -4418,17 +4984,20 @@ class NatsBus:
             return
         anchor, answer = sender
         if gap:
-            # The consumer starts with new messages and keeps its position (no `since`):
-            # a reconnect brings nothing back, Mattermost has what was lost (RT-6.42 step 9).
+            # A new session's consumer starts with new messages; within the process a reconnect
+            # restarts it from the people's cursor (HU_SINCE, #1363), but a gap on this connection
+            # is not reconnected for: Mattermost has what was lost (RT-6.42 step 9).
             log.warning("nats bus: gap on the people of %s: read on Mattermost", channel)
             if self.on_person_gap is not None:
                 self.on_person_gap(channel)
         at = int(ack.time * 1000)  # ms, as `_last_time` holds server time
         if ack.stream_seq <= self._last_seq.get(key, 0):
             # A BUS stream made anew restarts its sequences: the consumer's first delivery (1)
-            # with a NEWER time is not a repeat then. A person's key (`hu.<channel>`) is no
-            # `since` key and the host keeps no mark for it: a restart starts their consumer
-            # with new messages (RT-6.42 step 9).
+            # with a NEWER time is not a repeat then. A person's key (`hu.<channel>`) goes into
+            # the hello as HU_SINCE + channel only within this process (#1363); the host keeps no
+            # read mark for it, so a new session starts their consumer with new messages
+            # (RT-6.42 step 9). A repeat of a replay that also reached another connection of
+            # this process is dropped here, by stream sequence.
             if ack.consumer_seq == 1 and at > self._last_time.get(key, 0):
                 self._last_seq.pop(key, None)
                 self._last_time.pop(key, None)
@@ -4448,13 +5017,18 @@ class NatsBus:
             self._handed(key, ack.stream_seq, at)
             return
         try:
-            res = self._on_person(PersonEvent(channel, anchor, ack.stream_seq, ack.time, message))
+            res = self._on_person(PersonEvent(channel, anchor, ack.stream_seq, ack.time, message,
+                                              self._late(ack.time)))
             if inspect.isawaitable(res):
                 await res
         except Exception as exc:
             log.warning("nats bus: person callback failed: %s", type(exc).__name__)
             return  # not handed: a repeat is handed again
         self._handed(key, ack.stream_seq, at)
+
+    def _late(self, server_time: float) -> bool:
+        """Whether a person's event of `server_time` is a late one (PEOPLE_LATE_SEC, #1363)."""
+        return server_time < self._open_wall - PEOPLE_LATE_SEC
 
     def _person_sender(self, channel: str, subject: str) -> tuple[str, bool] | None:
         """The sender of a message on the people consumer of `channel` and whether it is a
@@ -4478,8 +5052,13 @@ class NatsBus:
         """A person's answer from the console (RT-6.11 step 8), past the subject, gap and repeat
         checks of _on_person_deliver: decoded strictly and handed to `on_answer` with the
         stream's own time; a body that does not decode is dropped with its reason and the home,
-        never its content, once a minute (DropLog)."""
+        never its content, once a minute (DropLog). A verdict on a permission prompt goes to
+        `on_verdict` alone, never on as an ask's answer (RT-6.13 step 11)."""
         try:
+            if _is_verdict(data):
+                self._on_verdict_deliver(VerdictEvent(channel, anchor, decode_console_verdict(data)))
+                self._handed(key, ack.stream_seq, at)
+                return
             got = decode_console_answer(data)
         except MessageError as exc:
             self._drops.warn(f"answer: {exc}", channel, "nats bus: dropped a malformed console answer on %s: %s",
@@ -4496,6 +5075,15 @@ class NatsBus:
                 log.warning("nats bus: console answer callback failed: %s", type(exc).__name__)
                 return  # not handed: a repeat is handed again
         self._handed(key, ack.stream_seq, at)
+
+    def _on_verdict_deliver(self, ev: VerdictEvent) -> None:
+        """Handed on once; a callback that fails is logged, and the terminal answers."""
+        if self.on_verdict is None:
+            return
+        try:
+            self.on_verdict(ev)
+        except Exception as exc:  # noqa: BLE001 — one answer; the people's messages go on
+            log.warning("nats bus: permission verdict callback failed: %s", type(exc).__name__)
 
     async def _on_notice_msg(self, anchor: str, verdict: str, msg: Any, ack: Any) -> None:
         """A theft notice (RT-6.34): dropped once expired, told once per record."""
@@ -4548,6 +5136,92 @@ class NatsBus:
         if not self._stopping:
             self._last_gap_reconnect = time.monotonic()
             self._wake.set()
+
+    async def _on_presence(self, msg: Any) -> None:
+        """A presence delivery, then the verdict on the own home (RT-6.10 step 8): here, since
+        _on_presence_msg returns early for an older presence, which may be the last one stored."""
+        await self._on_presence_msg(msg)
+        self._judge_home()
+
+    def _judge_home(self) -> None:
+        """RT-6.10 step 8: what this credential says of the own home and, with it, of the guests and the
+        lobby, once per pair of its records
+        and only when everything stored was read: the login service writes the channel record, then,
+        for a halted or retired home, the home state record, both before it answers the login. So
+        a home in neither is not granted. An expired home state record changes no verdict: the
+        next credential's records do."""
+        home, record = self._s.home, self._chan_record
+        if not home or not self._synced:
+            return
+        if record is None:
+            return
+        judged = (record[0], self._home_state[0] if self._home_state else 0)
+        if judged == self._home_judged:
+            return
+        self._home_judged = judged
+        if record[2].get(home):  # granted without a chat id: not there yet (_keep_ids)
+            verdict = HOME_GRANTED
+        else:
+            closed = any(h.channel == home for h in self.closed_homes())
+            verdict = HOME_CLOSED if closed else HOME_MISSING
+        others = {ch: record[2][ch] for ch in other_channels(self._s, record[2])}
+        moved, self.other_grants = others != self.other_grants, others  # before the verdict is told
+        self._home_known.set()
+        if verdict != self._home_grant:
+            self._set_home_grant(verdict)
+        if moved:
+            self._tell_other_grants()
+
+    def _tell_other_grants(self) -> None:
+        """The guests and the lobby granted are others than before (#1423): the port follows."""
+        log.info("nats bus: guest channels and lobby granted: %s", ", ".join(sorted(self.other_grants or {})) or "none")
+        if self.on_other_grants is not None:
+            try:
+                self.on_other_grants()
+            except Exception as exc:  # noqa: BLE001 — the presence stream is read on all the same
+                log.warning("nats bus: on_other_grants callback failed: %s", type(exc).__name__)
+
+    def _set_home_grant(self, verdict: str) -> None:
+        """The verdict changed: the home's goal record and what was said of its asks count no more,
+        and a home that is granted (again) gets the membership and the ask record at once."""
+        self._home_grant = verdict
+        self._ask_sent = self._ask_failed = self._hint_sent = None
+        self._looks_until = time.monotonic() + HOME_LOOK_WINDOW_SEC if verdict == HOME_MISSING else 0.0
+        if self._connected:  # else _open schedules it
+            self._schedule_renew()
+        if verdict == HOME_GRANTED:
+            self._member_now.set()
+            self._ask_now.set()
+        else:
+            self._goal.pop(self._s.home, None)
+        log.info("nats bus: the own home ~%s: %s", self._s.home, verdict)
+        if self.on_home_grant is not None:
+            try:
+                self.on_home_grant(verdict)
+            except Exception as exc:  # noqa: BLE001 — the presence stream is read on all the same
+                log.warning("nats bus: on_home_grant callback failed: %s", type(exc).__name__)
+
+    def home_missing_why(self) -> str:
+        """What HOME_MISSING means now, for the agent and the person (RT-6.10 step 8)."""
+        ids = self._chan_record[2] if self._chan_record is not None else {}
+        text = home_no_chat_text if self._s.home in ids else home_missing_text
+        return text(self._s.home, alone=not other_channels(self._s, ids))
+
+    @property
+    def home_grant(self) -> str:
+        """HOME_GRANTED, HOME_CLOSED or HOME_MISSING for the own home, '' before the first verdict."""
+        return self._home_grant
+
+    async def wait_home_grant(self, timeout: float) -> str:
+        """The verdict on the own home, waiting for the first one; '' when none came in time."""
+        try:
+            await asyncio.wait_for(self._home_known.wait(), timeout)
+        except TimeoutError:
+            pass
+        return self._home_grant
+
+    def _home_away(self) -> bool:
+        return self._home_grant in (HOME_CLOSED, HOME_MISSING)
 
     async def _on_presence_msg(self, msg: Any) -> None:
         ack = parse_ack(msg.reply, PRESENCE_STREAM, f"{self.name}_presence")

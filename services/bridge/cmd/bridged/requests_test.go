@@ -20,6 +20,7 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
+	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
 
 // wired starts wireRequests as run does, with cfg and the agents' own bots (nil: how the lab runs
@@ -120,6 +121,16 @@ func TestTheRequestWiringWithTheAgentsOwnBotsAddsThePiece9Header(t *testing.T) {
 			t.Fatalf("token %q: pieces %v, want %v", token, got, want)
 		}
 		stop()
+	}
+}
+
+// RT-6.23 step 5: a document's get goes past the workers.
+func TestTheRequestWiringGivesDocumentsTheirLane(t *testing.T) {
+	rw, stop := wired(t, lab("admin-token"), nil)
+	defer stop()
+	ask := requests.Request{Kind: "file", Payload: []byte(`{"op":"get","id":"x","channel":"home","document":true}`)}
+	if rw.rq.Lane == nil || !rw.rq.Lane.Takes(ask) {
+		t.Fatalf("the documents have no lane: %+v", rw.rq.Lane)
 	}
 }
 

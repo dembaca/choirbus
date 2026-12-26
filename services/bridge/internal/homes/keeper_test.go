@@ -38,6 +38,9 @@ type fakes struct {
 	counts    map[string]int  // anchor -> how many accounts are bound (default: 1 with an owner, else 0)
 	pending   map[string]bool // anchor -> its binding may still come
 	people    []string
+	unread    bool           // the answers say groups_unread
+	answers   []PeopleAnswer // the next answers of People, then people and unread
+	asked     int            // how often People was asked
 
 	owners   map[string]string
 	bound    map[string]string // uid -> the anchor its account is bound to (as oidc, auth data = uid)
@@ -50,6 +53,10 @@ type fakes struct {
 
 	adminOpen  bool  // the type the admin token reads: open to the team
 	adminOpErr error // the admin token's read of the type fails
+
+	members    []MemberFacts // the members the admin token reads in a channel (#1429)
+	membersErr error         // that read fails
+	membersAsk int           // how often the members were read
 }
 
 func newFakes() *fakes {
@@ -114,6 +121,12 @@ func (a fAdmin) ChannelOpen(_ context.Context, ch string) (bool, error) {
 	a.f.ev("type %s", ch)
 	return a.f.adminOpen, a.f.adminOpErr
 }
+func (a fAdmin) ChannelMembers(context.Context, string) ([]MemberFacts, error) {
+	a.f.mu.Lock()
+	defer a.f.mu.Unlock()
+	a.f.membersAsk++
+	return a.f.members, a.f.membersErr
+}
 func (a fAdmin) ArchiveChannel(_ context.Context, ch string) error {
 	a.f.mu.Lock()
 	defer a.f.mu.Unlock()
@@ -159,7 +172,17 @@ func (l fLogin) ReportPeople(_ context.Context, home, id string, rep PeopleRepor
 	l.f.ev("people")
 	return l.f.peopleErr
 }
-func (l fLogin) People(context.Context, string) ([]string, error) { return l.f.people, nil }
+func (l fLogin) People(context.Context, string) (PeopleAnswer, error) {
+	l.f.mu.Lock()
+	defer l.f.mu.Unlock()
+	l.f.asked++
+	if len(l.f.answers) > 0 {
+		a := l.f.answers[0]
+		l.f.answers = l.f.answers[1:]
+		return a, nil
+	}
+	return PeopleAnswer{Anchors: l.f.people, GroupsUnread: l.f.unread}, nil
+}
 
 type fAccounts struct{ f *fakes }
 
@@ -1052,7 +1075,7 @@ func TestKeeperReportsWhoItCouldNotAddAndWhy(t *testing.T) {
 	want := PeopleReport{Added: 1, Missing: []Gap{
 		{"a2", WhyNoAccount}, {"a3", WhyAmbiguous}, {"a4", WhyDeactivated},
 		{"a5", WhyNotInTeam}, {"a6", WhyBot}, {"a7", WhyAddFailed},
-	}}
+	}, MembersRead: true}
 	if len(f.reports) != 1 || !reflect.DeepEqual(f.reports[0], want) {
 		t.Fatalf("reports %+v", f.reports)
 	}

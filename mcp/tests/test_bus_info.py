@@ -26,7 +26,7 @@ def test_off_the_bus(monkeypatch):
     monkeypatch.setattr(server, "_client", None)
     out = json.loads(asyncio.run(server.bus_info()))
     assert out["on_bus"] is False and out["version"] == server.VERSION
-    assert "CB_NATS_HOMES names no home" in out["reason"]
+    assert "the session has no home" in out["reason"]  # #1326: no lobby is assumed
     assert server._client is None
 
 
@@ -35,7 +35,7 @@ def test_while_the_no_bot_decision_is_open_it_says_the_login_is_awaited(monkeypa
     says that instead of a generic text that sent the smoke test looking for a missing token."""
     identity.reset()
     monkeypatch.setattr(server, "_client", _NoBotClient())
-    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
+    monkeypatch.setattr(compose, "has_nats_side", lambda client: True)
     running = login.Login(login.Settings("https://kc.example/realms/r", "agent-bus"), store=None)
     monkeypatch.setattr(login, "current", lambda: running)  # a login runs (#1275: only then)
     try:

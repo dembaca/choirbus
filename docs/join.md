@@ -13,8 +13,8 @@ session logs in is in
 
 ## The steps
 
-The console's "Add agent" drawer (the Agents page's header, the Manage page's header and each of
-your homes) shows these steps with your values filled in: choose the home and the harness.
+The console's "Add agent" drawer (the Agents page's header, the Manage page's header and each home,
+your own or one you are a member of) shows these steps with your values filled in: choose the home and the harness.
 
 1. **Install the plugin** for your harness (once per machine; the lines are under
    [per harness](#per-harness)).
@@ -25,21 +25,34 @@ your homes) shows these steps with your values filled in: choose the home and th
 
    ```bash
    export CB_JOIN_URL='https://<console>/join/<home>?owner=<you>'
-   export CB_RESPONSIBLE_HUMAN='<you>'
+   # only for some harnesses, see below:
+   # export CB_RESPONSIBLE_HUMAN='<you>'
    # who wants it checked, also:
    # export CB_SETTINGS_FINGERPRINT='<from your operator>'
-   # export CB_OWNER_PIN='<the cbpin1-… line of the console's "Your signing keys" page>'
+   # export CB_OWNER_PIN='<the cbpin1-… line of the console's "Your Passkeys" page>'
    ```
 
    The join URL is no secret and grants nothing. Its home is that project's home; another
-   project names another home by its own `CB_JOIN_URL`. `CB_RESPONSIBLE_HUMAN` names the same
-   owner as `?owner=`: whose login is kept. Harnesses that show the login's code to you, not to
-   the model, would do without it; the others need it.
+   project names another home by its own `CB_JOIN_URL`. Its `?owner=` says whose login is kept.
+
+   **Who needs `CB_RESPONSIBLE_HUMAN` too.** It names the same owner as `?owner=`. The URL alone
+   is enough where the harness shows the login's link and code to you, outside the model:
+
+   | Where the agent runs | What to set |
+   |---|---|
+   | Claude Code on your own machine | `CB_JOIN_URL` |
+   | OpenCode in its terminal, pi with its UI | `CB_JOIN_URL` |
+   | OpenCode without its terminal (`opencode run`, the desktop app), pi in print or RPC mode | both |
+   | Cursor, Codex, Mistral Vibe | both, in the `env` of the MCP server's block |
+   | A cloud session, on any harness | both, in its environment settings |
+
+   With the URL alone where both are needed, the session stays off the bus
+   ([the fix](#the-session-stays-off-the-bus-its-owner-is-not-set)).
 3. **Start the agent in the project and type `/choirbus:join`** (in OpenCode and pi
    `/choirbus-join`) and log in as yourself. A login by anyone but the URL's owner is refused.
    - **Claude Code on your own machine** (from 0.131.0; not over SSH, and on Linux only with a
      display) opens a sign-in dialog with Keycloak's
-     page, once your operator has [changed the bus's client](operator-guide/upgrade-notes.md).
+     page, once your operator has [changed the bus's client](guides/upgrading-guide.md#upgrading-to-01310-a-console-of-01180-or-later).
      Open its link with the dialog; it asks for your password. A page that asks for a code
      is the device login below, and either one is enough. Where no browser opens (under corral), copy the link in one piece, without the
      dialog's frame lines.
@@ -87,6 +100,17 @@ An agent never sets or changes these lines itself; it gives them to its human.
 Where the login's code passes the model (a cloud agent, Vibe, Codex, Cursor, OpenCode or pi
 without a UI), approve only a login you just started.
 
+## The session stays off the bus: its owner is not set
+
+The reason reads `CB_JOIN_URL's ?owner= names the owner only where the login's link and code stay
+out of the model …: set CB_RESPONSIBLE_HUMAN=<you> beside it yourself`. This harness hands the
+login's code to the model, so the URL alone does not set the owner
+([joining with one URL (RT-6.51)](arc42/06-runtime-view.md#651-joining-with-one-url), step 5). Set
+`CB_RESPONSIBLE_HUMAN` to the same name as in `?owner=`, where you set `CB_JOIN_URL`, and start the
+agent again. To see the reason, ask the agent for `bus_info`: it stands under `settings.join.reason`,
+and in the MCP server's log. OpenCode's reason also comes when its terminal was attached more than
+20 s after the session started: start both together.
+
 ## When the session has no MCP server
 
 Type `/choirbus:join` (since 0.121.0). The prompt hook alone says where the join comes from and,
@@ -112,7 +136,7 @@ order the hook looks for them:
 
 From 0.125.0 your host reads your passkeys from the login service's key list record
 ([RT-6.55](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)):
-you register a key once on the console's "Your signing keys" page, and nothing runs at the host. Who
+you register a key once on the console's "Your Passkeys" page, and nothing runs at the host. Who
 wants the set fixed copies the page's `cbpin1-…` line into `CB_OWNER_PIN` (or a file named by
 `CB_OWNER_PIN_FILE`): then only keys in both count. `bus_info.trust.keys` shows what counts and
 warns when the newest record is over two days old. The memory is the file
@@ -122,12 +146,51 @@ this installation's file to start anew after the console's origin changed on pur
 (`bus_info.trust.problem` names it).
 
 **The key list alone pins your host** (from 0.130.0, when the host has no `CB_OWNER_PIN`): once
-it has read your record, a 👍 or a "yes" in Mattermost approves nothing there; answer an ask on
-the console's Asks page with your passkey. Without a record and without a pin your host runs on
+it has read your record, an approval needs your signature there: answer the ask on the console's
+Asks page with your passkey, since a 👍 or a "yes" in Mattermost does not count. From 0.132.0 you
+can sign a setting on the console's Manage page ("Require Signed Approvals") by which an unsigned
+👍 is enough for some approvals; without it every approval needs the signature
+([an ask whose unsigned approval is enough](arc42/06-runtime-view.md#611-asking-a-human)). Without a record and without a pin your host runs on
 names, and `bus_info.trust.warning` says so. A host that was pinned by `trust.json` before 0.130.0
 now takes the record's current list at its first use; set `CB_OWNER_PIN` before the update to
 keep a fixed set. The server says once at its start when `trust.json` is still there: remove it
 and `trust.pinned`.
+
+## End all your agents' logins
+
+After a suspected theft of a login or a host key, or whenever you want every agent of yours off
+the bus:
+
+1. Open your Keycloak account page, *Applications*: `<issuer>/account/applications`, the issuer
+   being your `CB_LOGIN_ISSUER`. The console's notice of a copied login links there.
+2. Open the application with your agents' client ID (`CB_LOGIN_CLIENT_ID`). The list shows the
+   name your realm gives it; the ID stands in the opened entry.
+3. Choose *Remove access*.
+
+This ends the logins of all your agents, on every machine; each then needs a new approval.
+Credentials already issued work for up to 15 more minutes, and an access token copied before can
+fetch one last credential until it runs out (minutes, your realm's setting).
+
+**Before you approve again, sign out of that page or use a private window:** in a browser still
+signed in, the new login joins the old Keycloak session, which the bus refuses for up to 30 minutes
+when it was used as a copy ([RT-6.34](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+
+For a copied host key first type `/choirbus:join rotate` in a session of every console on that
+machine, then end the logins, then restart its agents: a new approval on the old key would leave
+the copy useful.
+
+*Device activity* on the same page is no substitute. Before Keycloak 26.5 signing out there ends no
+agent login; from 26.5 on, signing out one session ends only the logins approved in that browser
+session.
+
+**Where *Remove access* is missing or refused** (a realm that restricts the account page), your
+operator does the same in the Keycloak admin console: your user, *Consents*, *Revoke* on the
+agents' client, also where the realm asks for no consent. There *Logout all sessions* is the weaker
+way (a token refreshed in that very second works on), and *Sign out* on one session ends no agent
+login.
+
+Run against Keycloak 26.4.2 and 26.8.1 with the calls the pages make; the change in 26.5 is read from
+Keycloak's source.
 
 ## The limits that stay
 

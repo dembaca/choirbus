@@ -26,7 +26,7 @@ import re
 import time
 from collections import deque
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from choirbus import ids, natsbus
 from choirbus.natsbus import ANSWER_CHOICES, card_text
@@ -50,6 +50,9 @@ CONFIRM_WAIT_SEC = 5.0        # how long the route waits for the ask record to s
 ANSWER_RELEASE = (0, 111, 0)
 # The first release whose MCP server takes a console answer over the v2 hash of a full card (#667).
 FULL_CARD_RELEASE = (0, 113, 0)
+# The first release whose MCP server takes a signed verdict to a permission prompt (#1380): the
+# page offers its buttons to no older one.
+VERDICT_RELEASE = (0, 132, 0)
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 _CARD_HASH = re.compile(r"[0-9a-f]{64}")
 _KEYS = {"ask", "choice", "card"}
@@ -63,6 +66,17 @@ class BadRequest(ValueError):
 
 class TooBig(BadRequest):
     """The browser's body is over its bound (512 bytes without a proof): a 413."""
+
+
+class Bounded(Protocol):
+    """What the bounds tell one answer apart by (an ask's Request, a verdicts.Request)."""
+
+    @property
+    def ask(self) -> str: ...
+    @property
+    def choice(self) -> str: ...
+    @property
+    def signed(self) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -162,6 +176,13 @@ def release_full_cards(version: str) -> bool:
     return m is not None and tuple(int(x) for x in m.groups()) >= FULL_CARD_RELEASE
 
 
+def release_verdicts(version: str) -> bool:
+    """Whether an agent's stated release takes a signed verdict (VERDICT_RELEASE or later);
+    False for none or an unreadable one."""
+    m = _VERSION.fullmatch(version or "")
+    return m is not None and tuple(int(x) for x in m.groups()) >= VERDICT_RELEASE
+
+
 def card_sha256(ask: natsbus.OpenAsk, whole: natsbus.OpenAsk | None) -> str:
     """The card hash a console answer carries (RT-6.11 step 8): the record's v1 hash without a
     full card, the v2 hash of a full card, the v3 hash of a classed ask's card (RT-6.56 step 3:
@@ -211,7 +232,7 @@ def login_fresh(auth_time: float, now: float | None = None) -> bool:
 def login_fresh_sec(auth_time: float, now: float | None = None) -> int:
     """The whole seconds left until the login is no longer fresh enough to send keys
     (login_fresh, the trust right's window, RT-6.52 step 10a), 0 when it is not fresh now.
-    `/v1/me` hands it to the page, whose Your signing keys page asks for a fresh login once it
+    `/v1/me` hands it to the page, whose Your Passkeys page asks for a fresh login once it
     runs out: a hint the browser counts down. Answering an ask needs no fresh login since
     0.127.0 (#1167)."""
     at = time.time() if now is None else now
@@ -239,7 +260,7 @@ class Bounds:
         self._per_ask: dict[tuple[str, str, str], float] = {}
         self._repeats: dict[tuple[str, str, str, str], tuple[float, asyncio.Future[Result]]] = {}
 
-    def repeat(self, who: str, req: Request, now: float | None = None
+    def repeat(self, who: str, req: Bounded, now: float | None = None
                ) -> asyncio.Future[Result] | None:
         at = time.monotonic() if now is None else now
         held = self._repeats.get((who, req.ask, req.choice, req.signed))
@@ -247,7 +268,7 @@ class Bounds:
             return None   # a first try that was cancelled (its client went) is no result
         return held[1]
 
-    def take(self, who: str, req: Request, now: float | None = None
+    def take(self, who: str, req: Bounded, now: float | None = None
              ) -> asyncio.Future[Result] | None:
         """Reserve one publish for `who` on `req`: a future the route settles with its result,
         or None over a bound (nothing is reserved)."""
@@ -269,7 +290,7 @@ class Bounds:
         self._repeats[(who, req.ask, req.choice, req.signed)] = (at, future)
         return future
 
-    def forget(self, who: str, req: Request) -> None:
+    def forget(self, who: str, req: Bounded) -> None:
         """A reservation whose answer was not sent (refused before the publish): the next try
         is no repeat of it. Its rate slot stays taken."""
         self._repeats.pop((who, req.ask, req.choice, req.signed), None)

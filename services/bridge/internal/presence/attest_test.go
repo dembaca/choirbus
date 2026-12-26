@@ -285,3 +285,19 @@ func TestNewestAliasIgnoresExpiry(t *testing.T) {
 		t.Fatal("an unattested agent has an alias")
 	}
 }
+
+// RT-6.41 (#1495): home_public is the hosts'; the bridge's strict read must keep a record that
+// carries it, whatever its value, and still refuse a key it does not know.
+func TestRT641HomePublicKeepsTheRecord(t *testing.T) {
+	for _, v := range []string{`true`, `false`, `null`, `"yes"`, `7`, `{}`} {
+		body := strings.Replace(attestBody(nil), "{", `{"home_public":`+v+",", 1)
+		a, err := DecodeAttestation("coder", []byte(body))
+		if err != nil || a.Owner != "alice" || a.Home != "home" {
+			t.Errorf("home_public %s: %+v %v", v, a, err)
+		}
+	}
+	body := strings.Replace(attestBody(nil), "{", `{"home_publicly":true,`, 1)
+	if _, err := DecodeAttestation("coder", []byte(body)); err == nil {
+		t.Error("an unknown key was taken")
+	}
+}

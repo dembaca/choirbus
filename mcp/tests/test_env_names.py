@@ -136,7 +136,8 @@ PROTECTIVE = [("MM_RELEASE_SIGNERS", "CB_RELEASE_SIGNERS"), ("MM_TRUSTED_HUMANS"
 # New names nothing on a host reads (config.UNREAD): their old names' refusal says to remove
 # them, since setting the new name would do nothing.
 UNREAD = {"CB_RELEASE_SIGNERS", "CB_RELEASE_URL", "CB_MM_TEAM_ID", "CB_MM_BOT_TOKEN_FD",
-          "CB_MM_CHANNEL_ID", "CB_MM_PROJECT_CHANNEL_ID"}  # the last two since 0.131.0 (#1130)
+          "CB_MM_CHANNEL_ID", "CB_MM_PROJECT_CHANNEL_ID",  # since 0.131.0 (#1130)
+          "CB_NATS_HOMES"}  # since 0.132.0 (#1326)
 
 
 def _refused(old: str, new: str) -> str:
@@ -400,7 +401,7 @@ def test_the_endpoint_file_is_read_under_either_name():
 def test_a_file_the_bus_wrote_is_read_last_line_first(tmp_path):
     """A downgrade: the newer version wrote both keys, the older one appends its
     old key later. The last line of either spelling wins, for both twins, as
-    cb_kv in cli/choirbus-lib.sh reads it (tests/hooks/test_env_names.py)."""
+    cb_kv in cli/choirbus-lib.sh reads it (tests/hooks/test_env_names_hooks.py)."""
     p = tmp_path / "s.env"
     p.write_text("CB_SESSION_PID=10\nMM_SESSION_PID=10\nMM_SESSION_PID=20\n")
     data = session_file.parse(p)

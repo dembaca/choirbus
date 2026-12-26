@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import CHANNEL, PROJECT, ROOT, TEAM, MmChat
+from hook_rig import CHANNEL, PROJECT, ROOT, TEAM, MmChat
 from choirbus import compose, hookapi, session_file
 
 POST = "cli/choirbus-post.sh"

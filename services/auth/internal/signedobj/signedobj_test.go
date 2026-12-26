@@ -102,7 +102,7 @@ func TestObjectVectors(t *testing.T) {
 // Every bad object is refused, with the rule word the vectors name, as far as the object is of a
 // kind this package reads (or of none: the generic rules); one of another kind is refused too.
 func TestBadObjectVectors(t *testing.T) {
-	foreign := regexp.MustCompile(`"kind":\s*"(owner-key|key-removed|follow)"`)
+	foreign := regexp.MustCompile(`"kind":\s*"(owner-key|key-removed|follow|chat-approvals|foreign-requests)"`)
 	for _, o := range load1(t).BadObjects {
 		_, err := Parse([]byte(o.Raw))
 		if err == nil {

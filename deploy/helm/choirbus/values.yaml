@@ -74,7 +74,7 @@ auth:
   # The bridge's public user nkey (CB_AUTH_BRIDGE_NKEY), required: a public key, not a secret.
   # The bridge logs in only through the callout with it (since 0.115.0).
   bridgeNkey: ""
-  # CB_AUTH_DIRECTORY_IMPORTED: false on a first install; the operator guide says when
+  # CB_AUTH_DIRECTORY_IMPORTED: false on a first install; the setup guide says when
   # to switch it on (ADR-033, point 3).
   directoryImported: false
   # The console's path, only with the console: CB_AUTH_CONSOLE_CLIENT_ID, CB_AUTH_OPERATOR_GROUP.
@@ -117,14 +117,14 @@ auth:
   # from 0.131.0, CB_AUTH_CALLOUT_SAME_NETWORKS: groups of prefixes that are one place, each
   # group one network for the watch against a stolen token, such as a LAN behind a hairpin NAT
   # and its public address ("10.7.0.0/16,203.0.113.135/32;10.20.0.0/16,2001:db8:40::/48"; the
-  # format and its limits: the operator guide, ADR-033 point 7, amended 2026-12-19).
+  # format and its limits: the setup guide, ADR-033 point 7, amended 2026-12-19).
   extraEnv: {}
 
 # --- NATS (ADR-033, points 1, 6, 7 and 8) ----------------------------------------------
 # bundled: true runs one NATS server with JetStream, set up for the bus from
 # files/nats-server.example.conf (a copy of services/auth/nats-server.example.conf, a test
 # keeps them equal). bundled: false renders no NATS: a server dedicated to the bus that the
-# operator sets up (the operator guide lists what).
+# operator sets up (the setup guide lists what).
 nats:
   bundled: true
   # Pinned by digest (the development stack's pin).
@@ -169,10 +169,17 @@ nats:
     storageClassName: ""
     # max_file_store: at least 1 GiB each for BUS and STATS, 64 MiB for ASKCARDS and the buckets.
     maxFileStore: 8GB
-  # Hardening for a server on the internet (operator guide, installing without the chart, NATS).
+  # Hardening for a server on the internet (install guide, without the chart, NATS).
   limits:
     maxConnections: 2000
-    maxControlLine: 4096
+    # The longest CONNECT the server takes, before any login (#1447). The CONNECT carries the
+    # person's access token: about 1.3 KB without groups, 12 KB with 200 full-path groups, so the
+    # server default of 4096 keeps a person with about 45 groups or 65 app roles off the bus.
+    # It is the only size bound before authentication: the worst case is about
+    # maxConnections x maxControlLine, 32 MB at 2000 x 16 KiB; parsing a CONNECT costs under
+    # 0.5 ms. With very many app roles, switching Full scope allowed off on the bus client helps, but
+    # only after assigning its roles to the client's dedicated scope (upgrading guide, 0.132.0).
+    maxControlLine: 16384
     authorizationTimeout: 3s
   # The config reloader sidecar reloads the configuration on a change without restarting the
   # pod (more than about 30 agents reconnecting trip the login service's per-source limit,
@@ -360,7 +367,11 @@ console:
     natsExternalUrl: ""
     recordsUrl: ""
     recordSigners: ""
+    # Only for hosts before 0.132.0 (CB_NATS_HOMES), which run a channel over NATS only when it is
+    # listed, the lobby included; a host from 0.132.0 ignores it (#1326). Drop it once none is left.
     natsHomes: ""
+    # The lobby (CB_AGENT_LOBBY), the same name as auth.lobby. Unset, a host from 0.132.0 runs
+    # without a lobby and assumes no name.
     agentLobby: ""
     agentHomes: ""
     mmChatUrl: ""

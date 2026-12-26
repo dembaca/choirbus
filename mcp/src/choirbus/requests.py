@@ -25,9 +25,11 @@ import json
 import re
 import secrets
 import time
+from dataclasses import dataclass
+from collections.abc import Callable
 from typing import Any, Mapping
 
-from .natsbus import MAX_BODY, NatsBus, NatsBusError
+from .natsbus import MAX_BODY, NatsBus, NatsBusError, _nothing
 
 REQUEST_SEC = 5.0  # how long a request waits for the bridge's answer, in all
 HISTORY_SEC = 35.0  # a history read may take the bridge up to 30 s: give it headroom
@@ -51,19 +53,34 @@ class RequestError(NatsBusError):
     ``code`` is the answer's machine-readable case when it carried one (the bridge's
     ``code`` field, e.g. ``not_this_channel``), else empty: a caller that must tell one
     refusal from another matches the code, never the text, which a reword would break
-    (RT-6.42 step 11)."""
+    (RT-6.42 step 11).
+
+    ``refused`` is True only when the bridge itself answered with an error; after any other
+    failure it may have done what was asked."""
 
     code: str
+    refused: bool
 
-    def __init__(self, message: str, *, code: str = "") -> None:
+    def __init__(self, message: str, *, code: str = "", refused: bool = False) -> None:
         super().__init__(message)
         self.code = code
+        self.refused = refused
 
 
 def default_timeout(kind: str) -> float:
     """The wait a kind gets when the caller names none: a history read may take the
     bridge up to 30 s (its own read deadline), the other kinds are quick."""
     return HISTORY_SEC if kind == "history" else REQUEST_SEC
+
+
+def default_total(kind: str) -> int:
+    """The bytes an answer's parts may add up to when the caller names no number."""
+    return FILE_TOTAL if kind == "file" else MAX_TOTAL
+
+
+def _body_max(kind: str) -> int:
+    """The bytes a request's own body may have."""
+    return FILE_BODY if kind == "file" else MAX_BODY
 
 
 def _new_id() -> str:
@@ -90,12 +107,99 @@ def _decode_answer(body: bytes | bytearray, request: str, kind: str) -> dict[str
         code = answer.get("code")
         if not isinstance(code, str) or not _CODE.fullmatch(code):
             code = ""
-        raise RequestError(str(error)[:200], code=code)
+        raise RequestError(str(error)[:200], code=code, refused=True)
     return answer
 
 
+@dataclass(frozen=True)
+class _Asked:
+    """A request that went out: what its answer must name, and its limits."""
+
+    request: str
+    kind: str
+    timeout: float
+    most: int
+
+
+async def _next_body(answers: asyncio.Queue[Any], asked: _Asked, deadline: float, got: int) -> bytes | bytearray:
+    """The next part as it came, after `got` parts; an error once the deadline is past."""
+    try:
+        msg = await asyncio.wait_for(answers.get(), deadline - time.monotonic())
+    except asyncio.TimeoutError:
+        raise RequestError(
+            f"the bridge's {asked.kind} answer stopped after part {got}" if got else
+            f"the bridge did not answer a {asked.kind} request within {asked.timeout:.0f} s") from None
+    data = getattr(msg, "data", b"")
+    return data if isinstance(data, (bytes, bytearray)) else b""
+
+
+async def _collect(answers: asyncio.Queue[Any], asked: _Asked) -> list[Any]:
+    """The results of the answer's parts, in order, until one says `last`."""
+    deadline = time.monotonic() + asked.timeout
+    parts: list[Any] = []
+    total = 0
+    while True:
+        body = await _next_body(answers, asked, deadline, len(parts))
+        total += len(body)
+        if total > asked.most:
+            raise RequestError(f"the bridge's {asked.kind} answer is larger than its kind may be")
+        answer = _decode_answer(body, asked.request, asked.kind)
+        part, expected = answer.get("part", 1), len(parts) + 1
+        if part != expected:
+            raise RequestError(f"the bridge's {asked.kind} answer has part {part}, expected {expected}")
+        parts.append(answer.get("result"))
+        if answer.get("last", True):
+            return parts
+        if len(parts) >= MAX_PARTS:
+            raise RequestError(f"the bridge's {asked.kind} answer has more than {MAX_PARTS} parts")
+
+
+def _utf8(text: str) -> bytes:
+    """`text` as UTF-8, which has no form for half of a surrogate pair: two halves side by side become
+    their character and a lone one U+FFFD, as the bridge read both while they went out as escapes."""
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError:
+        return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace").encode("utf-8")
+
+
+def _encoded(request_id: str, kind: str, payload: Mapping[str, Any] | None) -> bytes:
+    """The request's bytes: JSON in UTF-8, characters outside ASCII as they are. As escapes they took up to
+    three times the room, and a long permission prompt passed the bridge's bound."""
+    return _utf8(json.dumps({"v": 1, "request": request_id, "kind": kind, "payload": dict(payload or {})},
+                            separators=(",", ":"), ensure_ascii=False))
+
+
+def fits(kind: str, payload: Mapping[str, Any] | None) -> bool:
+    """Whether a request with this payload is within the bytes its kind may have."""
+    return len(_encoded("0" * _REQUEST_ID, kind, payload)) <= _body_max(kind)
+
+
+def _body(request_id: str, kind: str, payload: Mapping[str, Any] | None) -> bytes:
+    """The request as it goes out; ``ValueError`` when it is larger than its kind may be."""
+    body = _encoded(request_id, kind, payload)
+    if len(body) > _body_max(kind):
+        raise ValueError(f"the {kind} request's body is larger than its kind may be")
+    return body
+
+
+def _connection(bus: NatsBus) -> Any:
+    """The bus's own connection, which it keeps; a request is a subject of its own on it."""
+    if bus._nc is None or not bus._connected:  # noqa: SLF001
+        raise RequestError("the bus is not connected")
+    return bus._nc  # noqa: SLF001
+
+
+async def _unsubscribe(sub: Any) -> None:
+    try:
+        await sub.unsubscribe()
+    except Exception:  # noqa: BLE001 - the connection may be gone; the answer is what counts
+        pass
+
+
 async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = None, *,
-                  timeout: float | None = None, prefix: str | None = None) -> dict[str, Any]:
+                  timeout: float | None = None, prefix: str | None = None,
+                  most: int | None = None, written: Callable[[], None] = _nothing) -> dict[str, Any]:
     """Ask the bridge for one ``kind`` and collect its answer (``default_timeout``:
     ``HISTORY_SEC`` for a history read, ``REQUEST_SEC`` for the other kinds).
 
@@ -105,7 +209,10 @@ async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = N
     results in part order, so a file download or a long history read gets the whole
     answer. A gap in the numbering, a part that names another request or kind, and a
     stream that never ends (no ``last`` before the deadline) are errors, as is a
-    bridge that answers with an ``error``.
+    bridge that answers with an ``error``. ``most`` is the bytes its parts may add up to
+    when a request needs more than its kind's (``default_total``): a document's does.
+    ``written`` is called once the request is on the connection: whatever fails before it,
+    the bridge does not have the request.
 
     Raises ``RequestError`` when the bus is not connected, when nothing answers within
     ``timeout``, when the bridge answers with an error (the scaffold answers "not
@@ -119,13 +226,8 @@ async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = N
     prefix = prefix or bus._s.req  # noqa: SLF001 - the settings the bus was made with
     subject = f"{prefix}.{kind}.{bus.name}"
     answer_subject = f"deliver.{bus.name}.req.{request_id}"
-    body = json.dumps({"v": 1, "request": request_id, "kind": kind,
-                       "payload": dict(payload or {})}, separators=(",", ":")).encode()
-    if len(body) > (FILE_BODY if kind == "file" else MAX_BODY):
-        raise ValueError(f"the {kind} request's body is larger than its kind may be")
-    nc = bus._nc  # noqa: SLF001 - the bus keeps the connection; a request is its own subject
-    if nc is None or not bus._connected:  # noqa: SLF001
-        raise RequestError("the bus is not connected")
+    body = _body(request_id, kind, payload)
+    nc = _connection(bus)
     answers: asyncio.Queue[Any] = asyncio.Queue()
 
     async def on_answer(msg: Any) -> None:
@@ -134,45 +236,8 @@ async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = N
     sub = await nc.subscribe(answer_subject, cb=on_answer)
     try:
         await nc.flush()  # subscribed before the request goes out
-        await bus._publish(subject, body)  # noqa: SLF001 - same path as a post, same rights check
-        deadline = time.monotonic() + timeout
-        parts: list[Any] = []
-        total = 0
-        expected = 1
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                if parts:
-                    raise RequestError(
-                        f"the bridge's {kind} answer stopped after part {expected - 1}") from None
-                raise RequestError(
-                    f"the bridge did not answer a {kind} request within {timeout:.0f} s") from None
-            try:
-                msg = await asyncio.wait_for(answers.get(), remaining)
-            except asyncio.TimeoutError:
-                if parts:
-                    raise RequestError(
-                        f"the bridge's {kind} answer stopped after part {expected - 1}") from None
-                raise RequestError(
-                    f"the bridge did not answer a {kind} request within {timeout:.0f} s") from None
-            data = getattr(msg, "data", b"")
-            total += len(data) if isinstance(data, (bytes, bytearray)) else 0
-            if total > (FILE_TOTAL if kind == "file" else MAX_TOTAL):
-                raise RequestError(f"the bridge's {kind} answer is larger than its kind may be")
-            answer = _decode_answer(data if isinstance(data, (bytes, bytearray)) else b"",
-                                    request_id, kind)
-            part = answer.get("part", 1)
-            if part != expected:
-                raise RequestError(f"the bridge's {kind} answer has part {part}, expected {expected}")
-            parts.append(answer.get("result"))
-            if answer.get("last", True):
-                break
-            if len(parts) >= MAX_PARTS:
-                raise RequestError(f"the bridge's {kind} answer has more than {MAX_PARTS} parts")
-            expected += 1
+        await bus._publish(subject, body, written)  # noqa: SLF001 - same path as a post, same rights check
+        parts = await _collect(answers, _Asked(request_id, kind, timeout, most or default_total(kind)))
         return parts[0] if len(parts) == 1 else {"parts": parts}
     finally:
-        try:
-            await sub.unsubscribe()
-        except Exception:  # noqa: BLE001 - the connection may be gone; the answer is what counts
-            pass
+        await _unsubscribe(sub)

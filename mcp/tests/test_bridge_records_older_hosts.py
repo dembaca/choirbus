@@ -14,7 +14,7 @@ with one documented exception: the bot record under the readable name.
 from __future__ import annotations
 
 import json
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -104,8 +104,93 @@ PROVEN = {
         # reaches; no reader of a bridge record changed: the tags pass again;
         # 0.131.0 (RT-6.50 step 8): natsbus takes a denied trust subject as it takes a denied goals one
         # (`feed_refused`, `_tell_carrier`) and follow.py knows the denial (`carrier`), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again; #1326 (0.132.0): no
+        # CB_NATS_HOMES (`nats_homes_from_env` went, `configured_lobby` came, `botless_expected` changed),
+        # which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1326 (0.132.0, review): config's `UNREAD` gained CB_NATS_HOMES and compose's lobby is checked as
+        # a channel name (`lobby_problem`), as far as this walk reaches them; no reader of a bridge record
+        # changed: the tags pass again
+        # #1363 (0.132.0, RT-6.35 step 3a): natsbus's hello says `lost` and sends the people's since
+        # (`_hello_since`, `_since_known`), which this walk reaches; no reader of a bridge record
+        # changed: the tags pass again; its review: the renewal's round trip (`_close_for_renewal`) and
+        # a late person's event marked `replayed` (PersonEvent's new last field, default False), which
+        # this walk reaches; no reader of a bridge record changed: the tags pass again; #1350 (0.132.0,
+        # RT-6.54 step 3): natsbus's trust handler and `_before_login` tell follow.py of a replay and a
+        # lost connection (`follow.replayed`, `follow.lost`), which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again
+        # #1397 (0.132.0): ownerkeys compares the attested owner with the host's own login, which natsbus
+        # binds (`_own_login`) and this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1350 with #1397 (0.132.0): both changes above together in this walk; the tags pass again
+        # #1348 (0.132.0): natsbus drains its feeds before a planned renewal, judges the own home
+        # (`home_grant`), renews sooner while it is missing and says so; no reader of a bridge record changed: the
+        # tags pass again
+        # #1316 (0.132.0): natsbus marks a login NATS refused (`nats_refused`, `login_refused`), which this walk
         # reaches; no reader of a bridge record changed: the tags pass again
-        "6d1293da6ca7f448a7ded377941370fe0ca184dc05f144c31c41325982e57dba",
+        # #1354: natsbus reads the bridge's refusal report beside the relayed DM, which this walk
+        # reaches through NatsBus; `decode_relay` and every older reader are unchanged: the tags pass
+        # #1310 (0.132.0): login's `LoginState` gained `note` and the `Running` protocol's methods
+        # changed, which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1345 (0.132.0): `request` takes `most`, the bytes a document's answer may have, which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        # #1423 (0.132.0): NatsBus judges the guests and the lobby with the home and forgets the cursors of
+        # one not granted, which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1447 (0.132.0): natsbus names a CONNECT over max_control_line and waits long after it
+        # (`control_line_exceeded`, `_reconnect_failed`, `too_large`) and imports secret_scan, which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1447 (0.132.0): `_nats_text` passes on one short printable line only; no reader of a bridge
+        # record changed: the tags pass again
+        # #1379 (0.132.0): signedobj gained the kind `chat-approvals`, its levels and one table of the kinds' own
+        # rules, pinning its proofs, which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1446 (0.132.0): the hello's `since` carries the marker `@unhandled` at a later login
+        # (`_hello_since`, `_since_known`), which this walk reaches; no reader of a bridge record
+        # changed: the tags pass again
+        # #1379 (0.132.0): NatsBus hands a `chat-approvals` to approvallevel, names the attested home to it and
+        # asks it at the heartbeat, which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1379 (0.132.0): the presence states what approvallevel says (`encode_presence`, `_watch_level`), which
+        # this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1379 (0.132.0, RT-6.11 step 12): follow counts the lost readings (`reading`), which the trust handler takes
+        # at its start, and approvallevel's note names what holds; no reader of a bridge record changed: the tags pass again
+        # #1379 (0.132.0, RT-6.52 step 13): the presence states the open asks that need no signature (`waived_source`,
+        # `_shed_presence`), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1379 (0.132.0, RT-6.52 step 12): approvallevel remembers a setting that came while the pins could not be
+        # read (`_missed`), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1495 (0.132.0): signedobj gained the `foreign-requests` kind and the trust handler hands such a
+        # record to foreignrecord.py, which this walk reaches through natsbus; no reader of a bridge record
+        # changed: the tags pass again; #1495: `clean_ask` drops the line of a held foreign request's mark
+        # (foreignmark.py), which no ask before it carries: the tags pass again;
+        # #1380: a request goes out as UTF-8 (_encoded), which the walk reaches from here; the reader is as it was.
+        # #1380 (0.132.0, RT-6.13 step 11): natsbus reads a `verdict` on `<bus>.ans` apart from an answer
+        # (`decode_console_verdict`, `on_verdict`) and `RequestError` says whether the bridge refused, which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1380 (0.132.0, RT-6.13 step 11, review): natsbus's `_publish` says when a body is on the connection
+        # (`written`), which this walk reaches; no reader of a bridge record changed: the tags pass again;
+        # merged with #1495's foreignrecord and foreignmark above: the tags pass again
+        # #1495 (0.132.0): signedobj gained the `foreign-requests` kind and the trust handler hands such a
+        # record to foreignrecord.py, which this walk reaches through natsbus; no reader of a bridge record
+        # changed: the tags pass again; #1495: `clean_ask` drops the line of a held foreign request's mark
+        # (foreignmark.py), which no ask before it carries: the tags pass again;
+        # #1380: a request goes out as UTF-8 (_encoded), which the walk reaches from here; the reader is as it was.
+        # the merge of the Manage page's branch (#1515) into the Asks page (#1495): the tags pass again
+        # #1495 part 2 (RT-6.63):
+        # the presence body gained `foreign_requests` (encode_presence) and foreignmark.shown_context reads the
+        # card's scope, which this walk reaches; an older reader ignores the key: the tags pass again; the same
+        # (RT-6.63 step 4): decode_attestation reads the optional `home_public` (absent: public), which this walk
+        # reaches; an older reader ignores the key: the tags pass again; #1495 (review of #1521): keystore's
+        # HostFile.set_aside and the inverted read paths, the foreign gate's release and the mark's Mattermost ids,
+        # which this walk reaches; no reader of a bridge record changed: the tags pass again; #1521's smoke run
+        # and reviews: a2a.visible, the hand-over's process marks and the setting in doubt (foreignhold,
+        # foreignrecord), which this walk reaches; no reader of a bridge record changed: the tags pass again;
+        # the mark carries the held post's text (foreignmark, #1495), which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again;
+        # CodeScene's read of #1521: the gate's calls out and the owner's answer moved to foreignpost and
+        # foreignanswer, no reader's behaviour: the tags pass again; the reads of #1521 by 57wv (the store
+        # that cannot be read, the lost "No"s, the owner's anchor alone, the Manage note), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again; the read of bc277002a (the lost-No
+        # mark on every way, one timer for the posts waiting unkept, a Busy answer taken anew), the same: again
+        # #1495 (0.132.0, RT-6.63 step 4): trust.State says that the login service's word is only not read yet
+        # (`unread`), ownerkeys sets it and foreignrecord counts its wait by foreignterm's clock, which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        "0277fdc76c64a2886af86f5bc4b0dbb58a27fe58f425070f2315baecddc75abd",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -114,7 +199,10 @@ PROVEN = {
         # RT-6.57): config knows CB_HOOK_SESSION_ID and CB_WORKSPACE_KEY, no reader of a bridge record
         # changed: the tags pass again; #1130 (0.131.0): config's `UNREAD` gained CB_MM_CHANNEL_ID and
         # CB_MM_PROJECT_CHANNEL_ID, no reader of a bridge record changed: the tags pass again
-        "62114d0b8e62500217fa138013e0cc83744968f2b63ed4c9af35296423441c2e",
+        # #1326 (0.132.0, review): config's `UNREAD` gained CB_NATS_HOMES and compose's lobby is checked as
+        # a channel name (`lobby_problem`), as far as this walk reaches them; no reader of a bridge record
+        # changed: the tags pass again
+        "24b676f1b8c790f232314ad43399dfe6e69f521657e165bd654e77d1ad6b7e45",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":
@@ -124,11 +212,13 @@ PROVEN = {
     "bridge_records/bridge_signal.json":
         "bbe4ca75d32e3e6e467e839738dcdc9584cf23c22acc4e82991253d282427924",
     "bridge_records/bridge_signal_prefix_pieces.json":
-        "2fa69463fa881dc98d5c4e8d802fd414017c5cf2dc30fdf3c22a0ea988117421",
+        "755e26107a300e9c707fbfdb1112dda4ac36ca9cb9f9663ccc3cd45eb35f617c",
     "bridge_records/dm_relay.json":
         "b5a0a05931705f281646c49e16def4a1cf33754e4130d756cb119c81cace32b7",
     "bridge_records/goal_record.json":
         "b13bcd08329ad449dbb7589c88bfaeec94a92012b26b7069ca8c66d844fed368",
+    "bridge_records/mirror_refused.json":
+        "ff8360c67bd76aec5d7e5eeece5bc964cb81564537e1a4776ae4c43c9192581f",
     "bridge_records/person_post.json":
         "6059db395e977061ebca4dc40cfc0289b0ecbf554c0d447a9f5eb7d445f14acb",
     "bridge_records/person_reaction.json":
@@ -238,12 +328,13 @@ def test_every_host_reads_the_record_of_a_bot_that_is_gone(host: str, monkeypatc
 @pytest.mark.parametrize("host", HOSTS)
 @pytest.mark.parametrize("name, prefix, pieces", [
     ("bridge_signal.json", "", frozenset({6, 7})),
-    ("bridge_signal_prefix_pieces.json", "ab-", frozenset({6, 7})),
+    ("bridge_signal_prefix_pieces.json", "ab-", frozenset({6, 7, 8, 10, 14})),
 ])
 def test_every_host_reads_the_bridge_signal(host: str, name: str, prefix: str, pieces: frozenset[int],
                                             monkeypatch: pytest.MonkeyPatch) -> None:
     """Without `bot_prefix` and with it (the agents' own bots); `pieces` 6 and 7 are
-    always named since ADR-032."""
+    always named since ADR-032. The second is what a wired bridge writes since 0.132.0, piece 14
+    among them (#1380): an older host reads the signal whole and has no use for that number."""
     mods, from_tag = _readers(host, monkeypatch)
     assert mods["natsbus"].decode_bridge_signal_pieces(_raw(name), "home") == (float(EXP), prefix, pieces)
     check_proven(from_tag, _digests, PROVEN)
@@ -276,6 +367,32 @@ def test_every_host_reads_the_relayed_dm(host: str, monkeypatch: pytest.MonkeyPa
             ev.owner, ev.owner_anchor) == (
         "dm", BOT, "carol-helper", "Answers review questions", "pst0000000000000000000000c",
         "Looks good to me.", 1, NOW * 1000, False, 7, "carol", "carol.x")
+    check_proven(from_tag, _digests, PROVEN)
+
+
+# --- the report of a refused post (RT-6.47 step 13, #1354) ----------------------------
+
+@pytest.mark.parametrize("host", HOSTS)
+async def test_an_older_host_drops_the_refusal_report_and_moves_past_it(
+        host: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The report shares the forwarded DM's subject with `v` 2. An older host drops it as
+    malformed and its DM cursor passes it, so no reconnect brings it again; today's reads it."""
+    mods, from_tag = _readers(host, monkeypatch)
+    nb = mods["natsbus"]
+    if host == "today":
+        got = nb.decode_relay_or_refusal(_raw("mirror_refused.json"), BOT, "@dm", 7, float(NOW))
+        assert (got.post_id, got.why) == ("n1:home:9", "too_large")
+    elif from_tag:
+        with pytest.raises(nb.MessageError, match="^unknown version$"):
+            nb.decode_relay(_raw("mirror_refused.json"), BOT, "@dm", 7, float(NOW))
+        handed: list[int] = []
+        read: list[Any] = []
+        bus = SimpleNamespace(_stale=set(), _last_seq={}, _gap=lambda *_: None, _stream_reset=lambda *_: None,
+                              on_relay_dm=read.append, _handed=lambda _w, seq, _at: handed.append(seq))
+        await nb.NatsBus._on_relay_dm_deliver(bus, ["bus", "relay", "dm", AGENT, BOT],
+                                              SimpleNamespace(time=float(NOW), stream_seq=7, consumer_seq=1),
+                                              _raw("mirror_refused.json"), False)
+        assert handed == [7] and read == []
     check_proven(from_tag, _digests, PROVEN)
 
 

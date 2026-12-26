@@ -315,3 +315,112 @@ type failingSeq struct{ *fakeStore }
 func (failingSeq) Seq(context.Context, string, string) (uint64, bool, error) {
 	return 0, false, errors.New("kv unavailable")
 }
+
+// The copy table says why a reply was refused, so the agent can be told (#1304); a
+// refused thread's root gives its own reason.
+func TestARefusedReplyIsRecordedWithItsReason(t *testing.T) {
+	m, _, _, _, _ := targetMirror(t)
+	m.Copies = &Copies{}
+	ctx := context.Background()
+	for seq, root := range map[uint64]string{5: otherAsk, 6: otherNote} {
+		if err := m.Handle(ctx, channel, "agent-a", seq, reply(root, "hi")); err != nil {
+			t.Fatal(err)
+		}
+		cp, _, _ := m.Copies.Lookup("home", seq)
+		if cp.PostID != "" || !strings.Contains(cp.Why, "a bot's post, not the sender's own") {
+			t.Fatalf("seq %d: %+v", seq, cp)
+		}
+	}
+}
+
+// #1435: a post id the agent names itself must not tell it that the post exists
+// elsewhere: unknown, deleted, unreadable and another channel's give one reason
+// and code, whatever kind of post the other channel holds; the log keeps the case.
+func TestAPostThatIsNotHereGetsOneReason(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		target Target
+		err    error
+		logged string
+	}{
+		"unknown":               {err: statusErr(404), logged: "not readable"},
+		"no right to read":      {err: statusErr(403), logged: "not readable"},
+		"another post":          {target: Target{ID: personNote, ChannelID: "chan"}, logged: "another post came back"},
+		"deleted":               {target: Target{ID: personPost, ChannelID: "chan", DeleteAt: 1}, logged: "deleted"},
+		"other channel":         {target: Target{ID: personPost, ChannelID: "elsewhere"}, logged: "a post of another channel"},
+		"other channel webhook": {target: Target{ID: personPost, ChannelID: "elsewhere", Webhook: true}, logged: "a post of another channel"},
+		"other channel system":  {target: Target{ID: personPost, ChannelID: "elsewhere", Type: "system_join_channel"}, logged: "a post of another channel"},
+		"other channel bot":     {target: Target{ID: personPost, ChannelID: "elsewhere", AuthorBot: true}, logged: "a post of another channel"},
+	} {
+		m, _, _, tg, logs := targetMirror(t)
+		tg.posts = map[string]Target{personPost: tc.target}
+		tg.err = tc.err
+		got, ok, err := m.target(ctx, "chan", "agent-a", "", personPost)
+		if err != nil || ok {
+			t.Errorf("%s: not refused: %v %v", name, ok, err)
+		}
+		want := [2]string{whyNoTarget, CodeTargetUnreadable}
+		if told := [2]string{got.Why, got.Code}; told != want {
+			t.Errorf("%s: the agent is told %q", name, told)
+		}
+		if !strings.Contains(logs.String(), tc.logged) {
+			t.Errorf("%s: log %q", name, logs.String())
+		}
+	}
+}
+
+// #1304: a reply Mattermost itself refuses (the thread deleted between the
+// check and the write) is recorded with its reason too.
+func TestAReplyMattermostRefusesIsRecordedWithItsReason(t *testing.T) {
+	m, sink, _, _, _ := targetMirror(t)
+	m.Copies = &Copies{}
+	sink.err = &Refused{Status: 400, Err: errors.New("bad post")}
+	err := m.Handle(context.Background(), channel, "agent-a", 8, reply(personPost, "ok"))
+	var refused *Refused
+	if !errors.As(err, &refused) {
+		t.Fatalf("%v", err)
+	}
+	// no entry would read as the zero Copy, whose Why is empty
+	cp, _, _ := m.Copies.Lookup("home", 8)
+	if cp.Why != WhyRefused {
+		t.Fatalf("%+v", cp)
+	}
+	if cp.PostID != "" {
+		t.Fatalf("%+v", cp)
+	}
+}
+
+func TestAWrittenReplyIsRecordedWithoutAReason(t *testing.T) {
+	m, _, _, _, _ := targetMirror(t)
+	m.Copies = &Copies{}
+	if err := m.Handle(context.Background(), channel, "agent-a", 7, reply(personPost, "ok")); err != nil {
+		t.Fatal(err)
+	}
+	cp, ok, _ := m.Copies.Lookup("home", 7)
+	if !ok {
+		t.Fatal("no copy recorded")
+	}
+	if cp.PostID == "" || cp.Why != "" {
+		t.Fatalf("%+v", cp)
+	}
+}
+
+// A 401 on the read of the named post says the bridge's token is invalid, nothing about
+// the post: the message is tried again, as a write is. A 403 is final (#1354).
+func TestA401ReadingTheNamedPostIsRetriedAndA403IsNot(t *testing.T) {
+	for status, retried := range map[int]bool{401: true, 403: false} {
+		m, sink, st, tg, _ := targetMirror(t)
+		tg.err = statusErr(status)
+		err := m.Handle(context.Background(), channel, "agent-a", 7,
+			message.Msg{Kind: message.Post, Text: "on it", MMRoot: personPost})
+		if got := err != nil; got != retried {
+			t.Fatalf("%d: %v", status, err)
+		}
+		if moved := st.pos == 7; moved == retried {
+			t.Fatalf("%d: position %d", status, st.pos)
+		}
+		if len(sink.posts) != 0 {
+			t.Fatalf("%d: %d posts", status, len(sink.posts))
+		}
+	}
+}

@@ -7,9 +7,10 @@
 //
 // The operator of this console is "dion" (Ask.forMe / mayAnswer are
 // relative to that name).
+import { promptBody } from "./http"
 import type {
   Activity, ActivityBar,
-  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, KeysView, HomesAnswer, JoinPending, MyAgent, PermissionPrompt, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
+  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, KeysView, HomesAnswer, JoinPending, MyAgent, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
   GroupsAnswer, NoticeSeen, NoticesSeenAll, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
   AnswerChoice, AnswerSent,
@@ -495,26 +496,41 @@ export function mockGraph(all: AgentCard[], scope: Scope): GraphData {
   return { nodes, edges }
 }
 
+// The groupings that are one field of the card, and the label of an empty one (groups._FIELDS).
+const MOCK_FIELDS: Partial<Record<GroupBy, ["home" | "project" | "for", string]>> = {
+  home: ["home", "no home"], repo: ["project", "no repo"], owner: ["for", "no owner"],
+}
+
+function mockKey(c: AgentCard, by: GroupBy): [string, string] {
+  const field = MOCK_FIELDS[by]
+  if (field) return [c[field[0]], c[field[0]] || field[1]]
+  if (by === "version") return [c.version, c.version ? `v${c.version}` : "Version unknown"]
+  if (by === "status") return [statusOf(c.state), statusOf(c.state)[0].toUpperCase() + statusOf(c.state).slice(1)]
+  return ["all", "All agents"]
+}
+
+const STATUS_ORDER = ["waiting", "working", "listening", "idle", "offline", "other"]
+
+/** The server's order of the groups (groups._order). */
+function mockOrder(by: GroupBy): (a: Group, b: Group) => number {
+  if (by === "status") return (a, b) => STATUS_ORDER.indexOf(a.key) - STATUS_ORDER.indexOf(b.key)
+  if (by === "version") return (a, b) => a.key.localeCompare(b.key, "en", { numeric: true })
+  return (a, b) => Number(a.asksForYou === 0) - Number(b.asksForYou === 0) || a.label.localeCompare(b.label)
+}
+
 export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow[],
                            by: GroupBy, scope: Scope): GroupsAnswer {
   const own = (c: AgentCard) => c.for === "dion"
   const seeable = (c: AgentCard) => own(c) || c.trusts.includes("dion")
   const open = asksNow.filter((a) => a.end !== "answered")
   const shown = all.filter(scope === "mine" ? own : scope === "trusting" ? seeable : () => true)
-  const keyOf = (c: AgentCard): [string, string] =>
-    by === "home" ? [c.home, c.home || "no home"]
-      : by === "repo" ? [c.project, c.project || "no repo"]
-      : by === "owner" ? [c.for, c.for || "no owner"]
-      : by === "status" ? [statusOf(c.state), statusOf(c.state)[0].toUpperCase() + statusOf(c.state).slice(1)]
-      : ["all", "All agents"]
   const keyed = new Map<string, { label: string; members: AgentCard[] }>()
   for (const c of shown) {
-    const [key, label] = keyOf(c)
+    const [key, label] = mockKey(c, by)
     const g = keyed.get(key) ?? { label, members: [] }
     g.members.push(c)
     keyed.set(key, g)
   }
-  const order = ["waiting", "working", "listening", "idle", "offline", "other"]
   const visiting = new Map<string, string[]>()
   if (by === "home") {
     for (const c of shown) for (const ch of c.guests) visiting.set(ch, [...(visiting.get(ch) ?? []), c.name])
@@ -524,9 +540,7 @@ export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow
     key, label: g.label, agents: g.members.map((c) => c.name).sort(),
     ...(by === "home" ? { guests: (visiting.get(key) ?? []).sort() } : {}),
     ...numbers(g.members, open, rows, seeable),
-  })).sort((a, b) => by === "status"
-    ? order.indexOf(a.key) - order.indexOf(b.key)
-    : Number(a.asksForYou === 0) - Number(b.asksForYou === 0) || a.label.localeCompare(b.label))
+  })).sort(mockOrder(by))
   return { by, scope, groups, glance: {
     mine: numbers(all.filter(own), open, rows, seeable),
     flock: numbers(all, open, rows, seeable),
@@ -588,6 +602,30 @@ const liveAsk = (end: Ask["end"]): AskWire => ({
   answers: [], chosen: null,
 })
 
+/** Four prompts of the operator's own agent (RT-6.43 step 15): a command and an issue comment that take
+ * the passkey (the comment with characters that are not what they look like), a file write that stays at
+ * the terminal, and one closed a while ago. */
+function mockPrompts(at: number): PermissionPrompt[] {
+  const base = { agent: LIVE_ASKER, name: short(LIVE_ASKER), home: "web-app", closed: 0, last: null, outcome: null,
+                 where: "answer in the DM or the terminal; it may already be answered there" }
+  const whole = { ...base, state: "open", cut: false, allow: "signed", answerable: true } as const
+  return [
+    { ...whole, id: "abcde", asked: at - 60, tool: "Bash", salt: "AAECAwQFBgcICQoLDA0ODw", text: "Bash: git push",
+      call: JSON.stringify({ command: "git push --force-with-lease origin feat/helm-chart", timeout: 120000 }),
+      description: "Push the rebased chart branch" },
+    { ...whole, id: "abcdf", asked: at - 4 * 60, tool: "mcp__jira__add_comment", salt: "EBESExQVFhcYGRobHB0eHw",
+      text: "mcp__jira__add_comment: WEB-41",
+      call: '{"issue":"WEB-41","comment":"Die Prüfung ist grün.' + " ".repeat(24) + "Deploy to \u202eoc.elpmaxe\u202c "
+        + 'after pay\u200bpal.example is checked."}',
+      description: "Post the test result on the ticket" },
+    { ...whole, id: "abcdg", asked: at - 9 * 60, tool: "Write", salt: "ICEiIyQlJicoKSorLC0uLw", allow: "terminal",
+      answerable: false, text: "Write: docs/operator-guide.md", description: "",
+      call: '{"file_path":"/home/ann/web-app/docs/operator-guide.md","content":"‹5120 chars›"}' },
+    { ...base, id: "abcdh", asked: at - 20 * 60, state: "closed", closed: at - 19 * 60, tool: null, allow: null,
+      text: "", cut: false, salt: null, call: null, description: null, answerable: false, outcome: "allowed" },
+  ]
+}
+
 /** The mock as a ConsoleApi. `onEvent` gets a snapshot first, then the
  * changes; the returned function stops it. */
 export function mockApi(): ConsoleApi {
@@ -595,6 +633,7 @@ export function mockApi(): ConsoleApi {
   let askEnd: Ask["end"] | null = null
   let keys: KeysView = { rp_id: "", origin: "", keys: [], removed: [] }
   const seenNotices = new Set<string>()
+  const endedHere = new Map<string, "allowed" | "denied">()
   const answeredHere = new Map<string, string | null>()   // ask id → the answer chosen here
   return {
     me(): Promise<Operator> {
@@ -665,16 +704,17 @@ export function mockApi(): ConsoleApi {
                                         consoleAnswer: false } : {}) }))
     },
     async prompts(): Promise<PermissionPrompt[]> {
-      // One open prompt of the operator's own agent and one answered a while ago (RT-6.43)
-      const at = Math.floor(now() / 1000)
-      return [
-        { agent: LIVE_ASKER, name: short(LIVE_ASKER), home: "web-app", id: "abcde", state: "open",
-          text: "Bash: git push origin feat/helm-chart", cut: false, asked: at - 4 * 60, closed: 0,
-          where: "answer in the DM or the terminal; it may already be answered there" },
-        { agent: LIVE_ASKER, name: short(LIVE_ASKER), home: "web-app", id: "abcdf", state: "answered",
-          text: "Write: docs/operator-guide.md", cut: true, asked: at - 20 * 60, closed: at - 19 * 60,
-          where: "answer in the DM or the terminal; it may already be answered there" },
-      ]
+      return mockPrompts(Math.floor(now() / 1000)).map((p) => {
+        const end = endedHere.get(p.id)
+        return end === undefined ? p
+          : { ...p, state: "closed", tool: null, allow: null, salt: null, call: null, description: null, text: "", answerable: false, outcome: end }
+      })
+    },
+    async answerPrompt(answer: PromptAnswer): Promise<PromptSent> {
+      promptBody(answer)   // as the real client: an allow without a proof is refused
+      const outcome = answer.behavior === "allow" ? "allowed" : "denied"
+      endedHere.set(answer.request, outcome)
+      return { state: "confirmed", outcome }
     },
     async notices(): Promise<TheftNotice[]> {
       // One copied session key of the operator's, an hour old (RT-6.34): it stays until "Seen"

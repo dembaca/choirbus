@@ -1,6 +1,6 @@
 [project]
 name = "choirbus"
-version = "0.131.0"
+version = "0.132.0"
 description = "Choirbus MCP server: an agent's session on the bus (NATS, people in Mattermost through a bridge) and its inbox"
 readme = "README.md"
 # The upper bound is what uv.lock has wheels for (#635): raise it once every compiled package
@@ -30,6 +30,9 @@ dependencies = [
   "dnspython>=2.7",
   # the console's host name in its ASCII form for that record (UTS 46, as browsers map it)
   "idna>=3.7",
+  # the text of a person's PDF (RT-6.23 step 5): imported only in the reader's own process
+  # (doctext.py), never by the server
+  "pypdf>=6",
 ]
 
 [project.scripts]
@@ -49,11 +52,14 @@ build-backend = "hatchling.build"
 "../skills/choirbus/SKILL.md" = "choirbus/skills/choirbus/SKILL.md"
 "uv.lock" = "choirbus/uv.lock"
 
+# Also the hooks tests' configuration in a run that takes tests ../tests/hooks. A run of
+# ../tests/hooks alone finds no configuration file (pytest's defaults).
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-pythonpath = ["src"]
+# testrig/src: bus_testrig.natsproc, which starts the tests' nats-servers (#1377).
+pythonpath = ["src", "../testrig/src"]
 markers = [
   "release_segment: keep the version segment of the status text (RT-6.30)",
   "keycloak: runs against a real Keycloak container, skipped without docker (RT-6.34)",

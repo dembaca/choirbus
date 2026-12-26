@@ -11,7 +11,12 @@ inputs changes (`inputs_key`) or the person asks again (`reset_stops`).
 
 The standard library only: entry.py imports it before the other modules. Texts are cut,
 stripped of control characters, URL queries, tokens and codes (`sanitise`); the file holds
-exactly stage, why, step, at, count, key (a hash of the inputs, never a value).
+exactly stage, why, step, at, count, key (a hash of the inputs, never a value) and of.
+
+One file holds the entries of every installation that started here (#1335): `of` is the
+console's address (scheme, host, port), else a hash of the login's issuer and client. A
+process reads, counts, clears and resets its own entries only; an entry without `of`
+(written before 0.132.0) counts as its own until it expires.
 """
 
 from __future__ import annotations
@@ -29,16 +34,18 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from . import config, consoleid  # the standard library only, as this module
+
 log = logging.getLogger(__name__)
 
 STAGES = ("name", "settings", "login", "nats", "home")
-KEYS = ("stage", "why", "step", "at", "count", "key")
+KEYS = ("stage", "why", "step", "at", "count", "key", "of")
 MAX_TEXT = 300
 WINDOW = 300          # seconds in which refused starts of the same kind count together
 STOP_AFTER = 3
 # The settings a start's stages read (served settings are in os.environ by the login's start).
 INPUTS = ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "CB_NATS_URL", "CB_JOIN_URL", "CB_SETTINGS_URL",
-          "CB_SETTINGS_FINGERPRINT", "CB_AGENT_HOMES", "CB_NATS_HOMES")
+          "CB_SETTINGS_FINGERPRINT", "CB_AGENT_HOMES", "CB_AGENT_LOBBY")
 
 _entries: dict[str, dict[str, Any]] = {}
 _notes: list[dict[str, Any]] = []   # this process's stops: shown, never written to the file
@@ -97,21 +104,40 @@ def inputs_key() -> str:
     return h.hexdigest()[:16]
 
 
-def _read() -> dict[str, dict[str, Any]]:
-    """The file's entries by stage; {} when absent or unreadable."""
+def identity() -> str:
+    """Which installation this process starts for (#1335): the console it names, else a hash of
+    the login's issuer and client as session_file.install() takes it; "" without either."""
+    if console := consoleid.own():
+        return console
+    issuer = config.env("CB_LOGIN_ISSUER").strip().rstrip("/")
+    client = config.env("CB_LOGIN_CLIENT_ID").strip()
+    return hashlib.sha256(f"{issuer}\0{client}".encode()).hexdigest()[:16] if issuer and client else ""
+
+
+def _rows() -> list[dict[str, Any]]:
+    """The file's entries, of every installation; [] when absent or unreadable."""
     try:
         data = json.loads(path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
-    out: dict[str, dict[str, Any]] = {}
-    for item in data if isinstance(data, list) else []:
-        if (isinstance(item, dict) and item.get("stage") in STAGES
-                and isinstance(item.get("at"), (int, float)) and isinstance(item.get("count"), int)):
-            out[item["stage"]] = {k: item.get(k, "" if k not in ("at", "count") else 0) for k in KEYS}
-    return out
+        return []
+    return [{k: item.get(k, 0 if k in ("at", "count") else "") for k in KEYS}
+            for item in (data if isinstance(data, list) else [])
+            if (isinstance(item, dict) and item.get("stage") in STAGES
+                and isinstance(item.get("at"), (int, float)) and isinstance(item.get("count"), int))]
 
 
-def _write(rows: dict[str, dict[str, Any]]) -> None:
+def _own(rows: list[dict[str, Any]], me: str) -> dict[str, dict[str, Any]]:
+    """This installation's entries by stage; one naming it wins over one naming none."""
+    old = {e["stage"]: e for e in rows if not e["of"]}
+    return old | {e["stage"]: e for e in rows if me and e["of"] == me}
+
+
+def _read() -> dict[str, dict[str, Any]]:
+    """The file's entries of this installation by stage."""
+    return _own(_rows(), identity())
+
+
+def _write(rows: list[dict[str, Any]]) -> None:
     target = path()
     if not rows:
         target.unlink(missing_ok=True)
@@ -120,7 +146,7 @@ def _write(rows: dict[str, dict[str, Any]]) -> None:
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".start-stage-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump([{k: e[k] for k in KEYS} for e in rows.values()], fh)
+            json.dump([{k: e[k] for k in KEYS} for e in rows], fh)
         os.chmod(tmp, 0o600)
         os.replace(tmp, target)
     except BaseException:
@@ -154,9 +180,10 @@ def _update(change: Callable[[dict[str, dict[str, Any]]], object]) -> None:
     lock, so one stage's change never drops another's row. Best effort."""
     try:
         with _locked():
-            rows = _read()
-            change(rows)
-            _write(rows)
+            me, every = identity(), _rows()
+            mine = _own(every, me)
+            change(mine)
+            _write([e for e in every if e["of"] not in ("", me)] + list(mine.values()))
     except OSError as exc:
         log.debug("start stage file not written: %s", type(exc).__name__)
 
@@ -179,11 +206,12 @@ def report(stage: str, why: str, step: str, *, key: str | None = None, log_it: b
         # a second report of the same text within one process is the same refused start
         count = (int(before["count"]) + (0 if mine and mine["why"] == why else 1)) if same and before else 1
         _entries[stage] = rows[stage] = {"stage": stage, "why": why, "step": step, "at": now,
-                                         "count": count, "key": key}
+                                         "count": count, "key": key, "of": identity()}
 
     _update(change)
     if stage not in _entries:  # the file could not be read or written: count in this process alone
-        _entries[stage] = {"stage": stage, "why": why, "step": step, "at": now, "count": 1, "key": key}
+        _entries[stage] = {"stage": stage, "why": why, "step": step, "at": now, "count": 1, "key": key,
+                           "of": identity()}
     if log_it:
         log.warning("start stage %s: %s; next: %s", stage, why, step)
 

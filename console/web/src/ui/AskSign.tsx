@@ -41,9 +41,9 @@ export function useSigner(api: ConsoleApi, operator: Operator | null, asks: read
       async keys() { return (await read()).keys },
       async proof(ask, choice, card, hostKey) {
         if (!needsProof(ask, choice)) return null
-        listed = null   // the list as it is now: a key removed on "Your signing keys" no longer signs
+        listed = null   // the list as it is now: a key removed on "Your Passkeys" no longer signs
         const { rp, keys } = await read()
-        if (!rp) throw new Error("no passkey is listed for you: add one on the page \"Your signing keys\"")
+        if (!rp) throw new Error("no passkey is listed for you: add one on the page \"Your Passkeys\"")
         const signing: Signing = { anchor, rp, keys: keys.map((k) => k.credential_id), store, homes: homesRef.current }
         return await proofFor({ ask, choice, card }, signing, hostKey)
       },
@@ -55,9 +55,14 @@ export function useSigner(api: ConsoleApi, operator: Operator | null, asks: read
  * signed with before, else the first listed; with more than one listed, a choice beside the buttons. */
 export function useAskSigning(ask: Ask): { sign: Signer | null; hostKey: string | null; pick: Picker | null } {
   const sign = useContext(SignerContext)
+  return { sign, ...useHostKey(sign, ask.typed?.class === "host") }
+}
+
+/** Which passkey signs what takes the passkey itself (a `host` ask, a permission prompt's verdict): the
+ * one this browser signed with before, else the first listed; with more than one, a choice. */
+export function useHostKey(sign: Signer | null, host: boolean): { hostKey: string | null; pick: Picker | null } {
   const [keys, setKeys] = useState<PersonKey[]>([])
   const [chosen, setChosen] = useState<string | null>(null)
-  const host = ask.typed?.class === "host"
   useEffect(() => {
     if (!host || sign === null) return
     let gone = false
@@ -73,7 +78,7 @@ export function useAskSigning(ask: Ask): { sign: Signer | null; hostKey: string 
       rememberKey(slot, cred)
     },
   } : null
-  return { sign, hostKey, pick }
+  return { hostKey, pick }
 }
 
 /** The passkey this browser signed a host approval with before (null: none, or no storage). */

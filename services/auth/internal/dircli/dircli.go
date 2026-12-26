@@ -69,6 +69,11 @@ commands:
                                       service resolves it); after --sub, by Keycloak id
   members rm <channel> <name>... [--sub <sub>...]
                                       remove members, the same way
+  group ls <home>                     show a home's Keycloak groups, whether each counts,
+                                      its people and the allowed groups (ADR-043)
+  group add <home> <path>             add an allowed group by its full path ("/teams/alpha";
+                                      quote a path with spaces), set under the home's owner
+  group rm <home> <path>              remove a group from a home
   init                                mark a directory that has nothing to import (once; then
                                       CB_AUTH_DIRECTORY_IMPORTED=true)
   pending                             list the pending name claims
@@ -278,8 +283,8 @@ func (c *cli) check(pos []string) error {
 		}
 	case "planb":
 		return usageError("planb is removed in 0.118.0 (ADR-032): plan B is the only plan, no home has a switch")
-	case "members":
-		return checkMembers(pos)
+	case "members", "group":
+		return wordChecks[pos[0]](pos)
 	case "account":
 		return c.checkAccount(pos)
 	default:
@@ -751,20 +756,29 @@ func (c *cli) call(method, path string, hdr map[string]string, payload any) (rep
 		return reply{}, err
 	}
 	r := reply{status: st, etag: hd.Get("ETag"), body: b}
-	switch {
-	case st == http.StatusConflict:
-		return r, errors.New("changed meanwhile; run again")
-	case st >= 300:
-		var e struct {
-			Error string `json:"error"`
-		}
-		msg := "no error text"
-		if json.Unmarshal(b, &e) == nil && e.Error != "" {
-			msg = clean(e.Error)
-		}
-		return r, fmt.Errorf("%s (HTTP %d)", msg, st)
+	if st >= 300 {
+		return r, refusal(st, b)
 	}
 	return r, nil
+}
+
+// lostRace holds the service's 409 texts for a revision that moved meanwhile.
+var lostRace = []string{"stale revision; read again", "changed meanwhile; read again"}
+
+// refusal is the error of an answer of 300 or above: the service's own text,
+// except over a lost revision race, which running the command again settles.
+func refusal(st int, body []byte) error {
+	var e struct {
+		Error string `json:"error"`
+	}
+	msg := "no error text"
+	if json.Unmarshal(body, &e) == nil && e.Error != "" {
+		msg = clean(e.Error)
+	}
+	if st == http.StatusConflict && slices.Contains(lostRace, msg) {
+		return errors.New("changed meanwhile; run again")
+	}
+	return fmt.Errorf("%s (HTTP %d)", msg, st)
 }
 
 type channel struct {
@@ -899,8 +913,8 @@ func (c *cli) command(pos []string) error {
 			return err
 		}
 		return c.printChannel(r)
-	case "members":
-		return c.members(pos)
+	case "members", "group":
+		return wordCommands[pos[0]](c, pos)
 	case "pending":
 		ps, r, err := c.pending()
 		if err != nil {
@@ -1124,3 +1138,10 @@ func (c *cli) last(pos []string) error {
 	fmt.Fprintln(c.out, "the directory is marked; set CB_AUTH_DIRECTORY_IMPORTED=true and restart the login service")
 	return nil
 }
+
+// wordChecks and wordCommands are the commands whose second word names what they do (members
+// add|rm, group ls|add|rm).
+var (
+	wordChecks   = map[string]func([]string) error{"members": checkMembers, "group": checkGroup}
+	wordCommands = map[string]func(*cli, []string) error{"members": (*cli).members, "group": (*cli).group}
+)

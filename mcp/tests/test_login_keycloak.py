@@ -4,14 +4,15 @@ sets it), and with it, no docker or a container that does not start is a failure
 
 Image pinned exactly, realm from tests/keycloak/realm.json (public client `agent-bus`, the device
 grant and, since ADR-040, the authorization code to a loopback redirect (PKCE optional at the client,
-the host always sends S256), consent required, audience and group mappers; users alice and mallory; device code
+the host always sends S256), consent required, audience and group mappers; users alice and mallory, and nora without the realm
+role offline_access (imported users get no default roles); client `agent-bus-noroles` without the
+`roles` scope (#1317); device code
 lifespan 10 s). Run: `uv run --directory mcp pytest -q -m keycloak`.
 """
 
 import asyncio
 import base64
 import hashlib
-import html
 import json
 import os
 import re
@@ -21,12 +22,13 @@ import subprocess
 import time
 import uuid
 from collections.abc import Iterator
-from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 import pytest
+
+from keycloak.browser import _Browser, _Form, Human, PASSWORDS, _redirect_of
 
 from choirbus import keystore, login
 
@@ -34,7 +36,6 @@ pytestmark = pytest.mark.keycloak
 
 IMAGE = "quay.io/keycloak/keycloak:26.4.2"
 REALM = Path(__file__).parent / "keycloak" / "realm.json"
-PASSWORDS = {"alice": "alice-test-pw", "mallory": "mallory-test-pw"}
 CLIENT = "agent-bus"
 
 
@@ -84,149 +85,6 @@ def issuer() -> Iterator[str]:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
 
 
-class _Form(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__()
-        self.forms: list[dict] = []
-
-    def handle_starttag(self, tag, attrs):
-        a = dict(attrs)
-        if tag == "form":
-            self.forms.append({"action": html.unescape(a.get("action") or ""), "fields": {}, "buttons": {}})
-        elif tag in ("input", "button") and self.forms and a.get("name"):
-            kind = (a.get("type") or "text").lower()
-            bucket = "buttons" if kind in ("submit", "button") or tag == "button" else "fields"
-            self.forms[-1][bucket][a["name"]] = a.get("value") or ""
-
-
-class _Browser:
-    """Just enough of a browser for Keycloak's forms: it follows redirects and
-    keeps every cookie it is given, whatever its Secure, SameSite or domain
-    attributes (Keycloak 26 marks its session cookies Secure, and the test
-    realm runs on plain http on loopback, where Python's cookie jar would drop
-    them and Keycloak would answer "Restart login cookie not found")."""
-
-    def __init__(self, client: httpx.AsyncClient) -> None:
-        self.client = client
-        self.cookies: dict[str, str] = {}
-
-    async def step(self, method: str, url: str, data: dict | None = None) -> httpx.Response:
-        """One request, its cookies kept; no redirect followed."""
-        # A browser's Accept: Keycloak answers a POST to /device as a client's device request
-        # (invalid_client) unless HTML is asked for, as on its code page's form.
-        headers = {"Accept": "text/html"}
-        if self.cookies:
-            headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
-        resp = await self.client.request(method, url, data=data, headers=headers)
-        for raw in resp.headers.get_list("set-cookie"):
-            name, _, rest = raw.partition("=")
-            value = rest.split(";", 1)[0]
-            if value and "max-age=0" not in raw.lower():
-                self.cookies[name.strip()] = value
-            else:
-                self.cookies.pop(name.strip(), None)
-        return resp
-
-    async def go(self, method: str, url: str, data: dict | None = None, *,
-                 stop_at: str = "") -> httpx.Response:
-        """Follow redirects, but return the one whose target starts with `stop_at` unfollowed:
-        the loopback redirect of the authorization code (ADR-040), where no listener runs."""
-        for _ in range(10):
-            resp = await self.step(method, url, data)
-            target = _redirect_of(resp)
-            if _stops(target, stop_at):
-                return resp
-            url = target
-            method, data = ("GET", None) if resp.status_code in (301, 302, 303) else (method, data)
-        raise AssertionError("too many redirects")
-
-
-def _stops(target: str, stop_at: str) -> bool:
-    """No redirect, or the one to leave unfollowed."""
-    return not target or bool(stop_at) and target.startswith(stop_at)
-
-
-def _redirect_of(resp: httpx.Response) -> str:
-    if resp.status_code in (301, 302, 303, 307, 308) and "location" in resp.headers:
-        return str(resp.url.join(resp.headers["location"]))
-    return ""
-
-
-def _this_browser(shared: _Browser | None, client: httpx.AsyncClient) -> _Browser:
-    """The person's browser of several approvals (#1315), else a fresh one for this approval."""
-    return shared if shared is not None else _Browser(client)
-
-
-async def play_human(link: str, user: str, *, approve: bool = True, code: str = "",
-                     browser: _Browser | None = None) -> None:
-    """Open the approval link, type the code, log in and answer the consent page, as a person in a
-    browser. The bus hands out only the plain link, where Keycloak asks for the code (RT-6.34).
-    `browser`: one that keeps its cookies across approvals, as a person's browser does (#1315)."""
-    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as client:
-        browser = _this_browser(browser, client)
-        page = await browser.go("GET", link)
-        typed = False
-        for _ in range(8):
-            parser = _Form()
-            parser.feed(page.text)
-            # What the simulated human sees, for the CI log: no secrets here,
-            # the test realm's pages only.
-            print(f"play_human[{user}]: {page.status_code} {page.url.path} forms="
-                  f"{[(f['action'].split('?')[0], sorted(f['fields']), sorted(f['buttons'])) for f in parser.forms]}",
-                  flush=True)
-            if not parser.forms:
-                if page.status_code >= 400:
-                    body = page.text.split("<body", 1)[-1]
-                    text = " ".join(re.sub(r"<script.*?</script>|<style.*?</style>|<[^>]+>", " ", body,
-                                           flags=re.S).split())
-                    print(f"play_human[{user}]: cookies={sorted(browser.cookies)} text={text[:400]!r}", flush=True)
-                return
-            form = parser.forms[0]
-            data = dict(form["fields"])
-            if "device_user_code" in data:  # Keycloak's code page: the code the server showed
-                assert code and not typed, "Keycloak asked for the code again: refused"
-                data["device_user_code"], typed = code, True
-            elif "username" in data or "password" in data:
-                data["username"], data["password"] = user, PASSWORDS[user]
-            elif form["buttons"]:
-                want = "accept" if approve else "cancel"
-                assert want in form["buttons"], f"no {want} button: {sorted(form['buttons'])}"
-                data[want] = form["buttons"][want] or ("Yes" if approve else "No")
-            page = await browser.go("POST", str(page.url.join(form["action"])), data=data)
-        raise AssertionError("Keycloak's forms did not end")
-
-
-class Human:
-    """A notifier whose human opens the link at once, in the background."""
-
-    def __init__(self, user: str, *, approve: bool = True, answer: bool = True,
-                 browser: _Browser | None = None) -> None:
-        self.user, self.approve, self.answer, self.browser = user, approve, answer, browser
-        self.events: list[str] = []
-        self.links: list[str] = []
-        self._tasks: list[asyncio.Task] = []
-
-    async def waiting(self, grant: login.DeviceGrant) -> None:
-        self.events.append("waiting")
-        self.links.append(grant.verification_uri)
-        if self.answer:
-            task = asyncio.create_task(play_human(grant.verification_uri, self.user, approve=self.approve,
-                                                      code=grant.user_code, browser=self.browser))
-            # A failure in the forms shows in the log at once, not only as an
-            # expired code later.
-            task.add_done_callback(lambda t: t.cancelled() or t.exception() is None
-                                   or print(f"play_human failed: {t.exception()!r}", flush=True))
-            self._tasks.append(task)
-
-    async def settled(self, outcome: str) -> None:
-        self.events.append(f"settled:{outcome}")
-        for t in self._tasks:
-            await t
-
-    async def refused(self) -> None:
-        self.events.append("refused")
-
-
 def stored(store: keystore.KeyStore, issuer: str, human: str = "alice", client: str = CLIENT) -> str | None:
     """The refresh token stored for (issuer, client, human), or None."""
     raw = store.load(keystore.refresh_entry(issuer, client, human))
@@ -260,6 +118,7 @@ class Recorder(httpx.AsyncHTTPTransport):
         super().__init__()
         self.sent: list[str] = []
         self.revoked: list[str] = []
+        self.issued: list[str] = []  # the refresh tokens Keycloak handed out
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         m = re.search(rb"(?:^|&)refresh_token=([^&]+)", request.content)
@@ -268,7 +127,12 @@ class Recorder(httpx.AsyncHTTPTransport):
         m = re.search(rb"(?:^|&)token=([^&]+)", request.content)
         if m and request.url.path.endswith("/revoke"):
             self.revoked.append(m.group(1).decode())
-        return await super().handle_async_request(request)
+        resp = await super().handle_async_request(request)
+        if request.url.path.endswith("/token") and resp.status_code == 200:
+            await resp.aread()
+            if token := resp.json().get("refresh_token"):
+                self.issued.append(token)
+        return resp
 
 
 async def test_refresh_rotates_and_the_old_token_is_never_used_again(issuer):
@@ -382,18 +246,15 @@ async def test_approval_by_another_user_is_refused_and_the_tokens_are_dropped(is
     assert re.search(r"eyJ", caplog.text) is None
 
 
-async def test_mallorys_refresh_token_is_revoked_in_keycloak(issuer):
+async def test_mallorys_refresh_token_is_dropped_not_revoked(issuer):
+    """#1317: the refused token is never stored and not revoked; it stays valid at Keycloak until its
+    offline session lapses (`test_the_lifetimes_a_dropped_refused_token_has`)."""
     store, who, rec = keystore.Ephemeral(), Human("mallory"), Recorder()
     lg = make(issuer, store, "alice", who, http=httpx.AsyncClient(transport=rec))
     with pytest.raises(login.WrongHuman):
         await lg.access_token()
-    assert len(rec.revoked) == 1
-    # a refresh with the token that was revoked now fails
-    async with httpx.AsyncClient() as client:
-        meta = (await client.get(f"{issuer}/.well-known/openid-configuration")).json()
-        resp = await client.post(meta["token_endpoint"], data={
-            "grant_type": "refresh_token", "refresh_token": rec.revoked[0], "client_id": CLIENT})
-    assert resp.status_code == 400 and resp.json()["error"] == "invalid_grant"
+    assert rec.revoked == [] and len(rec.issued) == 1 and stored(store, issuer) is None
+    assert (await _refresh(issuer, rec.issued[0], CLIENT)).status_code == 200
 
 
 # #1315: Keycloak revokes a refresh token by its session and client, not by the token, so a
@@ -411,11 +272,20 @@ def _sid(token: str) -> str:
 SSO = "agent-bus-sso"
 
 
-async def _refresh(issuer: str, token: str) -> httpx.Response:
+async def _refresh(issuer: str, token: str, client_id: str = SSO) -> httpx.Response:
     async with httpx.AsyncClient() as client:
         meta = (await client.get(f"{issuer}/.well-known/openid-configuration")).json()
         return await client.post(meta["token_endpoint"], data={
-            "grant_type": "refresh_token", "refresh_token": token, "client_id": SSO})
+            "grant_type": "refresh_token", "refresh_token": token, "client_id": client_id})
+
+
+async def _revoke_at_keycloak(issuer: str, token: str, client_id: str) -> None:
+    """What the host sent until 0.131.0 (rotate, #1315) and 0.132.0 (a refused token, #1317)."""
+    async with httpx.AsyncClient() as client:
+        meta = (await client.get(f"{issuer}/.well-known/openid-configuration")).json()
+        resp = await client.post(meta["revocation_endpoint"], data={
+            "token": token, "token_type_hint": "refresh_token", "client_id": client_id})
+    assert resp.status_code == 200, resp.text
 
 
 async def _two_stores_one_browser(issuer: str, tmp_path: Path, http: httpx.AsyncClient
@@ -455,10 +325,62 @@ async def test_the_old_revocation_ended_the_other_logins_of_the_browser_session(
     its stored token, ends the other store's login too, though that token was never revoked."""
     monkeypatch.setenv("CORRAL_SANDBOX", "1")
     async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
-        first, mine, other = await _two_stores_one_browser(issuer, tmp_path, http)
-        await first._revoke(mine)
+        _, mine, other = await _two_stores_one_browser(issuer, tmp_path, http)
+        await _revoke_at_keycloak(issuer, mine, SSO)
     resp = await _refresh(issuer, other)
     assert resp.status_code == 400 and resp.json()["error"] == "invalid_grant", resp.text
+
+
+# #1378: what the console and docs/join.md tell a person after a suspected theft.
+@pytest.mark.parametrize("path,ended", [
+    ("sessions?current=true", False),  # Device activity, every session: before Keycloak 26.5 online ones only
+    (f"applications/{SSO}/consent", True)])  # Applications, Remove access
+async def test_remove_access_ends_all_the_agents_logins_signing_out_does_not(issuer, path, ended):
+    """Two logins in one Keycloak session and one in a session of its own, then the account page's own
+    call. From Keycloak 26.5 on a sign-out ends offline logins too: turn the first case with the pin."""
+    account, redirect = "account-console", f"{issuer}/account/"
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser, tokens = _Browser(http), []
+        verifier, challenge = _pkce()
+        url = _authorize_url(issuer, redirect, challenge, "a", account).replace("+offline_access", "")
+        back, _ = await _sign_in(browser, url, redirect, "alice")
+        page = (await _exchange(issuer, _code_of(back), redirect, verifier, client=account)).json()
+        for where in (browser, browser, _Browser(http)):
+            store = keystore.Ephemeral()
+            await make(issuer, store, "alice", Human("alice", browser=where), client=SSO).access_token()
+            tokens.append(stored(store, issuer, client=SSO))
+        assert len({_sid(t) for t in tokens}) == 2
+        done = await http.delete(f"{issuer}/account/{path}", headers={
+            "Authorization": f"Bearer {page['access_token']}", "Accept": "application/json"})
+        assert done.status_code == 204, done.text
+    assert [(await _refresh(issuer, t)).status_code for t in tokens] == [400 if ended else 200] * 3
+
+
+async def test_after_remove_access_only_a_sign_out_gives_the_next_approval_a_new_session(issuer):
+    """#1378: the login service refuses a copied Keycloak session (`sid`) for 30 minutes (theft.Guard).
+    In a browser still signed in, the next approval joins that same session; after the account
+    page's sign-out it gets a new one, so the hint says to sign out before approving."""
+    account, redirect = "account-console", f"{issuer}/account/"
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser = _Browser(http)
+        verifier, challenge = _pkce()
+        url = _authorize_url(issuer, redirect, challenge, "a", account).replace("+offline_access", "")
+        back, _ = await _sign_in(browser, url, redirect, "alice")
+        page = (await _exchange(issuer, _code_of(back), redirect, verifier, client=account)).json()
+
+        async def approve() -> str:
+            store = keystore.Ephemeral()
+            await make(issuer, store, "alice", Human("alice", browser=browser)).access_token()
+            return _sid(stored(store, issuer))
+
+        copied = await approve()
+        done = await http.delete(f"{issuer}/account/applications/{CLIENT}/consent", headers={
+            "Authorization": f"Bearer {page['access_token']}", "Accept": "application/json"})
+        assert done.status_code == 204, done.text
+        assert await approve() == copied
+        await browser.go("GET", f"{issuer}/protocol/openid-connect/logout?" + urlencode({
+            "client_id": account, "post_logout_redirect_uri": redirect, "id_token_hint": page["id_token"]}))
+        assert await approve() != copied
 
 
 @pytest.mark.parametrize("nkey", ["ephemeral", "host"])
@@ -661,3 +583,175 @@ async def test_the_device_login_stays_without_pkce(issuer):
         resp = await client.post(f"{issuer}/protocol/openid-connect/auth/device",
                                  data={"client_id": CLIENT, "scope": "openid offline_access"})
     assert resp.status_code == 200 and resp.json()["device_code"], resp.text
+
+
+# #1317: a refused token is dropped, no longer revoked. Each approver's browser is signed in to the
+# realm first (the console's sign-in, the standard flow's client): only then do the device approvals
+# in it join one Keycloak session, which the revocation used to end. A second browser, signed in too,
+# is the contrast.
+
+LOOPBACK = "http://127.0.0.1:49152/callback"
+
+
+async def _signed_in_browser(issuer: str, http: httpx.AsyncClient, user: str, *, keep: bool = False
+                             ) -> tuple[_Browser, str]:
+    """A browser signed in to the realm as `user` (the console's sign-in, as in
+    `_two_stores_one_browser`), and with `keep` the refresh token of an online sign-in of the same
+    client in that browser session (no offline_access asked), else ""."""
+    browser = _Browser(http)
+    await _sign_in(browser, _authorize_url(issuer, LOOPBACK, _pkce()[1], "console", SSO), LOOPBACK, user)
+    if not keep:
+        return browser, ""
+    verifier, challenge = _pkce()
+    url = _authorize_url(issuer, LOOPBACK, challenge, "online", SSO).replace("+offline_access", "")
+    back, _ = await _sign_in(browser, url, LOOPBACK, user)
+    resp = await _exchange(issuer, _code_of(back), LOOPBACK, verifier, client=SSO)
+    assert resp.status_code == 200, resp.text
+    return browser, resp.json()["refresh_token"]
+
+
+async def _own_logins(issuer: str, browser: _Browser, user: str, client: str, n: int = 2) -> list[str]:
+    """`n` good logins of `user`'s own agents, approved in `browser`: their refresh tokens."""
+    tokens = []
+    for _ in range(n):
+        store = keystore.Ephemeral()
+        await make(issuer, store, user, Human(user, browser=browser), client=client).access_token()
+        token = stored(store, issuer, human=user, client=client)
+        assert token
+        tokens.append(token)
+    return tokens
+
+
+async def _codes(issuer: str, tokens: list[str], client: str) -> list[int]:
+    return [(await _refresh(issuer, t, client)).status_code for t in tokens]
+
+
+@pytest.mark.parametrize("client", [CLIENT, SSO])
+async def test_a_wrong_human_approval_leaves_the_approvers_other_logins_of_the_browser_session(issuer, client):
+    """#1317 case a: alice approves, in her signed-in browser, a login that waits for mallory
+    (`WrongHuman`). Nothing is revoked, so alice's own logins of that browser session keep refreshing,
+    as does that of her other browser, and so does the dropped token. The revocation sent until
+    0.132.0 ends the logins of that browser session, not the other one's."""
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser, _ = await _signed_in_browser(issuer, http, "alice")
+        mine = await _own_logins(issuer, browser, "alice", client)
+        other, _ = await _signed_in_browser(issuer, http, "alice")
+        elsewhere = await _own_logins(issuer, other, "alice", client, 1)
+        rec = Recorder()
+        lg = make(issuer, keystore.Ephemeral(), "mallory", Human("alice", browser=browser), client=client,
+                  http=httpx.AsyncClient(transport=rec))
+        with pytest.raises(login.WrongHuman):
+            await lg.access_token()
+    assert rec.revoked == [] and len(rec.issued) == 1
+    refused = rec.issued[0]
+    assert {_sid(t) for t in mine} == {_sid(refused)} != {_sid(elsewhere[0])}
+    assert await _codes(issuer, mine + elsewhere + [refused], client) == [200, 200, 200, 200]
+    await _revoke_at_keycloak(issuer, refused, client)
+    assert await _codes(issuer, mine + elsewhere, client) == [400, 400, 200]
+
+
+async def test_an_approver_without_the_role_gets_no_token_so_nothing_is_revoked(issuer):
+    """#1317 case b, a person without the realm role: Keycloak itself issues no offline token to nora
+    (`not_allowed`), so the host gets nothing to refuse or revoke (`NoRole` is never reached), and her
+    sign-ins of the client in that browser session and in another one keep refreshing."""
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser, console = await _signed_in_browser(issuer, http, "nora", keep=True)
+        _, other_console = await _signed_in_browser(issuer, http, "nora", keep=True)
+        rec = Recorder()
+        lg = make(issuer, keystore.Ephemeral(), "nora", Human("nora", browser=browser), client=SSO,
+                  http=httpx.AsyncClient(transport=rec))
+        with pytest.raises(login.LoginError, match="not_allowed") as refused:
+            await lg.access_token()
+    assert not isinstance(refused.value, login.NoRole)
+    assert rec.revoked == []
+    assert await _codes(issuer, [console, other_console], SSO) == [200, 200]
+
+
+# A client whose tokens carry no realm roles (no `roles` scope): every token of it is refused with
+# `NoRole`, so a person has no good login of it; what its revocation can reach is their logins of
+# other clients in the same browser session.
+NOROLES = "agent-bus-noroles"
+
+
+async def test_a_no_role_approval_is_dropped_and_leaves_the_approvers_logins_of_the_browser_session(issuer):
+    """#1317 case b, a token without the realm role: alice approves, in her signed-in browser, a login
+    of a client without the `roles` scope (`NoRole`). Nothing is revoked; her own logins of
+    `agent-bus-sso` in the same Keycloak session keep refreshing, as does that of her other browser.
+    The revocation sent until 0.132.0 ended only its own client there."""
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser, _ = await _signed_in_browser(issuer, http, "alice")
+        mine = await _own_logins(issuer, browser, "alice", SSO)
+        other, _ = await _signed_in_browser(issuer, http, "alice")
+        elsewhere = await _own_logins(issuer, other, "alice", SSO, 1)
+        rec = Recorder()
+        lg = make(issuer, keystore.Ephemeral(), "alice", Human("alice", browser=browser), client=NOROLES,
+                  http=httpx.AsyncClient(transport=rec))
+        with pytest.raises(login.NoRole):
+            await lg.access_token()
+    assert rec.revoked == [] and len(rec.issued) == 1
+    refused = rec.issued[0]
+    assert {_sid(t) for t in mine} == {_sid(refused)} != {_sid(elsewhere[0])}
+    assert await _codes(issuer, mine + elsewhere, SSO) == [200, 200, 200]
+    assert (await _refresh(issuer, refused, NOROLES)).status_code == 200
+    await _revoke_at_keycloak(issuer, refused, NOROLES)
+    assert await _codes(issuer, mine + elsewhere, SSO) == [200, 200, 200]
+    assert (await _refresh(issuer, refused, NOROLES)).status_code == 400
+
+
+@pytest.mark.parametrize("after", ["held", "rotated"])
+async def test_a_dialog_code_while_a_login_is_held_is_refused_and_revokes_nothing(issuer, tmp_path, monkeypatch,
+                                                                                  after):
+    """#1317 case c: the dialog's sign-in (`take_code`), in the same signed-in browser, while the
+    login holds a token or after a rotate: refused, and nothing is revoked, so alice's other logins
+    of that browser session, and of another one, keep refreshing."""
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser, _ = await _signed_in_browser(issuer, http, "alice")
+        rec = Recorder()
+        first = make(issuer, keystore.HostFile(tmp_path / "one"), "alice", Human("alice", browser=browser),
+                     nkey="host", client=SSO, http=httpx.AsyncClient(transport=rec))
+        await first.access_token()
+        mine = await _own_logins(issuer, browser, "alice", SSO)
+        other, _ = await _signed_in_browser(issuer, http, "alice")
+        elsewhere = await _own_logins(issuer, other, "alice", SSO, 1)
+        if after == "rotated":
+            assert await first.rotate() == login.ROTATED
+            while first._rotate_tasks:
+                await asyncio.gather(*first._rotate_tasks, return_exceptions=True)
+        verifier, challenge = _pkce()
+        back, _ = await _sign_in(browser, _authorize_url(issuer, LOOPBACK, challenge, "dialog", SSO), LOOPBACK,
+                                 "alice")
+        with pytest.raises(login.LoginError) as refused:
+            await first.take_code(_code_of(back), LOOPBACK, verifier)
+    assert str(refused.value) == (login.ROTATED_RESTART if after == "rotated" else "already signed in")
+    assert rec.revoked == []
+    assert len({_sid(t) for t in mine}) == 1
+    assert await _codes(issuer, mine + elsewhere, SSO) == [200, 200, 200]
+
+
+async def test_the_lifetimes_a_dropped_refused_token_has(issuer):
+    """#1317: a refused refresh token is an offline one with no `exp`, so it lasts as long as its
+    offline session: the realm's idle timeout (30 days here, no maximum); its access token 300 s."""
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser, _ = await _signed_in_browser(issuer, http, "alice")
+        rec = Recorder()
+        lg = make(issuer, keystore.Ephemeral(), "mallory", Human("alice", browser=browser), client=SSO,
+                  http=httpx.AsyncClient(transport=rec))
+        with pytest.raises(login.WrongHuman):
+            await lg.access_token()
+        base = issuer.rsplit("/realms/", 1)[0]
+        admin = (await http.post(f"{base}/realms/master/protocol/openid-connect/token", data={
+            "grant_type": "password", "client_id": "admin-cli", "username": "admin",
+            "password": "admin-test-only"})).json()["access_token"]
+        realm = (await http.get(f"{base}/admin/realms/bus", headers={"Authorization": f"Bearer {admin}"})).json()
+    assert rec.revoked == []
+    claims = login.payload_of(rec.issued[0])
+    print(f"#1317 lifetimes: refresh typ={claims.get('typ')} exp={claims.get('exp')} "
+          f"offlineSessionIdleTimeout={realm.get('offlineSessionIdleTimeout')} "
+          f"offlineSessionMaxLifespanEnabled={realm.get('offlineSessionMaxLifespanEnabled')} "
+          f"offlineSessionMaxLifespan={realm.get('offlineSessionMaxLifespan')} "
+          f"accessTokenLifespan={realm.get('accessTokenLifespan')}", flush=True)
+    assert claims.get("typ") == "Offline" and "exp" not in claims
+    assert realm["offlineSessionIdleTimeout"] == 30 * 24 * 3600
+    assert realm["offlineSessionMaxLifespanEnabled"] is False
+    assert realm["accessTokenLifespan"] == 300

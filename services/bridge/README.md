@@ -12,8 +12,8 @@ What it does is described once, in the architecture docs:
 [people's posts onto NATS (RT-6.42)](../../docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats),
 [an agent's own bot in Mattermost (RT-6.44)](../../docs/arc42/06-runtime-view.md#644-an-agents-own-bot-in-mattermost),
 and where it runs in [the deployment view](../../docs/arc42/07-deployment-view.md#software-to-infrastructure-mapping).
-How to set it up with the other central services: [the operator guide](../../docs/operator-guide.md),
-and without the Helm chart [its appendix](../../docs/operator-guide/manual-install.md#the-bridge).
+How to set it up with the other central services: [the setup guide](../../docs/operator-guide.md),
+and without the Helm chart [the install guide](../../docs/guides/install-guide.md#the-bridge).
 
 ## Layout
 
@@ -81,7 +81,7 @@ names with their old spellings: [env-names](../../docs/env-names.md#the-bridge-3
 | Setting | What it is |
 |---|---|
 | `CB_BRIDGE_SIGNING_KEY_FILE` | the bridge's Ed25519 seed (base64 or base64url, 0600), from `bridge-keygen`; set, the bridge serves the ask mode, mandate, debug and crown records on `CB_BRIDGE_LISTEN_ADDR`, the first three signed from the settings a home's owner made in the console ([ADR-029](../../docs/arc42/09-architecture-decisions.md#adr-029-the-console-sets-a-homes-ask-mode-mandate-and-debug-until-adr-025s-records-exist)); needed by the release record too |
-| `CB_BRIDGE_CONSOLE_URL` | optional: the console's address, the origin only (`https://`, `http://` only to `127.0.0.1`, `[::1]` or `localhost`; path empty or `/`; no user, query or fragment). The bus line in a home's header links to its Agents page with that home unfolded; unset: no link; refused: the bridge does not start ([RT-6.6 step 7](../../docs/arc42/06-runtime-view.md#66-coordinator-crown-and-presence-lease)) |
+| `CB_BRIDGE_CONSOLE_URL` | optional: the console's address, the origin only (`https://`, `http://` only to `127.0.0.1`, `[::1]` or `localhost`; path empty or `/`; no user, query or fragment). The bus line in a home's header links to its Agents page with that home unfolded, and the copy of an ask that only a signed answer releases ends with a link to it on the Asks page, as does the note under an ask answered unsigned ([RT-6.11 steps 7 and 11](../../docs/arc42/06-runtime-view.md#611-asking-a-human)); the DM of a permission prompt links to it there, for the agent's owner ([RT-6.13 step 10](../../docs/arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)); unset: no link; refused: the bridge does not start ([RT-6.6 step 7](../../docs/arc42/06-runtime-view.md#66-coordinator-crown-and-presence-lease)) |
 | `CB_BRIDGE_TRUSTED_PROXIES` | IPs or CIDRs whose `X-Forwarded-For` counts for the read limits |
 | `CB_BRIDGE_RELEASE_SIGNERS_FILE`, `CB_BRIDGE_RELEASE_VERSION` | the release record: its signers in `authorized_keys` form, and `v<x.y.z>`, `latest` or empty |
 | `CB_BRIDGE_RELEASE_WITHDRAWN` | the record's `withdrawn` claim: the CHANGELOG's withdrawn releases, comma-separated `v<x.y.z>`, at most 16, none the record's own version or newer, only beside a concrete `v<x.y.z>` version with the signers and the signing key; signed in version order, a repeat counted once; a list refused stops the start ([RT-6.30](../../docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)) |
@@ -94,7 +94,7 @@ exactly the rights of
 comments say what each is for. It never pulls and holds no delete right. You make its
 buckets (`BUS_BRIDGE`, `BUS_BRIDGE_SEEN`, from `internal/store/`; `BUS_BRIDGE_RECORDS` is unused since 0.115.0)
 and two kinds of consumers, a `bridge_<home>` per home on `BUS` and `bridge_presence` on
-`PRESENCE` ([installing without the chart, the bridge](../../docs/operator-guide/manual-install.md#the-bridge)); the
+`PRESENCE` ([installing without the chart, the bridge](../../docs/guides/install-guide.md#the-bridge)); the
 others it makes itself at every start. A home's consumer filters `bus.ch`, `bus.hu` and
 `bus.ans`: the last is a person's answers from the console, which the bridge copies into
 the ask's thread as a note mentioning the person, at most 5 a minute per person and the rest listed after the
@@ -139,4 +139,4 @@ passed; deploy it by digest.
 `bridge-keygen -out <file>` writes the seed to a new file (0600) and prints the public
 key, its key id and the `CB_RECORD_SIGNERS` entry every host pins. The seed is never
 printed. Handing the entry out, and rotating it:
-[the operator guide](../../docs/operator-guide.md#give-a-person-access).
+[the setup guide](../../docs/operator-guide.md#give-a-person-access).

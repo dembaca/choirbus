@@ -58,9 +58,11 @@ last_start() {
   f="$(cb_start_file)" || return 0
   [[ -f "$f" && ! -L "$f" ]] || return 0
   now="$(date +%s)"
-  jq -r --argjson now "$now" '
+  # Another console's entries are not this shell's to show (#1335).
+  jq -r --argjson now "$now" --arg mine "$(cb_own_console)" '
     def clean: strings | gsub("[[:cntrl:]]"; "") | .[0:300];
     (if type == "array" then .[] else empty end)
+    | select($mine == "" or (.of // "" | tostring | (startswith("http") | not) or . == $mine))
     | select((.at | type) == "number" and ($now - .at) < 259200 and ($now - .at) >= 0)
     | "\(($now - .at) | floor)\t\(.stage | clean)\t\(.why | clean)\t\(.step | clean)"' \
     "$f" 2>/dev/null | while IFS=$'\t' read -r age stage why step; do
@@ -84,6 +86,15 @@ strict_mcp_config() {
     [[ "$args" == *--strict-mcp-config* ]] && return 0
   done
   return 1
+}
+
+# Why this shell is refused the workspace's endpoint file for another installation's console
+# (cb_console_refusal, #1335), or fails.
+console_refused() {
+  local file
+  [[ -z "${CB_BUS_FROM:-}" && -z "${cb_bus_session_refused:-}" ]] || return 1
+  file="$(cb_bus_file --any-tie 2>/dev/null)" || return 1
+  cb_console_refusal "$file"
 }
 
 # The one cause found when no server answers, as one line with its one fix and the link to all
@@ -124,7 +135,12 @@ if (( ok != 0 )) && [[ -z "$status" || "$status" == 000 || "$status" == 401 || -
   # found, in one line with its one fix (RT-6.57, #881).
   cb_join_file_lines
   started="$(last_start)"
-  if [[ -n "$started" ]]; then
+  if refused="$(console_refused)"; then
+    # #1455: another installation's console, the one cause, in the words of post and poll; no
+    # /mcp advice, a reconnect changes neither console.
+    [[ -z "$started" ]] || printf '%s\n' "$started"
+    echo "Cause: refused: ${refused} (RT-6.17)"
+  elif [[ -n "$started" ]]; then
     printf '%s\n' "$started"
     echo "To start the server without a new session: fix that, then /mcp, choose the choirbus server, reconnect."
   else
@@ -188,15 +204,20 @@ case "$bus_on" in
   true)
     bus_home="$(jq -r '.bus.home // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:100]' <<<"$CB_BUS_BODY" 2>/dev/null)"
     bus_name="$(jq -r '.bus.name // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:100]' <<<"$CB_BUS_BODY" 2>/dev/null)"
+    bus_why="$(jq -r '.bus.reason // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:600]' <<<"$CB_BUS_BODY" 2>/dev/null)"
     # the marks as bytes: no emoji literal in the shell code (RT-6.2 step 6)
-    printf '\xe2\x9c\x93 On the bus: ~%s as %s\n' "${bus_home:-?}" "${bus_name:-this session}"
+    if [[ -n "$bus_why" ]]; then # its home is not granted (RT-6.10 step 8)
+      printf '\xe2\x9c\x93 On the bus as %s, without its home: %s\n' "${bus_name:-this session}" "$bus_why"
+    else
+      printf '\xe2\x9c\x93 On the bus: ~%s as %s\n' "${bus_home:-?}" "${bus_name:-this session}"
+    fi
     ;;
   false)
     if [[ "$(jq -r '.bus.joining == true' <<<"$CB_BUS_BODY" 2>/dev/null)" == true ]]; then
       # this join brought a session back that had left (RT-6.59 step 4): its bus starts in the background
       printf '\xe2\x86\xbb Joining again: the bus starts; /choirbus:status shows when it is on\n'
     else
-      bus_why="$(jq -r '.bus.reason // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:300]' <<<"$CB_BUS_BODY" 2>/dev/null)"
+      bus_why="$(jq -r '.bus.reason // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:600]' <<<"$CB_BUS_BODY" 2>/dev/null)"
       printf '\xe2\x9c\x97 Not on the bus: %s\n' "${bus_why:-the reason is not known}"
     fi
     ;;

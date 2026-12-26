@@ -6,7 +6,8 @@ import { TrustRefused } from "../api/types"
 import { loads, parse, unb64u } from "../trust/signedobj"
 import type { Operator } from "../api/types"
 import {
-  FOLLOW_DEFAULT, FOLLOW_NOTE, followEnded, followSignerOf, LIST_UNREAD, NO_PASSKEY, readFollowSigner, followProblem, followText, hostsOf, loadFollows, OtherHomes, repoOf, saveFollow, saveLabel, signFollow, type SavedFollow,
+  conditionsSet,
+  FOLLOW_DEFAULT, followEnded, followSignerOf, LIST_UNREAD, NO_PASSKEY, readFollowSigner, followProblem, followLook, hostsOf, loadFollows, OtherHomes, repoOf, saveFollow, saveLabel, signFollow, type SavedFollow,
 } from "./TrustFollow"
 
 vi.mock("../trust/passkey", async (orig) => ({
@@ -57,15 +58,14 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     expect(hostsOf("")).toEqual([])
   })
 
-  it("says what this browser signed, and requests only once it ran out or the home changed its owner", () => {
+  it("says what this browser signed, and Off once it ran out or the home changed its owner", () => {
     const s: SavedFollow = { ...FOLLOW_DEFAULT, on: true, until: NOW + 86400, owner: "alice" }
-    expect(followText(undefined, "alice", NOW)).toBe("requests only")
-    expect(followText({ ...s, on: false }, "alice", NOW)).toBe("requests only")
-    expect(followText(s, "alice", NOW)).toBe("followed until 2027-01-16")
-    expect(followText(s, "alice", NOW + 86400)).toContain("ran out")
-    expect(followText(s, "bob", NOW)).toContain("another owner")
-    // "the home's owner, whoever it is" follows the home, not the person
-    expect(followText({ ...s, whose: "any" }, "bob", NOW)).toBe("followed until 2027-01-16")
+    expect(followLook(undefined, "alice", NOW)).toEqual({ value: "Off" })
+    expect(followLook({ ...s, on: false }, "alice", NOW)).toEqual({ value: "Off" })
+    expect(followLook(s, "alice", NOW)).toEqual({ value: "Coordinator", until: "2027-01-16" })
+    expect(followLook(s, "alice", NOW + 86400)).toEqual({ value: "Off", why: "expired 2027-01-16" })
+    expect(followLook(s, "bob", NOW)).toEqual({ value: "Off", why: "new owner" })
+    expect(followLook({ ...s, whose: "any" }, "bob", NOW).value).toBe("Coordinator")
   })
 
   it("keeps what was signed per anchor and home, and reads nothing of another form", () => {
@@ -86,14 +86,21 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     saveFollow("ann", "projekt-x", { ...FOLLOW_DEFAULT, on: true, until: Math.floor(Date.now() / 1000) + 86400, owner: "alice" })
     const html = renderToStaticMarkup(<OtherHomes api={mockApi()} me={me} names={{ "sub-alice": "alice" }}
       member={[HOME, { name: "quiet", owner: "sub-bob", state: "halted" }]} />)
-    for (const t of ["Homes of other people", "Owner alice", "followed until", "requests only", "Follow settings of projekt-x", "never an approval"]) {
+    for (const t of ["Homes of other people", "Owner alice", ">Coordinator<", ">until ", ">Off<", "Edit projekt-x"]) {
       expect(html).toContain(t)
     }
-    expect(html).toContain(FOLLOW_NOTE.slice(0, 40))
+    expect(html).not.toContain("never an approval") // the note stands in the docs (RT-6.54), not on the page
     // without a login's anchor the rows are the list only: nothing to sign with
     const plain = renderToStaticMarkup(<OtherHomes api={mockApi()} me={{ ...me, anchor: undefined }} names={{}} member={[HOME]} />)
     expect(plain).not.toContain("<button")
-    expect(plain).not.toContain("requests only")
+    expect(plain).not.toContain("Tasks from")
+  })
+
+  it("offers Add agent in each row of a home of another person, where the page can open it (RT-6.50 step 11)", () => {
+    const rows = [HOME, { name: "paused", owner: "sub-bob", state: "halted" as const }]
+    const html = renderToStaticMarkup(<OtherHomes api={mockApi()} me={{ ...me, anchor: undefined }} names={{}} member={rows} onAddAgent={() => {}} />)
+    for (const h of ["projekt-x", "paused"]) expect(html).toContain(`aria-label="Add agent to ${h}"`)
+    expect(renderToStaticMarkup(<OtherHomes member={rows} names={{}} />)).not.toContain("Add agent")
   })
 
   /** What `signFollow` sent: the home and the record inside the envelope. */
@@ -127,7 +134,7 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     await signFollow({ api, anchor: "ann", signerKey: "b2xk", home: HOME, choice, now: NOW, rp: "console.example" })
     expect(sent(api).obj).toMatchObject({ persons: [], owner: "named", sandboxed: "no", repo: "", hosts: [] })
     expect(loadFollows("ann")["projekt-x"].on).toBe(false)
-    expect([saveLabel(choice), saveLabel({ ...choice, on: true })]).toEqual(["End the follow with passkey", "Save with passkey"])
+    expect([saveLabel(choice), saveLabel({ ...choice, on: true })]).toEqual(["Stop with passkey", "Save with passkey"])
   })
 
   it("signs a follow with a passkey from the key list when this browser holds none (RT-6.55, as the Asks page)", async () => {
@@ -148,14 +155,13 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     expect(followSignerOf(two, "aGVyZQ", "page.example").key).toBe("aGVyZQ")
     expect(followSignerOf(two, "Z29uZQ", "page.example").key).toBe("Zmlyc3Q")   // a key no longer listed never signs
     expect(followSignerOf({ rp_id: "", keys: [] }, null, "page.example")).toEqual({ key: null, rp: "page.example", why: NO_PASSKEY })
-    expect(NO_PASSKEY).toContain("Your signing keys")
+    expect(NO_PASSKEY).toContain("Your Passkeys")
     // the list unread: this browser's key stands in, else the page says why
     expect(followSignerOf(null, "aGVyZQ", "page.example")).toEqual({ key: "aGVyZQ", rp: "page.example", why: null })
     expect(followSignerOf(null, null, "page.example").why).toBe(LIST_UNREAD)
     storage()
     const down = { ...mockApi(), keysList: vi.fn(async () => { throw new Error("down") }) }
     expect((await readFollowSigner(down, "ann", "page.example")).why).toBe(LIST_UNREAD)
-    expect(FOLLOW_NOTE).not.toContain("choirbus-trust")
   })
 
   it("keeps nothing when the gesture is cancelled or the send is refused", async () => {
@@ -180,8 +186,8 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     storage()
     saveFollow("ann", "projekt-x", { ...FOLLOW_DEFAULT, on: true, until: Math.floor(Date.now() / 1000) + 86400, owner: "alice" })
     const page = (who: typeof me) => renderToStaticMarkup(<OtherHomes api={mockApi()} me={who} names={{}} member={[HOME]} />)
-    expect(page({ ...me, anchor: undefined })).not.toContain("followed until")
-    expect(page(me)).toContain("followed until")
+    expect(page({ ...me, anchor: undefined })).not.toContain(">Coordinator<")
+    expect(page(me)).toContain(">Coordinator<")
     // the state is kept under the anchor as a key, so a later anchor mounts the rows anew
     expect(sourceText("ui/TrustFollow.tsx")).toMatch(/<OtherHomesOf key=\{me\?\.anchor \?\? ""\}/)
   })
@@ -202,12 +208,21 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     saveFollow("ann", "projekt-x", { ...s, until: Math.floor(Date.now() / 1000) + 86400 })
     const moved = { ...HOME, owner: "sub-bob", owner_anchor: "bob" }
     const html = renderToStaticMarkup(<OtherHomes api={mockApi()} me={me} names={{ "sub-bob": "bob" }} member={[moved]} />)
-    for (const t of ["no longer follow its crown", "Also follow bob", "Leave it", "another owner than the one you follow"]) {
+    for (const t of ["has a new owner. Your agents no longer accept its coordinator&#x27;s tasks.", "Accept from bob", "Leave it", ">new owner<"]) {
       expect(html).toContain(t)
     }
     saveFollow("ann", "projekt-x", { ...s, until: Math.floor(Date.now() / 1000) + 86400, left: "bob" })
     const left = renderToStaticMarkup(<OtherHomes api={mockApi()} me={me} names={{ "sub-bob": "bob" }} member={[moved]} />)
-    expect(left).not.toContain("Also follow bob")
-    expect(left).toContain("another owner than the one you follow")   // the row still says why it is requests only
+    expect(left).not.toContain("Accept from bob")
+    expect(left).toContain(">new owner<")   // the row still says why it is off
+  })
+})
+
+describe("the follow's folded conditions (#1496)", () => {
+  it("stand open as soon as one differs from a new follow's", () => {
+    expect(conditionsSet({ ...FOLLOW_DEFAULT, on: true })).toBe(false)
+    for (const patch of [{ whose: "any" as const }, { sandboxed: false }, { repo: "github.com/acme/*" }, { hosts: "lt4" }]) {
+      expect(conditionsSet({ ...FOLLOW_DEFAULT, on: true, ...patch })).toBe(true)
+    }
   })
 })

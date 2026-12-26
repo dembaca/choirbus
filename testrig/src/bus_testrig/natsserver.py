@@ -18,7 +18,7 @@ the login is not. Product code is not changed by this.
 Environment (set by `natsrig.session_env`):
   TESTRIG_NKEY_SEED   the agent's nkey seed (removed from the environment at once)
   TESTRIG_OWNER       the owner the token names
-  CB_NATS_HOMES, CB_NATS_URL, CB_LOGIN_ISSUER, CB_LOGIN_CLIENT_ID
+  CB_NATS_URL, CB_LOGIN_ISSUER, CB_LOGIN_CLIENT_ID
                       the bus's own settings for a home over NATS; the issuer is
                       a loopback URL nobody serves, the login never calls it
 """
@@ -89,11 +89,11 @@ class FakeLogin:
     def shown(self) -> None:
         self._shown = True
 
-    def other_waiting(self) -> int:
-        return 0  # one session per seed: no other process's approval to wait for (#1260)
+    def notice(self) -> str:
+        return ""
 
-    def browser_opened(self) -> bool | None:
-        return None  # as `Login.browser_opened` since #1314: no browser is tried, so never known
+    async def ask_if_capped(self) -> str:
+        return ""
 
     def state(self) -> Any:
         from choirbus.login import LoginState

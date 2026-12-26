@@ -73,8 +73,11 @@ type Config struct {
 	InactiveThreshold time.Duration
 	// BrakeInterval is how often WatchBrake looks; 0 takes 10 s.
 	BrakeInterval time.Duration
-	Log           *slog.Logger
-	Now           func() time.Time // the clock; nil: time.Now
+	// PauseAfterLoss is how long a consumer made at a login after a lost connection waits
+	// before it delivers (AfterLoss, #1363); 0 takes DefaultPauseAfterLoss.
+	PauseAfterLoss time.Duration
+	Log            *slog.Logger
+	Now            func() time.Time // the clock; nil: time.Now
 	// BeforeBye is a hook for tests: WatchByes calls it with the agent after
 	// it read a bye and before it removes anything.
 	BeforeBye func(agent string)
@@ -90,12 +93,25 @@ type Config struct {
 // consumer. It cannot collide with a channel name (channelRE).
 const SinceDM = "@dm"
 
+// SinceHu starts the key of Reconcile's since map for a channel's people consumer
+// (`<agent>_hu_<channel>`, RT-6.42): "@hu." and the channel. Like SinceDM it cannot
+// collide with a channel name (channelRE). A host sends it only within one process, from
+// what that process was handed (#1363): a new session still starts with new messages.
+const SinceHu = "@hu."
+
 // SincePresence is the key of Reconcile's since map (and of the hello's since)
 // with which a NEW host session says it has not read the presence stream yet:
 // the presence consumer is made anew, so the stored last message of every
 // subject (presences, crown claims, memberships) is delivered again. A
 // credential renewal of a running session leaves it out and keeps the position.
 const SincePresence = "@presence"
+
+// SinceUnhandled is the key of the hello's since (value 1) with which a later login of a running
+// host session says that every lane of its credential the since map names no position for has
+// handled nothing in this session (#1446): such a channel's, people's or direct-message consumer is
+// made anew at its own start (restartOf). A new session's hello ("@presence") overrides it; an
+// older service ignores and logs it as no channel of the credential.
+const SinceUnhandled = "@unhandled"
 
 var (
 	agentRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
@@ -205,6 +221,9 @@ func (cfg *Config) defaults() {
 	}
 	if cfg.BrakeInterval <= 0 {
 		cfg.BrakeInterval = DefaultBrakeInterval
+	}
+	if cfg.PauseAfterLoss <= 0 {
+		cfg.PauseAfterLoss = DefaultPauseAfterLoss
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -391,9 +410,9 @@ var ownerRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 // spec is one consumer an agent should have.
 type spec struct {
 	stream, name, deliver string
-	channel               string // "": not a channel consumer
+	channel               string // "": not a channel's (agents' or people's) consumer
 	dm                    bool   // the direct-message consumer (since key SinceDM)
-	hu                    bool   // a channel's people (RT-6.42): no since key, made with its channel consumer
+	hu                    bool   // a channel's people (RT-6.42): since key SinceHu + channel, made with its channel consumer
 	presence              bool
 	goals                 bool // the home's goal record (RT-6.46)
 	trust                 bool // the home's trust objects (ADR-024)
@@ -431,7 +450,7 @@ func (m *Manager) desired(agent, anchor, home string, channels []string, goals b
 			// person the trust index names for this home may publish there.
 			// Both come on the same deliver subject; the MCP server tells
 			// them apart by the subject.
-			spec{stream: BusStream, name: agent + "_hu_" + ch, hu: true,
+			spec{stream: BusStream, name: agent + "_hu_" + ch, hu: true, channel: ch,
 				deliver: DeliverPrefix + "." + agent + ".hu." + ch,
 				filters: []string{m.cfg.Bus + ".hu." + ch + ".*", m.cfg.Bus + ".ans." + ch + ".*",
 					m.cfg.Bus + ".remark." + ch + ".*"}}) // a person's remark in an ask's thread (#770, ADR-031 point 3)
@@ -449,7 +468,8 @@ func (m *Manager) desired(agent, anchor, home string, channels []string, goals b
 	if home != "" && slices.Contains(channels, home) && goals {
 		// The home's goal record (RT-6.46): one subject, the home's own, so a
 		// guest of the home reads nothing there and the lobby none. Last per
-		// subject, since a new session needs the record it carries over. None
+		// subject, made anew at every login (startsOver): a new session needs the
+		// record it carries over, a running one the newest. None
 		// while the GOALS stream is not there (GoalsStarter).
 		out = append(out, spec{stream: GoalsStream, name: agent + "_goals", goals: true,
 			deliver: DeliverPrefix + "." + agent + ".goals",
@@ -459,16 +479,16 @@ func (m *Manager) desired(agent, anchor, home string, channels []string, goals b
 		// The home's trust objects (ADR-024): each owner's own key, one subject per
 		// person's anchor. The filter <trust>.in.<home>.* (an invitee's objects) left
 		// with 0.123.0: a consumer that still has it is updated in place at the
-		// agent's next credential (updateFilters). From the start of the stream: the host reads
-		// the whole retained history at each start, a replay is harmless. None while
-		// the TRUST stream is not there (TrustStarter).
+		// agent's next credential (updateFilters). From the start of the stream, made anew at
+		// every login (startsOver): the host reads the whole retained history at each login, a
+		// replay is harmless. None while the TRUST stream is not there (TrustStarter).
 		out = append(out, spec{stream: TrustStream, name: agent + "_trust", trust: true,
 			deliver: DeliverPrefix + "." + agent + ".trust",
 			filters: []string{m.cfg.Trust + "." + home + ".*"}})
 	}
 	if m.KeysOn() {
 		// The people's key list records (RT-6.55), on a stream of their own: the newest record of
-		// each person, delivered again at each new session. None while the KEYS stream is not
+		// each person, delivered again at each login (startsOver). None while the KEYS stream is not
 		// there (KeysStarter).
 		out = append(out, spec{stream: KeysStream, name: agent + "_keys", keys: true,
 			deliver: DeliverPrefix + "." + agent + ".keys",
@@ -708,26 +728,6 @@ func channelSet(channels []string) ([]string, map[string]bool, error) {
 	}
 	sort.Strings(chans)
 	return chans, seen, nil
-}
-
-// startsOf keeps the positions of since that count: a channel of the credential, the
-// direct messages and presence; the others are logged (a few) and ignored.
-func (m *Manager) startsOf(agent string, since map[string]uint64, seen map[string]bool) map[string]uint64 {
-	starts := map[string]uint64{}
-	ignored := 0
-	for ch, seq := range since {
-		switch {
-		case seq == 0:
-		case ch == SinceDM || ch == SincePresence || seen[ch]:
-			starts[ch] = seq
-		default:
-			if ignored++; ignored <= maxIgnoredLogged {
-				m.log.Info("consumers", "event", "since ignored", "agent", agent, "channel", fmt.Sprintf("%.64q", ch),
-					"reason", "not a channel of the credential")
-			}
-		}
-	}
-	return starts
 }
 
 // reconcile is one login's plan of an agent's consumers (ReconcileGoals): what the
@@ -1012,11 +1012,15 @@ func (m *Manager) updateFilters(ctx context.Context, w spec, agent string, ci *c
 	return false
 }
 
-// startsOver says whether a new session of the agent's name makes this consumer anew: the presence
-// one and those that read last per subject or from the stream's start again (the goals, the trust
-// objects).
+// startsOver says whether this login makes the consumer anew: the presence one only for a new
+// session of the agent's name; the goals, the trust objects and the key lists at every login
+// (RT-6.54 step 3, RT-6.46 step 4, RT-6.55; #1350, #1361). Those three are AckNone and read last
+// per subject or from the stream's start only when they are made, so a record a kept one sent to
+// a dead connection the server still counted alive would never come again: made anew, the new
+// credential brings the current state. After a lost connection the new one starts paused (add,
+// RT-6.35 step 3a); at a scheduled renewal it delivers at once, while the old connection lives.
 func (w spec) startsOver(freshSession bool) bool {
-	return (w.presence || w.goals || w.trust || w.keys) && freshSession
+	return w.goals || w.trust || w.keys || (w.presence && freshSession)
 }
 
 // ensureAgentConsumer is ensureConsumer through remade (#1180).
@@ -1055,20 +1059,15 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 		return err
 	}
 	cfg := m.config(w, agent, owner, chans)
-	key := w.channel
-	if w.dm {
-		key = SinceDM
-	}
-	seq, restart := starts[key]
-	restart = restart && key != ""
-	// A new session of the same name starts over both: the presence replay and the
-	// home's goal record, which is kept last per subject too (RT-6.46 step 4), and the home's
-	// trust objects, read from the stream's start again (ADR-024).
+	key := w.sinceKey()
+	// A new session of the same name starts the presence replay over; every login the home's
+	// goal record, its trust objects and the key lists (startsOver).
 	fresh := w.startsOver(freshSession)
 	ci, err := m.info(ctx, w.stream, w.name)
 	if err != nil {
 		return err
 	}
+	seq, restart := restartOf(key, starts, ci, freshSession)
 	if ci != nil {
 		if ci.Config.Metadata[metaAgent] != agent {
 			return fmt.Errorf("consumer %s %w", w.name, errOtherAgent)
@@ -1100,12 +1099,10 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 	if fresh && stamp != "" {
 		cfg.Metadata[metaLogin] = stamp // the login's time, as an update would keep it
 	}
-	if restart {
-		if err := m.start(ctx, cfg, seq); err != nil {
-			return err
-		}
+	if err := m.startOf(ctx, cfg, startAt{key: key, seq: seq, restart: restart}); err != nil {
+		return err
 	}
-	if _, err := m.js.AddConsumer(w.stream, cfg, nats.Context(ctx)); err != nil {
+	if err := m.add(ctx, w, cfg); err != nil {
 		return fmt.Errorf("consumer %s: %w", w.name, err)
 	}
 	return nil
@@ -1140,36 +1137,6 @@ func parallel(jobs []func() error) error {
 		if err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-// start makes cfg start after the stream sequence last (the last one the
-// agent has seen), at last+1, but not further back than MaxHistory. Only the
-// stream's info is read, not a message (the service's JetStream user has no
-// right on MSG.GET): when the stream's first message is younger than now
-// minus MaxHistory, every message is, and the start is by sequence; when it
-// is older (BUS keeps at most MaxHistory, checked at start, so only while
-// the server has not yet expired it), the start is by time at now minus
-// MaxHistory, which may replay a little more than asked but never older.
-func (m *Manager) start(ctx context.Context, cfg *nats.ConsumerConfig, last uint64) error {
-	si, err := m.js.StreamInfo(BusStream, nats.Context(ctx))
-	if err != nil {
-		return fmt.Errorf("stream %s: %w", BusStream, err)
-	}
-	if last >= si.State.LastSeq {
-		return nil // nothing after it yet (or a sequence past the last): from the next message on
-	}
-	seq := last + 1
-	if seq < si.State.FirstSeq {
-		seq = si.State.FirstSeq
-	}
-	cfg.DeliverPolicy, cfg.OptStartSeq = nats.DeliverByStartSequencePolicy, seq
-	// The server expires old messages only every few hundred ms, and the two
-	// clocks may differ a little: only a first message clearly older than the
-	// limit makes the start by time (which replays more than asked).
-	if cutoff := m.cfg.Now().Add(-MaxHistory); si.State.FirstTime.Before(cutoff.Add(-ExpiryTolerance)) {
-		cfg.DeliverPolicy, cfg.OptStartSeq, cfg.OptStartTime = nats.DeliverByStartTimePolicy, 0, &cutoff
 	}
 	return nil
 }

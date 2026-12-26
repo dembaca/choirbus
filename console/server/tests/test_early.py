@@ -1,0 +1,515 @@
+"""#1349 (RT-6.43 steps 4 and 14): a person's credential renewed early, when an agent of theirs
+or one that trusts them is in a home the credential does not have, and as a safety net when an
+answer finds its right missing or refused. The live halves are test_nats_live.py's."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+
+import pytest
+from choirbus.natsbus import PresenceCard, encode_presence
+
+from console_server import auth, config, early
+from console_server.app import Console
+from console_server.fleet import Fleet
+from console_server.nats_read import PersonReader, View
+from test_answers import SETTINGS, A, B, Feed, body_of, fleet_of, post, view_of
+from test_member_answers import member_console
+
+SPACING = early.SESSION_SEC   # as shipped, before any test shortens it
+
+
+@pytest.fixture
+def quick(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(early, "SETTLE_SEC", 0.0)
+    monkeypatch.setattr(early, "SESSION_SEC", 0.0)
+
+
+def attest(feed: Feed, agent: str, people: list[str], home: str) -> None:
+    """The login service's attestation: the owner first, then whom the agent trusts."""
+    owner, *trusted = people
+    feed(f"presence.attest.{agent}.v1", json.dumps(
+        {"v": 1, "agent": agent, "home": home, "owner": {"anchor": owner, "name": owner},
+         "trusted": [{"anchor": a, "name": a} for a in trusted], "cut": False,
+         "iat": int(time.time()), "exp": 10**12}).encode())
+
+
+async def settle(seconds: float = 0.05) -> None:
+    await asyncio.sleep(seconds)
+
+
+def open_limits() -> early.Limits:
+    return early.Limits(early.Limit(gap=0.0), early.Limit(gap=0.0))
+
+
+def trigger_of(fleet: Fleet, anchor: str, limits: early.Limits | None = None) -> early.Trigger:
+    return early.Trigger(limits or open_limits(), lambda: fleet.answer_homes(anchor))
+
+
+def delivered(t: early.Trigger, fleet: Fleet, agent: str, anchor: str) -> None:
+    """As the reader hands an attestation's delivery on."""
+    t.delivered(fleet.delivered_home(f"presence.attest.{agent}.v1", anchor))
+
+
+def renewed(t: early.Trigger, iat: int) -> None:
+    """A renewal as the reader tells it: the connect, the new login's record, standing."""
+    dial = t.dialing()
+    t.issued(iat, iat + 900)
+    t.ready(dial)
+
+
+# --- the trigger ------------------------------------------------------------------------------
+
+def test_only_the_attestation_names_a_home_and_only_to_its_owner_and_the_trusted() -> None:
+    """An agent's presence, ask record, claims and membership name no home for a renewal; an
+    attestation names it to the owner and whom it trusts, and to nobody else."""
+    f = Fleet()
+    feed = Feed(f)
+    feed(f"presence.dion.{A}", encode_presence("online", "", "agent-a",
+                                               PresenceCard(release="v0.111.0")))
+    feed(f"presence.member.newhome.{A}", b'{"v": 1}')
+    feed(f"presence.crown.newhome.{A}", b'{"v": 1}')
+    assert f.answer_homes("dion") == set()
+    attest(feed, A, ["dion", "carol"], "dev")
+    attest(feed, B, ["erin"], "ops")
+    assert f.answer_homes("dion") == {"dev"} and f.answer_homes("carol") == {"dev"}
+    assert f.answer_homes("mallory") == set() == f.answer_homes(None)
+
+
+async def test_a_new_home_renews_once_and_a_second_person_gets_nothing(quick) -> None:
+    """A home the credential misses asks for one renewal. A renewal that did not bring it (the
+    record came, the home is known and counts as covered) asks for no further one, nor does the
+    same record replayed. A person with no relation to the agent is never asked."""
+    f = Fleet()
+    feed = Feed(f)
+    attest(feed, A, ["dion"], "dev")
+    dion, mallory = trigger_of(f, "dion"), trigger_of(f, "mallory")
+    for t, anchor in ((dion, "dion"), (mallory, "mallory")):
+        renewed(t, 100)
+        delivered(t, f, A, anchor)
+    await settle()
+    assert not dion.due.is_set()                 # known when the record came
+    attest(feed, B, ["dion"], "newhome")
+    for t, anchor in ((dion, "dion"), (mallory, "mallory")):
+        delivered(t, f, B, anchor)
+    await settle()
+    assert dion.due.is_set() and not mallory.due.is_set()
+    renewed(dion, 200)
+    for _ in range(3):
+        dion.issued(200, 1100)
+        delivered(dion, f, B, "dion")
+        attest(feed, B, ["dion"], "newhome")       # the agent's next credential
+    await settle()
+    assert not dion.due.is_set() and dion.missing() == set()
+
+
+async def test_a_replayed_record_covers_nothing_new(quick) -> None:
+    """A consumer made anew replays the login's record: the home that came meanwhile is still
+    missing from the credential."""
+    f = Fleet()
+    feed = Feed(f)
+    t = trigger_of(f, "dion")
+    renewed(t, 100)
+    attest(feed, A, ["dion"], "newhome")
+    t.issued(100, 1000)
+    delivered(t, f, A, "dion")
+    await settle()
+    assert t.due.is_set()
+
+
+async def test_a_home_tried_stays_tried_until_a_scheduled_renewal(quick) -> None:
+    homes = {"newhome"}
+    t = early.Trigger(open_limits(), lambda: set(homes))
+    homes.clear()
+    renewed(t, 100)
+    homes.add("newhome")
+    t.delivered("newhome")
+    await settle()
+    assert t.due.is_set()
+    t.dialing()                  # the renewal's connect failed: no record, not standing
+    t.delivered("newhome")
+    await settle()
+    assert not t.due.is_set() and t.missing() == set()
+    t.scheduled()
+    assert t.missing() == {"newhome"}
+
+
+async def test_one_sessions_home_triggered_renewals_are_spaced(quick, monkeypatch) -> None:
+    """A second new home soon after a renewal waits until SESSION_SEC (30 s) after it."""
+    assert SPACING == 30.0
+    monkeypatch.setattr(early, "SESSION_SEC", 0.4)
+    homes: set[str] = set()
+    t = early.Trigger(open_limits(), lambda: set(homes))
+    renewed(t, 100)
+    homes.add("one")
+    t.delivered("one")
+    await asyncio.wait_for(t.due.wait(), 0.2)     # the first one does not wait
+    first = time.monotonic()
+    renewed(t, 200)
+    homes.add("two")
+    t.delivered("two")
+    await settle(0.2)
+    assert not t.due.is_set()
+    await asyncio.wait_for(t.due.wait(), 1)
+    assert time.monotonic() - first >= 0.39
+
+
+# --- the limit across sessions ----------------------------------------------------------------
+
+def test_fifty_sessions_leave_the_login_limit_to_the_logins() -> None:
+    """An agent that trusts 50 people makes their sessions renew at once, all from the console's
+    one address, and then all answer. The login service takes 1 login a second, 30 at once, per
+    address (callout/limit.go): with both limits used up, a login every 2 s beside them and the
+    50 sessions' scheduled renewals never find the bucket empty."""
+    limits = early.Limits()
+    at = 1000.0
+    logins = [at + 2 * n for n in range(100)] + [at + 12 * n for n in range(50)]
+    for limit in (limits.home, limits.answer):
+        waits = [limit.reserve(now=at) for _ in range(50)]
+        assert waits[:early.BURST] == [0.0] * early.BURST
+        assert waits[early.BURST:] == [early.GAP_SEC * n for n in range(1, 51 - early.BURST)]
+        logins += [at + w for w in waits]
+    bucket, last, lowest = 30.0, at, 30.0
+    for t in sorted(logins):
+        bucket, last = min(30.0, bucket + (t - last)) - 1, t
+        lowest = min(lowest, bucket)
+    assert lowest >= 1
+
+
+def test_a_slot_not_within_the_wait_is_not_taken() -> None:
+    limit = early.Limit(gap=10.0, burst=1)
+    assert limit.reserve(5.0, now=0.0) == 0.0
+    assert limit.reserve(5.0, now=0.0) is None
+    assert limit.reserve(5.0, now=5.0) == 5.0     # the refusal took nothing
+
+
+async def test_fifty_sessions_renew_spread_in_time(quick) -> None:
+    f = Fleet()
+    feed = Feed(f)
+    limits = early.Limits(early.Limit(gap=0.01, burst=5))
+    triggers = [trigger_of(f, "dion", limits) for _ in range(50)]
+    for t in triggers:
+        renewed(t, 100)
+    attest(feed, A, ["erin", "dion"], "newhome")
+    started = time.monotonic()
+    for t in triggers:
+        delivered(t, f, A, "dion")
+    fired: list[float] = []
+
+    async def one(t: early.Trigger) -> None:
+        await t.due.wait()
+        fired.append(time.monotonic() - started)
+
+    await asyncio.wait_for(asyncio.gather(*(one(t) for t in triggers)), 5)
+    fired.sort()
+    assert fired[-1] >= 0.44                       # 45 slots after the first five, 0.01 s apart
+    assert all(n < 5 + at / 0.01 + 1 for n, at in enumerate(fired))
+
+
+# --- the safety net: one renewal, one resend --------------------------------------------------
+
+def reader_with(homes: set[str], outcomes: list[str], brings: bool = True) -> tuple[PersonReader, list[str]]:
+    """A reader whose publishes are `outcomes` in turn, and whose renewal (when asked for)
+    stands at once, unless `brings` is False."""
+    settings = config.Settings(public_url="http://127.0.0.1:8747", login_off=True,
+                               nats_url="nats://127.0.0.1:1")
+
+    async def renew(refresh: str) -> auth.Tokens:
+        return auth.Tokens("a", refresh)
+
+    r = PersonReader(settings, auth.Tokens("a", "r"), renew, View("presence"),
+                     until=time.time() + 3600, on_end=lambda: None,
+                     early_limits=open_limits())
+    r.early = early.Trigger(r.early.limits, lambda: homes)
+    r.anchor = "dion"
+    r._task = asyncio.get_running_loop().create_future()  # type: ignore[assignment]  # running
+    published: list[str] = []
+
+    async def send(subject: str, body, what: str) -> str:
+        published.append(subject.split(".")[2])
+        return outcomes.pop(0)
+
+    async def renewals() -> None:
+        while brings:
+            await r.early.due.wait()
+            renewed(r.early, int(time.time()) + len(published))
+
+    r._send = send  # type: ignore[method-assign]
+    r._renewals = asyncio.create_task(renewals())  # type: ignore[attr-defined]
+    return r, published
+
+
+def an_answer(home: str = "newhome"):
+    from console_server import answers
+    return answers.decode_request(json.dumps({"ask": f"n1:{home}:7", "choice": "go",
+                                              "card": "c" * 64}).encode())
+
+
+async def test_a_refused_answer_goes_out_once_more_after_one_renewal(quick) -> None:
+    r, published = reader_with({"newhome"}, ["refused", "sent"])
+    assert await r.answer(an_answer(), "Dion") == "sent"
+    assert published == ["newhome", "newhome"] and r.early.standing == 1
+
+
+@pytest.mark.parametrize("first", ["sent", "unavailable"])
+async def test_an_answer_that_may_have_arrived_is_never_sent_again(quick, first) -> None:
+    """Only NATS' refusal says nothing was delivered: a timeout or an unclear outcome asks for
+    no renewal and no second publish."""
+    r, published = reader_with({"newhome"}, [first])
+    assert await r.answer(an_answer(), "Dion") == first
+    assert published == ["newhome"] and r.early.dials == 0 and not r.early.due.is_set()
+
+
+async def test_a_home_that_stays_refused_renews_no_second_time(quick) -> None:
+    r, published = reader_with({"newhome"}, ["refused"] * 3)
+    assert await r.answer(an_answer(), "Dion") == "refused"
+    assert await r.answer(an_answer(), "Dion") == "refused"
+    assert len(published) == 3 and r.early.dials == 1
+
+
+async def test_a_refusal_in_a_home_no_attestation_names_renews_nothing(quick) -> None:
+    """The ask id's home is the asking agent's own claim."""
+    r, published = reader_with({"dev"}, ["refused"])
+    assert await r.answer(an_answer(), "Dion") == "refused"
+    assert published == ["newhome"] and r.early.dials == 0
+
+
+async def test_a_renewal_that_does_not_come_in_time_leaves_todays_code(quick, monkeypatch) -> None:
+    monkeypatch.setattr(early, "ANSWER_WAIT_SEC", 0.05)
+    r, published = reader_with({"newhome"}, ["refused"], brings=False)
+    assert await r.answer(an_answer(), "Dion") == "refused"
+    assert published == ["newhome"] and r.early.due.is_set()
+
+
+async def test_the_replaced_connection_waits_for_a_send_but_not_long(quick, monkeypatch) -> None:
+    """A renewal's old connection closes after what is being sent over it, and after
+    IN_FLIGHT_SEC anyway, so a right that was taken away does not last."""
+    monkeypatch.setattr(early, "IN_FLIGHT_SEC", 0.2)
+    r, _ = reader_with(set(), [])
+    closed: list[float] = []
+
+    class Old(Conn):
+        async def close(self) -> None:
+            closed.append(time.monotonic())
+
+    async def send(seconds: float) -> float:
+        async with r._answering:
+            await asyncio.sleep(seconds)
+            return time.monotonic()
+
+    for held, least, at_most in ((0.05, 0.04, 0.18), (1.0, 0.19, 0.6)):
+        sending = asyncio.create_task(send(held))
+        await settle(0.0)
+        start = time.monotonic()
+        await early.retire(Old(), r._answering)
+        assert least <= closed[-1] - start < at_most
+        sending.cancel()
+
+
+# --- the route ---------------------------------------------------------------------------------
+
+@pytest.fixture
+async def console() -> Console:
+    c = Console(SETTINGS)
+    await c.start()
+    try:
+        yield c
+    finally:
+        await c.stop()
+
+
+async def test_a_member_without_the_right_is_renewed_and_answers_once(console, monkeypatch) -> None:
+    """answer_until 0 (no home yet at the issue): the route asks for one renewal, the new record
+    names the right, the answer goes out once; the same answer meanwhile gets the same result."""
+    f, _feed = fleet_of()
+    view, reader = view_of(f)
+    member_console(console, monkeypatch, view, reader)
+    reader.answer_until = 0
+    asked: list[str] = []
+
+    class Trigger:
+        standing = 0
+
+        def pending(self, home: str) -> bool:
+            return False
+
+        async def renew_for(self, home: str, since: int) -> bool:
+            asked.append(home)
+            await settle()
+            reader.answer_until = int(time.time()) + 60
+            return True
+
+    reader.early = Trigger()  # type: ignore[attr-defined]
+    first, second = await asyncio.gather(post(console, body_of()), post(console, body_of()))
+    assert first[0] == second[0] == 202 and len(reader.sent) == 1
+    assert asked and set(asked) == {"dev"}
+
+
+async def test_a_logout_while_the_replaced_connection_waits_still_closes_it(quick) -> None:
+    r, _ = reader_with(set(), [])
+    old = Conn()
+    async with r._answering:
+        retiring = asyncio.create_task(early.retire(old, r._answering))
+        await settle()
+        assert not old.is_closed
+        retiring.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await retiring
+    assert old.is_closed
+
+
+class Conn:
+    def __init__(self) -> None:
+        self.is_closed = False
+
+    async def close(self) -> None:
+        self.is_closed = True
+
+
+@pytest.mark.parametrize("logout", [False, True])
+async def test_a_renewal_of_the_reader_closes_the_old_connection_after_a_send(quick, logout) -> None:
+    """The reader's own loop: an early renewal connects anew, then closes the old connection
+    once what is being sent is out, and at a logout meanwhile too."""
+    r, _ = reader_with(set(), [])
+    r._task = None
+    conns: list[Conn] = []
+
+    async def dial(access: str, lost) -> Conn:
+        conns.append(Conn())
+        return conns[-1]
+
+    async def subscribe(nc) -> None:
+        r._issued.set()
+
+    r.dial, r._subscribe = dial, subscribe  # type: ignore[method-assign,assignment]
+    r.start()
+    await settle()
+    assert len(conns) == 1
+    async with r._answering:
+        r.early.due.set()
+        await settle()
+        assert len(conns) == 2 and not conns[0].is_closed
+        if logout:
+            await r.aclose()
+            assert conns[0].is_closed and conns[1].is_closed
+    await settle()
+    assert conns[0].is_closed and conns[1].is_closed is logout
+    await r.aclose()
+
+
+async def test_the_wait_for_a_connections_end_or_its_renewal() -> None:
+    t = early.Trigger(open_limits(), set)
+    t._tried["newhome"] = 1
+    closed: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    t.due.set()
+    assert not await asyncio.wait_for(t.hold(closed, 10), 1)     # an early renewal
+    assert t._tried                                              # not a scheduled one
+    t.dialing()
+    assert not await asyncio.wait_for(t.hold(closed, 0.01), 1)   # the time ran out
+    assert not t._tried
+    closed.set_result(None)
+    assert await asyncio.wait_for(t.hold(closed, 10), 1)
+
+
+def test_a_delivery_looks_at_its_own_attestation_alone() -> None:
+    """What a delivery costs does not grow with the number of agents: the home it names is
+    read from that attestation, and the whole fleet only once a renewal is due."""
+    f = Fleet()
+    feed = Feed(f)
+    attest(feed, A, ["erin", "dion"], "dev")
+    assert f.delivered_home(f"presence.attest.{A}.v1", "dion") == "dev"
+    assert f.delivered_home(f"presence.attest.{A}.v1", "mallory") == ""
+    assert f.delivered_home(f"presence.dion.{A}", "dion") == ""
+    asked: list[int] = []
+    t = early.Trigger(open_limits(), lambda: asked.append(1) or set())
+    renewed(t, 100)
+    asked.clear()
+    t.delivered("")
+    assert not asked and t._task is None
+
+
+async def test_the_safety_net_has_its_own_limit(quick) -> None:
+    """The home-triggered renewals' queue does not lock the safety net, and its own limit
+    holds it."""
+    r, published = reader_with({"newhome"}, ["refused", "sent"])
+    r.early.limits.home = early.Limit(gap=1000.0, burst=1)
+    r.early.limits.home.reserve()
+    assert await r.answer(an_answer(), "Dion") == "sent"
+
+    r, published = reader_with({"newhome"}, ["refused"])
+    r.early.limits.answer = early.Limit(gap=1000.0, burst=1)
+    r.early.limits.answer.reserve()
+    assert await r.answer(an_answer(), "Dion") == "refused"
+    assert published == ["newhome"] and r.early.dials == 0
+
+
+async def test_all_sessions_of_the_console_share_the_limits() -> None:
+    c = Console(config.Settings(public_url="http://127.0.0.1:8747", login_off=True,
+                                nats_url="nats://127.0.0.1:1"))
+    await c.start()
+    try:
+        for n in range(2):
+            c._open_session(auth.Operator(username=f"u{n}", display="U", groups=(), sub=f"s{n}",
+                                          auth_time=time.time()), auth.Tokens("a", "r"))
+        one, two = [v.reader.early for v in c.sessions.views()]  # type: ignore[union-attr]
+        assert one.limits is two.limits is c.early_limits
+    finally:
+        await c.stop()
+
+
+@pytest.mark.parametrize("until", [0, None])
+async def test_an_answer_whose_renewal_is_still_to_come_is_try_again(console, monkeypatch, until) -> None:
+    """The renewal did not come within the answer's wait: 503 `unavailable`, not a new login,
+    both before the publish (the record names no right) and after NATS refused it."""
+    f, _feed = fleet_of()
+    view, reader = view_of(f)
+    member_console(console, monkeypatch, view, reader)
+    reader.answer_until = until if until == 0 else int(time.time()) + 60
+    reader.refused = until is None
+
+    class Pending:
+        standing = 0
+
+        def pending(self, home: str) -> bool:
+            return True
+
+        async def renew_for(self, home: str, since: int) -> bool:
+            return False
+
+    reader.early = Pending()  # type: ignore[attr-defined]
+    assert await post(console, body_of()) == (503, {"state": "unavailable"})
+    assert reader.sent == []
+
+
+async def test_pending_is_told_from_brought_nothing() -> None:
+    t = early.Trigger(open_limits(), lambda: {"newhome"})
+    assert t.pending("newhome") and not t.pending("other")    # not asked for yet
+    t._tried["newhome"] = 1
+    assert t.pending("newhome")                               # on its way
+    renewed(t, 100)
+    assert not t.pending("newhome")                           # came, and brought nothing
+
+
+async def test_the_ask_is_checked_again_after_the_wait(console, monkeypatch) -> None:
+    """The ask goes while the credential is renewed: nothing is published."""
+    f, _feed = fleet_of()
+    view, reader = view_of(f)
+    member_console(console, monkeypatch, view, reader)
+    reader.answer_until = 0
+
+    class Trigger:
+        standing = 0
+
+        def pending(self, home: str) -> bool:
+            return False
+
+        async def renew_for(self, home: str, since: int) -> bool:
+            view.fleet = Fleet()
+            reader.answer_until = int(time.time()) + 60
+            return True
+
+    reader.early = Trigger()  # type: ignore[attr-defined]
+    assert (await post(console, body_of()))[0] == 404
+    assert reader.sent == []

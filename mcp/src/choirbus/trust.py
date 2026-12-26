@@ -54,7 +54,9 @@ class State:
     - `pinned`: a fixed pin or the memory of the owner's keys applies; the pins are then the only trust.
     - `pins`: the owner's pin, at most one (empty with a `problem`).
     - `removed`: anchor -> `iat` of the latest removal (point 7), read by `pinning`.
-    - `problem`: why nobody is trusted although the host pinned, '' when all is well."""
+    - `problem`: why nobody is trusted although the host pinned, '' when all is well.
+    - `unread`: the problem is only that the login service's word is not read yet: this session's own attestation,
+      or the key list record of the owner it names, who is this host's own login (RT-6.63 step 4)."""
 
     pinned: bool = False
     pins: tuple[Pin, ...] = ()
@@ -63,6 +65,7 @@ class State:
     # a mappingproxy is unhashable: Python 3.11's dataclasses refuse it as a default
     removed: Mapping[str, int] = field(default_factory=lambda: MappingProxyType({}))
     problem: str = ""
+    unread: bool = False
 
     def trusted(self, now: float | None = None) -> dict[str, str]:
         """{anchor: name} of who is trusted now: the owner while their pin is live, nobody on a problem."""
@@ -102,7 +105,7 @@ def trusted(now: float | None = None) -> dict[str, str]:
 # comes from names there; no command at the host pins it (ADR-038).
 UNPINNED_WARNING = ("this host pins nobody: who is trusted still comes from names (CB_TRUSTED_HUMANS, "
                     "the login service), which an administrator who rebinds a chat account can change. "
-                    "Your human registers their passkey in the console's \"Your signing keys\" page: once the login "
+                    "Your human registers their passkey in the console's \"Your Passkeys\" page: once the login "
                     "service lists a key, this host is pinned to it, and only that key's owner counts then; "
                     "or the host's operator sets CB_OWNER_PIN to the pin line that page shows (RT-6.55, "
                     "ADR-024 point 3); never you")

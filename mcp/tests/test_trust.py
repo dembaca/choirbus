@@ -90,6 +90,19 @@ async def test_an_unsigned_permission_verdict_approves_nothing_on_a_pinned_host(
     port, _inner, _fake = _world()
     assert await port.may_approve(person_id("u1")) is True  # a pinned person's words still count...
     assert port.permission_approves("u1") is False  # ...but an unsigned verdict never (ADR-022 point 5)
+    assert port.permission_refuses("u1") is True  # a refusal needs no signature (point 2, #1382)
+    assert port.permission_refuses("u2") is False and port.permission_refuses("") is False
+
+
+async def test_a_pinned_anchor_without_a_name_never_takes_another_persons(pins: Pins) -> None:
+    """RT-6.13 step 7: the attestation's owner name stands in for its owner's anchor alone: a prompt
+    is never asked for another pinned anchor (u2) under the owner's name (alice, u1)."""
+    pins(_pin("u2", "", until=4_000_000_000))
+    port, _inner, _fake = _world()
+    att = port.own_attestation()
+    assert att is not None and (att.owner_anchor, att.owner_name) == ("u1", "alice")
+    assert port.permission_target("") == ("u2", "")  # the bridge refuses an empty name
+    assert port.permission_target("alice") is None
 
 
 # --- the unsigned approvals the server refuses -----------------------------------------------
@@ -169,10 +182,10 @@ def test_bus_info_shows_the_pins_on_a_host_that_pins(pins: Pins) -> None:
 
 def test_bus_info_warns_on_a_host_without_a_pin_and_names_the_keys_page_and_the_fixed_pin(pins: Pins) -> None:  # noqa: ARG001
     """RT-6.52 step 1, ADR-024 point 9, ADR-038: an unpinned host says so in bus_info, names the console's
-    "Your signing keys" page and CB_OWNER_PIN, no command at the host, and tells the agent never to pin itself."""
+    "Your Passkeys" page and CB_OWNER_PIN, no command at the host, and tells the agent never to pin itself."""
     line = server._trust_line()["trust"]
     assert line["pinned"] is False
-    assert "pins nobody" in line["warning"] and "Your signing keys" in line["warning"] and "CB_OWNER_PIN" in line["warning"]
+    assert "pins nobody" in line["warning"] and "Your Passkeys" in line["warning"] and "CB_OWNER_PIN" in line["warning"]
     assert "choirbus-trust" not in line["warning"] and "never you" in line["warning"]
     assert "hidden" not in line and "writable" not in line
     assert trust.note() == ""  # the session's start line stays as it was: bus_info says it

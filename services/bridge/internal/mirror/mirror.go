@@ -130,9 +130,11 @@ type Bots interface {
 // channelID, into readable permalinks (internal/postlinks, #476, RT-6.15
 // step 7); what it cannot link stays as it was, and it never fails a post.
 // A session links the texts of one post, its text and its ask's card (#723),
-// under one bound; done ends it.
+// under one bound; done ends it. request is the id of the held post an ask names
+// (askRequest), "" for none: card also shows it, where it stands as code, as a
+// link called "the request" (RT-6.63 step 6), text never does.
 type PostLinks interface {
-	Session(ctx context.Context, channelID string) (rewrite func(string) string, done func())
+	Session(ctx context.Context, channelID, request string) (text, card func(string) string, done func())
 }
 
 // Mirror mirrors messages of one home.
@@ -155,6 +157,8 @@ type Mirror struct {
 	Copies *Copies
 	// PostLinks links the post ids in a mirrored text; nil leaves them text.
 	PostLinks PostLinks
+	// Reports (report.go) tells the agent of a final refusal; nil tells nobody.
+	Reports *Reports
 	// A person's answers from the console (answer.go, RT-6.42 step 14): the
 	// account records, the usernames and the last answers; without all three
 	// no note is posted, logged. Notes finds a note posted before a crash;
@@ -166,11 +170,15 @@ type Mirror struct {
 	people      personCache
 	mentions    mentionLimit
 	answerDrops answerDropLog
-	noteLimit   noteLimit
-	folds       map[string]Fold // fold.<home>, read once (loadFolds)
-	foldsRead   bool
-	lookup      lookupState
-	clock       func() time.Time // tests: the lookup bound's and the note limit's clock
+	// Console is CB_BRIDGE_CONSOLE_URL as its origin, "" for none: the link in the signature line of
+	// an ask that needs one (#1312). noConsoleSaid keeps the log of its absence to one line.
+	Console       string
+	noConsoleSaid bool
+	noteLimit     noteLimit
+	folds         map[string]Fold // fold.<home>, read once (loadFolds)
+	foldsRead     bool
+	lookup        lookupState
+	clock         func() time.Time // tests: the lookup bound's and the note limit's clock
 }
 
 // Handle mirrors one message; sender is the subject's last token, seq the
@@ -199,43 +207,24 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 	}
 	// Replies (target.go): a Mattermost post named by its id is checked
 	// before anything is looked up or written; one that fails is skipped.
-	var mmTarget Target
-	if named := msg.MMRoot + msg.MMRef; named != "" {
-		t, ok, err := m.target(ctx, cid, sender, linked, named)
-		if err != nil {
-			return err
-		}
-		if ok && msg.MMRoot != "" && t.RootID != "" {
-			// A reply to a reply joins its thread: the thread's root passes the
-			// same check, so no reply lands in another agent's thread.
-			_, ok, err = m.target(ctx, cid, sender, linked, t.RootID)
-			if err != nil {
-				return err
-			}
-		}
-		if !ok {
-			if msg.Kind == message.Post {
-				m.Copies.Record(m.Home, seq, Copy{Sender: sender, Attached: []string{},
-					Refused: refuseAll(msg.Files, WhyNotMirrored)})
-			}
-			return m.save(ctx, seq, Post{})
-		}
-		mmTarget = t
+	mmTarget, skipped, err := m.replyTarget(ctx, cid, sender, linked, seq, msg)
+	if err != nil || skipped {
+		return err
 	}
 	id := fmt.Sprintf("n1:%s:%d", m.Home, seq)
-	link, done := m.linker(ctx, cid)
+	link, cardLink, done := m.linker(ctx, cid, msg)
 	defer done()
 	text := m.linkIDs(link, msg.Text)
 	keep, cards, asks := "", []any(nil), msg.Kind == message.Post
 	in := msg.Props
 	if asks {
 		// The ask's card and its one mention; its own keys never pass.
-		if keep, cards, err = m.ask(ctx, sender, id, msg, link); err != nil {
+		if keep, cards, err = m.ask(ctx, sender, id, msg, cardLink); err != nil {
 			return err
 		}
 		m.logOutsider(ctx, cid, sender, keep)
 		in = m.withoutAsk(msg.Props)
-		text = m.questionLine(msg, text, cards)
+		text = m.askText(ctx, sender, seq, msg, text, cards)
 	}
 	cards = m.withDebugCard(cards, id, msg)
 	props := m.senderProps(in)
@@ -302,9 +291,10 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		}
 		if err != nil {
 			if errors.As(err, &refused) {
-				// skipped by the reader for good: the copy op reports it
+				// skipped by the reader for good: the copy op reports it, and of a
+				// reply naming a Mattermost post also why (#1304)
 				m.Copies.Record(m.Home, seq, Copy{Sender: sender, Attached: []string{},
-					Refused: refuseAll(msg.Files, WhyRefused)})
+					Refused: refuseAll(msg.Files, WhyRefused), Why: replyWhy(msg, WhyRefused)})
 			}
 			return err
 		}
@@ -385,11 +375,11 @@ func (m *Mirror) linkIDs(link func(string) string, text string) string {
 
 // linker is the session that links the ids of one post of the channel cid, its
 // text and its ask's card under one bound (#723); nil without PostLinks.
-func (m *Mirror) linker(ctx context.Context, cid string) (func(string) string, func()) {
+func (m *Mirror) linker(ctx context.Context, cid string, msg message.Msg) (text, card func(string) string, done func()) {
 	if m.PostLinks == nil {
-		return nil, func() {}
+		return nil, nil, func() {}
 	}
-	return m.PostLinks.Session(ctx, cid)
+	return m.PostLinks.Session(ctx, cid, m.requestOf(msg))
 }
 
 // own is the sender's own bot, nil for the bridge bot (RT-6.44).
@@ -686,4 +676,56 @@ func Cut(text string) string {
 	}
 	runes := []rune(text)
 	return string(runes[:MaxPost]) + " …"
+}
+
+// replyWhy is the reason a copy's record keeps for a post that was not written: only a
+// reply naming a Mattermost post has one (#1304).
+func replyWhy(msg message.Msg, why string) string {
+	if msg.MMRoot == "" {
+		return ""
+	}
+	return why
+}
+
+// replyTarget checks the Mattermost post a reply or reaction names (target.go), and the
+// thread's root a reply joins. skipped says the message was recorded and moved past: it
+// failed the check, and a reply's copy record keeps the reason (#1304).
+func (m *Mirror) replyTarget(ctx context.Context, cid, sender, linked string, seq uint64,
+	msg message.Msg) (Target, bool, error) {
+	named := msg.MMRoot + msg.MMRef
+	if named == "" {
+		return Target{}, false, nil
+	}
+	t, ok, err := m.target(ctx, cid, sender, linked, named)
+	if err != nil {
+		return Target{}, false, err
+	}
+	why, code := t.Why, t.Code
+	if ok && msg.MMRoot != "" && t.RootID != "" {
+		// A reply to a reply joins its thread: the thread's root passes the
+		// same check, so no reply lands in another agent's thread.
+		var rt Target
+		rt, ok, err = m.target(ctx, cid, sender, linked, t.RootID)
+		if err != nil {
+			return Target{}, false, err
+		}
+		why, code = rt.Why, rt.Code
+	}
+	if ok {
+		return t, false, nil
+	}
+	if msg.Kind == message.Post {
+		m.Copies.Record(m.Home, seq, Copy{Sender: sender, Attached: []string{},
+			Refused: refuseAll(msg.Files, WhyNotMirrored), Why: why})
+	}
+	return Target{}, true, m.skipRefused(ctx, sender, seq, msg, code)
+}
+
+// skipRefused moves past a refused message and then reports it (report.go).
+func (m *Mirror) skipRefused(ctx context.Context, sender string, seq uint64, msg message.Msg, code string) error {
+	if err := m.save(ctx, seq, Post{}); err != nil {
+		return err
+	}
+	m.report(sender, seq, msg, code)
+	return nil
 }

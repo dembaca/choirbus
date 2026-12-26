@@ -6,7 +6,7 @@ import hashlib
 import os
 import subprocess
 
-from conftest import ROOT
+from hook_rig import ROOT
 
 LIB = ROOT / "cli" / "choirbus-lib.sh"
 SID = "sess-610"

@@ -216,6 +216,18 @@ the script's `case` on them.
 hand, never with a character- or word-level merge script (one garbled the CHANGELOG
 in #295 and #305), and read a merge's CHANGELOG and doc hunks as text.
 
+## Processes on the machine
+
+Test runs and hand-started servers leave nothing running (#1377).
+
+- A server you start by hand listens on `127.0.0.1` (a `nats-server` without a host listens
+  on every interface) and ends in the same command (`trap 'kill "$pid"' EXIT`).
+- A run with a timeout ends its whole process group, not only `uv`: `pytest` and its servers
+  live on otherwise.
+- A worktree is removed only after everything started in it has ended.
+- A test or the rig starts a `nats-server` only through `bus_testrig.natsproc.popen`;
+  [tests/hooks/test_servers_on_loopback.py](tests/hooks/test_servers_on_loopback.py) checks that.
+
 ## Complexity ratchet
 
 Production code gets no new function above cyclomatic complexity 15, and a function already above 15 gets no more complex; today's are in `scripts/complexity-baseline.json`, which may only shrink.
@@ -228,8 +240,7 @@ No CI job runs it: it is part of "Before you push" and of the reviewer's read.
 python3 scripts/arc42-lint/arc42-lint.py docs/arc42 --strict
 python3 scripts/doc-check.py --base origin/dev   # origin/<the branch the PR targets>: main for a hotfix
 uv run --no-project --with lizard==1.26.1 scripts/complexity.py --base origin/dev   # the complexity ratchet: the same base
-uv run --directory mcp pytest -q
-uv run --directory mcp pytest -q ../tests/hooks
+uv run --directory mcp --with pytest-xdist pytest -q -n 8 tests ../tests/hooks   # both suites in one run
 git ls-files -z '*.sh' '*.sh.example' | xargs -0 shellcheck -S warning
 uvx ruff@0.17.2 check
 uv run --directory mcp mypy

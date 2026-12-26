@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any, cast
 from choirbus import attest, owners, profile
 from choirbus.mmjson import dm_partner, post_of, reaction_of, read_links, with_links
 from choirbus.events import ChatEvent, MembershipEvent, PostEvent, ReactionEvent
+from choirbus.foreign_answers import ForeignAnswer
 from choirbus.ids import mm_name
 from choirbus.model import (Channel, ChannelUser, FileInfo, Me, NotFound, Post, Reaction,
                                            Thread, UnreadChannel)
@@ -333,6 +334,9 @@ class FakeChat:
 
     async def unapproved(self, posts: Sequence[Post]) -> set[tuple[str, ...]]:
         return set()
+
+    def foreign_console_answers(self, post: Post) -> Sequence[ForeignAnswer]:
+        return []
 
     async def held_by_askers(self, posts: Sequence[Post]) -> dict[str, bool]:
         return dict(getattr(self, "held_records", {}))

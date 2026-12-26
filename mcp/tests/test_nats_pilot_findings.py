@@ -49,7 +49,7 @@ def nats_home_not_built():
 
 
 async def test_bus_info_says_a_home_over_nats_is_not_seen_in_mattermost(chat, nats_home, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
+    monkeypatch.setattr(compose, "has_nats_side", lambda client: True)
     info = json.loads(await server.bus_info())
     assert "~home runs over NATS" in info["over_nats"]
     assert "people do not see them" in info["over_nats"] and "ask_human" in info["over_nats"]
@@ -57,7 +57,7 @@ async def test_bus_info_says_a_home_over_nats_is_not_seen_in_mattermost(chat, na
 
 async def test_bus_info_says_people_see_a_home_over_nats_through_the_bridge(chat, nats_home, monkeypatch):  # noqa: F811
     """RT-6.36 step 6: with MM_BRIDGE_BOT the bridge mirrors the home into Mattermost."""
-    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
+    monkeypatch.setattr(compose, "has_nats_side", lambda client: True)
     lease._nats_source.bridge_bot = "bridge-bot"  # type: ignore[union-attr,misc]
     over = json.loads(await server.bus_info())["over_nats"]
     assert "@bridge-bot mirrors them into Mattermost, so people see them" in over
@@ -82,9 +82,9 @@ async def test_post_message_to_a_person_refuses_and_says_why(chat):  # noqa: F81
 
 
 def test_the_instructions_say_a_home_over_nats_is_not_seen_in_mattermost(monkeypatch):
-    monkeypatch.delenv("CB_NATS_HOMES", raising=False)
-    assert "runs over NATS" not in server._instructions()
-    monkeypatch.setenv("CB_NATS_HOMES", "home")
+    monkeypatch.delenv("CB_NATS_URL", raising=False)
+    assert "When bus_info shows over_nats" not in server._instructions()
+    monkeypatch.setenv("CB_NATS_URL", "tls://nats.example:4222")  # #1326: no CB_NATS_HOMES decides
     text = server._instructions()
     # the instructions are made before the NATS side is built: they point at over_nats,
     # which says whether the home really runs over NATS, and claim nothing themselves

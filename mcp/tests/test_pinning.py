@@ -97,6 +97,12 @@ def _removed_obj(target: Dev, signer: Dev, **kw: Any) -> dict[str, Any]:
             **_times()} | kw
 
 
+def _chat_approvals_obj(by: Dev = OWN, **kw: Any) -> dict[str, Any]:
+    """A `chat-approvals` (#1379) that would loosen everything: no approval needs a signature."""
+    return {"v": 1, "kind": "chat-approvals", "signer": OWNER, "signer_key": by.cred, "default": "none",
+            "homes": [{"home": "projekt-x", "level": "none"}], "until": NOW + 30 * DAY, **_times()} | kw
+
+
 # --- the envelope ----------------------------------------------------------------------------
 
 def test_an_envelope_carries_exactly_the_proofs_of_its_kind() -> None:
@@ -114,7 +120,9 @@ def test_an_envelope_carries_exactly_the_proofs_of_its_kind() -> None:
 
 def test_the_proofs_are_those_of_the_own_keys_kinds_and_the_follow_record_and_no_more() -> None:
     assert pinning.PROOFS == {"owner-key": {"assertion", "mac"}, "key-added": {"assertion", "new_key_assertion"},
-                              "key-removed": {"assertion"}, "follow": {"assertion"}}
+                              "key-removed": {"assertion"}, "follow": {"assertion"},
+                              "chat-approvals": {"assertion"}, "foreign-requests": {"assertion"}}
+    assert set(pinning.PROOFS) == set(signedobj.KINDS)  # a kind without its proofs would be a KeyError
 
 
 def test_an_envelope_of_a_kind_that_left_with_0_123_0_is_refused_as_unknown() -> None:
@@ -205,6 +213,9 @@ def test_an_object_of_the_wrong_kind_is_refused_by_each_check() -> None:
     assert _rule(pinning.key_added, removal, _host()) == "kind"
     assert _rule(pinning.follow, _key_added(), _host()) == "kind"
     assert _rule(pinning.follow, _owner_key(), _host()) == "kind"
+    chat = _signed(_chat_approvals_obj(), OWN)  # well signed by the pinned owner, and still nobody's (#1379)
+    assert _rule(pinning.key_added, chat, _host()) == "kind"
+    assert _rule(pinning.follow, chat, _host()) == "kind"
 
 
 def test_the_checks_that_pinned_at_the_terminal_are_gone() -> None:

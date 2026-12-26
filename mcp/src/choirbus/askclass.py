@@ -4,7 +4,7 @@ An ask carries `class` (`approach`, `effect` or `host`), an `action` from its cl
 and an `object` and a `scope` (what it acts on and how far it reaches), beside its free text. The
 asking agent's own server sets the class: the agent declares it, the server **lifts** it by words of
 a higher class (the floor, `askroute.FLOOR`, and the narrow words of `host` below) and never lowers
-it. A reader that meets a class or an action it does not know treats the ask as `host`.
+it; a declared `write` or `run` gives way to another action the ask asks for (#1379). A reader that meets a class or an action it does not know treats the ask as `host`.
 
 Pure functions; the card (`natsbus.ask_card_v3`) and the signed approval (`approvals.py`) read these
 words, and a test holds the lists together with ADR-021.
@@ -13,6 +13,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import NamedTuple
+
+from . import askwords
 
 CLASSES = ("approach", "effect", "host")  # lowest first: the higher one counts when an ask touches two
 RANK = {c: i for i, c in enumerate(CLASSES)}
@@ -27,16 +30,30 @@ TEXT_MAX = 200  # characters of an `object` or a `scope`
 FLOOR_ACTION: dict[str, tuple[str, str]] = {
     "merge": ("effect", "merge"), "deploy": ("effect", "deploy"), "release": ("effect", "release"),
     "install": ("host", "install"), "delete": ("effect", "delete"), "push": ("effect", "push"),
-    "external write": ("effect", "write"), "spending": ("effect", "spend"),
+    "external write": ("effect", "write"), "spending": ("effect", "spend"), "restart": ("effect", "run"),
+    "stop": ("effect", "run"),
+    "plugin": ("host", "install"),
 }
+# A word that may mean something else (the "plugin docs"): it lifts, but not a specific action of `effect`.
+DOUBTFUL = "plugin"
+# The two actions of `effect` that say least: declared, they give way to another one the ask names.
+WEAK = ("write", "run")
+WORD_MAX = askwords.WORD_MAX
 # The lift into `host` is narrow: only forms that are unambiguous. "key", "trust" and "settings" lift
-# nothing on their own (the agent's declared class and action decide there).
+# nothing on their own (the agent's declared class and action decide there). The German forms (#1379) stand
+# behind the older ones, so that they name an action only where those name none.
 HOST_WORDS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
     ("sandbox", "sandbox", re.compile(r"\b(?:sandbox\w*|leav(?:e|ing) the sandbox)\b", re.I)),
     ("secret", "secret", re.compile(r"\b(?:secrets?|passwords?|credentials?|api[ -]?keys?|private keys?)\b", re.I)),
     ("login", "login", re.compile(r"\b(?:tokens?|log(?:s|ged|ging)?[ -]?in|logins?)\b", re.I)),
     ("install", "install", re.compile(r"\b(?:(?:un|re)?install\w*|installier\w*)\b", re.I)),
     ("permission", "permission", re.compile(r"\bpermission[ -]rules?\b", re.I)),
+    ("secret", "secret", re.compile(r"\b(?:passw(?:orte?s?|örtern?)|kennw(?:orte?s?|örtern?)|zugangsdaten"
+                                    r"|geheimnis(?:se[ns]?)?|api[ -]?schlüsseln?|private[mnrs]? schlüsseln?)\b", re.I)),
+    # the agent's own login only: who else may log in is a question
+    ("login", "login", re.compile(r"\b(?:mich|uns)\b[^.?!\n]{0,60}\b(?:anmelden|anzumelden|einloggen|einzuloggen)\b", re.I)),
+    ("install", "install", re.compile(r"\bdeinstallier\w*\b", re.I)),
+    ("permission", "permission", re.compile(r"\bberechtigungsregeln?\b", re.I)),
 )
 
 
@@ -79,20 +96,88 @@ def higher(a: str, b: str) -> str:
     return CLASSES[max(ra, rb)]
 
 
-def lift(declared: Typed, floor_word: str | None, *texts: str) -> Typed:
-    """The class an ask gets: the declared one, lifted (never lowered) by the floor's word and by the
-    narrow words of `host`. A lift carries its action; `object` and `scope` stay the agent's. An
-    action the declared class already named is kept when the lifted class is the same."""
-    out = declared
-    candidates: list[tuple[str, str]] = []
-    if floor_word and floor_word in FLOOR_ACTION:
-        candidates.append(FLOOR_ACTION[floor_word])
-    text = " ".join(t for t in texts if t)
-    candidates += [("host", action) for _word, action, rx in HOST_WORDS if rx.search(text)]
-    for cls, action in candidates:
-        if RANK[cls] > RANK[out.cls]:
-            out = Typed(cls, action, out.object, out.scope)
-    return out
+Named = tuple[askwords.Hit, ...]  # askroute.named: the floor's hits, those that ask for the act first
+
+
+class Found(NamedTuple):
+    """An action an ask names, the word that says so, and whether that word asks for the act."""
+    cls: str
+    action: str
+    word: str
+    asked: bool
+
+
+def _found(declared: Typed, named: Named, *texts: str) -> list[Found]:
+    """The actions an ask names: the floor's `install` first where it leads, the words of `host`, the
+    floor's others. A DOUBTFUL word counts not against a specific declared action of `effect`."""
+    specific = declared.cls == "effect" and declared.action not in WEAK
+    floor = [Found(*FLOOR_ACTION[h.name], h.word, h.asked) for h in named
+             if h.name in FLOOR_ACTION and not (specific and h.name == DOUBTFUL)]
+    host = [Found("host", action, h.word, True) for name, action, rx in HOST_WORDS
+            if (h := askwords.find(name, rx, *texts))]
+    lead = 1 if named and named[0].name == "install" else 0
+    return floor[:lead] + host + floor[lead:]
+
+
+def _gives_way(declared: Typed, to: Found) -> bool:
+    """Whether a declared action of `effect` gives way to another one of it that the ask asks for (#1379):
+    only `write` and `run` do, and a `run` not to a `write`, which says no more. A specific declared
+    action (`merge`, say) stays, whatever else is named."""
+    weak = to.cls == declared.cls == "effect" and declared.action in WEAK
+    return weak and to.asked and to.action not in (declared.action, "write")
+
+
+def _setter(declared: Typed, named: Named, *texts: str) -> Found | None:
+    """The word of the ask that sets its class or action in place of the declared one, None for none:
+    the first of a higher class, or within `effect` the first a declared `write` or `run` gives way to."""
+    found = _found(declared, named, *texts)
+    top = max((f.cls for f in found), key=RANK.__getitem__, default="approach")
+    if RANK[top] > RANK[declared.cls]:
+        return next(f for f in found if f.cls == top)
+    return next((f for f in found if _gives_way(declared, f)), None)
+
+
+def lift(declared: Typed, named: Named, *texts: str) -> Typed:
+    """The class an ask gets: the declared one, lifted (never lowered) by the floor's words and by the
+    narrow words of `host`. A lift carries its action; `object` and `scope` stay the agent's. Within
+    `effect` the declared action is kept, but for a `write` or `run`, which gives way to another action
+    the ask asks for. Of several the first counts: words that ask for an act before those that only
+    hold its name (askwords), then in the floor's order."""
+    by = _setter(declared, named, *texts)
+    return Typed(by.cls, by.action, declared.object, declared.scope) if by else declared
+
+
+class SetNote(NamedTuple):
+    """That the server set another class or action than declared, '' twice when it did not: for the
+    asking agent (ask_human's result) and for the person (the first paragraph of the ask's context)."""
+    agent: str = ""
+    person: str = ""
+
+
+def set_note(declared: Typed, named: Named, *texts: str) -> SetNote:
+    """Which class and action the server set in place of the declared ones and by which word of the
+    ask. The word is the ask's own text: short, without markup; all else is from the closed lists."""
+    got = _setter(declared, named, *texts)
+    if got is None:
+        return SetNote()
+    word = askwords.plain(got.word)
+    was = f"your {declared.cls}/{declared.action}" if declared.action else "approach"
+    agent = f'{got.cls}/{got.action}, not {was}: the ask says "{word}"'
+    if got.cls == declared.cls:
+        what, said = f"Action set by the server: {got.action}", declared.action
+    else:
+        what = f"Class and action set by the server: {got.cls}, {got.action}"
+        said = f"{declared.cls}, {declared.action or 'no action'}"
+    return SetNote(agent, f'{what} (from "{word}" in the ask; the agent said {said}).')
+
+
+def delete_note(delete: str, action: str) -> str:
+    """For the person: that the ask also asks for a delete (`delete`, its words) beside its action, which
+    is what the card and a signed approval name; '' for no delete, or when it is the action."""
+    if not delete or action == "delete":
+        return ""
+    return (f'The ask also names a delete ("{delete}"), which stands only in its text'
+            + (f"; the ask's action is {action}." if action else "."))
 
 
 def _declared(declared: str, action: str, obj: str, scope: str, question: bool) -> Typed | None:
@@ -117,15 +202,15 @@ def _check_declared(cls: str, action: str, obj: str, scope: str) -> None:
         raise ClassError("action, object and scope need ask_class effect or host; an approach ask names none")
 
 
-def resolve(declared: str, action: str, obj: str, scope: str, *, question: bool, floor_word: str | None,
+def resolve(declared: str, action: str, obj: str, scope: str, *, question: bool, named: Named = (),
             pinned: bool, texts: tuple[str, ...] = ()) -> Typed | None:
     """The class the asking server sets for an ask_human call (ADR-021 points 2 and 3, RT-6.11 step 1):
-    what the agent declared (`declared`, `action`, `obj`, `scope`), lifted by the floor's word and the
-    words of `host`, never lowered. A `question` without a declared class is `approach`; an approval
+    what the agent declared (`declared`, `action`, `obj`, `scope`), lifted by the floor's words (`named`)
+    and those of `host`, never lowered. A `question` without a declared class is `approach`; an approval
     without one is none (unclassed, today's rules) on a host that pins nothing, and refused where it
     pins, since only a signed answer approves there. Raises ClassError, naming what is allowed."""
     base = _declared(declared, action, obj, scope, question)
-    lifted = lift(base or Typed("approach"), floor_word, *texts)
+    lifted = lift(base or Typed("approach"), named, *texts)
     if lifted.cls == "approach" and base is not None and not question:
         raise ClassError("ask_class approach is for a question (kind=question); an approval names effect or host")
     if lifted.cls == "approach":

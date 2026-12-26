@@ -19,8 +19,8 @@ session runs, with `<cli>` the folder `bus_info` names as `cli`:
 - [ ] No token or session file is left in the working tree
 
 
-The smoke test: a home named in
-`CB_NATS_HOMES` runs its agents' posts, reads and events over NATS, and the
+The smoke test: a home (every home since 0.132.0) runs its
+agents' posts, reads and events over NATS, and the
 login service grants the credentials (ADR-014 point 16). It needs a login
 service that answers the callout (`CB_AUTH_NATS_URL` set, see
 [`services/auth/README.md`](../services/auth/README.md)) and an agent whose
@@ -47,8 +47,8 @@ the bus before that confirmation.
       not the link (RT-6.34)
 - [ ] The token carries `aud` and `groups`
 - [ ] `offline_access` is present. Without it there is no refresh token: the
-      login fails with `LoginError` and the response's refresh token is revoked
-      in Keycloak (RT-6.34 step 5) — it is not a slower re-login, it is a
+      login fails with `LoginError` and the response's tokens are dropped, not
+      revoked (RT-6.34 step 5) — it is not a slower re-login, it is a
       refused login
 
 ### 2. The first NATS session
@@ -70,7 +70,7 @@ credential is refused. Leave
 export CB_NATS_URL=tls://<nats-host>:<port>
 # or the server's WebSocket listener, wss://<nats-host>:<port>/ (a cloud sandbox
 # behind an HTTPS proxy; agents' credentials allow it, RT-6.36 step 1, #658).
-export CB_NATS_HOMES=<pilot-home>
+export CB_AGENT_HOMES=<pilot-home>
 # CB_NATS_CA_FILE: set it only if the server's certificate does not chain to a
 # CA the system trusts. In the lab it is not needed — that certificate is from
 # Let's Encrypt, which is a fact of the lab, not a rule of RT-6.36.
@@ -93,7 +93,7 @@ service of this version runs, set it to `true`.
 - [ ] The login service's log has `"event":"issued"` for this agent — one JSON
       line per issue (`"event":"refused"` with a `reason` when it does not)
 - [ ] `bus_info` answers, its `home` is the pilot home named in
-      `CB_NATS_HOMES`, and it carries **no warning**. It has no separate NATS
+      `CB_AGENT_HOMES`, and it carries **no warning**. It has no separate NATS
       field, but it does say so when the NATS side is gone: `the NATS side is
       not reachable (…): no crown and no Mattermost election there` (RT-6.38). A
       run with that line is not a NATS run
@@ -123,9 +123,9 @@ Each of these must be refused, and the refusal must be visible:
       are refused at the next issue, and a connection already open lasts until
       its credential expires — at most 15 minutes (RT-6.35 step 5, RT-6.39
       step 4)
-- [ ] A channel not named in `CB_NATS_HOMES` is not served: `session_start`
-      answers `refused` with the reason (no Mattermost bot registers since
-      0.118.0, ADR-032) and `bus_info` says why the session is off the bus
+- [ ] A session with no home (no `CB_AGENT_HOMES`, no `CB_AGENT_LOBBY`) is not
+      served: its start refuses with `the session has no home` (#1326) and
+      `bus_info` says why the session is off the bus
 
 If any of the negative checks passes instead of being refused, stop: the
 credential is wider than the decision (ADR-014 point 16), and that is worth a

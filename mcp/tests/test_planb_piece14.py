@@ -1,7 +1,7 @@
 """RT-6.18 step 13, RT-6.10 step 8: a session with a NATS side registers no Mattermost bot and holds
 no token: plan B is the only plan (ADR-032 point 1), no record is waited for. The MCP server's
 session_start and its start settle the session (identity.settle) when every channel of the
-session is listed in CB_NATS_HOMES (compose.all_channels_listed).
+session has a NATS side with a home (compose.has_nats_side; no CB_NATS_HOMES since #1326).
 
 Unit tests on a fake bus, and, with CB_TEST_NATS=1 and CB_NATS_SERVER, against a real nats-server
 whose records the test publishes as the login service does, with a registrar that records calls.
@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,7 @@ from fakes import FakeBus, FakeRegistrar
 from test_natsbus import _login_service
 from test_planb_piece12 import rig  # noqa: F401 — the real nats-server's fixture
 
-from choirbus import compose, identity, lease, sandbox, server, stats
+from choirbus import compose, hookapi, identity, lease, sandbox, server, stats
 from choirbus.nats_port import NatsPort
 from choirbus.natsbus import NatsSettings
 
@@ -85,11 +86,12 @@ def _port(bus: Bus | None = None, inner: FakeBus | None = None) -> tuple[NatsPor
 
 # --- who may be on the bus -----------------------------------------------------------
 
-def test_every_channel_listed_in_cb_nats_homes_may_be_on_the_bus(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_nats_side_may_be_on_the_bus_whatever_cb_nats_homes_says(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1326: no list decides; a CB_NATS_HOMES a console before 0.132.0 serves leaves a guest in."""
     port, _, _ = _port()
-    assert compose.all_channels_listed(port)
+    assert compose.has_nats_side(port)
     monkeypatch.setenv("CB_NATS_HOMES", "home lobby")
-    assert not compose.all_channels_listed(port)  # the guest is not listed
+    assert compose.has_nats_side(port)  # the guest is not listed: no matter
 
 
 async def test_a_bus_starts_without_the_bots_id() -> None:
@@ -221,14 +223,15 @@ async def test_outside_a_sandbox_the_server_decides_at_its_start_too(
     assert out["registered"] is False and "no_bot" in out and inner.registrar.calls == []
 
 
-async def test_session_start_without_the_opt_in_registers_nothing(mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-032 (#831): a channel not in CB_NATS_HOMES no longer registers a bot: session_start
-    is refused with why, at once, and nothing reaches the registrar."""
+async def test_session_start_with_a_channel_left_out_of_cb_nats_homes_registers_nothing(
+        mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-032 (#831), #1326: no session registers a bot, and a channel a CB_NATS_HOMES leaves out
+    no longer keeps it off: session_start answers no_bot at once, nothing reaches the registrar."""
     monkeypatch.setenv("CB_NATS_HOMES", "home")
-    port, inner, _ = _port()  # all on, but not opted in
+    port, inner, _ = _port()  # the guest and the lobby not listed
     mcp(port)
     out = json.loads(await asyncio.wait_for(server.session_start("x"), 5))
-    assert out == {"registered": False, "refused": server.NO_REGISTRATION}
+    assert out["registered"] is False and "no_bot" in out
     assert inner.registrar.calls == []
 
 
@@ -248,7 +251,7 @@ async def _real(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,  # no
     inner = _inner()
     settings = NatsSettings(servers=(rig.url,), home="home", guests=("guest",), lobby=True, lobby_channel="lobby")
     port = NatsPort(settings, ("home",), bus_options={"heartbeat_sec": 0.2})  # type: ignore[arg-type]
-    assert compose.all_channels_listed(port)
+    assert compose.has_nats_side(port)
     await asyncio.wait_for(port.start(rig.logins["alice"], owner="alice"), 20)
     return port, inner
 
@@ -278,10 +281,10 @@ def test_bus_info_says_how_to_get_on_while_the_login_waits(monkeypatch) -> None:
     monkeypatch.setenv("CORRAL_SANDBOX", "1")
     monkeypatch.setattr(server, "STALE", "")
     monkeypatch.setattr(server.hostsettings, "gate", lambda: "")
-    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
+    monkeypatch.setattr(compose, "has_nats_side", lambda client: True)
     assert server._off_how(object()) == server.LOGIN_HOW
     assert "refused" not in server.LOGIN_HOW and "Tell your human" not in server.LOGIN_HOW
-    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: False)
+    monkeypatch.setattr(compose, "has_nats_side", lambda client: False)
     assert server._off_how(object()).startswith("no bus here")
     assert identity.NO_BOT_STATE.startswith("no Mattermost bot") and "restart" not in identity.NO_BOT_STATE
 
@@ -301,3 +304,41 @@ async def test_session_end_without_a_bot_says_why(mcp: Any, monkeypatch: pytest.
     chat = FakeBus(FakeRegistrar())
     monkeypatch.setattr(server, "_get_client", lambda: chat)
     assert json.loads(await server.session_end()) == {"ok": True, "ended": ""}
+
+
+async def test_on_the_bus_another_installations_server_is_still_warned_of(
+        mcp: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """RT-6.17, #1454: bus_info and session_start of a server on the bus carry the warning about
+    another installation's server that holds the folder's endpoint file."""
+    for name in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", "CURSOR_PROJECT_DIR", "OPENCODE_SESSION_ID",
+                 "PI_SESSION_ID"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("CB_JOIN_URL", "https://console-b.example.org/join")
+    theirs = hookapi.file_path()
+    theirs.parent.mkdir(parents=True)
+    theirs.write_text(f"CB_BUS_KEY={'k' * 32}\nCB_BUS_PID={os.getpid()}\n"
+                      "CB_BUS_CONSOLE=https://console-a.example.org:443\n")
+    monkeypatch.setattr(hookapi, "_runs", lambda *_: True)  # the first server answers
+
+    async def no_client() -> None:
+        return None
+
+    api = hookapi.HookAPI(no_client)
+    await api.start()
+    try:
+        monkeypatch.setattr(server, "_hook_api", api)
+        port, _, bus = _port()
+        mcp(port)
+        bus.name = "a" * 25  # type: ignore[attr-defined]
+        bus.channel_ids = lambda: {"home": "h" * 26}  # type: ignore[attr-defined]
+        port._up = True
+        info = json.loads(await server.bus_info())
+        assert info["on_bus"] is True
+        started = json.loads(await server.session_start("x"))
+        for warning in (info["warning"], started["warning"]):
+            assert "console-a.example.org:443" in warning and "console-b.example.org:443" in warning
+            assert "CB_JOIN_URL" in warning
+    finally:
+        await api.close()

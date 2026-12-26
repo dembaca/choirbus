@@ -5,15 +5,16 @@ vi.mock("./passkey", () => ({
 }))
 
 import * as build from "./build"
-import { envelope, firstKeyEnvelope, followEnvelope, keyAddedEnvelope } from "./build"
+import { sign } from "./passkey"
+import { chatApprovalsEnvelope, envelope, firstKeyEnvelope, followEnvelope, keyAddedEnvelope } from "./build"
 import { loads, parse, unb64u, type Bytes, type Json } from "./signedobj"
 
 const KEY = { cred: "Y3JlZA", pub: "cHVi", alg: "ES256" as const, label: "laptop" }
 const dec = (raw: Bytes) => loads(raw) as { object: string; proofs: Record<string, Json> }
 
 describe("RT-6.52 the page's objects", () => {
-  it("builds the key list's objects and the follow record: no owner-key and no key-removed for a host's carrier (ADR-038), nothing for another person", () => {
-    expect(Object.keys(build).sort()).toEqual(["envelope", "firstKeyEnvelope", "followEnvelope", "keyAddedEnvelope", "text"])
+  it("builds the key list's objects, the follow, the chat-approvals and the foreign-requests record: no owner-key and no key-removed for a host's carrier (ADR-038), nothing for another person", () => {
+    expect(Object.keys(build).sort()).toEqual(["chatApprovalsEnvelope", "envelope", "firstKeyEnvelope", "followEnvelope", "foreignRequestsEnvelope", "keyAddedEnvelope", "text"].sort())
     expect(() => envelope({ a: "x".repeat(9000) }, {})).toThrow()
   })
 
@@ -51,5 +52,20 @@ describe("RT-6.52 the page's objects", () => {
     // one that names nobody ends the follow
     const end = parse(unb64u(dec(await followEnvelope({ ...base, persons: [], anyOwner: false, sandboxed: false, repo: "", hosts: [] })).object))[1]
     expect(end).toMatchObject({ owner: "named", persons: [] })
+  })
+
+  it("RT-6.52 a chat-approvals holds the default and each home's level, signed by the person's key alone", async () => {
+    const base = { signer: "ann", signerKey: "b2xk", now: 1_800_000_000, until: 1_800_000_000 + 30 * 86400, rp: "console.example" }
+    const homes = [{ home: "projekt-x", level: "none" }, { home: "projekt-y", level: "host" }]
+    const env = dec(await chatApprovalsEnvelope({ ...base, default: "most", homes }))
+    const [kind, obj] = parse(unb64u(env.object))
+    expect(kind).toBe("chat-approvals")
+    expect(obj).toMatchObject({ signer: "ann", signer_key: "b2xk", default: "most", homes, iat: base.now, until: base.until })
+    expect(Object.keys(env.proofs)).toEqual(["assertion"])
+    // the record's own rules hold before any gesture
+    vi.mocked(sign).mockClear()
+    await expect(chatApprovalsEnvelope({ ...base, default: "most", homes: [homes[0], { home: "projekt-x", level: "all" }] })).rejects.toThrow("a home twice")
+    await expect(chatApprovalsEnvelope({ ...base, default: "all", homes: [], until: base.now + 91 * 86400 })).rejects.toThrow("term")
+    expect(sign).not.toHaveBeenCalled()
   })
 })

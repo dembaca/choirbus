@@ -137,12 +137,12 @@ async def test_the_code_signs_in_without_an_approval_running_and_past_a_cooldown
     assert stored(store) == "code-refresh-1" and script.device_requests == 0
 
 
-async def test_another_persons_sign_in_is_refused_and_revoked():
+async def test_another_persons_sign_in_is_refused_and_dropped_not_revoked():
     script, store = CodeScript(code_user="mallory"), keystore.Ephemeral()
     lg = mk(script, store)
     with pytest.raises(login.WrongHuman):
         await lg.take_code("c", "http://127.0.0.1:5/callback", "v")
-    assert script.revoked == ["code-refresh-1"] and stored(store) is None
+    assert script.revoked == [] and stored(store) is None  # #1317
 
 
 async def test_a_code_while_a_token_is_held_is_dropped_not_kept_and_not_revoked():
@@ -348,7 +348,7 @@ async def test_a_decline_after_the_redirect_does_not_stop_the_sign_in(running):
 
 
 async def test_another_person_in_the_dialog_leaves_the_device_login_waiting(monkeypatch):
-    # mallory signs in at the dialog: refused and revoked before the waiting poll sees it, so the
+    # mallory signs in at the dialog: refused and dropped (not revoked, #1317) before the waiting poll sees it, so the
     # device approval goes on, with no cooldown.
     monkeypatch.setenv("CB_RESPONSIBLE_HUMAN", "alice")
     script = CodeScript(code_user="mallory")
@@ -365,7 +365,7 @@ async def test_another_person_in_the_dialog_leaves_the_device_login_waiting(monk
     assert "not the responsible human" in out
     await asyncio.sleep(0.05)
     assert lg.state().state == "waiting" and not poll.done()
-    assert any("code-refresh" in r for r in script.revoked)
+    assert script.revoked == []
     poll.cancel()
     await asyncio.gather(poll, return_exceptions=True)
 
