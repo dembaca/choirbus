@@ -191,6 +191,10 @@ def _lock(uid: str) -> int | None:
     return fd
 
 
+# The asks resumed since the last tick began (resume), in this process.
+_RESUMED: set[str] = set()
+
+
 def hold(uid: str) -> None:
     """No reminder for the asks open now (RT-6.10 step 8: their home went away), also once it is
     back: the agent is told of them instead."""
@@ -198,7 +202,9 @@ def hold(uid: str) -> None:
 
 
 def resume(uid: str, post_id: str) -> None:
-    """The answer that stopped the reminders for that ask was taken back (RT-6.11 step 3): they go on."""
+    """The answer that stopped the reminders for that ask was taken back (RT-6.11 step 3): they go on, also
+    when a tick under way has just read that answer (_tick)."""
+    _RESUMED.add(post_id)
     _restop(uid, lambda stop: stop - {post_id})
 
 
@@ -244,7 +250,8 @@ async def _tick(client: ChatPort, uid: str, now: float) -> float | None:
     sent, stop = _read(uid)
     ids = {pid for pid, *_ in open_asks}
     sent = {pid: v for pid, v in sent.items() if pid in ids}
-    stop &= ids
+    answered: set[str] = set()
+    _RESUMED.clear()
     nxt: float | None = None
     try:
         for pid, asked, human, root in open_asks:
@@ -259,7 +266,7 @@ async def _tick(client: ChatPort, uid: str, now: float) -> float | None:
                 continue
             done, title = await _answered(client, uid, pid, root, human)
             if done:
-                stop.add(pid)
+                answered.add(pid)
                 continue
             message = lease.with_crown(text(human, title, now - asked, len(asks.queued(uid, human))), uid,
                                        here=await lease.crown_here(client, uid, root_id=root or pid))
@@ -271,6 +278,7 @@ async def _tick(client: ChatPort, uid: str, now: float) -> float | None:
             if when < asked + asks.APPROVAL_SEC:
                 nxt = when if nxt is None else min(nxt, when)
     finally:
-        _write(uid, sent, stop | (_read(uid)[1] & ids))  # and what hold() stopped meanwhile
+        # The file as hold() and resume() left it meanwhile, and what this tick found answered.
+        _write(uid, sent, (_read(uid)[1] & ids) | (answered - _RESUMED))
     return None if nxt is None else max(0.0, nxt - now)
 

@@ -4536,7 +4536,8 @@ WAS_PINNED_HINT = ("this host pinned keys when this ask went out and pins none n
 
 
 # RT-6.11 step 3 (#1660): what a taken-back answer means; the second where the ask did not open again.
-WITHDRAWN_HINT = ("the person took this answer back: it approves nothing any more and the ask is open again; "
+WITHDRAWN_HINT = ("the person took this answer back: neither it nor an earlier one approves anything any more, and "
+                  "the ask is open again; "
                   "what was already done on it is not undone, so stop and tell them what was; "
                   "wait for a new answer or ask again")
 WITHDRAWN_OTHER_HINT = ("this person took their answer back: it approves nothing any more; the ask stands as it did "

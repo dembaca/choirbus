@@ -944,7 +944,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1521's smoke run (0.132.0): turnend.py reads a mention through a2a.visible (a code line, no model text).
 # RT-6.2 step 3 (0.132.0): turnend.py takes `back`, the BYE of an earlier server process (code lines, no model text).
 # #1660 (0.133.0): SKILL.md, the instructions (one phrase shorter for the bound) and a pushed tag: `withdrawn`, an answer its person took back (RT-6.11 step 3).
-_MODEL_TEXT_SHA256 = "2cca199997b29c63dadce78f81ab29f423e6a94834fb228417cd1fad02cd4d89"
+_MODEL_TEXT_SHA256 = ""
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

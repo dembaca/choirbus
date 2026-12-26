@@ -53,6 +53,7 @@ from choirbus.natsbus import PersonEvent, PersonMessage
 CAROL = person_id("carol")
 NEVER = ("answer", "choice", "chosen", "signed", "unsigned", "signature_waived")
 BACK = "withdrawn"
+OTHER_ASK = "c" * 26
 
 
 def said(items: list[dict[str, Any]]) -> list[tuple[str, Any]]:
@@ -101,6 +102,24 @@ def trust(p: Proc, *anchors: str) -> None:
     p.fake.attestations[ME] = dataclasses.replace(
         p.fake.attestations[ME], trusted=tuple((a, a) for a in ("dembaca", *anchors)))
     p.fake.approvers.update(anchors)
+
+
+@pytest.mark.parametrize("stopped", ["before", "in this tick"])
+async def test_a_reminder_that_goes_on_during_a_tick_stays_on(monkeypatch: pytest.MonkeyPatch, stopped: str) -> None:
+    """RT-6.11 step 3: the 👍 is taken back while the reminders' tick waits for the bus, which knew the ask as
+    answered or has just read the 👍: the tick's end does not stop the ask's reminders again."""
+    p, ask = await world(monkeypatch)
+    asks.add(ME, OTHER_ASK, "dembaca")
+    remind._write(ME, {}, {ask} if stopped == "before" else set())
+
+    async def read(client: Any, uid: str, pid: str, root: str, human: str) -> tuple[bool, str]:
+        remind.resume(ME, ask)
+        return True, ""
+
+    monkeypatch.setattr(remind, "_answered", read)
+    await remind._tick(p.client, ME, time.time() + 3600)
+    assert remind._read(ME)[1] == {OTHER_ASK}  # found answered in this tick, and not resumed
+    await p.inbox.close()
 
 
 # --- told ---------------------------------------------------------------------------------------
