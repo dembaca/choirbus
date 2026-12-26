@@ -966,7 +966,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1695 (0.133.0): bus_info's docstring: "Your Passkeys" is a box on the console's page "Manage", no page of its own.
 # #1695 merged with dev 6f92710e1: both sides recomputed.
 # #1734 merged into the Wecken chain with fix/1612-own-copy-files (cb0f99a05): both sides' texts, recomputed.
-_MODEL_TEXT_SHA256 = "c8e755a9b636e842468651ef112083f0d36501302992e0940347499cd3399287"
+# The merged chain (0.133.0): bus_info's `trust` sentence shortened to fit the static bound, the same rules.
+_MODEL_TEXT_SHA256 = "5fbcf101f6fa1beb34a1144308baa8ab6a323f39fcd17e52dcf0992a1faa622f"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
