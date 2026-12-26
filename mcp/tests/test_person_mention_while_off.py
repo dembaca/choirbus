@@ -1190,7 +1190,8 @@ async def test_the_thread_reads_are_not_spent_on_posts_the_backfill_drops(monkey
 
     p2.port.read_back = spy  # type: ignore[method-assign]
     entry = SimpleNamespace(channel_type="O")
-    got = await p2.inbox._read_back([unread.After(entry, [*there, home])])  # type: ignore[arg-type]
+    got = await comeback.read_back(p2.inbox.client, [unread.After(entry, [*there, home])],  # type: ignore[arg-type]
+                                   p2.inbox._queues)
     assert asked == [[MM_REPLY]], asked
     assert got == {MM_REPLY: comeback.Verdict(True)} and history.threads_read() == [MM_COPY]
     assert watermark.read(ME).get(guest) is None, "asking moves no mark"

@@ -24,6 +24,10 @@ Where the history's posts cannot be judged at all (`NatsPort.read_back`), they c
 The two paths that bring such a post, the people's consumer after the durable position (`backlog.Backlog.off`)
 and the bridge's history at the inbox's backfill, are judged here alike (`judge`); `backlog.Marks.told` keeps one
 post from coming by both.
+
+What the inbox asks of its port for that is here too, since not every port reads people's posts back: which posts
+an earlier process handed over (`Told`), that one was handed over now (`told`), and the verdicts on the backfill's
+posts (`read_back`).
 """
 
 from __future__ import annotations
@@ -31,9 +35,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
+from typing import Any
 
 from .model import Post
 
@@ -139,36 +144,60 @@ class Reads:
         if len(self.known) >= self.roots or left <= 0:
             return Thread(OVER)
         began = time.monotonic()
+        got = await self._read(channel, root, left)
+        self.spent += time.monotonic() - began
+        self.known[root] = got
+        return got
+
+    async def _read(self, channel: str, root: str, left: float) -> Thread:
+        """One read of at most `left` seconds; UNREAD where it failed or ran out of time."""
         try:
-            got = await asyncio.wait_for(self.read(channel, root), left)
+            return await asyncio.wait_for(self.read(channel, root), left)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — not read: the reply is not trusted
             log.info("comeback: the thread of a reply from while the session was off was not read: %s",
                      type(exc).__name__)
-            got = Thread(UNREAD)
-        self.spent += time.monotonic() - began
-        self.known[root] = got
-        return got
+            return Thread(UNREAD)
 
 
 def _aged(age: float) -> str:
     return OLD if age > TRUST_SEC else ""
 
 
+def _alone(e: Entry) -> Verdict:
+    """A post judged without a thread: one that goes on (`Entry.goes`) and is young enough to be delivered, by
+    its age; any other not at all."""
+    if not e.goes or e.age > MAX_AGE_SEC:
+        return DROP
+    return Verdict(True, _aged(e.age))
+
+
+# A thread no reply in it is trusted in, and why: an ask of the session's no longer open, one that was not read.
+_NEVER = MappingProxyType({CLOSED_ASK: ASK, UNREAD: UNMATCHED})
+
+
 def _in_thread(e: Entry, thread: Thread) -> Verdict:
-    """A reply by what its thread is: the agent's (or an open ask's, which the usual rules judge, `expired`
-    past its 24 h) by its age; a closed ask's or one not read never trusted; somebody else's only where it names
-    the agent or the history brought it (`Entry.goes`), and not trusted where no read was left for its thread.
-    Of a backlog that is not whole nothing on an open ask goes on (`backlog.lapsed`)."""
+    """A reply by what its thread is: the agent's or an open ask's (`_in_mine`); a closed ask's or one not read
+    never trusted; somebody else's (`_in_others`)."""
+    if thread.what in (MINE, OPEN_ASK):
+        return _in_mine(e, thread)
+    if thread.what in _NEVER:
+        return Verdict(True, _NEVER[thread.what])
+    return _in_others(e, thread)
+
+
+def _in_mine(e: Entry, thread: Thread) -> Verdict:
+    """A reply in the agent's thread (or an open ask's, which the usual rules judge, `expired` past its 24 h):
+    by its age. Of a backlog that is not whole nothing on an open ask goes on (`backlog.lapsed`)."""
     if e.cut and thread.what == OPEN_ASK:
         return DROP
-    if thread.what in (MINE, OPEN_ASK):
-        return Verdict(True, _aged(e.age), thread.root)
-    if thread.what == CLOSED_ASK:
-        return Verdict(True, ASK)
-    if thread.what == UNREAD:
-        return Verdict(True, UNMATCHED)
+    return Verdict(True, _aged(e.age), thread.root)
+
+
+def _in_others(e: Entry, thread: Thread) -> Verdict:
+    """A reply in somebody else's thread: only where it names the agent or the history brought it
+    (`Entry.goes`), by its age, and not trusted where no read was left for its thread."""
     if not e.goes:
         return DROP
     return Verdict(True, UNMATCHED if thread.what == OVER else _aged(e.age))
@@ -194,7 +223,7 @@ async def judge(entries: Sequence[Entry], reads: Reads) -> dict[str, Verdict]:
     lost = 0
     for e in sorted(entries, key=lambda e: e.age):
         if not _needs_thread(e):
-            out[e.post_id] = Verdict(True, _aged(e.age)) if e.goes and e.age <= MAX_AGE_SEC else DROP
+            out[e.post_id] = _alone(e)
             continue
         thread = await _thread_of(e, reads)
         out[e.post_id] = got = _in_thread(e, thread)
@@ -204,3 +233,46 @@ async def judge(entries: Sequence[Entry], reads: Reads) -> dict[str, Verdict]:
         log.warning("comeback: %d replies from while the session was off are not delivered: their threads were not "
                     "read (at most %d threads and %.0f s per start)", lost, reads.roots, reads.sec)
     return out
+
+
+# --- what the inbox asks of its port --------------------------------------------------------------
+
+
+@dataclass
+class Told:
+    """The people's posts an earlier process handed over, as the port's marks file names them (`NatsPort.told_ids`):
+    read once per connection, as soon as the port has its marks."""
+
+    read: bool = False
+
+    def earlier(self, client: object) -> frozenset[str]:
+        """Those posts' ids, the first time the port has them; nothing before (it answers None until its bus
+        started: asked again), nothing after, and nothing for a port that keeps none."""
+        if self.read:
+            return frozenset()
+        ids = getattr(client, "told_ids", None)
+        got = ids() if callable(ids) else frozenset()
+        self.read = got is not None
+        return got or frozenset()
+
+
+def told(client: object, post: Post) -> None:
+    """A post handed over to the agent: the port names a person's in its marks file (`NatsPort.told`)."""
+    name = getattr(client, "told", None)
+    if callable(name):
+        name(post)
+
+
+async def read_back(client: object, unhandled: Iterable[tuple[Any, Sequence[Post]]],
+                    queues: Callable[[Post, str], Awaitable[bool]]) -> dict[str, Verdict]:
+    """The port's verdict on each person's post of the backfill's snapshot written before this process
+    (`NatsPort.read_back`): not for this agent, `replayed`, or `replayed` and `stale`. `unhandled`: the
+    snapshot's channels (`channel_type`) with their posts. Asked only for the posts the backfill would queue
+    (`queues`): one it drops anyway or had before uses up none of the start's thread reads. Empty for a port
+    without it. The port answers also where it cannot judge (those posts come `stale`); a failure here is the
+    caller's."""
+    read = getattr(client, "read_back", None)
+    if not callable(read):
+        return {}
+    posts = [p for entry, found in unhandled for p in found if await queues(p, entry.channel_type)]
+    return dict(await read(posts)) if posts else {}

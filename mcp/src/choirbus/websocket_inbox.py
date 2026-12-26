@@ -225,7 +225,9 @@ class WebSocketInbox:
     _seen_ids: set[str] = field(default_factory=set, repr=False, init=False)
     # RT-6.65 step 8: the port's verdicts on the people's posts of the backfill's snapshot from before this process
     _back: dict[str, comeback.Verdict] = field(default_factory=dict, repr=False, init=False)
-    _told_read: bool = field(default=False, repr=False, init=False)  # the marks file's `told` is among _seen_ids
+    # RT-6.65 step 8: the people's posts an earlier process handed over, as the port's marks file names them
+    # (`told`), count as seen: read into _seen_ids once per connection, as soon as the port has its marks
+    _told: comeback.Told = field(default_factory=comeback.Told, repr=False, init=False)
     # Epoch s of the newest post seen in the home, for the status line (RT-6.10 step 3); None: none.
     last_home_at: int | None = field(default=None, repr=False, init=False)
     # Post ids queued as a mention or DM (RT-6.12 step 3): an edit of one wakes
@@ -310,23 +312,19 @@ class WebSocketInbox:
         except Exception as exc:  # noqa: BLE001 — the old lists stay
             log.warning("channels not read again after %s: %s", event.name, exc)
 
-    def _guest_drop(self, post: Post, kind: str, *, mark: bool = True) -> bool:
+    def _guest_drop(self, post: Post, kind: str) -> bool:
         """RT-6.22: a post in a guest channel that neither names this agent nor
         answers in a thread it took part in there (threads-<uid>.env, the list
-        the count reads): no event, no digest. Its mark moves on."""
+        the count reads): no event, no digest (`_drop` moves its mark on)."""
         if kind != "watched_channel" or post.channel_id not in self.guest_channel_ids:
             return False
-        if post.root_id and post.root_id in ownpost.guest_threads(self._bot_user_id):
-            return False
-        if mark:
-            self.handled(post)
-        return True
+        return not (post.root_id and post.root_id in ownpost.guest_threads(self._bot_user_id))
 
-    async def _lobby_drop(self, post: Post, kind: str, *, mark: bool = True) -> bool:
+    async def _lobby_drop(self, post: Post, kind: str) -> bool:
         """RT-6.22 step 3: a post in the lobby (CB_AGENT_LOBBY, not the home) that
         neither names this agent, nor names everyone (@channel, @all, @here, or
         to all agents), nor answers in a thread it posted in: no event, no
-        digest. Its mark moves on. Unsure about the thread: kept."""
+        digest (`_drop` moves its mark on). Unsure about the thread: kept."""
         if kind != "watched_channel" or post.channel_id not in self.lobby_channel_ids:
             return False
         if post.to == a2a.ALL or unread.everyone(post.message):
@@ -334,13 +332,16 @@ class WebSocketInbox:
         if post.root_id and (self.in_my_thread is None or await self.in_my_thread(
                 {"post": {"root_id": post.root_id}}, self._bot_user_id) is not False):
             return False
+        return True
+
+    async def _drop(self, post: Post, kind: str, *, mark: bool = True) -> bool:
+        """Not for this agent where it is a guest or in the lobby (RT-6.22): its mark moves on, unless the
+        caller only asks (`mark` False)."""
+        if not (self._guest_drop(post, kind) or await self._lobby_drop(post, kind)):
+            return False
         if mark:
             self.handled(post)
         return True
-
-    async def _drop(self, post: Post, kind: str) -> bool:
-        """Not for this agent where it is a guest or in the lobby (RT-6.22)."""
-        return self._guest_drop(post, kind) or await self._lobby_drop(post, kind)
 
     async def _ask_mode(self, post: Post, stale: str = "") -> bool:
         """RT-6.25 step 2: a trusted human's `ask-mode …` post in the home is
@@ -433,8 +434,8 @@ class WebSocketInbox:
         self._snapshot_ok = False
         self._unread = set()
         self._catch_left = 0
-        self._told_read = False
-        self._know_told()  # RT-6.65 step 8: handed over by an earlier process, by either path
+        self._told = comeback.Told()
+        self._seen_ids |= self._told.earlier(self.client)  # RT-6.65 step 8: handed over before, by either path
         await self._before_backfill()
         self._reader = asyncio.create_task(self._read_loop())
         await self._backfill()
@@ -472,7 +473,8 @@ class WebSocketInbox:
         try:
             failed: set[str] = set()
             unhandled = await unread.after(self.client, failed)
-            self._back = await self._read_back(unhandled)
+            self._seen_ids |= self._told.earlier(self.client)
+            self._back = await comeback.read_back(self.client, unhandled, self._queues)  # RT-6.65 step 8
             self._unread = failed
             self._snapshot_ok = True
         except Exception as exc:  # noqa: BLE001
@@ -509,52 +511,23 @@ class WebSocketInbox:
             for reaction in found:
                 await self._queue_reaction(reaction, "")
 
-    def _know_told(self) -> None:
-        """RT-6.65 step 8: the people's posts an earlier process handed over, as the port's marks file names
-        them, count as seen. Read once per connection, as soon as the port has its marks (it answers None
-        before its bus started); nothing for a port that keeps none."""
-        if self._told_read:
-            return
-        ids = getattr(self.client, "told_ids", None)
-        got = ids() if callable(ids) else frozenset()
-        if got is not None:
-            self._seen_ids |= got
-            self._told_read = True
-
-    def _told(self, post: Post) -> None:
-        """A post handed over to the agent: the port names a person's in its marks file (RT-6.65 step 8)."""
-        told = getattr(self.client, "told", None)
-        if callable(told):
-            told(post)
-
-    async def _read_back(self, unhandled: list[unread.After]) -> dict[str, comeback.Verdict]:
-        """RT-6.65 step 8: the port's verdict on each person's post of the snapshot written before this process
-        (`NatsPort.read_back`): not for this agent, `replayed`, or `replayed` and `stale`. Asked only for the
-        posts the backfill would queue (`_queues`): one it drops anyway (a guest channel's, the lobby's, RT-6.22)
-        or had before uses up none of the start's thread reads. Empty for a port without it. The port answers
-        also where it cannot judge (those posts come `stale`); a failure here ends the backfill as an unread
-        snapshot does, and the next one reads it again."""
-        self._know_told()
-        read = getattr(self.client, "read_back", None)
-        if not callable(read):
-            return {}
-        posts = [p for entry, found in unhandled for p in found if await self._queues(p, entry.channel_type)]
-        return dict(await read(posts)) if posts else {}
-
     async def _queues(self, post: Post, channel_type: str) -> bool:
         """Whether the backfill would queue `post` (`_backfill_one`): it classifies, was not seen before, and is
-        not one a guest channel or the lobby drops (RT-6.22); asked without moving a mark."""
+        not one a guest channel or the lobby drops (RT-6.22); asked without moving a mark. The port's verdicts
+        on the snapshot's people's posts from before this process are asked only for these (`comeback.read_back`,
+        RT-6.65 step 8); a failure there ends the backfill as an unread snapshot does, and the next one reads
+        it again."""
         kind = classify_post(post, bot_user_id=self._bot_user_id, bot_username=self._bot_username,
                              channel_type=channel_type, watched_channel_ids=self.watched_channel_ids,
                              own_names=identity.own_names(self.client))
         if not kind or post.id in self._seen_ids:
             return False
-        return not (self._guest_drop(post, kind, mark=False) or await self._lobby_drop(post, kind, mark=False))
+        return not await self._drop(post, kind, mark=False)
 
     async def _backfill_one(self, post: Post, channel_type: str) -> None:
         """One post of the backfill's snapshot: classified, dropped (RT-6.22),
         or gated (RT-6.16) and queued, unless it was queued before. A person's post from before this process
-        by its verdict (`_read_back`, RT-6.65 step 8): dropped, or queued `replayed` (and `stale`)."""
+        by its verdict (`comeback.read_back`, RT-6.65 step 8): dropped, or queued `replayed` (and `stale`)."""
         back = self._back.get(post.id)
         kind = classify_post(
             post,
@@ -674,7 +647,8 @@ class WebSocketInbox:
         stream = self._events().events()
         try:
             async for event in stream:
-                self._know_told()  # RT-6.65 step 8: before the first event of a bus that started after this inbox
+                # RT-6.65 step 8: before the first event of a bus that started after this inbox
+                self._seen_ids |= self._told.earlier(self.client)
                 await self._on_event(event)
                 backlog.let_go(getattr(event, "mark", None))  # RT-6.65: dropped unless queued or held
         except asyncio.CancelledError:
@@ -756,12 +730,15 @@ class WebSocketInbox:
 
     async def _classified(self, event: ClassifiedEvent, channel_type: str | None, kind: str = "") -> None:
         """A classified post judged (RT-6.63, RT-6.16), its departed agents told (RT-6.21) and queued; a live one
-        (`kind`) also receipted. Not now when its follow is not settled (foreigngate.Gate.judge)."""
+        (`kind`) also receipted. Not now when its follow is not settled (foreigngate.Gate.judge). One read back
+        and not trusted (`stale`, RT-6.65 step 8) is not checked for departed agents: nobody waits to hear that
+        an agent is gone."""
         backlog.judging(event.mark)
         try:
             if not await self._foreign.judge(event, channel_type):
                 return
-            await self._departed(event)
+            if not event.stale:
+                await self._departed(event)
             if kind:
                 # ADR-007 step 3, amendment step 2: the receipt this agent owes (RT-6.12 step 7). An edit
                 # that newly wakes this agent (it passed `_edit_may_wake`, once per post) is receipted
@@ -974,8 +951,6 @@ class WebSocketInbox:
         wakes its agent, and answers in the thread. Any error leaves the post
         as it was."""
         me, post = self._bot_user_id, event.post
-        if event.stale:
-            return  # RT-6.65 step 8: read back and not trusted: nobody waits to hear that an agent is gone
         try:
             found, tell = await departed.check(self.client, post, me, self._bot_username,
                                                identity.own_names(self.client))
@@ -1340,5 +1315,5 @@ class WebSocketInbox:
             self._foreign.collected(event.post)  # RT-6.63 step 7: a post the gate handed over collected, no longer owed
             backlog.handed(event.mark)  # RT-6.65: a post the gate still holds stays pinned
             if event.kind != "reaction" and event.kind not in OWN_EVENTS:
-                self._told(event.post)
+                comeback.told(self.client, event.post)  # RT-6.65 step 8: named in the port's marks file
                 self.handled(event.post)

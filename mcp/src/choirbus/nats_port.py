@@ -369,6 +369,13 @@ class _Kept(NamedTuple):
     own: frozenset[str]
     guests: frozenset[str]
 
+    def ask(self, i: str) -> comeback.Thread | None:
+        """The thread `i` where the kept files alone say it is an ask of the session's: one in its asks file
+        (judged as that ask's, RT-6.11), or its last post, an ask that file no longer holds: closed. None else."""
+        if i in self.asked:
+            return comeback.Thread(comeback.OPEN_ASK, i)
+        return comeback.Thread(comeback.CLOSED_ASK) if i == self.closed else None
+
 
 class NatsPortError(Exception):
     """A NATS operation of the port failed. The text never holds content, a token
@@ -3867,13 +3874,13 @@ class NatsPort:
         a thread of its kept record or one it started; a guest thread it took part in, only where its memory
         holds the root (the list does not keep the root's kind: None, and the thread is read); a post of
         somebody else its memory holds."""
-        if i in kept.asked:
-            return comeback.Thread(comeback.OPEN_ASK, i)
+        ask = kept.ask(i)
+        if ask is not None:
+            return ask
         known = self.known_post(i)
-        mine = known is not None and known.user_id == kept.key
-        if i == kept.closed or (mine and known is not None and known.kind == a2a.ASK):
-            return comeback.Thread(comeback.CLOSED_ASK)
-        if i in kept.own or mine:
+        if known is not None and known.user_id == kept.key:
+            return comeback.Thread(comeback.CLOSED_ASK if known.kind == a2a.ASK else comeback.MINE)
+        if i in kept.own:
             return comeback.Thread(comeback.MINE)
         if known is None:
             return None
@@ -3908,16 +3915,26 @@ class NatsPort:
         if local is not None:
             return local
         ask = a2a.ASK in (root.kind, root.props.get(f"{self._s.props_prefix}{_A2A_KIND}"))
-        bus = self._live()
-        if bus is not None and bus.name and await self._agent_bot(root.user_id, ch, {bus.name}):
+        if await self._under_my_bot(root, ch):
             return comeback.Thread(comeback.CLOSED_ASK if ask else comeback.MINE)
         guest = bool(key) and nats in ownpost.guest_threads(key)
         if guest and not ask:
             return comeback.Thread(comeback.MINE)
-        bridge = await self._bridge()
-        if bridge and root.user_id == bridge:
+        if await self._under_bridge(root):
             return comeback.Thread(comeback.UNREAD)
         return comeback.Thread(comeback.MINE if guest else comeback.NOT_MINE)
+
+    async def _under_my_bot(self, root: Post, ch: str) -> bool:
+        """Whether the bridge's copy `root` in `ch` stands under the bot of this session's own NATS name."""
+        bus = self._live()
+        if bus is None or not bus.name:
+            return False
+        return bool(await self._agent_bot(root.user_id, ch, {bus.name}))
+
+    async def _under_bridge(self, root: Post) -> bool:
+        """Whether the copy `root` stands under the bridge's own bot."""
+        bridge = await self._bridge()
+        return bool(bridge) and root.user_id == bridge
 
     def _back_entry(self, post: Post, ch: str, names: tuple[str, str, frozenset[str]], *, cut: bool = False,
                     nats_root: str = "", mm_root: str = "", plain: bool = False) -> comeback.Entry:
@@ -4031,8 +4048,10 @@ class NatsPort:
     def told(self, post: Post) -> None:
         """A person's post was handed over to the agent: named in the marks file, so the next process hands it
         over by neither path again (`backlog.Backlog.told`, RT-6.65 step 8)."""
+        if not post.id or not is_person(post.user_id):
+            return
         b = self._backlog()
-        if b is not None and post.id and is_person(post.user_id):
+        if b is not None:
             b.told(post.id)
 
     def told_ids(self) -> frozenset[str] | None:
