@@ -20,7 +20,7 @@ import { answerPrompt, offerOf, PermissionPrompts } from "./PermissionPrompts"
 // 2026-12-26; which of them has an "Allow", and that it signs what came, not what is drawn.
 
 const V = JSON.parse(readFileSync(fileURLToPath(new URL("../../../../tests/vectors/permission-dm.json", import.meta.url)), "utf8")) as {
-  cases: { why: string; text: string; cut?: number }[] }
+  cases: { why: string; text: string; cut?: number; shown: object | null }[] }
 const NOW = 1_800_000_060_000
 const SALT = "AAECAwQFBgcICQoLDA0ODw"
 const AGENT = "k7m2q9xw4r8tb3ahdz5npvc6ye"
@@ -131,7 +131,7 @@ describe("RT-6.43 a prompt that is over", () => {
     expect(one(line, "prompts__more")).toContain(`Agent intent: Make the folder${AGENT}in demoRaw`)
   })
 
-  it.each(V.cases.map((c) => [c.why, c] as const))("shows no Markdown: %s", (_why, c) => {
+  it.each(V.cases.filter((c) => c.shown !== null).map((c) => [c.why, c] as const))("shows no Markdown: %s", (_why, c) => {
     const seen = textOf(card(over({ text: c.text, cut: c.cut !== undefined })))
     expect(seen).not.toMatch(/\*\*|id `|🔐|Permission for/)
     if (!c.why.includes("backticks") && !c.why.includes("imitates")) expect(seen).not.toContain("`")

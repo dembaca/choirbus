@@ -31,7 +31,7 @@ function block(text: string): Block | null {
 }
 
 /** The two blocks under the head: the description, then the call. */
-function blocks(text: string, cut: boolean): [Block, Block] | null {
+function bothBlocks(text: string, cut: boolean): [Block, Block] | null {
   const said = block(text)
   if (said === null) return null
   const call = block(said.rest)
@@ -40,6 +40,24 @@ function blocks(text: string, cut: boolean): [Block, Block] | null {
 }
 
 const ended = (last: Block): boolean => last.whole && (last.rest === "" || HOW.test(last.rest))
+
+const HOW_STARTS = ["Reply `yes ", "To deny it, reply `no "]
+const startsHow = (rest: string): boolean => HOW_STARTS.some((how) => how.startsWith(rest.slice(0, how.length)))
+
+/** Whether the first block of a cut copy is the call: the line on how to answer follows it, or it was cut in a
+ * text that starts as a call does. An older host's help text may start so too; it is shown as text only. */
+const isCall = (first: Block): boolean => first.whole ? startsHow(first.rest) : first.text.startsWith("{\"")
+
+/** The blocks of an MCP server's tool: the call alone, and from a host before 0.133.0 the tool's help text above
+ * it. A copy cut right after its first block does not tell which of the two that is: null. */
+function serverBlocks(text: string, cut: boolean): [Block, Block] | null {
+  const first = block(text)
+  if (first === null || (cut && first.whole && first.rest === "")) return null
+  return (cut ? isCall(first) : ended(first)) ? [NOTHING, first] : bothBlocks(text, cut)
+}
+
+const blocks = (tool: string, text: string, cut: boolean): [Block, Block] | null =>
+  tool.startsWith("mcp__") ? serverBlocks(text, cut) : bothBlocks(text, cut)
 
 /** A command as far as the cut copy holds it. */
 function commandStart(tool: string, text: string): Call | null {
@@ -66,7 +84,7 @@ export function recordOf(p: Pick<PermissionPrompt, "id" | "text" | "cut">): Show
   const line = text.indexOf("\n")
   const head = HEAD.exec(text.slice(0, Math.max(line, 0)))
   if (head?.[2] !== p.id) return null
-  const two = blocks(text.slice(line + 1), p.cut)
+  const two = blocks(head[1]!, text.slice(line + 1), p.cut)
   if (two === null) return null
   const [tool, [said, call]] = [head[1]!, two]
   return { tool, call: argumentsOf(tool, call, said.text), raw: call.text, description: said.text, cut: !call.whole }

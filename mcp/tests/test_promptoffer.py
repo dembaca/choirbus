@@ -172,6 +172,22 @@ def test_the_help_text_of_an_mcp_servers_tool_is_not_sent() -> None:
     assert reasons("mcp__x__y", {"q": 1}, None) == ("unreadable",)  # no text at all: in doubt the terminal
 
 
+MCP_CALLS: list[tuple[Obj, str]] = [
+    ({"password": "hunter2"}, "credential"), ({"q": "password: hunter2"}, "credential"), ({"path": "~/.ssh/id_rsa"}, "credential"),
+    ({"q": "[REDACTED]"}, "marked"), ({"path": "a", "content": "x"}, "file content"), ({"q\u0430": 1}, "odd key"),
+    ({"q": "x" * 5000}, "size"), ({}, "empty call")]
+
+
+@pytest.mark.parametrize("args, why", MCP_CALLS, ids=[why for _, why in MCP_CALLS])
+def test_the_call_of_an_mcp_servers_tool_is_judged_as_before(args: Obj, why: str) -> None:
+    """RT-6.13 step 11 (#1680): only the help text no longer counts. What the call holds takes the signature
+    away whatever that text is, and the same call without it is refused for the same reason."""
+    for help_text in ("", "Sends a word", "password: hunter2 " * 900):
+        got = make("mcp__x__y", args, help_text)
+        assert (got.allow, got.reasons) == ("terminal", (why,))
+    assert make("WebFetch", args, "").reasons == (why,)
+
+
 def test_bashs_description_in_the_call() -> None:
     """Taken out only when it is the very text beside the call; else the call would miss it unseen."""
     for inside in ("D", "d ", None, 5, ["d"], "ԁ"):

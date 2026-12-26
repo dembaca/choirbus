@@ -243,7 +243,7 @@ async def offer(params: Mapping[str, Any], asked: Asked) -> Offer:
 def _agents_words(tool: str, description: Any) -> Any:
     """The description without the help text of an MCP server's tool, which Claude Code gives as one. One that is
     no text stays, for the checks to refuse."""
-    return "" if tool.startswith("mcp__") and isinstance(description, str) else description
+    return "" if permission.of_mcp_server(tool) and isinstance(description, str) else description
 
 
 def _args(params: Mapping[str, Any]) -> dict[str, Any] | None:

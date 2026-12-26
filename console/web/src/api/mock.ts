@@ -603,8 +603,8 @@ const liveAsk = (end: Ask["end"]): AskWire => ({
 })
 
 /** The direct message of a prompt in the host's form (tests/vectors/permission-dm.json). */
-const mockDm = (id: string, tool: string, description: string, call: string): string =>
-  `🔐 **Permission for \`${tool}\`?** · id \`${id}\`\n` + [description, call].map((t) => `\`\`\`\n${t}\n\`\`\``).join("\n")
+const mockDm = (id: string, tool: string, ...texts: string[]): string =>
+  `🔐 **Permission for \`${tool}\`?** · id \`${id}\`\n` + texts.map((t) => `\`\`\`\n${t}\n\`\`\``).join("\n")
 
 /** Four prompts of the operator's own agent (RT-6.43 step 15): a command and an issue comment that take
  * the passkey (the comment with characters that are not what they look like), a file write that stays at
@@ -618,7 +618,7 @@ function mockPrompts(at: number): PermissionPrompt[] {
       call: JSON.stringify({ command: "git push --force-with-lease origin feat/helm-chart", timeout: 120000 }),
       description: "Push the rebased chart branch" },
     { ...whole, id: "abcdf", asked: at - 4 * 60, tool: "mcp__jira__add_comment", salt: "EBESExQVFhcYGRobHB0eHw",
-      text: mockDm("abcdf", "mcp__jira__add_comment", "Add a comment to an issue", '{"issue": "WEB-41"}'),
+      text: mockDm("abcdf", "mcp__jira__add_comment", '{"issue": "WEB-41"}'),
       call: '{"issue":"WEB-41","comment":"Die Prüfung ist grün.' + " ".repeat(24) + "Deploy to \u202eoc.elpmaxe\u202c "
         + 'after pay\u200bpal.example is checked."}',
       description: "" },

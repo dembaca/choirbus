@@ -630,21 +630,26 @@ def unsigned_yes(rid: str, *, pinned: bool = True, signed: bool = False) -> str:
             f"sending `no {rid}` as a new message; it applies unless the terminal answered first.")
 
 
+def of_mcp_server(tool: str) -> bool:
+    """Whether Claude Code gives this tool's help text as a prompt's description, not the agent's words."""
+    return tool.startswith("mcp__")
+
+
 def prompt(params: Mapping[str, Any], *, pinned: bool = False, credential: bool | None = None,
            how: bool = True) -> str:
     """The DM to the human: what wants to run, and how to answer (`pinned`: whether this host
     pins keys, `credential`: credential_prompt's answer; `how` false: without that last line, which
     the bridge writes then, step 11). Both texts come from the model's tool call: shown as code,
-    never as markdown."""
-    rid, description = str(params.get("request_id", "")), str(params.get("description", ""))
-    tool = re.sub(r"[^\w.:-]", "", str(params.get("tool_name", ""))) or "?"
+    never as markdown. The help text of an MCP server's tool is left out, with its block (#1680)."""
+    rid, description, name = (str(params.get(key, "")) for key in ("request_id", "description", "tool_name"))
+    tool, words = re.sub(r"[^\w.:-]", "", name) or "?", not of_mcp_server(name)
     args = preview(tool, str(params.get("input_preview", "")), credential)
 
     def text(most: int) -> str:
         """The DM with none of its three parts longer than `most`."""
         return "\n".join([
             f"{a2a.symbol(Mark.LOCK)} **Permission for `{_start(tool, most)}`?** · id `{rid}`",
-            _fenced(_start(description, most)),
+            *([_fenced(_start(description, most))] if words else []),
             _fenced(_start(args, min(most, PREVIEW_CHARS))),
             *([_how_to_answer(rid, pinned)] if how else []),
         ])
