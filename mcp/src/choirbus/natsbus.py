@@ -2888,6 +2888,8 @@ class PersonEvent:
     # (from while no process ran) or backlog.TODAY (it counts as today after a crash), as `Backlog.off` says: the
     # port judges each by its thread and hands it over `stale`; "" for every other event
     off: str = ""
+    # RT-6.65 step 4: of a withdrawal read back, what no process handed on (backlog.Item.unheard)
+    unheard: tuple[float, float] = (0.0, 0.0)
 
 
 @dataclass(frozen=True)
@@ -3403,7 +3405,7 @@ class NatsBus:
         off = await self._backlog_off(keep)
         for i in sorted([*keep, *dropped], key=lambda i: i.seq):
             if id(i) in kept:
-                await self._hand_person(i.payload, replayed=not i.live, off=off.get(i.seq, ""))
+                await self._hand_person(i.payload, replayed=not i.live, off=off.get(i.seq, ""), unheard=i.unheard)
             else:
                 self._handed(i.payload.key, i.payload.ack.stream_seq, i.payload.at)
 
@@ -5636,8 +5638,10 @@ class NatsBus:
             return
         await self._hand_person(d, replayed=self._late(ack.time))
 
-    async def _hand_person(self, d: _Delivery, *, replayed: bool, off: str = "") -> None:
-        """A person's event or console answer past the checks of _on_person_deliver, handed on."""
+    async def _hand_person(self, d: _Delivery, *, replayed: bool, off: str = "",
+                           unheard: tuple[float, float] = (0.0, 0.0)) -> None:
+        """A person's event or console answer past the checks of _on_person_deliver, handed on (`unheard`:
+        backlog.Item)."""
         if d.answer:
             await self._on_answer_deliver(d.channel, d.key, d.anchor, d.ack, d.at, d.data, replayed)
             return
@@ -5653,7 +5657,7 @@ class NatsBus:
             return
         try:
             res = self._on_person(PersonEvent(d.channel, d.anchor, d.ack.stream_seq, d.ack.time, message,
-                                              replayed, off))
+                                              replayed, off, unheard))
             if inspect.isawaitable(res):
                 await res
         except Exception as exc:

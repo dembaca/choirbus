@@ -45,12 +45,13 @@ def _seqs(items: list[Item]) -> list[int]:
 
 def test_a_yes_taken_back_is_no_answer_and_the_latest_answer_counts_alone() -> None:
     asks_ = frozenset({ASK})
-    assert backlog.survivors([_r(41), _r(42, kind=UNREACTION)], asks_, 0, backlog.NEVER) == []
+    # its withdrawal alone goes on: it may end an answer the agent heard before (RT-6.11 step 3), the inbox decides
+    assert _seqs(backlog.survivors([_r(41), _r(42, kind=UNREACTION)], asks_, 0, backlog.NEVER)) == [42]
     assert _seqs(backlog.survivors([_r(41), _r(42, NO)], asks_, 0, backlog.NEVER)) == [42]
     console = Item(43, "dembaca", ANSWER, ASK, "no")
     assert _seqs(backlog.survivors([_r(41), console], asks_, 0, backlog.NEVER)) == [43]
     # each person's own state: another person's yes stands
-    assert _seqs(backlog.survivors([_r(41), _r(42, anchor="bob"), _r(43, kind=UNREACTION)], asks_, 0, backlog.NEVER)) == [42]
+    assert _seqs(backlog.survivors([_r(41), _r(42, anchor="bob"), _r(43, kind=UNREACTION)], asks_, 0, backlog.NEVER)) == [42, 43]
     # a remark and a reply stand beside the answer
     reply = Item(44, "dembaca", POST, ASK)
     assert _seqs(backlog.survivors([_r(41, "eyes"), _r(42), reply], asks_, 0, backlog.NEVER)) == [41, 42, 44]
@@ -393,7 +394,9 @@ async def test_a_yes_then_withdrawn_approves_nothing(rig: Rig, tmp_path: Path) -
     await _publish_record(rig, bus, bus.backlog.cuts_id)
     await until(lambda: bus.backlog is not None and bus.backlog.settled.is_set(), timeout=PAUSE_SEC + 10,
                 what="the verdict")
-    assert bus.backlog.whole and people == [] and bus._last_seq.get("hu.home") == last
+    # only the withdrawal goes on, never the yes: it may end an answer heard before (RT-6.11 step 3), the inbox decides
+    assert bus.backlog.whole and bus._last_seq.get("hu.home") == last
+    assert [(p.stream_seq, p.message.kind) for p in people] == [(last, "unreaction")] and people[0].unheard[0] > 0 == people[0].unheard[1]
 
 
 async def test_a_backlog_that_comes_before_the_channel_record_is_held_not_dropped(
@@ -439,7 +442,7 @@ def test_what_the_server_took_after_the_login_is_live_whole_or_not(tmp_path: Pat
 
 
 async def test_the_backlog_goes_on_in_stream_order_and_nothing_overtakes_it(tmp_path: Path) -> None:
-    """45 kept (bob's yes), 50 and 51 dropped (dembaca's yes, withdrawn): the cursor ends past 51, and 60, which
+    """45 and 51 kept (bob's yes, dembaca's withdrawal), 50 dropped (the yes it took back): the cursor ends past 51, and 60, which
     comes while 45 is handed on, follows the backlog."""
     done: list[int] = []
     late = _delivery(60, "reaction", "eyes")
@@ -462,7 +465,7 @@ async def test_the_backlog_goes_on_in_stream_order_and_nothing_overtakes_it(tmp_
     b.cuts_id = "a" * 32
     b.cut = (b.cuts_id, frozenset())
     await bus._backlog_tick()
-    assert done == [45, 60] and bus._last_seq["hu.home"] == 60 and backlog.load_marks(b.path).seq == {"home": 60}
+    assert done == [45, 51, 60] and bus._last_seq["hu.home"] == 60 and backlog.load_marks(b.path).seq == {"home": 60}
     bus._handed("hu.home", 51, 0)  # a late hand-over never moves the cursor back
     assert bus._last_seq["hu.home"] == 60
 
@@ -568,8 +571,8 @@ async def test_a_new_post_of_a_channel_judged_with_another_follows_its_empty_ver
 
 
 def test_a_yes_withdrawn_after_the_login_is_no_answer(tmp_path: Path) -> None:
-    """The yes (45) is backlog, its withdrawal (60) came after the login: the latest state counts, no answer; a
-    new post (61) on no ask still goes on."""
+    """The yes (45) is backlog, its withdrawal (60) came after the login: the latest state counts, no answer, and
+    the withdrawal goes on alone; a new post (61) on no ask goes on too."""
     b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=1000.0)
     b.next_cuts(1000.0)
     b.logged_in(1001.0)
@@ -578,9 +581,9 @@ def test_a_yes_withdrawn_after_the_login_is_no_answer(tmp_path: Path) -> None:
     b.add("home", Item(60, "dembaca", UNREACTION, ASK, YES, at=1003.0), pending=0)
     b.add("home", Item(61, "bob", POST, 0, at=1004.0), pending=0)
     [(_ch, keep, dropped)] = b.due(1005.0, ready=True)
-    assert _seqs(keep) == [61] and _seqs(dropped) == [45, 60]
+    assert _seqs(keep) == [60, 61] and _seqs(dropped) == [45]
     b.finish()
-    assert not any(i.answer for i in keep)  # no answer handed on
+    assert [i.kind for i in keep] == [UNREACTION, POST]  # no answer handed on
 
 
 def test_a_new_streams_new_posts_below_the_start_arrive(tmp_path: Path) -> None:

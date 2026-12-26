@@ -924,7 +924,7 @@ class WebSocketInbox:
         self._note_back(key, word.at)
         others = await self._other_reactions(r)
         last = self._last_word((r.post_id, r.user_id)) or self._seen_word(key, word)
-        if takenback.stands(last, word, others) or self._drop_unheard(r, word):
+        if takenback.stands(last, word, others, event.unheard) or self._drop_unheard(r, word):
             return
         taken = asks.Word(asks.WITHDRAWN, word.at)
         self._words[(r.post_id, r.user_id)] = asks.after(last, taken)

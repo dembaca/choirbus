@@ -51,6 +51,9 @@ class ReactionEvent:
     signed: bool = False
     # RT-6.11 step 3: a person took this reaction off again; create_at is when. No answer.
     withdrawn: bool = False
+    # ms; of a withdrawal read back (RT-6.65 step 4): when the answer it takes back, never told, was given, and
+    # when the person's latest one never told that said something else was (0: none)
+    unheard: tuple[int, int] = (0, 0)
     # RT-6.56 step 5a (#1656): a console answer whose signed approval holds in everything but the time: it ran out
     # before this process read it. A notice that approves nothing; set only by the port's own check, never `signed`.
     expired: bool = False

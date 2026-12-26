@@ -407,7 +407,7 @@ def test_the_withdrawal_of_a_thumb_handed_over_is_told_also_after_an_earlier_one
 @pytest.mark.parametrize(("items", "processed", "told"), [
     ([_thumb(60, done=True), _thumb(61), _thumb(62, kind=backlog.UNREACTION)], 0, [62]),  # the first 👍 handed over
     ([_thumb(60), _thumb(61), _thumb(62, kind=backlog.UNREACTION)], 60, [62]),            # the first 👍 before the mark
-    ([_thumb(60), _thumb(61), _thumb(62, kind=backlog.UNREACTION)], 0, []),               # neither handed on
+    ([_thumb(60), _thumb(61), _thumb(62, kind=backlog.UNREACTION)], 0, [62]),             # neither: the inbox decides (`given`)
     ([_thumb(60, done=True), _go(61), _thumb(62, kind=backlog.UNREACTION)], 0, [61, 62]),  # a go between stands
 ])
 def test_the_withdrawal_of_the_same_thumb_twice_is_told_when_either_was_handed_on(
@@ -565,8 +565,9 @@ async def test_a_signed_go_waiting_comes_back_when_its_thumb_was_handed_over(tmp
 
 async def test_a_thumb_waiting_in_the_queue_and_taken_back_does_not_come_after_the_end(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """RT-6.65 step 7: process 1 queues dembaca's 👍 at 60 on the open ask and drops its withdrawal at 61 (done);
-    nobody takes the 👍 before the process ends. Process 2 reads both back: the withdrawal counts, nothing goes on."""
+    """RT-6.65 step 7: process 1 queues dembaca's 👍 at 60 on the open ask, nobody takes it, and the withdrawal at 61
+    takes it out of the queue (RT-6.11 step 3): the position passes both. Where the 👍 waited at the foreign gate
+    instead, 60 is still open behind 61 (done). Process 2 reads both back: the withdrawal counts, nothing goes on."""
     path = tmp_path / "m.json"
     un = json.dumps({"v": 1, "name": "dembaca", "kind": "unreaction", "mm": "q" * 26, "emoji": "+1",
                      "ref": SEQ}).encode()
@@ -584,9 +585,10 @@ async def test_a_thumb_waiting_in_the_queue_and_taken_back_does_not_come_after_t
         await both(bus, 2)
         await asyncio.sleep(0.05)
         marks = backlog.load_marks(path)
-        assert marks.seq == {"home": 59} and marks.done == {"home": [61]}
+        assert marks.seq == {"home": 61} and marks.done == {}
     finally:
         await w.inbox.close()
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"seq": {"home": 59}, "done": {"home": [61]}}))
     w2, bus2, b2 = _wired(monkeypatch, path, {"home": [SEQ]}, ask=False)
     bus2.attestation_known = lambda agent: True  # type: ignore[method-assign]
     bus2._presence_read = True

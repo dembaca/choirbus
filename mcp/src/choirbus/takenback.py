@@ -62,12 +62,23 @@ def picked(posted: list[str], answer: str) -> str:
     return dict(enumerate(posted, 1)).get(int(answer.removeprefix("choice ")), "")
 
 
-def stands(last: asks.Word | None, taken: asks.Word, others: Iterable[Reaction]) -> bool:
+def stands(last: asks.Word | None, taken: asks.Word, others: Iterable[Reaction],
+           unheard: tuple[int, int] = (0, 0)) -> bool:
     """Whether a person's `last` word outlives the reaction that said `taken`, which they took back at
     `taken.at` (RT-6.11 step 3). It does when it is not that answer (none, another one, a newer one),
     when it came from the console (a chat reaction takes nothing of it), and while one of their `others`
-    says the same: given before the withdrawal and after their last other answer (`last.since`)."""
-    if last is None or any((last.via, last.answer != taken.answer, last.at > taken.at)):
+    says the same: given before the withdrawal and after their last other answer (`last.since`). `unheard`: what
+    the person said that the agent never heard (RT-6.65 step 4, backlog.Item.unheard): when the answer taken back was
+    given, and when their latest one that said something else was. Either ends a `last` word before it that said
+    something else, so no older yes comes back."""
+    if last is None:
+        return True
+    given, other = unheard
+    if last.answer != taken.answer:
+        return last.at >= given
+    if last.at < other:
+        return False
+    if last.via or last.at > taken.at:
         return True
     words = [asks.word_of(r.emoji_name, r.create_at) for r in others]
     return any(w.answer == taken.answer and last.since < w.at <= taken.at for w in words if w is not None)

@@ -200,6 +200,9 @@ class Item:
     at: float = 0.0
     signed: bool = False
     done: bool = False
+    # Of a withdrawal (_undone): when the unheard answer it takes back was given, and the person's latest unheard
+    # one that said something else (0: none).
+    unheard: tuple[float, float] = (0.0, 0.0)
 
     @property
     def answer(self) -> bool:
@@ -294,11 +297,30 @@ def _taken_back(i: Item, group: list[Item]) -> list[Item]:
 
 
 def _settled(group: list[Item], processed: int) -> list[Item]:
-    """The latest answer alone, the remarks and replies that stand, and a withdrawal of what was handed on; nothing
-    `done`."""
+    """The latest answer alone, the remarks and replies that stand, a withdrawal of what was handed on, and one of
+    an answer nobody heard where the person gave none since (_undone); nothing `done`."""
     kept = _latest(_standing(group))
     told = [i for i in group if _told_back(i, group, processed)]
-    return [i for i in kept if i.seq > processed and not i.done] + told
+    return [i for i in kept if i.seq > processed and not i.done] + told + _undone(group, processed)
+
+
+def _undone(group: list[Item], processed: int) -> list[Item]:
+    """The withdrawal of an answer the agent has not heard, where the person gave none since (RT-6.11 step 3): the
+    answer before it ended with the one taken back and does not count again. It goes on alone, with the times of
+    the answers never handed on (`unheard`); what it ends the inbox decides (`takenback.stands`)."""
+    answers = sorted((i for i in group if i.answer), key=lambda i: i.seq)
+    if not answers or answers[-1].kind != UNREACTION:
+        return []
+    back, taken = answers[-1], _taken_back(answers[-1], answers)
+    if not taken or any(i.done or i.seq <= processed for i in (*taken, back)):
+        return []
+    other = max((i.at for i in answers if _unheard_other(i, taken[-1], processed)), default=0.0)
+    return [replace(back, unheard=(taken[-1].at, other))]
+
+
+def _unheard_other(i: Item, taken: Item, processed: int) -> bool:
+    """Whether `i` is an answer no process handed on that says something else than `taken`."""
+    return i.kind != UNREACTION and i.seq > processed and not i.done and _word(i) != _word(taken)
 
 
 def _latest(standing: list[Item]) -> list[Item]:
@@ -340,8 +362,8 @@ def _last_word(answers: list[Item]) -> list[Item]:
 
 
 def _others(items: list[Item], keep: list[Item]) -> list[Item]:
-    ids = {id(i) for i in keep}
-    return [i for i in items if id(i) not in ids]
+    seqs = {i.seq for i in keep}
+    return [i for i in items if i.seq not in seqs]
 
 
 @dataclass(frozen=True)
