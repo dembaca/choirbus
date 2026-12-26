@@ -28,9 +28,10 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from . import a2a, asks, foreignanswer, foreignask, foreignhold, foreignrecord, foreignrequests as fr, foreignsweep, gate, trust
+from .backlog import Retry
 from .foreignhold import Held
 from .foreignask import owner, public
-from .foreignmark import anchor
+from .foreignmark import ANSWERS, anchor
 from .foreignpost import UNREAD, close_ask, lost, off_loop as _off_loop, original
 from .foreignrecord import AS_TODAY, Setting
 from .ids import dm_seq
@@ -111,6 +112,7 @@ class Gate:
     _handing: dict[str, list[Any]] = field(default_factory=dict, repr=False)  # entry -> the events handing it on now
     _unfound: dict[str, int] = field(default_factory=dict, repr=False)  # entry marked `out` -> sweeps that missed it
     _unkept: dict[str, tuple[Any, str | None]] = field(default_factory=dict, repr=False)  # waits, no entry (wait)
+    _pins: dict[str, Any] = field(default_factory=dict, repr=False)  # post id -> its backlog.Pin held here (RT-6.65)
 
     @property
     def client(self) -> Any:
@@ -130,12 +132,28 @@ class Gate:
             self.inbox.handled(event.post)  # its NATS post is the one delivered, or held; or hidden
             return False
         if got == LATER:
+            self._pin(event)  # RT-6.65: judged again later
             return False
         if got != DECIDED:
             await self.inbox._gate(event, channel_type)
         elif event.held_back:
             self.inbox.handled(event.post)  # held: it wakes nobody and holds no mark
+            self._pin(event)  # RT-6.65: a person's durable position waits for its ask's answer
         return True
+
+    def _pin(self, event: Any) -> None:
+        """RT-6.65: a person's post held here keeps the durable people position before it until `let_go`."""
+        mark = getattr(event, "mark", None)
+        if mark is not None:
+            mark.held = True
+            self._pins[event.post.id] = mark
+
+    def let_go(self, pid: str) -> None:
+        """RT-6.65: the held post `pid` is settled (its ask answered, or handed on before): its pin may go."""
+        mark = self._pins.pop(pid, None)
+        if mark is not None:
+            mark.held = False
+            mark.settle()
 
     async def _foreign(self, event: Any, channel_type: str | None) -> str:
         if await self._hushed(event):
@@ -208,6 +226,7 @@ class Gate:
         never again where this process handed it on already (`foreignhold.settled_here`), else as the inbox does."""
         pid = event.post.id
         if foreignhold.settled_here(foreignhold.key(self.me, pid)):
+            self.let_go(pid)
             return
         if pid in foreignhold.held_for(self.me):
             await self.safely(pid, event=event, channel_type=channel_type)
@@ -331,12 +350,23 @@ class Gate:
         process's own: not at a start, not at a reconnect) closed and asked anew by this one, once, by the one path
         that takes it off the entry (`foreignhold.clear_ask`)."""
         now = time.time()
+        if held.reaskable(now) and await self._answered_meanwhile(held):
+            return ""  # RT-6.65: its answer came while no process ran, and goes the answer's way
         if held.reaskable(now) and await _off_loop(foreignhold.clear_ask, held.key, held.ask, wants_ask=True):
             await close_ask(self.client, held)
             held = replace(held, ask="", wants_ask=True)
         if held.wants_ask and held.askable(now):
             return await foreignsweep.ask(self, held, post, setting)
         return ""
+
+    async def _answered_meanwhile(self, held: Held) -> bool:
+        """Whether the people's backlog, read back whole before the old ask is closed, holds the owner's answer
+        to it (RT-6.65): then no new ask. Another person's, or not whole, or no such port: asked anew as before."""
+        answered = getattr(self.client, "backlog_answered", None)
+        mine, _name = owner(self.client)
+        if not callable(answered) or not mine:
+            return False
+        return bool(await answered(held.ask, lambda who, emoji: owners_answer(mine, who, emoji)))
 
     async def release(self, held: Held, tries: int = RELEASE_TRIES, *, last: bool = False) -> bool:
         """"Once" (or "Yes, and here") releases exactly the held post, read again unchanged, marked request_ok;
@@ -475,11 +505,24 @@ class Gate:
             await foreignanswer.answer(self, ask, user, emoji)
         except foreignhold.Busy:
             if again is not None and not asks.is_foreign(self.me, ask):
+                _retry_waits(again)
                 self.once_in(f"{_AGAIN}{ask} {user} {emoji}", RETRY_SEC, again)
             log.info("answer to ask %s not judged: the store is busy; taken anew in %ss", ask, RETRY_SEC)
         except Exception as exc:  # noqa: BLE001 — the server's ask all the same: never the model's
             log.info("answer to the held request's ask %s not judged: %s", ask, type(exc).__name__)
         return False
+
+
+def _retry_waits(again: Any) -> None:
+    """RT-6.65: a reaction taken anew later holds the durable people position while it waits."""
+    if isinstance(again, Retry):
+        again.wait()
+
+
+def owners_answer(mine: str, who: str, emoji: str) -> bool:
+    """An answer to the server's ask that counts (RT-6.63 step 7): the owner's anchor and one of its three
+    keycaps (Yes, and here, Once, No), in the chat or the console's."""
+    return anchor(who) == mine and (asks.choice_of(emoji) or 0) in range(1, len(ANSWERS) + 1)
 
 
 def _open_entry(me: str, pid: str) -> Held | None:

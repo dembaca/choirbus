@@ -66,6 +66,7 @@ async def apply(g: Any, a: Answer, tries: int = ANSWER_TRIES) -> None:
     if claimed is None:
         return
     asks.resolve(held.agent, held.ask)
+    g.let_go(held.post)  # RT-6.65: answered: a released post is the store's to hand over now
     if a.as_once:
         await once_note(g.client, held)  # the record is the console's to write, never the host's
     if got in foreignhold.RELEASED:

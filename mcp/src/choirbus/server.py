@@ -4559,6 +4559,14 @@ def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any
             askhint.BOOK.add(root, str(item.get("emoji") or ""))  # #1265: a note for people, never a go
 
 
+def _too_late(uid: str, root: str, e: Any) -> bool:
+    """RT-6.11: an answer given more than 24 h after its ask, or read back after a restart only after them
+    (RT-6.65): the delivery's time counts then too."""
+    thread = e.kind != "reaction"
+    return asks.expired(uid, root, e.post.create_at / 1000, thread=thread) or (
+        bool(getattr(e, "replayed", False)) and asks.expired(uid, root, thread=thread))
+
+
 async def _judge_unsigned(uid: str, root: str, cls: str, event: Any, item: dict[str, Any]) -> None:
     """RT-6.52, RT-6.11 step 12: an unsigned answer that approves nothing is marked so (_mark_unsigned),
     unless the owner's signed setting says it is enough (waiver.at_answer): then `signature_waived` names
@@ -4919,8 +4927,7 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         if uid and root and cls in gate.AGENTS and root in questions:
             item["advice"] = root
             stats.record("advice", id=root)  # RT-6.9: the 👑 settled it (first one counts)
-        if uid and root and cls == gate.TRUSTED and asks.expired(
-                uid, root, e.post.create_at / 1000, thread=e.kind != "reaction"):
+        if uid and root and cls == gate.TRUSTED and _too_late(uid, root, e):
             item["expired"] = True
         await _judge_unsigned(uid, root, cls, e, item)
         # RT-6.9: the first answer by a trusted human ends the ask's wait. A
