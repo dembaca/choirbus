@@ -19,7 +19,7 @@ from types import MappingProxyType
 from typing import Any
 
 from . import (a2a, askroute, asks, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost,
-               receipt, remind, stats, unread, watermark, refusals)
+               receipt, remind, stats, takenback, unread, watermark, refusals)
 from .channel import broadcast
 from .compose import BusClient
 from .events import ChatEvent, EventSource, MembershipEvent, PostEvent, ReactionEvent
@@ -804,18 +804,18 @@ class WebSocketInbox:
 
     async def _on_withdrawal(self, event: ReactionEvent) -> None:
         """RT-6.11 step 3 (#1660): a person took back their answer to an open ask of the agent. Told when it
-        reached the agent and nothing says the same any more (asks.stands); an answer that still waits in
+        reached the agent and nothing says the same any more (takenback.stands); an answer that still waits in
         the queue goes with it (_drop_unheard). Never for a remark, nor on the server's own ask for a held
         request (RT-6.63 step 7), whose answers are the server's."""
-        r, me = event.reaction, self._bot_user_id
+        r = event.reaction
         word = asks.word_of(r.emoji_name, r.create_at)
-        if word is None or not asks.is_open(me, r.post_id) or asks.is_foreign(me, r.post_id):
+        if word is None or not self._own_open_ask(r.post_id):
             return
         key = asks.seen_key(r.post_id, r.user_id, r.emoji_name)
         self._taken_back[key] = max(word.at, self._taken_back.get(key, 0))
         others = await self._other_reactions(r)
         last = self._last_word((r.post_id, r.user_id))
-        if asks.stands(last, word, others) or self._drop_unheard(r, word):
+        if takenback.stands(last, word, others) or self._drop_unheard(r, word):
             return
         taken = asks.Word(asks.WITHDRAWN, word.at)
         self._words[(r.post_id, r.user_id)] = asks.after(last, taken)
@@ -823,6 +823,10 @@ class WebSocketInbox:
         await self._put_reaction(ClassifiedEvent(
             kind="reaction", post=post, replayed=event.replayed,
             raw={"emoji": r.emoji_name, "ask": r.post_id, "withdrawn": True}))
+
+    def _own_open_ask(self, ask: str) -> bool:
+        """An open ask of the agent, not the server's own for a held request (RT-6.63 step 7)."""
+        return asks.is_open(self._bot_user_id, ask) and not asks.is_foreign(self._bot_user_id, ask)
 
     async def _other_reactions(self, r: Reaction) -> list[Reaction]:
         """The reactions with another emoji the reads show of `r`'s person on its ask; none when they
@@ -838,11 +842,11 @@ class WebSocketInbox:
         """RT-6.11 step 3: the person's answer `word` that only waits in the queue goes, as if never given: its
         keys and the memory of it too, so the same one given again is told, and the reminders the chat's
         reaction stopped go on. False, and nothing goes, when what the person said before would then
-        approve again, or the answer reached the agent (asks.may_go_unheard)."""
+        approve again, or the answer reached the agent (takenback.may_go_unheard)."""
         who, queue = (r.post_id, r.user_id), self._queue._queue  # type: ignore[attr-defined]  # see waits()
         mine = [e for e in queue if _says(e, who, word.answer)]
         before = self._said_without(who, mine)
-        if not asks.may_go_unheard(self._bot_user_id, r.post_id, before, word):
+        if not takenback.may_go_unheard(self._bot_user_id, r.post_id, before, word):
             return False
         for e in mine:
             queue.remove(e)
@@ -867,9 +871,8 @@ class WebSocketInbox:
         """The events on their way to the agent: taken by the pusher (`_out`), or by a wait_for_events
         whose read has one but did not go on yet."""
         got = self._getter
-        if got is None or not got.done() or got.cancelled():
-            return [*self._out]
-        return [*self._out, got.result()]  # Queue.get raises nothing but its cancel
+        arrived = got is not None and got.done() and not got.cancelled()
+        return [*self._out, *([got.result()] if got and arrived else [])]  # Queue.get raises nothing but its cancel
 
     def _last_word(self, who: tuple[str, str]) -> asks.Word | None:
         """The (ask, person)'s last word: the one this process queued or, when later, the one that reached
@@ -1365,13 +1368,17 @@ class WebSocketInbox:
         finally:
             if not getter.done():
                 getter.cancel()
-            if self._getter is getter:  # what it got is this call's from here on
-                self._getter = None
+            self._let_getter_go(getter)
         if getter.cancelled() or not getter.done():
             # Timed out, or superseded by a newer call. (A getter that finished
             # as the timeout ran out is used: the event is not dropped.)
             return []
         return self._batch(getter.result(), max_events)
+
+    def _let_getter_go(self, getter: asyncio.Future[ClassifiedEvent]) -> None:
+        """What `getter` got is its call's from here on, no event on its way (`_in_hand`)."""
+        if self._getter is getter:
+            self._getter = None
 
     def _batch(self, first: ClassifiedEvent, max_events: int) -> list[ClassifiedEvent]:
         """What the call hands over: `first` and what else is queued, mentions and DMs first, at

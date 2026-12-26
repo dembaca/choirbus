@@ -77,7 +77,7 @@ from pathlib import Path
 from typing import Any
 
 from . import a2a, session_file, trust
-from .model import MAX_CHOICES, Answer, Reaction
+from .model import MAX_CHOICES, Answer
 
 MAX_AGE_SEC = 7 * 86400
 # A yes approves only this long after the ask (RT-6.11): a day later the
@@ -280,11 +280,6 @@ def chosen_answers(uid: str) -> dict[str, str]:
     return out
 
 
-def _picks(uid: str, new: dict[str, str]) -> dict[str, str]:
-    """The CHOSEN answers with those of `new` in their place, "" for one taken back."""
-    return {pid: v for pid, v in chosen_answers(uid).items() if pid not in new} | {p: v for p, v in new.items() if v}
-
-
 CARD_PARTS = ("context", "recommendation", "decision", "where")
 CARD_PART_MAX = 16_000  # characters of one part kept in the file: the full card's bound (#667 part 2)
 
@@ -416,7 +411,10 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
     for pid, val in (kind or {}).items():
         ks.pop(pid, None)
         ks[pid] = val
-    picks = _picks(uid, chosen or {})
+    picks = chosen_answers(uid)
+    for pid, val in (chosen or {}).items():
+        picks.pop(pid, None)
+        picks[pid] = val  # "": taken back (takenback.reopened); chosen_answers skips it, the next write drops it
     cards = _all_cards(uid)
     for pid, blob in (card or {}).items():
         cards.pop(pid, None)
@@ -689,24 +687,6 @@ def answered(uid: str, post_id: str, at: float = 0, *, thread: bool = False,
     return pid, max(0, round((at or time.time()) - t))
 
 
-def reopened(uid: str, post_id: str, *, waits: bool = True) -> None:
-    """The answer to an open ask was taken back (RT-6.11 step 3): it waits again, for the reminders, the
-    queue behind it and the record on NATS, and has no chosen answer; without `waits` (another person's
-    other answer stands) only the chosen one goes."""
-    asks, seen, whom = _read_all(uid)
-    if post_id in asks:
-        done = _read_answered(uid)
-        _write(uid, asks, seen, whom, done - {post_id} if waits else done, chosen={post_id: ""})
-
-
-def answered_by(uid: str, post_id: str) -> dict[str, str]:
-    """The people whose last word on that open ask is an answer, and which (RT-6.11 step 3), only a signed one
-    where an unsigned yes approves nothing (wants_signature). Whether they may approve is the caller's to ask."""
-    signed = wants_signature(uid, post_id)
-    return {who: w.answer for (ask, who), w in last_words(uid).items()
-            if ask == post_id and w.answer != WITHDRAWN and (w.signed or not signed)}
-
-
 def seen_key(post_id: str, user_id: str, emoji: str) -> str:
     return f"{post_id}:{user_id}:{emoji}"
 
@@ -761,26 +741,6 @@ def word_of(emoji: str, at_ms: int, signed: bool = False, via: bool = False) -> 
             return None
         answer = f"choice {choice}"
     return Word(answer, at_ms, signed, via)
-
-
-def stands(last: Word | None, taken: Word, others: Iterable[Reaction]) -> bool:
-    """Whether a person's `last` word outlives the reaction that said `taken`, which they took back at
-    `taken.at` (RT-6.11 step 3). It does when it is not that answer (none, another one, a newer one),
-    when it came from the console (a chat reaction takes nothing of it), and while one of their `others`
-    says the same: given before the withdrawal and after their last other answer (`last.since`)."""
-    if last is None or any((last.via, last.answer != taken.answer, last.at > taken.at)):
-        return True
-    words = [word_of(r.emoji_name, r.create_at) for r in others]
-    return any(w.answer == taken.answer and last.since < w.at <= taken.at for w in words if w is not None)
-
-
-def may_go_unheard(uid: str, ask: str, before: Word | None, taken: Word) -> bool:
-    """Whether an answer that only waits in the queue may go together with its withdrawal (RT-6.11 step
-    3). Not when the person's word `before` it is an answer that approves something, or is that same answer:
-    the agent then hears the withdrawal, or the older yes would stand again."""
-    if before is None or before.answer == WITHDRAWN:
-        return True
-    return before.answer == "no" != taken.answer and _plain_no(answers_of(uid, ask))
 
 
 def is_news(last: Word | None, word: Word | None, key_seen: bool) -> bool:

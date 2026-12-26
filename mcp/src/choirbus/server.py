@@ -34,7 +34,7 @@ from . import (
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission, promptoffer, rebind,
-    identity, joined, natsbus, receipt, release, remind, requests, session_file, signedobj, slim, stall, startstage, statusfile, stats, tasks, trust,
+    identity, joined, natsbus, receipt, release, remind, requests, session_file, signedobj, slim, stall, startstage, statusfile, stats, takenback, tasks, trust,
     unanswered, unread, usage, waiver, workspace_project,
     natsfiles,
     refusals,
@@ -4545,21 +4545,21 @@ WITHDRAWN_OTHER_HINT = ("this person took their answer back: it approves nothing
 
 async def _note_withdrawn(uid: str, event: Any, item: dict[str, Any], trusted: Mapping[str, str]) -> None:
     """RT-6.11 step 3 (#1660): a person took their answer back. Of a trusted human who may approve it opens
-    the ask again (asks.reopened), with its reminders, and the note that asked for a signature goes,
+    the ask again (takenback.reopened), with its reminders, and the note that asked for a signature goes,
     unless the answer of another one who may approve stands. Of anyone else it changes nothing."""
     ask, person = event.post.root_id, event.post.user_id
     item["withdrawn_hint"] = WITHDRAWN_OTHER_HINT
     if not _may_approve(uid, ask, gate.TRUSTED if item["from_trusted_human"] else "", item):
         return
-    others = {who: said for who, said in asks.answered_by(uid, ask).items() if who in trusted and who != person}
+    others = {who: said for who, said in takenback.answered_by(uid, ask).items() if who in trusted and who != person}
     stand = [said for who, said in others.items() if await _get_client().may_approve(who) is not False]
     if stand:
         taken = asks.word_of(event.raw["emoji"], event.post.create_at)
         if taken is None or taken.answer not in stand:
-            asks.reopened(uid, ask, waits=False)  # the ask's record names the chosen answer: not this one any more
+            takenback.reopened(uid, ask, waits=False)  # the ask's record names the chosen answer: not this one any more
         return
     item["withdrawn_hint"] = WITHDRAWN_HINT
-    asks.reopened(uid, ask)
+    takenback.reopened(uid, ask)
     remind.resume(uid, ask)
     askhint.BOOK.drop(ask)
 

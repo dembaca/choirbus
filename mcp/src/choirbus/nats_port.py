@@ -3831,7 +3831,8 @@ class NatsPort:
         uid, emoji = person_id(ev.anchor), ev.message.emoji or ""
         ask, got = self._ask_of(target), parse_post_id(target)
         stands = ask is not None and self._console_stands(ask, ev.anchor, emoji)
-        if got is not None and not (stands and emoji in CONSOLE_EMOJI):
+        shown_for_console = stands and emoji in CONSOLE_EMOJI
+        if got is not None and not shown_for_console:
             self._reacts.get(got[1], {}).pop((emoji, uid), None)
         if ask is not None and not stands:  # a remark too: the inbox tells it to nobody
             taken = Reaction(user_id=uid, post_id=target, emoji_name=emoji, create_at=int(ev.time * 1000))

@@ -22,7 +22,7 @@
   "console/web/src/ui/graph/model.ts::toFlow": [30],
   "mcp/src/choirbus/a2a.py::ask_card": [16],
   "mcp/src/choirbus/a2a.py::card_of": [20],
-  "mcp/src/choirbus/asks.py::_write": [30],
+  "mcp/src/choirbus/asks.py::_write": [31],
   "mcp/src/choirbus/attest.py::_claim": [19],
   "mcp/src/choirbus/attest.py::_crown_record": [18],
   "mcp/src/choirbus/attest.py::_debug_record": [18],

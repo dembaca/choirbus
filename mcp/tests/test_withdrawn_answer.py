@@ -44,7 +44,7 @@ from test_planb_piece6 import MM_COPY
 from test_signed_approval_answer import _approval as signed_approval
 from test_signed_approval_answer import _send as signed_send
 
-from choirbus import askhint, asks, channel, compose, remind, server
+from choirbus import askhint, asks, channel, compose, remind, server, takenback
 from choirbus.events import ReactionEvent
 from choirbus.model import Reaction
 from choirbus.nats_port import person_id
@@ -727,7 +727,7 @@ def test_an_ask_reopened_loses_its_answer_and_no_other_does() -> None:
     for ask in (MM_ASK, other):
         asks.add(ME, ask, "dembaca", ask, answers=["go", "no-go"], at=now_ms() / 1000)
         assert asks.answered(ME, ask, chosen="go") is not None
-    asks.reopened(ME, MM_ASK)
-    asks.reopened(ME, "c" * 26)  # no open ask: nothing
+    takenback.reopened(ME, MM_ASK)
+    takenback.reopened(ME, "c" * 26)  # no open ask: nothing
     assert waits(MM_ASK) and not waits(other) and asks.chosen_answers(ME) == {other: "go"}
     assert asks.answered(ME, MM_ASK, chosen="no-go") is not None and asks.chosen_answers(ME)[MM_ASK] == "no-go"
