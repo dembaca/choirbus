@@ -255,6 +255,7 @@ never reads the file.
 | `CB_CONSOLE_ISSUER`, `CB_CONSOLE_CLIENT_ID` | Keycloak: the issuer and the console's own client |
 | `CB_CONSOLE_OPERATOR_GROUP` | the realm group whose members see the views of the bus and get a NATS reader (required: without it the console refuses to start); every other person of the realm logs in for the Manage page alone (RT-6.43 step 1) |
 | `CB_CONSOLE_DIRECTORY_API`, `CB_CONSOLE_DIRECTORY_CA_FILE` | the login service's admin API (`https://`, or `http://` on loopback; no path) and its CA: the Manage page's calls go there as the person (RT-6.50 step 10); unset, the page is off |
+| `CB_CONSOLE_GRAFANA_URL` | the dashboard the service tiles on the Stats page link to (`https://` or `http://`, no user); unset, no link |
 | `CB_CONSOLE_ADDR` | listen, default `127.0.0.1:8747`; in a container set `0.0.0.0:8747` (a kubelet cannot probe a loopback listener) — outside one it stays loopback |
 | `CB_CONSOLE_TOKEN_ALGS` | the access token's allowed algs, default `RS256` (asymmetric only, never `HS*`/`none`) |
 | `CB_CONSOLE_NATS_URL` | `tls://` anywhere, `nats://` loopback only (as `natsbus`) |

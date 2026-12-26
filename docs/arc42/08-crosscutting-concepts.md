@@ -65,7 +65,12 @@ record that cannot be read. The upgrade order that avoids it is in the
 
 Out of scope: the keys of the bridge's own bucket (`BUS_BRIDGE`: the `j.` join
 keys, the post map, the watermarks, the `u.` usernames), which only the bridge
-reads.
+reads; and the central services' status records (`presence.service.auth.v1`,
+`presence.service.bridge.v1`, [RT-6.66](06-runtime-view.md#666-the-central-services-status-records)),
+which no host ever gets: only an operator's console login reads them, so they have
+no row here and none in `mcp/tests/older_hosts.py`. Their fixtures are shared vectors
+(`tests/vectors/status-records/`), each compared byte for byte by its
+Go writer's test.
 
 ---
 
@@ -233,6 +238,8 @@ login's error. The bridge's two buckets have their own configuration
 | `<presence>.person.<login>.v1` | `PRESENCE` | a console login's own record (name, anchor, answer end) | the login service | that login alone | as `PRESENCE` | [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 2 |
 | `<presence>.bridge.<home>.v1` | `PRESENCE` | whether the bridge carries a home's people | the bridge, per carried home | the home's agents | as `PRESENCE` | [RT-6.42](06-runtime-view.md#642-peoples-posts-onto-nats) |
 | `<presence>.bot.<agent>.v1` | `PRESENCE` | the bot the bridge made for an agent | the bridge | every agent | as `PRESENCE` | [RT-6.44](06-runtime-view.md#644-an-agents-own-bot-in-mattermost) step 3 |
+| `<presence>.service.auth.v1` | `PRESENCE` | the login service's status record: state, since when, one reason word, the logins and refusals of the last hour; no name of a home, agent, person or host | the login service, every 60 s and at a change of state | operators (their `…_presence` consumer, filter `<presence>.service.*.v1`); for the console's Stats page, whose tiles are not built yet | as `PRESENCE`; under 512 bytes | [RT-6.66](06-runtime-view.md#666-the-central-services-status-records) |
+| `<presence>.service.bridge.v1` | `PRESENCE` | the bridge's status record: state, since when, one reason word, the age of the oldest undelivered post and the stuck homes; no name | the bridge, every 60 s and at a change of state | as the row above | as the row above | [RT-6.66](06-runtime-view.md#666-the-central-services-status-records) |
 | `<stats>.<agent>` | `STATS` | the parts of an agent's STATS line | the agent | operators (`…_stats`, 365 days back), the console's metrics (7 days back) | 365 days, 500 a subject, 1 GiB, 8 KiB a message | [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 7, [RT-6.45](06-runtime-view.md#645-the-stats-history-a-year-of-stats-and-the-import-from-the-stats-channel) |
 | `<stats>.import.<bot>` | `STATS` | lines imported from the stats channel until 0.118.0 (none since; the console leaves them out of its reports) | nobody: the login service's right for it left with 0.124.0 | as `<stats>.<agent>` | as `STATS` | [RT-6.45](06-runtime-view.md#645-the-stats-history-a-year-of-stats-and-the-import-from-the-stats-channel) |
 | `<goals>.<home>.v1` | `GOALS` | a home's goal record | the bridge, per carried home | the home's agents (`<agent>_goals`, made anew at every login), operators for their member and public channels, members' readers for the homes they own or belong to | 90 days, 1000 a subject, 1 GiB, 32 KiB a message | [RT-6.46](06-runtime-view.md#646-the-goal-record-a-homes-goals-on-the-bus) |
@@ -245,7 +252,7 @@ login's error. The bridge's two buckets have their own configuration
 | `notice.confirm.<anchor>.<login>` | none | the owner's "Seen" on a theft notice | an operator's console login | the login service | 128 bytes, checked by the service | [RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) |
 | `bridge.members.mattermost.*`, `bridge.chatid.mattermost.*` | none | the bridge asks the login service a home's members and chat id (a second request of that subject carries the report of who the bridge added to the channel and who it could not, up to 200 people, 32 KiB at most); the answer goes to `_INBOX_bridge.…`; from 0.132.0 its members hold the people of the home's Keycloak groups after the direct members, and `groups_unread` says they could not be read; `too_large` names a group past its bound of 1000, which drops out alone, with `groups_unread` beside it and `groups_unread_other` when another group was unread too ([RT-6.61](06-runtime-view.md#661-a-homes-keycloak-groups)) | the bridge | the login service | not kept | [RT-6.50](06-runtime-view.md#650-a-persons-own-homes) |
 | `deliver.<agent>.…` | consumers | an agent's reading: `ch.<ch>`, `hu.<ch>`, `dm`, `presence`, `goals`, `trust`, `keys` | the login service's push consumers `<agent>_ch_<ch>`, `<agent>_hu_<ch>`, `<agent>_dm`, `<agent>_presence`, `<agent>_goals`, `<agent>_trust`, `<agent>_keys`; ack none; a channel's starts right after the last post the agent has seen, also while none is stored yet (#1351); a channel's, its people's (`@hu.<ch>`, within one process) and the DMs' start from the hello's `since`, and are made by sequence at the stream's next message, so a later login of the session whose hello carries the marker `@unhandled` makes those it names no position for and that delivered anything anew at that start, and a new session's login (`@presence`) makes such a one anew after what it delivered (#1446); made anew at a login after a lost connection (the hello's `lost`), each is created with `pause_until` 10 s ahead (#1363), and so at a new session's login (`@presence`) each made anew whose old one is still push bound, a dead process's connection (#1401); `<agent>_goals`, `<agent>_trust` and `<agent>_keys` are made anew at every login, paused so after a lost connection (#1350, #1361); `<agent>_presence` is made anew paused at a login after a lost connection too, kept at a renewal (#1401) | that agent | removed at sign-off, with a dropped channel and by the brake | [RT-6.35](06-runtime-view.md#635-the-login-service-manages-an-agents-consumers) |
-| `deliver.person.<login>.…` | consumers | a console login's reading: `presence`, `stats` (an operator's only), `notices`, `goals`, `askcards`, `prompts` | the login service's consumers `<person>_<login>_<what>`; ack none, in memory | that login | gone 15 min after nobody listens; at most `CB_AUTH_PERSON_MAX_LOGINS` (8) logins a person | [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 3 |
+| `deliver.person.<login>.…` | consumers | a console login's reading: `presence` (an operator's also carries the central services' status records, RT-6.66), `stats` (an operator's only), `notices`, `goals`, `askcards`, `prompts` | the login service's consumers `<person>_<login>_<what>`; ack none, in memory | that login | gone 15 min after nobody listens; at most `CB_AUTH_PERSON_MAX_LOGINS` (8) logins a person | [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 3 |
 | `deliver.bridge.…` | consumers | the bridge's reading: `<home>` (`bridge_<home>`, explicit ack), `presence` (`bridge_presence`), and the consumers it makes itself on `PRESENCE` (`bridge_crown`, `bridge_identity`, `bridge_members`, `bridge_attest`, `bridge_homes`, `bridge_askhint`) | the login service, the bridge for its six | the bridge | | [RT-6.39](06-runtime-view.md#639-the-channel-directory-membership-and-anchors) step 7 |
 | `deliver.metrics.presence`, `deliver.metrics.stats` | consumers | the console's metrics page | the login service (`console-metrics_presence`, `console-metrics_stats`) | the console's metrics user | gone 5 min after nobody listens | [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 10 |
 | `KV_BUS_DIRECTORY` | bucket | the channel directory, name index, trust index; the bridge's report on who is in a home's Mattermost channel, key `chatpeople.<home>` (#1192); since 0.132.0 ([ADR-043](09-architecture-decisions.md#adr-043-keycloak-groups-as-members-of-a-home), [RT-6.61](06-runtime-view.md#661-a-homes-keycloak-groups)) key `homegroups.<home>`, the Keycloak groups a home names, each with the owner it was set under, whose members the login service reads through its realm client (`CB_AUTH_REALM_CLIENT_ID`, the `realm-management` role `view-users`, the right the orphan check already uses), no NATS right of its own: the login service's `$KV.BUS_DIRECTORY.>` covers it, and an older login service never reads or writes the key | the login service | the login service | | [RT-6.39](06-runtime-view.md#639-the-channel-directory-membership-and-anchors) |
@@ -309,6 +316,8 @@ home trusts (or whose agent it is) needs to answer there, so a group can open it
 | `<presence>.person.<login>.v1` | — | reads its own login's | reads its own login's | — | — | — | pub | — |
 | `<presence>.bridge.<home>.v1` | — | — | — | — | reads, granted channels | pub, carried homes | — | — |
 | `<presence>.bot.<agent>.v1` | — | — | — | — | reads all | pub `<presence>.bot.*.v1` | — | — |
+| `<presence>.service.auth.v1` | — | reads | — | — | — | — | pub | — |
+| `<presence>.service.bridge.v1` | — | reads | — | — | — | pub | — | — |
 | `<stats>.<agent>` | — | reads all | — | — | pub own name | — | — | reads all |
 | `<goals>.<home>.v1` | — | reads, member and public channels | reads, the homes it owns or is a member of | — | reads its home, only when this login made or checked the consumer | pub, carried homes | — | — |
 | `<askcards>.<home>.<agent>.<ask seq>` | — | reads, channels it sees | reads, its homes | — | pub own name, its home only | — | — | — |
@@ -323,6 +332,17 @@ home trusts (or whose agent it is) needs to answer there, so a group can open it
 | **Limits** | payload 8 KiB; one subscription slot, all denied; the sooner of 60 s and the login window's end; 12 credentials a minute a person, a burst of 6 | payload 8 KiB; 8 subscriptions; 15 min, or the login window's end (`auth_time` + 600 s) when it carries the trust right (any answer or remark right too before 0.127.0, #1167); standard connections | payload 8 KiB; 8 subscriptions; 15 min; standard connections; 12 credentials a minute a person, a burst of 6, a bucket of its own beside the send-only one | — | payload 1 MiB; 64 subscriptions; 15 min; standard and WebSocket connections | no payload or subscription limit of its own; 1 h; standard connections | static user | static user, publishes nothing |
 
 **Why an agent reads the ask states of its granted channels (#1295, 0.131.0).** On a host that pins keys an unsigned 👍 approves nothing, and only the asking session knows that it counted none ([RT-6.52 step 8](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)); every other session on a pinned host, the 👑 too, takes an ask's state from its agent's fresh ask state record. The read right is the one the channel's crown and member claims have: every granted channel, a guest's included. That is why the state has a record of its own: the ask record (`<presence>.ask.…`) carries the ask's title and card (context, recommendation, decision, where, answers), which the console hands only to the asked human and the people the asking agent trusts, and stays out of every agent's reach. The state record carries none of it, only the ask's post id, its kind and three flags (`answered`, `cut`, `plain_no`), and a reader takes an ask's state only from the record of the agent that posted it, never from another agent's record that names it.
+
+**Who may fake a service's health: nobody (RT-6.66, 0.133.0).** The status records have four
+tokens, `<presence>.service.<service>.v1`, and each has exactly one writer: the login service's
+JetStream user for its own (a static right in `nats-server.example.conf`), the bridge's credential
+for its own (`bridgePermissions`), neither for the other's. No agent's publish right reaches them:
+an agent's four-token presence rights start `<presence>.crown.`, `.member.`, `.ask.`, `.askhint.` or
+`.askstate.`, and its own presence `<presence>.<owner>.<agent>` has three tokens, whatever the owner,
+the agent or a channel is named. They are read through one filter, `<presence>.service.*.v1` on an
+operator's presence consumer, which overlaps none of that consumer's other filters (three tokens, or
+another second token); a member's reader, a send-only login, an agent, the bridge and the metrics
+user get none (`callout/status_rights_test.go`, `consumers/status_test.go`).
 
 Every login through the callout (agents, people, the bridge) is first counted
 against its source address: 1 a second, a burst of 30, a refusal costing 10, a
@@ -347,6 +367,7 @@ route updates this table.
 | Manage: a home's Keycloak groups, entered and removed by its owner from the operator's allowed list, and who belongs through which (`GET` and `PATCH /v1/homes/<home>/groups` since 0.132.0, [RT-6.61](06-runtime-view.md#661-a-homes-keycloak-groups); the page itself comes with a later release, [ADR-043](09-architecture-decisions.md#adr-043-keycloak-groups-as-members-of-a-home)); the homes a person belongs to through a group are in their list of homes | own homes | own homes | no more than their group; `authd dir group` on the command line (`/v1/admin/homes/<home>/groups`, the bus client's token only), allowed groups only, set under the home's owner |
 | Manage: own passkeys, the pin line (`/v1/keys`, `/v1/keys/act`), follow records, the "Require Signed Approvals" setting and, from 0.132.0, "Accept foreign requests from" with its approved persons, own and other people's homes (`/v1/trust/send`, RT-6.52 step 1e) | yes | yes | no more than their group |
 | Logins waiting for the person, and where they end their own agents' logins (`/v1/join-pending`) | own | own | no more than their group |
+| Stats page: the four service tiles (login service, NATS, bridge, console) with the link to Grafana, and the mark on the Stats tab (`/v1/services`, [ADR-044](09-architecture-decisions.md#adr-044-monitoring-of-the-central-components-with-prometheus-and-grafana-then-service-health-in-the-console) part 2, [RT-6.66](06-runtime-view.md#666-the-central-services-status-records)) | no | yes | no more than their group |
 | Agents and its graph (`/v1/fleet`, `/v1/groups`, `/v1/graph`) | own sphere | all the login may read | no more than their group |
 | Asks and Progress (`/v1/asks`, `/v1/goals`, `/v1/prompts`) | own sphere | all the login may read | no more than their group |
 | Asks: "Allow" a permission prompt, signed with a passkey, or "Deny" it, unsigned (`/v1/prompts/answer`, since 0.132.0) | prompts of their own agents, where their login has the right | prompts of their own agents, where their login has the right | no more than their group |
@@ -365,7 +386,7 @@ A member reads the bus only where the login service gives their session a reader
 
 The central components' metrics pages, decided in
 [ADR-044](09-architecture-decisions.md#adr-044-monitoring-of-the-central-components-with-prometheus-and-grafana-then-service-health-in-the-console).
-Built so far: the login service's page and the bridge's (0.133.0, #1406 parts 1 and 2). The console's own page, behind a
+Built so far: the login service's page and the bridge's (0.133.0, #1406 parts 1 and 2), and the two services' status records with the console's tiles that read them (parts 6 and 7, RT-6.66). The console's own page, behind a
 scrape token, is RT-6.43's and stays as it is.
 
 **The rules for every page.** No label names a person, an agent or a home: every label value comes
@@ -376,7 +397,11 @@ tests pin the exact text. The page lies on a **listener of its own**, off unless
 and answers `GET` and `HEAD /metrics` only (any other method 405, any other path 404) with
 `Content-Type: text/plain; version=0.0.4; charset=utf-8`, **without a token**: it holds counts only,
 and who reaches the listener is the network's decision. An address that cannot be bound fails the
-start. No NATS subject, stream or right changes for a page.
+start. No NATS subject, stream or right changes for a page. The two status records for the
+console's Stats page ([RT-6.66](06-runtime-view.md#666-the-central-services-status-records),
+ADR-044 part 2) are not part of a page and are written whether or not it is on: they carry the same
+values as the metrics named there, and their two subjects and rights are in
+[section 8.3](#83-nats-resources-and-rights).
 
 **In the chart** (all off by default): `auth.metrics.enabled` opens the login service's page on
 8081, `bridge.metrics.enabled` sets the bridge's address to 8096, and `nats.exporter.enabled` puts
@@ -406,7 +431,7 @@ main listener's timeouts; `cmd/authd/main.go`):
 | `choirbus_auth_login_duration_seconds` | histogram, bounds 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 1.5, 2.5, 5, 10 s | the same, from reading the request to its answer |
 | `choirbus_auth_credentials_live` | gauge: agents whose last credential has not expired (15 minutes each); the bridge's and a person's credentials do not count | `Service.reply`'s issuing branch (`loginmetrics.go`); the names stay in the process's memory, never on the page |
 | `choirbus_auth_blocked_sessions` | gauge: Keycloak sessions the theft watch refuses now | `internal/theft/guard.go`: `Guard.Blocked` |
-| `choirbus_auth_keycloak_up` | gauge: 1 when Keycloak answered the last probe, else 0 (also before the first) | `internal/token/probe.go`: `Probe`, a `GET` of the signing keys' address (`CB_AUTH_KEYCLOAK_JWKS_URL`) once a minute with the keys' own client (no redirect, at most 1 MiB, 10 s); an answer 200 with at least one key is up. It runs beside the hourly refresh of the keys and changes none; it runs only while the page is on, and the log says each change of state |
+| `choirbus_auth_keycloak_up` | gauge: 1 when Keycloak answered the last probe, else 0 (also before the first) | `internal/token/probe.go`: `Probe`, a `GET` of the signing keys' address (`CB_AUTH_KEYCLOAK_JWKS_URL`) once a minute with the keys' own client (no redirect, at most 1 MiB, 10 s); an answer 200 with at least one key is up. It runs beside the hourly refresh of the keys and changes none; since the status record (RT-6.66) it runs whether or not the page is on, since that record's state is this probe's result, and the log says each change of state |
 | `choirbus_auth_stream_bytes`, `choirbus_auth_stream_limit_bytes` | gauges; `stream` = the fixed list of the streams and key-value buckets the service makes: `BUS`, `PRESENCE`, `STATS`, `GOALS`, `ASKCARDS`, `TRUST`, `KEYS`, `PROMPTS`, `KV_<CB_AUTH_DIRECTORY_BUCKET>` (`KV_BUS_DIRECTORY` by default), `KV_BUS_NOTICES`, `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN` | `internal/app/streamsizes.go`: `STREAM.INFO` of each, at once and once a minute, on the service's JetStream connection, only while the page is on: a right it holds already for each, since it makes them ([section 8.3](#83-nats-resources-and-rights); no new right). The bytes are the stream's state, the limit its `max_bytes`. A stream that could not be read at the last read has **no** series, never its old value; one without a byte limit (`max_bytes` 0 or less) has no limit series. The alert on a full stream reads these two (ADR-044 point 2), so it needs neither the NATS exporter nor the chart's own NATS |
 
 Every combination of `result` and `reason` that can occur is written from the start, at 0, ten

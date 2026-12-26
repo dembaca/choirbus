@@ -39,7 +39,7 @@ from choirbus.natsbus import NO_OWNER, OpenAsk
 from choirbus.served import Refused
 
 from . import (answers, askcards, auth, early, keys, prompts, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, pin,
-               served, stats_view, telemetry, trustsend, verdicts)
+               served, service_health, stats_view, telemetry, trustsend, verdicts)
 from .metrics_service import MetricsService
 from .auth import Endpoints
 from .fleet import Fleet
@@ -87,6 +87,7 @@ T = TypeVar("T")
 # a refusal's status before the publish, else 409
 _REFUSAL_STATUS = {"unknown": 404, "expired": 410, "unavailable": 503}
 ANSWER_PATH = "/v1/asks/answer"
+SERVICES_PATH = "/v1/services"      # the service tiles of the Stats page (ADR-044)
 DIRECTORY_EVERY_SEC = 60.0          # a send-only person: the login service is asked for their anchor and homes this seldom
 HOMES_ACT_BURST = 10                # acts per person within the window (the login
 HOMES_ACT_WINDOW_SEC = 10.0         # service's own bound is 2/s, burst 10)
@@ -230,6 +231,9 @@ class Console:
         self._discovery: asyncio.Task | None = None  # type: ignore[type-arg]
         self._streams: dict[str, int] = {}  # session token → open streams
         self._reach: tuple[float, bool] | None = None  # (when asked, answer)
+        # the service tiles on the Stats page (ADR-044)
+        self.nats_check = service_health.NatsCheck()
+        self.started = int(time.time())
         # the served settings (RT-6.48): the pin checked once, here at the
         # start (a changed pin is a changed configuration, so a restart), the
         # answer built once, and the endpoint's own rate bound
@@ -250,7 +254,8 @@ class Console:
             served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace,
             HOMES_PATH: self._homes_list, HOMES_ACT_PATH: self._homes_act,
             MY_AGENTS_PATH: self._my_agents, KEYS_PATH: self._keys_list, KEYS_ACT_PATH: self._keys_act,
-            joinpending.PATH: self._join_pending, joinpending.LIST_PATH: self._join_pending_list}
+            joinpending.PATH: self._join_pending, joinpending.LIST_PATH: self._join_pending_list,
+            SERVICES_PATH: self._services}
         self.answer_bounds = answers.Bounds()  # RT-6.43 step 14: per person
         # #1380: per person and behavior, so a no never waits for a yes
         self.verdict_bounds = {b: answers.Bounds() for b in verdicts.BEHAVIORS}
@@ -1843,7 +1848,27 @@ class Console:
         now = time.monotonic()
         if self._reach is None or now - self._reach[0] > REACH_CACHE_SEC:
             self._reach = (now, await reachable(self.settings))
+            self.nats_check.saw(self._reach[1], time.monotonic() - now)
         return self._reach[1]
+
+    async def _services(self, query: dict[str, str],
+                        headers: dict[str, str]) -> httpd.Response:
+        """`GET /v1/services` (RT-6.66, ADR-044): the four tiles of the Stats page and the
+        link to Grafana; operators only."""
+        if refused := self._not_operator(headers):
+            return refused
+        view = self._view(self._session_token(headers))
+        if self.settings.nats_url:
+            await self._nats_reachable()
+        seen = view.fleet
+        agents = sum(c["state"] != "offline" for c in seen.cards(view.anchor())) if seen.synced else None
+        age = time.monotonic() - seen.last_delivery_at if seen.last_delivery_at else None
+        tiles = [view.services.tile("auth", seen.server_now),
+                 service_health.nats_tile(self.nats_check, agents),
+                 view.services.tile("bridge", seen.server_now),
+                 service_health.console_tile(self.pin.status, self.started, age)]
+        return httpd.Response.json({"services": tiles, "grafana": self.settings.grafana_url or None},
+                                   headers=API_HEADERS)
 
 
 _LABEL = re.compile(r"[A-Za-z0-9_-]{8}")      # a state's first 8 characters

@@ -741,7 +741,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 have no `MM` in their names; the rename gives them one, as the rule says:
 `CB_BRIDGE_MM_BOT_PREFIX` and `CB_BRIDGE_MM_HIDE_BOT_DM`.
 
-### The console (45)
+### The console (46)
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
 | `CONSOLE_ADDR` | `CB_CONSOLE_ADDR` | no | `console/server/src/console_server/config.py` | |
@@ -786,6 +786,7 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CB_CONSOLE_MARKETPLACE_NAME` | `CB_CONSOLE_MARKETPLACE_NAME` | no | same, `config.py` | new with 0.111.0: the marketplace's name, default `choirbus`; Claude Code's rule for a marketplace's name, none of its own names; another value stops the start |
 | `CB_CONSOLE_DIRECTORY_API` | `CB_CONSOLE_DIRECTORY_API` | no | same, `config.py`, `homes.py` | new with 0.114.0 (RT-6.50 step 10): the login service's admin API, `https://` or `http://` on loopback, no path; the Manage page's calls go there as the person; unset: the page is off (501) |
 | `CB_CONSOLE_DIRECTORY_CA_FILE` | `CB_CONSOLE_DIRECTORY_CA_FILE` | no | same | new with 0.114.0: the admin listener's CA; only beside `CB_CONSOLE_DIRECTORY_API` |
+| `CB_CONSOLE_GRAFANA_URL` | `CB_CONSOLE_GRAFANA_URL` | no | same, `config.py` | new with 0.133.0 (ADR-044): the dashboard the Stats page's service tiles link to, `https://` or `http://` with a host and no user, else the start fails; unset: no link |
 | `CB_CONSOLE_NATS_TLS_NAME` | `CB_CONSOLE_NATS_TLS_NAME` | no | same; `nats_read.py`, `metrics_service.py` | new with 0.127.0: the name the NATS server's certificate is checked against and sent as SNI, in the readers, the metrics reading and the readiness check, so the console can dial the cluster's internal address of a server whose certificate names only its public name; empty: the URL's host; only beside a `tls://` `CB_CONSOLE_NATS_URL` |
 | `CONSOLE_WEB_DIR` | `CB_CONSOLE_WEB_DIR` | no | same, `app.py`; `console/server/Dockerfile` | |
 | `VITE_CONSOLE_API` | `VITE_CB_CONSOLE_API` | no | `console/web/src/main.tsx`, `console/web/src/api/http.ts`, `console/web/vite.config.ts`; `console/server/Dockerfile` | build time only; Vite passes only `VITE_` names to the page, so `VITE_` stays in front; since 0.106.0 the app reads the new name only, and `vite.config.ts` refuses the build when the old name is set alone or to a different value, and warns when both are equal (0.103.0 to 0.105.0: the new name first, else the old one) |

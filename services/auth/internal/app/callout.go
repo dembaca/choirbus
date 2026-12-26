@@ -742,9 +742,13 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	// A session alternating between networks is refused, a host key reported (#154 step 3).
 	guard := &theft.Guard{Log: log}
 	svc.SetWatcher(guard)
-	// The metrics page's numbers and the minute's probe of Keycloak (ADR-044), with the page only.
-	watchMetrics(runCtx, s.Metrics, metricsParts{token: tc, svc: svc, guard: guard,
+	// The minute's probe of Keycloak, for the status record and the metrics page; the page's
+	// numbers with the page only (ADR-044).
+	probe := probeKeycloak(runCtx, tc, log)
+	watchMetrics(runCtx, s.Metrics, metricsParts{probe: probe, svc: svc, guard: guard,
 		streams: &streamSizes{names: ownStreams(s.DirectoryBucket), info: jsStreamInfo(js)}}, log)
+	// The service's status record for the console's Stats page (RT-6.66), beside the logins.
+	defer startStatus(runCtx, stop, jsnc, s.Callout.Subjects.Presence, probe, svc, log)()
 	svc.SetAttester(callout.NATSAttester{NC: jsnc, Stream: consumers.PresenceStream}.WithAlias()) // #413
 	svc.SetKeysPublisher(callout.NATSAttester{NC: jsnc, Stream: consumers.KeysStream})            // RT-6.55
 	// Plan B's record for hosts before 0.118.0, beside every credential (RT-6.39 step 5).
@@ -813,7 +817,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 
 // metricsParts are what the metrics page reads.
 type metricsParts struct {
-	token   token.Config
+	probe   *token.Probe // nil: no probe of Keycloak, no gauge of it
 	svc     *callout.Service
 	guard   *theft.Guard
 	streams *streamSizes
@@ -821,10 +825,10 @@ type metricsParts struct {
 
 // watchMetrics puts the login service's numbers on the metrics page reg (ADR-044 point 1;
 // docs/arc42/08-crosscutting-concepts.md, section 8.4): the callout's logins, their duration
-// and the live agents, the sessions the theft watch refuses now, whether Keycloak answers
-// at the signing keys' address, probed once a minute, and the size and byte limit of the
-// service's own streams and buckets, read once a minute; both until ctx ends. Without a
-// page (reg nil) it does nothing: nothing probes Keycloak and no stream is read.
+// and the live agents, the sessions the theft watch refuses now, whether Keycloak answered
+// the minute's probe of the signing keys' address (probeKeycloak), and the size and byte
+// limit of the service's own streams and buckets, read once a minute until ctx ends. Without
+// a page (reg nil) it does nothing: no stream is read.
 func watchMetrics(ctx context.Context, reg *metrics.Registry, p metricsParts, log *slog.Logger) {
 	if reg == nil {
 		return
@@ -835,13 +839,21 @@ func watchMetrics(ctx context.Context, reg *metrics.Registry, p metricsParts, lo
 			"Keycloak sessions the theft watch refuses now, after they alternated between networks.",
 			float64(p.guard.Blocked()))}
 	})
-	watchKeycloak(ctx, reg, p.token, log)
+	if p.probe != nil {
+		reg.Add(func() []metrics.Family {
+			return []metrics.Family{metrics.Gauge("choirbus_auth_keycloak_up",
+				"1 when Keycloak answered the last probe of the realm's signing keys (once a minute), else 0.",
+				boolValue(p.probe.Up()))}
+		})
+	}
 	reg.Add(p.streams.families)
 	go p.streams.run(ctx, streamSizesEvery)
 }
 
-// watchKeycloak probes Keycloak once a minute for the page (choirbus_auth_keycloak_up).
-func watchKeycloak(ctx context.Context, reg *metrics.Registry, tc token.Config, log *slog.Logger) {
+// probeKeycloak probes Keycloak once a minute until ctx ends, whether or not the metrics page
+// is on: the status record's state (RT-6.66) and the page's choirbus_auth_keycloak_up read
+// the same probe. The log says each change of state. nil when the probe cannot be made.
+func probeKeycloak(ctx context.Context, tc token.Config, log *slog.Logger) *token.Probe {
 	probe, err := token.NewProbe(tc, func(up bool, err error) {
 		if up {
 			log.Info("Keycloak answers", "event", "keycloak up", "url", tc.JWKSURL)
@@ -851,14 +863,40 @@ func watchKeycloak(ctx context.Context, reg *metrics.Registry, tc token.Config, 
 	})
 	if err != nil { // token.New took the same address already
 		log.Error("no probe of Keycloak", "reason", err.Error())
-		return
+		return nil
 	}
-	reg.Add(func() []metrics.Family {
-		return []metrics.Family{metrics.Gauge("choirbus_auth_keycloak_up",
-			"1 when Keycloak answered the last probe of the realm's signing keys (once a minute), else 0.",
-			boolValue(probe.Up()))}
-	})
 	go probe.Run(ctx, token.DefaultProbeEvery)
+	return probe
+}
+
+// statusReason is the status record's reason from the probe of Keycloak: none while it
+// answers, keycloak while it does not; not known before the first probe or without one.
+func statusReason(probe *token.Probe) func() (string, bool) {
+	return func() (string, bool) {
+		if probe == nil {
+			return "", false
+		}
+		up, known := probe.State()
+		if up {
+			return statusReasonNone, known
+		}
+		return statusReasonKeycloak, known
+	}
+}
+
+// startStatus writes the login service's status record (RT-6.66) on nc, the JetStream
+// user's connection, until ctx ends: every minute and at once when the state changes. It
+// returns the wait for its goroutine (stop ends ctx).
+func startStatus(ctx context.Context, stop func(), nc *nats.Conn, presence string, probe *token.Probe,
+	svc *callout.Service, log *slog.Logger) (wait func()) {
+	w := &statusWriter{subject: statusSubject(presence), started: time.Now(), now: time.Now,
+		reason: statusReason(probe), lastHour: svc.LastHour, publish: confirmedPublish(nc), log: log}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.run(ctx, statusPoll)
+	}()
+	return func() { stop(); <-done }
 }
 
 // boolValue is 1 for true, 0 for false.
@@ -916,6 +954,9 @@ func connectOptions(s Settings, urls, name string, kp nkeys.KeyPair, log *slog.L
 			log.Info("NATS reconnected", "connection", name, "server", nc.ConnectedUrlRedacted())
 		}),
 		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) {
+			if statusRefused(err, statusSubject(s.Callout.Subjects.Presence)) {
+				return // the status record's writer says it once (RT-6.66), not every minute
+			}
 			log.Error("NATS error", "connection", name, "reason", err.Error())
 		})}
 	if s.NATSCAFile != "" {

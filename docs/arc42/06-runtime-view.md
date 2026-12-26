@@ -3525,3 +3525,42 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 | 2 | The trust carrier not read to its end, a lock, an unreadable store, a key list record (an empty one too) | No unsigned record counts; the signed defaults hold |
 | 2 | A host before this release | It refuses the envelope and keeps what holds without a record |
 | 4 | A host that has not read the key list record yet | It acts on the unsigned record until it reads the key list record, at most 15 minutes after the key was stored: then the attestation that said `"never"` has ended, and the next one says `"listed"` |
+
+## 6.66 The central services' status records
+
+**Purpose:** The login service and the bridge each say how they are in a small record on NATS, which the console's Stats page shows operators as a tile ([ADR-044, part 2](09-architecture-decisions.md#adr-044-monitoring-of-the-central-components-with-prometheus-and-grafana-then-service-health-in-the-console), #1406 parts 6 and 7).
+
+**Trigger:** Every 60 s in each service, and at once when its state changes; on the console's side, an operator with the console open.
+
+**Participants:** Login service, Central bridge; NATS server (the stream `PRESENCE`), Operator console
+
+**Quality goal illustrated:** `#robust` A dead or faulty central service shows without a monitoring stack; `#secure` No agent can write or read a service's record
+
+### Sequence
+
+1. **The record.** JSON on `<presence>.service.auth.v1` (login service) and `<presence>.service.bridge.v1` (bridge), the last per subject in `PRESENCE`, under 512 bytes: `v` (1), `service` (`auth`, `bridge`), `iat`, `every` (60, the interval in seconds), `started` (the process's start), `state` (`ok`, `fault`), `since` (the last change of `state`), `reason` (always set) and two numbers. All times are Unix seconds. It names no home, agent, person, login or host. Exactly one instance of each service runs ([ADR-033](09-architecture-decisions.md#adr-033-a-helm-chart-for-the-central-components) points 1 and 5), so there is no instance id. The subject has four tokens: `<presence>.*.*`, which every presence consumer carries, does not match it.
+2. **State and reason** come from the checks each service already has; the record judges one thing itself, how long the bridge may be without Mattermost. `reason` is one word of a closed list, never free text, and `none` while `state` is `ok`. `since` moves when `state` changes, not when only the reason does.
+
+   | Service | `reason` | From | Numbers |
+   | --- | --- | --- | --- |
+   | Login service | `none`; `keycloak`: Keycloak did not answer the last probe | the minute's probe of the signing keys' address (`token.Probe`, [section 8.4](08-crosscutting-concepts.md#84-metrics-of-the-central-components)), which now runs whether or not the metrics page is on; nothing is written before its first result | `logins_1h`: credentials issued in the last hour; `refused_1h`: requests refused or left unanswered in it. Both from the increments of `choirbus_auth_logins_total`, kept in 60 buckets of a minute (`callout/loginmetrics.go`: `hourWindow`), 0 after a restart |
+   | Bridge | `none`; `failed`: a part it cannot run without stopped; `mattermost`: no connection to Mattermost for 60 s, so a short reconnect is no fault, and `since` is then when the connection went; `homes_stuck`: a home retries for too long or its reader stopped. Of several the first in this order: Mattermost explains stuck homes, not the other way round | `failed` and `homes_stuck`: what `/healthz` answers 503 for (`cmd/bridged/health.go`). `mattermost`: the value of `choirbus_bridge_connected{to="mattermost"}`; the probe does not follow it, since a restart mends no outage of Mattermost | `oldest_undelivered_sec` and `homes_stuck`, the values of `choirbus_bridge_oldest_undelivered_seconds` (whole seconds) and `choirbus_bridge_homes_stuck` |
+
+3. **Writing.** Each service looks at its state once a second in a goroutine of its own and publishes when the reason changed or 60 s have passed (`internal/app/statusrecord.go`, `cmd/bridged/statusrecord.go`); the bridge also writes a `failed` it has not written yet as it stops. The login service publishes with its JetStream user, the bridge with its credential, each only its own record. Each publish waits for the server's answer to a flush, at most 5 s, which is how a refusal is seen (the stream acknowledges nothing).
+4. **Reading.** An operator's presence consumer carries the filter `<presence>.service.*.v1` (`consumers/person.go`: `personFilters`), which overlaps none of its other filters. No agent's consumer, no member's reader, not the bridge's nor the metrics consumer delivers the records, and no credential but the two writers' may publish them ([section 8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights)). A record's `every` and its time in the stream let a reader tell one that stopped coming (step 6). Hosts never get these records, so older hosts have no row in [section 8.1](08-crosscutting-concepts.md#81-records-across-versions).
+5. **Fixtures.** `tests/vectors/status-records/auth.json` and `bridge.json` are what the two writers emit; each writer's test compares its file byte for byte (`go test ./internal/app` in `services/auth`, `./cmd/bridged` in `services/bridge`, each with `-run ConsolesFixture -update-status-records` to rewrite it). The console's reader is tested against the same two files (`console/server/tests/test_services.py`).
+6. **Tiles.** An operator's presence consumer delivers the last record of the login service and of the bridge beside the fleet (`console_server/service_health.py`: `ServiceBook`). The console asks itself (`GET /v1/services`, operators only, every 30 s while the console is open in the browser, on every view) and answers four tiles, each with its state (`ok`, `fault`, `none`), since when, a reason word and at most two numbers. The login service's and the bridge's tiles show their record's state, the time of its last change and its two numbers; a record older than three of its own intervals by the NATS server's time, or no readable record at all, is **no report**, with numbers n/a, and the writing service's clock plays no part. NATS is what the console's own check of it says (response time, and the agents of the viewer's fleet that are not offline); the console is at fault only when its release pin does not verify, and shows the age of its last presence delivery. A tile that is not OK carries one sentence (`console/web/src/ui/Services.tsx`), a reason word the console does not know a plain one, never the word; `CB_CONSOLE_GRAFANA_URL` adds the link to Grafana. The Stats tab is marked while any tile is a fault (red "!") or has no report (grey "?").
+
+### Error Handling
+
+| Step | Failure | System Response |
+|------|---------|----------------|
+| 3 | The NATS server's configuration lacks the login service's publish right (a NATS of one's own, not updated) | NATS refuses the record. The login service logs "the status record was not published" once per process, leaves the refusal out of its connection's error log, and tries again every 60 s, so a reload that grants the right needs no restart. Logins are untouched: the writer shares only the connection with them |
+| 3 | A login service before this release: the bridge's credential lacks the right | The same in the bridge: one line, then silence, and it tries again every 60 s; the mirroring of posts and the people's posts go on. The right comes with the bridge's next credential from a newer login service, within the hour |
+| 3 | No connection to NATS | The publish fails after at most 5 s in the writer's goroutine, logged like a refusal; nothing else waits for it |
+| 3 | The login service's probe of Keycloak cannot be made | No record; the log says "no probe of Keycloak" |
+| 4 | A service is down, or older than this release | No record, or one that grows old: the reader's "no report" |
+| 4 | A console before 0.133.0 | Nothing reads the records |
+| 4 | A login service before 0.133.0 serving a newer console | Its consumer has no filter for the records: both services' tiles say "no report" |
+| 6 | A record the reader cannot take (more than 4 KiB, not a JSON object, another `v` or `service`, a `state` or `every` out of range) | Dropped whole; the last readable record stands until it is three intervals old |
+| 6 | The console's own read of `/v1/services` fails | The tiles and the tab's mark are taken away: an old OK would say nothing about now |

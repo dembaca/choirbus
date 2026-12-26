@@ -52,6 +52,14 @@ func (p *Probe) Up() bool {
 	return p.up
 }
 
+// State is Up and whether a probe has been answered or failed yet: the status
+// record waits for the first one (RT-6.66).
+func (p *Probe) State() (up, known bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.up, p.known
+}
+
 // Run probes at once and then every every (DefaultProbeEvery when not
 // positive) until ctx ends.
 func (p *Probe) Run(ctx context.Context, every time.Duration) {
