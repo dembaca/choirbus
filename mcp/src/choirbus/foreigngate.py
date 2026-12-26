@@ -334,6 +334,7 @@ class Gate:
         entry goes once the agent collected it (`collected`)."""
         event = event or _event(kind=held.kind, post=post)
         self.fly(held.key, event)
+        self.let_go(held.post)  # RT-6.65: marked `out`, the entry brings it back until it is taken
         try:
             await self.handed(post, held)  # no longer held: its gated mark and its files free
             await self.inbox._classified(event, _lane_type(held.post))

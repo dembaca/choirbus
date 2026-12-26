@@ -8,13 +8,14 @@ import asyncio
 import json
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from test_console_answer import SEQ, World
 from test_natsbus import FakeLogin, _unit_bus
 
-from choirbus import backlog, foreigngate, natsbus
+from choirbus import backlog, foreigngate, foreignhold, natsbus
 from choirbus.backlog import POST, REACTION, Backlog, Item
 from choirbus.natsbus import NatsBus, NatsSettings
 
@@ -77,6 +78,37 @@ async def test_the_durable_mark_never_passes_an_event_still_waiting_when_a_later
         else:
             gate.let_go("p" * 26)  # its ask answered (foreignanswer.apply)
         assert backlog.load_marks(path).seq == {"home": 31}
+    finally:
+        await w.inbox.close()
+
+
+async def test_a_held_post_handed_on_by_a_changed_setting_lets_the_durable_mark_pass(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """RT-6.65 step 7 (#1524): the foreign gate holds dembaca's post 30; no answer releases it, a changed setting does
+    (`_held_again` or the sweep, both by `_hand_on`, its entry marked `out`). Then the durable mark passes 30: the
+    entry, not the mark, brings it back until the agent took it, so a crash after that hands it on no second time."""
+    path = tmp_path / "m.json"
+    w, bus, b = _wired(monkeypatch, path)
+    gate = w.inbox._foreign
+
+    async def later(event: Any, channel_type: str | None) -> str:
+        return foreigngate.LATER
+    monkeypatch.setattr(gate, "_foreign", later)
+    handed: list[str] = []
+
+    async def classified(event: Any, channel_type: str | None) -> None:
+        handed.append(event.post.id)
+    try:
+        await w.inbox.ensure_connected()
+        await bus._on_person_deliver("home", "bus.hu.home.dembaca", _hu(bus, 30, 1), _post_body("p" * 26))
+        await asyncio.sleep(0.05)
+        assert bus._last_seq["hu.home"] == 30 and backlog.load_marks(path).seq.get("home", 0) < 30
+        held = foreignhold.Held(post="p" * 26, root="", channel="home", kind="mention", source="person",
+                                who="dembaca", anchor="dembaca", home="home", agent=gate.me or "bot1",
+                                at=int(time.time()), out=True)
+        monkeypatch.setattr(w.inbox, "_classified", classified)
+        await gate._hand_on(held, SimpleNamespace(id="p" * 26, channel_id="home"))
+        assert handed == ["p" * 26] and backlog.load_marks(path).seq == {"home": 30}
     finally:
         await w.inbox.close()
 
