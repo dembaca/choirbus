@@ -34,13 +34,11 @@ const FIGURES: Record<ServiceTile["id"], readonly Figure[]> = {
  * service) gets the plain sentence, never the word itself. */
 const FAULTS: Record<ServiceTile["id"], Record<string, string>> = {
   auth: {
-    nats: "The login service has lost its connection to NATS, so nobody can log in.",
     keycloak: "The login service cannot reach Keycloak, so new logins may fail.",
   },
   nats: { unreachable: "NATS does not answer the console." },
   bridge: {
     mattermost: "The bridge has lost its connection to Mattermost, so people there see no new posts or asks.",
-    nats: "The bridge has lost its connection to NATS, so no posts are delivered.",
     stuck: "The bridge cannot deliver the posts of some homes.",
   },
   console: { pin: "The signature of the pinned release does not verify, so agents get no version from the console." },
