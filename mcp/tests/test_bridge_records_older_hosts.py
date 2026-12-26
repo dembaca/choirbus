@@ -272,7 +272,9 @@ PROVEN = {
         # it on; no reader of a bridge record changed: the tags pass again
         # #1645 on #1656's head (98a7c870a): the people's posts from while the session was off (the port's `rejoined`, its
         # floor, `Backlog.off`), which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "67440e10d7998f73a67bbaf7d4ff309b463374257093b4187fcd22df22dde67d",
+        # #1660: a withdrawal read back says what no process handed on (`PersonEvent.unheard`, `backlog._undone`), which
+        # this walk reaches; no reader of a bridge record changed: the tags pass again
+        "f921368c1401d2bd588db6df63eda06446b5810bfe845f43d6f086592cea36b7",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
