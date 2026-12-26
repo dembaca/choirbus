@@ -3,11 +3,13 @@ package linkguard
 // What of a text is code beyond doubt (RT-6.11 step 13, #1562), the bridge's copy of
 // mcp/src/choirbus/mdcode.py: the mention and link guards leave only unambiguous code as
 // written; whatever Mattermost might read as text is guarded. tests/vectors/mentions.json
-// holds both sides to it.
+// holds both sides to it. Mattermost has two parsers, the server's (mentions) and the
+// webapp's, `marked` (what people see, links included): code is what both read as code.
 
 import (
 	"html"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -21,19 +23,49 @@ var (
 	// a fence right after a list marker: its block lives in the list item
 	inItemRE = regexp.MustCompile("^[ \t]*(?:(?:[-+*]|\\d{1,9}[.)])[ \t]+)+(?:`{3,}|~{3,})[^`]*$")
 	itemRE   = regexp.MustCompile(`^ {0,3}(?:[-+*]|(\d{1,9})[.)]) {1,4}`)
+	// the same as the webapp reads a line (flat): a fence, a quote, a list item, an HTML block
+	webOpenRE  = regexp.MustCompile("^ {0,3}(?:`{3,}|~{3,})[^`~]*$")
+	webQuoteRE = regexp.MustCompile(`^ *(?:(?:[-+*]|\d+\.) +)*>`)
+	markerRE   = regexp.MustCompile(`^( *)(?:[-+*]|\d+\.) `)
+	htmlRE     = regexp.MustCompile(`^ *(?:(?:[-+*]|\d+\.|>) *)*<(!--|\w+)`)
+	// a line that may be a definition: it ends a list for the webapp
+	definesRE = regexp.MustCompile(`^[ \t\x{a0}]*\[(?:[^\]]*$|.*?\]:)`)
 	// what may take a later backtick: a link, a `<…>` form, an address
-	takesRE = regexp.MustCompile(`(?i)^(?:://|www\d{0,3}\.|<[^\s\x0b]|\][(\[])`)
+	takesRE = regexp.MustCompile(`(?i)^(?:://|www\d{0,3}\.|<(?:[^ ]|$)|\][(\[])`)
 )
+
+// the tags that start no HTML block for the webapp
+var inlineTags = func() map[string]bool {
+	tags := map[string]bool{}
+	for _, tag := range strings.Fields("a em strong small s cite q dfn abbr data time code var samp " +
+		"kbd sub sup i b u mark ruby rt rp bdi bdo span br wbr ins del img") {
+		tags[tag] = true
+	}
+	return tags
+}()
+
+// webOdd: the webapp takes U+2424 as a line break and drops U+FFFC, the server neither:
+// nothing from such a line on is beyond doubt
+const webOdd = "\u2424\ufffc"
 
 type codeScan struct {
 	text   string
 	starts []int
 	lines  []string
-	out    []Range
+	// piped: the lines with a `|`, looked for once: a line has many spans
+	piped []bool
+	out   []Range
 	// noFence: a fence line was in doubt, no later one is trusted; inItem: a list item
 	// holds a fence, no indented one until the item ends; tainted: the paragraph holds
 	// what may take a backtick
 	noFence, inItem, tainted bool
+	// what may hold a later fence for the webapp: a quote; a list, by its markers' indent
+	quoted bool
+	marker int
+	// raw: an HTML block may run from here on, over empty lines too
+	raw bool
+	// bracket: the next `]` found, each looked for once
+	bracket int
 	// items: by where a list item's text starts, its last line and the least indent
 	// after it; noted: the lines it holds
 	items map[int]itemSeen
@@ -44,11 +76,12 @@ type itemSeen struct{ line, low int }
 
 // CodeRanges is the code of a text, in order, none overlapping.
 func CodeRanges(text string) []Range {
-	s := &codeScan{text: text, items: map[int]itemSeen{}}
+	s := &codeScan{text: text, items: map[int]itemSeen{}, marker: -1, bracket: -1}
 	for _, m := range lineRE.FindAllStringIndex(text, -1) {
 		if m[1] > m[0] {
 			s.starts = append(s.starts, m[0])
 			s.lines = append(s.lines, strings.TrimRight(text[m[0]:m[1]], "\r\n"))
+			s.piped = append(s.piped, strings.Contains(text[m[0]:m[1]], "|"))
 		}
 	}
 	for i := 0; i < len(s.lines); {
@@ -64,63 +97,149 @@ func indentOf(line string) int {
 	return len(head) + 3*strings.Count(head, "\t")
 }
 
-// closes: line, its indent cut, closes the fence run as Mattermost reads it.
-func closes(line, run string) bool {
-	rest, ok := strings.CutPrefix(line, run)
-	return ok && strings.Trim(strings.TrimSpace(rest), run[:1]) == ""
+var flatBlanks = strings.NewReplacer("\u00a0", " ", "\t", "    ")
+
+// flat is a line as the webapp reads its blanks.
+func flat(line string) string { return flatBlanks.Replace(line) }
+
+// closes: line closes the fence run for both parsers or for neither (shut); sure is false
+// where they differ.
+func closes(line, run string) (shut, sure bool) {
+	shut = serverCloses(line, run)
+	sure = shut == webCloses(line, run) && !strings.ContainsAny(line, webOdd)
+	return shut && sure, sure
+}
+
+func serverCloses(line, run string) bool {
+	rest, ok := strings.CutPrefix(strings.TrimLeft(line, " \t"), run)
+	return ok && indentOf(line) <= 3 && strings.Trim(strings.TrimSpace(rest), run[:1]) == ""
+}
+
+func webCloses(line, run string) bool {
+	f := flat(line)
+	bare := strings.TrimLeft(f, " ")
+	rest, ok := strings.CutPrefix(bare, run)
+	return ok && len(f)-len(bare) <= 3 && strings.Trim(strings.TrimLeft(rest, "`~"), " ") == ""
+}
+
+// opensHTML: the line may open an HTML block, which takes fence lines for the webapp.
+func opensHTML(f string) bool {
+	m := htmlRE.FindStringSubmatch(f)
+	return m != nil && !inlineTags[m[1]] && !strings.HasPrefix(f[len(m[0]):], ":/")
 }
 
 func (s *codeScan) line(i int) int {
 	line := s.lines[i]
 	if blankLine(line) {
-		s.tainted = false
+		// the webapp goes on with a paragraph over a line of blanks
+		s.tainted = s.raw || s.tainted && line != ""
 		return i + 1
 	}
 	if line[0] != ' ' && line[0] != '\t' {
 		s.inItem = false
 	}
+	s.held(i, flat(line))
 	if last, ok := s.opened(i); ok {
 		return s.fence(i, last)
 	}
-	s.spans(s.starts[i], line)
+	s.spans(i)
 	return i + 1
+}
+
+// held notes what line i opens that may hold a later fence for the webapp.
+func (s *codeScan) held(i int, f string) {
+	if s.freed(i, f) {
+		s.quoted, s.marker = false, -1
+	}
+	s.quoted = s.quoted || webQuoteRE.MatchString(f)
+	if m := markerRE.FindStringSubmatch(f); m != nil {
+		s.marker = max(s.marker, len(m[1]))
+	}
+	if opensHTML(f) || strings.ContainsAny(f, webOdd) {
+		s.raw, s.tainted = true, true
+	}
+	if s.raw || s.longLabel(i, f) {
+		s.noFence = true
+	}
+}
+
+// freed: line i follows an empty line and starts with no blank, so no quote or list holds it.
+func (s *codeScan) freed(i int, f string) bool {
+	return i > 0 && s.lines[i-1] == "" && !strings.HasPrefix(f, " ")
+}
+
+// longLabel: a definition whose label runs over lines, which takes them for the webapp.
+func (s *codeScan) longLabel(i int, f string) bool {
+	if !strings.HasPrefix(strings.TrimLeft(f, " "), "[") || strings.Contains(f, "]") {
+		return false
+	}
+	if s.bracket < s.starts[i] {
+		s.bracket = len(s.text)
+		if found := strings.IndexByte(s.text[s.starts[i]:], ']'); found >= 0 {
+			s.bracket = s.starts[i] + found
+		}
+	}
+	return strings.HasPrefix(s.text[s.bracket:], "]:")
+}
+
+// disputed: the parsers may not both start a block at the fence line i.
+func (s *codeScan) disputed(i int, head, info string) bool {
+	if strings.Contains(info, "~") || s.quoted || len(head) <= s.marker {
+		return true
+	}
+	return i > 0 && s.piped[i] && s.piped[i-1] // a table's row
 }
 
 // opened is the closing line of a fence that opens on line i, false where none does. It
 // notes a fence line in doubt and a fence behind a list marker.
 func (s *codeScan) opened(i int) (int, bool) {
-	m := openRE.FindStringSubmatch(s.lines[i])
+	line := s.lines[i]
+	m := openRE.FindStringSubmatch(line)
+	s.doubt(line, m != nil)
 	if m == nil || s.noFence {
-		s.inItem = s.inItem || m == nil && inItemRE.MatchString(s.lines[i])
+		s.inItem = s.inItem || m == nil && inItemRE.MatchString(line)
+		return 0, false
+	}
+	if s.disputed(i, m[1], line[len(m[1])+len(m[2]):]) {
+		s.noFence = true
 		return 0, false
 	}
 	last, ok := s.closing(i, m[1], m[2])
-	s.noFence = !ok
+	// closing sets noFence too, where the fence ends before a disputed line
+	s.noFence = s.noFence || !ok
 	return last, ok
 }
 
+// doubt notes a line that opens a fence for the webapp alone.
+func (s *codeScan) doubt(line string, opens bool) {
+	s.noFence = s.noFence || !opens && webOpenRE.MatchString(flat(line))
+}
+
 func (s *codeScan) fence(first, last int) int {
-	end := len(s.text)
-	if last < len(s.lines) {
-		end = s.starts[last] + len(s.lines[last])
-	}
+	end := s.starts[last] + len(s.lines[last])
 	s.out = append(s.out, Range{s.starts[first], end})
 	s.tainted = false
 	return last + 1
 }
 
-// closing is the closing line of the fence that opens on line i, len(lines) for a fence at
-// line start that none closes; false where an indented fence is in doubt.
+// closing is the last line of the fence that opens on line i: its closing one, or for a
+// fence at line start the one before a line that closes it for one parser only; false where
+// the fence is in doubt, one that the webapp finds unclosed too.
 func (s *codeScan) closing(i int, head, run string) (int, bool) {
 	if head != "" {
 		return s.indented(i, head, run)
 	}
 	for j := i + 1; j < len(s.lines); j++ {
-		if indentOf(s.lines[j]) <= 3 && closes(strings.TrimLeft(s.lines[j], " \t"), run) {
+		shut, sure := closes(s.lines[j], run)
+		if !sure {
+			s.noFence = true
+			return j - 1, slices.ContainsFunc(s.lines[j:], func(line string) bool { return webCloses(line, run) })
+		}
+		if shut {
 			return j, true
 		}
 	}
-	return len(s.lines), true
+	return 0, false
 }
 
 func (s *codeScan) indented(i int, head, run string) (int, bool) {
@@ -129,6 +248,9 @@ func (s *codeScan) indented(i int, head, run string) (int, bool) {
 		return 0, false
 	}
 	for j := i + 1; j < len(s.lines); j++ {
+		if s.breaksOff(s.lines[j]) {
+			return 0, false
+		}
 		if blankLine(s.lines[j]) {
 			continue
 		}
@@ -136,11 +258,19 @@ func (s *codeScan) indented(i int, head, run string) (int, bool) {
 		if at < width {
 			return 0, false
 		}
-		if at <= width+3 && closes(strings.TrimLeft(s.lines[j], " \t"), run) {
-			return j, at == width
+		if at > width+3 {
+			continue
+		}
+		if shut, sure := closes(strings.TrimLeft(s.lines[j], " \t"), run); shut || !sure {
+			return j, shut && at == width
 		}
 	}
 	return 0, false
+}
+
+// breaksOff: the line may end an indented fence for the webapp alone.
+func (s *codeScan) breaksOff(line string) bool {
+	return strings.ContainsAny(line, webOdd) || s.marker >= 0 && definesRE.MatchString(line)
 }
 
 // inDoubt: an indented fence on line i that is not trusted whatever follows.
@@ -212,19 +342,46 @@ func blankAt(line string, i int) bool { return i >= len(line) || line[i] == ' ' 
 
 const escapable = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 
-func (s *codeScan) spans(start int, line string) {
+func (s *codeScan) spans(i int) {
+	line := s.lines[i]
+	url := false // what may start a URL, which takes a backtick, up to here
 	for j := 0; j < len(line); {
 		switch {
 		case escapes(line, j):
-			s.tainted = s.tainted || line[j+1] == '`'
+			// `\<` is no escape for the webapp
+			s.tainted = s.tainted || line[j+1] == '`' || takes(line, j+1)
+			url = url || startsURL(line[j+1])
 			j += 2
 		case line[j] == '`':
-			j = s.span(start, line, j)
+			s.tainted = s.tainted || url
+			j, url = s.span(i, j), false
 		default:
-			s.tainted = s.tainted || takesRE.MatchString(line[j:min(j+8, len(line))])
+			s.tainted = s.tainted || takes(line, j)
+			url = inWord(line[j], url)
 			j++
 		}
 	}
+}
+
+// takes: what may take a later backtick starts at j.
+func takes(line string, j int) bool { return takesRE.MatchString(line[j:min(j+8, len(line))]) }
+
+func startsURL(c byte) bool { return c == ':' || c == '/' }
+
+// inWord: whether the word that goes on with c may have started a URL; a blank ends it.
+func inWord(c byte, url bool) bool {
+	if c == ' ' || c == '\t' {
+		return false
+	}
+	return url || startsURL(c)
+}
+
+// celled: a table's row, which the webapp splits at each `|`, may hold the span of line i.
+func (s *codeScan) celled(i int, span string) bool {
+	if !strings.Contains(span, "|") {
+		return false
+	}
+	return i > 0 && s.piped[i-1] || i+1 < len(s.piped) && s.piped[i+1]
 }
 
 // escapes: the backslash at i takes the byte after it.
@@ -234,26 +391,35 @@ func escapes(text string, i int) bool {
 
 func ticks(line string, j int) int { return len(line) - j - len(strings.TrimLeft(line[j:], "`")) }
 
-// span reads the backtick run at j: a span where a run as long closes it on the line, else
-// a leftover.
-func (s *codeScan) span(start int, line string, j int) int {
+// span reads the backtick run at j of line i: a span where a run as long closes it on the
+// line, else a leftover.
+func (s *codeScan) span(i, j int) int {
+	start, line := s.starts[i], s.lines[i]
 	n := ticks(line, j)
 	if !s.tainted {
-		for k := j + n; k < len(line); {
-			if line[k] != '`' {
-				k++
-				continue
-			}
-			m := ticks(line, k)
-			if m == n {
-				s.out = append(s.out, Range{start + j, start + k + m})
-				return k + m
-			}
-			k += m
+		if end := closingRun(line, j+n, n); end > 0 && !s.celled(i, line[j:end]) {
+			s.out = append(s.out, Range{start + j, start + end})
+			return end
 		}
 	}
 	s.tainted = true
 	return j + n
+}
+
+// closingRun is where the first run of n backticks from k on ends, 0 where none stands.
+func closingRun(line string, k, n int) int {
+	for k < len(line) {
+		if line[k] != '`' {
+			k++
+			continue
+		}
+		m := ticks(line, k)
+		if m == n {
+			return k + m
+		}
+		k += m
+	}
+	return 0
 }
 
 var referenceRE = regexp.MustCompile(`^&(?:#[0-9]{1,8}|#[xX][0-9a-fA-F]{1,8}|[a-zA-Z][a-zA-Z0-9]{0,31});`)

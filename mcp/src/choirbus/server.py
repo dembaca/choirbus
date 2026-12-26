@@ -1665,6 +1665,7 @@ async def rejoin() -> bool:
         if not lease.has_left():
             return False
         lease.set_left(False)
+        ownpost.returned()
         _mark_port_left(False)
         if _nats_task is None or _nats_task.done():
             _start_nats()
@@ -2409,7 +2410,8 @@ _AT_EVERYONE = re.compile(rf"(?<!@)@++({'|'.join(_EVERYONE)})(?![A-Za-z0-9])", r
 
 
 def _joined(part: str, start: int, end: int) -> bool:
-    """The @s from start to end, written as themselves, stand right after a letter or digit."""
+    """The @s from start to end, written as themselves, stand right after a letter or digit:
+    the first is none then, a second one is."""
     before = part[start - 1] if start else ""
     return not part[start:end].strip("@") and before.isascii() and before.isalnum()
 
@@ -2424,7 +2426,9 @@ def _found(part: str, pattern: re.Pattern[str]) -> list[tuple[int, int, str]]:
         start = at[m.start()]
         end = at[m.start(1)]
         if _joined(part, start, end):
-            continue
+            if end - start == 1:
+                continue
+            start += 1  # `a@@all`: the second @ follows none, as the bridge reads it
         found.append((start, end, m.group(1)))
     return found
 

@@ -30,10 +30,10 @@
   "out": "run:\n```\nkubectl get pods -o jsonpath='{.items[?(@.name==\"x\")]}'\n@all\n```\nthen @​bob"
  },
  {
-  "why": "a fence opened and never closed holds the rest",
-  "in": "```\n@all and @bob",
-  "out": "```\n@all and @bob"
- },
+    "why": "a fence that nothing closes is none: the webapp reads it as text (#1562)",
+    "in": "```\n@all and @bob",
+    "out": "```\n@\u200ball and @\u200bbob"
+  },
  {
   "why": "a longer fence is closed by its own length",
   "in": "````\n```\n@a\n```\n@b\n````\n@c",
@@ -75,10 +75,10 @@
   "out": "```\n@a\n```\n@​b"
  },
  {
-  "why": "a fence is not closed by backticks inside a line: all of it is code",
-  "in": "```\n@a ``` x\n@channel",
-  "out": "```\n@a ``` x\n@channel"
- },
+    "why": "backticks inside a line close no fence, so nothing closes this one (#1562)",
+    "in": "```\n@a ``` x\n@channel",
+    "out": "```\n@\u200ba ``` x\n@\u200bchannel"
+  },
  {
   "why": "an indented fence with a line indented less than it is no code",
   "in": "   ```\n@a\n   ```\n@b",
@@ -198,5 +198,11 @@
   "why": "an escape or a reference splits the word, so an @ behind it is defused",
   "in": "all\\@all",
   "out": "all\\@​all"
- }
+ },
+  {"why": "a closing line with a tilde ends a fence for the webapp only (#1562)", "in": "```\nx\n```~\n@channel\n```", "out": "```\nx\n```~\n@\u200bchannel\n```"},
+  {"why": "a tilde in the info: the webapp opens no fence (#1562)", "in": "``` a~b\n@channel\n````", "out": "``` a~b\n@\u200bchannel\n````"},
+  {"why": "a mailto: URL takes the backtick (#1562)", "in": "mailto:ab`x @channel`", "out": "mailto:ab`x @\u200bchannel`"},
+  {"why": "a domain with a path takes the backtick (#1562)", "in": "example.org/`x @channel`", "out": "example.org/`x @\u200bchannel`"},
+  {"why": "an ftp: URL takes the backtick (#1562)", "in": "ftp:/a`x @channel`", "out": "ftp:/a`x @\u200bchannel`"},
+  {"why": "a second @ right after a word is a mention (#1562)", "in": "a@@all", "out": "a@@\u200ball"}
 ]

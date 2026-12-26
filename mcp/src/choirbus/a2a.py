@@ -357,12 +357,18 @@ def with_user(bus: dict[str, Any] | None, user: Mapping[str, Any]) -> dict[str, 
 # Zero-width and other format characters (Unicode Cf): the bridge writes U+200B after the @ of a mention in its
 # copies (services/bridge mirror.go defuse), so a mention check reads a text without them (visible).
 _HIDDEN = re.compile("[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
+_DEFUSED = re.compile("@" + _HIDDEN.pattern)
 
 
 def visible(text: str) -> str:
     """The text as a reader sees it, without zero-width and format characters, for the mention checks
     (unread.names_me, tasks.mentions, turnend.named): a bridge's copy names whom its original names."""
     return _HIDDEN.sub("", text) if text else text
+
+
+def defused(text: str) -> bool:
+    """An @ with such a character right after it, as the bridge writes one in its copies: no mention in Mattermost."""
+    return bool(text and _DEFUSED.search(text))
 
 
 def system(post: Post) -> bool:
