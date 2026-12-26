@@ -84,6 +84,7 @@ async def author_classes(client: ChatPort, posts: Sequence[Post], *,
     posts read from history (#438): each such post is judged on its own, by the record
     that covered its time, so one post's time never judges another post of the same
     author; a post without a time (a live post) by the live rule."""
+    await owners.settle_posts(client, posts)  # #1420: before anything is read
     trusted = await client.trusted_humans()
     agents = await client.agents({p.user_id for p in posts} - {""})
     live = await owners.foreign(client, agents)

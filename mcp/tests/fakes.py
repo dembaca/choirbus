@@ -263,6 +263,11 @@ class FakeChat:
     async def usernames(self, user_ids: set[str]) -> dict[str, str]:
         return {i: self.names[i] for i in user_ids if i in self.names}
 
+    async def bot_agents(self, user_ids: set[str]) -> dict[str, str]:
+        """`bot_records`: bot id -> the agent's NATS name, as the bridge's records give it."""
+        records = getattr(self, "bot_records", {})
+        return {i: records[i] for i in user_ids if i in records}
+
     async def username(self, user_id: str) -> str:
         """From `names`; raises KeyError for anyone else."""
         return self.names[user_id]

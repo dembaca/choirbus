@@ -5,6 +5,8 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -61,7 +63,8 @@ func TestTheClaimsReaderCommitsAgainAndMarksALostClaimUnread(t *testing.T) {
 	mustPublish(t, nc, "presence.crown.home.agent-a", `{"v":1}`)
 	claims := &Claims{}
 	watch := readWatch{t, claims}
-	r := &ClaimsReader{Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Deliver: "deliver.bridge.crown",
+	silent := newLogSeen("the consumer went silent")
+	r := &ClaimsReader{Log: slog.New(silent), Deliver: "deliver.bridge.crown",
 		Stream: "PRESENCE", Into: claims, Ready: make(chan struct{}), CaughtUp: make(chan struct{}),
 		Heartbeat: 100 * time.Millisecond, Inactive: 500 * time.Millisecond}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -82,37 +85,64 @@ func TestTheClaimsReaderCommitsAgainAndMarksALostClaimUnread(t *testing.T) {
 	// the old consumer is still there, so the new one cannot be made for a while: unread stays
 	watch.until(false, 2*time.Second, "after a claim was lost")
 	watch.until(true, 10*time.Second, "after the new consumer's replay")
-	// a half-open connection: the consumer is gone and nothing arrives, no disconnect is raised
-	// the new consumer is made at once, so the unread stretch is short: sample it closely
-	sawUnread, stopSampling := sampleUnread(claims)
-	defer stopSampling()
+	// a half-open connection: the consumer is gone and nothing arrives, no disconnect is raised.
+	// The new consumer is made at once, so the unread stretch lasts only milliseconds: wait for
+	// the reader's own word that it went silent, which lost() logs right before Unread() (that
+	// lost() marks the claims unread is TestLostMarksTheClaimsUnread's)
 	deleteClaimsConsumer(t, nc)
 	select {
-	case <-sawUnread:
+	case <-silent.seen:
 	case <-time.After(5 * time.Second):
-		t.Fatal("the claims never counted as unread after the consumer went silent")
+		t.Fatal("the reader never said the consumer went silent")
 	}
 	watch.until(true, 10*time.Second, "after the replay of the consumer made after the silence")
 	cancel()
 	<-done
 }
 
-// sampleUnread closes its first channel when claims.Read() is seen false; the stop function
-// ends the sampling (a stretch of unread of a few milliseconds is caught by sampling closely).
-func sampleUnread(claims *Claims) (<-chan struct{}, func()) {
-	saw, stop := make(chan struct{}), make(chan struct{})
-	go func() {
-		for claims.Read() {
-			select {
-			case <-stop:
-				return
-			case <-time.After(20 * time.Microsecond):
-			}
-		}
-		close(saw)
-	}()
-	return saw, func() { close(stop) }
+// TestLostMarksTheClaimsUnread: what the reader logs as lost marks the claims unread at once.
+func TestLostMarksTheClaimsUnread(t *testing.T) {
+	claims := &Claims{}
+	claims.Begin()
+	claims.Commit()
+	if !claims.Read() {
+		t.Fatal("not read after Commit")
+	}
+	silent := newLogSeen("went silent")
+	r := &ClaimsReader{Log: slog.New(silent), Into: claims}
+	r.lost("crown claims: the consumer went silent; making a new one")
+	if claims.Read() {
+		t.Fatal("still read after lost")
+	}
+	select {
+	case <-silent.seen:
+	default:
+		t.Fatal("lost logged nothing")
+	}
 }
+
+// logSeen is a slog.Handler that closes seen once a record's message holds want.
+type logSeen struct {
+	want string
+	seen chan struct{}
+	once *sync.Once
+}
+
+func newLogSeen(want string) logSeen {
+	return logSeen{want: want, seen: make(chan struct{}), once: &sync.Once{}}
+}
+
+func (h logSeen) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h logSeen) Handle(_ context.Context, r slog.Record) error {
+	if strings.Contains(r.Message, h.want) {
+		h.once.Do(func() { close(h.seen) })
+	}
+	return nil
+}
+
+func (h logSeen) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h logSeen) WithGroup(string) slog.Handler      { return h }
 
 // readWatch watches a Claims' Read() in a test.
 type readWatch struct {

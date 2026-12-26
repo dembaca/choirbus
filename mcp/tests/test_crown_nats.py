@@ -1356,6 +1356,75 @@ async def test_a_plain_post_in_the_awaited_window_wakes_the_taker_alone(w: World
     assert not lease.wakes_as_crown(NAME_ME)
 
 
+def _released_to_me(w: World, releaser: str, seq: int) -> None:
+    """`releaser` claims again behind every other claim, naming this agent (`release(to=)`)."""
+    w.fake.claims[HOME][releaser] = (seq, w.fake.server_now)
+    w.fake.handovers[HOME] = (releaser, NAME_ME, w.fake.server_now)
+
+
+@pytest.mark.parametrize("seen_leaving", [False, True], ids=["the move unseen", "seen moving to a third"])
+async def test_a_holder_the_claims_moved_takes_back_a_release_naming_it(w: World, seen_leaving: bool) -> None:
+    """#1589 (RT-6.38 step 12 (e)): the claim order moved the crown from this agent (the 23 h
+    renewal) and a later holder's release names it. Its server saw no move, or saw it to another
+    agent than the releaser: it marks its take all the same, and wears the 👑 again. Before, it
+    stayed the awaited taker, without a 👑, until the agent called take itself."""
+    await _three(w, {NAME_ME: 5, NAME_A: 8, NAME_B: 9})
+    w.fake.members.update({(HOME, NAME_ME), (HOME, NAME_A), (HOME, NAME_B)})
+    await w.tick()
+    assert lease.crown_held(NAME_ME)
+    w.fake.server_now += 600
+    for name, seq in ((NAME_B, 9), (NAME_A, 8)):
+        w.fake.claims[HOME][name] = (seq, w.fake.server_now - 100)
+    w.fake.claims[HOME][NAME_ME] = (10, w.fake.server_now - 60)  # the renewal: behind both
+    if seen_leaving:
+        w.fake.claims[HOME][NAME_B] = (7, w.fake.server_now - 100)
+        await w.tick()
+        assert not lease.crown_held(NAME_ME)
+    _released_to_me(w, NAME_A, 11)
+    view = w.view()
+    assert view is not None and view.holder == NAME_ME and view.awaited == NAME_ME
+    assert lease.wakes_as_crown(NAME_ME)  # a person's plain post reaches it meanwhile (#618)
+    await w.tick()  # the take
+    assert w.fake.flags[HOME][NAME_ME][0]
+    assert lease._nats_arm_due(NAME_ME)  # the heartbeat ticks at once: the view holds by the take
+    await w.tick()
+    assert lease.crown_held(NAME_ME)
+    assert await lease.crown_here(w.port, NAME_ME)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("how", ["released it itself", "released it, the echo late", "held it too long ago", "never held it"])
+async def test_a_release_naming_an_agent_that_gave_the_crown_up_marks_no_take(w: World, how: str,
+                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1589: only a crown the claims moved is taken back: after its own release, long after it
+    held it, or without having held it, a release naming this agent leaves the take to the agent."""
+    await _three(w, {NAME_ME: 5 if how != "never held it" else 9, NAME_A: 8, NAME_B: 7})
+    w.fake.members.update({(HOME, NAME_ME), (HOME, NAME_A), (HOME, NAME_B)})
+    await w.tick()
+    if how == "released it itself":
+        assert (await lease.command(w.port, "release")).startswith("released")  # type: ignore[arg-type]
+    if how == "released it, the echo late":  # past CLAIM_ECHO_SEC the view still names this agent
+        real_claim = w.fake.claim
+
+        async def unheard(*args: Any, **kwargs: Any) -> None:
+            return None
+        monkeypatch.setattr(w.fake, "claim", unheard)
+        assert (await lease.command(w.port, "release")).startswith("released")  # type: ignore[arg-type]
+        monkeypatch.setattr(w.fake, "claim", real_claim)
+        await w.tick()
+    if how == "held it too long ago":
+        real = time.monotonic
+        monkeypatch.setattr(time, "monotonic", lambda: real() + lease.HANDOVER_KEEP_SEC + 1)
+    w.fake.server_now += 600
+    w.fake.claims[HOME][NAME_B] = (7, w.fake.server_now - 100)
+    w.fake.claims[HOME][NAME_ME] = (10, w.fake.server_now - 60)
+    _released_to_me(w, NAME_A, 11)
+    view = w.view()
+    assert view is not None and view.awaited == NAME_ME
+    before = w.fake.claims[HOME][NAME_ME]
+    await w.tick()
+    assert not lease.crown_held(NAME_ME) and w.fake.claims[HOME][NAME_ME] == before
+
+
 _VECTORS = Path(__file__).resolve().parents[2] / "tests" / "vectors" / "crown-handover.json"
 
 

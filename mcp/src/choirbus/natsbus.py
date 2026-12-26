@@ -51,7 +51,7 @@ from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 from nats.errors import Error as NatsError
 
-from . import a2a, askhint, askstate, foreignmark, ids, refusals, secret_scan
+from . import a2a, askhint, askstate, foreignmark, ids, outage, refusals, secret_scan
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -1638,6 +1638,38 @@ def encode_claim(take: bool = False, to: str = "", since: float = 0.0) -> bytes:
     return _dumps(body).encode()
 
 
+WITHDRAWN = "withdrawn"  # a crown claim's withdrawal: this JSON text, a string, no object (RT-6.38 step 1, #1573)
+
+
+def encode_withdrawal() -> bytes:
+    """The withdrawal of a crown claim (RT-6.38 step 1, #1573): the JSON text `"withdrawn"` on the
+    claim's own subject. A reader before 0.133.0 takes no JSON object for a claim and drops it
+    (`_obj`: "body is not an object"), so there the old claim counts on until it ages out."""
+    return _dumps(WITHDRAWN).encode()
+
+
+def is_withdrawal(data: bytes) -> bool:
+    """Whether a crown subject's body is a withdrawal (RT-6.38 step 1, #1573). An empty body or any
+    other text is none: decode_claim then raises, so an empty body (a stray JetStream status reply)
+    stays an error, as the strict decoders demand (RT-6.42 step 10)."""
+    if not data or len(data) > 64:
+        return False
+    try:
+        return bool(json.loads(data.decode("utf-8")) == WITHDRAWN)
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return False
+
+
+def withdrawn_before(mark: tuple[float, int] | None, at: float, seq: int, since: float) -> bool:
+    """Whether a claim at server time `at`, stream sequence `seq`, renewing `since` (0.0: a plain
+    claim), counts for nothing after a withdrawal of the same agent seen at `mark` (server time,
+    sequence; None: none in view): it is not newer than the withdrawal, or it is a renewal of a claim
+    from before it (RT-6.38 step 1, #1573: the one rule of NatsBus, the console and the bridge)."""
+    if mark is None:
+        return False
+    return (at, seq) <= mark or 0.0 < since <= mark[0]
+
+
 def decode_claim(data: bytes) -> tuple[bool, str]:
     """(take, to) of a claim (RT-6.38 step 12). A body that is no JSON object raises; a `take`
     that is not `true` or a `to` that is no agent's name reads as absent, never as an error:
@@ -2881,6 +2913,7 @@ class NatsBus:
         self._fatal: NatsBusError | None = None
         self.login_refused = False  # NATS refused the last connect's credential (#1316)
         self.too_large = False  # the last connect's CONNECT was over the server's max_control_line (#1447)
+        self.outage = outage.Outage()  # #1419: since when this running bus has no connection
         self._wake = asyncio.Event()
         self._ready = asyncio.Event()  # cleared during a planned reconnect: sends wait for it
         self._ready.set()
@@ -2996,6 +3029,7 @@ class NatsBus:
         self._states_refused_until = 0.0  # #1295: no ask state publish before this after a refusal
         self._loop: asyncio.AbstractEventLoop | None = None  # the bus's loop, for asks_changed
         self._synced = False
+        self._synced_at = 0.0  # time.monotonic() when it last turned True (#1420)
         self._presence_read = False  # True once the stored presence stream was read (a new session says so in its hello)
         self._memberships: list[str] = []  # channels this bus announces its membership of
         self._member_task: asyncio.Task[None] | None = None
@@ -3013,6 +3047,9 @@ class NatsBus:
         # #618: the channels whose handover's taker took after it: a plain claim of that taker
         # afterwards (its own release) ends the handover, so a later take does not count it again
         self._handover_taken: set[str] = set()
+        # #1573 (RT-6.38 step 1): (channel, agent) -> (server time, stream sequence) of its crown claim's
+        # withdrawal, kept MAX_AGE_SEC, so a late claim from before it does not count again
+        self._withdrawn: dict[tuple[str, str], tuple[float, int]] = {}
         self._presence_cseq = 0  # the presence consumer's last delivery number: a lower one is a consumer made anew
         # that delivery's (delivery number, stream sequence, server time): the same again is a duplicate
         self._presence_last: tuple[int, int, float] = (0, 0, 0.0)
@@ -3193,6 +3230,7 @@ class NatsBus:
         self._wake.set()
         self._ready.set()
         self._cancel_timers()
+        self.outage.connected()
         if self._member_task is not None:
             self._member_task.cancel()
             self._tasks.append(self._member_task)
@@ -3331,6 +3369,7 @@ class NatsBus:
             self._connected = False
             self._wake.set()
         else:
+            self.outage.connected()
             self._schedule_renew()
 
     def _before_login(self) -> None:
@@ -3512,6 +3551,8 @@ class NatsBus:
                 await self._close_for_renewal()
             else:
                 await self._close_old()
+                if self._stood:
+                    self.outage.lost()
             # The server being away is retried soon; a login failure, which may need a
             # human or a restarted login service, keeps growing to 30 s (#222 review).
             server_waits = reconnect_waits()
@@ -3551,6 +3592,8 @@ class NatsBus:
         was_large = self.too_large
         self.login_refused = nats_refused(exc)
         self.too_large = control_line_exceeded(exc)
+        if self._stood:  # a start that never connected says its own reason (RT-6.10 step 8)
+            self.outage.tried(self.login_refused)
         self._end_looks("a login or a connection failed")
         if self.too_large:
             wait = _control_line_wait()
@@ -3996,6 +4039,16 @@ class NatsBus:
         await self._publish(f"{self._s.presence}.crown.{self._sendable(channel)}.{self.name}",
                             encode_claim(take, to, since))
 
+    async def withdraw(self, channel: str) -> None:
+        """Withdraw this agent's crown claim in a channel (RT-6.38 step 1, #1573): the JSON text
+        `"withdrawn"` on its claim subject. The bus forgets its own claim at once, so the claim
+        that follows is a plain one without `since` (NatsPort._renewal_since names none without a
+        claim of its own). Only tests call it: coordinator("release") does not use it yet (#807)."""
+        ch = self._sendable(channel)
+        await self._publish(f"{self._s.presence}.crown.{ch}.{self.name}", encode_withdrawal())
+        self._forget_claim(ch, self.name)
+        self._drop_handover(ch, self.name)
+
     async def member(self, channel: str) -> None:
         """Announce this agent's membership of a channel this bus asked for, on
         `<presence>.member.<channel>.<name>` (RT-6.37): once the bus is synced, again every
@@ -4332,6 +4385,15 @@ class NatsBus:
         """True once a presence delivery came with nothing pending: the stored presences
         and claims are read; False again at each (re)connect."""
         return self._synced
+
+    def _note_synced(self) -> None:
+        if not self._synced:
+            self._synced_at = time.monotonic()
+        self._synced = True
+
+    def synced_for(self) -> float | None:
+        """Seconds since `synced` turned True, None while it is not."""
+        return time.monotonic() - self._synced_at if self._synced else None
 
     def claimed(self, channel: str, agent: str) -> bool:
         """Whether the agent holds a crown claim in the channel (not its membership)."""
@@ -4908,17 +4970,56 @@ class NatsBus:
         for ch, claims in list(self._claims.items()):
             for agent in list(claims):
                 if max(self._claim_at.get((ch, agent), 0.0), self._claim_seen.get((ch, agent), 0.0)) < cut:
-                    del claims[agent]
-                    self._claim_at.pop((ch, agent), None)
-                    self._claim_seen.pop((ch, agent), None)
-                    self._claim_flags.pop((ch, agent), None)
-            if not claims:
-                del self._claims[ch]
+                    self._forget_claim(ch, agent)
+        self._prune_withdrawn(cut)
+
+    def _prune_withdrawn(self, cut: float) -> None:
+        """Forget the withdrawals older than `cut` (#1573): the stream's age, as for a claim."""
+        self._withdrawn = {k: mark for k, mark in self._withdrawn.items() if mark[0] >= cut}
+
+    def _forget_claim(self, channel: str, agent: str) -> None:
+        """Drop the agent's crown claim in the channel, its place and its flags."""
+        claims = self._claims.get(channel, {})
+        claims.pop(agent, None)
+        if not claims:
+            self._claims.pop(channel, None)
+        for keyed in (self._claim_at, self._claim_seen, self._claim_flags):
+            keyed.pop((channel, agent), None)
+
+    def _drop_handover(self, channel: str, agent: str) -> None:
+        """Forget the channel's handover when the agent gave or took it (#1573)."""
+        got = self._handovers.get(channel)
+        if got is not None and agent in got[:2]:
+            del self._handovers[channel]
+            self._handover_taken.discard(channel)
+
+    def _on_withdrawal(self, channel: str, agent: str, ack: Any) -> None:
+        """A crown claim's withdrawal (RT-6.38 step 1, #1573): the agent's claim, its place and any
+        handover it gave or took are dropped, and the withdrawal's (server time, sequence) is kept
+        MAX_AGE_SEC, so a late claim from before it, or a renewal of such a claim, counts for nothing
+        (withdrawn_before). A claim newer than the withdrawal stays."""
+        key, mark = (channel, agent), (ack.time, ack.stream_seq)
+        if mark <= self._withdrawn.get(key, (0.0, 0)):
+            return
+        claims = self._claims.get(channel, {})
+        if agent in claims and mark <= (max(self._claim_at.get(key, 0.0), self._claim_seen.get(key, 0.0)),
+                                        claims[agent]):
+            return
+        self._withdrawn[key] = mark
+        self._forget_claim(channel, agent)
+        self._drop_handover(channel, agent)
 
     def _on_claim(self, channel: str, agent: str, data: bytes, ack: Any) -> None:
         """A crown claim (RT-6.38): a renewal keeps the place it names (_on_renewal), any other
-        claim counts when it is newer than the one in view and moves behind."""
+        claim counts when it is newer than the one in view and moves behind; a withdrawal drops it
+        (_on_withdrawal), and a claim from before a withdrawal counts for nothing (#1573)."""
+        if is_withdrawal(data):
+            self._on_withdrawal(channel, agent, ack)
+            return
         take, to = decode_claim(data)
+        if withdrawn_before(self._withdrawn.get((channel, agent)), ack.time, ack.stream_seq,
+                            decode_claim_since(data)):
+            return
         if self._on_renewal(channel, agent, decode_claim_since(data), ack):
             return
         claims = self._claims.setdefault(channel, {})
@@ -5406,7 +5507,7 @@ class NatsBus:
         the view was unknown before (a reconnect, a consumer made anew), on_synced is told, so the
         posts held while it was unknown are judged again (lease.view_returned, #1401)."""
         was = self._synced
-        self._synced = True
+        self._note_synced()  # before on_synced: what it judges again gets the grace (#1420)
         self._presence_read = True
         if not was and self.on_synced is not None:
             self.on_synced()

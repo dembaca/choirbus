@@ -143,6 +143,7 @@ from . import (
     files,
     foreign_answers,
     hostsettings,
+    outage,
     identity,
     lease,
     links,
@@ -192,6 +193,8 @@ MAX_UNHEARD_DMS = 1000  # direct messages kept while no inbox listens (RT-6.36 s
 START_RETRY_SEC = 1.0  # first wait of a start that failed; doubles up to START_RETRY_MAX_SEC
 START_RETRY_MAX_SEC = 30.0
 RENEW_KEEPS_PLACE = (0, 131, 0)  # the first release that reads a renewal as keeping its place (RT-6.38 step 1)
+SENDER_WAIT_SEC = 5.0  # how long a judgement waits for a sender not read yet (#1420)
+SENDER_GRACE_SEC = 0.5  # how long after `synced` an unread sender is still waited for
 CLAIM_ECHO_SEC = 2.0  # how long a claim waits for its own copy (RT-6.38)
 ECHO_WAIT_SEC = 10.0  # how long a send waits for its own copy from the stream
 _NOTE = "a2a_"  # after the props prefix: the bus's own note, flat
@@ -210,6 +213,7 @@ _REQUEST_ID = re.compile(r"n1:[a-z0-9][a-z0-9_-]{0,63}:[0-9]{1,18}|[a-z0-9]{26}"
 _ASK_ANSWERS = "ask_answers"  # the alternatives by position as JSON text (props.ask_answers)
 _ASK_TO = "ask_to"  # the username the ask or its reminder mentions first: the one mention kept
 _MENTION_HEAD = re.compile(r"@([A-Za-z0-9._-]+)")
+MAX_SEEN_BOTS = 1000  # bot -> agent links once read from fresh records, for task rows only (bot_agents); the oldest forgotten
 BRIDGE_TTL_SEC = 300.0  # how long "CB_MM_BRIDGE_BOT is no bot account" holds before it is read again
 COPY_READ_CAP = 1000  # Mattermost's most posts in one read after a time: a read this long may be cut
 COPY_SETTLE_SEC = 5.0  # a copy younger than this is not passed by the count (a replica may lag)
@@ -510,6 +514,8 @@ class BusLike(Protocol):
 
     @property
     def synced(self) -> bool: ...
+
+    def synced_for(self) -> float | None: ...
 
     def is_member(self, channel: str, agent: str) -> bool: ...
 
@@ -928,6 +934,7 @@ class NatsPort:
         self.on_others: Callable[[dict[str, str], dict[str, str]], Awaitable[None]] | None = None
         self._came_at: dict[str, int] = {}  # guest or lobby -> server ms it last came or went: no replay before
         self._up = False  # the bus is started: once it is synced the switch can be read
+        self._sender_gave_up = float("-inf")  # #1420: when a wait for a sender last ran out
         self._ids: dict[str, str] | None = None  # channel name -> Mattermost id
         self._ids_shut: frozenset[str] = frozenset()  # the closed homes left out of _ids (RT-6.50 step 8)
         # Plan B piece 12 (RT-6.22 step 7): the guests and the lobby switched to NATS whose id the
@@ -980,6 +987,10 @@ class NatsPort:
         # RT-6.47: the bot ids a relayed DM named, so a bot-less session can show and answer it,
         # and the bot description the bridge stated, for the owner's rule
         self._relay_names: dict[str, str] = {}
+        # bot id -> NATS name, from every fresh bot record this session read (_bots2), newest last,
+        # kept after the record expires: only for the task rows' authors (bot_agents), never for
+        # rights, owners or approvals (RT-6.14 step 3, #1586)
+        self._seen_bots: dict[str, str] = {}
         self._relay_descriptions: dict[str, str] = {}
         self._relay_owners: dict[str, str] = {}  # bot id -> the owner the bridge checked (RT-6.47)
         self._relay_anchors: dict[str, str] = {}  # bot id -> the checked owner's anchor (#472)
@@ -1375,6 +1386,22 @@ class NatsPort:
                 f"lobby, so it gets in only with its home ~{self._s.home}, and access to that is missing: its owner "
                 "can add your person on the console's Homes page; the session keeps trying, without a restart")
 
+
+    def offline(self) -> str:
+        """Why a running session is not on the bus: without a connection for outage.NEUTRAL_SEC,
+        '' below that; from outage.CAUSE_SEC with refused tries and no other channel, with the two
+        likely causes, which look alike from here (#1419, RT-6.10 step 9)."""
+        state = getattr(self._live(), "outage", None)
+        sec, refused = state.read() if state is not None else (0.0, False)
+        if sec < outage.NEUTRAL_SEC:
+            return ""
+        said = f"no connection to the bus for {int(sec // 60)} min; the server keeps trying"
+        refused_long = refused and sec >= outage.CAUSE_SEC
+        if not refused_long or self.others():
+            return said
+        return (f"{said}. The login is refused, likely because either access to your home ~{self._s.home}, this "
+                "session's only channel, was removed (its owner can add your person again on the console's Homes "
+                "page), or the login service is not answering")
 
     def _home_grant(self) -> str:
         """The live bus's verdict on the own home (natsbus.HOME_*), '' for none (yet)."""
@@ -2034,7 +2061,17 @@ class NatsPort:
                 if rec is not None and rec.bot:
                     out[rec.bot] = (agent, rec)
                     break
+        self._see_bots(out)
         return out
+
+    def _see_bots(self, bots: Mapping[str, tuple[str, natsbus.BotRecord]]) -> None:
+        """Remembers each bot -> agent link of these fresh records (the newest read wins and moves
+        last), at most MAX_SEEN_BOTS, the oldest forgotten. Read by bot_agents alone."""
+        for bot, (agent, _rec) in bots.items():
+            self._seen_bots.pop(bot, None)
+            self._seen_bots[bot] = agent
+        for bot in list(self._seen_bots)[:max(0, len(self._seen_bots) - MAX_SEEN_BOTS)]:
+            del self._seen_bots[bot]
 
     def readable(self) -> bool:
         """The bus is attached, not failed, connected and has read the stored presences: what
@@ -2452,6 +2489,10 @@ class NatsPort:
         """The bridge's bot prefix for the home ("" none known), for the mention rule
         (tasks.is_agent_name, RT-6.6 step 5)."""
         return self._bot_prefix(home)
+
+    def bot_prefixes(self) -> frozenset[str]:
+        """The bot prefixes the bridge's signals named for this session's homes (RT-6.63, #1610)."""
+        return frozenset(filter(None, map(self._bot_prefix, self._homes)))
 
     def _bot_prefix(self, home: str) -> str:
         """The bridge's bot prefix for the home, from its signal (natsbus.bridge_prefix); ""
@@ -5372,6 +5413,11 @@ class NatsPort:
         out = {i: self._name2(i, bots) for i in known} | unread
         return relayed | out | {i: i for i in nats} | {i: self._person_name(i) for i in people}
 
+    async def bot_agents(self, user_ids: set[str]) -> dict[str, str]:
+        bots, _known = self._known2(set(user_ids))  # the fresh records, which _bots2 remembers
+        fresh = {i: bots[i][0] for i in user_ids if i in bots}
+        return {i: self._seen_bots[i] for i in user_ids if i in self._seen_bots} | fresh
+
     async def username(self, user_id: str) -> str:
         if user_id in self._relay_names:
             return self._relay_names[user_id]  # RT-6.47: a bot a relayed DM came from
@@ -5383,6 +5429,36 @@ class NatsPort:
         if known:
             return self._name2(user_id, bots)
         return user_id  # no Mattermost read (#479): an id in no record is named by itself
+
+    async def await_senders(self, user_ids: set[str]) -> None:
+        """RT-6.16 step 1, #1420: hold a judgement while a sender of it, or this session's own
+        attestation (it names the trusted humans), is not read and the presence stream is not
+        read through, at most SENDER_WAIT_SEC. One wait that ran out stands for SENDER_WAIT_SEC:
+        the checks that follow do not each add theirs. Only postpones; changes no verdict."""
+        end = time.monotonic() + SENDER_WAIT_SEC
+        while self._senders_unread(user_ids):
+            now = time.monotonic()
+            if now < self._sender_gave_up + SENDER_WAIT_SEC:
+                return
+            if now >= end:
+                self._sender_gave_up = now
+                log.info("nats: judging senders whose records were not read within %.0f s", SENDER_WAIT_SEC)
+                return
+            await asyncio.sleep(0.02)
+
+    def _senders_unread(self, user_ids: set[str]) -> bool:
+        """Whether waiting can still tell more of these senders. A known one (its attestation
+        and presence agree, and the own attestation is read) is never waited for. SENDER_GRACE_SEC
+        holds on after `synced`: the server has said "nothing pending" before the last record."""
+        bus = self._live()
+        if bus is None:
+            return False
+        read_for = bus.synced_for()
+        if read_for is not None and read_for >= SENDER_GRACE_SEC:
+            return False
+        if bus.attestation_of(bus.name) is None:
+            return True
+        return any(self._circle(u) is None for u in user_ids if is_nats_user(u))
 
     async def agents(self, user_ids: set[str]) -> set[str]:
         nats = {i for i in user_ids if is_nats_user(i)}
