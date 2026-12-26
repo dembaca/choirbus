@@ -1902,6 +1902,21 @@ async def test_a_persons_post_of_a_peers_circle_waits_too_and_wakes_it(
     await back
 
 
+async def test_the_listeners_look_does_not_wait_for_an_unknown_view(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.2 step 4 (#1577): /v1/wake consumes nothing and is asked again at the next poll, so its look
+    judges at once while the connection is renewed."""
+    await _holder_and_peer(w)
+    _file_crown()
+    events, items, _ = await _person_post(w, monkeypatch, "hu:bob")
+    pushed = server._PushItem({k: v for k, v in items[0].items() if k != "for_crown"})
+    pushed.event = events[0]
+    pushed[server.channel.CHANNEL_ID] = WORK
+    monkeypatch.setattr(lease, "VIEW_WAIT_SEC", 30.0)
+    w.fake.connected = w.fake.synced = False
+    assert not await asyncio.wait_for(server._push_addressed(pushed, look=True), 5)
+
+
 async def test_crown_alias_during_the_senders_renewal_names_the_holder(
         w: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.6 step 5 (#1577): @crown-<home> written while the sender's connection is renewed waits
