@@ -4545,13 +4545,14 @@ WITHDRAWN_OTHER_HINT = ("this person took their answer back: it approves nothing
 
 
 async def _note_withdrawn(uid: str, event: Any, item: dict[str, Any], trusted: Mapping[str, str]) -> None:
-    """RT-6.11 step 3 (#1660): a person took their answer back. Of a trusted human who may approve it opens
-    the ask again (takenback.reopened), with its reminders, and the note that asked for a signature goes,
-    unless the answer of another one who may approve stands. Of anyone else it changes nothing."""
+    """RT-6.11 step 3 (#1660): a person took their answer back. Of a trusted human who may approve, or when
+    their answer counted at its hand-over, it opens the ask again (takenback.reopened), with its reminders, and
+    the note that asked for a signature goes, unless the answer of another one who may approve stands. Of anyone
+    else it changes nothing."""
     ask, person = event.post.root_id, event.post.user_id
     item["withdrawn_hint"] = WITHDRAWN_OTHER_HINT
-    others = takenback.standing(uid, ask, person)
-    if not _may_approve(uid, ask, gate.TRUSTED if item["from_trusted_human"] else "", item):
+    had, others = takenback.standing(uid, ask, person)
+    if not had and not _may_approve(uid, ask, gate.TRUSTED if item["from_trusted_human"] else "", item):
         return
     others = {who: said for who, said in others.items() if who in trusted}
     stand = [said for who, said in others.items() if await _get_client().may_approve(who) is not False]

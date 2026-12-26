@@ -156,8 +156,9 @@ def test_a_counted_answer_is_kept_until_another_word_of_its_person() -> None:
                                (asks.Word("no", 16), True, [("no", 16)])]:
         takenback.counted(ME, (MM_ASK, DEMBACA), word, counts)
         assert kept() == want
-    assert takenback.standing(ME, MM_ASK, CAROL).keys() == {DEMBACA}
-    assert takenback.standing(ME, MM_ASK, DEMBACA) == {} and kept() == []
+    had, others = takenback.standing(ME, MM_ASK, CAROL)
+    assert not had and others.keys() == {DEMBACA}
+    assert takenback.standing(ME, MM_ASK, DEMBACA) == (True, {}) and kept() == []
 
 
 async def test_an_untrusted_persons_withdrawal_opens_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -176,17 +177,19 @@ async def test_an_untrusted_persons_withdrawal_opens_nothing(monkeypatch: pytest
     await p.inbox.close()
 
 
-async def test_a_person_without_an_approver_record_opens_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("counted", [True, False])
+async def test_a_person_who_may_not_approve_now_opens_the_ask_only_with_an_answer_that_counted(
+        monkeypatch: pytest.MonkeyPatch, counted: bool) -> None:
+    """RT-6.11 step 3: judged at the hand-over, never again: a counted 👍 taken back opens the ask, whatever holds
+    now; one that never counted opens nothing (here the ask is answered by hand)."""
     p, ask = await world(monkeypatch)
+    approvers(monkeypatch, p, dembaca=counted)
     await p.thumb(ask, seq=600)
     await p.reactions()
-
-    async def no(_user: str) -> bool:
-        return False
-
-    monkeypatch.setattr(p.port, "may_approve", no)
-    monkeypatch.setattr(compose.Remembered, "may_approve", lambda self, user: no(user), raising=False)
+    asks.answered(ME, ask)
+    approvers(monkeypatch, p, dembaca=False)
     await back(p, ask, 601)
     (item,) = await p.reactions()
-    assert item["withdrawn"] is True and item["not_approver"] is True and not waits(ask)
+    assert item["withdrawn"] is True and item["not_approver"] is True and waits(ask) is counted
+    assert item["withdrawn_hint"] == (server.WITHDRAWN_HINT if counted else server.WITHDRAWN_OTHER_HINT)
     await p.inbox.close()

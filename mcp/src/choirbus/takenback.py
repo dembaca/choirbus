@@ -27,13 +27,14 @@ def counted(uid: str, who: tuple[str, str], word: asks.Word, counts: bool) -> No
         _write(uid, who[0], words)
 
 
-def standing(uid: str, ask: str, taken_by: str) -> dict[str, asks.Word]:
-    """The people whose counted answer to that ask stands, once `taken_by` took theirs back, and which. Whether they
-    may still approve is the caller's to ask."""
+def standing(uid: str, ask: str, taken_by: str) -> tuple[bool, dict[str, asks.Word]]:
+    """Whether the answer `taken_by` took back had counted, and the people whose counted answer to that ask stands,
+    with it. Whether they may still approve is the caller's to ask."""
     words = asks.last_words(uid, asks.COUNTED)
-    if words.pop((ask, taken_by), None) is not None:
+    had = words.pop((ask, taken_by), None) is not None
+    if had:
         _write(uid, ask, words)
-    return {who: w for (pid, who), w in words.items() if pid == ask}
+    return had, {who: w for (pid, who), w in words.items() if pid == ask}
 
 
 def _write(uid: str, ask: str, words: dict[tuple[str, str], asks.Word]) -> None:
