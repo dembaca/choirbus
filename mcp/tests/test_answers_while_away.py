@@ -49,20 +49,20 @@ def _seqs(items: list[Item]) -> list[int]:
 
 def test_a_yes_taken_back_is_no_answer_and_the_latest_answer_counts_alone() -> None:
     asks_ = frozenset({ASK})
-    assert backlog.survivors([_r(41), _r(42, kind=UNREACTION)], asks_, 0, False) == []
-    assert _seqs(backlog.survivors([_r(41), _r(42, NO)], asks_, 0, False)) == [42]
+    assert backlog.survivors([_r(41), _r(42, kind=UNREACTION)], asks_, 0, backlog.NEVER) == []
+    assert _seqs(backlog.survivors([_r(41), _r(42, NO)], asks_, 0, backlog.NEVER)) == [42]
     console = Item(43, "dembaca", ANSWER, ASK, "no")
-    assert _seqs(backlog.survivors([_r(41), console], asks_, 0, False)) == [43]
+    assert _seqs(backlog.survivors([_r(41), console], asks_, 0, backlog.NEVER)) == [43]
     # each person's own state: another person's yes stands
-    assert _seqs(backlog.survivors([_r(41), _r(42, anchor="bob"), _r(43, kind=UNREACTION)], asks_, 0, False)) == [42]
+    assert _seqs(backlog.survivors([_r(41), _r(42, anchor="bob"), _r(43, kind=UNREACTION)], asks_, 0, backlog.NEVER)) == [42]
     # a remark and a reply stand beside the answer
     reply = Item(44, "dembaca", POST, ASK)
-    assert _seqs(backlog.survivors([_r(41, "eyes"), _r(42), reply], asks_, 0, False)) == [41, 42, 44]
+    assert _seqs(backlog.survivors([_r(41, "eyes"), _r(42), reply], asks_, 0, backlog.NEVER)) == [41, 42, 44]
 
 
 def test_a_withdrawal_of_an_answer_already_handed_on_is_told() -> None:
     """The yes at 41 was handled before the crash (the mark at 41): its withdrawal at 42 goes on, the yes not."""
-    got = backlog.survivors([_r(41), _r(42, kind=UNREACTION)], frozenset({ASK}), 41, False)
+    got = backlog.survivors([_r(41), _r(42, kind=UNREACTION)], frozenset({ASK}), 41, backlog.NEVER)
     assert _seqs(got) == [42]
 
 
@@ -132,7 +132,7 @@ def test_a_start_by_time_delivers_more_and_what_lies_before_the_start_is_no_part
 # --- the crash rule ------------------------------------------------------------------------------
 
 def _marks(path: Path, seq: int, at: float, clean: bool) -> None:
-    backlog.save_marks(path, Marks({"home": seq}, at, clean))
+    backlog.save_marks(path, Marks({"home": seq}, at, clean, {"home": seq + 1}))
 
 
 def test_the_start_is_the_older_of_the_oldest_ask_and_the_handled_position(tmp_path: Path) -> None:
@@ -142,11 +142,11 @@ def test_the_start_is_the_older_of_the_oldest_ask_and_the_handled_position(tmp_p
     _marks(path, 50, 1000.0 - 60, clean=True)
     assert Backlog(path, {"home": [ASK]}, now=1000.0).starts() == {"home": ASK - 1}
     _marks(path, 50, 1000.0 - 60, clean=True)
-    assert Backlog(path, {}, now=1000.0).starts() == {}            # a clean end, no ask: nothing read back
+    assert Backlog(path, {}, now=1000.0).starts() == {"home": 50}  # a clean end, no ask: after the mark (#1524)
     _marks(path, 50, 1000.0 - 60, clean=False)
     assert Backlog(path, {}, now=1000.0).starts() == {"home": 50}  # a fresh crash: what came after it
     _marks(path, 50, 1000.0 - backlog.CRASH_SEC - 1, clean=False)
-    assert Backlog(path, {}, now=1000.0).starts() == {}            # past the consumer's hour
+    assert Backlog(path, {}, now=1000.0).starts() == {"home": 50}  # past the consumer's hour: after the mark too
 
 
 @pytest.mark.parametrize(("ago", "clean", "others"), [
@@ -196,7 +196,7 @@ def test_an_unsigned_answer_read_back_on_a_pinned_host_approves_nothing(monkeypa
                                                                         cls: str) -> None:
     monkeypatch.setattr(ownerkeys, "overlay", lambda base, now=None: trust.State(True, (), problem="pinned"))
     asks.add("bot1", "n1:home:40", "alice", "n1:home:40", typed={"class": cls})
-    [kept] = backlog.survivors([_r(41)], frozenset({ASK}), 0, False)
+    [kept] = backlog.survivors([_r(41)], frozenset({ASK}), 0, backlog.NEVER)
     assert kept.answer
     assert server._unsigned_approval("bot1", "n1:home:40", "reaction", {"answer": "yes"})
 
@@ -362,13 +362,16 @@ async def _publish_record(rig: Rig, bus: NatsBus, cut_for: str) -> None:
     await rig.admin.flush()
 
 
-async def test_the_first_hello_carries_the_backlogs_start_lost_and_cuts(
+async def test_the_first_hello_carries_the_backlogs_start_and_cuts_and_no_lost(
         rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No `lost` in a new process's first hello (RT-6.65 step 1): the login service would make every consumer it
+    makes anew paused for 10 s, the session's own attestation too where presence is paused (#1401), and in those
+    seconds the host knows no owner and judges a stranger's request as today, ungated (RT-6.63 step 4)."""
     hellos = _spy_hellos(monkeypatch)
     ask = await _ask(rig)
     bus = await _away_bus(rig, tmp_path, ask, [])
     first = hellos[0]
-    assert first["since"]["@hu.home"] == ask - 1 and first["lost"] is True
+    assert first["since"]["@hu.home"] == ask - 1 and "lost" not in first
     assert natsbus.CUTS_ID_RE.fullmatch(first["cuts"]) and bus.backlog and first["cuts"] == bus.backlog.cuts_id
 
 
@@ -406,7 +409,7 @@ async def test_a_backlog_that_comes_before_the_channel_record_is_held_not_droppe
 
 def _delivery(seq: int, kind: str, emoji: str = YES, anchor: str = "dembaca") -> natsbus._Delivery:
     body = {"v": 1, "name": anchor, "kind": kind, "mm": "a" * 26, "emoji": emoji, "ref": ASK}
-    ack = natsbus.Ack(seq, seq, time.time(), 0)
+    ack = natsbus.Ack(seq, 1, time.time(), 0)  # a consumer's first delivery: number 1
     return natsbus._Delivery("home", "hu.home", anchor, ack, json.dumps(body).encode(), False)
 
 
@@ -458,13 +461,15 @@ async def test_the_backlog_goes_on_in_stream_order_and_nothing_overtakes_it(tmp_
 
 
 def test_a_position_of_before_a_clean_end_is_no_crash_position(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Process 1 ended clean at 100; process 2 reads nothing and crashes: process 3 reads nothing of before. A start
-    of the same process tried again (`prior`) reads no crash of its own."""
+    """Process 1 ended clean at 100; process 2 reads on from it, moves nothing and crashes: process 3 reads on from
+    100 too, but what lies past it counts as answers alone, never as today (the position is `carried`). A start of
+    the same process tried again (`prior`) reads no crash of its own."""
     path = tmp_path / "m.json"
     _marks(path, 100, 1000.0 - 5 * 86400, clean=True)
     Backlog(path, {}, now=1000.0)
-    assert backlog.load_marks(path).seq == {}
-    assert Backlog(path, {}, now=1060.0).starts() == {}
+    assert backlog.load_marks(path).seq == {"home": 100} and backlog.load_marks(path).today == {}
+    third = Backlog(path, {}, now=1060.0)
+    assert third.fresh and third.starts() == {"home": 100} and third._processed("home") == (100, backlog.NEVER)
     _marks(path, 100, 1000.0 - 5 * 86400, clean=True)
     monkeypatch.setattr(backlog, "marks_path", lambda key: path)
     monkeypatch.setattr(nats_port, "_open_ask_seqs", lambda key, now: {"home": [120]})
@@ -549,7 +554,7 @@ async def test_a_new_post_of_a_channel_judged_with_another_follows_its_empty_ver
     b.logged_in(now - backlog.SETTLE_SEC - 1)
     bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
     bus._presence_read = True
-    assert bus._backlog_holds(_delivery(45, "reaction", anchor="bob")._replace(ack=natsbus.Ack(45, 45, now - 99, 0)))
+    assert bus._backlog_holds(_delivery(45, "reaction", anchor="bob")._replace(ack=natsbus.Ack(45, 1, now - 99, 0)))
     b.cut = (b.cuts_id, frozenset())
     await bus._backlog_tick()
     assert done == [45, 61] and b.settled.is_set()
@@ -616,3 +621,29 @@ def test_a_quick_restart_hands_on_nothing_the_previous_process_handled(tmp_path:
     assert _seqs(keep) == [ASK + 5] and _seqs(dropped) == [ASK + 3, ASK + 4]
     b.finish()
     assert not b.take_answered("home", ASK, ANY)
+
+
+# --- the fourth review of #1553 -----------------------------------------------------------------------
+
+@pytest.mark.parametrize(("firsts", "whole"), [
+    ([1], True),      # the consumer's beginning came here
+    ([3], False),     # 1 and 2 went to the old connection the server still counted alive
+    ([1, 2], False),  # after a second login the consumer made anew began elsewhere
+])
+def test_a_backlog_is_whole_only_where_each_logins_consumer_begins_at_number_1(tmp_path: Path, firsts: list[int],
+                                                                              whole: bool) -> None:
+    """The first hello sends no `lost`, so the new consumer is not paused: what it delivers before the new process
+    subscribes may go to the dead socket of the old one. A first delivery past number 1 makes the backlog not
+    whole: its answers lapse, and the agent asks anew (RT-6.65 step 1)."""
+    now = time.time()
+    bus = NatsBus(NatsSettings(servers=("nats://127.0.0.1:1",), home="home"), FakeLogin(), "alice", lambda e: None)
+    bus.backlog = b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=now)
+    b.next_cuts(now)
+    for n, cseq in enumerate(firsts):
+        b.logged_in(now)
+        d = _delivery(ASK + 1 + n, "reaction")
+        assert bus._backlog_holds(d._replace(ack=natsbus.Ack(ASK + 1 + n, cseq, now - 99, 0)))
+    b.cut = (b.cuts_id, frozenset())
+    assert len(b.due(now + backlog.SETTLE_SEC, ready=True)) == 1
+    b.finish()
+    assert b.whole == whole and b.take_answered("home", ASK, ANY) == whole
