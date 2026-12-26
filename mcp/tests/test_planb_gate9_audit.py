@@ -1027,6 +1027,13 @@ async def _(a: Audit) -> None:
     ).status_code == 200
 
 
+@row("hook_permission_asked")
+async def _(a: Audit) -> None:
+    """RT-6.13 step 5 (#1680): who asks for a permission, kept in memory, no chat call."""
+    body = {"tool": "Bash", "subagent": False}
+    assert (await a.call("POST", "/v1/permission/asked", body=body)).status_code == 200
+
+
 @row("hook_denied")
 async def _(a: Audit) -> None:
     """#650 (RT-6.13 step 8): auto mode's refusals of the turn, kept in memory, no chat call."""

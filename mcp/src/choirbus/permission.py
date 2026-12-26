@@ -20,7 +20,8 @@ no counts there, a yes needs the terminal (ADR-022, step 10).
 
 Claude Code says nothing when the terminal answers first. An open dialog lets
 no turn end, so the turn's end (the Stop hook's presence idle or listening)
-closes every prompt still open, with a note in the DM.
+closes every prompt still open, with a note in the DM. A turn the person
+interrupts runs no Stop hook: their next prompt closes what it left (step 5).
 
 Each step leaves one JSON line in the relay log (`note`), so a prompt that got
 no DM can be told from one Claude Code never sent.
@@ -52,7 +53,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeVar
 from urllib.parse import unquote, urlsplit
 
-from . import a2a, asks, attach, config, owners, secret_scan, session_file, stats
+from . import a2a, asks, attach, config, owners, promptorigin, secret_scan, session_file, stats
 from .model import Answer, Mark
 
 if TYPE_CHECKING:
@@ -742,6 +743,15 @@ class Relay:
                 return
             if request_id in ("", rid) and pending.awaited_by(sender):
                 await pending.asked.wait()
+
+    def take_left(self, before: float) -> dict[str, Pending]:
+        """The prompts of the main conversation asked before the person's new prompt, now closed (RT-6.13
+        step 5): it waits at none of them any more. One in doubt stays (promptorigin.of_main)."""
+        self._expire()
+        taken = {r: p for r, p in self.pending.items() if p.at < before and promptorigin.of_main(p.tool, p.at)}
+        for rid in taken:
+            del self.pending[rid]
+        return taken
 
     def take_all(self) -> dict[str, Pending]:
         """Every open prompt, now closed: the turn ended (RT-6.13 step 5)."""
