@@ -6,7 +6,8 @@ The permission model, from the host's side:
   (`<bus>.ch.<channel>.<sender>`, `<bus>.dm.<recipient>.<sender>`,
   `<presence>.<owner>.<sender>`, `<presence>.crown.<channel>.<sender>`), never a header or
   the body. No `Nats-Msg-Id` header is ever set (the stream's message-id window is
-  the side channel of condition 1).
+  the side channel of condition 1). The one header the bus sets is `Cb-Send` on its own
+  presence, a random id of that sending which only the sending connection reads (RT-6.13 step 7).
 * The host never talks to JetStream. It reads only through the push consumers the
   login service makes for its agent (ack none), subscribed by their literal deliver
   subject `deliver.<name>.ch.<channel>`, `.hu.<channel>` (people, RT-6.42), `.dm` and
@@ -36,11 +37,12 @@ import math
 import os
 import random
 import re
+import secrets
 import ssl
 import time
 import unicodedata
 from urllib.parse import urlsplit
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -79,6 +81,12 @@ HANDOVER_SEC = 300.0
 # RT-6.36 step 7: an agent's presence is kept a day, so a sender may DM one that is offline
 # (the DM waits in the stream and the agent reads it when it returns).
 PRESENCE_KEPT_SEC = 86400.0
+CLOCK_STALE_SEC = 90.0  # RT-6.13 step 7: without an own echo for longer (wall clock) the server's time is not known
+# RT-6.13 step 7: the header of this agent's own presence, a random id of that one sending, by which the
+# connection that sent it knows its echo. Nobody else reads it. Never `Nats-Msg-Id` (see the module's head).
+SEND_HEADER = "Cb-Send"
+SENDINGS_MAX = 8  # the sendings a connection remembers until their echo comes; the oldest goes first
+ECHO_MAX_SEC = 10.0  # an echo that took longer since its sending says nothing: the clock is that far ahead at most
 OWN_ECHO_SEC = 75.0  # the echo of this agent's own presence must be younger than this (monotonic), else the view is unknown
 GAP_RECONNECT_SEC = 30.0  # at most one reconnect for a gap within this time
 # A jump in the presence consumer's delivery number (#1401, RT-6.38 step 2) reconnects as lost, at
@@ -2995,6 +3003,12 @@ class NatsBus:
                 self._last_time[key] = at
         self._server_now = 0.0  # the newest server timestamp seen: the host's "now"
         self._server_now_mono = 0.0  # the monotonic clock when it was seen (for _iat)
+        # RT-6.13 step 7: the own presences this connection sent and whose echo is not here yet: the id in
+        # their header -> the host's monotonic and wall clock just before the sending
+        self._sendings: OrderedDict[str, tuple[float, float]] = OrderedDict()
+        # ... and the last echo of one: the server's stamp, those two clocks of its sending, and the wall
+        # clock when it came; a stamp of 0.0: none on this connection
+        self._echo = (0.0, 0.0, 0.0, 0.0)
         self._last_prune = 0.0
         self._presence: dict[str, tuple[float, str]] = {}
         self._owners: dict[str, str] = {}  # agent -> owner its presence subject names (RT-6.37)
@@ -3312,6 +3326,8 @@ class NatsBus:
     async def _open(self) -> None:
         """One connection with a fresh access token, `since` and the literal subscriptions."""
         self._synced = False  # the stored presences are read again from this connection
+        self._sendings.clear()  # RT-6.13 step 7: an echo of the old connection's presence says nothing here
+        self._echo = (0.0, 0.0, 0.0, 0.0)
         self._own_echo = time.monotonic()  # a new connection gets the window to see its own presence
         self._own_echo_wall = time.time()
         self._open_wall = self._own_echo_wall  # a person's event older than this is late (#1363)
@@ -3368,7 +3384,8 @@ class NatsBus:
             # outage is sent by it; a change after it is asked for anew
             self._presence_soon.clear()
             self._open_presences += 1
-            await nc.publish(self._presence_subject, self._presence_body("online", approvals))
+            await nc.publish(self._presence_subject, self._presence_body("online", approvals),
+                             headers=self._sending())
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if self._presence_subject in self._denied:
                 # A host and a login service of different releases (RT-6.37): the presence
@@ -3744,7 +3761,8 @@ class NatsBus:
             sent = soon and opened != self._open_presences
             if not sent and nc is not None and self._connected:
                 try:
-                    await nc.publish(self._presence_subject, self._presence_body("online", approvals))
+                    await nc.publish(self._presence_subject, self._presence_body("online", approvals),
+                                     headers=self._sending())
                     sent = True
                 except Exception as exc:
                     log.warning("nats bus: heartbeat: %s", type(exc).__name__)
@@ -4594,6 +4612,55 @@ class NatsBus:
     def server_now(self) -> float:
         """The newest server timestamp this host has seen: its "now" for every age."""
         return self._server_now
+
+    def server_clock(self) -> float:
+        """The server's time now, for telling whether a message is newer than this moment (RT-6.13 step 7);
+        0.0 when it is not known. `server_now` alone is no such time: it is also the stamp of a message
+        delivered again after a start or a new connection, and it stands still while nothing comes.
+
+        It is the stamp on the last echo of a presence this connection sent (`_sending`, `_note_echo`) plus
+        what the host's clocks say has passed since that sending, unrounded: the larger of the monotonic
+        span, which stands still while the machine sleeps, and the wall clock's (as `own_echo_proof_age`
+        does). The server stamps a message after it was sent, so this is never behind the server: it is
+        ahead by what the presence took to get there (ECHO_MAX_SEC at most), which makes an answer older,
+        never newer. It is
+        never behind a stamp the bus has seen either, so nothing delivered before is newer.
+
+        Not known: no such echo on this connection yet, more than CLOCK_STALE_SEC by the wall clock since
+        the last one came, or a wall clock set back since."""
+        stamp, mono, wall, came = self._echo
+        now = time.time()
+        if not stamp or now < came or now - came > CLOCK_STALE_SEC:
+            return 0.0
+        return max(self._server_now, stamp + max(time.monotonic() - mono, now - wall))
+
+    def _sending(self) -> dict[str, str]:
+        """The header for an own presence that goes out now, and the host's clocks of this moment kept
+        under its id. At most SENDINGS_MAX wait for their echo."""
+        sent = secrets.token_hex(8)
+        self._sendings[sent] = (time.monotonic(), time.time())
+        while len(self._sendings) > SENDINGS_MAX:
+            self._sendings.popitem(last=False)
+        return {SEND_HEADER: sent}
+
+    def _note_echo(self, msg: Any, ack: Ack) -> None:
+        """A delivery of the presence consumer: the echo of a presence this connection sent, when it lies
+        on the agent's own subject and its header names a sending that still waits. The id is used up
+        then. Stored or live, it was stamped after that sending. Any other delivery (another agent's, one
+        without the header, an id of an older connection or one already used) says nothing of the clock,
+        and neither does an echo that took more than ECHO_MAX_SEC."""
+        sent = (getattr(msg, "headers", None) or {}).get(SEND_HEADER)
+        if not isinstance(sent, str) or msg.subject != self._presence_subject:
+            return
+        clocks = self._sendings.pop(sent, None)
+        if clocks is None:
+            return
+        came = time.time()
+        # One that took long may have waited in the send buffer (a line that hung, a machine that slept) and
+        # was stamped late; so may the wall clock have jumped. The time since the sending on top of that
+        # stamp would put the clock ahead by the whole wait, and no answer would be newer for that long.
+        if max(time.monotonic() - clocks[0], came - clocks[1]) <= ECHO_MAX_SEC:
+            self._echo = (ack.time, clocks[0], clocks[1], came)
 
     def _on_member(self, channel: str, agent: str, data: bytes, ack: Any) -> None:
         """`<presence>.member.<channel>.<agent>`: the agent's membership claim, newest counts."""
@@ -5467,6 +5534,7 @@ class NatsBus:
             return
         self._see(ack.time)
         self._presence_order(ack)
+        self._note_echo(msg, ack)
         if ack.pending == 0:
             self._replay_read()
         t = msg.subject.split(".")

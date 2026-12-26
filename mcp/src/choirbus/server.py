@@ -16,9 +16,10 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -45,11 +46,11 @@ from .buserror import BusError, BusRuntimeError
 from .compose import BusClient
 from .homes import guest_ids
 from .ids import NATS_POST, InvalidId, dm_seq, mm_id, mm_name, post_id_arg
-from .model import Answer, Mark, Post, Refused
+from .model import Answer, Mark, Post, Reaction, Refused
 from .nats_port import NatsPort, NatsPortError
 from .natsbus import NatsBusError
 from .port import ChatPort
-from . import jointool, sandbox, secret_scan
+from . import jointool, mdcode, sandbox, secret_scan
 from .sandbox import corral_sandbox, sandbox_refusal
 from .websocket_inbox import FYI_EVENTS, OWN_EVENTS, WebSocketInbox, channel_type
 
@@ -2421,33 +2422,74 @@ def _questions(text: str) -> int:
 
 
 # A mention as Mattermost reads it: after anything but a letter or digit,
-# so also in italics (_@name_); @@ and a backtick open none.
-_MENTION_RE = re.compile(r"(?<![A-Za-z0-9@`])@([a-z0-9][a-z0-9._-]*[a-z0-9]|[a-z0-9])", re.I)
-_EVERYONE = ("channel", "all", "here")
+# so also in italics (_@name_); @@ opens none.
+_MENTION_RE = re.compile(r"(?<![A-Za-z0-9@])@([a-z0-9][a-z0-9._-]*[a-z0-9]|[a-z0-9])", re.I)
 # Mattermost strips a trailing . - : _ until a keyword matches: @all_x notifies all.
-_EVERYONE_RE = re.compile(rf"(?<![A-Za-z0-9`])@+({'|'.join(_EVERYONE)})(?![A-Za-z0-9])", re.I)
-# A code span, which Mattermost takes no mention from (RT-6.11).
-_CODE_SPAN = re.compile(r"```.*?```|``.+?``|`[^`]+`", re.S)
+_EVERYONE = ("channel", "all", "here")
 
 
 def _prose_parts(text: str) -> list[tuple[bool, str]]:
     """Text as (code, part) in order, the parts joined giving it back: code is
-    a fenced block or a code span, left as written (RT-6.11 step 1)."""
+    what is code beyond doubt, left as written (RT-6.11 step 13, #1562)."""
     parts: list[tuple[bool, str]] = []
-    for code, part in _fenced(text):
-        if code:
-            parts.append((True, part))
-            continue
-        at = 0
-        for m in _CODE_SPAN.finditer(part):
-            parts += [(False, part[at:m.start()]), (True, m.group(0))]
-            at = m.end()
-        parts.append((False, part[at:]))
+    at = 0
+    for start, end in mdcode.code_ranges(text):
+        parts += [(False, text[at:start]), (True, text[start:end])]
+        at = end
+    parts.append((False, text[at:]))
     return parts
 
 
 def _in_prose(text: str, change: Callable[[str], str]) -> str:
     return "".join(p if code else change(p) for code, p in _prose_parts(text))
+
+
+# What the guard looks for in the prose as Mattermost reads it (`mdcode.seen`).
+# A run of @ is taken whole, from its first: from each @ of a long run would take minutes.
+_AT_NAME = re.compile(r"(?<!@)@++([a-z0-9][a-z0-9._-]*[a-z0-9]|[a-z0-9])", re.I)
+_AT_EVERYONE = re.compile(rf"(?<!@)@++({'|'.join(_EVERYONE)})(?![A-Za-z0-9])", re.I)
+
+
+def _joined(part: str, start: int, end: int) -> bool:
+    """The @s from start to end, written as themselves, stand right after a letter or digit:
+    the first is none then, a second one is."""
+    before = part[start - 1] if start else ""
+    return not part[start:end].strip("@") and before.isascii() and before.isalnum()
+
+
+def _found(part: str, pattern: re.Pattern[str]) -> list[tuple[int, int, str]]:
+    """Where the @ of each mention stands in `part`, and the name. An @ right after a letter
+    or digit is none (`a@b.example`), unless a backslash or a reference spells it: that
+    splits the word Mattermost reads."""
+    read, at = mdcode.seen(part)
+    found = []
+    for m in pattern.finditer(read):
+        start = at[m.start()]
+        end = at[m.start(1)]
+        if _joined(part, start, end):
+            if end - start == 1:
+                continue
+            start += 1  # `a@@all`: the second @ follows none, as the bridge reads it
+        found.append((start, end, m.group(1)))
+    return found
+
+
+def _mentions(text: str, pattern: re.Pattern[str]) -> set[str]:
+    """The names `pattern` finds in the prose, references and escapes read."""
+    return {name for code, p in _prose_parts(text) if not code for _, _, name in _found(p, pattern)}
+
+
+def _plain(text: str, pattern: re.Pattern[str], take: Callable[[str], bool]) -> str:
+    """The text without the @ of each mention of `pattern` whose name `take`s; the rest as
+    written."""
+    def change(part: str) -> str:
+        out, done = [], 0
+        for start, end, name in _found(part, pattern):
+            if take(name):
+                out.append(part[done:start])
+                done = end
+        return "".join(out) + part[done:]
+    return _in_prose(mdcode.spaced(text), change)
 
 
 def _name_and_prefixes(name: str) -> list[str]:
@@ -2463,9 +2505,8 @@ def _unbroadcast(text: str) -> tuple[str, list[str]]:
     Mattermost would notify every human in the channel; agents wake each other
     with to="all", which needs no @ in the text.
     """
-    found = sorted({m.group(1).lower() for code, p in _prose_parts(text) if not code
-                    for m in _EVERYONE_RE.finditer(p)})
-    return _in_prose(text, lambda p: _EVERYONE_RE.sub(lambda m: m.group(1), p)), found
+    found = sorted({n.lower() for n in _mentions(text, _AT_EVERYONE)})
+    return _plain(text, _AT_EVERYONE, lambda n: True), found
 
 
 async def _unmention(client: ChatPort, text: str) -> tuple[str, list[str]]:
@@ -2480,8 +2521,7 @@ async def _unmention(client: ChatPort, text: str) -> tuple[str, list[str]]:
     unchanged.
     """
     text, everyone = _unbroadcast(text)
-    names = {m.group(1) for code, p in _prose_parts(text) if not code
-             for m in _MENTION_RE.finditer(p)}
+    names = _mentions(text, _AT_NAME)
     if not names:
         return text, everyone
     try:
@@ -2494,8 +2534,7 @@ async def _unmention(client: ChatPort, text: str) -> tuple[str, list[str]]:
     person = {n: p for n, p in person.items() if p}
     if not person:
         return text, everyone
-    out = _in_prose(text, lambda p: _MENTION_RE.sub(
-        lambda m: m.group(1) if m.group(1) in person else m.group(0), p))
+    out = _plain(text, _AT_NAME, lambda n: n in person)
     return out, sorted(set(person.values())) + everyone
 
 
@@ -4375,7 +4414,8 @@ async def get_thread(post_id: str, raw: bool = False) -> str:
         whole = data.json()
         return _out("get_thread", whole | {"posts": foreignview.shown_raw(whole["posts"], held)})
     posts = foreignview.blanked(data.posts, held)
-    return _out("get_thread", {"root_id": data.root_id, "posts": await slim.posts(client, posts)})
+    shown = await slim.posts(client, posts, judge=_card_judge(client))
+    return _out("get_thread", {"root_id": data.root_id, "posts": shown})
 
 
 @tool()
@@ -4424,7 +4464,7 @@ async def list_recent(
     uid = await _my_id(client)  # RT-6.63 step 5: a stranger's post the setting holds shows only who sent it
     held = await foreignview.hidden(client, posts, uid)
     items = (foreignview.shown_raw([p.json() for p in posts], held) if raw else await slim.posts(
-        client, foreignview.blanked(posts, held), drop_system=True))
+        client, foreignview.blanked(posts, held), drop_system=True, judge=_card_judge(client)))
     if getattr(client, "partial_read", False) is True:  # RT-6.2 step 1: the read ran out of time
         items = [*items, {"kind": "partial", "text": "the bridge answered too slowly: these are the "
                           "posts of the narrower window only; ask again or use get_thread"}]
@@ -4557,7 +4597,7 @@ def _note_heard(events: list[Any], items: list[dict[str, Any]], *, pushed: bool 
                      **({"pushed": 1} if pushed else {}))
 
 
-def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any]) -> bool:
+def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any], *, card: bool = False) -> bool:
     """Whether a trusted human's unsigned answer, a reply or a reaction (a console answer v1 is
     one too), is one that approves nothing: the host pins (ADR-024, RT-6.52), or it did when an ask
     of the thread went out (#1397), and the thread holds an open ask for an approval. A plain
@@ -4576,6 +4616,8 @@ def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any]) -> 
                                or (item.get("answer") == "no" and (not item.get("chosen")
                                                                    or asks.go_no_go(uid, root)))):
         return False  # a remark, or a plain 👎 (on a two-answer ask 👎 picks the second answer: signed)
+    if card:  # #1596: a read judges also an ask that is closed since
+        return asks.approval_or_gone(uid, root)
     return asks.approval_open(uid, root, thread=thread)
 
 
@@ -4597,37 +4639,86 @@ def _may_approve(uid: str, root: str, cls: str, item: dict[str, Any]) -> bool:
 
 
 def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any],
-                   verdict: waiver.Verdict = waiver.NO_WAIVER) -> None:
+                   verdict: waiver.Verdict = waiver.NO_WAIVER, *, card: bool = False) -> None:
     """RT-6.52: on a pinned host a trusted human's answer that is not signed approves nothing
     (ADR-022 point 5): marked `not_approver` and `unsigned`, with `unsigned_hint` saying where a
     signed answer comes from (#1153); the ask stays waiting as for any not_approver (RT-6.42 step 9).
     With the pin gone since the ask went out (#1397) it is no `unsigned`, which tells the agent to keep the
     ask open for a signature: nothing here could check one, so the hint says to ask anew. `verdict`: the
     better hint for an ask that went out needing no signature (RT-6.11 step 12), and no note to sign
-    where none is missing."""
-    if _may_approve(uid, root, cls, item) and _unsigned_approval(uid, root, kind, item):
+    where none is missing. `card`: the judgement of an answer a read shows (_card_marks), which writes
+    no note."""
+    if _may_approve(uid, root, cls, item) and _unsigned_approval(uid, root, kind, item, card=card):
         item["not_approver"] = True
         if not trust.pinned():
             item["unsigned_hint"] = WAS_PINNED_HINT
             return
         item["unsigned"] = True
         item["unsigned_hint"] = verdict.hint or UNSIGNED_HINT
-        if verdict.sign:
+        if verdict.sign and not card:
             askhint.BOOK.add(root, str(item.get("emoji") or ""))  # #1265: a note for people, never a go
 
 
-async def _judge_unsigned(uid: str, root: str, cls: str, event: Any, item: dict[str, Any]) -> None:
+async def _judge_unsigned(uid: str, root: str, cls: str, event: Any, item: dict[str, Any], *,
+                          card: bool = False) -> None:
     """RT-6.52, RT-6.11 step 12: an unsigned answer that approves nothing is marked so (_mark_unsigned),
     unless the owner's signed setting says it is enough (waiver.at_answer): then `signature_waived` names
     the approval class, the level and the setting's number, and the item is never `signed`. The mark says
     that no signature is needed, not that the answer is a yes: a reply may say no in words."""
-    if not _may_approve(uid, root, cls, item) or not _unsigned_approval(uid, root, event.kind, item):
+    if not _may_approve(uid, root, cls, item) or not _unsigned_approval(uid, root, event.kind, item, card=card):
         return
     got = await waiver.at_answer(uid, waiver.Answer(root, event.post.user_id, event.kind, item))
     if got.waiver is not None:
         item["signature_waived"] = str(got.waiver)
         return
-    _mark_unsigned(uid, root, cls, event.kind, item, got)
+    _mark_unsigned(uid, root, cls, event.kind, item, got, card=card)
+
+
+# #1596: an answer this process cannot judge again, most often after a restart: not unsigned, and no approval.
+NOT_VERIFIED_HINT = ("this answer was not checked again here (a restart forgets it), so it is not an approval: unless "
+                     "you acted on it before, ask the person to answer again or to give the go at your terminal")
+
+
+def _not_verified() -> dict[str, Any]:
+    return {"not_verified": True, "not_verified_hint": NOT_VERIFIED_HINT}
+
+
+def _card_judge(client: ChatPort) -> Callable[[Post, Reaction, Mapping[str, Any]], Awaitable[dict[str, Any]]]:
+    """#1596 (RT-6.11): what `get_thread` and `list_recent` say on the card of an own ask's answer."""
+    async def judge(post: Post, reaction: Reaction, facts: Mapping[str, Any]) -> dict[str, Any]:
+        if "answer" not in facts:
+            return {}  # the card was edited after the reaction: no verdict is shown
+        try:
+            return await _card_marks(client, post, reaction, facts)
+        except Exception as exc:  # noqa: BLE001 — in doubt it says so rather than nothing
+            log.info("the answer on the card of %s was not judged: %s", post.id, exc)
+            return _not_verified() if trust.pinned() else {}
+    return judge
+
+
+async def _card_marks(client: ChatPort, post: Post, reaction: Reaction,
+                      facts: Mapping[str, Any]) -> dict[str, Any]:
+    """The marks the event of this answer would carry, by the same judgement (_judge_unsigned).
+    `signed` is what this process checked: where it cannot say (signed_answer None) and the answer
+    would count only signed, the card says `not_verified`, never `unsigned`."""
+    uid = (await identity.self_me(client)).id
+    emoji = reaction.emoji_name
+    answer = asks.answer_of(emoji)
+    if post.user_id != uid or facts.get("answer_not_approver"):
+        return {}  # another's ask: no event of mine is judged; a non-approver's is marked already
+    if answer == "no" and asks.go_no_go_of(facts.get("answers", [])):
+        return {}  # a refusal needs no signature, also on an ask closed since
+    port = compose.nats_port_of(client)
+    item: dict[str, Any] = {"answer": answer, "choice": asks.choice_of(emoji), "chosen": facts.get("chosen"),
+                            "emoji": emoji, "expired": facts.get("expired")}
+    signed = None if port is None else port.signed_answer(post.id, reaction.user_id, emoji)
+    if signed:
+        item["signed"] = True
+    event = SimpleNamespace(kind="reaction", post=SimpleNamespace(user_id=reaction.user_id))
+    await _judge_unsigned(uid, post.id, gate.TRUSTED, event, item, card=True)
+    marks = {"unsigned": "unsigned", "not_approver": "answer_not_approver"}  # as slim names them
+    got: dict[str, Any] = {name: True for key, name in marks.items() if item.get(key)}
+    return _not_verified() if got and signed is None else got
 
 
 def _human_task(event: Any, item: dict[str, Any]) -> bool:
@@ -5376,7 +5467,7 @@ async def _permission_over_nats(port: Any, params: dict[str, Any], rid: str, too
         _, offer = promptoffer.request(port.permission_body(rid, anchor, name, text), offer)
     stats.record("post", chars=len(text), w="other")
     # #1397: kept with the prompt, so a pin that goes away never makes an unsigned yes to it count
-    pending = _relay.add(rid, tool, to=anchor, name=name, offer=offer,
+    pending = _relay.add(rid, tool, to=anchor, name=name, offer=offer, since=port.permission_now(),
                          pinned=pinned or (offer is not None and offer.allow != promptoffer.PLAIN))
     await _ask_bridge(port, rid, pending, text)
     permission.note("dm posted", rid, tool, "over the bridge")
@@ -5410,6 +5501,7 @@ async def _prompt_request(port: Any, rid: str, pending: permission.Pending, text
     try:
         pending.post_id = await port.permission_prompt(rid, pending.to, pending.name, text, pending.offer,
                                                        written=pending.went_out)
+        pending.named = port.permission_now()  # RT-6.13 step 7: no message of its own before this is an answer
     except Exception as exc:  # noqa: BLE001 — the caller raises it again
         return exc
     finally:
@@ -5464,6 +5556,24 @@ async def _tell_unsigned_yes(port: Any, rid: str, pending: permission.Pending) -
 
 
 UNSIGNED_VERDICT = "an unsigned verdict approves nothing on a host that pins keys (RT-6.52)"
+OLDER_VERDICT = "older than the prompt"
+UNTIMED_PROMPT = "the prompt's time is not known"
+UNPOSTED_PROMPT = "the prompt's post is not known"
+# RT-6.13 step 7: the line for a yes of the person asked that did not count for one of these reasons
+_YES_LINES = {OLDER_VERDICT: permission.older_yes, UNTIMED_PROMPT: permission.untimed_yes,
+              UNPOSTED_PROMPT: permission.unposted_yes}
+
+
+async def _tell_refused_yes(port: Any, rid: str, pending: permission.Pending, refused: str) -> None:
+    """Says once per prompt and reason why a yes did not count; the prompt stays open (RT-6.13 steps 7
+    and 10). A line that failed is forgotten, so a later yes tries again. Nothing is said about a prompt
+    whose request is still out: the bridge may not have it."""
+    if refused == UNSIGNED_VERDICT:
+        await _tell_unsigned_yes(port, rid, pending)
+    elif refused in _YES_LINES and refused not in pending.said and pending.asked.is_set():
+        pending.said.add(refused)
+        if not await _permission_line(port, rid, _YES_LINES[refused](rid), close=False):
+            pending.said.discard(refused)
 
 
 def _meant(emoji: str | None) -> str | None:
@@ -5473,15 +5583,22 @@ def _meant(emoji: str | None) -> str | None:
 
 async def _post_known(anchor: str, message: natsbus.PersonMessage) -> None:
     """Waits for the bridge's word which prompt a post is, when an answer to a prompt hangs on that post
-    and the request for one to this very person is out (RT-6.13 step 11). The home's other messages come
-    behind it, so a remark, a message of its own and anyone else's wait for nothing."""
+    and the request for one to this very person is out (RT-6.13 step 11). A `yes <id>` as a message of
+    its own waits the same way for the request of the prompt with that id. It does not count then, being
+    older than the bridge's answer (step 7); it waits so that the line about it lands under the prompt's
+    post. The home's other messages come behind it, so a remark, a no as a message of its own and anyone
+    else's wait for nothing."""
     if message.kind == "reaction":
         if _meant(message.emoji):
             await _relay.settled(message.mm, anchor)
         return
     named = permission.parse(message.text)
-    if message.mm_root is not None and named is not None:
+    if named is None:
+        return
+    if message.mm_root is not None:
         await _relay.settled(message.mm_root, anchor, named[1])
+    elif named[0] == "allow":
+        await _relay.settled("", anchor, named[1])
 
 
 def _verdict_of(message: natsbus.PersonMessage) -> tuple[str, str] | None:
@@ -5502,27 +5619,52 @@ def _verdict_of(message: natsbus.PersonMessage) -> tuple[str, str] | None:
     return parsed
 
 
-def _verdict_refused(port: Any, anchor: str, message: natsbus.PersonMessage, behavior: str,
+def _verdict_refused(port: Any, anchor: str, answer: tuple[natsbus.PersonMessage, float], behavior: str,
                      pending: permission.Pending) -> str:
-    """Why this verdict on an open prompt does not count, "" when it does (RT-6.13 steps 7 and 10).
-    Only a deny goes without `permission_approves`: a refusal needs no signature (ADR-022 point 2). A
-    prompt that went out while the host pinned takes no unsigned yes after the pin is gone either (#1397)."""
+    """Why this verdict on an open prompt does not count, "" when it does (RT-6.13 steps 7 and 10);
+    `answer` is the message and the server's time of it. Only a deny goes without `permission_approves`:
+    a refusal needs no signature (ADR-022 point 2). A prompt that went out while the host pinned takes no
+    unsigned yes after the pin is gone either (#1397)."""
+    message, at = answer
     if anchor != pending.to:
         return "not the responsible human"
     if _elsewhere(message, behavior, pending):
         return "not under the prompt"
     if not port.permission_refuses(anchor):
         return "not a trusted approver"
+    if not_for_it := _not_for_this_prompt(answer, behavior, pending):
+        return not_for_it
     if behavior == "deny":
         return ""
     return "" if _unsigned_yes_counts(port, anchor, pending) else UNSIGNED_VERDICT
 
 
+def _not_for_this_prompt(answer: tuple[natsbus.PersonMessage, float], behavior: str,
+                         pending: permission.Pending) -> str:
+    """Why an answer (the message and the server's time of it) is none to this prompt, "" when it may be
+    (RT-6.13 step 7). A verdict counts only for a prompt that was asked before it: Claude Code's ids come
+    again, so the id alone says not which prompt was meant. Both times are the NATS server's. The prompt's
+    is the one of its add; for a yes as a message of its own, which names the id alone, the one of the
+    bridge's answer that names the post, since the person saw no DM before. Where that time is not known,
+    or the post is not, a yes does not count; a no still denies."""
+    message, at = answer
+    asked = pending.since
+    if behavior == "allow" and message.kind == "post" and message.mm_root is None:
+        if not pending.post_id:
+            return UNPOSTED_PROMPT
+        asked = pending.named
+    if asked and not at > asked:
+        return OLDER_VERDICT
+    return "" if asked or behavior == "deny" else UNTIMED_PROMPT
+
+
 def _elsewhere(message: natsbus.PersonMessage, behavior: str, pending: permission.Pending) -> bool:
     """Whether an answer hangs on another post than the prompt's. A reply counts in the prompt's own
-    thread only. A top-level `yes <id>` names the id alone: one bridge serves the home, and it carries
-    such a post only from the DM of that very prompt (RT-6.13 step 7). When the bridge's answer was lost
-    nobody knows the prompt's post: a reply that denies counts by its id then, one that allows does not."""
+    thread only. A top-level `yes <id>` or `no <id>` names the id alone: one bridge serves the home, and
+    it carries such a post only from the DM of that very prompt (RT-6.13 step 7); whether it is newer than
+    the prompt, and for a yes than the bridge's word on its post, `_not_for_this_prompt` says. When the
+    bridge's answer was lost nobody knows the prompt's post: a reply that denies counts by its id then,
+    one that allows does not."""
     under = message.mm if message.kind == "reaction" else message.mm_root
     if under is None or (behavior == "deny" and not pending.post_id):
         return False
@@ -5534,12 +5676,12 @@ def _unsigned_yes_counts(port: Any, anchor: str, pending: permission.Pending) ->
     return not pending.pinned and bool(port.permission_approves(anchor))
 
 
-async def _permission_answer(anchor: str, message: natsbus.PersonMessage) -> None:
-    """A person's direct message the bridge carried (plan B piece 10, RT-6.13 step 7): a verdict
-    only from the very person the prompt went to, one of this session's attested trusted
-    anchors who approves (RT-6.42 step 9), within the prompt's 24 h; on a host that pins keys a
-    refusal alone (step 10). Anything else approves nothing and reaches no agent. Never a
-    Mattermost call."""
+async def _permission_answer(anchor: str, message: natsbus.PersonMessage, at: float) -> None:
+    """A person's direct message the bridge carried (plan B piece 10, RT-6.13 step 7), with the bus
+    server's time of it: a verdict only from the very person the prompt went to, one of this session's
+    attested trusted anchors who approves (RT-6.42 step 9), within the prompt's 24 h and newer than
+    the prompt; on a host that pins keys a refusal alone (step 10). Anything else approves nothing and
+    reaches no agent. Never a Mattermost call."""
     port = compose.nats_port_of(_get_client())
     if port is None:
         return
@@ -5555,11 +5697,11 @@ async def _permission_answer(anchor: str, message: natsbus.PersonMessage) -> Non
                                           "or more than 24 h old.",
                                outcome=permission.LAPSED if rid in _relay.lapsed else "")
         return
-    refused = _verdict_refused(port, anchor, message, behavior, pending)
+    refused = _verdict_refused(port, anchor, (message, at), behavior, pending)
     if refused:
         permission.note("verdict refused", rid, pending.tool, refused)
-        if refused == UNSIGNED_VERDICT:  # the right person: say why, the prompt stays open
-            await _tell_unsigned_yes(port, rid, pending)
+        if behavior == "allow":  # where the right person's yes did not count: say why, the prompt stays open
+            await _tell_refused_yes(port, rid, pending, refused)
         return
     await _permission_sent(port, rid, pending, behavior)
 

@@ -137,14 +137,14 @@ func signedCopyAnswer(t *testing.T, console string, extra map[string]any) any {
 
 func TestASignedOnlyAsksCardOffersOnlyTheRefusalAndTheConsole(t *testing.T) {
 	got := signedCopyAnswer(t, "https://console.example", nil)
-	if want := "👎 = no-go · yes: sign on the console, link above"; got != want {
+	if want := "👎 = no-go · yes: [sign on the console](https://console.example/?agent=agent-a&ask=n1%3Ahome%3A7&view=asks)"; got != want {
 		t.Fatalf("Answer %q, want %q", got, want)
 	}
 }
 
 func TestASignedOnlyAskWithOwnAnswersPointsOnlyToTheConsole(t *testing.T) {
 	got := signedCopyAnswer(t, "https://console.example", map[string]any{"x_ask_answers": `["merge now","wait"]`})
-	if want := "sign on the console, link above"; got != want {
+	if want := "[sign on the console](https://console.example/?agent=agent-a&ask=n1%3Ahome%3A7&view=asks)"; got != want {
 		t.Fatalf("Answer %q, want %q", got, want)
 	}
 }

@@ -510,7 +510,7 @@ const CARD_PARTS = [["Context", "context"], ["Recommendation", "recommendation"]
  * recommendation and where are the ask's Markdown, rendered inert (#519,
  * markdown.tsx); the decision's wording, which an approval counts for, is plain
  * text exactly as written, white space and line breaks kept, a fenced block in it set
- * in a monospaced box (Decision.tsx).Long texts wrap,
+ * in a monospaced box (Decision.tsx). Long texts wrap,
  * never cut. The box's buttons send where the console may answer (AnswerHere); while
  * the server refused an answer as `login_stale`, "Log in again" stands in their place
  * (LoginAgain).
