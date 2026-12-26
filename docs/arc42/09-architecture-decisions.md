@@ -3973,7 +3973,8 @@ host asked.
       could still ask for the Keycloak password.
     - A prompt that is gone, never was, or belongs to another person gives one and the same sentence: "No open prompt
       with this id for you. It may be answered or expired; look at the terminal." A prompt closed in the last 30
-      minutes shows its outcome, to its owner only.
+      minutes shows its outcome, to its owner only. *Changed (0.133.0, #1520):* while the console does not read the
+      bus for this login it says that, not this sentence ([RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 15).
     - Answered or expired: the line under the prompt in the DM stays as today.
     - *Settled:* the bridge adds its line after the link guard and the defused mentions, so its own link stays whole. The line under an unsigned yes says
       for `signed`: "Allow it at the terminal, or on the console's Asks page": it holds without a link too.
@@ -4672,7 +4673,8 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      publish trust objects, from a fresh login, gets a credential that publishes
      exactly their own trust subjects, subscribes to nothing (a core publish, no
      acknowledgement), has no person record and no consumers, carries a tag of
-     its own and ends with the login window (a minute: one send). The checks
+     its own and ends with the login window (at most a minute; one connection for
+     the sends of one signature since the amendment of 2026-12-25). The checks
      before it are the operator path's; a login without such a right stays
      refused. A bucket per person (12 a minute, a burst of 6), checked before
      anything is written, sits beside the callout's limit per source and is not
@@ -4758,6 +4760,33 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
 - **A cloud container's** provider is that host's anchor; **a host without a
   sandbox** keeps its pins only as safe as its harness's prompt, and `bus_info`
   says so.
+
+### Amendment 2026-12-25: one send-only connection for the homes of a signature
+
+**Status:** Accepted 2026-12-26 by the owner (ask n1:ai-agent-bus-dev:44451), #1603.
+
+Until now the console's server took one connection, and so one send-only
+credential, for each send. One signature is one send per home, and the login
+service gives a person 12 such credentials a minute with a burst of 6, so a
+person outside the operators group with more than six homes did not reach all
+of them. NATS tells a client only "Authorization Violation" when the auth
+callout refuses, so the console cannot tell this limit from a missing right and
+cannot wait for it.
+
+**Decision:** the console's server keeps a send-only connection for the homes of
+one signature (step 10c of RT-6.52 has the bounds: idle 5 s, at most 40 s from
+the connect, closed at logout, one replacement). The credential, its rights,
+its minute and the login service's limit are unchanged: the credential already
+named the trust subjects of all the person's own homes. The route's checks
+still run for every send.
+
+**Consequences:** a signature takes one credential, or two where a home is
+refused. The login service's per-person bucket no longer bounds the number of
+sends, only of credentials; the console's limit of 60 sends a minute bounds
+sends through the console. The brake or a lost right takes effect at the next
+connect, as before at the latest when the credential's minute ends. A record
+may reach a home twice when a connection fails under a publish; a host takes it
+once.
 
 ## ADR-025: The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes
 
@@ -5353,6 +5382,8 @@ the host tells them apart.
    hands this out with the person's own agents, like the follow flags (RT-6.54 step 8). Agents of one home that differ, a new host
    still at "All" for example (point 2), show as each level they state ("Host only, All"), and "Renew" brings the new host in. An
    older agent, or one silent for 90 seconds, states nothing; a home where none states a level shows a dash.
+   In the browser that signed last, a home that took the record shows the level signed at once, and a clock names the level an
+   agent there still works with until each has taken the record over (from 0.133.0, #1567; RT-6.52 step 1c).
    **What gets signed never comes from the agents:** a steered one can state anything about itself. It comes from what this browser
    signed last, or "All" for every home where it signed nothing or an agent states a newer number. A row whose level would change
    shows both, old and new, before the gesture. "Renew" is there only in a browser that knows the last signed setting.

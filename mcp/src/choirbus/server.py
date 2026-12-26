@@ -4364,7 +4364,9 @@ async def get_thread(post_id: str, raw: bool = False) -> str:
     if bad := _bad_id(post=post_id or "-"):
         return _refused("get_thread", bad)
     client = _get_client()
-    data = await client.thread(post_id)
+    # #1629: the bridge's history for a bus id the memory lacks, for this tool only (RT-6.42 step 11)
+    read = getattr(client, "shown_thread", None) or client.thread
+    data = await read(post_id)
     uid = await _my_id(client)  # RT-6.63 step 5: a stranger's post the setting holds shows only who sent it
     held = await foreignview.hidden(client, data.posts, uid, whole=True)
     if raw:
