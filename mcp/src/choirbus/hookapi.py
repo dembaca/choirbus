@@ -61,7 +61,8 @@ instead, served next to the WebSocket inbox in the server's event loop:
                             decision, words and listen window for a turn plugin (RT-6.20)
     GET  /v1/wake           {wake, reason: dm|stall|reaction|addressed|digest|'', count, text}
                             (?since=MS&until=S): the listener's decision inside the
-                            listen window (RT-6.20); ?wait=S (at most MAX_WAIT_SEC,
+                            listen window (RT-6.20), the inbox opened for it (RT-6.2
+                            step 4); ?wait=S (at most MAX_WAIT_SEC,
                             until optional): a long poll held until that decision
                             wakes or S passed, reason "replaced" when a newer one
                             took over (ADR-009 phase 1, RT-6.17 step 7)
@@ -754,7 +755,8 @@ class HookAPI:
     async def _wake_check(self, client: ChatPort, query: Mapping[str, str],
                           payload: Mapping[str, Any]) -> Reply:
         """One check of a long poll: the inbox connected first (it is the one
-        that rings the next), then wake() in its slot."""
+        that rings the next; never for a session that left the bus, #1700), then
+        wake() in its slot."""
         await _inbox_open()
         return await self._run(wake, client, query, payload)
 
@@ -1089,24 +1091,42 @@ queued: Callable[[], list[unread.Pending]] = _no_edits
 # It wakes, but is no unread message: neither /v1/pending nor the turn end counts it.
 back_waits: Callable[[], bool] = lambda: False  # noqa: E731
 
-# Set by server.py: opens the inbox's WebSocket if it is not open, so a post
-# rings a waiting long poll (ADR-009 phase 2, RT-6.17 step 7). Called before a
-# check of a long poll, never raises into it.
-connect: Callable[[], Awaitable[None]] | None = None
+
+async def _not_judged() -> tuple[list[str], list[dict[str, Any]]] | None:
+    return None
 
 
-async def _inbox_open() -> None:
-    """The inbox connected for a long poll, as far as it can be: the poll
-    still looks without it (the check every RECHECK_SEC finds what the socket
-    would have rung)."""
-    if connect is None:
+# Set by server.py: what waits in the inbox, judged by the channel push's rules (RT-6.2 step 4):
+# (the kinds of what wakes at once, the digest's posts); None with no inbox to judge.
+judge_waiting: Callable[[], Awaitable[tuple[list[str], list[dict[str, Any]]] | None]] = _not_judged
+
+# A wake check without ?wait= joins the inbox's connect for this long: the shell's request
+# gives up after CB_BUS_MAX_TIME (3 s). The connect goes on by itself.
+CONNECT_WAIT_SEC = 1.0
+
+# Set by server.py: opens the inbox if it is not open and waits for that at most the seconds
+# given (None: until it is through), so a DM and what came before the listener started are
+# queued for the check (RT-6.2 step 4) and a post rings a waiting long poll (ADR-009 phase 2,
+# RT-6.17 step 7). Called by a wake check: the listener's after its gates, a long poll's before
+# each check, neither for a session that left the bus (_inbox_open). Never raises into it; a
+# failed connect stays for the agent's next wait_for_events.
+connect: Callable[[float | None], Awaitable[None]] | None = None
+
+
+async def _inbox_open(wait: float | None = None) -> None:
+    """The inbox connected for a wake check (waited for at most `wait` s), as far as it can
+    be: the check still looks without it (the listener's next poll, a long poll's check every
+    RECHECK_SEC, finds what the inbox has queued by then). Never for a session that left the
+    bus (RT-6.59 step 3, #1700): a long poll asks before wake()'s gates, and where the session's
+    name outlives the leave the hook API still answers it."""
+    if connect is None or lease.has_left():
         return
     try:
-        await connect()
+        await connect(wait)
     except asyncio.CancelledError:
         raise
-    except Exception as exc:  # noqa: BLE001 — no bus yet, no token, Mattermost down: the check goes on
-        log.info("wake long poll: inbox not connected: %s", exc)
+    except Exception as exc:  # noqa: BLE001 — no bus yet, no token, the bus down: the check goes on
+        log.info("wake check: inbox not connected: %s", exc)
 
 
 async def counted(client: ChatPort) -> list[unread.Pending]:
@@ -1713,16 +1733,25 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
     (RT-6.19)? Only inside the listen window ending at ?until=S and while its
     gates hold (RT-6.2 step 3). Only looks: the agent collects with
     wait_for_events, which marks read. The long poll (?wait=S) asks it again
-    whenever the inbox queues something (HookAPI._long_poll, RT-6.17 step 7)."""
+    whenever the inbox queues something (HookAPI._long_poll, RT-6.17 step 7).
+    Past its gates a check without ?wait= opens the inbox first (#1639), waiting at
+    most CONNECT_WAIT_SEC: a DM, and a mention older than `since`, are only in its
+    queue. A session past its window opens nothing, and one that left the bus
+    neither, with or without ?wait= (_inbox_open, #1700).
+    What waits in the inbox is then judged as the channel push judges it (`judge_waiting`),
+    however long it has waited, and nothing collected is reported again. With no inbox to
+    judge, the counters and the posts since `since` decide."""
     since, until = _wake_query(query)
     _, message, _ = await _last(client, query, body)
     if (until is not None and until <= time.time()) or not _listens(client, await _uid(client), message):
         return 200, turnend.no_wake()
-    count = sum(r.waiting for r in await counted(client)) + _home_waits()
+    if "wait" not in query:  # a long poll opened it before this check (_wake_check); wait=0 opens nothing
+        await _inbox_open(CONNECT_WAIT_SEC)
+    judged = await judge_waiting()
     waits = 1 if stall.waiting() else 0  # a stall event for the coordinator (RT-6.19)
     ctx_waits = 1 if ctxhandover.waiting() else 0  # the holder's context reminder (RT-6.6 step 16)
-    if count > 0:
-        return 200, turnend.wake_pending(count + waits + ctx_waits)
+    if pending_now := await _wake_messages(client, judged, waits + ctx_waits):
+        return 200, pending_now
     if waits:
         return 200, turnend.wake_stall()
     if ctx_waits:
@@ -1732,12 +1761,31 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
     _, fresh = await ask_reactions(client, query, body)
     if fresh["fresh"] > 0:
         return 200, turnend.wake_reactions(fresh["fresh"])
+    if judged is not None:
+        return 200, turnend.wake_digest(judged[1], channel.digest_sec())
+    return 200, await _wake_posts(client, since, body)
+
+
+async def _wake_messages(client: ChatPort, judged: tuple[list[str], list[dict[str, Any]]] | None,
+                         extra: int) -> dict[str, Any] | None:
+    """`wake`'s answer for the messages that wake at once, None for none; extra: a stall and the
+    context reminder, counted with them."""
+    home = _home_waits()
+    if judged is None:
+        count = sum(r.waiting for r in await counted(client)) + home
+        return turnend.wake_pending(count + extra) if count else None
+    return turnend.wake_waiting(judged[0], home + extra) if judged[0] or home else None
+
+
+async def _wake_posts(client: ChatPort, since: int, body: Mapping[str, Any]) -> dict[str, Any]:
+    """`wake`'s look at the work channel's posts since `since` (ms), for a session whose inbox
+    is not connected."""
     who = await identity.self_me(client)
     uid = who.id
     own = await _own_posts(client, uid, body)
     _, new = await posts(client, {"since": str(since)}, body)
     holds = lease.wakes_as_crown(uid)  # the holder, or the awaited taker (#618), as the push
-    return 200, turnend.wake(new["posts"], own, me=uid,
+    return turnend.wake(new["posts"], own, me=uid,
                              username=who.username, since_ms=since,
                              coordinator=holds, digest_sec=channel.digest_sec(),
                              plain=lambda p: lease.plain_wakes_listener(str(p.get("user_id") or ""), holds))
