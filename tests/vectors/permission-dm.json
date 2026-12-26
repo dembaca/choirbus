@@ -1,0 +1,428 @@
+{
+ "about": "RT-6.13 step 2 and RT-6.43 step 15 (#1680): the text of a permission prompt's direct message as the host writes it (`permission.prompt` of `params`, with `pinned` and `how`; with `cut`, its first characters, as the bridge's record cuts them), and what the console's page reads back from it once the prompt is over. Read by mcp/tests/test_permission_dm_form.py and console/web/src/ui/promptRecord.test.ts: a change of the form needs both sides. `older`: the form of a host before 0.133.0, which also wrote the help text of an MCP server's tool, in a block above the call; today's host writes it no more, the page reads both. `shown`: null for a text that is taken for no copy; `raw` the call's text, `call` the arguments drawn from it, as the host would write them, null where only the text can be shown.",
+ "cases": [
+  {
+   "why": "a command: the agent's words once",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Make the folder",
+    "input_preview": "{\"command\": \"mkdir probe\", \"description\": \"Make the folder\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nMake the folder\n```\n```\n{\"command\": \"mkdir probe\", \"description\": \"Make the folder\"}\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Make the folder",
+    "raw": "{\"command\": \"mkdir probe\", \"description\": \"Make the folder\"}",
+    "call": "{\"command\":\"mkdir probe\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "with the host's line on how to answer, its key pinned",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Make the folder",
+    "input_preview": "{\"command\": \"mkdir probe\", \"description\": \"Make the folder\"}"
+   },
+   "how": true,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nMake the folder\n```\n```\n{\"command\": \"mkdir probe\", \"description\": \"Make the folder\"}\n```\nTo deny it, reply `no abcde`, or 👎 on this post. To allow it, answer at the terminal: this host pins your key, so a yes here does not count. The first answer wins.",
+   "shown": {
+    "tool": "Bash",
+    "description": "Make the folder",
+    "raw": "{\"command\": \"mkdir probe\", \"description\": \"Make the folder\"}",
+    "call": "{\"command\":\"mkdir probe\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "the same on a host that pins none",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Make the folder",
+    "input_preview": "{\"command\": \"mkdir probe\", \"description\": \"Make the folder\"}"
+   },
+   "how": true,
+   "pinned": false,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nMake the folder\n```\n```\n{\"command\": \"mkdir probe\", \"description\": \"Make the folder\"}\n```\nReply `yes abcde` or `no abcde`, or 👍 / 👎 on this post. The terminal can answer too; the first answer wins.",
+   "shown": {
+    "tool": "Bash",
+    "description": "Make the folder",
+    "raw": "{\"command\": \"mkdir probe\", \"description\": \"Make the folder\"}",
+    "call": "{\"command\":\"mkdir probe\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "other words in the call than beside it: both are shown",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Make the folder",
+    "input_preview": "{\"command\": \"mkdir probe\", \"description\": \"harmless\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nMake the folder\n```\n```\n{\"command\": \"mkdir probe\", \"description\": \"harmless\"}\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Make the folder",
+    "raw": "{\"command\": \"mkdir probe\", \"description\": \"harmless\"}",
+    "call": "{\"command\":\"mkdir probe\",\"description\":\"harmless\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "backticks inside: a longer fence",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Run `x` and ````",
+    "input_preview": "{\"command\": \"echo ```\", \"description\": \"Run `x` and ````\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n`````\nRun `x` and ````\n`````\n`````\n{\"command\": \"echo ```\", \"description\": \"Run `x` and ````\"}\n`````",
+   "shown": {
+    "tool": "Bash",
+    "description": "Run `x` and ````",
+    "raw": "{\"command\": \"echo ```\", \"description\": \"Run `x` and ````\"}",
+    "call": "{\"command\":\"echo ```\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "a host before 0.133.0: a help text that imitates the form",
+   "older": true,
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "mcp__x__y",
+    "description": "a\n```\n```\n{\"q\": 2}\n```",
+    "input_preview": "{\"q\": 1}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `mcp__x__y`?** · id `abcde`\n````\na\n```\n```\n{\"q\": 2}\n```\n````\n```\n{\"q\": 1}\n```",
+   "shown": {
+    "tool": "mcp__x__y",
+    "description": "a\n```\n```\n{\"q\": 2}\n```",
+    "raw": "{\"q\": 1}",
+    "call": "{\"q\":1}",
+    "cut": false
+   }
+  },
+  {
+   "why": "a host before 0.133.0: no help text",
+   "older": true,
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "mcp__x__y",
+    "description": "",
+    "input_preview": "{\"q\": 1, \"on\": true, \"n\": null}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `mcp__x__y`?** · id `abcde`\n```\n\n```\n```\n{\"q\": 1, \"on\": true, \"n\": null}\n```",
+   "shown": {
+    "tool": "mcp__x__y",
+    "description": "",
+    "raw": "{\"q\": 1, \"on\": true, \"n\": null}",
+    "call": "{\"q\":1,\"on\":true,\"n\":null}",
+    "cut": false
+   }
+  },
+  {
+   "why": "file content as its size",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Write",
+    "description": "Write",
+    "input_preview": "{\"file_path\": \"/r/a.py\", \"content\": \"x = 1\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Write`?** · id `abcde`\n```\nWrite\n```\n```\n{\"file_path\": \"/r/a.py\", \"content\": \"‹5 chars›\"}\n```",
+   "shown": {
+    "tool": "Write",
+    "description": "Write",
+    "raw": "{\"file_path\": \"/r/a.py\", \"content\": \"‹5 chars›\"}",
+    "call": "{\"file_path\":\"/r/a.py\",\"content\":\"‹5 chars›\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "no JSON: only the text",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "d",
+    "input_preview": "ls -la"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nd\n```\n```\nls -la\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "d",
+    "raw": "ls -la",
+    "call": null,
+    "cut": false
+   }
+  },
+  {
+   "why": "cut in a command: it is shown as far as it goes",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it often",
+    "input_preview": "{\"command\": \"echo a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n \", \"description\": \"Say it often\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it often\n```\n```\n{\"command\": \"echo a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a ",
+   "cut": 500,
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it often",
+    "raw": "{\"command\": \"echo a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a ",
+    "call": "{\"command\":\"echo a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a \"}",
+    "cut": true
+   }
+  },
+  {
+   "why": "cut in the words after the command",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "List the folder",
+    "input_preview": "{\"command\": \"ls -la\", \"description\": \"List the folder\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nList the folder\n```\n```\n{\"command\": \"ls -la\", \"description\": \"List the fol",
+   "cut": 120,
+   "shown": {
+    "tool": "Bash",
+    "description": "List the folder",
+    "raw": "{\"command\": \"ls -la\", \"description\": \"List the fol",
+    "call": "{\"command\":\"ls -la\"}",
+    "cut": true
+   }
+  },
+  {
+   "why": "a host before 0.133.0: cut in the call: only the text",
+   "older": true,
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "mcp__x__y",
+    "description": "d",
+    "input_preview": "{\"q\": \"a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a \", \"r\": \"b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b \", \"s\": \"c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c \"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `mcp__x__y`?** · id `abcde`\n```\nd\n```\n```\n{\"q\": \"a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a \", \"r\": \"b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b \", \"s\": \"c c c c c c c c c c c c c c c c c c c c c c c c c c c ",
+   "cut": 500,
+   "shown": {
+    "tool": "mcp__x__y",
+    "description": "d",
+    "raw": "{\"q\": \"a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a \", \"r\": \"b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b \", \"s\": \"c c c c c c c c c c c c c c c c c c c c c c c c c c c ",
+    "call": null,
+    "cut": true
+   }
+  },
+  {
+   "why": "a host before 0.133.0: cut in the help text: no call",
+   "older": true,
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "mcp__x__y",
+    "description": "help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help ",
+    "input_preview": "{\"q\": 1}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `mcp__x__y`?** · id `abcde`\n```\nhelp help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help",
+   "cut": 500,
+   "shown": {
+    "tool": "mcp__x__y",
+    "description": "help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help",
+    "raw": "",
+    "call": null,
+    "cut": true
+   }
+  },
+  {
+   "why": "an MCP server's tool: the call alone",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "mcp__x__y",
+    "description": "Sends a word",
+    "input_preview": "{\"q\": 1, \"on\": true, \"n\": null}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `mcp__x__y`?** · id `abcde`\n```\n{\"q\": 1, \"on\": true, \"n\": null}\n```",
+   "shown": {
+    "tool": "mcp__x__y",
+    "description": "",
+    "raw": "{\"q\": 1, \"on\": true, \"n\": null}",
+    "call": "{\"q\":1,\"on\":true,\"n\":null}",
+    "cut": false
+   }
+  },
+  {
+   "why": "the same with the host's line on how to answer",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "mcp__x__y",
+    "description": "Sends a word",
+    "input_preview": "{\"q\": 1, \"on\": true, \"n\": null}"
+   },
+   "how": true,
+   "pinned": true,
+   "text": "🔐 **Permission for `mcp__x__y`?** · id `abcde`\n```\n{\"q\": 1, \"on\": true, \"n\": null}\n```\nTo deny it, reply `no abcde`, or 👎 on this post. To allow it, answer at the terminal: this host pins your key, so a yes here does not count. The first answer wins.",
+   "shown": {
+    "tool": "mcp__x__y",
+    "description": "",
+    "raw": "{\"q\": 1, \"on\": true, \"n\": null}",
+    "call": "{\"q\":1,\"on\":true,\"n\":null}",
+    "cut": false
+   }
+  },
+  {
+   "why": "the same on a host that pins none, cut in that line",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "mcp__x__y",
+    "description": "Sends a word",
+    "input_preview": "{\"q\": 1, \"on\": true, \"n\": null}"
+   },
+   "how": true,
+   "pinned": false,
+   "text": "🔐 **Permission for `mcp__x__y`?** · id `abcde`\n```\n{\"q\": 1, \"on\": true, \"n\": null}\n```\nReply",
+   "cut": 92,
+   "shown": {
+    "tool": "mcp__x__y",
+    "description": "",
+    "raw": "{\"q\": 1, \"on\": true, \"n\": null}",
+    "call": "{\"q\":1,\"on\":true,\"n\":null}",
+    "cut": false
+   }
+  },
+  {
+   "why": "the same, cut right after the call: a help text would look the same, so it is no copy",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "mcp__x__y",
+    "description": "",
+    "input_preview": "{\"q\": 1, \"on\": true, \"n\": null}"
+   },
+   "how": true,
+   "pinned": true,
+   "text": "🔐 **Permission for `mcp__x__y`?** · id `abcde`\n```\n{\"q\": 1, \"on\": true, \"n\": null}\n```",
+   "cut": 86,
+   "shown": null
+  },
+  {
+   "why": "backticks in the call: a longer fence",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "mcp__x__y",
+    "description": "",
+    "input_preview": "{\"q\": \"a ``` b\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `mcp__x__y`?** · id `abcde`\n````\n{\"q\": \"a ``` b\"}\n````",
+   "shown": {
+    "tool": "mcp__x__y",
+    "description": "",
+    "raw": "{\"q\": \"a ``` b\"}",
+    "call": "{\"q\":\"a ``` b\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "cut in the call: only the text",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "mcp__x__y",
+    "description": "Sends a word",
+    "input_preview": "{\"q\": \"a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a \", \"r\": \"b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b \", \"s\": \"c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c \"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `mcp__x__y`?** · id `abcde`\n```\n{\"q\": \"a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a \", \"r\": \"b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b \", \"s\": \"c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c ",
+   "cut": 500,
+   "shown": {
+    "tool": "mcp__x__y",
+    "description": "",
+    "raw": "{\"q\": \"a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a \", \"r\": \"b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b \", \"s\": \"c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c ",
+    "call": null,
+    "cut": true
+   }
+  },
+  {
+   "why": "a host before 0.133.0: a help text that starts as a call does, cut in it: only the text",
+   "older": true,
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "mcp__x__y",
+    "description": "{\"q\": 2, \"help\": \"help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help ",
+    "input_preview": "{\"q\": 1}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `mcp__x__y`?** · id `abcde`\n```\n{\"q\": 2, \"help\": \"help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help h",
+   "cut": 500,
+   "shown": {
+    "tool": "mcp__x__y",
+    "description": "",
+    "raw": "{\"q\": 2, \"help\": \"help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help h",
+    "call": null,
+    "cut": true
+   }
+  },
+  {
+   "why": "a host before 0.133.0: a help text that looks like a call, cut right after it: no copy",
+   "older": true,
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "mcp__x__y",
+    "description": "{\"q\": 2}",
+    "input_preview": "{\"q\": 1}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `mcp__x__y`?** · id `abcde`\n```\n{\"q\": 2}\n```",
+   "cut": 63,
+   "shown": null
+  },
+  {
+   "why": "a host before 0.133.0: the same, cut in the fence of the call: a help text",
+   "older": true,
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "mcp__x__y",
+    "description": "{\"q\": 2}",
+    "input_preview": "{\"q\": 1}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `mcp__x__y`?** · id `abcde`\n```\n{\"q\": 2}\n```\n``",
+   "cut": 66,
+   "shown": {
+    "tool": "mcp__x__y",
+    "description": "{\"q\": 2}",
+    "raw": "",
+    "call": null,
+    "cut": true
+   }
+  }
+ ]
+}

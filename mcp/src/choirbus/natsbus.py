@@ -6,7 +6,8 @@ The permission model, from the host's side:
   (`<bus>.ch.<channel>.<sender>`, `<bus>.dm.<recipient>.<sender>`,
   `<presence>.<owner>.<sender>`, `<presence>.crown.<channel>.<sender>`), never a header or
   the body. No `Nats-Msg-Id` header is ever set (the stream's message-id window is
-  the side channel of condition 1).
+  the side channel of condition 1). The one header the bus sets is `Cb-Send` on its own
+  presence, a random id of that sending which only the sending connection reads (RT-6.13 step 7).
 * The host never talks to JetStream. It reads only through the push consumers the
   login service makes for its agent (ack none), subscribed by their literal deliver
   subject `deliver.<name>.ch.<channel>`, `.hu.<channel>` (people, RT-6.42), `.dm` and
@@ -36,11 +37,12 @@ import math
 import os
 import random
 import re
+import secrets
 import ssl
 import time
 import unicodedata
 from urllib.parse import urlsplit
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -79,6 +81,12 @@ HANDOVER_SEC = 300.0
 # RT-6.36 step 7: an agent's presence is kept a day, so a sender may DM one that is offline
 # (the DM waits in the stream and the agent reads it when it returns).
 PRESENCE_KEPT_SEC = 86400.0
+CLOCK_STALE_SEC = 90.0  # RT-6.13 step 7: without an own echo for longer (wall clock) the server's time is not known
+# RT-6.13 step 7: the header of this agent's own presence, a random id of that one sending, by which the
+# connection that sent it knows its echo. Nobody else reads it. Never `Nats-Msg-Id` (see the module's head).
+SEND_HEADER = "Cb-Send"
+SENDINGS_MAX = 8  # the sendings a connection remembers until their echo comes; the oldest goes first
+ECHO_MAX_SEC = 10.0  # an echo that took longer since its sending says nothing: the clock is that far ahead at most
 OWN_ECHO_SEC = 75.0  # the echo of this agent's own presence must be younger than this (monotonic), else the view is unknown
 GAP_RECONNECT_SEC = 30.0  # at most one reconnect for a gap within this time
 # A jump in the presence consumer's delivery number (#1401, RT-6.38 step 2) reconnects as lost, at
@@ -583,6 +591,10 @@ BRANCH_RE = re.compile(r"[A-Za-z0-9#][A-Za-z0-9._/+#-]{0,99}")
 # plain text on one line.
 _CARD_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\xad\u061c\u180e\u200b-\u200f\u2028-\u202e"
                            "\u2060-\u2069\ufeff\ufff9-\ufffb\ud800-\udfff\U000e0000-\U000e007f]")
+# The same inside a code block of a card, but for the tab, which stays there (#1692); and the
+# spaces other than U+0020, each a plain space in the full card (card_block).
+_BLOCK_CONTROL = re.compile(_CARD_CONTROL.pattern.replace("\x00-\x1f", "\x00-\x08\x0a-\x1f"))
+_ODD_SPACE = re.compile("[\xa0\u1680\u2000-\u200a\u202f\u205f\u3000]")
 
 
 @dataclass(frozen=True)
@@ -647,16 +659,79 @@ def card_text(v: object, limit: int) -> str | None:
     return " ".join(_CARD_CONTROL.sub(" ", v).split())[:limit].rstrip()
 
 
-def card_block(v: object, limit: int) -> str | None:
-    """A card text of several lines (an ask's context, recommendation or decision): line
-    breaks kept, control characters out, the spaces of each line collapsed, a run of blank
-    lines made one, the ends trimmed, at most `limit` characters; None for no string."""
+def card_flat(v: object, limit: int) -> str | None:
+    """A card text of several lines as the ask's record carries it (and as the record's readers
+    check it, _card_field): line breaks kept, control characters out, the spaces of each line
+    collapsed, a run of blank lines made one, the ends trimmed, at most `limit` characters;
+    None for no string. A console before #1692 drops a record whose text is otherwise."""
     if not isinstance(v, str):
         return None
     lines = (" ".join(_CARD_CONTROL.sub(" ", line).split())
              for line in v.replace("\r\n", "\n").replace("\r", "\n").split("\n"))
     text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
     return text[:limit].rstrip()
+
+
+def card_block(v: object, limit: int) -> str | None:
+    """A card text of several lines (an ask's context, recommendation or decision) as its full
+    card carries it, and so as it is signed: card_flat's, but the lines of a fenced code block
+    stay character for character, tabs, spaces and blank lines included (#1692). In a block a
+    control or direction character is still a space, and so is every other space character, one
+    for one. A block never closed runs to the end. The ends of the whole text are trimmed; None
+    for no string. Applied twice it gives the same (a console encodes what it decoded)."""
+    if not isinstance(v, str):
+        return None
+    text = _keep_blocks(v)
+    cut = text[:limit].rstrip()
+    # a cut can end a line in the middle and so change what it is: normalised again
+    return cut if cut == text else _keep_blocks(cut)
+
+
+def _fence_of(line: str) -> str:
+    """The marker of the code fence `line` opens, '' for none: the console's fenceOf
+    (console/web/src/ui/markdown.tsx), which draws what is signed."""
+    body = line.lstrip(" ")
+    ch = body[:1]
+    if len(line) - len(body) > 3 or ch not in ("`", "~"):
+        return ""
+    info = body.lstrip(ch)
+    n = len(body) - len(info)
+    return "" if n < 3 or (ch == "`" and "`" in info) else ch * n
+
+
+def _closes_fence(line: str, fence: str) -> bool:
+    """The console's closesFence: the same mark, at least as long, nothing after it."""
+    own = _fence_of(line)
+    return own.startswith(fence) and not line.lstrip(" ")[len(own):].strip()
+
+
+def _outside_line(line: str) -> str:
+    """A line outside a block: its spaces collapsed. One indented too far to open a block keeps
+    four spaces, so that collapsing does not make it open one."""
+    flat = " ".join(line.split())
+    return "    " + flat if _fence_of(flat) else flat
+
+
+def _keep_blocks(v: str) -> str:
+    out: list[str] = []
+    fence = ""
+    blank = False  # the line written last is a blank one outside a block
+    for raw in v.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = _ODD_SPACE.sub(" ", _BLOCK_CONTROL.sub(" ", raw))  # before any fence is looked for
+        if fence:
+            fence = "" if _closes_fence(line, fence) else fence
+        elif not (fence := _fence_of(line)):
+            line = _outside_line(line)
+            if blank and not line:
+                continue
+            blank = not line
+        else:
+            blank = False
+        out.append(line)
+    text = "\n".join(out).lstrip("\n")
+    if _fence_of(text.partition("\n")[0]):
+        text = text.lstrip(" ")
+    return text.rstrip()
 
 
 # A repository as an agent names it: a bare name (`bus`) or one owner and one repository
@@ -1318,16 +1393,20 @@ _UNBOUNDED = 10**9  # a bound no text reaches: normalised, never cut
 def card_cut(a: OpenAsk) -> bool:
     """Whether the record's bounds cut the ask's wording (RT-6.11 step 8): a title, context,
     recommendation, decision, where or answer longer than its bound once normalised the same
-    way (spaces collapsed, ends trimmed: that changes no word), or answers the record cannot
-    carry at all. A console showing such an ask showed less than the chat. The ask for a held foreign request is
+    way (spaces collapsed, ends trimmed: that changes no word), a code block whose spacing the
+    record does not keep (#1692), or answers the record cannot carry at all. A console showing such an ask showed less than the chat. The ask for a held foreign request is
     always one: its mark, with the request's text, stands only in the full card (RT-6.63 step 6)."""
     if foreignmark.shown_context(a.context, a.scope) != a.context:
         return True
-    texts = ((a.title, ASK_TITLE_MAX, card_text), (a.context, ASK_CONTEXT_MAX, card_block),
-             (a.recommendation, ASK_RECOMMENDATION_MAX, card_block),
-             (a.decision, ASK_DECISION_MAX, card_block), (a.where, ASK_WHERE_MAX, card_text),
+    texts = ((a.title, ASK_TITLE_MAX, card_text), (a.context, ASK_CONTEXT_MAX, card_flat),
+             (a.recommendation, ASK_RECOMMENDATION_MAX, card_flat),
+             (a.decision, ASK_DECISION_MAX, card_flat), (a.where, ASK_WHERE_MAX, card_text),
              *((x, ASK_ANSWER_MAX, card_text) for x in a.answers))
     if any(norm(v, _UNBOUNDED) != norm(v, limit) for v, limit, norm in texts):
+        return True
+    # a code block the record collapsed stands as written only in the full card (#1692)
+    if any(card_block(v, _UNBOUNDED) != card_flat(v, _UNBOUNDED)
+           for v in (a.context, a.recommendation, a.decision)):
         return True
     return bool(a.answers) and not _clean_answers(a.answers, a.chosen)[0]
 
@@ -1343,9 +1422,9 @@ def clean_ask(a: OpenAsk) -> OpenAsk:
         title=card_text(a.title, ASK_TITLE_MAX) or "",
         asked=max(0, int(a.asked)), answered=bool(a.answered),
         # the mark's line of a held foreign request (ADR-045) only in the full card, never in the record
-        context=card_block(foreignmark.shown_context(a.context, a.scope), ASK_CONTEXT_MAX) or "",
-        recommendation=card_block(a.recommendation, ASK_RECOMMENDATION_MAX) or "",
-        decision=card_block(a.decision, ASK_DECISION_MAX) or "",
+        context=card_flat(foreignmark.shown_context(a.context, a.scope), ASK_CONTEXT_MAX) or "",
+        recommendation=card_flat(a.recommendation, ASK_RECOMMENDATION_MAX) or "",
+        decision=card_flat(a.decision, ASK_DECISION_MAX) or "",
         where=card_text(a.where, ASK_WHERE_MAX) or "", answers=answers, chosen=chosen,
         cut=bool(a.cut) or card_cut(a))
 
@@ -1386,8 +1465,8 @@ _SEQ_RE = re.compile(r"[0-9]{1,18}")  # a NATS ask's sequence: ASCII digits (isd
 
 def ask_card_v2(a: OpenAsk) -> dict[str, Any]:
     """The full card of an ask (#667 part 2, RT-6.11 step 8): ask_card_bytes' ten keys with
-    `v` 2, every text normalised as the record normalises it (card_text, card_block) but never
-    cut, the answers by the record's own rule (two to four, each at most ASK_ANSWER_MAX)."""
+    `v` 2, every text normalised as the record normalises it (card_text) but never cut, context,
+    recommendation and decision with their code blocks as written (card_block, #1692), the answers by the record's own rule (two to four, each at most ASK_ANSWER_MAX)."""
     answers, _chosen = _clean_answers(a.answers, "")
     return {"v": 2, "mm": a.mm, "kind": a.kind if a.kind in ASK_KINDS else "approval",
             "title": card_text(a.title, _UNBOUNDED) or "", "asked": max(0, int(a.asked)),
@@ -1606,7 +1685,7 @@ def _card_field(a: dict[str, Any], key: str, limit: int, *, lines: bool) -> str:
     v = a[key]
     if not _card_line(v.replace("\n", " ") if lines and isinstance(v, str) else v, limit):
         raise MessageError(f"ask {key}")
-    if v != (card_block if lines else card_text)(v, limit):
+    if v != (card_flat if lines else card_text)(v, limit):
         raise MessageError(f"ask {key}")
     return str(v)
 
@@ -2924,6 +3003,12 @@ class NatsBus:
                 self._last_time[key] = at
         self._server_now = 0.0  # the newest server timestamp seen: the host's "now"
         self._server_now_mono = 0.0  # the monotonic clock when it was seen (for _iat)
+        # RT-6.13 step 7: the own presences this connection sent and whose echo is not here yet: the id in
+        # their header -> the host's monotonic and wall clock just before the sending
+        self._sendings: OrderedDict[str, tuple[float, float]] = OrderedDict()
+        # ... and the last echo of one: the server's stamp, those two clocks of its sending, and the wall
+        # clock when it came; a stamp of 0.0: none on this connection
+        self._echo = (0.0, 0.0, 0.0, 0.0)
         self._last_prune = 0.0
         self._presence: dict[str, tuple[float, str]] = {}
         self._owners: dict[str, str] = {}  # agent -> owner its presence subject names (RT-6.37)
@@ -3241,6 +3326,8 @@ class NatsBus:
     async def _open(self) -> None:
         """One connection with a fresh access token, `since` and the literal subscriptions."""
         self._synced = False  # the stored presences are read again from this connection
+        self._sendings.clear()  # RT-6.13 step 7: an echo of the old connection's presence says nothing here
+        self._echo = (0.0, 0.0, 0.0, 0.0)
         self._own_echo = time.monotonic()  # a new connection gets the window to see its own presence
         self._own_echo_wall = time.time()
         self._open_wall = self._own_echo_wall  # a person's event older than this is late (#1363)
@@ -3297,7 +3384,8 @@ class NatsBus:
             # outage is sent by it; a change after it is asked for anew
             self._presence_soon.clear()
             self._open_presences += 1
-            await nc.publish(self._presence_subject, self._presence_body("online", approvals))
+            await nc.publish(self._presence_subject, self._presence_body("online", approvals),
+                             headers=self._sending())
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if self._presence_subject in self._denied:
                 # A host and a login service of different releases (RT-6.37): the presence
@@ -3673,7 +3761,8 @@ class NatsBus:
             sent = soon and opened != self._open_presences
             if not sent and nc is not None and self._connected:
                 try:
-                    await nc.publish(self._presence_subject, self._presence_body("online", approvals))
+                    await nc.publish(self._presence_subject, self._presence_body("online", approvals),
+                                     headers=self._sending())
                     sent = True
                 except Exception as exc:
                     log.warning("nats bus: heartbeat: %s", type(exc).__name__)
@@ -4523,6 +4612,55 @@ class NatsBus:
     def server_now(self) -> float:
         """The newest server timestamp this host has seen: its "now" for every age."""
         return self._server_now
+
+    def server_clock(self) -> float:
+        """The server's time now, for telling whether a message is newer than this moment (RT-6.13 step 7);
+        0.0 when it is not known. `server_now` alone is no such time: it is also the stamp of a message
+        delivered again after a start or a new connection, and it stands still while nothing comes.
+
+        It is the stamp on the last echo of a presence this connection sent (`_sending`, `_note_echo`) plus
+        what the host's clocks say has passed since that sending, unrounded: the larger of the monotonic
+        span, which stands still while the machine sleeps, and the wall clock's (as `own_echo_proof_age`
+        does). The server stamps a message after it was sent, so this is never behind the server: it is
+        ahead by what the presence took to get there (ECHO_MAX_SEC at most), which makes an answer older,
+        never newer. It is
+        never behind a stamp the bus has seen either, so nothing delivered before is newer.
+
+        Not known: no such echo on this connection yet, more than CLOCK_STALE_SEC by the wall clock since
+        the last one came, or a wall clock set back since."""
+        stamp, mono, wall, came = self._echo
+        now = time.time()
+        if not stamp or now < came or now - came > CLOCK_STALE_SEC:
+            return 0.0
+        return max(self._server_now, stamp + max(time.monotonic() - mono, now - wall))
+
+    def _sending(self) -> dict[str, str]:
+        """The header for an own presence that goes out now, and the host's clocks of this moment kept
+        under its id. At most SENDINGS_MAX wait for their echo."""
+        sent = secrets.token_hex(8)
+        self._sendings[sent] = (time.monotonic(), time.time())
+        while len(self._sendings) > SENDINGS_MAX:
+            self._sendings.popitem(last=False)
+        return {SEND_HEADER: sent}
+
+    def _note_echo(self, msg: Any, ack: Ack) -> None:
+        """A delivery of the presence consumer: the echo of a presence this connection sent, when it lies
+        on the agent's own subject and its header names a sending that still waits. The id is used up
+        then. Stored or live, it was stamped after that sending. Any other delivery (another agent's, one
+        without the header, an id of an older connection or one already used) says nothing of the clock,
+        and neither does an echo that took more than ECHO_MAX_SEC."""
+        sent = (getattr(msg, "headers", None) or {}).get(SEND_HEADER)
+        if not isinstance(sent, str) or msg.subject != self._presence_subject:
+            return
+        clocks = self._sendings.pop(sent, None)
+        if clocks is None:
+            return
+        came = time.time()
+        # One that took long may have waited in the send buffer (a line that hung, a machine that slept) and
+        # was stamped late; so may the wall clock have jumped. The time since the sending on top of that
+        # stamp would put the clock ahead by the whole wait, and no answer would be newer for that long.
+        if max(time.monotonic() - clocks[0], came - clocks[1]) <= ECHO_MAX_SEC:
+            self._echo = (ack.time, clocks[0], clocks[1], came)
 
     def _on_member(self, channel: str, agent: str, data: bytes, ack: Any) -> None:
         """`<presence>.member.<channel>.<agent>`: the agent's membership claim, newest counts."""
@@ -5396,6 +5534,7 @@ class NatsBus:
             return
         self._see(ack.time)
         self._presence_order(ack)
+        self._note_echo(msg, ack)
         if ack.pending == 0:
             self._replay_read()
         t = msg.subject.split(".")

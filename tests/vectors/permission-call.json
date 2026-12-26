@@ -1,5 +1,5 @@
 {
- "about": "RT-6.13, ADR-022's amendment of 2026-12-23, points 1, 2 and 13 (#1380): how a host writes a permission prompt's call out again, and what it offers. Read by mcp/tests/test_promptoffer.py; beside permission-prompt.json, which holds what then travels. `written`: Claude Code's `input_preview` and the call made of it, byte for byte. `refused`: no whole call; only the terminal answers and no text goes on. `offers`: on a host that pins the owner's key; `call` null: neither text goes on. On a host that pins none `allow` is `plain`, the rest the same.",
+ "about": "RT-6.13, ADR-022's amendment of 2026-12-23, points 1, 2 and 13 (#1380): how a host writes a permission prompt's call out again, and what it offers. Read by mcp/tests/test_promptoffer.py; beside permission-prompt.json, which holds what then travels. `written`: Claude Code's `input_preview` and the call made of it, byte for byte. `refused`: no whole call; only the terminal answers and no text goes on. `offers`: on a host that pins the owner's key; `call` null: neither text goes on. `sent`: the description that goes on where it is not the given one, since a tool of an MCP server has its help text there (#1680). On a host that pins none `allow` is `plain`, the rest the same.",
  "written": [
   {
    "why": "blanks between the parts go, those inside a text stay",
@@ -190,7 +190,8 @@
    "preview": "{\"issue\": \"PROJ-1\", \"body\": \"a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word \"}",
    "allow": "signed",
    "reasons": [],
-   "call": "{\"issue\":\"PROJ-1\",\"body\":\"a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word \"}"
+   "call": "{\"issue\":\"PROJ-1\",\"body\":\"a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word \"}",
+   "sent": ""
   },
   {
    "why": "a call without arguments",
@@ -201,7 +202,8 @@
    "reasons": [
     "empty call"
    ],
-   "call": "{}"
+   "call": "{}",
+   "sent": ""
   },
   {
    "why": "nothing but the description",
@@ -282,7 +284,7 @@
   },
   {
    "why": "a mark in the description",
-   "tool": "mcp__x__y",
+   "tool": "WebFetch",
    "description": "Send [REDACTED]",
    "preview": "{\"q\": 1}",
    "allow": "terminal",
@@ -348,7 +350,7 @@
   },
   {
    "why": "a credential in the description",
-   "tool": "mcp__x__y",
+   "tool": "WebFetch",
    "description": "password: hunter2",
    "preview": "{\"q\": 1}",
    "allow": "terminal",
@@ -356,6 +358,16 @@
     "credential in the description"
    ],
    "call": null
+  },
+  {
+   "why": "an MCP server's help text stays here, whatever stands in it",
+   "tool": "mcp__x__y",
+   "description": "Send a word. password: hunter2, [REDACTED] help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help help ",
+   "preview": "{\"q\": 1}",
+   "allow": "signed",
+   "reasons": [],
+   "call": "{\"q\":1}",
+   "sent": ""
   },
   {
    "why": "4096 bytes together",

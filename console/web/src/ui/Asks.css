@@ -97,6 +97,57 @@
 /* the card's own line breaks kept, long lines wrapped: no cut, no inner scrolling */
 .asks__text { white-space: pre-wrap; }
 .asks__decision { font-weight: 600; }
+/* a fenced block in the decision (#1691): a look only, its text and line breaks as they are;
+   the letters stand in their written order, whatever their script */
+.asks__cmd {
+  margin: 4px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: 13px;   /* the size of the card's text around it */
+  line-height: 1.5;
+  font-weight: 400;
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
+  direction: ltr;
+  unicode-bidi: isolate-override;
+}
+.asks__lang { margin-top: 6px; font-family: var(--mono); font-size: 12px; font-weight: 400; color: var(--muted); }
+/* no colour is paler than 4.5:1: a wrong one must not hide what runs */
+.asks__t-command { font-weight: 600; }
+.asks__t-comment { color: var(--done); }
+.asks__t-string { color: var(--state-waiting); }
+.asks__t-var { color: var(--task); }
+/* a character that is not seen: its number drawn here, the character itself in a box of its own
+   without size, where a direction character can turn nothing around */
+.asks__ch { display: inline-block; font-size: 0; }
+.drawn__kept::before {
+  content: "U+" attr(data-cp);
+  margin: 0 1px;
+  padding: 0 4px;
+  border: 1px solid transparent;   /* drawn in forced colors, where the fill is not */
+  border-radius: var(--radius-sm);
+  background: var(--danger);
+  color: var(--surface);
+  font: 600 11px/1.4 var(--mono);
+  white-space: nowrap;
+}
+.asks__count { margin: 2px 0; color: var(--ask-text); }
+.asks__rawtext + .asks__count { margin-top: 8px; }    /* clear of the box's frame */
+.asks__rawtext {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  direction: ltr;
+  unicode-bidi: isolate-override;
+}
 .asks__counts { display: flex; flex-direction: column; gap: 2px; }
 .asks__answers { display: flex; gap: 8px; max-width: 78ch; }
 .asks__answers--side button { flex: 1 1 0; }

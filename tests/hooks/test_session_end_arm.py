@@ -210,6 +210,7 @@ def test_the_first_prompt_after_a_resume_finds_the_server(tmp_path: Path, real):
                                    "background_tasks": []}),
     ("hooks/subagent-stop.sh", {"hook_event_name": "SubagentStop", "background_tasks": []}),
     ("hooks/session-start-link.sh", {"hook_event_name": "SessionStart", "source": "resume"}),
+    ("hooks/permission-request.sh", {"hook_event_name": "PermissionRequest", "tool_name": "Bash"}),
     ("hooks/permission-denied.sh", {"hook_event_name": "PermissionDenied", "tool_name": "Bash",
                                     "tool_input": {"command": "x"}, "reason": "no"}),
 ])
