@@ -4761,7 +4761,7 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
 
 ### Amendment 2026-12-25: one send-only connection for the homes of a signature
 
-**Status:** Proposed with #1603.
+**Status:** Accepted 2026-12-26 by the owner (ask n1:ai-agent-bus-dev:44451), #1603.
 
 Until now the console's server took one connection, and so one send-only
 credential, for each send. One signature is one send per home, and the login
