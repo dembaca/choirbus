@@ -201,6 +201,27 @@ def test_a_dropped_event_wakes_nobody(env: Any, monkeypatch: pytest.MonkeyPatch)
     assert i._queue.empty() and not rings and i.pending == 0
 
 
+def test_the_listeners_check_leaves_a_dropped_event_out(env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.63, #1613 (3), RT-6.2 step 4: what the listener's check judges (`unhanded`, /v1/wake) leaves a dropped
+    event out too. The pusher took the held_back event before the release and has not acknowledged it, so it has
+    not reached the agent; once the request_ok is collected nothing waits: no wake, no digest."""
+    post = _post()
+    i = _setup(env, monkeypatch, post)
+    monkeypatch.setattr(server, "_inbox", i)
+    monkeypatch.setattr(WebSocketInbox, "connected", property(lambda _self: True))
+
+    async def run() -> None:
+        held = await _hold(i, post)
+        taken = await i.take(timeout_sec=0.05)           # held for the digest, not acknowledged
+        assert [e.held_back for e in i.unhanded()] == [True]   # before the release it waits
+        assert await i._foreign.for_model(held.ask, OWNER_ID, "two") is False
+        assert [(e.held_back, e.request_ok) for e in i.unhanded()] == [(False, True)]
+        assert [e.request_ok for e in await i.wait_for_events(timeout_sec=0.05)] == [True]
+        assert taken[0] in i._waiting() and i.unhanded() == []
+        assert await server._wake_waiting() == ([], [])
+    asyncio.run(run())
+
+
 def test_the_digest_leaves_a_dropped_event_out(env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.63, #1613 (3): with a channel, the held_back item waits in the pusher's held list for the digest; a
     release since takes it out of the digest (server._push_stale), and a digest of nothing else is not sent."""
