@@ -130,6 +130,13 @@ type Hello struct {
 	// service before it ignores the field (json.Unmarshal keeps no unknown field), and a
 	// host before it sends none: no pause, as before.
 	Lost bool `json:"lost,omitempty"`
+	// Cuts asks for the channel record's "cut" (RT-6.65, #1524): a random id of this login, 16 to
+	// 64 characters a-z0-9, that the record's cut names as "for", with the people channels whose
+	// start this login could not keep, since the stream no longer holds the position after it.
+	// Only on request, since a host before it decodes the record strictly and refuses an unknown
+	// key. Raw, so that an id of the wrong type, length or characters counts as none (cutID) and
+	// never refuses the login.
+	Cuts json.RawMessage `json:"cuts,omitempty"`
 	// Session is the session's own part of the agent name (#163): 26 characters
 	// of lower-case base32, sent only while the host key is shared. Absent is
 	// valid; a present one that does not fit refuses the login, since ignoring
@@ -562,6 +569,16 @@ func (s *Service) request(data []byte, now time.Time) (*jwt.AuthorizationRequest
 	return req, nil
 }
 
+// grantedHome is the hello's home as granted (RT-6.41): the record states the home the
+// credential's crown claim is for, and "" when the hello named none or the human is no member of
+// it - the same datum grant checked, never a claim of the agent beyond it.
+func grantedHome(home string, channels []string) string {
+	if home != "" && slices.Contains(channels, home) {
+		return home
+	}
+	return ""
+}
+
 // authorize returns the user JWT for req, and log attributes without secrets.
 func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestClaims, now time.Time) (string, []any, error) {
 	if userJWT, who, handled, err := s.otherPath(ctx, req, now); handled {
@@ -628,13 +645,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 		}
 	}
 	who = append(who, "channels", channels)
-	// The hello's home as granted (RT-6.41): the record states the home the credential's crown
-	// claim is for, and "" when the hello named none or the human is no member of it - the same
-	// datum grant checked, never a claim of the agent beyond it.
-	home := ""
-	if hello.Home != "" && slices.Contains(channels, hello.Home) {
-		home = hello.Home
-	}
+	home := grantedHome(hello.Home, channels)
 
 	uc := jwt.NewUserClaims(req.UserNkey)
 	uc.Name = agent
@@ -657,6 +668,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	if errs := vr.Errors(); len(errs) > 0 {
 		return "", who, fmt.Errorf("user JWT invalid: %w", errs[0])
 	}
+	ctx, cuts := consumers.WithCuts(ctx) // the people channels whose start moved (RT-6.65)
 	if err := s.reconcile(consumers.AfterLoss(ctx, hello.Lost), uc, agent, id.Owner, consumers.Identity{Anchor: anchor, Sub: id.Subject}, channels, home, hello.Since); err != nil {
 		return "", who, err
 	}
@@ -674,7 +686,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 			return "", who, fmt.Errorf("attestation: %w", err)
 		}
 		// The channels granted, with the chat's ids (RT-6.39 step 6).
-		if err := s.channelRecord(ctx, at, agent, channels, now.Unix(), uc.Expires); err != nil {
+		if err := s.channelRecord(ctx, at, chanRecordIn{agent, channels, cutOf(cutID(hello.Cuts), cuts), now.Unix(), uc.Expires}); err != nil {
 			return "", who, fmt.Errorf("%w: channel record: %v", token.ErrDirectory, err)
 		}
 		// Beside it, after it: why an asked-for home was not granted, when it is
