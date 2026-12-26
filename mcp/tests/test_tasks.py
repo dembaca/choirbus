@@ -942,7 +942,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1380 (0.132.0): instructions and runtime-claude-code.md: a permission prompt is answered by DM or in the console; ask for none (RT-6.13).
 # Merged with dev after #1380 and #1521's review: both texts.
 # #1521's smoke run (0.132.0): turnend.py reads a mention through a2a.visible (a code line, no model text).
-_MODEL_TEXT_SHA256 = "86a2f2a3c71cdd7f46242ea95b0ab3b0a4ad32c3209827223d7306b64e9b4a46"
+# #1656 (0.133.0): a pushed tag: `expired_hint`, a signed approval that ran out before it was read (RT-6.56 step 5a).
+_MODEL_TEXT_SHA256 = "ad32c7a0efa7cb5b6de3e1a44847d3a2748b14ea3fef26016d4764f22416c35c"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
@@ -990,7 +991,8 @@ def _model_text(monkeypatch) -> bytes:
               {"mandated": "m", "mandated_by": "b"}, {"choice": "c", "chosen": "d"}, {"guest": True},
               {"lobby": True}, {"expired": True}, {"not_approver": True}, {"for_crown": True},
               {"debug": "d"}, {"kind": "reaction"}, {"via": "console"},
-              {"not_approver": True, "unsigned": True, "unsigned_hint": server.UNSIGNED_HINT}]
+              {"not_approver": True, "unsigned": True, "unsigned_hint": server.UNSIGNED_HINT},
+              {"expired": True, "via": "console", "expired_hint": server.EXPIRED_SIGNED_HINT}]
     parts += [json.dumps(channel.notification(base | x), sort_keys=True) for x in extras]
     held = [base, base | {"intent": "fyi"}, base | {"gated": "untrusted"}, {"kind": "stall", "post": {"message": "s"}}]
     parts.append(re.sub(r"\d\d:\d\d", "<t>", json.dumps(channel.digest(held * 6, 0.0), sort_keys=True)))
