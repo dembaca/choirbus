@@ -196,10 +196,14 @@ PROVEN = {
         # module names this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1538 (0.133.0): ownerkeys never drops the owner's key list record and remembers whose it dropped, which
         # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again
+        # #1416 (0.133.0): natsbus's renewal rule became the function `renewal_place`, which the console and
+        # the bridge apply too; the rule is unchanged and no reader of a bridge record changed: the tags pass again;
+        # merged with #1615 above (dev at 639c9a72b), the digest recomputed: the tags pass again
+        # merged with #1659 and #1538 above (PR #1541 at 2a135b53e), the digest recomputed: the tags pass again
         # #1420 (0.133.0): NatsBus notes when `synced` turned True (`synced_for`), which this walk reaches;
         # no reader of a bridge record changed: the tags pass again
         # #1419: NatsBus gained `outage` (reached the same way), no reader's behaviour: the tags pass.
-        "f7360fd09fc8e5d8f6e5c5013da9f2bff3ea7fa4de504fea34ec98a57aa8b6f2",
+        "b72c2164c905594b2c8c7416b5562cfd4d3bffe03f7a812828d6eb0d1214c657",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

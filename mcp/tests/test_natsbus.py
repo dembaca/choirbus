@@ -3679,3 +3679,22 @@ async def test_a_connect_over_the_servers_control_line_live(tmp_path: Path) -> N
         for proc in procs:
             proc.terminate()
             proc.wait(10)
+
+
+_RENEWAL_VECTORS = Path(__file__).resolve().parents[2] / "tests" / "vectors" / "crown-renewal.json"
+
+
+@pytest.mark.parametrize("case", json.loads(_RENEWAL_VECTORS.read_text())["cases"], ids=lambda c: c["name"])
+async def test_the_renewal_vectors_order_as_on_the_bridge(case: dict[str, Any]) -> None:
+    """#1416 (RT-6.38 step 1): the claim order after claims and renewals, from the cases the
+    bridge's presence.Claims and the console's fleet view read too (tests/vectors/crown-renewal.json)."""
+    bus, _ = _unit_bus()
+    for seq, ev in enumerate(case["events"], 1):
+        body = encode_claim(since=float(ev.get("since", 0.0)))
+        await bus._on_presence_msg(FakeMsg(f"presence.crown.home.{ev['name']}",
+                                           _presence_reply(bus, seq, seq, float(ev["at"])), body))
+    now, n = float(case["now"]), len(case["events"])
+    for i, name in enumerate(sorted({ev["name"] for ev in case["events"]})):
+        await _presence(bus, name, n + 1 + i, now)
+    assert crown_candidates(bus._claims.get("home", {}), bus.presence_snapshot(), now,
+                            at=bus.claim_times("home")) == case["order"]
