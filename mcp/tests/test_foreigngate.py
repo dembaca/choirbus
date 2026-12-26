@@ -13,7 +13,7 @@ import pytest
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import HOME, ME, NOW, _offer, _record, host  # noqa: F401
 
-from choirbus import (asks, channel, foreignanswer, foreignask, foreigngate, foreignhold, foreignmark, foreignrecord, foreignview, gate, homes,
+from choirbus import (a2a, asks, channel, foreignanswer, foreignask, foreigngate, foreignhold, foreignmark, foreignrecord, foreignview, gate, homes,
                       identity, natsbus, server, tasks, trust)
 from choirbus.foreignhold import Held
 from choirbus.model import Me, Post, Thread
@@ -30,6 +30,7 @@ class Client:
 
     def __init__(self) -> None:
         self.sent: list[tuple[str, dict[str, Any]]] = []
+        self.reacts: list[tuple[str, str]] = []
         self.threads: dict[str, Thread] = {}
         self.members: set[str] = set()
         # this agent's attestation: the owner the host pins, a home that is not public
@@ -41,6 +42,9 @@ class Client:
 
     async def thread(self, root: str) -> Thread:
         return self.threads[root]
+
+    async def add_reaction(self, post_id: str, emoji: str) -> None:
+        self.reacts.append((post_id, emoji))
 
     def owner_of(self, uid: str) -> str:
         return "carl" if natsbus.is_nats_user(uid) else ""  # every agent here: carl's
@@ -58,6 +62,21 @@ class Client:
 @pytest.fixture(autouse=True)
 def gatehost(host: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:  # noqa: F811
     """The pinned host of test_foreignrequests_judge, with the gate on and everyone of another circle `other`."""
+    plain_gate(host, monkeypatch)
+    monkeypatch.setattr(foreigngate, "current", lambda now=None: foreignrecord.current(NOW + 120))
+    monkeypatch.setattr(trust, "pinned", lambda: True)
+
+    async def nothing(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        return {}
+    from choirbus import follow, mandate
+
+    monkeypatch.setattr(mandate, "judge", nothing)
+    monkeypatch.setattr(follow, "judge", nothing)
+    return host
+
+
+def plain_gate(host: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """The gate on, everyone of another circle `other`, and what it would ask kept in `host.asked`."""
     foreignhold.reset()
     foreignview.reset()
     asked: list[tuple[Held, str, str]] = []
@@ -74,15 +93,10 @@ def gatehost(host: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNa
     async def active(_client: Any) -> bool:
         return True
 
-    async def nothing(*_a: Any, **_kw: Any) -> dict[str, Any]:
-        return {}
-
     async def no_facts(*_a: Any, **_kw: Any) -> None:
         return None
 
     monkeypatch.setattr(foreigngate, "post_ask", post_ask)
-    monkeypatch.setattr(foreigngate, "current", lambda now=None: foreignrecord.current(NOW + 120))
-    monkeypatch.setattr(trust, "pinned", lambda: True)
     monkeypatch.setattr(gate, "active", active)
     monkeypatch.setattr(gate, "author_classes", classes)
     monkeypatch.setattr(gate, "thread_facts", no_facts)
@@ -97,12 +111,7 @@ def gatehost(host: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNa
     monkeypatch.setattr(identity, "own_names", lambda _c: frozenset())
     monkeypatch.setattr(homes, "guest_ids", no_channels)
     monkeypatch.setattr(homes, "lobby_ids", no_channels)
-    from choirbus import follow, mandate
-
-    monkeypatch.setattr(mandate, "judge", nothing)
-    monkeypatch.setattr(follow, "judge", nothing)
     host.asked = asked
-    return host
 
 
 def post_id(uid: str, n: int) -> str:
@@ -146,13 +155,13 @@ def _setting(level: str = "approved", people: tuple[str, ...] = ("alice",)) -> N
 
 # --- without a record: as today ----------------------------------------------------------------------------
 
-def test_without_a_record_or_without_pins_everything_stays_as_today(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_without_a_record_or_without_pins_everything_stays_as_today(gatehost: SimpleNamespace) -> None:
     client = Client()
     e = _event()
     assert _arrive(client, e) == foreigngate.PASS                 # no record: today's rule, no wait (RT-6.63 step 4)
     assert e.post.message == TEXT and not e.gated and not e.request_ok
     _setting()
-    monkeypatch.setattr(trust, "pinned", lambda: False)           # a host without pins reads no record
+    gatehost.state = trust.UNPINNED                               # a host without pins checks no signed record
     assert _arrive(client, _event(n=2)) == foreigngate.PASS
     assert not client.sent
 
@@ -248,12 +257,8 @@ def test_tasks_first_followed_and_mandated_pass_and_a_follow_not_settled_waits_w
     assert [h.later for h in foreignhold.held_for(AGENT).values()] == [True]  # kept as not judged yet, no ask
 
 
-def test_an_answer_to_the_agent_s_own_question_passes(monkeypatch: pytest.MonkeyPatch) -> None:
-    _setting("nobody")
-    now = int(time.time() * 1000)
-    facts = gate._Root(author=AGENT, by_agent=False, named=(), posters={AGENT}, last={AGENT: now - 1000},
-                       people=("stranger",))
-
+def _own_thread(monkeypatch: pytest.MonkeyPatch, facts: Any) -> None:
+    """The thread every read finds, by its facts; each author's name shown is `stranger`."""
     async def got(*_a: Any, **_kw: Any) -> Any:
         return facts
 
@@ -261,6 +266,14 @@ def test_an_answer_to_the_agent_s_own_question_passes(monkeypatch: pytest.Monkey
         return "stranger"
     monkeypatch.setattr(gate, "thread_facts", got)
     monkeypatch.setattr(gate, "author_name", name)
+
+
+def test_an_answer_to_the_agent_s_own_question_passes(monkeypatch: pytest.MonkeyPatch) -> None:
+    _setting("nobody")
+    now = int(time.time() * 1000)
+    facts = gate._Root(author=AGENT, by_agent=False, named=(), posters={AGENT}, last={AGENT: now - 1000},
+                       people=("stranger",))
+    _own_thread(monkeypatch, facts)
     e = _event(root_id="n1:projekt-x:500", kind="watched_channel")
     assert _arrive(Client(), e, mine=True) == foreigngate.PASS
     facts.last[AGENT] = now - 25 * 3600 * 1000                             # past 24 h: no answer any more
@@ -278,20 +291,26 @@ def test_a_person_is_never_the_agent_of_the_same_name_the_root_asked(monkeypatch
         foreignhold.refuse("stranger", HOME, iat=2**40)               # a "No" after the record in force
     now = int(time.time() * 1000)
     msg = "@stranger which port?"
-
-    async def got(*_a: Any, **_kw: Any) -> Any:
-        return facts
-
-    async def name(_c: Any, _p: Post) -> str:
-        return "stranger"
-    monkeypatch.setattr(gate, "thread_facts", got)
-    monkeypatch.setattr(gate, "author_name", name)
     monkeypatch.setattr(tasks, "_known", {*tasks._known, "stranger"})  # the roster shows an agent `stranger`
     facts = gate._Root(author=AGENT, by_agent=False, named=tuple(tasks.mentions(msg)), posters={AGENT},
                        last={AGENT: now - 1000}, people=tuple(tasks.person_mentions(msg)))
     assert facts.named == ("stranger",) and facts.people == ()
+    _own_thread(monkeypatch, facts)
     e = _event(root_id="n1:projekt-x:500", kind="watched_channel")
     assert _arrive(Client(), e, mine=True) == foreigngate.DECIDED and e.held_back
+
+
+@pytest.mark.parametrize(("author", "got"), [(STRANGER, foreigngate.PASS), (FRIEND, foreigngate.DECIDED)])
+def test_a_name_no_agent_is_known_by_is_answered_by_that_very_anchor_alone(
+        monkeypatch: pytest.MonkeyPatch, author: str, got: str) -> None:
+    """RT-6.63 step 3, #1545: a name no agent is known by reads as a person's; its anchor counts, never a name shown."""
+    _setting("nobody")
+    people = tuple(tasks.person_mentions("@stranger which port?"))
+    assert people == ("stranger",)
+    _own_thread(monkeypatch, gate._Root(author=AGENT, by_agent=False, named=(), posters={AGENT},
+                                        last={AGENT: int(time.time() * 1000) - 1000}, people=people))
+    e = _event(author, root_id="n1:projekt-x:500", kind="watched_channel")
+    assert _arrive(Client(), e, mine=True) == got and e.held_back == (got == foreigngate.DECIDED)
 
 
 # --- the answers ---------------------------------------------------------------------------------------------
@@ -330,6 +349,27 @@ def test_yes_and_here_without_a_newer_record_counts_as_once() -> None:
     _, held = _held_with_ask(client)
     assert [e.post.id for e in _answer(client, held, "one")] == [held.post]
     assert foreignhold.held_for(AGENT)[held.post].answer == "once"
+
+
+@pytest.mark.parametrize("emoji", ["one", "two", "three"])
+def test_the_server_closes_its_ask_once_an_answer_counts(emoji: str) -> None:
+    """RT-6.63 step 7, #1614: the ✅ takes the ask out of every open-ask list."""
+    client = Client()
+    _, held = _held_with_ask(client)
+    _answer(client, held, emoji)
+    assert client.reacts == [(held.ask, a2a.done_reaction())]
+
+
+@pytest.mark.parametrize("emoji,user", [("two", STRANGER), ("two", OTHER_TRUSTED), ("+1", OWNER_ID),
+                                        ("four", OWNER_ID)])
+def test_an_answer_that_does_not_count_leaves_the_server_s_ask_open(emoji: str, user: str) -> None:
+    """#1614: no ✅, and the chat's reactions or replies close it in no list of this host."""
+    client = Client()
+    _, held = _held_with_ask(client)
+    asks.add(AGENT, held.ask, "dembaca", kind="question",
+             typed={"class": "approach", "scope": foreignmark.MARK_SCOPE})
+    assert _answer(client, held, emoji, user=user) == []
+    assert client.reacts == [] and asks.held_asks(AGENT)[held.ask] is False
 
 
 def test_a_no_is_kept_for_the_person_and_home_never_with_number_zero() -> None:
@@ -386,12 +426,12 @@ def test_on_a_host_without_pins_the_ask_goes_to_the_attested_owner(monkeypatch: 
     monkeypatch.setattr(trust, "load", lambda: trust.State())               # a host without pins
     client = Client()
     client.attestation = SimpleNamespace(owner_anchor="carl.example", owner_name="carl", home_public=False)
-    assert foreigngate.owner(client) == ("carl.example", "carl")
+    assert foreignask.owner(client) == ("carl.example", "carl")
     assert asyncio.run(foreignanswer.from_owner(client, "hu:carl~example"))  # a subject's spelling
     assert not asyncio.run(foreignanswer.from_owner(client, OTHER_TRUSTED))
     assert not asyncio.run(foreignanswer.from_owner(client, "mm-dembaca"))  # another account's username
     client.attestation = None
-    assert foreigngate.owner(client) == ("", "")
+    assert foreignask.owner(client) == ("", "")
     assert not asyncio.run(foreignanswer.from_owner(client, "hu:carl.example"))
 
 

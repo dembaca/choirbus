@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react"
+import { useEffect, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from "react"
 import { AnswerRefused, isNatsPostId, type AgentCard, type AnswerChoice, type Ask, type ConsoleApi, type GoalBy,
   type MemberAnswers, type Operator } from "../api/types"
 import { loginHref, SignedOutError } from "../api/http"
@@ -8,13 +8,17 @@ import { loadThread } from "./threadPosts"
 import { answerDisabled, overNats } from "./ThreadDrawer"
 import { since } from "../clock"
 import { repliesByOthers, unread, type Reads } from "../reads"
-import { SpeechBubbleIcon } from "./icons"
+import { SpeechBubbleIcon, ClockIcon } from "./icons"
+import { running } from "./gaps"
 import { Markdown } from "./markdown"
+import { Decision } from "./Decision"
 import { DEFAULT_PREFS, type AskState, type Prefs } from "../prefs"
 import { GOAL_BY_LABEL } from "./Progress"
 import { FollowOffersContext, useFollowOffer, useFollowOffers, type FollowOffer } from "./AskFollow"
 import { AskSigns, SignerContext, useAnswerSign, useSigner, type Sign } from "./AskSign"
-import { useWaived, WAIVED_MARK } from "./waived"
+import { useWaived, WAIVED_MARK, type Waived } from "./waived"
+import { shortDay } from "./term"
+import { searchOf } from "../nav"
 import { ForeignBox, foreignTitle, foreignWho, useForeignData, type ForeignData } from "./ForeignAsk"
 import "./Asks.css"
 import "./Sending.css"
@@ -180,11 +184,13 @@ export function answeredText(ask: Ask): string {
  * answer (whyNotHere). The need is plain text, never markup. */
 export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThread, notices = null,
   onAnswered = () => {}, focus = null, loaded = true, onClearFocus = () => {}, prefs = DEFAULT_PREFS,
-  onPrefs = () => {}, onFollow }: {
+  onPrefs = () => {}, onFollow, onManage }: {
   api: ConsoleApi
   /** Open a home's follow form on the Manage page (RT-6.54 step 9); without it no ask offers
    * "Yes, and accept tasks from <owner> here". */
   onFollow?: (home: string) => void
+  /** Show the Manage page: where the marker of a setting that ends soon leads (#1493). */
+  onManage?: () => void
   /** The grouping and the folded groups, remembered per person (#800). */
   prefs?: Prefs
   onPrefs?: (patch: Partial<Prefs>) => void
@@ -264,6 +270,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
             <AskRow {...foreignRow({ ask, api, cards, me: operator, data: foreign, threads: thread !== null,
               onAnswered, onLoginStale: loginStale })} key={key} ask={ask} cards={cards} open={unfolded.has(key)} onToggle={() => toggle(key)}
               waived={waived(ask)}
+              onManage={onManage}
               onThread={thread}
               total={count?.total} fresh={fresh} item={itemProps(key === focusKey, focusRow)}>
               <Unfolded api={api} ask={ask} fresh={fresh}
@@ -429,13 +436,14 @@ function RowChips({ ask }: { ask: Ask }) {
 }
 
 /** One ask's row and, unfolded, its detail (the children). */
-function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, children, waived, title, box }: {
+function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, children, waived, onManage, title, box }: {
   ask: Ask
+  waived: Waived | null
+  onManage?: () => void
   /** In place of the ask's need. */
   title?: string
   /** Stands open under the row, which then unfolds nothing. */
   box?: ReactNode
-  waived: boolean
   /** null: no thread here (a member's read-only view, ADR-035). */
   onThread: ((ask: Ask) => void) | null
   cards: readonly AgentCard[]
@@ -451,13 +459,13 @@ function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, chil
       <div className="asks__row" {...(box ? {} : toggling(open, onToggle))}>
         <RowChips ask={ask} />
         <span className="asks__main">
-          <span className="asks__need">{title ?? ask.need}</span>
+          <span className="asks__need">{running(title ?? ask.need)}</span>
           <span className="asks__meta small muted">
             <AgentLabel name={askerName(ask, cards)} /> · {ask.home} · asked{" "}
             {ask.human ?? "no listed human"} · {ask.kind}
             {overNats(ask) && <> · <span title="asked over NATS; answer it here where its buttons show, else on its copy in Mattermost">over NATS</span></>}
           </span>
-          <WaivedNote show={waived} />
+          <WaivedNote waived={waived} onManage={onManage} />
         </span>
         <span className="asks__age num muted">{since(ask.at)}</span>
         <span className="asks__state">
@@ -507,7 +515,8 @@ const CARD_PARTS = [["Context", "context"], ["Recommendation", "recommendation"]
  * the answers an approval always has (go / no-go) as plain text. Context,
  * recommendation and where are the ask's Markdown, rendered inert (#519,
  * markdown.tsx); the decision's wording, which an approval counts for, is plain
- * text exactly as written, white space and line breaks kept. Long texts wrap,
+ * text exactly as written, white space and line breaks kept, a fenced block in it set
+ * in a monospaced box (Decision.tsx). Long texts wrap,
  * never cut. The box's buttons send where the console may answer (AnswerHere); while
  * the server refused an answer as `login_stale`, "Log in again" stands in their place
  * (LoginAgain).
@@ -537,7 +546,8 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
       <UnsignedNote ask={ask} />
       <div className="asks__unfolded-main">
         {CARD_PARTS.map(([caption, key]) => {
-          const text = ask[key]?.trim()
+          // the start is kept: an indented ``` there is text, and trimmed it would open a block (#1692)
+          const text = ask[key]?.trimEnd()
           return text ? (
             <div key={key} className="asks__part">
               <p className="small muted asks__caption">{caption}</p>
@@ -616,7 +626,7 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, th
       {ask.kind === "approval" && (decision
         ? <div className="asks__counts">
             <p>{approvalHeading(expired)}</p>
-            <p className="asks__text asks__decision">{ask.decision}</p>
+            <Decision text={ask.decision ?? ""} />
           </div>
         : <p className="asks__counts muted">The ask states no decision of its own; read {threads ? "its thread" : "it in the chat"} before you answer.</p>
       )}
@@ -641,9 +651,24 @@ export function approvalHeading(expired: boolean): string {
   return expired ? "It asked for approval of:" : "This counts as your approval of:"
 }
 
-/** The note of an ask an approval without a signature is enough for (RT-6.52 step 1b), else nothing. */
-function WaivedNote({ show }: { show: boolean }) {
-  return show ? <span className="asks__waived"><span className="chip">{WAIVED_MARK}</span></span> : null
+/** The note of an ask an approval without a signature is enough for (RT-6.52 step 1b), else nothing. In the
+ * last 7 days of the setting it names the end, amber, and leads to the Manage page (#1493). */
+export function WaivedNote({ waived, onManage }: { waived: Waived | null; onManage?: () => void }) {
+  if (waived === null) return null
+  if (waived.until === null) return <span className="asks__waived"><span className="chip">{WAIVED_MARK}</span></span>
+  const click = (e: MouseEvent<HTMLAnchorElement>) => {
+    e.stopPropagation() // not the row's fold
+    if (!onManage || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    e.preventDefault()
+    onManage()
+  }
+  return (
+    <span className="asks__waived">
+      <a className="term-soon" href={searchOf({ view: "homes" })} onClick={click}>
+        <ClockIcon />{WAIVED_MARK} until {shortDay(waived.until)}
+      </a>
+    </span>
+  )
 }
 
 /** The chip of an open ask whose host dropped an unsigned answer (#1265), else nothing. */

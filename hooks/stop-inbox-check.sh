@@ -69,7 +69,8 @@ cb_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 8 ))"
 
 # The background work Claude Code still runs after this turn (#664): its counts, from this
 # Stop's input, for the presence card. One local POST, numbers only; nothing without jq or
-# without the list.
+# without the list. Before any `presence` below: with a subagent still running, or without this
+# word, the status that ends the turn leaves its permission prompt open (RT-6.13 step 5).
 cb_background_report
 
 # A NATS login approval that is waiting now reaches the terminal here too (#198): a

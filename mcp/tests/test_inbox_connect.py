@@ -71,6 +71,20 @@ async def test_a_cancelled_call_does_not_cut_the_connect(inbox, monkeypatch):
     assert inbox.connected and inbox.events.opens == 1
 
 
+async def test_a_quiet_caller_gets_false_when_the_inbox_is_closed_under_its_connect(inbox, monkeypatch):
+    """#1700: a wake check hands the agent nothing, so a close is no error to it."""
+    never = asyncio.Event()
+
+    async def hang():
+        await never.wait()
+
+    monkeypatch.setattr(inbox, "_open", hang)
+    quiet = asyncio.ensure_future(inbox.ensure_connected(quiet=True))
+    await asyncio.sleep(0.05)
+    await inbox.close()
+    assert await quiet is False
+
+
 async def test_closing_the_inbox_ends_a_connect_under_way(inbox, monkeypatch):
     """The connect's task is cancelled with the inbox, and a cancelled connect leaves nothing that
     reads as connected."""
@@ -113,6 +127,24 @@ async def test_a_close_during_the_connect_is_an_ordinary_error_to_who_waits(inbo
     await inbox.close()
     with pytest.raises(BusRuntimeError, match="inbox was closed"):
         await asyncio.wait_for(waiting, 1)
+
+
+async def test_a_close_during_the_connect_is_no_error_to_a_wake_check(inbox, monkeypatch):
+    """RT-6.59 step 2, RT-6.2 step 4 (#1639, #1667): a quiet caller, which hands the agent nothing,
+    is told only that the inbox is not open; the close raises to no listener's check."""
+    _hanging(inbox, monkeypatch)
+    waiting = asyncio.create_task(inbox.ensure_connected(60, quiet=True))
+    await asyncio.sleep(0.01)
+    await inbox.close()
+    assert await asyncio.wait_for(waiting, 1) is False
+
+    async def fine():
+        return None
+
+    # a close that was no leave (a reconnect): the next check opens the inbox again
+    monkeypatch.setattr(inbox, "_open", fine)
+    assert await inbox.ensure_connected(1, quiet=True) is True
+    assert inbox.connected and inbox.events.opens == 2
 
 
 async def test_a_close_right_after_the_connect_leaves_no_call_on_the_closed_inbox(inbox, monkeypatch):

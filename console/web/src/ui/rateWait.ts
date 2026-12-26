@@ -10,8 +10,11 @@ export const RATE_TRIES = 7
 export const WAITING = "Waiting to send…"
 
 /** What one round may wait with. `left` aborts when the page is left; `freshUntil` is the end of the login's
- * 10 minutes in ms (unknown: undefined); `say` shows and clears the waiting state. */
-export interface Waiting { left: AbortSignal; freshUntil: number | undefined; say: (waiting: boolean) => void }
+ * 10 minutes in ms (unknown: undefined); `say` shows and clears the waiting state; `still` is asked after each wait,
+ * before the record goes out again, and throws where it must not any more. */
+export interface Waiting {
+  left: AbortSignal; freshUntil: number | undefined; say: (waiting: boolean) => void; still?: () => Promise<void>
+}
 
 /** Waits once. False where nothing more is to be sent: the page was left, or the wait would end past the login's
  * 10 minutes or the record's `exp` (seconds). */

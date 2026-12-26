@@ -283,3 +283,27 @@ def test_the_choice_is_checked_against_the_cards_answers() -> None:
 def test_a_view_wires_its_book_into_its_fleet() -> None:
     view = View("presence")
     assert view.fleet.card_lookup == view.card_book.card
+
+
+# --- #1692: a code block stands as written in the full card alone ----------------------------------
+
+BLOCK = "Run:\n```py\nif x:\n    y = 'a  b'\n\n\n\n\n\tz()\n```"
+
+
+def test_the_full_card_shows_a_code_block_as_written_and_hashes_it() -> None:
+    whole = long_ask(decision=BLOCK)
+    fleet, _ = setup(record=whole, card=whole)
+    row = row_of(fleet)
+    c = row["card"]
+    assert c["decision"] == BLOCK and c["cut"] is True and c["full"] is True
+    assert c["sha256"] == ask_card_sha256_v2(whole) and c["console_answer"] is True
+    view, _reader = view_of(fleet)
+    state, target = view.answer_check(req(card=c["sha256"]))
+    assert state == "ok" and target is not None and target[1].decision == BLOCK
+
+
+def test_without_the_full_card_the_block_is_collapsed_and_takes_no_answer() -> None:
+    fleet, _ = setup(record=long_ask(decision=BLOCK))
+    c = row_of(fleet)["card"]
+    assert c["decision"] == "Run:\n```py\nif x:\ny = 'a b'\n\nz()\n```"
+    assert c["cut"] is True and c["console_answer"] is False

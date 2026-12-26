@@ -14,8 +14,8 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 
-from choirbus import hookapi, ownpost, server, session_file, stall, unread
-from choirbus.model import Post, UnreadChannel
+from choirbus import gate, hookapi, life, ownpost, server, session_file, stall, unread
+from choirbus.model import Post, Thread, UnreadChannel
 from choirbus.websocket_inbox import WebSocketInbox
 
 from fakes import WORK, HookClient
@@ -301,11 +301,13 @@ async def test_a_client_that_goes_or_the_servers_exit_ends_the_wait(bus):
 async def test_a_long_poll_opens_the_inbox_before_it_checks(bus, monkeypatch):
     """RT-6.17 step 7 (ADR-009 phase 2): the first long poll connects the
     inbox's socket, so a post rings the wait from then on; a connect that
-    fails does not stop the check, and wait=0 connects nothing."""
+    fails does not stop the check, and wait=0 connects nothing. Without wait
+    the check opens it too, after its gates, and waits at most CONNECT_WAIT_SEC
+    (RT-6.2 step 4, #1639; tests/test_listener_opens_inbox.py)."""
     order = []
 
-    async def connect():
-        order.append("connect")
+    async def connect(wait=None):
+        order.append("connect" if wait is None else f"connect {wait}")
 
     orig = hookapi._last
 
@@ -318,7 +320,7 @@ async def test_a_long_poll_opens_the_inbox_before_it_checks(bus, monkeypatch):
     got = (await bus.http.get(f"/v1/wake?{bus.q}&wait=1")).json()
     assert got["wake"] is False and order[:2] == ["connect", "check"]
 
-    async def broken():
+    async def broken(wait=None):
         raise RuntimeError("no token")
 
     monkeypatch.setattr(hookapi, "connect", broken)
@@ -330,6 +332,10 @@ async def test_a_long_poll_opens_the_inbox_before_it_checks(bus, monkeypatch):
     monkeypatch.setattr(hookapi, "connect", connect)
     await bus.http.get(f"/v1/wake?{bus.q}&wait=0")
     assert order == ["check"]
+
+    order.clear()
+    await bus.http.get(f"/v1/wake?{bus.q}&until={int(time.time()) + 600}")
+    assert order == ["check", f"connect {hookapi.CONNECT_WAIT_SEC}"]
 
 
 BYE = "`BYE` · session ended without sign-off"
@@ -414,3 +420,102 @@ async def test_after_a_leave_nothing_wakes_until_the_join(bus, monkeypatch, last
     assert await woken(bus) == EMPTY and await woken(bus, "wait") == EMPTY
     assert await server.rejoin() is True
     assert (await woken(bus))["reason"] == "dm"
+
+
+# --- a check without wait whose caller leaves (#1702) ---
+
+async def asked(bus, line, body=b""):
+    """A raw request, so that its caller can leave: (reader, writer)."""
+    url = urlsplit(bus.api.endpoint)
+    reader, writer = await asyncio.open_connection(url.hostname, url.port)
+    writer.write(f"{line} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {bus.api.key}\r\n"
+                 f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+    await writer.drain()
+    return reader, writer
+
+
+async def test_a_check_ends_when_its_caller_leaves(bus):
+    """RT-6.17 step 1: the listener's check is given up with its slot once the listener is gone, so checks nobody
+    waits for never fill both slots."""
+    bus.holds["last"] = asyncio.Event()  # every check hangs, holding its slot
+    for n, how in enumerate((f"until={int(time.time()) + 600}", "wait=0", f"until={int(time.time()) + 600}")):
+        _, writer = await asked(bus, f"GET /v1/wake?{bus.q}&{how}")
+        await until(lambda n=n: len(bus.checks) == n + 1)
+        assert free_slots(bus) == hookapi.MAX_HEAVY_RUNS - 1
+        writer.close()
+        await until(lambda: free_slots(bus) == hookapi.MAX_HEAVY_RUNS, sec=2)
+    assert bus.api._open == 0
+
+
+async def test_a_post_goes_through_though_its_caller_leaves(bus, monkeypatch):
+    """RT-6.17 step 1: only the check is given up. What writes ends as it began."""
+    go, begun, done = asyncio.Event(), [], []
+    real = hookapi._ROUTES[("POST", "/v1/post")]
+
+    async def slow(client, query, body):
+        begun.append(body)
+        await go.wait()
+        done.append(body)
+        return 200, {}
+
+    monkeypatch.setitem(hookapi._ROUTES, ("POST", "/v1/post"), slow)
+    monkeypatch.setattr(hookapi, "_HEAVY_ROUTES", hookapi._HEAVY_ROUTES | {slow})
+    assert real in hookapi._HEAVY_ROUTES
+    _, writer = await asked(bus, "POST /v1/post", b'{"message": "RESULT"}')
+    await until(lambda: begun)
+    writer.close()
+    await asyncio.sleep(0.2)
+    assert free_slots(bus) == hookapi.MAX_HEAVY_RUNS - 1  # still at it
+    go.set()
+    await until(lambda: done)
+    await until(lambda: free_slots(bus) == hookapi.MAX_HEAVY_RUNS)
+
+
+@pytest.mark.parametrize("how", ["until=9999999999", "wait=5"])
+@pytest.mark.parametrize("there", [True, False])
+async def test_a_wake_nobody_took_is_not_noted_as_pushed(bus, monkeypatch, how, there):
+    """RT-6.17 step 4: a wake waits to be taken up only when its caller was there for the answer."""
+    monkeypatch.setattr(life, "_turn", False)
+    monkeypatch.setattr(life, "_untaken", 0.0)
+    reader = asyncio.StreamReader()
+
+    async def wakes(*_args):
+        if not there:
+            reader.feed_eof()  # the caller leaves as the answer is ready
+            await asyncio.sleep(0)
+        return 200, {**EMPTY, "wake": True, "reason": "dm"}
+
+    monkeypatch.setattr(hookapi, "wake", wakes)
+    query = dict(p.split("=") for p in f"{bus.q}&{how}".split("&"))
+    await asyncio.wait_for(bus.api._wake(bus.client, query, {}, reader), 3)
+    assert bool(life._untaken) is there
+
+
+async def test_a_slow_thread_outlives_the_check_that_asked(bus, monkeypatch):
+    """RT-6.2 step 4: the read of a thread goes on when the check is given up, holding no slot; the next check
+    has it and wakes. No thread is read twice at once."""
+    monkeypatch.setattr(gate, "_roots", {})
+    monkeypatch.setattr(gate, "_failed", {})
+    root, go, reads = "r" * 26, asyncio.Event(), []
+    # this agent's own reply lies outside what the request reads: only the thread tells
+    bus.client.posts.insert(0, {**post("a", "after lunch", at=bus.now), "root_id": root})
+
+    async def thread(post_id):
+        reads.append(post_id)
+        await go.wait()
+        return Thread(root, posts=(Post(id=root, user_id=OTHER, message="x"),
+                                   Post(id="m", root_id=root, user_id=UID, message="on it")))
+
+    monkeypatch.setattr(bus.client, "thread", thread)
+    line = f"GET /v1/wake?{bus.q}&until={int(time.time()) + 600}"
+    for _ in range(2):
+        _, writer = await asked(bus, line)
+        await until(lambda: reads and free_slots(bus) < hookapi.MAX_HEAVY_RUNS)
+        await asyncio.sleep(0.05)
+        writer.close()
+        await until(lambda: free_slots(bus) == hookapi.MAX_HEAVY_RUNS, sec=2)
+    go.set()
+    await asyncio.sleep(0.05)
+    got = (await bus.http.get(line.removeprefix("GET "))).json()
+    assert (got["wake"], got["reason"]) == (True, "addressed"), got
+    assert reads == [root]

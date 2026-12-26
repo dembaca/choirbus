@@ -416,7 +416,8 @@ def test_the_newer_ask_keeps_its_entry(case: Case) -> None:
         await case.once(FIRST)  # closed for the agent
         assert case.delivered() == []
         assert case.held().ask == SECOND
-        assert case.client.marked == [(FIRST, "white_check_mark")]  # once: closed already as its write ended
+        # twice: the release that asks anew closes it, and the counted answer marks it too (#1614); the write adds none
+        assert case.client.marked == [(FIRST, "white_check_mark")] * 2
         case.sent(SECOND)
         await case.once(SECOND)
         await asyncio.sleep(0.05)
@@ -542,7 +543,7 @@ def test_an_answer_read_back_after_a_restart_releases_nothing_and_the_new_proces
     """RT-6.65 with RT-6.63 step 7 (#1524, the rule of #1707): the owner answered the old ask while no session ran,
     and a whole backlog holds that answer. The new process did not send that ask, so it closes it and asks anew; the
     old answer, read back, releases nothing; the answer to the new ask does."""
-    mine = foreigngate.owner(case.client)[0]
+    mine = foreigngate.foreignask.owner(case.client)[0]
     assert mine  # the owner's answer would count, if any answer to that ask did
 
     async def backlog_answered(ask: str, counts: Callable[[str, str], bool]) -> bool:
