@@ -226,7 +226,10 @@ PROVEN = {
         # the merge of #1494 part 2 with dev's step 4 of RT-6.63 (`unread`, foreignterm): the walk reaches both, no
         # reader changed: again; the unsigned setting's doubt goes by foreignterm's clock too, the same: again
         # merged with the follow-up of #1538 for a dropped list above: the walk reaches both, no reader changed: again
-        "ee614f1833fb55ab3863f2480ecfc8c8eeff591e5e87298eb35c9f80363d0d5a",
+        # #1635 (0.133.0, RT-6.63 step 4): ownerkeys closes a run-out key list of the owner with `RAN_OUT`,
+        # which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # merged with #1556 (feat/1494-count at 6cd5911ea) above, the digest recomputed: the tags pass again
+        "63c4019484629756c613abce9e871238ec4838f2df3153b14b1e71c6166927f9",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
