@@ -17,6 +17,7 @@ import { settingOfRecord } from "./foreignState"
 import { CLOSED_POLL_MS, FRESH_NOTES } from "./freshLogin"
 import { forget, pageGlobals, render as renderHook } from "./hookTestHelper"
 import { popUpWindow } from "./popUpTestHelper"
+import { RATE_WAIT_MS } from "./rateWait"
 import { footOf } from "./signRun"
 import { dueItems, type SignAllIn } from "./signAllRows"
 import { useForeign } from "./useForeign"
@@ -499,6 +500,29 @@ describe("RT-6.64 step 8: a row signs what it shows, as storage holds it at that
     await idle(p)
     expect([states(p), p.now().run?.rows[2].why, sent()]).toEqual([rows, FRESH_NOTES.other, out])
     expect(vi.mocked(sign)).toHaveBeenCalledTimes(nth)
+  })
+
+  it.each<[string, () => Operator, string[], number]>([
+    ["the same person", () => me, ["ok", "ok", "ok"], 6],
+    ["another person", () => bob, ["ok", "ok", "refused"], 4],
+  ])("after a wait at the console's limit the foreign requests go on only for the same person: %s", async (_what, who, rows, sends) => {
+    vi.useFakeTimers()
+    try {
+      const p = open(me, { real: true })
+      // two follows, the first home, the limit at the second, then the wait
+      const limit = async (): Promise<void> => { if (trustSend.mock.calls.length === 4) throw new TrustRefused("rate", 429, null) }
+      trustSend.mockImplementation(limit)
+      p.now().act.sign()
+      await vi.advanceTimersByTimeAsync(RATE_WAIT_MS / 2)
+      expect(trustSend).toHaveBeenCalledTimes(4)
+      p.set({ me: who() })
+      p.now()
+      await vi.advanceTimersByTimeAsync(2 * RATE_WAIT_MS)
+      expect([states(p), p.now().busy, trustSend.mock.calls.length]).toEqual([rows, false, sends])
+    } finally {
+      trustSend.mockReset()
+      vi.useRealTimers()
+    }
   })
 
   it("a stop kept while the follow is being sent is not overwritten", async () => {

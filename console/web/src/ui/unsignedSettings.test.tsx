@@ -19,6 +19,7 @@ import { earliestEnd, foreignInForce } from "./foreignState"
 import { FRESH_MESSAGE, FRESH_NOTES } from "./freshLogin"
 import { forget, pageGlobals, render } from "./hookTestHelper"
 import { useHomeSettings } from "./homeSettings"
+import { RATE_WAIT_MS } from "./rateWait"
 import { SignedApprovals } from "./SignedApprovals"
 import { FOLLOW_DEFAULT, followLook, LIST_UNREAD, NO_PASSKEY, OtherHomes, ownSignerKey, followSignerOf, saveLabel, signFollow, unsignedLook, useFollowSave } from "./TrustFollow"
 import { failureText } from "./TrustParts"
@@ -166,6 +167,31 @@ describe("RT-6.64 step 1: \"Accept foreign requests from\" without a passkey", (
     await idle(NONE)
     expect(trustSend).not.toHaveBeenCalled()
     expect(loadForeign("ann")?.iat).toBe(NOW)
+  })
+
+  const again = async (v: ReturnType<typeof page>): Promise<unknown> => { v.f.again(); return undefined }
+  it.each([
+    ["Save", (v: ReturnType<typeof page>) => v.f.sign("renew"), record()],
+    ["Send again", again, record({ took: [], failed: ["garden", "recipes"] })],
+  ])("%s asks the key list again after a wait at the console's limit", async (_how, go, last) => {
+    vi.useFakeTimers()
+    try {
+      saveForeign("ann", last)
+      const limit = async (): Promise<void> => { throw new TrustRefused("rate", 429, null) }
+      trustSend.mockImplementationOnce(async () => {}).mockImplementationOnce(limit).mockImplementationOnce(limit)
+      const open = page(NONE)
+      const done = go(open)
+      await vi.advanceTimersByTimeAsync(RATE_WAIT_MS) // nobody made a passkey: it goes out once more
+      expect(trustSend).toHaveBeenCalledTimes(3)
+      listed = LISTED
+      await vi.advanceTimersByTimeAsync(5 * RATE_WAIT_MS)
+      await done
+      expect(trustSend).toHaveBeenCalledTimes(3)
+      expect(open.onView).toHaveBeenCalledWith(LISTED)
+      const now = page(NONE)
+      expect([now.f.note?.text, now.f.busy]).toEqual([NEEDS_KEY, false])
+      expect(now.f.saved).toMatchObject({ took: ["garden"], failed: ["recipes"] })
+    } finally { vi.useRealTimers() }
   })
 
   it.each([["the list not read", null, LIST_UNREAD], ["a removed passkey", REMOVED, NO_PASSKEY]])("with %s it goes nowhere and says why", async (_why, view, text) => {

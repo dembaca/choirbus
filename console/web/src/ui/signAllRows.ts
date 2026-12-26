@@ -65,10 +65,11 @@ function followItems(i: SignAllIn, now: number, read: Read): SignItem[] {
 
 /** The foreign requests' record: signed whole. A home that did not take it stays named in the box, with "Send
  * again"; only one that no home took counts as refused. */
-async function signRequests({ me, foreign, tried }: Page, check: () => void): Promise<number> {
+async function signRequests(read: Read, check: () => void): Promise<number> {
+  const { me, foreign, tried } = read()
   refuseOldLogin(me)
   const before = foreign.kept()?.iat ?? 0
-  const { saved, problem, login } = await foreign.signLast(check)
+  const { saved, problem, login } = await foreign.signLast({ check, person: () => { read() } })
   if (saved !== null) tried.set(saved.iat, tried.get(before) ?? before)
   if (login !== null) throw new StaleLogin()
   if (saved === null || saved.took.length === 0) throw new Error(problem ?? "Nothing was sent.")
@@ -99,7 +100,7 @@ function foreignItems(i: Page, now: number, read: Read): SignItem[] {
   const lines = foreignLines(i.foreign, i.data)
   return [{
     id: "foreign", what: FOREIGN_LABEL, lines, seen: JSON.stringify([i.tried.get(saved.iat) ?? saved.iat, lines]),
-    on: saved.took.length > 0, until: saved.until, sign: (check) => signRequests(read(), beforeSending(read, check)),
+    on: saved.took.length > 0, until: saved.until, sign: (check) => signRequests(read, check),
   }]
 }
 
