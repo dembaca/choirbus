@@ -3,6 +3,7 @@ package presence
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -92,18 +93,36 @@ const (
 // Claim is what a claim's body says beside {"v":1} (RT-6.38 step 12): Take
 // marks a pending take, To names the agent a holder's re-claim hands the
 // crown to ("" none), Since is a renewal's place (step 1; zero for a plain
-// claim).
+// claim). Withdrawn marks the claim's withdrawal (#1573): the JSON text
+// "withdrawn" on the claim's subject, no object.
 type Claim struct {
-	Take  bool
-	To    string
-	Since time.Time
+	Take      bool
+	To        string
+	Since     time.Time
+	Withdrawn bool
+}
+
+// Withdrawal is the JSON text of a crown claim's withdrawal (RT-6.38 step 1,
+// #1573), natsbus.WITHDRAWN: a JSON string, not an object.
+const Withdrawal = "withdrawn"
+
+// isWithdrawal is natsbus.is_withdrawal: the body is the JSON string
+// "withdrawn". An empty body or any other text is none.
+func isWithdrawal(body []byte) bool {
+	var s string
+	return len(body) > 0 && len(body) <= 64 && json.Unmarshal(body, &s) == nil && s == Withdrawal
 }
 
 // DecodeClaim reads a claim's body: a JSON object, as the MCP server reads it
 // (natsbus.decode_claim). A take that is not true, or a to that is no agent's
 // name (agentOK), reads as absent, never as an error: the claim still counts, or the
-// claim order would differ from an older agent's.
+// claim order would differ from an older agent's. The JSON text "withdrawn"
+// is a withdrawal (Claim.Withdrawn, #1573); an empty body stays an error, as
+// the hosts read it (RT-6.42 step 10).
 func DecodeClaim(body []byte) (Claim, error) {
+	if isWithdrawal(body) {
+		return Claim{Withdrawn: true}, nil
+	}
 	var obj map[string]any
 	if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
 		return Claim{}, errors.New("a claim is no JSON object")
@@ -185,6 +204,9 @@ type Claims struct {
 	staging map[string]map[string]claim // a new consumer's replay until it caught up
 	// handovers is the latest handover recorded per channel; a replay keeps it.
 	handovers map[string]handover
+	// withdrawn is the latest withdrawal per channel and name (#1573), kept
+	// ClaimKeep through replays, so a late claim from before it counts not again.
+	withdrawn map[string]map[string]mark
 	srvNow    time.Time
 	seenAt    time.Time
 	read      bool // a replay was read to its end
@@ -278,11 +300,20 @@ func (c *Claims) Observed(channel, name string, seq uint64, at time.Time) {
 // as natsbus does: only outside a replay (an earlier claim may be missing in
 // one), only once the claims were read, only from the claimer that was first
 // of the claim order (Qualified) just before this claim, and never to itself.
+// A withdrawal drops the claim (withdraw); a claim from before a withdrawal
+// counts for nothing (#1573).
 func (c *Claims) ObservedClaim(channel, name string, seq uint64, at time.Time, body Claim) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.see(at)
 	ch := c.claimsOf(channel)
+	if body.Withdrawn {
+		c.withdraw(ch, channel, name, mark{at, seq})
+		return
+	}
+	if c.withdrawnBefore(channel, name, mark{at, seq}, body.Since) {
+		return
+	}
 	if renew(ch, name, seq, at, body.Since) {
 		return
 	}
@@ -338,6 +369,60 @@ func renew(ch map[string]claim, name string, seq uint64, at, since time.Time) bo
 	}
 	ch[name] = claim{seq: seq, at: place, seen: later(at, old.seen)}
 	return true
+}
+
+// mark is a message's place in the stream: its time, then its sequence.
+type mark struct {
+	at  time.Time
+	seq uint64
+}
+
+// after says m comes after o, by time, then sequence.
+func (m mark) after(o mark) bool {
+	return m.at.After(o.at) || m.at.Equal(o.at) && m.seq > o.seq
+}
+
+// withdraw applies name's withdrawal at w in channel's claims ch (RT-6.38
+// step 1, #1573), as natsbus.NatsBus._on_withdrawal: the claim, its place and
+// any handover it gave or took are dropped and w is kept ClaimKeep; a claim
+// newer than w stays. c.mu is held.
+func (c *Claims) withdraw(ch map[string]claim, channel, name string, w mark) {
+	if old, ok := c.withdrawn[channel][name]; ok && !w.after(old) {
+		return
+	}
+	if cl, ok := ch[name]; ok && !w.after(mark{later(cl.at, cl.seen), cl.seq}) {
+		return
+	}
+	c.keepWithdrawal(channel, name, w)
+	delete(ch, name)
+	if h, ok := c.handovers[channel]; ok && (h.from == name || h.to == name) {
+		delete(c.handovers, channel)
+	}
+}
+
+// keepWithdrawal keeps name's withdrawal w in channel and forgets the
+// channel's withdrawals older than ClaimKeep. c.mu is held.
+func (c *Claims) keepWithdrawal(channel, name string, w mark) {
+	if c.withdrawn == nil {
+		c.withdrawn = map[string]map[string]mark{}
+	}
+	if c.withdrawn[channel] == nil {
+		c.withdrawn[channel] = map[string]mark{}
+	}
+	maps.DeleteFunc(c.withdrawn[channel], func(_ string, o mark) bool { return c.now().Sub(o.at) >= ClaimKeep })
+	c.withdrawn[channel][name] = w
+}
+
+// withdrawnBefore is natsbus.withdrawn_before: a claim at m renewing since
+// (zero: a plain claim) counts for nothing when name's withdrawal in channel,
+// younger than ClaimKeep, is not older than it, or is newer than since. c.mu
+// is held.
+func (c *Claims) withdrawnBefore(channel, name string, m mark, since time.Time) bool {
+	w, ok := c.withdrawn[channel][name]
+	if !ok || c.now().Sub(w.at) >= ClaimKeep {
+		return false
+	}
+	return !m.after(w) || !since.IsZero() && !since.After(w.at)
 }
 
 func later(a, b time.Time) time.Time {

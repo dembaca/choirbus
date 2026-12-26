@@ -739,11 +739,12 @@ class HookAPI:
             life.take_up()
         elif state in PRESENCE:
             life.turn(state == "working")  # before the slot: a turn begins or ends
-        if route not in _HEAVY_ROUTES:
-            reply = await route(client, query, payload)
-        else:
-            async with self._heavy:  # each makes several Mattermost calls: a few at a time
+        with owners.no_wait():  # #1420: a hook's call is over after 3 s
+            if route not in _HEAVY_ROUTES:
                 reply = await route(client, query, payload)
+            else:
+                async with self._heavy:  # each makes several Mattermost calls: a few at a time
+                    reply = await route(client, query, payload)
         status, answer = reply
         if status == 200 and (answer.get("wake") if route is wake else
                               answer.get("count", 0) > 0 if route is pending else
@@ -1769,6 +1770,15 @@ async def instructions(client: ChatPort, query: Mapping[str, str], body: Mapping
     from . import server  # the module holds the served text; imported here, not at load, against a cycle
 
     return 200, {"instructions": server.mcp.instructions or ""}
+
+
+def standing_notes() -> list[str]:
+    """The start notes that belong in the `warning` of a session on NATS (#1458): every unknown
+    `CB_` name (RT-6.17) and the pins' line (an unusable pin stands under `trust.problem` of
+    `bus_info` too). Both are judged at the call, so neither outlives its cause."""
+    from . import config, trust
+
+    return [*config.unknown_names(), *([n] if (n := trust.note()) else [])]
 
 
 def start_notes() -> list[str]:

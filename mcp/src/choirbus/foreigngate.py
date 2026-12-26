@@ -381,7 +381,8 @@ class Gate:
             return False
         if taken is None:
             return False  # handed over already, or changed
-        await self.inbox._put(_event(kind=held.kind, post=post, request_ok=True))
+        kind = foreignnames.kind_now(self.client, self.me, held.kind, post.message)  # by the names read now
+        await self.inbox._put(_event(kind=kind, post=post, request_ok=True))
         await self.handed(post, held)
         return True
 
@@ -698,7 +699,7 @@ async def verdict(a: _Arrival) -> _Verdict:
     log.info("foreign requests: post %s judged %s", a.event.post.id, got)
     if unsure:
         return foreignnames.unsure(a, _Verdict(got, author, setting))
-    return _Verdict(got, author, setting)
+    return foreignnames.tail(a, _Verdict(got, author, setting))
 
 
 async def _in_scope(a: _Arrival) -> bool:
