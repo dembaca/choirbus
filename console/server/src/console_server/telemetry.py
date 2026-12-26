@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any
 from choirbus import stats as mcp_stats
 
 from .build import Build
+from .pin import NO_PIN, Pin
 
 if TYPE_CHECKING:  # for the type-checker only; no runtime import
     from .nats_read import PersonReader, View
@@ -79,6 +80,8 @@ class Telemetry:
 
     def __init__(self) -> None:
         self.build = Build()      # #182: set by the console from the image build
+        self.pin: Pin | None = None   # the release pin the console checked at its start
+        self.ready: bool | None = None  # /healthz's check, set before each render
         self.requests: dict[tuple[str, str, int], int] = defaultdict(int)
         self.happens: dict[str, int] = defaultdict(int)    # named events
         self.answers_refused: dict[str, int] = defaultdict(int)  # by reason
@@ -179,6 +182,58 @@ def _tokens(book: Any) -> list[str]:
     return out
 
 
+def _own_health(tel: Telemetry) -> list[str]:
+    """Whether the console is ready and its release pin verified (ADR-044)."""
+    return [
+        "# HELP choirbus_console_ready Whether the console is ready, the check behind"
+        " its readiness path: 1 ready, 0 not.",
+        "# TYPE choirbus_console_ready gauge",
+        *([] if tel.ready is None else [f"choirbus_console_ready {int(tel.ready)}"]),
+        "# HELP choirbus_console_release_pin_verified Whether the release pin's"
+        " signature verified at the console's start: 1 yes, 0 no. No series"
+        " without a pin.",
+        "# TYPE choirbus_console_release_pin_verified gauge",
+        *_pin_verified(tel.pin),
+    ]
+
+
+def _pin_verified(pin: Pin | None) -> list[str]:
+    if pin is None or pin.status == NO_PIN:
+        return []
+    return [f"choirbus_console_release_pin_verified {int(pin.verified)}"]
+
+
+def _asks(view: "View", live: bool) -> list[str]:
+    """The open asks and the oldest one's age, by the server's clock as every age."""
+    rows = view.asks() if live else []
+    return [
+        "# HELP choirbus_bus_asks_open The open asks this session's consumers"
+        " deliver. None before the login's own record, and none while the"
+        " reading is not live: n/a is omitted, never 0.",
+        "# TYPE choirbus_bus_asks_open gauge",
+        *([f"choirbus_bus_asks_open {len(rows)}"] if live else []),
+        "# HELP choirbus_bus_asks_oldest_age_seconds The age of the oldest of those"
+        " asks that no trusted human answered yet, one past 24 h included. No series"
+        " without such an ask or while the reading is not live.",
+        "# TYPE choirbus_bus_asks_oldest_age_seconds gauge",
+        *_oldest_age(view, rows),
+    ]
+
+
+def _unanswered(view: "View", row: dict[str, Any]) -> bool:
+    """By the record's own flag: a row past 24 h says "expired", answered or not."""
+    ask = view.fleet.open_ask(row["by"], row["id"])
+    return ask is not None and not ask.answered
+
+
+def _oldest_age(view: "View", rows: list[dict[str, Any]]) -> list[str]:
+    rows = [row for row in rows if _unanswered(view, row)]
+    if not rows:
+        return []
+    age = view.fleet.server_now - min(row["at"] for row in rows) / 1000
+    return [f"choirbus_bus_asks_oldest_age_seconds {max(0, int(age))}"]
+
+
 def reading(view: "View") -> bool:
     """Whether the view's own reading is live: its reader connected, no
     waiting state before it. Nothing else serves agent series — a waiting
@@ -211,6 +266,7 @@ def render(tel: Telemetry, sessions: int, streams: int,
         "# TYPE choirbus_console_build_info gauge",
         f'choirbus_console_build_info{{version="{_escape(tel.build.version or "unknown")}",'
         f'revision="{_escape(tel.build.revision or "unknown")}"}} 1',
+        *_own_health(tel),
         "# HELP choirbus_console_http_requests_total HTTP requests served,"
         " by bucketed route, method and status. Requests the transport"
         " refuses before any handler (a flood, a too-large head) are not"
@@ -261,11 +317,7 @@ def render(tel: Telemetry, sessions: int, streams: int,
         "# TYPE choirbus_bus_agents gauge",
         # n/a: an empty fleet shows no series, never a 0
         *(_agents(view.fleet) if live else []),
-        "# HELP choirbus_bus_asks_open The open asks this session's consumers"
-        " deliver. None before the login's own record, and none while the"
-        " reading is not live: n/a is omitted, never 0.",
-        "# TYPE choirbus_bus_asks_open gauge",
-        *([f"choirbus_bus_asks_open {len(view.asks())}"] if live else []),
+        *_asks(view, live),
         "# HELP choirbus_bus_tokens_eq Tokens by category in input-token equivalents"
         " over the last 7 days, per version and harness — the same stacked bars the"
         " Reports/Stats tab shows, an estimate (RT-6.9 step 2). Only while the"

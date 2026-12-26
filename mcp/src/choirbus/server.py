@@ -1676,7 +1676,34 @@ def _tell_return() -> None:
         "needs no answer."))
 
 
+# The leaves under way (RT-6.59 step 2, #1678): each runs in a task of its own, held here until it is done, since
+# asyncio holds a task only weakly.
+_leaves: set[asyncio.Task[None]] = set()
+
+
 async def _leave_bus() -> None:
+    """RT-6.59 step 2: a leave, once begun, runs to its end (#1678). A cancelled call (a person interrupting
+    `/choirbus:leave`) ends at once, but its leave goes on under the lock, so the bye goes out and the connection
+    closes, and a join waits for it. A half-stopped bus kept its connection open and a join then started none."""
+    task = asyncio.create_task(_leave_steps())
+    _leaves.add(task)
+    task.add_done_callback(_leave_done)
+    # Not asyncio.shield: once the caller was cancelled, it logs the task's exception with its text ("exception in
+    # shielded future", seen on CI's Python 3.14). A cancelled wait leaves the task running and logs nothing, and
+    # _leave_done logs what the task raised by its type only.
+    await asyncio.wait({task})
+    task.result()
+
+
+def _leave_done(task: asyncio.Task[None]) -> None:
+    """A leave's task is done (#1678): it is let go, and what it raised is logged by its type, also when the call
+    that began it was cancelled and nobody awaits it any more."""
+    _leaves.discard(task)
+    if not task.cancelled() and (exc := task.exception()) is not None:
+        log.info("leave: the leave failed: %s", type(exc).__name__)
+
+
+async def _leave_steps() -> None:
     """RT-6.59 step 2: the inbox closes, a start under way ends, the heartbeat stops and the NATS bus says
     bye in the presence. The note of an earlier return that nobody collected goes with the inbox. Never raises."""
     global _return_untold

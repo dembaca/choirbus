@@ -427,3 +427,37 @@ async def test_a_session_without_a_channel_is_woken_for_the_note_alone(world: Wo
     assert world.times(BACK) == 1
     assert (await hookapi.wake(client, query, {}))[1]["wake"] is False
     assert (await hookapi._turn_end(client, {"unanswered": "1"}, {}))[1]["action"] == "idle"
+
+
+async def test_a_leave_cancelled_while_the_bus_stops_still_ends_and_a_join_brings_the_bus_back(
+        world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.59 step 2 (#1678): `session_end` cancelled while the bus stops (a person interrupting the turn during
+    `/choirbus:leave`) still runs to its end: the bye goes out and the connection closes. The join waits for it and
+    starts the bus again, and a mention reaches the agent."""
+    await world.start()
+    old = world.port._bus
+    assert old is not None
+    stopping, go_on = asyncio.Event(), asyncio.Event()
+    real = NatsBus._let_the_send_end
+
+    async def held(bus: NatsBus) -> bool:
+        stopping.set()
+        await go_on.wait()
+        return await real(bus)
+
+    monkeypatch.setattr(NatsBus, "_let_the_send_end", held)
+    byes = world.auth.byes
+    leaving = asyncio.create_task(server.session_end())
+    await asyncio.wait_for(stopping.wait(), 5)
+    leaving.cancel()
+    await asyncio.gather(leaving, return_exceptions=True)
+    assert leaving.cancelled()
+    go_on.set()
+    joining = asyncio.create_task(world.back())
+    await until(lambda: world.auth.byes == byes + 1, what="the bye of the cancelled leave")
+    assert old._nc is None and not old._connected
+    await asyncio.wait_for(joining, 25)
+    assert world.port._bus is not old
+    await world.mention("after-mention")
+    await world.read(1.0)
+    assert world.times("after-mention") == 1
