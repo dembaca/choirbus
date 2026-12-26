@@ -71,6 +71,19 @@ async def test_a_thread_reads_alike_by_either_id(restarted: Any, monkeypatch: py
     assert after[2:4] == [PLAIN, PLAIN]  # the owner's other agent's and its own
 
 
+@pytest.mark.parametrize("by", [mm, bus], ids=["Mattermost id", "bus id"])
+async def test_copies_of_its_own_circle_are_read_once_the_bots_are_known(
+        restarted: Any, monkeypatch: pytest.MonkeyPatch, by: Any) -> None:  # noqa: F811
+    """The next read after the bridge's records of its bots shows them: a hold for want of an author does not stay."""
+    h = await restarted(*own_thread(), record=())
+    reads_by_bus_id(h, monkeypatch)
+    records = dict(h.p.bus._bot_records)
+    monkeypatch.setattr(h.p.bus, "_bot_records", {})
+    assert (await thread(by(7)))[2:4] == [HELD_COPY, HELD_COPY]  # the owner's other agent's and its own
+    h.p.bus._bot_records.update(records)
+    assert (await thread(by(7)))[2:4] == [PLAIN, PLAIN]
+
+
 @pytest.mark.parametrize("read", [False, True], ids=["bots not read", "bots read"])
 async def test_a_reply_in_the_agents_thread_is_held_with_its_file(
         restarted: Any, monkeypatch: pytest.MonkeyPatch, read: bool) -> None:  # noqa: F811
