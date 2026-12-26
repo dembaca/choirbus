@@ -205,7 +205,8 @@ PROVEN = {
         # it announces (MEMBER_SYNC_WAIT_SEC), which this walk reaches; no reader of a bridge record
         # changed: the tags pass again
         # merged with #1482 (fix/1416-crown-since at bdb46a83e) above, the digest recomputed: the tags pass again
-        "9f65be6a84da750bf863d7795dea777f777d3cb11409cbf99158afe97a4ac89e",
+        # merged with #1626 (fix/early-presence-twice at 42c9358f8) above, the digest recomputed: the tags pass again
+        "eb0bcefd8c0eb4d75ea2095adf2452ab09238922e284d38247998d6a5d674f27",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
