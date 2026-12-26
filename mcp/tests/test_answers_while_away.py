@@ -308,6 +308,38 @@ async def test_every_login_gets_a_fresh_cuts_id_and_an_earlier_logins_record_mat
     bus._backlog_task.cancel()
 
 
+async def test_a_login_retried_after_the_people_consumer_was_made_anew_asks_for_the_same_start_with_a_new_cuts(
+        tmp_path: Path) -> None:
+    """RT-6.65 step 1 (#1524): the login service made the people consumer anew at a login that then failed, or the
+    connection fell after it; every later attempt until the backlog's verdict (`finish`) asks again for the same
+    people start and with a new `cuts` id; only after the verdict neither is sent."""
+    bus = NatsBus(NatsSettings(servers=("nats://127.0.0.1:1",), home="home"), FakeLogin(), "alice", lambda e: None)
+    bus.backlog = b = Backlog(tmp_path / "m.json", {"home": [ASK]})
+    start = {"@hu.home": (ASK - 1, 0)}
+    seen: list[str] = []
+    try:
+        seen.append(bus._backlog_cuts())  # the first login: the service makes the people consumer anew ...
+        assert bus._backlog_since() == start
+        b.logged_in(time.time())
+        b.add("home", _r(ASK + 1), pending=3)  # ... it began to deliver, then the connection fell
+        bus._stood = True
+        for _attempt in range(3):  # logins that fail: no logged_in, no verdict in between
+            seen.append(bus._backlog_cuts())
+            assert bus._backlog_since() == start
+        assert all(natsbus.CUTS_ID_RE.fullmatch(c) for c in seen) and len(set(seen)) == len(seen)
+        b.logged_in(time.time())  # the last one succeeds: a login alone is no verdict
+        assert b.cuts_id == seen[-1] and bus._backlog_since() == start
+        b.add("home", _r(ASK + 1), pending=0)  # the consumer made anew delivers the backlog again
+        b.cut = (seen[-1], frozenset())
+        [(_ch, keep, _d)] = b.due(time.time(), ready=True)
+        assert _seqs(keep) == [ASK + 1]
+        b.finish()
+        assert b.settled.is_set() and bus._backlog_since() == {} and bus._backlog_cuts() == ""
+    finally:
+        if bus._backlog_task is not None:
+            bus._backlog_task.cancel()
+
+
 # --- against a real nats-server ---------------------------------------------------------------------
 
 async def _seq_of(rig: Rig, subject: str, body: bytes) -> int:
