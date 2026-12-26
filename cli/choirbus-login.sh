@@ -272,7 +272,7 @@ case "$state" in
 esac
 [[ "$status" == 403 ]] && exit 1
 if [[ -z "${1:-}" && "$(jq -r '.dialog == true' <<<"$CB_BUS_BODY" 2>/dev/null)" == true ]]; then
-  echo "Sign-in: a dialog opens for it now, its link asks for your password; the link and the code above are the other way (a browser page asking for that code belongs to them); either one is enough."
+  echo "Sign-in: a dialog opens now; it or the link and code above, either one is enough."
   exit 10
 fi
 exit 0

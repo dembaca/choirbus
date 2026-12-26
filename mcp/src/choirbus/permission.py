@@ -32,6 +32,10 @@ In a home over NATS with plan B piece 10 on (RT-6.13 step 7) the session makes n
 Mattermost call for a prompt: the bridge DMs it to the responsible human and carries
 their answer back on `<bus>.hu.dm.<agent>.<anchor>`; a verdict counts only from that
 very person (`Pending.to`), one of the session's attested trusted anchors who approves.
+A verdict counts only for a prompt that was asked before it: Claude Code's ids come again, so
+an answer must be newer, by the NATS server's time, than the prompt it names (`Pending.since`),
+and a `yes <id>` as a message of its own newer than the bridge's answer that names the prompt's
+post (`Pending.named`).
 
 Where the bridge names piece 14 (since 0.132.0) the console answers too (RT-6.13 step 11, #1380): a
 no by a click, a yes only signed, checked by `approvals.verify_verdict` in `in_thread`.
@@ -630,6 +634,26 @@ def unsigned_yes(rid: str, *, pinned: bool = True, signed: bool = False) -> str:
             f"sending `no {rid}` as a new message; it applies unless the terminal answered first.")
 
 
+def older_yes(rid: str) -> str:
+    """The line under a prompt for a yes that is not newer than the prompt itself, or as a message of
+    its own not newer than the bridge's word on the prompt's post (RT-6.13 step 7)."""
+    return (f"A yes from before this prompt was asked does not count; `{rid}` is still open. "
+            "Answer it again here, or at the terminal.")
+
+
+def untimed_yes(rid: str) -> str:
+    """The line under a prompt for which the host did not know the NATS server's time (RT-6.13 step 7)."""
+    return (f"A yes here does not count: this host cannot tell when it asked `{rid}`. "
+            f"Allow it at the terminal, or deny it by sending `no {rid}` as a new message.")
+
+
+def unposted_yes(rid: str) -> str:
+    """The line under a prompt whose post the host never learned, for a `yes <id>` as a message of its
+    own (RT-6.13 step 7)."""
+    return (f"A yes here does not count: the bridge's answer about `{rid}` did not reach this host. "
+            f"Allow it at the terminal, or deny it by sending `no {rid}` as a new message.")
+
+
 def of_mcp_server(tool: str) -> bool:
     """Whether Claude Code gives this tool's help text as a prompt's description, not the agent's words."""
     return tool.startswith("mcp__")
@@ -690,6 +714,13 @@ class Pending:
     out: bool = False  # the request was written to the bus: from here on the bridge may have it
     asked: asyncio.Event = field(default_factory=asyncio.Event)  # the request is over, answered or not
     again: tuple[str, str] | None = None  # a closing line (text, outcome) to send once more after it
+    # The NATS server's time when the prompt was added (RT-6.13 step 7): only an answer the server
+    # stamped later is one to this prompt, since Claude Code's ids come again. 0.0: not known.
+    since: float = 0.0
+    # The same when the bridge's answer came that names the post: a `yes <id>` as a message of its own is
+    # one to this prompt only when it is newer than that, since the person saw no DM before. 0.0: not known.
+    named: float = 0.0
+    said: set[str] = field(default_factory=set)  # the reasons a yes did not count that the person was told
     checking: asyncio.Lock = field(default_factory=asyncio.Lock)  # one signature at a time
     crowded_out: bool = False  # closed by MAYBE_WAITING_MAX alone: it may still wait at the terminal
 
@@ -715,11 +746,13 @@ class Relay:
             self.lapsed.add(rid)
 
     def add(self, request_id: str, tool: str, *, to: str = "", name: str = "", pinned: bool = False,
-            offer: Offer | None = None) -> Pending:
-        """A prompt that is about to go out; its post is not known yet."""
+            offer: Offer | None = None, since: float = 0.0) -> Pending:
+        """A prompt that is about to go out; its post is not known yet. `since` is the NATS server's
+        time now, `at` the host's own for the 24 h."""
         self._expire()
         self.lapsed.discard(request_id)
-        made = self.pending[request_id] = Pending("", tool, time.time(), to, name, pinned=pinned, offer=offer)
+        made = self.pending[request_id] = Pending("", tool, time.time(), to, name, pinned=pinned, offer=offer,
+                                                  since=since)
         return made
 
     def get(self, request_id: str) -> Pending | None:
@@ -749,7 +782,8 @@ class Relay:
     async def settled(self, post_id: str, sender: str, request_id: str = "") -> None:
         """Waits until a prompt of this post is known or no request is out that could name it: one for a
         prompt to `sender`, with this id when the answer names one. The people's other messages wait
-        meanwhile, so not at all for a post that is known already."""
+        meanwhile, so not at all for a post that is known already. Without a post (a `yes <id>` as a
+        message of its own) it waits for the request of the prompt with that id alone."""
         for rid, pending in list(self.pending.items()):
             if self.for_post(post_id) is not None:
                 return
