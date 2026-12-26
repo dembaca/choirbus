@@ -3,14 +3,16 @@ package mirror
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
 )
 
-// #1312: an ask that only a signed answer releases carries the console's link in its copy from the
-// start. The host says so with ask_signed; the bridge writes the line, sets the mark of the note of
-// #1265 (so the link comes once) and never lets the prop reach Mattermost.
+// #1312, #1718: an ask that only a signed answer releases carries the console's link in its copy from
+// the start, in the card's Answer field, or as a line where the copy has none. The host says so with
+// ask_signed; the bridge writes the link, sets the mark of the note of #1265 (so the link comes once)
+// and never lets the prop reach Mattermost.
 func signedMirror(t *testing.T) (*Mirror, *fakeSink, *fakeAnswers, *bytes.Buffer) {
 	t.Helper()
 	m, sink, _ := askMirror(t)
@@ -22,24 +24,38 @@ func signedMirror(t *testing.T) (*Mirror, *fakeSink, *fakeAnswers, *bytes.Buffer
 	return m, sink, answers, &logs
 }
 
-func TestASignedOnlyAskCarriesTheConsoleLinkFromTheStart(t *testing.T) {
-	m, sink, answers, _ := signedMirror(t)
-	if err := m.Handle(context.Background(), channel, "agent-a", 7, askMsg("🙋 @dembaca", map[string]any{"x_ask_signed": "1"})); err != nil {
-		t.Fatal(err)
-	}
-	text := sink.posts[0].text
-	want := "https://console.example/?agent=agent-a&ask=n1%3Ahome%3A7&view=asks"
-	if !strings.Contains(text, want) || !strings.Contains(text, "needs your signature") {
-		t.Fatalf("no signature line: %q", text)
-	}
-	if !strings.HasSuffix(text, "(a 👎 here refuses without one)") {
-		t.Fatalf("the line is not the last: %q", text)
-	}
-	if _, ok := sink.posts[0].props["x_ask_signed"]; ok {
-		t.Fatalf("ask_signed reached Mattermost: %+v", sink.posts[0].props)
-	}
-	if a, _, _ := answers.Answer(context.Background(), "home", 7, HintMark); !a.Noted {
-		t.Fatal("the mark of the note of #1265 is not set: the link would come twice")
+const signLink = "https://console.example/?agent=agent-a&ask=n1%3Ahome%3A7&view=asks"
+
+// noField is the card without its Answer field, as a card of another shape would come.
+var noField = strings.Replace(askCardJSON, `"title":"Answer"`, `"title":"Reply"`, 1)
+
+func TestASignedOnlyAskCarriesTheConsoleLinkOnceFromTheStart(t *testing.T) {
+	for name, c := range map[string]struct {
+		card         string
+		line, inCard int
+	}{
+		"in the Answer field":   {askCardJSON, 0, 1},
+		"no Answer field":       {noField, 1, 0},
+		"a card not to be read": {"{", 1, 0},
+	} {
+		m, sink, answers, _ := signedMirror(t)
+		msg := askMsg("🙋 @dembaca", map[string]any{"x_ask_signed": "1", "x_ask_card": c.card})
+		if err := m.Handle(context.Background(), channel, "agent-a", 7, msg); err != nil {
+			t.Fatal(err)
+		}
+		text, props := sink.posts[0].text, sink.posts[0].props
+		if n := strings.Count(text, signLink); n != c.line || strings.Contains(text, "needs your signature") != (c.line == 1) {
+			t.Errorf("%s: %d links in the text, want %d: %q", name, n, c.line, text)
+		}
+		if n := strings.Count(fmt.Sprint(props["attachments"]), signLink); n != c.inCard {
+			t.Errorf("%s: %d links in the card, want %d: %+v", name, n, c.inCard, props)
+		}
+		if _, ok := props["x_ask_signed"]; ok {
+			t.Errorf("%s: ask_signed reached Mattermost: %+v", name, props)
+		}
+		if a, _, _ := answers.Answer(context.Background(), "home", 7, HintMark); !a.Noted {
+			t.Errorf("%s: the mark of the note of #1265 is not set: the link would come twice", name)
+		}
 	}
 }
 
@@ -94,7 +110,7 @@ func TestTheRefusalWithoutASignatureIsSaidOnlyWhereItHolds(t *testing.T) {
 		`["merge now","wait"]`: false, `["go","no-go","later"]`: false, `not json`: false,
 	} {
 		m, sink, _, _ := signedMirror(t)
-		msg := askMsg("🙋 @dembaca", map[string]any{"x_ask_signed": "1", "x_ask_answers": answers})
+		msg := askMsg("🙋 @dembaca", map[string]any{"x_ask_signed": "1", "x_ask_answers": answers, "x_ask_card": noField})
 		if answers == nil {
 			delete(msg.Props, "x_ask_answers")
 		}
