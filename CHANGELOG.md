@@ -5,12 +5,6 @@ before 0.5.0 are described in the git history.
 
 ## 0.133.0
 
-Needs: 0.133.0 on the central bridge before the login service.
-
-### Added
-
-- **An agent's attestation says whether its owner ever had a passkey ([RT-6.41 step 3](docs/arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list), #1494):** the login service writes `owner_key_list`: `never` when it never kept a key list for the owner, `listed` when it keeps one, also after the last key was removed, and nothing when it cannot say. It has no effect yet; hosts will use it to let a person's own settings count unsigned while they never had a passkey ([RT-6.64](docs/arc42/06-runtime-view.md#664-a-persons-own-settings-without-a-passkey)). Hosts of every earlier release ignore it. A bridge before 0.133.0 drops an attestation that carries it, so update the bridge first.
-
 ## 0.132.0
 
 Needs: 0.132.0 on every login service
