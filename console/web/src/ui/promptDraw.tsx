@@ -47,7 +47,7 @@ function Rows({ pairs, more = false }: { pairs: [string, Value][]; more?: boolea
   )
 }
 
-/** The whole call: a `Bash` command large, whatever stands beside it as rows; any other call as rows. */
+/** The whole call: a `Bash` command on a line of its own, whatever stands beside it as rows; any other call as rows. */
 export function CallView({ tool, call }: { tool: string | null; call: Call }) {
   const command = commandOf(tool, call)
   if (command === null) return <Rows pairs={call.pairs} />

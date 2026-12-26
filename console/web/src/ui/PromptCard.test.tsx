@@ -49,7 +49,7 @@ describe("RT-6.43 an open prompt's card", () => {
     expect(one(head, "prompts__small")).toBe(AGENT)
   })
 
-  it("shows the command large, the agent's words, the buttons, and the original folded below them", () => {
+  it("shows the command first, the agent's words, the buttons, and the original folded below them", () => {
     const el = card(row())
     expect(one(el, "prompts__command")).toBe("npm test")
     expect(one(el, "prompts__says")).toBe("Agent intent: Run the tests")

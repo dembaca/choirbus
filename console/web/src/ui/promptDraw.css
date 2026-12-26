@@ -1,8 +1,8 @@
-/* A tool call drawn as its arguments (promptDraw.tsx): the command large, any other call as rows of name and
+/* A tool call drawn as its arguments (promptDraw.tsx): the command on a line of its own, any other call as rows of name and
    value. A value never leaves its own column; nothing here cuts, scrolls or hides. */
 .prompts__command {
   margin: 10px 0 0;
-  font: 400 16px/1.5 var(--mono);
+  font: 400 13px/1.5 var(--mono);  /* the size of the text around it: Plex Mono and Plex Sans share their x-height */
   font-variant-ligatures: none;
   white-space: break-spaces;
   overflow-wrap: anywhere;
@@ -15,7 +15,7 @@
   margin: 0;
   min-width: 0;
   font-family: var(--mono);
-  font-size: 14px;
+  font-size: 13px;
   line-height: 20px;
   white-space: break-spaces;
   overflow-wrap: anywhere;

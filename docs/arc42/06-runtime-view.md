@@ -2411,7 +2411,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
     **The page (0.132.0, #1380)** draws a prompt whose row carries the whole text as
     [point 11 of the signed permission verdict](09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds)
     and [its addition on the cards](09-architecture-decisions.md#permission-prompt-cards) (0.133.0, #1680) say: the tool, the agent's
-    readable name (step 11; the name of its card without one) with its id, and the home; the call as its arguments, a `Bash` command large, then the description after "Agent intent:"
+    readable name (step 11; the name of its card without one) with its id, and the home; the call as its arguments, a `Bash` command on a line of its own, then the description after "Agent intent:"
     ("Tool:" for a tool of an MCP server), all whole and wrapped, in the order of their characters. Every control, format, direction,
     invisible or combining character and every unusual space is a box with its number, a run of more than 8
     spaces one with its count; characters from another character set (outside ASCII and Latin-1's letters) are marked, and counted where there is

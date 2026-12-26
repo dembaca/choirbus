@@ -179,6 +179,13 @@ describe("RT-6.43 the drawing's stylesheet", () => {
     }
   })
 
+  it("writes the command and the values in the size of the page's text (#1691), on a phone too", () => {
+    const size = /^body \{[^}]*font: (\d+px)\//m.exec(sourceText("app.css"))?.[1]
+    expect(css).toContain(`.prompts__command {\n  margin: 10px 0 0;\n  font: 400 ${size}/1.5 var(--mono);`)
+    expect(css).toMatch(new RegExp(`\\.prompts__arg dd \\{[^}]*font-size: ${size};`))
+    expect(css.slice(css.indexOf("@container"))).not.toContain("font")
+  })
+
   it("sets no colour of its own: the tokens hold in both themes", () => {
     expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i)
   })
