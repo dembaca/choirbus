@@ -947,8 +947,15 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1640 (0.133.0): SKILL.md: `recipient offline` means the DM waits, for that session only, 14 days (RT-6.36);
 # the text got no longer: two other lines of that paragraph shortened to stay within the budget.
 # #1668 (0.133.0): turnend.wake_back, the line that wakes a session without a channel for the note that it is back (RT-6.59).
+# #1510 (0.133.0): turnend.py: the listener's wake texts built by helpers, the same words.
+# #1510 (0.133.0): turnend.py: the digest's age from `queued_at` (code and docstring lines, no model text).
+# #1510 merged with the above (0.133.0): both texts.
+# #1702 (0.133.0): the listener's line where its last check got no answer; runtime-claude-code.md: do as its line says.
+# #1606 (0.133.0): turnend.py wakes for no bridge copy (code and comment lines, no model text).
+# #1606 merged with #1510 and #1702 (0.133.0): both texts.
 # #1588 (0.133.0): the bus_info docstring names `renewal_held_by` (RT-6.38), shortened to the static bound.
-_MODEL_TEXT_SHA256 = "10dbafce7d4b620f93ef92f7238db18d9101a80fe6cf2de52f98bbba5fb2cf83"
+# #1588 merged with #1510, #1702 and #1606 (0.133.0): all texts.
+_MODEL_TEXT_SHA256 = "0123d44dbe0c91dde742a39fb3d46fa3cbabcd1baac772f9bc682f9ae4bc9586"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

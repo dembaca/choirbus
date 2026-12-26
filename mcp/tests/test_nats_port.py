@@ -21,7 +21,7 @@ from fakes import BOT, WORK, FakeBus, FakeRegistrar
 from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, until, server_has_subs  # the rig fixture comes from conftest.py
 from test_planb_piece1 import _record
 
-from choirbus import a2a, compose, files, gate, login, natsbus, owners, server
+from choirbus import a2a, compose, files, gate, login, natsbus, owners, server, tasks
 from choirbus import nats_port
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.ids import _ID, post_id_arg
@@ -2652,3 +2652,18 @@ async def test_a_slow_history_ends_list_recent_with_what_it_has(monkeypatch) -> 
     monkeypatch.setattr(nats_port, "LIST_RECENT_SEC", 0.2)
     assert await port._history_recent("home", 5) == ["one"]
     assert port.partial_read and len(calls) == 2
+
+
+async def test_an_ask_over_nats_shows_its_question_in_the_task_list() -> None:
+    """RT-6.11 step 1, #1614: the question stands in the ask's card; the post's text is the mention alone."""
+    port, _inner, _fake = make()
+    prefix = port._s.props_prefix
+    props = a2a.attachment_props([("Answer", "yes or no", False)], fallback="x", urgent=False,
+                                 title="Deploy the lab now?") | (a2a.props(kind=a2a.ASK) or {})
+    text = "❓ @dembaca"
+    wire = nats_port.wire_props(props, prefix) | nats_port.ask_wire(props, text, prefix)
+    await arrive(port, "home", ALICE, 10, Message("post", text, props=wire))
+    (ask,) = (await port.thread("n1:home:10")).posts
+    assert ask.title == "Deploy the lab now?"
+    (row,) = tasks.open_asks([ask], {ALICE: "agent-a"})
+    assert row["need"] == "Deploy the lab now?"
