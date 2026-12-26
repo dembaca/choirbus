@@ -3687,16 +3687,24 @@ async def test_a_connect_over_the_servers_control_line_live(tmp_path: Path) -> N
             proc.wait(10)
 
 
-_RENEWAL_VECTORS = Path(__file__).resolve().parents[2] / "tests" / "vectors" / "crown-renewal.json"
+_VECTORS = Path(__file__).resolve().parents[2] / "tests" / "vectors"
+_RENEWAL_CASES = [*json.loads((_VECTORS / "crown-renewal.json").read_text())["cases"],
+                  *json.loads((_VECTORS / "crown-since.json").read_text())["cases"]]
 
 
-@pytest.mark.parametrize("case", json.loads(_RENEWAL_VECTORS.read_text())["cases"], ids=lambda c: c["name"])
+def _since_claim(ev: dict[str, Any]) -> bytes:
+    """A vector event's claim body: `since` as it stands (any JSON value); without one a plain claim."""
+    return json.dumps({"v": 1, "since": ev["since"]}).encode() if "since" in ev else encode_claim()
+
+
+@pytest.mark.parametrize("case", _RENEWAL_CASES, ids=lambda c: c["name"])
 async def test_the_renewal_vectors_order_as_on_the_bridge(case: dict[str, Any]) -> None:
     """#1416 (RT-6.38 step 1): the claim order after claims and renewals, from the cases the
-    bridge's presence.Claims and the console's fleet view read too (tests/vectors/crown-renewal.json)."""
+    bridge's presence.Claims and the console's fleet view read too (tests/vectors/crown-renewal.json,
+    and crown-since.json for how a reader takes a claim's `since`, #1573's review)."""
     bus, _ = _unit_bus()
     for seq, ev in enumerate(case["events"], 1):
-        body = encode_claim(since=float(ev.get("since", 0.0)))
+        body = _since_claim(ev)
         await bus._on_presence_msg(FakeMsg(f"presence.crown.home.{ev['name']}",
                                            _presence_reply(bus, seq, seq, float(ev["at"])), body))
     now, n = float(case["now"]), len(case["events"])
