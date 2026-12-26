@@ -128,12 +128,12 @@ def test_the_store_reads_the_mark_it_wrote_past_the_size(monkeypatch: pytest.Mon
     _store_reads(mark)
 
 
-@pytest.mark.parametrize(("level", "author", "anchor"), [("approved", FRIEND, "alice"), ("members", CARL, "carl")])
+@pytest.mark.parametrize("who", [("approved", FRIEND, "alice"), ("members", CARL, "carl")])
 @pytest.mark.parametrize("bound", ["count", "size"])
 def test_a_person_whose_no_fell_out_is_asked_about_until_a_record_signed_after_it(
-        monkeypatch: pytest.MonkeyPatch, gatehost: SimpleNamespace, level: str, author: str, anchor: str,
-        bound: str) -> None:
+        monkeypatch: pytest.MonkeyPatch, gatehost: SimpleNamespace, who: tuple[str, str, str], bound: str) -> None:
     """At "People I approve" and at "Home members", by either bound."""
+    level, author, anchor = who
     people = ("alice",) if level == "approved" else ()
     client = Client()
     client.members = {CARL}
