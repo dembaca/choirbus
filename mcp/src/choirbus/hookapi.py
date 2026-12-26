@@ -8,7 +8,7 @@ instead, served next to the WebSocket inbox in the server's event loop:
     GET  /v1/me             {user_id, username, project, crown_until, channel, state_key?}
     GET  /v1/pending        {count[, stall: 1][, channels: [{id, type, pending, fyi}]]}
                             (?detail=1: up to 5 channels, with fyi counts)
-    GET  /v1/last-post      {at, message, signed_off[, release][, unanswered][, card]}: the own latest
+    GET  /v1/last-post      {at, message, signed_off[, release][, unanswered][, card][, back]}: the own latest
                             post in the work channel; release {newest, line}: the notice of a
                             release the bridge's signed record names (CB_RECORDS_URL), for
                             the turn-end banner (RT-6.30);
@@ -112,7 +112,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, consoleid, ctxhandover, denials, files, gate, hellocard, homeaccess, identity, joined, lease, life, model, owners, ownpost,
+    a2a, asks, attach, channel, consoleid, ctxhandover, denials, files, foreignview, gate, hellocard, homeaccess, identity, joined, lease, life, model, owners, ownpost,
     rebind, release,
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
@@ -258,6 +258,20 @@ NEEDS_BOT = ("a DM or a Mattermost post's channel needs a Mattermost bot, and no
              "thread there")
 NO_NAME = ("no Mattermost bot in this session and its NATS bus is not up yet, so it has no NATS "
            "name to answer for (plan B piece 14c-2b, RT-6.17): try again in a moment")
+# A 503's reason while the gate is closed (RT-6.48 step 11, #1469); the settings' reason follows.
+GATED = "this session stays off the bus and session_start cannot help; tell your human: "
+
+
+def _no_bot_reason(client: ChatPort | None) -> str:
+    """Why a session is not served: with a client, its NATS bus is not up (no name yet; every
+    session runs without a bot, ADR-032); without one, the closed gate's reason as `/v1/login`'s
+    start report says it (sanitised: one line, long runs redacted), else ''."""
+    if client is not None:
+        return NO_NAME
+    from . import hostsettings
+
+    why = hostsettings.gate()
+    return GATED + startstage.sanitise(why) if why else ""
 
 
 def served(client: ChatPort) -> bool:
@@ -694,9 +708,8 @@ class HookAPI:
             # with the 503, so a session without a bot (plan B) does not lose the
             # approval (review of #230).
             answer: dict[str, Any] = {"error": "no bus session"}
-            if client is not None:
-                # Every session runs without a bot (ADR-032): the NATS bus is not up (no name yet).
-                answer["no_bot"] = NO_NAME
+            if why := _no_bot_reason(client):
+                answer["no_bot"] = why
             if route is turn_end:
                 if line := login_line():
                     answer["login"] = line
@@ -931,7 +944,8 @@ async def last_post(client: ChatPort, query: Mapping[str, str], body: Mapping[st
     that wait for an answer in their thread, not reminded of yet; the hook marks
     those it blocks for (POST /v1/reminded), so a dropped read marks nothing.
     card: the one reminder to announce while the card states no task (RT-6.14 step 1), until
-    the hook marks it given (POST /v1/card/reminded)."""
+    the hook marks it given (POST /v1/card/reminded).
+    back: true when that post is a BYE the session is back from (_back)."""
     at, message, signed_off = await _last(client, query, body)
     out: dict[str, Any] = {"at": at, "message": message, "signed_off": signed_off, **_release()}
     uid = await _uid(client)
@@ -939,7 +953,19 @@ async def last_post(client: ChatPort, query: Mapping[str, str], body: Mapping[st
         out["unanswered"] = rows
     if text := card_due(uid):
         out["card"] = text
+    if _back(uid, message):
+        out["back"] = True
     return 200, out
+
+
+def _back(uid: str, message: str) -> bool:
+    """The latest own post `message` is the BYE of an earlier server process: the same session is back (RT-6.2 step 3)."""
+    return a2a.status_word(message) == "BYE" and not ownpost.posted_here(uid)
+
+
+def _listens(client: ChatPort, uid: str, message: str) -> bool:
+    """The gates of /v1/wake: turnend.listens, and never for a session that left the bus (RT-6.59 step 3)."""
+    return not lease.has_left() and turnend.listens(message, project=_project(client), back=_back(uid, message))
 
 
 def card_due(uid: str) -> str:
@@ -1169,7 +1195,8 @@ async def posts(client: ChatPort, query: Mapping[str, str], body: Mapping[str, A
     if not query.get("channel") and (away := lease.home_away()):  # RT-6.10 step 8: none to read
         return 200, {"channel": client.work_channel_name, "posts": [], "why": away}
     cid = await _channel(client, query.get("channel", ""))
-    raw = await _raw_posts(client, cid, since, limit)
+    # RT-6.63 step 5: a post held from this agent shows only who sent it
+    raw = await foreignview.shown(client, await _raw_posts(client, cid, since, limit), uid)
     authors = {p.user_id for p in raw if p.user_id and p.intent == a2a.FYI}
     try:
         agents = await client.agents(authors) if authors else set()
@@ -1626,7 +1653,7 @@ async def _turn_end(client: ChatPort, query: Mapping[str, str],
         return 200, turnend.answer(due)
     start, until = turnend.listen_window(message, at, project=_project(client),
                                          coordinator=lease.crown_until(uid) > time.time(),
-                                         since=int(since))
+                                         since=int(since), back=_back(uid, message))
     return 200, {"action": "idle", **({"listen_since": start, "listen_until": until} if until else {})}
 
 
@@ -1680,7 +1707,7 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
     whenever the inbox queues something (HookAPI._long_poll, RT-6.17 step 7)."""
     since, until = _wake_query(query)
     _, message, _ = await _last(client, query, body)
-    if (until is not None and until <= time.time()) or not turnend.listens(message, project=_project(client)):
+    if (until is not None and until <= time.time()) or not _listens(client, await _uid(client), message):
         return 200, turnend.no_wake()
     count = sum(r.waiting for r in await counted(client)) + _home_waits()
     waits = 1 if stall.waiting() else 0  # a stall event for the coordinator (RT-6.19)

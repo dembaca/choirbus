@@ -947,13 +947,13 @@ cb_bus_explain() {
   elif [[ "$CB_BUS_STATUS" == 401 ]]; then
     echo "choirbus: the MCP server refused the key (${CB_BUS_FROM}): a stale file or another server — restart the MCP server of this session" >&2
   elif [[ "$CB_BUS_STATUS" == 503 ]]; then
-    # The server says why when it knows (no_bot, plan B piece 14c-2b), else the old advice.
+    # The server says why when it knows (no_bot, plan B piece 14c-2b), else where to look.
     local why
     why="$(jq -r '.no_bot // empty | strings' <<<"${CB_BUS_BODY:-}" 2>/dev/null)" || why=""
     if [[ -n "$why" ]]; then
       echo "choirbus: no bus session: ${why}" >&2
     else
-      echo "choirbus: no bot yet: register with the MCP tool session_start first" >&2
+      echo "choirbus: no bus session: the tool bus_info says why" >&2
     fi
   else
     echo "choirbus: the MCP server answered HTTP ${CB_BUS_STATUS}: $(jq -r '.error // empty' <<<"${CB_BUS_BODY:-}" 2>/dev/null)" >&2

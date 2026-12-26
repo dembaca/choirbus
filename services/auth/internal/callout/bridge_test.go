@@ -194,6 +194,27 @@ func TestTheBridgePermissionsArePinned(t *testing.T) {
 	}
 }
 
+// #1380 (RT-6.43): the bridge's one prompt right covers the text messages beside a record,
+// <prompt>.<owner>.<agent>~<request id>~<part>, since "~" splits no subject token; nothing
+// of another depth.
+func TestTheBridgePublishesAPromptsTextSubjects(t *testing.T) {
+	l, key := bridgeLab(t)
+	b, err := connectBridge(l, key, key)
+	if err != nil {
+		t.Fatalf("the bridge cannot log in: %v", err)
+	}
+	for _, s := range []string{"prompt.ann~k.agent-x", "prompt.ann~k.agent-x~abcde~1", "prompt.ann~k.agent-x~abcde~2"} {
+		if err := b.nc.Publish(s, []byte("{}")); err != nil || b.denied(t) {
+			t.Errorf("the bridge may not publish %s (%v)", s, err)
+		}
+	}
+	for _, s := range []string{"prompt.ann~k.agent-x.abcde.1", "prompt.ann~k.agent-x~abcde~1.x", "prompt.ann~k~abcde~1"} {
+		if err := b.nc.Publish(s, []byte("{}")); err != nil || !b.denied(t) {
+			t.Errorf("the bridge may publish %s (%v)", s, err)
+		}
+	}
+}
+
 // updateBridgeRights rewrites the bridge's rights fixture from the code, the one
 // way it changes; without it the committed file is what the bridge's own tests
 // run the bridge with (services/bridge: reader, requests, commands).

@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -230,7 +231,7 @@ async def test_last_post_from_the_file_else_the_channel(api):
     (d / f"last-{UID}.env").write_text("CHANNEL=c\nID=z\nAT=5000\nMSG=BYE · gone\n")
     client.calls.clear()
     assert (await h.get("/v1/last-post")).json() == {"at": 5000, "message": "BYE · gone",
-                                                     "signed_off": True}
+                                                     "signed_off": True, "back": True}
     assert client.calls == []
     (d / f"last-{UID}.env").unlink()
     client.posts = [post("a", "hi")]
@@ -1027,6 +1028,34 @@ async def test_a_turn_end_without_a_bus_session_still_carries_the_login_line(api
     assert got.status_code == 503
     assert got.json()["error"] == "no bus session"
     assert "ABCD-EFGH" in got.json()["login"] and "10 min" in got.json()["login"]
+
+
+async def test_a_503_behind_the_closed_gate_says_why_not_session_start(api, monkeypatch, tmp_path):
+    """RT-6.48 step 11, #1469: unconfirmed served settings mean no bus client; the 503 names that
+    reason, and choirbus-post.sh prints it instead of advising session_start."""
+    from choirbus import hostsettings
+
+    why = "the settings https://c.example serves do not match the fingerprint given: computed " + "a" * 64
+    monkeypatch.setattr(hostsettings, "_state", hostsettings.State(reason=why))
+    a, h = await api(None)
+    got = await h.post("/v1/post", json={"message": "x"})
+    assert got.status_code == 503
+    reason = got.json()["no_bot"]
+    assert reason.startswith(hookapi.GATED) and "do not match the fingerprint" in reason
+    assert "a" * 64 not in reason
+
+    state = tmp_path / "s" / "choirbus"
+    state.mkdir(parents=True)
+    key = hashlib.sha1(b"sid").hexdigest()[:16]
+    (state / f"endpoint-sid-{key}.env").write_text(
+        f"CB_BUS_ENDPOINT={a.endpoint}\nCB_BUS_KEY={a.key}\nCB_BUS_PID={os.getpid()}\n")
+    script = Path(__file__).parents[2] / "cli" / "choirbus-post.sh"
+    run = await asyncio.create_subprocess_exec(
+        "bash", str(script), "x", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        env={"HOME": str(tmp_path), "PATH": os.environ["PATH"], "XDG_STATE_HOME": str(tmp_path / "s"),
+             "CLAUDE_CODE_SESSION_ID": "sid"})
+    _, err = await asyncio.wait_for(run.communicate(), 30)
+    assert err.decode() == f"choirbus: no bus session: {reason}\n"
 
 
 async def test_the_turn_end_carries_the_waiting_login_line(api, monkeypatch):

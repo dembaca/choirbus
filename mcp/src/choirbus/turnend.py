@@ -74,19 +74,20 @@ def listen_sec(*, coordinator: bool) -> int:
     return min(int(raw) if raw.isdigit() else default, MAX_LISTEN_SEC)
 
 
-def listens(last_message: str, *, project: bool) -> bool:
+def listens(last_message: str, *, project: bool, back: bool = False) -> bool:
     """The listen gates (RT-6.2 step 3): a project channel, the agent has
-    posted in the work channel, and its latest post there is no BYE."""
-    return project and bool(last_message) and a2a.status_word(last_message) != "BYE"
+    posted in the work channel, and its latest post there is no BYE, or one
+    the session is back from (hookapi._back)."""
+    return project and bool(last_message) and (back or a2a.status_word(last_message) != "BYE")
 
 
 def listen_window(last_message: str, last_at_ms: int, *, project: bool, coordinator: bool,
-                  since: int, now: float | None = None) -> tuple[int, int]:
+                  since: int, now: float | None = None, back: bool = False) -> tuple[int, int]:
     """The listen window after a turn as (start, end) in epoch s, (0, 0) for
     none: the running one (started at `since`) goes on unless the agent posted
     since it started, else a new one starts now — as the Stop hook keeps it."""
     sec = listen_sec(coordinator=coordinator)
-    if sec <= 0 or not listens(last_message, project=project):
+    if sec <= 0 or not listens(last_message, project=project, back=back):
         return 0, 0
     now = time.time() if now is None else now
     start = since if 0 < since and last_at_ms // 1000 <= since else int(now)
@@ -146,7 +147,7 @@ def named(post: Mapping[str, Any], username: str) -> bool:
     """A mention of the agent, @channel/@all/@here, or a post for all agents."""
     if post.get("to") == "all":
         return True
-    words = {w.rstrip(".") for w in _MENTION.findall(str(post.get("message") or "").lower())}
+    words = {w.rstrip(".") for w in _MENTION.findall(a2a.visible(str(post.get("message") or "")).lower())}
     return bool(words & {"@" + username.lower(), *_BROADCAST})
 
 

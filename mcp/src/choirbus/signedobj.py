@@ -13,9 +13,11 @@ console's twin of the encoding (`console/web/src/trust/`; #817). It holds
   and types. What a host does with them (who may sign which, the pins) is `pinning.py`'s. The
   kinds for inviting other persons (`invitation`, `acceptance`, `renewal`, `removal`,
   `withdrawal`) left with 0.123.0: an object of one of them is of an unknown kind and refused.
-  Beside them the person's own settings: `follow` (ADR-030, RT-6.54) and `chat-approvals`, which
-  approvals need a signature (ADR-025's amendment of 2026-12-23, #1379). The second is a format
-  only: no host acts on it yet, every reader drops it;
+  Beside them the person's own settings: `follow` (ADR-030, RT-6.54), `chat-approvals`, which
+  approvals need a signature (ADR-025's amendment of 2026-12-23, #1379), checked and remembered by
+  `approvallevel.py`, by which an unsigned approval of an ask counts (`waiver.py`), and
+  `foreign-requests`, whose requests the person's agents answer without an ask (ADR-045, #1495),
+  judged by `foreignrecord.py`;
 - the **checks of a signature** (ADR-022 point 5): a passkey's WebAuthn assertion (ES256,
   EdDSA, RS256) against a public key the host pinned, the owner-key's MAC, the time window by
   the host's own clock.
@@ -48,13 +50,18 @@ MAX_OBJECT_BYTES = 8 * 1024  # ADR-022 point 4's limit of a signed answer, an ob
 
 ALGS = ("ES256", "EdDSA", "RS256")
 CLASSES = ("approach", "effect", "host")  # ADR-021
-KINDS = ("owner-key", "key-added", "key-removed", "follow", "chat-approvals")
+KINDS = ("owner-key", "key-added", "key-removed", "follow", "chat-approvals", "foreign-requests")
 
 # Longest lives, in seconds (ADR-024 points 3, 5 and 6).
 OWNER_KEY_LIFE = 10 * 60
 KEY_ADDED_LIFE = 7 * 24 * 3600
 TERM_MAX = 90 * 24 * 3600
 APPROVAL_LIFE = 10 * 60  # ADR-022 point 3, for the kinds ADR-022 adds
+
+# A permission prompt as a person signs it (ADR-022's amendment of 2026-12-23, points 1 and 2).
+PROMPT_SALT_BYTES = 16  # exactly
+PROMPT_MAX_BYTES = 4096  # the call and the description together, in UTF-8
+_PROMPT_REF = b"choirbus.permission.prompt_ref.v1:"
 
 OWNER_CODE_LEN = 16  # characters of base32: 80 bits (ADR-024 point 3)
 
@@ -132,6 +139,48 @@ def _plain(v: Any) -> Any:
 def digest(raw: bytes) -> str:
     """The digest of an object's canonical bytes: SHA-256, 64 lower-case hex characters."""
     return hashlib.sha256(raw).hexdigest()
+
+
+def prompt_digest(salt: bytes, call: str, description: str) -> str:
+    """The digest of a permission prompt, which a `signed-verdict` names (ADR-022's amendment of
+    2026-12-23, point 2): SHA-256, 64 lower-case hex characters, over the salt, the length of the call
+    in bytes (4 bytes, big-endian), the call and the description. The length fixes where the call ends,
+    so that no text moves over the border between the two unseen; the salt has exactly 16 bytes, so that
+    no start of the call hides in it. Refused: another salt, a text without a UTF-8 form, more than
+    4096 bytes together (what no page shows whole is not signed)."""
+    if not isinstance(salt, bytes) or len(salt) != PROMPT_SALT_BYTES:
+        raise SignedObjectError("salt", f"exactly {PROMPT_SALT_BYTES} bytes are needed")
+    try:
+        first, second = call.encode("utf-8"), description.encode("utf-8")
+    except UnicodeEncodeError:  # a lone surrogate
+        raise SignedObjectError("encoding", "the prompt has no UTF-8 form") from None
+    if len(first) + len(second) > PROMPT_MAX_BYTES:
+        raise SignedObjectError("size", f"more than {PROMPT_MAX_BYTES} bytes")
+    return digest(salt + len(first).to_bytes(4, "big") + first + second)
+
+
+def prompt_ref(salt: bytes) -> str:
+    """The name of a permission prompt, by which a `deny` says which one it means (the same amendment,
+    "A no names its prompt"): SHA-256, 64 lower-case hex characters, of a fixed text and the salt."""
+    if not isinstance(salt, bytes) or len(salt) != PROMPT_SALT_BYTES:
+        raise SignedObjectError("salt", f"exactly {PROMPT_SALT_BYTES} bytes are needed")
+    return digest(_PROMPT_REF + salt)
+
+
+def _is_border(size: object, end: int) -> bool:
+    return isinstance(size, int) and not isinstance(size, bool) and 0 <= size <= end
+
+
+def split_prompt(data: bytes, call_size: int) -> tuple[str, str]:
+    """(call, description) of a prompt's bytes as they travel, one after the other: the call is the
+    first `call_size` bytes (the same amendment, point 4). Refused: a border outside the bytes, and
+    one that leaves either part no valid UTF-8, as one inside a character does."""
+    if not _is_border(call_size, len(data)):
+        raise SignedObjectError("call-size", "the call's size does not fit the bytes")
+    try:
+        return data[:call_size].decode("utf-8"), data[call_size:].decode("utf-8")
+    except UnicodeDecodeError:
+        raise SignedObjectError("encoding", "the call or the description is not UTF-8") from None
 
 
 def _pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -279,6 +328,21 @@ APPROVAL_HOMES_MAX = 16  # homes with a level of their own in one record
 _LEVEL_RE = re.compile(r"[a-z]{1,16}")
 
 
+# Whose requests a person's agents answer without an ask (ADR-045 points 1 and 2; #1495): nobody's, the
+# persons the person approved, the home's members. Without a record, "as today" (foreignrecord.AS_TODAY).
+FOREIGN_LEVELS = ("nobody", "approved", "members")
+FOREIGN_HOMES_MAX = APPROVAL_HOMES_MAX  # homes with an entry of their own in one record
+FOREIGN_PEOPLE_MAX = 32  # approved persons in all homes of one record together
+FOREIGN_OBJECT_MAX = 5 * 1024  # its canonical bytes: base64url and a passkey's proof stay under the carrier's 8 KiB
+_PERSON_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")  # an anchor as the bus names it (natsbus.OWNER_RE)
+
+
+def _PERSON(v: Any) -> None:  # noqa: N802 — a check like _HOME
+    """An approved person's anchor, in the form the bridge's subject names it (natsbus.owner_of_token)."""
+    if not isinstance(v, str) or not _PERSON_RE.fullmatch(v):
+        raise _bad("an anchor is needed: lower case letters, digits and ._-, at most 64")
+
+
 def _LEVEL(v: Any) -> None:  # noqa: N802 — a check like _HOME
     """A level by its shape only: a later release may add one, and a host that does not know it reads
     `all` (`chat_approval_level`) instead of refusing the whole record."""
@@ -312,30 +376,61 @@ SCHEMAS: dict[str, dict[str, Check]] = {
                "hosts": _list(_NAME, 0, FOLLOW_MAX), "until": _int(), **_TIMES},
     # ADR-025's amendment of 2026-12-23, point 2 (#1379): which approvals of the person's agents need a
     # signature. `default`: the level of every home `homes` does not name. A newer record replaces the
-    # whole one before. No host acts on it yet.
+    # whole one before. Hosts act on it for asks (`waiver.py`), never for a permission prompt.
     "chat-approvals": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), "default": _LEVEL,
                        "homes": _list(_obj({"home": _HOME, "level": _LEVEL}), 0, APPROVAL_HOMES_MAX),
                        "until": _int(), **_TIMES},
+    # ADR-045 point 2 (#1495): whose foreign requests the person's agents answer without an ask. `default`:
+    # the level of every home `homes` does not name; each home's `people`: the anchors approved there. A newer
+    # record replaces the whole one before.
+    "foreign-requests": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), "default": _LEVEL,
+                         "homes": _list(_obj({"home": _HOME, "level": _LEVEL,
+                                              "people": _list(_PERSON, 0, FOREIGN_PEOPLE_MAX)}),
+                                        0, FOREIGN_HOMES_MAX),
+                         "until": _int(), **_TIMES},
 }
 # Exactly these kinds `parse` takes: a test holds the two lists together.
 assert set(SCHEMAS) == set(KINDS)
 
 # ADR-022 point 3 (#1047): what a person signs to approve an ask, and the certificate by which a passkey
-# lets a session key sign `effect` approvals for a day. Kept apart from ADR-024's kinds: the trust
-# inbox and `pinning` never take them.
+# lets a session key sign `effect` approvals for a day; and `signed-verdict`, by which a passkey allows one
+# tool call a permission prompt asked for (the amendment of 2026-12-23, #1380). Kept apart from ADR-024's
+# kinds: the trust inbox and `pinning` never take them.
 SESSION_KEY_LIFE = 8 * 3600
+_REQUEST_RE = re.compile(r"[a-km-z]{5}")  # Claude Code's ids: five letters a-z without l
+_TOOL_RE = re.compile(r"[A-Za-z0-9_.:-]{1,128}")  # ASCII alone: no look-alike letter in a signed tool
+
+
+def tool_ok(name: str) -> bool:
+    """Whether a tool's name has the form a `signed-verdict` can name."""
+    return _TOOL_RE.fullmatch(name) is not None
+
+
+def _matching(pattern: re.Pattern[str], what: str) -> Check:
+    def check(v: Any) -> None:
+        if not isinstance(v, str) or not pattern.fullmatch(v):
+            raise _bad(f"{what} is needed")
+    return check
+
+
 APPROVAL_SCHEMAS: dict[str, dict[str, Check]] = {
     "signed-approval": {"ask": _str(80), "agent": _NAME, "card": _hex64, "class": _enum("effect", "host"),
                         "action": _str(32), "object": _str(200, 0), "scope": _str(200, 0),
                         "answer": _str(120), "signer": _ANCHOR, "key": _bytes(maxlen=1024), **_TIMES},
     "session-key": {"pub": _bytes(maxlen=1024), "signer": _ANCHOR, "classes": _list(_enum("effect"), 1, 1),
                     "homes": _list(_HOME, 1, 16), **_TIMES},
+    # `digest`: `prompt_digest` of what the page showed. One class and one behavior: every permission
+    # prompt is a `host` ask, and an `allow` means this one call.
+    "signed-verdict": {"home": _HOME, "agent": _NAME, "request": _matching(_REQUEST_RE, "a request id"),
+                       "tool": _matching(_TOOL_RE, "a tool's name"), "digest": _hex64, "class": _enum("host"),
+                       "behavior": _enum("allow"), "signer": _ANCHOR, "key": _bytes(maxlen=1024), **_TIMES},
 }
-APPROVAL_KIND_LIFE: dict[str, int] = {"signed-approval": APPROVAL_LIFE, "session-key": SESSION_KEY_LIFE}
+APPROVAL_KIND_LIFE: dict[str, int] = {"signed-approval": APPROVAL_LIFE, "session-key": SESSION_KEY_LIFE,
+                                      "signed-verdict": APPROVAL_LIFE}
 
 
 def check_approval_object(obj: Any) -> str:
-    """The kind of an object of ADR-022 point 3 (`signed-approval`, `session-key`): `v` 1, the kind's
+    """The kind of an object of ADR-022 point 3 (`signed-approval`, `session-key`, `signed-verdict`): `v` 1, the kind's
     keys and types, `exp` after `iat` within the kind's life, and for an approval an action on its
     class's list (ADR-021 point 3). Fails closed on anything else."""
     from . import askclass
@@ -359,7 +454,7 @@ def check_approval_object(obj: Any) -> str:
 
 
 def parse_approval(raw: bytes) -> tuple[str, dict[str, Any]]:
-    """(kind, object) of the bytes of an approval or a certificate, canonical and checked as
+    """(kind, object) of the bytes of an approval, a certificate or a verdict, canonical and checked as
     `parse` checks the kinds of ADR-024."""
     obj = loads(raw)
     kind = check_approval_object(obj)
@@ -371,7 +466,7 @@ def parse_approval(raw: bytes) -> tuple[str, dict[str, Any]]:
 # The longest life of each kind's `exp` after its `iat` (points 3 and 5).
 LIFE: dict[str, int] = {
     "owner-key": OWNER_KEY_LIFE, "key-added": KEY_ADDED_LIFE, "key-removed": KEY_ADDED_LIFE,
-    "follow": KEY_ADDED_LIFE, "chat-approvals": KEY_ADDED_LIFE,
+    "follow": KEY_ADDED_LIFE, "chat-approvals": KEY_ADDED_LIFE, "foreign-requests": KEY_ADDED_LIFE,
 }
 
 
@@ -418,8 +513,20 @@ def _check_chat_approvals(obj: Mapping[str, Any]) -> None:
         raise _bad("a home twice")
 
 
+def _check_foreign_requests(obj: Mapping[str, Any]) -> None:
+    """What a `foreign-requests` record holds whatever the clock says: a term of at most 90 days, no home
+    twice, at most FOREIGN_PEOPLE_MAX approved persons in all its homes together and at most FOREIGN_OBJECT_MAX
+    canonical bytes."""
+    _check_chat_approvals(obj)
+    if sum(len(e["people"]) for e in obj["homes"]) > FOREIGN_PEOPLE_MAX:
+        raise _bad(f"more than {FOREIGN_PEOPLE_MAX} approved persons")
+    if len(_dump(dict(obj))) > FOREIGN_OBJECT_MAX:
+        raise _bad(f"a record over {FOREIGN_OBJECT_MAX} bytes")
+
+
 # What a kind holds beyond its keys, their types and its life.
-_KIND_RULES: dict[str, Check] = {"follow": _check_follow, "chat-approvals": _check_chat_approvals}
+_KIND_RULES: dict[str, Check] = {"follow": _check_follow, "chat-approvals": _check_chat_approvals,
+                                 "foreign-requests": _check_foreign_requests}
 
 
 def chat_approval_level(record: Mapping[str, Any], home: str) -> str:
@@ -428,6 +535,17 @@ def chat_approval_level(record: Mapping[str, Any], home: str) -> str:
     judges neither the time, nor who signed, nor whether a newer record exists: the caller must."""
     level = next((e["level"] for e in record["homes"] if e["home"] == home), record["default"])
     return level if level in APPROVAL_LEVELS else "all"
+
+
+def foreign_request_level(record: Mapping[str, Any], home: str) -> tuple[str, tuple[str, ...]]:
+    """(level, people) a parsed `foreign-requests` record gives `home`: the home's own entry, else `default`
+    with nobody approved. The level as written: one that is none of FOREIGN_LEVELS is the caller's to read
+    (foreignrequests reads it as "as today"). It judges neither the time, nor who signed, nor whether a newer
+    record exists: the caller must."""
+    entry = next((e for e in record["homes"] if e["home"] == home), None)
+    if entry is None:
+        return record["default"], ()
+    return entry["level"], tuple(entry["people"])
 
 
 def encode(obj: Mapping[str, Any]) -> bytes:
