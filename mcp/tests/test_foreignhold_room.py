@@ -5,6 +5,7 @@ until a record signed after it is in force, approved people and home members are
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from types import SimpleNamespace
 
@@ -151,3 +152,85 @@ def test_a_person_whose_no_fell_out_is_asked_about_until_a_record_signed_after_i
     e = _event(author, 2)
     assert _arrive(client, e) == foreigngate.DECIDED and e.request_ok
     assert "warning" not in asyncio.run(foreignrecord.info(NOW + 120))
+
+
+# --- the number of the record in force, ahead of this host's clock -------------------------------------------
+
+def _ends_with_a_higher_number(asked: list[object], number: int) -> None:
+    """With the record `number` in force `alice` is held; the next number approves again."""
+    assert foreignhold.nos_lost() in (0, NOW + number)
+    e = _event(FRIEND)
+    assert _arrive(Client(), e) == foreigngate.DECIDED and e.held_back and not e.request_ok
+    assert len(asked) == bool(foreignhold.nos_lost())                        # a kept "No" is held with no ask
+    _offer(_record("approved", at=number + 1, people=("alice",)))
+    e = _event(FRIEND, 2)
+    assert _arrive(Client(), e) == foreigngate.DECIDED and e.request_ok
+
+
+@pytest.mark.parametrize("room", [NOS_MAX, 4])
+def test_a_no_kept_or_dropped_holds_until_a_record_with_a_higher_number(
+        monkeypatch: pytest.MonkeyPatch, gatehost: SimpleNamespace, room: int) -> None:
+    monkeypatch.setattr(foreignhold.time, "time", lambda: NOW + 120.0)
+    monkeypatch.setattr(foreignhold, "NOS_MAX", room)
+    _offer(_record("approved", at=30, people=("alice",)))
+    foreignhold.refuse("alice", HOME, NOW + 30, now=NOW + 10)
+    _refuse_all(_nos(4, NOW + 11))
+    assert bool(foreignhold.refused_iat("alice", HOME)) == (room == NOS_MAX)  # kept, or dropped
+    _ends_with_a_higher_number(gatehost.asked, 30)
+
+
+@pytest.mark.parametrize("writable", [True, False])
+def test_nos_that_cannot_be_read_hold_until_a_record_with_a_higher_number(
+        monkeypatch: pytest.MonkeyPatch, gatehost: SimpleNamespace, writable: bool) -> None:
+    """The mark goes into the store, or into this session's own entries while the store's lock is not free."""
+    _offer(_record("approved", at=30, people=("alice",)))
+    assert asyncio.run(foreignrecord.current(NOW + 40)).iat == NOW + 30
+    store = foreignhold._store()
+    store.save(foreignhold._name(), "{ broken")
+    foreignhold._forget()
+    with monkeypatch.context() as m:
+        m.setattr(foreignhold.time, "time", lambda: NOW + 10.0)
+        if not writable:
+            m.setattr(foreignhold, "LOCK_SEC", 0.0)
+            m.setattr(type(store), "try_lock", lambda *_a: None)
+        assert foreignhold.nos_lost() == NOW + 30
+    assert (LOST in foreignhold._local.nos) != writable
+    _ends_with_a_higher_number(gatehost.asked, 30)
+
+
+def test_without_a_record_checked_the_mark_is_of_its_time_alone() -> None:
+    foreignhold._store().save(foreignhold._name(), "{ broken")
+    foreignhold._forget()
+    at, iat = foreignhold.load().nos[LOST]
+    assert at == iat == foreignhold.nos_lost()
+
+
+def test_of_two_nos_the_later_time_and_the_higher_number_make_the_mark(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The older "No" has the higher number: neither is taken with the other's."""
+    now = int(time.time())
+    two = {f"older {HOME}": (now - 100, now + 50), f"newer {HOME}": (now - 50, now - 60)}
+    assert _pruned(two | _nos(NOS_MAX, now - 40), now)[LOST] == (now - 50, now + 50)
+    monkeypatch.setattr(foreignhold, "BYTES_MAX", 1)
+    state = foreignhold._State({}, two)
+    foreignhold._fit(state, now)
+    assert state.nos == {LOST: (now - 50, now + 50)}
+
+
+def _save_mark(mark: list[int]) -> None:
+    foreignhold._store().save(foreignhold._name(), json.dumps({"form": foreignhold.FORM, "nos": {LOST: mark}}))
+    foreignhold._forget()
+
+
+def test_the_store_s_mark_and_this_session_s_give_the_later_time_and_the_higher_number() -> None:
+    now = int(time.time())
+    _save_mark([now - 50, now + 30])
+    foreignhold._local.nos[LOST] = (now - 20, now - 20)
+    assert foreignhold.load().nos[LOST] == (now - 20, now + 30) and foreignhold.nos_lost() == now + 30
+    end = now - 20 + foreignhold.NO_SEC                                       # it lapses by its time
+    assert foreignhold.nos_lost(end - 1) and not foreignhold.nos_lost(end)
+
+
+def test_a_mark_of_one_time_reads_as_that_time() -> None:
+    at = int(time.time()) - 50
+    _save_mark([at, at])
+    _store_reads(at)

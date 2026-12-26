@@ -194,6 +194,9 @@ _memo: tuple[float, _State] | None = None  # the last read of the store, for the
 MEMO_SEC = 1.0
 
 
+_in_force = 0  # the number of the record in force as this process last checked it (record_checked)
+
+
 class Busy(OSError):
     """The store's lock was not free within LOCK_SEC."""
 
@@ -214,8 +217,9 @@ def new_session(agent: str) -> None:
 
 def reset() -> None:
     """Forget this session's own entries and the memo, as a new process (tests)."""
-    global _memo, _process
+    global _memo, _process, _in_force
     with _lock:
+        _in_force = 0
         _local.held.clear()
         _local.nos.clear()
         _local.dms.clear()
@@ -344,16 +348,30 @@ def _held_order(held: Mapping[str, Held], now: float) -> list[Held]:
     return sorted(held.values(), key=lambda h: (_tier(h, now), h.at))
 
 
-def _mark_lost(nos: dict[str, tuple[int, int]], at: int) -> None:
-    """The mark LOST at `at`; a later one there stays."""
-    nos[LOST] = max(nos.get(LOST, (0, 0)), (at, at))
+def _later(a: tuple[int, int], b: tuple[int, int]) -> tuple[int, int]:
+    """Of two marks LOST the later time and the higher number, each by itself."""
+    return max(a[0], b[0]), max(a[1], b[1])
+
+
+def _mark_lost(nos: dict[str, tuple[int, int]], at: int, iat: int) -> None:
+    """The mark LOST for a "No" of `at`, given under the record's number `iat`: it lapses by `at`, and a record
+    with a number above both ends it. Of a mark there already the later time and the higher number stay."""
+    nos[LOST] = _later(nos.get(LOST, (0, 0)), (at, max(at, iat)))
+
+
+def record_checked(iat: int) -> None:
+    """The number of the record in force as this process last checked it (foreignrecord), 0 for none: the mark for
+    "No"s that cannot be read is ended by a higher one alone."""
+    global _in_force
+    _in_force = iat
 
 
 def _mark_dropped(nos: dict[str, tuple[int, int]], dropped: list[tuple[int, int]], now: float) -> None:
-    """The mark for the "No"s dropped for want of room, at the time of the newest that had not lapsed: a record
-    signed after it counts, and the mark lapses when that "No" would have."""
-    if times := [at for at, _iat in dropped if now - at < NO_SEC]:
-        _mark_lost(nos, max(times))
+    """The mark for the "No"s dropped for want of room that had not lapsed: a record signed after them counts, and
+    the mark lapses when the newest of them would have."""
+    for at, iat in dropped:
+        if now - at < NO_SEC:
+            _mark_lost(nos, at, iat)
 
 
 def _pruned_nos(kept: Mapping[str, tuple[int, int]], now: float) -> dict[str, tuple[int, int]]:
@@ -408,7 +426,7 @@ def _fit(state: _State, now: float) -> None:
 def _merged(stored: _State) -> _State:
     nos = {**stored.nos, **_local.nos}
     if LOST in stored.nos and LOST in _local.nos:
-        nos[LOST] = max(stored.nos[LOST], _local.nos[LOST])  # the later mark counts
+        nos[LOST] = _later(stored.nos[LOST], _local.nos[LOST])
     return _State({**stored.held, **_local.held}, nos, {**stored.dms, **_local.dms})
 
 
@@ -435,7 +453,8 @@ def _started_anew(name: str) -> _State:
     at = int(time.time())
 
     def mark(s: _State) -> None:
-        s.nos.setdefault(LOST, (at, at))  # stable in this session's own entries: a signature after it ends it
+        # stable in this session's own entries: a signature after it ends it
+        s.nos.setdefault(LOST, (at, max(at, _in_force)))
     _change(mark, at)
     try:
         return _decode(_store().load(name))
@@ -535,7 +554,7 @@ def _loaded(store: keystore.HostFile, name: str, at: int) -> _State:
         store.set_aside(name, name + "_broken")
         state = _State({}, {}, damaged=True)
     if state.damaged:
-        _mark_lost(state.nos, at)  # a "No" lost now: the mark from now
+        _mark_lost(state.nos, at, _in_force)  # a "No" lost now: the mark from now
     return state
 
 
@@ -864,12 +883,13 @@ def refuse(anchor: str, home: str, iat: int, now: float | None = None) -> None:
 
 
 def nos_lost(now: float | None = None) -> int:
-    """When the "No"s kept were lost (the entry could not be decoded and was started anew, `_started_anew`), or
-    the time of the newest that fell out for want of room (`_mark_dropped`), epoch s; 0 where none were. Until a
-    record signed after it is in force, nobody is let through on the record's word alone
-    (foreignrequests.Sender.nos_lost): a lost "No" leads to an ask, never to a release."""
+    """The number a record must be above to end the mark LOST, epoch s, 0 for no mark: the later of the time the
+    "No"s kept were lost (an entry that could not be read, `_started_anew`; those that fell out for want of room,
+    `_mark_dropped`) and the number of the record in force then. Until such a record is in force, nobody is let
+    through on the record's word alone (foreignrequests.Sender.nos_lost): a lost "No" leads to an ask, never to a
+    release."""
     got = load(now).nos.get(LOST)
-    return got[0] if got else 0
+    return got[1] if got else 0
 
 
 def refused_iat(anchor: str, home: str, now: float | None = None) -> int:

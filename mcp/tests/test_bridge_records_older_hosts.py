@@ -206,7 +206,10 @@ PROVEN = {
         # changed: the tags pass again
         # merged with #1482 (fix/1416-crown-since at bdb46a83e) above, the digest recomputed: the tags pass again
         # merged with #1626 (fix/early-presence-twice at 42c9358f8) above, the digest recomputed: the tags pass again
-        "eb0bcefd8c0eb4d75ea2095adf2452ab09238922e284d38247998d6a5d674f27",
+        # #1545 (0.133.0, RT-6.63): foreignrecord tells foreignhold the number of the record in force
+        # (`_checked_now`, `record_checked`), which this walk reaches through the presence; no reader of a bridge
+        # record changed: the tags pass again
+        "6a738263215983a5fc17aa4c8c8733a99f3886cf95530fb65daa20c10284f9e3",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
