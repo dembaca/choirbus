@@ -1,6 +1,7 @@
 """The sign-in dialog's short link (#1618, RT-6.34 step 3, ADR-040 point 10): the listener's own
 `/l/<token>`, a 302 to Keycloak's URL while the sign-in waits, and what it refuses."""
 
+import asyncio
 from urllib.parse import urlsplit
 
 import pytest
@@ -72,3 +73,45 @@ async def test_another_host_is_refused_on_both_routes(flow, host):
     assert await _raw(flow.port, callback, host=named) == (400, b"")
     assert not flow.done
     assert (await _whole(flow.port, _get(flow)))[0] == 302
+
+
+async def _redirect_still_works(flow) -> None:
+    status, _ = await _raw(flow.port, f"GET /callback?code=x&state={flow.state} HTTP/1.1")
+    assert status == 200
+    assert await flow.code(1) == "x"
+
+
+async def test_a_connection_without_a_request_gets_no_answer(flow, monkeypatch):
+    """A browser's spare (preconnect) connection (#1618, RT-6.34 step 3): nothing is written on it,
+    or the browser reads a stale 400 there as the answer to the redirect it sends on it later."""
+    monkeypatch.setattr(codeflow, "READ_SEC", 0.2)
+    reader, writer = await asyncio.open_connection("127.0.0.1", flow.port)
+    try:
+        assert await asyncio.wait_for(reader.read(), 2) == b""  # closed after READ_SEC, nothing sent
+    finally:
+        writer.close()
+    await _redirect_still_works(flow)
+
+
+@pytest.mark.parametrize("sent", [b"", b"GET /callback?code=x"])
+async def test_a_peer_that_stops_before_a_whole_head_gets_no_answer(flow, sent):
+    """The peer ends its side before a whole request head (#1618): no answer, the flow goes on."""
+    reader, writer = await asyncio.open_connection("127.0.0.1", flow.port)
+    try:
+        writer.write(sent)
+        writer.write_eof()
+        assert await asyncio.wait_for(reader.read(), 2) == b""
+    finally:
+        writer.close()
+    await _redirect_still_works(flow)
+
+
+async def test_a_peer_that_connects_and_closes_leaves_the_flow_going(flow, caplog):
+    """Connected and closed at once (#1618): no write error, nothing logged, the flow goes on."""
+    caplog.set_level("DEBUG")
+    _, writer = await asyncio.open_connection("127.0.0.1", flow.port)
+    writer.close()
+    await writer.wait_closed()
+    await asyncio.sleep(0.05)
+    assert "failed" not in caplog.text
+    await _redirect_still_works(flow)
