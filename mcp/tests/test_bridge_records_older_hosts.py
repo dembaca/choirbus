@@ -190,7 +190,11 @@ PROVEN = {
         # #1495 (0.132.0, RT-6.63 step 4): trust.State says that the login service's word is only not read yet
         # (`unread`), ownerkeys sets it and foreignrecord counts its wait by foreignterm's clock, which this walk
         # reaches; no reader of a bridge record changed: the tags pass again
-        "0277fdc76c64a2886af86f5bc4b0dbb58a27fe58f425070f2315baecddc75abd",
+        # #1615: natsbus says an outlived attestation at the heartbeat (`_note_stale_records`), which
+        # this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1659 (0.133.0): natsbus gained STOP_SEND_WAIT_SEC and STOP_BYE_FLUSH_SEC (NatsBus.stop's bye),
+        # module names this walk reaches; no reader of a bridge record changed: the tags pass again
+        "073aac714c0e68db019312da6ebc4b892eefa7938113163e7094512ea8c265c8",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
