@@ -36,7 +36,7 @@ The mirror writes out every link that is not what it shows (another host than it
 
 Read from the environment, in `internal/config/config.go`; every secret is a file. An
 invalid or missing required setting stops the start with a message naming it. The
-names with their old spellings: [env-names](../../docs/env-names.md#the-bridge-39).
+names with their old spellings: [env-names](../../docs/env-names.md#the-bridge-40).
 
 **Required**
 
@@ -57,6 +57,7 @@ names with their old spellings: [env-names](../../docs/env-names.md#the-bridge-3
 | `CB_BRIDGE_NATS_TLS_NAME` | the name the NATS server's certificate is checked against (and sent as SNI) in place of the URL's host; only with `tls://` |
 | `CB_BRIDGE_MM_ALLOW_HTTP` | `true`: plain http to a Mattermost that is not loopback, the token in clear text; default false |
 | `CB_BRIDGE_LISTEN_ADDR` | the main listener: `/healthz` and the signed records; default `127.0.0.1:8095` |
+| `CB_BRIDGE_METRICS_LISTEN_ADDR` | the metrics page's own listener: `GET /metrics` in the Prometheus text format, without a token (counts only; the metrics are in [section 8.4](../../docs/arc42/08-crosscutting-concepts.md#84-metrics-of-the-central-components)); empty (default) = off; set and not bindable, the bridge does not start |
 | `CB_BRIDGE_PROPS_PREFIX` | must equal the hosts' `CB_PROPS_PREFIX`; default `x_` |
 | `CB_BRIDGE_STREAM` | the bus's stream, `BUS` only; since 0.115.0 another refuses the start (the callout grants no other, #318) |
 | `CB_BRIDGE_BUS_PREFIX` | the bus's subject prefix, default `bus` |

@@ -46,7 +46,8 @@
 .prompts__answer p { margin: 4px 0; }
 .prompts__far { color: var(--ask-text); }
 .prompts__refused { color: var(--danger); }
-.prompts__buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+/* min-height: "Sending…" holds the buttons' place, so the rows below do not move (#1598) */
+.prompts__buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; min-height: 37px; }
 .prompts__buttons button {
   min-width: 112px;
   padding: 8px 18px;

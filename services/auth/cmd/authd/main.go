@@ -7,8 +7,10 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -20,6 +22,7 @@ import (
 	"github.com/dembaca/choirbus/services/auth/internal/dircli"
 	"github.com/dembaca/choirbus/services/auth/internal/envname"
 	"github.com/dembaca/choirbus/services/auth/internal/httpserver"
+	"github.com/dembaca/choirbus/services/auth/internal/metrics"
 )
 
 // Exit codes. 0 is a clean stop; 2 is a configuration the service refuses to
@@ -98,6 +101,17 @@ func run(lookup envname.Lookup) int {
 		return exitFailure
 	}
 
+	// The metrics page's own listener (ADR-044 point 3), bound before the start
+	// is announced as well: an address it cannot take fails the start.
+	reg, metricsDone, err := startMetrics(ctx, stop, cfg, logger)
+	if err != nil {
+		stop()
+		_ = ln.Close()
+		logger.Error("bind", "addr", cfg.MetricsListenAddr, "setting", "CB_AUTH_METRICS_LISTEN_ADDR", "err", err.Error())
+		return exitFailure
+	}
+	callout.Metrics = reg
+
 	srv := httpserver.New(httpserver.Config{Logger: logger})
 
 	// The callout runs beside the health server; when it fails, the whole
@@ -117,7 +131,9 @@ func run(lookup envname.Lookup) int {
 		calloutErr <- nil
 	}
 
-	if err := httpserver.Run(ctx, srv, ln, cfg.ShutdownTimeout, logger); err != nil {
+	runErr := httpserver.Run(ctx, srv, ln, cfg.ShutdownTimeout, logger)
+	stop() // the metrics page ends with the main listener, also when that one failed
+	if err := cmp.Or(runErr, metricsDone()); err != nil {
 		logger.Error("server", "err", err.Error())
 		return exitFailure
 	}
@@ -131,4 +147,33 @@ func run(lookup envname.Lookup) int {
 
 	logger.Info("stopped")
 	return exitOK
+}
+
+// startMetrics binds the metrics page's own listener when CB_AUTH_METRICS_LISTEN_ADDR
+// is set and serves GET /metrics on it until ctx ends, without a token (ADR-044
+// point 3; docs/arc42/08-crosscutting-concepts.md, section 8.4). It returns the
+// page's registry (nil without the page) and a wait for the listener's end; a
+// failure while serving stops the service. An address it cannot bind is the
+// returned error.
+func startMetrics(ctx context.Context, stop context.CancelFunc, cfg config.Config,
+	logger *slog.Logger) (*metrics.Registry, func() error, error) {
+	if cfg.MetricsListenAddr == "" {
+		return nil, func() error { return nil }, nil
+	}
+	ln, err := httpserver.Bind(cfg.MetricsListenAddr)
+	if err != nil {
+		return nil, nil, err
+	}
+	reg := &metrics.Registry{}
+	srv := httpserver.NewMetrics(httpserver.Config{Logger: logger}, metrics.Handler(reg))
+	done := make(chan error, 1)
+	go func() {
+		err := httpserver.Run(ctx, srv, ln, cfg.ShutdownTimeout, logger)
+		if err != nil {
+			err = fmt.Errorf("metrics page: %w", err)
+			stop()
+		}
+		done <- err
+	}()
+	return reg, func() error { return <-done }, nil
 }

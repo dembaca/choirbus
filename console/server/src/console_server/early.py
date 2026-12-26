@@ -20,15 +20,19 @@ and the console's server is one address.
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
+log = logging.getLogger("console.nats")
+
 SETTLE_SEC = 2.0          # the attestation is written before the trust index
 SESSION_SEC = 30.0        # one session's home-triggered renewals at least this far apart
 ANSWER_WAIT_SEC = 5.0     # an answer waits this long at most for the new login's record
 IN_FLIGHT_SEC = 3.0       # a replaced connection waits this long at most for a send
+DRAIN_SEC = 2.0           # and then this long for the processing of what has arrived on it
 GAP_SEC = 4.0             # all sessions together, each limit: one early renewal per this,
 BURST = 5                 # after this many at once
 
@@ -37,23 +41,49 @@ class _Closing(Protocol):
     @property
     def is_closed(self) -> bool: ...
 
+    def drain(self) -> Awaitable[Any]: ...
+
     def close(self) -> Awaitable[Any]: ...
 
 
 async def retire(old: "_Closing | None", sending: asyncio.Lock) -> None:
     """Close the connection a renewal replaced, after what is being sent over it, waiting
     IN_FLIGHT_SEC at most: an early renewal often comes while the person answers, and a
-    right that was taken away must not last. Closed as well when the wait is cancelled (a
-    logout meanwhile)."""
+    right that was taken away must not last. Then what has arrived on it is processed
+    (``_drain``, DRAIN_SEC at most): the login service writes a renewal's record while it
+    authorizes the new connect, so it may come over the old connection only (#1453).
+    Closed as well when a wait is cancelled (a logout meanwhile)."""
     if old is None or old.is_closed:
         return
     try:
-        await asyncio.wait_for(sending.acquire(), IN_FLIGHT_SEC)
-        sending.release()
-    except asyncio.TimeoutError:
-        pass
+        try:
+            await asyncio.wait_for(sending.acquire(), IN_FLIGHT_SEC)
+            sending.release()
+        except asyncio.TimeoutError:
+            pass
+        await _drain(old)
     finally:
         await close(old)
+
+
+async def _drain(old: "_Closing") -> None:
+    """Unsubscribe `old` and wait until its callbacks have had all the server sent it before
+    (nats-py's drain; a plain close drops what is not yet processed), DRAIN_SEC at most.
+    The drain runs as a task of its own: nats-py's swallows a cancel, and a logout's must
+    come through."""
+    draining = asyncio.ensure_future(old.drain())
+    draining.add_done_callback(_drained)
+    try:
+        await asyncio.wait({draining}, timeout=DRAIN_SEC)
+    finally:
+        if not draining.done():
+            log.warning("console: a replaced connection was closed before all it got was processed")
+            draining.cancel()
+
+
+def _drained(task: "asyncio.Future[Any]") -> None:
+    if not task.cancelled() and (exc := task.exception()) is not None:
+        log.warning("console: a replaced connection was not drained (%s)", type(exc).__name__)
 
 
 async def close(old: "_Closing | None") -> None:

@@ -359,12 +359,14 @@ def test_only_the_attested_owner_answers_never_another_trusted_human(gatehost: S
     assert [e.post.id for e in _answer(client, held, "two", user=OWNER_ID)] == [original.id]
 
 
-def test_an_answer_after_a_restart_is_taken_from_the_store() -> None:
+def test_after_a_restart_an_answer_to_the_earlier_ask_does_not_count_the_post_is_asked_anew() -> None:
     client = Client()
     original, held = _held_with_ask(client)
     foreignhold.reset()                                                      # a new session: only the store
     assert foreignhold.held_for(AGENT)[original.id].ask == held.ask          # a restart keeps the entry
-    assert [e.post.id for e in _answer(client, held, "two")] == [original.id]
+    assert _answer(client, held, "two") == []                                # RT-6.63 step 7: asked anew instead
+    kept = foreignhold.held_for(AGENT)[original.id]
+    assert not kept.answer and kept.reaskable(time.time())
 
 
 def test_an_attestation_of_another_owner_keeps_today_s_rule_one_not_read_waits(gatehost: SimpleNamespace) -> None:

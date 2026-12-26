@@ -84,12 +84,14 @@ type ConsoleAnswer struct {
 // Choice is "" after the person took their reaction back. Pending is the
 // console answer's stream sequence while its note is being posted; Noted says
 // a note named this person for this ask already (the later ones mention them
-// defused).
+// defused). Reaction is the emoji the bridge's bot holds on the ask for this
+// person's console answer (answer_reaction.go), "" for none.
 type Answer struct {
-	Post    string `json:"post"`
-	Choice  string `json:"choice"`
-	Pending uint64 `json:"pending,omitempty"`
-	Noted   bool   `json:"noted,omitempty"`
+	Post     string `json:"post"`
+	Choice   string `json:"choice"`
+	Pending  uint64 `json:"pending,omitempty"`
+	Noted    bool   `json:"noted,omitempty"`
+	Reaction string `json:"reaction,omitempty"`
 }
 
 // Fold is one person's console answers counted beyond their notes of a
@@ -332,19 +334,31 @@ func (m *Mirror) ChatAnswer(ctx context.Context, token string, ask uint64, post,
 	if err != nil {
 		return err
 	}
-	noted := last.Noted && last.Post == post
-	if added {
-		return m.Answers.SetAnswer(ctx, m.Home, ask, token, Answer{Post: post, Choice: choice, Noted: noted})
-	}
-	if last.Post != post || last.Choice != choice {
+	now := last.on(post)
+	switch {
+	case added:
+		now.Choice = choice
+		now.Reaction = m.keptReaction(ctx, askShare{token: token, ask: ask, post: post}, now.Reaction, choice)
+	case last.Post != post || last.Choice != choice:
 		return nil
 	}
-	return m.Answers.SetAnswer(ctx, m.Home, ask, token, Answer{Post: post, Noted: noted})
+	return m.Answers.SetAnswer(ctx, m.Home, ask, token, now)
+}
+
+// on is what of the last answer still holds for the ask's post, its Choice and
+// Pending left empty: after a stream reset the number names another post, and
+// nothing does.
+func (a Answer) on(post string) Answer {
+	if a.Post != post {
+		return Answer{Post: post}
+	}
+	return Answer{Post: post, Noted: a.Noted, Reaction: a.Reaction}
 }
 
 // ConsoleAnswer copies the console answer data of the stream sequence seq,
 // published at `at` by the anchor token, into the ask's thread as a note
-// (RT-6.42 step 14). A body the MCP server would not take makes no note and is
+// (RT-6.42 step 14), and shows its choice on the ask as a reaction of the
+// bridge's bot (showAnswer). A body the MCP server would not take makes no note and is
 // logged once a minute per reason; the same answer again (the console's
 // resend, or after the same reaction in the chat) makes none either, and
 // beyond AnswerNotesPerMinute a person's answers are counted, not noted one by
@@ -374,10 +388,13 @@ func (m *Mirror) ConsoleAnswer(ctx context.Context, channelID func(context.Conte
 	if err != nil {
 		return err
 	}
-	now := Answer{Post: post, Choice: a.Choice, Noted: last.Noted && last.Post == post}
+	now := last.on(post)
+	now.Choice = a.Choice
 	if now.Noted, err = m.noteAnswer(ctx, channelID, token, seq, a, last, now, who, thread, at); err != nil {
 		return err
 	}
+	// after the note, so no failure here holds it back
+	now.Reaction = m.showAnswer(ctx, token, a, now.Reaction)
 	if err := m.Answers.SetAnswer(ctx, m.Home, a.Ask, token, now); err != nil {
 		return err
 	}

@@ -157,7 +157,11 @@ def names_me(message: str, uid: str, username: str, also: Collection[str] = ()) 
     bridge's bot of it, #402, RT-6.36 step 8), the way the inbox reads a
     mention (websocket_inbox.classify_post) and the count; read without
     zero-width characters (a2a.visible: a bridge's copy has U+200B after the @)."""
-    message = a2a.visible(message)
+    return names_as_written(a2a.visible(message), uid, username, also)
+
+
+def names_as_written(message: str, uid: str, username: str, also: Collection[str] = ()) -> bool:
+    """names_me for the text as it stands: a name behind a zero-width mark is none, as Mattermost reads it."""
     if uid and f"<@{uid}>" in message:
         return True
     for each in (username, *also):
@@ -165,6 +169,12 @@ def names_me(message: str, uid: str, username: str, also: Collection[str] = ()) 
         if name and re.search(rf"(?<![\w-])@{re.escape(name)}(?![\w-])", message, re.I) is not None:
             return True
     return False
+
+
+def marked_name_alone(message: str, uid: str, username: str, also: Collection[str] = ()) -> bool:
+    """A mention whose name stands only behind the bridge's zero-width mark (RT-6.2 step 4). Without such a mark a
+    mention stays one, its name read now or not (RT-6.63 step 4)."""
+    return a2a.defused(message) and not names_as_written(message, uid, username, also)
 
 
 def _deliverable(post: Post, channel: UnreadChannel, uid: str, name: str,

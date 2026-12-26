@@ -46,6 +46,7 @@ from test_natsbus import (
     _server_binary,
     live_nats,
     until,
+    server_has_subs,
 )
 from test_planb_piece12 import Rig
 
@@ -194,7 +195,7 @@ class Bridge:
 
     async def start(self) -> None:
         self.sub = await self.admin.subscribe("req.>", cb=self._on)
-        await self.admin.flush()  # the server holds it before another connection sends
+        await server_has_subs(self.admin)
 
     async def stop(self) -> None:
         if self.sub is not None:

@@ -164,6 +164,9 @@ type Identity struct {
 // Store is the directory over a key-value bucket.
 type Store struct {
 	kv jetstream.KeyValue
+	// stream is the bucket's own stream (Open): kv.Get does not tell a deleted entry from one never
+	// written, KeyListKept has to. nil with New.
+	stream jetstream.Stream
 	// expect: the configuration says the import has run; a missing mark is
 	// an error, not "not yet".
 	expect bool
@@ -273,18 +276,14 @@ func Open(ctx context.Context, js jetstream.JetStream, bucket string, imported b
 	if err != nil {
 		return nil, fmt.Errorf("directory bucket %s: %w", cfg.Bucket, err)
 	}
-	st, err := kv.Status(ctx)
+	stream, err := js.Stream(ctx, "KV_"+cfg.Bucket)
 	if err != nil {
-		return nil, fmt.Errorf("directory bucket %s: %w", cfg.Bucket, err)
+		return nil, fmt.Errorf("directory bucket %s: its stream: %w", cfg.Bucket, err)
 	}
-	b, ok := st.(*jetstream.KeyValueBucketStatus)
-	if !ok {
-		return nil, fmt.Errorf("%w: %s: its stream cannot be read", ErrUnsafeBucket, cfg.Bucket)
-	}
-	if err := checkBucket(cfg.Bucket, b.StreamInfo()); err != nil {
+	if err := checkBucket(cfg.Bucket, stream.CachedInfo()); err != nil {
 		return nil, err
 	}
-	return &Store{kv: kv, expect: imported}, nil
+	return &Store{kv: kv, stream: stream, expect: imported}, nil
 }
 
 func checkBucket(bucket string, info *jetstream.StreamInfo) error {
@@ -1372,25 +1371,26 @@ func (s *Store) ByAccount(ctx context.Context, product, name string) (Identity, 
 }
 
 // accountHolder reads the index entry of `name` and the record of the
-// identity it points at: indexed when there is an entry, agrees when that
-// record lists the name too (ByAccount's rule).
-func (s *Store) accountHolder(ctx context.Context, product, name string) (id Identity, indexed, agrees bool, err error) {
+// identity it points at: indexed is the `sub` the entry names ("" without an
+// entry), agrees when that record lists the name too (ByAccount's rule).
+func (s *Store) accountHolder(ctx context.Context, product, name string) (id Identity, indexed string, agrees bool, err error) {
 	key, err := accountKey(product, name)
 	if err != nil {
-		return Identity{}, false, false, err
+		return Identity{}, "", false, err
 	}
 	e, err := s.kv.Get(ctx, key)
 	if errors.Is(err, jetstream.ErrKeyNotFound) {
-		return Identity{}, false, false, nil
+		return Identity{}, "", false, nil
 	}
 	if err != nil {
-		return Identity{}, false, false, err
+		return Identity{}, "", false, err
 	}
-	id, _, ok, err := s.Identity(ctx, string(e.Value()))
+	indexed = string(e.Value())
+	id, _, ok, err := s.Identity(ctx, indexed)
 	if err != nil {
-		return Identity{}, true, false, err
+		return Identity{}, indexed, false, err
 	}
-	return id, true, ok && id.Accounts[product] == name, nil
+	return id, indexed, ok && id.Accounts[product] == name, nil
 }
 
 // NameState says whether a chat name resolves to an identity, and why not
@@ -1405,7 +1405,8 @@ const (
 	// no trace, so its name reads so too.
 	NameUnknown
 	// NameMoving: the entry points at an identity whose record does not list
-	// the name, a move between identities that has not finished.
+	// the name: a write of the name that has not finished, a first one or a
+	// move between identities.
 	NameMoving
 	// NamePending: a password account's claim on the name that no admin has
 	// confirmed (RT-6.40 step 7).
@@ -1414,7 +1415,9 @@ const (
 
 // ResolveName finds the `sub` that holds the chat name `name` of `product`
 // by ByAccount's strict rule, and says why when none does (RT-6.40 step 5:
-// a channel's owner adds a person by username). An unconfirmed claim of the
+// a channel's owner adds a person by username). With NameMoving the `sub` is
+// the one the index entry names: it does not hold the name yet, and only says
+// whose the unfinished write is. An unconfirmed claim of the
 // name resolves to nothing, whatever the index holds: only an admin's
 // confirmation makes a password account's name a person's.
 func (s *Store) ResolveName(ctx context.Context, product, name string) (string, NameState, error) {
@@ -1434,8 +1437,8 @@ func (s *Store) ResolveName(ctx context.Context, product, name string) (string, 
 		return "", NameUnknown, err
 	case agrees:
 		return id.Sub, NameHeld, nil
-	case indexed:
-		return "", NameMoving, nil
+	case indexed != "":
+		return indexed, NameMoving, nil
 	}
 	return "", NameUnknown, nil
 }

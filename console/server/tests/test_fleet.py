@@ -6,12 +6,14 @@ would make, so no server is needed (the live ones are test_nats_live).
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from choirbus.natsbus import (
-    MAX_AGE_SEC, NAME_HASH_LEN, PRESENCE_FRESH_SEC, PresenceCard, encode_presence,
+    MAX_AGE_SEC, NAME_HASH_LEN, PRESENCE_FRESH_SEC, PresenceCard, crown_candidates, encode_claim,
+    encode_presence,
 )
 from console_server.fleet import LAST_POST_SKEW_SEC, Fleet, last_post_at, short_name
 
@@ -967,3 +969,118 @@ def test_a_members_graph_names_nothing_her_list_does_not() -> None:
 
 def _field(cards: list[dict[str, Any]], key: str) -> set[str]:
     return {c[key] for c in cards}
+
+
+_VECTORS = Path(__file__).resolve().parents[3] / "tests" / "vectors"
+_RENEWAL_CASES = [*json.loads((_VECTORS / "crown-renewal.json").read_text())["cases"],
+                  *json.loads((_VECTORS / "crown-since.json").read_text())["cases"]]
+
+
+def _since_claim(ev: dict[str, Any]) -> bytes:
+    """A vector event's claim body: `since` as it stands (any JSON value); without one a plain claim."""
+    return json.dumps({"v": 1, "since": ev["since"]}).encode() if "since" in ev else encode_claim()
+
+
+@pytest.mark.parametrize("case", _RENEWAL_CASES, ids=lambda c: c["name"])
+def test_the_renewal_vectors_order_as_on_the_hosts(case: dict[str, Any]) -> None:
+    """#1416 (RT-6.38 step 1): the console orders claims and renewals as the hosts and the
+    bridge do, from the shared cases (tests/vectors/crown-renewal.json, and crown-since.json for
+    how a reader takes a claim's `since`, #1573's review)."""
+    f = Fleet()
+    for seq, ev in enumerate(case["events"], 1):
+        feed(f, (f"presence.crown.home.{ev['name']}", _since_claim(ev),
+                 ack("PRESENCE", "console", seq, seq, float(ev["at"]))))
+    now, n = float(case["now"]), len(case["events"])
+    for i, name in enumerate(sorted({ev["name"] for ev in case["events"]})):
+        feed(f, (*presence(name), ack("PRESENCE", "console", n + 1 + i, n + 1 + i, now)))
+    assert crown_candidates(f._claims.get("home", {}), f._presence, now,
+                            at=f.claim_times("home")) == case["order"]
+
+
+_WITHDRAW_VECTORS = Path(__file__).resolve().parents[3] / "tests" / "vectors" / "crown-withdraw.json"
+
+
+def _withdraw_body(ev: dict[str, Any]) -> bytes:
+    if "body" in ev:
+        return str(ev["body"]).encode()
+    if ev.get("withdrawn"):
+        return b'"withdrawn"'
+    return encode_claim(bool(ev.get("take")), str(ev.get("to", "")), float(ev.get("since", 0.0)))
+
+
+@pytest.mark.parametrize("case", json.loads(_WITHDRAW_VECTORS.read_text())["cases"], ids=lambda c: c["name"])
+def test_the_withdraw_vectors_hold_as_on_the_hosts(case: dict[str, Any]) -> None:
+    """#1573 (RT-6.38 step 1): the console drops a withdrawn claim and keeps the withdrawal, as the
+    hosts and the bridge do, from the shared cases (tests/vectors/crown-withdraw.json); an empty
+    body stays an error, counted."""
+    errors: list[int] = []
+    f = Fleet(count=lambda: errors.append(1))
+    names, cseq, latest = sorted({ev["name"] for ev in case["events"]}), 0, 0.0
+
+    def send(subject: str, data: bytes, sseq: int, at: float) -> None:
+        nonlocal cseq
+        cseq += 1
+        feed(f, (subject, data, ack("PRESENCE", "console", sseq, cseq, at)))
+
+    def fresh(at: float) -> None:
+        nonlocal latest
+        if at > latest:
+            latest = at
+            for name in names:
+                send(*presence(name), 900_000 + cseq, at)
+
+    for i, ev in enumerate(case["events"], 1):
+        fresh(float(ev["at"]))
+        before = len(errors)
+        send(f"presence.crown.home.{ev['name']}", _withdraw_body(ev), int(ev.get("seq", i)), float(ev["at"]))
+        assert (len(errors) > before) == bool(ev.get("error")), ev
+    now = float(case["now"])
+    fresh(now)
+    assert crown_candidates(f._claims.get("home", {}), f._presence, now,
+                            at=f.claim_times("home")) == case["order"]
+    assert f.holder_of("home") == case["holder"]
+
+
+def test_a_withdrawal_is_kept_a_day_on_the_console() -> None:
+    """#1573: a late claim from before the withdrawal counts not; a day on, it is forgotten."""
+    f = Fleet()
+    feed(f, ("presence.crown.home.a", encode_claim(), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         ("presence.crown.home.a", b'"withdrawn"', ack("PRESENCE", "console", 2, 2, 1010.0)),
+         ("presence.crown.home.a", encode_claim(), ack("PRESENCE", "console", 1, 3, 1000.0)))
+    assert f._withdrawn == {("home", "a"): (1010.0, 2)} and "a" not in f._claims.get("home", {})
+    feed(f, (*presence("b"), ack("PRESENCE", "console", 4, 4, 1011.0 + 86400.0)))
+    assert f._withdrawn == {}
+
+
+def _fleet_at(tag: str, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The console's fleet module at a release tag, loaded beside today's package; None without it."""
+    import subprocess
+    import sys
+    import types
+
+    out = subprocess.run(["git", "show", f"{tag}:console/server/src/console_server/fleet.py"],
+                         cwd=Path(__file__).parent, capture_output=True, text=True, timeout=30, check=False)
+    if out.returncode != 0 or not out.stdout:
+        return None
+    mod = types.ModuleType(f"console_server._at_{tag.replace('.', '_')}_fleet")
+    mod.__package__ = "console_server"
+    monkeypatch.setitem(sys.modules, mod.__name__, mod)  # the dataclasses look their module up
+    exec(compile(out.stdout, f"{tag}:fleet.py", "exec"), mod.__dict__)  # noqa: S102 — the tag's own code
+    return mod
+
+
+@pytest.mark.parametrize("tag", ["v0.131.0", "v0.132.0"])
+def test_an_older_console_drops_a_withdrawal_and_keeps_the_claim(tag: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1573: a console of 0.131.0 or 0.132.0 reads a withdrawal as a claim that does not decode (no
+    JSON object, `decode_claim`): counted, dropped, no claim; the claim before it stays until it ages
+    out. It runs with today's natsbus, whose decode_claim refuses a JSON text that is no object as
+    theirs did (`_obj`)."""
+    old = _fleet_at(tag, monkeypatch)
+    if old is None:
+        pytest.skip(f"{tag} is not in this checkout: git fetch origin tag {tag} --no-tags")
+    errors: list[int] = []
+    f = old.Fleet(count=lambda: errors.append(1))
+    feed(f, ("presence.crown.home.a", encode_claim(), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         ("presence.crown.home.a", b'"withdrawn"', ack("PRESENCE", "console", 2, 2, 1010.0)),
+         ("presence.crown.home.b", b'"withdrawn"', ack("PRESENCE", "console", 3, 3, 1020.0)))
+    assert errors == [1, 1] and f._claims == {"home": {"a": 1}}

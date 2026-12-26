@@ -81,6 +81,7 @@ CROWN_TAKEN = "crown_taken"
 # to and why. Told, never believed: no server acts on one (crownmove.py).
 CROWN_MOVED = "crown_moved"
 HOME_ACCESS = "home_access"  # the server's own event, never a post's: the own home, a guest or the lobby came or went (RT-6.10 step 8)
+SESSION_BACK = "session_back"  # the server's own event, never a post's: `/choirbus:join` signed the session on again (RT-6.59 step 4)
 # The server's line in a guest channel when the session's bus comes up (`joined as guest`) and
 # when it leaves (`left`), RT-6.22 step 9: fyi and quiet, it wakes nobody (arrival.py).
 GUEST_LINE = "guest_line"
@@ -357,12 +358,18 @@ def with_user(bus: dict[str, Any] | None, user: Mapping[str, Any]) -> dict[str, 
 # Zero-width and other format characters (Unicode Cf): the bridge writes U+200B after the @ of a mention in its
 # copies (services/bridge mirror.go defuse), so a mention check reads a text without them (visible).
 _HIDDEN = re.compile("[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
+_DEFUSED = re.compile("@" + _HIDDEN.pattern)
 
 
 def visible(text: str) -> str:
     """The text as a reader sees it, without zero-width and format characters, for the mention checks
     (unread.names_me, tasks.mentions, turnend.named): a bridge's copy names whom its original names."""
     return _HIDDEN.sub("", text) if text else text
+
+
+def defused(text: str) -> bool:
+    """An @ with such a character right after it, as the bridge writes one in its copies: no mention in Mattermost."""
+    return bool(text and _DEFUSED.search(text))
 
 
 def system(post: Post) -> bool:

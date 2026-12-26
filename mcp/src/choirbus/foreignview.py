@@ -22,7 +22,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import a2a, foreignask, foreigngate, foreignrequests as fr, foreignhold, gate, homes, identity, ids, tasks, trust, unread
+from . import a2a, foreignask, foreigngate, foreignnames, foreignrequests as fr, foreignhold, gate, homes, identity, ids, tasks, trust, unread
 from .foreignrecord import AS_TODAY
 from .model import Post
 
@@ -74,6 +74,31 @@ def _raw_blank(item: Mapping[str, Any], who: str) -> dict[str, Any]:
     return foreignhold.blank_raw(item, foreignhold.held_text(who, foreignhold.status_word(a2a.kind_of(item), who)))
 
 
+async def hidden_to_read(client: Any, posts: Sequence[Post], me: str, *, whole: bool = False) -> dict[str, str]:
+    """hidden() for get_thread and list_recent alone: a bridge's copy it cannot name is shown where the bridge's
+    record proves it this agent's or one of its owner's (#1612). Reading only: the unread count, the tasks, the
+    stall check and /v1/posts go by hidden(), so such a proof wakes, releases and tasks nothing."""
+    got = await hidden(client, posts, me, whole=whole)
+    own = {p.id for p in posts if got.get(p.id) == COPY_WHO and _proven_own(client, p, me)}
+    if not own:
+        return got
+    got = {i: who for i, who in got.items() if i not in own}
+    _hold_files_of(posts, got)
+    return got
+
+
+def _proven_own(client: Any, p: Post, me: str) -> bool:
+    """An unedited copy by the bot the bridge's record, fresh or stale, names for `me` or for an agent whose
+    presence names this host's owner. Its props and text prove nothing; a webhook is no bot; unknown is no."""
+    if p.edit_at or p.from_webhook:
+        return False
+    named = getattr(client, "agent_of_bot", None)
+    agent = str(named(p.user_id)) if callable(named) and p.user_id else ""
+    if not agent:
+        return False
+    return agent == me or _of(_circle(client), foreigngate.author_of(client, replace(p, user_id=agent)))
+
+
 async def hidden(client: Any, posts: Sequence[Post], me: str, *, whole: bool = False) -> dict[str, str]:
     """Post id -> who, for each post `me` reads only as "held back, from <who>". In doubt (the judgement failed)
     every addressed post of an author the setting judges is held back."""
@@ -99,7 +124,7 @@ def _in_doubt(client: Any, posts: Sequence[Post], me: str) -> dict[str, str]:
         out = {}
     copies = {p.id: n for p in posts if (n := mirrored(client, p))}
     own, names = _circle(client), _names(client)
-    for p in (p for p in posts if _judged_here(client, p, me, copies) and _may_address(p, me, names)):
+    for p in (p for p in posts if _judged_here(client, p, me, copies) and _may_address(client, p, me, names)):
         author = foreigngate.author_of(client, p)
         if not _of(own, author):
             out[p.id] = _who(author) if author is not None else COPY_WHO
@@ -122,8 +147,8 @@ def _names(client: Any) -> frozenset[str] | None:
         return None
 
 
-def _may_address(p: Post, me: str, names: frozenset[str] | None) -> bool:
-    if names is None:
+def _may_address(client: Any, p: Post, me: str, names: frozenset[str] | None) -> bool:
+    if names is None or foreignnames.by_bot_name(client, p.message):
         return True
     return bool(p.root_id) or ids.dm_seq(p.id) is not None or unread.names_me(p.message, me, me, names)
 
@@ -217,7 +242,7 @@ async def _in_force(client: Any) -> Any:
     setting = await foreigngate.in_force()
     if setting.level == AS_TODAY and not setting.wait:
         return None
-    return setting if trust.pinned() and await gate.active(client) else None
+    return setting if trust.pinned() and await foreignask.gate_on(client) else None
 
 
 async def _hidden(client: Any, posts: Sequence[Post], me: str, whole: bool) -> dict[str, str]:
@@ -230,11 +255,13 @@ async def _hidden(client: Any, posts: Sequence[Post], me: str, whole: bool) -> d
     own, mirrors = _split(rest, copies)
     known = _originals(r, mirrors)
     out |= await _copies_hidden(r, [p for p in mirrors if p.id not in known])
-    out |= await _system_hidden(client, [p for p in own if a2a.system(p)])
+    out |= await _system_hidden(client, own)
     originals = list({o.id: o for o in known.values()}.values())
-    judged = _words_kept(await _judged(foreigngate.judging(client, me, setting), await _items(r, own + originals)),
-                         r.unsure)
-    return out | judged | {cid: judged[o.id] for cid, o in known.items() if o.id in judged}
+    j = foreigngate.judging(client, me, setting)
+    judged = _words_kept(await _judged(j, await _items(r, own + originals)), r.unsure)
+    out |= judged | {cid: judged[o.id] for cid, o in known.items() if o.id in judged}
+    under = _under_copies(r, own)  # their thread's authors are copies' accounts: judged there again
+    return await _own_threads_hidden(r, j, mirrors + under, known | {p.id: p for p in under}) | out
 
 
 def _split(rest: list[Post], copies: set[str]) -> tuple[list[Post], list[Post]]:
@@ -250,6 +277,61 @@ def _originals(r: _Read, copies: list[Post]) -> dict[str, Post]:
 
 async def _copies_hidden(r: _Read, copies: list[Post]) -> dict[str, str]:
     return {p.id: COPY_WHO for p in copies if await _addressed(r, _as_original(r, p))}
+
+
+async def _own_threads_hidden(r: _Read, j: foreigngate.Judging, copies: list[Post],
+                              known: Mapping[str, Post]) -> dict[str, str]:
+    """Replies in a thread with copies this agent wrote in, or may have: after a restart its posts there are copies
+    too, by a bot's account. Each is judged as its NATS post (`known`) is in that thread; one whose NATS post is not known is
+    shown only for an agent of the owner's."""
+    page, own = [replace(p, user_id=_writer(r, p)) for p in r.page], _circle(r.client)
+    mine = await _maybe_mine(r, page, {p.id for p in copies if p.root_id})
+    out = {p.id: COPY_WHO for p in mine if p.id not in known and not _of(own, foreigngate.author_of(r.client, p))}
+    return out | await _judged_there(j, page, mine, known)
+
+
+def _under_copies(r: _Read, own: list[Post]) -> list[Post]:
+    """Of the posts that are no copies, the replies in a thread a bridge's copy on the page is part of."""
+    threads = {p.root_id or p.id for p in r.page if mirrored(r.client, p)}
+    return [p for p in own if p.root_id in threads and not a2a.system(p)]
+
+
+async def _judged_there(j: foreigngate.Judging, page: list[Post], copies: list[Post],
+                        known: Mapping[str, Post]) -> dict[str, str]:
+    items = {p.id: foreigngate.Item(o, foreigngate.author_of(j.client, o), False, _whole(page, p))  # type: ignore[arg-type]
+             for p in copies if (o := known.get(p.id)) is not None}
+    judged = await _judged(j, list(items.values()))
+    return {cid: judged[i.post.id] for cid, i in items.items() if i.post.id in judged}
+
+
+async def _maybe_mine(r: _Read, page: list[Post], replies: set[str]) -> list[Post]:
+    return [p for p in page if p.id in replies and await _after_me(r, page, p)]
+
+
+async def _after_me(r: _Read, page: list[Post], p: Post) -> bool:
+    """This agent, or one this host cannot name (""), wrote in the thread before `p`: on the page, whose authors are
+    `_writer`'s, or as the session read the thread before. A root not on the page is by one it cannot name."""
+    before = {q.id: q.user_id for q in page if p.root_id in (q.id, q.root_id) and q.create_at < p.create_at}
+    return bool({r.me, ""} & {*before.values(), before.get(p.root_id, "")}) or await _read_there(r, p.root_id)
+
+
+async def _read_there(r: _Read, root: str) -> bool:
+    if r.whole:
+        return False
+    with gate.thread_reads(0):
+        facts = await gate.thread_facts(r.client, root, (r.me,))
+    return facts is not None and r.me in {_agent_of(r, uid) for uid in facts.posters}
+
+
+def _writer(r: _Read, p: Post) -> str:
+    """The author on the bus; a copy's by the bridge's record of its bot, else by its NATS post, "" with neither known."""
+    got = original(r.client, p, r.page)
+    return _agent_of(r, p.user_id) or (got.user_id if got is not None else "")
+
+
+def _agent_of(r: _Read, uid: str) -> str:
+    named = getattr(r.client, "agent_of_bot", None)
+    return uid if uid == r.me or not callable(named) else str(named(uid))
 
 
 def _as_original(r: _Read, copy: Post) -> Post:
@@ -279,11 +361,11 @@ def _words_kept(got: dict[str, str], unsure: set[str]) -> dict[str, str]:
 async def _system_hidden(client: Any, posts: list[Post]) -> dict[str, str]:
     """A system reply (anyone's client can set the prop) by someone of another circle: held back while a record
     is in force, as the inbox hides it (RT-6.63 step 2)."""
+    posts = [p for p in posts if a2a.system(p)]
     if not posts:
         return {}
-    classes = await gate.author_classes(client, posts)
-    return {p.id: _who(foreigngate.author_of(client, p)) for p, c in zip(posts, classes, strict=True)
-            if c in (gate.OTHER, gate.FOREIGN)}
+    strange = await foreignask.strangers(client, posts)
+    return {p.id: _who(foreigngate.author_of(client, p)) for p, s in zip(posts, strange, strict=True) if s}
 
 
 COPY_WHO = "an author this host cannot name"  # a bridge's copy of a post not released (mirrored)
@@ -293,8 +375,8 @@ async def _judged(j: foreigngate.Judging, items: list[foreigngate.Item]) -> dict
     """Post id -> who for the items by someone of another circle that the judgement holds back."""
     if not items:
         return {}
-    classes = await gate.author_classes(j.client, [i.post for i in items])
-    items = [i for i, c in zip(items, classes, strict=True) if c in (gate.OTHER, gate.FOREIGN)]
+    strange = await foreignask.strangers(j.client, [i.post for i in items])
+    items = [i for i, s in zip(items, strange, strict=True) if s]
     got = await foreigngate.verdicts(j, items)
     return {i.post.id: _who(i.author) for i in items if got[i.post.id] not in foreigngate.SHOWN}
 
@@ -339,6 +421,10 @@ async def _addressed(r: _Read, p: Post, facts: Any = _UNREAD) -> bool:
         return False
     if ids.dm_seq(p.id) is not None or unread.names_me(p.message, r.me, r.username, r.names):
         return True
+    if foreignnames.by_bot_name(r.client, p.message):
+        return True
+    if foreignnames.may_name_it(r.client, r.me, p.message):
+        return True  # by a name not read now: judged as one that names the agent (RT-6.63 step 4)
     if facts is _UNREAD:
         facts = await _facts(r, p) if p.root_id else None
     return _mine(r, p, facts)

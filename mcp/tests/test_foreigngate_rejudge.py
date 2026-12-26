@@ -272,6 +272,20 @@ def test_the_consumer_is_not_rewound_for_an_entry_that_can_no_longer_come_throug
     assert foreignrewind.rewind(since, AGENT, HOME) == (since, {})
 
 
+def test_an_ask_open_as_the_setting_changes_to_nobody_still_takes_the_owners_once(gatehost: SimpleNamespace) -> None:
+    """The owner's explicit yes to that very post, also after a sweep under "Nobody"; a new request raises no ask."""
+    client = Port()
+    original, held = _held(client)
+    _offer(_record("nobody", at=30))
+    g, second = _gate(client), _person_post(MM_SECOND)
+    foreigngate._SWEPT.add(AGENT)                                       # the process that asked runs on
+    asyncio.run(g.connected())
+    assert asyncio.run(foreigngate.arrive(foreigngate._Arrival(g, second, False, None))) == foreigngate.DECIDED
+    assert len(gatehost.asked) == 1 and foreignhold.held_for(AGENT)[original.id].ask == held.ask
+    _react(g, held, "two")
+    assert [e.post.id for e in g.inbox.queued if not e.held_back] == [original.id]
+
+
 def test_write_again_only_where_it_was_asked_about() -> None:
     _setting("nobody")                                                  # held quietly: no ask, nobody told
     client = Port()

@@ -7,7 +7,10 @@ import asyncio
 
 import pytest
 
-from choirbus.websocket_inbox import WebSocketInbox
+from choirbus import channel
+from choirbus.buserror import BusRuntimeError
+from choirbus.model import Post
+from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
 from fakes import FakeEvents, HookClient
 
@@ -89,6 +92,103 @@ async def test_closing_the_inbox_ends_a_connect_under_way(inbox, monkeypatch):
     monkeypatch.setattr(inbox, "_open", fine)
     await inbox.ensure_connected()  # the next call connects afresh
     assert inbox.connected and inbox.events.opens == 2
+
+
+def _hanging(inbox, monkeypatch):
+    """The connect hangs in its backfill until the event is set."""
+    go = asyncio.Event()
+
+    async def hang():
+        await go.wait()
+
+    monkeypatch.setattr(inbox, "_open", hang)
+    return go
+
+
+async def test_a_close_during_the_connect_is_an_ordinary_error_to_who_waits(inbox, monkeypatch):
+    """RT-6.59 step 2 (#1667): never the connect's CancelledError, which reads as the waiting call's own."""
+    _hanging(inbox, monkeypatch)
+    waiting = asyncio.create_task(inbox.take(timeout_sec=60))
+    await asyncio.sleep(0.01)
+    await inbox.close()
+    with pytest.raises(BusRuntimeError, match="inbox was closed"):
+        await asyncio.wait_for(waiting, 1)
+
+
+async def test_a_close_right_after_the_connect_leaves_no_call_on_the_closed_inbox(inbox, monkeypatch):
+    """RT-6.59 step 2 (#1667): the connect got through, but the close came before the call that waited ran on."""
+    closing = []
+
+    async def through():
+        asyncio.get_running_loop().call_soon(lambda: closing.append(asyncio.ensure_future(inbox.close())))
+
+    monkeypatch.setattr(inbox, "_open", through)
+    with pytest.raises(BusRuntimeError, match="inbox was closed"):
+        await asyncio.wait_for(inbox.take(timeout_sec=60), 1)
+    assert not inbox._connect_task.cancelled()  # it did get through
+    await asyncio.gather(*closing)
+
+
+async def test_a_cancelled_call_stays_cancelled_during_the_connect(inbox, monkeypatch):
+    """RT-6.59 step 2: the waiting call's own cancel is a CancelledError as before, and leaves the connect running."""
+    _hanging(inbox, monkeypatch)
+    waiting = asyncio.create_task(inbox.take(timeout_sec=60))
+    await asyncio.sleep(0.01)
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    assert not inbox._connect_task.done()
+    await inbox.close()
+
+
+async def test_the_pusher_outlives_a_close_during_the_connect(inbox, monkeypatch):
+    """RT-6.12, RT-6.59 step 2 (#1667): the channel's run asks again after its pause; before, the connect's
+    CancelledError ended it for good and nothing was pushed any more."""
+    _hanging(inbox, monkeypatch)
+    asked = []
+
+    async def wait(timeout):
+        asked.append(timeout)
+        return await inbox.take(timeout_sec=timeout) if len(asked) == 1 else await asyncio.sleep(3600)
+
+    pusher = channel.Pusher()
+    pusher.connection = _Connection(pusher)
+    run = asyncio.create_task(pusher.run(wait, check_after=(0.0,), retry_sec=0.01))
+    while not asked:
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.01)
+    await inbox.close()
+    await asyncio.sleep(0.05)
+    assert len(asked) == 2 and not run.done()
+    run.cancel()
+    await asyncio.gather(run, return_exceptions=True)
+
+
+class _Connection:
+    """A client that confirms the channel check at once."""
+
+    def __init__(self, pusher):
+        self.pusher, self.initialized = pusher, asyncio.Event()
+        self.initialized.set()
+
+    async def notify(self, method, params):
+        self.pusher.confirm(self.pusher.code)
+
+
+@pytest.mark.parametrize("taken", [False, True])
+async def test_a_close_loses_no_event_the_read_was_about_to_take(inbox, taken):
+    """RT-6.59 step 2: an event its read already took is handed over, one it only was woken for stays queued,
+    unhandled, so the read mark stays before it."""
+    inbox.events.connected = True
+    event = ClassifiedEvent(kind="mention", post=Post(id="p" * 26, channel_id="c" * 26, user_id="b" * 26))
+    waiting = asyncio.create_task(inbox.take(timeout_sec=60))
+    await asyncio.sleep(0.01)
+    inbox._queue.put_nowait(event)
+    if taken:
+        await asyncio.sleep(0)
+    await inbox.close()
+    assert await asyncio.wait_for(waiting, 1) == ([event] if taken else [])
+    assert inbox._waiting() == [event]
 
 
 async def test_a_call_that_waits_too_short_gets_catching_up_and_the_next_one_joins(inbox, monkeypatch):
