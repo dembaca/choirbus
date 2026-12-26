@@ -1,11 +1,13 @@
 """RT-6.63 step 5 after a restart: a bridge's copy by the bot the bridge's record names for the reading agent or
 another agent of its owner is read back (#1612), and a request that names the agent by the bridge's bot name is
-held back without that record (#1610). What is not proven stays hidden.
+held back without that record (#1610). With no bot prefix read, a post that may name it by any legal prefix waits
+for the prefix, at most one term (RT-6.63 step 4). What is not proven stays hidden.
 """
 
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -15,7 +17,7 @@ from test_copy_after_restart import (ALIAS, BOB, BRIDGE_BOT, HELD_COPY, MY_BOT, 
 from test_foreign_unattested import _settled
 from test_mandate import chat  # noqa: F401 — the fixture `chat`
 
-from choirbus import foreignhold, server
+from choirbus import foreigngate, foreignhold, foreignnames, foreignrecord, server
 from choirbus.websocket_inbox import ClassifiedEvent
 
 FOREIGN_BOT = "f" * 26  # a Mattermost bot in no record: no agent's, not the bridge's
@@ -114,20 +116,168 @@ async def test_another_prefix_names_nobody_while_the_prefix_is_known(restarted: 
     assert not item.get("held_back") and SECRET in text
 
 
-async def test_with_no_prefix_known_the_tail_holds_the_post_back(restarted: Any) -> None:
-    h = await restarted(record=())
+@pytest.fixture(autouse=True)
+def no_prefix_term() -> None:
+    """Each test starts with no term running for a prefix not read (foreignnames keeps it per process)."""
+    foreignnames._NO_PREFIX.clear()
+    foreignnames._HELD_BY_TAIL.clear()
+
+
+async def no_prefix(restarted: Any, record: tuple[str, ...] | None = (), *, past_the_term: bool = False,
+                    monkeypatch: pytest.MonkeyPatch | None = None) -> Host:
+    """A process that read no bridge's bot prefix; `past_the_term`: the 15 minutes for it are over."""
+    h = await restarted(record=record)
     h.p.bus._bridge_prefix.clear()
+    if past_the_term:
+        assert monkeypatch is not None
+        monkeypatch.setattr(foreignrecord, "WAIT_SEC", 0)
+    return h
+
+
+async def waits(h: Host, text: str) -> str:
+    """A stranger's post that waits: not handed on, not readable, nobody asked."""
+    post = await h.remembers(STRANGER, 9, f"{text} {SECRET}")
+    await _settled()
+    assert [i for i in await h.items() if i["post"]["id"] == post] == [] and SECRET not in await h.recent(post)
+    assert foreignhold.held_for(h.p.me)[post].later
+    return post
+
+
+async def prefix_read(h: Host, post: str) -> tuple[dict[str, Any], str]:
+    """The bridge's signal names its prefix; the waiting post is judged again on its timer (RETRY_SEC)."""
+    h.p.bus._bridge_prefix["home"] = PREFIX
+    await _settled()
+    [item] = [i for i in await h.items() if i["post"]["id"] == post]
+    return item, await h.recent(post)
+
+
+async def test_with_no_prefix_known_the_tail_holds_the_post_back(
+        restarted: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Past the term (RT-6.63 step 4); within it the post waits (the tests below)."""
+    h = await no_prefix(restarted, past_the_term=True, monkeypatch=monkeypatch)
     item, text = await says(h, f"@zz-{ALIAS}.")
     assert item["held_back"] and SECRET not in text + item["post"]["message"]
 
 
 @pytest.mark.parametrize("record", [None, (BOB,)], ids=["as today", "a request ok"])
-async def test_the_tail_alone_wakes_nobody(restarted: Any, record: tuple[str, ...] | None) -> None:
-    h = await restarted(record=record)
-    h.p.bus._bridge_prefix.clear()
+async def test_the_tail_alone_wakes_nobody(restarted: Any, monkeypatch: pytest.MonkeyPatch,
+                                           record: tuple[str, ...] | None) -> None:
+    """Past the term a request ok goes on without a wake; within it it waits for the prefix (below)."""
+    h = await no_prefix(restarted, record, past_the_term=True, monkeypatch=monkeypatch)
     item, text = await says(h, f"@zz-{ALIAS}")
     assert item["kind"] != "mention" and not await server._push_addressed(item) and SECRET in text
     assert bool(item.get("request_ok")) is (record is not None)
+
+
+# --- RT-6.63 step 4: no bot prefix read, the post waits for it, at most one term ------------------------------------
+
+@pytest.mark.parametrize("record", [(), (BOB,)], ids=["a stranger", "a request ok"])
+async def test_with_no_prefix_known_the_tail_waits_for_the_signal(
+        restarted: Any, asked: list[str], record: tuple[str, ...]) -> None:
+    h = await no_prefix(restarted, record)
+    await waits(h, f"@zz-{ALIAS}")
+    assert asked == [] and await h.wake() == (False, "")
+
+
+@pytest.mark.parametrize("record", [(), (BOB,)], ids=["a stranger", "a request ok"])
+async def test_a_waiting_tail_is_a_mention_once_its_prefix_is_read(
+        restarted: Any, asked: list[str], record: tuple[str, ...]) -> None:
+    h = await no_prefix(restarted, record)
+    item, text = await prefix_read(h, await waits(h, f"@{PREFIX}{ALIAS}"))
+    if record:
+        assert item["kind"] == "mention" and item["request_ok"] and await server._push_addressed(item)
+        assert SECRET in text
+    else:
+        assert item["held_back"] and SECRET not in text + item["post"]["message"] and len(asked) == 1
+        assert foreignhold.held_for(h.p.me)[item["post"]["id"]].kind == "mention"
+    assert foreignnames._NO_PREFIX == {}
+
+
+async def test_a_waiting_tail_of_another_prefix_goes_on_once_the_prefix_is_read(
+        restarted: Any, asked: list[str]) -> None:
+    h = await no_prefix(restarted)
+    item, text = await prefix_read(h, await waits(h, f"@zz-{ALIAS}"))
+    assert not item.get("held_back") and not item.get("request_ok") and item["kind"] != "mention"
+    assert SECRET in text and asked == [] and not await server._push_addressed(item)
+
+
+async def test_past_the_term_the_tail_is_held_and_wakes_nobody(
+        restarted: Any, asked: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    h = await no_prefix(restarted)
+    post = await waits(h, f"@zz-{ALIAS}")
+    monkeypatch.setattr(foreignrecord, "WAIT_SEC", 0)
+    await _settled()
+    [item] = [i for i in await h.items() if i["post"]["id"] == post]
+    assert item["held_back"] and item["kind"] != "mention" and not await server._push_addressed(item)
+    assert SECRET not in await h.recent(post) + item["post"]["message"] and len(asked) == 1
+
+
+@pytest.mark.parametrize("prefix", ["cb_", "cb.", "bot"])
+async def test_a_prefix_without_a_hyphen_is_held_while_no_prefix_is_known(
+        restarted: Any, monkeypatch: pytest.MonkeyPatch, prefix: str) -> None:
+    """Any prefix a bridge may have (natsbus.BOT_PREFIX_RE): the text is not readable while it waits, nor past
+    the term; by get_thread as by list_recent."""
+    h = await no_prefix(restarted)
+    post = await waits(h, f"@{prefix}{ALIAS}")
+    assert SECRET not in await h.thread(post)
+    monkeypatch.setattr(foreignrecord, "WAIT_SEC", 0)
+    await _settled()
+    [item] = [i for i in await h.items() if i["post"]["id"] == post]
+    assert item["held_back"] and SECRET not in await read(h, post) + item["post"]["message"]
+
+
+@pytest.mark.parametrize("text", [f"@{ALIAS}x", f"@zz-{ALIAS}-two", f"@zz-{ALIAS}9", "@9" + ALIAS],
+                         ids=["a longer name", "a hyphen after it", "a digit after it", "no legal prefix"])
+async def test_a_handle_that_is_not_a_prefix_and_the_name_does_not_wait(restarted: Any, text: str) -> None:
+    h = await no_prefix(restarted)
+    item, read_back = await says(h, text)
+    assert not item.get("held_back") and SECRET in read_back and foreignhold.held_for(h.p.me) == {}
+
+
+async def test_what_the_setting_lets_through_as_today_does_not_wait(restarted: Any, asked: list[str]) -> None:
+    """No record: today's rule, with no wait, also with no prefix known (RT-6.63 step 4)."""
+    h = await no_prefix(restarted, None)
+    item, text = await says(h, f"@zz-{ALIAS}")
+    assert not item.get("held_back") and SECRET in text and asked == []
+    assert foreignhold.held_for(h.p.me) == {} and foreignnames._NO_PREFIX == {}
+
+
+async def test_a_verdict_as_today_does_not_wait_for_the_prefix(restarted: Any) -> None:
+    """The setting in force says "as today" of the post (this host's owner not read): it goes on, as for a name
+    not read (foreignnames.unsure)."""
+    h = await no_prefix(restarted)
+    post = SimpleNamespace(id="n1:home:9", message=f"@zz-{ALIAS} {SECRET}")
+    arrival: Any = SimpleNamespace(client=h.p.inbox.client, me=h.p.me, mine=False, gate=h.p.inbox._foreign,
+                                   event=SimpleNamespace(kind="watched_channel", post=post))
+    today, held = foreigngate._Verdict(foreignrecord.AS_TODAY), foreigngate._Verdict("hold")
+    assert foreignnames.tail(arrival, today) is today
+    assert foreignnames.tail(arrival, held).got == foreigngate.LATER
+
+
+@pytest.mark.parametrize("named", ["its prefix", "another prefix"])
+async def test_a_tail_held_past_the_term_is_judged_by_a_prefix_read_later(
+        restarted: Any, asked: list[str], monkeypatch: pytest.MonkeyPatch, named: str) -> None:
+    """Held past the term, then the bridge's signal comes: another prefix names nobody and the post is freed; its
+    own prefix keeps it held, and the owner's "Once" hands it over as a mention that wakes (RT-6.63 steps 4, 7)."""
+    h = await no_prefix(restarted, past_the_term=True, monkeypatch=monkeypatch)
+    item, _ = await says(h, f"@{PREFIX if named == 'its prefix' else 'zz-'}{ALIAS}")
+    post = item["post"]["id"]
+    assert item["held_back"] and item["kind"] != "mention" and len(asked) == 1
+    h.p.bus._bridge_prefix["home"] = PREFIX
+    await _settled()
+
+    async def handed_on() -> list[dict[str, Any]]:
+        return [i for i in await h.items() if i["post"]["id"] == post and not i.get("held_back")]
+    if named == "another prefix":
+        [freed] = await handed_on()
+        assert SECRET in await h.recent(post) and freed["kind"] != "mention" and not freed.get("request_ok")
+        return
+    assert await handed_on() == [] and SECRET not in await h.recent(post) and len(asked) == 1
+    held = foreignhold.held_for(h.p.me)[post]
+    claimed = foreignhold.answer_once(held.key, held.ask, foreignhold.ONCE)
+    assert claimed is not None and await h.p.inbox._foreign.release(claimed)
+    [handed] = await handed_on()
+    assert handed["kind"] == "mention" and handed["request_ok"] and await server._push_addressed(handed)
 
 
 # --- what a Mattermost bot no record names does (RT-6.63, RT-6.16): pinned ----------------------------------------
@@ -164,3 +314,23 @@ async def test_a_forged_copy_of_an_own_question_lets_no_answer_through(
         post = mm(9)
     assert SECRET not in await h.recent(post) + await h.thread(post, mm(1))
     assert SECRET not in str(await h.items())
+
+
+def test_the_posts_watched_for_a_prefix_have_an_upper_bound(monkeypatch):
+    """RT-6.63 step 4 (#1610): at most UNKEPT_MAX posts per agent are watched for a prefix read later; past it
+    the oldest falls out first, and one noted again counts as the newest."""
+    from choirbus import foreigngate, foreignnames
+
+    class _Gate:
+        me = "agent-bound"
+
+        def once_in(self, *_a, **_k):
+            pass
+
+    monkeypatch.setattr(foreigngate, "UNKEPT_MAX", 3)
+    g = _Gate()
+    for post in ("p1", "p2", "p3"):
+        foreignnames._watch(g, post)
+    foreignnames._watch(g, "p1")
+    foreignnames._watch(g, "p4")
+    assert list(foreignnames._HELD_BY_TAIL[g.me]) == ["p3", "p1", "p4"]

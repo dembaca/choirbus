@@ -148,7 +148,7 @@ def _names(client: Any) -> frozenset[str] | None:
 
 
 def _may_address(client: Any, p: Post, me: str, names: frozenset[str] | None) -> bool:
-    if names is None or foreignnames.by_bot_name(client, p.message):
+    if names is None or foreignnames.by_bot_name(client, me, p.message):
         return True
     return bool(p.root_id) or ids.dm_seq(p.id) is not None or unread.names_me(p.message, me, me, names)
 
@@ -421,7 +421,7 @@ async def _addressed(r: _Read, p: Post, facts: Any = _UNREAD) -> bool:
         return False
     if ids.dm_seq(p.id) is not None or unread.names_me(p.message, r.me, r.username, r.names):
         return True
-    if foreignnames.by_bot_name(r.client, p.message):
+    if foreignnames.by_bot_name(r.client, r.me, p.message):
         return True
     if foreignnames.may_name_it(r.client, r.me, p.message):
         return True  # by a name not read now: judged as one that names the agent (RT-6.63 step 4)
