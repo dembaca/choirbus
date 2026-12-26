@@ -193,7 +193,9 @@ PROVEN = {
         # #1538 (0.133.0): ownerkeys never drops the owner's key list record and remembers whose it dropped, which
         # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again;
         # merged with #1495's `unread` above, which a dropped list of the own login now carries too: the tags pass again
-        "173640ead0b6db2a4df3b42c261d707d3abcdc0c647225f25390c8dce700e5f3",
+        # #1674 (0.133.0): ownerkeys dates its reports for `bus_info` and drops one whose key is gone, which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again
+        "77673dcc6a12a752da53251e6c4ad07553aa9b931f9ccbbbb4a5abddbec3c0a3",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
