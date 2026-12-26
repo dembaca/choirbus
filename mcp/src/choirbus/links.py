@@ -13,7 +13,9 @@ link counts: a destination with spaces, an angle-bracket destination and any
 title form (`'t'`, `"t"`, `(t)`), emphasis around the label (`**a.com**`), and
 a reference link (`[a.com][1]`, `[a.com][]`, `[a.com]`, labels case-blind) whose
 definition makes it odd: its usage is written out, and the definition line stays
-(a renderer shows none, so it cannot put the label over the target). Inconspicuous
+(a renderer shows none, so it cannot put the label over the target). Where blanks
+or line breaks stand between a usage's text and its ref, only the text is
+replaced. Inconspicuous
 links stay as they are. Both ways: what the agent posts (what the human sees)
 and what it reads.
 
@@ -92,7 +94,18 @@ ASK = "ask"
 ASK_LABEL = "Input"
 HEADLINE = 60
 _ID = re.compile(_POST_ID)
-_HIDDEN = re.compile("[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
+# Characters that show as nothing: bidi controls, zero-width characters, the soft hyphen, the
+# grapheme joiner and the variation selectors. The selector that only picks how an emoji is
+# drawn (U+FE0E, U+FE0F behind one, or in a keycap) is none.
+_EMOJI = ("\u00a9\u00ae\u203c\u2049\u2122\u2139\u2194-\u21aa\u231a-\u23ff\u24c2\u25aa-\u27bf\u2934\u2935"
+          "\u2b05-\u2b55\u3030\u303d\u3297\u3299\U0001f000-\U0001faff")
+_HIDDEN = re.compile("[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff"
+                     "\ufe00-\ufe0d\U000e0100-\U000e01ef]"
+                     f"|(?<![{_EMOJI}0-9#*])[\ufe0e\ufe0f]|(?<=[0-9#*])[\ufe0e\ufe0f](?!\u20e3)")
+# The dots that may end a host name in a label (of a top-level domain: two characters or more).
+_END_DOTS = re.compile("(?<=[\\w-]{2})[.\u3002\uff0e\uff61]+(?=\\Z|[/:?#])")
+# A backslash in the host of a web address, or in the slashes before it: a browser reads it as `/`.
+_BACKSLASHED = re.compile(r"(?i)(?:https?:|(?=[/\\]{2}|www\.))/*+(?:[^/?#\\]++)?\\(?!\Z)")
 _ADDRESS = re.compile(r"://|^www\.|^[\w-]+(?:\.[\w-]+)+/", re.I)
 # A label that names a host (RT-6.15 step 4): dotted, its last part a
 # top-level domain (starts with a letter, `xn--` too), or an IPv4 address.
@@ -141,7 +154,16 @@ def _label(text: str) -> str:
     return re.sub(r"([\\\[\]])", r"\\\1", text)
 
 
+def _slashed(url: str) -> str:
+    """A web address with a backslash in its host as a browser reads it: the host ends there."""
+    if not _BACKSLASHED.match(url):
+        return url
+    head = re.match(r"[^?#]*+", url)[0]  # type: ignore[index]
+    return head.replace("\\", "/") + url[len(head):]
+
+
 def _host(url: str) -> str:
+    url = _slashed(url)
     try:
         return (urlsplit(url if "//" in url else "//" + url).hostname or "").removeprefix("www.")
     except ValueError:
@@ -161,46 +183,65 @@ def _target(url: str) -> str:
 
 def _odd_host(url: str) -> bool:
     host = _host(url)
-    return not host.isascii() or "xn--" in host or bool(_HIDDEN.search(url))
+    return (not host.isascii() or "xn--" in host or bool(_HIDDEN.search(url))
+            or bool(_BACKSLASHED.match(url)))
+
+
+class _Dest:
+    """A destination judged once, whatever labels stand over it: `odd` under any label, and
+    what a label is compared with."""
+
+    def __init__(self, url: str) -> None:
+        self.url = _target(url)
+        self.host, self.path = "", ""
+        self.odd = _odd_host(self.url)
+        if self.odd:
+            return
+        try:
+            parts = urlsplit(self.url)
+        except ValueError:
+            self.odd = True
+            return
+        self.odd = parts.scheme.lower() not in ("", "http", "https", "mailto") or "@" in parts.netloc
+        self.host, self.path = _host(self.url), parts.path
 
 
 def _odd(label: str, url: str, own: str) -> bool:
     """A link that is not what it shows."""
-    url = _target(url)
-    if _HIDDEN.search(label) or _odd_host(url):
-        return True
-    try:
-        parts = urlsplit(url)
-    except ValueError:
-        return True
-    if parts.scheme.lower() not in ("", "http", "https", "mailto") or "@" in parts.netloc:
+    return _misleads(label, _Dest(url), own)
+
+
+def _misleads(label: str, dest: _Dest, own: str) -> bool:
+    if dest.odd or _HIDDEN.search(label):
         return True
     label = _QUOTE.sub("\n", label)
-    return _odd_shown(_IMAGE.sub("", label), url, parts.path, own) or bool(
-        _IMAGE.search(label)) and _odd_shown(_IMAGE.sub(r"\1", label), url, parts.path, own)
+    return _odd_shown(_IMAGE.sub("", label), dest, own) or bool(
+        _IMAGE.search(label)) and _odd_shown(_IMAGE.sub(r"\1", label), dest, own)
 
 
 def _bare_label(label: str) -> str:
-    """The text shown without escapes, emphasis and what stands around a host."""
-    return _EMPHASIS.sub("", seen(label)[0]).strip(_MARKUP)
+    """The text shown without escapes, emphasis, what stands around a host and the dot that
+    may end one."""
+    return _END_DOTS.sub("", _EMPHASIS.sub("", seen(label)[0]).strip(_MARKUP)).strip(_MARKUP)
 
 
-def _odd_shown(label: str, url: str, path: str, own: str) -> bool:
+def _odd_shown(label: str, dest: _Dest, own: str) -> bool:
     """The text shown names a post or a host that the target is not."""
     label = _bare_label(label)
     if _ID.fullmatch(label):
-        return url != own + label
+        return dest.url != own + label
     name = _NAME.fullmatch(label)
     if _ADDRESS.search(label) or name:
-        shown, target = _host(label), _host(url)
+        shown, target = _host(label), dest.host
         if target == shown or target.endswith("." + shown):
             return False
-        return not (name and is_file_link(label, path))
+        return not (name and is_file_link(label, dest.path))
     return False
 
 
 def _ascii(url: str) -> str:
     """The URL as it really goes: punycode host, hidden and foreign characters %-encoded."""
+    url = _slashed(url)
     try:
         parts = urlsplit(url)
     except ValueError:
@@ -208,7 +249,9 @@ def _ascii(url: str) -> str:
     user, at, hostport = parts.netloc.rpartition("@")
     host, colon, port = hostport.partition(":")
     try:
-        host = host.encode("idna").decode("ascii")
+        made = host.encode("idna").decode("ascii")
+        # nameprep makes a blank of any script a plain one, which would end the URL
+        host = quote(host, safe="") if any(c.isspace() for c in made) else made
     except UnicodeError:
         host = quote(host, safe="")
     netloc = quote(user, safe=":%") + at + host + colon + quote(port, safe="")
@@ -297,16 +340,21 @@ _BLANKS = " \t\n\v\f\r"  # what ends a destination for Mattermost
 # a line that opens a code block and so ends a paragraph
 _FENCE_LINE = re.compile(r"\n(?=(?: {0,3}>)* {0,3}(?:(?:[-+*]|1[.)])[ \t]+)?(?:```|~~~)[^`\n]*+(?:\n|\Z))")
 # A line that ends the paragraph of a link running over it: blank (a blank quote line too), a
-# heading, a thematic break, a setext underline or a list item. A code fence ends it too
+# heading, an HTML block, a thematic break, a setext underline or a list item. A code fence ends it too
 # (_FENCE_LINE: no link is read across one).
-_ENDS_PARAGRAPH = re.compile(r"(?:[ \t]*>)*(?:[ \t\r]*$| {0,3}(?:#{1,6}(?:[ \t\r]|$)"
-                             r"|(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|=+[ \t]*|-+[ \t]*)\r?$"
+_ENDS_PARAGRAPH = re.compile(r"(?:[ \t]*>)*(?:[ \t\r]*$|[ \t]*(?:#{1,6}(?:[ \t\r]|$)"
+                             r"|<(?![a-zA-Z][a-zA-Z0-9+.-]+:)[a-zA-Z!/?])"  # a heading or HTML, however deep
+                             r"| {0,3}(?:(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|=+[ \t]*|-+[ \t]*)\r?$"
                              r"|(?:[-+*]|1[.)])[ \t]+[^ \t\r\n]))", re.M)
 _QUOTE_MARKS = re.compile(r"(?:[ \t]*>)*")
 _OPENING_MARKS = re.compile(r"(?:[ \t]*(?:>|[-+*]|[0-9]{1,9}[.)]))*[ \t]*")
 _HEADING = re.compile(r"#{1,6}[ \t]")
 # an escape (skipped), a parenthesis or a blank
 _PAREN = re.compile(r"\\[!-/:-@\[-`{-~]|[() \t\n\v\f\r]")
+# the parentheses of a destination with blanks, and what ends its paragraph
+_SPACED_PAREN = re.compile(r"\\[!-/:-@\[-`{-~]|[()]|\n(?:[ \t]*+>)*+[ \t\r]*+(?=\n)")
+# what may stand between a usage's `]` and its `[ref]`: blanks of any kind, quote marks
+_GAP = re.compile(r"(?:\n(?:[ \t]*+>)++|[\s\ufeff])++")
 _ASCII_WHITE = re.compile(r"(?:[ \t\v\f\r]|\n(?:[ \t]*+>)*+)*+")
 _QUOTED = {'"': re.compile(r'"[^"\n]*"'), "'": re.compile(r"'[^'\n]*'"),
            "(": re.compile(r"\([^()\n]*\)")}
@@ -316,8 +364,9 @@ class _Link:
     """An inline link found by `_Links`, with the groups of a match."""
 
     def __init__(self, text: str, start: int, end: int, pre_start: int, label: tuple[int, int],
-                 url: tuple[int, int], title: str | None) -> None:
+                 url: tuple[int, int], title: str | None, spaced: bool = False) -> None:
         self.string, self._start, self._end = text, pre_start, end
+        self.spaced = spaced  # its destination has blanks: it counts only where it is odd
         self.at, self.label_start = start, label[0]  # its `!` or `[`, and the label's first character
         self.shut = text.rindex("]", label[0], url[0])  # the `]` after the label
         self._group = {"link": text[start:end], "label": text[label[0]:label[1]],
@@ -457,6 +506,20 @@ def _destination_ends(text: str) -> list[int]:
     return ends
 
 
+def _paragraph_parens(text: str) -> dict[int, int]:
+    """Each `(` with the `)` that pairs with it in its paragraph, blanks or not."""
+    match: dict[int, int] = {}
+    opened: list[int] = []
+    for m in _SPACED_PAREN.finditer(text):
+        if m[0] == "(":
+            opened.append(m.start())
+        elif m[0] == ")" and opened:
+            match[opened.pop()] = m.start()
+        elif m[0][0] == "\n":
+            opened.clear()
+    return match
+
+
 def _closer_positions(text: str) -> dict[str, list[int]]:
     """Where the unescaped `"`, `'` and `)` stand."""
     found: dict[str, list[int]] = {c: [] for c in "\"')"}
@@ -488,6 +551,9 @@ class _Links:
         self._fences = [m.start() for m in _FENCE_LINE.finditer(text)]
         self._ends_at = _destination_ends(text)
         self._closers = _closer_positions(text)
+        self._parens = _paragraph_parens(text)
+        self._blanks = [m.start() for m in found(r"\s", text)]
+        self._spaced: set[int] = set()  # the `]`+1 whose destination has blanks
         self._blank_lines = [m.start() for m in found(r"\n[ \t\r]*+(?=\n)", text)]
         self._angle = [m.start() for m in found(r"[<>\n]", text)]
         self._seen: dict[int, tuple[int, int, int, str | None] | None] = {}
@@ -559,10 +625,26 @@ class _Links:
         if p in self._seen:
             return self._seen[p]
         found = self._read(p)
+        if not found and (found := self._spaced_dest(p)):
+            self._spaced.add(p)
         if found and self._next(self._fences, p) < found[0]:
             found = None  # a code block ends the paragraph: Mattermost reads no link across it
         self._seen[p] = found
         return found
+
+    def _spaced_dest(self, p: int) -> tuple[int, int, int, str | None] | None:
+        """A destination with blanks in it: all up to the `)` that pairs with the `(` at p."""
+        shut = self._parens.get(p)
+        if shut is None:
+            return None
+        text = self.text
+        a, b = _WHITE.match(text, p + 1).end(), shut  # type: ignore[union-attr]
+        while b > a and text[b - 1].isspace():
+            b -= 1
+        if self._next(self._blanks, a) >= b:
+            return None
+        a += text.startswith("<", a)
+        return shut + 1, a, b - text.endswith(">", a, b), None
 
     def _title_end(self, k: int) -> int:
         """Where a title at k ends as Mattermost reads it (it may hold escaped closers
@@ -623,11 +705,11 @@ class _Links:
 
     def _ends_link(self, p: int) -> bool:
         """A `]` stands at p and a link's `(…)` after it."""
-        return self.text[p:p + 1] == "]" and self.inline_at(p + 1)
+        return self.text[p:p + 1] == "]" and self._after(p + 1) is not None
 
     def inline_at(self, p: int) -> bool:
-        """An inline link's `(…)` stands at p."""
-        return self._after(p) is not None
+        """An inline link's `(…)` stands at p, its destination without blanks."""
+        return self._after(p) is not None and p not in self._spaced
 
     def link_at(self, q: int, pos: int) -> _Link | None:
         """The link at q (a `!` or `[`), the word before it that `pre` folds
@@ -642,7 +724,8 @@ class _Links:
             return None
         stop_at, d_from, d_to, title = found
         label = (ls, ls) if ls - 1 in self.badges else (ls, end)
-        return _Link(text, q, stop_at, self._pre_start(q, pos), label, (d_from, d_to), title)
+        return _Link(text, q, stop_at, self._pre_start(q, pos), label, (d_from, d_to), title,
+                     end + 1 in self._spaced)
 
     def _pre_start(self, q: int, pos: int) -> int:
         """Where a word of `FOLD` and the blanks up to q start, else q."""
@@ -686,14 +769,14 @@ def _pairs(text: str) -> dict[int, int]:
     return pairs
 
 
-def _spans_paragraph_end(text: str, link: _Link) -> bool:
-    """What follows the link's label, its title included, runs over something that ends the
-    paragraph: the link opens in a heading line, or a later line of it ends the paragraph
-    or is quoted deeper than the opening one."""
-    nl = text.find("\n", link.shut, link.end())
+def _spans_paragraph_end(text: str, at: int, shut: int, end: int) -> bool:
+    """What follows the label of the link at `at`, from its `]` at `shut` to `end`, runs over
+    something that ends the paragraph: the link opens in a heading line, or a later line of it
+    ends the paragraph or is quoted deeper than the opening one."""
+    nl = text.find("\n", shut, end)
     if nl < 0:
         return False
-    marks = _OPENING_MARKS.match(text, text.rfind("\n", 0, link.at) + 1)
+    marks = _OPENING_MARKS.match(text, text.rfind("\n", 0, at) + 1)
     assert marks  # it matches the empty string
     if _HEADING.match(text, marks.end()):
         return True
@@ -702,22 +785,23 @@ def _spans_paragraph_end(text: str, link: _Link) -> bool:
         quoted = _QUOTE_MARKS.match(text, nl + 1)
         if _ENDS_PARAGRAPH.match(text, nl + 1) or (quoted and quoted[0].count(">") > depth):
             return True
-        nl = text.find("\n", nl + 1, link.end())
+        nl = text.find("\n", nl + 1, end)
     return False
 
 
 def _judged(message: str, one: Callable[[Any], str], link: _Link) -> tuple[str, int]:
     """A link judged, and where to read on. Mattermost may read a link further in (a `[`
-    there), so one left as written is read on from inside.
+    there), so one left as written is read on from inside; so is one with blanks in its
+    destination, whose words are judged as text then.
 
     A link to be replaced whose title runs over the end of a paragraph is not replaced as a
     whole, which would drop the lines in the title: a blank after the label's `]` makes it no
     link, every other character stays, and what follows is read as text."""
     out = one(link)
     if out == message[link.start():link.end()]:
-        if message.find("[", link.label_start, link.end()) >= 0:
+        if link.spaced or message.find("[", link.label_start, link.end()) >= 0:
             return message[link.start():link.at + 1], link.at + 1
-    elif _spans_paragraph_end(message, link):
+    elif _spans_paragraph_end(message, link.at, link.shut, link.end()):
         return message[link.start():link.shut + 1] + " ", link.shut + 1
     return out, link.end()
 
@@ -812,27 +896,35 @@ def _brackets(text: str) -> list[int]:
     return shut
 
 
+def _past_gap(text: str, p: int) -> int:
+    """Where the blanks from p end, p where none stand there."""
+    m = _GAP.match(text, p)
+    return m.end() if m else p
+
+
 def _outer_end(text: str, links: _Links, p: int) -> int:
     """The end of a usage's text with brackets inside, at the `[` at p: only before a ref,
     else the inner pair is the usage; -1 for none."""
     close = links.pairs.get(p, -1)
     if close < 0 or close - p > _LABEL_MAX:
         return -1
-    return close if text[close + 1:close + 2] == "[" else -1
+    return close if text.startswith("[", _past_gap(text, close + 1)) else -1
 
 
 def _usage(text: str, shut: list[int], links: _Links, defined: set[int], i: int) -> tuple[str, str, int] | None:
     """The reference link `[text][ref]`, `[text][]` or `[text]` at i, with an optional
     `!`: its text, its ref and where it ends. A `[text]` before an inline link's
-    destination, or one that is a definition for sure (`defined`), is none."""
+    destination, or one that is a definition for sure (`defined`), is none. Where blanks
+    stand before the `[ref]`, the usage ends with its text: only that is replaced."""
     p = i + (text[i] == "!")
     close = shut[p + 1] if shut[p + 1] >= 0 else _outer_end(text, links, p)
     if close < 0:
         return None
     label, end = text[p + 1:close], close + 1
 
-    if text[end:end + 1] == "[" and shut[end + 1] >= 0:
-        return label, text[end + 1:shut[end + 1]], shut[end + 1] + 1
+    at = _past_gap(text, end)
+    if text.startswith("[", at) and shut[at + 1] >= 0 and not (at in defined and text.startswith(":", shut[at + 1] + 1)):
+        return label, text[at + 1:shut[at + 1]], shut[at + 1] + 1 if at == end else end
     if text[end:end + 1] == ":" and i in defined:
         return None
     return None if links.inline_at(end) else (label, "", end)
@@ -856,7 +948,7 @@ def _refs(message: str, own: str, grown: int) -> tuple[str, int]:
     shut, links, code = _brackets(message), _Links(message), code_ranges(message)
     starts, defined = [a for a, _ in code], _definition_lines(message, lines)
     out, pos, done = [], 0, 0
-    judged: dict[tuple[str, str], str | None] = {}  # a long URL is judged once per usage text
+    judged = _Judged(defs, own)
     while m := _OPENER.search(message, pos):
         k = bisect_right(starts, m.start()) - 1
         if k >= 0 and m.start() < code[k][1]:
@@ -867,13 +959,9 @@ def _refs(message: str, own: str, grown: int) -> tuple[str, int]:
         use = _usage(message, shut, links, defined, m.start())
         if not use:
             continue
-        text, ref, end = use
+        text = use[0]
         shown = links.shown(m.start(), text)
-        url = _odd_url(judged, defs, own, shown, ref or text)
-        # Mattermost may take `[text]` alone where the ref is undefined or over lines
-        if url is None and ("\n" in ref or _norm(ref or text) not in defs) and ref:
-            end = m.start() + (message[m.start()] == "!") + len(text) + 2
-            url = _odd_url(judged, defs, own, shown, text)
+        url, end = _odd_usage(message, judged, m.start(), use, shown)
         # else Mattermost may read a link further in: read on from there
         if url is not None:
             rep, grown = _replaced(text, url, end - m.start(), grown)
@@ -882,15 +970,43 @@ def _refs(message: str, own: str, grown: int) -> tuple[str, int]:
     return "".join(out) + message[done:], grown
 
 
-def _odd_url(judged: dict[tuple[str, str], str | None], defs: dict[str, list[str]], own: str,
-             text: str, ref: str) -> str | None:
-    """The first URL of `ref`'s definitions that is odd under `text`, a long URL judged
-    once per usage text."""
-    if (text, ref) not in judged:
-        urls = defs.get(_norm(_QUOTE.sub("\n", ref)), [])
-        judged[text, ref] = urls[0] if len(urls) > _DEFS_MAX else next(
-            (u for u in urls if _odd(text, u, own)), None)
-    return judged[text, ref]
+class _Judged:
+    """What one reference pass has judged: each destination once, however many usage texts
+    stand over it, and each pair of text and ref once."""
+
+    def __init__(self, defs: dict[str, list[str]], own: str) -> None:
+        self.defs, self.own = defs, own
+        self.dests: dict[str, _Dest] = {}
+        self.found: dict[tuple[str, str], str | None] = {}
+
+    def _odd(self, text: str, url: str) -> bool:
+        if url not in self.dests:
+            self.dests[url] = _Dest(url)
+        return _misleads(text, self.dests[url], self.own)
+
+    def odd_url(self, text: str, ref: str) -> str | None:
+        """The first URL of `ref`'s definitions that is odd under `text`."""
+        if (text, ref) not in self.found:
+            urls = self.defs.get(_norm(_QUOTE.sub("\n", ref)), [])
+            self.found[text, ref] = urls[0] if len(urls) > _DEFS_MAX else next(
+                (u for u in urls if self._odd(text, u)), None)
+        return self.found[text, ref]
+
+
+def _odd_usage(message: str, judged: _Judged, at: int, use: tuple[str, str, int],
+               shown: str) -> tuple[str | None, int]:
+    """The odd URL of the reference usage at `at`, None where there is none, and where what
+    it replaces ends."""
+    text, ref, end = use
+    url = judged.odd_url(shown, ref or text)
+    short = at + (message[at] == "!") + len(text) + 2  # behind `[text]`
+    # Mattermost may take `[text]` alone where the ref is undefined, over lines or apart
+    if url is None and ref and (end == short or "\n" in ref or _norm(ref) not in judged.defs):
+        return judged.odd_url(shown, text), short
+    # lines that end the paragraph stay, only the text is replaced
+    if url is not None and _spans_paragraph_end(message, at, short - 1, end):
+        end = short
+    return url, end
 
 
 def _bare(text: str) -> str:

@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Range is code from byte From up to To.
@@ -59,6 +61,8 @@ type codeScan struct {
 	// holds a fence, no indented one until the item ends; tainted: the paragraph holds
 	// what may take a backtick
 	noFence, inItem, tainted bool
+	// open: the emphasis and strikethrough the paragraph has open
+	open map[string]bool
 	// what may hold a later fence for the webapp: a quote; a list, by its markers' indent
 	quoted bool
 	marker int
@@ -76,7 +80,7 @@ type itemSeen struct{ line, low int }
 
 // CodeRanges is the code of a text, in order, none overlapping.
 func CodeRanges(text string) []Range {
-	s := &codeScan{text: text, items: map[int]itemSeen{}, marker: -1, bracket: -1}
+	s := &codeScan{text: text, items: map[int]itemSeen{}, open: map[string]bool{}, marker: -1, bracket: -1}
 	for _, m := range lineRE.FindAllStringIndex(text, -1) {
 		if m[1] > m[0] {
 			s.starts = append(s.starts, m[0])
@@ -133,6 +137,9 @@ func (s *codeScan) line(i int) int {
 	if blankLine(line) {
 		// the webapp goes on with a paragraph over a line of blanks
 		s.tainted = s.raw || s.tainted && line != ""
+		if line == "" {
+			clear(s.open)
+		}
 		return i + 1
 	}
 	if line[0] != ' ' && line[0] != '\t' {
@@ -219,6 +226,7 @@ func (s *codeScan) fence(first, last int) int {
 	end := s.starts[last] + len(s.lines[last])
 	s.out = append(s.out, Range{s.starts[first], end})
 	s.tainted = false
+	clear(s.open)
 	return last + 1
 }
 
@@ -355,6 +363,8 @@ func (s *codeScan) spans(i int) {
 		case line[j] == '`':
 			s.tainted = s.tainted || url
 			j, url = s.span(i, j), false
+		case isDelimiter(line[j]):
+			j = s.emphasis(line, j)
 		default:
 			s.tainted = s.tainted || takes(line, j)
 			url = inWord(line[j], url)
@@ -374,6 +384,78 @@ func inWord(c byte, url bool) bool {
 		return false
 	}
 	return url || startsURL(c)
+}
+
+// isDelimiter: what may stand around words to emphasise or strike them: the webapp pairs
+// it before it reads code, so a pair may close over a backtick.
+func isDelimiter(c byte) bool { return c == '*' || c == '_' || c == '~' }
+
+// delimiterRun is a run of one of these marks: where it ends, what it counts as (one or two
+// of the mark), and whether it may open and close.
+type delimiterRun struct {
+	end           int
+	keys          []string
+	opens, closes bool
+}
+
+// delimiter reads the run at i. `_` does neither inside a word; a single `~` is text.
+func delimiter(line string, i int) delimiterRun {
+	mark, end := line[i], i+1
+	for end < len(line) && line[end] == mark {
+		end++
+	}
+	before, after := ' ', ' '
+	if i > 0 {
+		before, _ = utf8.DecodeLastRuneInString(line[:i])
+	}
+	if end < len(line) {
+		after, _ = utf8.DecodeRuneInString(line[end:])
+	}
+	run := delimiterRun{end: end,
+		opens:  !isSpace(after) && (mark != '_' || !isAlnum(before)),
+		closes: !isSpace(before) && (mark != '_' || !isAlnum(after))}
+	if end-i == 1 && mark != '~' {
+		run.keys = []string{line[i:end]}
+	}
+	if end-i == 2 || end-i > 2 {
+		run.keys = []string{line[i : i+2]}
+		if end-i > 2 && mark != '~' {
+			run.keys = append(run.keys, line[i:i+1])
+		}
+	}
+	return run
+}
+
+func isAlnum(c rune) bool { return unicode.IsLetter(c) || unicode.IsNumber(c) }
+
+// emphasis notes what the run at j outside code opens or closes; where it ends.
+func (s *codeScan) emphasis(line string, j int) int {
+	run := delimiter(line, j)
+	for _, key := range run.keys {
+		if run.closes && s.open[key] {
+			delete(s.open, key)
+		} else if run.opens {
+			s.open[key] = true
+		}
+	}
+	return run.end
+}
+
+// swallowed: what the paragraph has open closes between j and shut, inside what would be a
+// code span: it takes the span's opening backtick.
+func (s *codeScan) swallowed(line string, j, shut int) bool {
+	for len(s.open) > 0 && j < shut {
+		if !isDelimiter(line[j]) {
+			j++
+			continue
+		}
+		run := delimiter(line, j)
+		if run.closes && slices.ContainsFunc(run.keys, func(key string) bool { return s.open[key] }) {
+			return true
+		}
+		j = run.end
+	}
+	return false
 }
 
 // celled: a table's row, which the webapp splits at each `|`, may hold the span of line i.
@@ -397,7 +479,7 @@ func (s *codeScan) span(i, j int) int {
 	start, line := s.starts[i], s.lines[i]
 	n := ticks(line, j)
 	if !s.tainted {
-		if end := closingRun(line, j+n, n); end > 0 && !s.celled(i, line[j:end]) {
+		if end := closingRun(line, j+n, n); end > 0 && !s.celled(i, line[j:end]) && !s.swallowed(line, j+n, end-n) {
 			s.out = append(s.out, Range{start + j, start + end})
 			return end
 		}

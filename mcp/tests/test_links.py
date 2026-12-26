@@ -374,6 +374,9 @@ SLOW_ONCE = {
     "title-after-links": "[a](" * 8000 + ' "' + "x" * 32000,
     "shared-title-end": "[a](x (" * 4000 + ")" + " " * 30000,
     "backslashes": "[a](b)" + "\\" * 60000,
+    "nested-spaced-links": "[a](x " * 9000 + ")" * 9000,
+    "gaps-after-labels": "[a]" + " \n> " * 16000 + "[r]\n\n[r]: https://a.example/",
+    "open-emphasis": "*a " + "`b` " * 16000,
     "ats": "@" * 65536,
     "ats-and-a-name": "@" * 65529 + "channel",
 }
@@ -388,3 +391,20 @@ def test_texts_that_once_took_seconds_are_guarded_at_once(text):
     server._unbroadcast(links.send(text, post_url=""))
     server._mentions(text, server._AT_NAME)
     assert time.perf_counter() - start < 1
+
+
+def test_a_destination_is_judged_once_however_many_usage_texts_stand_over_it(monkeypatch):
+    """RT-6.15 step 4: one long definition and many distinct usage texts: the destination is
+    judged once per reference pass, each usage checks its label only."""
+    judged = []
+
+    class Counted(links._Dest):
+        def __init__(self, url):
+            judged.append(url)
+            super().__init__(url)
+
+    monkeypatch.setattr(links, "_Dest", Counted)
+    url = "https://example.com/" + "x" * 32000
+    text = "".join(f"[t{i}][r] " for i in range(3000)) + "\n\n[r]: " + url
+    assert links.send(text, post_url="") == text
+    assert judged == [url]

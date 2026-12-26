@@ -13,8 +13,9 @@ Code is:
 - an indented fence, only if closed at its own indent with no less indented line before, and,
   from four spaces on, inside a list item;
 - a code span within one line, with no link, `<…>`, address and no leftover or escaped
-  backtick earlier in the same paragraph, none right behind what may start a URL, and no `|`
-  in it where the line may be a table's row.
+  backtick earlier in the same paragraph, none right behind what may start a URL, no `|`
+  in it where the line may be a table's row, and no emphasis or strikethrough that opens
+  before it and closes inside it.
 A fence is in doubt where the parsers may see another block start: a tilde in its info, a
 quote or a list that may hold it, a table, an HTML block or a long definition above it. A
 line that closes a fence for one parser only ends the code before it. After either, no later
@@ -91,6 +92,26 @@ def _html(flat: str) -> bool:
     return m is not None and m[1] not in _INLINE
 
 
+# What may stand around words to emphasise or strike them: the webapp pairs it before it
+# reads code, so a pair may close over a backtick.
+_DELIMITERS = frozenset("*_~")
+
+
+def _delimiter(line: str, i: int) -> tuple[int, tuple[str, ...], bool, bool]:
+    """The run of `*`, `_` or `~` at i: its end, what it counts as (one or two of the mark),
+    and whether it may open and close. `_` does neither inside a word; a single `~` is text."""
+    mark = line[i]
+    end = i + 1
+    while end < len(line) and line[end] == mark:
+        end += 1
+    before, after = line[i - 1] if i else " ", line[end] if end < len(line) else " "
+    sizes = (2,) if mark == "~" else (1, 2) if end - i > 2 else (end - i,)
+    keys = tuple(mark * n for n in sizes if end - i >= n)
+    opens = not (after.isspace() or mark == "_" and before.isalnum())
+    closes = not (before.isspace() or mark == "_" and after.isalnum())
+    return end, keys, opens, closes
+
+
 def _escapes(text: str, i: int) -> bool:
     """The backslash at i takes the character after it."""
     return text[i] == "\\" and i + 1 < len(text) and text[i + 1] in ESCAPABLE
@@ -107,6 +128,7 @@ class _Scan:
         self.no_fence = False  # a fence line was in doubt: no later one is trusted
         self.in_item = False  # a list item holds a fence: no indented one until the item ends
         self.tainted = False  # the paragraph holds what may take a backtick
+        self.open: set[str] = set()  # the emphasis and strikethrough the paragraph has open
         # what may hold a later fence for the webapp: a quote; a list, by its markers' indent
         self.quoted = False
         self.marker = -1
@@ -127,6 +149,8 @@ class _Scan:
         if not line.strip(" \t"):
             # the webapp goes on with a paragraph over a line of blanks
             self.tainted = self.raw or self.tainted and bool(line)
+            if not line:
+                self.open.clear()
             return i + 1
         if line[0] not in " \t":
             self.in_item = False
@@ -180,6 +204,7 @@ class _Scan:
         end = self.starts[last] + len(self.lines[last])
         self.out.append((self.starts[first], end))
         self.tainted = False
+        self.open.clear()
         return last + 1
 
     def _top(self, i: int, run: str) -> int | None:
@@ -264,6 +289,8 @@ class _Scan:
             elif line[j] == "`":
                 self.tainted = self.tainted or url
                 j, url = self._span(i, j), False
+            elif line[j] in _DELIMITERS:
+                j = self._emphasis(line, j)
             else:
                 self.tainted = self.tainted or bool(_TAKES.match(line, j))
                 url = line[j] not in " \t" and (url or line[j] in ":/")
@@ -274,11 +301,33 @@ class _Scan:
         start, line = self.starts[i], self.lines[i]
         n = len(line) - j - len(line[j:].lstrip("`"))
         close = None if self.tainted else re.compile(rf"(?<!`)`{{{n}}}(?!`)").search(line, j + n)
-        if not close or self._celled(i, line[j:close.end()]):
+        if not close or self._celled(i, line[j:close.end()]) or self._swallowed(line, j + n, close.start()):
             self.tainted = True
             return j + n
         self.out.append((start + j, start + close.end()))
         return close.end()
+
+    def _emphasis(self, line: str, j: int) -> int:
+        """Note what the run at j outside code opens or closes; where it ends."""
+        end, keys, opens, closes = _delimiter(line, j)
+        for key in keys:
+            if closes and key in self.open:
+                self.open.discard(key)
+            elif opens:
+                self.open.add(key)
+        return end
+
+    def _swallowed(self, line: str, j: int, shut: int) -> bool:
+        """What the paragraph has open closes between j and shut, inside what would be a code
+        span: it takes the span's opening backtick."""
+        while self.open and j < shut:
+            if line[j] in _DELIMITERS:
+                j, keys, _, closes = _delimiter(line, j)
+                if closes and self.open.intersection(keys):
+                    return True
+            else:
+                j += 1
+        return False
 
     def _celled(self, i: int, span: str) -> bool:
         """A table's row, which the webapp splits at each `|`, may hold the span."""
