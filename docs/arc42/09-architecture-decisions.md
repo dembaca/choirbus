@@ -9990,6 +9990,7 @@ it: with `nats.probes.readiness.tcp: true` the chart writes no monitoring port a
    | NATS metrics absent for 5 min | Look at the NATS pod: the bus is down. |
    | `KV_BUS_BRIDGE` or any other stream at 85 % or more of its size limit for 15 min, except the streams of a chart value of exceptions, empty by default. Every stream drops its oldest messages when full ([section 8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights)), so a full one loses records silently; `KV_BUS_BRIDGE` alone refuses new ones, so the bridge stops noting what it copied | Raise the limit or check who writes so much. |
    | The bridge's metrics are absent, a connection is down for 5 min, or a home is stuck or a post undelivered for 15 min | Read the bridge's log, which names the home. |
+   | The console's metrics are absent or it is not ready, 5 min | Look at its pod and at NATS. |
 
    `choirbus_bridge_failed` gets no rule of its own, since a failed bridge stops itself: if it stays
    away, "metrics absent" fires; if it keeps restarting, the usual Kubernetes restart alert sees it.
@@ -10000,7 +10001,6 @@ it: with `nats.probes.readiness.tcp: true` the chart writes no monitoring port a
    at most 8 KiB per agent in 1 GiB, `PRESENCE` and `KEYS` one record per subject in 16 and 64 MiB,
    `PROMPTS` 35 minutes in 4 MiB, `KV_BUS_BRIDGE_SEEN` one hour in 64 MiB); none keeps exactly its last
    N and is sized to that content.
-   | The console's metrics are absent or it is not ready, 5 min | Look at its pod and at NATS. |
 
    **Held against 2026-12-22**, when the agents lost the bus twice. First, hosts' refreshes were refused
    by Keycloak after a rotate had ended a shared session (#1315): that happens between host and
@@ -10067,7 +10067,7 @@ sessions), so the console tile has none. The console judges its own readiness an
 by its own connection; it gets no right on NATS's own statistics, only a read right on the status
 records. A tile with no report also puts a grey mark on the Stats tab (the owner accepted the view
 with that mark on 2026-12-23, ask
-`n1:ai-agent-bus-dev:32972`; the rest of this decision is still proposed). The records need new NATS
+`n1:ai-agent-bus-dev:32972`). The records need new NATS
 rights (section 8.3) and the tiles a line in "Console functions by role".
 
 **Alternatives:** the Prometheus client library (point 4); a token or TLS on every page (point 3); the
