@@ -106,7 +106,7 @@
   border-radius: var(--radius);
   background: var(--surface);
   font-family: var(--mono);
-  font-size: 16px;
+  font-size: 13px;   /* the size of the card's text around it */
   line-height: 1.5;
   font-weight: 400;
   font-variant-ligatures: none;
@@ -145,6 +145,7 @@
   border-radius: var(--radius);
   font-family: var(--mono);
   font-size: 13px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
   direction: ltr;
   unicode-bidi: isolate-override;

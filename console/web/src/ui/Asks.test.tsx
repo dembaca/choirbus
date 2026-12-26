@@ -171,7 +171,7 @@ describe("Asks (#285)", () => {
     ["no command", "Merge PR 118 into main\nand tag it", [], null],
     ["one command", "Run this:\n```sh\nmake  release \n```", ["make  release \n"], "Run this:\nshmake  release \n"],
     ["several commands", "First\n```\na\n```\nthen\n\n~~~\nb\n~~~\n\ndone", ["a\n", "b\n"], "First\na\nthen\n\nb\n\ndone"],
-    ["an unclosed fence", "Run:\n```bash\nrm x # y\n\n~~~\nz\n~~~\nnot closed", [], null],
+    ["an unclosed fence", "Run:\n```bash\nrm x # y\n\n~~~\nz\n~~~\nnot closed", ["```bash\nrm x # y\n\n~~~\nz\n~~~\nnot closed"], null],
     ["an empty block", "```\n```", [""], ""],
     ["markdown and backticks inside", "~~~\necho `date` **x** [a](https://a.example) \\| # h\n```\n~~~",
       ["echo `date` **x** [a](https://a.example) \\| # h\n```\n"], "echo `date` **x** [a](https://a.example) \\| # h\n```\n"],
@@ -227,6 +227,9 @@ describe("Asks (#285)", () => {
     ["a substitution in quotes", "echo \"$(echo \" # \")\""],
     ["backticks", "echo `echo a` \"`x \" # `\""],
     ["a quote never closed", "echo \"a\n # b"],
+    ["after a single quote never closed", "echo 'a\n# rm x"],
+    ["right after a backslash", "echo \\# x"],
+    ["in ${x#y}", "echo ${x#y} && echo ${x##*/}"],
     ["comments turned off", "shopt -u interactive_comments\necho # $x"],
   ])("colours no comment %s (#1691)", (_, src) => {
     expect(comments(src)).toEqual([])
@@ -257,10 +260,13 @@ describe("Asks (#285)", () => {
     expect(of("bash")).toContain("asks__t-comment")
     expect(of("sh")).toContain("asks__t-comment")
     for (const lang of ["", "python", "bash now"]) expect(of(lang)).not.toContain("asks__t-")
+    const unclosed = decisionBox(unfolded({ ...base, decision: "```bash\n# x" }))
+    expect(unclosed).toContain("asks__cmd")
+    expect(unclosed).not.toContain("asks__t-")
   })
 
   it("boxes a command in the monospaced font, not bold, a long line never cut (#1691)", () => {
-    expect(css).toMatch(/\.asks__cmd \{[^}]*font-family: var\(--mono\);[^}]*font-size: 16px;[^}]*line-height: 1\.5;[^}]*font-weight: 400/)
+    expect(css).toMatch(/\.asks__cmd \{[^}]*font-family: var\(--mono\);[^}]*font-size: 13px;[^}]*line-height: 1\.5;[^}]*[^}]*line-height: 1\.5;[^}]*font-weight: 400/)
     expect(css).not.toMatch(/\.asks__cmd \{[^}]*white-space/)  // wraps as the decision around it does
     const long = "x".repeat(600)
     expect(boxes(unfolded({ ...base, decision: "```\n" + long + "\n```" }))[0]).toContain(long)

@@ -4,19 +4,19 @@ import { closesFence, fenceOf } from "./markdown"
 import { shellTokens } from "./shell"
 
 /* The decision's wording an approval counts for (RT-6.43 step 6, ADR-015): plain text,
- * never Markdown. Only its look knows one thing, a closed fenced block (#1691): its body
+ * never Markdown. Only its look knows one thing, a fenced block (#1691): its body
  * stands in a monospaced box, the language name small above it instead of the fence lines,
  * bash and sh coloured (shell.ts). "Raw" below holds the whole decision as it is signed.
- * A fence that is never closed stays plain text, and a fence line that says more than a
- * language name stays as written. A character that is not seen keeps its place in the text
+ * From a fence that is never closed on, the box holds the text as written, fence line and
+ * all. A fence line that says more than a language name stays as written. A character that is not seen keeps its place in the text
  * and is shown by its number (CSS), and no character is ever replaced. */
 
-/** A closed fenced block's lines, each with its own line break. */
+/** A closed fenced block's lines, each with its own line break; for a fence never closed,
+ * `body` is all from its line on and `open` and `close` are "". */
 export interface CommandBlock { open: string; body: string; close: string }
 
-/** The decision cut into plain stretches and closed fenced blocks, which joined in order are
- * the decision again. A fence is what the card's Markdown takes for one (markdown.tsx); from
- * one that is never closed on, all is plain. */
+/** The decision cut into plain stretches and fenced blocks, which joined in order are
+ * the decision again. A fence is what the card's Markdown takes for one (markdown.tsx). */
 export function decisionParts(text: string): (string | CommandBlock)[] {
   const lines = text.split(/(?<=\n)/)
   const out: (string | CommandBlock)[] = []
@@ -27,9 +27,10 @@ export function decisionParts(text: string): (string | CommandBlock)[] {
     if (!fence) { plain += open; continue }
     let end = i + 1
     while (end < lines.length && !closesFence(lines[end], fence)) end++
-    if (end === lines.length) { plain += lines.slice(i).join(""); break }
     if (plain) out.push(plain)
     plain = ""
+    // never closed: the rest stands in the box as written, its fence line with it
+    if (end === lines.length) { out.push({ open: "", body: lines.slice(i).join(""), close: "" }); break }
     out.push({ open, body: lines.slice(i + 1, end).join(""), close: lines[end] })
     i = end
   }
