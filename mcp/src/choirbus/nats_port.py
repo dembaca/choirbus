@@ -4360,9 +4360,11 @@ class NatsPort:
     def _earlier(self, key: str) -> bool:
         """Whether anything is left of an earlier process of this session: a read mark or a kept own post under
         `key` (the marks file's sign of life is `_floor_ms`'s own). Asked once per process, at its first start,
-        before it posts or reads anything itself; without a key nothing is known, and the floor stays as before."""
+        before it posts or reads anything itself; without a key nothing is known, and the floor stays as before.
+        The session's start (`@born`, #1670) is no read mark: a new agent's own server may have written it."""
         if self._was_here is None:
-            self._was_here = not key or bool(watermark.read(key) or ownpost.read(key))
+            read = set(watermark.read(key)) - {watermark.BORN}
+            self._was_here = not key or bool(read or ownpost.read(key))
         return self._was_here
 
     async def read_back(self, posts: Sequence[Post]) -> dict[str, comeback.Verdict]:

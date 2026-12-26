@@ -575,6 +575,22 @@ async def test_the_own_dm_mark_is_no_trace_of_an_earlier_process(monkeypatch: py
     await p.end()
 
 
+async def test_the_sessions_start_is_no_trace_of_an_earlier_process(monkeypatch: pytest.MonkeyPatch,
+                                                                   tmp_path: Path) -> None:
+    """RT-6.65 step 8 (#1645) with #1670: the session's start (`@born`) in the read marks' file is no read mark. A
+    new agent whose server wrote it before the port asked what an earlier process left still gets no person's
+    post from before its start."""
+    at = now_ms() - 2 * 3_600_000
+    history = History([person_raw(at, MM), person_raw(at + 1000, "b" * 26, "lunch at twelve?")])
+    watermark.born(ME, now_ms())
+    assert set(watermark.read(ME)) == {watermark.BORN}
+    p = process(monkeypatch, tmp_path / "m.json", history)
+    await _history_read(p)
+    old = [i["id"] for i in lean(await p.items()) if i["id"] in (MM, "b" * 26)]
+    assert old == [] and p.port._floor_ms() == p.port._born_ms
+    await p.end()
+
+
 # --- the bridge's history as the second path ---------------------------------------------------------
 
 async def _history_read(p: Proc) -> None:
