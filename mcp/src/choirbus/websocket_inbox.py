@@ -370,12 +370,8 @@ class WebSocketInbox:
         if (failed := self._connect_error) is not None:
             self._connect_error = None
             raise failed
-        task = self._connect_task
-        if task is None or task.done():
-            if self._live():
-                return True
-            task = self._connect_task = asyncio.ensure_future(self._connect_once())
-            task.add_done_callback(self._connect_done)
+        if (task := self._connect_under_way()) is None:
+            return True
         closes = self._closes
         done, _ = await asyncio.wait({task}, timeout=wait)
         if self._closes != closes or task.cancelled():
@@ -385,6 +381,16 @@ class WebSocketInbox:
         self._connect_error = None  # this caller gets it: result() raises it
         task.result()
         return True
+
+    def _connect_under_way(self) -> asyncio.Task[None] | None:
+        """The connect that runs, started when none does; None while the event source is open."""
+        task = self._connect_task
+        if task is None or task.done():
+            if self._live():
+                return None
+            task = self._connect_task = asyncio.ensure_future(self._connect_once())
+            task.add_done_callback(self._connect_done)
+        return task
 
     def _connect_done(self, task: asyncio.Task[None]) -> None:
         """The background connect ended: a failure is logged and kept for the next caller."""
