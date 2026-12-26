@@ -281,6 +281,18 @@ def test_an_answer_to_the_agent_s_own_question_passes(monkeypatch: pytest.Monkey
                    mine=True) == foreigngate.DECIDED
 
 
+def test_an_answer_to_someone_else_s_question_is_held(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-045 point 6: only a thread this agent started asks for it; one another agent started, where this agent
+    posted a moment ago and whose root names the author, does not."""
+    _setting("nobody")
+    now = int(time.time() * 1000)
+    facts = gate._Root(author="nats-second-agent", by_agent=True, named=(), posters={AGENT, "nats-second-agent"},
+                       last={AGENT: now - 1000}, people=("stranger",))
+    _own_thread(monkeypatch, facts)
+    e = _event(root_id="n1:projekt-x:500", kind="watched_channel")
+    assert _arrive(Client(), e, mine=True) == foreigngate.DECIDED and e.held_back
+
+
 @pytest.mark.parametrize("kept_no", [False, True])
 def test_a_person_is_never_the_agent_of_the_same_name_the_root_asked(monkeypatch: pytest.MonkeyPatch,
                                                                      kept_no: bool) -> None:
