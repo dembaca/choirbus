@@ -108,8 +108,10 @@ var renamed = map[string][]string{
 	// New with a home's Keycloak groups (ADR-043 point 3, 0.132.0): no old spelling.
 	"CB_AUTH_HOME_GROUPS_FILE":  nil,
 	"CB_AUTH_HOME_GROUP_PARENT": nil,
-	"CB_AUTHD_DIR_API":          {"AUTHD_DIR_API"},
-	"CB_AUTHD_DIR_CA_FILE":      {"AUTHD_DIR_CA_FILE"},
+	// New with the login service's metrics page (ADR-044 point 3, 0.133.0): no old spelling.
+	"CB_AUTH_METRICS_LISTEN_ADDR": nil,
+	"CB_AUTHD_DIR_API":            {"AUTHD_DIR_API"},
+	"CB_AUTHD_DIR_CA_FILE":        {"AUTHD_DIR_CA_FILE"},
 	// The stats channel the STATS import reads (RT-6.45): the MCP server's
 	// setting, read here by the same rule.
 	"CB_MM_STATS_CHANNEL": {"MM_STATS_CHANNEL"},

@@ -352,6 +352,13 @@ class World:
         self.inbox = WebSocketInbox(client=client, watched_channel_ids={WORK},  # type: ignore[arg-type]
                                     source=NatsEvents(self.port))
         self._seq = 500
+        self._at = 0.0
+
+    def when(self) -> float:
+        """The stream's time of the next answer: later than every one before it, also for two in one
+        millisecond (an answer at the same time is the same one)."""
+        self._at = max(time.time(), self._at + 0.002)
+        return self._at
 
     def card(self, ask: str = ASK_ID) -> str:
         """The hash a console computes from the record the session publishes (natsbus's own
@@ -365,13 +372,13 @@ class World:
                      proof: bytes = b"") -> None:
         self._seq += 1
         await self.port._on_console_answer(AnswerEvent(
-            where, anchor, self._seq, time.time() if at is None else at,
+            where, anchor, self._seq, self.when() if at is None else at,
             ConsoleAnswer(ask, choice, self.card(f"n1:{where}:{ask}") if card is None else card, proof)))
 
     async def chat(self, emoji: str, *, anchor: str = "dembaca") -> None:
         """The bridge's event of a person's reaction on the ask's Mattermost copy (RT-6.42)."""
         self._seq += 1
-        await self.port._on_person(PersonEvent("home", anchor, self._seq, time.time(),
+        await self.port._on_person(PersonEvent("home", anchor, self._seq, self.when(),
                                                PersonMessage("reaction", "q" * 26, anchor, emoji=emoji, ref=SEQ)))
 
     async def items(self, timeout: float = 1.0) -> list[tuple[Any, dict[str, Any]]]:
@@ -961,3 +968,26 @@ def test_a_card_line_written_now_is_marked_whole() -> None:
     asks.add(ME, "n1:home:6", "dembaca", "n1:home:6", title="t", card={"decision": "Merge"})
     (rec,) = [r for r in asks.records(ME) if r[0] == "n1:home:6"]
     assert rec[-1]["full"] is True and rec[-1]["decision"] == "Merge"
+
+
+async def test_after_a_version_change_an_answer_to_the_collapsed_card_does_not_count(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """#1692: an ask open across the update. Its card was published with the block collapsed; this
+    release hashes the block as written, so neither that card's v2 hash nor the record's v1 (the ask
+    is `cut` now) approves anything, and the hash of the card published now does."""
+    caplog.set_level(logging.INFO)
+    script = "```sh\nif true; then\n    echo 'a  b'\nfi\n```"
+    w = World(monkeypatch, card=CARD | {"decision": script})
+    (ask,) = w.port._asks()
+    collapsed = natsbus.card_flat(script, 10**9)
+    assert collapsed is not None and collapsed != script
+    try:
+        await w.inbox.ensure_connected()
+        await w.answer("go", card=natsbus.ask_card_sha256_v2(dataclasses.replace(ask, decision=collapsed)))
+        await w.answer("go", card=w.card())
+        assert await w.items(timeout=0.3) == []
+        await w.answer("go", card=natsbus.ask_card_sha256_v2(ask))
+        ((e, item),) = await w.items()
+        assert item["via"] == "console" and server._ask_answer(e, item)
+    finally:
+        await w.inbox.close()

@@ -11,6 +11,9 @@ The count is true as of its last report. It expires one renewal before a lease i
 (max_age: CB_LEASE_SEC less CB_HEARTBEAT_SEC) without a new one, so a card, written at a
 renewal and read until the next, never shows an old "2 subagents"; a new turn clears it (the turn's own `working` says more), and the
 `Stop` at its end reports it again.
+
+A permission prompt of a background subagent waits on after the turn, too: `subagents` tells the
+turn's end whether one may (RT-6.13 step 5).
 """
 from __future__ import annotations
 
@@ -18,6 +21,9 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
+# How old a report may be at the turn's end that it belongs to: the Stop hook sends it first and has
+# 10 s in all (hooks.json), the status before the closing takes a few more.
+TURN_END_SEC = 20
 MAX = 99  # each count is capped here (natsbus.CARD_BACKGROUND_MAX)
 
 _counts: tuple[int, int] | None = None
@@ -73,6 +79,13 @@ def current(now: float | None = None) -> dict[str, int] | None:
     if (time.time() if now is None else now) - _at > max_age():
         return None
     return {"subagents": _counts[0], "jobs": _counts[1]}
+
+
+def subagents() -> int | None:
+    """How many subagents run on at this turn's end; None when its Stop hook reported nothing."""
+    if _counts is None or time.time() - _at > TURN_END_SEC:
+        return None
+    return _counts[0]
 
 
 def words(card: Mapping[str, int] | None) -> str:

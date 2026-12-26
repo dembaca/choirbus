@@ -642,7 +642,7 @@ func TestTwoConcurrentIssuancesNeverShareOneName(t *testing.T) {
 			agent := "pfx" + "abcdefghijklmnopqrstu"[:21] + fmt.Sprint(i)
 			names[i] = agent[:25]
 			_, err := l.svc.issueAliasAndAttest(context.Background(), f, nil,
-				names[i], "home", "alice", Hello{Home: "home", Project: "bus"},
+				names[i], "home", token.Identity{Owner: "alice"}, Hello{Home: "home", Project: "bus"},
 				"alice", time.Now(), time.Now().Add(time.Minute).Unix())
 			if err != nil {
 				t.Errorf("concurrent issue: %v", err)

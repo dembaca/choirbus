@@ -332,16 +332,15 @@ func TestAPausedConsumerIsKeptByTheNextLogin1363(t *testing.T) {
 	}
 }
 
-// A login after a lost connection never pauses the presence consumer (#1363), also when it is
-// made anew (here by a new session's "@presence"): while paused the host would see nobody.
-// The channel's consumer of the same login is paused.
-func TestALostLoginMakesNoPausedPresenceConsumer1363(t *testing.T) {
+// A login after a lost connection makes the presence consumer anew paused (#1401, RT-6.38 step 2),
+// also a new session's (here with "@presence" as well), like the channel's consumer of the same login.
+func TestALostLoginMakesThePresenceConsumerPaused1401(t *testing.T) {
 	c := lostLab(t)
 	a, err := c.login("alice", newHost(), Hello{Home: "home", Lost: true, Since: map[string]uint64{"@presence": 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if until, created := c.pausedIn("PRESENCE", a.name+"_presence"); created.IsZero() || !until.IsZero() {
+	if until, created := c.pausedIn("PRESENCE", a.name+"_presence"); created.IsZero() || until.IsZero() {
 		t.Fatalf("the presence consumer: created %v, paused until %v", created, until)
 	}
 	if until, _ := c.pausedUntil(a.name + "_ch_home"); until.IsZero() {

@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"slices"
 	"unicode/utf8"
+
+	"github.com/nats-io/nats.go/jetstream"
 )
 
 // A person's key list (ADR-024's amendment of 2026-12-15, RT-6.55): the passkeys the person
@@ -142,6 +144,43 @@ func (s *Store) PersonKeys(ctx context.Context, sub string) (PersonKeys, uint64,
 		}
 	}
 	return k, rev, ok, err
+}
+
+// ErrKeyListUnsure: whether a key list was ever kept for the identity cannot be said (KeyListKept).
+var ErrKeyListUnsure = errors.New("directory: cannot say whether a key list was ever kept")
+
+// KeyListKept says whether the directory keeps a key list for `who`, an identity by its Sub and
+// Anchor: true also for a list whose keys were all removed, which stays (passkeys.Remove). false
+// means that no list was ever written, since no code deletes one. Every doubt is an error, never
+// false: a read that fails, a value that is no key list, an identity the directory does not know or
+// knows by another anchor, and an entry that was deleted (by hand).
+func (s *Store) KeyListKept(ctx context.Context, who Identity) (bool, error) {
+	id, _, known, err := s.Identity(ctx, who.Sub)
+	if err != nil {
+		return false, err
+	}
+	if !known || id.Anchor != who.Anchor {
+		return false, fmt.Errorf("%w: no identity with this anchor", ErrKeyListUnsure)
+	}
+	if _, _, ok, err := s.PersonKeys(ctx, who.Sub); err != nil || ok {
+		return ok, err
+	}
+	return false, s.neverWritten(ctx, personKeysPrefix+who.Sub)
+}
+
+// neverWritten is nil when the bucket's stream holds nothing for key, not even a deletion's marker.
+func (s *Store) neverWritten(ctx context.Context, key string) error {
+	if s.stream == nil {
+		return fmt.Errorf("%w: no stream to ask for a deleted entry", ErrKeyListUnsure)
+	}
+	_, err := s.stream.GetLastMsgForSubject(ctx, "$KV."+s.kv.Bucket()+"."+key)
+	switch {
+	case errors.Is(err, jetstream.ErrMsgNotFound):
+		return nil
+	case err != nil:
+		return err
+	}
+	return fmt.Errorf("%w: the entry was deleted, or written just now", ErrKeyListUnsure)
 }
 
 // PutPersonKeys writes `sub`'s key list: created when rev is 0, else only over that revision

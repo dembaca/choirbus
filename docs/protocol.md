@@ -164,9 +164,9 @@ line mentions; a reminder carries `ask_to` alone. The bridge posts the copy with
 card and the card's question after the mention, and keeps that one mention when the
 username is an active person's account; the three props never reach Mattermost. An ask that only a
 signed answer releases (a class of effect or host on a host that pins keys, RT-6.56) adds a fourth, `ask_signed` =
-`"1"` (0.132.0, [#1312](https://github.com/dembaca/choirbus/issues/1312)): the bridge ends the copy's text with a line
-holding the link to the ask in the console, offers no 👍 on the copy's card, and the prop does not reach Mattermost either (a bridge before 0.132.0 copies
-it into the post's hidden props and writes no line). A host's own ask about a held foreign request adds
+`"1"` (0.132.0, [#1312](https://github.com/dembaca/choirbus/issues/1312)): the bridge offers no 👍 on the copy's
+card and puts the link to the ask in the console there (under the text where the card has no `Answer` field), and the prop does not reach Mattermost either (a bridge before 0.132.0 copies
+it into the post's hidden props and writes no link). A host's own ask about a held foreign request adds
 `ask_request`, the held post's id (0.132.0, never a direct message's): the bridge shows that id, where the card has it as
 code, as a link called "the request" ([arc42 §6.15 step 7](arc42/06-runtime-view.md#615-references-as-links)); this prop does
 not reach Mattermost either. A post
@@ -388,7 +388,8 @@ whose records they read):
 ```
 
 The body is the object above with `"v": 2`, every text normalised as the record
-normalises it (spaces collapsed, ends trimmed) but never cut, `answers` two to four of at
+normalises it (spaces collapsed, ends trimmed) but never cut, except in a fenced code
+block of `context`, `recommendation` and `decision` (below), `answers` two to four of at
 most 120 characters (else `[]`), as UTF-8 JSON with sorted keys and no whitespace: its
 bytes are exactly what the v2 hash covers (`natsbus.ask_card_bytes_v2`,
 `ask_card_sha256_v2`). A console that read an ask's card answers with that hash; the
@@ -397,6 +398,27 @@ a cut ask. A host before 0.113.0 has no v2 and takes none. The operator console 
 from its login's own consumer and sends the v2 hash for an ask whose card (same id, kind and
 time as the record's ask) it read, when the agent states release 0.113.0 or later. An ask's texts together hold at
 most 16 000 characters and its card at most 20 480 bytes: `ask_human` refuses a longer one.
+
+**Code blocks in the full card** (#1692, `natsbus.card_block`; the v3 card too). In
+`context`, `recommendation` and `decision` the lines of a fenced block stay as written:
+indentation, repeated spaces, tabs and blank lines. A fence is what the console's Markdown
+takes for one (`fenceOf`; both read the same examples in
+`tests/vectors/code-blocks.json`): at most three spaces in, three or more backticks or tildes (no
+backtick in a backtick fence's info string), closed by the same mark at least as long with
+nothing after it; a block never closed runs to the end. In a block a control or direction
+character is a space, one for one, but the tab stays, and every other space character
+(U+00A0, U+1680, U+2000 to U+200A, U+202F, U+205F, U+3000) is a space too; line ends are
+LF. Control characters go before fences are looked for. Outside a block the text is as
+the record's; a line indented too far to open a block, which collapsed would open one,
+keeps four spaces; indentation is kept only in
+top-level blocks (a block inside a list item is collapsed). The console shows a leading tab
+of a context or recommendation block as four spaces, the signed text keeps the tab. The ends of the whole text are trimmed. The result normalised again is
+the same, so a console hashes what it decoded.
+
+The record is not changed by this: it carries the block collapsed, so a console or host
+from before reads it, and the ask is `cut` whenever the two differ. A console from before
+drops such a full card (its own encoding differs) and shows the record, without answer
+buttons.
 
 **A cut card answers nothing.** The hash binds what the console showed, so the
 console must have shown the ask's whole wording. When the record does not carry it,
@@ -594,7 +616,7 @@ steps 1 to 4). Both sides are built: the login service's, and the console's serv
 | Name | `<CB_AUTH_PERSON_PREFIX><anchor>`, default `person-`, the anchor the directory holds for the token's `sub` with `.` written as `~` |
 | `<login>` | The login's whole public key, in lower case (56 characters): no other login's token can be ground |
 | Rights | Publish the owner's "Seen" on their own theft notice (RT-6.34) and, from a fresh login only, an answer and a remark (#285, #770) and the person's own trust objects (RT-6.52); subscribe only on `deliver.person.<login>.>`; 15 minutes, or until `auth_time` + 600 s when it carries an answer or trust subject. Every subject, its condition and the limits: [the rights matrix (arc42 §8.3)](arc42/08-crosscutting-concepts.md#rights-matrix) |
-| Own record | `<presence>.person.<login>.v1`, written by the login service at each issue, before the credential is answered, and delivered by the presence consumer like the rest (last per subject): `{"v": 1, "name": "person-ann~k", "anchor": "ann~k", "iat": …, "exp": …, "answer_until": …}`, the anchor in its subject form (as an ask's `human`), `answer_until` the end of the credential's answer right in Unix seconds (its `exp` when it carries one, else 0; #628, absent from a login service before 0.111.0). The console takes the name and anchor from it, never from the token, and refuses an answer from `answer_until` on. Only this login's consumer filters on the subject |
+| Own record | `<presence>.person.<login>.v1`, written by the login service at each issue, before the credential is answered, and delivered by the presence consumer like the rest (last per subject): `{"v": 1, "name": "person-ann~k", "anchor": "ann~k", "iat": …, "exp": …, "answer_until": …}`, the anchor in its subject form (as an ask's `human`), `answer_until` the end of the credential's answer right in Unix seconds (its `exp` when it carries one, else 0; #628, absent from a login service before 0.111.0). The console takes the name and anchor from it, never from the token, and refuses an answer from `answer_until` on. The console from 0.133.0 also accepts `answer_grace`, an integer of seconds from 0 to 7 days, and ignores it until 0.134.0 (#1547); any other value drops the record. Only this login's consumer filters on the subject |
 | Consumers | One on `PRESENCE`, delivering to `deliver.person.<login>.presence`, last per subject; one on `STATS`, delivering to `deliver.person.<login>.stats`, from 365 days back; one on the notices bucket `KV_BUS_NOTICES`, delivering to `deliver.person.<login>.notices` the records of the person's own anchor (`$KV.BUS_NOTICES.<anchor in hex>.<key>`), last per notice; one each on `GOALS`, `ASKCARDS` and `PROMPTS`, delivering to `.goals`, `.askcards` and `.prompts` ([the resource directory (arc42 §8.3)](arc42/08-crosscutting-concepts.md#resource-directory)); their names are the service's own business. All ack none, gone 15 minutes after nobody listens |
 | Renewal | Connect again with the same key and a fresh access token, also on every NATS reconnect (it runs the callout again): the consumers keep their position while the visible channels are the same |
 | Refused | Another client's token, one whose `aud` names both clients, an expired one, one without the operators' group, a `sub` without an anchor in the directory, a new login above `CB_AUTH_PERSON_MAX_LOGINS` (default 8) of one person: no credential, the reason in the login service's log |
@@ -709,7 +731,7 @@ the empty one at the agent's bye:
 | `decision` | ask | Optional, the card: the decision's wording, what a yes approves, as `context`, 1 to 400 characters |
 | `answers` | ask | Optional, the card: the ask's own answers in the order it was posted with (the first is the go), two to four one-line texts of 1 to 120 characters each |
 | `chosen` | ask | Optional, only with `answers`: the answer a trusted human's reaction picked, one of them word for word; absent for a reply or none yet |
-| `cut` | ask | Optional, only `true`: the record does not carry the ask's whole wording (a part over its bound, or its card or answers shed to fit), so no answer from the console counts for it ([below](#over-nats-a-persons-answer-from-the-operator-console)); a console points to the chat |
+| `cut` | ask | Optional, only `true`: the record does not carry the ask's whole wording (a part over its bound, or its card or answers shed to fit), so no answer from the console counts for it ([below](#over-nats-a-persons-answer-from-the-operator-console)); a console points to the chat; also when a fenced code block of a text is collapsed here and stands as written only in the full card (#1692) |
 
 The six card keys and `cut` are sent only when the ask has that part (an empty one is
 left out), so the record of an ask without a card keeps the shape a reader

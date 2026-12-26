@@ -175,9 +175,9 @@ func TestTheHomeStateRecordFitsThePresenceStream(t *testing.T) {
 	}
 }
 
-// updateLoginRecords rewrites the home state record's host fixture from the
-// code, the one way it changes; without it the committed file is the contract
-// the MCP server's rows read (mcp/tests/test_homestate_older_hosts.py).
+// updateLoginRecords rewrites the host fixtures of the login service's records from the
+// code, the one way they change; without it the committed files are the contract
+// the MCP server's rows read (mcp/tests/test_homestate_older_hosts.py, test_attest_older_hosts.py).
 var updateLoginRecords = flag.Bool("update-login-records", false, "rewrite mcp/tests/testdata/login_records/*.json")
 
 // closedHomes is a Channels that names fixed closed homes.
@@ -205,13 +205,19 @@ func TestTheHomeStateRecordIsTheHostFixture(t *testing.T) {
 	if len(f.got) != 1 || f.got[0].subject != "presence.homestate."+agent+".v1" {
 		t.Fatalf("published %+v", f.got)
 	}
+	checkLoginRecord(t, "home_state.json", f.got[0].body)
+}
+
+// checkLoginRecord compares what the login service writes with the host fixture of that name.
+func checkLoginRecord(t *testing.T, name string, body []byte) {
+	t.Helper()
 	dir := filepath.Join("..", "..", "..", "..", "mcp", "tests", "testdata", "login_records")
-	path := filepath.Join(dir, "home_state.json")
+	path := filepath.Join(dir, name)
 	if *updateLoginRecords {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, append(bytes.Clone(f.got[0].body), '\n'), 0o644); err != nil {
+		if err := os.WriteFile(path, append(bytes.Clone(body), '\n'), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -220,8 +226,8 @@ func TestTheHomeStateRecordIsTheHostFixture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%s: %v (rerun with -update-login-records)", path, err)
 	}
-	if w := strings.TrimSpace(string(want)); w != string(f.got[0].body) {
+	if w := strings.TrimSpace(string(want)); w != string(body) {
 		t.Fatalf("%s is not what the login service writes; a host reads it: rerun with "+
-			"-update-login-records, then the MCP rows with the tags\n got  %s\n want %s", path, f.got[0].body, w)
+			"-update-login-records, then the MCP rows with the tags\n got  %s\n want %s", path, body, w)
 	}
 }

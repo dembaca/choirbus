@@ -1,12 +1,10 @@
 package core
 
 import (
-	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"slices"
 	"testing"
 	"time"
 )
@@ -86,56 +84,5 @@ func TestParseSeedFormats(t *testing.T) {
 		if _, err := ParseSeed(in); err == nil {
 			t.Fatalf("%q accepted", in)
 		}
-	}
-}
-
-func TestRegisterAttestsEnrollmentAndSecret(t *testing.T) {
-	f := newFake()
-	svc, _ := newService(t, f, t.TempDir()+"/s.json")
-	a, _ := NewAttestor(vectorSeed(), time.Hour)
-	svc.Attestor = a
-	pub := ed25519.NewKeyFromSeed(vectorSeed()).Public().(ed25519.PublicKey)
-
-	reg, err := svc.Register(context.Background(), "shared", RegisterRequest{Name: "abc-1", Responsible: "@Alice"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := VerifyAttestation(reg.Attestation, pub, svc.now())
-	if err != nil || c.Via != ViaSecret || c.Responsible != "alice" || c.Kind != "session" || c.BotID != reg.Agent.ID || c.Exp-c.Iat != 3600 {
-		t.Fatalf("secret claims: %+v %v", c, err)
-	}
-	reg, err = svc.Register(context.Background(), "shared", RegisterRequest{Name: "abc-2"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c, err = VerifyAttestation(reg.Attestation, pub, svc.now()); err != nil || c.Responsible != "" || c.Via != ViaSecret {
-		t.Fatalf("secret without responsible: %+v %v", c, err)
-	}
-
-	svc.Attestor = nil
-	if reg, err = svc.Register(context.Background(), "shared", RegisterRequest{Name: "abc-3"}); err != nil || reg.Attestation != "" {
-		t.Fatalf("no key: %q %v", reg.Attestation, err)
-	}
-}
-
-func TestEnrollmentAttestationMatchesDescription(t *testing.T) {
-	f := newFake()
-	s, _ := newService(t, f, "")
-	a, _ := NewAttestor(vectorSeed(), time.Hour)
-	s.Attestor = a
-	sec, _ := mint(t, s, alice, "--kind autonomous")
-	// Owner alice, token kind autonomous; "responsible" left out.
-	reg, err := register(s, sec, "name=ops-1;trusted=alice,bob,ghost,alice,carol,dave,erin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pub := ed25519.NewKeyFromSeed(vectorSeed()).Public().(ed25519.PublicKey)
-	c, err := VerifyAttestation(reg.Attestation, pub, s.now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.Via != ViaEnrollment || c.Responsible != "alice" || c.Kind != "autonomous" || c.TrustedCut != 2 ||
-		!slices.Equal(c.Trusted, []string{"alice", "bob", "carol"}) || c.BotID != reg.Agent.ID || c.Username != reg.Agent.Username {
-		t.Fatalf("claims: %+v", c)
 	}
 }

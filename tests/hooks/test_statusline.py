@@ -65,13 +65,14 @@ def test_session_without_a_bot_and_without_the_crown(run):
     assert r.stdout == f"{NATS_NAME} ?"
 
 
-def test_session_without_a_bot_shows_no_crown_with_the_corral_endpoint(run):
-    """The crown file is read only outside a corral session (CB_BUS_MCP_ENDPOINT unset)."""
+def test_session_without_a_bot_shows_its_crown_with_the_corral_endpoint(run):
+    """RT-6.18 step 15: CB_BUS_MCP_ENDPOINT, which only old corral host hooks set, hides no
+    crown: the state file is read as without corral."""
     _botless(run, "sess-corral", os.getpid())
     (run.state_dir / f"coord-{NATS_NAME}.env").write_text(f"CROWN_UNTIL={int(time.time()) + 600}\n")
     r = run(SCRIPT, stdin=json.dumps({"session_id": "sess-corral"}), CB_MM_BOT_USERNAME=None,
             CB_MM_BOT_USER_ID=None, CB_BUS_MCP_ENDPOINT="http://127.0.0.1:9")
-    assert "👑" not in r.stdout
+    assert r.stdout == f"👑 {NATS_NAME} ?"
 
 
 def test_a_bot_name_wins_over_the_nats_name(run):

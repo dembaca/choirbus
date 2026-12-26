@@ -150,6 +150,8 @@ export interface MemberHome {
    * (RT-6.54). Absent from a login service before 0.123.0, or while the owner has no anchor yet. */
   owner_anchor?: string
   state: "active" | "halted" | "retired"
+  /** Every identity of the tenant may read the home (#1518). Absent from a login service before 0.133.0. */
+  public?: boolean
 }
 
 /** One login that waits for the person, `GET /v1/join-pending` (ADR-040 point 3.3, RT-6.51
@@ -428,6 +430,14 @@ export interface PermissionPrompt {
   last: "refused" | null
   outcome: PromptOutcome | null
 }
+
+/** Whether this login's records arrive from the bus (RT-6.43 step 15): `wait` during a login or a short
+ * reconnect, `no` while the console keeps trying, `ended` when only a new login reads again. */
+export const READINGS = ["yes", "wait", "no", "ended"] as const
+export type Reading = (typeof READINGS)[number]
+
+/** `GET /v1/prompts`: the prompts, and whether anything is read at all. */
+export interface PromptsAnswer { prompts: PermissionPrompt[]; reading: Reading }
 
 export const PROMPT_OUTCOMES = ["allowed", "denied", "lapsed", "terminal"] as const
 export type PromptOutcome = (typeof PROMPT_OUTCOMES)[number]
@@ -871,6 +881,19 @@ export interface GoalsAnswer {
 }
 
 /** The whole API the app needs (ADR-015 point 10). */
+/** One service tile of `GET /v1/services` (ADR-044). `since` and `last` are Unix seconds;
+ * `reason` is one word with a fault; a number the server does not have is null. */
+export type ServiceTile = {
+  id: "auth" | "nats" | "bridge" | "console"
+  state: "ok" | "fault" | "none"
+  since: number | null
+  last: number | null
+  reason: string | null
+  numbers: Record<string, number | null>
+}
+
+export type ServicesAnswer = { services: ServiceTile[]; grafana: string | null }
+
 export interface ConsoleApi {
   /** `GET /v1/me`: the logged-in operator. */
   me(): Promise<Operator>
@@ -882,7 +905,7 @@ export interface ConsoleApi {
              onState?: (state: ConnState) => void): () => void
   asks(): Promise<Ask[]>
   /** `GET /v1/prompts`: the operator's own agents' permission prompts (RT-6.43). */
-  prompts(): Promise<PermissionPrompt[]>
+  prompts(): Promise<PromptsAnswer>
   /** `POST /v1/prompts/answer`; a refusal is an AnswerRefused with the server's `state`. */
   answerPrompt(answer: PromptAnswer): Promise<PromptSent>
   /** `GET /v1/notices`: the theft notices about the operator's own login key (RT-6.34). */
@@ -905,6 +928,8 @@ export interface ConsoleApi {
   goals(by: GoalBy, scope: Scope): Promise<GoalsAnswer>
   stats(range: RangeKey): Promise<Report[]>
   agentStats(): Promise<AgentStatsRow[]>
+  /** `GET /v1/services`: the four service tiles of the Stats page (ADR-044), operators only. */
+  services(): Promise<ServicesAnswer>
   thread(rootId: string, next?: string | null): Promise<ThreadPage>
   /** `GET /v1/homes`: the person's homes, the offers to them and the join texts. */
   homes(): Promise<HomesAnswer>

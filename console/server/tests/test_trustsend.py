@@ -1,16 +1,20 @@
 """A person's signed object over the trust carrier (RT-6.52 step 6, ADR-024, #817 slice 5):
 the request's decoder, the carrier subject, the per-person bound and the route
-`POST /v1/trust/send` with its checks. The envelope is never read here."""
+`POST /v1/trust/send` with its checks. A signed envelope is never read here; one without a signature
+is (RT-6.64)."""
 from __future__ import annotations
 
 import asyncio
 import json
 import time
+from functools import partial
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from console_server import answers, auth, config, trustsend
+from choirbus import signedobj
+from console_server import answers, auth, config, homes, trustsend
 from console_server.app import Console
 from console_server.nats_read import View
 
@@ -337,7 +341,7 @@ async def test_a_send_for_a_home_not_listed_is_refused_before_any_connection(con
     assert view.sender_homes is None and len(sender.calls) == 3
 
 
-# --- SendOnly: one connection a send -----------------------------------------------------------
+# --- SendOnly: one connection a signature -----------------------------------------------------------
 
 class Conn:
     def __init__(self, deny: bool = False) -> None:
@@ -378,14 +382,127 @@ def sender_with(outcomes: list[Any]) -> tuple[Any, list[Conn], list[str]]:
     return s, conns, tokens
 
 
-async def test_a_send_connects_publishes_flushes_and_closes() -> None:
+async def closed(conn: Conn) -> None:
+    for _ in range(100):
+        if conn.is_closed:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("the connection stayed open")
+
+
+async def test_the_homes_of_one_signature_share_one_connection_of_the_logins_token() -> None:
+    s, conns, tokens = sender_with([Conn()])
+    homes = [f"home{i}" for i in range(9)]
+    for i, home in enumerate(homes):
+        assert await s.send(f"tok-{i}", decode(body(home=home)), "hu-dion") == "sent"
+    assert tokens == ["tok-0"]
+    assert [subject for subject, _ in conns[0].published] == [f"trust.{h}.hu-dion" for h in homes]
+    assert not conns[0].is_closed
+    s.wipe()                                                  # logout and session end
+    await closed(conns[0])
+
+
+@pytest.mark.parametrize("limit", ["SEND_IDLE_SEC", "SEND_CONN_MAX_SEC"])
+async def test_the_connection_closes_when_idle_and_is_never_used_past_its_age(monkeypatch, limit) -> None:
+    from console_server import nats_read
+    monkeypatch.setattr(nats_read, limit, 0.05)
     s, conns, tokens = sender_with([Conn(), Conn()])
-    req = decode(body())
-    assert await s.send("tok-a", req, "first~last") == "sent"
-    assert await s.send("tok-b", req, "first~last") == "sent"
-    assert tokens == ["tok-a", "tok-b"]                      # the login's own token, a connection each
-    assert [c.published for c in conns] == [[("trust.dev.first~last", ENVELOPE.encode())]] * 2
-    assert all(c.is_closed for c in conns)
+    assert await s.send("tok-a", decode(body()), "hu-dion") == "sent"
+    await closed(conns[0])                                    # by itself, no further send
+    assert await s.send("tok-b", decode(body()), "hu-dion") == "sent"
+    assert tokens == ["tok-a", "tok-b"] and len(conns[0].published) == 1
+
+
+async def test_a_kept_connection_that_is_gone_is_replaced_once() -> None:
+    s, conns, tokens = sender_with([Conn(), Conn()])
+    assert await s.send("t", decode(body()), "hu-dion") == "sent"
+    conns[0].is_closed = True
+    assert await s.send("t", decode(body()), "hu-dion") == "sent"
+    assert len(tokens) == 2 and len(conns[1].published) == 1
+
+
+async def test_a_publish_that_fails_on_a_kept_connection_goes_out_again_on_a_new_one_once() -> None:
+    class Dead(Conn):
+        fail = False
+
+        async def flush(self, *a: Any, **k: Any) -> None:
+            if self.fail:
+                raise OSError("gone")
+
+    first, second = Dead(), Dead()
+    second.fail = True
+    s, conns, tokens = sender_with([first, second])
+    assert await s.send("t", decode(body()), "hu-dion") == "sent"
+    first.fail = True
+    assert await s.send("t", decode(body()), "hu-dion") == "unavailable"     # the new one failed too
+    assert len(tokens) == 2 and len(second.published) == 1
+    await closed(first)
+    await closed(second)
+
+
+async def send_home(sender: Any, home: str) -> str:
+    return await sender.send("t", decode(body(home=home)), "hu-dion")
+
+
+class Some(Conn):
+    """Refuses the publishes to `homes` alone."""
+
+    def __init__(self, *homes: str) -> None:
+        super().__init__()
+        self.homes = homes
+
+    async def publish(self, subject: str, payload: bytes = b"") -> None:
+        self.deny = subject.split(".")[1] in self.homes
+        await super().publish(subject, payload)
+
+
+async def test_a_home_refused_on_a_kept_connection_gets_one_new_connect_and_the_rest_none() -> None:
+    s, conns, tokens = sender_with([Some("new", "x", "y"), Some("x", "y")])
+    send = partial(send_home, s)
+    assert await send("dev") == "sent"
+    assert await send("new") == "sent"                        # joined after the first connect
+    await closed(conns[0])
+    assert [await send(h) for h in ("x", "y", "dev")] == ["refused", "refused", "sent"]
+    assert len(tokens) == 2 and not conns[1].is_closed        # no credential for each home without a right
+    s.wipe()
+
+
+async def test_a_refusal_on_a_fresh_connection_stays_and_one_after_it_reconnects_once() -> None:
+    s, conns, tokens = sender_with([Some("x"), Some("x")])
+    send = partial(send_home, s)
+    assert await send("x") == "refused" and len(tokens) == 1
+    assert await send("x") == "refused" and len(tokens) == 2
+    assert await send("x") == "refused" and len(tokens) == 2
+    s.wipe()
+
+
+async def test_a_new_connect_that_is_refused_keeps_the_connection_that_works() -> None:
+    s, conns, tokens = sender_with([Some("x"), Exception("nats: 'Authorization Violation'")])
+    send = partial(send_home, s)
+    assert [await send(h) for h in ("dev", "x", "dev")] == ["sent", "refused", "sent"]
+    assert len(tokens) == 2 and not conns[0].is_closed
+    s.wipe()
+
+
+async def test_a_late_refusal_of_an_earlier_send_is_not_the_next_ones() -> None:
+    s, conns, _t = sender_with([Conn()])
+    assert await s.send("t", decode(body(home="a")), "hu-dion") == "sent"
+    s._note_error('nats: permissions violation for publish to "trust.a.hu-dion"', conns[0])
+    assert await s.send("t", decode(body(home="b")), "hu-dion") == "sent"
+    s.wipe()
+
+
+async def test_a_refusal_that_names_no_subject_ends_the_connection() -> None:
+    class Unclear(Conn):
+        async def publish(self, subject: str, payload: bytes = b"") -> None:
+            self.published.append((subject, payload))
+            self.on_error("nats: permissions violation for publish")
+
+    s, conns, tokens = sender_with([Unclear(), Conn()])
+    assert await s.send("t", decode(body()), "hu-dion") == "unavailable"
+    await closed(conns[0])
+    assert await s.send("t", decode(body()), "hu-dion") == "sent" and len(tokens) == 2
+    s.wipe()
 
 
 async def test_a_refused_connect_or_publish_is_refused_and_a_dead_bus_unavailable() -> None:
@@ -393,7 +510,8 @@ async def test_a_refused_connect_or_publish_is_refused_and_a_dead_bus_unavailabl
     s, _c, _t = sender_with([Exception("nats: 'Authorization Violation'")])
     assert await s.send("t", req, "hu-dion") == "refused"        # the login service said no
     s, conns, _t = sender_with([Conn(deny=True)])
-    assert await s.send("t", req, "hu-dion") == "refused" and conns[0].is_closed
+    assert await s.send("t", req, "hu-dion") == "refused" and len(conns) == 1
+    s.wipe()
     s, _c, _t = sender_with([OSError("connection refused")])
     assert await s.send("t", req, "hu-dion") == "unavailable"
 
@@ -404,6 +522,25 @@ async def test_a_session_has_one_key_which_the_wipe_takes_away() -> None:
     assert s.public_key != other.public_key
     s.wipe()
     assert await s.send("t", decode(body()), "hu-dion") == "unavailable"
+
+
+def test_a_close_outside_the_loop_still_erases_key_and_tokens(monkeypatch) -> None:
+    from console_server import nats_read
+    monkeypatch.setattr(nats_read, "SEND_IDLE_SEC", 0.05)
+    s, conns, _t = sender_with([Conn()])
+    dropped: list[bool] = []
+
+    class Keys:
+        def drop(self) -> None:
+            dropped.append(True)
+
+    view = View("presence")
+    view.sender, view.keys = s, Keys()
+    with asyncio.Runner() as runner:
+        assert runner.run(s.send("t", decode(body()), "hu-dion")) == "sent"
+        view.close()                                          # no running loop
+        assert s._key is None and dropped == [True] and view.keys is None
+        runner.run(closed(conns[0]))                          # the idle timer still closes it
 
 
 async def test_a_full_8_kib_envelope_passes_the_real_server_and_one_above_is_413(
@@ -477,3 +614,153 @@ async def test_a_members_objects_go_over_the_send_only_key_not_her_reader(consol
     assert await post(console, body()) == (200, {"sent": True})
     assert len(sender.calls) == 1 and sender.calls[0][2] == "hu-dion"
     assert view.anchor() == "hu-dion"          # her record not there yet: the directory's word
+
+
+# --- without a signature (RT-6.64 step 1a) -----------------------------------------------------------
+
+NO_KEYS: dict[str, Any] = {"rp_id": "", "origin": "", "keys": [], "removed": []}
+A_KEY = {"credential_id": "b2xk", "alg": "ES256", "public_key": "cHVi", "label": "laptop", "added": 1}
+PROOFS = {"assertion": {"authenticator_data": "AA", "client_data_json": "AA", "signature": "AA"}}
+OBJECTS: dict[str, dict[str, Any]] = {
+    "follow": {"home": "dev", "persons": ["bob"], "owner": "named", "sandboxed": "yes", "repo": "", "hosts": []},
+    "foreign-requests": {"default": "approved", "homes": []},
+    "chat-approvals": {"default": "none", "homes": []},
+}
+
+
+def record(kind: str, proofs: Any = None, **over: Any) -> str:
+    """The envelope of the signer hu-dion's setting, without a signature unless `proofs` or `over` say otherwise."""
+    at = int(time.time())
+    obj = {"v": 1, "kind": kind, "signer": "hu-dion", "signer_key": "", "iat": at, "exp": at + 600,
+           "until": at + 86400, "nonce": "AAECAwQFBgcICQoLDA0ODw", **OBJECTS[kind], **over}
+    return signedobj.canonical({"v": 1, "kind": "envelope", "object": signedobj.b64u(signedobj.canonical(obj)),
+                                "proofs": proofs or {}}).decode()
+
+
+class KeyList:
+    """The login service's key list of the person: an answer, or none."""
+
+    def __init__(self, doc: Any, status: int = 200) -> None:
+        self.doc, self.status, self.asked = doc, status, 0
+
+    async def keys_list(self, access: str) -> homes.Answer:
+        assert access == "access-1"
+        self.asked += 1
+        if self.doc is None:
+            raise homes.Unreachable("down")
+        return homes.Answer(self.status, self.doc)
+
+
+def never_had_a_key(console: Console, monkeypatch: pytest.MonkeyPatch, doc: Any = NO_KEYS,
+                    status: int = 200) -> tuple[Sender, KeyList]:
+    _view, sender = outsider(console, monkeypatch)
+    listed = KeyList(doc, status)
+    console.directory = listed  # type: ignore[assignment]
+    return sender, listed
+
+
+@pytest.mark.parametrize("kind", ["follow", "foreign-requests"])
+async def test_the_two_settings_go_out_unsigned_for_a_person_who_never_had_a_passkey(
+        console, monkeypatch, kind: str) -> None:
+    sender, listed = never_had_a_key(console, monkeypatch)
+    envelope = record(kind)
+    assert await post(console, body(envelope=envelope)) == (200, {"sent": True})
+    ((_access, req, anchor),) = sender.calls
+    assert (req.envelope, anchor) == (envelope.encode(), "hu-dion")       # as it came
+    assert (await post(console, body(envelope=envelope)))[0] == 200 and listed.asked == 2  # asked for each send
+
+
+async def test_an_operators_reader_sends_an_unsigned_setting_by_the_same_rules(console, monkeypatch) -> None:
+    _view, reader = wired(console, monkeypatch)
+    person = auth.Operator(operator=True, username="dion", display="Dion", groups=(), sub="s-1", auth_time=time.time())
+
+    async def as_person(headers: dict[str, str]) -> tuple[auth.Operator, str]:
+        return person, "access-1"
+
+    monkeypatch.setattr(console, "_as_person", as_person)
+    console.directory = KeyList(NO_KEYS)  # type: ignore[assignment]
+    assert (await post(console, body(envelope=record("follow"))))[0] == 200
+    console.directory = KeyList({**NO_KEYS, "keys": [A_KEY]})  # type: ignore[assignment]
+    assert await post(console, body(envelope=record("follow"))) == (403, {"state": "passkey"})
+    assert len(reader.sent) == 1
+
+
+@pytest.mark.parametrize("what,envelope", [
+    ("another kind", record("chat-approvals")),
+    ("proofs and the empty key", record("follow", PROOFS)),
+    ("an empty assertion and the empty key", record("foreign-requests", {"assertion": {}})),
+    ("a key and empty proofs", record("follow", signer_key="b2xk")),
+    ("a key and empty proofs, another kind", record("chat-approvals", signer_key="b2xk")),
+    ("a field more", record("follow", approves="yes")),
+    ("a term over 90 days", record("follow", until=int(time.time()) + 91 * 86400)),
+])
+async def test_any_other_envelope_that_lacks_a_signature_is_refused_with_the_reason(
+        console, monkeypatch, what: str, envelope: str) -> None:
+    sender, _listed = never_had_a_key(console, monkeypatch)
+    status, doc = await post(console, body(envelope=envelope))
+    assert (status, doc["state"]) == (400, "body"), what
+    assert doc["why"].startswith("envelope: unsigned, and refused: ")
+    assert sender.calls == []
+
+
+@pytest.mark.parametrize("listed,said", [
+    (({**NO_KEYS, "keys": [A_KEY]}, 200), (403, "passkey")),
+    (({**NO_KEYS, "removed": [{"credential_id": "b2xk", "at": 1}]}, 200), (403, "passkey")),
+    (({"keys": []}, 200), (403, "passkey")),
+    ((None, 200), (503, "keys_unread")),
+    ((NO_KEYS, 403), (503, "keys_unread")),
+], ids=["a key", "a removed key", "no word on removed ones", "no list", "a refusal"])
+async def test_an_unsigned_setting_needs_a_list_that_says_never(
+        console, monkeypatch, listed: tuple[Any, int], said: tuple[int, str]) -> None:
+    sender, _listed = never_had_a_key(console, monkeypatch, *listed)
+    for kind in ("follow", "foreign-requests"):
+        got = await post(console, body(envelope=record(kind)))
+        assert got == (said[0], {"state": said[1]})
+    assert sender.calls == []
+
+
+async def test_an_unsigned_setting_is_the_persons_own_after_a_fresh_login(console, monkeypatch) -> None:
+    sender, listed = never_had_a_key(console, monkeypatch)
+    for signer in ("bob", "hu.dion", "HU-dion"):
+        assert await post(console, body(envelope=record("follow", signer=signer))) == (403, {"state": "signer"})
+    stale = auth.Operator(operator=False, username="dion", display="Dion", groups=(), sub="s-1",
+                          auth_time=time.time() - 601)
+    monkeypatch.setattr(console, "_operator", lambda headers: stale)
+    assert await post(console, body(envelope=record("follow"))) == (
+        403, {"state": "login_stale", "login": "/login?fresh=1"})
+    assert sender.calls == [] and listed.asked == 0
+
+
+async def test_without_the_manage_page_nothing_goes_out_unsigned(console, monkeypatch) -> None:
+    _view, reader = wired(console, monkeypatch)
+    assert console.directory is None
+    assert await post(console, body(envelope=record("follow"))) == (503, {"state": "keys_unread"})
+    assert reader.sent == []
+
+
+async def test_a_signed_envelope_goes_out_unread_whatever_the_list_says(console, monkeypatch) -> None:
+    sender, listed = never_had_a_key(console, monkeypatch, None)
+    for kind in OBJECTS:
+        envelope = record(kind, PROOFS, signer_key="b2xk", signer="bob")   # the host judges it
+        assert (await post(console, body(envelope=envelope)))[0] == 200
+    assert len(sender.calls) == 3 and listed.asked == 0
+
+
+VECTORS = json.loads((Path(__file__).resolve().parents[3] / "tests" / "vectors" / "unsigned-settings.json").read_text())
+
+
+@pytest.mark.parametrize("case", VECTORS["good"], ids=lambda c: c["why"])
+def test_what_the_page_writes_is_read_as_unsigned(case: dict[str, Any]) -> None:
+    got = trustsend.unsigned_record(case["envelope"].encode())
+    assert got is not None and dict(got.obj) == case["object"]
+
+
+@pytest.mark.parametrize("case", VECTORS["bad"], ids=lambda c: c["why"])
+def test_an_envelope_with_half_a_signature_is_refused(case: dict[str, Any]) -> None:
+    with pytest.raises(trustsend.BadRequest, match="envelope: unsigned, and refused"):
+        trustsend.unsigned_record(case["envelope"].encode())
+
+
+def test_a_signed_one_and_what_is_no_envelope_go_on_unread() -> None:
+    for text in (VECTORS["signed"], ENVELOPE, "x", "[]", "{}"):
+        assert trustsend.unsigned_record(text.encode()) is None
