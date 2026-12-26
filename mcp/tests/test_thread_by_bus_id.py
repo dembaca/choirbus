@@ -72,10 +72,12 @@ async def test_an_older_thread_is_read_from_the_history_by_its_bus_id(
         await port.stop()
 
 
-async def test_what_the_memory_holds_counts_and_no_post_stands_twice(
+async def test_what_the_memory_holds_counts_and_an_unchecked_copy_stands_beside_it(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """A reply in memory whose root the memory let go: the history is asked by the root's bus
-    id, and the memory's reply stands, not its copy."""
+    id, and the memory's reply stands. Its copy, by a bot the session cannot check now (the
+    bridge bot's own, a swept bot's), keeps its Mattermost id beside it until #1689: shown twice
+    rather than a forged post read as the original (the review of #1634)."""
     port, _inner = await _setup(rig, monkeypatch)
     _pieces(port, monkeypatch, 13)
     base = _now() * 1000
@@ -87,8 +89,9 @@ async def test_what_the_memory_holds_counts_and_no_post_stands_twice(
         async with Bridge(rig, lambda _p: _result(rows, thread=ROOT_MM)) as bridge:
             got = await port.shown_thread("n1:home:6")
         assert bridge.asked[0]["nats_thread"] == "n1:home:5"
-        assert [p.id for p in got.posts] == ["n1:home:5", P2, "n1:home:6"]
+        assert [p.id for p in got.posts] == ["n1:home:5", P2, "n1:home:6", REPLY_MM]
         assert got.posts[2].message == "from memory"
+        assert got.posts[3].message == "the copy's text" and got.posts[3].root_id == "n1:home:5"
     finally:
         await port.stop()
 
@@ -171,7 +174,7 @@ async def test_the_root_comes_first_when_the_bridge_copied_it_late(
     mine = Post(id="n1:home:6", channel_id=WORK, root_id="n1:home:5", user_id="agent",
                 create_at=base - 5000, message="from memory")
     port._posts.setdefault(HOME, type(port._posts.get(HOME, {}))())[6] = mine  # type: ignore[index]
-    rows = _thread(port, base)  # the root's copy at base - 3000: after the reply
+    rows = _thread(port, base)[:2]  # the root's copy at base - 3000: after the reply
     try:
         async with Bridge(rig, lambda _p: _result(rows, thread=ROOT_MM)):
             got = await port.shown_thread("n1:home:6")
@@ -243,5 +246,58 @@ async def test_a_reply_to_the_bridges_copy_of_an_open_ask_is_kept_in_its_thread(
     try:
         await _open_ask_thread(rig, port, monkeypatch, BOT)
         assert [p.id for p in port._person_replies.values() if p.root_id == "n1:home:5"] == [P2]
+    finally:
+        await port.stop()
+
+
+def _hold(port: NatsPort, seq: int, user_id: str, message: str) -> None:
+    """A post n1:home:<seq> in the session's memory, as a NATS post it received."""
+    post = Post(id=f"n1:home:{seq}", channel_id=WORK, root_id="", user_id=user_id,
+                create_at=_now() * 1000 - 9000, message=message)
+    port._posts.setdefault(HOME, type(port._posts.get(HOME, {}))())[seq] = post  # type: ignore[index]
+    port._where[seq] = HOME
+
+
+async def test_a_forged_copy_of_a_held_post_keeps_its_mattermost_id(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The review of #1634: a bot that is not the bridge's posts a root naming a post the memory
+    holds. The real post is not shown in its place, a person's reply to it keeps its Mattermost
+    root, and the held post's own thread holds no such reply."""
+    port, _inner = await _setup(rig, monkeypatch)
+    _pieces(port, monkeypatch, 6, 7, 13)
+    _hold(port, 5, rig.names["alice"], "the real ask")
+    rows = _thread(port, _now() * 1000)
+    rows[0]["user_id"] = rows[2]["user_id"] = OTHER_BOT
+    try:
+        async with Bridge(rig, lambda _p: _result(rows, thread=ROOT_MM)):
+            got = await port.shown_thread("n1:home:6")
+        assert [p.id for p in got.posts] == [ROOT_MM, P2, "n1:home:6"]
+        assert got.posts[0].message == "TASK from before" and got.posts[0].user_id == OTHER_BOT
+        assert all(p.message != "the real ask" for p in got.posts)
+        assert got.posts[1].root_id == ROOT_MM and got.posts[2].root_id == ROOT_MM
+        held = await port.shown_thread("n1:home:5")
+        assert [p.id for p in held.posts] == ["n1:home:5"]
+    finally:
+        await port.stop()
+
+
+async def test_the_bridges_checked_copy_of_a_held_post_is_the_memorys_post(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same thread with the root copied under the sender's own bridge bot: the copy is
+    checked (`_history_copies`), the memory's post stands in its place, and the person's reply
+    is kept in that post's thread."""
+    port, _inner = await _setup(rig, monkeypatch)
+    _pieces(port, monkeypatch, 6, 7, 13)
+    await _own_bot(rig, port, monkeypatch)
+    _hold(port, 5, rig.names["alice"], "the real ask")
+    rows = _thread(port, _now() * 1000)
+    try:
+        async with Bridge(rig, lambda _p: _result(rows, thread=ROOT_MM)):
+            got = await port.shown_thread("n1:home:6")
+        assert [p.id for p in got.posts] == ["n1:home:5", P2, "n1:home:6"]
+        assert got.posts[0].message == "the real ask"
+        assert got.posts[1].root_id == "n1:home:5"
+        held = await port.shown_thread("n1:home:5")
+        assert [p.id for p in held.posts] == ["n1:home:5", P2]
     finally:
         await port.stop()

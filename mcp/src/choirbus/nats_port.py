@@ -4984,10 +4984,13 @@ class NatsPort:
 
     async def _bus_thread_of(self, ch: str, last: Mapping[str, Any] | None, got: list[Any]) -> Thread:
         """The bridge's answer to a bus id's thread, for showing only (#1629): what this session's
-        memory holds of the thread counts, never the copy, and no post stands twice. A copy the
-        memory lacks keeps Mattermost's author and props and takes its bus id (`_shown_copies`),
+        memory holds of the thread counts, never the copy, and no checked copy stands twice. A copy
+        the memory lacks keeps Mattermost's author and props and takes its bus id (`_shown_copies`),
         so an agent answers in the thread by it; it approves, assigns and confirms nothing a direct
-        read would not, and a person's reply in it is shown as the Mattermost thread read shows it."""
+        read would not, and a person's reply in it is shown as the Mattermost thread read shows it.
+        A bot's post naming a post the memory holds takes its bus id only as a checked copy
+        (`_history_copies`): any other keeps its Mattermost id, so a real copy whose author cannot
+        be checked now (the bridge bot's own, a swept bot's) stands beside its original until #1689."""
         root_mm = _text(last, "thread") if last is not None else ""
         if not _ID.fullmatch(root_mm):
             raise _HistoryError("the bridge's history thread names no root")
@@ -5010,14 +5013,17 @@ class NatsPort:
 
     def _shown_copies(self, ch: str, raws: Sequence[Mapping[str, Any]]) -> dict[str, str]:
         """#1629: the bridge's copies in a bus id's thread by their `<prefix>nats_id` of `ch`,
-        Mattermost id -> bus id, for showing only. The bridge marks a bot's post (`bot`), and
-        the bridge checked the asked copy's prop itself; the author is not taken for the sender
-        (`_history_copies` alone does that, for posts the memory holds)."""
+        Mattermost id -> bus id, for showing only, of posts the memory does not hold. The bridge
+        marks a bot's post (`bot`), and the bridge checked the asked copy's prop itself; the author
+        is not taken for the sender (`_history_copies` alone does that, for posts the memory
+        holds: a bot's post naming one of those that it did not take is no copy to show as it)."""
+        held: Mapping[int, Post] = self._posts.get(ch) or {}
         out: dict[str, str] = {}
         for raw in raws:
             bus_id = _copy_bus_id(ch, raw, self._s.props_prefix)
-            if bus_id is not None and _text(raw, "id"):
-                out[_text(raw, "id")] = bus_id
+            got = parse_post_id(bus_id) if bus_id is not None else None
+            if got is not None and got[1] not in held and _text(raw, "id"):
+                out[_text(raw, "id")] = post_id(ch, got[1])
         return out
 
     async def _shown_post(self, ch: str, raw: Mapping[str, Any], shown: Mapping[str, str],
