@@ -319,6 +319,16 @@ describe("RT-6.63 the request's text on the Asks page", () => {
     expect(revealed("❤\ufe0f\ufe0f")).toBe("❤\ufe0f\ufffd")
   })
 
+  it("keeps what follows in sight when the request opens a code block and floods it (#1692)", () => {
+    const html = row({ text: `hi\n\`\`\`\n${"\n".repeat(900)}${" \u3000\n".repeat(300)}${" ".repeat(2000)}end`, cut: true, files: 2 })
+    expect([...quote(html).matchAll(/data-gap="([^"]*)"/g)].map((m) => m[1])).toEqual(["1200 blank lines", "2000 spaces"])
+    expect(quote(html).replace(/<span class="asks__ch">[^<]*<\/span>/g, "")).not.toMatch(/\s{3}/)
+    // the block ends inside the quote; the marking, the files and the answers come after it
+    const after = html.slice(html.indexOf("</blockquote>"))
+    expect(quote(html)).toMatch(/end<\/code><\/pre><\/div><span class="chip chip--for-me asks__cut">cut<\/span>$/)
+    for (const part of [">2 files<", ">Once<", ">No<"]) expect(after).toContain(part)
+  })
+
   it("renders every mark of the shared vectors", () => {
     const { marks } = JSON.parse(readFileSync(fileURLToPath(
       new URL("../../../../tests/vectors/foreign-requests.json", import.meta.url)), "utf8")) as {

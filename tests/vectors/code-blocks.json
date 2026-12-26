@@ -1,0 +1,44 @@
+{
+ "_": "#1692: the fenced code blocks of an ask, read alike by the server that signs them (natsbus.card_block, mcp/tests/test_card_blocks.py) and by the console that draws them (markdown.tsx and Decision.tsx, console/web/src/ui/codeBlocks.test.tsx). `card` is card_block(`given`), `blocks` the code blocks of `card`: their lines without the fence lines. `fences`: a line and the fence it opens, \"\" for none. `closes`: an opening line, a later line, and whether that closes it.",
+ "cards": [
+  {"why": "a block's lines stay, the text around it is collapsed", "given": "Run:\n```py\nif x:\n    y = 'a  b'\n\n\n\tz()\n```\nthen  stop", "card": "Run:\n```py\nif x:\n    y = 'a  b'\n\n\n\tz()\n```\nthen stop", "blocks": [{"body": "if x:\n    y = 'a  b'\n\n\n\tz()", "closed": true}]},
+  {"why": "tildes", "given": "~~~\n  a  \n~~~", "card": "~~~\n  a  \n~~~", "blocks": [{"body": "  a  ", "closed": true}]},
+  {"why": "a fence up to three spaces in", "given": "x\n   ```sh\n  ls   -l\n   ```", "card": "x\n   ```sh\n  ls   -l\n   ```", "blocks": [{"body": "  ls   -l", "closed": true}]},
+  {"why": "never closed: to the end", "given": "a  b\n```\n c\n\n\n  d\n\n", "card": "a b\n```\n c\n\n\n  d", "blocks": [{"body": " c\n\n\n  d", "closed": false}]},
+  {"why": "a shorter fence, another mark or words after it close nothing", "given": "````\n ``` \n~~~~\n```` x\n  y\n````\n  z  z", "card": "````\n ``` \n~~~~\n```` x\n  y\n````\nz z", "blocks": [{"body": " ``` \n~~~~\n```` x\n  y", "closed": true}]},
+  {"why": "indented four or more: no fence", "given": "    ```\n  a  b", "card": "    ```\na b", "blocks": []},
+  {"why": "a tab before the fence: no fence", "given": "a\n\t~~~\n  a  b", "card": "a\n    ~~~\na b", "blocks": []},
+  {"why": "a control character before the fence is out first", "given": "\u0000```\n a  b\n```", "card": "```\n a  b\n```", "blocks": [{"body": " a  b", "closed": true}]},
+  {"why": "a backtick in a backtick fence's info string: no fence", "given": "```x`\n  a  b", "card": "```x`\na b", "blocks": []},
+  {"why": "a backtick in a tilde fence's info string", "given": "~~~x`\n  a\n~~~", "card": "~~~x`\n  a\n~~~", "blocks": [{"body": "  a", "closed": true}]},
+  {"why": "other spaces, controls and direction characters in a block", "given": "```\n\u00a0a\u3000\u2003b\u202ec\u0000\td\n```", "card": "```\n a  b c \td\n```", "blocks": [{"body": " a  b c \td", "closed": true}]},
+  {"why": "CR and CRLF", "given": "```\r\n a\r b\r\n```", "card": "```\n a\n b\n```", "blocks": [{"body": " a\n b", "closed": true}]},
+  {"why": "two blocks, one empty", "given": "```\n```\nand  so\n```\n  x\n```", "card": "```\n```\nand so\n```\n  x\n```", "blocks": [{"body": "", "closed": true}, {"body": "  x", "closed": true}]}
+ ],
+ "fences": [
+  ["```", "```"],
+  ["````sh", "````"],
+  ["~~~ a`b", "~~~"],
+  ["   ```", "```"],
+  ["    ```", ""],
+  ["\t```", ""],
+  ["``", ""],
+  ["``` a`", ""],
+  ["```x``` y", ""],
+  ["- ```", ""],
+  ["> ```", ""],
+  ["a ```", ""],
+  ["", ""]
+ ],
+ "closes": [
+  ["```", "```", true],
+  ["```", "````", true],
+  ["```", "```  ", true],
+  ["```", "   ```", true],
+  ["````", "```", false],
+  ["```", "~~~", false],
+  ["```", "``` x", false],
+  ["```", "    ```", false],
+  ["```", "\t```", false]
+ ]
+}

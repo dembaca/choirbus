@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react"
+import { gapped } from "./gaps"
 import "./markdown.css"
 
 /* An ask's Markdown, rendered inert (#519, RT-6.43 step 6, ADR-015's addition of
@@ -439,12 +440,14 @@ function renderTable({ head, align, rows }: Table, key: number): ReactNode {
   )
 }
 
-/** A code block with its info string (```` ```sh ````) shown as its first line. */
+/** A code block with its info string (```` ```sh ````) shown as its first line. Its lines
+ * wrap (markdown.css) and long white space in it is named (gaps.tsx, #1692), so that
+ * nothing after it is pushed out of sight. */
 function renderCode(info: string, text: string, key: number): ReactNode {
   return (
     <pre key={key}>
-      {info && <span className="md__info">{info}{"\n"}</span>}
-      <code>{text}</code>
+      {info && <span className="md__info">{gapped(info, (a, b) => info.slice(a, b))}{"\n"}</span>}
+      <code>{gapped(text, (a, b) => text.slice(a, b), `${text}\n`)}</code>
     </pre>
   )
 }

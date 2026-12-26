@@ -1,0 +1,15 @@
+/* long white space in a box or a code block (#1692, gaps.tsx): its length drawn, the
+   characters kept at no size */
+.asks__gap::before {
+  content: attr(data-gap);
+  margin: 0 2px;
+  padding: 0 6px;
+  border: 1px dashed var(--muted);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  font: 600 11px/1.4 var(--mono);
+  white-space: nowrap;
+}
+.asks__gap > .asks__ch { display: inline-block; font-size: 0; }
+.asks__gap--lines { display: block; }
+.asks__gap--lines > .asks__ch { display: block; line-height: 0; }

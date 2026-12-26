@@ -9,7 +9,9 @@ import { AnswerRefused, type ConsoleApi } from "../api/types"
 import { SignedOutError } from "../api/http"
 import css from "./Asks.css?raw"
 import { AskSigns } from "./AskSign"
-import { decisionParts, gaps, languageOf } from "./Decision"
+import { decisionParts, languageOf } from "./Decision"
+import { gaps } from "./gaps"
+import { sourceText } from "../sourceText"
 import { shellTokens } from "./shell"
 import { PostRow } from "./Detail"
 import { ANSWER_DISABLED, ANSWER_IN_MATTERMOST, answerDisabled, overNats, ThreadDrawer } from "./ThreadDrawer"
@@ -225,7 +227,29 @@ describe("Asks (#285)", () => {
   it("wraps a box's lines and draws long white space at no size (#1692)", () => {
     expect(css).toMatch(/\.asks__text \{ white-space: pre-wrap; \}/)  // the box inherits it
     expect(css).not.toMatch(/\.asks__cmd \{[^}]*overflow(-x)?: (auto|scroll)/)
-    expect(css).toMatch(/\.asks__gap--lines > \.asks__ch \{[^}]*line-height: 0/)
+    const [gapsCss, mdCss] = [sourceText("ui/gaps.css"), sourceText("ui/markdown.css")]
+    expect(gapsCss).toMatch(/\.asks__gap > \.asks__ch \{[^}]*font-size: 0/)
+    expect(gapsCss).toMatch(/\.asks__gap--lines > \.asks__ch \{[^}]*line-height: 0/)
+    // and the Markdown's code blocks, in the context and recommendation
+    expect(mdCss).toMatch(/\.md pre \{[^}]*white-space: pre-wrap;\s*overflow-wrap: anywhere;/)
+    expect(mdCss).not.toMatch(/\.md pre \{[^}]*overflow(-x)?: (auto|scroll)/)
+  })
+
+  it.each(["context", "recommendation"] as const)("names long white space in a code block of the %s (#1692)", (key) => {
+    const flood = `ok\n\`\`\`a${" ".repeat(40)}b\n${"\n".repeat(200)}x${" ".repeat(500)}y${"\n\u00a0".repeat(9)}\nz`
+    const html = unfolded({ ...base, [key]: flood, decision: "rm -rf build" })
+    expect([...html.matchAll(/data-gap="([^"]*)"/g)].map((m) => m[1]))
+      .toEqual(["40 spaces", "200 blank lines", "500 spaces", "9 blank lines"])
+    // outside the characters held at no size there is no long run left
+    expect(html.replace(/<span class="asks__ch">[^<]*<\/span>/g, "")).not.toMatch(/ {9}|\n\n\n|\u00a0\n/)
+    expect(textOf(decisionBox(html))).toBe("rm -rf build")
+  })
+
+  it("names long white space in a fence line that stays as written (#1692)", () => {
+    const decision = `\`\`\`run${" ".repeat(90)}this\nls\n\`\`\``
+    const box = decisionBox(unfolded({ ...base, decision }))
+    expect(box).toContain('data-gap="90 spaces"')
+    expect(textOf(box)).toBe(`\`\`\`run${" ".repeat(90)}this\nls\n\`\`\``)
   })
 
   it("names only a language it knows above the box (#1691)", () => {

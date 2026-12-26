@@ -402,7 +402,8 @@ most 16 000 characters and its card at most 20 480 bytes: `ask_human` refuses a 
 **Code blocks in the full card** (#1692, `natsbus.card_block`; the v3 card too). In
 `context`, `recommendation` and `decision` the lines of a fenced block stay as written:
 indentation, repeated spaces, tabs and blank lines. A fence is what the console's Markdown
-takes for one (`fenceOf`): at most three spaces in, three or more backticks or tildes (no
+takes for one (`fenceOf`; both read the same examples in
+`tests/vectors/code-blocks.json`): at most three spaces in, three or more backticks or tildes (no
 backtick in a backtick fence's info string), closed by the same mark at least as long with
 nothing after it; a block never closed runs to the end. In a block a control or direction
 character is a space, one for one, but the tab stays, and every other space character

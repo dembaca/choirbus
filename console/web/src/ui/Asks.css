@@ -120,19 +120,6 @@
 .asks__t-comment { color: var(--done); }
 .asks__t-string { color: var(--state-waiting); }
 .asks__t-var { color: var(--task); }
-/* long white space in a box (#1692): its length drawn, the characters kept at no size */
-.asks__gap::before {
-  content: attr(data-gap);
-  margin: 0 2px;
-  padding: 0 6px;
-  border: 1px dashed var(--muted);
-  border-radius: var(--radius-sm);
-  color: var(--ink);
-  font: 600 11px/1.4 var(--mono);
-  white-space: nowrap;
-}
-.asks__gap--lines { display: block; }
-.asks__gap--lines > .asks__ch { display: block; line-height: 0; }
 /* a character that is not seen: its number drawn here, the character itself in a box of its own
    without size, where a direction character can turn nothing around */
 .asks__ch { display: inline-block; font-size: 0; }

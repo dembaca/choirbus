@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import random
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -46,6 +47,42 @@ def block(text: str, limit: int = 10**9) -> str:
 def test_what_the_full_card_keeps(given: str, want: str) -> None:
     assert block(given) == want
     assert block(want) == want
+
+
+# the same vectors as the console's test reads (console/web/src/ui/codeBlocks.test.tsx)
+VECTORS = json.loads((Path(__file__).parents[2] / "tests/vectors/code-blocks.json").read_text())
+
+
+def blocks_of(card: str) -> list[dict[str, object]]:
+    """The code blocks of a card as card_block finds them, without their fence lines."""
+    out: list[dict[str, object]] = []
+    fence, body = "", []
+    for line in card.split("\n"):
+        if fence and natsbus._closes_fence(line, fence):
+            out.append({"body": "\n".join(body), "closed": True})
+            fence = ""
+        elif fence:
+            body.append(line)
+        elif fence := natsbus._fence_of(line):
+            body = []
+    if fence:
+        out.append({"body": "\n".join(body), "closed": False})
+    return out
+
+
+@pytest.mark.parametrize("v", VECTORS["cards"], ids=lambda v: v["why"])
+def test_the_shared_card_vectors(v: dict[str, object]) -> None:
+    given, card = str(v["given"]), str(v["card"])
+    assert block(given) == card
+    assert block(card) == card
+    assert blocks_of(card) == v["blocks"]
+
+
+def test_the_shared_fence_vectors() -> None:
+    for line, marker in VECTORS["fences"]:
+        assert natsbus._fence_of(line) == marker, repr(line)
+    for opening, line, closes in VECTORS["closes"]:
+        assert natsbus._closes_fence(line, natsbus._fence_of(opening)) == closes, repr((opening, line))
 
 
 def test_it_is_idempotent_also_cut() -> None:
