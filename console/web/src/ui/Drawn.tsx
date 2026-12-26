@@ -65,14 +65,13 @@ export function pieces(text: string, style: Style = RAW): Piece[] {
   return out
 }
 
-const howMany = (texts: string[], counts: (ch: string) => boolean): number =>
-  texts.reduce((n, t) => n + [...t].filter((ch) => ch.codePointAt(0)! > 0x7f && counts(ch)).length, 0)
-
-/** How many characters of these texts are outside ASCII: what `RAW` marks. */
-export const outsideAscii = (...texts: string[]): number => howMany(texts, () => true)
-
-/** How many are from another character set: what `CALM` marks. */
-export const foreignIn = (...texts: string[]): number => howMany(texts, foreign)
+/** How many marks of each kind these texts are drawn with, counted from the pieces drawn, so that no number
+ * says other than its marks. */
+export function marksIn(texts: string[], style: Style): { far: number; code: number } {
+  const drawn = texts.flatMap((text) => pieces(text, style))
+  const count = (kind: Piece["kind"]) => drawn.filter((p) => p.kind === kind).length
+  return { far: count("far"), code: count("code") }
+}
 
 const hex = (ch: string): string => ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")
 

@@ -8,7 +8,7 @@
 // Only text nodes: nothing of a call is ever markup.
 import { Fragment, type ReactNode } from "react"
 import { commandOf, textsOf, write, type Call, type Value } from "../trust/promptCall"
-import { Calm, Drawn, foreignIn, outsideAscii } from "./Drawn"
+import { CALM, Calm, Drawn, marksIn, RAW } from "./Drawn"
 import type { Shown } from "./promptRecord"
 import "./promptDraw.css"
 
@@ -86,9 +86,16 @@ export function Says({ shown, raw = false }: { shown: Shown; raw?: boolean }) {
   )
 }
 
-function Count({ n, what }: { n: number; what: string }) {
-  if (n === 0) return null
-  return <p className="prompts__far small">{n} {n === 1 ? "character" : "characters"} {what}</p>
+const characters = (n: number): string => (n === 1 ? "character" : "characters")
+
+/** The marks of these texts, each kind with its number in its own colour: the visible characters that are
+ * marked, and those shown by their number. `raw`: as `Drawn` draws them, else as `Calm` does. */
+function Counts({ texts, raw = false }: { texts: string[]; raw?: boolean }) {
+  const { far, code } = marksIn(texts, raw ? RAW : CALM)
+  return (<>
+    {far > 0 && <p className="prompts__far small">{far} {characters(far)} {raw ? "outside ASCII" : "from another character set"}</p>}
+    {code > 0 && <p className="prompts__hidden small">{code} hidden {characters(code)}</p>}
+  </>)
 }
 
 /** The call and the description, each mark of them counted below (`counted`). */
@@ -96,7 +103,7 @@ export function Parsed({ shown, call, counted }: { shown: Shown; call: Call; cou
   return (<>
     <CallView tool={shown.tool} call={call} />
     <Says shown={shown} />
-    {counted && <Count n={foreignIn(...textsOf(call), shown.description)} what="from another character set" />}
+    {counted && <Counts texts={[...textsOf(call), shown.description]} />}
   </>)
 }
 
@@ -109,7 +116,7 @@ export function Unparsed({ shown, counted }: { shown: Shown; counted: boolean })
   return (<>
     <CallText raw={shown.raw} />
     <Says shown={shown} raw />
-    {counted && <Count n={outsideAscii(shown.raw, shown.description)} what="outside ASCII" />}
+    {counted && <Counts texts={[shown.raw, shown.description]} raw />}
   </>)
 }
 
@@ -120,7 +127,7 @@ export function RawFold({ shown, onToggle }: { shown: Shown; onToggle?: () => vo
       <summary>Raw</summary>
       <CallText raw={shown.raw} />
       {shown.description !== "" && <pre className="prompts__text" aria-label="Description"><Drawn text={shown.description} /></pre>}
-      <Count n={outsideAscii(shown.raw, shown.description)} what="outside ASCII" />
+      <Counts texts={[shown.raw, shown.description]} raw />
     </details>
   )
 }

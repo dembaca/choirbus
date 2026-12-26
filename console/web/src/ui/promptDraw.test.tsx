@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest"
 import { sourceText } from "../sourceText"
 import { all, dom, elements, has, readText, textOf, type El } from "../testDom"
 import { drawable, parseCall, write, type Call, type Value } from "../trust/promptCall"
-import { CallLine, CallNote, CallView, NOTE, NOTE_HASH, NOTE_SHORT, RawFold, Says } from "./promptDraw"
+import { CallLine, CallNote, CallView, NOTE, NOTE_HASH, NOTE_SHORT, Parsed, RawFold, Says, Unparsed } from "./promptDraw"
 import type { Shown } from "./promptRecord"
 
 // RT-6.43 step 15, ADR-022's amendment of 2026-12-23, point 11, as added to on 2026-12-26 (#1680): every name and
@@ -138,6 +138,31 @@ describe("RT-6.43 what is marked", () => {
     expect(html).toMatch(/^<details class="prompts__raw"><summary>Raw<\/summary>/)
     expect(all(dom(html), "prompts__far").map(textOf)).toEqual(["3 characters outside ASCII"])
     expect(all(dom(html), "bdo").map(readText)).toEqual(['{"command":"mkdir prüfung-аblage"}', "für"])
+  })
+
+  const counts = (html: string): string[] =>
+    ["prompts__far", "prompts__hidden"].flatMap((name) => all(dom(html), name).map(textOf))
+  const parsed = (raw: string, description = "") => renderToStaticMarkup(
+    <Parsed shown={shown("x", raw, description)} call={callOf(raw)!} counted />)
+
+  it("visible and hidden characters have a number each, and it is the number of their marks", () => {
+    const text = '{"a":"für p\u0430y\u200bpal \u202eoc\u202c","b":["\u0430"]}'
+    const drawings: [string, string[]][] = [
+      [parsed(text, "e\u0301"), ["2 characters from another character set", "4 hidden characters"]],
+      [renderToStaticMarkup(<RawFold shown={shown("x", text, "e\u0301")} />), ["3 characters outside ASCII", "4 hidden characters"]],
+      [renderToStaticMarkup(<Unparsed shown={shown("x", text, "e\u0301")} counted />), ["3 characters outside ASCII", "4 hidden characters"]],
+    ]
+    for (const [html, said] of drawings) {
+      expect(counts(html)).toEqual(said)
+      expect(["drawn__far", "drawn__code"].map((name) => all(dom(html), name).length)).toEqual(said.map((s) => parseInt(s, 10)))
+    }
+  })
+
+  it("one kind alone is one line, and a control character of ASCII is a hidden one", () => {
+    expect(counts(parsed('{"a":"x\\u001by"}'))).toEqual(["1 hidden character"])
+    expect(counts(parsed('{"a":"x"}', "one\ntwo\u007f"))).toEqual(["2 hidden characters"])
+    expect(counts(parsed('{"a":"\u0430"}'))).toEqual(["1 character from another character set"])
+    expect(counts(parsed('{"a":"für  12 spaces' + " ".repeat(12) + 'x"}'))).toEqual([])
   })
 })
 

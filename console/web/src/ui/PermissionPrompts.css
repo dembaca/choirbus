@@ -35,7 +35,7 @@
 .prompts__name-of { color: var(--muted); }
 .prompts__more { padding: 0 14px 10px; }
 .prompts__more p { margin: 0 0 2px; overflow-wrap: anywhere; }
-.prompts__more .prompts__far { margin-top: 8px; }
+.prompts__more :is(.prompts__far, .prompts__hidden) { margin-top: 8px; }
 @container (max-width: 560px) {
   .prompts__head { padding-right: 0; }
   .prompts__title { flex-basis: 100%; }   /* so the age stands beside the chip alone */
@@ -64,7 +64,9 @@
 
 .prompts__answer { margin-top: 12px; }
 .prompts__answer p { margin: 4px 0; }
-.prompts__far { margin: 8px 0 0; color: var(--ask-text); }
+.prompts__far, .prompts__hidden { margin: 8px 0 0; }
+.prompts__far { color: var(--ask-text); }
+.prompts__hidden { color: var(--danger); }
 .asks__item--focus .prompts__far { color: var(--ink); }   /* on that row's ground the other is too pale */
 .prompts__refused { color: var(--danger); }
 .prompts__buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }

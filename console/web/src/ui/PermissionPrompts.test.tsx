@@ -111,8 +111,8 @@ describe("RT-6.43 the whole prompt on the page", () => {
   })
 
   it("counts the marked characters only where there is an Allow", () => {
-    const html = render([row({ call: '{"command":"\u0430"}', allow: "terminal", answerable: false })])
-    expect(html).not.toContain("another character set")
+    const html = render([row({ call: '{"command":"\u0430\u200b"}', allow: "terminal", answerable: false })])
+    expect(html.slice(0, html.indexOf("<summary>Raw"))).not.toMatch(/another character set|hidden character/)
     expect(html).toContain("drawn__far")
   })
 
