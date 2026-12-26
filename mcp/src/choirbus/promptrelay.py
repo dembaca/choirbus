@@ -495,6 +495,9 @@ async def _close_answered(client: ChatPort, taken: dict[str, permission.Pending]
         if pending.crowded_out:
             reason, line = "too many that may wait", "Closed here, more recent ones are open. If it still waits, answer in the terminal"
             outcome = permission.LAPSED  # nobody has answered it that this host knows of
+        elif step == "closed at next prompt":  # perhaps after an interrupted turn: nobody answered
+            reason, line = "the person sent the next prompt", "Closed with your next prompt"
+            outcome = permission.LAPSED
         permission.note(step, rid, pending.tool, reason)
         if (port := compose.nats_port_of(client)) is not None:
             await _closing_line(port, rid, pending, f"{a2a.symbol(Mark.DESKTOP)} {line} · "

@@ -26,9 +26,10 @@ async def test_the_next_prompt_closes_what_the_turn_before_left(turns: Turns) ->
     host = turns.host
     await turns.asked()
     await turns.person_prompts()
-    assert not host.is_open() and host.bridge.told() == [(True, "terminal")]
-    assert "Answered in the terminal" in host.bridge.notes[0]["text"]
-    assert ("closed at next prompt", "answered in the terminal") in host.log
+    assert not host.is_open() and host.bridge.told() == [(True, "lapsed")]
+    text = host.bridge.notes[0]["text"]
+    assert "Closed with your next prompt" in text and "Answered in the terminal" not in text
+    assert ("closed at next prompt", "the person sent the next prompt") in host.log
     assert host.claude == []  # nothing goes to Claude Code: nothing allowed, no dialog touched
 
 
