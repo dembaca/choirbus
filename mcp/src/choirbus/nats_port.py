@@ -786,6 +786,15 @@ def _json_list(value: object) -> list[Any] | None:
     return got if isinstance(got, list) else None
 
 
+def _ask_question(raw: Mapping[str, Any]) -> str:
+    """RT-6.11 step 1: an ask's question stands in its card, its text is the mention alone; "" for no
+    ask, and for a person's post, which is no ask of ours."""
+    from .mmjson import ask_title  # as with_links: mmjson is the Mattermost adapter's
+
+    ask = a2a.kind_of(raw) == a2a.ASK and not is_person(str(raw.get("user_id") or ""))
+    return ask_title(raw) if ask else ""
+
+
 def read_props(wire: Mapping[str, natsbus.Prop], prefix: str, asks: bool = False) -> dict[str, Any]:
     """The inverse: props as a Mattermost post carries them, the note under `a2a`; with `asks`
     (plan B piece 6 on in the post's home), on a post of kind ask, its card and alternatives
@@ -3481,6 +3490,8 @@ class NatsPort:
             intent=a2a.intent_of(raw), to=a2a.ALL if a2a.to_all(raw) else "",
             pr=a2a.pr_of(raw), branch=a2a.branch_of(raw), crowned=False,
             props=MappingProxyType(props), raw=MappingProxyType(raw),
+            # RT-6.11 step 1: an ask's question stands in its card, the text is the mention alone
+            title=_ask_question(raw),
             # Plan B piece 8 (RT-6.23, #411): the files the sender names, which the bridge attaches
             # to its copy. Their channel is kept, so get_file takes the bridge's download; the
             # bridge checks there that the file is in that channel. A DM carries none.
@@ -6019,22 +6030,47 @@ class NatsPort:
         its own or where _renews_everywhere says a renewal would not keep its place on every host."""
         if mine is None:
             return 0.0
-        return mine[1] if self._renews_everywhere(bus, home, mine[1]) else 0.0
+        if self._renews_everywhere(bus, home, mine[1]):
+            return mine[1]
+        if held := self._held_back_by(bus, home):
+            log.warning("crown over NATS: the renewal goes out as a plain claim, held back by %s (RT-6.38 step 1)",
+                        ", ".join(f"{agent} (version {version})" for agent, version in held))
+        return 0.0
+
+    def renewal_held_by(self, home: str) -> list[tuple[str, str]]:
+        """_held_back_by as the bus says it now, for bus_info; [] while that cannot be read."""
+        bus = self._bus
+        return self._held_back_by(bus, home) if self._members_read(bus, home) else []
+
+    def _members_read(self, bus: BusLike | None, home: str) -> bool:
+        """Whether the bus's claims, memberships and cards of `home` can be read now."""
+        if bus is None or self._fatal is not None:
+            return False
+        if not bus.connected or not bus.synced:
+            return False
+        return home in self._homes
 
     @staticmethod
-    def _renews_everywhere(bus: Any, home: str, place: float) -> bool:
-        """Whether a renewal that keeps its place may go out (RT-6.38 step 1): the claim is no
-        older than natsbus.RENEW_SINCE_MAX_SEC (past that it renews as a plain claim, the rule of
-        every host), and every agent with a claim or a membership in the home (the stream keeps
-        both 24 h, so one whose presence lapsed a minute ago still counts) runs 0.131.0 or newer;
-        a host before it reads the renewal as a plain claim, and the two orders would differ."""
-        if bus.server_now - place > natsbus.RENEW_SINCE_MAX_SEC:
-            return False
+    def _held_back_by(bus: Any, home: str) -> list[tuple[str, str]]:
+        """(agent, the version its card states or "none") of each agent because of which a renewal of
+        `home`'s crown goes out plain: every one with a claim or a membership in the home (the stream
+        keeps both 24 h, so one whose presence lapsed a minute ago still counts) that does not show
+        0.131.0 or newer."""
+        held = []
         for agent in sorted(set(bus.claim_info(home)) | set(bus.member_names(home))):  # held 24 h, not 90 s
             version = release.from_status(bus.card_of(agent).release or "").get("version", "")
             if release._key(version) < RENEW_KEEPS_PLACE:
-                return False
-        return True
+                held.append((agent, version or "none"))
+        return held
+
+    def _renews_everywhere(self, bus: Any, home: str, place: float) -> bool:
+        """Whether a renewal that keeps its place may go out (RT-6.38 step 1): the claim is no
+        older than natsbus.RENEW_SINCE_MAX_SEC (past that it renews as a plain claim, the rule of
+        every host), and no agent holds it back (_held_back_by): a host before 0.131.0 reads the
+        renewal as a plain claim, and the two orders would differ."""
+        if bus.server_now - place > natsbus.RENEW_SINCE_MAX_SEC:
+            return False
+        return not self._held_back_by(bus, home)
 
     async def claim(self, home: str, take: bool = False, to: str = "", renew: bool = False) -> None:
         """Claim the crown of `home` (again): the claim moves behind every other; take marks a
