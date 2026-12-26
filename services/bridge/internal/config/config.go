@@ -33,6 +33,7 @@ type Config struct {
 	KVBucket      string   // CB_BRIDGE_KV_BUCKET, default BUS_BRIDGE
 	SeenBucket    string   // CB_BRIDGE_SEEN_BUCKET, default BUS_BRIDGE_SEEN: the keys of people's events carried (RT-6.42)
 	Listen        string   // CB_BRIDGE_LISTEN_ADDR, /healthz
+	MetricsListen string   // CB_BRIDGE_METRICS_LISTEN_ADDR, /metrics (ADR-044); "" = off
 	NATSStream    string   // CB_BRIDGE_STREAM, default BUS
 	BusPrefix     string   // CB_BRIDGE_BUS_PREFIX, the bus's subject prefix, default bus
 	ReqPrefix     string   // CB_BRIDGE_REQ_PREFIX, the request subjects' prefix, default req
@@ -141,6 +142,7 @@ func Load(env *Env) (Config, error) {
 		KVBucket:      strings.TrimSpace(get("CB_BRIDGE_KV_BUCKET", "BRIDGE_KV_BUCKET")),
 		SeenBucket:    strings.TrimSpace(get("CB_BRIDGE_SEEN_BUCKET", "BRIDGE_SEEN_BUCKET")),
 		Listen:        strings.TrimSpace(get("CB_BRIDGE_LISTEN_ADDR", "BRIDGE_LISTEN_ADDR")),
+		MetricsListen: strings.TrimSpace(get("CB_BRIDGE_METRICS_LISTEN_ADDR", "")), // new in 0.133.0: no old spelling
 		NATSStream:    strings.TrimSpace(get("CB_BRIDGE_STREAM", "BRIDGE_STREAM")),
 		BusPrefix:     strings.TrimSpace(get("CB_BRIDGE_BUS_PREFIX", "BRIDGE_BUS_PREFIX")),
 		ReqPrefix:     strings.TrimSpace(get("CB_BRIDGE_REQ_PREFIX", "BRIDGE_REQ_PREFIX")),

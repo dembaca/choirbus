@@ -385,6 +385,17 @@ async def test_a_bye_posted_by_this_process_still_ends_the_window(bus):
     assert (await woken(bus))["reason"] == "dm"
 
 
+async def test_a_session_that_left_is_not_back_by_an_earlier_process_bye(bus):
+    """RT-6.59 (#1608): after `/choirbus:leave` with an earlier process's BYE as the latest post, nothing says `back`
+    and the turn end opens no listen window: no listener would be woken by anything."""
+    from choirbus import lease
+
+    left_by_an_earlier_process()
+    lease.set_left(True)
+    assert "back" not in (await bus.http.get("/v1/last-post")).json()
+    assert "listen_until" not in (await bus.http.get("/v1/turn-end?signoff_asked=1")).json()
+
+
 @pytest.mark.parametrize("last", ["the BYE of the leave", "an earlier process's BYE", "no BYE"])
 async def test_after_a_leave_nothing_wakes_until_the_join(bus, monkeypatch, last):
     """RT-6.59 steps 3 and 4: whatever the agent's latest post is, a session that left is woken by nothing;

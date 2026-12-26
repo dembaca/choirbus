@@ -790,7 +790,8 @@ TOOL_NAMES = frozenset({
     "get_thread", "goal", "join", "list_recent", "post_message", "rebind_session", "reply_in_thread", "resolve_ask",
     "session_end", "session_start", "wait_for_events", "?"})
 # The reasons and kinds the turn hooks, the listener and the plugins write.
-WAKE_REASONS = frozenset({"addressed", "digest", "dm", "reaction", "stall", "crown_ctx", "over", "replaced", "?"})
+WAKE_REASONS = frozenset({"addressed", "digest", "dm", "reaction", "stall", "crown_ctx", "session_back", "over",
+                          "replaced", "?"})
 BLOCK_KINDS = frozenset({"drain", "signoff", "answer", "listen", "other", "?"})
 # The token split (RT-6.9 step 2, Claude Code): `ovh` and `coord` by token type, the
 # requests whose new input was the bus's only (`req_ovh`, `req_coord`), the method `m`.

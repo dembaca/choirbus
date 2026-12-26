@@ -21,7 +21,7 @@ from choirbus import stats
 from choirbus.natsbus import (OpenAsk, PresenceCard, agent_name,
                                              encode_ask_record, encode_presence)
 
-from console_server import config, telemetry
+from console_server import config, pin, telemetry
 from console_server.build import Build
 from console_server.app import Console
 from console_server.nats_read import View
@@ -46,8 +46,11 @@ CONSOLE_FAMILIES = ("choirbus_console_build_info",
                     "choirbus_console_credential_renewals_total",
                     "choirbus_console_credential_renewal_failures_total",
                     "choirbus_console_stats_lines_refused_total",
-                    "choirbus_console_fleet_records_refused_total")
+                    "choirbus_console_fleet_records_refused_total",
+                    "choirbus_console_ready",
+                    "choirbus_console_release_pin_verified")
 AGENT_FAMILIES = ("choirbus_bus_agents", "choirbus_bus_asks_open",
+                  "choirbus_bus_asks_oldest_age_seconds",
                   "choirbus_bus_tokens_eq")
 
 # a STATS line with the token split of method 1 (RT-6.9 step 2), as the
@@ -221,6 +224,7 @@ def test_the_agent_numbers_are_the_own_reading_and_no_name_is_a_label() -> None:
     assert families == set(CONSOLE_FAMILIES) | set(AGENT_FAMILIES)
     assert A not in text and "agent-b" not in text
     assert series["choirbus_bus_asks_open"] == 1.0
+    assert series["choirbus_bus_asks_oldest_age_seconds"] == 30.0
     # A's ask is open: it waits on a human (Fleet.state_of)
     assert series['choirbus_bus_agents{state="waiting",harness="opencode"}'] == 1.0
     assert series['choirbus_bus_agents{state="away",harness="other"}'] == 1.0
@@ -288,3 +292,68 @@ def test_build_info_series() -> None:
     assert series['choirbus_console_build_info{version="0.102.0",revision="abc1234"}'] == 1.0
     assert [k for k in series if k.startswith("choirbus_console_build_info")] == [
         'choirbus_console_build_info{version="0.102.0",revision="abc1234"}']
+
+
+async def test_ready_is_the_check_behind_healthz(console: Console,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-044: choirbus_console_ready says what /healthz answers."""
+    async def ready_and_health() -> tuple[float, int]:
+        _status, _headers, body = await get(console, "/metrics")
+        status, _headers, _body = await get(console, "/healthz")
+        return page(body.decode())[1]["choirbus_console_ready"], status
+
+    assert await ready_and_health() == (1.0, 200)
+
+    async def unreachable() -> bool:
+        return False
+    monkeypatch.setattr(console, "settings", config.Settings(
+        public_url="http://127.0.0.1:8747", login_off=True, nats_url="nats://127.0.0.1:1"))
+    monkeypatch.setattr(console, "_nats_reachable", unreachable)
+    assert await ready_and_health() == (0.0, 503)
+
+
+@pytest.mark.parametrize(("status", "value"), [
+    (pin.VERIFIED, 1.0), (pin.BAD_SIGNATURE, 0.0), (pin.UNKNOWN_SIGNER, 0.0), (pin.NO_PIN, None)])
+def test_the_pin_gauge_is_absent_without_a_pin(status: str, value: float | None) -> None:
+    """ADR-044: 1 verified, 0 a pin that does not verify, no series without one."""
+    tel = telemetry.Telemetry()
+    tel.pin = pin.Pin(status)
+    _families, series = page(telemetry.render(tel, 0, 0, [], View("presence", "stats")))
+    assert series.get("choirbus_console_release_pin_verified") == value
+
+
+def test_the_console_hands_its_own_pin_to_the_page() -> None:
+    console = Console(SETTINGS)
+    assert console.telemetry.pin is console.pin
+
+
+def test_no_open_ask_leaves_the_age_out() -> None:
+    view = View("presence", "stats")
+    view.reader = SimpleNamespace(state="reading", anchor=None)
+    _families, series = page(telemetry.render(telemetry.Telemetry(), 0, 0, [], view))
+    assert series["choirbus_bus_asks_open"] == 0.0
+    assert "choirbus_bus_asks_oldest_age_seconds" not in series
+
+
+def _asking(*asks: tuple[int, bool]) -> View:
+    """A live reading of A's ask record, each ask as (age in seconds, answered)."""
+    view = View("presence", "stats")
+    view.reader = SimpleNamespace(state="reading", anchor=None)
+    record = encode_ask_record([OpenAsk(chr(ord("m") + i) * 26, "approval", "dion", "?",
+                                        int(NOW) - age, answered)
+                                for i, (age, answered) in enumerate(asks)], int(NOW))
+    assert view.fleet.on_delivery(f"presence.ask.dev.{A}", record,
+                                  ack("PRESENCE", "c", 1, NOW), "PRESENCE", "c")
+    return view
+
+
+@pytest.mark.parametrize(("asks", "age"), [
+    (((30, False), (600, True)), 30.0),
+    (((30, False), (90000, True)), 30.0),     # answered, though /v1/asks says "expired"
+    (((30, False), (90000, False)), 90000.0),
+    (((600, True),), None)])
+def test_the_oldest_age_counts_unanswered_asks_alone(
+        asks: tuple[tuple[int, bool], ...], age: float | None) -> None:
+    _families, series = page(telemetry.render(telemetry.Telemetry(), 0, 0, [], _asking(*asks)))
+    assert series.get("choirbus_bus_asks_oldest_age_seconds") == age
+    assert series["choirbus_bus_asks_open"] == len(asks)

@@ -235,6 +235,7 @@ class Console:
         # answer built once, and the endpoint's own rate bound
         self.pin = pin.load(settings.pin_tag, settings.pin_commit,
                             settings.pin_tag_file, settings.release_signers_file)
+        self.telemetry.pin = self.pin
         self._served = served.body(settings, self.pin)
         # Claude Code's marketplace from the same pin object, so the two cannot
         # differ, under the same rate bound (ADR-015, the addition of 2026-12-06)
@@ -375,6 +376,7 @@ class Console:
             return httpd.Response(status=401, body=b"unauthorized",
                                   content_type="text/plain")
         self.telemetry.note(telemetry.route_bucket(path), "GET", 200)
+        self.telemetry.ready = await self._ready()
         return httpd.Response(status=200,
                               body=telemetry.render(
                                   self.telemetry, self.sessions.count(),
@@ -725,7 +727,7 @@ class Console:
     async def _outsider_access(self, headers: dict[str, str], view: View,
                                req: trustsend.Request) -> str | httpd.Response:
         """A person outside the operators group sends never over a reader (a member's reads only,
-        ADR-035): their send is one connection of its own
+        ADR-035): their sends go over the send-only connection
         with the login's access token (RT-6.52 step 10a: how such a person pins their own key), and
         only for a home the login service lists for them. The access token, or the refusal: 403 `refused` for a home not listed (no connection
         is made, so the login service is not asked to refuse, and charge, the console's address), 503
@@ -755,8 +757,8 @@ class Console:
         over (the carrier right ended with it: a fresh login settles that), within it 403
         `refused` (no right in that home: a login would not help); no connection or a refusal that
         cannot be told apart 503. A person outside the operators group never sends over a reader: their send
-        is one connection of its own with the login's access token (the login service's send-only
-        credential, `SendOnly.send`), under the anchor the login service's `GET /v1/homes` answered;
+        goes over the send-only connection of the login's access token (the login service's send-only
+        credential, `SendOnly.send`, one connection for the homes of a signature), under the anchor the login service's `GET /v1/homes` answered;
         none known is 503. One INFO line names home and anchor; never the envelope."""
         if not self._same_origin(headers):
             return self._trust_refused("cross_site", 403)
@@ -1313,7 +1315,7 @@ class Console:
             # connection is that session's, renewed and retried on its own.
             # The pin's state is named, never the reason's detail (RT-6.48);
             # a pin that does not verify makes the console no less ready
-            if self.settings.nats_url and not await self._nats_reachable():
+            if not await self._ready():
                 return httpd.Response.text("the NATS server does not answer\n"
                                            + self._health(), 503)
             return httpd.Response.text("ok\n" + self._health())
@@ -1418,6 +1420,7 @@ class Console:
                 return refused
             readers = [v.reader for v in self.sessions.views()
                        if v.reader is not None]
+            self.telemetry.ready = await self._ready()
             return httpd.Response(status=200,
                                   body=telemetry.render(
                                       self.telemetry, self.sessions.count(),
@@ -1779,7 +1782,7 @@ class Console:
         outside the operators group gets a member's reader (``member``, ADR-035): it names
         MEMBER_READ_KIND and reads what the login service cut to their sphere, the fleet
         listing only the agents whose presence came; and a `SendOnly` key: the objects of
-        their own key go over the send-only credential, one connection a send (RT-6.52
+        their own key go over the send-only credential, one connection a signature (RT-6.52
         step 10a), with the anchor and homes from the login service's `GET /v1/homes` as
         before. A login service before 0.125.0 issues the member's reader the send-only
         credential, with no own record: the reader ends its reading when no record came
@@ -1796,7 +1799,7 @@ class Console:
 
         view.keys = auth.Keys(tokens, renew)
         if s.nats_url and not in_group:
-            view.sender = SendOnly(s)       # the send-only credential: one key, one connection a send
+            view.sender = SendOnly(s)       # the send-only credential: one key, one connection a signature
         if s.nats_url:
             view.fleet.presence_only = not in_group
             view.fleet.member_anchor = None if in_group else view.anchor
@@ -1831,6 +1834,10 @@ class Console:
         if not in_group and operator.operator:
             raise auth.Refused("the refreshed token is in the operators group now; log in again")
         return tokens
+
+    async def _ready(self) -> bool:
+        """The check behind the readiness path: the NATS server answers, where one is set."""
+        return not self.settings.nats_url or await self._nats_reachable()
 
     async def _nats_reachable(self) -> bool:
         now = time.monotonic()
