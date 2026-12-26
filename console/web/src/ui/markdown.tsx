@@ -159,13 +159,16 @@ function parseOne(lines: string[], i: number, depth: number, out: Block[]): numb
   return parsePara(lines, i, depth, out)
 }
 
-/** The blank lines from line i on: nothing, unless they hold characters that would take
- * room, which are then kept and named. */
+/** A character other than a space, a tab or a line end. */
+const WRITTEN = /[^ \t\r\n]/
+
+/** The blank lines from line i on: nothing, unless they hold such a character, which is then
+ * kept, and named where it is one of a long run (running). */
 function parseBlank(lines: string[], i: number, out: Block[]): number {
   let j = i + 1
   while (j < lines.length && isBlank(lines[j])) j++
   const text = `${lines.slice(i, j).join("\n")}\n`
-  if (typeof running(text) !== "string") out.push({ t: "blank", text })
+  if (WRITTEN.test(text)) out.push({ t: "blank", text })
   return j
 }
 
@@ -387,7 +390,7 @@ function continueItem(lines: string[], j: number, head: Marker, col: number, ite
     let k = j
     while (k < lines.length && isBlank(lines[k])) k++
     if (k === lines.length || !staysInList(lines[k], head, inner)) return j
-    for (; j < k; j++) item.push(lines[j].trim() === "" ? "" : lines[j])
+    for (; j < k; j++) item.push(WRITTEN.test(lines[j]) ? lines[j] : "")
     return k
   }
   const ind = indentOf(line)
