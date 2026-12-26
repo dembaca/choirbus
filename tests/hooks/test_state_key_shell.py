@@ -79,6 +79,19 @@ def test_the_key_is_the_name_the_endpoint_file_names(tmp_path):
     assert '"k":"wake"' in (tmp_path / "s" / "choirbus" / f"stats-{NATS25}.jsonl").read_text()
 
 
+def test_old_corral_hooks_endpoint_keeps_counters_and_channel_local(tmp_path):
+    """RT-6.18 step 15 (#1527): with CB_BUS_MCP_ENDPOINT set and no server answering, the
+    counter is written to the state file and the channel check is read from its file."""
+    env = _key_env(tmp_path, f"CB_BUS_ENDPOINT=http://127.0.0.1:1\nCB_BUS_KEY=k\nCB_BUS_PID={os.getpid()}\n"
+                             f"CB_STATE_KEY={NATS25}\n", CB_BUS_MCP_ENDPOINT="http://127.0.0.1:1")
+    state = tmp_path / "s" / "choirbus"
+    assert _lib("cb_stat wake reason=digest", env).returncode == 0
+    assert '"k":"wake"' in (state / f"stats-{NATS25}.jsonl").read_text()
+    assert _lib("cb_channel_push", env).returncode == 1
+    (state / f"channel-{NATS25}.env").write_text("")
+    assert _lib("cb_channel_push", env).returncode == 0
+
+
 @pytest.mark.parametrize("pid", ["999999", "", "x"])
 def test_a_dead_servers_endpoint_file_names_no_key(tmp_path, pid):
     """RT-6.2 step 9: an endpoint file whose server is gone (CB_BUS_PID no such process, or
