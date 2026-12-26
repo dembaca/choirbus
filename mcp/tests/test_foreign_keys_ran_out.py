@@ -22,7 +22,8 @@ def _ahead(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     """The host's wall clock for the key list, the pins and the setting, set ahead by hand: a record's `exp` passes
     when the test says so, not when a slow machine happens to get there first."""
     ahead = [0.0]
-    wall = SimpleNamespace(time=lambda: time.time() + ahead[0], monotonic=time.monotonic, sleep=time.sleep)
+    wall = SimpleNamespace(time=lambda: time.time() + ahead[0], monotonic=time.monotonic, sleep=time.sleep,
+                           gmtime=time.gmtime, strftime=time.strftime)  # ownerkeys dates its reports (#1674)
     for module in (ownerkeys, trust, foreignrecord):
         monkeypatch.setattr(module, "time", wall)
     return ahead
