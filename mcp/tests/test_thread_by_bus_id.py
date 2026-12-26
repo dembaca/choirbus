@@ -20,12 +20,13 @@ from test_planb_piece5b import (
     Refused,
     _account,
     _now,
+    _own_bot,
     _post,
     _result,
     _setup,
 )
 
-from choirbus import nats_port, server
+from choirbus import nats_port, natsbus, server
 from choirbus.model import BusNotFound, Post
 from choirbus.nats_port import NatsPort
 
@@ -194,5 +195,53 @@ async def test_a_persons_root_the_history_does_not_give_is_refused_with_its_reas
         async with Bridge(rig, lambda _p: "the bridge could not read that thread"):
             with pytest.raises(BusNotFound, match="the thread's root is a person's post"):
                 await port.shown_thread("n1:home:6")
+    finally:
+        await port.stop()
+
+
+OTHER_BOT = "o" * 26  # a Mattermost bot account that is not the bridge's
+
+
+async def _open_ask_thread(rig: Rig, port: NatsPort, monkeypatch: pytest.MonkeyPatch,
+                           author: str) -> None:
+    """A person's reply to a root that names the open ask n1:home:5 the memory lost (a restart),
+    the root posted by `author`, read by the bus id of the ask's reply n1:home:6."""
+    await _own_bot(rig, port, monkeypatch)
+    port.ask_source = lambda: [natsbus.OpenAsk(mm="n1:home:5", kind="approval", human="alice",
+                                               title="t", asked=0)]
+    rows = _thread(port, _now() * 1000)
+    rows[0]["user_id"] = author
+    async with Bridge(rig, lambda _p: _result(rows, thread=ROOT_MM)):
+        got = await port.shown_thread("n1:home:6")
+    # shown alike either way: the root under its bus id, the person's reply in its thread
+    assert [p.id for p in got.posts] == ["n1:home:5", P2, "n1:home:6"]
+    assert got.posts[1].root_id == "n1:home:5"
+
+
+async def test_a_reply_to_a_forged_copy_is_shown_but_not_kept_in_the_asks_thread(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The review of #1634: a bot that is not the bridge's posts a root with an open ask's
+    `nats_id`. Its bus id is only shown (`_shown_copies`); a person's reply to it is not hung on
+    the ask in the memory (`_person_replies`), so a later `thread()` of the ask holds no such reply
+    (`_history_copies` alone vets a copy, RT-6.42 step 11)."""
+    port, _inner = await _setup(rig, monkeypatch)
+    _pieces(port, monkeypatch, 6, 7, 13)
+    try:
+        await _open_ask_thread(rig, port, monkeypatch, OTHER_BOT)
+        assert [p.id for p in port._person_replies.values() if p.root_id == "n1:home:5"] == []
+        assert port._memory_thread(HOME, "n1:home:5") == []
+    finally:
+        await port.stop()
+
+
+async def test_a_reply_to_the_bridges_copy_of_an_open_ask_is_kept_in_its_thread(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same thread with the root copied under the session's own bot (the bridge's copy of
+    its open ask, RT-6.11 step 7): the person's reply is kept under the ask's bus id."""
+    port, _inner = await _setup(rig, monkeypatch)
+    _pieces(port, monkeypatch, 6, 7, 13)
+    try:
+        await _open_ask_thread(rig, port, monkeypatch, BOT)
+        assert [p.id for p in port._person_replies.values() if p.root_id == "n1:home:5"] == [P2]
     finally:
         await port.stop()
