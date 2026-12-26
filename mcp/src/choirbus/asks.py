@@ -350,10 +350,10 @@ def typed_of(blob: str) -> dict[str, str]:
 def go_no_go(uid: str, post_id: str) -> bool:
     """Whether an ask's stored answers are exactly go and no-go, so that its second answer (👎) is a
     plain refusal (ADR-021 point 4); an ask with other alternatives is not."""
-    return _go_no_go(answers_of(uid, post_id))
+    return go_no_go_of(answers_of(uid, post_id))
 
 
-def _go_no_go(answers: list[str]) -> bool:
+def go_no_go_of(answers: list[str]) -> bool:
     return [a.strip().lower() for a in answers] == ["go", "no-go"]
 
 
@@ -377,6 +377,18 @@ def card_of(blob: str) -> dict[str, str]:
 def card(uid: str, post_id: str) -> dict[str, str]:
     """The card parts an ask was posted with (CARD_PARTS), all '' when none are kept."""
     return card_of(_all_cards(uid).get(post_id, ""))
+
+
+def signed_decision(uid: str, post_id: str) -> str:
+    """The decision of this bot's own ask as its full card carries it, and so as an approval
+    signs it (natsbus.card_block, #1692): what the agent reads and runs, never the post's form.
+    '' when the file does not keep the ask's whole wording."""
+    blob = _all_cards(uid).get(post_id, "")
+    if not (card_full(blob) or post_id in _whole):
+        return ""
+    from . import natsbus  # late: a hook reads this module without the NATS client
+
+    return natsbus.card_block(card_of(blob)["decision"], natsbus._UNBOUNDED) or ""
 
 
 def questions(uid: str) -> dict[str, str]:
@@ -619,6 +631,15 @@ def wants_signature(uid: str, post_id: str, *, thread: bool = False) -> bool:
     return trust.pinned() or sent_pinned(uid, post_id, thread=thread)
 
 
+def approval_or_gone(uid: str, post_id: str) -> bool:
+    """approval_open, also for an ask this session holds no longer (#1596): the file keeps the
+    kind and the card (its class) of the newest TITLES asks past resolve. One it says nothing
+    about is taken for an approval."""
+    if not _approval(post_id, kinds(uid), _all_cards(uid)):
+        return False
+    return post_id not in _read_all(uid)[0] or approval_open(uid, post_id)
+
+
 def sent_pinned(uid: str, post_id: str, *, thread: bool = False) -> bool:
     """Whether the open ask `post_id`, or, with thread, one in the thread with that root, went out while
     the host pinned keys (#1397): an unsigned yes to it approves nothing, whatever the host pins now."""
@@ -647,7 +668,7 @@ def held_asks(uid: str) -> dict[str, bool]:
 
 
 def _plain_no(answers: list[str]) -> bool:
-    return not answers or _go_no_go(answers)
+    return not answers or go_no_go_of(answers)
 
 
 def _approval(pid: str, ks: dict[str, str], cards: dict[str, str]) -> bool:

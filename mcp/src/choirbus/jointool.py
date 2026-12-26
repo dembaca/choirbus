@@ -26,6 +26,7 @@ import os
 import re
 import secrets
 import sys
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -52,6 +53,11 @@ NOT_SIGNED = "not signed in ({why}); the device login stays the way: /choirbus:j
 JOINED = "signed in as {user}; the session joins the bus"
 GONE = ("the sign-in dialog's outcome is no longer known; "
         "/choirbus:join shows the login's state to the person")
+STILL_WAITING = ("no sign-in came back from the browser yet; the bus waits for it until {until}, "
+                 "after that or to try again: /choirbus:join")
+# #1618: how long "I'm done" waits for the sign-in before it answers STILL_WAITING; the sign-in
+# goes on to its own codeflow.WAIT_SEC.
+ACCEPT_WAIT_SEC = 20.0
 # How long a sign-in's outcome waits for round 2 after it ended.
 KEEP_SEC = 120.0
 # Beyond codeflow.WAIT_SEC, how long the dialog's own request (before PROTOCOL) may still wait.
@@ -79,6 +85,7 @@ class Round:
 # codeflow.WAIT_SEC. An ended one stays KEEP_SEC for round 2 to read its outcome. At most one
 # waits at a time (ADR-040 point 2.5): a second call shows the same dialog again.
 _flows: dict[str, tuple[codeflow.Flow, asyncio.Task[str]]] = {}
+_until: dict[str, float] = {}  # each sign-in's end on the wall clock, for STILL_WAITING (#1618)
 
 
 async def _sign_in(running: login.Login, flow: codeflow.Flow) -> str:
@@ -131,10 +138,12 @@ def _unless_signed(running: login.Login, failed: str) -> str:
 def _keep(key: str, running: login.Login, flow: codeflow.Flow) -> None:
     task = asyncio.create_task(_sign_in(running, flow))
     _flows[key] = (flow, task)
+    _until[key] = time.time() + codeflow.WAIT_SEC
 
     def forget(ended: asyncio.Task[str]) -> None:
         if _flows.get(key, (None, None))[1] is ended:
             _flows.pop(key, None)
+            _until.pop(key, None)
 
     task.add_done_callback(lambda ended: asyncio.get_running_loop().call_later(KEEP_SEC, forget, ended))
 
@@ -199,17 +208,18 @@ def _dialog_refusal(call: Round, environ: Mapping[str, str]) -> str:
     return ""
 
 
-def _message() -> str:
-    """The dialog's text: the console and the person it signs in, as the person checks them."""
+def _message(flow: codeflow.Flow) -> str:
+    """The dialog's text (#1618): the console and the person it signs in, and Keycloak's host,
+    which the person checks in the browser, since the link itself is the listener's short one."""
     joined = hostjoin.state().url
     where = urlsplit(joined.console).hostname if joined is not None else ""
     owner = owners.responsible_human()
+    keycloak = urlsplit(flow.authorize).hostname or "Keycloak"
     return (f"Sign in to the agent bus{f' of {where}' if where else ''}"
-            f"{f' as {owner}' if owner else ''}: open the link with this dialog, sign in with your "
-            "password, then choose \"I'm done\". A browser page that asks for a code is the other "
-            "way, the device login: either one is enough. Only where the dialog opens no browser (a "
-            "sandbox) copy the link into the browser on this machine, in one piece and without the "
-            "box's frame lines.")
+            f"{f' as {owner}' if owner else ''}: the link opens the sign-in at {keycloak} in your "
+            "browser. Check that address before you type your password, then choose \"I'm done\". "
+            "Where no browser opens (a sandbox), copy the link into the browser on this machine. A "
+            "browser page that asks for a code is the device login, the other way: either one is enough.")
 
 
 def _action(answer: Any) -> str:
@@ -224,7 +234,7 @@ async def run(call: Round, environ: Mapping[str, str] | None = None) -> str | In
     anything else: once signed in, the token is there, and the outcome is still JOINED."""
     if call.responses and call.request_state:
         held = _flows.get(call.request_state)
-        return GONE if held is None else await _finish(*held, call.responses.get(KEY))
+        return GONE if held is None else await _finish(*held, call.responses.get(KEY), call.request_state)
     running = login.current()
     if not isinstance(running, login.Login):
         return NO_LOGIN
@@ -245,7 +255,7 @@ async def _ask(call: Round, key: str, flow: codeflow.Flow, task: asyncio.Task[st
     whose answer is round 2 at once (#1302)."""
     if _before(call.protocol, PROTOCOL) and call.elicit is not None:
         return await _ask_itself(call.elicit, key, flow, task)
-    ask = ElicitRequest(params=ElicitRequestURLParams(message=_message(), url=flow.url, elicitation_id=key))
+    ask = ElicitRequest(params=ElicitRequestURLParams(message=_message(flow), url=flow.link, elicitation_id=key))
     return InputRequiredResult(input_requests={KEY: ask}, request_state=key)
 
 
@@ -257,7 +267,7 @@ async def _ask_itself(elicit: Callable[[str, str, str], Awaitable[Any]], key: st
     withdrawn, so a dialog nobody answers never holds the tool call past the listener's
     codeflow.WAIT_SEC. A second /choirbus:join while it is open sends the same dialog again (the
     same elicitation id), raced against the same sign-in."""
-    dialog = asyncio.ensure_future(elicit(_message(), flow.url, key))
+    dialog = asyncio.ensure_future(elicit(_message(flow), flow.link, key))
     try:
         await asyncio.wait({dialog, task}, timeout=codeflow.WAIT_SEC + DIALOG_GRACE_SEC,
                            return_when=asyncio.FIRST_COMPLETED)
@@ -275,7 +285,7 @@ async def _ask_itself(elicit: Callable[[str, str, str], Awaitable[Any]], key: st
         log.warning("login: the sign-in dialog was not shown (%s)", type(exc).__name__)
         _end(flow, task)
         return NO_DIALOG.format(why=f"the client did not show it ({type(exc).__name__})")
-    return await _finish(flow, task, answer)
+    return await _finish(flow, task, answer, key)
 
 
 def _gave_up(flow: codeflow.Flow, task: asyncio.Task[str]) -> str:
@@ -312,12 +322,17 @@ async def _open(call: Round, running: login.Login) -> str | InputRequiredResult:
     return await _ask(call, key, flow, _flows[key][1])
 
 
-async def _finish(flow: codeflow.Flow, task: asyncio.Task[str], answer: Any) -> str:
-    """Round 2: the person's answer; on "accept" the sign-in's outcome once it is there. A decline
-    after the redirect came does not stop the sign-in under way."""
+async def _finish(flow: codeflow.Flow, task: asyncio.Task[str], answer: Any, key: str) -> str:
+    """Round 2: the person's answer; on "accept" the sign-in's outcome once it is there, at most
+    ACCEPT_WAIT_SEC (#1618), else STILL_WAITING while the sign-in goes on. A decline after the
+    redirect came does not stop the sign-in under way."""
     if _action(answer) != "accept" and _waits(flow, task):
         _end(flow, task)
         return DECLINED
     if task.cancelled():  # a second answer after a decline
         return DECLINED
-    return await asyncio.shield(task)
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), ACCEPT_WAIT_SEC)
+    except TimeoutError:
+        until = time.strftime("%H:%M", time.localtime(_until.get(key, time.time())))
+        return STILL_WAITING.format(until=until)

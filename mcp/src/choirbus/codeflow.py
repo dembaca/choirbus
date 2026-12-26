@@ -3,10 +3,18 @@ host's loopback (ADR-040 points 2 and 5, RFC 8252, RFC 7636; RT-6.34 step 3).
 
 `Flow.open` takes a port from the system on 127.0.0.1 (never a fixed one: the loopback is shared
 under corral and between sessions), makes a `state` and a PKCE verifier, and builds the
-authorization URL from the issuer's own authorization endpoint. The listener answers exactly one
-request to `/callback` that carries this flow's `state`: a request with another path, another
-`state` or neither gets an empty 400 (nothing of the sign-in in it) and the listener goes on, so a process on the machine cannot end the
-flow with a forged one. The code it takes is worth nothing without the verifier, which never
+authorization URL from the issuer's own authorization endpoint. The dialog shows the short link
+`http://127.0.0.1:<port>/l/<token>` instead (#1618: Keycloak's URL breaks over several lines in a
+terminal, a click opens only part of it): while the sign-in waits, every GET of exactly that path
+gets a 302 to the authorization URL, HEAD or another method a 405, and once the redirect came a 410.
+The token is a secret of its own, independent of `state`; the redirect it leads to carries `state`
+and the PKCE challenge, never the verifier. The listener answers exactly one request to
+`/callback` that carries this flow's `state`: a request with another path, another `state` or
+neither gets an empty 400 (nothing of the sign-in in it) and the listener goes on, so a process on
+the machine cannot end the flow with a forged one. Both routes want the `Host` header exactly
+`127.0.0.1:<port>` (a page elsewhere that points a browser at the port by another name, DNS
+rebinding, gets a 400). A connection on which no whole request head arrives is closed without an
+answer, so a browser's spare connection never carries a stale 400. The code it takes is worth nothing without the verifier, which never
 leaves this process; `Login.take_code` exchanges it. Nothing here is ever shown to the model.
 """
 
@@ -25,6 +33,8 @@ log = logging.getLogger(__name__)
 
 HOST = "127.0.0.1"
 PATH = "/callback"
+LINK = "/l/"  # the short link's path before its token (#1618)
+_REASONS = {200: "OK", 302: "Found", 400: "Bad Request", 405: "Method Not Allowed", 410: "Gone"}
 # The longest the dialog waits for the redirect (ADR-040 point 2.5).
 WAIT_SEC = 300.0
 # One request line and its headers; a browser's redirect fits easily.
@@ -84,6 +94,20 @@ def _page(kind: str, path: str, head: str, text: str) -> str:
 DONE_PAGE = _page("ok", "M5 12.5l4.5 4.5L19 7.5", "Signed in",
                   "You can close this tab and go back to your terminal.")
 REFUSED_PAGE = _page("no", "M12 6v8M12 18v.5", "Sign-in not completed", "Go back to your terminal.")
+GONE_PAGE = _page("no", "M12 6v8M12 18v.5", "This sign-in link has ended",
+                  "Go back to your terminal; /choirbus:join shows the way in.")
+
+
+@dataclass(frozen=True)
+class Answer:
+    """The listener's answer to one request: its status, page and, for the short link, where to."""
+
+    status: int
+    page: str = ""
+    location: str = field(default="", repr=False)
+
+
+_BAD = Answer(400)
 
 
 class Declined(Exception):
@@ -116,18 +140,24 @@ class Flow:
     authorize: str
     client_id: str
     state: str = field(default_factory=lambda: secrets.token_urlsafe(24))
+    token: str = field(default_factory=lambda: secrets.token_urlsafe(16))  # the short link's (#1618)
     verifier: str = ""
     challenge: str = ""
     port: int = 0
     _server: asyncio.base_events.Server | None = None
     _result: asyncio.Future[str] | None = None
 
-    def __repr__(self) -> str:  # never the state or the verifier, not even in a log
+    def __repr__(self) -> str:  # never the state, the verifier or the link's token, not even in a log
         return f"Flow(port={self.port})"
 
     @property
     def redirect(self) -> str:
         return f"http://{HOST}:{self.port}{PATH}"
+
+    @property
+    def link(self) -> str:
+        """The short link the dialog shows (#1618): one line, a 302 to `url` while the sign-in waits."""
+        return f"http://{HOST}:{self.port}{LINK}{self.token}"
 
     @property
     def url(self) -> str:
@@ -173,25 +203,29 @@ class Flow:
             self._result.cancel()
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        status, page = 400, ""
         try:
-            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), READ_SEC)
-            if len(head) <= REQUEST_MAX:
-                status, page = self._take(head.split(b"\r\n", 1)[0].decode("latin-1"))
-        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, TimeoutError, UnicodeError):
-            pass
-        except Exception as exc:  # noqa: BLE001 - a bad request never ends the flow
-            log.info("join: a request to the sign-in listener failed (%s)", type(exc).__name__)
-        body = page.encode()
-        try:
-            with contextlib.suppress(OSError):
-                writer.write(f"HTTP/1.1 {status} {'OK' if status == 200 else 'Bad Request'}\r\n"
-                             f"Content-Type: text/html; charset=utf-8\r\nContent-Length: {len(body)}\r\n"
-                             "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
-                             "Connection: close\r\n\r\n".encode() + body)
-                await writer.drain()
+            answer = await self._answer(reader)
+            if answer is not None:
+                with contextlib.suppress(OSError):
+                    writer.write(_response(answer))
+                    await writer.drain()
         finally:
             writer.close()
+
+    async def _answer(self, reader: asyncio.StreamReader) -> Answer | None:
+        """The answer to the connection's request; None when no whole request head came (the read
+        timed out or the peer stopped): a browser's spare (preconnect) connection is closed without
+        an answer, never with a 400 it would read as the answer to its next request (#1618)."""
+        try:
+            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), READ_SEC)
+            return self._take(head.decode("latin-1")) if len(head) <= REQUEST_MAX else _BAD
+        except (asyncio.IncompleteReadError, TimeoutError):
+            return None
+        except (asyncio.LimitOverrunError, UnicodeError):  # a request came, over the limit or garbled
+            return _BAD
+        except Exception as exc:  # noqa: BLE001 - a bad request never ends the flow
+            log.info("join: a request to the sign-in listener failed (%s)", type(exc).__name__)
+            return _BAD
 
     def _redirect(self, line: str) -> dict[str, list[str]] | None:
         """The query of this flow's own redirect (`GET /callback` with its state), else None."""
@@ -204,16 +238,55 @@ class Flow:
         mine = len(states) == 1 and secrets.compare_digest(states[0].encode(), self.state.encode())
         return query if target.path == PATH and mine else None
 
-    def _take(self, line: str) -> tuple[int, str]:
-        """One request line: the flow's redirect ends it, anything else gets 400."""
+    def _take(self, head: str) -> Answer:
+        """One request's head: the short link, the flow's redirect, or an empty 400."""
+        line, _, headers = head.partition("\r\n")
+        if not self._own_host(headers):
+            log.info("join: a request to the sign-in listener for another host was refused")
+            return _BAD
+        if (link := self._link(line)) is not None:
+            return link
         query = None if self.done else self._redirect(line)
         if query is None:
             log.info("join: a request that is not this sign-in's redirect was refused")
-            return 400, ""
+            return _BAD
         assert self._result is not None
         codes = query.get("code") or []
         if len(codes) == 1 and codes[0]:
             self._result.set_result(codes[0])
-            return 200, DONE_PAGE
+            return Answer(200, DONE_PAGE)
         self._result.set_exception(Declined(_error_word((query.get("error") or [""])[0])))
-        return 200, REFUSED_PAGE
+        return Answer(200, REFUSED_PAGE)
+
+    def _own_host(self, headers: str) -> bool:
+        """Whether the request names exactly this listener as its one `Host` (#1618)."""
+        hosts = [value.strip() for name, _, value in (h.partition(":") for h in headers.split("\r\n"))
+                 if name.strip().lower() == "host"]
+        return len(hosts) == 1 and hosts[0] == f"{HOST}:{self.port}"
+
+    def _link(self, line: str) -> Answer | None:
+        """The short link's answer (#1618), None when the request is not for it. Exactly the path,
+        no query, the token compared in constant time; an unknown token gets the empty 400."""
+        parts = line.split(" ")
+        if len(parts) != 3 or not parts[1].startswith(LINK):
+            return None
+        mine = secrets.compare_digest(parts[1].encode(), f"{LINK}{self.token}".encode())
+        if not mine:
+            return _BAD
+        if parts[0] != "GET":
+            return Answer(405)
+        if self.done or self._server is None:
+            return Answer(410, GONE_PAGE)
+        log.info("join: the sign-in's short link was opened")
+        return Answer(302, location=self.url)
+
+
+def _response(answer: Answer) -> bytes:
+    """The bytes of an answer: the status's own reason, the page, `Location` only from the flow."""
+    body = answer.page.encode()
+    extra = (f"Location: {answer.location}\r\n" if answer.location else "") + (
+        "Allow: GET\r\n" if answer.status == 405 else "")
+    return (f"HTTP/1.1 {answer.status} {_REASONS[answer.status]}\r\n"
+            f"Content-Type: text/html; charset=utf-8\r\nContent-Length: {len(body)}\r\n{extra}"
+            "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
+            "Connection: close\r\n\r\n").encode() + body
