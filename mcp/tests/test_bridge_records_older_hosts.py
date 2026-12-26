@@ -224,7 +224,9 @@ PROVEN = {
         # digest recomputed: the tags pass again
         # kg43's review of #1553 (a held post handed on lets the people mark pass; Backlog.answered gone), which
         # this walk reaches; no reader of a bridge record changed: the tags pass again
-        "cb5b89655ddd6896c8528208d892079fdf803d72c020df8abd8fe2dfaa2d067d",
+        # its next round (a bye is a clean end only once it is on the wire; foreigngate._anew's docstring), the
+        # same: the tags pass again
+        "9a4723d6a99f19de6f8225b6d80ec9dd398b8740043ab06859cefd5e2c98acab",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
