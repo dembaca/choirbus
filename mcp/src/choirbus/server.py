@@ -4720,17 +4720,18 @@ async def _note_delivered(events: list[Any], items: list[dict[str, Any]]) -> Non
         ownpost.delivered(uid)
 
 
-def _agent_marks(cls: str, post: Any) -> dict[str, Any]:
+def _agent_marks(cls: str, post: Any, named: bool | None = None) -> dict[str, Any]:
     """An agent's post's marks on its delivered item. fyi (RT-6.14): it needs no answer; only
     an agent's props count, anyone can write them. ask (RT-6.6 step 5, RT-6.11, #666): an
     agent's ask to a human or its link post in a task thread is the asking agent's: fyi too,
-    and it wakes nobody it does not name (channel.wake_reason). A ❓ question to the 👑 is none."""
+    and it wakes nobody it does not name (channel.wake_reason). A ❓ question to the 👑 is none.
+    named: whether an agent it names was awake when it arrived (RT-6.14 step 8); None: told now."""
     if cls not in gate.AGENTS:
         return {}
     if _ask_for_human(post):
         return {"intent": a2a.FYI, "human_ask": True}  # `ask` is a reaction's ask id
     marks: dict[str, Any] = {"intent": a2a.FYI} if post.intent == a2a.FYI else {}
-    if channel.names_others(post):
+    if channel.names_others(post) if named is None else named:
         marks["names_others"] = True  # RT-6.14 step 8: its thread sleeps (channel.for_the_named)
         if channel.wakes_starter(post):
             marks["starter_too"] = True
@@ -4803,7 +4804,7 @@ async def _due_in_thread(client: ChatPort, item: dict[str, Any], post: Post, uid
     (RT-6.6 step 5)."""
     if not (post.root_id and await _in_my_thread(item, uid)):
         return False
-    if item.get("from_agent") and await gate.left_to_named(client, post, uid):
+    if item.get("names_others") and await gate.left_to_named(client, post, uid, named=True):
         return False
     return not (lease.crown_held(uid) and await _agent_thread(item, uid))
 
@@ -4946,7 +4947,7 @@ def _routing_marks(e: Any, cls: str) -> dict[str, Any]:
         item["lobby"] = True  # RT-6.22 step 3: the lobby, not the home
     if e.post.to == a2a.ALL:
         item["to"] = a2a.ALL  # for every agent (RT-6.11); no word on who wrote it
-    item.update(_agent_marks(cls, e.post))
+    item.update(_agent_marks(cls, e.post, getattr(e, "named_awake", None)))
     if cls in gate.AGENTS and e.post.kind in a2a.QUIET:
         item["quiet"] = True  # RT-6.6 step 9: no push, no digest
     return item

@@ -360,12 +360,14 @@ async def in_own_home(client: ChatPort, channel_id: str) -> bool:
         return False
 
 
-async def left_to_named(client: ChatPort, post: Post, uid: str) -> bool:
+async def left_to_named(client: ChatPort, post: Post, uid: str, named: bool | None = None) -> bool:
     """RT-6.14 step 8: an agent's post (the caller knows the author) is for the agents it names,
     none of the thread's business for `uid` beyond its digest; a BLOCKED, NO or CANCEL one stays
     the thread starter's. Only in the own home (a guest channel and the lobby have no digest). An
-    unreadable thread or home: not left, it wakes as before."""
-    if not (channel.names_others(post) and await in_own_home(client, post.channel_id)):
+    unreadable thread or home: not left, it wakes as before. `named`: what the inbox fixed when the
+    post arrived (ClassifiedEvent.named_awake); None: told now."""
+    named = channel.names_others(post) if named is None else named
+    if not (named and await in_own_home(client, post.channel_id)):
         return False
     if not (post.root_id and channel.wakes_starter(post)):
         return True

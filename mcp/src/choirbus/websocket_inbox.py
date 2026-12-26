@@ -55,6 +55,9 @@ class ClassifiedEvent:
     gated: str = ""
     # RT-6.16 step 4: the gate judged it and it addresses nobody here; whether it counts is asked at each count.
     unaddressed: bool = False
+    # RT-6.14 step 8: the post named an agent that was awake when it arrived here (channel.names_others), so it wakes
+    # only those: kept for every later judging of this event, whatever that agent does since. None: not yet told.
+    named_awake: bool | None = None
     # RT-6.14 step 8: another agent's post for the agents it names: here only for the digest.
     for_named: bool = False
     # RT-6.21: the departed agents it mentions, for the agent that answers.
@@ -726,6 +729,8 @@ class WebSocketInbox:
     async def _classified(self, event: ClassifiedEvent, channel_type: str | None, kind: str = "") -> None:
         """A classified post judged (RT-6.63, RT-6.16), its departed agents told (RT-6.21) and queued; a live one
         (`kind`) also receipted. Not now when its follow is not settled (foreigngate.Gate.judge)."""
+        if event.named_awake is None:  # before the gate, which may blank a held post's text
+            event.named_awake = names_others(event.post)
         try:
             if not await self._foreign.judge(event, channel_type):
                 return
@@ -1000,12 +1005,13 @@ class WebSocketInbox:
     async def _for_named(self, event: ClassifiedEvent) -> bool:
         """RT-6.14 step 8: another agent's post for the agents it names, not this one
         (gate.left_to_named). Unsure about its author: not."""
-        if event.kind in (*ADDRESSED, "reaction") or not names_others(event.post):
+        named = names_others(event.post) if event.named_awake is None else event.named_awake
+        if event.kind in (*ADDRESSED, "reaction") or not named:
             return False
         try:
             if not await self.client.agents({event.post.user_id}):
                 return False
-            return await gate.left_to_named(self.client, event.post, self._bot_user_id)
+            return await gate.left_to_named(self.client, event.post, self._bot_user_id, named=True)
         except Exception as exc:  # noqa: BLE001 — unsure: it counts as before
             log.info("named agents of post %s not judged: %s", event.post.id or None, exc)
             return False
