@@ -1360,8 +1360,12 @@ class WebSocketInbox:
             except asyncio.QueueEmpty:
                 break
         # RT-6.63, #1613: a held_back event a release superseded never reaches the agent; it is dropped here with no
-        # hand-over (it holds no mark, its post was handled at its hold), so it skips no request_ok still queued.
-        queued = [e for e in queued if not self.superseded(e)]
+        # hand-over (its post was handled at its hold), so it skips no request_ok still queued; RT-6.65, #1638: its
+        # mark leaves the queue all the same, so the durable position passes it (the release let the gate's pin go).
+        dropped = [e for e in queued if self.superseded(e)]
+        for e in dropped:
+            backlog.handed(e.mark)
+        queued = [e for e in queued if not any(e is d for d in dropped)]
         # Mentions and DMs first: a backlog of channel posts must never push the
         # one message that wants an answer past max_events. Gated posts, data
         # only, come last (RT-6.16). The note that the session is back goes before all: the
