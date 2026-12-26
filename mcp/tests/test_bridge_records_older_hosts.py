@@ -224,7 +224,8 @@ PROVEN = {
         # #1653 on #1553's head 0e2c1596d (whose own last rounds had left this digest behind): natsbus's
         # AnswerEvent gained `replayed` and `_on_answer_deliver` passes it on, no reader of a bridge record
         # changed: the tags pass again
-        "0965c4052ddb94f704f6e83e9f871481757a63b64dcbf0ae90b5d82830e63f49",
+        # trial 0.133.0: #1653 merged with #1650 (asks' last word): the walk reaches both, no reader changed: again
+        "f3d6d89bcdf723c700aadc58ef70b30a51ba26673c7bab7682091693a2c9b9e2",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
