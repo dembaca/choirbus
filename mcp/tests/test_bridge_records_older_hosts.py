@@ -196,7 +196,10 @@ PROVEN = {
         # and everpinned.py judges it, which this walk reaches; no reader of a bridge record changed: the tags pass again
         # the merge of #1521 with #1494 and #1538 (0.133.0): the walk reaches both, no reader changed: again
         # merged with #1495's `unread` above, which a dropped list of the own login now carries too: the tags pass again
-        "da141e5e968a6f355828ac45c931a2a8875beb1f49b3eb6f6b2ff08380f8aee1",
+        # #1615: natsbus says an outlived attestation at the heartbeat (`_note_stale_records`), which
+        # this walk reaches; no reader of a bridge record changed: the tags pass again
+        # the merge of #1615 with #1494 and #1538 (0.133.0): the walk reaches all three, no reader changed: again
+        "79f8e48e3ef3182f3444de3d683e5880036eb7673e9cefea1155047b37449c9f",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
