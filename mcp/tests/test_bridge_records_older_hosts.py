@@ -192,7 +192,11 @@ PROVEN = {
         # reaches; no reader of a bridge record changed: the tags pass again
         # #1615: natsbus says an outlived attestation at the heartbeat (`_note_stale_records`), which
         # this walk reaches; no reader of a bridge record changed: the tags pass again
-        "6af3010f1b9d1010e392f29fdc3bc86ac86b5b39539a3ac36ea29ddef66ac4f7",
+        # #1659 (0.133.0): natsbus gained STOP_SEND_WAIT_SEC and STOP_BYE_FLUSH_SEC (NatsBus.stop's bye),
+        # module names this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1538 (0.133.0): ownerkeys never drops the owner's key list record and remembers whose it dropped, which
+        # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again
+        "51d04ac65d372cf790a3796ccd4ee1ce9ebce5622b863688721ae7e597aa606b",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

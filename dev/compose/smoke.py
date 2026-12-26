@@ -3472,7 +3472,16 @@ def _row24_reactions(post: str) -> list[str]:
     return [str(x["emoji_name"]) for x in mm("GET", f"/posts/{post}/reactions") or []]
 
 
-async def _row24_today(s: _Foreign) -> list[_Request]:
+async def _row24_first_agent(row: str, a: Agent, home: str) -> bool:
+    """`a`, alone in the new home so far, holds its crown: the sessions started after it stand behind it.
+    Its mirror is armed by a tick, up to a minute after its start."""
+    end = time.monotonic() + 90
+    while (crown := (await a.call("bus_info")).get("crown")) != f"~{home}" and time.monotonic() < end:
+        await asyncio.sleep(2)
+    return check(row, crown == f"~{home}", f"{a.name}, the first session of ~{home}, holds its crown", crown)
+
+
+async def _row24_today(s: _Foreign, first: Agent) -> list[_Request]:
     """Without a record: a foreign agent's post wakes the agent as a request, a person's comes gated, as ever."""
     what = "no record"
     check(s.row, (await s.info("foreign_requests")).get("level", "as-today") == "as-today",
@@ -3481,6 +3490,9 @@ async def _row24_today(s: _Foreign) -> list[_Request]:
     ev = await s.comes(r)
     check(s.row, ev.get("foreign") is True and not any(ev.get(k) for k in ("request_ok", "held_back", "gated")),
           f"{what}: a foreign agent's request comes as today", ev)
+    # a coordinator is never gated (RT-6.16 step 2): the crown must be another session's
+    crowns = [(await a.call("bus_info")).get("crown") for a in (first, s.a)]
+    check(s.row, crowns == [f"~{s.home}", False], f"{what}: {first.name} holds the crown, the asked agent does not", crowns)
     p = await s.person_writes(STRANGER, to=s.name)
     ev = await s.comes(p)
     check(s.row, bool(ev.get("gated")) and not any(ev.get(k) for k in ("request_ok", "held_back")),
@@ -4120,8 +4132,10 @@ async def _row24_people(s: _Foreign) -> bool:
     return check(s.row, bool(there), "all four are in the home's Mattermost channel", _members(cid))
 
 
-async def _row24_cases(s: _Foreign, pushed: _Signed) -> None:
-    s.older = await _row24_today(s)
+async def _row24_cases(s: _Foreign, pushed: _Signed, first: _Lasting) -> None:
+    s.older = await _row24_today(s, first)
+    await first.call("coordinator", action="release")  # from here on the asked agent may be the coordinator
+    await first.__aexit__()  # gone before the record: it is no host of dana's to be asked about
     if not await s.register():
         return
     pins = await pushed.info_until("trust", lambda t: t.get("pinned") is True and not t.get("problem"))
@@ -4159,6 +4173,12 @@ async def _row24_cases(s: _Foreign, pushed: _Signed) -> None:
 async def _row24_agents(row: str, browser: Any, home: str) -> None:
     trusts = {"CB_AGENT_HOMES": home, "CB_TRUSTED_HUMANS": f"{SIGNER},{OTHER_TRUSTED}", "CB_RESPONSIBLE_HUMAN": SIGNER}
     async with contextlib.AsyncExitStack() as stack:
+        first = await _heard(row, "smoke-asked-first", _Lasting, approver=SIGNER, **trusts)
+        if not isinstance(first, _Lasting):
+            return
+        stack.push_async_exit(first)
+        if not await _row24_first_agent(row, first, home):
+            return
         a = await _heard(row, "smoke-asked", _Lasting, approver=SIGNER, **trusts)
         if a is None:
             return
@@ -4176,7 +4196,7 @@ async def _row24_agents(row: str, browser: Any, home: str) -> None:
             return
         stack.push_async_exit(s.stranger)
         try:
-            await _row24_cases(s, _Signed(row, home, pushed, str((await pushed.call("get_me")).get("username"))))
+            await _row24_cases(s, _Signed(row, home, pushed, str((await pushed.call("get_me")).get("username"))), first)
         finally:
             await s.drop_key()
 
