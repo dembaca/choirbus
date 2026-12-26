@@ -235,6 +235,7 @@ class Console:
         # answer built once, and the endpoint's own rate bound
         self.pin = pin.load(settings.pin_tag, settings.pin_commit,
                             settings.pin_tag_file, settings.release_signers_file)
+        self.telemetry.pin = self.pin
         self._served = served.body(settings, self.pin)
         # Claude Code's marketplace from the same pin object, so the two cannot
         # differ, under the same rate bound (ADR-015, the addition of 2026-12-06)
@@ -375,6 +376,7 @@ class Console:
             return httpd.Response(status=401, body=b"unauthorized",
                                   content_type="text/plain")
         self.telemetry.note(telemetry.route_bucket(path), "GET", 200)
+        self.telemetry.ready = await self._ready()
         return httpd.Response(status=200,
                               body=telemetry.render(
                                   self.telemetry, self.sessions.count(),
@@ -1313,7 +1315,7 @@ class Console:
             # connection is that session's, renewed and retried on its own.
             # The pin's state is named, never the reason's detail (RT-6.48);
             # a pin that does not verify makes the console no less ready
-            if self.settings.nats_url and not await self._nats_reachable():
+            if not await self._ready():
                 return httpd.Response.text("the NATS server does not answer\n"
                                            + self._health(), 503)
             return httpd.Response.text("ok\n" + self._health())
@@ -1418,6 +1420,7 @@ class Console:
                 return refused
             readers = [v.reader for v in self.sessions.views()
                        if v.reader is not None]
+            self.telemetry.ready = await self._ready()
             return httpd.Response(status=200,
                                   body=telemetry.render(
                                       self.telemetry, self.sessions.count(),
@@ -1831,6 +1834,10 @@ class Console:
         if not in_group and operator.operator:
             raise auth.Refused("the refreshed token is in the operators group now; log in again")
         return tokens
+
+    async def _ready(self) -> bool:
+        """The check behind the readiness path: the NATS server answers, where one is set."""
+        return not self.settings.nats_url or await self._nats_reachable()
 
     async def _nats_reachable(self) -> bool:
         now = time.monotonic()
