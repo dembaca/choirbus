@@ -143,6 +143,8 @@ describe("RT-6.43 a prompt that is over", () => {
     expect(has(chip(over({ outcome: "denied" })), "chip--danger")).toBe(true)
     expect([textOf(chip(over({ outcome: "terminal" }))), chip(over({ outcome: "terminal" })).attrs.class]).toEqual(["answered at the terminal", "chip prompts__state"])
     expect(textOf(chip(over({ state: "expired", outcome: null })))).toBe("expired")
+    // over after 24 hours, answered too late, or closed because newer ones wait: true of all three
+    expect(textOf(chip(over({ outcome: "lapsed" })))).toBe("no longer open")
     const cut = V.cases.find((c) => c.cut !== undefined)!
     expect(textOf(card(over({ text: cut.text, cut: true })))).toContain("cut: the whole text is in the DM")
   })

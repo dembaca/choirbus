@@ -2417,7 +2417,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
     spaces one with its count; characters from another character set (outside ASCII and Latin-1's letters) are marked, and counted where there is
     an "Allow". A call that does not read back to exactly the string received is shown as that string and gets no button; one that does but has no safe
     drawing (an odd name, more than 4 levels) is shown as the string, with the buttons. "Raw", closed at first, holds the string as received, every character
-    outside ASCII marked and counted. A prompt that is over is one line: the outcome, the tool, the command, the agent's name, the age; the rest unfolds. Its tool and command come from the
+    outside ASCII marked and counted. A prompt that is over is one line: the outcome (`lapsed` reads "no longer open"), the tool, the command, the agent's name, the age; the rest unfolds. Its tool and command come from the
     record's copy of the direct message, read strictly in the host's form, today's and that of a host before 0.133.0 (`tests/vectors/permission-dm.json`), else that copy stands there as plain text. "Allow" and "Deny" stand
     below, beside a note on line breaks and `#` where a value holds a space or a `#`, only where the row is `open`, `answerable` and `signed` and the page can sign exactly what it received;
     otherwise the line says to answer at the terminal (or, for `plain`, in the DM or there). "Allow" takes a
