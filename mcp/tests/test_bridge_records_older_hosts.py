@@ -227,7 +227,9 @@ PROVEN = {
         # trial 0.133.0: #1653 merged with #1650 (asks' last word): the walk reaches both, no reader changed: again
         # trial 0.133.0 round 6: #1553's c016fa74f (backlog: `at` in whole ms floored, CLOCK_BACK_SEC), which the
         # walk reaches; no reader of a bridge record changed: the tags pass again
-        "16fa5374f789150baa5bb5dd4e53fea1f6e8dcc80847ab06da60b658afcd093b",
+        # trial 0.133.0 round 7: #1666 (NatsBus.stop: no drain, `_let_the_send_end`), which the walk reaches; no
+        # reader of a bridge record changed: the tags pass again
+        "5677f55b4961eb8a9af793c2179eceb1ac997f7f14c7ca0acca17000a88b1410",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
