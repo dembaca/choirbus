@@ -129,8 +129,6 @@ export interface HomeRecord {
   owner: string
   public: boolean
   members?: string[]
-  /** Each member's anchor by `sub`, to the home's owner alone (RT-6.50 step 4, from 0.132.0). */
-  member_anchors?: Record<string, string>
   bindings?: Record<string, string>
   planb?: unknown
   chat_ids?: unknown
@@ -241,8 +239,9 @@ export interface HomesAnswer {
   /** The homes she is a member of, read-only; absent from a login service before 0.119.0. */
   member?: MemberHome[]
   names: Record<string, string>
-  /** The anchor of every member of the caller's own homes by `sub`, a dot kept (ADR-045 point 5); absent
-   * from a login service before 0.132.0 or while it would be empty. */
+  /** The anchor of every member of the caller's own homes by `sub`, a dot kept (ADR-045 point 5): one map for
+   * all homes, so who belongs to which stands in that home's `members`. Absent from a login service before
+   * 0.132.0 or while it would be empty. */
   member_anchors?: Record<string, string>
   join: Record<string, JoinEntry>
   /** How many homes the person may hold, 0 when creating is off; absent from a login service
@@ -429,6 +428,14 @@ export interface PermissionPrompt {
   last: "refused" | null
   outcome: PromptOutcome | null
 }
+
+/** Whether this login's records arrive from the bus (RT-6.43 step 15): `wait` during a login or a short
+ * reconnect, `no` while the console keeps trying, `ended` when only a new login reads again. */
+export const READINGS = ["yes", "wait", "no", "ended"] as const
+export type Reading = (typeof READINGS)[number]
+
+/** `GET /v1/prompts`: the prompts, and whether anything is read at all. */
+export interface PromptsAnswer { prompts: PermissionPrompt[]; reading: Reading }
 
 export const PROMPT_OUTCOMES = ["allowed", "denied", "lapsed", "terminal"] as const
 export type PromptOutcome = (typeof PROMPT_OUTCOMES)[number]
@@ -883,7 +890,7 @@ export interface ConsoleApi {
              onState?: (state: ConnState) => void): () => void
   asks(): Promise<Ask[]>
   /** `GET /v1/prompts`: the operator's own agents' permission prompts (RT-6.43). */
-  prompts(): Promise<PermissionPrompt[]>
+  prompts(): Promise<PromptsAnswer>
   /** `POST /v1/prompts/answer`; a refusal is an AnswerRefused with the server's `state`. */
   answerPrompt(answer: PromptAnswer): Promise<PromptSent>
   /** `GET /v1/notices`: the theft notices about the operator's own login key (RT-6.34). */

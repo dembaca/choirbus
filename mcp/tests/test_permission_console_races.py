@@ -28,7 +28,7 @@ from prompt_host import (
     signed,
     within,
 )
-from test_natsbus import Rig, _api, _consumer_specs, until
+from test_natsbus import Rig, _api, _consumer_specs, until, server_has_subs
 from test_permission_prompt_vectors import VECTORS, ids
 from test_planb_piece1 import _record
 from test_planb_piece6 import Recording
@@ -645,7 +645,7 @@ async def test_against_a_real_server_a_signed_yes_from_the_console_releases_the_
         await rig.admin.publish(f"deliver.{name}.req.{body['request']}", json.dumps(
             {"v": 1, "request": body["request"], "kind": body["kind"], "part": 1, "last": True, "result": result}).encode())
     sub = await rig.admin.subscribe(f"req.permission.{name}", cb=bridge)
-    await rig.admin.flush()
+    await server_has_subs(rig.admin)
     await _record(rig, "alice", {"home": WORK})
     await port.start(rig.logins["alice"], owner="alice")
     try:
