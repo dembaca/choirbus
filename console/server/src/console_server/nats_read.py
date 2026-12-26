@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import logging
 import os
@@ -50,7 +51,7 @@ import re
 import ssl
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from typing import Any, NamedTuple, Protocol, TypeVar
 from urllib.parse import urlsplit
 
@@ -741,6 +742,8 @@ class _Publisher:
         self._denial_seq = 0
         # one answer at a time: no other answer's refusal is read as this one's
         self._answering = asyncio.Lock()
+        self._nc: Conn | None = None     # the connection in use
+        self._closing: set[asyncio.Task[None]] = set()
 
     # --- the seam: one connection with this login's key -------------------------
 
@@ -825,8 +828,9 @@ class _Publisher:
         ``_answering``."""
         mark = self._denial_seq
         try:
-            await nc.publish(subject, body())
-            left = await self._flush_out(nc)
+            with self._round_trip(nc):
+                await nc.publish(subject, body())
+                left = await self._flush_out(nc)
         except Exception as exc:  # noqa: BLE001 - the connection went; the caller says so
             log.warning("console: %s: %s was not sent (%s)", who, what, connect_reason(exc))
             return "unavailable"
@@ -850,6 +854,35 @@ class _Publisher:
         await nc.flush(timeout=2)
         return nc.pending_data_size > 0
 
+    @contextlib.contextmanager
+    def _round_trip(self, nc: Conn) -> Iterator[None]:
+        """Around the flushes of a send on the connection in use: one that ran out or was cancelled gives `nc` up.
+        nats-py keeps its PONG's cancelled future in the queue, and the late PONG then ends the read loop of a
+        connection that still looks up."""
+        try:
+            yield
+        except (TimeoutError, asyncio.CancelledError):
+            self._give_up(nc)
+            raise
+
+    def _give_up(self, nc: Conn) -> None:
+        """No send uses `nc` again; one that replaced it meanwhile stays."""
+        if self._nc is nc:
+            self._nc = None
+        self._close_soon(nc)
+
+    def _close_soon(self, nc: Conn) -> None:
+        task = asyncio.get_running_loop().create_task(self._close(nc))
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
+
+    @staticmethod
+    async def _close(nc: Conn) -> None:
+        try:
+            await asyncio.wait_for(asyncio.shield(nc.close()), 2)
+        except BaseException:  # noqa: BLE001 - closing is best effort
+            pass
+
 
 class SendOnly(_Publisher):
     """The console's send for a person outside the operators group (RT-6.52 step 10a, ADR-024
@@ -863,11 +896,9 @@ class SendOnly(_Publisher):
 
     def __init__(self, settings: config.Settings) -> None:
         super().__init__(settings)
-        self._nc: Conn | None = None
         self._until = 0.0                # monotonic: no publish on `_nc` from then on
         self._reopened = False           # a refusal has already bought `_nc` or its successor a new connect
         self._timer: asyncio.TimerHandle | None = None
-        self._closing: set[asyncio.Task[None]] = set()
 
     def wipe(self) -> None:
         if self._key is not None:    # first: the erasing never depends on the close
@@ -955,22 +986,13 @@ class SendOnly(_Publisher):
         """Close the kept connection now, without waiting for it. Outside the loop nothing can be
         awaited: it stays for the armed timer, which closes it once the loop runs again."""
         try:
-            loop = asyncio.get_running_loop()
+            asyncio.get_running_loop()
         except RuntimeError:
             return
         self._disarm()
         nc, self._nc = self._nc, None
         if nc is not None:
-            task = loop.create_task(self._close(nc))
-            self._closing.add(task)
-            task.add_done_callback(self._closing.discard)
-
-    @staticmethod
-    async def _close(nc: Conn) -> None:
-        try:
-            await asyncio.wait_for(asyncio.shield(nc.close()), 2)
-        except BaseException:  # noqa: BLE001 - closing is best effort
-            pass
+            self._close_soon(nc)
 
 
 class PersonReader(_Publisher):
@@ -1019,7 +1041,8 @@ class PersonReader(_Publisher):
                                    lambda: view.fleet.answer_homes(self.anchor))
         self.state = "connecting"
         self.connects = 0
-        self._nc: Conn | None = None
+        self._ended: asyncio.Future[None] | None = None   # the end of the connection in `_nc`
+        self._pace = reading.Pace(BACKOFF_MAX_SEC)
         self._task: asyncio.Task[None] | None = None
         self._stopped = False
         self._presence = Dedupe()
@@ -1143,7 +1166,7 @@ class PersonReader(_Publisher):
                 backoff = min(backoff * 2, BACKOFF_MAX_SEC)
                 continue
             access = None
-            old, self._nc = self._nc, nc
+            old, self._nc, self._ended = self._nc, nc, closed
             try:
                 # overlap: the new subscriptions stand before the old
                 # connection closes; repeats are dropped in _presence
@@ -1202,6 +1225,15 @@ class PersonReader(_Publisher):
         if await self.early.hold(closed, rest):
             self.state = "waiting: reconnecting"
             log.info("console: login %.10s…: connection ended; again", self.login)
+            await asyncio.sleep(self._pace.wait())
+
+    def _give_up(self, nc: Conn) -> None:
+        """The connection in use given up is a lost one: ``_hold`` ends and ``_loop`` connects again, at a
+        ``reading.Pace``. Not left to nats-py's callback: its close may hang on a line that takes nothing."""
+        if self._nc is nc and self._ended is not None and not self._ended.done():
+            self._pace.given_up()
+            self._ended.set_result(None)
+        super()._give_up(nc)
 
     def _capped(self) -> bool:
         """The last record's credential ends with its answer right and was cut short of a
@@ -1360,8 +1392,9 @@ class PersonReader(_Publisher):
                 or not notices.KEY_RE.fullmatch(key)):
             return False
         try:
-            await nc.publish(subject, json.dumps({"v": 1, "key": key}).encode())
-            await nc.flush(timeout=2)
+            with self._round_trip(nc):
+                await nc.publish(subject, json.dumps({"v": 1, "key": key}).encode())
+                await nc.flush(timeout=2)
         except Exception as exc:  # noqa: BLE001 - the connection went; the caller says so
             log.warning("console: login %.10s…: the confirmation was not sent (%s)",
                         self.login, connect_reason(exc))
