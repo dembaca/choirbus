@@ -768,7 +768,8 @@ class HookAPI:
     async def _wake_check(self, client: ChatPort, query: Mapping[str, str],
                           payload: Mapping[str, Any]) -> Reply:
         """One check of a long poll: the inbox connected first (it is the one
-        that rings the next), then wake() in its slot."""
+        that rings the next; never for a session that left the bus, #1700), then
+        wake() in its slot."""
         await _inbox_open()
         return await self._run(wake, client, query, payload)
 
@@ -992,8 +993,9 @@ async def last_post(client: ChatPort, query: Mapping[str, str], body: Mapping[st
 
 
 def _back(uid: str, message: str) -> bool:
-    """The latest own post `message` is the BYE of an earlier server process: the same session is back (RT-6.2 step 3)."""
-    return a2a.status_word(message) == "BYE" and not ownpost.posted_here(uid)
+    """The latest own post `message` is the BYE of an earlier server process: the same session is back (RT-6.2 step 3);
+    never while it has left, where nothing wakes a listener (RT-6.59, #1608)."""
+    return a2a.status_word(message) == "BYE" and not ownpost.posted_here(uid) and not lease.has_left()
 
 
 def _listens(client: ChatPort, uid: str, message: str) -> bool:
@@ -1117,6 +1119,11 @@ edits: Callable[[], list[unread.Pending]] = _no_edits
 # count of a session without a bot (#812).
 queued: Callable[[], list[unread.Pending]] = _no_edits
 
+# Set by server.py: the note that the session is back still waits in the inbox (RT-6.59 step 4).
+# It wakes, but is no unread message: neither /v1/pending nor the turn end counts it.
+back_waits: Callable[[], bool] = lambda: False  # noqa: E731
+
+
 async def _not_judged() -> tuple[list[str], list[dict[str, Any]]] | None:
     return None
 
@@ -1133,15 +1140,18 @@ CONNECT_WAIT_SEC = 1.0
 # given (None: until it is through), so a DM and what came before the listener started are
 # queued for the check (RT-6.2 step 4) and a post rings a waiting long poll (ADR-009 phase 2,
 # RT-6.17 step 7). Called by a wake check: the listener's after its gates, a long poll's before
-# each check. Never raises into it; a failed connect stays for the agent's next wait_for_events.
+# each check, neither for a session that left the bus (_inbox_open). Never raises into it; a
+# failed connect stays for the agent's next wait_for_events.
 connect: Callable[[float | None], Awaitable[None]] | None = None
 
 
 async def _inbox_open(wait: float | None = None) -> None:
     """The inbox connected for a wake check (waited for at most `wait` s), as far as it can
     be: the check still looks without it (the listener's next poll, a long poll's check every
-    RECHECK_SEC, finds what the inbox has queued by then)."""
-    if connect is None:
+    RECHECK_SEC, finds what the inbox has queued by then). Never for a session that left the
+    bus (RT-6.59 step 3, #1700): a long poll asks before wake()'s gates, and where the session's
+    name outlives the leave the hook API still answers it."""
+    if connect is None or lease.has_left():
         return
     try:
         await connect(wait)
@@ -1310,9 +1320,12 @@ async def _my_threads(client: ChatPort, raw: list[Post], uid: str) -> dict[str, 
 async def ask_reactions(client: ChatPort, query: Mapping[str, str],
                         body: Mapping[str, Any]) -> Reply:
     """Reactions to the agent's open asks it has not been handed yet (RT-6.11):
-    a reaction raises no unread counter. One the server gated wakes nobody (RT-6.16)."""
+    a reaction raises no unread counter. One the server gated wakes nobody (RT-6.16). What is
+    new goes by the person's last word that reached the agent, as in the inbox (asks.is_news,
+    RT-6.11 steps 3 and 4): the reads show a reaction, a console answer too, with its time."""
     uid = await _uid(client)
     gated = gate.gated(uid)
+    words = asks.last_words(uid)
     fresh = 0
     for pid in asks.open_asks(uid):
         try:
@@ -1322,7 +1335,8 @@ async def ask_reactions(client: ChatPort, query: Mapping[str, str],
         for r in reactions:
             who, emoji = r.user_id, r.emoji_name
             key = asks.seen_key(pid, who, emoji)
-            if who != uid and key not in gated and not asks.was_seen(uid, key):
+            if who != uid and key not in gated and asks.is_news(
+                    words.get((pid, who)), asks.word_of(emoji, r.create_at), asks.was_seen(uid, key)):
                 fresh += 1
     return 200, {"fresh": fresh}
 
@@ -1754,7 +1768,8 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
     whenever the inbox queues something (HookAPI._long_poll, RT-6.17 step 7).
     Past its gates a check without ?wait= opens the inbox first (#1639), waiting at
     most CONNECT_WAIT_SEC: a DM, and a mention older than `since`, are only in its
-    queue. A session past its window or one that left the bus opens nothing.
+    queue. A session past its window opens nothing, and one that left the bus
+    neither, with or without ?wait= (_inbox_open, #1700).
     What waits in the inbox is then judged as the channel push judges it (`judge_waiting`),
     however long it has waited, and nothing collected is reported again. With no inbox to
     judge, the counters and the posts since `since` decide."""
@@ -1773,6 +1788,8 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
         return 200, turnend.wake_stall()
     if ctx_waits:
         return 200, turnend.wake_crown_ctx()
+    if back_waits():
+        return 200, turnend.wake_back()
     _, fresh = await ask_reactions(client, query, body)
     if fresh["fresh"] > 0:
         return 200, turnend.wake_reactions(fresh["fresh"])

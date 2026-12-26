@@ -17,9 +17,9 @@
 import type {
   AgentCard, AgentStatsRow, Ask, ConsoleApi, ForeignInfo, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
   GroupsAnswer, HomeAct, TrustSend, HomesAnswer, JoinInfo, JoinPending, MyAgent, NoticeSeen, NoticesSeenAll, Post, RangeKey, Report, Scope, ThreadPage,
-  AnswerChoice, AnswerSent, KeysView, Operator,
+  AnswerChoice, AnswerSent, KeysView, Operator, PromptsAnswer,
 } from "./types"
-import { PROMPT_OUTCOMES, AnswerRefused, KeysRefused, TrustRefused } from "./types"
+import { PROMPT_OUTCOMES, READINGS, AnswerRefused, KeysRefused, TrustRefused } from "./types"
 
 /** The wire contract: snake_case where the ADR spells it that way. Only
  * the fields the app maps itself are declared; everything else passes
@@ -389,8 +389,10 @@ export function httpApi(base: string): ConsoleApi {
       const rows = await json<WireAsk[]>(strip, "/v1/asks")
       return rows.map(askOf)
     },
-    async prompts(): Promise<PermissionPrompt[]> {
-      return (await json<{ prompts: Partial<PermissionPrompt>[] }>(strip, "/v1/prompts")).prompts.map(promptOf)
+    async prompts(): Promise<PromptsAnswer> {
+      const got = await json<{ prompts: Partial<PermissionPrompt>[]; reads?: unknown }>(strip, "/v1/prompts")
+      // a server before 0.133.0 does not say: as before, what is empty is empty
+      return { prompts: got.prompts.map(promptOf), reading: wordOf(got.reads, READINGS) ?? "yes" }
     },
     async answerPrompt(answer: PromptAnswer): Promise<PromptSent> {
       const path = "/v1/prompts/answer"

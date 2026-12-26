@@ -5,32 +5,6 @@ before 0.5.0 are described in the git history.
 
 ## 0.133.0
 
-### Fixed
-
-- A Claude Code session without a channel is woken by its listener for a direct message and for
-  a mention from before the listener started, also before the agent's first `wait_for_events`
-  (a resumed session whose first prompt has nothing to do with the bus): `GET /v1/wake` without
-  `wait` opens the inbox as the long poll does, after its gates, waiting at most 1 s while the
-  connect goes on. A session that left the bus or is past its window opens nothing; `wait=0`
-  opens nothing either. It only looks: no read mark moves before `wait_for_events` hands the
-  post over (RT-6.2 step 4, RT-6.17 step 7, RT-6.36 step 7, #1639).
-- A connect of the inbox that fails during a wake check (the listener's, or the long poll of the
-  OpenCode plugin and the pi extension) is no longer taken from the agent: its next
-  `wait_for_events` reports it, and a later connect that gets through drops it (#1639).
-- The listener (and the long poll of the OpenCode plugin and the pi extension) no longer wakes
-  an agent at once for a plain post in its home. A mention, a DM, a reaction to an open ask, a
-  post for all agents and whatever is the coordinator's or the circle's still wake at once, the
-  rest come with the digest (`CB_LISTEN_DIGEST_SEC`). `GET /v1/wake` judges what waits in the
-  inbox by the channel push's rules, so nothing that arrived before the listener started is lost
-  and nothing collected is reported again. The digest's age counts from when the inbox got a post,
-  so a resumed session is not woken at once for a day's backlog (RT-6.2, #1510).
-
-### Changed
-
-- With the inbox open from the listener's first check, it judges what is queued there: a post the
-  wake gate holds (RT-6.16) that is newer than the listener's start no longer wakes it, it comes
-  with the digest, as a plain post does (#1639, #1510).
-
 ## 0.132.0
 
 Needs: 0.132.0 on every login service
