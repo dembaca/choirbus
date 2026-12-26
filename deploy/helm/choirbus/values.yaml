@@ -29,6 +29,11 @@ auth:
   probes:
     liveness: {}
     readiness: {}
+  # The Prometheus metrics page (ADR-044): GET /metrics on 8081, a listener of its own without a
+  # token (it holds counts only). enabled: true sets CB_AUTH_METRICS_LISTEN_ADDR, adds the port to
+  # the Service and needs networkPolicy.auth.metricsFrom (while networkPolicy.enabled).
+  metrics:
+    enabled: false
   # What the pod takes beyond the chart's own (all empty by default: nothing is rendered). podLabels
   # and podAnnotations add to the pod's metadata (a label or annotation the chart sets cannot be
   # replaced); hostAliases ([{ip, hostnames: []}]) and dnsConfig ({options: [{name: ndots, value: "1"}]}) are
@@ -111,6 +116,29 @@ auth:
     # CB_AUTHD_DIR_API at https://localhost:<port>): {name, key}. Empty with certManager: its ca.crt.
     # With your own certificate it must name localhost too; without a CA neither name is set.
     ca: {}
+    # The admin API from outside the cluster, for administrators without the cluster's network:
+    # None (only the <release>-auth Service, inside the cluster) or LoadBalancer, a second Service
+    # <release>-auth-admin with the admin port alone (never the health port 8080),
+    # externalTrafficPolicy Local. It opens the login service's directory outward, so the chart
+    # refuses it unless the sources are restricted: networkPolicy.adminFrom (required while
+    # networkPolicy.enabled) or, without the policies, loadBalancerSourceRanges. A prefix of
+    # length 0 (0.0.0.0/0, ::/0) is no restriction and is refused.
+    # loadBalancerSourceRanges alone is only as good as the load balancer: not every cloud
+    # honours it. Keep the NetworkPolicy, which the cluster enforces; its adminFrom must then
+    # hold the callers' own addresses as the pod sees them (a load balancer that source-NATs
+    # hides them: the policy would have to let the balancer in, and so everyone behind it).
+    # The certificate must name the host that callers use (certManager.dnsNames). labels
+    # add to the Service's (the chart's own are refused).
+    expose:
+      type: None
+      annotations: {}
+      labels: {}
+      loadBalancerSourceRanges: []
+      # The load balancer's port; the pod keeps auth.admin.port.
+      port: 443
+      # Empty: no node ports while networkPolicy.enabled is false, since the source ranges may not
+      # guard them; set true for a load balancer that reaches the pods through node ports.
+      allocateLoadBalancerNodePorts: ""
 
   # A setting the chart does not model. A name the chart owns is refused (ADR-033, point 10).
   # For example CB_AUTH_CALLOUT_GATEWAYS (an HTTPS gateway's addresses, see nats.websocket) and,
@@ -193,9 +221,21 @@ nats:
   # empty: the cluster's defaults, except timeoutSeconds 3. Only readiness exists: wget on
   # /healthz of the monitoring port, which listens on 127.0.0.1:8222 alone (no Service or policy
   # port). tcp: true instead checks 4222 by TCP, as before 0.130.0, for an image without wget
-  # (NATS then logs "TLS handshake error: EOF" at every probe, and monitoring is off).
+  # (NATS then logs "TLS handshake error: EOF" at every probe, and monitoring is off unless the
+  # exporter below is on).
   probes:
     readiness: {}
+  # NATS's metrics for Prometheus (ADR-044): prometheus-nats-exporter as a sidecar in the NATS pod,
+  # reading the monitoring port on 127.0.0.1:8222 (written then whatever the readiness probe's type)
+  # and serving /metrics on 7777 without a token. It reads the server's totals and the streams
+  # (-varz, -jsz=streams) and nothing else: connection and consumer names carry agent names. It runs
+  # as its own user, secretMounts.uid + 1. enabled: true adds the port to the <release>-nats Service
+  # (not the external one), needs networkPolicy.nats.metricsFrom (while networkPolicy.enabled) and
+  # restarts NATS. Only with the bundled NATS.
+  exporter:
+    enabled: false
+    image: natsio/prometheus-nats-exporter:0.20.3@sha256:4b8ddc1c86fec360b5cd3d5e1fbc6fb52bdafd5805bba3901cc52926538af255
+    resources: {}
   # sizeLimit of the /var/run/nats emptyDir (empty: none).
   runSizeLimit: ""
   # How NATS is reached from outside: None (inside the namespace only) or LoadBalancer, with
@@ -246,6 +286,11 @@ bridge:
   probes:
     liveness: {}
     readiness: {}
+  # The Prometheus metrics page (ADR-044): GET /metrics on 8096, a listener of its own without a
+  # token (it holds counts only). enabled: true sets CB_BRIDGE_METRICS_LISTEN_ADDR, adds the port to
+  # the Service and needs networkPolicy.bridge.metricsFrom (while networkPolicy.enabled).
+  metrics:
+    enabled: false
   # What the pod takes beyond the chart's own (all empty by default: nothing is rendered). podLabels
   # and podAnnotations add to the pod's metadata (a label or annotation the chart sets cannot be
   # replaced); hostAliases ([{ip, hostnames: []}]) and dnsConfig ({options: [{name: ndots, value: "1"}]}) are
@@ -425,8 +470,17 @@ networkPolicy:
   # e.g. [{ipBlock: {cidr: 10.8.0.0/24}}]. Required with auth.admin.enabled; the console is always allowed.
   adminFrom: []
   # Who may reach NATS (4222) from outside: empty is anywhere (agents come from everywhere).
+  # metricsFrom: who may scrape the NATS exporter (7777); required with nats.exporter.enabled.
   nats:
     from: []
+    metricsFrom: []
+  # Who may scrape the login service's (8081) and the bridge's (8096) metrics pages, e.g. your
+  # Prometheus: [{namespaceSelector: {...}, podSelector: {...}}]. Required with their
+  # metrics.enabled: the pages have no token.
+  auth:
+    metricsFrom: []
+  bridge:
+    metricsFrom: []
   console:
     # Who may scrape the console's metrics page (8748): empty closes it.
     metricsFrom: []

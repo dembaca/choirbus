@@ -308,6 +308,30 @@ async def test_the_replaced_connection_waits_for_a_send_but_not_long(quick, monk
         sending.cancel()
 
 
+@pytest.mark.parametrize("logout", [False, True])
+async def test_a_replaced_connection_that_never_drains_is_closed(quick, monkeypatch, logout) -> None:
+    """A callback that hangs (#1453): closed after DRAIN_SEC, or at once at a logout."""
+    monkeypatch.setattr(early, "DRAIN_SEC", 30.0 if logout else 0.1)
+
+    class Stuck(Conn):
+        async def drain(self) -> None:
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:    # as nats-py's drain does
+                pass
+
+    old = Stuck()
+    retiring = asyncio.create_task(early.retire(old, asyncio.Lock()))
+    await settle()
+    if logout:
+        retiring.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(retiring, 1)
+    else:
+        await asyncio.wait_for(retiring, 1)
+    assert old.is_closed
+
+
 # --- the route ---------------------------------------------------------------------------------
 
 @pytest.fixture
@@ -363,6 +387,9 @@ async def test_a_logout_while_the_replaced_connection_waits_still_closes_it(quic
 class Conn:
     def __init__(self) -> None:
         self.is_closed = False
+
+    async def drain(self) -> None:
+        await self.close()
 
     async def close(self) -> None:
         self.is_closed = True

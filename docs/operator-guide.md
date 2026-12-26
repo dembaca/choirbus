@@ -293,6 +293,7 @@ running from a release you checked.
    | `auth.bridgeNkey` | the bridge's public key |
    | `auth.lobby` | the lobby's name, the same as every person's `CB_AGENT_LOBBY` |
    | `auth.admin.enabled: true`, its certificate, `networkPolicy.adminFrom` | the directory's admin API, reached from your administrators' network (the VPN's addresses) |
+   | `auth.admin.expose.type: LoadBalancer` (optional; default `None`) | the admin API from outside the cluster: a Service `<release>-auth-admin` with the admin port alone, `externalTrafficPolicy: Local`, on `expose.port` (443); `expose.annotations`, `.labels`, `.loadBalancerSourceRanges`. Refused unless the sources are restricted ([the admin API from outside](#the-admin-api-from-outside-the-cluster)) |
    | `bridge.natsUrl`, `bridge.mattermost.url`, `.team` | the bridge's NATS and Mattermost |
    | `console.enabled`, `.publicUrl`, `.issuer`, `.clientId`, `.operatorGroup`, `.natsUrl`, `.directoryApi` | the console |
    | `auth.consoleClientId`, `auth.operatorGroup`, `auth.consoleRpId`, `auth.consoleOrigin` | the login service's side of the console; the last two are the console's host name and origin, for passkeys |
@@ -464,6 +465,27 @@ your services sign.
 `settings.fingerprint_source` says where the fingerprint came from (`dns` for your record),
 `settings.differs` is empty, and
 `ask_mode.signed` is `true`.
+
+### Where a person sets the checked values
+
+A host cannot tell whether a person or the agent set `CB_JOIN_URL`,
+`CB_SETTINGS_FINGERPRINT` or `CB_OWNER_PIN`, and raises no warning about it
+([a pin the agent can write, RISK-48, and a join URL from the project, RISK-50](arc42/11-risks-and-technical-debt.md#111-risk-register)).
+So they belong where the agent cannot write and nothing it writes replaces them; which place
+that is depends on the harness ([checked values](join.md#checked-values)).
+`CB_OWNER_PIN_FILE` is no way around this: whoever can set the variable can name another file.
+
+### Short-lived pods
+
+For agents in a short-lived pod to follow the crown, the login service's key list is enough; set
+no `CB_OWNER_PIN`. The person registers a passkey on the console's "Your Passkeys" page; each
+start of a pod without a kept volume is a first use of the list, and its keys count for following
+at once ([RT-6.55 steps 6 and 7](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record);
+what following itself needs: [RT-6.54](arc42/06-runtime-view.md#654-following-another-persons-crown-the-signed-follow-record)).
+The price: such a pod trusts the server side (login service, console, Keycloak) at every start
+and never warns of a changed list. Whoever does not accept that sets `CB_OWNER_PIN` in the
+pod's environment (as above) and renews the line when the passkeys change: only keys in both the
+line and the list count.
 
 ### Served settings and the fingerprint hand-out
 
@@ -896,7 +918,7 @@ rights as today. Rehearse it on a copy of the volume, never on the only one.
 | every login refused after a restart | login service | `auth.directoryImported` is true and the directory is missing or unmarked: restore the volume (*Back up and restore*) |
 | `bridge resource not made` | login service | its JetStream user cannot create the bridge's buckets: grant `$JS.API.STREAM.CREATE` and `.INFO` on both |
 | `the permission prompts are off: …`, likewise `the ask cards`, `the goal records`, `the trust objects`, `the key list records` | login service | the line names what is missing: the stream's rights, or room in JetStream (`PROMPTS` needs 4 MiB of memory store). Everything else runs; the service makes the stream once a reload grants it |
-| the console shows a person no agents, no asks and no permission prompts, though there are some; `too many logins of this person: 8` | login service's log; the console's says `cannot connect` | the person has `CB_AUTH_PERSON_MAX_LOGINS` (8) console logins already; one ended counts for about 15 minutes more. Wait, or raise the number (at most 64). Meanwhile the direct message and the terminal answer a permission prompt |
+| the console says "The console cannot read the bus right now." to one person; `too many logins of this person: 8` | login service's log; the console's says `cannot connect` | the person has `CB_AUTH_PERSON_MAX_LOGINS` (8) console logins already; one ended counts for about 15 minutes more. Wait, or raise the number (at most 64). Meanwhile the direct message and the terminal answer a permission prompt |
 | `the trust stream is over three quarters full` | login service | `nats stream info TRUST` and who publishes; when full, the oldest message goes |
 | `answers not noted: ~<home>` | bridge `/healthz` body, an error line in its log | a home's consumer lacks the answers filter: run the `nats consumer edit` the log line names. `/healthz` stays 200 on purpose: alert on the line |
 | the bridge's readiness stays 503 | bridge | one home is stuck: its log names it (often a channel of that name the bridge did not make) |
@@ -913,6 +935,47 @@ rights as today. Rehearse it on a copy of the volume, never on the only one.
 | the console's top bar flips between "live" and "reconnecting" about every 15 s | browser, proxy log (`/v1/fleet` answered `200` and cut: `UT`, a 15 s timeout) | a proxy times the response out: see *The fleet stream needs a proxy that lets a response run long* |
 
 ## Reference
+
+### The admin API from outside the cluster
+
+By default the admin API is reached inside the cluster only (the `<release>-auth` Service). Where
+administrators have no way into the cluster's network, `auth.admin.expose.type: LoadBalancer`
+adds the Service `<release>-auth-admin`: the admin port alone (the health port 8080 is never on
+it), `externalTrafficPolicy: Local`, on `auth.admin.expose.port` (443). The `<release>-auth`
+Service stays as it is, and the console keeps using it. This opens the directory of who may use
+what towards that network; every route still asks for a Keycloak token, and the connection is TLS.
+
+```yaml
+auth:
+  admin:
+    enabled: true
+    expose:
+      type: LoadBalancer
+      loadBalancerSourceRanges: [192.0.2.0/24]   # the administrators' addresses
+networkPolicy:
+  adminFrom:
+    - ipBlock: {cidr: 192.0.2.0/24}             # the same addresses, enforced by the cluster
+```
+
+The chart refuses the render when the admin API is off, or the sources are not restricted: with
+`networkPolicy.enabled`, `networkPolicy.adminFrom` is required as always; without it,
+`loadBalancerSourceRanges` is. A prefix of length 0 (`0.0.0.0/0`, `::/0`, `192.0.2.1/0`) in
+either is refused.
+
+**Keep the NetworkPolicy.** `loadBalancerSourceRanges` is only as good as the load balancer: not
+every cloud honours it. The policy acts on the address the pod sees, which
+`externalTrafficPolicy: Local` keeps the caller's own where the load balancer passes it through.
+Where the load balancer source-NATs, the pod sees the balancer's addresses: the policy drops the
+callers unless `adminFrom` names those, and then it lets in whoever the balancer lets in. The
+login service's limit per address then counts the balancer too. An `adminFrom` entry with only a
+selector admits pods, not callers from outside. Put the name callers use into the admin
+certificate (`auth.admin.certManager.dnsNames`, or your own certificate), and point
+`CB_AUTHD_DIR_API` at `https://<that name>`.
+
+With the NetworkPolicies off the Service sets `allocateLoadBalancerNodePorts: false`, since the
+source ranges may not guard node ports; a load balancer that reaches the pods through node ports
+needs `auth.admin.expose.allocateLoadBalancerNodePorts: true`
+([Kubernetes on node port allocation](https://kubernetes.io/docs/concepts/services-networking/service/#load-balancer-nodeport-allocation)).
 
 ### What a pod can take beyond the chart's own
 
@@ -933,6 +996,44 @@ set, the render is the one without them.
 | `bridge.deriveConsoleUrl` | `false` leaves the header's console link unset |
 | `console.metrics.listenAddr` | `127.0.0.1:8748` keeps the metrics page inside the pod, for a sidecar |
 
+### Metrics for Prometheus
+
+From 0.133.0 the chart can open the metrics pages of the login service and the bridge and put an
+exporter beside NATS ([section 8.4](arc42/08-crosscutting-concepts.md#84-metrics-of-the-central-components),
+[ADR-044](arc42/09-architecture-decisions.md#adr-044-monitoring-of-the-central-components-with-prometheus-and-grafana-then-service-health-in-the-console)).
+Everything is off by default. The chart renders no scrape object yet: point your scraper at the
+Service's port named `metrics`.
+
+| Page | Switch it on | Who may read it (required) | Where |
+|---|---|---|---|
+| Login service | `auth.metrics.enabled: true` | `networkPolicy.auth.metricsFrom` | `<release>-auth:8081/metrics` |
+| Bridge | `bridge.metrics.enabled: true` | `networkPolicy.bridge.metricsFrom` | `<release>-bridge:8096/metrics` |
+| NATS (bundled only) | `nats.exporter.enabled: true` | `networkPolicy.nats.metricsFrom` | `<release>-nats:7777/metrics` |
+
+```yaml
+networkPolicy:
+  auth:
+    metricsFrom:
+      - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+```
+
+- **No token and no TLS:** the pages hold counts only, and the NetworkPolicy is what keeps them in.
+  With `networkPolicy.enabled: false` the chart asks for no peers: admit only your scraper in your
+  own policies. None of the three is on the Ingress, the route or the external NATS Service.
+- **The exporter** is `prometheus-nats-exporter`, pinned by digest (`nats.exporter.image`), with
+  `-varz` (connections, slow consumers) and `-jsz=streams` (messages and bytes per stream) only:
+  connection and consumer names carry agent names. It reads NATS's monitoring listener on
+  `127.0.0.1:8222`, which the chart then writes also with `nats.probes.readiness.tcp: true`, and
+  runs as its own user (`secretMounts.uid` + 1). Version 0.20.3 writes no size limit per
+  stream with these flags: a stream's bytes and limit come with the login service's metrics page
+  (`auth.metrics.enabled`), as `choirbus_auth_stream_bytes{stream}` and
+  `choirbus_auth_stream_limit_bytes{stream}`.
+- **Switching the exporter on or off restarts NATS** (a new container) and the login service (its
+  restart annotation follows the NATS configuration): the bus is down meanwhile. A sidecar that
+  crashes leaves the NATS pod not Ready, and its Service then sends it no connections.
+- **The console's page** has its own values (`console.metrics`, with a token) and its own peers
+  (`networkPolicy.console.metricsFrom`); nothing about it changes.
+
 ### Network policies
 
 The chart renders one NetworkPolicy per component, on by default: deny all, then what each
@@ -940,9 +1041,9 @@ needs ([the deployment view](arc42/07-deployment-view.md)).
 
 | Component | Takes | Reaches |
 |---|---|---|
-| NATS | 4222 from anywhere (`networkPolicy.nats.from` narrows it) and from the chart's pods | DNS |
-| Login service | the admin API from `networkPolicy.adminFrom` and the console | DNS, NATS, Keycloak |
-| Bridge | 8095 (`/register/v1/`) from the Ingress controller | DNS, NATS, Mattermost |
+| NATS | 4222 from anywhere (`networkPolicy.nats.from` narrows it) and from the chart's pods; the exporter (7777) from `networkPolicy.nats.metricsFrom` | DNS |
+| Login service | the admin API from `networkPolicy.adminFrom` (also through `auth.admin.expose`) and the console; metrics (8081) from `networkPolicy.auth.metricsFrom` | DNS, NATS, Keycloak |
+| Bridge | 8095 (`/register/v1/`) from the Ingress controller; metrics (8096) from `networkPolicy.bridge.metricsFrom` | DNS, NATS, Mattermost |
 | Console | 8747 from the Ingress controller; metrics (8748) from `networkPolicy.console.metricsFrom` | DNS, NATS, Keycloak, the admin API |
 | `helm test` pods | nothing | DNS, NATS |
 

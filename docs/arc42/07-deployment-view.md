@@ -58,7 +58,9 @@ rules instead:
   no service account token.
 - **Network rules by pod label.** The namespace denies by default. From outside, only the
   console (HTTPS) and NATS (TLS) are reachable; the login service's admin API only from
-  the VPN. The reverse proxy on 443 also reaches the bridge's main listener for the
+  the VPN. A metrics page or the NATS exporter, where switched on, takes its own port only from
+  the peers of that component's `metricsFrom` value, which the chart then requires (see below).
+  The reverse proxy on 443 also reaches the bridge's main listener for the
   `/register/v1/` paths (see the endpoints below): the policy allows proxy to bridge main
   listener (the command listener is gone since 0.115.0, ADR-029). Inside, the login service, the bridge and the console reach NATS (by the in-cluster Service; where its certificate names only the public host name, each checks it against that name, `CB_*_NATS_TLS_NAME`, from 0.127.0), the bridge
   reaches Mattermost, and the login service and the console reach Keycloak.
@@ -86,13 +88,23 @@ holds; the reverse proxy in front of 443 sends `GET /register/v1/…` to the bri
 listener. The slash commands' `POST` routes and their listener are gone since 0.115.0
 (ADR-029): a home's owner sets the ask mode, mandate and debug in the console.
 
+With `nats.exporter.enabled` (0.133.0, ADR-044) an exporter sidecar reads NATS's monitoring listener on `127.0.0.1:8222` too, which is then written whatever the probe's type, and serves `/metrics` on 7777 to the peers of `networkPolicy.nats.metricsFrom` only ([section 8.4](08-crosscutting-concepts.md#84-metrics-of-the-central-components)).
+
 | Path on `https://<host name>` | Routed to | Read by |
 |---|---|---|
 | `GET /register/v1/release`, `GET /register/v1/modes/<channel id>`, `/mandates/<channel id>`, `/debug/<channel id>`, `/crowns/<channel id>` | the bridge's main listener (`CB_BRIDGE_LISTEN_ADDR`): its signed records | the hosts, `CB_RECORDS_URL` = `https://<host name>` |
 | every other path | the operator console | browsers and the hosts' `CB_SETTINGS_URL` |
 
-Nothing else comes in from outside: the bridge's `/healthz`, the login service's admin API
-and its health answer stay inside (the admin API from the VPN only), and no route of the
+Nothing else comes in from outside by default: the bridge's `/healthz` and its metrics page
+(`CB_BRIDGE_METRICS_LISTEN_ADDR`), the login service's admin API, its health answer and its metrics
+page (`CB_AUTH_METRICS_LISTEN_ADDR`), and the chart's NATS exporter, stay inside (the admin API from the VPN only; each metrics page
+is a listener of its own, off unless set, without a token, [section 8.4](08-crosscutting-concepts.md#84-metrics-of-the-central-components)). The chart's
+`auth.admin.expose.type: LoadBalancer` (#1075, off by default) is the one exception an operator
+can choose: a second Service, `<release>-auth-admin`, with the admin port alone,
+`externalTrafficPolicy: Local`, refused unless `networkPolicy.adminFrom` (or, with the policies
+off, `loadBalancerSourceRanges`) restricts the sources to less than everyone
+([the admin API from outside the cluster](../operator-guide.md#the-admin-api-from-outside-the-cluster),
+RISK-55 in [the risk register](11-risks-and-technical-debt.md#111-risk-register)). And no route of the
 console lies under `/register/`. Behind the proxy the bridge sees the proxy as every
 client on the main listener: `CB_BRIDGE_TRUSTED_PROXIES` names the proxy's address, so the
 read buckets (the records and the release) take the client from `X-Forwarded-For`; unset,

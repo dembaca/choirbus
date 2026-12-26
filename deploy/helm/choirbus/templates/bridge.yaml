@@ -29,7 +29,10 @@
 {{- if $b.release.signers }}
 {{- $_ := set $env "CB_BRIDGE_RELEASE_SIGNERS_FILE" "/etc/choirbus/release-signers" }}
 {{- end }}
-{{- $owned := list "CB_BRIDGE_LISTEN_ADDR" "CB_BRIDGE_NATS_URL" "CB_BRIDGE_NATS_TLS_NAME" "CB_BRIDGE_MM_URL" "CB_BRIDGE_MM_TEAM" "CB_BRIDGE_NATS_SEED_FILE" "CB_BRIDGE_MM_TOKEN_FILE" "CB_BRIDGE_MM_ADMIN_TOKEN_FILE" "CB_BRIDGE_SIGNING_KEY_FILE" "CB_BRIDGE_CA_FILE" "CB_BRIDGE_MM_BOT_PREFIX" "CB_BRIDGE_MM_BOT_KEEP" "CB_BRIDGE_HOMES" "CB_BRIDGE_CONSOLE_URL" "CB_BRIDGE_TRUSTED_PROXIES" "CB_BRIDGE_RELEASE_VERSION" "CB_BRIDGE_RELEASE_WITHDRAWN" "CB_BRIDGE_RELEASE_SIGNERS_FILE" }}
+{{- if $b.metrics.enabled }}
+{{- $_ := set $env "CB_BRIDGE_METRICS_LISTEN_ADDR" "0.0.0.0:8096" }}
+{{- end }}
+{{- $owned := list "CB_BRIDGE_LISTEN_ADDR" "CB_BRIDGE_NATS_URL" "CB_BRIDGE_NATS_TLS_NAME" "CB_BRIDGE_MM_URL" "CB_BRIDGE_MM_TEAM" "CB_BRIDGE_NATS_SEED_FILE" "CB_BRIDGE_MM_TOKEN_FILE" "CB_BRIDGE_MM_ADMIN_TOKEN_FILE" "CB_BRIDGE_SIGNING_KEY_FILE" "CB_BRIDGE_CA_FILE" "CB_BRIDGE_MM_BOT_PREFIX" "CB_BRIDGE_MM_BOT_KEEP" "CB_BRIDGE_HOMES" "CB_BRIDGE_CONSOLE_URL" "CB_BRIDGE_TRUSTED_PROXIES" "CB_BRIDGE_RELEASE_VERSION" "CB_BRIDGE_RELEASE_WITHDRAWN" "CB_BRIDGE_RELEASE_SIGNERS_FILE" "CB_BRIDGE_METRICS_LISTEN_ADDR" }}
 {{- include "choirbus.guardExtra" (dict "extra" $b.extraEnv "owned" $owned "path" "bridge") }}
 {{- range $k, $v := $b.extraEnv }}
 {{- $_ := set $env $k $v }}
@@ -107,6 +110,9 @@ spec:
           env: {{- include "choirbus.env" $env | nindent 12 }}
           ports:
             - {name: http, containerPort: 8095}
+            {{- if $b.metrics.enabled }}
+            - {name: metrics, containerPort: 8096}
+            {{- end }}
           # No liveness probe by default: the bridge's /healthz answers 503 while any one home is
           # stuck, and a restart would not mend it. bridge.probes.liveness opts in (same path).
           {{- if $bp.liveness }}
@@ -159,3 +165,6 @@ spec:
   selector: {{- include "choirbus.selector" $c | nindent 4 }}
   ports:
     - {name: http, port: 8095, targetPort: http}
+    {{- if $b.metrics.enabled }}
+    - {name: metrics, port: 8096, targetPort: metrics}
+    {{- end }}

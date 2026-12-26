@@ -31,7 +31,7 @@ The renames, in 0.103.0:
   grammar ([#180](https://github.com/dembaca/choirbus/pull/180));
 - the central bridge ([#176](https://github.com/dembaca/choirbus/pull/176)),
   in `services/bridge`, `internal/config/env.go`; the names of
-  [its table](#the-bridge-39);
+  [its table](#the-bridge-40);
 - the OpenCode and pi plugins ([#181](https://github.com/dembaca/choirbus/pull/181)),
   `envFirst`/`fileFirst` in both files;
 - the console ([#188](https://github.com/dembaca/choirbus/pull/188)),
@@ -435,7 +435,7 @@ each component's pull request renames its own reads.
 | `MM_BUS_ENDPOINT` | `CB_BUS_ENDPOINT` | no | `hookapi.py`, `sandbox.py`; `cli/choirbus-lib.sh` | internal: the hook API, set by the host hook |
 | `MM_BUS_KEPT_SID` | `CB_BUS_KEPT_SID` | no |  | internal |
 | `MM_BUS_KEY` | `CB_BUS_KEY` | no | `hookapi.py`; `cli/choirbus-lib.sh` | internal |
-| `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | `sandbox.py`; `cli/choirbus-lib.sh`, `cli/choirbus-statusline.sh` | internal |
+| `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | `sandbox.py`; `cli/choirbus-lib.sh` | internal |
 | `MM_BUS_UNAVAILABLE` | `CB_BUS_UNAVAILABLE` | no | `sandbox.py` (the guard, RT-6.18 step 15); | internal |
 | `MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `compose.py`, `homes.py`, `port.py`, `server.py`, `session_file.py`, `websocket_inbox.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh`, `testrig/src/bus_testrig/bus.py` | the lobby's channel name; renamed in 0.118.0 (#815): `CB_MM_CHANNEL` was read with a notice from 0.118.0 to 0.121.x and is refused since 0.122.0 ([Renamed with a grace release](#renamed-with-a-grace-release)), `MM_CHANNEL` stays refused since 0.106.0; a console served it under both labels until 0.121.x |
 | `CB_MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `cli/choirbus-lib.sh`, `mcp/src/choirbus/config.py` | the name 0.117.x read for the lobby: read with a notice from 0.118.0 to 0.121.x, refused since 0.122.0; the same setting as the row above |
@@ -443,7 +443,7 @@ each component's pull request renames its own reads.
 | `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | `channel.py`, `server.py`; `cli/choirbus-lib.sh`, `testrig/src/bus_testrig/bus.py` | Claude Code's channel mode, not a Mattermost channel |
 | `MM_CHAT_URL` | `CB_MM_CHAT_URL` | yes | `compose.py`, `release.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `testrig/src/bus_testrig/bus.py` | |
 | `MATTERMOST_URL` | `CB_MM_CHAT_URL` | yes | `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh` | alias of `MM_CHAT_URL` today; dropped with the fallbacks |
-| `MM_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `lease.py` | the bridge reads it too ([its table](#the-bridge-39), #597) |
+| `MM_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `lease.py` | the bridge reads it too ([its table](#the-bridge-40), #597) |
 | `MM_CROWN_LEASE_SEC` | `CB_CROWN_LEASE_SEC` | no | `lease.py`, `life.py` | |
 | `MM_HEARTBEAT_SEC` | `CB_HEARTBEAT_SEC` | no | `lease.py` | |
 | `CB_IDLE_ASK_SEC` | `CB_IDLE_ASK_SEC` | no | `ownpost.py`; `hooks/hooks.json` | new with 0.119.0 (#869): no old spelling; at most one IDLE request per session in this many seconds, default 1800, `0` = at every turn end with news |
@@ -578,7 +578,7 @@ request renamed them by the same rule, without a fallback (each was the same
 name with `MM_` for `CB_`):
 
 - under `CB_…`: `CB_ANSWER`, `CB_AUTO_FILE`, `CB_AUTO_LOG`, `CB_BUS_BODY`,
-  `CB_BUS_CHANNEL`, `CB_BUS_FROM`, `CB_BUS_PROJECT`, `CB_BUS_STATUS`,
+  `CB_BUS_FROM`, `CB_BUS_PROJECT`, `CB_BUS_STATUS`,
   `CB_CREDS_FROM_FD`, `CB_CROWN`, `CB_CROWN_UNTIL`, `CB_HOLD_FILE`,
   `CB_HOOK_INPUT`, `CB_INBOX`, `CB_LISTENING`,
   `CB_SIGNOFF`, `CB_UPDATE`;
@@ -596,14 +596,14 @@ name with `MM_` for `CB_`):
   `MM_RR_KEYS`, `MM_RR_KID`, `MM_RR_STATUS`, `MM_RR_VERSION`, `MM_RR_WHY`
   (the registrar's release record).
 
-### The login service and authd (69)
+### The login service and authd (70)
 
 All in `services/auth/`. Its binary `authd` runs the service; its directory
 commands read the two `AUTHD_` names and two of the service's names (noted).
 Besides the files a row lists, every name here appears in the service's
 rename table `internal/envname/envname.go`, which maps each new name to its
 old one; `CB_AUTH_LDAP_ID_CLAIM` (#266), the three `CB_AUTH_CALLOUT_` names
-(#652) the four `CB_AUTH_HOMES_` names, the two `CB_AUTH_REALM_` names (ADR-023) and `CB_AUTH_NATS_TLS_NAME` (0.127.0) are new since the rename and give their own name as the old one, as the bridge's `CB_BRIDGE_MM_BOT_KEEP` does. One row
+(#652) the four `CB_AUTH_HOMES_` names, the two `CB_AUTH_REALM_` names (ADR-023) `CB_AUTH_NATS_TLS_NAME` (0.127.0) and `CB_AUTH_METRICS_LISTEN_ADDR` (ADR-044) are new since the rename and give their own name as the old one, as the bridge's `CB_BRIDGE_MM_BOT_KEEP` does. One row
 is not the service's own: `CB_MM_STATS_CHANNEL` is the MCP
 server's setting, listed with it above, which the login service no longer reads
 (its STATS import is gone, 0.118.0; the name stays known, so a set value is ignored).
@@ -637,6 +637,7 @@ server's setting, listed with it above, which the login service no longer reads
 | `CB_AUTH_REALM_SECRET_FILE` | `CB_AUTH_REALM_SECRET_FILE` | no | `internal/app/callout.go` | new with ADR-023: no old spelling; the file with that client's secret, read once at the start |
 | `CB_AUTH_HOME_GROUPS_FILE` | `CB_AUTH_HOME_GROUPS_FILE` | no | `internal/app/callout.go`, `internal/homegroups/allowed.go` | new with 0.132.0 (ADR-043 point 3, RT-6.61): no old spelling; a file with the Keycloak groups a home's owner may name, one full path per line (`#` comments, blank lines skipped, nothing trimmed); a bad line, or a group that is or holds the member, admin, approver or operators' group, refuses the start naming it; unset with `CB_AUTH_HOME_GROUP_PARENT`: no home names a group |
 | `CB_AUTH_HOME_GROUP_PARENT` | `CB_AUTH_HOME_GROUP_PARENT` | no | `internal/app/callout.go`, `internal/homegroups/allowed.go` | new with 0.132.0 (ADR-043 point 3, RT-6.61): no old spelling; one group's full path whose subgroups, at any depth, a home's owner may name, under the same rules |
+| `CB_AUTH_METRICS_LISTEN_ADDR` | `CB_AUTH_METRICS_LISTEN_ADDR` | no | `internal/config/config.go`, `cmd/authd/main.go` | new with 0.133.0 (ADR-044 point 3): no old spelling; `host:port` of the metrics page's own listener (`GET /metrics`, no token; [section 8.4](arc42/08-crosscutting-concepts.md#84-metrics-of-the-central-components)), checked like `CB_AUTH_LISTEN_ADDR`; unset or empty: no metrics page; an address that cannot be bound fails the start |
 | `CB_AUTH_NATS_TLS_NAME` | `CB_AUTH_NATS_TLS_NAME` | no | `internal/app/callout.go` | new with 0.127.0: no old spelling; the name the NATS server's certificate is checked against and sent as SNI, for `CB_AUTH_NATS_URL` and `CB_AUTH_JS_URL` alike, so the service can dial the cluster's internal address of a server whose certificate names only its public name; empty: each URL's own host; needs `tls://` URLs, else the start is refused |
 | `CB_AUTH_HOMES_BRIDGES` | `CB_AUTH_HOMES_BRIDGES` | no | `internal/app/callout.go`, `internal/admin/homes.go` | new with ADR-023: no old spelling; the chat products a person may bind their own home to (RT-6.50 step 2), comma-separated, only `mattermost` today; unset: none, a person's home lives on NATS. The Helm chart sets it from `auth.homes.bridges`, `mattermost` by default from 0.130.0 |
 | `CB_AUTH_HOMES_PER_PERSON` | `CB_AUTH_HOMES_PER_PERSON` | no | `internal/app/callout.go`, `internal/admin/homes.go` | new with ADR-023: no old spelling; how many homes one person holds (RT-6.50 step 3), default 3; `0` turns making homes off, accepting an offer stays |
@@ -683,13 +684,13 @@ server's setting, listed with it above, which the login service no longer reads
 `services/auth/nats-server.example.conf` names several of them in comments;
 it changes with the service.
 
-### The bridge (39)
+### The bridge (40)
 
 All in `services/bridge/`, read in `internal/config/config.go`. The last
 three renames come with the bridge's agent bots
 ([#166](https://github.com/dembaca/choirbus/pull/166), not merged when
 this was written); the sweep's keep time (#151 step 2), the slash commands'
-ten (#151 step 3, eight of them removed again in 0.115.0), the release record's two (#151 step 4) and the TLS name (0.127.0) are new after the
+ten (#151 step 3, eight of them removed again in 0.115.0), the release record's two (#151 step 4), the TLS name (0.127.0) and the metrics page's address (0.133.0) are new after the
 rename and have no old spelling. The bridge as a whole exists for
 Mattermost; the column says whether the setting itself is about Mattermost.
 
@@ -705,6 +706,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 | `BRIDGE_INBOX` | `CB_BRIDGE_INBOX` | no | `internal/config/config.go` | only `_INBOX_bridge` since 0.115.0: the callout grants no other (#318) |
 | `BRIDGE_KV_BUCKET` | `CB_BRIDGE_KV_BUCKET` | no | `internal/config/config.go` | only `BUS_BRIDGE` since 0.115.0: the callout grants no other (#318) |
 | `BRIDGE_LISTEN_ADDR` | `CB_BRIDGE_LISTEN_ADDR` | no | `internal/config/config.go` | |
+| `CB_BRIDGE_METRICS_LISTEN_ADDR` | `CB_BRIDGE_METRICS_LISTEN_ADDR` | no | `internal/config/config.go`, `cmd/bridged/metrics.go` | new with 0.133.0: no old spelling; the metrics page's listener (ADR-044), empty = off |
 | `BRIDGE_MM_ALLOW_HTTP` | `CB_BRIDGE_MM_ALLOW_HTTP` | yes | `internal/config/config.go`, `cmd/bridged/main.go`, `internal/mmws/mmws.go`, `internal/registrar/mattermost/adapter.go` | |
 | `BRIDGE_MM_TEAM` | `CB_BRIDGE_MM_TEAM` | yes | `internal/config/config.go` | |
 | `BRIDGE_MM_TOKEN_FILE` | `CB_BRIDGE_MM_TOKEN_FILE` | yes | `internal/config/config.go` | |
