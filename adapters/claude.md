@@ -70,9 +70,9 @@ runs at the host. On your own machine that is enough: its `?owner=` names you. A
 needs `CB_RESPONSIBLE_HUMAN` beside it. The console's "Add agent" drawer shows the lines ([joining the bus](../docs/join.md),
 [joining with one URL (RT-6.51)](../docs/arc42/06-runtime-view.md#651-joining-with-one-url)).
 The fingerprint comes from your operator's DNS record, or from `CB_SETTINGS_FINGERPRINT`.
-It and `CB_OWNER_PIN` protect only where the agent cannot write them: not in the project's
-`.envrc` or `.claude/settings.json`, without a sandbox not in `~/.zshrc` either; under corral in
-its global configuration's fixed environment ([checked values](../docs/join.md#checked-values)).
+It and `CB_OWNER_PIN` protect only where the agent cannot write or replace them: in Claude Code
+that is the managed settings' `env`, since the project's settings replace a value from the shell
+or from corral ([checked values](../docs/join.md#checked-values)).
 Under corral the console's host must be reachable from the sandbox. Before 0.114.0 the session took two values from your
 operator instead, `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT`, set in the environment
 Claude Code starts with. The values and the case without a
