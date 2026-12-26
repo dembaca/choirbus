@@ -7,7 +7,6 @@ runs only while an entry has work left."""
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import time
 from typing import Any
 
@@ -20,6 +19,7 @@ from test_foreigngate_release import Port, _gate, _held, _person_post, _react
 from test_foreignrequests_judge import host  # noqa: F401
 
 from choirbus import channel, foreigngate, foreignhold, foreignpost
+from choirbus.foreignslot import Sent
 
 
 @pytest.fixture(autouse=True)
@@ -194,11 +194,11 @@ def test_an_ask_whose_write_did_not_land_is_closed_when_its_post_is_handed_on() 
     c = Port()
     p, held = _held(c)
     sent = held.ask
-    foreignhold._change(lambda s: s.held.__setitem__(held.key, dataclasses.replace(
-        s.held[held.key], ask=foreignhold.RESERVED, by=foreignhold.this_process())))
-    foreignhold.not_written(held.key, sent, held.iat)
+    foreignhold.update(held.key, ask="", wants_ask=True)
+    slot = foreignhold.reserve_ask(held.key)
+    foreignhold.slots.went_out(held.key, Sent(sent, held.iat, slot, held.digest, held.edit_at))
     _offer(_record("approved", at=30, people=("alice", "stranger")))
     g = _judging(c)
     asyncio.run(g.safely(p.id))
     assert [q.post.id for q in g.inbox.queued] == [p.id]
-    assert (sent, "white_check_mark") in c.marked and foreignhold.unwritten(held.key) is None
+    assert (sent, "white_check_mark") in c.marked and foreignhold.slots.unwritten(held.key) is None
