@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useState } from "react"
 import type { Ask, ConsoleApi, MemberHome, Operator } from "../api/types"
-import { loadFollows, type SavedFollow } from "./TrustFollow"
+import { loadFollows, type SavedFollow } from "../trust/followStore"
+import { keyState, type KeyState } from "../trust/unsigned"
+import { loadKey } from "./TrustParts"
 
 /** "Yes, and accept tasks from <owner> here" (RT-6.54 step 9): an ask of the person's own agent in a home of
  * another person, whose crown this browser signed no follow for, may be answered with yes and
@@ -30,6 +32,19 @@ export function followsNow(s: SavedFollow | undefined, ownerAnchor: string, now:
   return s !== undefined && s.on && now < s.until && (s.whose === "any" || s.owner === ownerAnchor)
 }
 
+/** The follows this browser sent that may hold: one without a signature does not once there was a passkey (RT-6.64). */
+export function heldFollows(saved: Record<string, SavedFollow>, keys: KeyState): Record<string, SavedFollow> {
+  const ended = keys === "key" || keys === "gone"
+  return Object.fromEntries(Object.entries(saved).filter(([, s]) => !(s.unsigned && ended)))
+}
+
+/** What the key list says, asked only where a follow without a signature depends on it. */
+async function keysFor(api: ConsoleApi, anchor: string): Promise<KeyState> {
+  if (!Object.values(loadFollows(anchor)).some((s) => s.unsigned)) return "unread"
+  const view = await api.keysList().catch(() => null)
+  return keyState(view, loadKey(anchor)?.cred ?? null)
+}
+
 /** The offer for one ask, or null: the ask is meant for the person and asked by one of her own
  * agents (the login service's list of them, never the ask's word), open, a yes or no (two
  * answers, the first is the yes), and its home is one of another person whose anchor the login
@@ -57,15 +72,16 @@ export function useFollowOffer(ask: Ask, answers: readonly string[]): FollowOffe
 export function useFollowOffers(api: ConsoleApi, me: Operator | null, onFollow: ((home: string) => void) | undefined): FollowOffers | null {
   const anchor = me?.anchor ?? ""
   const on = me !== null && me.homes !== false && anchor !== "" && onFollow !== undefined
-  const [got, setGot] = useState<{ member: MemberHome[]; names: Record<string, string>; mine: ReadonlySet<string> } | null>(null)
+  const [got, setGot] = useState<{ member: MemberHome[]; names: Record<string, string>; mine: ReadonlySet<string>; keys: KeyState } | null>(null)
   useEffect(() => {
     if (!on) return
     let live = true
-    Promise.all([api.homes(), api.myAgents()]).then(([h, agents]) => {
-      if (live) setGot({ member: h.member ?? [], names: h.names, mine: new Set((agents ?? []).map((a) => a.name)) })
+    Promise.all([api.homes(), api.myAgents(), keysFor(api, anchor)]).then(([h, agents, keys]) => {
+      if (live) setGot({ member: h.member ?? [], names: h.names, mine: new Set((agents ?? []).map((a) => a.name)), keys })
     }).catch(() => { /* no offer */ })
     return () => { live = false }
-  }, [api, on])
+  }, [api, on, anchor])
   if (!on || got === null || got.member.length === 0) return null
-  return { ...got, saved: loadFollows(anchor), onFollow }
+  const { member, names, mine, keys } = got
+  return { member, names, mine, saved: heldFollows(loadFollows(anchor), keys), onFollow }
 }

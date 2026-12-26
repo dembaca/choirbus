@@ -2523,7 +2523,8 @@ async def _waived_ask(s: _Signed, what: str) -> tuple[str, dict]:
     ask, post = await s.ask(what, **MERGE)
     if not ask:
         return ask, post
-    check(s.row, f"{WAIVED}. It approves only: merge org/app#118" in _answer_field(post) and SIGN_LINE not in post["message"],
+    said = rf"{WAIVED}(?: until \d{{1,2}} [A-Z][a-z]{{2}})?\. It approves only: merge org/app#118"  # the day: a setting that ends soon
+    check(s.row, bool(re.search(said, _answer_field(post))) and SIGN_LINE not in post["message"],
           f"{what}: the card in Mattermost says that the 👍 is enough and for what, with no signature line",
           (_answer_field(post), post["message"]))
     named = await _until(lambda: s.agents_page().get("asks") == [ask], 75, step=3)

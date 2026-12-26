@@ -4,6 +4,7 @@ brings (`offer`), what holds now for this session's home (`current`), and `bus_i
 The record is kind `foreign-requests` of `signedobj.py`, sent and checked as `chat-approvals` is (RT-6.52 steps 1a,
 1d and 12). The levels: `nobody`, `approved` ("People I approve"), `members` ("Home members"), and AS_TODAY, which no
 record names: without a record, or one that cannot count, the rule of today holds. `foreigngate` acts on it (RT-6.63).
+Where no key of the person was ever pinned, their unsigned record may hold instead (`foreignunsigned`, RT-6.64).
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, TypeGuard
 
-from . import approvallevel, follow, foreignterm, keystore, ownerkeys, pinning, signedobj, trust
+from . import approvallevel, follow, foreignterm, keystore, ownerkeys, pinning, signedobj, trust, unsigned
 from .approvallevel import Mark as Entry
 from .signedobj import SignedObjectError
 
@@ -58,7 +59,8 @@ class Setting:
     `wait`: foreign requests are held back until the carrier is read (no ask), `until` and `iat` those of the
     record in force, 0 without one; `record` its envelope as the carrier brought it, b"" without one: the host's
     ask carries it on its card (ADR-045 point 2). `sure`: AS_TODAY for certain, no record or one that lapsed,
-    never in doubt: only that frees a held post (RT-6.63 step 7)."""
+    never in doubt: only that frees a held post (RT-6.63 step 7). `doubt`: it could not be judged now. `unsigned`: an
+    unsigned record made it, in force or in doubt (`foreignunsigned`); `note`: bus_info's words on an unsigned one."""
 
     level: str = AS_TODAY
     people: tuple[str, ...] = ()
@@ -70,11 +72,17 @@ class Setting:
     iat: int = 0
     record: bytes = field(default=b"", compare=False, repr=False)
     sure: bool = False
+    doubt: bool = field(default=False, compare=False)
+    unsigned: bool = False
+    note: str = field(default="", compare=False)
 
 
 def reset() -> None:
     """Forget what the carrier brought (tests; a server that starts anew has nothing)."""
     global _dropped, _last
+    from . import foreignunsigned  # late: it imports this module
+
+    foreignunsigned.reset()
     with _lock:
         _kept.clear()
         _dropped = -1
@@ -89,6 +97,7 @@ def offer(raw: bytes, *, sender: str = "", now: float | None = None) -> bool:
     c = _parse(raw)
     if c is None:
         return False
+    unsigned.signed_came(KIND, c, sender)
     try:
         _keep(c, sender, int(time.time() if now is None else now))
     except Exception as exc:  # noqa: BLE001 — the carrier's other records go on
@@ -203,14 +212,17 @@ def _entry(owner: str) -> str:
 
 
 def _remember(owner: str, seen: Entry | None, now: int, wait: float) -> Entry:
-    """The login store's entry with `seen` taken in, as approvallevel._remember, under the entry's own name."""
+    """The login store's entry with `seen` taken in, as approvallevel._remember, under the entry's own name. The first
+    one starts now, on a host that went by an unsigned record at the owner's first key (foreignunsigned.first_seen)."""
+    from . import foreignunsigned  # late: it imports this module
+
     name = _entry(owner)
     store = keystore.HostFile(keystore.store_directory())
     try:
         handle = approvallevel._take_lock(store, name, wait)
         try:
             held = approvallevel._load(store, name)
-            mark = approvallevel._next(held, seen, now)
+            mark = approvallevel._next(held or foreignunsigned.first_seen(owner, now), seen, now)
             if mark != held:
                 store.save(name, signedobj.canonical({"form": approvallevel.FORM, "iat": mark.iat,
                                                       "digest": mark.digest}).decode())
@@ -226,22 +238,28 @@ def _remember(owner: str, seen: Entry | None, now: int, wait: float) -> Entry:
 
 async def current(now: float | None = None) -> Setting:
     """The setting that holds now for this session's attested home. Ask again for every decision. Never raises."""
-    return await asyncio.to_thread(_look, now, approvallevel.LOCK_SEC)
+    return await asyncio.to_thread(_holds, int(time.time() if now is None else now), approvallevel.LOCK_SEC)
 
 
-def _look(now: float | None, wait: float) -> Setting:
-    at = int(time.time() if now is None else now)
+def _holds(at: int, wait: float) -> Setting:
+    """The signed record's setting, or an unsigned one's where it has a say."""
+    from . import foreignunsigned  # late: it imports this module
+
+    return foreignunsigned.over(_look(at, wait), at, wait)
+
+
+def _look(at: int, wait: float) -> Setting:
     state: trust.State | None = None
     try:
         state = trust.load()
         got = _judge(state, at, wait)
     except approvallevel._Doubt as exc:
-        return _in_doubt(Setting(why=str(exc), act=True), state, at)
+        return _in_doubt(Setting(why=str(exc), act=True, doubt=True), state, at)
     except Exception as exc:  # noqa: BLE001 — in doubt: held where a record is known, else today's rule
         log.warning("foreign requests: not judged: %s", type(exc).__name__)
-        return _in_doubt(Setting(why=f"it could not be judged ({type(exc).__name__})"), state, at)
+        return _in_doubt(Setting(why=f"it could not be judged ({type(exc).__name__})", doubt=True), state, at)
     if got.why == NO_HOME or state.unread:
-        return _in_doubt(got, state, at)
+        return _in_doubt(replace(got, doubt=got.why == NO_HOME), state, at)
     _checked_now(got)
     return got
 
@@ -430,21 +448,22 @@ NOTES = {
 
 async def info(now: float | None = None) -> Mapping[str, Any]:
     """bus_info's `foreign_requests`: the level for this session's home, until when, how many persons are approved
-    there, why it is today's rule where a person can act, whether requests wait for the carrier, and what the level
-    means (RT-6.63)."""
+    there, why it is today's rule where a person can act, whether requests wait for the carrier, whether an unsigned
+    record counts or why not (RT-6.64), and what the level means (RT-6.63)."""
     with foreignterm.showing():
         got = await current(now)
     if got.wait:
         got = replace(got, act=True)
     return {"level": got.level, **({"until": approvallevel._utc(got.until)} if got.until else {}),
             **({"approved": len(got.people)} if got.people else {}), **({"wait": True} if got.wait else {}),
-            **({"why": got.why} if got.act else {}), "note": NOTES.get(got.level, NOTES[AS_TODAY]),
+            **({"why": got.why} if got.act else {}), **({"unsigned": got.note} if got.note else {}),
+            "note": NOTES.get(got.level, NOTES[AS_TODAY]),
             **_lost_warning(got)}
 
 
 NOS_LOST = ("this host's store of held requests could not be read and was started anew, or had no room for every "
-            "\"No\": earlier \"No\" answers are forgotten, and approved people and home members are asked about, not let through, until the "
-            "setting is signed again on the console's Manage page")
+            "\"No\": earlier \"No\" answers are forgotten, and approved people and home members are asked about, "
+            "not let through, until the setting is saved again on the console's Manage page")
 STORE_UNREADABLE = ("this host's store of held requests cannot be read: held requests stay held, and answers to "
                     "the agent's own asks wait until it can be read")
 
