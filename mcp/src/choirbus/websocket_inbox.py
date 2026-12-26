@@ -363,37 +363,38 @@ class WebSocketInbox:
         that a call the harness cuts does not cut the backfill: it goes on and the next call joins
         it (RT-6.2 step 1). Waits at most `wait` seconds (None: until it is through); True when it
         is, False while it still catches up. A failed connect raises to whoever waits for it, and
-        to the next caller when nobody did (once). quiet: for a caller that hands the agent
-        nothing (a wake check, RT-6.2 step 4): it starts or joins the connect alike, but a failure
-        is not raised to it and stays kept for the next caller that is not quiet (False).
-        When close() ends the connect, whoever waits for it gets an ordinary error, never the
-        connect's CancelledError: that one would end the channel's pusher for good (RT-6.59 step 2)."""
+        to the next caller when nobody did (once). When close() ends the connect, whoever waits for it
+        gets an ordinary error, never the connect's CancelledError: that one would end the channel's
+        pusher for good (RT-6.59 step 2). quiet: for a caller that hands the agent nothing (a wake
+        check, RT-6.2 step 4): it starts or joins the connect alike, but a failure is not raised to
+        it and stays kept for the next caller that is not quiet, and a close is not either (False)."""
         if not quiet and (failed := self._connect_error) is not None:
             self._connect_error = None
             raise failed
-        if (task := self._connect_started()) is None:
+        if (task := self._connect_under_way()) is None:
             return True
         closes = self._closes
         done, _ = await asyncio.wait({task}, timeout=wait)
         if self._closes != closes or task.cancelled():
+            if quiet:
+                return False
             raise BusRuntimeError("the inbox was closed: this session left the bus, /choirbus:join brings it back")
         if not done:
             return False
         if quiet:
-            return task.exception() is None
+            return not task.cancelled() and task.exception() is None
         self._connect_error = None  # this caller gets it: result() raises it
         task.result()
         return True
 
-    def _connect_started(self) -> asyncio.Task[None] | None:
-        """The connect under way, started when none runs; None when the source is open already."""
+    def _connect_under_way(self) -> asyncio.Task[None] | None:
+        """The connect that runs, started when none does; None while the event source is open."""
         task = self._connect_task
-        if task is not None and not task.done():
-            return task
-        if self._live():
-            return None
-        task = self._connect_task = asyncio.ensure_future(self._connect_once())
-        task.add_done_callback(self._connect_done)
+        if task is None or task.done():
+            if self._live():
+                return None
+            task = self._connect_task = asyncio.ensure_future(self._connect_once())
+            task.add_done_callback(self._connect_done)
         return task
 
     def _connect_done(self, task: asyncio.Task[None]) -> None:
