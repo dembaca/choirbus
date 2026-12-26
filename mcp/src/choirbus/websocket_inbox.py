@@ -812,9 +812,9 @@ class WebSocketInbox:
         if word is None or not self._own_open_ask(r.post_id):
             return
         key = asks.seen_key(r.post_id, r.user_id, r.emoji_name)
-        self._taken_back[key] = max(word.at, self._taken_back.get(key, 0))
+        self._note_back(key, word.at)
         others = await self._other_reactions(r)
-        last = self._last_word((r.post_id, r.user_id))
+        last = self._last_word((r.post_id, r.user_id)) or self._seen_word(key, word)
         if takenback.stands(last, word, others) or self._drop_unheard(r, word):
             return
         taken = asks.Word(asks.WITHDRAWN, word.at)
@@ -823,6 +823,17 @@ class WebSocketInbox:
         await self._put_reaction(ClassifiedEvent(
             kind="reaction", post=post, replayed=event.replayed,
             raw={"emoji": r.emoji_name, "ask": r.post_id, "withdrawn": True}))
+
+    def _note_back(self, key: str, at: int) -> None:
+        """The reaction `key` was taken back at `at` (_is_back); what was noted of asks settled since goes."""
+        open_ = tuple(f"{ask}:" for ask in asks.open_asks(self._bot_user_id))
+        self._taken_back = {k: t for k, t in self._taken_back.items() if k.startswith(open_)}
+        self._taken_back[key] = max(at, self._taken_back.get(key, 0))
+
+    def _seen_word(self, key: str, word: asks.Word) -> asks.Word | None:
+        """The answer of the reaction `key` as heard when no last word is known, as on an ask open since before
+        0.133.0: its SEEN key says that it reached the agent."""
+        return asks.Word(word.answer, 0) if asks.was_seen(self._bot_user_id, key) else None
 
     def _own_open_ask(self, ask: str) -> bool:
         """An open ask of the agent, not the server's own for a held request (RT-6.63 step 7)."""
@@ -845,7 +856,7 @@ class WebSocketInbox:
         approve again, or the answer reached the agent (takenback.may_go_unheard)."""
         who, queue = (r.post_id, r.user_id), self._queue._queue  # type: ignore[attr-defined]  # see waits()
         mine = [e for e in queue if _says(e, who, word.answer)]
-        before = self._said_without(who, mine)
+        before = self._said_without(who, mine) or self._seen_word(asks.seen_key(*who, r.emoji_name), word)
         if not takenback.may_go_unheard(self._bot_user_id, r.post_id, before, word):
             return False
         for e in mine:

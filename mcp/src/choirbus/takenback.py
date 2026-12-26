@@ -11,22 +11,54 @@ from . import asks
 from .model import Reaction
 
 
-def reopened(uid: str, post_id: str, *, waits: bool = True) -> None:
-    """The answer to an open ask was taken back (RT-6.11 step 3): it waits again, for the reminders, the
-    queue behind it and the record on NATS, and has no chosen answer; without `waits` (another person's
-    other answer stands) only the chosen one goes."""
+def counted(uid: str, ask: str, person: str, word: asks.Word, counts: bool) -> None:
+    """A person's answer to an open ask was handed over (RT-6.11 step 3): kept when it `counts` as judged then, never
+    judged again by what holds later. One that does not count ends an older one of theirs that said something else;
+    an older answer than the one kept changes nothing."""
+    words = asks.last_words(uid, asks.COUNTED)
+    old = words.get((ask, person))
+    if old is not None and word.at < old.at:
+        return
+    if counts:
+        words[(ask, person)] = word
+    elif old is not None and old.answer != word.answer:
+        del words[(ask, person)]
+    if words.get((ask, person)) != old:
+        _write(uid, ask, words)
+
+
+def standing(uid: str, ask: str, taken_by: str) -> dict[str, asks.Word]:
+    """The people whose counted answer to that ask stands, once `taken_by` took theirs back, and which. Whether they
+    may still approve is the caller's to ask."""
+    words = asks.last_words(uid, asks.COUNTED)
+    if words.pop((ask, taken_by), None) is not None:
+        _write(uid, ask, words)
+    return {who: w for (pid, who), w in words.items() if pid == ask}
+
+
+def _write(uid: str, ask: str, words: dict[tuple[str, str], asks.Word]) -> None:
+    open_, seen = asks._read(uid)
+    if ask in open_:
+        asks._write(uid, open_, seen, counted=words)
+
+
+def reopened(uid: str, ask: str, stands: asks.Word | None = None) -> None:
+    """The answer to an open ask was taken back (RT-6.11 step 3): it waits again, for the reminders, the queue
+    behind it and the record on NATS, and has no chosen answer. Where another person's answer `stands`, the ask
+    stays answered, and that one is the chosen answer."""
     open_, seen, whom = asks._read_all(uid)
-    if post_id in open_:
+    if ask in open_:
         done = asks._read_answered(uid)
-        asks._write(uid, open_, seen, whom, done - {post_id} if waits else done, chosen={post_id: ""})
+        chosen = picked(asks.answers_of(uid, ask), stands.answer) if stands else ""
+        asks._write(uid, open_, seen, whom, done if stands else done - {ask}, chosen={ask: chosen})
 
 
-def answered_by(uid: str, post_id: str) -> dict[str, str]:
-    """The people whose last word on that open ask is an answer, and which (RT-6.11 step 3), only a signed one
-    where an unsigned yes approves nothing (wants_signature). Whether they may approve is the caller's to ask."""
-    signed = asks.wants_signature(uid, post_id)
-    return {who: w.answer for (ask, who), w in asks.last_words(uid).items()
-            if ask == post_id and w.answer != asks.WITHDRAWN and (w.signed or not signed)}
+def picked(posted: list[str], answer: str) -> str:
+    """Which of the ask's `posted` answers a word says (RT-6.11): `choice n` the n-th, yes the go and no the other of
+    exactly two; "" for none."""
+    if answer in ("yes", "no"):
+        return posted[0 if answer == "yes" else 1] if len(posted) == 2 else ""
+    return dict(enumerate(posted, 1)).get(int(answer.removeprefix("choice ")), "")
 
 
 def stands(last: asks.Word | None, taken: asks.Word, others: Iterable[Reaction]) -> bool:

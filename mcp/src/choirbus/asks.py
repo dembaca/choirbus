@@ -22,6 +22,10 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
                                        goes by it (is_news); kept while the ask is open;
                                        a host before 0.133.0 skips the line and drops it
                                        when it writes the file
+    COUNTED=<post_id> <user_id> …      the same fields: that person's answer that counted when
+                                       it was handed over (trusted, an approver, signed where
+                                       wanted, within 24 h) and stands: not taken back, no
+                                       other answer of theirs since (RT-6.11 step 3)
     ANSWERED=<post_id>                 a trusted human answered it (RT-6.9): the
                                        wait is counted once, whatever comes next
     CHOSEN=<post_id> <answer>          the answer a trusted human's reaction picked,
@@ -88,6 +92,8 @@ APPROVAL_SEC = 86400
 TITLES = 50
 # A person's last word once they took their answer back (RT-6.11 step 3): equal to no answer.
 WITHDRAWN = "withdrawn"
+# The lines of the answers that counted when they were handed over (takenback.counted).
+COUNTED = "COUNTED"
 # Asks that wait behind an open ask to the same target, per target (RT-6.11).
 QUEUE_MAX = 5
 # Called after every write of the file in this process: the MCP server sets it, so the
@@ -394,7 +400,8 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
            queue: list[dict[str, Any]] | None = None, kind: dict[str, str] | None = None,
            chosen: dict[str, str] | None = None, card: dict[str, str] | None = None,
            pinned: str = "", unsigned: dict[str, str] | None = None,
-           last: dict[tuple[str, str], Word] | None = None) -> None:
+           last: dict[tuple[str, str], Word] | None = None,
+           counted: dict[tuple[str, str], Word] | None = None) -> None:
     if whom is None:
         whom = _read_all(uid)[2]
     if done is None:
@@ -429,7 +436,7 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
     lines += [f"SEEN={s}" for s in sorted(seen)]
     lines += [f"ANSWERED={p}" for p in sorted(done) if p in asks]
     lines += _pinned_lines(uid, pinned, asks) + _unsigned_lines(uid, unsigned, asks)
-    lines += _last_lines(uid, last, asks)
+    lines += _word_lines(uid, "LAST", last, asks) + _word_lines(uid, COUNTED, counted, asks)
     lines += [f"TITLE={p} {t}" for p, t in list(heads.items())[-TITLES:]]
     lines += [f"ANSWERS={p} {b}" for p, b in list(ans.items())[-TITLES:]]
     lines += [f"QUESTION={p} {v}" for p, v in list(qs.items())[-TITLES:]]
@@ -792,10 +799,11 @@ def after(last: Word | None, word: Word) -> Word:
     return dataclasses.replace(word, since=last.since if same else last.at)
 
 
-def last_words(uid: str) -> dict[tuple[str, str], Word]:
-    """(ask, person) -> that person's last word on the ask that reached the agent (LAST)."""
+def last_words(uid: str, line: str = "LAST") -> dict[tuple[str, str], Word]:
+    """(ask, person) -> that person's last word on the ask that reached the agent (LAST); with COUNTED the
+    answer of theirs that counted when it was handed over (takenback.counted)."""
     out: dict[tuple[str, str], Word] = {}
-    for v in _lines(uid, "LAST"):
+    for v in _lines(uid, line):
         parts = v.split(" ", 6)
         if len(parts) == 7 and parts[2].isdigit() and parts[5].isdigit():
             out[(parts[0], parts[1])] = Word(parts[6], int(parts[2]), parts[3] == "1", parts[4] == "1",
@@ -803,11 +811,11 @@ def last_words(uid: str) -> dict[tuple[str, str], Word]:
     return out
 
 
-def _last_lines(uid: str, new: dict[tuple[str, str], Word] | None, asks: Iterable[str]) -> list[str]:
-    """The LAST lines of the open `asks`: the file's, or `new` in their place."""
+def _word_lines(uid: str, line: str, new: dict[tuple[str, str], Word] | None, asks: Iterable[str]) -> list[str]:
+    """The LAST or COUNTED lines of the open `asks`: the file's, or `new` in their place."""
     open_ids = set(asks)
-    words = last_words(uid) if new is None else new
-    return [f"LAST={ask} {who} {w.at} {int(w.signed)} {int(w.via)} {w.since} {w.answer}"
+    words = last_words(uid, line) if new is None else new
+    return [f"{line}={ask} {who} {w.at} {int(w.signed)} {int(w.via)} {w.since} {w.answer}"
             for (ask, who), w in sorted(words.items()) if ask in open_ids]
 
 
