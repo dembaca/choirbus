@@ -28,6 +28,10 @@ export interface SignAllIn {
 export interface Page extends SignAllIn { tried: Map<number, number> }
 type Read = () => Page
 
+/** What is asked between a row's gesture and the sending: `read` throws where the page is another person's by then,
+ * whose login would send it; `check` where the setting is not the row's any more. */
+const beforeSending = (read: Read, check: () => void) => (): void => { read(); check() }
+
 /** Throws where the login is too old for the console's route: asked before the gesture, so none is spent. */
 function refuseOldLogin(me: Operator): void {
   if (loginOld(me)) throw new StaleLogin()
@@ -54,7 +58,7 @@ function followItems(i: SignAllIn, now: number, read: Read): SignItem[] {
     if (!s?.unsigned || !wouldHold(home, s, now)) return []
     return [{
       id: `follow ${home.name}`, what: FOLLOW_LABEL, lines: [{ home: home.name, text: "Coordinator" }],
-      on: false, until: null, seen: JSON.stringify(s), sign: (check) => signOne(read(), { home, choice: s, check }),
+      on: false, until: null, seen: JSON.stringify(s), sign: (check) => signOne(read(), { home, choice: s, check: beforeSending(read, check) }),
     }]
   })
 }
@@ -95,7 +99,7 @@ function foreignItems(i: Page, now: number, read: Read): SignItem[] {
   const lines = foreignLines(i.foreign, i.data)
   return [{
     id: "foreign", what: FOREIGN_LABEL, lines, seen: JSON.stringify([i.tried.get(saved.iat) ?? saved.iat, lines]),
-    on: saved.took.length > 0, until: saved.until, sign: (check) => signRequests(read(), check),
+    on: saved.took.length > 0, until: saved.until, sign: (check) => signRequests(read(), beforeSending(read, check)),
   }]
 }
 

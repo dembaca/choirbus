@@ -9,7 +9,7 @@ vi.mock("../trust/passkey", async (orig) => ({
 
 import { mockApi } from "../api/mock"
 import { TrustRefused, type HomesAnswer, type KeysView, type Operator } from "../api/types"
-import { loadFollows, type SavedFollow } from "../trust/followStore"
+import { loadFollows, saveFollow, type SavedFollow } from "../trust/followStore"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { sign } from "../trust/passkey"
 import { loads, unb64u } from "../trust/signedobj"
@@ -20,7 +20,7 @@ import { FRESH_MESSAGE, FRESH_NOTES } from "./freshLogin"
 import { forget, pageGlobals, render } from "./hookTestHelper"
 import { useHomeSettings } from "./homeSettings"
 import { SignedApprovals } from "./SignedApprovals"
-import { FOLLOW_DEFAULT, followLook, LIST_UNREAD, NO_PASSKEY, OtherHomes, ownSignerKey, followSignerOf, saveLabel, signFollow, unsignedLook } from "./TrustFollow"
+import { FOLLOW_DEFAULT, followLook, LIST_UNREAD, NO_PASSKEY, OtherHomes, ownSignerKey, followSignerOf, saveLabel, signFollow, unsignedLook, useFollowSave } from "./TrustFollow"
 import { failureText } from "./TrustParts"
 import { useApprovals } from "./useApprovals"
 import { useForeign } from "./useForeign"
@@ -57,6 +57,18 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(
 
 describe("RT-6.64 step 1: \"Accept tasks from\" without a passkey", () => {
   const choice = { ...FOLLOW_DEFAULT, on: true }
+  it.each<[string, Partial<SavedFollow> | null]>([["its own", null], ["the newer one of another tab", { on: false, until: NOW + 91 * DAY }]])(
+    "after its sending the form's row shows %s, as storage holds it", async (_which, newer) => {
+      const other: SavedFollow | null = newer && { ...FOLLOW_DEFAULT, until: 0, owner: "erin", ...newer }
+      trustSend.mockImplementationOnce(async () => { if (other) saveFollow("ann", "recipes", other) })
+      const onSaved = vi.fn()
+      const form = () => render(() => useFollowSave({ api, anchor: "ann", home: HOME, keys: "never", onSaved }))
+      await vi.waitFor(() => { expect(form().ready).toBe(true) })
+      await form().save(choice)
+      expect(onSaved.mock.calls).toEqual([[loadFollows("ann").recipes]])
+      expect(loadFollows("ann").recipes.on).toBe(other === null)
+    })
+
   const send = (over: Partial<Parameters<typeof signFollow>[0]> = {}) =>
     signFollow({ api, anchor: "ann", signerKey: UNSIGNED, home: HOME, choice, now: NOW, rp: "console.example", ...over })
 

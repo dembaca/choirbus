@@ -459,7 +459,7 @@ describe("RT-6.64 step 8: a row signs what it shows, as storage holds it at that
 
   it("the foreign requests no home took are repeated at one click: the dialog's own record is no change", async () => {
     const p = open(me, { real: true })
-    trustSend.mockImplementation(async ({ home }) => { if (home === "garden" || trustSend.mock.calls.length > 2) throw new TrustRefused("rate", 429) })
+    trustSend.mockImplementation(async ({ home }) => { if (home === "garden" || trustSend.mock.calls.length > 2) throw new TrustRefused("denied", 403) })
     p.now().act.sign()
     await idle(p)
     expect([states(p), loadForeign("ann")?.unsigned]).toEqual([["ok", "ok", "refused"], undefined])
@@ -484,6 +484,21 @@ describe("RT-6.64 step 8: a row signs what it shows, as storage holds it at that
     await idle(p)
     expect([states(p), p.now().run?.rows[1].changed, sent()]).toEqual([["ok", "open"], true, ["follow recipes"]])
     expect([loadFollows("ann").docs.on, loadForeign("ann")?.default]).toEqual([false, "nobody"])
+  })
+
+  it.each<[string, number, string[], string[]]>([
+    ["a follow", 1, ["refused", "refused", "refused"], []],
+    ["the foreign requests", 3, ["ok", "ok", "refused"], follows],
+  ])("another person on the page while the passkey is asked for %s: the signature is not sent, no row goes on", async (_what, nth, rows, out) => {
+    const p = open(me, { real: true })
+    vi.mocked(sign).mockImplementation(async () => {
+      if (vi.mocked(sign).mock.calls.length === nth) { p.set({ me: bob }); p.now() }
+      return { authenticator_data: "AA", client_data_json: "AA", signature: "AA" } as never
+    })
+    p.now().act.sign()
+    await idle(p)
+    expect([states(p), p.now().run?.rows[2].why, sent()]).toEqual([rows, FRESH_NOTES.other, out])
+    expect(vi.mocked(sign)).toHaveBeenCalledTimes(nth)
   })
 
   it("a stop kept while the follow is being sent is not overwritten", async () => {

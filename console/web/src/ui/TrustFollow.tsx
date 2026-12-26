@@ -154,7 +154,7 @@ const sentText = (on: boolean): string => on
   : "Sent. Your agents no longer accept tasks from this coordinator."
 
 /** The follow's sending: the signer from the key list, one passkey request at a time, the outcome as a line. */
-function useFollowSave({ api, anchor, home, keys, onSaved, onKeys }: FollowTo) {
+export function useFollowSave({ api, anchor, home, keys, onSaved, onKeys }: FollowTo) {
   const [state, setState] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [signer, setSigner] = useFollowSigner(api, anchor, keys)
@@ -169,7 +169,8 @@ function useFollowSave({ api, anchor, home, keys, onSaved, onKeys }: FollowTo) {
     setBusy(true) // one gesture at a time: a second click starts no second passkey request
     setState(unsigned ? null : "Waiting for your passkey…")
     try {
-      onSaved(await signFollow({ api, anchor, signerKey, home, choice: c, now: nowSec(), rp: signer?.rp ?? location.hostname }))
+      const sent = await signFollow({ api, anchor, signerKey, home, choice: c, now: nowSec(), rp: signer?.rp ?? location.hostname })
+      onSaved(loadFollows(anchor)[home.name] ?? sent) // another tab may have kept a newer one
       setState(sentText(c.on))
     } catch (e: unknown) {
       if (e instanceof KeysChanged) changed(e.view)

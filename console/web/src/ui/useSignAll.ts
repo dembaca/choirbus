@@ -18,7 +18,8 @@ function useReading(i: SignAllIn) {
     if (isOther()) throw new Error(FRESH_NOTES.other)
     return { ...latest.current, me: by.current, tried: tried.current }
   }
-  /** The row as storage holds its setting now; on another person's page as it is: its gesture says why not. */
+  /** The row as storage holds its setting now; on another person's page as it is: its gesture, or what is
+   * asked before the sending, says why not. */
   const now = (item: SignItem): SignItem | null =>
     isOther() ? item : storedItems(read).find((x) => x.id === item.id) ?? null
   /** The rows of a dialog opened now, by the page's person. */
