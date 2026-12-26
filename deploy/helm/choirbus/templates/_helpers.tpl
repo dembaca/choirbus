@@ -138,13 +138,15 @@ imagePullSecrets: {{- toYaml . | nindent 2 }}
 
 {{/*
 A pod's labels: the chart's own, then the component's `podLabels`. A label the chart sets
-(its selector's two among them) cannot be replaced: takes {c, extra, path}.
+(its selector's two among them) cannot be replaced: takes {c, extra, path}, and for another
+object's labels `key`, the value's own name in the message (default podLabels).
 */}}
 {{- define "choirbus.podLabels" -}}
 {{- include "choirbus.labels" .c }}
 {{- $path := .path }}
+{{- $key := .key | default "podLabels" }}
 {{- range $k, $v := .extra }}
-{{- if has $k (list "app.kubernetes.io/name" "app.kubernetes.io/instance" "app.kubernetes.io/version" "app.kubernetes.io/managed-by" "helm.sh/chart") }}{{ fail (printf "%s.podLabels: %s is set by the chart" $path $k) }}{{ end }}
+{{- if has $k (list "app.kubernetes.io/name" "app.kubernetes.io/instance" "app.kubernetes.io/version" "app.kubernetes.io/managed-by" "helm.sh/chart") }}{{ fail (printf "%s.%s: %s is set by the chart" $path $key $k) }}{{ end }}
 {{ $k | quote }}: {{ $v | toString | quote }}
 {{- end }}
 {{- end -}}

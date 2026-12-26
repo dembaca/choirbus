@@ -1323,3 +1323,119 @@ def test_nats_readiness_can_go_back_to_tcp_for_an_image_without_wget():
     docs = render("--set", "nats.probes.readiness.tcp=true,nats.probes.readiness.periodSeconds=7")
     assert nats_container(docs)["readinessProbe"] == {"tcpSocket": {"port": "nats"}, "periodSeconds": 7}
     assert "8222" not in nats_conf("--set", "nats.probes.readiness.tcp=true")
+
+
+# The admin API from outside the cluster (auth.admin.expose, #1075).
+PEERED = [*CM_ADMIN, "--set", "networkPolicy.adminFrom[0].ipBlock.cidr=192.0.2.0/24"]
+EXPOSE = [*PEERED, "--set", "auth.admin.expose.type=LoadBalancer"]
+RANGES = "auth.admin.expose.loadBalancerSourceRanges[0]"
+NO_POLICY = [*CM_ADMIN, "--set", "networkPolicy.enabled=false",
+             "--set", "auth.admin.expose.type=LoadBalancer"]
+
+
+def admin_service(docs: list[dict]) -> dict:
+    (one,) = [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"].endswith("-auth-admin")]
+    return one
+
+
+def test_admin_expose_none_is_the_render_without_the_value():
+    def text(*extra: str) -> str:
+        cmd = ["helm", "template", "t", str(CHART), "-f", str(LINT_VALUES), *extra]
+        return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
+
+    for base in ([], PEERED):
+        plain = text(*base)
+        assert "-auth-admin\n" not in plain.replace("-auth-admin-tls", "")
+        assert text(*base, "--set", "auth.admin.expose.type=None") == plain
+        assert text(*base, "--set", "auth.admin.expose=null") == plain
+
+
+def test_admin_expose_only_adds_a_service_with_the_admin_port():
+    before, after = render(*PEERED), render(*EXPOSE)
+    svc = admin_service(after)
+    assert [d for d in after if d != svc] == before
+    spec = svc["spec"]
+    assert spec["type"] == "LoadBalancer" and spec["externalTrafficPolicy"] == "Local"
+    assert spec["ports"] == [{"name": "admin", "port": 443, "targetPort": "admin"}]
+    (auth,) = [d for d in after if d["kind"] == "Service" and d["metadata"]["name"] == "t-auth"]
+    assert spec["selector"] == auth["spec"]["selector"]
+    assert "loadBalancerSourceRanges" not in spec and "annotations" not in svc["metadata"]
+
+
+def test_admin_expose_port_annotations_labels_and_ranges():
+    svc = admin_service(render(*EXPOSE, "--set", "auth.admin.expose.port=9443",
+                               "--set", "auth.admin.expose.annotations.example=yes-please",
+                               "--set", "auth.admin.expose.labels.team=ops",
+                               "--set", f"{RANGES}=192.0.2.0/24"))
+    assert svc["spec"]["ports"] == [{"name": "admin", "port": 9443, "targetPort": "admin"}]
+    assert svc["metadata"]["annotations"] == {"example": "yes-please"}
+    assert svc["metadata"]["labels"]["team"] == "ops"
+    assert svc["metadata"]["labels"]["app.kubernetes.io/name"] == "choirbus-auth"
+    assert svc["spec"]["loadBalancerSourceRanges"] == ["192.0.2.0/24"]
+
+
+def test_admin_expose_lets_admin_from_in_on_the_pods_port():
+    np = of_kind(render(*EXPOSE), "NetworkPolicy")
+    (rule,) = np["spec"]["ingress"]
+    assert {"ipBlock": {"cidr": "192.0.2.0/24"}} in rule["from"]
+    assert rule["ports"] == [{"port": 8443, "protocol": "TCP"}]
+
+
+def test_admin_expose_without_policies_takes_source_ranges():
+    svc = admin_service(render(*NO_POLICY, "--set", f"{RANGES}=2001:db8::/32"))
+    assert svc["spec"]["loadBalancerSourceRanges"] == ["2001:db8::/32"]
+    assert "loadBalancerSourceRanges: required" in fails(*NO_POLICY)
+
+
+def test_admin_expose_needs_the_admin_api():
+    assert "the admin API is off" in fails("--set", "auth.admin.expose.type=LoadBalancer")
+
+
+def test_admin_expose_with_policies_needs_admin_from():
+    err = fails(*CM_ADMIN, "--set", "auth.admin.expose.type=LoadBalancer",
+                "--set", f"{RANGES}=192.0.2.0/24")
+    assert "networkPolicy.adminFrom" in err
+
+
+@pytest.mark.parametrize("kind", ["ExternalName", "NodePort", "ClusterIP", "loadbalancer"])
+def test_admin_expose_refuses_other_types(kind: str):
+    assert "None or LoadBalancer" in fails(*PEERED, "--set", f"auth.admin.expose.type={kind}")
+
+
+@pytest.mark.parametrize("port", ["0", "65536", "-1", "https"])
+def test_admin_expose_refuses_a_port_out_of_range(port: str):
+    assert "auth.admin.expose.port" in fails(*EXPOSE, "--set", f"auth.admin.expose.port={port}")
+
+
+@pytest.mark.parametrize("cidr", ["0.0.0.0/0", "::/0", "192.0.2.1/0", "2001:db8::1/0", "192.0.2.0/00"])
+def test_admin_expose_refuses_everyone(cidr: str):
+    ranges = ["--set-string", f"{RANGES}={cidr}"]
+    assert "loadBalancerSourceRanges" in fails(*EXPOSE, *ranges)
+    assert "loadBalancerSourceRanges" in fails(*NO_POLICY, *ranges)
+    # Beside a narrow one too, in either place.
+    assert "loadBalancerSourceRanges" in fails(
+        *EXPOSE, "--set", f"{RANGES}=192.0.2.0/24",
+        "--set-string", f"auth.admin.expose.loadBalancerSourceRanges[1]={cidr}")
+    assert "networkPolicy.adminFrom" in fails(
+        *EXPOSE, "--set-string", f"networkPolicy.adminFrom[1].ipBlock.cidr={cidr}")
+
+
+@pytest.mark.parametrize("label", ["app.kubernetes.io/name", "app.kubernetes.io/instance", "helm.sh/chart"])
+def test_admin_expose_refuses_the_charts_labels(label: str, tmp_path: Path):
+    p = tmp_path / "labels.yaml"
+    p.write_text(yaml.safe_dump({"auth": {"admin": {"expose": {"labels": {label: "x"}}}}}))
+    assert f"auth.admin.expose.labels: {label} is set by the chart" in fails(*EXPOSE, "-f", str(p))
+
+
+def test_admin_expose_node_ports_only_behind_the_policies():
+    key = "auth.admin.expose.allocateLoadBalancerNodePorts"
+    ranges = ["--set", f"{RANGES}=192.0.2.0/24"]
+    assert "allocateLoadBalancerNodePorts" not in admin_service(render(*EXPOSE))["spec"]
+    off = admin_service(render(*NO_POLICY, *ranges))["spec"]
+    assert off["allocateLoadBalancerNodePorts"] is False
+    # A load balancer that needs node ports says so.
+    on = admin_service(render(*NO_POLICY, *ranges, "--set", f"{key}=true"))["spec"]
+    assert "allocateLoadBalancerNodePorts" not in on
+    none = admin_service(render(*EXPOSE, "--set", f"{key}=false"))["spec"]
+    assert none["allocateLoadBalancerNodePorts"] is False
+    assert "true, false or empty" in fails(*EXPOSE, "--set-string", f"{key}=false")

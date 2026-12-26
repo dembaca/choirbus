@@ -295,7 +295,7 @@ _OWN_KINDS = ("mention", "dm", "reaction", "stall")
 
 def _addressed(item: Mapping[str, Any]) -> bool:
     """RT-6.2 step 4: for this agent or for all, outside a guest channel."""
-    return any((item.get("kind") in (*_OWN_KINDS, a2a.HOME_ACCESS), item.get("to") == a2a.ALL,
+    return any((item.get("kind") in (*_OWN_KINDS, a2a.HOME_ACCESS, a2a.SESSION_BACK), item.get("to") == a2a.ALL,
                 item.get("departed"), item.get("not_here"),
                 broadcast(str((item.get("post") or {}).get("message", "")))))
 
@@ -485,6 +485,13 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
     return {"content": inert(body), "meta": meta}
 
 
+def skipped(item: Mapping[str, Any]) -> bool:
+    """A post that enters neither a push nor a digest, the listener's wake alike (RT-6.2 step 4):
+    a system post ("… joined the channel": Mattermost names the human who added a bot as its
+    author, so it would wake as theirs) and an agent's context line (RT-6.6 step 9, quiet)."""
+    return bool((item.get("post") or {}).get("type") or item.get("quiet"))
+
+
 class Pusher:
     """Keeps the session's connection and feeds it bus events."""
 
@@ -636,12 +643,8 @@ class Pusher:
                 batch = list(await wait(self._timeout(wait_cap)))
                 while batch:
                     item = batch[0]
-                    if (item.get("post") or {}).get("type"):
-                        # "… joined the channel": Mattermost names the human who
-                        # added a bot as its author, so it would wake as theirs.
+                    if skipped(item):
                         pass
-                    elif item.get("quiet"):
-                        pass  # RT-6.6 step 9: an agent's context line, no turn for it
                     elif intercept is not None and await intercept(item):
                         pass
                     elif addressed is None or await addressed(item):

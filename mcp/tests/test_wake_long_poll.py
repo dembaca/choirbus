@@ -301,11 +301,13 @@ async def test_a_client_that_goes_or_the_servers_exit_ends_the_wait(bus):
 async def test_a_long_poll_opens_the_inbox_before_it_checks(bus, monkeypatch):
     """RT-6.17 step 7 (ADR-009 phase 2): the first long poll connects the
     inbox's socket, so a post rings the wait from then on; a connect that
-    fails does not stop the check, and wait=0 connects nothing."""
+    fails does not stop the check, and wait=0 connects nothing. Without wait
+    the check opens it too, after its gates, and waits at most CONNECT_WAIT_SEC
+    (RT-6.2 step 4, #1639; tests/test_listener_opens_inbox.py)."""
     order = []
 
-    async def connect():
-        order.append("connect")
+    async def connect(wait=None):
+        order.append("connect" if wait is None else f"connect {wait}")
 
     orig = hookapi._last
 
@@ -318,7 +320,7 @@ async def test_a_long_poll_opens_the_inbox_before_it_checks(bus, monkeypatch):
     got = (await bus.http.get(f"/v1/wake?{bus.q}&wait=1")).json()
     assert got["wake"] is False and order[:2] == ["connect", "check"]
 
-    async def broken():
+    async def broken(wait=None):
         raise RuntimeError("no token")
 
     monkeypatch.setattr(hookapi, "connect", broken)
@@ -330,6 +332,10 @@ async def test_a_long_poll_opens_the_inbox_before_it_checks(bus, monkeypatch):
     monkeypatch.setattr(hookapi, "connect", connect)
     await bus.http.get(f"/v1/wake?{bus.q}&wait=0")
     assert order == ["check"]
+
+    order.clear()
+    await bus.http.get(f"/v1/wake?{bus.q}&until={int(time.time()) + 600}")
+    assert order == ["check", f"connect {hookapi.CONNECT_WAIT_SEC}"]
 
 
 BYE = "`BYE` · session ended without sign-off"

@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 
-from hook_rig import CHANNEL, IN_PROJECT, ME, PROJECT, ROOT, TEAM, hook_api, presence_of
+from hook_rig import CHANNEL, IN_PROJECT, ME, PROJECT, ROOT, TEAM, MmChat, hook_api, presence_of
 from choirbus import hookapi, login as login_mod, ownpost
 
 STOP = "hooks/stop-inbox-check.sh"
@@ -1148,3 +1148,24 @@ def test_an_older_newest_is_no_install_hint(mm, run, monkeypatch):
     r = run(STOP)
     assert "names v0.104.0 as newest" in r.banner, r.banner
     assert "marketplace" not in r.banner
+
+
+def test_listener_takes_a_queued_plain_post_with_the_digest(mm, run, monkeypatch):
+    """RT-6.2 step 4 (#1510): over the inbox's queue, a plain post queued before the listener
+    started does not wake it at once and is not lost: it comes with the digest."""
+    from choirbus import server
+    from choirbus.model import Post
+    from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
+
+    chan = "c" * 26
+    inbox = WebSocketInbox(client=None, watched_channel_ids={chan})
+    p = Post(id="q", channel_id=chan, root_id="", user_id=OTHER, message="general chatter",
+             create_at=int((time.time() - 10) * 1000))
+    inbox._queue.put_nowait(ClassifiedEvent(kind="watched_channel", post=p))
+    monkeypatch.setattr(server, "_inbox", inbox)
+    monkeypatch.setattr(server, "_get_client", lambda: MmChat(mm))
+    monkeypatch.setattr(hookapi, "connect", None)
+    r = listen(run, window=3)
+    assert "window over" in r.stdout, r.stdout
+    r = listen(run, window=WAKES, CB_LISTEN_DIGEST_SEC="5")
+    assert "Bus digest: 1 post(s)" in r.stdout, r.stdout
