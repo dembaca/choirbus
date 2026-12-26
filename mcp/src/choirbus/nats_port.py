@@ -554,15 +554,19 @@ def _open_ask_seqs(uid: str, now: float) -> dict[str, list[int]]:
     return out
 
 
-def _backlog_of(key: str, priors: dict[str, backlog.Marks]) -> backlog.Backlog | None:
+def _backlog_of(key: str, priors: dict[str, backlog.Marks],
+                channels: Iterable[str] | None = None) -> backlog.Backlog | None:
     """The people's backlog of the session's state key (RT-6.65); None without a key or when it cannot be read.
-    `priors` keeps the marks the process's first start found, so a start tried again reads no crash of its own."""
+    `priors` keeps the marks the process's first start found, so a start tried again reads no crash of its own;
+    `channels` the ones the settings name: the positions of others are deleted (`Backlog.serves`)."""
     if not key:
         return None
     try:
         now = time.time()
         kept = backlog.Kept(backlog.marks_path(session_file.state_key(key)), priors.get(key))
         b = backlog.Backlog(kept, _open_ask_seqs(key, now), now)
+        if channels is not None:
+            b.serves(channels)
     except Exception as exc:  # noqa: BLE001 — no backlog: the answers lapse as before
         log.info("nats: the people's backlog was not read: %s", type(exc).__name__)
         return None
@@ -1268,7 +1272,7 @@ class NatsPort:
                               on_person=self._on_person, on_notice=self._on_notice,
                               session=self._session, since=since, **self._bus_options)
                 self._bus = bus
-                bus.backlog = _backlog_of(key, self._backlog_prior)  # RT-6.65: the people's backlog of its open asks
+                bus.backlog = _backlog_of(key, self._backlog_prior, getattr(bus, "channels", None))  # RT-6.65: the people's backlog of its open asks
                 bus.on_person_gap = self._person_gap
                 bus.on_person_dm = self._on_person_dm  # plan B piece 10 (RT-6.13 step 7)
                 bus.on_relay_dm = self._on_relay_dm  # RT-6.47: a DM the bridge relayed
@@ -1841,6 +1845,9 @@ class NatsPort:
         q: asyncio.Queue[ChatEvent | NatsPortError | None] = asyncio.Queue(MAX_QUEUE)
         floor = int(time.time() * 1000) - UNHEARD_PEOPLE_MS  # a day back, as the backfill reads
         people = [ev for ev in self._unheard_people if _event_ms(ev) >= floor]
+        for ev in self._unheard_people:
+            if _event_ms(ev) < floor and ev.mark is not None:
+                ev.mark.settle()  # RT-6.65: older than the backfill reads: dropped, as the inbox would
         # By time; the inbox drops what its backfill read too (_seen_ids).
         for ev in heapq.merge(people, self._unheard_dms.values(), key=_event_ms):
             q.put_nowait(ev)
@@ -3933,9 +3940,15 @@ class NatsPort:
                 self._person_replies[post.id] = post
                 while len(self._person_replies) > self._memory:
                     self._person_replies.popitem(last=False)
-            self._tell_person(PostEvent(post=post, channel_type=None, edited=False, replayed=ev.replayed))
+            self._tell_person(PostEvent(post=post, channel_type=None, edited=False, replayed=ev.replayed,
+                                        mark=self._pin(ch, ev.stream_seq)))
             return
         self._on_person_reaction(ev, cid)
+
+    def _pin(self, ch: str, seq: int) -> backlog.Pin | None:
+        """RT-6.65: the durable people position of `ch` stays before `seq` until the inbox lets the event go."""
+        b = getattr(self._bus, "backlog", None)
+        return b.pin(ch, seq) if isinstance(b, backlog.Backlog) else None
 
     def _on_person_reaction(self, ev: natsbus.PersonEvent, cid: str) -> None:
         """_on_person's reaction or its removal: judged, kept for the reads and told, unless its
@@ -3960,7 +3973,7 @@ class NatsPort:
         self._judge(("reaction", m.mm, m.emoji, ev.anchor), ev.anchor, lift=not ev.replayed)
         if seq is None:
             self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=m.mm, emoji_name=m.emoji, create_at=ms), cid,
-                                            replayed=ev.replayed))
+                                            replayed=ev.replayed, mark=self._pin(ch, ev.stream_seq)))
             return
         target = post_id(ch, seq)
         self._judge(("reaction", target, m.emoji, ev.anchor), ev.anchor, lift=not ev.replayed)
@@ -3968,7 +3981,7 @@ class NatsPort:
             return
         self._keep_reaction(ch, seq, m.emoji, uid, ms)
         self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=m.emoji, create_at=ms), cid,
-                                        replayed=ev.replayed))
+                                        replayed=ev.replayed, mark=self._pin(ch, ev.stream_seq)))
 
     def _keep_reaction(self, ch: str, seq: int, emoji: str, uid: str, ms: int) -> None:
         """A person's reaction on the NATS post `seq` of `ch`, kept for the reads only with its post."""
@@ -4168,7 +4181,7 @@ class NatsPort:
         self._keep_reaction(ch, got.ask, emoji, uid, ms)
         self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=emoji, create_at=ms),
                                         cid, via=CONSOLE, answer_seq=ev.stream_seq,
-                                        signed=signed))
+                                        signed=signed, mark=self._pin(ch, ev.stream_seq)))
         return ""
 
     def _keep_foreign(self, ev: natsbus.AnswerEvent) -> None:

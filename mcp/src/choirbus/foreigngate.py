@@ -29,6 +29,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from . import a2a, asks, foreignanswer, foreignask, foreignhold, foreignnames, foreignrecord, foreignrequests as fr, foreignsweep, foreignterm, gate
+from .backlog import Retry
 from .foreignhold import Held
 from .foreignask import PERSON, judged_owner, owner, public
 from .foreignmark import ANSWERS, anchor
@@ -118,6 +119,7 @@ class Gate:
     answers: dict[str, Any] = field(default_factory=dict, repr=False)  # post -> the owner's answer waiting for the lock
     _reacted: dict[str, Any] = field(default_factory=dict, repr=False)  # server's ask -> its newest answer not read yet
     _handed_at: dict[str, int] = field(default_factory=dict, repr=False)  # post -> the stamp of its last hand-over here
+    _pins: dict[str, Any] = field(default_factory=dict, repr=False)  # post id -> its backlog.Pin held here (RT-6.65)
 
     @property
     def client(self) -> Any:
@@ -137,6 +139,7 @@ class Gate:
             self.inbox.handled(event.post)  # its NATS post is the one delivered, or held; or hidden
             return False
         if got == LATER:
+            self._pin(event)  # RT-6.65: judged again later
             return False
         if got != DECIDED:
             if not await self.inbox.as_written(event, channel_type):
@@ -144,7 +147,22 @@ class Gate:
             await self.inbox._gate(event, channel_type)
         elif event.held_back:
             self.inbox.handled(event.post)  # held: it wakes nobody and holds no mark
+            self._pin(event)  # RT-6.65: a person's durable position waits for its ask's answer
         return True
+
+    def _pin(self, event: Any) -> None:
+        """RT-6.65: a person's post held here keeps the durable people position before it until `let_go`."""
+        mark = getattr(event, "mark", None)
+        if mark is not None:
+            mark.held = True
+            self._pins[event.post.id] = mark
+
+    def let_go(self, pid: str) -> None:
+        """RT-6.65: the held post `pid` is settled (its ask answered, or handed on before): its pin may go."""
+        mark = self._pins.pop(pid, None)
+        if mark is not None:
+            mark.held = False
+            mark.settle()
 
     async def _foreign(self, event: Any, channel_type: str | None) -> str:
         if await self._hushed(event):
@@ -221,6 +239,7 @@ class Gate:
         pid = event.post.id
         if foreignhold.settled_here(foreignhold.key(self.me, pid)):
             self._waiting.pop(pid, None)
+            self.let_go(pid)
             return
         if pid in foreignhold.held_for(self.me):
             await self.safely(pid, event=event, channel_type=channel_type)
@@ -543,6 +562,7 @@ class Gate:
         """A reaction the store could not judge, taken anew in RETRY_SEC: on the agent's own ask each one, on the
         server's ask only the newest answer, under the ask's one timer."""
         if r.own and r.again is not None:
+            _retry_waits(r.again)
             self.once_in(f"{_AGAIN}{r.ask} {r.user} {r.emoji}", RETRY_SEC, r.again)
         elif self._reacted.get(r.ask) is r:
             self.once_in(_AGAIN + r.ask, RETRY_SEC, lambda: self._retake(r.ask))
@@ -553,6 +573,12 @@ class Gate:
         if r is None:
             return
         await (r.again() if r.again is not None else self.for_model(ask, r.user, r.emoji))
+
+
+def _retry_waits(again: Any) -> None:
+    """RT-6.65: a reaction taken anew later holds the durable people position while it waits."""
+    if isinstance(again, Retry):
+        again.wait()
 
 
 def owners_answer(mine: str, who: str, emoji: str) -> bool:

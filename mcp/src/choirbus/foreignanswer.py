@@ -114,6 +114,7 @@ def _no(a: Answer) -> tuple[str, str, int] | None:
 async def _acted(g: Any, a: Answer, claimed: Held) -> None:
     held = a.held
     asks.resolve(held.agent, held.ask)
+    g.let_go(held.post)  # RT-6.65: answered: a released post is the store's to hand over now
     if a.as_once:
         await once_note(g.client, held)  # the record is the console's to write, never the host's
     if a.got in foreignhold.RELEASED:

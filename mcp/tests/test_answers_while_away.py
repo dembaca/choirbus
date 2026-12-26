@@ -49,20 +49,20 @@ def _seqs(items: list[Item]) -> list[int]:
 
 def test_a_yes_taken_back_is_no_answer_and_the_latest_answer_counts_alone() -> None:
     asks_ = frozenset({ASK})
-    assert backlog.survivors([_r(41), _r(42, kind=UNREACTION)], asks_, 0, False) == []
-    assert _seqs(backlog.survivors([_r(41), _r(42, NO)], asks_, 0, False)) == [42]
+    assert backlog.survivors([_r(41), _r(42, kind=UNREACTION)], asks_, 0, backlog.NEVER) == []
+    assert _seqs(backlog.survivors([_r(41), _r(42, NO)], asks_, 0, backlog.NEVER)) == [42]
     console = Item(43, "dembaca", ANSWER, ASK, "no")
-    assert _seqs(backlog.survivors([_r(41), console], asks_, 0, False)) == [43]
+    assert _seqs(backlog.survivors([_r(41), console], asks_, 0, backlog.NEVER)) == [43]
     # each person's own state: another person's yes stands
-    assert _seqs(backlog.survivors([_r(41), _r(42, anchor="bob"), _r(43, kind=UNREACTION)], asks_, 0, False)) == [42]
+    assert _seqs(backlog.survivors([_r(41), _r(42, anchor="bob"), _r(43, kind=UNREACTION)], asks_, 0, backlog.NEVER)) == [42]
     # a remark and a reply stand beside the answer
     reply = Item(44, "dembaca", POST, ASK)
-    assert _seqs(backlog.survivors([_r(41, "eyes"), _r(42), reply], asks_, 0, False)) == [41, 42, 44]
+    assert _seqs(backlog.survivors([_r(41, "eyes"), _r(42), reply], asks_, 0, backlog.NEVER)) == [41, 42, 44]
 
 
 def test_a_withdrawal_of_an_answer_already_handed_on_is_told() -> None:
     """The yes at 41 was handled before the crash (the mark at 41): its withdrawal at 42 goes on, the yes not."""
-    got = backlog.survivors([_r(41), _r(42, kind=UNREACTION)], frozenset({ASK}), 41, False)
+    got = backlog.survivors([_r(41), _r(42, kind=UNREACTION)], frozenset({ASK}), 41, backlog.NEVER)
     assert _seqs(got) == [42]
 
 
@@ -132,7 +132,7 @@ def test_a_start_by_time_delivers_more_and_what_lies_before_the_start_is_no_part
 # --- the crash rule ------------------------------------------------------------------------------
 
 def _marks(path: Path, seq: int, at: float, clean: bool) -> None:
-    backlog.save_marks(path, Marks({"home": seq}, at, clean))
+    backlog.save_marks(path, Marks({"home": seq}, at, clean, {"home": seq + 1}))
 
 
 def test_the_start_is_the_older_of_the_oldest_ask_and_the_handled_position(tmp_path: Path) -> None:
@@ -142,11 +142,11 @@ def test_the_start_is_the_older_of_the_oldest_ask_and_the_handled_position(tmp_p
     _marks(path, 50, 1000.0 - 60, clean=True)
     assert Backlog(path, {"home": [ASK]}, now=1000.0).starts() == {"home": ASK - 1}
     _marks(path, 50, 1000.0 - 60, clean=True)
-    assert Backlog(path, {}, now=1000.0).starts() == {}            # a clean end, no ask: nothing read back
+    assert Backlog(path, {}, now=1000.0).starts() == {"home": 50}  # a clean end, no ask: after the mark (#1524)
     _marks(path, 50, 1000.0 - 60, clean=False)
     assert Backlog(path, {}, now=1000.0).starts() == {"home": 50}  # a fresh crash: what came after it
     _marks(path, 50, 1000.0 - backlog.CRASH_SEC - 1, clean=False)
-    assert Backlog(path, {}, now=1000.0).starts() == {}            # past the consumer's hour
+    assert Backlog(path, {}, now=1000.0).starts() == {"home": 50}  # past the consumer's hour: after the mark too
 
 
 @pytest.mark.parametrize(("ago", "clean", "others"), [
@@ -196,7 +196,7 @@ def test_an_unsigned_answer_read_back_on_a_pinned_host_approves_nothing(monkeypa
                                                                         cls: str) -> None:
     monkeypatch.setattr(ownerkeys, "overlay", lambda base, now=None: trust.State(True, (), problem="pinned"))
     asks.add("bot1", "n1:home:40", "alice", "n1:home:40", typed={"class": cls})
-    [kept] = backlog.survivors([_r(41)], frozenset({ASK}), 0, False)
+    [kept] = backlog.survivors([_r(41)], frozenset({ASK}), 0, backlog.NEVER)
     assert kept.answer
     assert server._unsigned_approval("bot1", "n1:home:40", "reaction", {"answer": "yes"})
 
@@ -461,13 +461,15 @@ async def test_the_backlog_goes_on_in_stream_order_and_nothing_overtakes_it(tmp_
 
 
 def test_a_position_of_before_a_clean_end_is_no_crash_position(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Process 1 ended clean at 100; process 2 reads nothing and crashes: process 3 reads nothing of before. A start
-    of the same process tried again (`prior`) reads no crash of its own."""
+    """Process 1 ended clean at 100; process 2 reads on from it, moves nothing and crashes: process 3 reads on from
+    100 too, but what lies past it counts as answers alone, never as today (the position is `carried`). A start of
+    the same process tried again (`prior`) reads no crash of its own."""
     path = tmp_path / "m.json"
     _marks(path, 100, 1000.0 - 5 * 86400, clean=True)
     Backlog(path, {}, now=1000.0)
-    assert backlog.load_marks(path).seq == {}
-    assert Backlog(path, {}, now=1060.0).starts() == {}
+    assert backlog.load_marks(path).seq == {"home": 100} and backlog.load_marks(path).today == {}
+    third = Backlog(path, {}, now=1060.0)
+    assert third.fresh and third.starts() == {"home": 100} and third._processed("home") == (100, backlog.NEVER)
     _marks(path, 100, 1000.0 - 5 * 86400, clean=True)
     monkeypatch.setattr(backlog, "marks_path", lambda key: path)
     monkeypatch.setattr(nats_port, "_open_ask_seqs", lambda key, now: {"home": [120]})
