@@ -1738,6 +1738,17 @@ def on_crown(fn: Callable[[], Awaitable[None]]) -> None:
         _on_crown.append(fn)
 
 
+async def view_returned() -> None:
+    """The bus's crown view is known again after a reconnect (#1401, RT-6.38 step 2, RT-6.6 step 5):
+    the presence replay ended. A person's plain post that came while it was unknown went to the
+    digest, since neither wakes_as_crown (a holder in a turn reads its crown as not held then) nor
+    _circle_wake says anything on an unknown view. The held posts are judged once more, so one that
+    now wakes this agent as the holder or as the first agent of its author's circle is pushed now,
+    not with the next digest; a pushed post is no longer held, so none comes twice."""
+    if _nats_home and nats_state().kind == "ok":
+        await _crown_came()
+
+
 async def _crown_came() -> None:
     for fn in list(_on_crown):
         try:
