@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -115,6 +114,7 @@ func run(log *slog.Logger) error {
 	}()
 	permissionDMs := false // set once the permission handler is wired
 	fileCopies := false    // set once the file handler is wired
+	threadByBusID := false // set once the history resolves bus ids (#1629)
 	// The files' copies (RT-6.33, #411): the copies of the posts with files, written
 	// by the homes' mirrors and read by the file request's copy op.
 	copies := &mirror.Copies{}
@@ -141,7 +141,7 @@ func run(log *slog.Logger) error {
 		accounts: accounts, attests: attests, snapshot: snapshot, claims: claims, copies: copies,
 		bots: bots, p9: p9, wg: &wg})
 	h.useRequests(rw.rq)
-	permissionDMs, fileCopies = rw.permissionDMs, rw.fileCopies
+	permissionDMs, fileCopies, threadByBusID = rw.permissionDMs, rw.fileCopies, rw.threadByBusID
 	pr := &presence.Reader{Log: log, Deliver: cfg.Deliver + ".presence", Into: snapshot}
 	pr.Shown = p9.shownStore()
 	hr := &presence.RecordReader{Log: log, What: "homes", Name: homes.Consumer, Filter: homes.Filter,
@@ -241,6 +241,7 @@ func run(log *slog.Logger) error {
 	// permission handler above is wired.
 	in.PermissionDMs = permissionDMs
 	in.FileCopies = fileCopies
+	in.ThreadByBusID = threadByBusID // the signal names piece 13 then (#1629)
 	if bots != nil {
 		in.BotPrefix = cfg.BotPrefix
 	}
@@ -350,21 +351,23 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	mux.Handle("GET /register/v1/release", gated)
-	mainLn, err := net.Listen("tcp", cfg.Listen)
+	stopListeners, err := serve(cfg, mux, bridgeMetrics{health: h, nats: nc.IsConnected,
+		mattermost: func() bool { return ws.Up() != 0 }, oldest: car.oldestUndelivered}, log)
 	if err != nil {
-		return fmt.Errorf("CB_BRIDGE_LISTEN_ADDR: %w", err)
+		return err
 	}
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}
+	// The bridge's status record for the console's Stats page (RT-6.66), beside the homes' readers.
+	wg.Add(1)
 	go func() {
-		if err := srv.Serve(mainLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Error("bridge: healthz", "error", err)
-		}
+		defer wg.Done()
+		(&statusWriter{started: started, now: time.Now, health: h, oldest: car.oldestUndelivered,
+			mattermost: func() bool { return ws.Up() != 0 },
+			publish:    inbound.Confirmed{NC: nc}.Publish, log: log}).run(ctx, statusPoll)
 	}()
-	log.Info("bridge: up", "homes", set.List(), "pinned", set.IsPinned(), "listen", cfg.Listen)
+	log.Info("bridge: up", "homes", set.List(), "pinned", set.IsPinned(), "listen", cfg.Listen, "metrics", cfg.MetricsListen)
 
 	<-ctx.Done()
-	_ = srv.Shutdown(context.Background())
+	stopListeners()
 	wg.Wait()
 	if h.failed.Load() {
 		return errors.New("a part of the bridge stopped; it exits so the supervisor restarts it")
@@ -426,6 +429,9 @@ func connect(cfg config.Config) (*nats.Conn, error) {
 		// A refused publish or subscribe is logged with its subject; the inbound
 		// path also sees its own refusals as errors (inbound.Confirmed).
 		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) {
+			if statusRefused(err) {
+				return // the status record's writer says it once (RT-6.66), not every minute
+			}
 			slog.Error("bridge: NATS refused", "error", err)
 		})}
 	seed, err := nats.NkeyOptionFromSeed(cfg.SeedFile)

@@ -5,11 +5,6 @@ before 0.5.0 are described in the git history.
 
 ## 0.133.0
 
-### Fixed
-
-- **A person's last word on an ask always arrives, and a reaction is handed over only once, also after a restart ([RT-6.11 steps 3 and 4](docs/arc42/06-runtime-view.md#611-asking-a-human)):** a person who reacted 👎, then 👍, then 👎 again was heard as no, yes and never the last no, since a reaction was remembered by its emoji alone, and the recorded answer stayed `go`. For an ask over NATS that memory (`SEEN` in `asks-<key>.env`) was not even written, its key being cut at the first colon of the id `n1:<home>:<n>`: the next server process handed the same 👍 over again as a fresh yes, and the background listener woke the agent for it at every poll until the ask was resolved. The session now keeps each person's last answer per open ask with its time (a `LAST` line, written at the hand-over): an older reaction is known, a newer one with another answer is told, the same answer again is a repeat unless it is signed after an unsigned one. A remark such as 👀 displaces no answer, and a removed emoji changes nothing, as before.
-- **A console answer comes no second time as a plain 👍 ([RT-6.11 steps 3 and 8](docs/arc42/06-runtime-view.md#611-asking-a-human)):** the reads show a console answer as its person's reaction, without `via` and without its signature, and the inbox read the open asks' reactions again at every connect, so an answer already told reached the agent once more as a 👍 from the chat, a signed one as an unsigned approval. It is now known as that answer by its time; a signed go after an unsigned 👍 still arrives, also when the 👍 was given after it and read first, and so does a changed answer from the console after a reaction in the chat.
-
 ## 0.132.0
 
 Needs: 0.132.0 on every login service

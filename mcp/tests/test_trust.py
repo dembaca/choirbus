@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 from collections.abc import Callable
 
+import asyncio
 import pytest
 from test_planb_piece4 import ALICE, HUMAN, _attest, _world
 
@@ -175,7 +176,7 @@ async def test_bus_info_names_an_attested_person_without_a_name_by_the_anchor() 
 
 def test_bus_info_shows_the_pins_on_a_host_that_pins(pins: Pins) -> None:
     pins(_pin())
-    line = server._trust_line()
+    line = asyncio.run(server._trust_line())
     assert line["trust"]["pinned"] is True and line["trust"]["pins"][0]["anchor"] == "u2"
     assert "warning" not in line["trust"]
 
@@ -183,7 +184,7 @@ def test_bus_info_shows_the_pins_on_a_host_that_pins(pins: Pins) -> None:
 def test_bus_info_warns_on_a_host_without_a_pin_and_names_the_keys_page_and_the_fixed_pin(pins: Pins) -> None:  # noqa: ARG001
     """RT-6.52 step 1, ADR-024 point 9, ADR-038: an unpinned host says so in bus_info, names the console's
     "Your Passkeys" page and CB_OWNER_PIN, no command at the host, and tells the agent never to pin itself."""
-    line = server._trust_line()["trust"]
+    line = asyncio.run(server._trust_line())["trust"]
     assert line["pinned"] is False
     assert "pins nobody" in line["warning"] and "Your Passkeys" in line["warning"] and "CB_OWNER_PIN" in line["warning"]
     assert "choirbus-trust" not in line["warning"] and "never you" in line["warning"]

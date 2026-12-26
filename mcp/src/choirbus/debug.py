@@ -303,8 +303,13 @@ def _counts(item: Mapping[str, Any], answers: bool) -> str:
     if item.get("withdrawn"):
         return "does not count: the person took it back"
     if item.get("expired"):
-        return "does not count: more than 24 h after the ask"
+        return f"does not count: {_expired_why(item)}"
     return "counts: a trusted human, this ask, within 24 h" if answers else "does not count: no answer emoji"
+
+
+def _expired_why(item: Mapping[str, Any]) -> str:
+    """Why an `expired` answer does not count: the 24 h (RT-6.11), or its signed approval's time (RT-6.56 step 5a)."""
+    return "its signed approval ran out before it was read" if item.get("expired_hint") else "more than 24 h after the ask"
 
 
 def _asks(item: Mapping[str, Any], uid: str, root: str, now: float) -> str:

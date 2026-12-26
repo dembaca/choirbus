@@ -286,18 +286,20 @@ func TestNewestAliasIgnoresExpiry(t *testing.T) {
 	}
 }
 
-// RT-6.41 (#1495): home_public is the hosts'; the bridge's strict read must keep a record that
-// carries it, whatever its value, and still refuse a key it does not know.
-func TestRT641HomePublicKeepsTheRecord(t *testing.T) {
-	for _, v := range []string{`true`, `false`, `null`, `"yes"`, `7`, `{}`} {
-		body := strings.Replace(attestBody(nil), "{", `{"home_public":`+v+",", 1)
-		a, err := DecodeAttestation("coder", []byte(body))
-		if err != nil || a.Owner != "alice" || a.Home != "home" {
-			t.Errorf("home_public %s: %+v %v", v, a, err)
+// RT-6.41 (#1495, #1494): home_public and owner_key_list are the hosts'; the bridge's strict read
+// must keep a record that carries them, whatever their value, and still refuse a key it does not know.
+func TestRT641TheHostsKeysKeepTheRecord(t *testing.T) {
+	for _, key := range []string{"home_public", "owner_key_list"} {
+		for _, v := range []string{`true`, `false`, `null`, `"never"`, `"listed"`, `7`, `{}`} {
+			body := strings.Replace(attestBody(nil), "{", `{"`+key+`":`+v+",", 1)
+			a, err := DecodeAttestation("coder", []byte(body))
+			if err != nil || a.Owner != "alice" || a.Home != "home" {
+				t.Errorf("%s %s: %+v %v", key, v, a, err)
+			}
 		}
-	}
-	body := strings.Replace(attestBody(nil), "{", `{"home_publicly":true,`, 1)
-	if _, err := DecodeAttestation("coder", []byte(body)); err == nil {
-		t.Error("an unknown key was taken")
+		body := strings.Replace(attestBody(nil), "{", `{"`+key+`_x":true,`, 1)
+		if _, err := DecodeAttestation("coder", []byte(body)); err == nil {
+			t.Errorf("the unknown key %s_x was taken", key)
+		}
 	}
 }

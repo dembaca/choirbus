@@ -237,7 +237,7 @@ async def test_every_v1_route_answers_401_without_a_session() -> None:
     await c.start(discover=fake_discover)
     try:
         for path in ("/v1/me", "/v1/asks", "/v1/notices", "/v1/stats", "/v1/agent-stats", "/v1/groups",
-                     "/v1/graph", "/v1/goals", "/v1/threads/x"):
+                     "/v1/services", "/v1/graph", "/v1/goals", "/v1/threads/x"):
             status, headers, _b = await get(c, path)
             assert status == 401, path
             assert headers.get("cache-control") == "no-store", path

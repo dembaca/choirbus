@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,7 +49,7 @@ func buildAuthd(t *testing.T) string {
 
 // startAuthd starts the binary on a free port and returns it with its output
 // buffer. The caller stops it.
-func startAuthd(t *testing.T) (*exec.Cmd, *bytes.Buffer, string) {
+func startAuthd(t *testing.T, env ...string) (*exec.Cmd, *bytes.Buffer, string) {
 	t.Helper()
 	bin := buildAuthd(t)
 	addr := freePort(t)
@@ -58,6 +60,7 @@ func startAuthd(t *testing.T) (*exec.Cmd, *bytes.Buffer, string) {
 		"CB_AUTH_LOG_LEVEL=debug",
 		"CB_AUTH_SHUTDOWN_TIMEOUT=5s",
 	)
+	cmd.Env = append(cmd.Env, env...)
 	// A buffer, not a pipe: a pipe read after Wait deadlocks or loses the
 	// output, and every JSON assertion then passes on an empty string.
 	var out bytes.Buffer
@@ -271,4 +274,85 @@ func waitForHealth(t *testing.T, addr string) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("child at %s never answered /healthz", addr)
+}
+
+// ADR-044 point 3: an address of the metrics page's own listener that cannot be
+// bound fails the start with exit 1, naming the setting, as a taken main port
+// does.
+func TestExitOneOnATakenMetricsPort(t *testing.T) {
+	bin := buildAuthd(t)
+
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer func() { _ = taken.Close() }()
+
+	cmd := exec.Command(bin)
+	cmd.Env = append(os.Environ(), "CB_AUTH_LISTEN_ADDR="+freePort(t),
+		"CB_AUTH_METRICS_LISTEN_ADDR="+taken.Addr().String())
+	out, err := cmd.CombinedOutput()
+
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("err = %v, want an exit error\n%s", err, out)
+	}
+	if code := exitErr.ExitCode(); code != exitFailure {
+		t.Errorf("exit code = %d, want %d\n%s", code, exitFailure, out)
+	}
+	if !strings.Contains(string(out), "CB_AUTH_METRICS_LISTEN_ADDR") || strings.Contains(string(out), `"listening"`) {
+		t.Errorf("output does not name the setting, or announced a listener: %s", out)
+	}
+	jsonLines(t, string(out))
+}
+
+// ADR-044 point 3: with CB_AUTH_METRICS_LISTEN_ADDR the page is served on a
+// listener of its own, /metrics only, without a token; the main listener has
+// no /metrics, and a stop ends both with exit 0.
+func TestTheMetricsPageHasAListenerOfItsOwn(t *testing.T) {
+	maddr := freePort(t)
+	cmd, out, addr := startAuthd(t, "CB_AUTH_METRICS_LISTEN_ADDR="+maddr)
+
+	get := func(method, url string) (int, string, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, url, nil)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, url, err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, resp.Header.Get("Content-Type"), string(b)
+	}
+	if code, ct, _ := get(http.MethodGet, "http://"+maddr+"/metrics"); code != 200 || ct != "text/plain; version=0.0.4; charset=utf-8" {
+		t.Fatalf("GET /metrics: %d %q", code, ct)
+	}
+	if code, _, body := get(http.MethodHead, "http://"+maddr+"/metrics"); code != 200 || body != "" {
+		t.Fatalf("HEAD /metrics: %d %q", code, body)
+	}
+	if code, _, _ := get(http.MethodPost, "http://"+maddr+"/metrics"); code != 405 {
+		t.Fatalf("POST /metrics: %d", code)
+	}
+	if code, _, _ := get(http.MethodGet, "http://"+maddr+"/healthz"); code != 404 {
+		t.Fatalf("GET /healthz on the metrics listener: %d", code)
+	}
+	if code, _, _ := get(http.MethodGet, "http://"+addr+"/metrics"); code != 404 {
+		t.Fatalf("GET /metrics on the main listener: %d", code)
+	}
+
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatalf("SIGTERM: %v", err)
+	}
+	if err := waitExit(t, cmd, 15*time.Second); err != nil {
+		t.Fatalf("exited with %v, want 0\n%s", err, out.String())
+	}
+	listening := 0
+	for _, m := range jsonLines(t, out.String()) {
+		if m == "listening" {
+			listening++
+		}
+	}
+	if listening != 2 {
+		t.Fatalf("%d listeners announced, want 2: %s", listening, out.String())
+	}
 }

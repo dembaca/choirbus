@@ -754,7 +754,7 @@ a.row:hover .arrow, a.row:focus-visible .arrow { transform: translateX(3px); col
   white-space: nowrap;
 }
 .section h2 .planned { margin-left: .375rem; }
-{ --planned-ink: #f5b36b; }
+:root { --planned-ink: #f5b36b; }
 .site-head nav .planned { margin-left: .25rem; vertical-align: .1em; }
 
 .planned-banner {

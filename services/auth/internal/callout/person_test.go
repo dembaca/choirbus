@@ -369,6 +369,7 @@ func TestAnOperatorReadsThroughTheirOwnConsumersOnly(t *testing.T) {
 		t.Fatal("no presence consumer")
 	}
 	want := []string{"presence.person." + login + ".v1", "presence.*.*", "presence.attest.*.v1",
+		"presence.service.*.v1", // the central services' status records (RT-6.66)
 		"presence.crown.home.*", "presence.member.home.*", "presence.ask.home.*", "presence.askhint.home.*"}
 	if !slices.Equal(ci.Config.FilterSubjects, want) || ci.Config.InactiveThreshold != 15*time.Minute ||
 		ci.Config.DeliverPolicy != nats.DeliverLastPerSubjectPolicy || ci.Config.AckPolicy != nats.AckNonePolicy ||

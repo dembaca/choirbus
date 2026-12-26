@@ -30,9 +30,9 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from . import a2a, channel, identity, lease, owners, session_file, tasks
+from . import a2a, channel, identity, lease, owners, session_file, tasks, threadread
 from .model import Mark, Post
 
 log = logging.getLogger(__name__)
@@ -69,7 +69,8 @@ async def active(client: ChatPort) -> bool:
     are configured, whether or not a lookup resolved them now. In doubt on
     (ADR-016): a failed lookup leaves trusted_humans() empty, never the gate
     off. With trust closed (plan B piece 4 without a fresh own attestation,
-    RT-6.41 step 6) on, also without any of the host's variables."""
+    RT-6.41 step 6, or a pinned host of which no key counts now, RT-6.55 step
+    10) on, also without any of the host's variables."""
     if owners.configured() or await client.trust_closed():
         return True
     return bool(await client.trusted_humans())
@@ -83,6 +84,7 @@ async def author_classes(client: ChatPort, posts: Sequence[Post], *,
     posts read from history (#438): each such post is judged on its own, by the record
     that covered its time, so one post's time never judges another post of the same
     author; a post without a time (a live post) by the live rule."""
+    await owners.settle_posts(client, posts)  # #1420: before anything is read
     trusted = await client.trusted_humans()
     agents = await client.agents({p.user_id for p in posts} - {""})
     live = await owners.foreign(client, agents)
@@ -213,7 +215,7 @@ async def _read_root(client: ChatPort, root_id: str) -> _Root | None:
         budget[0] -= 1
     old = _roots.get(root_id)
     try:
-        thread = await client.thread(root_id)
+        thread = await threadread.read(client, root_id)
         root = next((p for p in thread.posts if p.id == root_id), None)
         if root is None:
             raise LookupError("no root in the thread")
@@ -350,6 +352,31 @@ async def in_thread(client: ChatPort, root_id: str, uid: str) -> tuple[bool, boo
     return uid in facts.posters or facts.author == uid, facts.author == uid
 
 
+async def in_own_home(client: ChatPort, channel_id: str) -> bool:
+    """The channel is the own home; False where that cannot be told (no channel record yet, a
+    closed home)."""
+    try:
+        return channel_id == await lease.home_id(client)
+    except Exception as exc:  # noqa: BLE001 — not known: wake as before
+        log.info("home not read: %s", type(exc).__name__)
+        return False
+
+
+async def left_to_named(client: ChatPort, post: Post, uid: str, named: bool | None = None) -> bool:
+    """RT-6.14 step 8: an agent's post (the caller knows the author) is for the agents it names,
+    none of the thread's business for `uid` beyond its digest; a BLOCKED, NO or CANCEL one stays
+    the thread starter's. Only in the own home (a guest channel and the lobby have no digest). An
+    unreadable thread or home: not left, it wakes as before. `named`: what the inbox fixed when the
+    post arrived (ClassifiedEvent.named_awake); None: told now."""
+    named = channel.names_others(post) if named is None else named
+    if not (named and await in_own_home(client, post.channel_id)):
+        return False
+    if not (post.root_id and channel.wakes_starter(post)):
+        return True
+    got = await in_thread(client, post.root_id, uid)
+    return got is not None and not got[1]
+
+
 def wake_reason(kind: str, post: Post, in_my_thread: bool) -> str:
     """Why the post would wake a worker (RT-6.2 step 4): mention, dm, thread or
     broadcast (@channel in the text, or props to="all"); '' for a post that
@@ -359,6 +386,17 @@ def wake_reason(kind: str, post: Post, in_my_thread: bool) -> str:
     if in_my_thread:
         return "thread"
     return "broadcast" if post.to == a2a.ALL or channel.broadcast(post.message) else ""
+
+
+def digest_only(uid: str, event: Any) -> bool:
+    """Whether the push leaves an inbox event's post that addresses nobody here to the digest, as things stand now:
+    not where this session is woken for a plain post of the home (lease.plain_wake: the crown's holder and awaited
+    taker, the author's circle), which one in a guest channel or the lobby is not."""
+    if not event.unaddressed:
+        return False
+    if event.guest or event.lobby:
+        return True
+    return not lease.plain_wake(uid, event.post.user_id)
 
 
 async def author_name(client: ChatPort, post: Post) -> str:

@@ -28,7 +28,7 @@ from choirbus import a2a
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.model import ChannelUser, Post, Reaction
 from choirbus.nats_port import NatsPort
-from choirbus.natsbus import NatsSettings, OpenAsk
+from choirbus.natsbus import NatsBus, NatsSettings, OpenAsk
 from choirbus.requests import RequestError
 
 HOME = "home"
@@ -142,9 +142,10 @@ class Bridge:
                                          json.dumps(envelope).encode())
 
         self.sub = await self.rig.admin.subscribe("req.history.>", cb=answer)
-        # The port asks on another connection: until the PONG the server may not hold this
-        # subscription yet, and a request sent before it is lost (a 35 s wait in CI).
-        await self.rig.admin.flush()
+        # The port asks on another connection: a request that gets to the server before this
+        # subscription is lost (a 35 s wait in CI). One flush does not rule that out, its PING
+        # goes ahead of the pending SUB; `_sync`'s second PING follows it (#1699).
+        await NatsBus._sync(self.rig.admin)
         return self
 
     async def __aexit__(self, *exc: Any) -> None:
@@ -601,6 +602,48 @@ async def test_copies_through_reads_the_history_with_the_switch_on(
         try:
             through = await port.copies_through(WORK, now - 120_000)
             assert through == copy["create_at"]
+            assert fake.asked
+        finally:
+            await port.stop()
+
+
+def _late_subscribe(nc: Any, monkeypatch: pytest.MonkeyPatch, held: float = 0.5) -> None:
+    """`nc`'s SUB of the history subject, and whatever it writes after, reaches the server
+    `held` seconds late and in order, as on a loaded server. nats-py writes a flush's PING
+    past its own pending commands, so the first PING still goes ahead of the SUB (#1699)."""
+    transport = nc._transport
+    write, writelines = transport.write, transport.writelines
+    queued: list[bytes] = []
+
+    def release() -> None:
+        writelines(queued)
+        queued.clear()
+
+    def late(chunks: list[bytes]) -> None:
+        if not queued:
+            if not any(c.startswith(b"SUB req.history.") for c in chunks):
+                writelines(chunks)
+                return
+            asyncio.get_running_loop().call_later(held, release)
+        queued.extend(chunks)
+
+    monkeypatch.setattr(transport, "writelines", late)
+    monkeypatch.setattr(transport, "write", lambda data: queued.append(data) if queued else write(data))
+
+
+async def test_the_fake_bridge_is_subscribed_once_it_is_entered(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.42 step 11: a request sent right after the fake bridge is up reaches it, also when
+    its subscription gets to the server late (#1699: the request was lost and waited out)."""
+    from choirbus import requests
+
+    port, inner = await _setup(rig, monkeypatch)
+    await _own_bot(rig, port, monkeypatch)  # without it the copy pass asks nothing
+    monkeypatch.setattr(requests, "HISTORY_SEC", 3.0)  # a lost request fails here, not in 35 s
+    _late_subscribe(rig.admin, monkeypatch)
+    async with Bridge(rig, lambda _payload: _result([])) as fake:
+        try:
+            await port.copies_through(WORK, _now() * 1000 - 120_000)
             assert fake.asked
         finally:
             await port.stop()

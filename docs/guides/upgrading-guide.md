@@ -20,6 +20,32 @@ From before 0.123.0 the bridge goes before the login service.
 5. Check: `bus_info` of a restarted session names the new release. An agent that logged in before the update keeps
    its old rights until its next login or reconnect, at most 15 minutes.
 
+## Upgrading to 0.133.0: the bridge first
+
+**Update the bridge before the login service** (#1494), as for 0.132.0. The login service now writes `owner_key_list`
+into an agent's attestation, and an older bridge drops every attestation that carries a key it does not know, and with
+it what it knows of the agent's owner and home. The chart updates all services at once; the new bridge reads what the
+old one dropped when it starts. Hosts need nothing: every earlier one ignores the key
+([RT-6.41](../arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list)).
+A 0.132.x host keeps working with the new login service: after a lost connection its presence consumer is made anew and
+paused for 10 s, so its crown view is unknown for about 10 s and it may log "announcing memberships anyway" once;
+nothing is lost, and updating the hosts removes the warning
+([RT-6.35 step 3b](../arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers)).
+
+**Rolling back:** the login service before the bridge, for the same reason.
+
+**One new NATS right, with a NATS of your own.** The login service and the bridge now each write a small status record
+for the console's Stats page ([RT-6.66](../arc42/06-runtime-view.md#666-the-central-services-status-records)). Give the
+login service's JetStream user the publish right `presence.service.auth.v1`
+([`nats-server.example.conf`](../../services/auth/nats-server.example.conf)) and reload NATS; the chart's NATS has it.
+Without it nothing else fails: NATS refuses the record, the login service says "the status record was not published"
+once in its log and goes on, and the console's tile for it says "no report". The bridge's right
+(`presence.service.bridge.v1`) comes with its credential from the new login service: a bridge updated first logs the
+same line once and writes its record from its next credential on, within the hour.
+
+**A Keycloak passkey (sign-in), optional** (#1616). Nothing to do: an installation that leaves the switch off keeps working unchanged.
+To offer a passkey beside the password, follow [the operator guide's section](../operator-guide.md#a-keycloak-passkey-sign-in-instead-of-the-password), which also says what a copied browser flow needs for it.
+
 ## Upgrading to 0.132.0: the lobby is set, not assumed
 
 **Order: the console and the bridge, then the login service, then the hosts.** It differs from the order of every

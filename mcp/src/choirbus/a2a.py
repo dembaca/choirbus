@@ -33,7 +33,8 @@ if TYPE_CHECKING:
 V = 1
 
 # What a post asks of its readers (RT-6.14): to do something, to answer, or
-# nothing. An fyi post wakes only whom it names and the thread's starter.
+# nothing. An fyi post wakes only whom it names and the thread's starter; another that names
+# agents wakes only those, BLOCKED, NO and CANCEL the starter too (channel.names_others).
 ACTION, REPLY, FYI = "action", "reply", "fyi"
 
 # The bus's convention words (protocol.md) → (bus status, A2A TaskState, intent).
@@ -81,6 +82,7 @@ CROWN_TAKEN = "crown_taken"
 # to and why. Told, never believed: no server acts on one (crownmove.py).
 CROWN_MOVED = "crown_moved"
 HOME_ACCESS = "home_access"  # the server's own event, never a post's: the own home, a guest or the lobby came or went (RT-6.10 step 8)
+SESSION_BACK = "session_back"  # the server's own event, never a post's: `/choirbus:join` signed the session on again (RT-6.59 step 4)
 # The server's line in a guest channel when the session's bus comes up (`joined as guest`) and
 # when it leaves (`left`), RT-6.22 step 9: fyi and quiet, it wakes nobody (arrival.py).
 GUEST_LINE = "guest_line"

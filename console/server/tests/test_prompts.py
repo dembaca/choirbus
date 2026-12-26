@@ -128,6 +128,21 @@ def test_an_operator_with_a_dot_in_the_login_sees_the_prompts_of_the_own_agent_t
     assert [p["id"] for p in got] == ["abcde"] and got[0]["agent"] == agent
 
 
+def test_a_prompt_carries_the_agents_readable_name_to_show_and_its_id_as_the_key():
+    """RT-6.43 step 15 (#1680): the alias of the fresh attest record, else the name shown as before."""
+    from test_fleet import aliased
+    v, now, agent = _view_of("carol~x")
+    _deliver(v, f"prompt.carol~x.{agent}", now)
+    (before,) = v.prompts()["prompts"]
+    assert (before["agent"], before["name"]) == (agent, v.fleet.shown_name(agent))
+    for seq, (alias, name) in enumerate([("nats-alice-docs-4f2k", "nats-alice-docs-4f2k"), ("Not A Name!", before["name"])], 60):
+        subject, body = aliased(agent, alias, exp=now + 600, owner="carol.x")
+        assert v.fleet.on_delivery(subject, body, f"$JS.ACK.PRESENCE.console.1.{seq}.{seq}.{int(now * 1e9)}.0",
+                                   "PRESENCE", "console")
+        (row,) = v.prompts()["prompts"]
+        assert (row["agent"], row["name"]) == (agent, name)
+
+
 def test_the_view_shows_nothing_to_another_login_or_without_a_record_of_the_own_anchor():
     v, now, agent = _view_of("dion")                 # agent B is carol's
     _deliver(v, f"prompt.carol~x.{agent}", now)

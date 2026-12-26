@@ -573,8 +573,10 @@ func (s *Service) EnrolMember(ctx context.Context, id token.Identity) error {
 }
 
 // nameOpenTo refuses, before anything is written, a name the account index gives
-// to another identity or holds back (pending an administrator's confirmation, or
-// moving): enrolPerson writes the identity and its anchor, and redeems a confirmed
+// to another identity, also one still being written (NameMoving), or holds back
+// (pending an administrator's confirmation). The person's own name half-written,
+// by another sign-in of theirs at the same moment, passes (#1537): the write
+// below finishes it. enrolPerson writes the identity and its anchor, and redeems a confirmed
 // claim's homes, before the index says no. A token outside the bus's member group is
 // refused (ErrNotMember) before the index is asked; one without a username is left
 // to enrolPerson.
@@ -592,8 +594,8 @@ func (s *Service) nameOpenTo(ctx context.Context, id token.Identity) error {
 		return ErrBadUsername
 	case err != nil:
 		return fmt.Errorf("%w: account index: %v", token.ErrDirectory, err)
-	case state == directory.NamePending, state == directory.NameMoving,
-		state == directory.NameHeld && sub != id.Subject:
+	case state == directory.NamePending,
+		state != directory.NameUnknown && sub != id.Subject:
 		return ErrNameHeld
 	}
 	return nil
@@ -761,7 +763,7 @@ func (s *Service) otherThanOperator(ctx context.Context, req *jwt.AuthorizationR
 // is how a person outside the operators' group pins their own key at their agents' hosts. It may **publish those subjects and nothing else**: no
 // subscription at all (so no reply inbox either, a core publish and no JetStream ack), no
 // consumer, no person record, no answer, remark or confirmation subject. It lasts at most to the
-// end of the login window and SendCredentialLife (a minute), the console's connection for one send. Whoever has no such right stays refused as before (ErrNotOperator), so
+// end of the login window and SendCredentialLife (a minute), the console's connection for one signature's sends. Whoever has no such right stays refused as before (ErrNotOperator), so
 // nothing changes for anyone else. The checks before it are the operator path's.
 func (s *Service) authorizeSender(ctx context.Context, req *jwt.AuthorizationRequestClaims, id token.Identity,
 	now time.Time, who []any, dir Persons) (string, []any, error) {

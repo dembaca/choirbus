@@ -11,15 +11,21 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
                                        while its ask is open; <post_id> is the ask's
                                        whole id, a NATS one `n1:<channel>:<seq>` too,
                                        and a console answer's key ends `@<its seq>`;
+                                       with the notice of a signed approval that ran out
+                                       (RT-6.56 step 5a) also the reaction the reads show
+                                       for that answer, ending `@t<its time in ms>`;
                                        it decides for a remark (an emoji that answers
                                        nothing) and where no time orders two reactions
     LAST=<post_id> <user_id> <ms> <0|1> <0|1> <ms> <answer>  that person's last word on
-                                       the open ask that reached the agent: its time,
+                                       the open ask that reached the agent: its time
+                                       (a no told behind another answer: that one's + 1 ms),
                                        signed or not, from the console or not, the time
                                        of the person's last other answer (0: none), and
                                        yes, no, `choice <n>` or `withdrawn` (the person took
                                        their answer back); what is told after it
-                                       goes by it (is_news); kept while the ask is open;
+                                       goes by it (is_news); never the notice of a signed
+                                       approval that ran out (RT-6.56 step 5a), which is no
+                                       answer: SEEN alone; kept while the ask is open;
                                        a host before 0.133.0 skips the line and drops it
                                        when it writes the file
     COUNTED=<post_id> <user_id> …      the same fields: that person's answer that counted when
@@ -87,6 +93,10 @@ MAX_AGE_SEC = 7 * 86400
 # A yes approves only this long after the ask (RT-6.11): a day later the
 # situation it names may have changed. Kept until MAX_AGE_SEC to say so.
 APPROVAL_SEC = 86400
+# RT-6.11 step 3: a no not told yet is told though its time is up to this many ms before its
+# person's last other answer. The two times may come from two clocks (the NATS server's, and
+# Mattermost's for a reaction read from the bridge's history), and a withdrawal must not be lost.
+NO_SLACK_MS = 5000
 # Headlines kept, open asks or resolved: an IDLE right after resolve_ask still
 # links `ask <id>` by its headline (RT-6.15 step 2). Not an open ask.
 TITLES = 50
@@ -354,10 +364,10 @@ def typed_of(blob: str) -> dict[str, str]:
 def go_no_go(uid: str, post_id: str) -> bool:
     """Whether an ask's stored answers are exactly go and no-go, so that its second answer (👎) is a
     plain refusal (ADR-021 point 4); an ask with other alternatives is not."""
-    return _go_no_go(answers_of(uid, post_id))
+    return go_no_go_of(answers_of(uid, post_id))
 
 
-def _go_no_go(answers: list[str]) -> bool:
+def go_no_go_of(answers: list[str]) -> bool:
     return [a.strip().lower() for a in answers] == ["go", "no-go"]
 
 
@@ -381,6 +391,18 @@ def card_of(blob: str) -> dict[str, str]:
 def card(uid: str, post_id: str) -> dict[str, str]:
     """The card parts an ask was posted with (CARD_PARTS), all '' when none are kept."""
     return card_of(_all_cards(uid).get(post_id, ""))
+
+
+def signed_decision(uid: str, post_id: str) -> str:
+    """The decision of this bot's own ask as its full card carries it, and so as an approval
+    signs it (natsbus.card_block, #1692): what the agent reads and runs, never the post's form.
+    '' when the file does not keep the ask's whole wording."""
+    blob = _all_cards(uid).get(post_id, "")
+    if not (card_full(blob) or post_id in _whole):
+        return ""
+    from . import natsbus  # late: a hook reads this module without the NATS client
+
+    return natsbus.card_block(card_of(blob)["decision"], natsbus._UNBOUNDED) or ""
 
 
 def questions(uid: str) -> dict[str, str]:
@@ -624,6 +646,15 @@ def wants_signature(uid: str, post_id: str, *, thread: bool = False) -> bool:
     return trust.pinned() or sent_pinned(uid, post_id, thread=thread)
 
 
+def approval_or_gone(uid: str, post_id: str) -> bool:
+    """approval_open, also for an ask this session holds no longer (#1596): the file keeps the
+    kind and the card (its class) of the newest TITLES asks past resolve. One it says nothing
+    about is taken for an approval."""
+    if not _approval(post_id, kinds(uid), _all_cards(uid)):
+        return False
+    return post_id not in _read_all(uid)[0] or approval_open(uid, post_id)
+
+
 def sent_pinned(uid: str, post_id: str, *, thread: bool = False) -> bool:
     """Whether the open ask `post_id`, or, with thread, one in the thread with that root, went out while
     the host pinned keys (#1397): an unsigned yes to it approves nothing, whatever the host pins now."""
@@ -641,17 +672,22 @@ def held_asks(uid: str) -> dict[str, bool]:
     in the chat still closes it: a refusal needs no signature (ADR-021 point 4) on an ask with
     no answers of its own or exactly go / no-go. An ask an answer was taken back on (RT-6.11 step 3,
     _reopened) is held too, by nothing the chat shows: a reaction that stands there from before is no
-    answer any more, a new one counts once it is handed over. None without a bot id (`uid` "")."""
+    answer any more, a new one counts once it is handed over. None without a bot id (`uid` "").
+
+    Also every open ask of the server's for a held foreign request (is_foreign): only an answer
+    that counts closes it, with the server's ✅ (RT-6.63 step 7), never the chat alone."""
     if not uid:
         return {}
     asks, _, whom = _read_all(uid)
+    foreign = {pid: False for pid in asks if is_foreign(uid, pid)}
     back = dict.fromkeys(_reopened(uid, asks), False)
     if not trust.pinned():
         then = _read_pinned(uid)
         asks = {pid: at for pid, at in asks.items() if pid in then}
     done, ks, cards, stored = _read_answered(uid), kinds(uid), _all_cards(uid), _all_answers(uid)
-    return {pid: _plain_no(_decoded(stored.get(pid, ""))) for pid in asks
-            if pid in whom and pid not in done and _approval(pid, ks, cards)} | back
+    approvals = {pid: _plain_no(_decoded(stored.get(pid, ""))) for pid in asks
+                 if pid in whom and pid not in done and _approval(pid, ks, cards)}
+    return foreign | approvals | back
 
 
 def _reopened(uid: str, asks: Iterable[str]) -> set[str]:
@@ -662,7 +698,7 @@ def _reopened(uid: str, asks: Iterable[str]) -> set[str]:
 
 
 def _plain_no(answers: list[str]) -> bool:
-    return not answers or _go_no_go(answers)
+    return not answers or go_no_go_of(answers)
 
 
 def _approval(pid: str, ks: dict[str, str], cards: dict[str, str]) -> bool:
@@ -696,6 +732,14 @@ def answered(uid: str, post_id: str, at: float = 0, *, thread: bool = False,
 
 def seen_key(post_id: str, user_id: str, emoji: str) -> str:
     return f"{post_id}:{user_id}:{emoji}"
+
+
+def read_key(post_id: str, user_id: str, emoji: str, at_ms: int) -> str:
+    """The SEEN key of the reaction the reads show for a console answer whose notice was handed
+    over (RT-6.56 step 5a): the plain key and the reaction's time. With the time, so a later 👍
+    of that person is another reaction and is told; it starts with the ask's id, as every key
+    the file keeps does (_of_open_ask)."""
+    return f"{seen_key(post_id, user_id, emoji)}@t{at_ms}"
 
 
 def _of_open_ask(key: str, asks: Iterable[str]) -> bool:
@@ -753,7 +797,11 @@ def word_of(emoji: str, at_ms: int, signed: bool = False, via: bool = False) -> 
 def is_news(last: Word | None, word: Word | None, key_seen: bool) -> bool:
     """Whether a reaction is told after its person's `last` word on that ask (RT-6.11 step 3).
     Older than the last word: known, so a replayed reaction never comes after a newer one;
-    but for a signed answer behind an unsigned last word of its answer (_signed_behind).
+    but for a signed answer behind an unsigned last word of its answer (_signed_behind), and
+    for a no not told yet (its key) that is at most NO_SLACK_MS older than a last word of
+    another answer and newer than the person's last other answer before that (`last.since`):
+    the two times may come from two clocks, and a withdrawal must not be lost. A yes and a
+    choice get no such slack.
     Newer and another answer: told, whatever its SEEN key says, so the person's last word
     always arrives (#1651). Newer and the same answer: told when it is signed and the last one
     was not (#1168), and when it is a console answer, whose repeats the port drops itself,
@@ -765,6 +813,8 @@ def is_news(last: Word | None, word: Word | None, key_seen: bool) -> bool:
     if word is None or last is None:
         return not key_seen
     if word.at < last.at:
+        if _takes_back(last, word):
+            return not key_seen and last.at - word.at <= NO_SLACK_MS
         return _signed_behind(last, word, key_seen)
     same = word.answer == last.answer
     if same and word.signed and not last.signed:
@@ -774,6 +824,23 @@ def is_news(last: Word | None, word: Word | None, key_seen: bool) -> bool:
     if not same or word.via:
         return True
     return not last.via and not key_seen
+
+
+def _takes_back(last: Word, word: Word) -> bool:
+    """Whether `word` is a no that takes back `last`, another answer (a yes or a choice): the
+    person said no other word since it (`last.since`). A no up to that time is one that was told
+    before `last`, also under another key: a console no the reads show as a 👎."""
+    return word.answer == Answer.NO.value and last.answer != word.answer and word.at > last.since
+
+
+def no_behind(last: Word | None, word: Word | None, key_seen: bool) -> int:
+    """By how many ms a no not told yet is older than its person's last other answer when that is
+    more than NO_SLACK_MS, so is_news drops it; 0 for anything else. The inbox logs it: clocks
+    that run further apart than the slack lose a withdrawal (RT-6.11 step 3)."""
+    if last is None or word is None or key_seen or not _takes_back(last, word):
+        return 0
+    behind = last.at - word.at
+    return behind if behind > NO_SLACK_MS else 0
 
 
 def _signed_behind(last: Word, word: Word, key_seen: bool) -> bool:
@@ -786,15 +853,37 @@ def _signed_behind(last: Word, word: Word, key_seen: bool) -> bool:
     return fits and not key_seen and word.at > last.since
 
 
+def notice_news(last: Word | None, word: Word | None, key_seen: bool) -> bool:
+    """Whether the notice of a signed approval that ran out before it was read (RT-6.56 step 5a) is told after
+    its person's `last` word on that ask. `word` is the expired answer as given, with its time. The notice is no
+    answer of the person and never their last word; it is told once by its SEEN key, and not at all where it
+    would be wrong: the agent has that person's signed answer, the same one (it would say that nothing is
+    approved), or another answer of theirs that is later than it (a 👎 after the go: the go is taken back). An
+    unsigned last word of the same answer, older or later, does not hide it: that one approved nothing and asked
+    for the signature."""
+    if key_seen:
+        return False
+    if last is None or word is None:
+        return True
+    if last.answer == word.answer:
+        return not last.signed
+    return last.at <= word.at
+
+
 def after(last: Word | None, word: Word) -> Word:
     """The person's last word once `word` was told after `last` (RT-6.11 step 3). A later word,
     or one of the same time, stands, with the time of the person's last other answer: `last`'s
-    own time when it said something else. An older word is told only as the signed answer
-    behind an unsigned last word of its answer (is_news): it signs that one and moves no time."""
+    own time when it said something else. An older word is told in two cases only (is_news).
+    As the signed answer behind an unsigned last word of its answer it signs that one and moves
+    no time. As a no behind another answer (NO_SLACK_MS) it stands, one ms after that answer: the
+    answer it took back, under either clock's time, stays older than it and is never told again,
+    and a later yes is newer."""
     if last is None:
         return word
     same = word.answer == last.answer
     if word.at < last.at:
+        if _takes_back(last, word):
+            return dataclasses.replace(word, at=last.at + 1, since=last.at)
         return dataclasses.replace(last, signed=last.signed or (same and word.signed))
     return dataclasses.replace(word, since=last.since if same else last.at)
 
@@ -819,17 +908,17 @@ def _word_lines(uid: str, line: str, new: dict[tuple[str, str], Word] | None, as
             for (ask, who), w in sorted(words.items()) if ask in open_ids]
 
 
-def handed(uid: str, key: str, ask: str, person: str, word: Word | None) -> None:
+def handed(uid: str, key: str, ask: str, person: str, word: Word | None, also: str = "") -> None:
     """A reaction reached the agent (RT-6.11 step 3): its SEEN key, and what its word makes
     the person's last one on that open ask (after), in one write. A withdrawal has no key (""): its
-    word says it all."""
+    word says it all. `also`: a second SEEN key (a notice's read_key)."""
     asks, seen = _read(uid)
     if ask not in asks:
         return
     words = last_words(uid)
     if word is not None:
         words[(ask, person)] = after(words.get((ask, person)), word)
-    _write(uid, asks, seen | {key}, last=words)
+    _write(uid, asks, seen | {key} | ({also} if also else set()), last=words)
 
 
 def resolve(uid: str, post_id: str) -> bool:

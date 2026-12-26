@@ -846,6 +846,34 @@ cb_read_hook_input() {
   return 0
 }
 
+# cb_bus_can_stop: from now on cb_bus waits for curl as for a background job, so a script's trap
+# runs at once, not after the answer; its EXIT trap then ends curl (kill $(jobs -p)). The
+# answers go through a file without a name, written on fd 8 and read on fd 9 from where the last
+# read ended. Fails without a place for that file ($1, else the temp dir): cb_bus then works as before.
+cb_bus_can_stop() {
+  local f
+  f="$(mktemp "$1/.cb-bus.XXXXXX" 2>/dev/null)" || f="$(mktemp "${TMPDIR:-/tmp}/cb-bus.XXXXXX" 2>/dev/null)" || return 1
+  exec 8>"$f" 9<"$f"
+  rm -f "$f"
+  cb_bus_stops=1
+}
+
+# cb_bus's one request: curl's output into its caller's resp.
+cb_bus_ask() {
+  local key="$1" rc
+  shift
+  if [[ -z "${cb_bus_stops:-}" ]]; then
+    resp="$(cb_curl_auth "$key" "$@" 2>/dev/null)"
+    return
+  fi
+  # One process, curl itself, so that it is the job to end; the key on its stdin (cb_curl_auth).
+  curl -H @- "$@" >&8 2>/dev/null < <(printf 'Authorization: Bearer %s\n' "$key") &
+  wait $!
+  rc=$?
+  resp="$(cat <&9)"
+  return "$rc"
+}
+
 # The MCP server's hook API (RT-6.17, mcp/.../hookapi.py): the turn hooks and
 # the scripts an agent runs (listen, post, poll, status) ask it instead of
 # Mattermost and hold no token.
@@ -910,7 +938,7 @@ cb_bus() {
   elif [[ -n "$payload" ]]; then
     args+=(-H "Content-Type: application/json" --data-raw "$payload")
   fi
-  resp="$(cb_curl_auth "$key" "${args[@]}" "${ep%/}${path}" 2>/dev/null)"
+  cb_bus_ask "$key" "${args[@]}" "${ep%/}${path}"
   local rc=$?
   [[ -z "$body" ]] || rm -f "$body"
   (( rc == 0 )) || return 1
@@ -971,27 +999,18 @@ cb_join_file_lines() {
   fi
 }
 
-# A keyless corral session (RT-6.18): the MCP server runs on the host, the
-# sandbox has its endpoints and no token. The server's state files are not
-# here; what the hooks need of them comes through the hook API.
-cb_bus_keyless() {
-  [[ -n "${CB_BUS_MCP_ENDPOINT:-}" ]]
-}
-
 # Who this session is, from the hook API: exports CB_MM_BOT_USERNAME (the name the status
 # line shows), sets cb_bus_me_id (the session's own id: its NATS name, since no session holds
 # a Mattermost bot, ADR-032), CB_BUS_PROJECT (1 in a project channel), CB_CROWN_UNTIL (epoch,
-# 0 without the crown) and CB_BUS_CHANNEL (1 once the agent confirmed the channel check,
-# RT-6.12). The id is a state key (cb_state_key_re).
+# 0 without the crown). The id is a state key (cb_state_key_re).
 # Fails without jq or a bus session: the hook then exits 0 and stays quiet (RT-6.4).
 # shellcheck disable=SC2034  # cb_bus_me_id, CB_BUS_PROJECT, CB_CROWN_UNTIL are read by the callers
 cb_bus_me() {
-  local uid name project crown channel
+  local uid name project crown
   command -v jq >/dev/null 2>&1 || return 1
   cb_bus GET /v1/me || return 1
-  { read -r uid; read -r name; read -r project; read -r crown; read -r channel; } < <(jq -r '
-    (.user_id // ""), (.username // ""), (if .project then 1 else 0 end), (.crown_until // 0),
-    (if .channel then 1 else 0 end)' <<<"$CB_BUS_BODY" 2>/dev/null)
+  { read -r uid; read -r name; read -r project; read -r crown; } < <(jq -r '
+    (.user_id // ""), (.username // ""), (if .project then 1 else 0 end), (.crown_until // 0)' <<<"$CB_BUS_BODY" 2>/dev/null)
   [[ "${uid:-}" =~ $cb_state_key_re ]] || return 1
   cb_bus_me_id="$uid"
   cb_env_set CB_MM_BOT_USERNAME MM_BOT_USERNAME "${name:-}"
@@ -1000,7 +1019,6 @@ cb_bus_me() {
   cb_state_key_me="$(jq -r '.state_key // ""' <<<"$CB_BUS_BODY" 2>/dev/null)" || cb_state_key_me=""
   [[ -n "$cb_state_key_me" ]] || cb_state_key_me="$uid"
   CB_BUS_PROJECT="${project:-0}"
-  CB_BUS_CHANNEL="${channel:-0}"
   CB_CROWN_UNTIL="${crown:-0}"
   [[ "$CB_CROWN_UNTIL" =~ ^[0-9]+$ ]] || CB_CROWN_UNTIL=0
   return 0
@@ -1082,8 +1100,6 @@ cb_lease_sec() {
 #   cb_stat KIND [key=value …]     e.g. cb_stat wake reason=digest
 # Counted by hooks, listener and MCP server, which publishes the parts on NATS, never
 # to the chat (#542); CB_MM_STATS_CHANNEL=off counts nothing.
-# In a keyless corral session the server's state dir is on the host (RT-6.18):
-# the counter goes to its hook API instead (POST /v1/stat, at most 1 s).
 # Never fails, never prints: a counter must not disturb a session.
 cb_stats_off() { [[ "${CB_MM_STATS_CHANNEL:-agents-stats}" =~ ^(off|none|0|false)$ ]]; }
 # A text's length in Unicode code points, as Python's len and the plugins count it
@@ -1101,10 +1117,6 @@ cb_stat() {
   kv="$(printf '%s\n' "$@" | jq -cRn --arg k "$kind" --argjson t "$(date +%s)" '
     [inputs | select(contains("=")) | capture("^(?<k>[^=]+)=(?<v>.*)$")
      | {(.k): (.v | tonumber? // .)}] | add // {} | {k: $k, t: $t} + .' 2>/dev/null)" || return 0
-  if cb_bus_keyless; then
-    CB_BUS_MAX_TIME=1 cb_bus POST /v1/stat "$kv" >/dev/null 2>&1 || true
-    return 0
-  fi
   cb_state_mkdir "$(dirname "$f")" || return 0
   printf '%s\n' "$kv" >>"$f" 2>/dev/null || true
   return 0
@@ -1177,18 +1189,12 @@ cb_epoch_hhmm() {
 # Claude Code was started with the MCP server as a channel (RT-6.12): the
 # server pushes bus messages into the session, so no listener is needed. The
 # server finds that out itself; it counts once the agent confirmed the server's
-# check (channel-<uid>.env). CB_CHANNEL_PUSH=0 turns it off. In a keyless
-# session that file is on the host: /v1/me says (CB_BUS_CHANNEL, RT-6.18).
+# check (channel-<uid>.env). CB_CHANNEL_PUSH=0 turns it off.
 cb_channel_push() {
   case "$(printf '%s' "${CB_CHANNEL_PUSH:-}" | tr '[:upper:]' '[:lower:]')" in
     0 | false | no | off) return 1 ;;
   esac
   local f
-  if cb_bus_keyless; then
-    [[ -n "${CB_BUS_CHANNEL:-}" ]] || cb_bus_me || return 1
-    [[ "${CB_BUS_CHANNEL:-0}" == 1 ]]
-    return
-  fi
   f="$(cb_bot_state_file channel "$(cb_state_key "${1:-}")")" && [[ -f "$f" ]]
 }
 

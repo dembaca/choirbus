@@ -11,6 +11,7 @@ import {
   type ShownName,
 } from "./agents"
 import { CrownIcon, GuestIcon, SearchIcon } from "./icons"
+import { stopped, useReading } from "./BusReading"
 import "./AgentList.css"
 
 /** An empty value in the list: a dash, quieter than "n/a" in a dense table. */
@@ -168,6 +169,18 @@ export function holdOrder(items: Shown[], held: ReadonlyMap<string, number>): Sh
     .map((s) => ({ ...s, cards: [...s.cards].sort((a, b) => at(`a:${a.name}`) - at(`a:${b.name}`)) }))
 }
 
+/** Why no group is shown; nothing while the bus is not read, since then nobody knows. */
+function Empty({ searching, scope }: { searching: boolean; scope: Scope }) {
+  if (useReading() !== "yes" && !searching) return null
+  return (
+    <p className="agents__empty">
+      {searching ? "No agent matches this search."
+        : scope === "everyone" ? "No agent on the bus yet."
+        : `No agent in "${SCOPE_LABEL[scope]}": pick Everyone to see the whole flock.`}
+    </p>
+  )
+}
+
 /** The start page's list (#283, the owner's design in the thread of
  * 2026-11-27): one row per agent in three columns, the agents grouped as the
  * server grouped them (`GET /v1/groups`: the counts, the reachable agents, the
@@ -202,6 +215,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
 }) {
   const byName = useMemo(() => new Map(cards.map((c) => [c.name, c])), [cards])
   const searching = query.trim() !== ""
+  const reading = useReading()
   const [quietOpen, setQuietOpen] = useState(false)
   // the order holds while the pointer is over the list, and follows the server again when it leaves
   const [held, setHeld] = useState<ReadonlyMap<string, number> | null>(null)
@@ -245,7 +259,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
           <span className="page-head__sub">
             {answer
               ? <>{answer.glance.flock.total} in the flock · {answer.glance.flock.reachable} reachable</>
-              : "reading the flock…"}
+              : !stopped(reading) && "reading the flock…"}
           </span>
         </div>
         <div className="agents__controls">
@@ -296,11 +310,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
             onFold={(f) => fold(s.group, f)} onOpenAgent={onOpenAgent} />
         ))}
         {answer !== null && shown.length + quiet.length === 0 && (
-          <p className="agents__empty">
-            {searching ? "No agent matches this search."
-              : prefs.scope === "everyone" ? "No agent on the bus yet."
-              : `No agent in "${SCOPE_LABEL[prefs.scope]}": pick Everyone to see the whole flock.`}
-          </p>
+          <Empty searching={searching} scope={prefs.scope} />
         )}
         <RepoNote by={prefs.by} />
       </section>

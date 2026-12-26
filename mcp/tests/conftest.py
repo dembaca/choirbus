@@ -213,7 +213,7 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     # ADR-007 amendment 2 points 2 and 3 (#539): the moves this server saw and has to tell.
     from choirbus import crownmove as _crownmove
 
-    for _name in ("_seen", "_came_from", "_went_to"):
+    for _name in ("_seen", "_came_from", "_went_to", "_held_at"):
         monkeypatch.setattr(_crownmove, _name, None)
     monkeypatch.setattr(_crownmove, "_left", False)
     monkeypatch.setattr(_crownmove, "sink", lambda text, fields: None)
@@ -380,9 +380,10 @@ def _signed_approvals_forgotten() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _owner_keys_forgotten() -> Iterator[None]:
     """The key list records and the bound owner of one test never reach the next (RT-6.55)."""
-    from choirbus import ownerkeys
+    from choirbus import everpinned, ownerkeys
 
-    ownerkeys.reset()
+    ownerkeys.reset()  # everpinned's too
+    everpinned.bind(everpinned._no_word)
     ownerkeys.bind(ownerkeys._no_owner, ownerkeys._no_owner)
     # one installation for every test (#1330): the memory is named after it; a test of two binds its own
     ownerkeys.bind_installation(lambda: TEST_INSTALLATION)

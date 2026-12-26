@@ -279,7 +279,7 @@ only `SKILL.md`: it points to the files next to it, such as
 ## MCP
 
 One server per project directory, shared by its sessions, so one bus session per
-workspace (under corral one bus session per OpenCode process, above).
+workspace, under corral too.
 The plugin adds it. By hand (without the plugin's, or with `mcp: false`) only when developing
 from a checkout, in the project's `opencode.json`:
 
