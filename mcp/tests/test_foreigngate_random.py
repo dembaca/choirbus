@@ -397,10 +397,11 @@ class Walk:
         now = time.time()
         held = [h for h in foreignhold.load().held.values() if not h.out and not h.answer and not h.gone]
         asking = [h for h in held if h.asking(now)]
-        return [f"{h.key} {why}" for h in held if h not in asking and (why := self._why_unasked(h, asking))]
+        return [f"{h.key} {why}" for h in held
+                if (h.later or h not in asking) and (why := self._why_unasked(h, asking))]
 
     def _why_unasked(self, h: Held, asking: list[Held]) -> str:
-        """What is wrong with an open entry that has no open ask, "" for nothing."""
+        """What is wrong with an open entry not judged yet or without an open ask, "" for nothing."""
         if h.later:
             return "still waits to be judged"
         if not h.wants_ask:
