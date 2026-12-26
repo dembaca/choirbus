@@ -89,8 +89,8 @@ listener. The slash commands' `POST` routes and their listener are gone since 0.
 (ADR-029): a home's owner sets the ask mode, mandate and debug in the console.
 
 With `nats.exporter.enabled` (0.133.0, ADR-044) an exporter sidecar reads NATS's monitoring listener on `127.0.0.1:8222` too, which is then written whatever the probe's type, and serves `/metrics` on 7777 to the peers of `networkPolicy.nats.metricsFrom` only ([section 8.4](08-crosscutting-concepts.md#84-metrics-of-the-central-components)).
-Also off by default, the chart renders the scrape objects, the alert rules and a Grafana dashboard
-ConfigMap (`monitoring.*`); they change no listener and no network rule.
+Also off by default, the chart renders the scrape objects, the alert rules and Grafana dashboard
+ConfigMaps (`monitoring.*`); they change no listener and no network rule.
 
 | Path on `https://<host name>` | Routed to | Read by |
 |---|---|---|
