@@ -29,6 +29,11 @@ auth:
   probes:
     liveness: {}
     readiness: {}
+  # The Prometheus metrics page (ADR-044): GET /metrics on 8081, a listener of its own without a
+  # token (it holds counts only). enabled: true sets CB_AUTH_METRICS_LISTEN_ADDR, adds the port to
+  # the Service and needs networkPolicy.auth.metricsFrom (while networkPolicy.enabled).
+  metrics:
+    enabled: false
   # What the pod takes beyond the chart's own (all empty by default: nothing is rendered). podLabels
   # and podAnnotations add to the pod's metadata (a label or annotation the chart sets cannot be
   # replaced); hostAliases ([{ip, hostnames: []}]) and dnsConfig ({options: [{name: ndots, value: "1"}]}) are
@@ -216,9 +221,21 @@ nats:
   # empty: the cluster's defaults, except timeoutSeconds 3. Only readiness exists: wget on
   # /healthz of the monitoring port, which listens on 127.0.0.1:8222 alone (no Service or policy
   # port). tcp: true instead checks 4222 by TCP, as before 0.130.0, for an image without wget
-  # (NATS then logs "TLS handshake error: EOF" at every probe, and monitoring is off).
+  # (NATS then logs "TLS handshake error: EOF" at every probe, and monitoring is off unless the
+  # exporter below is on).
   probes:
     readiness: {}
+  # NATS's metrics for Prometheus (ADR-044): prometheus-nats-exporter as a sidecar in the NATS pod,
+  # reading the monitoring port on 127.0.0.1:8222 (written then whatever the readiness probe's type)
+  # and serving /metrics on 7777 without a token. It reads the server's totals and the streams
+  # (-varz, -jsz=streams) and nothing else: connection and consumer names carry agent names. It runs
+  # as its own user, secretMounts.uid + 1. enabled: true adds the port to the <release>-nats Service
+  # (not the external one), needs networkPolicy.nats.metricsFrom (while networkPolicy.enabled) and
+  # restarts NATS. Only with the bundled NATS.
+  exporter:
+    enabled: false
+    image: natsio/prometheus-nats-exporter:0.20.3@sha256:4b8ddc1c86fec360b5cd3d5e1fbc6fb52bdafd5805bba3901cc52926538af255
+    resources: {}
   # sizeLimit of the /var/run/nats emptyDir (empty: none).
   runSizeLimit: ""
   # How NATS is reached from outside: None (inside the namespace only) or LoadBalancer, with
@@ -269,6 +286,11 @@ bridge:
   probes:
     liveness: {}
     readiness: {}
+  # The Prometheus metrics page (ADR-044): GET /metrics on 8096, a listener of its own without a
+  # token (it holds counts only). enabled: true sets CB_BRIDGE_METRICS_LISTEN_ADDR, adds the port to
+  # the Service and needs networkPolicy.bridge.metricsFrom (while networkPolicy.enabled).
+  metrics:
+    enabled: false
   # What the pod takes beyond the chart's own (all empty by default: nothing is rendered). podLabels
   # and podAnnotations add to the pod's metadata (a label or annotation the chart sets cannot be
   # replaced); hostAliases ([{ip, hostnames: []}]) and dnsConfig ({options: [{name: ndots, value: "1"}]}) are
@@ -370,6 +392,8 @@ console:
   # The login service's admin API (CB_CONSOLE_DIRECTORY_API) and its CA; empty: the Homes page is off.
   directoryApi: ""
   directoryCa: {}
+  # The dashboard the service tiles on the Stats page link to (CB_CONSOLE_GRAFANA_URL); empty: no link.
+  grafanaUrl: ""
   trustedProxies: ""
   # The unattended metrics page (both secrets or neither): the metrics user's seed and the scrape token.
   metrics:
@@ -448,8 +472,17 @@ networkPolicy:
   # e.g. [{ipBlock: {cidr: 10.8.0.0/24}}]. Required with auth.admin.enabled; the console is always allowed.
   adminFrom: []
   # Who may reach NATS (4222) from outside: empty is anywhere (agents come from everywhere).
+  # metricsFrom: who may scrape the NATS exporter (7777); required with nats.exporter.enabled.
   nats:
     from: []
+    metricsFrom: []
+  # Who may scrape the login service's (8081) and the bridge's (8096) metrics pages, e.g. your
+  # Prometheus: [{namespaceSelector: {...}, podSelector: {...}}]. Required with their
+  # metrics.enabled: the pages have no token.
+  auth:
+    metricsFrom: []
+  bridge:
+    metricsFrom: []
   console:
     # Who may scrape the console's metrics page (8748): empty closes it.
     metricsFrom: []
@@ -463,6 +496,49 @@ networkPolicy:
     mattermost: {to: [], ports: [443]}
     # A NATS server that is not bundled (nats.bundled: false): where the pods reach it.
     nats: {to: [], ports: [4222]}
+
+# --- Monitoring (ADR-044) ----------------------------------------------------------------
+# Scrape objects, alert rules and a Grafana dashboard, all off by default. Each covers only the
+# metrics pages that are on (auth.metrics, bridge.metrics, nats.exporter, console.metrics).
+monitoring:
+  # Which objects scrape and rules render: prometheus-operator (ServiceMonitor, PrometheusRule)
+  # or victoriametrics (VMServiceScrape, VMRule). The cluster needs those definitions.
+  kind: prometheus-operator
+  scrape:
+    enabled: false
+    # The console's page has a switch of its own: leave it off where something else already
+    # scrapes it (a sidecar with remote write), or its numbers are counted twice. It reads the
+    # token from the Secret of console.metrics.token.
+    console: false
+    # Empty: the scraper's default.
+    interval: ""
+    # More labels on the objects, e.g. the one your Prometheus selects by.
+    labels: {}
+  rules:
+    enabled: false
+    labels: {}
+    thresholds:
+      loginAbsentFor: 5m
+      keycloakDownFor: 5m
+      # So many logins refused or unanswered in the window, and none issued.
+      failedLogins: 5
+      failedLoginsWindow: 10m
+      # Live agents at or below this share of the window's peak (only from a peak of peakMin on).
+      liveAgentsDropRatio: 0.5
+      liveAgentsPeakMin: 3
+      liveAgentsPeakWindow: 1h
+      liveAgentsDropFor: 20m
+      natsAbsentFor: 5m
+      streamFullRatio: 0.85
+      streamFullFor: 15m
+      bridgeDownFor: 5m
+      bridgeStuckFor: 15m
+      bridgeUndeliveredSeconds: 900
+      consoleDownFor: 5m
+  dashboard:
+    # A ConfigMap labelled grafana_dashboard: "1", which Grafana's sidecar picks up. With
+    # nats.exporter.enabled, a second one holds the "NATS" dashboard.
+    enabled: false
 
 # --- `helm test` (ADR-033) ---------------------------------------------------------------
 # Two Pods that run after the install: a client with no credential is refused, and the streams,

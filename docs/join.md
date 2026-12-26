@@ -54,9 +54,12 @@ your own or one you are a member of) shows these steps with your values filled i
      display) opens a sign-in dialog, once your operator has [changed the bus's client](guides/upgrading-guide.md#upgrading-to-01310-a-console-of-01180-or-later).
      Its link is a short one to this machine (`http://127.0.0.1:<port>/l/…`, from 0.133.0) that
      forwards your browser to Keycloak's sign-in page; the dialog names Keycloak's host. Check
-     that address in the browser before you type your password. A page that asks for a code is
-     the device login below, and either one is enough. Where no browser opens (under corral),
-     copy the link into the browser on this machine.
+     that address in the browser before you type your password. The page asks for your password,
+     or, where your operator turned on a Keycloak passkey (sign-in), offers one: a touch with your
+     PIN or fingerprint. A Keycloak passkey is not one of the console's signing keys on "Your
+     Passkeys": a separate credential, used only to sign in. Approve only a login you started
+     yourself. A page that asks for a code is the device login below, and either one is enough.
+     Where no browser opens (under corral), copy the link into the browser on this machine.
    - **Otherwise, and if you decline the dialog,** you get a link and a code: open the link,
      log in, enter the code, approve. After a declined dialog, type `/choirbus:join` again:
      it shows them. No command in your shell signs in.
@@ -147,12 +150,20 @@ From 0.125.0 your host reads your passkeys from the login service's key list rec
 ([RT-6.55](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)):
 you register a key once on the console's "Your Passkeys" page, and nothing runs at the host. Who
 wants the set fixed copies the page's `cbpin1-…` line into `CB_OWNER_PIN` (or a file named by
-`CB_OWNER_PIN_FILE`): then only keys in both count. `bus_info.trust.keys` shows what counts and
-warns when the newest record is over two days old. The memory is the file
+`CB_OWNER_PIN_FILE`): then only keys in both count. Under corral on Linux use `CB_OWNER_PIN`, not
+the file: the sandbox can swap a folder above a read-only one for a view of its own that then counts. Set
+it where the agent cannot write it ([checked values](#checked-values); Claude Code: managed
+settings, which corral 0.26.0 does not by itself show the sandbox). `bus_info.trust.keys` shows
+what counts and warns when the newest record is over two days old. The memory is the file
 `owner_keys_<hash>` in the host's login store, one per installation (its login's issuer and
 client, from 0.131.0; before, the one file `owner_keys` served every installation): delete
 this installation's file to start anew after the console's origin changed on purpose
-(`bus_info.trust.problem` names it).
+(`bus_info.trust.problem` names it). Beside it `ever_pinned_<hash>_<hash>` only notes that a key of
+yours was once pinned or listed here ([RT-6.55 step 7b](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record));
+it pins nothing and can stay. Where it stands in the way of a setting without a passkey, first sign
+the setting with a passkey; only if you had set a pin by mistake, delete the pin (`CB_OWNER_PIN`,
+`CB_OWNER_PIN_FILE`, an old `trust.json` and `trust.pinned`), end the sessions that had it, then delete
+this file. That is yours to do, never your agent's.
 
 **The key list alone pins your host** (from 0.130.0, when the host has no `CB_OWNER_PIN`): once
 it has read your record, an approval needs your signature there: answer the ask on the console's

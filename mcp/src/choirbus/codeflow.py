@@ -13,7 +13,8 @@ and the PKCE challenge, never the verifier. The listener answers exactly one req
 neither gets an empty 400 (nothing of the sign-in in it) and the listener goes on, so a process on
 the machine cannot end the flow with a forged one. Both routes want the `Host` header exactly
 `127.0.0.1:<port>` (a page elsewhere that points a browser at the port by another name, DNS
-rebinding, gets a 400). The code it takes is worth nothing without the verifier, which never
+rebinding, gets a 400). A connection on which no whole request head arrives is closed without an
+answer, so a browser's spare connection never carries a stale 400. The code it takes is worth nothing without the verifier, which never
 leaves this process; `Login.take_code` exchanges it. Nothing here is ever shown to the model.
 """
 
@@ -202,21 +203,29 @@ class Flow:
             self._result.cancel()
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        answer = _BAD
         try:
-            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), READ_SEC)
-            if len(head) <= REQUEST_MAX:
-                answer = self._take(head.decode("latin-1"))
-        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, TimeoutError, UnicodeError):
-            pass
-        except Exception as exc:  # noqa: BLE001 - a bad request never ends the flow
-            log.info("join: a request to the sign-in listener failed (%s)", type(exc).__name__)
-        try:
-            with contextlib.suppress(OSError):
-                writer.write(_response(answer))
-                await writer.drain()
+            answer = await self._answer(reader)
+            if answer is not None:
+                with contextlib.suppress(OSError):
+                    writer.write(_response(answer))
+                    await writer.drain()
         finally:
             writer.close()
+
+    async def _answer(self, reader: asyncio.StreamReader) -> Answer | None:
+        """The answer to the connection's request; None when no whole request head came (the read
+        timed out or the peer stopped): a browser's spare (preconnect) connection is closed without
+        an answer, never with a 400 it would read as the answer to its next request (#1618)."""
+        try:
+            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), READ_SEC)
+            return self._take(head.decode("latin-1")) if len(head) <= REQUEST_MAX else _BAD
+        except (asyncio.IncompleteReadError, TimeoutError):
+            return None
+        except (asyncio.LimitOverrunError, UnicodeError):  # a request came, over the limit or garbled
+            return _BAD
+        except Exception as exc:  # noqa: BLE001 - a bad request never ends the flow
+            log.info("join: a request to the sign-in listener failed (%s)", type(exc).__name__)
+            return _BAD
 
     def _redirect(self, line: str) -> dict[str, list[str]] | None:
         """The query of this flow's own redirect (`GET /callback` with its state), else None."""

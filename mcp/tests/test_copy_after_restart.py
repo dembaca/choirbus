@@ -260,7 +260,7 @@ async def test_a_copy_is_no_task_and_carries_no_mark(
 async def test_a_copy_of_an_own_agent_s_task_is_a_task(restarted: Any) -> None:
     """RT-6.14 step 3: the task whose original this process does not hold, by an agent of the same owner."""
     [row] = (await (await restarted(copy(7, **OWN))).tasks())["tasks"]
-    assert row["task"] == mm(7) and row["by"] == PREFIX + SIBLING
+    assert row["task"] == mm(7) and row["by"] == SIBLING  # the bot named by its agent (#1586)
 
 
 def _no_answer(items: list[dict[str, Any]]) -> None:

@@ -952,7 +952,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1596 (0.133.0): SKILL.md: the same for `chosen`, the only one of the two on a card with three or four answers.
 # #1680 (0.133.0): hooks.json: the PermissionRequest hook and what its description says of it (RT-6.13 step 5).
 # The same (0.133.0): hooks.json: the turn's end leaves a waiting subagent's prompt open.
-_MODEL_TEXT_SHA256 = "473035b6afeda32950b4546947ee95f84e314fd317a453b6b7936bc8cd11f6f8"
+# #1494 (0.133.0): SKILL.md and the instructions: `followed` by your human's follow, which may be unsigned (RT-6.64).
+# The prompts chain merged with dev-to-be (1ce999b80): both sides' texts above, recomputed.
+_MODEL_TEXT_SHA256 = "589c93826d941dbafbe49da757813929adc721589fee00b647ca43e73552ea3d"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

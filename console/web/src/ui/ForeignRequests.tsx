@@ -1,8 +1,10 @@
 import type { HomesAnswer } from "../api/types"
 import type { ForeignLevel } from "../trust/signedobj"
 import { approvalHomes } from "./approvalsSign"
+import { SAVE } from "./ApprovalsHome"
+import { NotSigned } from "./NotSigned"
 import {
-  anchorNames, approvalLines, cellOf, type ApprovalLine, type Mark, foreignLevelIn, FOREIGN_NAMES, offeredLevels, readLevel, type ForeignSetting,
+  anchorNames, approvalLines, cellOf, type ApprovalLine, type Mark, foreignLevelIn, FOREIGN_NAMES, offeredLevels, publicHome, readLevel, type ForeignSetting,
 } from "./foreignState"
 import { CheckIcon, CrossIcon } from "./icons"
 import type { Foreign } from "./useForeign"
@@ -10,9 +12,9 @@ import type { Flow, SettingsSigning } from "./useSettingsSigning"
 
 const COLUMN = "Foreign requests"
 export const FOREIGN_LABEL = "Accept foreign requests from"
-export const ELSEWHERE_TEXT = "Foreign requests were signed in another browser."
-export const DROPPED_TEXT = "Approvals signed in the other browser are dropped."
-export const UNKNOWN_EARLIER = "Approvals signed in another browser are not kept."
+export const ELSEWHERE_TEXT = "Foreign requests were set in another browser."
+export const DROPPED_TEXT = "Approvals set in the other browser are dropped."
+export const UNKNOWN_EARLIER = "Approvals set in another browser are not kept."
 export const OTHERS_LABEL = "What others get"
 
 /** Whom an agent answers at each level (ADR-045 points 1 and 6: approved persons and their agents; at "Home members"
@@ -25,16 +27,17 @@ export const ANSWERS_TO: Record<ForeignLevel, string> = {
 /** Tasks and approvals stay with the person at every level (ADR-045 point 7). */
 export const ONLY_YOU = "only from you"
 
-const day = (sec: number): string => new Date(sec * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
+export const day = (sec: number): string => new Date(sec * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
 
 /** A home row's "Foreign requests": the level in force, grey where it is the default and bold where the home has
  * its own, "—" where this browser does not know it; the old value above the new one while a pick is unsigned. */
 export function ForeignCell({ f, home, open = false }: { f: Foreign; home: string; open?: boolean }) {
-  const { was, look, to } = cellOf(f, home, open)
+  const { was, look, to, known } = cellOf(f, home, open)
   return (
     <div className="home-row__cell">
       <span className="home-row__label">{COLUMN}</span>
       {to === null ? <span className={`home-row__value${look}`}>{was}</span> : <Moves was={was} to={to} />}
+      {known && <NotSigned mark={f.mark} />}
     </div>
   )
 }
@@ -104,7 +107,7 @@ export function ForeignDefault({ f }: { f: Foreign }) {
   return (
     <div className="approvals-body">
       <div className="approvals-row">
-        <span className="home-row__label">{FOREIGN_LABEL}</span>
+        <span className="home-row__label home-row__label--mark">{FOREIGN_LABEL}<NotSigned mark={f.mark} /></span>
         <fieldset className="approvals-levels" aria-label={FOREIGN_LABEL} disabled={f.busy || f.newer}>
           {offeredLevels(false).map((l) => (
             <button key={l} type="button" aria-pressed={!f.newer && f.draft.def === l} onClick={() => { f.pick(l) }}>{FOREIGN_NAMES[l]}</button>
@@ -163,11 +166,10 @@ function lostText({ dropped, saved }: Foreign): string | null {
   return saved === null ? UNKNOWN_EARLIER : null
 }
 
-const publicIn = (data: HomesAnswer) => (home: string): boolean => data.owned.some((h) => h.name === home && h.public)
 /** What the record signed now holds: the draft, or for "Renew" what was signed. */
 const signedNow = (f: Foreign, wanted: Flow["wanted"]): ForeignSetting => (wanted === "renew" ? f.base : f.draft)
 const linesOf = (f: Foreign, wanted: Flow["wanted"], data: HomesAnswer) =>
-  approvalLines({ before: f.base, after: signedNow(f, wanted) }, { homes: approvalHomes(data), open: publicIn(data) })
+  approvalLines({ before: f.base, after: signedNow(f, wanted) }, { homes: approvalHomes(data), open: (home) => publicHome(data, home) })
 
 /** Whether the question before a gesture would show nobody and lose nothing (ADR-045 point 2): then it is left
  * out. A record signed elsewhere that the next one drops, or none known here, is something to lose. */
@@ -195,20 +197,20 @@ function stepText({ steps, at }: Flow): string {
   return steps.length > 1 ? `${what} · ${at + 1} of ${steps.length}` : what
 }
 
-/** Before a gesture: who will be approved after it, home by home. */
+/** Before a gesture, or before a setting goes out without one: who will be approved after it, home by home. */
 export function GestureDialog({ f, s, data }: { f: Foreign; s: SettingsSigning; data: HomesAnswer }) {
   const flow = s.flow
   if (flow === null) return null
   return (
     <div className="approvals-scrim" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); s.cancel() } }}>
       <section className="approvals-ask" role="alertdialog" aria-modal="true" aria-labelledby="foreign-ask">
-        <h3 id="foreign-ask">Approved after signing</h3>
+        <h3 id="foreign-ask">Approved after {f.unsigned ? "saving" : "signing"}</h3>
         <After f={f} wanted={flow.wanted} data={data} />
         {lostText(f) && <p className="approvals-ends">{lostText(f)}</p>}
         <div className="approvals-buttons">
           <span className="homes-note">{stepText(flow)}</span>
           <button type="button" autoFocus onClick={s.cancel}>Cancel</button>
-          <button type="button" className="homes-primary" disabled={s.busy} onClick={s.gesture}>Sign</button>
+          <button type="button" className="homes-primary" disabled={s.busy} onClick={s.gesture}>{f.unsigned ? SAVE : "Sign"}</button>
         </div>
       </section>
     </div>

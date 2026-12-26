@@ -13,7 +13,8 @@ edited. After each walk, once everything settled:
 - no entry is left with its ask's slot reserved (RESERVED), before the last restart nor after it;
 - an ask still open at the end is one the process that runs sent (RT-6.63 step 7);
 - no owner's answer is lost while its process runs: an answered ask keeps its answer, unless the post was edited
-  after it (one still waiting for the store's lock when the process ends is asked anew).
+  after it (one still waiting for the store's lock when the process ends is asked anew); one to an ask of an
+  earlier process releases nothing, the post is asked about anew.
 
 A collection whose write cannot land before its process ends is handed over again by the next one (at least once,
 never lost). CB_FOREIGN_SEEDS sets how many walks (CI: the default); a failing seed is named in the test's id, and
@@ -107,12 +108,14 @@ class Walk:
             return await asyncio.shield(fut)
         self.refused: set[str] = set()  # the people the owner said "No" to: their edited posts are held quietly
         self.sent: dict[str, str] = {}          # the asks that went out to the owner's chat -> their entry key
+        self.here: set[str] = set()             # those of them the process that runs sent
         real_post_ask = foreigngate.post_ask
 
         async def post_ask(client: Any, ask: Any) -> str:
             assert real_post_ask is not None
             got = await real_post_ask(client, ask)
             self.sent[got] = ask.held.key
+            self.here.add(got)
             return got
         monkeypatch.setattr(foreigngate, "post_ask", post_ask)
         monkeypatch.setattr(foreigngate, "current", current)
@@ -180,6 +183,8 @@ class Walk:
         await self.gates[agent].for_model(ask, OWNER_ID, emoji)
         if self.client.attestation is None:
             return  # the owner not read: the answer is not the attested owner's, it counts for nothing
+        if ask not in self.here:
+            return  # an earlier process's ask: only that one knows its card, so it counts for nothing (asked anew)
         self.answered[entry] = ask
         if emoji == "two":
             self.texts[entry] = self.client.memory[entry.split(" ", 1)[1]].message
@@ -222,6 +227,7 @@ class Walk:
         for gate in self.gates.values():
             gate.inbox.queued.clear()                    # what the agent had not collected dies with it
         _restart()
+        self.here.clear()
         self.gates = self._gates()
         self.cut.clear()
         await self.reconnect()
@@ -420,6 +426,8 @@ class Walk:
         kept = foreignhold.load().held
         return (self.problems + [f"{k} delivered {n} times" for k, n in self.delivered.items()
                                  if n > 1 + self.again[k]]
+                + [f"the ask {ask} was told {n} times that the post was asked about again" for ask, n in Counter(
+                    kw.get("root_id") for text, kw in self.client.sent if text.startswith("Asked again")).items() if n > 1]
                 + [f"{k} released, delivered {self.delivered[k]} times" for k, h in kept.items()
                    if self._owed(k, h)]
                 + [f"{k} of an approved person delivered {self.delivered[k]} times"
@@ -542,8 +550,8 @@ def _logged(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
         logger.setLevel(level)
 
 
-_TRACED = ("hold", "wait", "reserve_ask", "unreserve", "asked", "not_written", "forget_unwritten", "clear_ask",
-           "answer_once", "settle", "take", "collected", "drop")
+_TRACED = ("hold", "wait", "reserve_ask", "unreserve", "asked", "clear_ask", "answer_once",
+           "settle", "take", "collected", "drop")
 
 
 def _traced(real: Any, name: str, lines: list[str], start: float) -> Any:

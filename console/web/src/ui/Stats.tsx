@@ -1,8 +1,10 @@
 import { Fragment, useEffect, useState } from "react"
-import type { Activity, ConsoleApi, RangeKey, Report, ReportStack, TokenCategory } from "../api/types"
+import type { Activity, ConsoleApi, RangeKey, Report, ReportStack, ServicesAnswer, TokenCategory } from "../api/types"
+import { Services } from "./Services"
 import "./Stats.css"
 import { WaitHistogram } from "./WaitHistogram"
-import { cap } from "./text"
+import { cap, wait } from "./text"
+export { wait }
 import { useReading } from "./BusReading"
 
 type Fail = (what: string, error: unknown) => void
@@ -20,10 +22,12 @@ export const RANGES: readonly { key: RangeKey; label: string; named: string }[] 
  * them — counts and seconds only, no names, no post ids, no text — over one
  * time range for the whole page. A field a source line does not have shows
  * as "n/a", never as 0. */
-export function Stats({ api, onFail, range, onRange, unread = false }: {
+export function Stats({ api, onFail, range, onRange, unread = false, services = null }: {
   api: ConsoleApi; onFail: Fail; range: RangeKey; onRange: (range: RangeKey) => void
   /** Nothing was read from the bus: no card, its zeros would say nothing. */
   unread?: boolean
+  /** The service tiles (ADR-044), read by the app for this page and its tab. */
+  services?: ServicesAnswer | null
 }) {
   const [reports, setReports] = useState<Report[]>([])
   const reading = useReading()
@@ -53,13 +57,18 @@ export function Stats({ api, onFail, range, onRange, unread = false }: {
           {named}
         </span>
       </div>
-      <div className="stats-range" role="group" aria-label="Time range">
-        {RANGES.map((r) => (
-          <button key={r.key} type="button" className="stats-range__btn"
-            aria-pressed={range === r.key} onClick={() => onRange(r.key)}>{r.label}</button>
-        ))}
+      <div className="stats-head__end">
+        {services?.grafana && <a className="stats-grafana" href={services.grafana} target="_blank" rel="noreferrer">
+          Open in Grafana <span aria-hidden="true">↗</span></a>}
+        <div className="stats-range" role="group" aria-label="Time range">
+          {RANGES.map((r) => (
+            <button key={r.key} type="button" className="stats-range__btn"
+              aria-pressed={range === r.key} onClick={() => onRange(r.key)}>{r.label}</button>
+          ))}
+        </div>
       </div>
     </div>
+    {services && <Services tiles={services.services} />}
     {!unread && <Cards reports={reports} />}
     </>
   )
@@ -97,14 +106,6 @@ const value = (report: Report | undefined, label: string): number | null =>
 /** A count with thousands separators, or "n/a": a missing value is never 0. */
 export const count = (n: number | null): string => n === null ? "n/a" : n.toLocaleString("en-US")
 export const percent = (n: number | null): string => n === null ? "n/a" : `${n}%`
-
-/** A wait in the unit that reads best: seconds, minutes, or hours and minutes. */
-export function wait(s: number | null): string {
-  if (s === null) return "n/a"
-  if (s < 60) return `${s} s`
-  if (s < 3600) return `${Math.round(s / 60)} min`
-  return `${Math.floor(s / 3600)} h ${String(Math.round((s % 3600) / 60)).padStart(2, "0")} min`
-}
 
 /** A card's n/a reason, when the whole card is n/a (a range the stream does not hold). */
 function Unavailable({ report }: { report: Report }) {
