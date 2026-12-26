@@ -163,6 +163,20 @@ async def test_a_home_that_cannot_be_read_leaves_nothing_to_the_named(monkeypatc
     assert await gate.left_to_named(Chat(_root(ME), post), post, ME) is False
 
 
+async def test_v1_posts_answers_without_a_channel_record_and_wakes_as_before(monkeypatch):
+    async def broken(_client):
+        raise RuntimeError("no channel record")
+
+    post = _post("@agent-named rebase")
+    client = Chat(_root(ME), post)
+    status, body = await hookapi.posts(client, {}, {})
+    assert [p["names_others"] for p in body["posts"] if p["id"] == PID] == [True]
+    monkeypatch.setattr(lease, "home_id", broken)
+    status, body = await hookapi.posts(client, {}, {})
+    assert status == 200
+    assert [p["names_others"] for p in body["posts"] if p["id"] == PID] == [False]
+
+
 # --- the roster as it stands (over NATS) ----------------------------------------------------
 
 

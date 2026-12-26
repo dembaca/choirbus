@@ -1202,7 +1202,7 @@ async def posts(client: ChatPort, query: Mapping[str, str], body: Mapping[str, A
     # RT-6.63 step 5: a post held from this agent shows only who sent it
     raw = await foreignview.shown(client, await _raw_posts(client, cid, since, limit), uid)
     agents = await _agent_authors(client, raw)
-    home = cid == await lease.home_id(client)  # RT-6.14 step 8: names_others counts only there
+    home = await gate.in_own_home(client, cid)  # RT-6.14 step 8: names_others counts only there
     for p in raw:
         gate.saw(p)  # its author posted in its thread (RT-6.6 step 5)
     with gate.thread_reads(MAX_THREAD_READS):  # RT-6.6 step 5: a busy channel, bounded cost
