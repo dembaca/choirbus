@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -39,11 +40,13 @@ Spec = tuple[str, str, dict[str, Any], str]  # stream, consumer, its configurati
 class AuthService:
     """The login service's consumers of one agent, as consumers/manager.go keeps them: a bye removes them
     (WatchByes), a login makes each anew after the hello's `since`, else after what a kept one had delivered
-    (restartOf), else after the stream's last message (startOf); the presence one from the start."""
+    (restartOf), else after the stream's last message (startOf); the presence one from the start. A login whose hello
+    asks with `cuts` gets its channel record with the answer (chanrecord.go, RT-6.65 step 1): nothing was cut."""
 
     def __init__(self, rig: Rig, name: str, bus: Callable[[], NatsBus | None]) -> None:
         self.admin, self.name, self.bus = rig.admin, name, bus
         self.byes = 0
+        self._answers: set[asyncio.Task[None]] = set()
 
     async def watch(self) -> None:
         await self.admin.subscribe(f"presence.*.{self.name}", cb=self._presence)
@@ -76,6 +79,8 @@ class AuthService:
         bus = self.bus()
         if bus is None:
             return  # the token read for the owner's name (nats_port._owner_of): no login yet
+        if bus.backlog is not None:  # the hello, and with it `cuts`, is made after the token this hook is part of
+            self._answers.add(asyncio.ensure_future(self._cuts_answered(bus.backlog, bus.backlog.cuts_id)))
         since = {k: v[0] for k, v in bus._hello_since().items()}
         for stream, name, cfg, key in self._specs():
             if key:
@@ -83,6 +88,12 @@ class AuthService:
                 cfg |= {"deliver_policy": "by_start_sequence", "opt_start_seq": after + 1}
             await self._delete(stream, name)
             await _api(self.admin, f"$JS.API.CONSUMER.CREATE.{stream}.{name}", {"stream_name": stream, "config": cfg})
+
+    async def _cuts_answered(self, held: backlog.Backlog, before: str) -> None:
+        with contextlib.suppress(AssertionError):  # no new id: this hello asks nothing
+            await until(lambda: held.cuts_id != before, timeout=3, what="the hello's cuts")
+            if held.cuts_id:
+                await _channel_record(self.admin, self.name, {"for": held.cuts_id, "channels": []})
 
     async def _last(self) -> int:
         return int((await _api(self.admin, "$JS.API.STREAM.INFO.BUS"))["state"]["last_seq"])
@@ -220,11 +231,15 @@ async def _records(rig: Rig) -> None:
     bodies: dict[str, dict[str, Any]] = {
         f"attest.{rig.names[who]}": {"agent": rig.names[who], "home": HOME, "owner": {"anchor": who, "name": who},
                                      "iat": now, "exp": now + 900, **circle} for who in ("alice", "bob")}
-    alice = rig.names["alice"]
-    bodies[f"directory.{alice}"] = {"agent": alice, "channels": {HOME: WORK}, "iat": 1, "exp": 2 ** 40}
     for subject, body in bodies.items():
         await rig.admin.publish(f"presence.{subject}.v1", json.dumps({"v": 1, **body}).encode())
-    await rig.admin.flush()
+    await _channel_record(rig.admin, rig.names["alice"])
+
+
+async def _channel_record(admin: Any, agent: str, cut: dict[str, Any] | None = None) -> None:
+    body = {"v": 1, "agent": agent, "channels": {HOME: WORK}, "iat": 1, "exp": 2 ** 40} | ({"cut": cut} if cut else {})
+    await admin.publish(f"presence.directory.{agent}.v1", json.dumps(body).encode())
+    await admin.flush()
 
 
 @pytest.fixture
