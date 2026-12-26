@@ -510,7 +510,7 @@ class WebSocketInbox:
             self._behind.setdefault(cid, {}).update(handled)
         self._down = {}
         # Every channel whose newest post is past the read watermark (RT-6.2),
-        # read from the mark: never before the bot existed, at most a day back.
+        # read from the mark: never before the session began, at most a day back.
         for entry, posts in unhandled:
             for unlinked in posts:
                 post = self.client.with_links(unlinked)
