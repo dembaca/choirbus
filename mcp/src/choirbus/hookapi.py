@@ -755,7 +755,8 @@ class HookAPI:
     async def _wake_check(self, client: ChatPort, query: Mapping[str, str],
                           payload: Mapping[str, Any]) -> Reply:
         """One check of a long poll: the inbox connected first (it is the one
-        that rings the next), then wake() in its slot."""
+        that rings the next; never for a session that left the bus, #1700), then
+        wake() in its slot."""
         await _inbox_open()
         return await self._run(wake, client, query, payload)
 
@@ -1090,7 +1091,6 @@ queued: Callable[[], list[unread.Pending]] = _no_edits
 # It wakes, but is no unread message: neither /v1/pending nor the turn end counts it.
 back_waits: Callable[[], bool] = lambda: False  # noqa: E731
 
-
 # A wake check without ?wait= joins the inbox's connect for this long: the shell's request
 # gives up after CB_BUS_MAX_TIME (3 s). The connect goes on by itself.
 CONNECT_WAIT_SEC = 1.0
@@ -1099,15 +1099,18 @@ CONNECT_WAIT_SEC = 1.0
 # given (None: until it is through), so a DM and what came before the listener started are
 # queued for the check (RT-6.2 step 4) and a post rings a waiting long poll (ADR-009 phase 2,
 # RT-6.17 step 7). Called by a wake check: the listener's after its gates, a long poll's before
-# each check. Never raises into it; a failed connect stays for the agent's next wait_for_events.
+# each check, neither for a session that left the bus (_inbox_open). Never raises into it; a
+# failed connect stays for the agent's next wait_for_events.
 connect: Callable[[float | None], Awaitable[None]] | None = None
 
 
 async def _inbox_open(wait: float | None = None) -> None:
     """The inbox connected for a wake check (waited for at most `wait` s), as far as it can
     be: the check still looks without it (the listener's next poll, a long poll's check every
-    RECHECK_SEC, finds what the inbox has queued by then)."""
-    if connect is None:
+    RECHECK_SEC, finds what the inbox has queued by then). Never for a session that left the
+    bus (RT-6.59 step 3, #1700): a long poll asks before wake()'s gates, and where the session's
+    name outlives the leave the hook API still answers it."""
+    if connect is None or lease.has_left():
         return
     try:
         await connect(wait)
@@ -1724,7 +1727,8 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
     whenever the inbox queues something (HookAPI._long_poll, RT-6.17 step 7).
     Past its gates a check without ?wait= opens the inbox first (#1639), waiting at
     most CONNECT_WAIT_SEC: a DM, and a mention older than `since`, are only in its
-    queue. A session past its window or one that left the bus opens nothing."""
+    queue. A session past its window opens nothing, and one that left the bus
+    neither, with or without ?wait= (_inbox_open, #1700)."""
     since, until = _wake_query(query)
     _, message, _ = await _last(client, query, body)
     if (until is not None and until <= time.time()) or not _listens(client, await _uid(client), message):

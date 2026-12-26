@@ -190,14 +190,14 @@ async def test_a_post_the_gate_holds_no_longer_wakes_before_the_first_wait(fresh
 
 # --- what stays asleep, and opens nothing -------------------------------------------------------------
 
-@pytest.mark.parametrize("why", ["left the bus", "its own BYE", "past the window", "wait=0"])
+@pytest.mark.parametrize("why", ["left the bus", "left the bus, long poll", "its own BYE", "past the window", "wait=0"])
 async def test_a_session_that_does_not_listen_opens_nothing(fresh: Fresh, why: str) -> None:
     """RT-6.2 step 3, RT-6.59 step 3: the gates come first. A session that left, one whose process signed off
     with BYE and a listener past its window are woken by nothing and open no connection; `wait=0` asks once and
     opens none either (RT-6.17 step 7)."""
     fresh.dm()
     until = None
-    if why == "left the bus":
+    if why.startswith("left the bus"):
         lease.set_left(True)
     elif why == "its own BYE":
         ownpost.record(UID, WORK, Post(id="b" * 26, channel_id=WORK, user_id=UID, create_at=fresh.now,
@@ -207,9 +207,21 @@ async def test_a_session_that_does_not_listen_opens_nothing(fresh: Fresh, why: s
     if why == "wait=0":
         got = (await fresh.http.get(f"/v1/wake?since={fresh.started}&wait=0")).json()
     else:
-        got = await fresh.wake(until=until)
+        got = await fresh.wake(LONG_POLL if why.endswith("long poll") else LISTENER, until=until)
     assert got == EMPTY
     assert fresh.source.opens == 0 and fresh.inbox._connect_task is None
+
+
+@pytest.mark.parametrize("how", [LISTENER, LONG_POLL])
+async def test_an_inbox_closed_without_a_leave_is_opened_again_by_the_next_check(fresh: Fresh, how: str) -> None:
+    """#1700: only a session that left the bus opens nothing; a closed inbox alone is opened again."""
+    assert await fresh.wake(how) == EMPTY
+    await fresh.inbox.close()
+    assert not fresh.inbox.connected
+    fresh.dm()
+    got = await fresh.wake(how)
+    assert (got["wake"], got["reason"]) == (True, "dm"), got
+    assert fresh.source.opens == 2
 
 
 # --- a connect that fails ---------------------------------------------------------------------------
