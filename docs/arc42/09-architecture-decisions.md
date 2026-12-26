@@ -52,7 +52,7 @@ code does today and point here where a decision will change them.
 | ADR-041 | A session without access to its home runs without it, in its other granted channels, says what is missing, and the home comes by itself; what is meant for the home is refused, never sent elsewhere; reverses the 0.119.0 rule that kept it off the bus |
 | ADR-042 | A person's documents for the agent: the bridge passes the bytes of a PDF or an Office file on when asked; the host reads the text in a process of its own with limits, and hands Claude Code a PDF whole as an embedded resource; nothing is written to a file | Accepted 2026-12-23; built 0.132.0 (RT-6.23 step 5) | #1345 |
 | ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Accepted 2026-12-23 (ask n1:ai-agent-bus-dev:33288); the login service built for 0.132.0 (RT-6.61), the console not yet; who enters a group decided by the owner 2026-12-23; the rest postponed by the owner 2026-12-23 | #1328 |
-| ADR-044 | Monitoring of the central components: few metrics per service without a label naming a person, agent or home, nine alert rules, a Grafana dashboard, all off by default in the chart; new metrics pages on a listener of their own behind a NetworkPolicy without a token; a small own text writer in the Go services; NATS through the ready-made exporter; service health for operators on the console's Stats page | Proposed 2026-12-23, targeted at 0.133.0 | #1406, #190 |
+| ADR-044 | Monitoring of the central components: few metrics per service without a label naming a person, agent or home, nine alert rules, a Grafana dashboard, all off by default in the chart; new metrics pages on a listener of their own behind a NetworkPolicy without a token; a small own text writer in the Go services; NATS through the ready-made exporter; service health for operators on the console's Stats page | Accepted 2026-12-26 by the owner; proposed and updated 2026-12-23, targeted at 0.133.0; not built | #1406, #190 |
 | ADR-045 | Foreign requests per person: "Accept foreign requests from" Nobody, People I approve or Home members, a default and per home, for the person's own agents; at "People I approve" the server holds a stranger's request back and asks once per person, home and agent, the yes in the signed record; followed tasks, mandates and answers to the agent's own questions pass at every level; answers only, never a task or an approval; without a record today's rule | Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey for 0.132.0, the part without (#1507) for 0.133.0; the host's part (holding back, the ask, its answers) and the console's Manage and Asks pages built; the preselected level and the signature decided by the owner 2026-12-24 | #1495 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
@@ -9936,13 +9936,17 @@ Later: removal from the Mattermost channel (point 10), as its own decision.
 
 ## ADR-044: Monitoring of the central components with Prometheus and Grafana, then service health in the console
 
-**Status:** Proposed 2026-12-23, targeted at 0.133.0. Asked for by the owner that day (#1406). Settles
-the scrape question left open in #190. Nothing here is built.
+**Status:** Accepted 2026-12-26 by the owner; proposed 2026-12-23, updated 2026-12-23 against the code it
+would change, targeted at 0.133.0. Asked for by the owner that day (#1406). Settles the scrape question left open in #190. Nothing
+here is built.
 
 **Context** (checked against `dev`): the console serves `/metrics`, and an unattended variant behind a
 scrape token (RT-6.43). The login service and the bridge serve `/healthz` only; the login service's
-answers 200 as long as the process runs. NATS's monitoring port listens on loopback in its pod. The
-chart has no scrape object, alert rule or dashboard.
+answers 200 as long as the process runs, the bridge's 503 while a home is stuck or the bridge has
+failed. NATS's monitoring port listens on loopback in its pod, and only while the readiness probe uses
+it: with `nats.probes.readiness.tcp: true` the chart writes no monitoring port at all
+(`templates/nats.yaml`). The login service does not probe Keycloak; it fetches the signing keys hourly
+(`token/config.go`: `DefaultKeyRefresh`). The chart has no scrape object, alert rule or dashboard.
 
 **Decision:**
 
@@ -9953,18 +9957,26 @@ chart has no scrape object, alert rule or dashboard.
    | --- | --- | --- |
    | `choirbus_auth_logins_total` | counter; `result` = issued, refused, unanswered (`handle` returns without answering in four places: the request unreadable, the answer not signed or not encrypted); `reason` = none, token, not_member, no_home, copied_session, brake, rate_limited, directory, other | `services/auth/internal/callout/service.go`: `Service.handle` |
    | `choirbus_auth_login_duration_seconds` | histogram | the same function |
-   | `choirbus_auth_credentials_live` (agents whose last credential has not expired; 15 minutes each) | gauge | `Service.authorize`, names held in memory only |
+   | `choirbus_auth_credentials_live` (agents whose last credential has not expired; 15 minutes each) | gauge | `Service.handle`, its branch that issues the credential (not `Service.authorize`: it stands at complexity 31 in `scripts/complexity-baseline.json`, which may not grow), names held in memory only |
    | `choirbus_auth_blocked_sessions` (sessions the theft watch refuses now) | gauge | `services/auth/internal/theft/guard.go`: a new method of `Guard` |
    | `choirbus_auth_keycloak_up` | gauge | a new probe of the signing keys' address once a minute, beside `token/keys.go`: `newKeys` (the existing refresh is hourly, too slow) |
    | `choirbus_bridge_connected` | gauge; `to` = nats, mattermost | the connection from `cmd/bridged/main.go`: `connect`; `internal/mmws/mmws.go`: `Reader.Up` |
    | `choirbus_bridge_homes_stuck` | gauge | `cmd/bridged/health.go`: `health.stuckOn` |
-   | `choirbus_bridge_oldest_undelivered_seconds` (oldest bus post being retried; not the way from Mattermost to the bus) | gauge | `internal/reader/reader.go`: `Reader.retry` |
+   | `choirbus_bridge_failed` (the presence reader or the identity records stopped; the bridge then stops itself) | gauge | `cmd/bridged/health.go`: `health.failed`, set in `cmd/bridged/main.go` |
+   | `choirbus_bridge_oldest_undelivered_seconds` (oldest bus post not yet in Mattermost; not the way from Mattermost to the bus) | gauge | `internal/reader/reader.go`: a start time each reader keeps, set at a post's first failed or paused attempt in `Reader.retry` and cleared when it is delivered or skipped; the page takes the oldest across homes. Today that time is a local of `retry`. A post paused on a channel that is not open (`homes.ErrOpenChannel`, `Reader.pause`) counts in the age, since it is undelivered, but not as stuck, as today |
    | `choirbus_console_ready` | gauge | `console_server/app.py`: the check behind `/healthz` |
    | `choirbus_console_release_pin_verified` (absent without a pin) | gauge | `console_server/telemetry.py`: `render`, from `pin.py`: `load` |
    | `choirbus_bus_asks_oldest_age_seconds` (shown, no alert) | gauge | `telemetry.py`: `render`, from `fleet.py`: `Fleet.asks` |
 
    The console's existing series stay. A short path in a row is under `services/auth` (login rows) or
    `services/bridge` (bridge rows).
+
+   The `reason` values come from the error `handle` gets, by `errors.Is`. Sentinel errors exist for five
+   of them, all in `internal/callout`: `brake` (`ErrStopped`), `rate_limited` (`ErrTooMany`), `no_home`
+   (`ErrNoHome`), `not_member` (`ErrNotMember`) and `copied_session` (`ErrCopiedUse`). A refused token
+   and an unreachable directory reach `handle` as wrapped text without a sentinel: `token` and
+   `directory` need new sentinels in `internal/token` and `internal/directory`, else they count as
+   `other`.
 
 2. **Nine alert rules.** They use metric names and `absent()`, never the scraper's `job` label, so they
    work for scraped and for remote-written series. Thresholds are chart values.
@@ -9977,9 +9989,19 @@ chart has no scrape object, alert rule or dashboard.
    | A session is blocked by the theft watch | Ask the owner whether two networks are theirs (`CB_AUTH_CALLOUT_SAME_NETWORKS`), else treat the login as copied. |
    | Live agents at or below half of the last hour's peak (peak 3 or more), 20 min | Ask a person whether their agents can log in; check Keycloak's log. |
    | NATS metrics absent for 5 min | Look at the NATS pod: the bus is down. |
-   | A stream above 85 % of its size limit for 15 min (not `ASKCARDS`, `TRUST`, `KEYS`, `PROMPTS`, which drop the oldest by design) | Raise the limit or check who writes so much. |
+   | `KV_BUS_BRIDGE` or any other stream at 85 % or more of its size limit for 15 min, except the streams of a chart value of exceptions, empty by default. Every stream drops its oldest messages when full ([section 8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights)), so a full one loses records silently; `KV_BUS_BRIDGE` alone refuses new ones, so the bridge stops noting what it copied | Raise the limit or check who writes so much. |
    | The bridge's metrics are absent, a connection is down for 5 min, or a home is stuck or a post undelivered for 15 min | Read the bridge's log, which names the home. |
    | The console's metrics are absent or it is not ready, 5 min | Look at its pod and at NATS. |
+
+   `choirbus_bridge_failed` gets no rule of its own, since a failed bridge stops itself: if it stays
+   away, "metrics absent" fires; if it keeps restarting, the usual Kubernetes restart alert sees it.
+
+   No stream is full in normal operation, so the exceptions start empty. Checked against section 8.3
+   and `services/auth/internal/consumers/streams.go`: every stream and bucket ends its messages by age
+   or by a count per subject long before its size limit (`BUS` 14 days in 1 GiB, `STATS` 500 lines of
+   at most 8 KiB per agent in 1 GiB, `PRESENCE` and `KEYS` one record per subject in 16 and 64 MiB,
+   `PROMPTS` 35 minutes in 4 MiB, `KV_BUS_BRIDGE_SEEN` one hour in 64 MiB); none keeps exactly its last
+   N and is sized to that content.
 
    **Held against 2026-12-22**, when the agents lost the bus twice. First, hosts' refreshes were refused
    by Keycloak after a rotate had ended a shared session (#1315): that happens between host and
@@ -10002,10 +10024,14 @@ chart has no scrape object, alert rule or dashboard.
 4. **Go services: a small own text writer**, as the console has, not the Prometheus client library. The
    series are few, their labels fixed, and the library would add several modules to two programs that
    hold keys. The price is the writer twice (two Go modules), one histogram written by hand and no
-   process or runtime metrics. Tests pin the exact text. If more is wanted later, take the library.
+   process or runtime metrics. Each Go module keeps its own small writer; there is no shared module, as
+   long as none exists. Tests pin the exact text. If more is wanted later, take the library.
 
 5. **NATS: `prometheus-nats-exporter` as a sidecar** in the NATS pod, its image pinned by digest,
-   reading `127.0.0.1:8222`; NATS's configuration does not change. Only `-varz` (connections, slow
+   reading `127.0.0.1:8222`. It needs that monitoring port, which the chart writes only while the
+   readiness probe uses it: with `nats.probes.readiness.tcp: true` there is none today. With the
+   exporter enabled, the chart always writes the monitoring port on loopback, whatever the readiness
+   probe's type. Only `-varz` (connections, slow
    consumers) and `-jsz=streams` (bytes and limit per stream). **Never** `-connz`, `-connz_detailed` or
    `-jsz=consumers`: connection and consumer names carry agent names.
 
@@ -10018,7 +10044,8 @@ chart has no scrape object, alert rule or dashboard.
    namespace, without a selector label. The console has a scrape switch of its own: the lab leaves it
    off, or its numbers would be counted twice. The dashboard is a ConfigMap labelled
    `grafana_dashboard: "1"`, which Grafana's sidecar picks up in any namespace: red or green per
-   component and a few curves.
+   component and a few curves. The chart's two parts, the metrics pages with the exporter and the
+   scrape objects with the rules and the dashboard, come in the same release.
 
 **Part 2, service health on the Stats page.** Not a tab or page of its own: the console's existing
 Stats page shows operators four tiles, each with a state (OK, fault or **no report**, when the service
@@ -10041,7 +10068,7 @@ sessions), so the console tile has none. The console judges its own readiness an
 by its own connection; it gets no right on NATS's own statistics, only a read right on the status
 records. A tile with no report also puts a grey mark on the Stats tab (the owner accepted the view
 with that mark on 2026-12-23, ask
-`n1:ai-agent-bus-dev:32972`; the rest of this decision is still proposed). The records need new NATS
+`n1:ai-agent-bus-dev:32972`). The records need new NATS
 rights (section 8.3) and the tiles a line in "Console functions by role".
 
 **Alternatives:** the Prometheus client library (point 4); a token or TLS on every page (point 3); the
