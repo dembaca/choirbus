@@ -59,7 +59,7 @@ variable (no manifest fills it in here).
 | `CB_AUTH_LISTEN_ADDR` | `:8080` | `host:port` the server listens on; the port must be 1–65535 |
 | `CB_AUTH_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `CB_AUTH_SHUTDOWN_TIMEOUT` | `10s` | how long a stop may take before it is cut off |
-| `CB_AUTH_METRICS_LISTEN_ADDR` | — | `host:port` of the metrics page's own listener (`GET /metrics`, no token), checked like `CB_AUTH_LISTEN_ADDR`; empty: no metrics page and no probe of Keycloak. An address that cannot be bound fails the start (exit 1). What the page holds: [section 8.4](../../docs/arc42/08-crosscutting-concepts.md#84-metrics-of-the-central-components) |
+| `CB_AUTH_METRICS_LISTEN_ADDR` | — | `host:port` of the metrics page's own listener (`GET /metrics`, no token), checked like `CB_AUTH_LISTEN_ADDR`; empty: no metrics page, no probe of Keycloak and no read of the streams' size. An address that cannot be bound fails the start (exit 1). What the page holds: [section 8.4](../../docs/arc42/08-crosscutting-concepts.md#84-metrics-of-the-central-components) |
 
 With `CB_AUTH_NATS_URL` set the service answers the auth callout, and these
 apply. Secrets are always files, never values in the environment; example
