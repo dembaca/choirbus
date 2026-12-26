@@ -215,11 +215,12 @@ func (m *Mirror) askAnswers(msg message.Msg) []string {
 		return nil
 	}
 	for i, s := range got {
-		s = DefuseMentions(unmark(linkguard.Guard(strings.Join(strings.Fields(s), " "))))
+		s = unmark(linkguard.Guard(strings.Join(strings.Fields(s), " ")))
+		// cut first; the note puts it mid-line, so no part of it counts as code (#1562)
 		if r := []rune(s); len(r) > maxAnswerText {
-			s = string(r[:maxAnswerText])
+			s = linkguard.Guard(string(r[:maxAnswerText]))
 		}
-		got[i] = s
+		got[i] = defuseAll(s)
 	}
 	return got
 }
@@ -644,16 +645,17 @@ func (m *Mirror) askText(ctx context.Context, sender string, seq uint64, msg mes
 	}
 	m.markHinted(ctx, seq)
 	plain := m.plainNo(msg)
-	signedAnswer(cards, plain)
-	id := fmt.Sprintf("n1:%s:%d", m.Home, seq)
-	return text + "\n\n" + SignedLine(AskLink(m.Console, id, sender), plain)
+	link := AskLink(m.Console, fmt.Sprintf("n1:%s:%d", m.Home, seq), sender)
+	signedAnswer(cards, link, plain)
+	return text + "\n\n" + SignedLine(link, plain)
 }
 
 // signedAnswer rewrites the Answer field of the copy of an ask only a signed answer releases:
-// no 👍, only the 👎 where it refuses unsigned (plainNo) and where to sign. Only the copy's cards
-// (cleanCards' own maps): the ask on NATS keeps its card, whose hash the host and console take.
-func signedAnswer(cards []any, plainNo bool) {
-	value := "sign on the console, link above"
+// no 👍, only the 👎 where it refuses unsigned (plainNo) and where to sign, those words being the
+// link to the ask (#1593). Only the copy's cards (cleanCards' own maps): the ask on NATS keeps its
+// card, whose hash the host and console take.
+func signedAnswer(cards []any, link string, plainNo bool) {
+	value := "[sign on the console](" + link + ")"
 	if plainNo {
 		value = "👎 = no-go · yes: " + value
 	}
