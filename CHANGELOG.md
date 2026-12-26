@@ -5,10 +5,6 @@ before 0.5.0 are described in the git history.
 
 ## 0.133.0
 
-### Fixed
-
-- **The bridge and the console name the same crown holder as the hosts after a renewal ([RT-6.38 step 1](docs/arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats), #1416):** a host's 23 h renewal keeps its claim's place by its `since`, but the bridge and the console read it as a plain claim at the back, so the 👑 in Mattermost and on the console could name another agent than the hosts. Both now apply the hosts' rule, with its week and 22 h bounds; one set of cases (`tests/vectors/crown-renewal.json`) is read by the bridge's, the MCP server's and the console's tests.
-
 ## 0.132.0
 
 Needs: 0.132.0 on every login service
