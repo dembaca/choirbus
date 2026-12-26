@@ -11,6 +11,9 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
                                        while its ask is open; <post_id> is the ask's
                                        whole id, a NATS one `n1:<channel>:<seq>` too,
                                        and a console answer's key ends `@<its seq>`;
+                                       with the notice of a signed approval that ran out
+                                       (RT-6.56 step 5a) also the reaction the reads show
+                                       for that answer, ending `@t<its time in ms>`;
                                        it decides for a remark (an emoji that answers
                                        nothing) and where no time orders two reactions
     LAST=<post_id> <user_id> <ms> <0|1> <0|1> <ms> <answer>  that person's last word on
@@ -19,7 +22,9 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
                                        signed or not, from the console or not, the time
                                        of the person's last other answer (0: none), and
                                        yes, no or `choice <n>`; what is told after it
-                                       goes by it (is_news); kept while the ask is open;
+                                       goes by it (is_news); never the notice of a signed
+                                       approval that ran out (RT-6.56 step 5a), which is no
+                                       answer: SEEN alone; kept while the ask is open;
                                        a host before 0.133.0 skips the line and drops it
                                        when it writes the file
     ANSWERED=<post_id>                 a trusted human answered it (RT-6.9): the
@@ -683,6 +688,14 @@ def seen_key(post_id: str, user_id: str, emoji: str) -> str:
     return f"{post_id}:{user_id}:{emoji}"
 
 
+def read_key(post_id: str, user_id: str, emoji: str, at_ms: int) -> str:
+    """The SEEN key of the reaction the reads show for a console answer whose notice was handed
+    over (RT-6.56 step 5a): the plain key and the reaction's time. With the time, so a later 👍
+    of that person is another reaction and is told; it starts with the ask's id, as every key
+    the file keeps does (_of_open_ask)."""
+    return f"{seen_key(post_id, user_id, emoji)}@t{at_ms}"
+
+
 def _of_open_ask(key: str, asks: Iterable[str]) -> bool:
     """Whether a SEEN key is an open ask's (RT-6.11 step 3): it starts with the ask's id and
     the `:` before the person. The key is never split: a NATS ask's id `n1:<channel>:<seq>`
@@ -794,6 +807,23 @@ def _signed_behind(last: Word, word: Word, key_seen: bool) -> bool:
     return fits and not key_seen and word.at > last.since
 
 
+def notice_news(last: Word | None, word: Word | None, key_seen: bool) -> bool:
+    """Whether the notice of a signed approval that ran out before it was read (RT-6.56 step 5a) is told after
+    its person's `last` word on that ask. `word` is the expired answer as given, with its time. The notice is no
+    answer of the person and never their last word; it is told once by its SEEN key, and not at all where it
+    would be wrong: the agent has that person's signed answer, the same one (it would say that nothing is
+    approved), or another answer of theirs that is later than it (a 👎 after the go: the go is taken back). An
+    unsigned last word of the same answer, older or later, does not hide it: that one approved nothing and asked
+    for the signature."""
+    if key_seen:
+        return False
+    if last is None or word is None:
+        return True
+    if last.answer == word.answer:
+        return not last.signed
+    return last.at <= word.at
+
+
 def after(last: Word | None, word: Word) -> Word:
     """The person's last word once `word` was told after `last` (RT-6.11 step 3). A later word,
     or one of the same time, stands, with the time of the person's last other answer: `last`'s
@@ -831,16 +861,17 @@ def _last_lines(uid: str, new: dict[tuple[str, str], Word] | None, asks: Iterabl
             for (ask, who), w in sorted(words.items()) if ask in open_ids]
 
 
-def handed(uid: str, key: str, ask: str, person: str, word: Word | None) -> None:
+def handed(uid: str, key: str, ask: str, person: str, word: Word | None, also: str = "") -> None:
     """A reaction reached the agent (RT-6.11 step 3): its SEEN key, and what its word makes
-    the person's last one on that open ask (after), in one write."""
+    the person's last one on that open ask (after), in one write. `also`: a second SEEN key
+    (a notice's read_key)."""
     asks, seen = _read(uid)
     if ask not in asks:
         return
     words = last_words(uid)
     if word is not None:
         words[(ask, person)] = after(words.get((ask, person)), word)
-    _write(uid, asks, seen | {key}, last=words)
+    _write(uid, asks, seen | {key} | ({also} if also else set()), last=words)
 
 
 def resolve(uid: str, post_id: str) -> bool:

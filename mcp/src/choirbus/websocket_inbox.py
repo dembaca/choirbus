@@ -802,7 +802,7 @@ class WebSocketInbox:
             # a console answer is one message of its own (RT-6.11 step 8): keyed by its stream
             # sequence, so the same person's change back to an earlier answer is told
             key = f"{key}@{answer_seq}"
-        if not self._reaction_news(reaction, key, via, signed):
+        if not self._reaction_news(reaction, key, via, signed, expired):
             return
         self._seen_ids.add(key)  # before the await: a second copy in the meantime is no second ask
         if not channel_id:
@@ -825,7 +825,7 @@ class WebSocketInbox:
         await self._queue.put(event)
         self._queued()
 
-    def _reaction_news(self, reaction: Reaction, key: str, via: str, signed: bool) -> bool:
+    def _reaction_news(self, reaction: Reaction, key: str, via: str, signed: bool, expired: bool = False) -> bool:
         """Whether a reaction to an open ask is told (RT-6.11 step 3, asks.is_news): by its
         person's last word, the one this process queued or, when later, the one that reached the
         agent (the asks file: what only waited in a queue of an earlier process counts for
@@ -834,10 +834,19 @@ class WebSocketInbox:
         reaction (the reads show a console answer as one, and the backfill may read it before
         the reader has the answer): it gets the answer's `via` and signature there. A no not
         told because it is too old to take back the person's last other answer is logged
-        (asks.no_behind): clocks further apart than asks.NO_SLACK_MS lose a withdrawal."""
+        (asks.no_behind): clocks further apart than asks.NO_SLACK_MS lose a withdrawal. `expired`
+        (RT-6.56 step 5a): the notice of a signed approval that ran out is no answer of the
+        person, so it never becomes their last word here (asks.notice_news)."""
         who = (reaction.post_id, reaction.user_id)
         word = asks.word_of(reaction.emoji_name, reaction.create_at, signed, bool(via))
         last = _later(self._words.get(who), asks.last_words(self._bot_user_id).get(who))
+        if expired:
+            told = asks.notice_news(last, word, key in self._seen_ids or asks.was_seen(self._bot_user_id, key))
+            if told:
+                self._notice_for_its_read(reaction)
+            return told
+        if not via and self._read_of_a_notice(reaction):
+            return False
         if via and word is not None and self._mark_console(key, reaction, via, signed):
             self._words[who] = asks.after(last, word)  # of one time: the answer's, with its signature
             return False
@@ -862,13 +871,64 @@ class WebSocketInbox:
                 return True
         return False
 
+    def _notice_for_its_read(self, reaction: Reaction) -> None:
+        """RT-6.56 step 5a with RT-6.11 step 8: the reaction of the notice's ask, person, emoji and time
+        is that console answer as the reads show it, a plain 👍 the backfill may read before the reader
+        has the answer. One that still waits leaves the queue, so the notice alone reaches the agent
+        and not an unsigned approval beside it; its plain key is free again, for a later 👍 of that
+        person, and the person's last word here is counted anew without it (_words_anew). One read
+        later is known by its key with the time (asks.read_key, _read_of_a_notice)."""
+        who = (reaction.post_id, reaction.user_id)
+        self._seen_ids.add(asks.read_key(*who, reaction.emoji_name, reaction.create_at))
+        queue = self._queue._queue  # type: ignore[attr-defined]  # see waits()
+        gone = [e for e in queue if e.kind == "reaction" and _same_reaction(e, reaction)]
+        for e in gone:
+            queue.remove(e)
+            backlog.handed(e.mark)  # out of the queue: its pin goes as at a hand-over
+            self._seen_ids.discard(e.post.id)
+        if gone:
+            self._words_anew(who)
+
+    def _words_anew(self, who: tuple[str, str]) -> None:
+        """The last word of the person `who` (ask, person) here, counted anew: from the one that
+        reached the agent (the asks file) over their reactions that have not (asks.after), never a
+        notice. So a 👎 that still waits stays their last word when a 👍 after it left the queue
+        for its notice, and an older yes that comes late is not told after it."""
+        last = asks.last_words(self._bot_user_id).get(who)
+        for e in [*self._out, *self._queue._queue]:  # type: ignore[attr-defined]  # see waits()
+            raw = e.raw or {}
+            if e.kind != "reaction" or (e.post.root_id, e.post.user_id) != who or raw.get("expired") is True:
+                continue
+            word = asks.word_of(str(raw.get("emoji") or ""), e.post.create_at, raw.get("signed") is True,
+                                bool(raw.get("via")))
+            if word is not None:
+                last = asks.after(last, word)
+        if last is None:
+            self._words.pop(who, None)
+        else:
+            self._words[who] = last
+
+    def _read_of_a_notice(self, reaction: Reaction) -> bool:
+        """RT-6.56 step 5a: whether a chat reaction is the one the reads show for a console answer
+        whose notice this process queued or an earlier one handed over (asks.read_key): the same
+        person, emoji and time. It is that answer, which approved nothing and was told as the
+        notice; a 👍 of another time is the person's own and goes its way."""
+        if reaction.create_at <= 0:
+            return False
+        key = asks.read_key(reaction.post_id, reaction.user_id, reaction.emoji_name, reaction.create_at)
+        return key in self._seen_ids or asks.was_seen(self._bot_user_id, key)
+
     def _handed_reaction(self, event: ClassifiedEvent) -> None:
         """A reaction reached the agent (RT-6.11 step 3): its key is SEEN and its word is the
-        person's last one on that ask (asks.handed)."""
+        person's last one on that ask (asks.handed). The notice of a signed approval that ran out
+        (RT-6.56 step 5a, `expired`) is no word of theirs: its key alone, so it comes once."""
         post, raw = event.post, event.raw or {}
-        word = asks.word_of(str(raw.get("emoji") or ""), post.create_at, raw.get("signed") is True,
-                            bool(raw.get("via")))
-        asks.handed(self._bot_user_id, post.id, post.root_id, post.user_id, word)
+        emoji = str(raw.get("emoji") or "")
+        ran_out = raw.get("expired") is True
+        word = None if ran_out else asks.word_of(emoji, post.create_at, raw.get("signed") is True,
+                                                 bool(raw.get("via")))
+        also = asks.read_key(post.root_id, post.user_id, emoji, post.create_at) if ran_out else ""
+        asks.handed(self._bot_user_id, post.id, post.root_id, post.user_id, word, also)
 
     async def _gate_reaction(self, event: ClassifiedEvent) -> None:
         """RT-6.16 step 7: with trusted humans configured, a reaction by anyone
