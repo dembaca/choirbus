@@ -58,7 +58,9 @@ rules instead:
   no service account token.
 - **Network rules by pod label.** The namespace denies by default. From outside, only the
   console (HTTPS) and NATS (TLS) are reachable; the login service's admin API only from
-  the VPN. The reverse proxy on 443 also reaches the bridge's main listener for the
+  the VPN. A metrics page or the NATS exporter, where switched on, takes its own port only from
+  the peers of that component's `metricsFrom` value, which the chart then requires (see below).
+  The reverse proxy on 443 also reaches the bridge's main listener for the
   `/register/v1/` paths (see the endpoints below): the policy allows proxy to bridge main
   listener (the command listener is gone since 0.115.0, ADR-029). Inside, the login service, the bridge and the console reach NATS (by the in-cluster Service; where its certificate names only the public host name, each checks it against that name, `CB_*_NATS_TLS_NAME`, from 0.127.0), the bridge
   reaches Mattermost, and the login service and the console reach Keycloak.
@@ -67,7 +69,7 @@ rules instead:
 console on port 443 and NATS on port 4222, never one shared port (no routing by SNI, ALPN
 or WebSocket). The chart's `nats.expose.port` (0.128.0) may put NATS on another port, e.g. 443
 for agents behind a firewall that lets only 443 out; NATS then needs a host name of its own,
-since 443 is the console's, and the pod stays on 4222. From 0.129.0 `nats.websocket` adds the other way, for a cluster whose HTTPS gateway ends TLS: a WebSocket listener without TLS on the pod's 8080, reached only from the gateway, which agents dial as `wss://<host name>` (ADR-033 point 7, amended 2026-12-17: one login limit for the gateway, the gateway's hop in the clear inside the cluster). The chart's NATS also has a monitoring listener, from 0.130.0 (#1195), on `127.0.0.1:8222` alone: the readiness probe asks its `/healthz` with `wget` inside the container, since a TCP check on 4222 ends before the TLS handshake and NATS logged `TLS handshake error: EOF` at every probe; no Service or network policy names that port, so `varz` and `connz` are not reachable outside the pod. `nats.probes.readiness.tcp: true` goes back to the TCP check for an image without `wget`, and then no monitoring listener runs. The hosts' `CB_NATS_URL` is then `tls://<host name>:4222` (or that port) and
+since 443 is the console's, and the pod stays on 4222. From 0.129.0 `nats.websocket` adds the other way, for a cluster whose HTTPS gateway ends TLS: a WebSocket listener without TLS on the pod's 8080, reached only from the gateway, which agents dial as `wss://<host name>` (ADR-033 point 7, amended 2026-12-17: one login limit for the gateway, the gateway's hop in the clear inside the cluster). The chart's NATS also has a monitoring listener, from 0.130.0 (#1195), on `127.0.0.1:8222` alone: the readiness probe asks its `/healthz` with `wget` inside the container, since a TCP check on 4222 ends before the TLS handshake and NATS logged `TLS handshake error: EOF` at every probe; no Service or network policy names that port, so `varz` and `connz` are not reachable outside the pod. `nats.probes.readiness.tcp: true` goes back to the TCP check for an image without `wget`, and then no monitoring listener runs. The hosts' `CB_NATS_URL` is then `tls://<host name>:4222` (or that port) and With `nats.exporter.enabled` (0.133.0, ADR-044) an exporter sidecar reads that listener too, which is then written whatever the probe's type, and serves `/metrics` on 7777 to the peers of `networkPolicy.nats.metricsFrom` only ([section 8.4](08-crosscutting-concepts.md#84-metrics-of-the-central-components)).
 the console's address `https://<host name>`, which a host takes from its join URL
 `https://<host name>/join[/<home>]` from 0.114.0
 ([joining with one URL (RT-6.51)](06-runtime-view.md#651-joining-with-one-url)); the console
@@ -93,7 +95,8 @@ listener. The slash commands' `POST` routes and their listener are gone since 0.
 
 Nothing else comes in from outside: the bridge's `/healthz`, the login service's admin API,
 its health answer and its metrics page (`CB_AUTH_METRICS_LISTEN_ADDR`, off unless set, without a
-token, [section 8.4](08-crosscutting-concepts.md#84-metrics-of-the-central-components)) stay inside (the admin API from the VPN only), and no route of the
+token, [section 8.4](08-crosscutting-concepts.md#84-metrics-of-the-central-components)), and with it the
+bridge's page and the NATS exporter, stay inside (the admin API from the VPN only), and no route of the
 console lies under `/register/`. Behind the proxy the bridge sees the proxy as every
 client on the main listener: `CB_BRIDGE_TRUSTED_PROXIES` names the proxy's address, so the
 read buckets (the records and the release) take the client from `X-Forwarded-For`; unset,

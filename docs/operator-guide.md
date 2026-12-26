@@ -933,6 +933,43 @@ set, the render is the one without them.
 | `bridge.deriveConsoleUrl` | `false` leaves the header's console link unset |
 | `console.metrics.listenAddr` | `127.0.0.1:8748` keeps the metrics page inside the pod, for a sidecar |
 
+### Metrics for Prometheus
+
+From 0.133.0 the chart can open the metrics pages of the login service and the bridge and put an
+exporter beside NATS ([section 8.4](arc42/08-crosscutting-concepts.md#84-metrics-of-the-central-components),
+[ADR-044](arc42/09-architecture-decisions.md#adr-044-monitoring-of-the-central-components-with-prometheus-and-grafana-then-service-health-in-the-console)).
+Everything is off by default. The chart renders no scrape object yet: point your scraper at the
+Service's port named `metrics`.
+
+| Page | Switch it on | Who may read it (required) | Where |
+|---|---|---|---|
+| Login service | `auth.metrics.enabled: true` | `networkPolicy.auth.metricsFrom` | `<release>-auth:8081/metrics` |
+| Bridge | `bridge.metrics.enabled: true` | `networkPolicy.bridge.metricsFrom` | `<release>-bridge:8096/metrics` |
+| NATS (bundled only) | `nats.exporter.enabled: true` | `networkPolicy.nats.metricsFrom` | `<release>-nats:7777/metrics` |
+
+```yaml
+networkPolicy:
+  auth:
+    metricsFrom:
+      - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+```
+
+- **No token and no TLS:** the pages hold counts only, and the NetworkPolicy is what keeps them in.
+  With `networkPolicy.enabled: false` the chart asks for no peers: admit only your scraper in your
+  own policies. None of the three is on the Ingress, the route or the external NATS Service.
+- **The exporter** is `prometheus-nats-exporter`, pinned by digest (`nats.exporter.image`), with
+  `-varz` (connections, slow consumers) and `-jsz=streams` (messages and bytes per stream) only:
+  connection and consumer names carry agent names. It reads NATS's monitoring listener on
+  `127.0.0.1:8222`, which the chart then writes also with `nats.probes.readiness.tcp: true`, and
+  runs as its own user (`secretMounts.uid` + 1). Version 0.20.3 writes **no size limit per
+  stream** (`jetstream_stream_limit_bytes`) with these flags: NATS leaves a stream's
+  configuration out of the answer it asks for.
+- **Switching the exporter on or off restarts NATS** (a new container) and the login service (its
+  restart annotation follows the NATS configuration): the bus is down meanwhile. A sidecar that
+  crashes leaves the NATS pod not Ready, and its Service then sends it no connections.
+- **The console's page** has its own values (`console.metrics`, with a token) and its own peers
+  (`networkPolicy.console.metricsFrom`); nothing about it changes.
+
 ### Network policies
 
 The chart renders one NetworkPolicy per component, on by default: deny all, then what each
@@ -940,9 +977,9 @@ needs ([the deployment view](arc42/07-deployment-view.md)).
 
 | Component | Takes | Reaches |
 |---|---|---|
-| NATS | 4222 from anywhere (`networkPolicy.nats.from` narrows it) and from the chart's pods | DNS |
-| Login service | the admin API from `networkPolicy.adminFrom` and the console | DNS, NATS, Keycloak |
-| Bridge | 8095 (`/register/v1/`) from the Ingress controller | DNS, NATS, Mattermost |
+| NATS | 4222 from anywhere (`networkPolicy.nats.from` narrows it) and from the chart's pods; the exporter (7777) from `networkPolicy.nats.metricsFrom` | DNS |
+| Login service | the admin API from `networkPolicy.adminFrom` and the console; metrics (8081) from `networkPolicy.auth.metricsFrom` | DNS, NATS, Keycloak |
+| Bridge | 8095 (`/register/v1/`) from the Ingress controller; metrics (8096) from `networkPolicy.bridge.metricsFrom` | DNS, NATS, Mattermost |
 | Console | 8747 from the Ingress controller; metrics (8748) from `networkPolicy.console.metricsFrom` | DNS, NATS, Keycloak, the admin API |
 | `helm test` pods | nothing | DNS, NATS |
 

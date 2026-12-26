@@ -378,6 +378,14 @@ and answers `GET` and `HEAD /metrics` only (any other method 405, any other path
 and who reaches the listener is the network's decision. An address that cannot be bound fails the
 start. No NATS subject, stream or right changes for a page.
 
+**In the chart** (all off by default): `auth.metrics.enabled` opens the login service's page on
+8081, `bridge.metrics.enabled` sets the bridge's address to 8096, and `nats.exporter.enabled` puts
+`prometheus-nats-exporter` (pinned by digest, `-varz` and `-jsz=streams` only) beside NATS on 7777,
+reading its monitoring listener on loopback. Each port is admitted only from its `metricsFrom`
+peers ([the setup guide](../operator-guide.md#metrics-for-prometheus)). The pinned exporter (0.20.3)
+writes a stream's messages and bytes, but not its size limit, with `-jsz=streams`: the rule on a
+stream near its limit needs another source for the limit.
+
 **The login service** (`CB_AUTH_METRICS_LISTEN_ADDR`, checked like `CB_AUTH_LISTEN_ADDR`, with the
 main listener's timeouts; `cmd/authd/main.go`):
 
