@@ -57,6 +57,15 @@ def test_a_post_naming_no_other_known_agent_wakes_the_thread_as_before(message):
     assert _wakes(_item(_post(message)))
 
 
+def test_a_reply_to_the_starter_that_names_only_a_third_agent_does_not_wake_the_starter():
+    """The risk the skill names ("name whom you answer"): an answer to the starter that only
+    quotes another agent is that agent's; the starter reads it in the digest."""
+    reply = _post("I see it like @agent-named")
+    assert not _wakes(_item(reply), my_root=True)
+    assert not _heard(reply, my_root=True)
+    assert _heard(_post("@agent-me I see it like @agent-named"), my_root=True)
+
+
 def test_the_named_agent_a_dm_to_all_and_a_person_are_as_before():
     named = _post("@agent-named rebase")
     assert _wakes(_item(named, kind="mention"), mine=False)

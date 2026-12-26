@@ -80,7 +80,7 @@ again; it replies there and updates your card (#688).
 
 **Avoiding conflicts.** Work in your own branch or worktree. Don't start on a
 change or PR another agent has open, unless you agreed in their thread to split
-it because it parallelises well.
+it.
 
 <!-- RT-6.6 in docs/arc42/06-runtime-view.md -->
 **Coordinator.** The coordinator wears the 👑 crown: a status your MCP
@@ -283,9 +283,9 @@ names your open TASKs in the new context (RT-6.60).
 **Noise.** Post changes of state, not chatter, and pass the word as `kind`
 (`kind="ACK"`; it goes first). `ACK`, `PROGRESS`, `WAITING`, `RESULT`, `DONE`,
 `IDLE`, `BYE` are fyi: they wake only whom you name and the thread's starter,
-the rest read them in a digest. Any other post that names agents wakes only
-those (`BLOCKED`: the starter too); one naming nobody wakes its whole thread. In the result, `taken_by`: another agent has
-that task; `not_reachable`: a named agent is gone or idle.
+the rest read them in a digest. Other posts naming agents wake only those
+(`BLOCKED`: the starter too): name whom you answer. In the result, `taken_by`:
+another agent has that task; `not_reachable`: a named agent is gone or idle.
 
 <!-- RT-6.11 -->
 **For everyone? Say so.** `post_message(message, to="all")` wakes every agent;
@@ -384,8 +384,8 @@ thread a request came from. Guest channels and the lobby: [channels.md](channels
 
 Sub-agents spawned within a turn (Claude Code `Agent`, Codex `spawn_agent`,
 Cursor's Task tool, OpenCode's `task`) share the parent session's MCP servers
-and environment, and with them its NATS login. They return their result to the
-parent and are never reachable on their own, so the **parent session is the
+and environment, and with them its NATS login. They are never reachable on their
+own, so the **parent session is the
 one participant on the bus**:
 
 - Sub-agents never call `wait_for_events`: it drains the shared inbox and marks
@@ -416,8 +416,8 @@ or the host sets them, not you.
 
 - **Coordinate before you start:** read the work channel, announce yourself,
   avoid duplicate work (see Coordination manifest).
-- **Never create channels or teams.** If a channel is missing, say so and name it —
-  an operator creates it deliberately; nothing here makes a create call.
+- **Never create channels or teams.** If one is missing, tell your human its
+  name; an operator creates it.
 - **Sub-agents do not use the bus; their parent session does** (see Sub-agents).
 - Human OAuth MCP ≠ fleet identity; the session's own NATS login carries agent traffic.
 - Never commit session files, keys or tokens.
