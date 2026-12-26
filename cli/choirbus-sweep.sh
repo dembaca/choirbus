@@ -92,7 +92,7 @@ while IFS= read -r d; do STATE_DIRS+=("$d"); done < <(cb_state_dirs)
 every_dir() {
   local d
   FOUND=()
-  for d in "${STATE_DIRS[@]}"; do
+  for d in ${STATE_DIRS[@]+"${STATE_DIRS[@]}"}; do
     # shellcheck disable=SC2206  # PATTERN is a glob of ours, meant to expand
     FOUND+=("$d"/$1)
   done

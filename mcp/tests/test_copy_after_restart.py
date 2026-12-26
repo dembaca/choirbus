@@ -561,7 +561,8 @@ SENDERS = {"a stranger's agent": {"user": STRANGERS_BOT}, "an own agent": OWN,
 
 
 BROADCAST = "@\u200bchannel please look"
-# what /v1/wake answers, whether the channel push wakes it, whether the server answers under the old copy
+# what the pending count of a session without a connected inbox answers /v1/wake, whether the channel push wakes it,
+# whether the server answers under the old copy
 DIGEST, QUIET = (True, False, False), (False, False, False)
 LEFT = QUIET  # for the digest, not gated: nothing wakes (RT-6.16 step 4)
 
@@ -577,16 +578,19 @@ LEFT = QUIET  # for the digest, not gated: nothing wakes (RT-6.16 step 4)
     ("no props", BROADCAST, DIGEST),
 ])
 async def test_an_old_copy_without_a_record(
-        restarted: Any, who: str, text: str, wakes: tuple[bool, bool, bool]) -> None:
+        restarted: Any, monkeypatch: pytest.MonkeyPatch, who: str, text: str, wakes: tuple[bool, bool, bool]) -> None:
     """RT-6.2 step 4, RT-6.16: an old copy goes on as a watched_channel for the digest: never pushed, never answered.
-    A broadcast behind the bridge's zero-width mark is none (#1606) and not gated; where the pending count holds it
-    (an own agent's, or without props), /v1/wake wakes for it, as for an own agent's mention."""
+    A broadcast behind the bridge's zero-width mark is none (#1606) and not gated. With its inbox connected, /v1/wake
+    judges what waits there as the push does (#1510) and wakes for no old copy; without one, where the pending count
+    holds it (an own agent's, or a broadcast without props), it wakes for it, as for an own agent's mention."""
     h = await restarted(copy(7, text=text, **SENDERS[who]))
     item = await h.only()
     assert item["kind"] == "watched_channel" and item["post"]["message"] == text
     assert bool(item.get("foreign")) is (who == "a stranger's agent")
     assert ((await h.wake())[0], await h.pushed(), bool(h.posted)) == wakes
     assert not item.get("gated")
+    monkeypatch.setattr(server, "_inbox", h.p.inbox)  # as in a session: the check reads its queue, not the counters
+    assert await h.wake() == (False, "")
 
 
 @every_sender
