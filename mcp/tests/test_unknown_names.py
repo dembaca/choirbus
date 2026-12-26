@@ -76,6 +76,8 @@ def _on_the_bus(monkeypatch, tmp_path):
     """A session on the bus over NATS, as far as bus_info and session_start look (RT-6.17)."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.setattr(server, "_client", _OnBusClient())
+    # an earlier test may leave the client named: this fake takes no bot over (RT-6.10)
+    monkeypatch.setattr(server, "_adopt_tried", True)
     monkeypatch.setattr(compose, "has_nats_side", lambda client: True)
     monkeypatch.setattr(compose, "nats_port_of", lambda client: None)
     monkeypatch.setattr(server, "_on_the_bus", lambda client: True)

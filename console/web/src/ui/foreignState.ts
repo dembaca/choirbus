@@ -82,17 +82,23 @@ export function foreignBox(saved: SavedForeign | null, picks: ForeignPicks) {
 }
 
 /** The level in force in a home as far as this browser knows: of its own record, where the home took it. An
- * expired record holds only its "Nobody" (ADR-045 point 1). null: not known. */
+ * expired record holds only its "Nobody" (ADR-045 point 1), and an unsigned one nothing (RT-6.64). null: not known. */
 export function foreignInForce(saved: SavedForeign | null, home: string, now: number): ForeignLevel | null {
   if (saved === null || !saved.took.includes(home)) return null
   const level = foreignLevelIn(settingOfRecord(saved), home)
-  return now < saved.until || level === "nobody" ? level : null
+  const endless = level === "nobody" && !saved.unsigned
+  return now < saved.until || endless ? level : null
 }
 
 /** In a public home "Home members" is not offered and reads as "People I approve" (ADR-045 point 6). */
 export const readLevel = (level: ForeignLevel, open: boolean): ForeignLevel => open && level === "members" ? "approved" : level
 
 export const offeredLevels = (open: boolean): readonly ForeignLevel[] => FOREIGN_LEVELS.filter((l) => !(open && l === "members"))
+
+/** Whether the homes answer says the home is public, the person's own or one they belong to. Only an explicit
+ * `true` counts: a login service before 0.133.0 sends none for a member home (#1518). */
+export const publicHome = (data: HomesAnswer | null, home: string): boolean =>
+  [...(data?.owned ?? []), ...(data?.member ?? [])].some((h) => h.name === home && h.public === true)
 
 /** A person's name by anchor, from the member anchors the login service gives a home's owner; else the anchor. */
 export function anchorNames(data: HomesAnswer): (anchor: string) => string {
@@ -169,27 +175,28 @@ export function approvalLines(change: Change, { homes, open, same = (p) => p }: 
 export function cellOf(
   f: { saved: SavedForeign | null; base: ForeignSetting; draft: ForeignSetting; pending: boolean; now: number },
   home: string, open: boolean,
-): { was: string; look: "" | " home-row__value--own" | " home-row__value--default"; to: string | null } {
+): { was: string; look: "" | " home-row__value--own" | " home-row__value--default"; to: string | null; known: boolean } {
   const read = (s: ForeignSetting): ForeignLevel => readLevel(foreignLevelIn(s, home), open)
   const level = foreignInForce(f.saved, home, f.now)
   const to = f.pending && read(f.draft) !== read(f.base) ? FOREIGN_NAMES[read(f.draft)] : null
-  if (level === null) return { was: "—", look: "", to }
+  if (level === null) return { was: "—", look: "", to, known: false }
   const look = f.base.own[home] === undefined ? " home-row__value--default" : " home-row__value--own"
-  return { was: FOREIGN_NAMES[readLevel(level, open)], look, to }
+  return { was: FOREIGN_NAMES[readLevel(level, open)], look, to, known: true }
 }
 
 /** The end the box's top shows: the earlier of the two settings' (null: none). Signed approvals count while
- * looser than "All", foreign requests unless all they say is "Nobody", which holds past its end. */
+ * looser than "All", foreign requests unless all they say is a signed "Nobody", which holds past its end. */
 export function earliestEnd(
   approvals: { default: string; homes: { level: string }[]; until: number } | null,
   foreign: SavedForeign | null, now: number,
 ): number | null {
-  const ends = [endOf(approvals, ENDLESS.approvals, now), endOf(foreign, ENDLESS.foreign, now)]
+  const ends = [endOf(approvals, ENDLESS.approvals, now), endOf(foreign, foreign?.unsigned ? NOTHING : ENDLESS.foreign, now)]
     .filter((e): e is number => e !== null)
   return ends.length > 0 ? Math.min(...ends) : null
 }
 
 /** The levels that hold without an end. */
+const NOTHING: ReadonlySet<string> = new Set()
 const ENDLESS = { approvals: new Set(["all"]), foreign: new Set(["nobody"]) }
 
 /** A record's end while it runs and says anything that ends. */

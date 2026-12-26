@@ -20,7 +20,7 @@ from typing import Any
 from . import (a2a, askroute, asks, backlog, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost,
                receipt, stats, unread, watermark, refusals)
 from .buserror import BusRuntimeError
-from .channel import broadcast
+from .channel import broadcast, names_others
 from .compose import BusClient
 from .events import ChatEvent, EventSource, MembershipEvent, PostEvent, ReactionEvent
 from .homes import guest_ids, lobby_ids, watched_channel_ids
@@ -63,6 +63,11 @@ class ClassifiedEvent:
     gated: str = ""
     # RT-6.16 step 4: the gate judged it and it addresses nobody here; whether it counts is asked at each count.
     unaddressed: bool = False
+    # RT-6.14 step 8: the post named an agent that was awake when it arrived here (channel.names_others), so it wakes
+    # only those: kept for every later judging of this event, whatever that agent does since. None: not yet told.
+    named_awake: bool | None = None
+    # RT-6.14 step 8: another agent's post for the agents it names: here only for the digest.
+    for_named: bool = False
     # RT-6.21: the departed agents it mentions, for the agent that answers.
     departed: str = ""
     # RT-6.21: the live agents it mentions that are not in its channel,
@@ -85,11 +90,16 @@ class ClassifiedEvent:
     request_ok: bool = False
     # ... or one held back: its post is blanked to "held back, from <who>", and it is gated.
     held_back: bool = False
+    # ... and when, in this process's order of holds and hand-overs (foreigngate.stamp): a release of the post
+    # after it supersedes the event, dropped where it would reach the agent (Gate.superseded; #1613).
+    held_stamp: int = 0
     # RT-6.63: judged again (foreigngate.Gate.rejudge): it acts only while its entry still waits.
     rejudged: bool = False
     # RT-6.65: a person's event over NATS (backlog.Pin): the durable people position stays before it while the
     # queue or the foreign gate keeps it, and passes it once it is handed over or dropped.
     mark: Any = field(default=None, repr=False, compare=False)
+    # When this inbox got the event (epoch s): a listener's digest counts from here (RT-6.2 step 4).
+    queued_at: float = field(default_factory=time.time, compare=False)
 
 
 # RT-6.12 step 3: an edited post (PostEvent.edited) wakes the bot only when
@@ -164,6 +174,12 @@ def _lane(post: Post) -> str:
     """The read watermark this post moves (watermark.lane): its channel's, or in a
     home over NATS, for a NATS post, the channel's NATS lane (RT-6.36)."""
     return watermark.lane(post.channel_id, post.id)
+
+
+def _named_only(event: ClassifiedEvent) -> bool:
+    """RT-6.14 step 8: counted nowhere here; the server that answers for a gone or absent named
+    agent (RT-6.21) counts it."""
+    return event.for_named and not (event.departed or event.not_here)
 
 
 @dataclass
@@ -367,15 +383,17 @@ class WebSocketInbox:
             self._channel_cache[channel_id] = await self.client.get_channel(channel_id)
         return self._channel_cache[channel_id]
 
-    async def ensure_connected(self, wait: float | None = None) -> bool:
+    async def ensure_connected(self, wait: float | None = None, *, quiet: bool = False) -> bool:
         """The event source, opened if it is not (one connect at a time), in a task of its own so
         that a call the harness cuts does not cut the backfill: it goes on and the next call joins
         it (RT-6.2 step 1). Waits at most `wait` seconds (None: until it is through); True when it
         is, False while it still catches up. A failed connect raises to whoever waits for it, and
         to the next caller when nobody did (once). When close() ends the connect, whoever waits for it
         gets an ordinary error, never the connect's CancelledError: that one would end the channel's
-        pusher for good (RT-6.59 step 2)."""
-        if (failed := self._connect_error) is not None:
+        pusher for good (RT-6.59 step 2). quiet: for a caller that hands the agent nothing (a wake
+        check, RT-6.2 step 4): it starts or joins the connect alike, but a failure is not raised to
+        it and stays kept for the next caller that is not quiet, and a close is not either (False)."""
+        if not quiet and (failed := self._connect_error) is not None:
             self._connect_error = None
             raise failed
         if (task := self._connect_under_way()) is None:
@@ -383,9 +401,13 @@ class WebSocketInbox:
         closes = self._closes
         done, _ = await asyncio.wait({task}, timeout=wait)
         if self._closes != closes or task.cancelled():
+            if quiet:
+                return False
             raise BusRuntimeError("the inbox was closed: this session left the bus, /choirbus:join brings it back")
         if not done:
             return False
+        if quiet:
+            return not task.cancelled() and task.exception() is None
         self._connect_error = None  # this caller gets it: result() raises it
         task.result()
         return True
@@ -401,9 +423,13 @@ class WebSocketInbox:
         return task
 
     def _connect_done(self, task: asyncio.Task[None]) -> None:
-        """The background connect ended: a failure is logged and kept for the next caller."""
+        """The background connect ended: a failure is logged and kept for the next caller, and a
+        connect that got through drops the failure of an earlier one nobody was told of."""
         self._catch_left = 0
-        if task.cancelled() or (exc := task.exception()) is None:
+        if task.cancelled():
+            return
+        if (exc := task.exception()) is None:
+            self._connect_error = None
             return
         log.warning("the connect and its backfill failed: %s", exc)
         self._connect_error = exc
@@ -464,7 +490,7 @@ class WebSocketInbox:
     async def _backfill(self) -> None:
         """Queue anything that arrived before the socket existed.
 
-        The WebSocket is connected lazily on the first wait_for_events and only
+        The WebSocket is connected lazily (the first wait_for_events or wake check) and only
         streams from that moment, so a message sent earlier in the session was
         never seen by the reader — permanently invisible to the queue, while
         the pending count still reported it. That mismatch is what made the Stop
@@ -498,7 +524,7 @@ class WebSocketInbox:
             self._behind.setdefault(cid, {}).update(handled)
         self._down = {}
         # Every channel whose newest post is past the read watermark (RT-6.2),
-        # read from the mark: never before the bot existed, at most a day back.
+        # read from the mark: never before the session began, at most a day back.
         for entry, posts in unhandled:
             for unlinked in posts:
                 post = self.client.with_links(unlinked)
@@ -718,10 +744,13 @@ class WebSocketInbox:
     async def _classified(self, event: ClassifiedEvent, channel_type: str | None, kind: str = "") -> None:
         """A classified post judged (RT-6.63, RT-6.16), its departed agents told (RT-6.21) and queued; a live one
         (`kind`) also receipted. Not now when its follow is not settled (foreigngate.Gate.judge)."""
+        if event.named_awake is None:  # before the gate, which may blank a held post's text
+            event.named_awake = names_others(event.post)
         backlog.judging(event.mark)
         try:
             if not await self._foreign.judge(event, channel_type):
                 return
+            event.for_named = await self._for_named(event)
             await self._departed(event)
             if kind:
                 # ADR-007 step 3, amendment step 2: the receipt this agent owes (RT-6.12 step 7). An edit
@@ -1053,7 +1082,21 @@ class WebSocketInbox:
         home = not (event.guest or event.lobby)  # a broadcast is receipted in the home only (#893)
         if event.kind == "mention" or (home and (broadcast(post.message) or post.to == a2a.ALL)):
             return True
-        return bool(await self._in_own_thread(post, event.kind))
+        return bool(await self._in_own_thread(post, event.kind)) and not event.for_named
+
+    async def _for_named(self, event: ClassifiedEvent) -> bool:
+        """RT-6.14 step 8: another agent's post for the agents it names, not this one
+        (gate.left_to_named). Unsure about its author: not."""
+        named = names_others(event.post) if event.named_awake is None else event.named_awake
+        if event.kind in (*ADDRESSED, "reaction") or not named:
+            return False
+        try:
+            if not await self.client.agents({event.post.user_id}):
+                return False
+            return await gate.left_to_named(self.client, event.post, self._bot_user_id, named=True)
+        except Exception as exc:  # noqa: BLE001 — unsure: it counts as before
+            log.info("named agents of post %s not judged: %s", event.post.id or None, exc)
+            return False
 
     async def _departed(self, event: ClassifiedEvent) -> None:
         """RT-6.21: a mention of an agent that is gone or not in the channel.
@@ -1132,6 +1175,12 @@ class WebSocketInbox:
             return None
         return any(e.post.channel_id == channel_id and not e.gated for e in self._waiting())
 
+    def unhanded(self) -> list[ClassifiedEvent]:
+        """What has not reached the agent yet, for who only looks (the listener's wake, RT-6.2
+        step 4): nothing is taken. A held_back event a release superseded is left out, as
+        delivery drops it (RT-6.63, #1613)."""
+        return [e for e in self._waiting() if not self.superseded(e)]
+
     def edits(self) -> list[unread.Pending]:
         """The queued edits that made a post name this bot (RT-6.12 step 3),
         not gated, per channel. Their posts are behind the read watermark the
@@ -1153,7 +1202,7 @@ class WebSocketInbox:
         found: dict[str, list[ClassifiedEvent]] = {}
         me = self._bot_user_id or ""
         for e in self._waiting():
-            if e.gated or gate.digest_only(me, e):
+            if e.gated or gate.digest_only(me, e) or _named_only(e):
                 continue
             if e.kind not in OWN_EVENTS:
                 found.setdefault(e.post.channel_id, []).append(e)
@@ -1296,6 +1345,13 @@ class WebSocketInbox:
         await self.deliver(events)
         return events
 
+    async def claim(self, *, timeout_sec: float = 60.0, max_events: int = 10) -> list[ClassifiedEvent]:
+        """wait_for_events' read without the hand-over (RT-6.2, #1582): taken out of the queue and
+        counted as waiting until the caller has its result and says `ack`, or `nack` on a cancel."""
+        events = await self._take(timeout_sec, max_events, True)
+        self._out.extend(events)
+        return events
+
     async def take(self, *, timeout_sec: float = 60.0, max_events: int = 10) -> list[ClassifiedEvent]:
         """The channel pusher's read (RT-6.12 step 3): the events wait_for_events
         would return, taken out of the queue but not handed over. They stay
@@ -1359,11 +1415,18 @@ class WebSocketInbox:
         left = await self._join_connect(timeout_sec)
         if left is None:
             return []
-        timeout_sec = left
+        deadline = time.monotonic() + left
+        while (events := await self._next(max(0.0, deadline - time.monotonic()), max_events)) is None:
+            pass  # RT-6.63, #1613: all it took were held_back events a release superseded: it waits on
+        return events
+
+    async def _next(self, timeout_sec: float, max_events: int) -> list[ClassifiedEvent] | None:
+        """What is queued now, else what comes within `timeout_sec` ([]: none came, or a newer call superseded this
+        one); None when all it took were dropped (`_batch`)."""
         if self._getter is not None and not self._getter.done():
             self._getter.cancel()
         if not self._queue.empty():  # what is queued now goes first, also while the backfill goes on
-            return self._batch(self._queue.get_nowait(), max_events)
+            return self._batch(self._queue.get_nowait(), max_events) or None
         getter = asyncio.ensure_future(self._queue.get())
         self._getter = getter
         try:
@@ -1381,17 +1444,28 @@ class WebSocketInbox:
             # Timed out, or superseded by a newer call. (A getter that finished
             # as the timeout ran out is used: the event is not dropped.)
             return []
-        return self._batch(getter.result(), max_events)
+        return self._batch(getter.result(), max_events) or None
+
+    def superseded(self, event: ClassifiedEvent) -> bool:
+        """RT-6.63, #1613: a held_back event a later release of its post superseded (foreigngate.Gate.superseded)."""
+        return self._foreign.superseded(event)
 
     def _batch(self, first: ClassifiedEvent, max_events: int) -> list[ClassifiedEvent]:
         """What the call hands over: `first` and what else is queued, mentions and DMs first, at
-        most `max_events`; the rest goes back into the queue."""
+        most `max_events`; the rest goes back into the queue. [] when all were superseded."""
         queued: list[ClassifiedEvent] = [first]
         while True:
             try:
                 queued.append(self._queue.get_nowait())
             except asyncio.QueueEmpty:
                 break
+        # RT-6.63, #1613: a held_back event a release superseded never reaches the agent; it is dropped here with no
+        # hand-over (its post was handled at its hold), so it skips no request_ok still queued; RT-6.65, #1638: its
+        # mark leaves the queue all the same, so the durable position passes it (the release let the gate's pin go).
+        dropped = [e for e in queued if self.superseded(e)]
+        for e in dropped:
+            backlog.handed(e.mark)
+        queued = [e for e in queued if not any(e is d for d in dropped)]
         # Mentions and DMs first: a backlog of channel posts must never push the
         # one message that wants an answer past max_events. Gated posts, data
         # only, come last (RT-6.16). The note that the session is back goes before all: the
@@ -1427,7 +1501,8 @@ class WebSocketInbox:
         read watermark passes its post, which the pending count of the Stop
         hook and the listener then leaves out."""
         for event in sorted(events, key=lambda e: e.post.create_at):
-            self._foreign.collected(event.post)  # RT-6.63 step 7: a post the gate handed over collected, no longer owed
+            if not event.held_back:  # a held_back event hands nothing over: its release's request_ok is owed (#1613)
+                self._foreign.collected(event.post)  # RT-6.63 step 7: a post the gate handed over collected, no longer owed
             backlog.handed(event.mark)  # RT-6.65: a post the gate still holds stays pinned
             if event.kind != "reaction" and event.kind not in OWN_EVENTS:
                 self.handled(event.post)

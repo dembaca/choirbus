@@ -137,6 +137,14 @@ def foreign_requests_entry(issuer: str, client_id: str, owner: str) -> str:
     return "foreign_requests_" + "".join(chr(ord("a") + int(c, 16)) for c in digest)
 
 
+def unsigned_requests_entry(issuer: str, client_id: str, owner: str) -> str:
+    """The entry that notes a person's unsigned setting whose foreign requests their agents answer (RT-6.64, #1494),
+    named as chat_approvals_entry's with its own prefix."""
+    raw = "\0".join((issuer.rstrip("/"), client_id, owner))
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+    return "unsigned_requests_" + "".join(chr(ord("a") + int(c, 16)) for c in digest)
+
+
 def device_seed(store: KeyStore, entry: str, valid: Callable[[str], bool], make: Callable[[], str]) -> str:
     """The installation's seed from its own entry (#1266, RT-6.34 step 4), under that entry's lock.
     An entry never written takes the shared `NKEY_SEED` over once, so an installation keeps the
