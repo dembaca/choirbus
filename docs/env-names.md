@@ -847,12 +847,12 @@ no code today. The column says where each name still appears in the code (checke
 
 | Old name | Where it appears | Why it goes with the registrar |
 |---|---|---|
-| `MM_REG_SECRET` | read nowhere; named in `profile.py` (a warning text), `buserror.py` and `server.py` (docstrings), `.env.example` | the enrollment secret a bot was registered with |
+| `MM_REG_SECRET` | read nowhere; named in `profile.py` (a warning text), `buserror.py` and `server.py` (docstrings) | the enrollment secret a bot was registered with |
 | `MM_REG_SECRET_GOPASS` | (read nowhere since 0.118.0; `pi/choirbus.ts` read it) | where the secret was read from |
 | `MM_REG_SECRET_CMD` | (read nowhere since 0.118.0; `pi/choirbus.ts` read it) | the same, as a command (pi only) |
 | `MM_REG_SECRET_FD` | read nowhere | handed the secret to a helper on a file descriptor |
 | `MM_REGISTER` | read nowhere | `always` registered a bot in every session |
-| `MM_REGISTER_URL` | read nowhere; named in `config.py`'s docstring and `.env.example` | the registrar's URL; it also served the release record |
+| `MM_REGISTER_URL` | read nowhere; named in `config.py`'s docstring | the registrar's URL; it also served the release record |
 | `MM_REG_BOT_NAME` | `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | the registrar's short name of the bot; names the old session files the sweep still reads |
 | `MM_AGENT_PREFIX` | `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | the username prefix of the registrar's bots, set from its answer (the host half is gone since 0.118.0); the bridge's bots have their own, `BRIDGE_BOT_PREFIX` |
 | `MM_BOT_ATTESTATION` | `attest.py`, `server.py`; `cli/choirbus-lib.sh` | the registrar's signed record of the bot |
@@ -985,7 +985,7 @@ Each component's pull request also updates:
 - **The lab:** the manifests in the lab's infrastructure repository set the old names. They change
   through their own ask to the owner, after 0.103.0 is out, while the
   fallbacks still read the old names.
-- **`.envrc` and configuration examples:** `.env.example`, the examples in
+- **`.envrc` and configuration examples:** the examples in
   `adapters/*.md` (Claude Code, Codex, corral, Cursor, OpenCode, pi),
   `console/server/README.md`, `services/auth/README.md`,
   `services/auth/nats-server.example.conf` and `console/server/Dockerfile`.
