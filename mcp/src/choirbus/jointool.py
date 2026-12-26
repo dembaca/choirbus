@@ -6,7 +6,9 @@ mode (protocol 2026-07-28, MCP SDK 2.x): the harness shows the person a dialog w
 URL; the model never sees it. Round 2 comes with the person's answer: on "accept" (Claude Code's
 "I'm done, continue") the tool waits for the redirect, at most codeflow.WAIT_SEC from round 1, and
 hands the code to the login (`Login.take_code`); on "decline" or "cancel" it closes the listener
-and the device login goes on as the fallback (ADR-040 point 3). A client without URL mode, a
+and the device login goes on as the fallback (ADR-040 point 3). A token the login gets by that
+device login, or from a login another session stored, ends the wait too and closes the listener:
+the outcome is "signed in" whichever way brought it (#1617). A client without URL mode, a
 protocol before 2026-07-28 and a remote session (CLAUDE_CODE_REMOTE) get no dialog: the device
 login is the way there. Every answer to the model names only the outcome, never a URL or a code.
 
@@ -81,22 +83,49 @@ _flows: dict[str, tuple[codeflow.Flow, asyncio.Task[str]]] = {}
 
 async def _sign_in(running: login.Login, flow: codeflow.Flow) -> str:
     try:
-        code = await flow.code(codeflow.WAIT_SEC)
+        code, user = await _redirect_or_token(running, flow)
     except codeflow.Declined as exc:
-        return NOT_SIGNED.format(why=f"Keycloak sent the person back: {exc}")
+        return _unless_signed(running, NOT_SIGNED.format(why=f"Keycloak sent the person back: {exc}"))
     except TimeoutError:
-        return NOT_SIGNED.format(why="no sign-in came back in time")
+        return _unless_signed(running, NOT_SIGNED.format(why="no sign-in came back in time"))
     finally:
         flow.close()
+    if not code:  # the login got its token another way, the device login: the listener is closed
+        log.warning("login: signed in by the device login while the dialog waited")
+        return JOINED.format(user=user)
     try:
         user = await running.take_code(code, flow.redirect, flow.verifier)
     except login.LoginError as exc:
-        return NOT_SIGNED.format(why=str(exc)[:160])
+        return _unless_signed(running, NOT_SIGNED.format(why=str(exc)[:160]))
     except Exception as exc:  # noqa: BLE001 - the store or the network: the kind only, never the text
         log.warning("login: the dialog's sign-in failed (%s)", type(exc).__name__)
-        return NOT_SIGNED.format(why=f"the sign-in was not taken in ({type(exc).__name__})")
+        return _unless_signed(running, NOT_SIGNED.format(why=f"the sign-in was not taken in ({type(exc).__name__})"))
     log.warning("login: signed in through the dialog")
     return JOINED.format(user=user)
+
+
+async def _redirect_or_token(running: login.Login, flow: codeflow.Flow) -> tuple[str, str]:
+    """The redirect's code and '', or '' and the person once the login holds a token by another
+    way first (#1617: the device login shown beside the dialog). Declined or TimeoutError from the
+    redirect as `Flow.code` raises them; a token wins over a redirect that came at the same moment,
+    whose code would only be refused as "already signed in"."""
+    redirect = asyncio.ensure_future(flow.code(codeflow.WAIT_SEC))
+    token = asyncio.ensure_future(running.signed_in())
+    try:
+        await asyncio.wait({redirect, token}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for waiting in (redirect, token):
+            waiting.cancel()  # a no-op on the one that ended
+    if token.done() and not token.cancelled():
+        return "", token.result()
+    return redirect.result(), ""
+
+
+def _unless_signed(running: login.Login, failed: str) -> str:
+    """A sign-in through the dialog that brought no token: JOINED all the same where the login holds
+    one by now, whichever way brought it (#1617), else `failed`."""
+    now = running.state()
+    return JOINED.format(user=now.user) if now.state == "token" else failed
 
 
 def _keep(key: str, running: login.Login, flow: codeflow.Flow) -> None:
