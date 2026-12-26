@@ -393,6 +393,7 @@ _FLAGS = (
     "not_approver",  # RT-6.42 step 9: no fresh approver record, approves nothing
     "unsigned",  # RT-6.52 (#1153): an unsigned answer on a pinned host; unsigned_hint says what to do (RT-6.11 step 11: may be said again after each unsigned 👍)
     "signed",  # RT-6.56: a console answer whose signed approval this host checked against its pinned keys
+    "withdrawn",  # RT-6.11 step 3: the person took their answer back; withdrawn_hint says what that means
     "replayed",  # RT-6.42 step 12: read back after an outage, late
     "for_crown",  # RT-6.6 step 5: the crown holder's to answer or route
     "for_circle",  # RT-6.53 step 6: the first agent of the author's circle answers
@@ -417,6 +418,7 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
                 "ctx", "candidate",  # crown_ctx (RT-6.6 step 16)
                 "home", "channels", "granted",  # home_access (RT-6.10 step 8)
                 "unsigned_hint",  # RT-6.52 (#1153): where a signed answer comes from
+                "withdrawn_hint",  # RT-6.11 step 3: the ask waits again, nothing done on it is undone
                 "signature_waived",  # RT-6.11 step 12: the answer needs no signature, by which level and setting; its words may say no
                 *joined.FIELDS):  # RT-6.6 step 15: a new agent's card (agent_joined)
         if item.get(key):

@@ -19,7 +19,7 @@ from types import MappingProxyType
 from typing import Any
 
 from . import (a2a, askroute, asks, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost,
-               receipt, stats, unread, watermark, refusals)
+               receipt, remind, stats, unread, watermark, refusals)
 from .channel import broadcast
 from .compose import BusClient
 from .events import ChatEvent, EventSource, MembershipEvent, PostEvent, ReactionEvent
@@ -220,6 +220,8 @@ class WebSocketInbox:
     # RT-6.11 step 3: (ask, person) -> that person's last word queued by this process; what
     # reached the agent is in the asks file (asks.last_words). A reaction is told by it.
     _words: dict[tuple[str, str], asks.Word] = field(default_factory=dict, repr=False, init=False)
+    # RT-6.11 step 3: a reaction's key -> when its person took it back (ms): an older copy of it is not told.
+    _taken_back: dict[str, int] = field(default_factory=dict, repr=False, init=False)
     # Epoch s of the newest post seen in the home, for the status line (RT-6.10 step 3); None: none.
     last_home_at: int | None = field(default=None, repr=False, init=False)
     # Post ids queued as a mention or DM (RT-6.12 step 3): an edit of one wakes
@@ -745,6 +747,9 @@ class WebSocketInbox:
                     and post.create_at > time.time() * 1000 - unread.DAY_MS)
 
     async def _on_reaction(self, event: ReactionEvent) -> None:
+        if event.withdrawn:
+            await self._on_withdrawal(event)
+            return
         await self._queue_reaction(event.reaction, event.channel_id, replayed=event.replayed, via=event.via,
                                    answer_seq=event.answer_seq, signed=event.signed)
 
@@ -779,16 +784,97 @@ class WebSocketInbox:
                 channel_id = await self.client.post_channel_id(pid)
             except Exception as exc:  # noqa: BLE001 — unknown: the post stays without one
                 log.info("the channel of a reaction's post %s was not read: %s", pid, exc)
-        post = _made_up({"id": key, "root_id": pid, "channel_id": channel_id, "user_id": user,
-                         "create_at": reaction.create_at, "message": f":{emoji}:"},
-                        id=key, root_id=pid, channel_id=channel_id, user_id=user,
-                        create_at=reaction.create_at, message=f":{emoji}:")
+        post = _reaction_post(reaction, key, channel_id, f":{emoji}:")
         # via: an answer from the operator console (RT-6.11 step 8), the same reaction otherwise
         raw = {"emoji": emoji, "ask": pid} | ({"via": via} if via else {}) | ({"signed": True} if signed else {})
         event = ClassifiedEvent(kind="reaction", post=post, raw=raw, replayed=replayed)
+        await self._put_reaction(event)
+
+    async def _put_reaction(self, event: ClassifiedEvent) -> None:
+        """Gate a reaction or its withdrawal (RT-6.16) and queue it, but for one taken back meanwhile."""
         await self._gate_reaction(event)
+        if self._is_back(event.post.id, event.post.create_at):
+            return
         await self._queue.put(event)
         self._queued()
+
+    def _is_back(self, key: str, at: int) -> bool:
+        """Whether the reaction `key` given at `at` was taken back since (RT-6.11 step 3)."""
+        return at <= self._taken_back.get(key, -1)  # one without a time (0) has no order: told by its key
+
+    async def _on_withdrawal(self, event: ReactionEvent) -> None:
+        """RT-6.11 step 3 (#1660): a person took back their answer to an open ask of the agent. Told when it
+        reached the agent and nothing says the same any more (asks.stands); an answer that still waits in
+        the queue goes with it (_drop_unheard). Never for a remark, nor on the server's own ask for a held
+        request (RT-6.63 step 7), whose answers are the server's."""
+        r, me = event.reaction, self._bot_user_id
+        word = asks.word_of(r.emoji_name, r.create_at)
+        if word is None or not asks.is_open(me, r.post_id) or asks.is_foreign(me, r.post_id):
+            return
+        key = asks.seen_key(r.post_id, r.user_id, r.emoji_name)
+        self._taken_back[key] = max(word.at, self._taken_back.get(key, 0))
+        others = await self._other_reactions(r)
+        last = self._last_word((r.post_id, r.user_id))
+        if asks.stands(last, word, others) or self._drop_unheard(r, word):
+            return
+        taken = asks.Word(asks.WITHDRAWN, word.at)
+        self._words[(r.post_id, r.user_id)] = asks.after(last, taken)
+        post = _reaction_post(r, f"{key}!{word.at}", event.channel_id, f"took back :{r.emoji_name}:")
+        await self._put_reaction(ClassifiedEvent(
+            kind="reaction", post=post, replayed=event.replayed,
+            raw={"emoji": r.emoji_name, "ask": r.post_id, "withdrawn": True}))
+
+    async def _other_reactions(self, r: Reaction) -> list[Reaction]:
+        """The reactions with another emoji the reads show of `r`'s person on its ask; none when they
+        cannot be read: then the withdrawal is told."""
+        try:
+            found = await self.client.reactions(r.post_id)
+        except Exception as exc:  # noqa: BLE001 — unsure: the approval is gone
+            log.info("the reactions on ask %s were not read: %s", r.post_id, exc)
+            return []
+        return [x for x in found if x.user_id == r.user_id and x.emoji_name != r.emoji_name]
+
+    def _drop_unheard(self, r: Reaction, word: asks.Word) -> bool:
+        """RT-6.11 step 3: the person's answer `word` that only waits in the queue goes, as if never given: its
+        keys and the memory of it too, so the same one given again is told, and the reminders the chat's
+        reaction stopped go on. False, and nothing goes, when what the person said before would then
+        approve again, or the answer reached the agent (asks.may_go_unheard)."""
+        who, queue = (r.post_id, r.user_id), self._queue._queue  # type: ignore[attr-defined]  # see waits()
+        mine = [e for e in queue if _says(e, who, word.answer)]
+        before = self._said_without(who, mine)
+        if not asks.may_go_unheard(self._bot_user_id, r.post_id, before, word):
+            return False
+        for e in mine:
+            queue.remove(e)
+            self._seen_ids.discard(e.post.id)
+        self._seen_ids.discard(asks.seen_key(*who, r.emoji_name))
+        self._words.pop(who, None)
+        if before is not None:
+            self._words[who] = before
+        remind.resume(self._bot_user_id, r.post_id)
+        return True
+
+    def _said_without(self, who: tuple[str, str], gone: list[ClassifiedEvent]) -> asks.Word | None:
+        """The (ask, person)'s last word had the queued events `gone` never been: what reached the agent,
+        then what is on its way or waits."""
+        ids, last = {id(e) for e in gone}, asks.last_words(self._bot_user_id).get(who)
+        left = [e for e in [*self._in_hand(), *self._queue._queue] if id(e) not in ids]  # type: ignore[attr-defined]
+        for word in (_event_word(e) for e in left if _who(e) == who):
+            last = last if word is None else asks.after(last, word)
+        return last
+
+    def _in_hand(self) -> list[ClassifiedEvent]:
+        """The events on their way to the agent: taken by the pusher (`_out`), or by a wait_for_events
+        whose read has one but did not go on yet."""
+        got = self._getter
+        if got is None or not got.done() or got.cancelled():
+            return [*self._out]
+        return [*self._out, got.result()]  # Queue.get raises nothing but its cancel
+
+    def _last_word(self, who: tuple[str, str]) -> asks.Word | None:
+        """The (ask, person)'s last word: the one this process queued or, when later, the one that reached
+        the agent (the asks file)."""
+        return _later(self._words.get(who), asks.last_words(self._bot_user_id).get(who))
 
     def _reaction_news(self, reaction: Reaction, key: str, via: str, signed: bool) -> bool:
         """Whether a reaction to an open ask is told (RT-6.11 step 3, asks.is_news): by its
@@ -800,7 +886,9 @@ class WebSocketInbox:
         the reader has the answer): it gets the answer's `via` and signature there."""
         who = (reaction.post_id, reaction.user_id)
         word = asks.word_of(reaction.emoji_name, reaction.create_at, signed, bool(via))
-        last = _later(self._words.get(who), asks.last_words(self._bot_user_id).get(who))
+        if self._is_back(key, reaction.create_at):
+            return False
+        last = self._last_word(who)
         if via and word is not None and self._mark_console(key, reaction, via, signed):
             self._words[who] = asks.after(last, word)  # of one time: the answer's, with its signature
             return False
@@ -825,10 +913,9 @@ class WebSocketInbox:
     def _handed_reaction(self, event: ClassifiedEvent) -> None:
         """A reaction reached the agent (RT-6.11 step 3): its key is SEEN and its word is the
         person's last one on that ask (asks.handed)."""
-        post, raw = event.post, event.raw or {}
-        word = asks.word_of(str(raw.get("emoji") or ""), post.create_at, raw.get("signed") is True,
-                            bool(raw.get("via")))
-        asks.handed(self._bot_user_id, post.id, post.root_id, post.user_id, word)
+        post = event.post
+        key = "" if (event.raw or {}).get("withdrawn") else post.id
+        asks.handed(self._bot_user_id, key, post.root_id, post.user_id, _event_word(event))
 
     async def _gate_reaction(self, event: ClassifiedEvent) -> None:
         """RT-6.16 step 7: with trusted humans configured, a reaction by anyone
@@ -1213,9 +1300,15 @@ class WebSocketInbox:
 
     def nack(self, events: list[ClassifiedEvent]) -> None:
         """Taken events that did not go out: back to the front of the queue, still
-        unhandled, for the next connection's pusher or wait_for_events."""
+        unhandled, for the next connection's pusher or wait_for_events; but for an answer whose
+        withdrawal the agent has heard meanwhile (RT-6.11 step 3)."""
         self._release(events)
-        self._put_front(events)
+        self._put_front([e for e in events if not self._overtaken(e)])
+
+    def _overtaken(self, event: ClassifiedEvent) -> bool:
+        """A person's reaction older than their withdrawal that reached the agent: it never comes after it."""
+        last = asks.last_words(self._bot_user_id).get(_who(event)) if event.kind == "reaction" else None
+        return last is not None and last.answer == asks.WITHDRAWN and event.post.create_at < last.at
 
     def _put_front(self, events: list[ClassifiedEvent]) -> None:
         for e in events:
@@ -1272,6 +1365,8 @@ class WebSocketInbox:
         finally:
             if not getter.done():
                 getter.cancel()
+            if self._getter is getter:  # what it got is this call's from here on
+                self._getter = None
         if getter.cancelled() or not getter.done():
             # Timed out, or superseded by a newer call. (A getter that finished
             # as the timeout ran out is used: the event is not dropped.)
@@ -1330,6 +1425,32 @@ def _later(a: asks.Word | None, b: asks.Word | None) -> asks.Word | None:
     if a is None or b is None:
         return a or b
     return a if a.at >= b.at else b
+
+
+def _reaction_post(r: Reaction, id: str, channel_id: str, message: str) -> Post:
+    """The made-up post of a reaction, or of its withdrawal, under its ask (RT-6.11 step 3)."""
+    raw = {"id": id, "root_id": r.post_id, "channel_id": channel_id, "user_id": r.user_id,
+           "create_at": r.create_at, "message": message}
+    return _made_up(raw, **raw)  # type: ignore[arg-type]
+
+
+def _who(event: ClassifiedEvent) -> tuple[str, str]:
+    """The ask and the person of a queued reaction."""
+    return event.post.root_id, event.post.user_id
+
+
+def _event_word(event: ClassifiedEvent) -> asks.Word | None:
+    """What a queued reaction says (asks.word_of), WITHDRAWN for one taken back; None for a remark or a post."""
+    raw, at = event.raw or {}, event.post.create_at
+    if raw.get("withdrawn"):
+        return asks.Word(asks.WITHDRAWN, at)
+    return asks.word_of(str(raw.get("emoji") or ""), at, raw.get("signed") is True, bool(raw.get("via")))
+
+
+def _says(event: ClassifiedEvent, who: tuple[str, str], answer: str) -> bool:
+    """Whether a queued event is the chat reaction of that ask and person that gives that answer."""
+    word = _event_word(event) if event.kind == "reaction" and _who(event) == who else None
+    return word is not None and word.answer == answer and not word.via
 
 
 def _same_reaction(event: ClassifiedEvent, r: Reaction) -> bool:

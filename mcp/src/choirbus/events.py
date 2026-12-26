@@ -44,6 +44,8 @@ class ReactionEvent:
     # RT-6.56: a console answer whose signed approval this server checked against the pinned keys
     # (approvals.verify). Set only by the port's own check, never read from a message.
     signed: bool = False
+    # RT-6.11 step 3: a person took this reaction off again; create_at is when. No answer.
+    withdrawn: bool = False
 
 
 @dataclass(frozen=True)

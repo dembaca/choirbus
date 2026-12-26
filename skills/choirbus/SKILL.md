@@ -184,9 +184,9 @@ from a trusted human approves exactly what that ask names, like a written
 `not_approver` one (RT-6.42) approves nothing; resolve it and ask again, unless it is also `unsigned`
 (a host that pins keys wants a signed answer for an `effect` or `host` ask: marked `signed`, RT-6.56):
 then keep the ask open and tell the person what its `unsigned_hint` says; after each unsigned 👍 you may say it again (RT-6.11 step 11). One marked
-`signature_waived` needs no signature (step 12): never call it signed; a reply decides by its words. An answer from the
-operator console is the same reaction with `via: console`, judged alike. A reaction on any other post
-approves nothing, and `null` (any other emoji) is a remark, never a decision.
+`signature_waived` needs no signature (step 12): never call it signed; a reply decides by its words. One marked
+`withdrawn`: taken back, the ask waits again. A console answer is the same reaction with `via: console`. A reaction on any other post
+approves nothing; `null` (any other emoji) is a remark.
 Once the ask is settled, call `resolve_ask(post_id, note)`.
 An item marked `replayed` was written during an outage: read its thread and
 check it is still wanted before acting (RT-6.42).

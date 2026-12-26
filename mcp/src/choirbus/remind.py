@@ -194,10 +194,20 @@ def _lock(uid: str) -> int | None:
 def hold(uid: str) -> None:
     """No reminder for the asks open now (RT-6.10 step 8: their home went away), also once it is
     back: the agent is told of them instead."""
+    _restop(uid, lambda stop: stop | {pid for pid, *_ in asks.waiting(uid)})
+
+
+def resume(uid: str, post_id: str) -> None:
+    """The answer that stopped the reminders for that ask was taken back (RT-6.11 step 3): they go on."""
+    _restop(uid, lambda stop: stop - {post_id})
+
+
+def _restop(uid: str, change: Callable[[set[str]], set[str]]) -> None:
+    """The asks without reminders, changed."""
     lock = _lock(uid)
     try:
         sent, stop = _read(uid)
-        _write(uid, sent, stop | {pid for pid, *_ in asks.waiting(uid)})
+        _write(uid, sent, change(stop))
     finally:
         if lock is not None:
             os.close(lock)
