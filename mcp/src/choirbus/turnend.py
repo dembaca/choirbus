@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
-from . import a2a, config, files
+from . import a2a, config, files, unread
 from .model import Mark
 
 # Drain rounds per turn before a counter wait_for_events cannot clear counts
@@ -161,7 +161,10 @@ def _coordinator_of(coordinator: bool, plain: Callable[[Mapping[str, Any]], bool
 def _called(p: Mapping[str, Any], username: str, coord: bool) -> bool:
     """The post names the agent, or (RT-6.6 step 15) is a new agent's fyi HELLO with an open task,
     which wakes the holder as the push does."""
-    return named(p, username) or (coord and bool(p.get("joined_open")))
+    message = str(p.get("message") or "")
+    # As the push reads it: a marked name alone calls nobody; a broadcast or a post for all does.
+    marked = unread.marked_name_alone(message, "", username) and not (p.get("to") == "all" or unread.everyone(message))
+    return (not marked and named(p, username)) or (coord and bool(p.get("joined_open")))
 
 
 def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]], *,
@@ -238,6 +241,13 @@ def wake_crown_ctx() -> dict[str, Any]:
             "text": "Bus: your context is high, your server names whom to hand the crown to. "
                     "Collect it with wait_for_events(timeout_sec=1), then follow coordinator.md "
                     "(a handover), and finish your turn."}
+
+
+def wake_back() -> dict[str, Any]:
+    """`/choirbus:join` signed the session on again (RT-6.59 step 4)."""
+    return {"wake": True, "reason": "session_back", "count": 1,
+            "text": "Bus: this session is back on the bus. Collect the note with "
+                    "wait_for_events(timeout_sec=1); it needs no answer. Then finish your turn."}
 
 
 def wake_reactions(count: int) -> dict[str, Any]:

@@ -107,6 +107,13 @@ class RecKey:
 
 
 @dataclass(frozen=True)
+class Change:
+    """One report of `bus_info`'s `changes` (RT-6.55 step 11); `cred` is the key it says counts, "" for any other."""
+    text: str
+    cred: str = ""
+
+
+@dataclass(frozen=True)
 class Record:
     anchor: str
     rp: str
@@ -179,7 +186,7 @@ def _no_owner() -> str:
 
 _owner: Callable[[], str] = _no_owner     # this session's owner anchor, from its attestation record
 _login: Callable[[], str] = _no_owner     # the username of this host's own Keycloak login (#1397)
-_changes: list[str] = []                  # what `bus_info` reports of the last changes
+_changes: list[Change] = []               # what `bus_info` reports of the last changes
 _resolved: tuple[tuple[Any, ...], trust.State, dict[str, Any]] | None = None
 _shown: dict[str, Any] = {}  # what `info` shows of the last resolution, cached or not
 _mem_only: dict[tuple[str, str], dict[str, Any]] = {}  # (memory, anchor) -> an entry not written, for this run
@@ -300,10 +307,20 @@ def _held(owner: str) -> tuple[Record | None, bool]:
         return rec, rec is None and _was_dropped(owner)
 
 
-def _note(text: str) -> None:
+def _note(now: int, *said: Change) -> None:
+    """Keeps reports for `bus_info`, each with its time (UTC)."""
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
     with _lock:
-        _changes.append(text)
+        _changes.extend(Change(f"{at} {c.text}", c.cred) for c in said)
         del _changes[:-CHANGES_KEPT]
+
+
+def _forget_gone(owners: Mapping[str, Mapping[str, Any]]) -> None:
+    """Drops the reports that a key counts once the memory lists it no more, whichever process took the
+    removal in (RT-6.55 step 11, #1674). By credential id, never by label; display only."""
+    listed = {k["credential_id"] for entry in owners.values() for k in entry["keys"]}
+    with _lock:
+        _changes[:] = [c for c in _changes if not c.cred or c.cred in listed]
 
 
 # --- the memory --------------------------------------------------------------------------------
@@ -383,22 +400,22 @@ def _drop(entry: dict[str, Any], cred: str, removed: dict[str, int], at: int) ->
     removed[cred] = max(removed.get(cred, 0), at)
 
 
-def merge(entry: Mapping[str, Any], rec: Record, now: int) -> tuple[dict[str, Any], list[str]]:
+def merge(entry: Mapping[str, Any], rec: Record, now: int) -> tuple[dict[str, Any], list[Change]]:
     """The memory's entry with a newer record taken in, and what to report. Pure: a record that is
     not newer than `newest_iat`, or names another relying party or origin, changes nothing."""
     out = copy.deepcopy(dict(entry))
     if (rec.rp, rec.origin) != (out["rp_id"], out["origin"]) or (rec.iat, rec.seq) <= (out["newest_iat"], out["newest_seq"]):
         return out, []
-    said: list[str] = []
+    said: list[Change] = []
     removed = {r["credential_id"]: r["at"] for r in out["removed"]}
     listed = {k.cred: k for k in rec.keys}
     for cred, at in rec.removed.items():
         if any(k["credential_id"] == cred for k in out["keys"]):
-            said.append(f"removed on the server: {cred[:8]}")
+            said.append(Change(f"removed on the server: {cred[:8]}"))
         _drop(out, cred, removed, at)
     for k in list(out["keys"]):
         if k["credential_id"] not in listed:
-            said.append(f"dropped by the server: {k['label']} ({k['credential_id'][:8]})")
+            said.append(Change(f"dropped by the server: {k['label']} ({k['credential_id'][:8]})"))
             _drop(out, k["credential_id"], removed, rec.iat)
     have = {k["credential_id"]: k for k in out["keys"]}
     for k in rec.keys:
@@ -410,19 +427,20 @@ def merge(entry: Mapping[str, Any], rec: Record, now: int) -> tuple[dict[str, An
 
 
 def _take(out: dict[str, Any], have: dict[str, dict[str, Any]], removed: dict[str, int], rec: Record,
-          k: RecKey, now: int) -> list[str]:
+          k: RecKey, now: int) -> list[Change]:
     if k.cred in rec.removed:
         return []
     if k.cred in have:
         mem = have[k.cred]
         if (mem["public_key"], mem["alg"]) != (k.pub, k.alg):
-            return [f"a key changed under its credential id: {k.label} ({k.cred[:8]}) counts nothing new"]
+            return [Change(f"a key changed under its credential id: {k.label} ({k.cred[:8]}) counts nothing new")]
         mem["label"] = k.label
         return []
     key = _mem_key(k, now)
     if k.cred in removed or k.cred in out["retired"]:  # the server lists a removed id again: following only, never approvals
         out["keys"].append(key)
-        return [f"listed again after its removal: {k.label} ({k.cred[:8]}): counts for following, never for approvals"]
+        return [Change(f"listed again after its removal: {k.label} ({k.cred[:8]}): counts for following, "
+                       "never for approvals", k.cred)]
     waits = ""
     if crowded(out, now):
         waits = ", the memory's lists of removed keys are full: no approvals for new keys until they have room"
@@ -431,7 +449,7 @@ def _take(out: dict[str, Any], have: dict[str, dict[str, Any]], removed: dict[st
     else:
         waits = ", waiting for a signed key-added before it counts for approvals"
     out["keys"].append(key)
-    return [f"new on the server: {k.label} ({k.cred[:8]}): counts for following{waits}"]
+    return [Change(f"new on the server: {k.label} ({k.cred[:8]}): counts for following{waits}", k.cred)]
 
 
 # --- the memory file ---------------------------------------------------------------------------
@@ -507,6 +525,10 @@ class LockError(OSError):
     """The memory's lock cannot be taken: nothing counts meanwhile (fail closed)."""
 
 
+class LockHeld(LockError):
+    """Another process holds it: a doubt that passes (`trust.State.unread`)."""
+
+
 @contextlib.contextmanager
 def _file_lock(name: str = ENTRY) -> Iterator[None]:
     """An exclusive lock for the memory's read-change-write, so that two servers of one user never
@@ -524,7 +546,7 @@ def _file_lock(name: str = ENTRY) -> Iterator[None]:
                 break
             except BlockingIOError:
                 if time.monotonic() >= end:
-                    raise LockError("the lock of the memory of the owner's keys is held by another process") from None
+                    raise LockHeld("the lock of the memory of the owner's keys is held by another process") from None
                 time.sleep(0.05)
     except LockError:
         os.close(fd)
@@ -558,7 +580,8 @@ def from_memory(owner: str, rec: Record | None, now: int) -> tuple[trust.State |
         with _file_lock(name):
             return _locked_memory(name, owner, rec, now, info)
     except LockError as exc:
-        return _closed(f"{exc}: nothing counts"), {**info, "problem": str(exc), "transient": True}
+        return (_closed(f"{exc}: nothing counts", unread=isinstance(exc, LockHeld)),
+                {**info, "problem": str(exc), "transient": True})
 
 
 def _locked_memory(name: str, owner: str, rec: Record | None, now: int,
@@ -574,10 +597,10 @@ def _locked_memory(name: str, owner: str, rec: Record | None, now: int,
             return early
     if merges and _news_for(rec, entry):
         entry, said = merge(entry, rec, now)
-        for line in said:
-            _note(line)
+        _note(now, *said)
         owners[owner] = entry
-        _persist(name, owners, owner)
+        _persist(name, owners, owner, now)
+    _forget_gone(owners)
     return _counting(name, owner, entry, rec, now, info)
 
 
@@ -605,13 +628,14 @@ def _start(name: str, owners: dict[str, dict[str, Any]], owner: str, rec: Record
     taken = ownertakeover.take(name, owner, rec)
     if taken.why is not None:
         why = taken.why
-        return {}, False, (_closed(why), {**info, "problem": why, **({"transient": True} if taken.again else {})})
+        return {}, False, (_closed(why, unread=taken.held),
+                           {**info, "problem": why, **({"transient": True} if taken.again else {})})
     if taken.entry is not None:
         if len(owners) >= MAX_ANCHORS:
             return {}, False, _full(name, info)
         owners[owner] = taken.entry
-        _note(taken.said)
-        _persist(name, owners, owner)
+        _note(now, Change(taken.said))
+        _persist(name, owners, owner, now)
         return taken.entry, True, None
     if rec is None:
         return {}, False, ((None, info) if not owners else (None, {**info, "elsewhere": len(owners)}))
@@ -622,9 +646,9 @@ def _start(name: str, owners: dict[str, dict[str, Any]], owner: str, rec: Record
         return {}, False, _full(name, info)
     entry = first_use(rec, now)
     beside = f"; {len(owners)} other owner(s) remembered here stay as they are" if owners else ""
-    _note(f"first use: the owner's {len(entry['keys'])} key(s) from the server's list are remembered{beside}")
+    _note(now, Change(f"first use: the owner's {len(entry['keys'])} key(s) from the server's list are remembered{beside}"))
     owners[owner] = entry
-    _persist(name, owners, owner)
+    _persist(name, owners, owner, now)
     return entry, False, None
 
 
@@ -642,13 +666,13 @@ def memory_files() -> list[str]:
     return sorted(filter(is_memory, names))
 
 
-def _persist(name: str, owners: dict[str, dict[str, Any]], owner: str) -> None:
+def _persist(name: str, owners: dict[str, dict[str, Any]], owner: str, now: int) -> None:
     try:
         save_memory(owners, name=name)
         _mem_only.pop((name, owner), None)
     except (keystore.KeyStoreError, OSError, SignedObjectError) as exc:
         _mem_only[(name, owner)] = owners[owner]
-        _note(f"the memory could not be written ({exc}): kept for this run only")
+        _note(now, Change(f"the memory could not be written ({exc}): kept for this run only"))
 
 
 def _with_warning(shown: dict[str, Any], entry: Mapping[str, Any], now: int, name: str = ENTRY) -> dict[str, Any]:
@@ -805,7 +829,7 @@ def info(now: float | None = None) -> dict[str, Any]:
         shown = dict(_shown)
         owner = _owner()
         rec = _records.get(owner) if owner else None
-        out = {**shown, **({"changes": list(_changes)} if _changes else {})}
+        out = {**shown, **({"changes": [c.text for c in _changes]} if _changes else {})}
     if rec is not None:
         out["record_age_sec"] = max(0, at - rec.iat)
         if at - rec.iat > STALE_SEC:

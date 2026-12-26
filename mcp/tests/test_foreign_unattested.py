@@ -20,7 +20,7 @@ from test_natsbus import FakeLogin, FakeMsg, _presence_reply, _reply, _settings,
 from test_ownerkeys import _entry, _rec, make_host
 from test_pinning import DAY, OWN, _times
 
-from choirbus import (asks, compose, follow, foreignask, foreigngate, foreignhold, foreignrecord, foreignterm, foreignview,
+from choirbus import (asks, compose, follow, foreigngate, foreignhold, foreignrecord, foreignterm, foreignview, gate,
                       nats_port, ownerkeys, ownerpin, trust)
 from choirbus.natsbus import DM_SINCE, Message, NatsBus, encode, encode_presence
 from choirbus.nats_port import NatsEvents, NatsPort
@@ -480,7 +480,7 @@ async def test_the_read_paths_hide_a_request_while_the_key_list_is_not_read(
     p, _raw_ = await _with_keys(start, now, ())
     post = SimpleNamespace(id="n1:home:9", user_id=STRANGER, from_webhook=False, message=f"@{p.me} {TEXT}", files=[],
                            root_id="", create_at=int(now * 1000), type="", props={}, channel_id=WORK, intent="")
-    assert await foreignask.gate_on(p.inbox.client)
+    assert await gate.active(p.inbox.client)
     assert (await foreignview._in_force(p.inbox.client)).wait
     assert await foreigngate._stranger(p.inbox.client, post)
     ownerkeys.offer(_keys()[1], ME, 99)

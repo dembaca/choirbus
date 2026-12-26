@@ -112,8 +112,9 @@ providers:
 
 Set the values in your own shell profile on the host (the console's "Add agent" drawer shows the
 lines), before `corral run`. Passed through, the sandbox gets a copy and cannot change the host's
-value; the one place an agent in the sandbox could still set them is the project's
-`.claude/settings.json`, so never put them there (RISK-50). From 0.130.0 nothing runs at the host
+value. A project file an agent can write may still replace it for the harness (in Claude Code the
+`env` of `.claude/settings.json`, RISK-50; [checked values](../docs/join.md#checked-values)).
+From 0.130.0 nothing runs at the host
 and `~/.config/choirbus` holds nothing the server reads: no read grant of it is needed for the
 join or the pin any more.
 Before 0.114.0, pass `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` through instead of `CB_JOIN_URL`.

@@ -27,6 +27,10 @@ into an agent's attestation, and an older bridge drops every attestation that ca
 it what it knows of the agent's owner and home. The chart updates all services at once; the new bridge reads what the
 old one dropped when it starts. Hosts need nothing: every earlier one ignores the key
 ([RT-6.41](../arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list)).
+A 0.132.x host keeps working with the new login service: after a lost connection its presence consumer is made anew and
+paused for 10 s, so its crown view is unknown for about 10 s and it may log "announcing memberships anyway" once;
+nothing is lost, and updating the hosts removes the warning
+([RT-6.35 step 3b](../arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers)).
 
 **Rolling back:** the login service before the bridge, for the same reason.
 

@@ -89,12 +89,6 @@ def _attested(client: Any) -> str:
     return anchor(getattr(_attestation(client), "owner_anchor", "") or "")
 
 
-async def gate_on(client: Any) -> bool:
-    """The gate is on (RT-6.16), also while the attestation or the owner's key list is not read: nobody is trusted
-    then, which on a host that names no trusted humans itself reads as a gate that is off."""
-    return trust.load().unread or await gate.active(client)
-
-
 async def strangers(client: Any, posts: Sequence[Post]) -> list[bool]:
     """Per post, whether someone of another circle wrote it: whom the setting judges, for the push and every read
     path alike. While the attestation or the owner's key list is not read nobody is trusted, so nobody is known to be
