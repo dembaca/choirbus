@@ -27,12 +27,12 @@ def _record(fake: FakeNats, name: str, alias: str = READABLE) -> None:
     fake.attestations[name] = natsbus.Attestation("a", "alice", (), False, fake.server_now + 600, alias=alias)
 
 
-def _gone(fake: FakeNats, name: str, *, status: str = "bye", age: float = 3600.0, alias: str = READABLE) -> None:
+def _gone(fake: FakeNats, name: str, *, status: str = "bye", age: float = 3600.0) -> None:
     """A session that left: its presence (kept), its DM lane and its readable name."""
     fake.presence[name] = status
     fake.seen_at[name] = fake.server_now - age
     fake.dm_lane.add(name)
-    _record(fake, name, alias)
+    _record(fake, name)
 
 
 async def _post(port: NatsPort, monkeypatch: pytest.MonkeyPatch, to: str) -> dict[str, Any]:
