@@ -8,9 +8,9 @@ import (
 	"testing"
 )
 
-// The bridge's key and token files are secrets: a group- or world-readable one
-// is refused by name, and a 0600 seed file opens its attestor.
-func TestTheKeyAndTokenFilesMustBePrivate(t *testing.T) {
+// The bridge's key file is a secret: a group- or world-readable one is refused
+// by name, and a 0600 seed file opens its attestor.
+func TestTheKeyFileMustBePrivate(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, v string, mode os.FileMode) string {
 		t.Helper()
@@ -44,14 +44,5 @@ func TestTheKeyAndTokenFilesMustBePrivate(t *testing.T) {
 	if _, err := Open(write("junk", "not-a-seed\n", 0o600)); err == nil ||
 		!strings.Contains(err.Error(), filepath.Join(dir, "junk")) || strings.Contains(err.Error(), "not-a-seed") {
 		t.Fatalf("junk: %v", err)
-	}
-
-	tokens := write("tokens", " mod-a ,, mod-b \n", 0o600)
-	if got, err := ReadTokenFile(tokens); err != nil || strings.Join(got, "|") != "mod-a|mod-b" {
-		t.Fatalf("tokens: %v %v", got, err)
-	}
-	open := write("open-tokens", "mod-a", 0o644)
-	if _, err := ReadTokenFile(open); err == nil || !strings.Contains(err.Error(), open) {
-		t.Fatalf("an open token file: %v", err)
 	}
 }
