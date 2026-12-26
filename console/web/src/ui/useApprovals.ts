@@ -5,6 +5,7 @@ import type { ApprovalLevel } from "../trust/signedobj"
 import { approvalHomes, sendAgain, signApprovals, targetsOf, type SignResult } from "./approvalsSign"
 import { boxState, holding, newerElsewhere, NO_PICKS, pairHome, statedNumber, type Picks, type Setting } from "./approvalsState"
 import { followSignerOf } from "./TrustFollow"
+import { useWaiting, type Waiting } from "./rateWait"
 import { failureText, loadKey } from "./TrustParts"
 import { loginOld, thenFresh } from "./freshLogin"
 
@@ -28,7 +29,7 @@ type Wanted = "picked" | "off" | "renew" | "again"
  * signed before and leaves a pick that is not signed yet. */
 export const settlesPick = (wanted: Wanted): boolean => wanted !== "again"
 
-type Signing = ApprovalsIn & { view: KeysView | null; draft: Setting }
+type Signing = ApprovalsIn & { view: KeysView | null; draft: Setting; waiting?: Waiting }
 
 const nowSec = (): number => Math.floor(Date.now() / 1000)
 
@@ -59,7 +60,7 @@ function signNew(props: Signing, setting: Setting, last: SavedApprovals | null):
   return signApprovals({
     api: props.api, anchor: props.me.anchor ?? "", signerKey: signer.key, rp: signer.rp, now: nowSec(), last,
     level: setting.def, homes: Object.entries(setting.homes).map(([home, level]) => ({ home, level })),
-    targets: targets(props), stated: statedNumber(props.mine, nowSec()),
+    targets: targets(props), stated: statedNumber(props.mine, nowSec()), waiting: props.waiting,
   })
 }
 
@@ -76,7 +77,9 @@ function start(props: Signing, wanted: Wanted, last: SavedApprovals | null): Pro
   if (wanted === "picked" || wanted === "off") return signNew(props, props.draft, last)
   if (newerElsewhere(last, props.mine)) return null // neither an old setting nor an old record goes out again
   if (wanted === "again" && resendable(last)) {
-    return sendAgain({ api: props.api, anchor: props.me.anchor ?? "", last, now: nowSec(), targets: targets(props) })
+    return sendAgain({
+      api: props.api, anchor: props.me.anchor ?? "", last, now: nowSec(), targets: targets(props), waiting: props.waiting,
+    })
   }
   const setting = known(last, props.mine)
   return setting === null ? null : signNew(props, setting, last) // null: nothing left to renew
@@ -103,6 +106,7 @@ function begin(props: Signing, wanted: Wanted, { run, done, setSaved, setNote }:
 function useSigning(setSaved: (s: SavedApprovals | null) => void, done: () => void) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
+  const waiting = useWaiting(setNote)
 
   const run = async (job: Promise<SignResult>, settled: () => void): Promise<boolean> => {
     setBusy(true)
@@ -121,7 +125,7 @@ function useSigning(setSaved: (s: SavedApprovals | null) => void, done: () => vo
   const sign = (props: Signing, wanted: Wanted): Promise<boolean> => {
     if (busy) return Promise.resolve(false)
     if (loginOld(props.me)) return thenFresh(props, { setBusy, setNote }, (me) => sign({ ...props, me }, wanted))
-    return begin(props, wanted, { run, done, setSaved, setNote })
+    return begin({ ...props, waiting: waiting(props.me) }, wanted, { run, done, setSaved, setNote })
   }
   return { busy, note, sign, clear: () => { setNote(null) } }
 }

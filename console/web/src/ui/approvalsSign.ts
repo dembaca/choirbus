@@ -1,7 +1,8 @@
 import { TrustRefused, type ConsoleApi, type HomesAnswer, type MyAgent } from "../api/types"
-import { APPROVALS_TERM, lacking, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
+import { APPROVALS_TERM, lacking, loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { chatApprovalsEnvelope } from "../trust/build"
 import { LIFE } from "../trust/signedobj"
+import { pause, RATE_TRIES, type Waiting } from "./rateWait"
 import { failureText, sender } from "./TrustParts"
 
 /** Where one record goes (point 10: once per home of the person's agents). `required`: an agent of theirs
@@ -33,35 +34,75 @@ async function refusalOf(send: ReturnType<typeof sender>, home: string, raw: Uin
 }
 
 /** What a sent record keeps of its delivery: `chat-approvals` and `foreign-requests` alike. */
-export interface Delivery { envelope: string; until: number; took: string[]; failed: string[]; old: Record<string, number> }
+export interface Delivery { envelope: string; iat: number; until: number; exp: number; took: string[]; failed: string[]; old: Record<string, number> }
 
 export interface Sent<R> { saved: R | null; problem: string | null; login: string | null }
 
-/** Sends `record` to `homes` and notes, home by home, who has it and who does not. A refusal from a home
- * without an agent of theirs is no failure; such a home stays listed only while it runs an earlier record. An
- * old login ends the round: every home not reached yet lacks the record too. */
-async function deliver<R extends Delivery>(api: ConsoleApi, record: R, homes: string[], required: string[]) {
+/** One home's send, waiting at the console's own limit (429 `rate`) and only there. `left`: the round ends with
+ * nothing more sent or kept, because the page was left or another record replaced the kept one meanwhile. */
+async function sendWaiting(send: () => ReturnType<typeof refusalOf>, waiting: Waiting | undefined, exp: number,
+  checkpoint: () => () => boolean) {
+  let no = await send()
+  for (let tries = 0; waiting && no?.state === "rate" && tries < RATE_TRIES; tries++) {
+    const replaced = checkpoint() // kept before the wait: a tab closed during it loses nothing
+    const again = await pause(waiting, exp)
+    if (waiting.left.aborted || replaced()) return { no, left: true }
+    if (!again) break
+    no = await send()
+  }
+  return { no, left: false }
+}
+
+/** How a round waits at the limit, and how it keeps what it has before it does. */
+interface Patience<R> { waiting: Waiting; keep: (r: R) => void; latest: () => Delivery | null }
+
+/** Who has the record and who does not, as a round goes. */
+interface Tally { took: Set<string>; failed: Set<string>; old: Record<string, number>; why: string | null; login: string | null }
+
+/** Notes one home's answer. True: the round ends here, at an old login or a limit not waited out. A refusal from a
+ * home without an agent of theirs is no failure; such a home stays listed only while it runs an earlier record. */
+function count(t: Tally, home: string, no: Awaited<ReturnType<typeof refusalOf>>, required: string[]): boolean {
+  if (no === null) {
+    t.took.add(home)
+    delete t.old[home]
+  }
+  const passedOver = no?.state === "refused" && !required.includes(home)
+  if (no === null || passedOver) { t.failed.delete(home); return false }
+  t.failed.add(home)
+  t.why = no.why
+  if (no.state === "login_stale") t.login = no.login
+  return no.state === "login_stale" || no.state === "rate"
+}
+
+/** Another signature took this record's place in the browser's storage. None kept is no replacement (a browser
+ * that refuses storage), nor is an older one (a write that failed left it there). */
+const replaces = (kept: Delivery | null, record: Delivery): boolean =>
+  kept !== null && kept.envelope !== record.envelope && kept.iat >= record.iat
+
+/** Sends `record` to `homes` and notes, home by home, who has it and who does not. Where the round ends early, every
+ * home not reached yet lacks the record too. null: the round was left, and what it kept before its wait stands. */
+async function deliver<R extends Delivery>(api: ConsoleApi, record: R, to: { homes: string[]; required: string[] },
+  patience?: Patience<R>) {
   const send = sender(api)
   const raw = new TextEncoder().encode(record.envelope)
-  const took = new Set(record.took), failed = new Set(record.failed), old = { ...record.old }
-  let why: string | null = null, login: string | null = null
-  for (const [i, home] of homes.entries()) {
-    const no = await refusalOf(send, home, raw)
-    if (no === null) {
-      took.add(home)
-      delete old[home]
-    }
-    const passedOver = no?.state === "refused" && !required.includes(home)
-    if (no === null || passedOver) { failed.delete(home); continue }
-    failed.add(home)
-    why = no.why
-    if (no.state === "login_stale") {
-      login = no.login
-      addMissed(failed, homes.slice(i + 1), took)
+  const t: Tally = { took: new Set(record.took), failed: new Set(record.failed), old: { ...record.old }, why: null, login: null }
+  const kept = (failed = t.failed): R => ({ ...record, took: [...t.took], failed: [...failed], old: t.old })
+  const checkpoint = (rest: string[]) => (): (() => boolean) => {
+    const sofar = new Set(t.failed)
+    addMissed(sofar, rest, t.took)
+    patience?.keep(kept(sofar))
+    return () => replaces(patience?.latest() ?? null, record)
+  }
+  for (const [i, home] of to.homes.entries()) {
+    const { no, left } = await sendWaiting(
+      () => refusalOf(send, home, raw), patience?.waiting, record.exp, checkpoint(to.homes.slice(i)))
+    if (left) return null
+    if (count(t, home, no, to.required)) {
+      addMissed(t.failed, to.homes.slice(i + 1), t.took)
       break
     }
   }
-  return { record: { ...record, took: [...took], failed: [...failed], old }, problem: why, login }
+  return { record: kept(), problem: t.why, login: t.login }
 }
 
 function addMissed(failed: Set<string>, rest: string[], took: Set<string>): void {
@@ -73,14 +114,22 @@ const worthKeeping = (r: Delivery): boolean => r.took.length + r.failed.length +
 
 export async function sendRecord<R extends Delivery>(i: {
   api: ConsoleApi; record: R; homes: string[]; required: string[]; keep: (r: R) => void
+  /** Wait at the console's limit (the Manage page); `latest` is the record kept now. */
+  patient?: { waiting: Waiting; latest: () => Delivery | null }
 }): Promise<Sent<R>> {
-  const { record, problem, login } = await deliver(i.api, i.record, i.homes, i.required)
+  const patience = i.patient && { ...i.patient, keep: i.keep }
+  const got = await deliver(i.api, i.record, i, patience)
+  if (got === null) return { saved: null, problem: null, login: null }
+  const { record, problem, login } = got
   if (!worthKeeping(record)) return { saved: null, problem: NOWHERE, login }
   i.keep(record)
   return { saved: record, problem, login }
 }
 
 const keepApprovals = (anchor: string) => (r: SavedApprovals): void => { saveApprovals(anchor, r) }
+
+const patientApprovals = (anchor: string, waiting: Waiting | undefined) =>
+  waiting && { waiting, latest: () => loadApprovals(anchor) }
 
 /** What the homes hold of the records before the next one: each home that took the last one runs it until it ends. */
 export function held(last: Delivery | null, now: number): Record<string, number> {
@@ -95,6 +144,7 @@ export async function signApprovals(i: {
   level: SavedApprovals["default"]; homes: SavedApprovals["homes"]; last: SavedApprovals | null
   /** The highest number the agents state (`statedNumber`): a record signed elsewhere, by a fast clock too. */
   stated?: number
+  waiting?: Waiting
 }): Promise<SignResult> {
   // a running number: a host takes only a newer one, so it never repeats or goes back in this browser
   const iat = Math.max(i.now, (i.last?.iat ?? 0) + 1, (i.stated ?? 0) + 1)
@@ -108,14 +158,18 @@ export async function signApprovals(i: {
     exp: iat + LIFE["chat-approvals"], took: [], old: held(i.last, i.now), failed: [],
   }
   const homes = [...new Set([...i.targets.required, ...i.targets.other, ...Object.keys(record.old)])]
-  return sendRecord({ api: i.api, record, homes, required: i.targets.required, keep: keepApprovals(i.anchor) })
+  return sendRecord({
+    api: i.api, record, homes, required: i.targets.required, keep: keepApprovals(i.anchor),
+    patient: patientApprovals(i.anchor, i.waiting),
+  })
 }
 
 /** Sends the record signed last, as it is, to the homes that lack it: no new gesture. */
 export function sendAgain(i: {
-  api: ConsoleApi; anchor: string; last: SavedApprovals; now: number; targets: Targets
+  api: ConsoleApi; anchor: string; last: SavedApprovals; now: number; targets: Targets; waiting?: Waiting
 }): Promise<SignResult> {
   return sendRecord({
     api: i.api, record: i.last, homes: lacking(i.last, i.now), required: i.targets.required, keep: keepApprovals(i.anchor),
+    patient: patientApprovals(i.anchor, i.waiting),
   })
 }
