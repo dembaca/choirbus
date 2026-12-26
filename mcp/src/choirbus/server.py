@@ -4582,12 +4582,12 @@ def _reaction_fields(uid: str, raw: Mapping[str, Any]) -> dict[str, Any]:
 
 def _note_counted(uid: str, event: Any, item: Mapping[str, Any], cls: str) -> None:
     """RT-6.11 step 3: whether a reaction's answer counts, kept as judged at its hand-over (takenback.counted)."""
-    if not uid or event.kind != "reaction" or item.get("withdrawn"):
+    if any((not uid, event.kind != "reaction", item.get("withdrawn"))):
         return
     raw, post = event.raw or {}, event.post
     word = asks.word_of(str(raw.get("emoji") or ""), post.create_at, raw.get("signed") is True, bool(raw.get("via")))
     if word is not None:
-        takenback.counted(uid, post.root_id, post.user_id, word,
+        takenback.counted(uid, (post.root_id, post.user_id), word,
                           _may_approve(uid, post.root_id, cls, item) and not item.get("expired"))
 
 

@@ -11,20 +11,20 @@ from . import asks
 from .model import Reaction
 
 
-def counted(uid: str, ask: str, person: str, word: asks.Word, counts: bool) -> None:
-    """A person's answer to an open ask was handed over (RT-6.11 step 3): kept when it `counts` as judged then, never
+def counted(uid: str, who: tuple[str, str], word: asks.Word, counts: bool) -> None:
+    """The answer of `who` (ask, person) to an open ask was handed over (RT-6.11 step 3): kept when it `counts` as judged then, never
     judged again by what holds later. One that does not count ends an older one of theirs that said something else;
     an older answer than the one kept changes nothing."""
     words = asks.last_words(uid, asks.COUNTED)
-    old = words.get((ask, person))
+    old = words.get(who)
     if old is not None and word.at < old.at:
         return
     if counts:
-        words[(ask, person)] = word
+        words[who] = word
     elif old is not None and old.answer != word.answer:
-        del words[(ask, person)]
-    if words.get((ask, person)) != old:
-        _write(uid, ask, words)
+        del words[who]
+    if words.get(who) != old:
+        _write(uid, who[0], words)
 
 
 def standing(uid: str, ask: str, taken_by: str) -> dict[str, asks.Word]:
