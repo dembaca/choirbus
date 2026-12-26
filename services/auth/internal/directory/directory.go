@@ -164,6 +164,9 @@ type Identity struct {
 // Store is the directory over a key-value bucket.
 type Store struct {
 	kv jetstream.KeyValue
+	// stream is the bucket's own stream (Open): kv.Get does not tell a deleted entry from one never
+	// written, KeyListKept has to. nil with New.
+	stream jetstream.Stream
 	// expect: the configuration says the import has run; a missing mark is
 	// an error, not "not yet".
 	expect bool
@@ -273,18 +276,14 @@ func Open(ctx context.Context, js jetstream.JetStream, bucket string, imported b
 	if err != nil {
 		return nil, fmt.Errorf("directory bucket %s: %w", cfg.Bucket, err)
 	}
-	st, err := kv.Status(ctx)
+	stream, err := js.Stream(ctx, "KV_"+cfg.Bucket)
 	if err != nil {
-		return nil, fmt.Errorf("directory bucket %s: %w", cfg.Bucket, err)
+		return nil, fmt.Errorf("directory bucket %s: its stream: %w", cfg.Bucket, err)
 	}
-	b, ok := st.(*jetstream.KeyValueBucketStatus)
-	if !ok {
-		return nil, fmt.Errorf("%w: %s: its stream cannot be read", ErrUnsafeBucket, cfg.Bucket)
-	}
-	if err := checkBucket(cfg.Bucket, b.StreamInfo()); err != nil {
+	if err := checkBucket(cfg.Bucket, stream.CachedInfo()); err != nil {
 		return nil, err
 	}
-	return &Store{kv: kv, expect: imported}, nil
+	return &Store{kv: kv, stream: stream, expect: imported}, nil
 }
 
 func checkBucket(bucket string, info *jetstream.StreamInfo) error {

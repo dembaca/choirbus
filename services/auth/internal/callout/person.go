@@ -763,7 +763,7 @@ func (s *Service) otherThanOperator(ctx context.Context, req *jwt.AuthorizationR
 // is how a person outside the operators' group pins their own key at their agents' hosts. It may **publish those subjects and nothing else**: no
 // subscription at all (so no reply inbox either, a core publish and no JetStream ack), no
 // consumer, no person record, no answer, remark or confirmation subject. It lasts at most to the
-// end of the login window and SendCredentialLife (a minute), the console's connection for one send. Whoever has no such right stays refused as before (ErrNotOperator), so
+// end of the login window and SendCredentialLife (a minute), the console's connection for one signature's sends. Whoever has no such right stays refused as before (ErrNotOperator), so
 // nothing changes for anyone else. The checks before it are the operator path's.
 func (s *Service) authorizeSender(ctx context.Context, req *jwt.AuthorizationRequestClaims, id token.Identity,
 	now time.Time, who []any, dir Persons) (string, []any, error) {

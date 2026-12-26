@@ -3,6 +3,8 @@ package presence
 import (
 	"encoding/json"
 	"errors"
+	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -79,19 +81,48 @@ const TakePending = 900 * time.Second
 // (lease.crown_beat_sec).
 const DefaultBeat = 60 * time.Second
 
+// RenewSinceMax and RenewMinAge are the bounds of a renewal's place (RT-6.38
+// step 1, #1416), natsbus's RENEW_SINCE_MAX_SEC and RENEW_MIN_AGE_SEC: a claim
+// keeps its place by renewals for a week at most, and a renewal of a claim not
+// in view names a since at least 22 h before it (an honest one is 23 h old).
+const (
+	RenewSinceMax = 7 * 24 * time.Hour
+	RenewMinAge   = 22 * time.Hour
+)
+
 // Claim is what a claim's body says beside {"v":1} (RT-6.38 step 12): Take
 // marks a pending take, To names the agent a holder's re-claim hands the
-// crown to ("" none).
+// crown to ("" none), Since is a renewal's place (step 1; zero for a plain
+// claim). Withdrawn marks the claim's withdrawal (#1573): the JSON text
+// "withdrawn" on the claim's subject, no object.
 type Claim struct {
-	Take bool
-	To   string
+	Take      bool
+	To        string
+	Since     time.Time
+	Withdrawn bool
+}
+
+// Withdrawal is the JSON text of a crown claim's withdrawal (RT-6.38 step 1,
+// #1573), natsbus.WITHDRAWN: a JSON string, not an object.
+const Withdrawal = "withdrawn"
+
+// isWithdrawal is natsbus.is_withdrawal: the body is the JSON string
+// "withdrawn". An empty body or any other text is none.
+func isWithdrawal(body []byte) bool {
+	var s string
+	return len(body) > 0 && len(body) <= 64 && json.Unmarshal(body, &s) == nil && s == Withdrawal
 }
 
 // DecodeClaim reads a claim's body: a JSON object, as the MCP server reads it
 // (natsbus.decode_claim). A take that is not true, or a to that is no agent's
 // name (agentOK), reads as absent, never as an error: the claim still counts, or the
-// claim order would differ from an older agent's.
+// claim order would differ from an older agent's. The JSON text "withdrawn"
+// is a withdrawal (Claim.Withdrawn, #1573); an empty body stays an error, as
+// the hosts read it (RT-6.42 step 10).
 func DecodeClaim(body []byte) (Claim, error) {
+	if isWithdrawal(body) {
+		return Claim{Withdrawn: true}, nil
+	}
 	var obj map[string]any
 	if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
 		return Claim{}, errors.New("a claim is no JSON object")
@@ -100,14 +131,57 @@ func DecodeClaim(body []byte) (Claim, error) {
 	if to, ok := obj["to"].(string); ok && agentOK(to) {
 		c.To = to
 	}
+	c.Since = claimSince(obj["since"])
 	return c, nil
+}
+
+// claimSince is natsbus.decode_claim_since: a number in (0, 1e12) seconds,
+// else none (the zero time).
+func claimSince(v any) time.Time {
+	since, ok := v.(float64)
+	if !ok {
+		return time.Time{}
+	}
+	if since <= 0 || since >= 1e12 {
+		return time.Time{}
+	}
+	whole := math.Floor(since)
+	return time.Unix(int64(whole), int64(math.Round((since-whole)*1e9)))
+}
+
+// renewalPlace is natsbus.renewal_place (RT-6.38 step 1, #1416): the place a
+// renewal with since at the stream's time at keeps, kept being the place of the
+// claim in view (inView); ok false makes it a plain claim. The place is kept,
+// else since; it is plain when that place is more than RenewSinceMax before at
+// or after it, or, with no claim in view, when since is younger than RenewMinAge.
+func renewalPlace(since, at, kept time.Time, inView bool) (time.Time, bool) {
+	if since.IsZero() {
+		return time.Time{}, false
+	}
+	place := since
+	if inView {
+		place = kept
+	}
+	if at.Sub(place) > RenewSinceMax || place.After(at) {
+		return time.Time{}, false
+	}
+	if !inView && at.Sub(since) < RenewMinAge {
+		return time.Time{}, false
+	}
+	return place, true
 }
 
 type claim struct {
 	seq uint64
-	at  time.Time // the stream's time of the claim
+	at  time.Time // the claim's place in the order: the stream's time of the claim, or the since a renewal kept
+	// seen is the stream's time of its newest claim or renewal, what its age
+	// counts from (natsbus's claim_seen, RT-6.38 step 1).
+	seen time.Time
 	Claim
 }
+
+// age is the claim's age at now, from its newest claim or renewal.
+func (cl claim) age(now time.Time) time.Duration { return now.Sub(cl.seen) }
 
 // handover is one recorded by Observed (RT-6.38 step 12): the holder that
 // released, the agent it named, and the stream's time of its claim.
@@ -130,6 +204,9 @@ type Claims struct {
 	staging map[string]map[string]claim // a new consumer's replay until it caught up
 	// handovers is the latest handover recorded per channel; a replay keeps it.
 	handovers map[string]handover
+	// withdrawn is the latest withdrawal per channel and name (#1573), kept
+	// ClaimKeep through replays, so a late claim from before it counts not again.
+	withdrawn map[string]map[string]mark
 	srvNow    time.Time
 	seenAt    time.Time
 	read      bool // a replay was read to its end
@@ -223,10 +300,42 @@ func (c *Claims) Observed(channel, name string, seq uint64, at time.Time) {
 // as natsbus does: only outside a replay (an earlier claim may be missing in
 // one), only once the claims were read, only from the claimer that was first
 // of the claim order (Qualified) just before this claim, and never to itself.
+// A withdrawal drops the claim (withdraw); a claim from before a withdrawal
+// counts for nothing (#1573).
 func (c *Claims) ObservedClaim(channel, name string, seq uint64, at time.Time, body Claim) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.see(at)
+	ch := c.claimsOf(channel)
+	if body.Withdrawn {
+		c.withdraw(ch, channel, name, mark{at, seq})
+		return
+	}
+	if c.withdrawnBefore(channel, name, mark{at, seq}, body.Since) {
+		return
+	}
+	if renew(ch, name, seq, at, body.Since) {
+		return
+	}
+	old, ok := ch[name]
+	if ok && (at.Before(old.at) || at.Equal(old.at) && seq <= old.seq) {
+		return
+	}
+	first := c.first(ch, channel, body)
+	ch[name] = claim{seq: seq, at: at, seen: later(at, old.seen), Claim: Claim{Take: body.Take, To: body.To}}
+	if first == name && body.To != name {
+		if c.handovers == nil {
+			c.handovers = map[string]handover{}
+		}
+		c.handovers[channel] = handover{from: name, to: body.To, at: at}
+		return
+	}
+	c.spend(channel, name, at, body.Take)
+}
+
+// claimsOf is channel's claims that ObservedClaim writes: the replay's during
+// one, else the kept ones, made where missing. c.mu is held.
+func (c *Claims) claimsOf(channel string) map[string]claim {
 	m := c.by
 	if c.staging != nil {
 		m = c.staging
@@ -240,19 +349,87 @@ func (c *Claims) ObservedClaim(channel, name string, seq uint64, at time.Time, b
 		ch = map[string]claim{}
 		m[channel] = ch
 	}
-	if old, ok := ch[name]; ok && (at.Before(old.at) || at.Equal(old.at) && seq <= old.seq) {
+	return ch
+}
+
+// renew applies a renewal of name's claim in ch (RT-6.38 step 1), as
+// natsbus.NatsBus._on_renewal: it keeps the place renewalPlace gives, the claim
+// in view being one younger than ClaimKeep (older, the hosts have pruned it),
+// carries no take and no taker, records no handover and spends none. False: a
+// plain claim.
+func renew(ch map[string]claim, name string, seq uint64, at, since time.Time) bool {
+	old, inView := ch[name]
+	inView = inView && old.age(at) < ClaimKeep
+	place, ok := renewalPlace(since, at, old.at, inView)
+	if !ok {
+		return false
+	}
+	if inView {
+		seq = old.seq
+	}
+	ch[name] = claim{seq: seq, at: place, seen: later(at, old.seen)}
+	return true
+}
+
+// mark is a message's place in the stream: its time, then its sequence.
+type mark struct {
+	at  time.Time
+	seq uint64
+}
+
+// after says m comes after o, by time, then sequence.
+func (m mark) after(o mark) bool {
+	return m.at.After(o.at) || m.at.Equal(o.at) && m.seq > o.seq
+}
+
+// withdraw applies name's withdrawal at w in channel's claims ch (RT-6.38
+// step 1, #1573), as natsbus.NatsBus._on_withdrawal: the claim, its place and
+// any handover it gave or took are dropped and w is kept ClaimKeep; a claim
+// newer than w stays. c.mu is held.
+func (c *Claims) withdraw(ch map[string]claim, channel, name string, w mark) {
+	if old, ok := c.withdrawn[channel][name]; ok && !w.after(old) {
 		return
 	}
-	first := c.first(ch, channel, body)
-	ch[name] = claim{seq: seq, at: at, Claim: body}
-	if first == name && body.To != name {
-		if c.handovers == nil {
-			c.handovers = map[string]handover{}
-		}
-		c.handovers[channel] = handover{from: name, to: body.To, at: at}
+	if cl, ok := ch[name]; ok && !w.after(mark{later(cl.at, cl.seen), cl.seq}) {
 		return
 	}
-	c.spend(channel, name, at, body.Take)
+	c.keepWithdrawal(channel, name, w)
+	delete(ch, name)
+	if h, ok := c.handovers[channel]; ok && (h.from == name || h.to == name) {
+		delete(c.handovers, channel)
+	}
+}
+
+// keepWithdrawal keeps name's withdrawal w in channel and forgets the
+// channel's withdrawals older than ClaimKeep. c.mu is held.
+func (c *Claims) keepWithdrawal(channel, name string, w mark) {
+	if c.withdrawn == nil {
+		c.withdrawn = map[string]map[string]mark{}
+	}
+	if c.withdrawn[channel] == nil {
+		c.withdrawn[channel] = map[string]mark{}
+	}
+	maps.DeleteFunc(c.withdrawn[channel], func(_ string, o mark) bool { return c.now().Sub(o.at) >= ClaimKeep })
+	c.withdrawn[channel][name] = w
+}
+
+// withdrawnBefore is natsbus.withdrawn_before: a claim at m renewing since
+// (zero: a plain claim) counts for nothing when name's withdrawal in channel,
+// younger than ClaimKeep, is not older than it, or is newer than since. c.mu
+// is held.
+func (c *Claims) withdrawnBefore(channel, name string, m mark, since time.Time) bool {
+	w, ok := c.withdrawn[channel][name]
+	if !ok || c.now().Sub(w.at) >= ClaimKeep {
+		return false
+	}
+	return !m.after(w) || !since.IsZero() && !since.After(w.at)
+}
+
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // spend marks channel's handover taken by its taker's take after it, and drops
@@ -312,14 +489,15 @@ func (c *Claims) beat() time.Duration {
 	return DefaultBeat
 }
 
-// Claimants are the names with a claim in channel younger than ClaimKeep.
+// Claimants are the names with a claim in channel younger than ClaimKeep (from
+// its newest claim or renewal).
 func (c *Claims) Claimants(channel string) []string {
 	now := c.Now()
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	var out []string
 	for name, cl := range c.by[channel] {
-		if now.Sub(cl.at) < ClaimKeep {
+		if cl.age(now) < ClaimKeep {
 			out = append(out, name)
 		}
 	}
@@ -425,14 +603,15 @@ func (c *Claims) taker(channel string, q []Claimant) (Claimant, bool) {
 }
 
 // Claimant is a crown claimant that qualifies: its NATS name and its claim
-// time, the server's time of its latest claim.
+// time, its place in the order (the server's time of its latest claim, or the
+// since a renewal kept, RT-6.38 step 1).
 type Claimant struct {
 	Name string
 	At   time.Time
 }
 
 // Qualified is every claimant of channel that Holder considers, in its order:
-// a claim younger than ClaimKeep, a fresh presence (younger than window, not
+// a claim younger than ClaimKeep (from its newest claim or renewal), a fresh presence (younger than window, not
 // offline, not bye) and, with member set, a member of channel; ordered by
 // (claim time, stream sequence, name). nil before the claims were read. The
 // crown record signs this list less the claimants without a usable login record
@@ -457,7 +636,7 @@ func qualified(claims map[string]claim, channel string, p PresenceOf, window tim
 	}
 	var cands []cand
 	for name, cl := range claims {
-		if now.Sub(cl.at) < ClaimKeep {
+		if cl.age(now) < ClaimKeep {
 			cands = append(cands, cand{name, cl})
 		}
 	}
