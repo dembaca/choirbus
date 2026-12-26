@@ -561,17 +561,32 @@ SENDERS = {"a stranger's agent": {"user": STRANGERS_BOT}, "an own agent": OWN,
 
 
 BROADCAST = "@\u200bchannel please look"
-@pytest.mark.parametrize("who", SENDERS)
-@pytest.mark.parametrize("text", [TASK, BROADCAST], ids=["a mention", "a broadcast"])
-async def test_an_old_copy_without_a_record_wakes_nobody(restarted: Any, who: str, text: str) -> None:
-    """RT-6.2 step 4, RT-6.16: a name or a broadcast behind the bridge's zero-width mark wakes nobody; the mark
-    counts for the foreign-request gate's mention alone. The copy goes on as a watched_channel for the digest, as in
-    v0.131.0: never pushed, never answered. /v1/wake wakes for whatever waits in the inbox, there too."""
+# what /v1/wake answers, whether the channel push wakes it, whether the server answers under the old copy
+DIGEST, QUIET = (True, False, False), (False, False, False)
+LEFT = QUIET  # for the digest, not gated: nothing wakes (RT-6.16 step 4)
+
+
+@pytest.mark.parametrize("who, text, wakes", [
+    ("a stranger's agent", TASK, LEFT),
+    ("an own agent", TASK, DIGEST),
+    ("the bridge's bot", TASK, LEFT),
+    ("no props", TASK, LEFT),
+    ("an own agent", BROADCAST, DIGEST),
+    ("a stranger's agent", BROADCAST, QUIET),
+    ("the bridge's bot", BROADCAST, QUIET),
+    ("no props", BROADCAST, DIGEST),
+])
+async def test_an_old_copy_without_a_record(
+        restarted: Any, who: str, text: str, wakes: tuple[bool, bool, bool]) -> None:
+    """RT-6.2 step 4, RT-6.16: an old copy goes on as a watched_channel for the digest: never pushed, never answered.
+    A broadcast behind the bridge's zero-width mark is none (#1606) and not gated; where the pending count holds it
+    (an own agent's, or without props), /v1/wake wakes for it, as for an own agent's mention."""
     h = await restarted(copy(7, text=text, **SENDERS[who]))
     item = await h.only()
     assert item["kind"] == "watched_channel" and item["post"]["message"] == text
-    assert bool(item.get("foreign")) is (who == "a stranger's agent") and not item.get("gated")
-    assert not await h.pushed() and h.posted == [] and await h.wake() == (True, "dm")
+    assert bool(item.get("foreign")) is (who == "a stranger's agent")
+    assert ((await h.wake())[0], await h.pushed(), bool(h.posted)) == wakes
+    assert not item.get("gated")
 
 
 @every_sender

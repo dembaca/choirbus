@@ -959,8 +959,9 @@ async def last_post(client: ChatPort, query: Mapping[str, str], body: Mapping[st
 
 
 def _back(uid: str, message: str) -> bool:
-    """The latest own post `message` is the BYE of an earlier server process: the same session is back (RT-6.2 step 3)."""
-    return a2a.status_word(message) == "BYE" and not ownpost.posted_here(uid)
+    """The latest own post `message` is the BYE of an earlier server process: the same session is back (RT-6.2 step 3);
+    never while it has left, where nothing wakes a listener (RT-6.59, #1608)."""
+    return a2a.status_word(message) == "BYE" and not ownpost.posted_here(uid) and not lease.has_left()
 
 
 def _listens(client: ChatPort, uid: str, message: str) -> bool:
@@ -1091,6 +1092,10 @@ edits: Callable[[], list[unread.Pending]] = _no_edits
 # Set by server.py: what waits in the inbox's queue per channel (WebSocketInbox.queued), the
 # count of a session without a bot (#812).
 queued: Callable[[], list[unread.Pending]] = _no_edits
+
+# Set by server.py: the note that the session is back still waits in the inbox (RT-6.59 step 4).
+# It wakes, but is no unread message: neither /v1/pending nor the turn end counts it.
+back_waits: Callable[[], bool] = lambda: False  # noqa: E731
 
 # Set by server.py: opens the inbox's WebSocket if it is not open, so a post
 # rings a waiting long poll (ADR-009 phase 2, RT-6.17 step 7). Called before a
@@ -1271,9 +1276,12 @@ async def _my_threads(client: ChatPort, raw: list[Post], uid: str) -> dict[str, 
 async def ask_reactions(client: ChatPort, query: Mapping[str, str],
                         body: Mapping[str, Any]) -> Reply:
     """Reactions to the agent's open asks it has not been handed yet (RT-6.11):
-    a reaction raises no unread counter. One the server gated wakes nobody (RT-6.16)."""
+    a reaction raises no unread counter. One the server gated wakes nobody (RT-6.16). What is
+    new goes by the person's last word that reached the agent, as in the inbox (asks.is_news,
+    RT-6.11 steps 3 and 4): the reads show a reaction, a console answer too, with its time."""
     uid = await _uid(client)
     gated = gate.gated(uid)
+    words = asks.last_words(uid)
     fresh = 0
     for pid in asks.open_asks(uid):
         try:
@@ -1283,7 +1291,8 @@ async def ask_reactions(client: ChatPort, query: Mapping[str, str],
         for r in reactions:
             who, emoji = r.user_id, r.emoji_name
             key = asks.seen_key(pid, who, emoji)
-            if who != uid and key not in gated and not asks.was_seen(uid, key):
+            if who != uid and key not in gated and asks.is_news(
+                    words.get((pid, who)), asks.word_of(emoji, r.create_at), asks.was_seen(uid, key)):
                 fresh += 1
     return 200, {"fresh": fresh}
 
@@ -1726,6 +1735,8 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
         return 200, turnend.wake_stall()
     if ctx_waits:
         return 200, turnend.wake_crown_ctx()
+    if back_waits():
+        return 200, turnend.wake_back()
     _, fresh = await ask_reactions(client, query, body)
     if fresh["fresh"] > 0:
         return 200, turnend.wake_reactions(fresh["fresh"])
