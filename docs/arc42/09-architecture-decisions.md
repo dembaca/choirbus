@@ -4182,7 +4182,8 @@ Claude Code's five letters, which come again. For it there is a time after all, 
 - **At most 10 s ahead.** An echo that comes more than 10 s after its sending says nothing: a presence that waited
   in the send buffer is stamped late, and with the time since its sending on top the host's time would run ahead by
   the whole wait, so that no answer to a prompt of that time would count, a no neither. The time is then not
-  known until the next echo, and with an unknown time a no counts.
+  known until the next echo, unless an earlier echo still counts (a late one leaves the last good one in place,
+  for its 90 s), and with an unknown time a no counts.
 - **What is left.** The host's time runs ahead of the server's by what its last presence took to reach the server,
   10 s at most, so an answer given within that span after the prompt is taken for an older one and is given again. On a
   connection's first moments, and after a sleep until the next presence has come back, a yes is given again or at
