@@ -5200,7 +5200,7 @@ the host tells them apart.
 
 ## ADR-026: Organisation patterns per home, and what a pattern may not change
 
-**Status:** Accepted 2026-12-23 by the owner (bus ask n1:ai-agent-bus-dev:36125); not built. Designed from 2026-12-08, updated 2026-12-23 (#807). The first design of the goal *orchestration-modes*; ADR-030 (accepted 2026-12-15) gives `coordinator` one holder per home, built in 0.123.0 (RT-6.53). The update brings it to what `dev` does today and to the build plan of 2026-12-23 in #807: the record now follows the follow record's shape ([RT-6.62](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)), the pin scope `pattern` is dropped, an open call wakes one agent, as the owner decided (point 5), and the other open points of point 8 are settled as proposed there; the owner accepted it all. Its first part is planned for 0.134.0.
+**Status:** Accepted 2026-12-23 by the owner (bus ask n1:ai-agent-bus-dev:36125); not built, except that hosts, bridge and console read a withdrawn crown claim from 0.133.0 (part 3, #1573). Designed from 2026-12-08, updated 2026-12-23 (#807). The first design of the goal *orchestration-modes*; ADR-030 (accepted 2026-12-15) gives `coordinator` one holder per home, built in 0.123.0 (RT-6.53). The update brings it to what `dev` does today and to the build plan of 2026-12-23 in #807: the record now follows the follow record's shape ([RT-6.62](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)), the pin scope `pattern` is dropped, an open call wakes one agent, as the owner decided (point 5), and the other open points of point 8 are settled as proposed there; the owner accepted it all. Its first part is planned for 0.134.0.
 
 **Built as / notes:** it rests on the owner's five answers of 2026-12-08:
 - a pattern per home, never per task (bus ask n1:ai-agent-bus-dev:12312);
@@ -5412,12 +5412,20 @@ paper differs from this record.
      crown at most 30 seconds after a start, so the default changes nothing that
      lasts.
    - **Withdrawn claims.** On a switch to `ad-hoc` each of the owner's hosts
-     publishes `{"v":1,"withdrawn":true}` on its own claim subject
-     (`<presence>.crown.<home>.<agent>`, its existing right). The stream keeps the
-     last message per subject, so the withdrawal replaces the claim. Host, bridge
-     (`bridge_crown`, the 👑 in Mattermost) and console read it as no claim. An
-     older reader would read it as a claim, so this part ships first and the
-     switch's release names it in its `Needs:` line.
+     publishes the JSON text `"withdrawn"`, a string and no object, on its own
+     claim subject (`<presence>.crown.<home>.<agent>`, its existing right). The
+     stream keeps the last message per subject, so the withdrawal replaces the
+     claim. Host, bridge (`bridge_crown`, the 👑 in Mattermost) and console read it
+     as no claim; reading it ships with 0.133.0 (#1573), ahead of the switch. An
+     older reader drops the string and counts the old claim on until it ages out
+     (up to 24 hours; an object would be read as a live claim), so the switch's
+     release names 0.133.0 or later in its `Needs:` line. Two things the switch
+     still has to build (#807):
+     - after a withdrawal the host does not claim again right away (today its tick
+       claims whenever its own claim is missing);
+     - an agent that hands the crown over and then leaves, leaves it with the
+       recipient (as built, a withdrawal also drops a handover the withdrawing
+       agent gave, and the claim order decides).
    - **Ends:** by `until`, or by a newer record with `pattern: coordinator`, which
      counts on arrival. Then `coordinator` holds again: the owner's hosts claim at
      their next tick and the claim order picks a holder. There is no `off` at the

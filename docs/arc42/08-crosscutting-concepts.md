@@ -255,8 +255,9 @@ stream or limit: [the signed permission verdict (the amendment of 2026-12-23 to
 ADR-022)](09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds).
 
 **Proposed, not built (#807):** a home's pattern record, kind `pattern`, signed by the home's owner, on the follow
-record's subject `<trust>.<home>.<anchor>` in `TRUST`, and a withdrawn crown claim, `{"v":1,"withdrawn":true}`, on
-`<presence>.crown.<home>.<agent>`. Neither needs a new subject, stream, right or limit: [the pattern record
+record's subject `<trust>.<home>.<anchor>` in `TRUST`. Built ahead of it (read from 0.133.0, #1573; only tests send it):
+a withdrawn crown claim, the JSON text `"withdrawn"`, on `<presence>.crown.<home>.<agent>`. Neither needs a new subject,
+stream, right or limit: [the pattern record
 (ADR-026)](09-architecture-decisions.md#adr-026-organisation-patterns-per-home-and-what-a-pattern-may-not-change),
 [RT-6.62](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record).
 
