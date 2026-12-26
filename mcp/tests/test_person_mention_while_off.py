@@ -587,7 +587,20 @@ async def test_the_sessions_start_is_no_trace_of_an_earlier_process(monkeypatch:
     p = process(monkeypatch, tmp_path / "m.json", history)
     await _history_read(p)
     old = [i["id"] for i in lean(await p.items()) if i["id"] in (MM, "b" * 26)]
-    assert old == [] and p.port._floor_ms() == p.port._born_ms
+    assert old == [] and p.port._floor_ms() == watermark.at(ME, watermark.BORN)
+    await p.end()
+
+
+async def test_the_sessions_start_alone_keeps_what_came_since_it(monkeypatch: pytest.MonkeyPatch,
+                                                                 tmp_path: Path) -> None:
+    """RT-6.65 step 8 (#1645) with #1670: a session started again of which only its start (`@born`) is kept gets
+    the mention written since that start, and none from before it."""
+    born = now_ms() - 2 * 3_600_000
+    history = History([person_raw(born - 1000, "b" * 26), person_raw(born + 1000, MM)])
+    watermark.born(ME, born)
+    p = process(monkeypatch, tmp_path / "m.json", history)
+    await _history_read(p)
+    assert [i["id"] for i in lean(await p.items()) if i["id"] in (MM, "b" * 26)] == [MM]
     await p.end()
 
 

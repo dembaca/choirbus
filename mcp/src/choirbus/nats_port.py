@@ -4343,15 +4343,21 @@ class NatsPort:
 
     def _floor_ms(self) -> int:
         """The time before which the bridge's history hands no person's post over (RT-6.65 step 8): this
-        process's start where nothing at all is left of an earlier one (no marks, no read mark, no own post
-        kept): a new agent gets nothing old. 0 for any other: what the read mark still brings (a day back) comes,
+        session's start (`@born`, #1670: this process's own where none is kept) where nothing else is left of an
+        earlier process (no marks, no read mark, no own post kept): a new agent gets nothing old, and one started
+        again what came since its first start. 0 for any other: what the read mark still brings (a day back) comes,
         a post the previous process took and never handed over too."""
         if self._floor_first is not None:
             return self._floor_first  # a leave was: as the process's first start had it
         if self._back_floor is None:
             earlier = self._had_marks() or self._earlier(identity.key_now(self))
-            self._back_floor = 0 if earlier else self._born_ms
+            self._back_floor = 0 if earlier else self._session_start_ms()
         return self._back_floor
+
+    def _session_start_ms(self) -> int:
+        """When the session began: its first server's start as kept (watermark.born), else this process's."""
+        kept = watermark.at(identity.key_now(self), watermark.BORN)
+        return min(kept, self._born_ms) if kept else self._born_ms
 
     def _had_marks(self) -> bool:
         """Whether the marks this start's backlog found show a sign of life of a process before it."""
@@ -4362,7 +4368,8 @@ class NatsPort:
         """Whether anything is left of an earlier process of this session: a read mark or a kept own post under
         `key` (the marks file's sign of life is `_floor_ms`'s own). Asked once per process, at its first start,
         before it posts or reads anything itself; without a key nothing is known, and the floor stays as before.
-        The session's start (`@born`, #1670) is no read mark: a new agent's own server may have written it."""
+        The session's start (`@born`, #1670) is no read mark, a new agent's own server may have written it: it is
+        the floor then (`_floor_ms`)."""
         if self._was_here is None:
             read = set(watermark.read(key)) - {watermark.BORN}
             self._was_here = not key or bool(read or ownpost.read(key))
