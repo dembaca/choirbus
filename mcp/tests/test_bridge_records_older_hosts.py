@@ -4,7 +4,7 @@ today's host and by the hosts of 0.108.0 and 0.109.0 with their own readers.
 The plain-JSON fixtures in ``testdata/bridge_records/`` are what the Go writers
 emit (each writer's package compares them, ``-update-bridge-records`` rewrites
 them); the signed records ``testdata/bridge-*.jws`` are #151's
-(``services/bridge/internal/commands``). Each row runs one record through one
+(``services/bridge/internal/records``). Each row runs one record through one
 host's reader: today's code, and the tags' own code loaded from git
 (older_hosts.py; without the tags PROVEN stands in, and CI fails once a reader
 or a fixture changed since the last proof). Every record is read by every host,
