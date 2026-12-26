@@ -228,7 +228,9 @@ PROVEN = {
         # same: the tags pass again
         # #1723: natsbus's stop() says bye over a connection given up too (`_say_bye`, `_give_up`), which this walk
         # reaches; no reader of a bridge record changed: the tags pass again
-        "4e70fe07be2de1578f4966b50fcd0b6d99b296a4cebfde98d572bbe45aedd72e",
+        # #1726: a request's first flush gives the connection up too (`NatsBus.gives_up`), which this walk reaches;
+        # no reader of a bridge record changed: the tags pass again
+        "7a59858f8c4eb5c31ea30438ff23fc0198d0d1ff47c268530af467826928f1c0",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

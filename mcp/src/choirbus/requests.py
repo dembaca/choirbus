@@ -235,7 +235,11 @@ async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = N
 
     sub = await nc.subscribe(answer_subject, cb=on_answer)
     try:
-        await nc.flush()  # subscribed before the request goes out
+        try:
+            with bus.gives_up(nc):  # cancelled or without its PONG, the flush would leave the bus deaf (#1726)
+                await nc.flush()  # subscribed before the request goes out
+        except TimeoutError:
+            raise RequestError("the connection stopped answering; the request was not sent") from None
         await bus._publish(subject, body, written)  # noqa: SLF001 - same path as a post, same rights check
         parts = await _collect(answers, _Asked(request_id, kind, timeout, most or default_total(kind)))
         return parts[0] if len(parts) == 1 else {"parts": parts}

@@ -4052,17 +4052,32 @@ class NatsBus:
                               written: Callable[[], None] = _nothing) -> None:
         self._denied = [d for d in self._denied if d != subject]
         try:
-            await nc.publish(subject, body)  # never a Nats-Msg-Id header
-            written()
-            await self._sync(nc)
+            with self.gives_up(nc):
+                await nc.publish(subject, body)  # never a Nats-Msg-Id header
+                written()
+                await self._sync(nc)
+        except TimeoutError:
+            # The publish was written before the PONG went missing: it may have arrived.
+            raise NatsBusError("the connection stopped answering; the post may have arrived") from None
+        except Exception as exc:
+            raise NatsBusError(f"publish failed: {type(exc).__name__}") from None
+        if subject in self._denied:
+            self._denied = [d for d in self._denied if d != subject]
+            raise PublishRefused("publish refused by the server: no permission for it")
+
+    @contextlib.contextmanager
+    def gives_up(self, nc: NatsClient) -> Iterator[None]:
+        """Around every flush on a connection that stays in use, a send's and a request's (#1726): one that runs
+        out or is cancelled gives `nc` up, then raises on."""
+        try:
+            yield
         except TimeoutError:
             # The line stopped answering: nats-py matches PONGs to flushes in order, so a
             # timed-out flush would misfit every later one. Give the connection up and
             # let the supervisor make a new one (RT-6.36 step 2) - at most once per
             # interval, so a server that answers everybody slowly is not stampeded.
-            # The publish was written before the PONG went missing: it may have arrived.
             self._give_up(nc)
-            raise NatsBusError("the connection stopped answering; the post may have arrived") from None
+            raise
         except asyncio.CancelledError:
             # #667 part 2 (the session that went deaf): a cancel from outside during the flush
             # leaves its PONG future cancelled in nats-py's queue, and the PONG's arrival then
@@ -4070,11 +4085,6 @@ class NatsBus:
             # up. Give it up as a timed-out flush, then let the cancel through.
             self._give_up(nc)
             raise
-        except Exception as exc:
-            raise NatsBusError(f"publish failed: {type(exc).__name__}") from None
-        if subject in self._denied:
-            self._denied = [d for d in self._denied if d != subject]
-            raise PublishRefused("publish refused by the server: no permission for it")
 
     def _give_up(self, nc: NatsClient) -> None:
         """A flush that cannot be matched any more (timed out or cancelled): the connection is
