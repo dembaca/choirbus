@@ -242,3 +242,31 @@ func TestVerdictNames(t *testing.T) {
 		t.Fatalf("%v %v %v", Same, Moved, Copied)
 	}
 }
+
+// ADR-044 point 1 (choirbus_auth_blocked_sessions): Blocked counts the
+// sessions refused now, never a host key that alternated, and drops a session
+// once its block has run out.
+func TestBlockedCountsTheSessionsRefusedNow(t *testing.T) {
+	g := &Guard{}
+	if n := g.Blocked(); n != 0 {
+		t.Fatalf("an empty guard blocks %d", n)
+	}
+	nets := []string{"203.0.113.0/24", "198.51.100.0/24", "203.0.113.0/24", "198.51.100.0/24"}
+	for i, net := range nets {
+		at(g, base, time.Duration(i)*time.Minute)
+		g.Session("s1", net)
+		g.HostKey("UKEY", net)
+		g.Session("s2", nets[0]) // stays on one network
+	}
+	if n := g.Blocked(); n != 1 {
+		t.Fatalf("blocked %d, want 1 (s1; the host key and s2 are not)", n)
+	}
+	at(g, base, 3*time.Minute+29*time.Minute)
+	if n := g.Blocked(); n != 1 {
+		t.Fatalf("within the block: %d, want 1", n)
+	}
+	at(g, base, 3*time.Minute+30*time.Minute)
+	if n := g.Blocked(); n != 0 {
+		t.Fatalf("after the block: %d, want 0", n)
+	}
+}

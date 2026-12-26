@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -352,21 +351,15 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	mux.Handle("GET /register/v1/release", gated)
-	mainLn, err := net.Listen("tcp", cfg.Listen)
+	stopListeners, err := serve(cfg, mux, bridgeMetrics{health: h, nats: nc.IsConnected,
+		mattermost: func() bool { return ws.Up() != 0 }, oldest: car.oldestUndelivered}, log)
 	if err != nil {
-		return fmt.Errorf("CB_BRIDGE_LISTEN_ADDR: %w", err)
+		return err
 	}
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}
-	go func() {
-		if err := srv.Serve(mainLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Error("bridge: healthz", "error", err)
-		}
-	}()
-	log.Info("bridge: up", "homes", set.List(), "pinned", set.IsPinned(), "listen", cfg.Listen)
+	log.Info("bridge: up", "homes", set.List(), "pinned", set.IsPinned(), "listen", cfg.Listen, "metrics", cfg.MetricsListen)
 
 	<-ctx.Done()
-	_ = srv.Shutdown(context.Background())
+	stopListeners()
 	wg.Wait()
 	if h.failed.Load() {
 		return errors.New("a part of the bridge stopped; it exits so the supervisor restarts it")
