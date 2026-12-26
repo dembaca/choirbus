@@ -51,7 +51,7 @@ for _olds in _config.RENAMED.values():
     for _name in _olds:
         os.environ.pop(_name, None)
 
-from choirbus import compose, gate, hookapi, release, server  # noqa: E402,F401
+from choirbus import compose, gate, hookapi, release, server, threadread  # noqa: E402,F401
 from fakes import FakeChat  # noqa: E402
 from choirbus.mmjson import post_of  # noqa: E402
 from choirbus.model import ChannelUser, Thread, UnreadChannel  # noqa: E402
@@ -591,6 +591,7 @@ def hook_api(env: dict[str, str], *, write_file: bool = False):
         asyncio.run_coroutine_threadsafe(api.start(write_file=write_file), loop).result(5)
         yield {"MM_BUS_ENDPOINT": api.endpoint, "MM_BUS_KEY": api.key}
     finally:
+        loop.call_soon_threadsafe(threadread.stop)  # as compose.stop_nats does
         asyncio.run_coroutine_threadsafe(api.close(), loop).result(5)
         if client is not None:
             asyncio.run_coroutine_threadsafe(client.close(), loop).result(5)
