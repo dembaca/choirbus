@@ -392,8 +392,11 @@ main listener's timeouts; `cmd/authd/main.go`):
 Every combination of `result` and `reason` that can occur is written from the start, at 0, ten
 series, so a rate over them works at once. A request is `unanswered` where `handle` returns without
 an answer and the server times it out: the request unreadable (not decryptable, not signed by the
-server it names, for another audience, expired) or the answer not signed or not encrypted. A request
-dropped before `handle` for want of a free slot (`MaxPending`) is not counted; the log says it. The
+server it names, for another audience, expired), the answer not signed or not encrypted, or the
+request dropped before `handle` because no slot (`MaxPending`) freed within its timeout
+(`Service.serveOne`; the log says it too). Such a drop gets no duration in the histogram, which times
+only requests `handle` read. A request not answered because the service is stopping is no drop and is
+not counted, also when its timeout runs out in the same instant. The
 `reason` comes from the refusal by `errors.Is`: `token` from `token.ErrRefused`, which each of the
 token check's six reasons matches; `directory` from `token.ErrDirectory` (the callout's mark of a
 directory read or write that failed) or `directory.ErrFailed` (the account record's guard, which

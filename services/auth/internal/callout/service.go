@@ -379,19 +379,7 @@ func (s *Service) Serve(ctx context.Context, nc *nats.Conn) error {
 		// Counted before the answer can be sent, so whoever waits after a
 		// login finds its request.
 		s.bg.add()
-		go func() {
-			defer s.bg.done()
-			select {
-			case s.pending <- struct{}{}:
-			case <-time.After(s.cfg.Timeout):
-				s.log.Warn("auth callout", "event", "dropped", "reason", "too many requests at once")
-				return
-			case <-ctx.Done():
-				return
-			}
-			defer func() { <-s.pending }()
-			s.handle(ctx, m)
-		}()
+		go s.serveOne(ctx, m)
 	})
 	if err != nil {
 		return err
@@ -404,6 +392,29 @@ func (s *Service) Serve(ctx context.Context, nc *nats.Conn) error {
 	case <-time.After(s.cfg.Timeout + time.Second):
 	}
 	return err
+}
+
+// serveOne waits for a free slot (MaxPending) and answers m. A request that
+// finds none within its timeout is dropped and the server times it out: it
+// counts as unanswered on the metrics page, without a duration (ADR-044 point
+// 1). A request not answered because the service is stopping (ctx ended, also
+// when the timeout fires in the same instant) is no drop and is not counted.
+func (s *Service) serveOne(ctx context.Context, m *nats.Msg) {
+	defer s.bg.done()
+	select {
+	case s.pending <- struct{}{}:
+	case <-time.After(s.cfg.Timeout):
+		if ctx.Err() != nil {
+			return // stopping, not a load
+		}
+		s.log.Warn("auth callout", "event", "dropped", "reason", "too many requests at once")
+		s.stats.dropped()
+		return
+	case <-ctx.Done():
+		return
+	}
+	defer func() { <-s.pending }()
+	s.handle(ctx, m)
 }
 
 // handle answers one request and counts it for the metrics page: its result,

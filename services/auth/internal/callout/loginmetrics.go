@@ -103,6 +103,14 @@ func (l *loginStats) login(result string, err error, took time.Duration) {
 	l.count++
 }
 
+// dropped counts a request Serve dropped for want of a free slot as
+// unanswered, without a duration: it was never answered nor timed.
+func (l *loginStats) dropped() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.silent++
+}
+
 // reasonIndex is reason's place in refusalReasons; "other" for one not there.
 func reasonIndex(reason string) int {
 	for i, r := range refusalReasons {

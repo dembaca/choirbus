@@ -9,15 +9,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	gojwt "github.com/golang-jwt/jwt/v5"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nkeys"
 
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/metrics"
+	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
@@ -214,4 +217,81 @@ func TestHandleCountsEachLogin(t *testing.T) {
 	if strings.Contains(got, "alice") || strings.Contains(got, "agent-") || strings.Contains(got, `"home"`) {
 		t.Fatalf("the page names a person, an agent or a home:\n%s", got)
 	}
+}
+
+// dropService is a service whose every slot (MaxPending) is taken, with the
+// request timeout timeout.
+func dropService(t *testing.T, timeout time.Duration) *Service {
+	t.Helper()
+	issuer, _ := nkeys.CreateAccount()
+	s, err := New(Config{Account: "BUS", MemberGroup: testrealm.MemberGroup, Timeout: timeout, Limit: Limit{Off: true}}.WithDefaults(),
+		issuer, nil, &failingVerifier{err: token.ErrInvalid}, testrealm.NewChat("alice"), nil, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range MaxPending {
+		s.pending <- struct{}{}
+	}
+	return s
+}
+
+// unansweredAndCount reads the unanswered counter and the histogram's count.
+func unansweredAndCount(t *testing.T, s *Service) (unanswered, count float64) {
+	t.Helper()
+	for _, f := range s.MetricFamilies() {
+		for _, smp := range f.Samples {
+			switch {
+			case f.Name == "choirbus_auth_logins_total" && smp.Labels[0].Value == resultUnanswered:
+				unanswered = smp.Value
+			case f.Name == "choirbus_auth_login_duration_seconds" && smp.Suffix == "_count":
+				count = smp.Value
+			}
+		}
+	}
+	return unanswered, count
+}
+
+// The reviewer's point on #1681: a request Serve drops because no slot frees
+// within its timeout counts once as unanswered (reason other), without a
+// duration in the histogram.
+func TestARequestDroppedUnderLoadCountsAsUnansweredWithoutADuration(t *testing.T) {
+	s := dropService(t, 50*time.Millisecond)
+	s.bg.add()
+	s.serveOne(context.Background(), &nats.Msg{Data: []byte("x")})
+	if u, n := unansweredAndCount(t, s); u != 1 || n != 0 {
+		t.Fatalf("unanswered %v, histogram count %v; want 1 and 0", u, n)
+	}
+	if !strings.Contains(page(t, s.MetricFamilies()), `choirbus_auth_logins_total{result="unanswered",reason="other"} 1`+"\n") {
+		t.Fatal("the drop is not unanswered/other")
+	}
+}
+
+// A request not answered because the service stops is no drop: neither the
+// stop before the timeout nor a stop the timeout meets in the same instant
+// counts.
+func TestARequestNotAnsweredBecauseTheServiceStopsIsNotCounted(t *testing.T) {
+	s := dropService(t, time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	s.bg.add()
+	go func() { s.serveOne(ctx, &nats.Msg{Data: []byte("x")}); close(done) }()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("serveOne did not end with the stop")
+	}
+	// the timeout and the stop both ready: whichever the select takes, nothing counts
+	quick := dropService(t, time.Nanosecond)
+	for range 50 {
+		quick.bg.add()
+		quick.serveOne(ctx, &nats.Msg{Data: []byte("x")})
+	}
+	for _, x := range []*Service{s, quick} {
+		if u, n := unansweredAndCount(t, x); u != 0 || n != 0 {
+			t.Fatalf("unanswered %v, histogram count %v after a stop; want 0 and 0", u, n)
+		}
+	}
+	<-s.bg.idle()
 }
