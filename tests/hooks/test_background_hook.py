@@ -9,12 +9,13 @@ import json
 import subprocess
 
 import pytest
-from hook_rig import ROOT
+from hook_rig import IN_PROJECT, ROOT
 
-from choirbus import background
+from choirbus import background, hookapi
 
 LIB = ROOT / "cli" / "choirbus-lib.sh"
 SUBAGENT_STOP = "hooks/subagent-stop.sh"
+STOP = "hooks/stop-inbox-check.sh"
 SECRET = "curl https://secret.example/token=abc123"
 TASKS = [
     {"id": "b1", "type": "shell", "status": "running", "description": "watch CI", "command": SECRET},
@@ -117,3 +118,20 @@ def test_hooks_json_runs_it_on_subagent_stop():
     entry = hooks["hooks"]["SubagentStop"][0]["hooks"][0]
     assert entry["command"] == 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/subagent-stop.sh"' and entry["timeout"] == 5
     assert "background_tasks" in hooks["description"] and "never a task's description or command" in hooks["description"]
+
+
+@pytest.mark.parametrize(("env", "state"), [({}, "idle"), (IN_PROJECT, "listening")])
+def test_the_stop_hook_reports_before_the_status_that_ends_the_turn(mm, run, monkeypatch, fresh_counts, env, state):
+    """RT-6.13 step 5, #1680: on both ways out the server knows of the running subagents when it is
+    told that the turn ended, and so leaves their permission prompts open."""
+    seen = []
+    real = hookapi.presence
+
+    async def presence(client, query, body):
+        seen.append((body["state"], background.subagents()))
+        return await real(client, query, body)
+
+    monkeypatch.setitem(hookapi._ROUTES, ("POST", "/v1/presence"), presence)
+    mm.own_post("IDLE done x", 1000)
+    run(STOP, stdin=json.dumps({"session_id": "s", "hook_event_name": "Stop", "background_tasks": TASKS}), **env)
+    assert seen == [(state, 2)]

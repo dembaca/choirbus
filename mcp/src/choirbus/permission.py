@@ -18,10 +18,12 @@ A verdict counts only from a trusted human (server-verified author, RT-6.8):
 `yes <id>` / `no <id>`, or 👍/👎 on the prompt post. On a host that pins keys only the
 no counts there, a yes needs the terminal (ADR-022, step 10).
 
-Claude Code says nothing when the terminal answers first. An open dialog lets
-no turn end, so the turn's end (the Stop hook's presence idle or listening)
-closes every prompt still open, with a note in the DM. A turn the person
-interrupts runs no Stop hook: their next prompt closes what it left (step 5).
+Claude Code says nothing when the terminal answers first. An open dialog of the
+main conversation lets no turn end, so the turn's end (the Stop hook's presence
+idle or listening) closes its prompts, with a note in the DM; those of a
+subagent, which may wait on in the background, only when none runs any more. A
+turn the person interrupts runs no Stop hook: their next prompt closes what the
+main conversation left (step 5).
 
 Each step leaves one JSON line in the relay log (`note`), so a prompt that got
 no DM can be told from one Claude Code never sent.
@@ -43,6 +45,7 @@ import contextlib
 import fnmatch
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -744,9 +747,10 @@ class Relay:
             if request_id in ("", rid) and pending.awaited_by(sender):
                 await pending.asked.wait()
 
-    def take_left(self, before: float) -> dict[str, Pending]:
-        """The prompts of the main conversation asked before the person's new prompt, now closed (RT-6.13
-        step 5): it waits at none of them any more. One in doubt stays (promptorigin.of_main)."""
+    def take_left(self, before: float = math.inf) -> dict[str, Pending]:
+        """The prompts of the main conversation asked before the person's new prompt, or all of its own at
+        the turn's end, now closed (RT-6.13 step 5): it waits at none of them any more. One in doubt
+        stays (promptorigin.of_main)."""
         self._expire()
         taken = {r: p for r, p in self.pending.items() if p.at < before and promptorigin.of_main(p.tool, p.at)}
         for rid in taken:
@@ -754,7 +758,7 @@ class Relay:
         return taken
 
     def take_all(self) -> dict[str, Pending]:
-        """Every open prompt, now closed: the turn ended (RT-6.13 step 5)."""
+        """Every open prompt, now closed: the turn ended and no subagent runs (RT-6.13 step 5)."""
         self._expire()
         taken, self.pending = self.pending, {}
         self.lapsed.clear()

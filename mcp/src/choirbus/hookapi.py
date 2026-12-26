@@ -27,7 +27,8 @@ instead, served next to the WebSocket inbox in the server's event loop:
     GET  /v1/ask-reactions  {fresh}: reactions to open asks not handed over yet
     POST /v1/presence       {state: working|idle|listening|bus, label?, until?, prompt_at?} → {ok}
                             (idle, listening: the turn ended, open permission
-                            prompts close; working with prompt_at, epoch s: the person's
+                            prompts close, a subagent's only when the turn's
+                            /v1/background names none; working with prompt_at, epoch s: the person's
                             prompt, the main conversation's older ones close, RT-6.13)
     POST /v1/permission/asked {tool, subagent} → {}: Claude Code opened a permission prompt
                             (PermissionRequest hook, RT-6.13 step 5)

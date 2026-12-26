@@ -5677,10 +5677,12 @@ async def _push_intercept(item: dict[str, Any]) -> bool:
 
 
 async def permissions_obsolete(client: ChatPort) -> None:
-    """The turn ended (RT-6.13 step 5; hookapi.presence, idle or listening):
-    no prompt can still be open, the terminal answered each one left. The bridge writes
-    the line under each (RT-6.13 step 7) and a late `yes <id>` gets the unknown-id reply."""
-    await _close_answered(client, _relay.take_all(), "closed at turn end")
+    """The turn ended (RT-6.13 step 5; hookapi.presence, idle or listening): the terminal answered
+    every prompt of the main conversation. A background subagent may wait on at its own, so all
+    close only when the turn's report names none; without a report in doubt. The bridge writes the
+    line under each (RT-6.13 step 7) and a late `yes <id>` gets the unknown-id reply."""
+    ended = _relay.take_all() if background.subagents() == 0 else _relay.take_left()
+    await _close_answered(client, ended, "closed at turn end")
 
 
 def permissions_left(client: ChatPort, prompt_at: float) -> None:

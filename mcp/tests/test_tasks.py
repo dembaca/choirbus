@@ -945,7 +945,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # RT-6.2 step 3 (0.132.0): turnend.py takes `back`, the BYE of an earlier server process (code lines, no model text).
 # RT-6.16 step 4 (0.133.0): turnend.py judges a mention as the push does (code lines, no model text).
 # #1680 (0.133.0): hooks.json: the PermissionRequest hook and what its description says of it (RT-6.13 step 5).
-_MODEL_TEXT_SHA256 = "e40d6a13ca9b351a9c4367d1595000502027196be1a1de7c3c835d72d6bd0315"
+# The same (0.133.0): hooks.json: the turn's end leaves a waiting subagent's prompt open.
+_MODEL_TEXT_SHA256 = "e690b2d89e4db7b051595ad4347f953e8183a6752f5e195ff499e8faad7d87ee"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
