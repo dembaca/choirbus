@@ -10,7 +10,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from conftest import ME, ROOT
+from hook_rig import ME, ROOT
 
 LIB = ROOT / "cli" / "choirbus-lib.sh"
 SID = "sess-356"

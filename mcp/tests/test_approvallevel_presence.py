@@ -46,7 +46,7 @@ def test_a_hosts_first_entry_is_no_signed_number() -> None:
     (_record("none", 5, until=NOW + 100), 120),                 # it ended
     (_record("later", 5), 120),                                 # a level this release does not know
     (_record("none", 5), 5 - 61),                               # of the future by this host's clock
-])
+], ids=["ended", "unknown-level", "future"])  # signed anew in each process: not an id
 def test_a_record_that_is_not_in_force_still_gives_its_number(record: bytes, at: int) -> None:
     _offer(_record("host", -100, until=NOW + 50), record, now=NOW)
     got = _stated(at)
@@ -229,7 +229,7 @@ def test_a_full_card_never_sheds_the_statement(monkeypatch: pytest.MonkeyPatch) 
 
 @pytest.mark.parametrize("tag", ("today", *OLDER_HOSTS, *RENAMED_HOSTS, "v0.130.0", "v0.131.0"))
 def test_every_host_reads_a_presence_that_states_the_level(tag: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """An older host reads what it knows and ignores the new key, also with the ask ids that may come later."""
+    """An older host reads what it knows and ignores the new key, also with the ids of the open asks."""
     old: ModuleType = natsbus
     if tag != "today":
         source = tag_source(tag, "natsbus")

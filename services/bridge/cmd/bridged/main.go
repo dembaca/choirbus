@@ -237,7 +237,7 @@ func run(log *slog.Logger) error {
 	if cfg.AdminToken != "" {
 		in.Users = mm.New(cfg.MMURL, cfg.AdminToken)
 	}
-	// The signal names piece 10 (RT-6.13) once the
+	// The signal names pieces 10 and 14 (RT-6.13) once the
 	// permission handler above is wired.
 	in.PermissionDMs = permissionDMs
 	in.FileCopies = fileCopies

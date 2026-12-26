@@ -19,31 +19,40 @@ import asyncio
 import base64
 import contextlib
 import dataclasses
+import functools
+import hashlib
 import html
 import io
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 import zipfile
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import approve
-from choirbus import attest, ownerpin
+from choirbus import a2a, attest, channel, foreignmark, ownerpin, permission, pinning, signedobj
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from mcp import ClientSession, StdioServerParameters
+from mcp.client.extension import NotificationBinding
 from mcp.client.stdio import stdio_client
+from mcp_types import Implementation
+from pydantic import BaseModel
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -162,8 +171,12 @@ def mm(method: str, path: str, body: Any = None, token: str | None = None) -> An
 
 
 def alice_token() -> str:
-    """alice's personal access token, made once by the admin (a person posts as herself)."""
-    f = SECRETS / "mm-alice.token"
+    return person_token("alice")
+
+
+def person_token(user: str) -> str:
+    """The person's personal access token, made once by the admin (a person posts as herself)."""
+    f = SECRETS / f"mm-{user}.token"
     if f.exists():
         old = f.read_text().strip()
         try:
@@ -171,7 +184,7 @@ def alice_token() -> str:
             return old
         except urllib.error.HTTPError:
             pass  # an earlier stack's token: a new one below
-    uid = mm("GET", "/users/username/alice")["id"]
+    uid = mm("GET", f"/users/username/{user}")["id"]
     t = mm("POST", f"/users/{uid}/tokens", {"description": "local stack smoke"})["token"]
     f.write_text(t + "\n")
     f.chmod(0o600)
@@ -229,6 +242,9 @@ class Agent:
         # environment is the container's own (compose.quickstart.yml), not agent_env's.
         self.command = command
         self.home = RUN / name
+        # The workspace: below the home, never the home itself (the hooks'
+        # endpoint file is keyed on it).
+        self.work = self.home / "work"
         self.env_extra = env
         self.session: ClientSession | None = None
         self._stack = contextlib.AsyncExitStack()
@@ -239,20 +255,25 @@ class Agent:
         if self.home.exists():
             shutil.rmtree(self.home)
         (self.home / "tmp").mkdir(parents=True)
-        # The workspace: below the home, never the home itself (the hooks'
-        # endpoint file is keyed on it).
-        (self.home / "work").mkdir()
+        self.work.mkdir(exist_ok=True)
         self._log = self.log_path.open("w")
+        await self.connect()
+        return self
+
+    async def connect(self) -> None:
+        """Start the server and open the MCP session with it."""
         if self.command:
             params = StdioServerParameters(command=self.command[0], args=self.command[1:], env=dict(os.environ),
                                            cwd=str(HERE))
         else:
             params = StdioServerParameters(command=str(SERVER), args=[],
-                                           env=agent_env(self.home, **self.env_extra), cwd=str(self.home / "work"))
+                                           env=agent_env(self.home, **self.env_extra), cwd=str(self.work))
         read, write = await self._stack.enter_async_context(stdio_client(params, errlog=self._log))
-        self.session = await self._stack.enter_async_context(ClientSession(read, write))
-        await self.session.initialize()
-        return self
+        self.session = await self._stack.enter_async_context(self.client(read, write))
+        self.started = await self.session.initialize()
+
+    def client(self, read: Any, write: Any) -> ClientSession:
+        return ClientSession(read, write)
 
     async def __aexit__(self, *exc: object) -> None:
         with contextlib.suppress(Exception):
@@ -304,8 +325,8 @@ class Agent:
         return info if isinstance(info, dict) else {"raw": info}
 
 
-async def logged_in(name: str, row: str, **env: str) -> Agent | None:
-    a = Agent(name, **env)
+async def logged_in(name: str, row: str, kind: type[Agent] = Agent, **env: str) -> Agent | None:
+    a = kind(name, **env)
     await a.__aenter__()
     if not check(row, await a.approve(), f"{name}: the login link is on stderr and alice approves it", a.log()[-400:]):
         await a.__aexit__()
@@ -648,7 +669,11 @@ async def _thread_with(a: Agent, root_id: str, token: str, timeout: float = 30) 
 
 
 def _alice_react(post_id: str, emoji: str) -> None:
-    tok = alice_token()
+    _react("alice", post_id, emoji)
+
+
+def _react(user: str, post_id: str, emoji: str) -> None:
+    tok = person_token(user)
     uid = mm("GET", "/users/me", token=tok)["id"]
     mm("POST", "/reactions", {"user_id": uid, "post_id": post_id, "emoji_name": emoji}, token=tok)
 
@@ -2064,10 +2089,10 @@ async def row16() -> None:
         dir_cmd("agents", HOME_CH, "--ask-mode", "none", "--mandate-off", "--debug-off")
 
 
-async def _heard(row: str, name: str, **env: str) -> Agent | None:
+async def _heard(row: str, name: str, kind: type[Agent] = Agent, **env: str) -> Agent | None:
     """A logged-in session on the bus, its warning gone once the bridge is heard; None, and the
     session ended, when it does not get on the bus."""
-    a = await logged_in(name, row, **env)
+    a = await logged_in(name, row, kind, **env)
     if a is None:
         return None
     info = await a.on_bus()
@@ -2331,10 +2356,1844 @@ async def row21() -> None:
         await _row21_person(row, user)
 
 
+SIGNER = "dana"  # the person of rows 22 to 24, and no other row's: her hosts stay pinned (seed.sh)
+WAIVED = "Your approval here is enough"
+MERGE = {"need": "Merge PR 118 into dev?", "ask_class": "effect", "action": "merge", "object": "org/app#118"}
+HOOK = {"need": "Turn off the turn-end hook?", "ask_class": "host", "action": "settings", "object": "the turn-end hook"}
+
+
+SESSION_SEC = 480  # the login service takes a signed setting within ten minutes of a login
+_dana: tuple[float, Any] = (0.0, None)  # when she logged in, and that session
+
+
+def danas_browser() -> Any:
+    """dana's console session, one for as long as it serves: the login service holds eight logins of a
+    person at once, each for 15 minutes after its session's end (`CB_AUTH_PERSON_MAX_LOGINS`)."""
+    global _dana
+    if _dana[1] is None or time.time() - _dana[0] > SESSION_SEC:
+        _dana = (time.time(), console_browser(SIGNER))
+    return _dana[1]
+
+
+class _Passkey:
+    """A software passkey: it signs as a browser's would for the console's own address."""
+
+    def __init__(self) -> None:
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.cred = signedobj.b64u(os.urandom(16))
+
+    def public(self) -> dict[str, str]:
+        spki = self.key.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+        return {"cred": self.cred, "pub": signedobj.b64u(spki), "alg": "ES256", "label": "smoke test"}
+
+    def sign(self, proof: str, obj: dict[str, Any], life: int = 600) -> bytes:
+        """The envelope of `obj` (its life and nonce added) with this key's assertion as `proof`."""
+        obj = {"v": 1, **obj, "exp": obj["iat"] + life, "nonce": signedobj.b64u(os.urandom(16))}
+        digest = hashlib.sha256(signedobj.canonical(obj)).digest()
+        client = json.dumps({"type": "webauthn.get", "challenge": signedobj.b64u(digest), "origin": CONSOLE}).encode()
+        auth = hashlib.sha256(b"localhost").digest() + b"\x05" + bytes(4)  # the person was there and verified
+        sig = self.key.sign(auth + hashlib.sha256(client).digest(), ec.ECDSA(hashes.SHA256()))
+        return pinning.make_envelope(obj, {proof: {
+            "authenticator_data": signedobj.b64u(auth), "client_data_json": signedobj.b64u(client),
+            "signature": signedobj.b64u(sig)}})
+
+
+@dataclasses.dataclass
+class _Signed:
+    """Rows 22 to 24: dana's agent in her home, her passkey and her anchor."""
+    row: str
+    home: str
+    a: Agent
+    name: str
+    key: _Passkey = dataclasses.field(default_factory=_Passkey)
+    anchor: str = ""
+
+    @property
+    def browser(self) -> Any:
+        return danas_browser()
+
+    def agents_page(self) -> dict:
+        """What the console's `GET /v1/my-agents` says of the agent's approvals: the agent's own word
+        from its presence, as the login service and the console pass it on."""
+        _status, body = console_fetch(self.browser, "GET", "/v1/my-agents")
+        rows = body.get("agents", []) if isinstance(body, dict) else []
+        return next((r.get("approvals") or {} for r in rows if r.get("name") == self.name), {})
+
+    async def info(self, part: str) -> dict:
+        info = await self.a.call("bus_info")
+        return (info.get(part) or {}) if isinstance(info, dict) else {}
+
+    async def info_until(self, part: str, done: Callable[[dict], bool], timeout: float = 60) -> dict:
+        """bus_info's `part` once it is `done`, or as it is when the time ends."""
+        end = time.monotonic() + timeout
+        while not done(got := await self.info(part)) and time.monotonic() < end:
+            await asyncio.sleep(1)
+        return got
+
+    async def register(self) -> bool:
+        """dana's first passkey, by the console's route of her keys page; it pins her running host."""
+        homes_list(self.browser)  # a member's anchor may come with the login service's answer to it
+        me = await _until(lambda: console_fetch(self.browser, "GET", "/v1/me")[1].get("anchor"), 30)
+        if not check(self.row, bool(me), "the console states dana's anchor"):
+            return False
+        self.anchor = str(me)
+        env = self.key.sign("new_key_assertion", {"kind": "first-key", "anchor": self.anchor, "key": self.key.public(),
+                                                  "rp": "localhost", "origin": CONSOLE, "iat": int(time.time())})
+        got = console_fetch(self.browser, "POST", "/v1/keys/act", {"act": "put", "envelope": signedobj.b64u(env)})
+        check(self.row, got[0] == 200, "dana registers a passkey (POST /v1/keys/act)", got)
+        # a run before this one left her key list empty: pinned with a problem, until this key is read
+        trust = await self.info_until("trust", lambda t: t.get("pinned") is True and not t.get("problem"))
+        return check(self.row, trust.get("pinned") is True and not trust.get("problem"),
+                     "her running agent's host is pinned to it", trust)
+
+    async def drop_key(self) -> None:
+        got = console_fetch(self.browser, "POST", "/v1/keys/act",
+                            {"act": "remove", "credential_id": self.key.cred})
+        check(self.row, got[0] == 200, "dana removes the passkey", got)
+
+    async def set_level(self, level: str) -> int:
+        """dana signs a setting for her home and sends it by the console's route; its number once the
+        host and the console's list say so, 0 when they do not. Never in the second in which the host first
+        looked or the setting before was signed: of two in one second neither counts (RT-6.52 step 12)."""
+        await asyncio.sleep(1.5)
+        iat = int(time.time())
+        until = iat + 86400
+        env = self.key.sign("assertion", {"kind": "chat-approvals", "signer": self.anchor, "signer_key": self.key.cred,
+                                          "default": "all", "homes": [{"home": self.home, "level": level}],
+                                          "until": until, "iat": iat})
+        got = console_fetch(self.browser, "POST", "/v1/trust/send", {"home": self.home, "envelope": env.decode()})
+        check(self.row, got == (200, {"sent": True}), f"dana signs and sends the level {level!r} (POST /v1/trust/send)", got)
+        ends = datetime.fromtimestamp(until, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        said = await self.info_until("signed_approvals", lambda a: a.get("until") == ends)
+        host = check(self.row, (said.get("level"), said.get("until")) == (level, ends),
+                     f"bus_info.signed_approvals says {level!r} and until when", said)
+        want = {"level": level, "until": until, "iat": iat}
+        page = await _until(lambda: self.agents_page() == want, 75, step=3)
+        page_ok = check(self.row, bool(page), f"GET /v1/my-agents says {level!r}, until and the number, from the presence",
+                        self.agents_page())
+        return iat if host and page_ok else 0
+
+    async def ask(self, what: str, **ask: str) -> tuple[str, dict]:
+        """ask_human to dana; the ask's id and its copy in Mattermost, "" when either is missing."""
+        token = f"smoke-22-{time.time_ns()}"
+        got = await self.a.call("ask_human", human=SIGNER, answers=["go", "no-go"], context=f"Row 22, {token}.", **ask)
+        ident = str(got.get("ask") or "") if isinstance(got, dict) else ""
+        post = await _mm_copy(self.home, token) if ident else None
+        if not check(self.row, bool(ident and post), f"{what}: posted, and its copy is in Mattermost", got):
+            return "", {}
+        return ident, post or {}
+
+    async def thumbs_up(self, user: str, ask: str, post: dict, emoji: str = "+1") -> dict:
+        """`user`'s yes on the copy; the event the agent gets. The host tells one emoji of one person on an ask
+        once, also when it was taken back and given again: a second yes needs the other emoji (RT-6.11)."""
+        _react(user, post["id"], emoji)
+        return await events_until(self.a, lambda e: e.get("kind") == "reaction" and e.get("ask") == ask) or {}
+
+    def refused(self, ev: dict, what: str, hint: str = "") -> None:
+        """The owner's 👍 came, and approves nothing. The host marks an answer so only while its ask is open."""
+        check(self.row, ev.get("answer") == "yes" and ev.get("from_trusted_human") is True and ev.get("unsigned") is True
+              and ev.get("not_approver") is True and "signature_waived" not in ev and not ev.get("signed")
+              and hint in str(ev.get("unsigned_hint")), f"{what}: her 👍 comes and approves nothing, the ask is open", ev)
+
+
+def _answer_field(post: dict) -> str:
+    """The card's `Answer` field in the Mattermost post, "" without one."""
+    cards = (post.get("props") or {}).get("attachments") or []
+    return next((str(f.get("value")) for c in cards for f in c.get("fields") or [] if f.get("title") == "Answer"), "")
+
+
+async def _row22_all_then_host(s: _Signed) -> int:
+    """Nothing signed: the 👍 approves nothing, also after the level is `host`, since the ask went out before."""
+    ask, post = await s.ask("no setting signed", **MERGE)
+    if not ask:
+        return 0
+    answer = _answer_field(post)
+    check(s.row, bool(answer) and WAIVED not in json.dumps(post), "no setting signed: the card has no line of a waived signature",
+          answer)
+    s.refused(await s.thumbs_up(SIGNER, ask, post), "no setting signed")
+    iat = await s.set_level("host")
+    if iat:
+        s.refused(await s.thumbs_up(SIGNER, ask, post, "white_check_mark"), "the same ask after the level is host")
+    await s.a.call("resolve_ask", post_id=ask)
+    return iat
+
+
+async def _waived_ask(s: _Signed, what: str) -> tuple[str, dict]:
+    """A merge at the level `host`: the card says that no signature is needed, and the presence names it."""
+    ask, post = await s.ask(what, **MERGE)
+    if not ask:
+        return ask, post
+    check(s.row, f"{WAIVED}. It approves only: merge org/app#118" in _answer_field(post) and SIGN_LINE not in post["message"],
+          f"{what}: the card in Mattermost says that the 👍 is enough and for what, with no signature line",
+          (_answer_field(post), post["message"]))
+    named = await _until(lambda: s.agents_page().get("asks") == [ask], 75, step=3)
+    check(s.row, bool(named), f"{what}: GET /v1/my-agents names it in approvals.asks", s.agents_page())
+    return ask, post
+
+
+async def _row22_waived(s: _Signed, iat: int) -> None:
+    ask, post = await _waived_ask(s, "a merge at host")
+    if ask:
+        ev = await s.thumbs_up(SIGNER, ask, post)
+        check(s.row, ev.get("signature_waived") == f"impact at level host, setting {iat}" and ev.get("answer") == "yes"
+              and ev.get("from_trusted_human") is True and not any(ev.get(k) for k in ("signed", "unsigned", "not_approver")),
+              "a merge at host: her 👍 counts, marked signature_waived with the setting's number and never signed", ev)
+        await s.a.call("resolve_ask", post_id=ask)
+    ask, post = await s.ask("an act on the machine at host", **HOOK)
+    if ask:
+        check(s.row, bool(_answer_field(post)) and WAIVED not in json.dumps(post),
+              "an act on the machine at host: the card has no such line", _answer_field(post))
+        s.refused(await s.thumbs_up(SIGNER, ask, post), "an act on the machine at host")
+        await s.a.call("resolve_ask", post_id=ask)
+
+
+async def _row22_others_and_withdrawn(s: _Signed) -> None:
+    """One waived ask: another member's 👍 approves nothing, and after the withdrawal dana's does not either."""
+    ask, post = await _waived_ask(s, "a second merge at host")
+    if not ask:
+        return
+    ev = await s.thumbs_up(WALK_PERSON, ask, post)
+    check(s.row, ev.get("answer") == "yes" and ev.get("from_trusted_human") is False
+          and (ev.get("post") or {}).get("author") != SIGNER and not any(ev.get(k) for k in ("signature_waived", "signed")), "the 👍 of another member comes and approves nothing", ev)
+    if await s.set_level("all"):
+        s.refused(await s.thumbs_up(SIGNER, ask, post), "the waived ask after the withdrawal", "and now it needs one")
+    await s.a.call("resolve_ask", post_id=ask)
+
+
+async def _row22_member(row: str, browser: Any, home: str) -> bool:
+    """carol, a member of the bus dana does not trust, becomes a member of the home; Mattermost's admin
+    puts her in its channel, where the bridge would only within 15 minutes."""
+    console_browser(WALK_PERSON)  # the directory takes a person by name after a first login
+    got = homes_act(browser, {"act": "members", "home": home, "add_names": [WALK_PERSON]})
+    check(row, got[0] == 200, f"dana adds {WALK_PERSON} to ~{home}", got)
+    cid = channel_id(home)
+    mm("POST", f"/channels/{cid}/members", {"user_id": mm("GET", f"/users/username/{WALK_PERSON}")["id"]})
+    people = await _until(lambda: {SIGNER, WALK_PERSON} <= set(_members(cid)), 90, step=2)
+    return check(row, bool(people), f"dana and {WALK_PERSON} are in the home's Mattermost channel", _members(cid))
+
+
+async def _row22_agent(row: str, browser: Any, home: str) -> None:
+    a = await _heard(row, "smoke-waived", approver=SIGNER, CB_AGENT_HOMES=home, CB_TRUSTED_HUMANS=SIGNER)
+    if a is None:
+        return
+    s = _Signed(row, home, a, str((await a.call("get_me")).get("username")))
+    try:
+        if not await _row22_member(row, browser, home) or not await s.register():
+            return
+        said = await s.info("signed_approvals")
+        looked = int(time.time())
+        check(row, said.get("level") == "all", "no setting signed: bus_info.signed_approvals says 'all'", said)
+        if iat := await _row22_all_then_host(s):
+            say(f"   the host first looked at {looked} or before, the setting was signed at {iat}")
+            await _row22_waived(s, iat)
+            await _row22_others_and_withdrawn(s)
+    finally:
+        await s.drop_key()
+        await a.__aexit__()
+
+
+async def _in_danas_home(row: str, prefix: str, work: Callable[[str, Any, str], Awaitable[None]]) -> None:
+    """`work` in a home dana makes now, with its Mattermost channel; the home is retired after."""
+    home = f"{prefix}-{int(time.time())}"
+    browser = danas_browser()
+    got = homes_act(browser, {"act": "create", "name": home, "bridges": ["mattermost"], "purpose": f"smoke row {row}"})
+    if not check(row, got[0] == 201, f"dana makes ~{home}", got):
+        return
+    try:
+        cid = await _until(lambda: (_owned(browser, home).get("chat_ids") or {}).get("mattermost"), 60)
+        if check(row, bool(cid), "the bridge makes its Mattermost channel"):
+            await work(row, browser, home)
+    finally:
+        got = homes_act(danas_browser(), {"act": "retire", "home": home})
+        check(row, got[0] == 200, f"dana retires ~{home}", got)
+
+
+async def row22() -> None:
+    """Signed approvals (#1379, RT-6.11 step 12, RT-6.52 steps 12 and 13): on a host pinned to dana's
+    passkey her 👍 in Mattermost approves a merge only where the setting she signed said so when the
+    ask went out and says so when the 👍 comes. The passkey is a software one, and no page of the
+    console signs the setting yet: the row builds the record and sends it by the console's own route."""
+    row = "22"
+    say("\n== 22. a 👍 without a signature counts only where its owner signed that it does (#1379)")
+    await _in_danas_home(row, "waive", _row22_agent)
+
+
+class _Verdict(BaseModel):
+    """A verdict as the server sends it to Claude Code: these two keys and no other."""
+    model_config = {"extra": "forbid"}
+    request_id: str
+    behavior: str
+
+
+class _Notice(BaseModel):
+    """Any notification a client sends, or a channel tag it gets."""
+    method: str = ""
+    params: dict[str, Any] = {}
+    content: str = ""
+
+
+class _ClaudeCode(Agent):
+    """An MCP client that plays Claude Code started with the plugin as a channel (RT-6.12, RT-6.13): it
+    names itself so, answers the channel check, opens permission prompts and keeps every verdict it gets."""
+
+    def __init__(self, name: str, **env: Any) -> None:
+        super().__init__(name, **env, CB_CHANNEL_PUSH="1")
+        # Not below `secrets/`: there each word of a command could name a file of a folder that holds
+        # credentials, and the host offers no signature for any call (ADR-022's amendment, point 13).
+        self.work = Path(tempfile.mkdtemp(prefix="choirbus-smoke-"))
+        self.verdicts: list[tuple[str, str]] = []  # (request id, behavior), in their order
+        self.tags: list[str] = []
+
+    def client(self, read: Any, write: Any) -> ClientSession:
+        async def verdict(v: _Verdict) -> None:
+            self.verdicts.append((v.request_id, v.behavior))
+
+        async def tag(t: _Notice) -> None:
+            self.tags.append(t.content)
+
+        return ClientSession(read, write, client_info=Implementation(name="claude-code", version="2.1.300"),
+                             notification_bindings=[
+                                 NotificationBinding(method=permission.VERDICT, params_type=_Verdict, handler=verdict),
+                                 NotificationBinding(method=channel.METHOD, params_type=_Notice, handler=tag)])
+
+    async def __aexit__(self, *exc: object) -> None:
+        await super().__aexit__(*exc)
+        shutil.rmtree(self.work, ignore_errors=True)
+
+    async def confirm(self) -> Any:
+        """The channel check answered, as the model does on its tag."""
+        code = await _until(lambda: next((m.group(1) for t in self.tags
+                                          if (m := re.search(r'channel_ok\(code="(\w+)"\)', t))), None), 30)
+        return await self.call("channel_ok", code=code) if code else None
+
+    async def asks(self, rid: str, command: str, says: str) -> None:
+        """Claude Code opens the dialog for a `Bash` call: its arguments as JSON, the description among them."""
+        assert self.session is not None
+        await self.session.send_notification(_Notice(method=permission.REQUEST, params={  # type: ignore[arg-type]
+            "request_id": rid, "tool_name": "Bash", "description": says,
+            "input_preview": json.dumps({"command": command, "description": says}, ensure_ascii=False)}))
+
+    def got(self, rid: str) -> list[str]:
+        return [b for r, b in self.verdicts if r == rid]
+
+    def relayed(self, rid: str, step: str) -> list[str]:
+        """The reasons of the relay log's lines of this prompt and step (RT-6.13 step 6): what the host made
+        of an answer that sends nothing."""
+        lines = [json.loads(ln) for f in self.home.glob(".local/state/**/permission-*.log")
+                 for ln in f.read_text().splitlines()]
+        return [ln["reason"] for ln in lines if (ln["id"], ln["step"]) == (rid, step)]
+
+
+def _dms(user: str, since: float) -> list[dict]:
+    """The posts of `user`'s direct messages since then, as this person sees them."""
+    tok = person_token(user)
+    out: list[dict] = []
+    for ch in mm("GET", "/users/me/channels", token=tok):
+        if ch["type"] == "D" and ch["last_post_at"] >= since * 1000:
+            got = mm("GET", f"/channels/{ch['id']}/posts?since={int(since * 1000)}", token=tok)
+            out += [got["posts"][i] for i in got.get("order", [])]
+    return out
+
+
+async def prompt_messages(agent: str, rid: str) -> dict[str, list[dict]]:
+    """Every message the stream PROMPTS holds of the prompt's text for the console, by the last word of its
+    subject (the part), read as the stack's local operator (`stream_counts`)."""
+    import ssl
+
+    import nats
+
+    ctx = ssl.create_default_context(cafile=str(SECRETS / "ca.pem"))
+    nc = await nats.connect(NATS_URL, tls=ctx, tls_handshake_first=True,
+                            nkeys_seed=str(SECRETS / "ops-user.seed"), allow_reconnect=False)
+    out: dict[str, list[dict]] = {}
+    try:
+        js = nc.jetstream()
+        state = (await js.stream_info("PROMPTS")).state
+        for seq in range(state.first_seq, state.last_seq + 1):
+            with contextlib.suppress(nats.js.errors.NotFoundError):  # one a newer message replaced
+                m = await js.get_msg("PROMPTS", seq)
+                if (m.subject or "").split(".")[-1].startswith(f"{agent}~{rid}~"):
+                    out.setdefault(str(m.subject).rsplit("~", 1)[1], []).append(json.loads(m.data or b"{}"))
+        return out
+    finally:
+        await nc.close()
+
+
+@dataclasses.dataclass
+class _Prompt:
+    """One prompt of row 23: what Claude Code asked, its DM and what the console shows of it."""
+    s: _Signed
+    a: _ClaudeCode
+    command: str
+    says: str
+    id: str = dataclasses.field(default_factory=lambda: "".join(secrets.choice("abcdefghijkmnopqrstuvwxyz") for _ in range(5)))
+    since: float = dataclasses.field(default_factory=time.time)
+    dm: dict = dataclasses.field(default_factory=dict)
+
+    @property
+    def call(self) -> str:
+        """The call as the host writes it for the console: the description is no part of it."""
+        return json.dumps({"command": self.command}, ensure_ascii=False, separators=(",", ":"))
+
+    def shown(self) -> dict:
+        _status, body = console_fetch(self.s.browser, "GET", "/v1/prompts")
+        rows = body.get("prompts", []) if isinstance(body, dict) else []
+        return next((r for r in rows if (r.get("agent"), r.get("id")) == (self.s.name, self.id)), {})
+
+    async def shown_as(self, timeout: float = 30, **want: Any) -> tuple[bool, dict]:
+        """The console's row once it has these fields, or as it is when the time ends."""
+        await _until(lambda: want.items() <= self.shown().items(), timeout)
+        row = self.shown()
+        return want.items() <= row.items(), row
+
+    async def opens(self, what: str) -> bool:
+        await self.a.asks(self.id, self.command, self.says)
+        self.dm = await _until(lambda: next((p for p in _dms(SIGNER, self.since) if not p.get("root_id")
+                                             and f"id `{self.id}`" in p["message"]), None), 45) or {}
+        return check(self.s.row, bool(self.dm), f"{what}: the DM to dana is in Mattermost",
+                     self.a.relayed(self.id, "not relayed") + self.a.relayed(self.id, "posting failed"))
+
+    def line(self, text: str) -> dict | None:
+        """A line under the DM with these words."""
+        return next((p for p in _dms(SIGNER, self.since) if p.get("root_id") == self.dm.get("id") and text in p["message"]),
+                    None)
+
+    def says_yes(self) -> None:
+        """dana types `yes <id>` in the direct channel."""
+        mm("POST", "/posts", {"channel_id": self.dm["channel_id"], "message": f"yes {self.id}"}, token=person_token(SIGNER))
+
+    def signed(self, key: _Passkey | None = None, call: str | None = None) -> str:
+        """A signed allow for this prompt, as the page makes one from what `GET /v1/prompts` shows."""
+        shown, key = self.shown(), key or self.s.key
+        salt = signedobj.unb64u(shown["salt"]) if shown.get("salt") else os.urandom(16)
+        digest = signedobj.prompt_digest(salt, call or shown.get("call") or self.call, shown.get("description") or self.says)
+        return signedobj.b64u(key.sign("assertion", {
+            "kind": "signed-verdict", "home": self.s.home, "agent": self.s.name, "request": self.id, "tool": "Bash",
+            "digest": digest, "class": "host", "behavior": "allow", "signer": self.s.anchor, "key": self.s.key.cred,
+            "iat": int(time.time())}))
+
+    def answers(self, behavior: str, **more: str) -> tuple[int, Any]:
+        return console_fetch(self.s.browser, "POST", "/v1/prompts/answer",
+                             {"agent": self.s.name, "request": self.id, "behavior": behavior, **more})
+
+    def denies(self) -> tuple[int, Any]:
+        """A deny as the page sends it: no signature, but the name of the prompt it shows."""
+        salt = signedobj.unb64u(self.shown().get("salt") or signedobj.b64u(bytes(16)))
+        return self.answers("deny", prompt_ref=signedobj.prompt_ref(salt))
+
+    async def untouched(self, what: str) -> None:
+        """No verdict reached Claude Code, and the prompt is open and signable as before."""
+        await asyncio.sleep(3)
+        row = self.shown()
+        check(self.s.row, not self.a.got(self.id) and (row.get("state"), row.get("allow"), row.get("answerable")) ==
+              ("open", "signed", True), f"{what}: no verdict reaches Claude Code, the prompt stays open",
+              (self.a.verdicts, row))
+
+    async def closed(self, what: str, behavior: str, outcome: str) -> None:
+        """Claude Code got exactly this one verdict, and the prompt is closed with its text gone."""
+        await _until(lambda: self.a.got(self.id), 15)
+        await asyncio.sleep(3)  # a second one would be here
+        check(self.s.row, self.a.got(self.id) == [behavior], f"{what}: Claude Code gets {behavior!r}, exactly once",
+              self.a.verdicts)
+        there, row = await self.shown_as(state="closed", outcome=outcome, call=None, description=None, salt=None)
+        check(self.s.row, there, f"{what}: the console shows it closed, {outcome}, without call and description", row)
+        kept = await prompt_messages(self.s.name, self.id)
+        flat = [m for part in kept.values() for m in part]
+        check(self.s.row, bool(flat) and all(m.get("kind") == "closed" and m.get("outcome") == outcome
+                                             and not {"data", "salt"} & set(m) for m in flat),
+              f"{what}: every message of its text on the stream is overwritten", kept)
+
+
+async def _unsigned_yes(p: _Prompt, what: str) -> None:
+    """dana's `yes <id>` and her 👍 in the DM: the host hears both, says so once and does nothing."""
+    p.says_yes()
+    told = await _until(lambda: p.line("A yes here does not count"), 45)
+    check(p.s.row, bool(told) and "on the console's Asks page" in (told or {}).get("message", ""),
+          f"{what}: the line under the DM says that a yes there does not count, and names the console", told)
+    _react(SIGNER, p.dm["id"], "+1")
+    heard = await _until(lambda: len(p.a.relayed(p.id, "verdict refused")) >= 2, 45)
+    check(p.s.row, bool(heard), f"{what}: the host refused the yes and the 👍", p.a.relayed(p.id, "verdict refused"))
+    await p.untouched(f"{what}: `yes {p.id}` and a 👍 in the DM")
+
+
+async def _row23_shown(p: _Prompt, what: str, parts: int) -> bool:
+    """The DM points to the console, and the console has the two texts as Claude Code gave them."""
+    text = p.dm["message"]
+    m = re.search(r"To allow it, sign in the console: (\S+), or answer at the terminal\. To deny it: `no (\w{5})`", text)
+    link = urllib.parse.urlsplit(m.group(1)) if m else urllib.parse.urlsplit("")
+    check(p.s.row, bool(m) and m is not None and m.group(2) == p.id and f"{link.scheme}://{link.netloc}" == CONSOLE
+          and urllib.parse.parse_qs(link.query) == {"view": ["asks"], "agent": [p.s.name], "prompt": [p.id]},
+          f"{what}: the DM ends with the bridge's line and the console's link to this prompt", text[-300:])
+    check(p.s.row, f"yes {p.id}" not in text and "👍" not in text, f"{what}: the DM does not invite a yes", text[-300:])
+    there, row = await p.shown_as(state="open", tool="Bash", call=p.call, description=p.says, allow="signed",
+                                  answerable=True, home=p.s.home)
+    check(p.s.row, there, f"{what}: GET /v1/prompts shows call and description byte for byte, allow signed", row)
+    kept = await prompt_messages(p.s.name, p.id)
+    check(p.s.row, sorted(kept) == [str(n + 1) for n in range(parts)], f"{what}: its text is {parts} message(s) on the stream",
+          sorted(kept))
+    return there
+
+
+async def _row23_allow(s: _Signed, a: _ClaudeCode) -> None:
+    what = "a Bash call"
+    p = _Prompt(s, a, 'git commit -m "Grüße @dana, see [this](https://example.org/a_b)" && echo "1 < 2"  # ✓',
+                "Commit the greeting – for @dana & co.")
+    if not await p.opens(what) or not await _row23_shown(p, what, 1):
+        return
+    await _unsigned_yes(p, what)
+    got = p.answers("allow")
+    check(s.row, got == (409, {"state": "proof"}), "an allow without a proof is refused by the console's server", got)
+    await p.untouched("an allow without a proof")
+    for how, proof in (("signed by another key", p.signed(_Passkey())), ("signed for another call", p.signed(call=p.call + " "))):
+        before = len(a.relayed(p.id, "verdict refused"))
+        got = p.answers("allow", proof=proof)
+        check(s.row, got == (200, {"state": "refused"}), f"an allow {how}: the console says that the host refused it", got)
+        why = a.relayed(p.id, "verdict refused")[before:]
+        check(s.row, len(why) == 1 and why[0].startswith("the signature: "), f"an allow {how}: the host names the signature", why)
+        there, row = await p.shown_as(last="refused")
+        check(s.row, there, f"an allow {how}: the console's row says that the last answer was refused", row)
+        await p.untouched(f"an allow {how}")
+    got = p.answers("allow", proof=p.signed())
+    check(s.row, got == (200, {"state": "confirmed", "outcome": "allowed"}), "dana's signed allow is confirmed", got)
+    await p.closed("the signed allow", "allow", "allowed")
+    check(s.row, bool(await _until(lambda: p.line("allowed by dana"), 30)), "the signed allow: the line under the DM says so")
+    got = p.answers("allow", proof=p.signed())
+    check(s.row, got == (404, {"state": "unknown"}), "a second signed allow finds no open prompt", got)
+
+
+async def _row23_deny(s: _Signed, a: _ClaudeCode) -> None:
+    what = "a long Bash call"
+    p = _Prompt(s, a, "printf '%s' '" + "Zeile für Zeile, " * 160 + "'", "Print a long text")
+    if not await p.opens(what) or not await _row23_shown(p, what, 2):
+        return
+    got = p.denies()
+    check(s.row, got == (200, {"state": "confirmed", "outcome": "denied"}), "dana's deny needs no signature", got)
+    await p.closed("the deny", "deny", "denied")
+
+
+async def _row23_terminal(s: _Signed, a: _ClaudeCode) -> None:
+    """A call that names a credential file: no text, no button; a no in the DM still counts."""
+    what = "a call that names .env"
+    p = _Prompt(s, a, "cat .env", "Show the settings")
+    if not await p.opens(what):
+        return
+    text = p.dm["message"]
+    check(s.row, "To allow it, answer at the terminal; a yes here does not count." in text and CONSOLE not in text,
+          f"{what}: the DM names the terminal alone, without a link", text[-300:])
+    there, row = await p.shown_as(state="open", allow="terminal", call=None, description=None, answerable=False)
+    check(s.row, there, f"{what}: the console has neither call nor description, allow terminal", row)
+    kept = await prompt_messages(s.name, p.id)
+    check(s.row, [(m.get("size"), m.get("data")) for part in kept.values() for m in part] == [(0, "")],
+          f"{what}: no byte of it is on the stream", kept)
+    got = p.answers("allow", proof=p.signed())
+    check(s.row, got == (409, {"state": "not_offered"}), f"{what}: a signed allow is refused", got)
+    await asyncio.sleep(3)
+    check(s.row, not a.got(p.id) and p.shown().get("state") == "open", f"{what}: no verdict, the prompt stays open", a.verdicts)
+    mm("POST", "/posts", {"channel_id": p.dm["channel_id"], "message": f"no {p.id}"}, token=person_token(SIGNER))
+    await _until(lambda: a.got(p.id), 45)
+    await p.closed(f"{what}, `no {p.id}` in the DM", "deny", "denied")
+
+
+async def _row23_levels(s: _Signed, a: _ClaudeCode) -> None:
+    """"Signed approvals" waives signatures of asks, never one of a permission prompt: at the level of row 22
+    and at the lowest."""
+    for level in ("host", "none"):
+        if not await s.set_level(level):
+            continue
+        p = _Prompt(s, a, f"echo {level}", "Say the level")
+        if not await p.opens(f"a prompt at the level {level!r}"):
+            continue
+        there, row = await p.shown_as(state="open", allow="signed", answerable=True)
+        check(s.row, there, f"a prompt at the level {level!r}: the console still offers the signature", row)
+        await _unsigned_yes(p, f"a prompt at the level {level!r}")
+        p.denies()
+        await p.closed(f"a prompt at the level {level!r}, denied", "deny", "denied")
+
+
+@contextlib.asynccontextmanager
+async def _all_of_nats() -> AsyncIterator[list[tuple[str, bytes]]]:
+    """Every message on NATS while it is open, (subject, body), read as the stack's local operator; the bytes a
+    prompt's text message carries as base64url stand beside its body."""
+    import ssl
+
+    import nats
+
+    ctx = ssl.create_default_context(cafile=str(SECRETS / "ca.pem"))
+    nc = await nats.connect(NATS_URL, tls=ctx, tls_handshake_first=True,
+                            nkeys_seed=str(SECRETS / "ops-user.seed"), allow_reconnect=False)
+    seen: list[tuple[str, bytes]] = []
+
+    async def take(m: Any) -> None:
+        seen.append((m.subject, m.data))
+        with contextlib.suppress(ValueError, TypeError, KeyError, signedobj.SignedObjectError):
+            seen.append((m.subject, signedobj.unb64u(json.loads(m.data)["data"])))
+
+    try:
+        await nc.subscribe(">", cb=take)
+        await nc.flush()
+        yield seen
+    finally:
+        await nc.close()
+
+
+async def _variable_answered(s: _Signed, a: _ClaudeCode, p: _Prompt, q: _Prompt, what: str) -> str | None:
+    """Both prompts of `_row23_variable` shown and answered, and what the console said while they were open; None
+    when one of them never came."""
+    if not await p.opens(what) or not await _row23_shown(p, what, 1) or not await q.opens(f"{what} for a file"):
+        return None
+    there, row = await q.shown_as(state="open", allow="terminal", call=None, answerable=False)
+    check(s.row, there, f"{what} for a file: with its value it leads to .env, so the server has the variable: terminal", row)
+    page = json.dumps(console_fetch(s.browser, "GET", "/v1/prompts"), ensure_ascii=False)
+    got = p.answers("allow", proof=p.signed())
+    check(s.row, got == (200, {"state": "confirmed", "outcome": "allowed"}), f"{what}: a signed allow is confirmed", got)
+    await p.closed(what, "allow", "allowed")
+    mm("POST", "/posts", {"channel_id": q.dm["channel_id"], "message": f"no {q.id}"}, token=person_token(SIGNER))
+    await _until(lambda: a.got(q.id), 45)
+    await asyncio.sleep(3)
+    return page
+
+
+def _said_without(row: str, what: str, value: str, place: str, text: str, words: tuple[str, ...]) -> None:
+    """`text` holds each of `words`, so that an empty place is no pass, and not `value`."""
+    missing = [w for w in words if w not in text]
+    check(row, not missing and value not in text, f"{what}: its value is not in {place}",
+          f"not found there: {missing}" if missing else "the value is there")
+
+
+def _files_with(folder: Path, value: str) -> list[str]:
+    return [str(f.relative_to(folder)) for f in folder.rglob("*") if f.is_file() and value.encode() in f.read_bytes()]
+
+
+async def _row23_variable(s: _Signed, a: _ClaudeCode) -> None:
+    """A command that names a variable of the server's own environment, which the host puts in to judge the words
+    by (`shellpaths._readings`): the value leaves the process nowhere, the command stays as written."""
+    value, name = a.env_extra[SECRET_VAR], f"${SECRET_VAR}"
+    (a.work / ".env").write_text("MADE=up\n")
+    (a.work / f"{value}-link").symlink_to(a.work / ".env")
+    what = f"a call that names {name}"
+    p = _Prompt(s, a, f'cat "./{name}_UNSET-link"; printf %s "{name}"', "Print a variable")
+    q = _Prompt(s, a, f"cat ./{name}-link", "Read a file")
+    async with _all_of_nats() as seen:
+        page = await _variable_answered(s, a, p, q, what)
+    if page is None:
+        return
+    asked = [d for subject, d in seen if subject.startswith("req.permission.") and b'"prompt"' in d]
+    log = "".join(f.read_text() for f in a.home.glob(".local/state/**/permission-*.log"))
+    for place, text, words in (
+            ("the requests to the bridge", b"\n".join(asked).decode(), (p.id, q.id, name)),
+            ("any message on NATS", b"\n".join(d for _subject, d in seen).decode("utf-8", "replace"), (p.call, q.id)),
+            ("the DMs and the lines under them", json.dumps(_dms(SIGNER, p.since), ensure_ascii=False), (p.id, q.id, name)),
+            ("GET /v1/prompts", page, (p.id, q.id, name)),
+            ("the relay log", log, (p.id, q.id)),
+            ("the server's stderr", a.log(), ("login: ready",))):
+        _said_without(s.row, what, value, place, text, words)
+    kept = _files_with(a.home, value)
+    check(s.row, not kept, f"{what}: its value is in no file the server wrote", kept)
+
+
+SECRET_VAR = "SMOKE_SECRET"
+
+
+async def _row23_agent(row: str, browser: Any, home: str) -> None:
+    a = await _heard(row, "smoke-prompt", _ClaudeCode, approver=SIGNER, CB_AGENT_HOMES=home, CB_TRUSTED_HUMANS=SIGNER,
+                     **{SECRET_VAR: f"v{secrets.token_hex(12)}"})
+    if not isinstance(a, _ClaudeCode):
+        return
+    s = _Signed(row, home, a, str((await a.call("get_me")).get("username")))
+    try:
+        caps = a.started.capabilities.experimental or {}
+        check(row, {channel.CAPABILITY, permission.CAPABILITY} <= set(caps), "the server declares the channel and its prompts", caps)
+        confirmed = await a.confirm()
+        check(row, isinstance(confirmed, (dict, str)) and "_error" not in confirmed, "the channel check is answered", confirmed)
+        if await s.register():
+            await _row23_allow(s, a)
+            await _row23_deny(s, a)
+            await _row23_terminal(s, a)
+            await _row23_levels(s, a)
+            await _row23_variable(s, a)
+    finally:
+        await s.drop_key()
+        await a.__aexit__()
+
+
+async def row23() -> None:
+    """A permission prompt answered in the console (#1380, RT-6.13 steps 10 and 11, RT-6.43 step 15): real host,
+    bridge, console server and Mattermost. Claude Code is played by an MCP client, dana's passkey is a software
+    one, and what the page would sign is made here from what `GET /v1/prompts` says."""
+    say("\n== 23. a tool permission prompt is allowed in the console by a signature and by nothing else (#1380)")
+    await _in_danas_home("23", "prompt", _row23_agent)
+
+
+STRANGER = WALK_PERSON  # carol, a member of dana's home: a person and an agent of another circle (row 24)
+REFUSED = "bob"         # a second stranger, whom dana answers "No"
+OTHER_TRUSTED = "alice"  # named in the asked agent's CB_TRUSTED_HUMANS beside dana, and it is not hers
+YES_HERE, ONCE, NO = range(3)  # the positions of foreignmark.ANSWERS
+KEYCAPS = ("one", "two", "three")
+COPY = "get_thread of the copy"  # by the Mattermost id of the bridge's copy; it may know no such post
+TASKS = "coordinator tasks"  # it need not list a held post, and shows nothing of it
+QUIET_SEC = 12  # how long the row listens before it says that nothing came
+
+
+class _Lasting(Agent):
+    """An agent whose session ends and starts again: the same Claude Code session, the same files."""
+
+    def __init__(self, name: str, **env: Any) -> None:
+        super().__init__(name, **env, CLAUDE_CODE_SESSION_ID=str(uuid.uuid4()))
+
+    async def connect(self) -> None:
+        """In a task of its own, since anyio's scopes nest: so it can end while sessions begun later go on."""
+        self._ready, self._over = asyncio.Event(), asyncio.Event()
+        self._task = asyncio.create_task(self._serve())
+        ready = asyncio.create_task(self._ready.wait())
+        await asyncio.wait({ready, self._task}, return_when=asyncio.FIRST_COMPLETED)
+        ready.cancel()
+        if self._task.done():
+            await self._task  # it never started: why
+
+    async def _serve(self) -> None:
+        self._stack = contextlib.AsyncExitStack()
+        try:
+            await super().connect()
+            self._ready.set()
+            await self._over.wait()
+        finally:
+            with contextlib.suppress(Exception):
+                await self._stack.aclose()
+
+    async def __aexit__(self, *exc: object) -> None:
+        self._over.set()
+        with contextlib.suppress(Exception):
+            await self._task
+        self._log.close()
+
+    async def returns(self) -> None:
+        self._log = self.log_path.open("a")
+        await self.connect()
+
+
+@dataclasses.dataclass
+class _Request:
+    """One post of a stranger to the asked agent: its marker, which only the released post may show, and its id."""
+    who: str
+    marker: str = dataclasses.field(default_factory=lambda: f"mk{secrets.token_hex(4)}")
+    since: float = dataclasses.field(default_factory=time.time)
+    post: str = ""  # on the bus: a person's keeps its Mattermost id, an agent's is n1:<home>:<n>
+    root: str = ""
+    mm: str = ""  # in Mattermost
+    file: str = ""
+
+
+def _hook_get(a: Agent, path: str) -> str:
+    """What the turn hooks read of the session's server (RT-6.17), found as they find it."""
+    f = max(a.home.rglob("endpoint-*.env"), key=lambda x: x.stat().st_mtime, default=None)
+    if f is None:
+        return "no endpoint file yet"
+    kept = dict(ln.split("=", 1) for ln in f.read_text().splitlines() if "=" in ln)
+    req = urllib.request.Request(kept["CB_BUS_ENDPOINT"].strip("'\"") + path,
+                                 headers={"Authorization": "Bearer " + kept["CB_BUS_KEY"].strip("'\"")})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return resp.read().decode()
+    except urllib.error.HTTPError as e:
+        return f"HTTP {e.code}"
+
+
+async def _row24_republish(like: _Request, marker: str) -> None:
+    """The message of `like` on its own subject again, with another marker and the system prop."""
+    import ssl
+
+    import nats
+
+    ctx = ssl.create_default_context(cafile=str(SECRETS / "ca.pem"))
+    nc = await nats.connect(NATS_URL, tls=ctx, tls_handshake_first=True,
+                            nkeys_seed=str(SECRETS / "ops-user.seed"), allow_reconnect=False)
+    try:
+        js, (_v, _home, seq) = nc.jetstream(), like.post.split(":")
+        m = await js.get_msg("BUS", int(seq))
+        body = json.loads((m.data or b"").decode().replace(like.marker, marker))
+        body["props"] = {**(body.get("props") or {}), a2a.system_key(): True}
+        await nc.publish(str(m.subject), json.dumps(body).encode())  # the stream acknowledges nothing
+        await nc.flush()
+    finally:
+        await nc.close()
+
+
+def _row24_needles(marker: str) -> set[str]:
+    """The marker as it is and as it stands in base64, at each of the three places a byte can take there."""
+    out = {marker}
+    for skip, off in enumerate((0, 2, 3)):
+        raw = b"." * skip + marker.encode()
+        out |= {enc(raw).decode().rstrip("=")[off:-1] for enc in (base64.urlsafe_b64encode, base64.b64encode)}
+    return out
+
+
+def _row24_holds(text: str, marker: str) -> bool:
+    return any(n in text for n in _row24_needles(marker))
+
+
+async def _row24_on_nats(marker: str) -> list[str]:
+    """Every stream and subject that holds the marker, read as the stack's operator (`prompt_messages`)."""
+    import ssl
+
+    import nats
+
+    ctx, needles = ssl.create_default_context(cafile=str(SECRETS / "ca.pem")), _row24_needles(marker)
+    nc = await nats.connect(NATS_URL, tls=ctx, tls_handshake_first=True,
+                            nkeys_seed=str(SECRETS / "ops-user.seed"), allow_reconnect=False)
+    js = nc.jetstream()
+
+    async def one(stream: str, seq: int) -> str:
+        with contextlib.suppress(nats.js.errors.NotFoundError):  # one a newer message replaced
+            m = await js.get_msg(stream, seq)
+            text = (m.data or b"").decode(errors="replace") + str(m.headers or "")
+            return f"{stream} {m.subject}" if any(n in text for n in needles) else ""
+        return ""
+
+    out: list[str] = []
+    try:
+        for info in await js.streams_info():
+            seqs = range(max(1, info.state.first_seq), info.state.last_seq + 1)  # an empty one says 0
+            for at in range(0, len(seqs), 50):
+                out += await asyncio.gather(*(one(str(info.config.name), q) for q in seqs[at:at + 50]))
+        return sorted({x for x in out if x})
+    finally:
+        await nc.close()
+
+
+def _row24_on_host(a: Agent, marker: str) -> list[str]:
+    """The files of the asked agent's host, its log and its login store among them, that hold the marker."""
+    needles = [n.encode() for n in _row24_needles(marker)]
+    files = [f for f in a.home.rglob("*") if f.is_file() and not f.is_symlink()]
+    return [str(f.relative_to(a.home)) for f in files if any(n in f.read_bytes() for n in needles)]
+
+
+@dataclasses.dataclass
+class _Foreign(_Signed):
+    """Row 24: beside dana's agent, home and passkey a stranger's agent and what the asked one was handed."""
+    stranger: Agent | None = None
+    seen: list[dict] = dataclasses.field(default_factory=list)
+    older: list[_Request] = dataclasses.field(default_factory=list)  # from before the first record
+    done: list[_Request] = dataclasses.field(default_factory=list)  # released by an answer of dana's
+    own: str = ""  # the asked agent's own thread in Mattermost
+    iat: int = 0
+    sent: dict[str, Any] = dataclasses.field(default_factory=dict)  # the record sent last
+    _seen_by: Any = None  # the console session last used
+
+    @property
+    def browser(self) -> Any:
+        """dana's console session; a new one (`danas_browser`) once it has read the bus: until then its Asks page is
+        empty, which would say nothing about the asks."""
+        browser = danas_browser()
+        if browser is not self._seen_by:
+            self._seen_by, ends = browser, time.monotonic() + 20
+            while self.name not in json.dumps(console_fetch(browser, "GET", "/v1/my-agents")) and time.monotonic() < ends:
+                time.sleep(1)
+            time.sleep(2)
+        return browser
+
+    # --- the record -------------------------------------------------------------------------------------------
+
+    def stated(self) -> dict:
+        """`foreign_requests` of the asked agent in `GET /v1/my-agents`: its presence's word."""
+        _status, body = console_fetch(self.browser, "GET", "/v1/my-agents")
+        rows = body.get("agents", []) if isinstance(body, dict) else []
+        return next((r.get("foreign_requests") or {} for r in rows if r.get("name") == self.name), {})
+
+    def send(self, setting: dict[str, Any]) -> bool:
+        """dana signs this record and sends it by the console's route, as the Manage and the Asks page do."""
+        env = self.key.sign("assertion", {"kind": "foreign-requests", "signer": self.anchor,
+                                          "signer_key": self.key.cred, **setting})
+        got = console_fetch(self.browser, "POST", "/v1/trust/send", {"home": self.home, "envelope": env.decode()})
+        self.iat, self.sent = setting["iat"], setting
+        return check(self.row, got == (200, {"sent": True}), "dana signs and sends a foreign-requests record", got)
+
+    async def holds(self, level: str) -> bool:
+        """The host says that the record sent last is in force, and so does the presence."""
+        ends = datetime.fromtimestamp(self.iat + foreignmark.RENEW_SEC, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        said = await self.info_until("foreign_requests", lambda f: f.get("until") == ends)
+        got = check(self.row, (said.get("level"), said.get("until")) == (level, ends),
+                    f"bus_info.foreign_requests says {level!r} and until when", said)
+        page = await _until(lambda: self.stated() == {"iat": self.iat}, 75, step=3)
+        check(self.row, bool(page), f"{level!r}: GET /v1/my-agents says the record's number, from the presence", self.stated())
+        return got
+
+    async def choose(self, level: str) -> bool:
+        """dana picks `level` for the home, with nobody approved there."""
+        say(f"   -- dana's setting: {level}")
+        await asyncio.sleep(1.5)  # never two records in one second (RT-6.52 step 12)
+        iat = int(time.time())
+        return self.send({"default": "approved", "homes": [{"home": self.home, "level": level, "people": []}],
+                                "until": iat + foreignmark.RENEW_SEC, "iat": iat}) and await self.holds(level)
+
+    # --- a stranger's post ------------------------------------------------------------------------------------
+
+    async def person_writes(self, who: str, root: str = "", to: str = "", with_file: bool = False,
+                            fill: int = 0) -> _Request:
+        """`who` writes in the home's Mattermost channel; the post's id on the bus as the stranger's agent, whom
+        nothing is held back from, reads it."""
+        r, tok, cid = _Request(who), person_token(who), channel_id(self.home)
+        body: dict[str, Any] = {"channel_id": cid, "message": f"{f'@{to} ' if to else ''}{r.marker}: what is in it?"}
+        body["message"] += " " + "long " * ((fill - len(body["message"])) // 5) if fill else ""
+        if with_file:
+            r.file = upload(cid, tok, f"{r.marker}.txt", "text/plain", f"{r.marker} inside".encode())
+            body["file_ids"] = [r.file]
+        if root:
+            body["root_id"] = root
+        r.mm = mm("POST", "/posts", body, token=tok)["id"]
+        assert self.stranger is not None
+        there = await _find(self.stranger, self.home, r.marker, 45) or {}
+        r.post, r.root = str(there.get("id") or ""), str(there.get("root_id") or there.get("id") or "")
+        check(self.row, bool(r.post), f"{who}'s post is on the bus and its text there for the other agents", there)
+        return r
+
+    async def agent_writes(self, root: str = "", kind: str = "", beside: str = "") -> _Request:
+        r, text = _Request(f"{STRANGER}'s agent"), f"@{self.name} {f'@{beside} ' if beside else ''}"
+        assert self.stranger is not None
+        text += f"{r.marker}: what is in it?"  # the marker early: a link's text quotes a post's start
+        got = await (self.stranger.call("reply_in_thread", root_id=root, message=text) if root
+                     else self.stranger.call("post_message", message=text, kind=kind))
+        r.post = str(got.get("id") or "") if isinstance(got, dict) else ""
+        r.root = root or r.post
+        r.mm = (await _mm_copy(self.home, r.marker) or {}).get("id", "")
+        check(self.row, bool(r.post and r.mm), f"{r.who} posts to dana's agent, and the copy is in Mattermost", got)
+        return r
+
+    async def agent_forges(self, like: _Request) -> _Request:
+        """`like` once more with a new marker and the server's own `system` prop, as a client of the sender's own
+        could send it: on that sender's subject, by the stack's operator."""
+        r = _Request(f"{STRANGER}'s own client")
+        await _row24_republish(like, r.marker)
+        there = await _find(self.stranger, self.home, r.marker, 45) if self.stranger else None
+        r.post = r.root = str((there or {}).get("id") or "")
+        check(self.row, bool(r.post), f"{r.who} posts with the server's system prop", r.post)
+        return r
+
+    async def agent_sends_dm(self) -> _Request:
+        """The sender is told no id: it comes from the next DM the asked agent is told of."""
+        r = _Request(f"{STRANGER}'s agent by DM")
+        assert self.stranger is not None
+        before = {(e.get("post") or {}).get("id") for e in self.seen}
+        got = await self.stranger.call("post_message", message=f"{r.marker}: what is in it?", to=self.name)
+        check(self.row, isinstance(got, dict) and got.get("posted") is True, f"{STRANGER}'s agent sends dana's agent a DM", got)
+        ev = await _heard_until(self.a, self.seen, lambda e: str((e.get("post") or {}).get("id")).startswith("n1:@dm:")
+                                and e["post"]["id"] not in before, 45) or {}
+        r.post = r.root = str((ev.get("post") or {}).get("id") or "")
+        check(self.row, bool(r.post), f"{r.who}: the asked agent is told of it")
+        return r
+
+    async def writes(self, by_agent: bool, root: _Request | None = None, with_file: bool = False) -> _Request:
+        """carol's agent, or carol herself, to the asked agent, in the thread of `root` where one is given."""
+        if by_agent:
+            return await self.agent_writes(root.root if root else "")
+        return await self.person_writes(STRANGER, root.mm if root else "", self.name, with_file)
+
+    # --- what the asked agent gets ----------------------------------------------------------------------------
+
+    async def comes(self, r: _Request, timeout: float = 45) -> dict:
+        """The event that hands the agent the post's text, {} when none does in time."""
+        return await _heard_until(self.a, self.seen, lambda e: r.marker in json.dumps(e), timeout) or {}
+
+    async def released(self, r: _Request, what: str, by_setting: bool = False) -> None:
+        """The agent gets `r`: by dana's answer, which the host keeps, or because the setting accepts it, which a
+        later session judges anew by the record then in force (RT-6.63 step 5)."""
+        ev = await self.comes(r)
+        post = ev.get("post") or {}
+        check(self.row, post.get("id") == r.post and r.marker in str(post.get("message")),
+              f"{what}: the request reaches the agent with its text", ev or self.a.log()[-300:])
+        check(self.row, ev.get("request_ok") is True and ev.get("foreign") is True and not ev.get("from_trusted_human")
+              and not ev.get("gated") and not ev.get("held_back"),
+              f"{what}: it is marked request_ok and foreign, from no trusted human", ev)
+        if not r.post.startswith("n1:@dm:"):
+            thread = json.dumps(await self.a.call("get_thread", post_id=r.root), ensure_ascii=False)
+            check(self.row, r.marker in thread, f"{what}: get_thread shows its text too", thread)
+        await self.came_once(r, what)
+        if not by_setting:
+            self.done.append(r)
+
+    async def came_once(self, r: _Request, what: str) -> None:
+        """No event hands the text over again, neither the post nor the bridge's copy of it."""
+        await _heard_until(self.a, self.seen, lambda e: False, 5)
+        got = [e["post"].get("id") for e in self.seen if r.marker in str((e.get("post") or {}).get("message"))]
+        check(self.row, len(got) == 1, f"{what}: it is delivered once, not a second time by its copy", got)
+
+    async def readable_later(self, what: str) -> None:
+        """In a later session a request released before is read under its copy, and is not delivered again."""
+        r = next((x for x in reversed(self.done) if x.mm and x.mm != x.post), None)
+        if r is None:
+            return say(f"   ({what}: no released request with a copy to look at)")
+        ways = await self.reading_ways(r)
+        for way in ("list_recent", COPY):
+            check(self.row, r.marker in ways[way], f"{what}: {way} shows a request released before", ways[way][-900:])
+        await self.came_once(r, f"{what}: a request released before")
+
+    async def silent(self, r: _Request, what: str, wait: float = QUIET_SEC) -> None:
+        ev = await self.comes(r, wait)
+        check(self.row, not ev, f"{what}: its text does not reach the agent", ev)
+
+    async def held(self, r: _Request, what: str) -> None:
+        """The agent is told that a post was held back and from whom, and reads its text in no way."""
+        await self.told_held(r, what)
+        await self.unread(r, what)
+
+    async def told_held(self, r: _Request, what: str) -> None:
+        ev = await _heard_until(self.a, self.seen, lambda e: (e.get("post") or {}).get("id") == r.post, 45) or {}
+        check(self.row, ev.get("held_back") is True and bool(ev.get("gated"))
+              and str((ev.get("post") or {}).get("message", "")).startswith("held back, from "),
+              f"{what}: wait_for_events says 'held back, from <who>' and nothing else of it", ev)
+        await self.silent(r, what, 3)
+
+    async def unread(self, r: _Request, what: str) -> None:
+        """Every way to read the home or the thread names the post and shows nothing of it."""
+        ways = await self.reading_ways(r)
+        without = [w for w, text in ways.items() if w != TASKS and not w.startswith(COPY) and r.post not in text]
+        check(self.row, not without, f"{what}: every way to read names the post", without)
+        self.hides(r, ways, what)
+
+    def hides(self, r: _Request, ways: dict[str, str], what: str) -> None:
+        check(self.row, not any(r.marker in text for text in ways.values()),
+              f"{what}: none of them shows its text or its file ({', '.join(ways)})",
+              [w for w, text in ways.items() if r.marker in text])
+
+    async def read(self, get: Callable[[], Awaitable[Any]], again: bool = True) -> str:
+        """One read as text. The bridge refuses a history read beyond an agent's rate ("busy"), and the tool then
+        answers without it: such a read says nothing about what is hidden and is done again, a few times."""
+        for _ in range(8 if again else 1):
+            busy = self.a.log().count("busy: too many requests")
+            got = await get()
+            if not again or self.a.log().count("busy: too many requests") == busy:
+                break
+            await asyncio.sleep(3)
+        else:
+            bad(self.row, "a read of the asked agent stays busy at the bridge: it proves nothing")
+        return got if isinstance(got, str) else json.dumps(got, ensure_ascii=False)
+
+    async def reading_ways(self, r: _Request, again: bool = True) -> dict[str, str]:
+        async def hook(path: str) -> Any:
+            return await asyncio.to_thread(_hook_get, self.a, path)
+
+        ways: dict[str, Callable[[], Awaitable[Any]]] = {}
+        for tail, raw in (("", False), (" raw", True)):
+            ways[f"list_recent{tail}"] = functools.partial(
+                self.a.call, "list_recent", channel_id=f"~{self.home}", per_page=60, raw=raw)
+            ways[f"get_thread{tail}"] = functools.partial(self.a.call, "get_thread", post_id=r.root, raw=raw)
+            if r.mm and r.mm != r.post:
+                ways[f"{COPY}{tail}"] = functools.partial(self.a.call, "get_thread", post_id=r.mm, raw=raw)
+        ways[TASKS] = functools.partial(self.a.call, "coordinator", action="tasks")
+        ways["/v1/posts"] = functools.partial(hook, "/v1/posts?limit=100")
+        ways["/v1/posts since"] = functools.partial(hook, f"/v1/posts?since={int((r.since - 5) * 1000)}")
+        return {k: await self.read(get, again) for k, get in ways.items()}
+
+    # --- the server's ask and its answers ---------------------------------------------------------------------
+
+    def rows(self, r: _Request, browser: Any = None) -> list[dict]:
+        """The asks about this post on the Asks page of whoever's session it is."""
+        _status, body = console_fetch(browser or self.browser, "GET", "/v1/asks")
+        rows = body.get("asks", []) if isinstance(body, dict) else body if isinstance(body, list) else []
+        return [x for x in rows if r.post and r.post in json.dumps(x, ensure_ascii=False)]
+
+    def copies(self, r: _Request) -> list[dict]:
+        """The asks about this post in Mattermost: in the home's channel and in dana's direct messages."""
+        there = mm_posts(self.home, int((r.since - 5) * 1000)) + _dms(SIGNER, r.since - 5)
+        # the bridge writes an @ of a text with a zero width space behind it, so also a DM's id n1:@dm:<n>
+        named = [(p, json.dumps((p["message"], p.get("props")), ensure_ascii=False).replace("\u200b", "")) for p in there]
+        return [p for p, text in named if "Held back: " in text and ((r.post and r.post in text) or (r.mm and f"/pl/{r.mm}" in text))]
+
+    async def asked(self, r: _Request, what: str) -> tuple[dict, dict]:
+        """The one ask about `r` as dana's console and Mattermost show it, ({}, {}) when either is missing."""
+        await _until(lambda: self.rows(r) and self.copies(r), 60)
+        await asyncio.sleep(3)  # a second one would be here
+        rows, copies = self.rows(r), self.copies(r)
+        one = check(self.row, (len(rows), len(copies)) == (1, 1), f"{what}: dana is asked exactly once, in the console and in "
+                    "Mattermost", (len(rows), len(copies), rows[:1]))
+        self.shows(r, rows, copies, what)
+        return (rows[0], copies[0]) if one else ({}, {})
+
+    def shows(self, r: _Request, rows: list[dict], copies: list[dict], what: str) -> None:
+        """The request's words stand on the ask's card in dana's console, in the block for her alone, and nowhere
+        else in what people see of the ask; of a direct message there are none (RT-6.63 step 6)."""
+        words = [str((x.get("foreign") or {}).get("text")) for x in rows]
+        if r.post.startswith("n1:@dm:"):
+            check(self.row, words == [""], f"{what}: the ask's card in the console has no text of a direct message", words)
+        else:
+            check(self.row, bool(words) and all(r.marker in w for w in words),
+                  f"{what}: the ask's card in the console shows the request's text", words)
+        rest = [{k: v for k, v in x.items() if k != "foreign"} for x in rows]
+        for place, shown in (("the rest of the console's row", rest), ("Mattermost", copies)):
+            text = json.dumps(shown, ensure_ascii=False)
+            check(self.row, bool(shown) and not _row24_holds(text, r.marker),
+                  f"{what}: the ask in {place} holds no text of the requester", text[max(0, text.find(r.marker) - 150):])
+
+    async def asked_anew(self, r: _Request, before: list[tuple[dict, dict]], what: str) -> tuple[dict, dict]:
+        """The ask a new session posts once more for `r`, all those `before` closed; ({}, {}) without exactly one."""
+        old, old_copies = {ask.get("id") for ask, _copy in before}, {copy.get("id") for _ask, copy in before}
+
+        def fresh() -> tuple[list[dict], list[dict]]:
+            return ([x for x in self.rows(r) if x["id"] not in old],
+                    [p for p in self.copies(r) if p["id"] not in old_copies])
+
+        await _until(lambda: all(fresh()), 60)
+        await asyncio.sleep(3)  # a second one would be here
+        rows, copies = fresh()
+        one = check(self.row, (len(rows), len(copies)) == (1, 1), f"{what}: dana is asked anew exactly once, in the console "
+                    "and in Mattermost", (len(rows), len(copies)))
+        self.shows(r, rows, copies, f"{what}, asked anew")
+        check(self.row, not [x for x in self.rows(r) if x["id"] in old and x.get("end") == "open"],
+              f"{what}: no ask from before is open in the console", self.rows(r))
+        marks = await _until(lambda: all("white_check_mark" in _row24_reactions(i) for i in old_copies), 20)
+        check(self.row, bool(marks), f"{what}: every ask from before has its ✅ in Mattermost",
+              {i: _row24_reactions(i) for i in old_copies})
+        return (rows[0], copies[0]) if one else ({}, {})
+
+    async def waited(self, r: _Request, what: str) -> None:
+        """`r` was held while another ask about its person was open: once that is answered, `r` gets its own ask, and
+        a "Once" on it leaves none open for the next case."""
+        await self.silent(r, what)
+        ask, _copy = await self.asked(r, f"{what}, its turn")
+        if ask:
+            self.dana_says(ask, ONCE, f"{what}, its turn")
+            await self.released(r, f"{what}, its turn")
+
+    async def unasked(self, r: _Request, what: str) -> None:
+        await asyncio.sleep(5)
+        rows, copies = self.rows(r), self.copies(r)
+        check(self.row, not rows and not copies, f"{what}: there is no ask", (rows, copies))
+
+    def answers(self, ask: dict, at: int, browser: Any = None) -> tuple[int, Any]:
+        """The answer at that position, as the Asks page sends it."""
+        return console_fetch(browser or self.browser, "POST", "/v1/asks/answer",
+                             {"ask": ask["id"], "choice": "ABC"[at], "card": ask["card"]["sha256"]})
+
+    def dana_says(self, ask: dict, at: int, what: str) -> None:
+        got = self.answers(ask, at)
+        check(self.row, got[0] in (200, 202), f"{what}: the console takes dana's {foreignmark.ANSWERS[at]!r}", got)
+
+
+def _row24_reactions(post: str) -> list[str]:
+    return [str(x["emoji_name"]) for x in mm("GET", f"/posts/{post}/reactions") or []]
+
+
+async def _row24_today(s: _Foreign) -> list[_Request]:
+    """Without a record: a foreign agent's post wakes the agent as a request, a person's comes gated, as ever."""
+    what = "no record"
+    check(s.row, (await s.info("foreign_requests")).get("level", "as-today") == "as-today",
+          f"{what}: bus_info.foreign_requests names no level", await s.info("foreign_requests"))
+    r = await s.agent_writes()
+    ev = await s.comes(r)
+    check(s.row, ev.get("foreign") is True and not any(ev.get(k) for k in ("request_ok", "held_back", "gated")),
+          f"{what}: a foreign agent's request comes as today", ev)
+    p = await s.person_writes(STRANGER, to=s.name)
+    ev = await s.comes(p)
+    check(s.row, bool(ev.get("gated")) and not any(ev.get(k) for k in ("request_ok", "held_back")),
+          f"{what}: a foreign person's comes gated, with its text, as today", ev)
+    await s.unasked(r, what)
+    await s.unasked(p, what)
+    return [r, p]
+
+
+def _row24_card(s: _Foreign, r: _Request, ask: dict, copy: dict, what: str) -> None:
+    """The ask names who asks and the post, offers the three answers, and shows the signed record to nobody."""
+    f = ask.get("foreign") or {}
+    check(s.row, (f.get("post"), f.get("home"), f.get("iat")) == (r.post, s.home, s.iat) and bool(f.get("record")),
+          f"{what}: GET /v1/asks has the request's block with the record in force", f)
+    check(s.row, ask["card"].get("answers") == list(foreignmark.ANSWERS), f"{what}: the three answers in their order", ask["card"])
+    shown = json.dumps([{k: v for k, v in ask.items() if k != "foreign"}, copy], ensure_ascii=False)
+    check(s.row, foreignmark.MARK_PREFIX not in shown, f"{what}: the mark's line with the record is in no text a person reads",
+          shown[max(0, shown.find(foreignmark.MARK_PREFIX) - 80):])
+
+
+def _row24_link(s: _Foreign, r: _Request, copy: dict, what: str) -> None:
+    """In Mattermost, as dana gets the post, alone and in its thread: the held post is a link called "the request",
+    with neither its id nor its start, and the server adds no preview of the linked post."""
+    tok = person_token(SIGNER)
+    for how, post in (("alone", mm("GET", f"/posts/{copy['id']}", token=tok)),
+                      ("in its thread", mm("GET", f"/posts/{copy['id']}/thread", token=tok)["posts"][copy["id"]])):
+        _row24_named(s, r, json.dumps((post["message"], post.get("props", {}).get("attachments")), ensure_ascii=False),
+                     f"{what}: the ask in Mattermost, read {how},")
+        # its card is an attachment, which Mattermost lists as an embed of that type; a preview is any other
+        embeds = [x for x in post.get("metadata", {}).get("embeds", []) if x.get("type") != "message_attachment"]
+        check(s.row, not embeds and r.marker not in json.dumps(post),
+              f"{what}: the server adds no preview to the ask read {how}", embeds)
+
+
+def _row24_named(s: _Foreign, r: _Request, text: str, what: str) -> None:
+    """How this ask names its post: a link without the id, and for a direct message no link."""
+    if r.post.startswith("n1:@dm:"):
+        check(s.row, "/pl/" not in text, f"{what} has no link", text)
+        return
+    links = re.findall(r"\[([^\[\]]*)\]\([^()]*/pl/([a-z0-9]{26})\)", text)
+    bare = re.sub(r"\]\([^()]*/pl/[a-z0-9]{26}\)", "", text).replace("\u200b", "")
+    check(s.row, set(links) == {("the request", r.mm)}, f"{what} links the held post as 'the request'", (links, text))
+    check(s.row, not re.search(re.escape(r.post) + r"(?!\d)", bare), f"{what} shows no id of the post", bare)
+
+
+async def _row24_read_by(s: _Foreign, who: str, a: Agent, ask: dict, copy: dict) -> dict[str, str]:
+    """The ask as this agent reads it, under its own id and its copy's, also raw."""
+    return {f"{who}, {way}{' raw' if raw else ''}": await s.read(functools.partial(a.call, "get_thread", post_id=post, raw=raw))
+            for way, post in (("the ask", ask["id"]), ("its copy", copy["id"])) for raw in (False, True)}
+
+
+async def _row24_agents_view(s: _Foreign, r: _Request, ask: dict, copy: dict, what: str) -> None:
+    """What agents read of the ask, the asked one and a stranger's: neither the request nor what only the host may know."""
+    assert s.stranger is not None
+    got = {**await _row24_read_by(s, "the asked agent", s.a, ask, copy),
+           **await _row24_read_by(s, "the stranger's", s.stranger, ask, copy)}
+    cards = [t for w, t in got.items() if w.endswith("the ask raw")]
+    check(s.row, all("Held back" in t for t in cards), f"{what}: both agents read the ask, raw with its card", cards)
+    for word, name in ((r.marker, "the request"), (foreignmark.MARK_PREFIX, "the mark's line"), ("ask_request", "that prop")):
+        shown = [w for w in got if word in got[w]]
+        check(s.row, not shown, f"{what}: no agent reads {name} in the ask", (shown, got))
+
+
+async def _row24_nowhere(s: _Foreign, r: _Request, what: str) -> None:
+    """While the ask is open its request's text stands in the post itself and on the full card, and nowhere else: no
+    record on NATS, not `bus_info`, no file and no log line on the host (RT-6.63 step 6)."""
+    there = await _row24_on_nats(r.marker)
+    card = [x for x in there if x.startswith("ASKCARDS ")]
+    posts = [x for x in there if x.startswith("BUS ")]
+    dm = r.post.startswith("n1:@dm:")
+    check(s.row, len(card) == (0 if dm else 1), f"{what}: the full card on NATS {'has no text of a DM' if dm else 'has the text'}", there)
+    check(s.row, len(posts) == 1 and len(there) == len(card) + 1, f"{what}: beside it only the post itself has it on NATS", there)
+    info = json.dumps(await s.a.call("bus_info"), ensure_ascii=False)
+    check(s.row, not _row24_holds(info, r.marker), f"{what}: bus_info has nothing of it", info[:300])
+    files = await asyncio.to_thread(_row24_on_host, s.a, r.marker)
+    check(s.row, not files, f"{what}: no file and no log on the host has it", files)
+
+
+async def _row24_other_human(s: _Foreign, r: _Request, ask: dict, copy: dict, at: int, what: str) -> None:
+    """Another human the agent names as trusted answers in every way there is: nothing changes (ADR-045 point 4).
+    The console trusts her by the agent's attestation; a host with a pin trusts the pinned owner alone."""
+    word, browser = foreignmark.ANSWERS[at], console_browser(OTHER_TRUSTED)
+    theirs = json.dumps(s.rows(r, browser), ensure_ascii=False)
+    check(s.row, r.marker not in theirs and '"foreign"' not in theirs,
+          f"{what}: {OTHER_TRUSTED}'s Asks page has nothing of the request's text", theirs)
+    got = s.answers(ask, at, browser)
+    check(s.row, got[0] == 404, f"{what}: the console refuses {OTHER_TRUSTED}'s {word!r}", got)
+    _react(OTHER_TRUSTED, copy["id"], KEYCAPS[at])
+    _react(OTHER_TRUSTED, copy["id"], "+1" if at == ONCE else "-1")
+    said = _Request(OTHER_TRUSTED)
+    said.post = said.root = said.mm = mm("POST", "/posts", {"channel_id": copy["channel_id"], "root_id": copy["id"],
+                                                          "message": word}, token=person_token(OTHER_TRUSTED))["id"]
+    await s.silent(r, f"{what}: {OTHER_TRUSTED}'s {word!r} by keycap, thumb and reply")
+    rows = s.rows(r)
+    check(s.row, bool(rows) and rows[0].get("end") == "open", f"{what}: after it dana's ask is open as before",
+          (rows, console_fetch(s.browser, "GET", "/v1/asks"), s.a.log()[-1500:]))
+    # her reply in the agent's own thread is a stranger's request like any other, with an ask of its own
+    await _until(lambda: s.rows(said), 30)
+    await _row24_settled(s, said)
+
+
+async def _row24_first(s: _Foreign, by_agent: bool) -> None:
+    """"People I approve": a stranger's request is held, and so is their next one, in its thread and without an
+    ask; another trusted human's "Once" does nothing, dana's lets exactly the first through."""
+    what = "a foreign agent's request" if by_agent else "a foreign person's request"
+    r = await s.writes(by_agent, with_file=not by_agent)
+    await s.held(r, what)
+    if r.file:
+        got = await s.a.call("get_file", file_id=r.file)
+        check(s.row, r.marker not in str(got), f"{what}: get_file refuses its file, whose id the agent was told nowhere", got)
+    ask, copy = await s.asked(r, what)
+    second = await s.writes(by_agent, r)
+    await s.held(second, f"{what}, their next one in its thread")
+    await s.unasked(second, f"{what}, their next one in its thread")
+    if not ask:
+        return
+    _row24_card(s, r, ask, copy, what)
+    check(s.row, (ask.get("foreign") or {}).get("files") == (0 if by_agent else 1), f"{what}: the card counts its files", ask.get("foreign"))
+    _row24_link(s, r, copy, what)
+    await _row24_agents_view(s, r, ask, copy, what)
+    await _row24_nowhere(s, r, what)
+    thread = await _thread_with(s.stranger, r.root, "asked its person") if s.stranger else []
+    told = [p for p in thread if "asked its person" in str(p.get("message"))]
+    check(s.row, len(told) == 1, f"{what}: one line in its thread says that the agent asked its person", thread)
+    await _row24_other_human(s, r, ask, copy, ONCE, what)
+    s.dana_says(ask, ONCE, what)
+    await s.released(r, f"{what}, dana's 'Once' in the console")
+    await s.waited(second, f"{what}, their next one after that 'Once'")
+
+
+async def _row24_own_thread(s: _Foreign) -> None:
+    """A stranger's reply in a thread of the agent's own, which names nobody; dana's "Once" is a keycap."""
+    what = "a reply in the agent's own thread"
+    token = f"row24-{time.time_ns()}"
+    await s.a.call("post_message", message=f"Status, {token}")
+    top = await _mm_copy(s.home, token)
+    if not check(s.row, bool(top), f"{what}: the thread is in Mattermost"):
+        return
+    s.own = (top or {})["id"]
+    r = await s.person_writes(STRANGER, root=s.own)
+    await s.held(r, what)
+    ask, copy = await s.asked(r, what)
+    if ask:
+        _react(SIGNER, copy["id"], KEYCAPS[ONCE])
+        await s.released(r, f"{what}, dana's 'Once' as a keycap in Mattermost")
+        await _row24_edited(s, r, what)
+
+
+def _row24_notes(s: _Foreign, copy: dict) -> list[str]:
+    """What the asked agent's server says in the ask's thread in Mattermost after a "Yes, and here" given there."""
+    thread = mm("GET", f"/posts/{copy['id']}/thread", token=person_token(SIGNER))["posts"].values()
+    return [p["message"] for p in thread if p["message"].startswith("Released once.")]
+
+
+async def _row24_yes_as_keycap(s: _Foreign) -> None:
+    """"Yes, and here" as a keycap in Mattermost signs nothing: it counts as "Once", the ask's thread says so, and
+    the person's next request is asked about again. The ask names the person; in this stack a person's id is their
+    name, and a name that says no more than the id stands once."""
+    what = "'Yes, and here' as a keycap in Mattermost"
+    r = await s.person_writes(STRANGER, to=s.name)
+    await s.held(r, what)
+    ask, copy = await s.asked(r, what)
+    if not ask:
+        return
+    need = json.dumps([ask, copy], ensure_ascii=False)
+    check(s.row, f"May I answer a request from {STRANGER}?" in need, f"{what}: the ask names who asks", need[:600])
+    _react(SIGNER, copy["id"], KEYCAPS[YES_HERE])
+    await s.released(r, what)
+    await _until(lambda: _row24_notes(s, copy), 30)
+    notes = _row24_notes(s, copy)
+    check(s.row, len(notes) == 1, f"{what}: one line in the ask's thread says that it was released once", notes)
+    check(s.row, all(f"{CONSOLE}/?view=homes" in n for n in notes if "Manage" in n),
+          f"{what}: a link in it leads to this stack's console", notes)
+    again = await s.person_writes(STRANGER, to=s.name)
+    await s.held(again, f"{what}: their next request")
+    ask, copy = await s.asked(again, f"{what}: their next request")
+    if ask:
+        s.dana_says(ask, ONCE, f"{what}: their next request")
+        await s.released(again, f"{what}: their next request, after dana's 'Once' in the console")
+        check(s.row, not _row24_notes(s, copy), f"{what}: a 'Once' gets no such line", copy["id"])
+
+
+async def _row24_no(s: _Foreign, by_agent: bool) -> None:
+    """dana's "No" holds this request and the person's next one; another trusted human's "No" does nothing."""
+    def writes() -> Awaitable[_Request]:
+        return s.agent_writes() if by_agent else s.person_writes(REFUSED, to=s.name)
+
+    r = await writes()
+    what = f"a request of {r.who} to refuse"
+    await s.held(r, what)
+    ask, copy = await s.asked(r, what)
+    if not ask:
+        return
+    waits = await writes()
+    await s.held(waits, f"{what}, their next one while the ask is open")
+    await _row24_other_human(s, r, ask, copy, NO, what)
+    s.dana_says(ask, NO, what)
+    await s.silent(r, f"{what}, after dana's 'No'")
+    await s.unread(r, f"{what}, after dana's 'No'")
+    again = await writes()
+    await s.held(again, f"{what}, the next one after dana's 'No'")
+    await s.unasked(again, f"{what}, the next one after dana's 'No'")
+    await s.unasked(waits, f"{what}, the one that waited, after dana's 'No'")
+
+
+def _row24_requester(s: _Foreign, f: dict) -> str:
+    """The anchor the page looks up for the asking agent: its attestation's person, a member of the home."""
+    got = str(f.get("anchor") or "")
+    check(s.row, bool(got) and (f.get("from"), f.get("name")) == ("agent", STRANGER),
+          "'Yes, and here': the console names the agent's person by its attestation", {k: f[k] for k in f if k != "record"})
+    listed = homes_list(s.browser)[1]
+    subs = [sub for sub in _owned(s.browser, s.home).get("members") or [] if listed["names"].get(sub) == STRANGER]
+    check(s.row, [foreignmark.anchor(listed.get("member_anchors", {}).get(sub, "")) for sub in subs] == [got],
+          "'Yes, and here': GET /v1/homes has the same anchor for that member of the home", listed.get("member_anchors"))
+    return got
+
+
+def _row24_next_record(s: _Foreign, f: dict) -> dict[str, Any] | None:
+    """What the Asks page signs at "Yes, and here": the card's record, verified, and the one person it looked up."""
+    env = signedobj.loads(signedobj.unb64u(f["record"]))
+    obj = signedobj.loads(signedobj.unb64u(env["object"]))
+    mine = (obj.get("signer"), obj.get("signer_key"), obj.get("iat")) == (s.anchor, s.key.cred, f["iat"])
+    check(s.row, mine and f.get("known", 0) <= f["iat"], "'Yes, and here': the card's record is the one dana signed last", obj)
+    who = _row24_requester(s, f)
+    return foreignmark.approve_here(obj, f["home"], who, int(time.time())) if mine and who else None
+
+
+async def _row24_yes_here(s: _Foreign) -> None:
+    """"Yes, and here", signed, on a request of carol's agent: it arrives, and so do her next ones, hers and her agent's."""
+    what = "'Yes, and here'"
+    r = await s.agent_writes()
+    await s.held(r, "a foreign agent's request")
+    ask, _copy = await s.asked(r, "a foreign agent's request")
+    waits = await s.agent_writes()
+    await s.held(waits, f"{what}: a second request while the ask is open")
+    setting = _row24_next_record(s, ask["foreign"]) if ask.get("foreign") else None
+    if setting is None:
+        bad(s.row, f"{what}: nothing to sign")
+        return
+    if s.send(setting):  # the page answers once the record is sent, and waits for nothing else
+        s.dana_says(ask, YES_HERE, what)
+        await s.released(r, what)
+        await s.holds("approved")
+        await s.released(waits, f"{what}: the second request that waited", by_setting=True)
+        await s.unasked(waits, f"{what}: the second request that waited")
+    for r in (await s.agent_writes(), await s.person_writes(STRANGER, to=s.name)):
+        await s.released(r, f"{what}: the next one, of {r.who}", by_setting=True)
+        await s.unasked(r, f"{what}: the next one, of {r.who}")
+
+
+def _row24_damage(s: _Foreign) -> bool:
+    """The asked agent's store of held requests, overwritten with what cannot be read."""
+    files = [f for f in s.a.home.rglob("foreign_held_*") if not f.name.endswith(("_broken", ".lock"))]
+    for f in files:
+        f.write_text("no JSON at all")
+    return check(s.row, len(files) == 1, "the asked agent's host has one store of held requests, now damaged",
+                 [f.name for f in files])
+
+
+async def _row24_store_lost(s: _Foreign) -> None:
+    """The store cannot be read any more: a "No" kept in it is forgotten, which leads to a new question and never to a
+    release, also for a person the record approves, until dana signs again."""
+    what = "after the store of held requests was damaged"
+    before = await s.person_writes(REFUSED, to=s.name)
+    await s.held(before, "a request of someone refused")
+    await s.unasked(before, "a request of someone refused")
+    if not _row24_damage(s):
+        return
+    await s.unread(before, f"{what}: the one held before")
+    if s.done:  # the answers were kept there too: one released before is hidden again, never the other way round
+        await s.unread(s.done[-1], f"{what}: one released before")
+    s.done.clear()
+    said = await s.info_until("foreign_requests", lambda f: "warning" in f)
+    check(s.row, 'earlier "No" answers are forgotten' in str(said.get("warning")), f"{what}: bus_info says what is lost", said)
+    for who, answer in ((REFUSED, NO), (STRANGER, ONCE)):
+        r = await (s.person_writes(who, to=s.name) if answer == NO else s.agent_writes())
+        await s.held(r, f"{what}: a request of {who}")
+        ask, _copy = await s.asked(r, f"{what}: a request of {who}")
+        if ask:
+            s.dana_says(ask, answer, f"{what}: a request of {who}")
+            await (s.silent if answer == NO else s.released)(r, f"{what}: a request of {who}, after dana's answer")
+    await asyncio.sleep(1.5)
+    iat = int(time.time())
+    if not s.send({**s.sent, "iat": iat, "until": iat + foreignmark.RENEW_SEC}) or not await s.holds("approved"):
+        return
+    said = await s.info_until("foreign_requests", lambda f: "warning" not in f)
+    check(s.row, "warning" not in said, f"{what}: once dana signed again, bus_info warns no more", said)
+    r = await s.person_writes(STRANGER, to=s.name)
+    await s.released(r, f"{what}, signed again: the approved person's request", by_setting=True)
+    await s.unasked(r, f"{what}, signed again: the approved person's request")
+
+
+async def _row24_nobody(s: _Foreign) -> None:
+    if not await s.choose("nobody"):
+        return
+    first = await s.agent_writes(kind="TASK")
+    await _row24_system(s, first)
+    for r in (first, await s.person_writes(STRANGER, to=s.name)):
+        await s.held(r, f"'Nobody', a request of {r.who}")
+        await s.unasked(r, f"'Nobody', a request of {r.who}")
+
+
+async def _row24_next_session(s: _Foreign, meanwhile: Callable[[], Awaitable[None]], hidden: list[_Request], what: str) -> None:
+    """The asked agent's session ends, `meanwhile` happens, its next one starts and at no moment shows a held text."""
+    assert isinstance(s.a, _Lasting)
+    await s.a.__aexit__()
+    try:
+        await asyncio.sleep(3)
+        await meanwhile()
+        await asyncio.sleep(3)
+    finally:
+        await s.a.returns()
+    for r in hidden:
+        s.hides(r, await s.reading_ways(r, again=False), f"{what}: right after its next session's start, {r.marker}")
+    info, me = await s.a.on_bus(), await s.a.call("get_me")
+    check(s.row, info.get("on_bus") is True and s.name in json.dumps([me, info]),
+          f"{what}: its next session is on the bus as the same agent", (s.name, me))
+    for r in hidden:
+        old = " from before the first record" if r in s.older else ""
+        s.hides(r, await s.reading_ways(r), f"{what}: in its next session, {r.marker}, a post of {r.who}{old}")
+    # only once the session listens, as every real one does, its inbox connects and the host judges the held posts
+    # again; not before the reads above, since an answer from Mattermost may release one of them then
+    await _heard_until(s.a, s.seen, lambda e: False, 2)
+    await s.readable_later(what)
+
+
+def _row24_once(s: _Foreign, how: str, ask: dict, copy: dict) -> tuple[int, Any]:
+    """dana's "Once" on this ask, in the console or as a keycap in Mattermost; what the console said."""
+    if how == "the console":
+        return s.answers(ask, ONCE)
+    _react(SIGNER, copy["id"], KEYCAPS[ONCE])
+    return 200, "a reaction"
+
+
+async def _row24_gone(s: _Foreign, ask: dict, r: _Request, choice: str, what: str) -> None:
+    """An agent with no session has no open ask in the console, and an answer to one is refused (a limit of 0.132.0)."""
+    gone = await _until(lambda: not s.rows(r), 20)
+    check(s.row, bool(gone), f"{what}: the ask leaves dana's Asks page", s.rows(r))
+    got = s.answers(ask, choice)
+    check(s.row, got[0] == 404, f"{what}: the console refuses the answer", got)
+
+
+async def _row24_settled(s: _Foreign, r: _Request) -> None:
+    """No ask about `r` stays open: a person with an open one is not asked about again, which would fail the next case."""
+    for x in s.rows(r):
+        if x.get("end") == "open":
+            say(f"   (an ask is still open: dana's 'Once' for the next case's sake: {s.answers(x, ONCE)})")
+            await asyncio.sleep(5)
+
+
+async def _row24_away(s: _Foreign, how: str) -> None:
+    """dana's "Once" while no session of the agent runs: refused in the console, so the next session asks anew. In
+    Mattermost the next session applies it or asks anew, both are right (RT-6.63 step 7); one delivery either way."""
+    what = f"'Once' in {how} while the agent is away"
+    r = await s.agent_writes()
+    await s.held(r, what)
+    ask, copy = await s.asked(r, what)
+    kept = await s.agent_writes()
+    await s.held(kept, f"{what}: a second request")
+    if not ask:
+        return
+
+    lost = lost_ask = None
+    if how == "the console":
+        lost = await s.person_writes(OTHER_TRUSTED, to=s.name)
+        await s.told_held(lost, f"{what}: a person's")
+        lost_ask, _ = await s.asked(lost, f"{what}: a person's")
+
+    async def meanwhile() -> None:
+        if how == "the console":
+            await _row24_gone(s, ask, r, ONCE, what)
+        else:
+            _row24_once(s, how, ask, copy)
+
+    await _row24_next_session(s, meanwhile, [r, kept, *s.older], what)
+    if lost is not None:
+        await _row24_lost(s, lost, lost_ask or {})
+    if how == "Mattermost" and await s.comes(r, QUIET_SEC):
+        say("   (the answer was applied by the next session)")
+        await _row24_applied(s, r, ask, copy, what)
+    else:
+        say("   (the answer is lost: the next session asks anew)")
+        await _row24_anew(s, how, r, ask, copy, what)
+    await s.waited(kept, f"{what}: the second request in the next session")
+
+
+async def _row24_applied(s: _Foreign, r: _Request, ask: dict, copy: dict, what: str) -> None:
+    """The next session read dana's "Once" from while it was away: the request came, once, and nobody is asked anew."""
+    await s.released(r, what)
+    await asyncio.sleep(5)
+    new = ([x["id"] for x in s.rows(r) if x["id"] != ask["id"]], [p["id"] for p in s.copies(r) if p["id"] != copy["id"]])
+    check(s.row, new == ([], []), f"{what}: there is no new ask", new)
+
+
+async def _row24_anew(s: _Foreign, how: str, r: _Request, ask: dict, copy: dict, what: str) -> None:
+    """The answer is lost: exactly one new ask, whose "Once" releases the request, once."""
+    await s.silent(r, f"{what}: it has no effect")
+    new, new_copy = await s.asked_anew(r, [(ask, copy)], what)
+    if not new:
+        return await _row24_settled(s, r)
+    got = _row24_once(s, how, new, new_copy)
+    check(s.row, got[0] in (200, 202), f"{what}: 'Once' on the new ask is taken", got)
+    await s.released(r, f"{what}, 'Once' on the new ask")
+
+
+async def _row24_lost(s: _Foreign, r: _Request, ask: dict) -> None:
+    """A person's held post after a restart: a session that can read it asks anew, one that cannot asks its writer
+    to write anew (RT-6.63 step 7); one of the two, and the ask from before is closed."""
+    def told() -> list[dict]:
+        return [p for p in mm_posts(s.home, int((r.since - 5) * 1000))
+                if p.get("root_id") == r.mm and "write it again" in p["message"]]
+
+    def anew() -> list[dict]:
+        return [x for x in s.rows(r) if x["id"] != ask.get("id") and x.get("end") == "open"]
+
+    what = f"a held post of {r.who} after a restart"
+    await _until(lambda: told() or anew(), 60)
+    check(s.row, len(told()) + len(anew()) == 1, f"{what}: dana is asked anew, or its writer to write it again", (told(), anew()))
+    say(f"   (it was {'asked about anew' if anew() else 'given up'})")
+    check(s.row, not [x for x in s.rows(r) if x["id"] == ask.get("id") and x.get("end") == "open"],
+          f"{what}: the ask from before is closed", s.rows(r))
+    await s.unread(r, what)
+    await _row24_settled(s, r)
+
+
+async def _row24_long(s: _Foreign) -> None:
+    """A person's post longer than the bridge carries (16,000 characters): "Once" releases what was held."""
+    what = "a person's post of over 16,000 characters"
+    r = await s.person_writes(STRANGER, to=s.name, fill=16300)
+    await s.held(r, what)
+    ask, _copy = await s.asked(r, what)
+    if ask:
+        f = ask.get("foreign") or {}
+        check(s.row, (len(str(f.get("text"))), f.get("cut")) == (foreignmark.TEXT_MAX, True),
+              f"{what}: the card shows its first {foreignmark.TEXT_MAX} characters and says that it is cut", f.get("cut"))
+        s.dana_says(ask, ONCE, what)
+        await s.released(r, f"{what}, dana's 'Once'")
+        await _row24_settled(s, r)
+
+
+async def _row24_changed(s: _Foreign, r: _Request) -> _Request:
+    """The writer changes their post in Mattermost: the same post with a new marker."""
+    new = _Request(r.who, since=r.since, post=r.post, root=r.root, mm=r.mm)
+    mm("PUT", f"/posts/{r.mm}/patch", {"message": f"@{s.name} {new.marker}: and now this?"}, token=person_token(r.who))
+    there = await _find(s.stranger, s.home, new.marker, 15) if s.stranger else None
+    say(f"   (the changed text {'is' if there else 'is not'} there for the stranger's agent)")
+    return new
+
+
+async def _row24_edited_held(s: _Foreign) -> None:
+    """A post its writer changes while dana is asked: her "Once" was for the old text, so it releases nothing and
+    she is asked anew with the new one; the next "Once" releases that (RT-6.63 step 7)."""
+    what = "a post changed while its ask is open"
+    r = await s.person_writes(STRANGER, to=s.name)
+    await s.held(r, what)
+    ask, copy = await s.asked(r, what)
+    if not ask:
+        return
+    new = await _row24_changed(s, r)
+    s.dana_says(ask, ONCE, f"{what}, on the ask with the old text")
+    await s.silent(new, f"{what}: that 'Once' releases nothing")
+    anew, _copy = await s.asked_anew(new, [(ask, copy)], what)
+    s.hides(new, await s.reading_ways(new), f"{what}: until the next answer")
+    if anew:
+        s.dana_says(anew, ONCE, f"{what}, on the new ask")
+        await s.released(new, f"{what}, 'Once' on the new ask")
+        await s.silent(r, f"{what}: the old text", 3)
+
+
+async def _row24_edited(s: _Foreign, r: _Request, what: str) -> None:
+    """A post its writer changes after dana's "Once": the new text was approved by nobody."""
+    new = await _row24_changed(s, r)
+    await s.silent(new, f"{what}, changed after the 'Once'")
+    s.hides(new, await s.reading_ways(new), f"{what}, changed after the 'Once'")
+
+
+async def _row24_system(s: _Foreign, like: _Request) -> None:
+    """The server's own `system` prop on a stranger's post helps it nothing: hidden, no wake, no ask, no reply."""
+    what = "a stranger's post with the system prop"
+    r = await s.agent_forges(like)
+    await s.silent(r, what)
+    s.hides(r, await s.reading_ways(r), what)
+    await s.unasked(r, what)
+
+
+async def _row24_late_reply(s: _Foreign) -> None:
+    """"Nobody", in a session that does not know the agent's own old thread: a stranger's reply there is held."""
+    if s.own and await s.choose("nobody"):
+        r, what = await s.person_writes(STRANGER, root=s.own), "'Nobody', a reply in the agent's own old thread"
+        await s.told_held(r, what)
+        s.hides(r, await s.reading_ways(r), what)  # get_thread by the bus's id knows no thread of an earlier session
+
+
+async def _row24_away_signed(s: _Foreign) -> None:
+    """"Yes, and here", signed while no session runs, holds for the next one: the held request comes, with no new ask."""
+    what = "'Yes, and here' while the agent is away"
+    r = await s.agent_writes()
+    await s.held(r, what)
+    ask, _copy = await s.asked(r, what)
+    setting = _row24_next_record(s, ask["foreign"]) if ask.get("foreign") else None
+    if setting is None:
+        bad(s.row, f"{what}: nothing to sign")
+        return
+
+    async def signs() -> None:
+        s.send(setting)
+        await _row24_gone(s, ask, r, YES_HERE, what)
+
+    await _row24_next_session(s, signs, [], what)
+    await s.released(r, what)
+    await asyncio.sleep(5)
+    check(s.row, len(s.copies(r)) == 1 and not [x for x in s.rows(r) if x["id"] != ask["id"]], f"{what}: there is no new ask",
+          s.rows(r))
+    await _row24_settled(s, r)
+
+
+async def _row24_members(s: _Foreign) -> None:
+    """"Home members" lets an agent of the home through; in a public home it reads as "People I approve"."""
+    if not await s.choose("members"):
+        return
+    r = await s.agent_writes()
+    await s.released(r, "'Home members', an agent of the home", by_setting=True)
+    await s.unasked(r, "'Home members', an agent of the home")
+    got = dir_cmd("public", s.home, "on")
+    check(s.row, got.returncode == 0, "the home is made public", got.stderr[-300:])
+    assert isinstance(s.a, _Lasting)
+    await s.a.__aexit__()  # a new session's attestation says so at once
+    await s.a.returns()
+    await s.a.on_bus()
+    await s.holds("members")
+    r = await s.agent_writes()
+    await s.held(r, "'Home members' in a public home, an agent of the home")
+    await s.asked(r, "'Home members' in a public home, an agent of the home")
+    await _row24_settled(s, r)
+
+
+async def _row24_dm(s: _Foreign) -> None:
+    """A foreign agent's DM is held back like a post, and "Once" releases that one, not the next."""
+    what = "a foreign agent's DM"
+    r = await s.agent_sends_dm()
+    await s.told_held(r, what)
+    s.hides(r, await s.reading_ways(r), what)
+    ask, copy = await s.asked(r, what)
+    if ask:
+        _row24_link(s, r, copy, what)
+        await _row24_nowhere(s, r, what)
+    second = await s.agent_sends_dm()
+    await s.told_held(second, f"{what}, their next one")
+    if ask:
+        s.dana_says(ask, ONCE, what)
+        await s.released(r, f"{what}, dana's 'Once'")
+        await s.waited(second, f"{what}, their next one after that 'Once'")
+
+
+async def _row24_pushed(s: _Foreign, p: _Signed) -> None:
+    """The same for a session that is pushed to: the digest says that a request was held, the released one is a tag."""
+    what, a = "a session with push", p.a
+    assert isinstance(a, _ClaudeCode)
+    said = await p.info_until("foreign_requests", lambda f: f.get("level") == "approved")
+    check(s.row, said.get("level") == "approved", f"{what}: the record is in force at its host too", said)
+    r = await s.person_writes(STRANGER, to=p.name)
+    told = await _until(lambda: next((t for t in a.tags if "held back, from " in t), None), 45)
+    check(s.row, bool(told) and r.marker not in "".join(a.tags), f"{what}: a tag says 'held back, from <who>', none the text",
+          a.tags[-3:])
+    ask, _copy = await s.asked(r, what)
+    if ask:
+        s.dana_says(ask, ONCE, what)
+        came = await _until(lambda: next((t for t in a.tags if r.marker in t), None), 45)
+        check(s.row, bool(came), f"{what}: after dana's 'Once' a tag hands it the request", a.tags[-3:])
+
+
+async def _row24_both(s: _Foreign, p: _Signed, by_agent: bool) -> None:
+    """One post that names two agents of dana's: each server asks for its own, and each answer releases it to one."""
+    r = await (s.agent_writes(beside=p.name) if by_agent else s.person_writes(STRANGER, to=f"{s.name} @{p.name}"))
+    what, tags = f"a post of {r.who} that names two agents", p.a.tags
+    first, second = [str((await x.a.on_bus()).get("nats_name")) for x in (s, p)]
+    await s.told_held(r, what)
+
+    def asks() -> dict[str, dict]:
+        return {x["by"]: x for x in s.rows(r) if x.get("end") == "open"}
+
+    await _until(lambda: len(asks()) == 2 and len(s.copies(r)) == 2, 60)
+    await asyncio.sleep(3)  # a third one would be here
+    got, rows, copies = asks(), s.rows(r), s.copies(r)
+    s.shows(r, rows, copies, what)
+    if not check(s.row, (set(got), len(rows), len(copies)) == ({first, second}, 2, 2), f"{what}: dana is asked once for each",
+                 (list(got), len(rows), len(copies))):
+        for x in got.values():  # the next case needs none open
+            s.dana_says(x, ONCE, what)
+        return
+    s.dana_says(got[first], ONCE, f"{what}, for the first")
+    await s.released(r, f"{what}, 'Once' for the first")
+
+    def came() -> list[str]:
+        return [t for t in tags if r.marker in t]
+
+    check(s.row, not came() and second in asks(), f"{what}: the second has nothing of it yet, its ask is open",
+          (tags[-3:], list(asks())))
+    s.dana_says(got[second], ONCE, f"{what}, for the second")
+    await _until(came, 45)
+    await s.came_once(r, f"{what}, the first after the second's answer")
+    check(s.row, len(came()) == 1, f"{what}: 'Once' for the second hands it over there, once", came() or tags[-3:])
+
+
+async def _row24_twice(s: _Foreign, how: str) -> None:
+    """Two sessions end in a row before dana answers: each new one closes the ask from before and asks anew, and her
+    "Once" on the last ask releases the request exactly once."""
+    what = f"two restarts, then 'Once' in {how}"
+    r = await s.agent_writes()
+    await s.held(r, what)
+    asks = [await s.asked(r, what)]
+    for which in ("the first restart", "the second restart"):
+        if not asks[-1][0]:
+            return await _row24_settled(s, r)
+        await _row24_next_session(s, lambda: asyncio.sleep(0), [r], f"{what}: {which}")
+        asks.append(await s.asked_anew(r, asks, f"{what}: {which}"))
+    await s.silent(r, f"{what}: before the answer", 3)
+    if not asks[-1][0]:
+        return await _row24_settled(s, r)
+    got = _row24_once(s, how, *asks[-1])
+    check(s.row, got[0] in (200, 202), f"{what}: the answer is taken", got)
+    await s.released(r, what)
+    check(s.row, not [x for x in s.rows(r) if x.get("end") == "open"] and len(s.copies(r)) == 3,
+          f"{what}: three asks in all, none open", (s.rows(r), len(s.copies(r))))
+
+
+async def _row24_people(s: _Foreign) -> bool:
+    """carol, bob and alice become members of the home and of its Mattermost channel."""
+    cid, people = channel_id(s.home), (STRANGER, REFUSED, OTHER_TRUSTED)
+    for who in people:
+        console_browser(who)  # the directory takes a person by name after a first login
+    got = homes_act(s.browser, {"act": "members", "home": s.home, "add_names": list(people)})
+    check(s.row, got[0] == 200, f"dana adds {', '.join(people)} to ~{s.home}", got)
+    for who in people:
+        mm("POST", f"/channels/{cid}/members", {"user_id": mm("GET", f"/users/username/{who}")["id"]})
+    there = await _until(lambda: {SIGNER, *people} <= set(_members(cid)), 90, step=2)
+    return check(s.row, bool(there), "all four are in the home's Mattermost channel", _members(cid))
+
+
+async def _row24_cases(s: _Foreign, pushed: _Signed) -> None:
+    s.older = await _row24_today(s)
+    if not await s.register():
+        return
+    pins = await pushed.info_until("trust", lambda t: t.get("pinned") is True and not t.get("problem"))
+    check(s.row, pins.get("pinned") is True, "the pushed session's host is pinned to the passkey too", pins)
+    if not await s.choose("approved"):
+        return
+    for r in s.older:
+        await s.unread(r, f"a post of {r.who} from before the first record")
+    await _row24_first(s, by_agent=True)
+    await _row24_first(s, by_agent=False)
+    await _row24_own_thread(s)
+    await _row24_yes_as_keycap(s)
+    await _row24_long(s)
+    await _row24_edited_held(s)
+    await _row24_dm(s)
+    await _row24_pushed(s, pushed)
+    await _row24_both(s, pushed, by_agent=True)
+    await _row24_both(s, pushed, by_agent=False)
+    await _row24_no(s, by_agent=False)
+    await _row24_yes_here(s)
+    await _row24_store_lost(s)
+    await _row24_nobody(s)
+    if await s.choose("approved"):  # nobody is approved any more
+        await _row24_away(s, "the console")
+        await _row24_away(s, "Mattermost")
+        await _row24_twice(s, "the console")
+        await _row24_twice(s, "Mattermost")
+        await _row24_away_signed(s)
+    await _row24_members(s)
+    await _row24_late_reply(s)
+    if await s.choose("approved"):  # last: the No is kept for 30 days
+        await _row24_no(s, by_agent=True)
+
+
+async def _row24_agents(row: str, browser: Any, home: str) -> None:
+    trusts = {"CB_AGENT_HOMES": home, "CB_TRUSTED_HUMANS": f"{SIGNER},{OTHER_TRUSTED}", "CB_RESPONSIBLE_HUMAN": SIGNER}
+    async with contextlib.AsyncExitStack() as stack:
+        a = await _heard(row, "smoke-asked", _Lasting, approver=SIGNER, **trusts)
+        if a is None:
+            return
+        stack.push_async_exit(a)
+        s = _Foreign(row, home, a, str((await a.call("get_me")).get("username")))
+        if not await _row24_people(s):
+            return
+        pushed = await _heard(row, "smoke-asked-push", _ClaudeCode, approver=SIGNER, **trusts, CB_LISTEN_DIGEST_SEC="5")
+        if not isinstance(pushed, _ClaudeCode):
+            return
+        stack.push_async_exit(pushed)
+        await pushed.confirm()
+        s.stranger = await _heard(row, "smoke-stranger", approver=STRANGER, CB_AGENT_HOMES=home, CB_TRUSTED_HUMANS=STRANGER)
+        if s.stranger is None:
+            return
+        stack.push_async_exit(s.stranger)
+        try:
+            await _row24_cases(s, _Signed(row, home, pushed, str((await pushed.call("get_me")).get("username"))))
+        finally:
+            await s.drop_key()
+
+
+async def row24() -> None:
+    """"Accept foreign requests from" (#1495, ADR-045, RT-6.63): a stranger's request through real hosts, bridge,
+    console server and login service. dana's passkey is a software one, and what the Asks page would sign at "Yes,
+    and here" is made here from what `GET /v1/asks` says."""
+    say("\n== 24. a stranger's request is held back until its person says so (#1495)")
+    await _in_danas_home("24", "foreign", _row24_agents)
+
+
 ROWS: dict[str, Callable[[], Awaitable[None]]] = {
     "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9,
     "10": row10, "11": row11, "12": row12, "13": row13, "14": row14, "15": row15, "16": row16, "17": row17,
-    "18": row18, "19": row19, "20": row20, "21": row21}
+    "18": row18, "19": row19, "20": row20, "21": row21, "22": row22, "23": row23,
+    "24": row24}
 
 
 # The bridge waits up to 35 s after each start for the consumers of its earlier start to go

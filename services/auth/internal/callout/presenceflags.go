@@ -3,6 +3,7 @@ package callout
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -14,18 +15,23 @@ import (
 // hosts' own bound (natsbus.PRESENCE_FRESH_SEC), three heartbeats.
 const PresenceFresh = 90 * time.Second
 
-// approvalsMax bounds a presence's `approvals`, room for a list beside the level (RT-6.52 step 13);
-// maxSafeInt is the largest number a signed object may hold (signedobj.INT_MAX).
+// approvalsMax bounds a presence's `approvals` (and its `foreign_requests`), room for a list beside the level (RT-6.52 step 13);
+// maxSafeInt is the largest number a signed object may hold (signedobj.INT_MAX), approvalAsksMax the
+// most open asks a host states (approvallevel.ASKS_MAX); that many of the longest ids fit approvalsMax.
 const (
-	approvalsMax = 2048
-	maxSafeInt   = 1<<53 - 1
+	approvalsMax    = 2048
+	approvalAsksMax = 16
+	maxSafeInt      = 1<<53 - 1
 )
 
 // approvalLevels are the levels of signed approvals (signedobj.APPROVAL_LEVELS), the strictest first.
 var approvalLevels = []string{"all", "most", "host", "none"}
 
-// PresenceFlags reads the two follow flags of agents' presences (RT-6.54 step 8) and their level of
-// signed approvals (RT-6.52 step 13) for the admin API's `GET /v1/my-agents`: one stored message by
+// postIDRE is the id of a post on the bus (ids.NATS_POST).
+var postIDRE = regexp.MustCompile(`^n1:[a-z0-9][a-z0-9_-]{0,63}:[1-9][0-9]{0,17}$`)
+
+// PresenceFlags reads the two follow flags of agents' presences (RT-6.54 step 8), their level of
+// signed approvals (RT-6.52 step 13) and the number of the foreign-requests record (#1495) for the admin API's `GET /v1/my-agents`: one stored message by
 // subject, `<presence>.<owner's token>.<agent>`, the subject only that agent's credential may
 // publish on. It reads nothing else of the body.
 type PresenceFlags struct {
@@ -74,16 +80,18 @@ func presenceFlags(m directMsg, now time.Time) (said directory.AgentPresence, ok
 		Follows   json.RawMessage `json:"follows"`
 		Pinned    json.RawMessage `json:"pinned"`
 		Approvals json.RawMessage `json:"approvals"`
+		Foreign   json.RawMessage `json:"foreign_requests"`
 	}
 	if json.Unmarshal(m.Data, &body) != nil || (body.Status != "online" && body.Status != "away") {
 		return said, false
 	}
 	return directory.AgentPresence{Follows: string(body.Follows) == "true", Pinned: string(body.Pinned) == "true",
-		Approvals: presenceApprovals(body.Approvals)}, true
+		Approvals: presenceApprovals(body.Approvals), ForeignRequests: presenceForeignRequests(body.Foreign)}, true
 }
 
-// presenceApprovals reads a presence's `approvals`, nil unless every part is of its form. A key it
-// does not know is left out, so a later host may state more.
+// presenceApprovals reads a presence's `approvals`, nil unless every part is of its form, but for
+// `asks`, which costs only itself: the level and the number protect a page that is behind (RT-6.52 step
+// 13). A key it does not know is left out, so a later host may state more.
 func presenceApprovals(raw json.RawMessage) *directory.AgentApprovals {
 	var parts map[string]json.RawMessage
 	if len(raw) > approvalsMax || json.Unmarshal(raw, &parts) != nil {
@@ -98,7 +106,38 @@ func presenceApprovals(raw json.RawMessage) *directory.AgentApprovals {
 	if level == "" || !oneRecord(level, until, iat) {
 		return nil
 	}
-	return &directory.AgentApprovals{Level: level, Until: until, Iat: iat}
+	return &directory.AgentApprovals{Level: level, Until: until, Iat: iat, Asks: presenceAsks(parts["asks"])}
+}
+
+// presenceForeignRequests reads a presence's `foreign_requests` (RT-6.52 step 13, #1495), nil unless its `iat`
+// is a number of a signed object. A key it does not know is left out, as in `approvals`.
+func presenceForeignRequests(raw json.RawMessage) *directory.AgentForeignRequests {
+	var parts map[string]json.RawMessage
+	if len(raw) > approvalsMax || json.Unmarshal(raw, &parts) != nil {
+		return nil
+	}
+	iat, ok := presenceNumber(parts["iat"])
+	if !ok || iat == 0 {
+		return nil
+	}
+	return &directory.AgentForeignRequests{Iat: iat}
+}
+
+// presenceAsks is the list of post ids in a presence's `approvals`, nil unless it is whole: at most
+// approvalAsksMax ids of a post on the bus, none twice. An empty one is left out as it is handed out.
+func presenceAsks(raw json.RawMessage) []string {
+	var ids []string
+	if json.Unmarshal(raw, &ids) != nil || len(ids) > approvalAsksMax {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if seen[id] || !postIDRE.MatchString(id) {
+			return nil
+		}
+		seen[id] = true
+	}
+	return ids
 }
 
 // presenceLevel is the level of signed approvals this service knows by that name, "" for none.

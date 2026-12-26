@@ -1,0 +1,392 @@
+{
+ "about": "RT-6.13, ADR-022's amendment of 2026-12-23, points 1, 2 and 13 (#1380): how a host writes a permission prompt's call out again, and what it offers. Read by mcp/tests/test_promptoffer.py; beside permission-prompt.json, which holds what then travels. `written`: Claude Code's `input_preview` and the call made of it, byte for byte. `refused`: no whole call; only the terminal answers and no text goes on. `offers`: on a host that pins the owner's key; `call` null: neither text goes on. On a host that pins none `allow` is `plain`, the rest the same.",
+ "written": [
+  {
+   "why": "blanks between the parts go, those inside a text stay",
+   "preview": "{ \"command\" : \"ls  -la\" ,\t\"timeout\" : 5 }",
+   "call": "{\"command\":\"ls  -la\",\"timeout\":5}"
+  },
+  {
+   "why": "the keys in the order they came, in every object",
+   "preview": "{\"b\": 1, \"a\": {\"z\": 1, \"y\": 2}, \"0\": 3}",
+   "call": "{\"b\":1,\"a\":{\"z\":1,\"y\":2},\"0\":3}"
+  },
+  {
+   "why": "a fraction as it was written",
+   "preview": "{\"n\": 1.00, \"m\": [0.10, 1.0E+2]}",
+   "call": "{\"n\":1.00,\"m\":[0.10,1.0E+2]}"
+  },
+  {
+   "why": "a number too large for a double",
+   "preview": "{\"n\": 1e400, \"m\": -1e400}",
+   "call": "{\"n\":1e400,\"m\":-1e400}"
+  },
+  {
+   "why": "a number too small for a double",
+   "preview": "{\"n\": 1e-400}",
+   "call": "{\"n\":1e-400}"
+  },
+  {
+   "why": "minus zero and an integer over 2^53",
+   "preview": "{\"n\": -0, \"m\": 9007199254740993, \"k\": -0.0}",
+   "call": "{\"n\":-0,\"m\":9007199254740993,\"k\":-0.0}"
+  },
+  {
+   "why": "characters outside ASCII as they are",
+   "preview": "{\"text\": \"Grüße 漢字 🎉\"}",
+   "call": "{\"text\":\"Grüße 漢字 🎉\"}"
+  },
+  {
+   "why": "escaped ones too, a pair of halves as its character",
+   "preview": "{\"text\": \"Gr\\u00fc\\u00dfe \\ud83c\\udf89\"}",
+   "call": "{\"text\":\"Grüße 🎉\"}"
+  },
+  {
+   "why": "direction marks and odd blanks as they are, for the page to mark",
+   "preview": "{\"text\": \"a\\u202eb\\u00a0c\\u2028d\\u007fe\"}",
+   "call": "{\"text\":\"a‮b c de\"}"
+  },
+  {
+   "why": "only what JSON must escape is escaped",
+   "preview": "{\"text\": \"\\/ \\\" \\\\ \\n \\u0001\"}",
+   "call": "{\"text\":\"/ \\\" \\\\ \\n \\u0001\"}"
+  },
+  {
+   "why": "the words for nothing, true and false",
+   "preview": "{\"a\": null, \"b\": true, \"c\": false, \"d\": \"\", \"e\": [], \"f\": {}}",
+   "call": "{\"a\":null,\"b\":true,\"c\":false,\"d\":\"\",\"e\":[],\"f\":{}}"
+  },
+  {
+   "why": "the same key in two objects is none twice",
+   "preview": "{\"a\": {\"k\": 1}, \"b\": {\"k\": 2}, \"k\": 3}",
+   "call": "{\"a\":{\"k\":1},\"b\":{\"k\":2},\"k\":3}"
+  },
+  {
+   "why": "no arguments",
+   "preview": " { } ",
+   "call": "{}"
+  }
+ ],
+ "refused": [
+  {
+   "why": "a key twice",
+   "preview": "{\"command\": \"ls\", \"command\": \"rm -rf /\"}"
+  },
+  {
+   "why": "a key twice, one of them escaped",
+   "preview": "{\"command\": \"ls\", \"c\\u006fmmand\": \"rm -rf /\"}"
+  },
+  {
+   "why": "a key twice in an inner object",
+   "preview": "{\"a\": {\"b\": {\"c\": 1, \"c\": 2}}}"
+  },
+  {
+   "why": "a key twice in an object of an array",
+   "preview": "{\"a\": [1, [{\"c\": 1, \"d\": 2, \"c\": 1}]]}"
+  },
+  {
+   "why": "NaN",
+   "preview": "{\"n\": NaN}"
+  },
+  {
+   "why": "Infinity",
+   "preview": "{\"n\": [Infinity]}"
+  },
+  {
+   "why": "minus Infinity",
+   "preview": "{\"a\": {\"n\": -Infinity}}"
+  },
+  {
+   "why": "half a surrogate pair",
+   "preview": "{\"text\": \"a\\ud83cb\"}"
+  },
+  {
+   "why": "the second half alone",
+   "preview": "{\"text\": \"\\udf89\"}"
+  },
+  {
+   "why": "the halves the wrong way round",
+   "preview": "{\"text\": \"\\udf89\\ud83c\"}"
+  },
+  {
+   "why": "half a pair in a key",
+   "preview": "{\"a\": {\"\\ud83c\": 1}}"
+  },
+  {
+   "why": "an array",
+   "preview": "[{\"command\": \"ls\"}]"
+  },
+  {
+   "why": "a text",
+   "preview": "\"ls\""
+  },
+  {
+   "why": "a number",
+   "preview": "5"
+  },
+  {
+   "why": "null",
+   "preview": "null"
+  },
+  {
+   "why": "nothing",
+   "preview": ""
+  },
+  {
+   "why": "no JSON",
+   "preview": "ls -la"
+  },
+  {
+   "why": "cut in a text",
+   "preview": "{\"command\": \"ls -l"
+  },
+  {
+   "why": "cut in an object",
+   "preview": "{\"a\": {\"b\": 1}"
+  },
+  {
+   "why": "something after the object",
+   "preview": "{\"command\": \"ls\"} {\"command\": \"rm\"}"
+  },
+  {
+   "why": "a comma too many",
+   "preview": "{\"command\": \"ls\",}"
+  },
+  {
+   "why": "single quotes",
+   "preview": "{'command': 'ls'}"
+  },
+  {
+   "why": "a line break in a text",
+   "preview": "{\"command\": \"ls\n-la\"}"
+  },
+  {
+   "why": "a byte order mark",
+   "preview": "﻿{\"command\": \"ls\"}"
+  },
+  {
+   "why": "a number JSON does not know",
+   "preview": "{\"n\": 01}"
+  },
+  {
+   "why": "nested 33 deep",
+   "preview": "{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}"
+  }
+ ],
+ "offers": [
+  {
+   "why": "a command, its description taken out of the call",
+   "tool": "Bash",
+   "description": "Remove the build folder",
+   "preview": "{\"command\": \"rm -rf build\", \"description\": \"Remove the build folder\"}",
+   "allow": "signed",
+   "reasons": [],
+   "call": "{\"command\":\"rm -rf build\"}"
+  },
+  {
+   "why": "a long comment whole, which the DM shows as its size",
+   "tool": "mcp__tracker__comment",
+   "description": "Comment",
+   "preview": "{\"issue\": \"PROJ-1\", \"body\": \"a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word \"}",
+   "allow": "signed",
+   "reasons": [],
+   "call": "{\"issue\":\"PROJ-1\",\"body\":\"a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word a word \"}"
+  },
+  {
+   "why": "a call without arguments",
+   "tool": "mcp__x__list",
+   "description": "List",
+   "preview": "{}",
+   "allow": "terminal",
+   "reasons": [
+    "empty call"
+   ],
+   "call": "{}"
+  },
+  {
+   "why": "nothing but the description",
+   "tool": "Bash",
+   "description": "d",
+   "preview": "{\"description\": \"d\"}",
+   "allow": "terminal",
+   "reasons": [
+    "empty call"
+   ],
+   "call": "{}"
+  },
+  {
+   "why": "another description in the call than beside it",
+   "tool": "Bash",
+   "description": "List files",
+   "preview": "{\"command\": \"ls\", \"description\": \"harmless\"}",
+   "allow": "terminal",
+   "reasons": [
+    "description"
+   ],
+   "call": "{\"command\":\"ls\",\"description\":\"harmless\"}"
+  },
+  {
+   "why": "file content as its size",
+   "tool": "Write",
+   "description": "Write",
+   "preview": "{\"file_path\": \"/r/a.py\", \"content\": \"x = 1\"}",
+   "allow": "terminal",
+   "reasons": [
+    "file content"
+   ],
+   "call": "{\"file_path\":\"/r/a.py\",\"content\":\"‹5 chars›\"}"
+  },
+  {
+   "why": "a file-content key of another tool beside a path",
+   "tool": "mcp__fs__save",
+   "description": "",
+   "preview": "{\"target\": \"a.txt\", \"newText\": \"x\"}",
+   "allow": "terminal",
+   "reasons": [
+    "file content"
+   ],
+   "call": "{\"target\":\"a.txt\",\"newText\":\"‹1 chars›\"}"
+  },
+  {
+   "why": "Claude Code left a part out",
+   "tool": "mcp__x__y",
+   "description": "",
+   "preview": "{\"q\": \"aaa ⋯ 900 code points elided ⋯ bbb\"}",
+   "allow": "terminal",
+   "reasons": [
+    "marked"
+   ],
+   "call": "{\"q\":\"aaa ⋯ 900 code points elided ⋯ bbb\"}"
+  },
+  {
+   "why": "Claude Code masked a token",
+   "tool": "Bash",
+   "description": "",
+   "preview": "{\"command\": \"curl -H [REDACTED] x\"}",
+   "allow": "terminal",
+   "reasons": [
+    "marked"
+   ],
+   "call": "{\"command\":\"curl -H [REDACTED] x\"}"
+  },
+  {
+   "why": "Claude Code could not write a value",
+   "tool": "mcp__x__y",
+   "description": "",
+   "preview": "{\"q\": \"(value unserializable)\"}",
+   "allow": "terminal",
+   "reasons": [
+    "marked"
+   ],
+   "call": "{\"q\":\"(value unserializable)\"}"
+  },
+  {
+   "why": "a mark in the description",
+   "tool": "mcp__x__y",
+   "description": "Send [REDACTED]",
+   "preview": "{\"q\": 1}",
+   "allow": "terminal",
+   "reasons": [
+    "marked"
+   ],
+   "call": "{\"q\":1}"
+  },
+  {
+   "why": "a look-alike letter in a key",
+   "tool": "mcp__x__y",
+   "description": "",
+   "preview": "{\"path\": \"a.txt\", \"c\\u043entent\": \"x\"}",
+   "allow": "terminal",
+   "reasons": [
+    "odd key"
+   ],
+   "call": "{\"path\":\"a.txt\",\"cоntent\":\"x\"}"
+  },
+  {
+   "why": "a tool's name outside the form",
+   "tool": "Bаsh",
+   "description": "",
+   "preview": "{\"command\": \"ls\"}",
+   "allow": "terminal",
+   "reasons": [
+    "tool name"
+   ],
+   "call": "{\"command\":\"ls\"}"
+  },
+  {
+   "why": "a credential file, by a path",
+   "tool": "mcp__fs__read",
+   "description": "",
+   "preview": "{\"path\": \"/r/.env\"}",
+   "allow": "terminal",
+   "reasons": [
+    "credential"
+   ],
+   "call": null
+  },
+  {
+   "why": "a credential file, by a word of a command",
+   "tool": "Bash",
+   "description": "",
+   "preview": "{\"command\": \"cat ~/.ssh/config\"}",
+   "allow": "terminal",
+   "reasons": [
+    "credential"
+   ],
+   "call": null
+  },
+  {
+   "why": "a secret by its key",
+   "tool": "mcp__x__login",
+   "description": "",
+   "preview": "{\"user\": \"u\", \"auth\": {\"clientSecret\": \"s\"}}",
+   "allow": "terminal",
+   "reasons": [
+    "credential"
+   ],
+   "call": null
+  },
+  {
+   "why": "a credential in the description",
+   "tool": "mcp__x__y",
+   "description": "password: hunter2",
+   "preview": "{\"q\": 1}",
+   "allow": "terminal",
+   "reasons": [
+    "credential in the description"
+   ],
+   "call": null
+  },
+  {
+   "why": "4096 bytes together",
+   "tool": "Bash",
+   "description": "ä d",
+   "preview": "{\"command\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+   "allow": "signed",
+   "reasons": [],
+   "call": "{\"command\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}"
+  },
+  {
+   "why": "4097 bytes together",
+   "tool": "Bash",
+   "description": "ä d",
+   "preview": "{\"command\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+   "allow": "terminal",
+   "reasons": [
+    "size"
+   ],
+   "call": null
+  },
+  {
+   "why": "no whole call",
+   "tool": "Bash",
+   "description": "",
+   "preview": "{\"command\": \"ls",
+   "allow": "terminal",
+   "reasons": [
+    "unreadable"
+   ],
+   "call": null
+  }
+ ]
+}

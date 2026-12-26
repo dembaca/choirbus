@@ -51,7 +51,7 @@ from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 from nats.errors import Error as NatsError
 
-from . import a2a, askhint, askstate, ids, refusals, secret_scan
+from . import a2a, askhint, askstate, foreignmark, ids, refusals, secret_scan
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -133,8 +133,9 @@ DELIVER = "deliver"  # consumers.DeliverPrefix / callout.DeliverPrefix
 
 CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")  # Go checkToken
 AGENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")  # Go consumers.agentRE
-# plan B's highest piece (1 to 15; 14, "registration ends", has none): a bridge signal's
-# `pieces` and an older login service's plan B record name pieces up to it (ADR-032).
+# plan B's highest piece (1 to 15): a bridge signal's `pieces` and an older login service's plan B
+# record name pieces up to it (ADR-032). 14 is the signed answer to a permission prompt
+# (nats_port.SIGNED_PROMPT_PIECE, #1380), which a bridge names since 0.132.0.
 MAX_PIECE = 15
 # #274: an agent's name is its hash alone (no prefix by default), 25 characters: never 26,
 # the length of a Mattermost id, so a NATS name and a Mattermost id never read alike
@@ -225,9 +226,10 @@ _HOME_FEEDS = {"goals": "goal record", "trust": "trust object"}
 
 def _take_trust_object(data: bytes, sender: str) -> bool:
     """A record of the trust carrier to the module of its kind; False when neither takes it."""
-    from . import approvallevel, follow  # as in NatsBus._on_trust_msg
+    from . import approvallevel, follow, foreignrecord  # as in NatsBus._on_trust_msg
 
-    return follow.offer(data, sender=sender) or approvallevel.offer(data, sender=sender)
+    return (follow.offer(data, sender=sender) or approvallevel.offer(data, sender=sender)
+            or foreignrecord.offer(data, sender=sender))
 
 
 def feed_refused(text: str, name: str) -> str:
@@ -317,6 +319,10 @@ def reconnect_waits(jitter: Callable[[], float] | None = None, *,
 
 class NatsBusError(Exception):
     """A bus operation failed. The text never holds a token or a seed."""
+
+
+def _nothing() -> None:
+    """Nobody asks when a publish was written."""
 
 
 class PublishRefused(NatsBusError):
@@ -751,7 +757,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
                     card: PresenceCard | None = None, dm: bool = False,
                     shown: Mapping[str, Any] | None = None,
                     dm_lane: bool = False, follows: bool = False, pinned: bool = False,
-                    approvals: Mapping[str, Any] | None = None) -> bytes:
+                    approvals: Mapping[str, Any] | None = None,
+                    foreign_requests: Mapping[str, Any] | None = None) -> bytes:
     """The presence body; `bot` is the agent's Mattermost bot id (RT-6.37) and `name` that
     bot's username, the name people and coordinator("who") know the agent by (the operator
     console shows it, ADR-015); each left out when ''. `card`: the HELLO card's data
@@ -768,7 +775,10 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     this host's follow record counts for the home's crown holder now; `pinned`: this host holds
     a live pin of its owner's key. Booleans only, no key material and nothing of the record;
     each left out when False, which an older reader and the console read as "no". `approvals`
-    (RT-6.52 step 13): what approvallevel.stated says, left out on a host without pins.
+    (RT-6.52 step 13): what approvallevel.stated says, left out on a host without pins; its
+    `asks` go first when the body would pass PRESENCE_BODY_MAX, the rest of it never.
+    `foreign_requests` (RT-6.52 step 13, RT-6.63): `{"iat": n}` of the record in force, as
+    foreignrecord.stated says; left out without one.
     """
     if status not in _STATUSES:
         raise MessageError("unknown status")
@@ -781,6 +791,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
                                            ("pinned", pinned)) if on})
     if approvals is not None:
         body["approvals"] = dict(approvals)
+    if foreign_requests is not None:
+        body["foreign_requests"] = dict(foreign_requests)
     if card is not None:
         clean = clean_card(card)
         for key in _CARD_KEYS:
@@ -797,6 +809,9 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
 
 def _shed_presence(body: dict[str, Any]) -> bytes:
     out = _dumps(body).encode()
+    if len(out) > PRESENCE_BODY_MAX and "approvals" in body:  # RT-6.52 step 13: a hint, before any of the card
+        body["approvals"] = {k: v for k, v in body["approvals"].items() if k != "asks"}
+        out = _dumps(body).encode()
     for key in _CARD_SHED:  # #352: never past the stream's limit, whatever the card holds
         if len(out) <= PRESENCE_BODY_MAX:
             break
@@ -1036,6 +1051,9 @@ class Attestation:
     # The anchor of the granted home's owner (ADR-030 part C, RT-6.41): the login service's word,
     # '' when the record states none (an older service, an ownerless home, a malformed value).
     home_owner: str = ""
+    # Whether the granted home is public (RT-6.63 step 4, ADR-045 point 6): the login service's word; True when
+    # the record states none or a malformed one, so "Home members" reads as "People I approve" there.
+    home_public: bool = True
 
 
 def _person(obj: Any, what: str) -> tuple[str, str]:
@@ -1072,6 +1090,15 @@ def _attested_home_owner(obj: dict[str, Any]) -> str:
     return raw if isinstance(raw, str) and OWNER_RE.fullmatch(raw) else ""
 
 
+def _attested_home_public(obj: dict[str, Any]) -> bool:
+    """RT-6.63 step 4: `home_public`, public unless the record says false (absent or malformed: public)."""
+    return obj.get("home_public") is not False
+
+
+def _utc(at: float) -> str:
+    return f"{datetime.fromtimestamp(at, timezone.utc):%Y-%m-%d %H:%M:%S} UTC"
+
+
 def decode_attestation(data: bytes, agent: str) -> Attestation:
     """Strict: anything that is not a well-formed v1 attestation of `agent` raises MessageError."""
     obj = _obj(data)  # refuses any `v` but 1, as for every message
@@ -1093,7 +1120,7 @@ def decode_attestation(data: bytes, agent: str) -> Attestation:
     return Attestation(owner_anchor=owner[0], owner_name=owner[1],
                        trusted=tuple(_person(t, "a trusted entry") for t in trusted),
                        cut=cut, exp=float(_int(obj, "exp")), home=home, alias=_attested_alias(obj),
-                       home_owner=_attested_home_owner(obj))
+                       home_owner=_attested_home_owner(obj), home_public=_attested_home_public(obj))
 
 
 # An agent's readable name as the service issues it (#413): lower-case, a
@@ -1277,7 +1304,10 @@ def card_cut(a: OpenAsk) -> bool:
     """Whether the record's bounds cut the ask's wording (RT-6.11 step 8): a title, context,
     recommendation, decision, where or answer longer than its bound once normalised the same
     way (spaces collapsed, ends trimmed: that changes no word), or answers the record cannot
-    carry at all. A console showing such an ask showed less than the chat."""
+    carry at all. A console showing such an ask showed less than the chat. The ask for a held foreign request is
+    always one: its mark, with the request's text, stands only in the full card (RT-6.63 step 6)."""
+    if foreignmark.shown_context(a.context, a.scope) != a.context:
+        return True
     texts = ((a.title, ASK_TITLE_MAX, card_text), (a.context, ASK_CONTEXT_MAX, card_block),
              (a.recommendation, ASK_RECOMMENDATION_MAX, card_block),
              (a.decision, ASK_DECISION_MAX, card_block), (a.where, ASK_WHERE_MAX, card_text),
@@ -1297,7 +1327,8 @@ def clean_ask(a: OpenAsk) -> OpenAsk:
         human=a.human if a.human == NO_OWNER or HUMAN_TOKEN_RE.fullmatch(a.human or "") else NO_OWNER,
         title=card_text(a.title, ASK_TITLE_MAX) or "",
         asked=max(0, int(a.asked)), answered=bool(a.answered),
-        context=card_block(a.context, ASK_CONTEXT_MAX) or "",
+        # the mark's line of a held foreign request (ADR-045) only in the full card, never in the record
+        context=card_block(foreignmark.shown_context(a.context, a.scope), ASK_CONTEXT_MAX) or "",
         recommendation=card_block(a.recommendation, ASK_RECOMMENDATION_MAX) or "",
         decision=card_block(a.decision, ASK_DECISION_MAX) or "",
         where=card_text(a.where, ASK_WHERE_MAX) or "", answers=answers, chosen=chosen,
@@ -1816,6 +1847,77 @@ def decode_console_answer(data: bytes) -> ConsoleAnswer:
     if not _card_line(obj["name"], ANSWER_NAME_MAX) or not _wellformed(obj["name"]):
         raise MessageError("name is not one line of display text")
     return ConsoleAnswer(ask, choice, card, raw)
+
+
+# --- a person's answer to a permission prompt from the console (RT-6.13 step 11, #1380) -------
+# On the same subject, `<bus>.ans.<home>.<anchor>`, with a kind of its own.
+_VERDICT_KEYS = {"v", "kind", "agent", "request", "behavior"}
+_REQUEST_ID_RE = re.compile(r"[a-km-z]{5}")  # Claude Code's ids: five letters a-z without l
+
+
+@dataclass(frozen=True)
+class ConsoleVerdict:
+    """What a person answered to an agent's permission prompt, by its form alone: whether an `allow`
+    counts is `approvals.verify_verdict`'s word over `proof`. The person is the subject's last token."""
+
+    agent: str
+    request: str  # Claude Code's id of the prompt
+    behavior: str  # "allow", always with a proof, or "deny", never with one
+    proof: bytes = field(default=b"", repr=False)  # the signed verdict's envelope, not yet checked
+    prompt_ref: str = ""  # the prompt a deny means (signedobj.prompt_ref), "" when it names none
+
+
+def _is_verdict(data: bytes) -> bool:
+    """Whether a `<bus>.ans` body says it is a verdict; MessageError when it is over the bound or no
+    strict JSON object of version 1."""
+    if len(data) > ANSWER_PROOF_MAX:
+        raise MessageError("answer too big")
+    return _obj(data).get("kind") == "verdict"
+
+
+def _verdict_proof(obj: dict[str, Any]) -> bytes:
+    """An allow's proof, b"" for a deny: an allow without one is no verdict at all, nor a deny with one."""
+    from .signedobj import SignedObjectError, unb64u  # read only with a verdict
+
+    if ("proof" in obj) is not (obj["behavior"] == "allow"):
+        raise MessageError("an allow has a proof and a deny has none")
+    if "proof" not in obj:
+        return b""
+    try:
+        proof = unb64u(obj["proof"])
+    except SignedObjectError:
+        proof = b""
+    if not proof:
+        raise MessageError("proof is not base64url")
+    return proof
+
+
+def _verdict_ref(obj: dict[str, Any]) -> str:
+    """The prompt a deny names, "" for none; an allow names its prompt in what is signed."""
+    if "prompt_ref" not in obj:
+        return ""
+    ref = obj["prompt_ref"]
+    if obj["behavior"] == "allow":
+        raise MessageError("an allow has no prompt_ref")
+    if not isinstance(ref, str) or not _CARD_HASH_RE.fullmatch(ref):
+        raise MessageError("prompt_ref is not a SHA-256 in hex")
+    return ref
+
+
+def decode_console_verdict(data: bytes) -> ConsoleVerdict:
+    """Strict (tests/vectors/permission-prompt.json, `verdicts`): at most ANSWER_PROOF_MAX bytes, exactly
+    the kind's keys, none twice at any depth, none null; else MessageError, whose text holds none of it."""
+    if not _is_verdict(data):
+        raise MessageError("unknown kind")
+    obj = _obj(data)
+    _exact(obj, _VERDICT_KEYS, ("proof", "prompt_ref"))
+    if not agent_ok(obj["agent"]):
+        raise MessageError("agent is not an agent's name")
+    if not isinstance(obj["request"], str) or not _REQUEST_ID_RE.fullmatch(obj["request"]):
+        raise MessageError("request is not a prompt's id")
+    if obj["behavior"] not in ("allow", "deny"):
+        raise MessageError("behavior is neither allow nor deny")
+    return ConsoleVerdict(obj["agent"], obj["request"], obj["behavior"], _verdict_proof(obj), _verdict_ref(obj))
 
 
 @dataclass(frozen=True)
@@ -2590,6 +2692,15 @@ class AnswerEvent:
 
 
 @dataclass(frozen=True)
+class VerdictEvent:
+    """A person's answer to a permission prompt, on an AnswerEvent's subject and never one (RT-6.13 step 11)."""
+
+    where: str  # the channel name
+    anchor: str  # the subject's last token as a person: always an anchor, never UNBOUND
+    verdict: ConsoleVerdict
+
+
+@dataclass(frozen=True)
 class RelayEvent:
     """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47), from
     `<bus>.relay.dm.<name>.<Mattermost user id>`: the sender is that bot (a Mattermost user id,
@@ -2641,6 +2752,7 @@ EventCallback = Callable[[Event], Awaitable[None] | None]
 PersonCallback = Callable[[PersonEvent], Awaitable[None] | None]
 RelayCallback = Callable[["RelayEvent"], Awaitable[None] | None]
 AnswerCallback = Callable[[AnswerEvent], Awaitable[None] | None]
+VerdictCallback = Callable[[VerdictEvent], None]  # nothing to await: a signature's check must not hold up the people
 NoticeCallback = Callable[[Notice], Awaitable[None] | None]
 FatalCallback = Callable[[NatsBusError], Awaitable[None] | None]
 DM_SINCE = "@dm"  # the key of `since` for direct messages (no channel name can look like it)
@@ -2710,6 +2822,8 @@ class NatsBus:
         self.on_mirror_refused: Callable[[refusals.Refusal], None] | None = None
         # A person's answer from the console on the people consumer (RT-6.11 step 8).
         self.on_answer: AnswerCallback | None = None
+        # A person's answer to a permission prompt, on the same subject (RT-6.13 step 11).
+        self.on_verdict: VerdictCallback | None = None
         self._drops = DropLog(log)  # console answers' drops: once a minute per reason and home
         self._heartbeat_sec = heartbeat_sec
         self._gap_sec = gap_reconnect_sec
@@ -2733,6 +2847,8 @@ class NatsBus:
         # once one has stood in this process (`_stood`): a first connect that failed lost nothing
         self._lost = False
         self._stood = False
+        # #1615: agent -> `exp` of the attestation said to be outlived (_note_stale_records)
+        self._stale_noted: dict[str, float] = {}
         # #1350 (RT-6.54 step 3): this connection's login is a later one of the process and no new
         # session, so a trust delivery with consumer sequence 1 proves a login service that makes
         # the trust consumer anew at every login (follow.replayed)
@@ -2808,6 +2924,9 @@ class NatsBus:
         # Plan B piece 9: the status the bridge shows for this agent, stated in every presence
         # (`shown`); None or a failing source states none, and the bridge shows nothing of it.
         self.shown_source: Callable[[], Mapping[str, Any] | None] | None = None
+        # RT-6.52 step 13: the open asks that need no signature at a level, stated in every presence
+        # beside that level, read in a thread; the MCP server sets it, None states none.
+        self.waived_source: Callable[[Any], list[str]] | None = None
         self._presence_soon = asyncio.Event()  # presence_soon: the heartbeat sends now
         self._dm: dict[str, bool] = {}  # agent -> its newest presence states DMs over NATS
         # agent -> its newest presence states that it reads its DM lane (RT-6.36 step 7): a
@@ -3499,6 +3618,7 @@ class NatsBus:
                 except Exception as exc:
                     log.warning("nats bus: heartbeat: %s", type(exc).__name__)
             self._check_own_echo()
+            self._note_stale_records()
             if soon and not sent and not (self._stopping or self._fatal):
                 # #699: an early presence asked for while the bus is not connected is kept, not
                 # consumed: asked again, the next pass sends it once the bus is back, within
@@ -3509,16 +3629,20 @@ class NatsBus:
             if soon:
                 await asyncio.sleep(PRESENCE_SOON_SEC)  # a burst of changes sends one a while
 
-    @staticmethod
-    async def _watch_level() -> dict[str, Any] | None:
+    async def _watch_level(self) -> dict[str, Any] | None:
         """RT-6.52 step 12: a new host's entry of the signed approvals starts once the owner's keys are
         known, not when somebody first asks, so a setting signed after that counts at once; and a
         record whose entry was locked as it came is stored now. Returns what the next presence states of
         it (step 13), None on a host without pins. In a thread, never raises."""
-        from . import approvallevel  # as in _on_trust_msg
+        from . import approvallevel, foreignrecord  # as in _on_trust_msg
 
+        try:  # RT-6.63: the number of the foreign-requests record in force, stated beside
+            self._foreign_stated = await foreignrecord.stated()
+        except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
+            log.info("nats bus: the foreign-requests record was not read (%s): not stated", type(exc).__name__)
+            self._foreign_stated = None
         try:
-            return await approvallevel.stated()
+            return await approvallevel.stated(open_asks=self.waived_source)
         except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
             log.info("nats bus: the level of signed approvals was not read (%s): not stated", type(exc).__name__)
             return None
@@ -3558,10 +3682,43 @@ class NatsBus:
         self._last_echo_reconnect = now
         self._wake.set()
 
+    def _note_stale_records(self) -> None:
+        """#1615 (RT-6.35 step 3b): one log line per agent and record that did not arrive here, and
+        one when a valid attestation of that agent is there again. Display only: the record alone
+        decides, and until it comes the agent stays foreign."""
+        if not (self._connected and self._synced):
+            return  # the replay is not read yet: an older record may still be the newest one seen
+        for agent in list(self._attest):
+            if self.attestation_outlived(agent):
+                self._note_lost(agent)
+            elif agent in self._stale_noted and self.attestation_of(agent) is not None:
+                del self._stale_noted[agent]
+                log.warning("nats bus: a valid attestation of %s is there again", agent)
+
+    def _note_lost(self, agent: str) -> None:
+        exp = self._attest[agent][-1][2].exp
+        if self._stale_noted.get(agent) == exp:
+            return
+        self._stale_noted[agent] = exp
+        log.warning("nats bus: the attestation of %s expired at %s and their presence of %s is newer: "
+                    "a newer record did not arrive, they stay foreign until their next login",
+                    agent, _utc(exp), _utc(self._presence[agent][0]))
+
+    def attestation_outlived(self, agent: str) -> bool:
+        """The agent's presence was stored after its newest kept attestation had expired: an agent's
+        credential and attestation end together, so a newer record exists and did not arrive."""
+        kept, seen = self._attest.get(agent), self._presence.get(agent)
+        if agent == self.name or not kept:
+            return False
+        if seen is None or seen[1] == "bye":
+            return False
+        return seen[0] > kept[-1][2].exp + ATTEST_LEEWAY_SEC
+
     # --- sending ---------------------------------------------------------------------
-    async def _publish(self, subject: str, body: bytes) -> None:
+    async def _publish(self, subject: str, body: bytes, written: Callable[[], None] = _nothing) -> None:
         """Publish and wait until the server has handled it: a publish the server refuses
-        (no right on the subject) is an error here, not a silent success."""
+        (no right on the subject) is an error here, not a silent success. `written` is called once the
+        body is on the connection: before it nobody can have it, after it somebody may."""
         if self._fatal is not None:
             raise self._fatal
         waited = False
@@ -3580,13 +3737,15 @@ class NatsBus:
                     if not waited and not self._ready.is_set():
                         continue  # the renewal took the lock first: wait for it, outside the lock
                     raise NatsBusError("not connected")
-                await self._publish_locked(nc, subject, body)
+                await self._publish_locked(nc, subject, body, written)
                 return
 
-    async def _publish_locked(self, nc: NatsClient, subject: str, body: bytes) -> None:
+    async def _publish_locked(self, nc: NatsClient, subject: str, body: bytes,
+                              written: Callable[[], None] = _nothing) -> None:
         self._denied = [d for d in self._denied if d != subject]
         try:
             await nc.publish(subject, body)  # never a Nats-Msg-Id header
+            written()
             await self._sync(nc)
         except TimeoutError:
             # The line stopped answering: nats-py matches PONGs to flushes in order, so a
@@ -4054,7 +4213,8 @@ class NatsBus:
         follows, pinned = self._own_trust_flags()
         return encode_presence(status, self._bot, self._bot_name, card, dm=dm, shown=shown,
                                dm_lane=True,  # RT-6.36 step 7: this bus reads its DM lane
-                               follows=follows, pinned=pinned, approvals=approvals)
+                               follows=follows, pinned=pinned, approvals=approvals,
+                               foreign_requests=getattr(self, "_foreign_stated", None) if status != "bye" else None)
 
     def _own_trust_flags(self) -> tuple[bool, bool]:
         """(follows, pinned) for this presence (RT-6.54 step 8); a failing source states neither."""
@@ -4230,7 +4390,8 @@ class NatsBus:
         pins nothing. The state is the process's, not the connection's: a replay counts on
         whichever connection it arrives, a record seen twice changes nothing (#1350). Any other kind (an `owner-key`, `key-added`, `key-removed` an older console
         sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038).
-        A `chat-approvals` is judged and remembered (approvallevel.offer, RT-6.52 step 12); it loosens nothing yet.
+        A `chat-approvals` is judged and remembered (approvallevel.offer, RT-6.52 step 12), a
+        `foreign-requests` kept (foreignrecord.offer, RT-6.52 step 1d).
         A message that is not the TRUST consumer's is dropped."""
         from . import follow  # it imports the crown's view (lease), which this module must not
 
@@ -4240,6 +4401,7 @@ class NatsBus:
             return
         if ack.consumer_seq == 1 and self._later_login:
             follow.replayed()  # made anew at a later login: this login service replays (#1350)
+        since = follow.reading()  # a connection lost while this message is judged ends its reading
         data = bytes(msg.data)
         try:
             # the subject's last token is the publisher's own anchor (the login service grants no other)
@@ -4247,7 +4409,7 @@ class NatsBus:
             taken = len(data) <= TRUST_MAX_BYTES and await asyncio.to_thread(_take_trust_object, data, sender)
         finally:
             # after the record itself: the last one of a replay counts with it
-            follow.delivered(ack.pending, first=ack.consumer_seq == 1)
+            follow.delivered(ack.pending, first=ack.consumer_seq == 1, since=since)
         if not taken:
             log.debug("nats bus: a trust object of no kind this host reads dropped (seq %d)", ack.stream_seq)
 
@@ -4929,8 +5091,13 @@ class NatsBus:
         """A person's answer from the console (RT-6.11 step 8), past the subject, gap and repeat
         checks of _on_person_deliver: decoded strictly and handed to `on_answer` with the
         stream's own time; a body that does not decode is dropped with its reason and the home,
-        never its content, once a minute (DropLog)."""
+        never its content, once a minute (DropLog). A verdict on a permission prompt goes to
+        `on_verdict` alone, never on as an ask's answer (RT-6.13 step 11)."""
         try:
+            if _is_verdict(data):
+                self._on_verdict_deliver(VerdictEvent(channel, anchor, decode_console_verdict(data)))
+                self._handed(key, ack.stream_seq, at)
+                return
             got = decode_console_answer(data)
         except MessageError as exc:
             self._drops.warn(f"answer: {exc}", channel, "nats bus: dropped a malformed console answer on %s: %s",
@@ -4947,6 +5114,15 @@ class NatsBus:
                 log.warning("nats bus: console answer callback failed: %s", type(exc).__name__)
                 return  # not handed: a repeat is handed again
         self._handed(key, ack.stream_seq, at)
+
+    def _on_verdict_deliver(self, ev: VerdictEvent) -> None:
+        """Handed on once; a callback that fails is logged, and the terminal answers."""
+        if self.on_verdict is None:
+            return
+        try:
+            self.on_verdict(ev)
+        except Exception as exc:  # noqa: BLE001 — one answer; the people's messages go on
+            log.warning("nats bus: permission verdict callback failed: %s", type(exc).__name__)
 
     async def _on_notice_msg(self, anchor: str, verdict: str, msg: Any, ack: Any) -> None:
         """A theft notice (RT-6.34): dropped once expired, told once per record."""

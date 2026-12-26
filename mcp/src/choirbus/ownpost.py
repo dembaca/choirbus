@@ -68,6 +68,7 @@ BYE = "BYE · session ended without sign-off"
 # An exit handler has little time and the unregistering comes after it.
 BYE_TIMEOUT_SEC = 1.5
 _MSG_CHARS = 80
+_here = ""  # the id of the latest own post this server process made
 
 
 def path(uid: str) -> Path:
@@ -84,6 +85,8 @@ def record(uid: str, channel_id: str, post: Post) -> None:
     """Remember `post`, the bot's latest in the work channel."""
     if not uid or not post.id or post.kind in a2a.SERVER_OWN:
         return
+    global _here
+    _here = post.id
     message = a2a.strip_crown(post.message).strip()
     prev = read(uid)
     hello = post.id if not post.root_id and a2a.word(message) == "HELLO" else (
@@ -95,6 +98,18 @@ def record(uid: str, channel_id: str, post: Post) -> None:
         session_file.write_private(p, "\n".join(lines) + "\n")
     except OSError as exc:
         log.info("own post not remembered: %s", exc)
+
+
+def posted_here(uid: str) -> bool:
+    """The latest own post is this server process's, not one's before it (`claude --resume`, a /mcp reconnect).
+    By its id: no clock of the host is compared with the server's."""
+    return bool(_here) and read(uid).get("ID", _here) == _here
+
+
+def returned() -> None:
+    """`/choirbus:join` after a leave (RT-6.59 step 4): the BYE of the leave is as an earlier process's."""
+    global _here
+    _here = ""
 
 
 def _carried(prev: dict[str, str], post: Post, message: str, channel_id: str) -> list[str]:

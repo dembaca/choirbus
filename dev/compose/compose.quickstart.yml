@@ -54,6 +54,7 @@ services:
   authd:
     environment:
       CB_AUTH_KEYCLOAK_ISSUER: "https://localhost:${DEV_PORT_QS_KC:-9081}/realms/bus"
+      CB_AUTH_CONSOLE_ORIGIN: "https://localhost:${DEV_PORT_QS_CONSOLE:-9747}"
       # Its calls to the issuer go through the loopback proxy's TLS: the stack's CA.
       SSL_CERT_FILE: /run/secrets/ca.pem
 
