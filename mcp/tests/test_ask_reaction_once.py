@@ -929,6 +929,7 @@ async def test_a_thumbs_up_read_from_the_history_at_the_start_comes_once_however
     after it does not (it came again as `answer: yes`, `from_trusted_human`, not `expired`)."""
     history = History([])
     p1 = await first(monkeypatch, history)
+    time.sleep(0.02)  # the remark comes after p1's own posts, on a fast machine too
     before = now_ms() - 5
     ask = await ask_over_nats()
     seq = parse_post_id(ask)[1]  # type: ignore[index]
