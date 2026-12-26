@@ -3,7 +3,7 @@ the listener (RT-6.2 step 1, RT-6.17 in docs/arc42/06-runtime-view.md), and
 what the inbox's backfill reads.
 
 What waits is what came after the bus's read watermark (watermark.py), at
-most a day back and never before the bot existed. A channel is read only when
+most a day back and never before the session began. A channel is read only when
 its newest post is newer than that; Mattermost's counters decide nothing, and
 only stand in for a channel whose newest post's time Mattermost leaves out.
 Of those posts, a DM or group counts someone else's; any other channel the
@@ -38,6 +38,7 @@ log = logging.getLogger(__name__)
 
 DETAIL_CHANNELS = 5
 DAY_MS = 86_400_000
+BORN_SLACK_MS = 60_000  # this host's clock against Mattermost's: a post just after the start counts
 _MENTION = re.compile(r"@[a-z0-9_.-]+")
 _EVERYONE = ("@channel", "@all", "@here")
 
@@ -76,16 +77,17 @@ async def after(client: ChatPort, unread: set[str] | None = None) -> list[After]
     `unread`, when given, takes the ids of the channels whose read failed:
     their posts are missing from the result (#238)."""
     uid = (await identity.self_me(client)).id
-    # No session has a Mattermost account to date (ADR-032): the floor is a day back. The NATS
-    # lane, the one a session reads, never takes the floor (below).
-    floor = int(time.time() * 1000) - DAY_MS
     marks = watermark.read(uid)
+    # The floor is a day back, and never before the session began (#1670): the home's older
+    # posts in the bridge's history are not for it. The NATS lane never takes it (below).
+    floor = max(int(time.time() * 1000) - DAY_MS,
+                watermark.at(uid, watermark.BORN) - BORN_SLACK_MS)
     gated = gate.gated(uid)
     out: list[After] = []
     for ch in await client.member_channels():
         # A home over NATS: its NATS posts after their own mark (watermark.lane).
         keys = [ch.channel_id, *([f"{ch.channel_id}{watermark.NATS_LANE}"] if ch.nats else [])]
-        # The floor (the bot's creation, a day back) is Mattermost's and this host's
+        # The floor (the session's start, a day back) is Mattermost's and this host's
         # time: never laid on the NATS lane, whose posts carry the NATS server's. That
         # lane reads the port's memory, which holds only what this session received.
         sinces = {k: (marks[k].at if k in marks else 0) if k.endswith(watermark.NATS_LANE)

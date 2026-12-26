@@ -370,7 +370,7 @@ def _keep_state_key(client: object, port: NatsPort) -> None:
     """The bus has the session's NATS name: key the kept state by it and copy the files keyed
     by the bot id once (RT-6.2, plan B piece 2b), before the first read. Never raises: the
     state stays keyed by the bot id."""
-    from . import session_file
+    from . import session_file, watermark
 
     try:
         name, home = port.own_name(), port.home_name()
@@ -381,6 +381,7 @@ def _keep_state_key(client: object, port: NatsPort) -> None:
         copied = session_file.latch(name, home, getattr(client, "bot_id", "") or "")
         if copied:
             log.info("kept state copied to the NATS name: %s", ", ".join(copied))
+        watermark.born(name, port._born_ms)  # after the copy: a predecessor's marks come first
     except Exception as exc:  # noqa: BLE001 — bookkeeping
         log.debug("state key not changed: %s", type(exc).__name__)
 
