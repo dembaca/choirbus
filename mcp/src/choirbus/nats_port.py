@@ -210,6 +210,7 @@ _REQUEST_ID = re.compile(r"n1:[a-z0-9][a-z0-9_-]{0,63}:[0-9]{1,18}|[a-z0-9]{26}"
 _ASK_ANSWERS = "ask_answers"  # the alternatives by position as JSON text (props.ask_answers)
 _ASK_TO = "ask_to"  # the username the ask or its reminder mentions first: the one mention kept
 _MENTION_HEAD = re.compile(r"@([A-Za-z0-9._-]+)")
+MAX_SEEN_BOTS = 1000  # bot -> agent links once read from fresh records, for task rows only (bot_agents); the oldest forgotten
 BRIDGE_TTL_SEC = 300.0  # how long "CB_MM_BRIDGE_BOT is no bot account" holds before it is read again
 COPY_READ_CAP = 1000  # Mattermost's most posts in one read after a time: a read this long may be cut
 COPY_SETTLE_SEC = 5.0  # a copy younger than this is not passed by the count (a replica may lag)
@@ -980,6 +981,10 @@ class NatsPort:
         # RT-6.47: the bot ids a relayed DM named, so a bot-less session can show and answer it,
         # and the bot description the bridge stated, for the owner's rule
         self._relay_names: dict[str, str] = {}
+        # bot id -> NATS name, from every fresh bot record this session read (_bots2), newest last,
+        # kept after the record expires: only for the task rows' authors (bot_agents), never for
+        # rights, owners or approvals (RT-6.14 step 3, #1586)
+        self._seen_bots: dict[str, str] = {}
         self._relay_descriptions: dict[str, str] = {}
         self._relay_owners: dict[str, str] = {}  # bot id -> the owner the bridge checked (RT-6.47)
         self._relay_anchors: dict[str, str] = {}  # bot id -> the checked owner's anchor (#472)
@@ -2034,7 +2039,17 @@ class NatsPort:
                 if rec is not None and rec.bot:
                     out[rec.bot] = (agent, rec)
                     break
+        self._see_bots(out)
         return out
+
+    def _see_bots(self, bots: Mapping[str, tuple[str, natsbus.BotRecord]]) -> None:
+        """Remembers each bot -> agent link of these fresh records (the newest read wins and moves
+        last), at most MAX_SEEN_BOTS, the oldest forgotten. Read by bot_agents alone."""
+        for bot, (agent, _rec) in bots.items():
+            self._seen_bots.pop(bot, None)
+            self._seen_bots[bot] = agent
+        for bot in list(self._seen_bots)[:max(0, len(self._seen_bots) - MAX_SEEN_BOTS)]:
+            del self._seen_bots[bot]
 
     def readable(self) -> bool:
         """The bus is attached, not failed, connected and has read the stored presences: what
@@ -5375,6 +5390,11 @@ class NatsPort:
         unread = {i: i for i in rest}
         out = {i: self._name2(i, bots) for i in known} | unread
         return relayed | out | {i: i for i in nats} | {i: self._person_name(i) for i in people}
+
+    async def bot_agents(self, user_ids: set[str]) -> dict[str, str]:
+        bots, _known = self._known2(set(user_ids))  # the fresh records, which _bots2 remembers
+        fresh = {i: bots[i][0] for i in user_ids if i in bots}
+        return {i: self._seen_bots[i] for i in user_ids if i in self._seen_bots} | fresh
 
     async def username(self, user_id: str) -> str:
         if user_id in self._relay_names:
