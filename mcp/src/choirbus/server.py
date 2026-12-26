@@ -1119,6 +1119,7 @@ async def _wake_items(events: list[Any]) -> list[_PushItem]:
         cls = gate.author_class(e.post, trusted, agents, foreign_of(e))
         item = _PushItem({"kind": e.kind, "from_trusted_human": cls == gate.TRUSTED,
                           "from_agent": cls in gate.AGENTS, **_routing_marks(e, cls), **_foreign_marks(e),
+                          **({"foreign": True} if cls == gate.FOREIGN else {}),  # RT-6.6 step 15: the wake budget
                           "post": {"id": e.post.id, "root_id": e.post.root_id, "type": e.post.type,
                                    "message": e.post.text}})
         item.event = e
