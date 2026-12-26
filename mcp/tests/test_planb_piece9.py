@@ -22,7 +22,7 @@ from typing import Any
 import pytest
 from fakes import BOT, WORK, FakeBus, FakeRegistrar
 from test_crown_nats import CROWN, HOME, NAME_A, NAME_ME, World, claimant
-from test_natsbus import FakeLogin, Rig
+from test_natsbus import FakeLogin, Rig, server_has_subs
 from test_natsbus import until as wait_until
 
 from choirbus import a2a, lease, natsbus, served
@@ -466,7 +466,7 @@ async def test_the_header_line_is_a_request_to_the_bridge(rig: Rig) -> None:
         await rig.admin.publish(f"deliver.{bus.name}.req.{body['request']}", json.dumps(answer).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=bridge)
-    await rig.admin.flush()
+    await server_has_subs(rig.admin)
     try:
         assert await port.header_line("home", NEW) is True
         refuse[0] = True
