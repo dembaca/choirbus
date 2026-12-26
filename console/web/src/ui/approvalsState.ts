@@ -1,4 +1,4 @@
-import type { MyAgent } from "../api/types"
+import type { AgentApprovals, MyAgent } from "../api/types"
 import type { SavedApprovals } from "../trust/approvalsStore"
 import { APPROVAL_LEVELS, type ApprovalLevel } from "../trust/signedobj"
 
@@ -16,17 +16,64 @@ export function newerElsewhere(saved: SavedApprovals | null, mine: readonly MyAg
   return saved !== null && (mine ?? []).some((a) => (a.approvals?.iat ?? 0) > saved.iat)
 }
 
-/** What a home's row says: each level the person's agents there state, "Host only, All" for two that differ,
- * a dash where none states one. A level whose end has passed by this browser's clock is "All": a presence can
- * be old, and nobody compared it before. */
+/** What a home's row is drawn from. */
+export interface RowFacts {
+  home: string
+  mine?: readonly MyAgent[] | null
+  /** What this browser signed and still holds; null too where a newer record was signed elsewhere. */
+  held: Pick<SavedApprovals, "iat" | "took"> | null
+  base: Setting; now: number
+}
+
+type Stated = Pick<AgentApprovals, "level" | "iat">
+
+/** What the person's agents in the home state; one whose presence is stale or states no level is not among them.
+ * A level whose end has passed by this browser's clock is "All": a presence can be old, and nobody compared it
+ * before. */
+const statedIn = ({ mine, home, now }: Pick<RowFacts, "mine" | "home" | "now">): Stated[] =>
+  (mine ?? []).flatMap(({ home: at, approvals: a }) => at !== home || a === undefined ? []
+    : [{ level: a.until !== undefined && now >= a.until ? "all" : a.level, iat: a.iat }])
+
+/** Each level in `said`, "Host only, All" for two that differ, a dash for none. */
+function levelsText(said: readonly Stated[]): string {
+  const levels = new Set(said.map((a) => a.level))
+  if (levels.size === 0) return "—"
+  return [...APPROVAL_LEVELS].reverse().filter((l) => levels.has(l)).map((l) => LEVEL_NAMES[l]).join(", ")
+}
+
+/** What the person's agents in `home` state, as a home's row says it. */
 export function statedText(mine: readonly MyAgent[] | null | undefined, home: string, now: number): string {
-  const said = new Set((mine ?? []).flatMap((a) => {
-    if (a.home !== home || a.approvals === undefined) return []
-    const { level, until } = a.approvals
-    return [until !== undefined && now >= until ? "all" as const : level]
-  }))
-  if (said.size === 0) return "—"
-  return [...APPROVAL_LEVELS].reverse().filter((l) => said.has(l)).map((l) => LEVEL_NAMES[l]).join(", ")
+  return levelsText(statedIn({ mine, home, now }))
+}
+
+/** The level in force in `home` as far as the console knows: what her agents there state, else what this
+ * browser signed and the home has taken; null where neither tells. `own`: the home has a level of its own, by
+ * this browser's record; null where this browser does not know (nothing it signed holds there). */
+export function levelShown(
+  stated: string, home: string, held: { took: string[] } | null, base: Setting,
+): { text: string; own: boolean | null } | null {
+  const known = held?.took.includes(home) === true
+  const own = known ? base.homes[home] !== undefined : null
+  if (stated !== "—") return { text: stated, own }
+  return known ? { text: LEVEL_NAMES[levelIn(base, home)], own } : null
+}
+
+/** The agents in the home that still state an older number than the record this browser signed and the home took;
+ * one that knows no number has taken over none. */
+function behind(row: RowFacts): Stated[] {
+  const { held, home } = row
+  if (held === null || !held.took.includes(home)) return []
+  return statedIn(row).filter((a) => (a.iat ?? 0) < held.iat)
+}
+
+/** A row's level: as `levelShown`, but what was signed as long as an agent there lags behind it (#1567). `still`
+ * then says which level such an agent works with; null once none does. */
+export function rowLevel(row: RowFacts): { text: string; own: boolean | null; still: string | null } | null {
+  const late = behind(row)
+  const shown = levelShown(late.length > 0 ? "—" : levelsText(statedIn(row)), row.home, row.held, row.base)
+  if (shown === null) return null
+  const where = late.length > 1 ? "agents" : "an agent"
+  return { ...shown, still: late.length > 0 ? `Still ${levelsText(late)} at ${where} there` : null }
 }
 
 /** What the person picked on the page and has not signed: the default, and per home a level or "" ("Default"). */

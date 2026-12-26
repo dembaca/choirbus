@@ -81,6 +81,9 @@ HANDOVER_SEC = 300.0
 PRESENCE_KEPT_SEC = 86400.0
 OWN_ECHO_SEC = 75.0  # the echo of this agent's own presence must be younger than this (monotonic), else the view is unknown
 GAP_RECONNECT_SEC = 30.0  # at most one reconnect for a gap within this time
+# A jump in the presence consumer's delivery number (#1401, RT-6.38 step 2) reconnects as lost, at
+# most once within this time; one within it marks the next login lost (at the latest the renewal).
+PRESENCE_GAP_SEC = 120.0
 # The wait between reconnect attempts doubles from a second, but a server that comes
 # back must be noticed soon: with a cap of 30 s a restarted nats-server was unreachable
 # for up to 20 s beyond its downtime (#222). 5 s keeps a long outage to ~16 attempts a
@@ -100,11 +103,18 @@ OPEN_SYNC_SEC = 10
 # At most one reconnect per flush timeout within this interval: a server that answers
 # every agent slowly must not make every agent reconnect at once.
 FLUSH_RECONNECT_SEC = 30.0
+# stop(): how long a send in flight may end on its own before the tasks are cancelled, and how long the flush after
+# the bye waits when it did; the exit gives the bus 2.0 s (NATS_BYE_SEC in server.py) after STATS and the BYE post,
+# which may take 1.4 s of it (RT-6.37)
+STOP_SEND_WAIT_SEC = 0.3
+STOP_BYE_FLUSH_SEC = 0.5
 RENEW_SINCE_MAX_SEC = 7 * 86400.0  # how long a claim may keep its place by renewals: one rotation a week (RT-6.38 step 1)
 RENEW_MIN_AGE_SEC = 22 * 3600.0  # an honest renewal is older than this (23 h less a slack): a younger one is plain
 MAX_AGE_SEC = 86400.0  # the PRESENCE stream's max_age: older claims and presence are gone
 MEMBER_RENEW_SEC = 6 * 3600.0  # a membership is announced again this often (the stream keeps 24 h)
-MEMBER_SYNC_WAIT_SEC = 10.0  # how long an announcement waits for the bus to be synced
+# How long an announcement waits for the bus to be synced: past the presence consumer's pause after a
+# lost connection (10 s, #1401) and its replay.
+MEMBER_SYNC_WAIT_SEC = 20.0
 PRESENCE_FRESH_KEY = "@presence"  # key of the hello's `since`: this session has not read the presence stream
 # key of the hello's `since` (value 1): every lane of the credential it names no start for has handed
 # nothing in this session (#1446, consumers.SinceUnhandled); sent only at a later login of a process
@@ -205,6 +215,11 @@ def owner_of_token(token: str) -> str:
     """The owner a presence subject's owner token names, '' for none."""
     owner = token.replace("~", ".")
     return owner if token != NO_OWNER and "." not in token and OWNER_RE.fullmatch(owner) else ""
+
+
+def _jumped(last: int, seq: int) -> bool:
+    """Whether delivery seq skips one after last, a delivery before it (0: none yet)."""
+    return bool(last) and seq > last + 1
 
 
 def _person_record(p: str, t: list[str]) -> tuple[str, str] | None:
@@ -757,7 +772,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
                     card: PresenceCard | None = None, dm: bool = False,
                     shown: Mapping[str, Any] | None = None,
                     dm_lane: bool = False, follows: bool = False, pinned: bool = False,
-                    approvals: Mapping[str, Any] | None = None) -> bytes:
+                    approvals: Mapping[str, Any] | None = None,
+                    foreign_requests: Mapping[str, Any] | None = None) -> bytes:
     """The presence body; `bot` is the agent's Mattermost bot id (RT-6.37) and `name` that
     bot's username, the name people and coordinator("who") know the agent by (the operator
     console shows it, ADR-015); each left out when ''. `card`: the HELLO card's data
@@ -776,6 +792,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     each left out when False, which an older reader and the console read as "no". `approvals`
     (RT-6.52 step 13): what approvallevel.stated says, left out on a host without pins; its
     `asks` go first when the body would pass PRESENCE_BODY_MAX, the rest of it never.
+    `foreign_requests` (RT-6.52 step 13, RT-6.63): `{"iat": n}` of the record in force, as
+    foreignrecord.stated says; left out without one.
     """
     if status not in _STATUSES:
         raise MessageError("unknown status")
@@ -788,6 +806,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
                                            ("pinned", pinned)) if on})
     if approvals is not None:
         body["approvals"] = dict(approvals)
+    if foreign_requests is not None:
+        body["foreign_requests"] = dict(foreign_requests)
     if card is not None:
         clean = clean_card(card)
         for key in _CARD_KEYS:
@@ -1046,6 +1066,9 @@ class Attestation:
     # The anchor of the granted home's owner (ADR-030 part C, RT-6.41): the login service's word,
     # '' when the record states none (an older service, an ownerless home, a malformed value).
     home_owner: str = ""
+    # Whether the granted home is public (RT-6.63 step 4, ADR-045 point 6): the login service's word; True when
+    # the record states none or a malformed one, so "Home members" reads as "People I approve" there.
+    home_public: bool = True
 
 
 def _person(obj: Any, what: str) -> tuple[str, str]:
@@ -1082,6 +1105,15 @@ def _attested_home_owner(obj: dict[str, Any]) -> str:
     return raw if isinstance(raw, str) and OWNER_RE.fullmatch(raw) else ""
 
 
+def _attested_home_public(obj: dict[str, Any]) -> bool:
+    """RT-6.63 step 4: `home_public`, public unless the record says false (absent or malformed: public)."""
+    return obj.get("home_public") is not False
+
+
+def _utc(at: float) -> str:
+    return f"{datetime.fromtimestamp(at, timezone.utc):%Y-%m-%d %H:%M:%S} UTC"
+
+
 def decode_attestation(data: bytes, agent: str) -> Attestation:
     """Strict: anything that is not a well-formed v1 attestation of `agent` raises MessageError."""
     obj = _obj(data)  # refuses any `v` but 1, as for every message
@@ -1103,7 +1135,7 @@ def decode_attestation(data: bytes, agent: str) -> Attestation:
     return Attestation(owner_anchor=owner[0], owner_name=owner[1],
                        trusted=tuple(_person(t, "a trusted entry") for t in trusted),
                        cut=cut, exp=float(_int(obj, "exp")), home=home, alias=_attested_alias(obj),
-                       home_owner=_attested_home_owner(obj))
+                       home_owner=_attested_home_owner(obj), home_public=_attested_home_public(obj))
 
 
 # An agent's readable name as the service issues it (#413): lower-case, a
@@ -1287,7 +1319,10 @@ def card_cut(a: OpenAsk) -> bool:
     """Whether the record's bounds cut the ask's wording (RT-6.11 step 8): a title, context,
     recommendation, decision, where or answer longer than its bound once normalised the same
     way (spaces collapsed, ends trimmed: that changes no word), or answers the record cannot
-    carry at all. A console showing such an ask showed less than the chat."""
+    carry at all. A console showing such an ask showed less than the chat. The ask for a held foreign request is
+    always one: its mark, with the request's text, stands only in the full card (RT-6.63 step 6)."""
+    if foreignmark.shown_context(a.context, a.scope) != a.context:
+        return True
     texts = ((a.title, ASK_TITLE_MAX, card_text), (a.context, ASK_CONTEXT_MAX, card_block),
              (a.recommendation, ASK_RECOMMENDATION_MAX, card_block),
              (a.decision, ASK_DECISION_MAX, card_block), (a.where, ASK_WHERE_MAX, card_text),
@@ -1308,7 +1343,7 @@ def clean_ask(a: OpenAsk) -> OpenAsk:
         title=card_text(a.title, ASK_TITLE_MAX) or "",
         asked=max(0, int(a.asked)), answered=bool(a.answered),
         # the mark's line of a held foreign request (ADR-045) only in the full card, never in the record
-        context=card_block(foreignmark.shown_context(a.context), ASK_CONTEXT_MAX) or "",
+        context=card_block(foreignmark.shown_context(a.context, a.scope), ASK_CONTEXT_MAX) or "",
         recommendation=card_block(a.recommendation, ASK_RECOMMENDATION_MAX) or "",
         decision=card_block(a.decision, ASK_DECISION_MAX) or "",
         where=card_text(a.where, ASK_WHERE_MAX) or "", answers=answers, chosen=chosen,
@@ -1600,6 +1635,23 @@ def decode_claim(data: bytes) -> tuple[bool, str]:
     obj = _obj(data)
     to = obj.get("to")
     return obj.get("take") is True, to if isinstance(to, str) and agent_ok(to) else ""
+
+
+def renewal_place(since: float, at: float, kept: float | None) -> float | None:
+    """The place a renewal claim keeps in the claim order (RT-6.38 step 1, #1416: the one rule of
+    NatsBus._on_renewal, the console's fleet view and the bridge's presence.Claims): `since` is the
+    renewal's (0.0: a plain claim), `at` its server time, `kept` the place of the agent's claim in
+    view (None: none). The place is `kept`, else `since`; None (a plain claim) when it is more than
+    RENEW_SINCE_MAX_SEC before `at` or after it, or, with no claim in view, when `since` is younger
+    than RENEW_MIN_AGE_SEC."""
+    if since <= 0.0:
+        return None
+    place = since if kept is None else kept
+    if at - place > RENEW_SINCE_MAX_SEC or place > at:
+        return None
+    if kept is None and at - since < RENEW_MIN_AGE_SEC:
+        return None
+    return place
 
 
 def decode_claim_since(data: bytes) -> float:
@@ -2793,6 +2845,7 @@ class NatsBus:
         # Notices already told (replay, redelivery): (anchor, kind, sid, iat) -> monotonic.
         self._notice_seen: dict[tuple[str, str, str, float], float] = {}
         self.on_person_gap: Callable[[str], None] | None = None  # a gap on a person's consumer (RT-6.42)
+        self.on_synced: Callable[[], None] | None = None  # the presence replay read again (#1401)
         # A person's direct message to this agent (plan B piece 10, RT-6.13): `where` is DM_SINCE.
         self.on_person_dm: PersonCallback | None = None
         # A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):
@@ -2827,6 +2880,8 @@ class NatsBus:
         # once one has stood in this process (`_stood`): a first connect that failed lost nothing
         self._lost = False
         self._stood = False
+        # #1615: agent -> `exp` of the attestation said to be outlived (_note_stale_records)
+        self._stale_noted: dict[str, float] = {}
         # #1350 (RT-6.54 step 3): this connection's login is a later one of the process and no new
         # session, so a trust delivery with consumer sequence 1 proves a login service that makes
         # the trust consumer anew at every login (follow.replayed)
@@ -2840,6 +2895,7 @@ class NatsBus:
         self._denied: list[str] = []  # subjects the server refused a publish on
         self._gaps = GapTracker()
         self._last_gap_reconnect = -1e18
+        self._last_presence_gap = -1e18  # the last reconnect for a presence gap (PRESENCE_GAP_SEC)
         self._last_flush_reconnect = -1e18  # storm control for flush-triggered reconnects
         self._flush_task: asyncio.Task[None] | None = None
         self._last_echo_reconnect = -1e18
@@ -2906,6 +2962,7 @@ class NatsBus:
         # beside that level, read in a thread; the MCP server sets it, None states none.
         self.waived_source: Callable[[Any], list[str]] | None = None
         self._presence_soon = asyncio.Event()  # presence_soon: the heartbeat sends now
+        self._open_presences = 0  # the presences _open has set out to send: each covers the asks before it
         self._dm: dict[str, bool] = {}  # agent -> its newest presence states DMs over NATS
         # agent -> its newest presence states that it reads its DM lane (RT-6.36 step 7): a
         # sender without a Mattermost path of its own may DM it over NATS
@@ -2946,6 +3003,10 @@ class NatsBus:
         # afterwards (its own release) ends the handover, so a later take does not count it again
         self._handover_taken: set[str] = set()
         self._presence_cseq = 0  # the presence consumer's last delivery number: a lower one is a consumer made anew
+        # that delivery's (delivery number, stream sequence, server time): the same again is a duplicate
+        self._presence_last: tuple[int, int, float] = (0, 0, 0.0)
+        # The login said lost: its first presence delivery is no jump (_presence_order, #1401)
+        self._presence_after_loss = False
         self._own_echo = time.monotonic()  # when this agent's own presence last came back (monotonic, never server time)
         self._own_echo_wall = time.time()  # the same moment by the wall clock, which runs on through a sleep (#539)
         self._open_wall = self._own_echo_wall  # when the current connection was set up (#1363)
@@ -3125,6 +3186,7 @@ class NatsBus:
             self._member_task.cancel()
             self._tasks.append(self._member_task)
             self._member_task = None
+        send_ended = await self._let_the_send_end()
         for t in self._tasks:
             t.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
@@ -3143,7 +3205,11 @@ class NatsBus:
                     log.info("nats bus: stop: the empty ask state record: %s", type(exc).__name__)
             try:
                 await nc.publish(self._presence_subject, self._presence_body("bye"))
-                await asyncio.wait_for(nc.drain(), 5)
+                # no drain: it waits for PONGs that a send cancelled in its flush leaves unanswered, 5 s and
+                # more. A send that did not end: no flush either (its PONG cannot come before the missing one),
+                # close() writes the pending bye; otherwise a bounded flush puts it on the wire
+                if send_ended:
+                    await asyncio.wait_for(nc.flush(), STOP_BYE_FLUSH_SEC)
             except Exception as exc:  # the bus is going away anyway
                 log.warning("nats bus: stop: %s", type(exc).__name__)
         if nc is not None:
@@ -3153,6 +3219,17 @@ class NatsBus:
                 pass
         self._connected = False
         self._nc = None
+
+    async def _let_the_send_end(self) -> bool:
+        """A send in flight ends on its own, if it does so in STOP_SEND_WAIT_SEC: cancelled in its flush it leaves a
+        cancelled PONG future in nats-py's queue, and the PONG's arrival ends the read loop (RT-6.37). True when it
+        ended (or none was in flight)."""
+        try:
+            await asyncio.wait_for(self._send_lock.acquire(), STOP_SEND_WAIT_SEC)
+        except TimeoutError:
+            return False
+        self._send_lock.release()
+        return True
 
     def _cancel_timers(self) -> None:
         for t in (self._renew_task, self._gap_task, self._flush_task):
@@ -3219,6 +3296,7 @@ class NatsBus:
             # #699: this presence states the status now, so an early one still kept from the
             # outage is sent by it; a change after it is asked for anew
             self._presence_soon.clear()
+            self._open_presences += 1
             await nc.publish(self._presence_subject, self._presence_body("online", approvals))
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if self._presence_subject in self._denied:
@@ -3248,10 +3326,12 @@ class NatsBus:
         """#1350 (RT-6.54 step 3): whether this login can prove a replaying login service, and after
         a lost connection no kept follow record counts until the trust carrier's replay is through
         (follow.lost, which waits for that proof). The old connection is closed by now: nothing it
-        still held can mark the carrier read."""
+        still held can mark the carrier read. A login that says lost remakes the presence consumer
+        (#1401): its first delivery is no jump (_presence_order)."""
         from . import follow  # as in _on_trust_msg
 
         self._later_login = self._stood and self._presence_read
+        self._presence_after_loss = self._lost and self._stood
         if self._lost and self._stood:
             follow.lost()
 
@@ -3586,16 +3666,19 @@ class NatsBus:
                 pass
             soon = self._presence_soon.is_set()
             self._presence_soon.clear()
+            opened = self._open_presences
             approvals = await self._watch_level()  # before the presence, which states what holds now
             nc = self._nc
-            sent = False
-            if nc is not None and self._connected:
+            # an ask taken before a reconnect's own presence went out is sent by that one
+            sent = soon and opened != self._open_presences
+            if not sent and nc is not None and self._connected:
                 try:
                     await nc.publish(self._presence_subject, self._presence_body("online", approvals))
                     sent = True
                 except Exception as exc:
                     log.warning("nats bus: heartbeat: %s", type(exc).__name__)
             self._check_own_echo()
+            self._note_stale_records()
             if soon and not sent and not (self._stopping or self._fatal):
                 # #699: an early presence asked for while the bus is not connected is kept, not
                 # consumed: asked again, the next pass sends it once the bus is back, within
@@ -3611,8 +3694,13 @@ class NatsBus:
         known, not when somebody first asks, so a setting signed after that counts at once; and a
         record whose entry was locked as it came is stored now. Returns what the next presence states of
         it (step 13), None on a host without pins. In a thread, never raises."""
-        from . import approvallevel  # as in _on_trust_msg
+        from . import approvallevel, foreignrecord  # as in _on_trust_msg
 
+        try:  # RT-6.63: the number of the foreign-requests record in force, stated beside
+            self._foreign_stated = await foreignrecord.stated()
+        except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
+            log.info("nats bus: the foreign-requests record was not read (%s): not stated", type(exc).__name__)
+            self._foreign_stated = None
         try:
             return await approvallevel.stated(open_asks=self.waived_source)
         except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
@@ -3653,6 +3741,38 @@ class NatsBus:
         self._echo_backoff = min(max(self._echo_backoff * 2, OWN_ECHO_SEC), RENEW_SEC)
         self._last_echo_reconnect = now
         self._wake.set()
+
+    def _note_stale_records(self) -> None:
+        """#1615 (RT-6.35 step 3b): one log line per agent and record that did not arrive here, and
+        one when a valid attestation of that agent is there again. Display only: the record alone
+        decides, and until it comes the agent stays foreign."""
+        if not (self._connected and self._synced):
+            return  # the replay is not read yet: an older record may still be the newest one seen
+        for agent in list(self._attest):
+            if self.attestation_outlived(agent):
+                self._note_lost(agent)
+            elif agent in self._stale_noted and self.attestation_of(agent) is not None:
+                del self._stale_noted[agent]
+                log.warning("nats bus: a valid attestation of %s is there again", agent)
+
+    def _note_lost(self, agent: str) -> None:
+        exp = self._attest[agent][-1][2].exp
+        if self._stale_noted.get(agent) == exp:
+            return
+        self._stale_noted[agent] = exp
+        log.warning("nats bus: the attestation of %s expired at %s and their presence of %s is newer: "
+                    "a newer record did not arrive, they stay foreign until their next login",
+                    agent, _utc(exp), _utc(self._presence[agent][0]))
+
+    def attestation_outlived(self, agent: str) -> bool:
+        """The agent's presence was stored after its newest kept attestation had expired: an agent's
+        credential and attestation end together, so a newer record exists and did not arrive."""
+        kept, seen = self._attest.get(agent), self._presence.get(agent)
+        if agent == self.name or not kept:
+            return False
+        if seen is None or seen[1] == "bye":
+            return False
+        return seen[0] > kept[-1][2].exp + ATTEST_LEEWAY_SEC
 
     # --- sending ---------------------------------------------------------------------
     async def _publish(self, subject: str, body: bytes, written: Callable[[], None] = _nothing) -> None:
@@ -3713,9 +3833,11 @@ class NatsBus:
         given up and the supervisor makes a new one, at most once per FLUSH_RECONNECT_SEC."""
         if self._nc is not nc:
             return
-        self._connected = False
         if self._stopping:
-            return  # a cancel of the bus's own stop: no new connection (review of #667 part 2)
+            # a cancel of the bus's own stop: no new connection (review of #667 part 2), and `_connected`
+            # stays as it was: stop() reads it next to decide whether the bye goes out (RT-6.37)
+            return
+        self._connected = False
         now = time.monotonic()
         wait = FLUSH_RECONNECT_SEC - (now - self._last_flush_reconnect)
         if wait <= 0:
@@ -4153,7 +4275,8 @@ class NatsBus:
         follows, pinned = self._own_trust_flags()
         return encode_presence(status, self._bot, self._bot_name, card, dm=dm, shown=shown,
                                dm_lane=True,  # RT-6.36 step 7: this bus reads its DM lane
-                               follows=follows, pinned=pinned, approvals=approvals)
+                               follows=follows, pinned=pinned, approvals=approvals,
+                               foreign_requests=getattr(self, "_foreign_stated", None) if status != "bye" else None)
 
     def _own_trust_flags(self) -> tuple[bool, bool]:
         """(follows, pinned) for this presence (RT-6.54 step 8); a failing source states neither."""
@@ -4779,24 +4902,19 @@ class NatsBus:
 
     def _on_renewal(self, channel: str, agent: str, since: float, ack: Any) -> bool:
         """A renewal claim (RT-6.38 step 1) keeps the place of the claim it renews, by one rule on
-        both paths: the claim's place (the one in view, else the `since` it names) is no more than
+        both paths (renewal_place, which the console and the bridge apply too, #1416): the claim's place (the one in view, else the `since` it names) is no more than
         RENEW_SINCE_MAX_SEC older than the renewal (past that it is a plain claim: one rotation a
         week, the same on every host), and, where the claim is not in view, no younger than
         RENEW_MIN_AGE_SEC less a slack (an honest renewal is 23 h old; a new agent's forged one
         is not, ADR-001: the crown routes, it authorises nothing) and not ahead of the renewal.
         A renewal carries no flags: a pending take does not survive it. False: a plain claim."""
-        if since <= 0.0:
-            return False
         claims = self._claims.setdefault(channel, {})
         key = (channel, agent)
         in_view = agent in claims
-        place = self._claim_at.get(key, 0.0) if in_view else since
-        if ack.time - place > RENEW_SINCE_MAX_SEC or place > ack.time:
+        if renewal_place(since, ack.time, self._claim_at.get(key, 0.0) if in_view else None) is None:
             return False
         if in_view:
             self._claim_seen[key] = max(self._claim_seen.get(key, 0.0), ack.time)
-        elif ack.time - since < RENEW_MIN_AGE_SEC:
-            return False
         else:
             claims[agent] = ack.stream_seq
             self._claim_at[key] = since
@@ -5201,25 +5319,85 @@ class NatsBus:
     def _home_away(self) -> bool:
         return self._home_grant in (HOME_CLOSED, HOME_MISSING)
 
+    def _presence_order(self, ack: Ack) -> None:
+        """The presence consumer's delivery number `seq` against the last (RT-6.38 step 2, #1401).
+
+        Not above the last: the consumer was made anew (a new session, a login after a lost
+        connection, a stream made anew), and what comes now is what the stream holds. Remembered
+        claims may not be in it: they are forgotten, so that an own claim that is gone is claimed
+        again, and the view is unknown until a delivery with nothing pending. Memberships, owners
+        and attestations stay: the replay brings them again, and until then a sender stays known.
+
+        More than one above the last: a delivery this connection lost (one the server pushed to a
+        dead socket it still counted alive). A reconnect that says lost makes the consumer anew,
+        so the replay heals it (_presence_gap). The first delivery after a login that said lost is
+        no jump: the login service made the consumer anew (it starts at 1), or it is one before
+        #1401 that kept it, which a further reconnect would not cure either.
+
+        Not above the last but above 1: a consumer made anew whose first deliveries went to a dead
+        connection again (a login slower than its pause). That is a gap too, the first delivery
+        after a lost login included.
+
+        The last delivery once more (the same delivery number, stream sequence and server time: the
+        same message on a second subscription of the process) changes nothing: no claim is forgotten,
+        no gap. A stream made anew with the same numbers has another time, so it is no duplicate."""
+        seq, key = ack.consumer_seq, (ack.consumer_seq, ack.stream_seq, ack.time)
+        last, judged = self._presence_cseq, not self._presence_after_loss
+        again = key == self._presence_last
+        self._presence_last = key
+        self._presence_after_loss = False
+        self._presence_cseq = seq
+        if again:
+            return
+        if seq <= last:
+            self._forget_claims()
+            if seq > 1:  # a new consumer starts at 1: its first deliveries went elsewhere
+                self._presence_gap(last, seq)
+        elif judged and _jumped(last, seq):
+            self._presence_gap(last, seq)
+
+    def _forget_claims(self) -> None:
+        """The presence consumer was made anew (_presence_order): the claims go, the view is unknown
+        until a delivery with nothing pending."""
+        self._claims.clear()
+        self._claim_at.clear()
+        self._claim_seen.clear()
+        self._claim_flags.clear()
+        self._synced = False  # until a delivery with pending 0: the replay is not read yet
+
+    def _replay_read(self) -> None:
+        """A presence delivery with nothing pending: the stored presences and claims are read. When
+        the view was unknown before (a reconnect, a consumer made anew), on_synced is told, so the
+        posts held while it was unknown are judged again (lease.view_returned, #1401)."""
+        was = self._synced
+        self._synced = True
+        self._presence_read = True
+        if not was and self.on_synced is not None:
+            self.on_synced()
+
+    def _presence_gap(self, last: int, seq: int) -> None:
+        """A jump in the presence consumer's delivery numbers (_presence_order): the next login says
+        lost; a reconnect at once, at most one within PRESENCE_GAP_SEC, so a replay that jumps again
+        does not loop. One within it waits for the next login (at the latest the renewal)."""
+        self._lost = True
+        now = time.monotonic()
+        if now - self._last_presence_gap < PRESENCE_GAP_SEC:
+            log.warning("nats bus: gap on presence (delivery %d after %d) within %.0f s of the last: "
+                        "the next login says lost", seq, last, PRESENCE_GAP_SEC)
+            return
+        log.warning("nats bus: gap on presence (delivery %d after %d), reconnecting as lost", seq, last)
+        self._last_presence_gap = now
+        self._wake.set()
+
     async def _on_presence_msg(self, msg: Any) -> None:
         ack = parse_ack(msg.reply, PRESENCE_STREAM, f"{self.name}_presence")
         if ack is None:
             log.warning("nats bus: dropped a presence message without this consumer's JetStream metadata")
             return
         self._see(ack.time)
-        if ack.consumer_seq <= self._presence_cseq:
-            # The consumer was made anew (the login service at a credential, a stream made
-            # anew): what is delivered now is what the stream holds. Remembered claims may
-            # not be in it: forget them, so that an own claim that is gone is claimed again.
-            self._claims.clear()
-            self._claim_at.clear()
-            self._claim_seen.clear()
-            self._claim_flags.clear()
-            self._synced = False  # until a delivery with pending 0: the replay is not read yet
-        self._presence_cseq = ack.consumer_seq
+        self._presence_order(ack)
         if ack.pending == 0:
-            self._synced = True
-            self._presence_read = True
+            self._replay_read()
         t = msg.subject.split(".")
         p = self._s.presence
         try:
