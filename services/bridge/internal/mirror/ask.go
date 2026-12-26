@@ -46,7 +46,11 @@ const (
 	// class is effect or host and the host pins keys. The bridge reads it, writes the console
 	// line, and never lets it reach Mattermost.
 	askSigned = "ask_signed"
-	askKind   = "a2a_kind" // the bus's note, flat: the post's kind
+	// askRequest is the id of the held foreign request the ask is about (RT-6.63 step 6): the
+	// bridge shows it, where the card has it as code, as a link called "the request". It decides
+	// nothing else, and never reaches Mattermost.
+	askRequest = "ask_request"
+	askKind    = "a2a_kind" // the bus's note, flat: the post's kind
 )
 
 // cardColors are the colours an ask's card may have: red for a blocking
@@ -223,13 +227,26 @@ func (m *Mirror) askAnswers(msg message.Msg) []string {
 // maxAnswerText bounds one kept answer text: the note names it, nothing more.
 const maxAnswerText = 200
 
+// requestOf is the held post an ask names (askRequest): a Mattermost post id or a NATS id of this
+// home; "" for any other post or id. Whether it is a post of the home's channel the linker reads.
+func (m *Mirror) requestOf(msg message.Msg) string {
+	if msg.Kind != message.Post || m.askKind(msg) != "ask" {
+		return ""
+	}
+	id, _ := msg.Props[m.Prefix+askRequest].(string)
+	if strings.Contains(id, ":") && !strings.HasPrefix(id, "n1:"+m.Home+":") {
+		return ""
+	}
+	return id
+}
+
 // withoutAsk is props without the ask's own keys, which the bridge reads
 // itself and never passes through.
 func (m *Mirror) withoutAsk(props map[string]any) map[string]any {
 	out := make(map[string]any, len(props))
 	for k, v := range props {
 		switch strings.TrimPrefix(k, m.Prefix) {
-		case askCard, askAnswers, askTo, askSigned:
+		case askCard, askAnswers, askTo, askSigned, askRequest:
 			if strings.HasPrefix(k, m.Prefix) {
 				continue
 			}
@@ -601,6 +618,13 @@ const HintMark = "askhint"
 // AskLink is the ask on the console's Asks page, as the page's own place names it.
 func AskLink(console, ask, agent string) string {
 	q := url.Values{"view": {"asks"}, "ask": {ask}, "agent": {agent}}
+	return console + "/?" + q.Encode()
+}
+
+// PromptLink is a permission prompt on the console's Asks page (RT-6.13, ADR-022's amendment of
+// 2026-12-23, point 12): the console's address, the agent and the request id, never the tool or the text.
+func PromptLink(console, agent, id string) string {
+	q := url.Values{"view": {"asks"}, "agent": {agent}, "prompt": {id}}
 	return console + "/?" + q.Encode()
 }
 

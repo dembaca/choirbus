@@ -11,7 +11,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from conftest import ME
+from hook_rig import ME
 
 SCRIPT = "cli/choirbus-statusline.sh"
 

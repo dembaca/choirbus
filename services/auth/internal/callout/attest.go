@@ -44,11 +44,49 @@ type Attestation struct {
 	Owner directory.Trusted `json:"owner"`
 	// HomeOwner is the anchor of the home's owner (ADR-030 part C), omitted when the hello's
 	// home was not granted or its owner cannot be read: the home's word, read by every host.
-	HomeOwner string              `json:"home_owner,omitempty"`
-	Trusted   []directory.Trusted `json:"trusted"`
-	Cut       bool                `json:"cut"`
-	Iat       int64               `json:"iat"`
-	Exp       int64               `json:"exp"`
+	HomeOwner string `json:"home_owner,omitempty"`
+	// HomePublic says whether that home is public (#1495), omitted when the record names no home or
+	// the directory could not say: a host counts a missing value as public.
+	HomePublic *bool `json:"home_public,omitempty"`
+	// OwnerKeyList says whether a key list was ever kept for the owner (#1494): KeyListNever or
+	// KeyListListed, omitted whenever that is not sure. A host counts a missing value as unsure.
+	OwnerKeyList string              `json:"owner_key_list,omitempty"`
+	Trusted      []directory.Trusted `json:"trusted"`
+	Cut          bool                `json:"cut"`
+	Iat          int64               `json:"iat"`
+	Exp          int64               `json:"exp"`
+}
+
+// The values of Attestation.OwnerKeyList. Words and no bool, so that no reader takes a missing
+// value for one of them.
+const (
+	KeyListNever  = "never"  // the directory never held a key list for the owner
+	KeyListListed = "listed" // it holds one, also when every key on it was removed
+)
+
+// keyListBudget bounds the read behind OwnerKeyList: a slow directory costs the field, not the login.
+const keyListBudget = 300 * time.Millisecond
+
+// ownerKeyList is OwnerKeyList for the identity `sub` with `anchor`, "" for every doubt. It is read
+// after the login's check time, from which the record's `exp` counts, so a "never" that a first key
+// overtakes ends at most Lifetime after that key was stored. No lock is taken for it: lockSub is
+// held while a key list record is written (up to keysWriteTimeout), and the login would wait.
+func (s *Service) ownerKeyList(ctx context.Context, sub, anchor string) string {
+	kl, _ := s.anchorHook().(KeyLister)
+	if kl == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, keyListBudget)
+	defer cancel()
+	kept, err := kl.KeyListKept(ctx, directory.Identity{Sub: sub, Anchor: anchor})
+	switch {
+	case err != nil:
+		s.log.Warn("auth callout", "event", "key list not read", "sub", sub, "reason", err.Error())
+		return ""
+	case kept:
+		return KeyListListed
+	}
+	return KeyListNever
 }
 
 // encode is the compact JSON of a, with entries dropped from the end of
@@ -161,9 +199,9 @@ func (s *Service) indexTrust(ctx context.Context, ix TrustIndex, a Attestation, 
 	return nil
 }
 
-// attest resolves the host's names and publishes the attestation; it
-// returns the attestation as published (Trusted cut to fit).
-func (s *Service) attest(ctx context.Context, a Attester, t Trust, agent, home, alias, homeOwner string, owner directory.Trusted, names []string, hostCut bool, iat, exp int64) (Attestation, error) {
+// attest resolves the host's names into att's trusted list and publishes the attestation; it
+// returns it as published (Trusted cut to fit).
+func (s *Service) attest(ctx context.Context, a Attester, t Trust, att Attestation, names []string, hostCut bool) (Attestation, error) {
 	var (
 		list []directory.Trusted
 		cut  bool
@@ -178,11 +216,12 @@ func (s *Service) attest(ctx context.Context, a Attester, t Trust, agent, home, 
 	if err != nil {
 		return Attestation{}, err
 	}
-	body, att, err := Attestation{V: 1, Agent: agent, Home: home, Alias: alias, HomeOwner: homeOwner, Owner: owner, Trusted: list, Cut: cut || hostCut, Iat: iat, Exp: exp}.fit()
+	att.V, att.Trusted, att.Cut = 1, list, cut || hostCut
+	body, att, err := att.fit()
 	if err != nil {
 		return Attestation{}, err
 	}
-	return att, a.Publish(ctx, s.attestSubject(agent), body)
+	return att, a.Publish(ctx, s.attestSubject(att.Agent), body)
 }
 
 // NATSAttester publishes on the service's JetStream connection in the tenant

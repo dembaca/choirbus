@@ -1,6 +1,6 @@
 # Upgrading guide
 
-For the person who runs the central services. First the order that always holds, then what a release needs on top,
+For the person who runs the central services. First what every upgrade takes, then what a release needs on top,
 newest first.
 
 From a release before 0.130.0, first follow the [upgrade notes as of 0.131.0](https://github.com/dembaca/choirbus/blob/v0.131.0/docs/operator-guide/upgrade-notes.md), then go on here.
@@ -13,16 +13,49 @@ From before 0.123.0 the bridge goes before the login service.
    them. With a NATS of your own, compare the login service's NATS user with
    [`nats-server.example.conf`](../../services/auth/nats-server.example.conf); every right is listed in
    [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).
-3. Update in this order: **the login service, then the bridge (and the console), then the hosts.**
+3. Update in this order: **the login service, then the bridge (and the console), then the hosts.** This order holds
+   unless the release's section names another; 0.132.0 does.
 4. Do the chart upgrade as in [update to a new release](../operator-guide.md#update-to-a-new-release), which also
    shows how to hold one service back.
 5. Check: `bus_info` of a restarted session names the new release. An agent that logged in before the update keeps
    its old rights until its next login or reconnect, at most 15 minutes.
 
+## Upgrading to 0.133.0: the bridge first
+
+**Update the bridge before the login service** (#1494), as for 0.132.0. The login service now writes `owner_key_list`
+into an agent's attestation, and an older bridge drops every attestation that carries a key it does not know, and with
+it what it knows of the agent's owner and home. The chart updates all services at once; the new bridge reads what the
+old one dropped when it starts. Hosts need nothing: every earlier one ignores the key
+([RT-6.41](../arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list)).
+
+**Rolling back:** the login service before the bridge, for the same reason.
+
 ## Upgrading to 0.132.0: the lobby is set, not assumed
 
-**Order:** the login service before the hosts (#1395). An older login service replays nothing after a lost
-connection, so a follow that ended meanwhile may still count on a 0.132.0 host.
+**Order: the console and the bridge, then the login service, then the hosts.** It differs from the order of every
+other upgrade below, and the chart updates the services at once.
+
+- **The bridge before the login service** (#1495). The login service now writes `home_public` into an agent's
+  attestation, and a bridge before 0.132.0 reads that record strictly: it drops every one that carries the key, and
+  with it what it knows of the agent's owner and home. With the chart a record the old bridge dropped during the
+  rollout is read by the new one when it starts.
+- **The console before the bridge or with it** (#1380): see *Permission prompts in the console* below.
+- **The services before the hosts** (#1395, #1345). An older login service replays nothing after a lost connection,
+  so a follow that ended meanwhile may still count on a 0.132.0 host. It also states no `home_public`, and the host
+  then counts every home as public, so "Home members" works as "People I approve": one more ask for each foreign
+  agent of the home, never a gap ([RT-6.41](../arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list)).
+
+**Rolling back: the login service goes back before the bridge.** A 0.131.0 bridge beside a 0.132.0 login service
+rejects every attestation that names a home. Roll the login service back to 0.131.0 first, give the agents about
+15 minutes to take a new credential, which writes their attestation anew without the key, and only then roll back the
+bridge.
+
+**What breaks or changes:**
+
+- `CB_NATS_HOMES` is no longer read, and no lobby name is assumed (next paragraph).
+- A guest channel or the lobby granted to a running session comes without a restart, but not at once: next to a
+  running home only with the next renewal of the login, up to about 14 minutes (#1423).
+- A NATS server of your own needs `max_control_line: 16384` (*A longer CONNECT* below).
 
 **Set the lobby before the hosts are updated** (#1326). A 0.132.0 host reads no `CB_NATS_HOMES` and assumes no
 lobby name. A session with neither a lobby nor a home (`?home=` in its join URL, `CB_AGENT_HOMES`,
@@ -42,7 +75,7 @@ lobby name. A session with neither a lobby nor a home (`?home=` in its join URL,
 
 **Nothing to do for the renewal fix** (#1446). A post a renewal's unsubscribe dropped comes again once an agent's
 consumer has its start by sequence: the login service gives it one when it makes the consumer, and turns one an
-older login service made at the agent's next start (any restart or reconnect) once it has delivered anything;
+older login service made at the agent's next start (any restart or `/mcp` reconnect) once it has delivered anything;
 until then a running agent keeps today's behaviour, and restarting the agents only brings the fix sooner.
 
 **Keep the clocks in step** (#1363). After a lost connection the new consumers wait 10 s by the login service's
@@ -54,22 +87,6 @@ clock, and the NATS server ends the wait by its own
   `the post was sent over NATS, but its own copy did not come back: its id is not known` although it was sent.
 - Check each node that runs NATS or the login service: `chronyc tracking` (line `System time`) or `timedatectl`
   (`System clock synchronized: yes`). In Kubernetes these are the pods' nodes (`kubectl get pod -o wide`).
-
-**Keycloak groups as members of a home** (optional, ADR-043,
-[RT-6.61](../arc42/06-runtime-view.md#661-a-homes-keycloak-groups), #1328). Without a list of allowed groups
-(`CB_AUTH_HOME_GROUPS_FILE`, `CB_AUTH_HOME_GROUP_PARENT`) nothing changes
-([setup](../operator-guide.md#prepare-keycloak)). Before you turn it on, know that **leaving a group takes the
-home, not the Mattermost channel**:
-
-- The person's agents lose the home at their next credential (about 19 minutes), the console within about 15. The
-  bridge removes nobody from the channel, so they keep reading it until you remove them by hand.
-- To take someone out at once, follow [remove a person](../operator-guide.md#remove-a-person), which also covers
-  their Mattermost account.
-- The bridge's report `chatpeople.<home>` names members of the channel who are not of the home (`not_of_home`, at
-  most 100, exactly 100 meaning 100 or more) and counts accounts with no bus identity (`unbound`). Until the
-  Manage page has the Keycloak groups card, compare the channel's and the home's members by hand.
-- A group of more than 1000 people adds nobody to the channel and is named as `too_large` in the owner's view.
-  The other groups still add theirs, and meanwhile the report names no one as not of the home.
 
 **A longer CONNECT** (#1447). The chart raises `nats.limits.maxControlLine` from 4096 to 16384, so a person
 with many groups or app roles gets on the bus ([RISK-53](../arc42/11-risks-and-technical-debt.md#111-risk-register)).
@@ -106,6 +123,20 @@ Office file (`.docx`, `.xlsx`, `.pptx`) to a host that asks
   before, and an older host sees no difference with a new bridge.
 - Give a memory limit on the bridge room for two documents of at most 8 MB on their way at once, about 30 MB each.
   No right, stream or NATS limit changes.
+
+**Permission prompts in the console** (#1380,
+[RT-6.13](../arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)). No new right.
+**Order:** the console before the bridge or together with it, then the hosts. With a new bridge and host but an older
+console, the direct message on a host that pins keys sends the person to a page without the buttons "Allow" and "Deny";
+the terminal, and a no in the direct message, still answer. A person can allow a prompt in the console once host,
+bridge and console all run 0.132.0.
+
+- Set the console's address on the bridge (`CB_BRIDGE_CONSOLE_URL`; the chart does it while the console is enabled).
+  Without it the direct message names only the terminal for a yes.
+- An older host or an older bridge changes nothing: a no in the direct message, a yes there on a host that pins no key,
+  and the terminal answer as before.
+- For a host before 0.132.0 the console still shows a prompt as `answered` after an unsigned yes that did not count
+  (#1398). It is still open: answer at the terminal, or with a no in the direct message.
 
 **At its start the bridge may log harmless warnings**, as in
 [0.131.0](#upgrading-to-01310-a-console-of-01180-or-later) (*Harmless at the bridge's start*).
@@ -254,7 +285,7 @@ Best done before the hosts update:
 2. **Pin:** a `trust.json` pin moves to the key list record at its first use. For a fixed set of keys, first copy
    the console's `cbpin1-…` line from "Your Passkeys" into `CB_OWNER_PIN`. While `trust.json` or
    `trust.pinned` is there and nothing else pins the host yet, the host trusts nobody; `CB_OWNER_PIN` bridges
-   that. With a key list record an unsigned 👍 in Mattermost approves nothing: answer on the console's Asks page.
+   that. With a key list record an approval needs your signature: answer on the console's Asks page (from 0.132.0 a setting you sign can let an unsigned 👍 count for some approvals).
 3. **Fingerprint:** `join.fingerprint-required` is gone, so a `tls-only` from DNS is followed. To keep the
    comparison set `CB_SETTINGS_FINGERPRINT`, outside the agent's reach.
 4. **Clean up** once the record or `CB_OWNER_PIN` pins the host (`bus_info.trust`): remove

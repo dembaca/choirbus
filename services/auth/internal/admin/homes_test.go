@@ -1128,23 +1128,26 @@ func btoi(b bool) int {
 }
 
 // flagsOf is a PresenceReads that answers from a table by "anchor/agent" and fails for "broken".
-type flagsOf map[string][2]bool
+type flagsOf map[string]directory.AgentPresence
 
-func (f flagsOf) TrustFlags(_ context.Context, owner, agent string) (bool, bool, bool, error) {
+func (f flagsOf) TrustFlags(_ context.Context, owner, agent string) (directory.AgentPresence, bool, error) {
 	if agent == "agent-broken" {
-		return false, false, false, errors.New("no answer")
+		return directory.AgentPresence{}, false, errors.New("no answer")
 	}
 	v, ok := f[owner+"/"+agent]
-	return v[0], v[1], ok, nil
+	return v, ok, nil
 }
 
-// RT-6.54 step 8: her own agents' rows say what each agent's presence states about the follow,
-// read under her own anchor; a row whose presence is not known or not read says
-// nothing, and the list still comes.
+// RT-6.54 step 8, RT-6.52 step 13: her own agents' rows say what each agent's presence states about
+// the follow and the level of signed approvals, read under her own anchor; a row whose presence is
+// not known or not read says nothing, and the list still comes.
 func TestMyAgentsSayWhatTheirPresenceStatesAboutTheFollow(t *testing.T) {
 	e := setupHomes(t, Config{Presence: flagsOf{
-		"first.last/agent-a": {true, true}, "first.last/agent-b": {false, false},
-		"other/agent-c": {true, true}, // another person's: never asked for under her anchor
+		"first.last/agent-a": {Follows: true, Pinned: true, Approvals: &directory.AgentApprovals{Level: "host", Until: 9, Iat: 7, Asks: []string{"n1:dev:3"}},
+			ForeignRequests: &directory.AgentForeignRequests{Iat: 11}},
+		"first.last/agent-b": {Approvals: &directory.AgentApprovals{Level: "all", Asks: []string{}}},
+		"other/agent-c": {Follows: true, Pinned: true, Approvals: &directory.AgentApprovals{Level: "none", Until: 9, Iat: 7},
+			ForeignRequests: &directory.AgentForeignRequests{Iat: 13}}, // another person's: never asked for under her anchor
 	}})
 	if _, err := e.store.Login(ctx(t), "sub-firstlast", "first.last", "first.last"); err != nil {
 		t.Fatal(err)
@@ -1166,9 +1169,11 @@ func TestMyAgentsSayWhatTheirPresenceStatesAboutTheFollow(t *testing.T) {
 	}
 	var out struct {
 		Agents []struct {
-			Name    string `json:"name"`
-			Follows *bool  `json:"follows"`
-			Pinned  *bool  `json:"pinned"`
+			Name      string          `json:"name"`
+			Follows   *bool           `json:"follows"`
+			Pinned    *bool           `json:"pinned"`
+			Approvals json.RawMessage `json:"approvals"`
+			Foreign   json.RawMessage `json:"foreign_requests"`
 		} `json:"agents"`
 	}
 	if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/my-agents", dotted, "", 200)), &out); err != nil {
@@ -1180,8 +1185,9 @@ func TestMyAgentsSayWhatTheirPresenceStatesAboutTheFollow(t *testing.T) {
 		if a.Follows != nil && a.Pinned != nil {
 			got[a.Name] = strconv.FormatBool(*a.Follows) + " " + strconv.FormatBool(*a.Pinned)
 		}
+		got[a.Name] += string(a.Approvals) + string(a.Foreign)
 	}
-	want := map[string]string{"agent-a": "true true", "agent-b": "false false", "agent-broken": "unknown", "agent-c": "unknown"}
+	want := map[string]string{"agent-a": `true true{"level":"host","until":9,"iat":7,"asks":["n1:dev:3"]}{"iat":11}`, "agent-b": `false false{"level":"all"}`, "agent-broken": "unknown", "agent-c": "unknown"}
 	if !maps.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}

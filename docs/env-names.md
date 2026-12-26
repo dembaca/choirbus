@@ -152,7 +152,7 @@ An environment name may hold any character but `=`, so only names of the form
 `[A-Z0-9_]{1,64}` are shown, and at most ten of them (`config.UNKNOWN_CAP`); the odd names
 and those over the cap are counted in a last line, `and 3 more unknown CB_ settings`
 (#269), so a host with many foreign `CB_` variables does not get a long line.
-`tests/hooks/test_env_names.py` pins that every name this page lists is known to it.
+`tests/hooks/test_env_names_hooks.py` pins that every name this page lists is known to it.
 
 ### After the fallbacks go: refuse, never ignore
 
@@ -732,7 +732,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 | `CB_BRIDGE_RELEASE_SIGNERS_FILE` | `CB_BRIDGE_RELEASE_SIGNERS_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | the release record's signers in authorized_keys form; unset: the registrar's exact 404 |
 | `CB_BRIDGE_RELEASE_VERSION` | `CB_BRIDGE_RELEASE_VERSION` | no | same | `v<x.y.z>` (each number at most six digits since 0.110.0), `latest`, or empty (keys only) |
 | `CB_BRIDGE_RELEASE_WITHDRAWN` | `CB_BRIDGE_RELEASE_WITHDRAWN` | no | same | new with 0.110.0: the withdrawn releases, comma-separated `v<x.y.z>`, at most 16, none the record's own version or newer; only beside a concrete `CB_BRIDGE_RELEASE_VERSION` (`v<x.y.z>`, not `latest` or unset), with `CB_BRIDGE_RELEASE_SIGNERS_FILE` and `CB_BRIDGE_SIGNING_KEY_FILE`, else the bridge does not start; signed as the record's `withdrawn` claim; unset: no claim |
-| `CB_BRIDGE_CONSOLE_URL` | `CB_BRIDGE_CONSOLE_URL` | no | `internal/config/config.go`, `internal/netloc`, `internal/header`, `internal/mirror`, `internal/askhint` | new with 0.110.0 (#541): the console's address, the origin only (`https://`, `http://` only to `127.0.0.1`, `[::1]` or `localhost`; path empty or `/`; no user, query or fragment; the rule of RT-6.6 step 7); the channel header's words link to its Agents page with the home unfolded; the line of an ask that needs a signature (#1312) and the note on an unsigned answer (#1265) link to the ask on its Asks page; unset: no link; refused: the bridge does not start |
+| `CB_BRIDGE_CONSOLE_URL` | `CB_BRIDGE_CONSOLE_URL` | no | `internal/config/config.go`, `internal/netloc`, `internal/header`, `internal/mirror`, `internal/askhint`, `internal/permission` | new with 0.110.0 (#541): the console's address, the origin only (`https://`, `http://` only to `127.0.0.1`, `[::1]` or `localhost`; path empty or `/`; no user, query or fragment; the rule of RT-6.6 step 7); the channel header's words link to its Agents page with the home unfolded; the line of an ask that needs a signature (#1312) and the note on an unsigned answer (#1265) link to the ask on its Asks page, the DM of a permission prompt to the prompt there (0.132.0, #1380, to the agent's owner only); unset: no link, and the DM of a prompt that could be signed names only the terminal for a yes; refused: the bridge does not start |
 | `CB_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `internal/config/config.go`, `cmd/bridged/crowns.go` | the hosts' own setting, read by the bridge too since #597 (no `CB_BRIDGE_` name of its own, no old spelling here): the crown beat, read as `lease.crown_beat_sec` reads it (unset 60, digits at least 15; any other value or one above a day stops the bridge's start); a handover names its taker the holder for two beats (RT-6.38 step 12), so set it alike on the hosts and the bridge |
 
 `BRIDGE_BOT_PREFIX` and `BRIDGE_HIDE_BOT_DM` (#166) are about Mattermost but
@@ -829,7 +829,7 @@ the tests read the `CB_` names alone, `CB_NATS_SERVER` too.
 | `MM_NATS_SERVER` | `CB_NATS_SERVER` | no | `mcp/tests/test_natsbus.py`, `mcp/tests/test_nats_port.py`, `console/server/tests/test_nats_live.py` | set in `checks.yml` |
 | `MM_TEST_NATS` | `CB_TEST_NATS` | no | the same tests (`live_nats` in `mcp/tests/test_natsbus.py`), `console/server/tests/test_metrics_live.py` | the new name set in `checks.yml`; the old one was read until 0.112.0 |
 | `MM_TEST_KEYCLOAK` | `CB_TEST_KEYCLOAK` | no | `mcp/tests/test_login_keycloak.py`, `services/auth/internal/realm/keycloak_test.go` | set in `keycloak.yml`; the Go test runs by hand (`CB_TEST_KEYCLOAK=1 go test ./internal/realm -run Keycloak`) |
-| `MM_TEST_FD_TOKEN` | `CB_MM_TEST_FD_TOKEN` | yes | `tests/hooks/conftest.py` | a test's own hand-off of the bot token |
+| `MM_TEST_FD_TOKEN` | `CB_MM_TEST_FD_TOKEN` | yes | `tests/hooks/hook_rig.py` | a test's own hand-off of the bot token |
 | `BUS_TESTRIG_PYTHON` | `CB_TESTRIG_PYTHON` | no | `testrig/src/bus_testrig/bus.py` | |
 | `BUS_TESTRIG_REQUIRE_BUS` | `CB_TESTRIG_REQUIRE_BUS` | no | `testrig/tests/conftest.py`, `testrig/tests/test_bus_process.py` | set in `testrig.yml` |
 

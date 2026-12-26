@@ -30,7 +30,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from . import a2a, channel, identity, lease, owners, session_file, tasks
 from .model import Mark, Post
@@ -113,6 +113,7 @@ class _Root:
     named: tuple[str, ...]
     posters: set[str]
     read_at: float = 0.0  # time.monotonic() of the read
+    people: tuple[str, ...] = ()  # the names its text mentions that are no agent's (tasks.person_mentions)
     # RT-6.6 step 5: the replies that name agents, (create_at, author, names), and each poster's
     # newest create_at: a forward to B is B's thread once B posted after it (forwarded_to).
     forwards: list[tuple[int, str, frozenset[str]]] = field(default_factory=list)
@@ -219,6 +220,7 @@ async def _read_root(client: ChatPort, root_id: str) -> _Root | None:
             raise LookupError("no root in the thread")
         author = "" if root.from_webhook else root.user_id
         named = tuple(tasks.mentions(root.message))
+        people = tuple(tasks.person_mentions(root.message))
         by_agent = old.by_agent if old else bool(
             named and author and await client.agents({author}))
     except Exception as exc:  # noqa: BLE001 — unsure
@@ -230,7 +232,7 @@ async def _read_root(client: ChatPort, root_id: str) -> _Root | None:
         return None
     _failed.pop(root_id, None)
     facts = _Root(author=author, by_agent=by_agent, named=named, posters=set(),
-                  read_at=time.monotonic())
+                  read_at=time.monotonic(), people=people)
     for p in thread.posts:
         facts.add(p)
     _roots.pop(root_id, None)
@@ -360,6 +362,17 @@ def wake_reason(kind: str, post: Post, in_my_thread: bool) -> str:
     return "broadcast" if post.to == a2a.ALL or channel.broadcast(post.message) else ""
 
 
+def digest_only(uid: str, event: Any) -> bool:
+    """Whether the push leaves an inbox event's post that addresses nobody here to the digest, as things stand now:
+    not where this session is woken for a plain post of the home (lease.plain_wake: the crown's holder and awaited
+    taker, the author's circle), which one in a guest channel or the lobby is not."""
+    if not event.unaddressed:
+        return False
+    if event.guest or event.lobby:
+        return True
+    return not lease.plain_wake(uid, event.post.user_id)
+
+
 async def author_name(client: ChatPort, post: Post) -> str:
     if post.from_webhook:
         return "a webhook"
@@ -480,6 +493,13 @@ def mark_gated(uid: str, post_id: str) -> None:
     state = _read(uid)
     state["GATED"][post_id] = time.time()
     _write(uid, state)
+
+
+def unmark_gated(uid: str, post_id: str) -> None:
+    """RT-6.63 step 7: a held post released: the listener wakes for it again."""
+    state = _read(uid)
+    if state["GATED"].pop(post_id, None) is not None:
+        _write(uid, state)
 
 
 def gated(uid: str) -> set[str]:

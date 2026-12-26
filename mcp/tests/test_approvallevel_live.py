@@ -13,7 +13,7 @@ from test_follow import _raw, world  # noqa: F401 — the pinned host
 from test_natsbus import _STREAM_COMMON, Rig, _api, _unit_bus, rig, until  # noqa: F401 — the live fixture
 from test_pinning import DAY, OWN, _chat_approvals_obj, _pin, _state, _times
 
-from choirbus import approvallevel, follow
+from choirbus import approvallevel, follow, natsbus
 
 # consumers.TrustStreamJSON: 90 days, 32 messages a subject, 256 MiB, 8 KiB a message
 TRUST = ('{"name":"TRUST","subjects":["trust.>"],' + _STREAM_COMMON %
@@ -105,6 +105,76 @@ async def test_a_withdrawn_setting_never_comes_back_from_a_real_carrier(
     assert got.act
     await send(_record("most", first + 3))
     await host.level("most")
+
+
+class Stated:
+    """What a host's own presences on the bus state of the signed approvals (RT-6.52 step 13)."""
+
+    def __init__(self, host: Host) -> None:
+        self.host = host
+        self.said: list[Any] = []
+
+    async def listen(self) -> None:
+        await self.host.rig.admin.subscribe("presence.*.*", cb=self._keep)
+        await self.host.rig.admin.flush()
+
+    async def _keep(self, msg: Any) -> None:
+        body = json.loads(msg.data)
+        if msg.subject.split(".")[2] == self.host.name and body["status"] == "online":
+            self.said.append(body.get("approvals"))
+
+    async def soon(self, want: dict[str, Any]) -> None:
+        """The next presences, asked for now, state `want`."""
+        bus: Any = self.host.bus
+        end = time.monotonic() + 10
+        while not self.said or self.said[-1] != want:
+            assert time.monotonic() < end, (want, self.said[-1:])
+            bus.presence_soon()
+            await asyncio.sleep(0.05)
+
+    async def reconnect(self, planned: bool) -> Any:
+        """What the first presence of a new connection states."""
+        bus: Any = self.host.bus
+        await asyncio.sleep(0.3)
+        self.said.clear()
+        bus._planned = planned
+        bus._wake.set()
+        await until(lambda: bool(self.said), what="the presence of the new connection")
+        return self.said[0]
+
+
+async def test_the_presence_on_the_bus_follows_the_setting(
+        rig: Rig, world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """RT-6.52 step 13: level and number after a record, its withdrawal and a carrier that holds the newest
+    back; a planned renewal states the level at once, the first presence after a lost connection `all`."""
+    monkeypatch.setattr(natsbus, "PRESENCE_SOON_SEC", 0.05)
+    now = int(time.time())
+    world.state = _state(_pin(ME, OWN, until=now + 60 * DAY))
+    await _api(rig.admin, "$JS.API.STREAM.CREATE.TRUST", TRUST)
+    host = Host(rig)
+    stated = Stated(host)
+    await stated.listen()
+    await host.start()
+    await stated.soon({"level": "all"})
+    store = approvallevel.keystore.HostFile(approvallevel.keystore.store_directory())
+    first = json.loads(store.load(approvallevel._entry(ME)) or "")["iat"]
+    loose, tight = _record("none", first + 1), _record("all", first + 2)
+    await rig.admin.publish(f"trust.home.{ME}", loose)
+    in_force = {"level": "none", "until": first + 1 + 30 * DAY, "iat": first + 1}
+    await stated.soon(in_force)
+    assert await stated.reconnect(planned=True) == in_force
+    assert await stated.reconnect(planned=False) == {"level": "all", "iat": first + 1}
+    await stated.soon(in_force)
+    await rig.admin.publish(f"trust.home.{ME}", tight)
+    await stated.soon({"level": "all", "until": first + 2 + 30 * DAY, "iat": first + 2})
+    await host.stop()
+    stated.said.clear()
+    await _api(rig.admin, "$JS.API.STREAM.DELETE.TRUST", "")
+    await _api(rig.admin, "$JS.API.STREAM.CREATE.TRUST", TRUST)
+    await rig.admin.publish(f"trust.home.{ME}", loose)   # the newest is held back
+    await host.start()
+    await stated.soon({"level": "all", "iat": first + 2})
+    assert all(s["level"] == "all" for s in stated.said)
 
 
 # --- the bus's part, without a server ----------------------------------------------------------------

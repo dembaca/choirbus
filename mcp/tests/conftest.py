@@ -107,10 +107,11 @@ def _forget_the_no_bot_decision():
 @pytest.fixture(autouse=True)
 def _session_not_left():
     """A test that ends its session (`session_end`) must not take the next one off the bus: the
-    left mark is process-wide state (RT-6.59)."""
-    from choirbus import lease
+    left mark is process-wide state (RT-6.59), as is which own post this process made (RT-6.2 step 3)."""
+    from choirbus import lease, ownpost
 
     lease.set_left(False)
+    ownpost.returned()
     yield
     lease.set_left(False)
 
@@ -358,11 +359,13 @@ TEST_INSTALLATION = ("https://kc.example.test/realms/bus", "agent-bus")
 @pytest.fixture(autouse=True)
 def _signed_approvals_forgotten() -> Iterator[None]:
     """The signed approvals records and the bound home of one test never reach the next (RT-6.52 step 12)."""
-    from choirbus import approvallevel
+    from choirbus import approvallevel, foreignrecord
 
     approvallevel.reset()
+    foreignrecord.reset()
     yield
     approvallevel.reset()
+    foreignrecord.reset()
 
 
 @pytest.fixture(autouse=True)
