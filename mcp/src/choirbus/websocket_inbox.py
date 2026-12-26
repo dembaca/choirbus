@@ -825,7 +825,7 @@ class WebSocketInbox:
         seen = key in self._seen_ids or asks.was_seen(self._bot_user_id, key)
         if not asks.is_news(last, word, seen):
             if behind := asks.no_behind(last, word, seen):
-                log.warning("a 👎 on ask %s not told: %d ms older than its person's last other answer, "
+                log.warning("a no on ask %s not told: %d ms older than its person's last other answer, "
                             "more than the %d ms a no may be", reaction.post_id, behind, asks.NO_SLACK_MS)
             return False
         if word is not None:
