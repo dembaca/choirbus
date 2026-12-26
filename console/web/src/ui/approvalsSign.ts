@@ -48,6 +48,7 @@ async function sendWaiting(send: () => ReturnType<typeof refusalOf>, waiting: Wa
     const again = await pause(waiting, exp)
     if (waiting.left.aborted || replaced()) return { no, left: true }
     if (!again) break
+    await waiting.still?.() // throws: what the round has is kept since before the wait
     no = await send()
   }
   return { no, left: false }

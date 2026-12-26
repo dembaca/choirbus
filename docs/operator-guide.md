@@ -79,6 +79,7 @@ client and the groups.
    | Valid redirect URIs | `http://127.0.0.1/*`, exactly: the host's loopback, any port (RFC 8252). No other entry, no `localhost`, no wildcard host |
    | PKCE method | empty (optional). The host always sends `S256`; set to `S256` Keycloak demands PKCE of the device grant too and refuses every host before 0.131.0 |
    | Authentication flow overrides → Browser flow | from 0.131.0, a flow of its own: a copy of the realm's *browser* flow **without** its *Cookie* step and without every other step that signs in without a page (the identity provider redirector, Kerberos/SPNEGO, X.509), so the username and password (and your second factor) are asked every time. Without it, the Keycloak session a person's browser holds from the console signs the bus's client in silently, and any process on their machine that starts a sign-in to a loopback of its own gets their offline token ([ADR-040 point 5](arc42/09-architecture-decisions.md#adr-040-a-join-through-the-harnesss-sign-in-dialog-the-console-showing-a-waiting-device-login)) |
+   | Authentication flow overrides → Browser flow, a Keycloak passkey (sign-in) | optional, from 0.133.0: no change to the client's flow: our test realm's is one username and password form, a copy of the realm's flow also has the second-factor sub-flow, which needs one more step for a passkey. The passkey is a setting of the realm ([below](#a-keycloak-passkey-sign-in-instead-of-the-password)) |
    | Direct access grants, implicit flow, service accounts | off |
    | Client scopes | `offline_access` assigned; every person holds the `offline_access` role. Without it there is no refresh token and the login is refused |
    | Audience mapper | adds the client itself to `aud` in the access token |
@@ -86,6 +87,39 @@ client and the groups.
    | Full scope allowed | optional: off only where a person's token still exceeds the bus server's limit (very many app roles of other clients; #1447). **Before** you switch it off, assign to the client's dedicated scope (Client scopes → the dedicated scope → Scope → Assign role) `offline_access` and every client role the bus reads where a role mapper writes it into `groups`: the one behind `auth.memberGroup` and `auth.operatorGroup` and, where set, `auth.approverGroup` and `auth.directoryAdminGroup` (`CB_AUTH_MEMBER_GROUP`, `CB_AUTH_OPERATOR_GROUP`, `CB_AUTH_APPROVER_GROUP`, `CB_AUTH_DIRECTORY_ADMIN_GROUP`). A role left out is missing from the next refreshed token, and the login service refuses that login; it comes back by itself once the role is assigned ([upgrading guide](guides/upgrading-guide.md#upgrading-to-01320-the-lobby-is-set-not-assumed)). Check with Client scopes → Evaluate for a member: the access token carries `offline_access` and each of those roles. On, Keycloak's default, the token carries the person's roles of every app of the realm |
    | User attribute mapper | `username` as `preferred_username`, in the access token |
    | LDAP id mapper | **required where Mattermost logs people in over LDAP**, else none: a user attribute mapper to the claim `ldap_id`, in the access token, of the LDAP attribute **Mattermost uses as its ID attribute** (System Console → AD/LDAP → ID Attribute; `uid` at many sites), not Keycloak's own `LDAP_ID` (`entryUUID`) unless Mattermost uses that. Only the LDAP federation writes it: a read-only attribute mapper in the federation, never one a person can edit. Without it the bridge binds no account (its log: `accounts: the accounts are swept … bound 0`), and a home's channel gets nobody |
+
+   <a id="a-keycloak-passkey-sign-in-instead-of-the-password"></a>
+   **A Keycloak passkey (sign-in) instead of the password, optional** (#1616). The same page then also offers
+   a passkey, one touch with the user verified, still no silent sign-in: the flow has no cookie step, so every
+   approval stays a deliberate act. It is a credential of the person's Keycloak account, used only to sign in,
+   and a separate one from the console's signing keys on "Your Passkeys" ([RT-6.55](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
+   An installation that leaves the switch off changes nothing. In the bus's realm:
+
+   - *Authentication* → *Policies* → *WebAuthn Passwordless Policy*: set *User Verification Requirement* to
+     *Required* (without it Keycloak accepts a bare touch), then turn on *Enable Passkeys* at the bottom of the
+     tab (Keycloak 26.4). In Keycloak 26.8 the switch is also under *Realm settings* → *Login* → *Enable
+     Passkeys*, beside a new *Passkey Mediation*: keep `conditional` (the default) or `none`, **never `silent`**,
+     which tries to sign in without the person's act.
+   - *Authentication* → *Required actions* → *Webauthn Register Passwordless* on. A person then registers a
+     passkey once, after signing in with the password, from *Account Console* → *Signing in*, or because you
+     added the required action to the user.
+   - **In a copy of the realm's browser flow, add the step `conditional-credential`, together with user
+     verification `required`.** The client's flow is a copy of the realm's (above), so it also has the
+     second-factor sub-flow `… Browser - Conditional 2FA`: a passkey sign-in there still asks for the
+     one-time code, unless that sub-flow has the step *Condition - credential* (provider id
+     `conditional-credential`), *Required*, after *Condition - user configured*, with config
+     `credentials` = `webauthn-passwordless`. Keycloak 26.4's built-in browser flow has it
+     (`DefaultAuthenticationFlows.java`, tag 26.4.2); a flow without it, for example a copy made
+     from an older or changed flow, does not. The step checks the credential type, not user verification: without *User Verification
+     Requirement* `required` a bare touch would then skip the second factor. Our test realm's flow is
+     one username and password form and needs none of this.
+   - *Enable Passkeys* is realm-wide: the button then shows on every login page of the realm, also the
+     console's. It needs a host name for Keycloak: WebAuthn takes no IP address as a relying-party id, so on
+     an issuer like `http://127.0.0.1:8081` the button does not work (the test stack leaves it off; the quick
+     start profile, on `https://localhost`, turns it on).
+   - **Approve only a login you started yourself; the page does not say which machine asked.** Keycloak's
+     consent page names the client and its scopes, not the code or the device, and a link with `?user_code=`
+     skips the code page ([RISK-29](arc42/11-risks-and-technical-debt.md#111-risk-register)).
 
 3. **The console's client,** for example `choirbus-console`, only with the console. It
    differs from the bus's client, also in its audience.
@@ -996,6 +1030,101 @@ set, the render is the one without them.
 | `bridge.deriveConsoleUrl` | `false` leaves the header's console link unset |
 | `console.metrics.listenAddr` | `127.0.0.1:8748` keeps the metrics page inside the pod, for a sidecar |
 
+### Metrics for Prometheus
+
+From 0.133.0 the chart can open the metrics pages of the login service and the bridge and put an
+exporter beside NATS ([section 8.4](arc42/08-crosscutting-concepts.md#84-metrics-of-the-central-components),
+[ADR-044](arc42/09-architecture-decisions.md#adr-044-monitoring-of-the-central-components-with-prometheus-and-grafana-then-service-health-in-the-console)).
+Everything is off by default. Let the chart render the scrape objects (below), or point your
+scraper at the Service's port named `metrics`.
+
+| Page | Switch it on | Who may read it (required) | Where |
+|---|---|---|---|
+| Login service | `auth.metrics.enabled: true` | `networkPolicy.auth.metricsFrom` | `<release>-auth:8081/metrics` |
+| Bridge | `bridge.metrics.enabled: true` | `networkPolicy.bridge.metricsFrom` | `<release>-bridge:8096/metrics` |
+| NATS (bundled only) | `nats.exporter.enabled: true` | `networkPolicy.nats.metricsFrom` | `<release>-nats:7777/metrics` |
+
+```yaml
+networkPolicy:
+  auth:
+    metricsFrom:
+      - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+```
+
+- **No token and no TLS:** the pages hold counts only, and the NetworkPolicy is what keeps them in.
+  With `networkPolicy.enabled: false` the chart asks for no peers: admit only your scraper in your
+  own policies. None of the three is on the Ingress, the route or the external NATS Service.
+- **The exporter** is `prometheus-nats-exporter`, pinned by digest (`nats.exporter.image`), with
+  `-varz` (connections, slow consumers) and `-jsz=streams` (messages and bytes per stream) only:
+  connection and consumer names carry agent names. It reads NATS's monitoring listener on
+  `127.0.0.1:8222`, which the chart then writes also with `nats.probes.readiness.tcp: true`, and
+  runs as its own user (`secretMounts.uid` + 1). Version 0.20.3 writes no size limit per
+  stream with these flags: a stream's bytes and limit come with the login service's metrics page
+  (`auth.metrics.enabled`), as `choirbus_auth_stream_bytes{stream}` and
+  `choirbus_auth_stream_limit_bytes{stream}`.
+- **Switching the exporter on or off restarts NATS** (a new container) and the login service (its
+  restart annotation follows the NATS configuration): the bus is down meanwhile. A sidecar that
+  crashes leaves the NATS pod not Ready, and its Service then sends it no connections.
+- **The console's page** has its own values (`console.metrics`, with a token) and its own peers
+  (`networkPolicy.console.metricsFrom`); nothing about it changes.
+
+#### Scrape objects, alert rules and the dashboard
+
+Each is off by default and covers only the pages that are on; switching one on with no page on
+stops the render.
+
+```yaml
+monitoring:
+  kind: prometheus-operator   # or victoriametrics
+  scrape:
+    enabled: true
+    console: true             # the console's own switch, see below
+    labels: {release: prometheus}   # whatever your Prometheus selects by
+  rules:
+    enabled: true
+    labels: {release: prometheus}
+  dashboard:
+    enabled: true
+```
+
+- **`monitoring.kind`** names the objects: `ServiceMonitor` and `PrometheusRule`, or
+  `VMServiceScrape` and `VMRule`. The cluster must have their definitions already; the chart does
+  not guess from the cluster which to render.
+- **`monitoring.scrape.console`** is off unless you set it: leave it off where something else
+  scrapes the console's page (a sidecar with remote write), or its numbers are counted twice. The
+  object names the Secret of `console.metrics.token`, needs `networkPolicy.console.metricsFrom`,
+  and cannot reach a page that listens on `127.0.0.1`.
+- **The alert rules** (`monitoring.rules.enabled`), each with one sentence saying what to do as its
+  `summary`; the thresholds are `monitoring.rules.thresholds`:
+
+  | Alert | When (defaults) | Rendered with |
+  |---|---|---|
+  | `ChoirbusLoginServiceAbsent` | no login metrics for 5 min | the login service's page |
+  | `ChoirbusKeycloakDown` | Keycloak does not answer for 5 min | the login service's page |
+  | `ChoirbusLoginsFailing` | 5 or more logins refused or unanswered and none issued, in 10 min | the login service's page |
+  | `ChoirbusSessionBlocked` | the theft watch refuses a session | the login service's page |
+  | `ChoirbusLiveAgentsDropped` | live agents at or below half of the last hour's peak (3 or more), 20 min | the login service's page |
+  | `ChoirbusStreamFull` | a stream above 85 % of its size limit for 15 min (not `ASKCARDS`, `TRUST`, `KEYS`, `PROMPTS`) | the login service's page |
+  | `ChoirbusNatsAbsent` | no JetStream numbers for 5 min | the exporter |
+  | `ChoirbusBridge` (label `cause`: `connection`, `stuck`, `undelivered`) | no bridge metrics or a connection down 5 min, a home stuck 15 min, a post undelivered 15 min | the bridge's page |
+  | `ChoirbusConsole` | no console metrics or not ready, 5 min | the console's page (`console.metrics`) |
+
+  With a NATS server of your own (`nats.bundled: false`) there is no `ChoirbusNatsAbsent`: add a
+  rule for your own exporter.
+- **The dashboard** (`monitoring.dashboard.enabled`) is a ConfigMap labelled
+  `grafana_dashboard: "1"`, which Grafana's dashboard sidecar picks up (if it searches the
+  release's namespace): a tile per component, green OK or red DOWN (the
+  bridge's also orange STUCK: it is up and connected, but a home is stuck), and a few curves. Its data source is
+  chosen at the top of the dashboard.
+- **A second dashboard, "NATS"**, comes with it where the chart's own NATS runs with
+  `nats.exporter.enabled`, in a ConfigMap of its own: the server (up or down, uptime, connections,
+  subscriptions, slow consumers), its traffic, JetStream (streams, consumers, stored bytes and
+  messages per stream, storage used) and the server's memory and CPU. It reads only what the
+  exporter writes with the chart's flags, so it has no numbers per connection or per consumer (their
+  names carry agent names) and no stream size limit (the fill is on the first dashboard). It has no
+  pod CPU or memory from the kubelet. When NATS stops answering, the curves of the server and its
+  traffic go flat rather than empty: the tile "NATS" says DOWN.
+
 ### Network policies
 
 The chart renders one NetworkPolicy per component, on by default: deny all, then what each
@@ -1003,9 +1132,9 @@ needs ([the deployment view](arc42/07-deployment-view.md)).
 
 | Component | Takes | Reaches |
 |---|---|---|
-| NATS | 4222 from anywhere (`networkPolicy.nats.from` narrows it) and from the chart's pods | DNS |
-| Login service | the admin API from `networkPolicy.adminFrom` (also through `auth.admin.expose`) and the console | DNS, NATS, Keycloak |
-| Bridge | 8095 (`/register/v1/`) from the Ingress controller | DNS, NATS, Mattermost |
+| NATS | 4222 from anywhere (`networkPolicy.nats.from` narrows it) and from the chart's pods; the exporter (7777) from `networkPolicy.nats.metricsFrom` | DNS |
+| Login service | the admin API from `networkPolicy.adminFrom` (also through `auth.admin.expose`) and the console; metrics (8081) from `networkPolicy.auth.metricsFrom` | DNS, NATS, Keycloak |
+| Bridge | 8095 (`/register/v1/`) from the Ingress controller; metrics (8096) from `networkPolicy.bridge.metricsFrom` | DNS, NATS, Mattermost |
 | Console | 8747 from the Ingress controller; metrics (8748) from `networkPolicy.console.metricsFrom` | DNS, NATS, Keycloak, the admin API |
 | `helm test` pods | nothing | DNS, NATS |
 

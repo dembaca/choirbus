@@ -1,6 +1,5 @@
 // Components import their own CSS, so no separate style import is required.
 // Which unused styles are removed depends on the host bundler.
-// kit/stageshow.css explicitly loads every kit style up front.
 
 // The stage: the canvas, the script, the cursor, measuring and playback
 export { Stage } from './stage'

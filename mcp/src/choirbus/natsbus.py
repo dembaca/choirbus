@@ -241,10 +241,10 @@ _HOME_FEEDS = {"goals": "goal record", "trust": "trust object"}
 
 def _take_trust_object(data: bytes, sender: str) -> bool:
     """A record of the trust carrier to the module of its kind; False when neither takes it."""
-    from . import approvallevel, follow, foreignrecord  # as in NatsBus._on_trust_msg
+    from . import approvallevel, follow, foreignrecord, unsigned  # as in NatsBus._on_trust_msg
 
     return (follow.offer(data, sender=sender) or approvallevel.offer(data, sender=sender)
-            or foreignrecord.offer(data, sender=sender))
+            or foreignrecord.offer(data, sender=sender) or unsigned.offer(data, sender=sender))
 
 
 def feed_refused(text: str, name: str) -> str:
@@ -1069,6 +1069,9 @@ class Attestation:
     # Whether the granted home is public (RT-6.63 step 4, ADR-045 point 6): the login service's word; True when
     # the record states none or a malformed one, so "Home members" reads as "People I approve" there.
     home_public: bool = True
+    # Whether the login service ever kept a key list for the owner (RT-6.41 step 3, #1494): "never" or
+    # "listed", '' when the record says neither (an older service, a doubt, any other value).
+    owner_key_list: str = ""
 
 
 def _person(obj: Any, what: str) -> tuple[str, str]:
@@ -1110,6 +1113,12 @@ def _attested_home_public(obj: dict[str, Any]) -> bool:
     return obj.get("home_public") is not False
 
 
+def _attested_key_list(obj: dict[str, Any]) -> str:
+    """#1494: `owner_key_list`, only its two known words; anything else says nothing."""
+    raw = obj.get("owner_key_list")
+    return raw if isinstance(raw, str) and raw in ("never", "listed") else ""
+
+
 def _utc(at: float) -> str:
     return f"{datetime.fromtimestamp(at, timezone.utc):%Y-%m-%d %H:%M:%S} UTC"
 
@@ -1135,7 +1144,8 @@ def decode_attestation(data: bytes, agent: str) -> Attestation:
     return Attestation(owner_anchor=owner[0], owner_name=owner[1],
                        trusted=tuple(_person(t, "a trusted entry") for t in trusted),
                        cut=cut, exp=float(_int(obj, "exp")), home=home, alias=_attested_alias(obj),
-                       home_owner=_attested_home_owner(obj), home_public=_attested_home_public(obj))
+                       home_owner=_attested_home_owner(obj), home_public=_attested_home_public(obj),
+                       owner_key_list=_attested_key_list(obj))
 
 
 # An agent's readable name as the service issues it (#413): lower-case, a
@@ -2982,9 +2992,10 @@ class NatsBus:
         # RT-6.54 step 8: (follows, pinned) of this host for its home, stated in every presence
         self.trust_source: Callable[[], tuple[bool, bool]] | None = None
         self._trust_flags: dict[str, tuple[bool, bool]] = {}
-        from . import ownerkeys  # RT-6.55: which owner's key list record counts at this host
+        from . import everpinned, ownerkeys  # RT-6.55: which owner's key list record counts at this host
 
         ownerkeys.bind(self._own_owner_anchor, self._own_login)
+        everpinned.bind(self._key_list_word)
         from . import approvallevel  # RT-6.52 step 12: the home whose level of signed approvals holds
 
         approvallevel.bind(self._level_home)
@@ -3737,8 +3748,9 @@ class NatsBus:
         known, not when somebody first asks, so a setting signed after that counts at once; and a
         record whose entry was locked as it came is stored now. Returns what the next presence states of
         it (step 13), None on a host without pins. In a thread, never raises."""
-        from . import approvallevel, foreignrecord  # as in _on_trust_msg
+        from . import approvallevel, follow, foreignrecord  # as in _on_trust_msg
 
+        await follow.before_presence()  # RT-6.64: whether an unsigned follow counts, for the presence's flags
         try:  # RT-6.63: the number of the foreign-requests record in force, stated beside
             self._foreign_stated = await foreignrecord.stated()
         except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
@@ -4515,7 +4527,8 @@ class NatsBus:
         whichever connection it arrives, a record seen twice changes nothing (#1350). Any other kind (an `owner-key`, `key-added`, `key-removed` an older console
         sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038).
         A `chat-approvals` is judged and remembered (approvallevel.offer, RT-6.52 step 12), a
-        `foreign-requests` kept (foreignrecord.offer, RT-6.52 step 1d).
+        `foreign-requests` kept (foreignrecord.offer, RT-6.52 step 1d), an unsigned record of the two kinds
+        that may be one apart from them (unsigned.offer, RT-6.64).
         A message that is not the TRUST consumer's is dropped."""
         from . import follow  # it imports the crown's view (lease), which this module must not
 
@@ -4826,16 +4839,19 @@ class NatsBus:
         service into its own stream and delivered by this agent's own consumer. The host keeps the
         newest per anchor (by `iat`, then the stream's sequence); what counts is judged when the pins
         are read (`ownerkeys`, through `trust.load`), only for the anchor this session's own attestation
-        names. One that does not decode, or whose subject is not a key list's, is dropped, a warning."""
-        from . import ownerkeys
+        names. One that does not decode, or whose subject is not a key list's, is dropped, a warning; that
+        one came on a person's subject is noted before it is judged (`everpinned.seen`, #1494)."""
+        from . import everpinned, ownerkeys
         from .signedobj import SignedObjectError
 
+        t = str(msg.subject).split(".")
+        anchor = owner_of_token(t[1]) if len(t) == 3 and t[0] == f"{self._s.presence}_keys" and t[2] == "v1" else ""
+        if anchor:
+            everpinned.seen(anchor)
         ack = parse_ack(msg.reply, KEYS_STREAM, f"{self.name}_keys")
         if ack is None:
             log.warning("nats bus: dropped a key list record without this consumer's JetStream metadata")
             return
-        t = str(msg.subject).split(".")
-        anchor = owner_of_token(t[1]) if len(t) == 3 and t[0] == f"{self._s.presence}_keys" and t[2] == "v1" else ""
         if not anchor:
             log.warning("nats bus: dropped a key list record on an unexpected subject (seq %d)", ack.stream_seq)
             return
@@ -4848,6 +4864,26 @@ class NatsBus:
         """This session's owner anchor as its attestation record names it, '' while none is known."""
         att = self.attestation_of(self.name)
         return att.owner_anchor if att is not None else ""
+
+    def _key_list_word(self, now: float) -> tuple[str, str] | None:
+        """The owner's anchor and `owner_key_list` of this session's own attestation (everpinned.py, #1494),
+        while it is valid by the server's clock and at `now` by this host's (ATTEST_LEEWAY_SEC of skew);
+        None else, and while the connection is lost, as in _level_home: a key list would not arrive."""
+        att = None if self._lost else self.attestation_of(self.name)
+        if att is None or now > att.exp + ATTEST_LEEWAY_SEC:
+            return None
+        return att.owner_anchor, att.owner_key_list
+
+    def _heed_key_list(self, agent: str, att: Attestation) -> None:
+        """As the session's own attestation comes (#1494): that it says a key list is kept for the owner is
+        noted, and so is a pin this host has for them, also where nobody ever asks `ownerkeys.standing`."""
+        if agent != self.name:
+            return
+        from . import everpinned
+
+        if att.owner_key_list == "listed":
+            everpinned.seen(att.owner_anchor)
+        everpinned.heed()
 
     def _own_login(self) -> str:
         """The person of this host's own Keycloak login (the token's `preferred_username`), whom the
@@ -5570,6 +5606,7 @@ class NatsBus:
                 self._keep_attestation(t[2], ack.stream_seq, ack.time, att)
                 self._records_on = True
                 self._latch_alias(t[2], att)  # #413: the own record's readable name
+                self._heed_key_list(t[2], att)
             else:
                 log.warning("nats bus: dropped a presence message with an unexpected subject")
         except MessageError as exc:

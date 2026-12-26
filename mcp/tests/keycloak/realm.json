@@ -9,6 +9,8 @@
   },
   "accessTokenLifespan": 300,
   "offlineSessionIdleTimeout": 2592000,
+  "webAuthnPolicyPasswordlessUserVerificationRequirement": "required",
+  "webAuthnPolicyPasswordlessPasskeysEnabled": false,
   "groups": [
     {
       "name": "approvers"

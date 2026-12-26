@@ -15,7 +15,7 @@ import pytest_asyncio
 from test_nats_port import ME
 from waiver_world import GO, HOST, IMPACT, OWNER, ROUTINE, Host, counts
 
-from choirbus import approvallevel, askclass, askhint, asks, channel, follow, gate, server, session_file, trust, waiver
+from choirbus import a2a, approvallevel, askclass, askhint, asks, channel, follow, gate, server, session_file, trust, waiver
 from choirbus.nats_port import person_id
 
 ENOUGH = "Your approval here is enough. It approves only: "
@@ -432,3 +432,45 @@ async def test_the_open_asks_for_which_an_unsigned_approval_is_enough(host: Host
     assert waiver.open_asks(ME, await approvallevel.current()) == [first]
     await host.react(first)
     assert waiver.open_asks(ME, await approvallevel.current()) == []         # answered
+
+
+IMPACT_TYPED = askclass.Typed("effect", "merge", "org/app#118")
+
+
+# --- the end in the line (#1493) --------------------------------------------------------------------------------
+
+_MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sept Oct Nov Dec".split()
+
+
+@pytest.mark.parametrize("level", ["host", "none"])
+async def test_the_line_names_an_end_at_most_seven_days_ahead(host: Host, level: str) -> None:
+    until = int(time.time()) + 6 * 86400
+    number = host.setting(level, until=until)
+    ident = await host.ask(**IMPACT)
+    day = time.localtime(until)
+    lead = f"Your approval here is enough until {day.tm_mday} {_MONTHS[day.tm_mon - 1]}"
+    line = f"{lead}, without a signature." if level == "none" else f"{lead}. It approves only: merge org/app#118"
+    assert host.answer_line() == f"{PLAIN}\n{line}"
+    # the asks file keeps what it did before: an older host reading it sees the same form
+    assert asks.unsigned_enough(ME)[ident] == f"impact {level} {number}"
+    # what reads the Answer field of an ask reads the same alternatives
+    post = host.posted()
+    (card,) = post["attachments"]
+    answer = next(f["value"] for f in card["fields"] if f["title"] == "Answer")
+    assert a2a.ask_answers(answer) == list(GO)
+    assert counts(await host.react(ident))
+
+
+@pytest.mark.parametrize("left", [8 * 86400, 30 * 86400])
+async def test_the_line_of_a_later_end_is_as_before(host: Host, left: int) -> None:
+    host.setting("host", until=int(time.time()) + left)
+    await host.ask(**IMPACT)
+    assert host.answer_line() == f"{PLAIN}\n{ENOUGH}merge org/app#118"
+
+
+def test_no_day_for_a_missing_or_passed_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(waiver.time, "time", lambda: 1_800_000_000.0)
+    for until in (0, 1_800_000_000 - 1, 1_800_000_000, 1_800_000_000 + 7 * 86400 + 1):
+        got = waiver.Waiver("impact", "host", 1, until)
+        assert waiver.line(got, IMPACT_TYPED) == "\nYour approval here is enough. It approves only: merge org/app#118"
+    assert " until " in waiver.line(waiver.Waiver("impact", "host", 1, 1_800_000_000 + 7 * 86400), IMPACT_TYPED)

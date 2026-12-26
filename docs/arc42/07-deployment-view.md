@@ -58,7 +58,9 @@ rules instead:
   no service account token.
 - **Network rules by pod label.** The namespace denies by default. From outside, only the
   console (HTTPS) and NATS (TLS) are reachable; the login service's admin API only from
-  the VPN. The reverse proxy on 443 also reaches the bridge's main listener for the
+  the VPN. A metrics page or the NATS exporter, where switched on, takes its own port only from
+  the peers of that component's `metricsFrom` value, which the chart then requires (see below).
+  The reverse proxy on 443 also reaches the bridge's main listener for the
   `/register/v1/` paths (see the endpoints below): the policy allows proxy to bridge main
   listener (the command listener is gone since 0.115.0, ADR-029). Inside, the login service, the bridge and the console reach NATS (by the in-cluster Service; where its certificate names only the public host name, each checks it against that name, `CB_*_NATS_TLS_NAME`, from 0.127.0), the bridge
   reaches Mattermost, and the login service and the console reach Keycloak.
@@ -86,13 +88,19 @@ holds; the reverse proxy in front of 443 sends `GET /register/v1/…` to the bri
 listener. The slash commands' `POST` routes and their listener are gone since 0.115.0
 (ADR-029): a home's owner sets the ask mode, mandate and debug in the console.
 
+With `nats.exporter.enabled` (0.133.0, ADR-044) an exporter sidecar reads NATS's monitoring listener on `127.0.0.1:8222` too, which is then written whatever the probe's type, and serves `/metrics` on 7777 to the peers of `networkPolicy.nats.metricsFrom` only ([section 8.4](08-crosscutting-concepts.md#84-metrics-of-the-central-components)).
+Also off by default, the chart renders the scrape objects, the alert rules and Grafana dashboard
+ConfigMaps (`monitoring.*`); they change no listener and no network rule.
+
 | Path on `https://<host name>` | Routed to | Read by |
 |---|---|---|
 | `GET /register/v1/release`, `GET /register/v1/modes/<channel id>`, `/mandates/<channel id>`, `/debug/<channel id>`, `/crowns/<channel id>` | the bridge's main listener (`CB_BRIDGE_LISTEN_ADDR`): its signed records | the hosts, `CB_RECORDS_URL` = `https://<host name>` |
 | every other path | the operator console | browsers and the hosts' `CB_SETTINGS_URL` |
 
-Nothing else comes in from outside by default: the bridge's `/healthz`, the login service's admin API
-and its health answer stay inside (the admin API from the VPN only). The chart's
+Nothing else comes in from outside by default: the bridge's `/healthz` and its metrics page
+(`CB_BRIDGE_METRICS_LISTEN_ADDR`), the login service's admin API, its health answer and its metrics
+page (`CB_AUTH_METRICS_LISTEN_ADDR`), and the chart's NATS exporter, stay inside (the admin API from the VPN only; each metrics page
+is a listener of its own, off unless set, without a token, [section 8.4](08-crosscutting-concepts.md#84-metrics-of-the-central-components)). The chart's
 `auth.admin.expose.type: LoadBalancer` (#1075, off by default) is the one exception an operator
 can choose: a second Service, `<release>-auth-admin`, with the admin port alone,
 `externalTrafficPolicy: Local`, refused unless `networkPolicy.adminFrom` (or, with the policies
@@ -170,6 +178,8 @@ One replica of each central service is a rule of the code, not a sizing choice (
 | Keycloak | Not the chart's | It runs outside; its availability is the operator's. | No new login of a person (the login service, the console); connections already made stay. |
 
 **What an operator does for availability:** one replica each, restarted by the probes (`GET /healthz` of the login service, the console's and the bridge's probes; NATS has a readiness probe only) and by `kubectl rollout restart`; a `Recreate` rollout is down for the image pull, the start and the first good probe (not measured), which images pulled by digest onto the node shorten; NATS on persistent storage; Keycloak made highly available on its own side. A PodDisruptionBudget is not in the chart: with one replica it could only block a drain. With every central service down the coding session does not hang (`#reliable`, quality goal 1): what stops is the bus, so the cost of an outage is the service's own function above.
+
+**How a service says it is unwell (0.133.0):** beside its probe and, where switched on, its metrics page, the login service and the bridge each write a status record to NATS every 60 s and at a change of state (`presence.service.auth.v1`, `presence.service.bridge.v1`; [RT-6.66](06-runtime-view.md#666-the-central-services-status-records)), for the console's Stats page. It needs no setting and no port: the login service's one new NATS right is in the chart's configuration, the bridge's comes with its credential. A record that cannot be published costs one log line and nothing else.
 
 **Worth changing:** only NATS, since it is the one service whose loss stops everything and whose data a clustered server would not hold today: a value for the streams' and buckets' replica count (and the chart's cluster routes). The login service's locks, the bridge's election and the console's sessions each need more than they would give for a restart (its length not measured).
 

@@ -52,7 +52,7 @@ code does today and point here where a decision will change them.
 | ADR-041 | A session without access to its home runs without it, in its other granted channels, says what is missing, and the home comes by itself; what is meant for the home is refused, never sent elsewhere; reverses the 0.119.0 rule that kept it off the bus |
 | ADR-042 | A person's documents for the agent: the bridge passes the bytes of a PDF or an Office file on when asked; the host reads the text in a process of its own with limits, and hands Claude Code a PDF whole as an embedded resource; nothing is written to a file | Accepted 2026-12-23; built 0.132.0 (RT-6.23 step 5) | #1345 |
 | ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Accepted 2026-12-23 (ask n1:ai-agent-bus-dev:33288); the login service built for 0.132.0 (RT-6.61), the console not yet; who enters a group decided by the owner 2026-12-23; the rest postponed by the owner 2026-12-23 | #1328 |
-| ADR-044 | Monitoring of the central components: few metrics per service without a label naming a person, agent or home, nine alert rules, a Grafana dashboard, all off by default in the chart; new metrics pages on a listener of their own behind a NetworkPolicy without a token; a small own text writer in the Go services; NATS through the ready-made exporter; service health for operators on the console's Stats page | Accepted 2026-12-26 by the owner; proposed and updated 2026-12-23, targeted at 0.133.0; not built | #1406, #190 |
+| ADR-044 | Monitoring of the central components: few metrics per service without a label naming a person, agent or home, nine alert rules, a Grafana dashboard, all off by default in the chart; new metrics pages on a listener of their own behind a NetworkPolicy without a token; a small own text writer in the Go services; NATS through the ready-made exporter; service health for operators on the console's Stats page | Accepted 2026-12-26 by the owner; proposed and updated 2026-12-23, targeted at 0.133.0; built but for the console's tiles | #1406, #190 |
 | ADR-045 | Foreign requests per person: "Accept foreign requests from" Nobody, People I approve or Home members, a default and per home, for the person's own agents; at "People I approve" the server holds a stranger's request back and asks once per person, home and agent, the yes in the signed record; followed tasks, mandates and answers to the agent's own questions pass at every level; answers only, never a task or an approval; without a record today's rule | Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey for 0.132.0, the part without (#1507) for 0.133.0; the host's part (holding back, the ask, its answers) and the console's Manage and Asks pages built; the preselected level and the signature decided by the owner 2026-12-24 | #1495 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
@@ -108,7 +108,8 @@ an agent route; nothing says whether a routed request carries authority.
   approve (RT-6.8, RT-6.11, RT-6.13).
 - **Activation, not a switch:** the owner split is active only while my
   session has trusted humans or its trust is closed (no fresh attestation of
-  its own, RT-6.41 step 6). Otherwise every bus agent is a peer. In doubt an
+  its own, RT-6.41 step 6, or a host that pins its owner's keys and counts none
+  now, RT-6.55 step 10). Otherwise every bus agent is a peer. In doubt an
   agent is foreign (ADR-016): an owner that cannot be read now holds as last
   read for `OWNER_GRACE_SEC` (300 s), after that the author is foreign, and my
   own owner unreadable keeps the split on (RT-6.16). Before 0.118.0 the split
@@ -5353,7 +5354,8 @@ the host tells them apart.
    made-up host acts under each action.
 6. **The asking host decides twice, and the stricter level counts.** As it posts the ask it keeps the level and writes the line
    from it. When the answer comes it checks the record again: withdrawn, tightened or run out since, the ask needs a signature;
-   loosened since, it still does.
+   loosened since, it still does. In the last 7 days of the record the line names its end, "… is enough until 3 Sept", as the
+   console does (#1493).
 
    | | "All but routine" and "Host only" | "Off" |
    |-|-----------------------------------|-------|
@@ -5428,8 +5430,8 @@ the host tells them apart.
 - **The open asks in the presence** (point 11) are at most 16, the newest, by the same judgement as the level beside them; when the
   presence gets too long they go first. A malformed list costs only itself on the way to the page, never the level or the number.
 
-**Amendment 2026-12-24 (accepted for 0.133.0, the login service's part built; [#1494](https://github.com/dembaca/choirbus/issues/1494)): without a passkey, a person's own settings count unsigned.**
-Status: Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866), for 0.133.0; built so far: `owner_key_list` in the attestation (point 2). Decided by the owner on the way: "without a passkey"
+**Amendment 2026-12-24 (accepted for 0.133.0, built; [#1494](https://github.com/dembaca/choirbus/issues/1494)): without a passkey, a person's own settings count unsigned.**
+Status: Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866), for 0.133.0; built: `owner_key_list` in the attestation, the host (points 2 to 5) and the console (points 3 and 4). Decided by the owner on the way: "without a passkey"
 means that no key of the person was ever pinned at their hosts, so removing a passkey switches no signature off (2026-12-23);
 unsigned, only a person's settings for their own agents count, "Accept foreign requests from" (ADR-045) among them, each person
 deciding for themselves (2026-12-24). Decided with the acceptance: following ("Accept tasks from") counts unsigned
@@ -5468,17 +5470,29 @@ chat account already has on that host.
    memory always wins over a `"never"`, which outlives a first key by at most 15 minutes, the attestation's life. Only a login
    service that hides the record and says `"never"` makes a host think "never pinned", and that host is on names then in any
    case. In doubt (no fresh attestation, a carrier not read, a lock, an unreadable store) no unsigned record counts.
+   It is asked at every use, never when a record arrives, and no answer is kept.
+   One place decides it, `ownerkeys.standing`: `never`, `unsure` or `once`
+   ([RT-6.55](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record) step 7b). An empty record leaves no memory,
+   and a fixed pin or an old `trust.json` may be gone later, so the host keeps a note of its own that it saw one of them for its own login:
+   a restart does not forget it, and the login service's word alone never opens such a host.
 3. **The path.** The same kinds on the same subject, `<trust>.<home>.<anchor>`, in an envelope with empty `proofs`; the Manage
    page sends it without the passkey gesture. Who can write it: the person's own console login within 10 minutes of a Keycloak
    sign-in (the send-only credential, [the rights matrix](08-crosscutting-concepts.md#83-nats-resources-and-rights)), and so
    whoever controls that Keycloak account, the console, the login service or the NATS server. The host takes it only when the
    subject's anchor is the record's signer and its own owner's (#1397); the newest by `iat` counts. No new subject or right.
+   The object says that it is unsigned: its `signer_key` is the empty text, and only together with empty `proofs`. The host keeps
+   such a record apart from the signed ones, so it can neither suspend nor displace one; a signed record wins whatever its `iat`.
 4. **The first passkey.** The login service writes the key list record at once (RT-6.55 step 4). Each host pins at first use
-   and from then on takes **no unsigned record**, for good, since its memory holds the entry; a new host pins from the record.
-   Until the person signs, the signed defaults hold (follow nobody, "All", "as today"). The page shows the unsigned settings and
+   and from then on takes **no new unsigned record**, for good, since its memory holds the entry; a new host pins from the record.
+   "Accept tasks from" ends with that: the agents follow nobody until the person signs. **"Accept foreign requests from" goes on**
+   (the owner's answer of 2026-12-24) until a signed record comes or its term ends, since falling back to "as today" would let
+   through what the person had closed. For that the host notes, while the answer is `never`, which record it goes by; after the first
+   key only that one holds, and a host without the note takes none. The memory of signed records starts there at the first key's time,
+   not now, so that the first signature counts at once. What stays open: a record taken between adding the passkey and the host
+   reading the key list holds until its term, at most 90 days; every level of it is stricter than no setting. The page shows the unsigned settings and
    offers to sign them all in one step (the owner's decision of 2026-12-24): one gesture per record, since a gesture signs
    exactly one record (its challenge is that record's hash), and the page says "1 of n". Following has one record per
-   home, so n counts each of them and the record of foreign requests (ADR-045 point 2, "two records, two gestures"). The unsigned records stay on the carrier until their 90 days and count nowhere.
+   home, so n counts each of them and the record of foreign requests (ADR-045 point 2, "two records, two gestures"). The unsigned records stay on the carrier until their 90 days; only the noted one counts, at the host that noted it.
 5. **Older hosts** refuse an envelope whose `proofs` are not their kind's (`pinning.parse_envelope`) and keep what holds without
    a record: they follow nobody and keep foreign requests "as today". Stricter, never looser.
 
@@ -9550,6 +9564,34 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
    `keycloak.yml` proves the loopback redirect on a random port and its refusal for any other
    host. A realm without the standard flow refuses the authorization request: the host then
    falls back to the device login, with one line in its start report.
+   **Amendment 2026-12-26 (#1616): a Keycloak passkey (sign-in), optional.** The flow stays as it
+   is (no cookie step, no second flow; the test realm's is one username and password form, an
+   operator's copy of the realm's flow also has the second-factor sub-flow, see below). A passkey is a setting of
+   the realm: the WebAuthn Passwordless Policy's "Enable Passkeys" (realm key
+   `webAuthnPolicyPasswordlessPasskeysEnabled`, Keycloak 26.4.2 and 26.8.4), with user
+   verification `required` (`webAuthnPolicyPasswordlessUserVerificationRequirement`) and the
+   required action "Webauthn Register Passwordless" on; the form then offers the passkey beside
+   the password, one touch, and a running Keycloak session still yields no code without a page.
+   In a copy of the realm's flow that passkey still asks for the one-time code unless the second-factor
+   sub-flow has the step `conditional-credential` with user verification `required` (operator guide).
+   Keycloak 26.8's "Passkey Mediation" is never `silent`. The switch is realm-wide (the button
+   shows on every login page of the realm) and needs a host name, since WebAuthn takes no IP
+   address as a relying-party id: `seed.sh` turns it on for the quick start profile
+   (`https://localhost`) and leaves it off on the test stack's `http://127.0.0.1` issuer, which
+   does not change. An existing realm changes only where its operator turns the switch on. It is
+   a "Keycloak passkey (sign-in)", a credential of the person's Keycloak account and separate from
+   the console's signing keys (RT-6.55). **The weak spot, said as it is** (RISK-29): the device
+   verification flow always ends in Keycloak's consent page, where only the Yes click approves
+   and signing in never does, but that page shows the client's name and scopes only, not the user
+   code or any device information, and a link with `?user_code=` skips the code-entry page. With a
+   passkey a stranger's device link for the same client now costs the person a click and a touch
+   instead of a typed password. For a stranger's login, which runs on their machine where neither
+   our host nor its check exists, only the consent click remains (the host's check of the user
+   code and the console's waiting-login view protect only a login that the host itself started).
+   The owner decided on 2026-12-26 (signed yes, bus post n1:ai-agent-bus-dev:48689) that the passkey goes in, with the warning in the operator guide
+   (approve only a login you started yourself). `keycloak.yml` proves the realm's policy and
+   required action, that `prompt=login` against `agent-bus` still shows a page, and password
+   sign-in; a real passkey is proven only in the lab, once, before the release.
 7. **Pull requests**, against this ADR:
    - **The host:** the tool `join`, the loopback listener and PKCE, the elicitation in URL mode,
      the choice of the fallback, the `systemMessage` line, `/choirbus:join` handing over to the
@@ -9994,8 +10036,9 @@ Later: removal from the Mattermost channel (point 10), as its own decision.
 ## ADR-044: Monitoring of the central components with Prometheus and Grafana, then service health in the console
 
 **Status:** Accepted 2026-12-26 by the owner; proposed 2026-12-23, updated 2026-12-23 against the code it
-would change, targeted at 0.133.0. Asked for by the owner that day (#1406). Settles the scrape question left open in #190. Nothing
-here is built.
+would change, targeted at 0.133.0. Asked for by the owner that day (#1406). Settles the scrape question left open in #190. Built in
+0.133.0 (#1406 parts 1 to 7): the metrics pages, the chart's scrape objects, alert rules and dashboards,
+the two services' status records and the console's tiles.
 
 **Context** (checked against `dev`): the console serves `/metrics`, and an unattended variant behind a
 scrape token (RT-6.43). The login service and the bridge serve `/healthz` only; the login service's
@@ -10017,6 +10060,8 @@ it: with `nats.probes.readiness.tcp: true` the chart writes no monitoring port a
    | `choirbus_auth_credentials_live` (agents whose last credential has not expired; 15 minutes each) | gauge | `Service.handle`, its branch that issues the credential (not `Service.authorize`: it stands at complexity 31 in `scripts/complexity-baseline.json`, which may not grow), names held in memory only |
    | `choirbus_auth_blocked_sessions` (sessions the theft watch refuses now) | gauge | `services/auth/internal/theft/guard.go`: a new method of `Guard` |
    | `choirbus_auth_keycloak_up` | gauge | a new probe of the signing keys' address once a minute, beside `token/keys.go`: `newKeys` (the existing refresh is hourly, too slow) |
+   | `choirbus_auth_stream_bytes` (each stream and key-value bucket the login service makes, by its fixed name; one that cannot be read has no series) | gauge; `stream` | `STREAM.INFO` once a minute while the page is on, a right the service holds already for each (`internal/app/streamsizes.go`) |
+   | `choirbus_auth_stream_limit_bytes` (absent for a stream without a byte limit) | gauge; `stream` | the same read |
    | `choirbus_bridge_connected` | gauge; `to` = nats, mattermost | the connection from `cmd/bridged/main.go`: `connect`; `internal/mmws/mmws.go`: `Reader.Up` |
    | `choirbus_bridge_homes_stuck` | gauge | `cmd/bridged/health.go`: `health.stuckOn` |
    | `choirbus_bridge_failed` (the presence reader or the identity records stopped; the bridge then stops itself) | gauge | `cmd/bridged/health.go`: `health.failed`, set in `cmd/bridged/main.go` |
@@ -10029,11 +10074,13 @@ it: with `nats.probes.readiness.tcp: true` the chart writes no monitoring port a
    `services/bridge` (bridge rows).
 
    The `reason` values come from the error `handle` gets, by `errors.Is`. Sentinel errors exist for five
-   of them, all in `internal/callout`: `brake` (`ErrStopped`), `rate_limited` (`ErrTooMany`), `no_home`
-   (`ErrNoHome`), `not_member` (`ErrNotMember`) and `copied_session` (`ErrCopiedUse`). A refused token
-   and an unreachable directory reach `handle` as wrapped text without a sentinel: `token` and
-   `directory` need new sentinels in `internal/token` and `internal/directory`, else they count as
-   `other`.
+   of them in `internal/callout`: `brake` (`ErrStopped`), `rate_limited` (`ErrTooMany`), `no_home`
+   (`ErrNoHome`), `not_member` (`ErrNotMember`) and `copied_session` (`ErrCopiedUse`). For the other two
+   the code already had sentinels, though no single one: the token check returns one of six refusal
+   errors, and the callout marks a failed directory read or write with `token.ErrDirectory`. Added
+   with the page: `token.ErrRefused`, which each of the six refusals matches (`token`), and
+   `directory.ErrFailed` for the errors of the account record's guard, which reached `handle` without
+   `token.ErrDirectory` (`directory`, with `token.ErrDirectory`). Anything else counts as `other`.
 
 2. **Nine alert rules.** They use metric names and `absent()`, never the scraper's `job` label, so they
    work for scraped and for remote-written series. Thresholds are chart values.
@@ -10046,7 +10093,7 @@ it: with `nats.probes.readiness.tcp: true` the chart writes no monitoring port a
    | A session is blocked by the theft watch | Ask the owner whether two networks are theirs (`CB_AUTH_CALLOUT_SAME_NETWORKS`), else treat the login as copied. |
    | Live agents at or below half of the last hour's peak (peak 3 or more), 20 min | Ask a person whether their agents can log in; check Keycloak's log. |
    | NATS metrics absent for 5 min | Look at the NATS pod: the bus is down. |
-   | `KV_BUS_BRIDGE` or any other stream at 85 % or more of its size limit for 15 min, except the streams of a chart value of exceptions, empty by default. Every stream drops its oldest messages when full ([section 8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights)), so a full one loses records silently; `KV_BUS_BRIDGE` alone refuses new ones, so the bridge stops noting what it copied | Raise the limit or check who writes so much. |
+   | `KV_BUS_BRIDGE` or any other stream at 85 % or more of its size limit for 15 min (`choirbus_auth_stream_bytes` against `choirbus_auth_stream_limit_bytes`, which the login service reads itself, so the rule needs neither the exporter nor the chart's NATS), except the streams of a chart value of exceptions, empty by default. Every stream drops its oldest messages when full ([section 8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights)), so a full one loses records silently; `KV_BUS_BRIDGE` alone refuses new ones, so the bridge stops noting what it copied | Raise the limit or check who writes so much. |
    | The bridge's metrics are absent, a connection is down for 5 min, or a home is stuck or a post undelivered for 15 min | Read the bridge's log, which names the home. |
    | The console's metrics are absent or it is not ready, 5 min | Look at its pod and at NATS. |
 
@@ -10127,6 +10174,22 @@ records. A tile with no report also puts a grey mark on the Stats tab (the owner
 with that mark on 2026-12-23, ask
 `n1:ai-agent-bus-dev:32972`). The records need new NATS
 rights (section 8.3) and the tiles a line in "Console functions by role".
+
+Built of part 2 (#1406 parts 6 and 7): the two records with their rights
+([RT-6.66](06-runtime-view.md#666-the-central-services-status-records)), on
+`<presence>.service.auth.v1` and `<presence>.service.bridge.v1`, with one fixture each for the
+console's reader (`tests/vectors/status-records/`). The login service's state is the
+minute's probe of Keycloak, which therefore runs without the metrics page too; "refusals" counts
+the refused and the unanswered requests together, as the alert rule and `choirbus_auth_logins_total`'s
+results other than `issued` do. The bridge's record alone calls a connection to Mattermost that has
+been down for 60 s a fault (`reason` `mattermost`); its `/healthz` does not.
+
+The console's side (`GET /v1/services`, operators only) judges a record by its stream time: **no report**
+without a readable record, or with one older than three of its own intervals (`every`); the writing
+service's clock plays no part. A record that does not fit the format is dropped whole, and a reason
+word the console does not know shows a plain sentence, never the word. The console's own tile is a fault
+only when its release pin does not verify; an unreachable NATS is the NATS tile's. The link to Grafana
+is `CB_CONSOLE_GRAFANA_URL`; unset, there is none.
 
 **Alternatives:** the Prometheus client library (point 4); a token or TLS on every page (point 3); the
 console collecting and storing all numbers itself (a second monitoring system); `/healthz` probes alone

@@ -184,3 +184,28 @@ func TestTwoNamesThatDifferRefuse(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// ADR-044 point 3: the metrics page's own listener is off unless its address
+// is set, and its address is checked like the main one's.
+func TestMetricsListenAddr(t *testing.T) {
+	cfg, err := Load(env(nil))
+	if err != nil || cfg.MetricsListenAddr != "" {
+		t.Fatalf("unset: %q, %v", cfg.MetricsListenAddr, err)
+	}
+	cfg, err = Load(env(map[string]string{"CB_AUTH_METRICS_LISTEN_ADDR": "  "}))
+	if err != nil || cfg.MetricsListenAddr != "" {
+		t.Fatalf("blank: %q, %v", cfg.MetricsListenAddr, err)
+	}
+	for _, addr := range []string{":9464", "0.0.0.0:9464", "[::1]:9464", "localhost:9464"} {
+		cfg, err := Load(env(map[string]string{"CB_AUTH_METRICS_LISTEN_ADDR": addr}))
+		if err != nil || cfg.MetricsListenAddr != addr {
+			t.Errorf("%q: %q, %v", addr, cfg.MetricsListenAddr, err)
+		}
+	}
+	for _, addr := range []string{"9464", ":0", ":99999", "a b:9464", "host:abc"} {
+		_, err := Load(env(map[string]string{"CB_AUTH_METRICS_LISTEN_ADDR": addr}))
+		if err == nil || !strings.Contains(err.Error(), "CB_AUTH_METRICS_LISTEN_ADDR") {
+			t.Errorf("%q: %v", addr, err)
+		}
+	}
+}
