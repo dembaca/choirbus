@@ -534,7 +534,8 @@ monitoring:
       bridgeUndeliveredSeconds: 900
       consoleDownFor: 5m
   dashboard:
-    # A ConfigMap labelled grafana_dashboard: "1", which Grafana's sidecar picks up.
+    # A ConfigMap labelled grafana_dashboard: "1", which Grafana's sidecar picks up. With
+    # nats.exporter.enabled, a second one holds the "NATS" dashboard.
     enabled: false
 
 # --- `helm test` (ADR-033) ---------------------------------------------------------------

@@ -1082,6 +1082,14 @@ monitoring:
   release's namespace): a tile per component, green OK or red DOWN (the
   bridge's also orange STUCK: it is up and connected, but a home is stuck), and a few curves. Its data source is
   chosen at the top of the dashboard.
+- **A second dashboard, "NATS"**, comes with it where the chart's own NATS runs with
+  `nats.exporter.enabled`, in a ConfigMap of its own: the server (up or down, uptime, connections,
+  subscriptions, slow consumers), its traffic, JetStream (streams, consumers, stored bytes and
+  messages per stream, storage used) and the server's memory and CPU. It reads only what the
+  exporter writes with the chart's flags, so it has no numbers per connection or per consumer (their
+  names carry agent names) and no stream size limit (the fill is on the first dashboard). It has no
+  pod CPU or memory from the kubelet. When NATS stops answering, the curves of the server and its
+  traffic go flat rather than empty: the tile "NATS" says DOWN.
 
 ### Network policies
 

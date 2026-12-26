@@ -178,3 +178,18 @@ data:
   choirbus.json: |-
     {{- $dash | toPrettyJson | nindent 4 }}
 {{- end }}
+{{- /* NATS's own dashboard: all its numbers come from the chart's exporter. */ -}}
+{{- if and $m.dashboard.enabled .Values.nats.bundled .Values.nats.exporter.enabled }}
+{{- $c := dict "root" . "component" "dashboard-nats" }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "choirbus.name" $c }}
+  labels:
+    {{- include "choirbus.labels" $c | nindent 4 }}
+    grafana_dashboard: "1"
+data:
+  nats.json: |-
+    {{- .Files.Get "files/dashboard-nats.json" | trim | nindent 4 }}
+{{- end }}

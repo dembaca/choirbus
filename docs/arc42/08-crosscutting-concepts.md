@@ -393,7 +393,9 @@ default): the kinds `monitoring.kind` names, the nine rules of ADR-044 point 2 (
 that are on ([the setup guide](../operator-guide.md#scrape-objects-alert-rules-and-the-dashboard)).
 The NATS rule asks for `jetstream_server_total_streams`, which the pinned exporter writes only
 while NATS answers it; its `-varz` numbers (`gnatsd_varz_*`, on the dashboard) keep their last
-value when NATS stops answering, so no rule reads them.
+value when NATS stops answering, so no rule reads them. With the dashboard switch and the exporter
+on, a second ConfigMap holds the dashboard "NATS" (`files/dashboard-nats.json`), which reads only
+what the exporter writes with `-varz` and `-jsz=streams`.
 
 **The login service** (`CB_AUTH_METRICS_LISTEN_ADDR`, checked like `CB_AUTH_LISTEN_ADDR`, with the
 main listener's timeouts; `cmd/authd/main.go`):

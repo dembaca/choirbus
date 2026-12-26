@@ -1569,7 +1569,8 @@ def _rules(*extra: str) -> list[dict]:
 
 def _dashboard(*extra: str) -> dict:
     (cm,) = [d for d in render(*extra, *DASHBOARD)
-             if d["kind"] == "ConfigMap" and d["metadata"]["labels"].get("grafana_dashboard") == "1"]
+             if d["kind"] == "ConfigMap" and d["metadata"]["labels"].get("grafana_dashboard") == "1"
+             and "choirbus.json" in d["data"]]
     return json.loads(cm["data"]["choirbus.json"])
 
 
@@ -1754,3 +1755,73 @@ def test_no_two_rules_share_their_name_and_labels():
     pairs = [(r["alert"], tuple(sorted(r["labels"].items())))
              for g in _operator_rules()["groups"] for r in g["rules"]]
     assert sorted(pairs) == sorted(set(pairs))
+
+
+# --- the NATS dashboard -----------------------------------------------------------------------
+
+# What the pinned exporter (0.20.3) writes with -varz and -jsz=streams, the only flags the chart gives
+# it. gnatsd_varz_*: collector/collector.go builds one gauge per number (and per time of a known key)
+# of the server's /varz, whose fields are Varz in nats-server's server/monitor.go (v2.15.3).
+# jetstream_*: the descriptions in collector/jsz.go, those it sends for ?streams=true (no
+# jetstream_consumer_*, and no jetstream_stream_limit_*, which needs config=true).
+# process_*: exporter/exporter.go registers client_golang's process collector.
+EXPORTED = {
+    **{f"gnatsd_varz_{f}": "/varz" for f in (
+        "start", "connections", "total_connections", "subscriptions", "slow_consumers",
+        "in_msgs", "out_msgs", "in_bytes", "out_bytes", "mem", "cpu")},
+    **{f"jetstream_server_{f}": "jsz.go" for f in ("total_streams", "total_consumers", "max_storage")},
+    **{f"jetstream_account_{f}": "jsz.go" for f in ("storage_used", "memory_used")},
+    **{f"jetstream_stream_{f}": "jsz.go" for f in ("total_bytes", "total_messages", "consumer_count")},
+    "process_start_time_seconds": "exporter.go",
+}
+EXPORTER_ON = ("--set", "nats.exporter.enabled=true",
+               "--set-json", 'networkPolicy.nats.metricsFrom=[{"podSelector":{}}]')
+
+
+def _nats_dashboards(*extra: str) -> list[dict]:
+    return [json.loads(d["data"]["nats.json"]) for d in render(*extra)
+            if d["kind"] == "ConfigMap" and "nats.json" in d.get("data", {})]
+
+
+def _metrics_of(expr: str) -> set[str]:
+    """The metric names an expression reads: what is left without strings, label lists, ranges,
+    functions and the operators' words."""
+    bare = re.sub(r'"[^"]*"|\{[^}]*\}|\[[^\]]*\]|\b(?:by|on)\s*\([^)]*\)', " ", expr)
+    return set(re.findall(r"\b[a-z_][a-z0-9_]*\b(?!\s*\()", bare)) - {"and", "or", "bool"}
+
+
+def test_every_tile_of_the_nats_dashboard_reads_only_what_the_exporter_writes():
+    (dash,) = _nats_dashboards(*EXPORTER_ON, *DASHBOARD)
+    tiles = [p for p in dash["panels"] if p["type"] != "row"]
+    read = [_metrics_of(t["expr"]) for p in tiles for t in p["targets"]]
+    assert all(read) and set().union(*read) <= set(EXPORTED), set().union(*read) - set(EXPORTED)
+    assert [p["title"] for p in tiles] == [
+        "NATS", "Server uptime", "Exporter uptime", "Connections", "Subscriptions", "Slow consumers",
+        "Messages per second", "Bytes per second", "Connections", "New connections per 5 min", "Subscriptions",
+        "Streams", "Stored bytes per stream", "Messages per stream", "Consumers",
+        "Consumers per stream", "JetStream storage used", "Server memory", "Server CPU"]
+
+
+def test_the_nats_dashboard_has_no_texts_and_the_same_selectable_data_source():
+    (dash,) = _nats_dashboards(*EXPORTER_ON, *DASHBOARD)
+    assert not [p for p in dash["panels"] if "description" in p or p["type"] == "text"]
+    assert dash["templating"] == _dashboard(*EXPORTER_ON)["templating"]
+    assert {p["datasource"]["uid"] for p in dash["panels"] if p["type"] != "row"} == {"${datasource}"}
+    assert dash["uid"] != _dashboard(*EXPORTER_ON)["uid"]
+
+
+@pytest.mark.parametrize("extra", [
+    (*DASHBOARD, "--set", "auth.metrics.enabled=true",
+     "--set-json", 'networkPolicy.auth.metricsFrom=[{"podSelector":{}}]'),  # no exporter
+    EXPORTER_ON,  # no dashboard switch
+    (),
+])
+def test_no_nats_dashboard_without_exporter_and_dashboard_switch(extra):
+    assert not _nats_dashboards(*extra)
+
+
+def test_without_the_bundled_nats_there_is_no_nats_dashboard():
+    # the exporter is refused there (above), so only the main dashboard can be on
+    assert not _nats_dashboards(*DASHBOARD, "--set", "nats.bundled=false", "--set", "auth.natsUrl=tls://n:4222",
+                                "--set", "bridge.natsUrl=tls://n:4222", "--set", "auth.metrics.enabled=true",
+                                "--set-json", 'networkPolicy.auth.metricsFrom=[{"podSelector":{}}]')
