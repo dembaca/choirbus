@@ -17,7 +17,8 @@ the presences are read is it evaluated (`Backlog.due`):
 
 The crash rule: after a crash (no clean `bye`) whose last sign of life is under CRASH_SEC old, what came past
 the durable position counts as it would have today, every post and reaction; after a clean `bye`, or
-later, only answers to open asks count. What the server stored after the process's first login began (up to
+later, only answers to open asks count, and a post on no open ask goes on marked as one from while no process ran
+(`Backlog.off`, #1645): the port keeps of those what is for the agent (comeback). What the server stored after the process's first login began (up to
 SKEW_SEC before it only past the handled position) is live and goes on whatever the verdict, on an open ask by the latest state per person; SETTLE_SEC runs from the last login that succeeded. What is held is never
 handed out before the verdict, and a verdict goes on in stream order; the server judges each released event as
 every other, the 24 h by its delivery too (RT-6.11).
@@ -30,7 +31,9 @@ answered. Beside it per channel: the events past it already handed over or dropp
 next process skips them), the first sequence past it that counts as today after a crash (`today`) and the server
 time of the newest event it handled (`stamp`: a delivery at or below the position stored later is a `BUS` made
 anew). The next process's first hello sends it, after a clean `bye` too, so the consumer starts after it; what
-comes back goes through the evaluation above.
+comes back goes through the evaluation above. The file also names the people's posts handed over to the agent
+(`told`: post id -> the time of the hand-over, for TOLD_SEC and at most TOLD_CAP), whichever path brought them, the
+people's consumer or the bridge's history: no later process hands one of them over again (#1645).
 """
 
 from __future__ import annotations
@@ -55,6 +58,9 @@ CRASH_SEC = 3600.0       # after a crash the consumer would still run so long (R
 SETTLE_SEC = 30.0        # the backlog is whole within this, or its answers lapse (10 s of it the pause)
 SKEW_SEC = 5.0           # stored up to this long before the login is new still: a local clock ahead delivers
 DONE_CAP = 256           # the events past the durable position the file names as handled; past it the position moves
+TOLD_SEC = 14 * 86400.0  # a person's post handed over is named so long (`Marks.told`): the stream's and the history's 14 days
+TOLD_CAP = 1024          # and at most so many of them, the newest
+OFF, CUT = "off", "cut"  # a post from while no process ran (`Backlog.off`): of a whole backlog, of one that is not
 NEVER = 1 << 62          # no sequence: nothing past the position counts as today
 POST, REACTION, UNREACTION, ANSWER, OTHER = "post", "reaction", "unreaction", "answer", "other"
 
@@ -72,7 +78,9 @@ class Marks:
     also: `today` the first sequence that counts as today after this process's crash (the first event it got live,
     or one past a position it moved; none for a position an earlier process left at a clean end or an old crash),
     `done` the sequences past the position already handed over or dropped, `stamp` the server time (epoch s) of
-    the newest event handled there."""
+    the newest event handled there. `told`: the ids of the people's posts handed over to the agent, by whichever
+    path (the people's consumer or the bridge's history), each with the time of its hand-over (epoch s): the next
+    process hands none of them over again (RT-6.65 step 8)."""
 
     seq: dict[str, int] = field(default_factory=dict)
     at: float = 0.0
@@ -80,6 +88,7 @@ class Marks:
     today: dict[str, int] = field(default_factory=dict)
     done: dict[str, list[int]] = field(default_factory=dict)
     stamp: dict[str, float] = field(default_factory=dict)
+    told: dict[str, int] = field(default_factory=dict)
 
     def fresh_crash(self, now: float) -> bool:
         """A crash whose consumer would still run today: what came past `seq` counts as today."""
@@ -100,7 +109,7 @@ def load_marks(path: Path) -> Marks:
                 for k, v in raw.get("done", {}).items()}
         stamp = {str(k): float(v) for k, v in raw.get("stamp", {}).items()}
         return Marks(seq, float(raw["at"]), raw["clean"] is True, _today_of(raw, seq),
-                     {k: v[-DONE_CAP:] for k, v in done.items() if v}, stamp)
+                     {k: v[-DONE_CAP:] for k, v in done.items() if v}, stamp, _told_of(raw))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return Marks()
 
@@ -112,12 +121,23 @@ def _today_of(raw: dict[str, Any], seq: dict[str, int]) -> dict[str, int]:
     return {ch: s + 1 for ch, s in seq.items() if ch not in carried}
 
 
+def _told_of(raw: dict[str, Any]) -> dict[str, int]:
+    """The file's `told` (none in a file of before it): post id -> the time of its hand-over."""
+    return {str(k): int(v) for k, v in raw.get("told", {}).items()}
+
+
+def _told_kept(told: dict[str, int], now: float) -> dict[str, int]:
+    """`told` without what is older than TOLD_SEC, the newest TOLD_CAP of the rest."""
+    fresh = sorted((at, pid) for pid, at in told.items() if now - at < TOLD_SEC)
+    return {pid: at for at, pid in fresh[-TOLD_CAP:]}
+
+
 def save_marks(path: Path, marks: Marks) -> None:
     """Written whole (a temporary file renamed); a failure is logged, the bus goes on. `carried` for a host of
     before `today`: the positions past which nothing counts as today."""
     carried = sorted(ch for ch, s in marks.seq.items() if marks.today.get(ch, NEVER) > s + 1)
     body = json.dumps({"seq": marks.seq, "at": round(marks.at, 3), "clean": marks.clean, "carried": carried,
-                       "today": marks.today, "done": marks.done, "stamp": marks.stamp})
+                       "today": marks.today, "done": marks.done, "stamp": marks.stamp, "told": marks.told})
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
@@ -177,13 +197,14 @@ def _answer_emoji(emoji: str) -> bool:
 def survivors(items: Iterable[Item], asks: frozenset[int], processed: int, today: int) -> list[Item]:
     """What a whole backlog hands on, in stream order: per person and ask its latest state (`_settled`), a
     `live` event on an open ask included, what else came at `today` or later (a fresh crash; NEVER: none) but a
-    verdict or other event of no answer (`OTHER`), every other `live` one."""
+    verdict or other event of no answer (`OTHER`), every other `live` one, and a post on no open ask from while
+    no process ran (`_while_off`, #1645: the port keeps of them what is for the agent)."""
     groups: dict[tuple[str, int], list[Item]] = {}
     out: list[Item] = []
     for i in items:
         if i.target in asks and i.kind != OTHER:
             groups.setdefault((i.anchor, i.target), []).append(i)
-        elif _goes_on(i, today):
+        elif _goes_on(i, today) or _while_off(i, processed):
             out.append(i)
     for group in groups.values():
         out.extend(_settled(group, processed))
@@ -193,6 +214,12 @@ def survivors(items: Iterable[Item], asks: frozenset[int], processed: int, today
 def _goes_on(i: Item, today: int) -> bool:
     """An event on no open ask goes on when it is `live`, or at `today` or later unless it is an `OTHER`."""
     return i.live or (i.seq >= today and i.kind != OTHER)
+
+
+def _while_off(i: Item, processed: int) -> bool:
+    """A person's post past the previous process's position that is not live: written while no process ran, or
+    never handed over by the one before (#1645)."""
+    return i.kind == POST and not i.live and i.seq > processed
 
 
 def lapsed(items: Iterable[Item], today: int) -> list[Item]:
@@ -259,7 +286,7 @@ def _marks_of(path: Path, prior: Marks | None, now: float) -> tuple[Marks, Marks
     found = load_marks(path)
     today = dict(found.today) if found.fresh_crash(now) else {}
     done = {ch: list(v) for ch, v in found.done.items()}
-    return found, Marks(dict(found.seq), now, False, today, done, dict(found.stamp))
+    return found, Marks(dict(found.seq), now, False, today, done, dict(found.stamp), _told_kept(found.told, now))
 
 
 def _forget_all_but(marks: Marks, named: set[str]) -> bool:
@@ -347,6 +374,7 @@ class _Channel:
     first: bool = True    # the next delivery is the first of this login's consumer (`delivered`)
     missed: bool = False  # a consumer's first delivery was not its number 1: its beginning went elsewhere
     judged: bool = False  # its verdict is out: what comes now goes on after the verdict's events (`more`)
+    off: dict[int, str] = field(default_factory=dict)  # a kept post from while no process ran -> OFF or CUT (`Backlog.off`)
     done: bool = False    # handed on: its deliveries go the usual way
 
 
@@ -490,7 +518,9 @@ class Backlog:
     def _verdict(self, ch: str, whole: bool) -> tuple[list[Item], list[Item]]:
         c = self._chans[ch]
         processed, today = self._processed(ch)
-        keep = survivors(c.items, c.asks, processed, today) if whole else lapsed(c.items, today)
+        keep = survivors(c.items, c.asks, processed, today) if whole else self._lapsed(c, processed, today)
+        if whole:
+            c.off.update({i.seq: OFF for i in keep if i.target not in c.asks and not _goes_on(i, today)})
         self._note(ch, keep, whole)
         dropped = _others(c.items, keep)
         c.items, c.judged = [], True
@@ -509,10 +539,37 @@ class Backlog:
     def more(self, ch: str) -> tuple[list[Item], list[Item]]:
         """What came for a judged channel while its verdict was handed on: live goes on, the rest as a lapse."""
         c = self._chans[ch]
-        keep = lapsed(c.items, self._processed(ch)[1])
+        keep = self._lapsed(c, *self._processed(ch))
         dropped = _others(c.items, keep)
         c.items = []
         return keep, dropped
+
+    def _lapsed(self, c: _Channel, processed: int, today: int) -> list[Item]:
+        """`lapsed`, and in stream order with it the posts on no open ask from while no process ran (`_while_off`):
+        marked CUT, of which the port keeps a mention alone (#1645); nothing on an open ask, as before."""
+        keep = lapsed(c.items, today)
+        cut = [i for i in _others(c.items, keep) if _while_off(i, processed) and i.target not in c.asks]
+        c.off.update({i.seq: CUT for i in cut})
+        return sorted([*keep, *cut], key=lambda i: i.seq)
+
+    def off(self, ch: str, seq: int) -> str:
+        """Why a kept event of `ch` goes on, where only as a person's post from while no process ran (#1645): OFF
+        (a whole backlog: the port keeps a mention of the agent and a reply in its thread), CUT (not whole: a
+        mention alone); "" for every other event, which goes the usual way."""
+        c = self._chans.get(ch)
+        return c.off.get(seq, "") if c is not None else ""
+
+    def told(self, post_id: str, now: float | None = None) -> None:
+        """A person's post was handed over to the agent, by the people's consumer or the bridge's history: the
+        file names it (`Marks.told`), so no later process hands it over again by the other path (#1645)."""
+        at = now if now is not None else time.time()
+        self.marks.told[post_id] = int(at)
+        self.marks.told = _told_kept(self.marks.told, at)
+        save_marks(self.path, self.marks)
+
+    def told_ids(self) -> frozenset[str]:
+        """The people's posts this process or one before it handed over (`told`)."""
+        return frozenset(self.marks.told)
 
     def close(self, ch: str) -> None:
         """The channel's verdict and what came meanwhile are handed on: its deliveries go the usual way."""

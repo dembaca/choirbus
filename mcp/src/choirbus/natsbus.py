@@ -2718,6 +2718,9 @@ class PersonEvent:
     message: PersonMessage
     # #1363: older than the connection's setup by PEOPLE_LATE_SEC: a replay after an outage
     replayed: bool = False
+    # RT-6.65 step 8 (#1645): a post that goes on only as one from while no process ran, backlog.OFF or backlog.CUT
+    # (`Backlog.off`): the port keeps of them what is for the agent; "" for every other event
+    off: str = ""
 
 
 @dataclass(frozen=True)
@@ -2843,6 +2846,15 @@ def _backlog_item(d: _Delivery) -> backlog.Item | None:
         return None
     target = m.root if m.kind == "post" else m.ref
     return backlog.Item(seq, d.anchor, m.kind, target or 0, m.emoji or "", payload=d, at=d.ack.time)
+
+
+def _off_event(d: _Delivery, off: str) -> PersonEvent | None:
+    """A held post from while no process ran as the port is handed it (RT-6.65 step 8); None for one that does
+    not decode, which the hand-over drops."""
+    try:
+        return PersonEvent(d.channel, d.anchor, d.ack.stream_seq, d.ack.time, decode_person(d.data), True, off)
+    except MessageError:
+        return None
 
 
 def _answer_item(d: _Delivery) -> backlog.Item:
@@ -3195,11 +3207,32 @@ class NatsBus:
 
     async def _backlog_in_order(self, keep: list[BacklogItem], dropped: list[BacklogItem]) -> None:
         kept = {id(i) for i in keep}
+        off = await self._backlog_off(keep)
         for i in sorted([*keep, *dropped], key=lambda i: i.seq):
             if id(i) in kept:
-                await self._hand_person(i.payload, replayed=not i.live)
+                await self._hand_person(i.payload, replayed=not i.live, off=off.get(i.seq, ""))
             else:
                 self._handed(i.payload.key, i.payload.ack.stream_seq, i.payload.at)
+
+    # RT-6.65 step 8 (#1645): the port judges the posts from while no process ran before any is handed on
+    on_people_off: Callable[[list[PersonEvent]], Awaitable[None]] | None = None
+
+    async def _backlog_off(self, keep: list[BacklogItem]) -> dict[int, str]:
+        """Stream sequence -> backlog.OFF or backlog.CUT for the kept posts that go on only as ones from while no
+        process ran (`Backlog.off`). The port gets them all at once first (`on_people_off`), so it reads the
+        threads of the newest replies first (comeback.judge); a failure there leaves each to its own hand-over."""
+        b = self.backlog
+        if b is None:
+            return {}
+        off = {i.seq: how for i in keep if (how := b.off(i.payload.channel, i.seq))}
+        events = [ev for i in keep if i.seq in off and (ev := _off_event(i.payload, off[i.seq])) is not None]
+        if events and self.on_people_off is not None:
+            try:
+                await self.on_people_off(events)
+            except Exception as exc:  # noqa: BLE001 — judged one by one at the hand-over instead
+                log.info("nats bus: the posts from while no process ran were not judged ahead: %s",
+                         type(exc).__name__)
+        return off
 
     def _backlog_holds(self, d: _Delivery) -> bool:
         """Whether the delivery is held for the backlog of its channel (RT-6.65)."""
@@ -5196,7 +5229,7 @@ class NatsBus:
             return
         await self._hand_person(d, replayed=self._late(ack.time))
 
-    async def _hand_person(self, d: _Delivery, *, replayed: bool) -> None:
+    async def _hand_person(self, d: _Delivery, *, replayed: bool, off: str = "") -> None:
         """A person's event or console answer past the checks of _on_person_deliver, handed on."""
         if d.answer:
             await self._on_answer_deliver(d.channel, d.key, d.anchor, d.ack, d.at, d.data)
@@ -5213,7 +5246,7 @@ class NatsBus:
             return
         try:
             res = self._on_person(PersonEvent(d.channel, d.anchor, d.ack.stream_seq, d.ack.time, message,
-                                              replayed))
+                                              replayed, off))
             if inspect.isawaitable(res):
                 await res
         except Exception as exc:
