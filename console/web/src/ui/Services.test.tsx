@@ -20,11 +20,11 @@ describe("the service tiles (ADR-044)", () => {
   })
 
   it("says why a tile is at fault", () => {
-    const html = shown(tile({ state: "fault", reason: "failed", numbers: { oldest_undelivered_sec: 1740, homes_stuck: null } }))
+    const html = shown(tile({ state: "fault", reason: "mattermost", numbers: { oldest_undelivered_sec: 1740, homes_stuck: null } }))
     expect(html).toContain('aria-label="Bridge: Fault"')
     expect(html).toContain("<dd>29 min</dd>")
     expect(html).toContain("<dd>n/a</dd>")
-    expect(html).toContain("A part of the bridge has stopped")
+    expect(html).toContain("lost its connection to Mattermost")
   })
 
   it("never shows a reason word it does not know", () => {

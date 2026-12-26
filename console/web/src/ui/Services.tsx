@@ -39,6 +39,7 @@ const FAULTS: Record<ServiceTile["id"], Record<string, string>> = {
   nats: { unreachable: "NATS does not answer the console." },
   bridge: {
     failed: "A part of the bridge has stopped, so posts may not reach people or agents.",
+    mattermost: "The bridge has lost its connection to Mattermost, so people there see no new posts or asks.",
     homes_stuck: "The bridge cannot deliver the posts of some homes.",
   },
   console: { pin: "The signature of the pinned release does not verify, so agents get no version from the console." },
