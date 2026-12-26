@@ -40,7 +40,9 @@ def test_the_worked_example_passes_the_join_and_the_pin_through_from_the_host() 
 
 def test_the_adapter_names_no_host_command_and_keeps_the_values_out_of_the_agents_reach() -> None:
     assert "choirbus join" not in CORRAL and "choirbus-trust" not in CORRAL
-    assert ".claude/settings.json`, so never put them there (RISK-50)" in CORRAL
+    said = " ".join(CORRAL.split())
+    assert "A project file an agent can write may still replace it" in said
+    assert "`env` of `.claude/settings.json`, RISK-50; [checked values](../docs/join.md#checked-values)" in said
 
 
 def test_the_adapter_says_what_no_grant_closes() -> None:

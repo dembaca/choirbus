@@ -40,7 +40,7 @@ func TestThePeopleRecordsAndTheSignalAreTheHostFixtures(t *testing.T) {
 		{"bridge_signal_prefix_pieces.json", func(b *Bridge) {
 			b.Now = func() time.Time { return fixtureNow }
 			b.BotPrefix = "ab-"
-			b.FileCopies, b.PermissionDMs = true, true
+			b.FileCopies, b.PermissionDMs, b.ThreadByBusID = true, true, true
 		}},
 	} {
 		r := newRigWith(t, nil, tc.set)

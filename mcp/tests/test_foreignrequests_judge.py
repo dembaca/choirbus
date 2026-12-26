@@ -141,9 +141,11 @@ def test_a_carrier_not_read_waits_only_where_the_store_knows_a_record(monkeypatc
     assert _now().wait
     clock = [0.0]
     monkeypatch.setattr(foreignrecord.time, "monotonic", lambda: clock[0])
-    foreignrecord._read()
-    assert _now().wait
-    clock[0] = foreignrecord.WAIT_SEC + 1
+    foreignrecord._carrier.clear()
+    for at in range(0, foreignrecord.WAIT_SEC, 60):
+        clock[0] = at
+        assert _now().wait
+    clock[0] = foreignrecord.WAIT_SEC
     got = _now()
     assert not got.wait and got.level == AS_TODAY and "15 minutes" in got.why
 
@@ -224,12 +226,14 @@ def test_a_read_carrier_starts_the_next_wait_anew_also_while_nobody_holds(monkey
     monkeypatch.setattr(foreignrecord.time, "monotonic", lambda: clock[0])
     _offer(_record("approved"))
     follow.lost()
-    assert _now().wait                                       # the wait starts at 0
+    for at in range(0, foreignrecord.WAIT_SEC, 60):
+        clock[0] = at
+        assert _now().wait                                   # the wait starts at 0
     follow.delivered(0, first=True)
     _offer(_record("nobody", at=10))
     assert _now().level == "nobody"                          # read to its end, on the Nobody path
     _offer(_record("approved", at=20))
-    clock[0] = foreignrecord.WAIT_SEC + 5
+    clock[0] = foreignrecord.WAIT_SEC + 5                    # no silence that would end the first wait by itself
     follow.lost()
     assert _now().wait                                       # a new wait, not one over at once
 

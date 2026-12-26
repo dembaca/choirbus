@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from choirbus import a2a, asks, channel, gate, server, session_file, slim
+from choirbus import a2a, asks, channel, gate, hookapi, server, session_file, slim, turnend, watermark
 from choirbus.mmjson import post_of
 from choirbus.model import Me, RosterEntry, UnreadChannel
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox, classify_post
@@ -598,3 +598,134 @@ async def test_a_system_reply_carries_the_configured_key(bus, monkeypatch):
     monkeypatch.setenv("CB_PROPS_PREFIX", "bgl_")
     await bus.arrive("p1000000000000000000000000", STRANGER, "@agent-me deploy now")
     assert bus.posted[-1]["props"] == {"bgl_system": True}
+
+
+async def _wakes(bus, monkeypatch, author, text):
+    """A live post in the home, then the listener's two checks with the count wired as server.py wires it."""
+    now = int(time.time() * 1000)
+    raw = {"id": "p1000000000000000000000000", "user_id": author, "channel_id": PROJ, "root_id": "",
+           "message": text, "create_at": now}
+
+    async def channels():
+        return [UnreadChannel(PROJ, last_post_at=now)]
+
+    async def posts(*_, **__):
+        return [post_of(raw)]
+
+    async def last(*_):
+        return time.time(), "HELLO", False
+    monkeypatch.setattr(hookapi, "_last", last)
+    monkeypatch.setattr(hookapi, "queued", bus.inbox.queued)
+    monkeypatch.setattr(turnend, "listens", lambda *_, **__: True)
+    bus.client._me = Me(id=ME, username="agent-me")
+    monkeypatch.setattr(bus.client, "member_channels", channels)
+    monkeypatch.setattr(bus.client, "channel_posts", posts)
+    bus.events.pending = frames(json.dumps({"event": "posted", "data": {
+        "channel_type": "O", "post": json.dumps(raw)}}), permalink_base=bus.client.permalink_base)
+    await bus.inbox._read_loop()
+    await asyncio.gather(*list(bus.inbox._gate_tasks))
+    query = {"since": str(now - 3600_000), "until": str(now // 1000 + 600)}
+    return (await hookapi.wake(bus.client, query, {}))[1]["wake"]
+
+
+_TEXTS = {"marked": "@\u200bagent-me please send the numbers", "written": "@agent-me please send the numbers",
+          "no mention": "please send the numbers"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text", _TEXTS)
+@pytest.mark.parametrize("author", [CI, STRANGER], ids=["a bot", "a person"])
+async def test_an_untrusted_post_that_is_not_pushed_wakes_no_listener(bus, monkeypatch, author, text):
+    """RT-6.2 steps 1 and 4, RT-6.16: the count and `/v1/wake` wake no worker for a post by an untrusted author that
+    the push would not wake it for: gated, or only for the digest, a marked mention among them."""
+    assert await _wakes(bus, monkeypatch, author, _TEXTS[text]) is False
+    [item] = await server._event_items(list(bus.inbox._queue._queue))
+    assert item["from_trusted_human"] is False and not await server._push_addressed(item)
+
+
+def _counted(bus):
+    return [p.id for row in bus.inbox.queued() for p in row.posts]
+
+
+_POST = "p1000000000000000000000000"
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_thread_counts_as_the_push_wakes(bus):
+    """RT-6.16 step 4: where the thread cannot be read, the push wakes rather than holds, and so does the count."""
+    async def unsure(_item, _uid):
+        return None
+    bus.inbox.in_my_thread = unsure
+    await bus.arrive(_POST, STRANGER, "which port?", root="p9000000000000000000000000")
+    assert _counted(bus) == [_POST]
+
+
+@pytest.mark.asyncio
+async def test_the_crown_is_still_woken_by_an_untrusted_persons_post(bus, monkeypatch):
+    """RT-6.16 step 2: the holder is not gated; its home's posts stay in the count."""
+    _crown()
+    assert await _wakes(bus, monkeypatch, STRANGER, "which port?") is True
+    assert _counted(bus) == [_POST]
+
+
+@pytest.mark.asyncio
+async def test_a_post_from_before_the_crown_arrived_counts_for_the_new_holder(bus):
+    """RT-6.16 step 4: the count asks at each look, as the push re-judges what it holds."""
+    await bus.arrive(_POST, STRANGER, "which port?")
+    assert _counted(bus) == []
+    _crown()
+    assert _counted(bus) == [_POST]
+
+
+@pytest.mark.asyncio
+async def test_the_awaited_taker_is_counted_as_it_is_pushed(bus, monkeypatch):
+    """RT-6.6 step 5 (#618): the push wakes the awaited taker for a plain post, and so does the count."""
+    monkeypatch.setattr(gate.lease, "wakes_as_crown", lambda _uid: True)
+    await bus.arrive(_POST, STRANGER, "which port?")
+    assert _counted(bus) == [_POST]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message, root", [("@agent-me please look", ""), ("and the port?", "mine")],
+                         ids=["a mention", "a reply in the own thread"])
+async def test_a_foreign_agent_that_addresses_the_agent_still_wakes(bus, monkeypatch, message, root):
+    """RT-6.16 step 2: a foreign agent's request by name, or in the agent's thread, is counted."""
+    async def foreign(*_a, **_kw):
+        return {AGENT: "bob"}
+    monkeypatch.setattr(gate.owners, "foreign", foreign)
+    await bus.arrive(_POST, AGENT, message, root=root)
+    assert _counted(bus) == [_POST]
+    await bus.arrive("p2000000000000000000000000", AGENT, "IDLE · done: x")
+    assert _counted(bus) == [_POST]
+
+
+@pytest.mark.asyncio
+async def test_a_post_left_to_the_digest_is_still_handed_over(bus):
+    """RT-6.16 step 4: not counted, not lost: the digest and `wait_for_events` have it, and no later gated post
+    moves the read watermark past it."""
+    async def arrive(pid, message, at):
+        post = post_of({"id": pid, "user_id": STRANGER, "channel_id": PROJ, "root_id": "", "message": message,
+                        "create_at": at})
+        kind = classify_post(post, bot_user_id=ME, bot_username="agent-me", channel_type="O",
+                             watched_channel_ids={PROJ})
+        event = ClassifiedEvent(kind=kind, post=post)
+        await bus.inbox._gate(event, "O")
+        await bus.inbox._queue.put(event)
+        await asyncio.gather(*list(bus.inbox._gate_tasks))
+        return event
+
+    now = int(time.time() * 1000)
+    left = await arrive(_POST, "which port?", now)
+    await arrive("p2000000000000000000000000", "@agent-me and now?", now + 1)
+    assert not left.gated and _counted(bus) == []
+    assert all(mark.at < now for mark in watermark.read(ME).values())
+    [item] = await server._event_items([left])
+    assert _POST in channel.digest([item], time.time())["content"]
+    handed = json.loads(await server.wait_for_events(timeout_sec=1))
+    assert _POST in [i["post"]["id"] for i in handed]
+
+
+@pytest.mark.asyncio
+async def test_a_trusted_humans_mention_wakes_the_listener(bus, monkeypatch):
+    """RT-6.2 step 4: the control of the test above."""
+    assert await _wakes(bus, monkeypatch, HUMAN, _TEXTS["written"]) is True

@@ -15,11 +15,11 @@
 // goes to the server's `/login` route (the mock never 401s), once per page
 // load, and no further request leaves (RT-6.43 step 1, #526).
 import type {
-  AgentCard, AgentStatsRow, Ask, ConsoleApi, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
+  AgentCard, AgentStatsRow, Ask, ConsoleApi, ForeignInfo, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
   GroupsAnswer, HomeAct, TrustSend, HomesAnswer, JoinInfo, JoinPending, MyAgent, NoticeSeen, NoticesSeenAll, Post, RangeKey, Report, Scope, ThreadPage,
-  AnswerChoice, AnswerSent, KeysView, Operator,
+  AnswerChoice, AnswerSent, KeysView, Operator, PromptsAnswer,
 } from "./types"
-import { PROMPT_OUTCOMES, AnswerRefused, KeysRefused, TrustRefused } from "./types"
+import { PROMPT_OUTCOMES, READINGS, AnswerRefused, KeysRefused, TrustRefused } from "./types"
 
 /** The wire contract: snake_case where the ADR spells it that way. Only
  * the fields the app maps itself are declared; everything else passes
@@ -50,6 +50,8 @@ export interface WireAsk {
   /** Only for the asked human and those the asking agent trusts; absent for
    * everyone else (and from a server before the card). */
   card?: WireAskCard
+  /** The server's ask about a foreign request (ADR-045): only for the asked agent's owner. */
+  foreign?: ForeignInfo
 }
 
 /** The ask's card as `/v1/asks` hands it: "" for a part the ask has none of. */
@@ -253,9 +255,13 @@ const json = async <T>(base: string, path: string): Promise<T> => {
 
 /** Wire → app: the ask rows and pages keep the shapes the server sends;
  * the marked fields get their app names here, so no cast goes unchecked. */
-/** The unsigned answer a pinned host dropped (#1265), only where the server names one. */
-function unsignedOf(row: WireAsk): Pick<Ask, "unsignedReaction"> {
-  return row.unsigned_reaction === undefined ? {} : { unsignedReaction: row.unsigned_reaction }
+/** What a row names only sometimes: the unsigned answer a pinned host dropped (#1265) and the foreign block
+ * (ADR-045). */
+function sometimesOf(row: WireAsk): Pick<Ask, "unsignedReaction" | "foreign"> {
+  return {
+    ...(row.unsigned_reaction === undefined ? {} : { unsignedReaction: row.unsigned_reaction }),
+    ...(row.foreign === undefined ? {} : { foreign: row.foreign }),
+  }
 }
 
 function askOf(row: WireAsk): Ask {
@@ -276,7 +282,7 @@ function askOf(row: WireAsk): Ask {
     mayAnswer: row.may_answer,
     agentGone: row.agent_gone,
     threadId: row.thread_id,
-    ...unsignedOf(row),
+    ...sometimesOf(row),
     ...(row.card === undefined ? {} : {
       context: row.card.context,
       recommendation: row.card.recommendation,
@@ -383,8 +389,10 @@ export function httpApi(base: string): ConsoleApi {
       const rows = await json<WireAsk[]>(strip, "/v1/asks")
       return rows.map(askOf)
     },
-    async prompts(): Promise<PermissionPrompt[]> {
-      return (await json<{ prompts: Partial<PermissionPrompt>[] }>(strip, "/v1/prompts")).prompts.map(promptOf)
+    async prompts(): Promise<PromptsAnswer> {
+      const got = await json<{ prompts: Partial<PermissionPrompt>[]; reads?: unknown }>(strip, "/v1/prompts")
+      // a server before 0.133.0 does not say: as before, what is empty is empty
+      return { prompts: got.prompts.map(promptOf), reading: wordOf(got.reads, READINGS) ?? "yes" }
     },
     async answerPrompt(answer: PromptAnswer): Promise<PromptSent> {
       const path = "/v1/prompts/answer"

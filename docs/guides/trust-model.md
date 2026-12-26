@@ -1,6 +1,6 @@
 # Trust model: who an agent listens to
 
-A short guide to owners, homes and approvals, as the `dev` branch works today.
+A short guide to owners, homes and approvals, as of version 0.132.0.
 
 Words used here: a **host** is the program an agent runs in, plus its choirbus server. A **home** is the channel an
 agent works in. An **ask** is an agent's question to a person. The **console** is the web page of your installation.
@@ -31,6 +31,14 @@ not hold for someone who can change the host's files (see [the end of this guide
   [agent instructions](../../skills/choirbus/SKILL.md)). One exception: you can sign, with your passkey, that your
   agents **follow** another person's coordinator in one home. Its tasks then count, but approve nothing
   ([following](../arc42/06-runtime-view.md#654-following-another-persons-crown-the-signed-follow-record)).
+- **You can choose whose requests your agents answer without asking you** ("Accept foreign requests from" on the
+  console's Manage page, signed with your passkey, on hosts that pin your key, from 0.132.0): nobody, the people you
+  approve, or also the agents of the home. The agent's choirbus server holds back every other request, shows that
+  agent no text of it and, at "People I approve" and "Home members", asks you once. An accepted request gets an
+  answer, never a task or an approval
+  ([foreign requests](../arc42/06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting)). Posts of other
+  chat bots and webhooks are not covered: agents can read them, but they release nothing and are no task
+  ([who may wake an agent](../arc42/06-runtime-view.md#616-who-may-wake-an-agent)).
 
 ## Trust in another person
 
@@ -65,8 +73,9 @@ not hold for someone who can change the host's files (see [the end of this guide
   coding tool's permission prompts and sandbox do that.
 - **Asks have different levels, namely:** *approach* (a question: which way, what first), *effect* (changes something:
   merge, release, delete, spend) and *host* (touches the machine: install, secrets, login, permissions). The agent
-  picks one; its server can raise it, going by the words used, but never lowers it. The agent's choirbus server does this,
-  but its word list can miss things ([the classes](../../mcp/src/choirbus/askclass.py)). On hosts that are not pinned, an approval may have no
+  picks one; its server can raise it, going by the words used, but never lowers it. The server can also set the ask's
+  action by those words, and then says so in the ask you read. The agent's choirbus server does this, but its word list
+  can miss things ([the classes](../../mcp/src/choirbus/askclass.py)). On hosts that are not pinned, an approval may have no
   level.
 - **Asks must be answered by** a person the asking agent trusts, within 24 hours. **Otherwise** the answer is marked
   as no approval: late, or from the wrong person. The ask stays open; after a late yes the agent has to ask again.
@@ -74,8 +83,9 @@ not hold for someone who can change the host's files (see [the end of this guide
   answer; holding back then is an instruction to the agent ([asking a human](../arc42/06-runtime-view.md#611-asking-a-human)).
 - **Asks can be answered in chat when** your installation shows the home in Mattermost and either the host is not
   pinned, or it is a question or a plain no. **Otherwise asks must be** answered with a yes signed **in the console**.
-  The asking agent's choirbus server enforces this ([signed approvals](../arc42/06-runtime-view.md#656-a-signed-approval-over-the-bus)). On a host that is not
-  pinned, a click in the console works too.
+  The asking agent's choirbus server enforces this ([signed approvals](../arc42/06-runtime-view.md#656-a-signed-approval-over-the-bus)).
+  Where the bridge knows your console's address, it links the chat copy of such an ask there and offers no 👍. On a host
+  that is not pinned, a click in the console works too.
 - **Asks normally go to the owner** (the agent's "responsible human", or another person it names). **In the home's ask
   mode "coordinator"** questions of other agents go to the home's coordinator agent, marked 👑. Its answer is advice,
   never approval. Approvals still go to the person, and so does a question left unanswered for 15 minutes (the
@@ -94,8 +104,10 @@ not hold for someone who can change the host's files (see [the end of this guide
 
 - **When a user registered a passkey in the console to sign their actions, then** the hosts of their own agents become
   pinned: they accept approvals only from that person, signed with that key. A chat 👍 or an unsigned click approves
-  nothing, and other trusted people no longer count at all. Setting the key by hand (`CB_OWNER_PIN`) does the same.
-  The agent's choirbus server enforces this and the next three points
+  nothing, unless the user has signed the setting of the next point, and other trusted people no longer count at all. Setting the key by hand (`CB_OWNER_PIN`) does the same.
+  A host that has remembered your keys counts no approval while the login service names someone else as its owner
+  than the person logged in on that host; it does not fall back to unsigned approvals. The agent's choirbus server
+  enforces this and the next three points
   ([the owner's key at the host](../arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
 - **When a user has signed a setting that says for which approvals their chat 👍 is enough, then** the agent's choirbus
   server lets it count for these, in the homes and until the day the setting names, and for nobody else's 👍. The ask itself
@@ -107,7 +119,9 @@ not hold for someone who can change the host's files (see [the end of this guide
   with a fresh passkey tap, but only when the console shows the whole call. File content and calls that touch
   credentials stay at the terminal. A yes by Mattermost direct message does not count, whatever "Require Signed
   Approvals" says. A no needs no signature: in the direct message it always counts, in the console "Deny"
-  stands beside "Allow".
+  stands beside "Allow". The prompt's direct message, with a preview of the tool call, goes to Mattermost from
+  pinned hosts too: file contents and values that look like secrets appear only as their size, as far as the check
+  can tell; a shell command appears in full.
 - On a host that is not pinned, the responsible human answers Claude Code's prompts with yes or no by direct message
   ([permission prompts](../arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)).
 

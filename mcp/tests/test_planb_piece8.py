@@ -27,6 +27,7 @@ from choirbus.model import FileInfo, Post
 from choirbus.nats_port import NatsPort, NatsPortRefusal
 from choirbus.natsbus import NatsBus, NatsSettings, PersonEvent, PersonMessage
 from choirbus.requests import HISTORY_SEC, RequestError, request
+from test_natsbus import server_has_subs
 
 PART = natsfiles.PART_MAX
 FILE_ID = "f" * 26
@@ -509,7 +510,7 @@ async def test_upload_and_fetch_over_a_real_nats(rig: Any,
                                 json.dumps(second).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=bridge)
-    await rig.admin.flush()  # the server holds it before another connection sends
+    await server_has_subs(rig.admin)
     try:
         info = await natsfiles.upload(bus, "home", "chart.png", data)
         assert info.id == FILE_ID and info.size == len(data)

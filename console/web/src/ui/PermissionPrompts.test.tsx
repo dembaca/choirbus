@@ -322,9 +322,9 @@ describe("RT-6.43 the console's route", () => {
 
   it("the mock serves the prompts and ends the one it was answered", async () => {
     const api = mockApi()
-    expect((await api.prompts()).map((p) => p.state)).toEqual(["open", "open", "open", "closed"])
+    expect((await api.prompts()).prompts.map((p) => p.state)).toEqual(["open", "open", "open", "closed"])
     await api.answerPrompt({ agent: "x", request: "abcde", behavior: "deny", promptRef: "0".repeat(64) })
-    expect((await api.prompts())[0]).toMatchObject({ state: "closed", outcome: "denied", call: null })
+    expect((await api.prompts()).prompts[0]).toMatchObject({ state: "closed", outcome: "denied", call: null })
   })
 })
 

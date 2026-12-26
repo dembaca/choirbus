@@ -58,6 +58,13 @@ spec:
     - from: {{- toYaml .from | nindent 8 }}
       ports: [{port: 8080, protocol: TCP}]
     {{- end }}{{ end }}
+    {{- if .Values.nats.exporter.enabled }}
+    # The metrics page has no token: only networkPolicy.nats.metricsFrom (ADR-044).
+    - from:
+        {{- if not $np.nats.metricsFrom }}{{ fail "networkPolicy.nats.metricsFrom: the peers (your Prometheus) that may scrape the NATS exporter on 7777" }}{{ end }}
+        {{- toYaml $np.nats.metricsFrom | nindent 8 }}
+      ports: [{port: 7777, protocol: TCP}]
+    {{- end }}
   egress: {{- include "choirbus.np.dns" $dns | nindent 4 }}
 {{- end }}
 
@@ -66,6 +73,13 @@ spec:
 ---
 {{ include "choirbus.np.head" $c }}
   ingress:
+    {{- if .Values.auth.metrics.enabled }}
+    # The metrics page has no token: only networkPolicy.auth.metricsFrom (ADR-044).
+    - from:
+        {{- if not $np.auth.metricsFrom }}{{ fail "networkPolicy.auth.metricsFrom: the peers (your Prometheus) that may scrape the login service on 8081" }}{{ end }}
+        {{- toYaml $np.auth.metricsFrom | nindent 8 }}
+      ports: [{port: 8081, protocol: TCP}]
+    {{- end }}
     {{- if .Values.auth.admin.enabled }}
     # The directory's admin API: the VPN's addresses (`networkPolicy.adminFrom`, required) and the console.
     - from:
@@ -75,7 +89,7 @@ spec:
         - podSelector: {matchLabels: {app.kubernetes.io/name: choirbus-console, app.kubernetes.io/instance: {{ .Release.Name | quote }}}}
         {{- end }}
       ports: [{port: {{ int .Values.auth.admin.port }}, protocol: TCP}]
-    {{- else }}
+    {{- else if not .Values.auth.metrics.enabled }}
     []
     {{- end }}
   egress:
@@ -97,6 +111,13 @@ spec:
     # /register/v1/ comes through the console's route: only the Ingress controller.
     - from: {{- toYaml $np.ingressController.from | nindent 8 }}
       ports: [{port: 8095, protocol: TCP}]
+    {{- if .Values.bridge.metrics.enabled }}
+    # The metrics page has no token: only networkPolicy.bridge.metricsFrom (ADR-044).
+    - from:
+        {{- if not $np.bridge.metricsFrom }}{{ fail "networkPolicy.bridge.metricsFrom: the peers (your Prometheus) that may scrape the bridge on 8096" }}{{ end }}
+        {{- toYaml $np.bridge.metricsFrom | nindent 8 }}
+      ports: [{port: 8096, protocol: TCP}]
+    {{- end }}
   egress:
     {{- include "choirbus.np.dns" $dns | nindent 4 }}
     {{- if .Values.nats.bundled }}

@@ -21,7 +21,7 @@ from typing import Any
 PATH = "/v1/trust/send"
 ENVELOPE_MAX = 8192          # bytes: the person's payload limit and the stream's max_msg_size
 REQUEST_MAX = 2 * ENVELOPE_MAX + 512   # the JSON around the envelope: every quote or newline in it is two bytes
-PER_MINUTE = 12              # sends per person in RATE_WINDOW_SEC
+PER_MINUTE = 60              # sends per person in RATE_WINDOW_SEC: one per home and signed setting (#1602)
 RATE_WINDOW_SEC = 60.0
 PEOPLE_MAX = 1024            # people whose times are kept (a flood clears, never grows)
 # A home's name as the NATS posts have it (mcp ids.NATS_POST)

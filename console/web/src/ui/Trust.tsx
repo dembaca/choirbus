@@ -1,8 +1,11 @@
 import { type AgentCard, type ConsoleApi, type HomesAnswer, type KeysView, type Operator } from "../api/types"
 import { approvalHomes } from "./approvalsSign"
+import { useReading } from "./BusReading"
 import { SignedApprovals } from "./SignedApprovals"
-import type { Approvals } from "./useApprovals"
-import { useNow } from "./TrustParts"
+import type { Foreign } from "./useForeign"
+import type { SettingsSigning } from "./useSettingsSigning"
+import type { Approvals, Note } from "./useApprovals"
+import { freshLogin, isNote, loginOld } from "./freshLogin"
 import { YourKeys } from "./YourKeys"
 export { failureText } from "./TrustParts"
 import "./Homes.css"
@@ -28,22 +31,33 @@ export function keysHomes(cards: AgentCard[] | undefined, homes: string[], perso
 /** Stops nobody from adding a key or signing, so it is a tooltip on "Your Passkeys". */
 const UNREAD_TIP = `No agent of yours runs ${KEYS_FROM} or later yet`
 
+/** Whether an operator is told that no agent of theirs reads the key list yet: not while the bus is not read
+ * (RT-6.43 step 15), for then nobody knows. */
+function useNoneReads(cards: AgentCard[] | undefined, homes: string[], me: Operator): boolean {
+  const known = useReading() === "yes" && me.operator !== false
+  return known && keysHomes(cards, homes, me.username).length === 0
+}
+
 /** A person's own keys (ADR-024 as amended by ADR-038, RT-6.55): "Your Passkeys", the login service's key list that
  * the hosts of the person's agents read. Shown to everyone with a home and a known anchor; an operator, who sees
- * the agent cards, is told in a tooltip when no agent of theirs runs a release that reads the list yet. */
-export function TrustPanel({ api, me, cards, homes, onKeys }: {
+ * the agent cards, is told in a tooltip when no agent of theirs runs a release that reads the list yet
+ * (`useNoneReads`). */
+export function TrustPanel({ api, me, cards, homes, onKeys, onMe }: {
   api: ConsoleApi; me: Operator; cards?: AgentCard[]; homes: string[]
   /** The key list as this panel read or changed it: what the box above signs with. */
   onKeys?: (view: KeysView) => void
+  /** `/v1/me` as it answered after a fresh login in the pop-up. */
+  onMe?: (me: Operator) => void
 }) {
-  const now = useNow()
-  const stale = me.loginFreshUntil !== undefined && now >= me.loginFreshUntil
+  // adding or removing a key needs a login of at most 10 minutes: an older one gets a fresh one first (#1594)
+  const fresh = (force: boolean): Promise<Note | null> | null => !force && !loginOld(me) ? null
+    : freshLogin(api, me, onMe, { force }).then((r) => (isNote(r) ? r : null))
   const anchor = me.anchor ?? ""
-  const unread = me.operator !== false && keysHomes(cards, homes, me.username).length === 0
+  const unread = useNoneReads(cards, homes, me)
   return (
     <>
       {anchor === "" && <p className="homes-note">Your login's anchor is not known yet: your keys wait for it.</p>}
-      {anchor !== "" && <YourKeys api={api} anchor={anchor} loginStale={stale} {...(unread ? { tip: UNREAD_TIP } : {})} {...(onKeys ? { onView: onKeys } : {})} {...(me.freshLogin ? { freshLogin: me.freshLogin } : {})} />}
+      {anchor !== "" && <YourKeys api={api} anchor={anchor} fresh={fresh} {...(unread ? { tip: UNREAD_TIP } : {})} {...(onKeys ? { onView: onKeys } : {})} />}
     </>
   )
 }
@@ -56,9 +70,10 @@ export function trustHomeNames(data: HomesAnswer): string[] {
 
 /** The "Default Settings" box with "Your Passkeys" in it, in the Yours view (the canvas): for a person who owns a
  * home or belongs to one (their agents may run in either), also outside the operators group. */
-export function TrustSection({ a, api, me, cards, data, inRow }: {
-  a: Approvals; api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer | null; inRow?: boolean
+export function TrustSection({ a, f, s, api, me, cards, data, inRow, notesInRow, onMe }: {
+  a: Approvals; f: Foreign; s: SettingsSigning; api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer | null; inRow?: boolean
+  notesInRow?: boolean; onMe?: (me: Operator) => void
 }) {
   if (data === null) return null
-  return <SignedApprovals a={a} api={api} me={me} cards={cards} data={data} inRow={inRow} />
+  return <SignedApprovals a={a} f={f} s={s} api={api} me={me} cards={cards} data={data} inRow={inRow} notesInRow={notesInRow} onMe={onMe} />
 }

@@ -68,6 +68,9 @@ type KeysRecord struct {
 type KeyLister interface {
 	PersonKeys(ctx context.Context, sub string) (directory.PersonKeys, uint64, bool, error)
 	PersonKeyOwners(ctx context.Context) ([]string, error)
+	// KeyListKept says whether a list is kept for the identity with that Sub and Anchor, also one
+	// without keys; false only when none ever was, every doubt an error.
+	KeyListKept(ctx context.Context, who directory.Identity) (bool, error)
 }
 
 // errKeysText refuses a text a host's strict reader would refuse (RT-6.52 step 2: a control,

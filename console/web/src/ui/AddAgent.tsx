@@ -9,9 +9,8 @@ export const ENV_TEXT = "Run it in the terminal you start the agent from, or put
   + "(this project only) or ~/.zshrc (every project of yours on this machine). Not a secret: it names this "
   + "console, the home and you, and grants nothing."
 export const CHECK_TEXT = "To have it checked, set the two commented lines too: the fingerprint from your operator "
-  + "(never from this page), your pin from the page \"Your Passkeys\" (the cbpin1-… line). They protect only where "
-  + "the agent cannot change them: not in the project's .envrc or .claude/settings.json, and without a sandbox "
-  + "not in ~/.zshrc either; under corral, in its global configuration's fixed environment."
+  + "(never from this page), your pin from \"Your Passkeys\". Where the agent cannot change them: Claude Code in "
+  + "managed settings, others in corral's fixed environment."
 
 export const BOTH_TEXT = "Set both: here the login's link and code reach you through the model, so the URL's ?owner= "
   + "alone does not count, and without CB_RESPONSIBLE_HUMAN the session stays off the bus."
@@ -227,7 +226,7 @@ export function TabBody({ tab, me, entry }: { tab: TabId; me: Operator; entry: J
         <Copyable label="Copy the join" text={joinBlock(tab, entry, me.username)} />
         {noUiNote(tab, me.username)}
         {note(ENV_TEXT)}
-        {note(CHECK_TEXT)}
+        {note(<>{CHECK_TEXT} <a href={`${DOCS_JOIN}#checked-values`} target="_blank" rel="noreferrer">Checked values</a></>)}
       </Step>
       <Step n={3} title={`Start ${cmd} in the project and type ${join}`}>
         <Copyable label={`Copy ${cmd}`} text={cmd} />

@@ -45,7 +45,7 @@ func TestPlainHTTPToRemoteHostRefused(t *testing.T) {
 		t.Fatal("New: http to chat.example accepted")
 	}
 	m := &Adapter{Cfg: cfg, Client: &http.Client{Transport: failTransport{t}}, Log: quiet()}
-	_, err2 := m.AgentForCredential(context.Background(), adminToken)
+	_, err2 := m.Account(context.Background(), adminToken)
 	if err2 == nil {
 		t.Fatal("do: http to chat.example accepted")
 	}
@@ -74,7 +74,7 @@ func TestPlainHTTPToLoopbackAllowed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if _, err := m.AgentForCredential(context.Background(), adminToken); err != nil {
+	if _, err := m.Account(context.Background(), adminToken); err != nil {
 		t.Fatalf("call: %v", err)
 	}
 	if hits.Load() != 1 {
@@ -104,7 +104,7 @@ func TestPlainHTTPAllowedWithFlag(t *testing.T) {
 		t.Fatalf("New with AllowHTTP: %v", err)
 	}
 	m.Client = &http.Client{Transport: rewrite{to}}
-	if _, err := m.AgentForCredential(context.Background(), adminToken); err != nil {
+	if _, err := m.Account(context.Background(), adminToken); err != nil {
 		t.Fatalf("call: %v", err)
 	}
 	if hits.Load() != 1 {
@@ -130,7 +130,7 @@ func TestRedirectNotFollowed(t *testing.T) {
 	}))
 	t.Cleanup(first.Close)
 	m := &Adapter{Cfg: Config{URL: first.URL, Token: adminToken}, Client: first.Client(), Log: quiet()}
-	_, err := m.AgentForCredential(context.Background(), adminToken)
+	_, err := m.Account(context.Background(), adminToken)
 	var he *httpError
 	if !errors.As(err, &he) || he.status != http.StatusFound {
 		t.Fatalf("err: got %v, want the 302 as an error", err)

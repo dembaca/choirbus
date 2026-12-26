@@ -13,7 +13,7 @@ import type {
   AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, KeysView, HomesAnswer, JoinPending, MyAgent, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
   GroupsAnswer, NoticeSeen, NoticesSeenAll, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
-  AnswerChoice, AnswerSent,
+  AnswerChoice, AnswerSent, PromptsAnswer,
 } from "./types"
 import { mockGoals } from "./mockGoals"
 
@@ -703,12 +703,13 @@ export function mockApi(): ConsoleApi {
         ...(answeredHere.has(a.id) ? { end: "answered", chosen: answeredHere.get(a.id) ?? null,
                                         consoleAnswer: false } : {}) }))
     },
-    async prompts(): Promise<PermissionPrompt[]> {
-      return mockPrompts(Math.floor(now() / 1000)).map((p) => {
+    async prompts(): Promise<PromptsAnswer> {
+      const prompts = mockPrompts(Math.floor(now() / 1000)).map((p): PermissionPrompt => {
         const end = endedHere.get(p.id)
         return end === undefined ? p
           : { ...p, state: "closed", tool: null, allow: null, salt: null, call: null, description: null, text: "", answerable: false, outcome: end }
       })
+      return { prompts, reading: "yes" }
     },
     async answerPrompt(answer: PromptAnswer): Promise<PromptSent> {
       promptBody(answer)   // as the real client: an allow without a proof is refused

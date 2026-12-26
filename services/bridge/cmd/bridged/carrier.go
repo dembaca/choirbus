@@ -53,6 +53,24 @@ type carried struct {
 	done   chan struct{}
 	mu     sync.Mutex
 	stuck  bool // what this home last told the health counter
+	reader *reader.Reader
+}
+
+// oldestUndelivered is the oldest waiting post's start across the carried homes;
+// a home no longer carried takes its own with it.
+func (c *carrier) oldestUndelivered() (oldest time.Time, waiting bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, h := range c.running {
+		at, ok := h.reader.Undelivered()
+		if !ok {
+			continue
+		}
+		if !waiting || at.Before(oldest) {
+			oldest, waiting = at, true
+		}
+	}
+	return oldest, waiting
 }
 
 // stuckOn reports a transition only, and once the home stops it reports
@@ -124,6 +142,7 @@ func (c *carrier) start(ctx context.Context, nc *nats.Conn, home string) *carrie
 	hctx, cancel := context.WithCancel(ctx)
 	h := &carried{cancel: cancel, done: make(chan struct{})}
 	r, fc := c.pipeline(home)
+	h.reader = r
 	r.Stuck = func(on bool) { h.stuckOn(c.stuck, on) }
 	var wg sync.WaitGroup
 	wg.Add(2)

@@ -30,7 +30,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from . import a2a, channel, identity, lease, owners, session_file, tasks
 from .model import Mark, Post
@@ -83,6 +83,7 @@ async def author_classes(client: ChatPort, posts: Sequence[Post], *,
     posts read from history (#438): each such post is judged on its own, by the record
     that covered its time, so one post's time never judges another post of the same
     author; a post without a time (a live post) by the live rule."""
+    await owners.settle_posts(client, posts)  # #1420: before anything is read
     trusted = await client.trusted_humans()
     agents = await client.agents({p.user_id for p in posts} - {""})
     live = await owners.foreign(client, agents)
@@ -359,6 +360,17 @@ def wake_reason(kind: str, post: Post, in_my_thread: bool) -> str:
     if in_my_thread:
         return "thread"
     return "broadcast" if post.to == a2a.ALL or channel.broadcast(post.message) else ""
+
+
+def digest_only(uid: str, event: Any) -> bool:
+    """Whether the push leaves an inbox event's post that addresses nobody here to the digest, as things stand now:
+    not where this session is woken for a plain post of the home (lease.plain_wake: the crown's holder and awaited
+    taker, the author's circle), which one in a guest channel or the lobby is not."""
+    if not event.unaddressed:
+        return False
+    if event.guest or event.lobby:
+        return True
+    return not lease.plain_wake(uid, event.post.user_id)
 
 
 async def author_name(client: ChatPort, post: Post) -> str:
