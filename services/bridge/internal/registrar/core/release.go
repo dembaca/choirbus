@@ -100,19 +100,6 @@ func VerifyRelease(token string, pub ed25519.PublicKey, now time.Time) (ReleaseC
 	return c, nil
 }
 
-// ReleaseRecord returns the signed release record, signed now. ErrNoRelease
-// when the operator set none, or without an attestation key.
-func (s *Service) ReleaseRecord() (string, error) {
-	if s.Release == nil || s.Attestor == nil {
-		return "", ErrNoRelease
-	}
-	return s.Attestor.SignRelease(ReleaseClaims{
-		Signers: slices.Clone(s.Release.Signers),
-		Version: s.Release.Version,
-		SetAtMs: s.Release.SetAt.UnixMilli(),
-	}, s.now())
-}
-
 // MaxReleaseSigners is the most release signers a registrar publishes.
 const MaxReleaseSigners = 16
 

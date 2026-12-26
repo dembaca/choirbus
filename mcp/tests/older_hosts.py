@@ -44,8 +44,8 @@ FETCH = ("git fetch origin tag v0.108.0 tag v0.109.0 tag v0.111.0 tag v0.112.0 t
 
 def tag_pkg(tag: str) -> str:
     """The package's directory at `tag`: `choirbus` since the rename (0.111.0), before it the
-    old name."""
-    if tag in RENAMED_HOSTS:
+    old name. A commit is named by its hash, all of them after the rename."""
+    if tag in RENAMED_HOSTS or not tag.startswith("v"):
         return PKG
     parts = tag.lstrip("v").split(".")
     return PKG if len(parts) == 3 and all(p.isdigit() for p in parts) and tuple(map(int, parts)) >= (0, 111, 0) else TAG_PKG

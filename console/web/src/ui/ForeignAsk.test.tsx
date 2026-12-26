@@ -10,6 +10,7 @@ import { requester } from "../trust/foreign"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { b64u, parse, unb64u, loads, type Bytes } from "../trust/signedobj"
 import { softPasskey } from "../trust/softPasskey"
+import { UNSIGNED } from "../trust/unsigned"
 import { Asks } from "./Asks"
 import { deliverRecord, foreignTitle, prepare, preview, revealed, signRecord, WHY, type ForeignData, type Plan } from "./ForeignAsk"
 import { MarkedPeople } from "./ForeignRequests"
@@ -108,6 +109,53 @@ describe("RT-6.63 what Yes, and here would sign", () => {
     saveForeign("alex", saved({ iat: NOW + 5 }))
     expect(await why(info())).toBe(WHY.newer)
   })
+  describe("on a setting that went out without a signature (RT-6.64)", () => {
+    const people = [{ home: "data-lab", level: "approved", people: ["erin.x"] }, { home: "other", level: "nobody", people: [] }]
+    /** The setting as the page sent it before the first passkey, and the card that carries it. */
+    async function bare(over: Partial<SavedForeign> = {}) {
+      const raw = await foreignRequestsEnvelope({
+        signer: "alex", signerKey: UNSIGNED, rp: "", now: NOW, until: NOW + 30 * 86400, default: "members", homes: people })
+      const last = saved({ default: "members", homes: people as SavedForeign["homes"], own: ["other"],
+        envelope: new TextDecoder().decode(raw), unsigned: true, ...over })
+      return { card: info({ record: b64u(raw) }), last }
+    }
+
+    it("stays unavailable before the first passkey, as without one today", async () => {
+      const { card, last } = await bare()
+      saveForeign("alex", last)
+      expect(await prepare(card, alex(), { homes, keys: { ...keys, keys: [] } }, NOW)).toBe(WHY.passkey)
+    })
+
+    it("signs the whole setting and the new person once there is a passkey", async () => {
+      const { card, last } = await bare()
+      saveForeign("alex", last)
+      const plan = await prepare(card, alex(), data(), NOW) as Plan
+      expect(plan.lines.map((l) => [l.home, l.members, l.people.map((p) => p.mark + p.who)])).toEqual([
+        ["~web-shop", "", ["+mira"]], ["~data-lab", null, ["erin"]], ["Other homes", "", []]])
+      const got = signRecord(plan, alex(), NOW * 1000)
+      if (!("record" in got)) throw new Error(got.text)
+      const next = await got.record
+      const env = loads(new TextEncoder().encode(next.envelope)) as { object: string; proofs: object }
+      expect(Object.keys(env.proofs)).toEqual(["assertion"])
+      expect(parse(unb64u(env.object))[1]).toMatchObject({ iat: NOW + 1, default: "members", signer_key: keys.keys[0].credential_id,
+        homes: [...people, { home: "web-shop", level: "members", people: ["mira"] }] })
+      expect([next.unsigned, next.own]).toEqual([undefined, ["other"]])
+    })
+
+    it("signs none that this browser did not send, and says what is missing", async () => {
+      const { card, last } = await bare()
+      expect(await prepare(card, alex(), data(), NOW)).toBe(WHY.unsigned)
+      saveForeign("alex", { ...last, envelope: last.envelope.replace("proofs", "proof5") })
+      expect(await prepare(card, alex(), data(), NOW)).toBe(WHY.unsigned)
+    })
+
+    it("says that a newer one is signed where the card still carries the unsigned one", async () => {
+      const { card, last } = await bare({ iat: NOW + 1, unsigned: undefined })
+      saveForeign("alex", last)
+      expect(await prepare(card, alex(), data(), NOW)).toBe(WHY.newer)
+    })
+  })
+
   it("shows a person without a name here by their anchor", () => {
     const old = { default: "approved", homes: [{ home: "web-shop", level: "approved", people: ["zoe"] }] }
     const next = { default: "approved", homes: [{ home: "web-shop", level: "approved", people: ["zoe", "mira"] }] }

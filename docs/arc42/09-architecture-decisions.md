@@ -108,7 +108,8 @@ an agent route; nothing says whether a routed request carries authority.
   approve (RT-6.8, RT-6.11, RT-6.13).
 - **Activation, not a switch:** the owner split is active only while my
   session has trusted humans or its trust is closed (no fresh attestation of
-  its own, RT-6.41 step 6). Otherwise every bus agent is a peer. In doubt an
+  its own, RT-6.41 step 6, or a host that pins its owner's keys and counts none
+  now, RT-6.55 step 10). Otherwise every bus agent is a peer. In doubt an
   agent is foreign (ADR-016): an owner that cannot be read now holds as last
   read for `OWNER_GRACE_SEC` (300 s), after that the author is foreign, and my
   own owner unreadable keeps the split on (RT-6.16). Before 0.118.0 the split
@@ -5429,8 +5430,8 @@ the host tells them apart.
 - **The open asks in the presence** (point 11) are at most 16, the newest, by the same judgement as the level beside them; when the
   presence gets too long they go first. A malformed list costs only itself on the way to the page, never the level or the number.
 
-**Amendment 2026-12-24 (accepted for 0.133.0, the login service's part built; [#1494](https://github.com/dembaca/choirbus/issues/1494)): without a passkey, a person's own settings count unsigned.**
-Status: Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866), for 0.133.0; built so far: `owner_key_list` in the attestation (point 2). Decided by the owner on the way: "without a passkey"
+**Amendment 2026-12-24 (accepted for 0.133.0, built; [#1494](https://github.com/dembaca/choirbus/issues/1494)): without a passkey, a person's own settings count unsigned.**
+Status: Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866), for 0.133.0; built: `owner_key_list` in the attestation, the host (points 2 to 5) and the console (points 3 and 4). Decided by the owner on the way: "without a passkey"
 means that no key of the person was ever pinned at their hosts, so removing a passkey switches no signature off (2026-12-23);
 unsigned, only a person's settings for their own agents count, "Accept foreign requests from" (ADR-045) among them, each person
 deciding for themselves (2026-12-24). Decided with the acceptance: following ("Accept tasks from") counts unsigned
@@ -5469,17 +5470,29 @@ chat account already has on that host.
    memory always wins over a `"never"`, which outlives a first key by at most 15 minutes, the attestation's life. Only a login
    service that hides the record and says `"never"` makes a host think "never pinned", and that host is on names then in any
    case. In doubt (no fresh attestation, a carrier not read, a lock, an unreadable store) no unsigned record counts.
+   It is asked at every use, never when a record arrives, and no answer is kept.
+   One place decides it, `ownerkeys.standing`: `never`, `unsure` or `once`
+   ([RT-6.55](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record) step 7b). An empty record leaves no memory,
+   and a fixed pin or an old `trust.json` may be gone later, so the host keeps a note of its own that it saw one of them for its own login:
+   a restart does not forget it, and the login service's word alone never opens such a host.
 3. **The path.** The same kinds on the same subject, `<trust>.<home>.<anchor>`, in an envelope with empty `proofs`; the Manage
    page sends it without the passkey gesture. Who can write it: the person's own console login within 10 minutes of a Keycloak
    sign-in (the send-only credential, [the rights matrix](08-crosscutting-concepts.md#83-nats-resources-and-rights)), and so
    whoever controls that Keycloak account, the console, the login service or the NATS server. The host takes it only when the
    subject's anchor is the record's signer and its own owner's (#1397); the newest by `iat` counts. No new subject or right.
+   The object says that it is unsigned: its `signer_key` is the empty text, and only together with empty `proofs`. The host keeps
+   such a record apart from the signed ones, so it can neither suspend nor displace one; a signed record wins whatever its `iat`.
 4. **The first passkey.** The login service writes the key list record at once (RT-6.55 step 4). Each host pins at first use
-   and from then on takes **no unsigned record**, for good, since its memory holds the entry; a new host pins from the record.
-   Until the person signs, the signed defaults hold (follow nobody, "All", "as today"). The page shows the unsigned settings and
+   and from then on takes **no new unsigned record**, for good, since its memory holds the entry; a new host pins from the record.
+   "Accept tasks from" ends with that: the agents follow nobody until the person signs. **"Accept foreign requests from" goes on**
+   (the owner's answer of 2026-12-24) until a signed record comes or its term ends, since falling back to "as today" would let
+   through what the person had closed. For that the host notes, while the answer is `never`, which record it goes by; after the first
+   key only that one holds, and a host without the note takes none. The memory of signed records starts there at the first key's time,
+   not now, so that the first signature counts at once. What stays open: a record taken between adding the passkey and the host
+   reading the key list holds until its term, at most 90 days; every level of it is stricter than no setting. The page shows the unsigned settings and
    offers to sign them all in one step (the owner's decision of 2026-12-24): one gesture per record, since a gesture signs
    exactly one record (its challenge is that record's hash), and the page says "1 of n". Following has one record per
-   home, so n counts each of them and the record of foreign requests (ADR-045 point 2, "two records, two gestures"). The unsigned records stay on the carrier until their 90 days and count nowhere.
+   home, so n counts each of them and the record of foreign requests (ADR-045 point 2, "two records, two gestures"). The unsigned records stay on the carrier until their 90 days; only the noted one counts, at the host that noted it.
 5. **Older hosts** refuse an envelope whose `proofs` are not their kind's (`pinning.parse_envelope`) and keep what holds without
    a record: they follow nobody and keep foreign requests "as today". Stricter, never looser.
 

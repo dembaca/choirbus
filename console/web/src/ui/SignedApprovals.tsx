@@ -6,11 +6,15 @@ import { SignPair } from "./ApprovalsHome"
 import { approvalHomes } from "./approvalsSign"
 import { LEVEL_NAMES } from "./approvalsState"
 import { TrustPanel } from "./Trust"
-import type { Approvals, Note } from "./useApprovals"
+import { NoteLine } from "./TrustParts"
+import type { Approvals } from "./useApprovals"
 import { FOREIGN_LABEL, ForeignDefault, GestureDialog } from "./ForeignRequests"
 import type { Foreign } from "./useForeign"
 import { earliestEnd } from "./foreignState"
 import type { SettingsSigning } from "./useSettingsSigning"
+import { NotSigned } from "./NotSigned"
+import { SignAllDialog } from "./SignAllDialog"
+import type { SignAll } from "./useSignAll"
 
 // The box's title and the selector's label, each here alone.
 export const BOX_TITLE = "Default Settings"
@@ -47,18 +51,41 @@ function Term({ until, now }: { until: number; now: number }) {
   return <span className="term-soon"><ClockIcon />until {shortDay(until)}</span>
 }
 
-function Head({ a, f, s, inRow }: { a: Approvals; f: Foreign; s: SettingsSigning; inRow: boolean }) {
-  const ends = s.pending ? null : earliestEnd(a.held, f.saved, a.now)
+/** How many settings wait for a signature, and the way to sign them; not beside a pick's own "Sign". */
+function Due({ all }: { all: SignAll | undefined }) {
+  if (all === undefined || all.due === 0) return null
+  return (
+    <>
+      <NotSigned mark="due" count={all.due} />
+      <button type="button" className="homes-primary" disabled={all.busy} onClick={all.open}>Sign</button>
+    </>
+  )
+}
+
+/** The head while nothing is picked: when the settings end, "Renew" (not beside "Sign", which does the same) and what
+ * waits for a signature. */
+function Quiet({ a, f, s, all }: { a: Approvals; f: Foreign; s: SettingsSigning; all: SignAll | undefined }) {
+  const ends = earliestEnd(a.held, f.saved, a.now)
   const soon = endsSoon(ends, a.now)
+  const due = (all?.due ?? 0) > 0
+  return (
+    <>
+      {ends !== null && <Term until={ends} now={a.now} />}
+      {s.renewable && !due && (
+        <button type="button" className={`homes-icon approvals-renew${soon ? " approvals-renew--soon" : ""}`} title="Renew" aria-label="Renew" disabled={s.busy} onClick={s.renew}><RenewIcon /></button>
+      )}
+      <Due all={all} />
+    </>
+  )
+}
+
+function Head({ a, f, s, all, inRow }: { a: Approvals; f: Foreign; s: SettingsSigning; all: SignAll | undefined; inRow: boolean }) {
   return (
     <div className="homes-card__head">
       <div className="homes-card__title"><h2>{BOX_TITLE}</h2></div>
       {a.anchor !== "" && (
         <div className="approvals-buttons">
-          {ends !== null && <Term until={ends} now={a.now} />}
-          {s.renewable && (
-            <button type="button" className={`homes-icon approvals-renew${soon ? " approvals-renew--soon" : ""}`} title="Renew" aria-label="Renew" disabled={s.busy} onClick={s.renew}><RenewIcon /></button>
-          )}
+          {!s.pending && <Quiet a={a} f={f} s={s} all={all} />}
           {s.pending && !inRow && <SignPair a={s} />}
         </div>
       )}
@@ -107,17 +134,12 @@ function Missing({ what, homes, busy, again }: { what: string; homes: string[]; 
   )
 }
 
-export function NoteLine({ note }: { note: Note | null }) {
-  if (note === null) return null
-  return <p className="homes-note homes-card__note" role="status">{note.text}{note.login && <> <a href={note.login}>Sign in again</a></>}</p>
-}
-
 /** "Default Settings" on the Manage page (ADR-025's amendment of 2026-12-23, point 11; #1379, RT-6.52 step 1b):
  * the default setting for all homes, signed with a passkey, and the person's passkeys. For a person who owns a
  * home or belongs to one. `inRow`: a home's open forms hold the change's "Sign"; `notesInRow`: what the signing
  * said stands there, beside the "Sign" that was clicked (#1594). `onMe`: `/v1/me` after a fresh login. */
-export function SignedApprovals({ a, f, s, api, me, cards, data, inRow = false, notesInRow = false, onMe }: {
-  a: Approvals; f: Foreign; s: SettingsSigning
+export function SignedApprovals({ a, f, s, all, api, me, cards, data, inRow = false, notesInRow = false, onMe }: {
+  a: Approvals; f: Foreign; s: SettingsSigning; all?: SignAll
   api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer; inRow?: boolean; notesInRow?: boolean
   onMe?: (me: Operator) => void
 }) {
@@ -125,7 +147,7 @@ export function SignedApprovals({ a, f, s, api, me, cards, data, inRow = false, 
   if (homes.length === 0) return null // nothing of theirs to send for
   return (
     <section className="homes-card approvals" aria-label={BOX_TITLE}>
-      <Head a={a} f={f} s={s} inRow={inRow} />
+      <Head a={a} f={f} s={s} all={all} inRow={inRow} />
       {a.anchor !== "" && <Setting a={a} />}
       {a.anchor !== "" && <ForeignDefault f={f} />}
       <Missing what="Not updated" homes={a.missing} busy={a.busy} again={a.again} />
@@ -137,6 +159,7 @@ export function SignedApprovals({ a, f, s, api, me, cards, data, inRow = false, 
       {a.asking && <OffDialog onCancel={a.cancelOff} onConfirm={a.confirmOff} />}
       {s.asksOff && <OffDialog onCancel={s.cancel} onConfirm={s.confirmOff} />}
       <GestureDialog f={f} s={s} data={data} />
+      {all && <SignAllDialog run={all.run} act={all.act} busy={all.busy} note={all.note} />}
     </section>
   )
 }
