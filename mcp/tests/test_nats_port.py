@@ -114,6 +114,9 @@ class FakeNats:
         self.cards: dict[str, natsbus.PresenceCard] = {}
         self.goals: dict[str, dict[str, Any]] = {}
 
+    def synced_for(self) -> float | None:
+        return 3600.0 if self.synced else None  # long past the grace a sender wait holds (#1420)
+
     def channel_ids(self) -> dict[str, str] | None:
         return dict(self.chan_ids) if self.chan_ids is not None else None
 
