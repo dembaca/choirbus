@@ -10,7 +10,7 @@ import pytest
 from test_foreign_unattested import STRANGER, Process, asked, start  # noqa: F401 — fixtures
 from test_natsbus import until
 
-from choirbus import nats_port, natsbus
+from choirbus import nats_port
 
 UNREAD = "agent-" + "z" * 26  # no record of it is ever read; STRANGER's are
 WAIT = 1.0
