@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import secrets
 import time
@@ -52,6 +53,7 @@ log = logging.getLogger(__name__)
 
 WINDOW_SEC = 24 * 3600   # an ask older than this is answered too late (asks.APPROVAL_SEC)
 CRASH_SEC = 3600.0       # after a crash the consumer would still run so long (RT-6.35 step 7)
+CLOCK_BACK_SEC = 60.0    # a crash whose last sign of life lies up to this far ahead is fresh still: a clock set back
 SETTLE_SEC = 30.0        # the backlog is whole within this, or its answers lapse (10 s of it the pause)
 SKEW_SEC = 5.0           # stored up to this long before the login is new still: a local clock ahead delivers
 DONE_CAP = 256           # the events past the durable position the file names as handled; past it the position moves
@@ -82,8 +84,9 @@ class Marks:
     stamp: dict[str, float] = field(default_factory=dict)
 
     def fresh_crash(self, now: float) -> bool:
-        """A crash whose consumer would still run today: what came past `seq` counts as today."""
-        return not self.clean and 0 < now - self.at < CRASH_SEC
+        """A crash whose consumer would still run today: what came past `seq` counts as today. A last sign of life
+        up to CLOCK_BACK_SEC ahead of `now` counts too (a clock set back a little since)."""
+        return not self.clean and -CLOCK_BACK_SEC <= now - self.at < CRASH_SEC
 
 
 def marks_path(key: str) -> Path:
@@ -114,9 +117,10 @@ def _today_of(raw: dict[str, Any], seq: dict[str, int]) -> dict[str, int]:
 
 def save_marks(path: Path, marks: Marks) -> None:
     """Written whole (a temporary file renamed); a failure is logged, the bus goes on. `carried` for a host of
-    before `today`: the positions past which nothing counts as today."""
+    before `today`: the positions past which nothing counts as today. `at` in whole ms, rounded down, so it never
+    lies ahead of the time it stands for."""
     carried = sorted(ch for ch, s in marks.seq.items() if marks.today.get(ch, NEVER) > s + 1)
-    body = json.dumps({"seq": marks.seq, "at": round(marks.at, 3), "clean": marks.clean, "carried": carried,
+    body = json.dumps({"seq": marks.seq, "at": math.floor(marks.at * 1000) / 1000, "clean": marks.clean, "carried": carried,
                        "today": marks.today, "done": marks.done, "stamp": marks.stamp})
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
