@@ -113,6 +113,68 @@ async def test_a_close_that_fails_keeps_no_session_on_the_bus(
     assert stopped == [server._client] and server._inbox is None and lease.has_left()
 
 
+async def test_a_cancelled_leave_runs_to_its_end_and_a_join_waits_for_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.59 step 2 (#1678): `session_end` cancelled while the bus stops, here twice, ends at once, but the stop
+    goes on to its end; a join meanwhile waits for it and then starts the bus again."""
+    stopping, go_on = asyncio.Event(), asyncio.Event()
+    stopped: list[object] = []
+    started: list[int] = []
+
+    async def stop(client: object) -> None:
+        stopping.set()
+        await go_on.wait()
+        stopped.append(client)
+
+    async def start() -> None:
+        started.append(1)
+
+    monkeypatch.setattr(server, "_client", FakeBus(FakeRegistrar()))
+    monkeypatch.setattr(server, "_nats_task", None)
+    monkeypatch.setattr(server, "_nats_start", start)
+    _stopping(monkeypatch, stop)
+    leaving = asyncio.create_task(server.session_end())
+    await asyncio.wait_for(stopping.wait(), 1)
+    leaving.cancel()
+    await asyncio.sleep(0)
+    leaving.cancel()
+    await asyncio.gather(leaving, return_exceptions=True)
+    assert leaving.cancelled() and stopped == [] and lease.has_left()
+    joining = asyncio.create_task(server.rejoin())
+    await asyncio.sleep(0.05)
+    assert not joining.done() and started == []
+    go_on.set()
+    assert await asyncio.wait_for(joining, 1) is True
+    await asyncio.sleep(0)
+    assert stopped == [server._client] and started == [1] and not lease.has_left() and not server._leaves
+
+
+async def test_a_leave_that_fails_after_its_caller_is_gone_is_logged_by_its_type(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """RT-6.59 step 2 (#1678): a leave whose caller was cancelled and that then raises is logged by the error's
+    type, not left to asyncio's 'exception was never retrieved'."""
+    closing, go_on = asyncio.Event(), asyncio.Event()
+
+    async def close_inbox() -> None:
+        closing.set()
+        await go_on.wait()
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr(server, "_close_inbox", close_inbox)
+    caplog.set_level("INFO", logger=server.log.name)
+    leaving = asyncio.create_task(server.session_end())
+    await asyncio.wait_for(closing.wait(), 1)
+    leaving.cancel()
+    await asyncio.gather(leaving, return_exceptions=True)
+    go_on.set()
+    for _ in range(20):
+        if not server._leaves:
+            break
+        await asyncio.sleep(0.01)
+    assert not server._leaves
+    assert "leave: the leave failed: RuntimeError" in caplog.text and "secret detail" not in caplog.text
+    lease.set_left(False)
+
+
 async def test_join_after_a_leave_starts_the_bus_again(monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.59 step 4: the hook API's login state, which `/choirbus:join` reads, restarts the bus
     once; a session that never left starts nothing; a start still under way is not doubled."""

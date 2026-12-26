@@ -39,9 +39,12 @@ for the console's Stats page ([RT-6.66](../arc42/06-runtime-view.md#666-the-cent
 login service's JetStream user the publish right `presence.service.auth.v1`
 ([`nats-server.example.conf`](../../services/auth/nats-server.example.conf)) and reload NATS; the chart's NATS has it.
 Without it nothing else fails: NATS refuses the record, the login service says "the status record was not published"
-once in its log and goes on, and the console's tile for it, once built, says "no report". The bridge's right
+once in its log and goes on, and the console's tile for it says "no report". The bridge's right
 (`presence.service.bridge.v1`) comes with its credential from the new login service: a bridge updated first logs the
 same line once and writes its record from its next credential on, within the hour.
+
+**A Keycloak passkey (sign-in), optional** (#1616). Nothing to do: an installation that leaves the switch off keeps working unchanged.
+To offer a passkey beside the password, follow [the operator guide's section](../operator-guide.md#a-keycloak-passkey-sign-in-instead-of-the-password), which also says what a copied browser flow needs for it.
 
 ## Upgrading to 0.132.0: the lobby is set, not assumed
 

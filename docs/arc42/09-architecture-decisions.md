@@ -9550,6 +9550,34 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
    `keycloak.yml` proves the loopback redirect on a random port and its refusal for any other
    host. A realm without the standard flow refuses the authorization request: the host then
    falls back to the device login, with one line in its start report.
+   **Amendment 2026-12-26 (#1616): a Keycloak passkey (sign-in), optional.** The flow stays as it
+   is (no cookie step, no second flow; the test realm's is one username and password form, an
+   operator's copy of the realm's flow also has the second-factor sub-flow, see below). A passkey is a setting of
+   the realm: the WebAuthn Passwordless Policy's "Enable Passkeys" (realm key
+   `webAuthnPolicyPasswordlessPasskeysEnabled`, Keycloak 26.4.2 and 26.8.4), with user
+   verification `required` (`webAuthnPolicyPasswordlessUserVerificationRequirement`) and the
+   required action "Webauthn Register Passwordless" on; the form then offers the passkey beside
+   the password, one touch, and a running Keycloak session still yields no code without a page.
+   In a copy of the realm's flow that passkey still asks for the one-time code unless the second-factor
+   sub-flow has the step `conditional-credential` with user verification `required` (operator guide).
+   Keycloak 26.8's "Passkey Mediation" is never `silent`. The switch is realm-wide (the button
+   shows on every login page of the realm) and needs a host name, since WebAuthn takes no IP
+   address as a relying-party id: `seed.sh` turns it on for the quick start profile
+   (`https://localhost`) and leaves it off on the test stack's `http://127.0.0.1` issuer, which
+   does not change. An existing realm changes only where its operator turns the switch on. It is
+   a "Keycloak passkey (sign-in)", a credential of the person's Keycloak account and separate from
+   the console's signing keys (RT-6.55). **The weak spot, said as it is** (RISK-29): the device
+   verification flow always ends in Keycloak's consent page, where only the Yes click approves
+   and signing in never does, but that page shows the client's name and scopes only, not the user
+   code or any device information, and a link with `?user_code=` skips the code-entry page. With a
+   passkey a stranger's device link for the same client now costs the person a click and a touch
+   instead of a typed password. For a stranger's login, which runs on their machine where neither
+   our host nor its check exists, only the consent click remains (the host's check of the user
+   code and the console's waiting-login view protect only a login that the host itself started).
+   The owner decided on 2026-12-26 (signed yes, bus post n1:ai-agent-bus-dev:48689) that the passkey goes in, with the warning in the operator guide
+   (approve only a login you started yourself). `keycloak.yml` proves the realm's policy and
+   required action, that `prompt=login` against `agent-bus` still shows a page, and password
+   sign-in; a real passkey is proven only in the lab, once, before the release.
 7. **Pull requests**, against this ADR:
    - **The host:** the tool `join`, the loopback listener and PKCE, the elicitation in URL mode,
      the choice of the fallback, the `systemMessage` line, `/choirbus:join` handing over to the
