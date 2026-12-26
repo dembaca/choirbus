@@ -1,5 +1,5 @@
-// The service tiles of the Stats page and the mark on its tab (ADR-044, part 2; operators
-// only): the accepted picture of 2026-12-23. Four tiles, each with its state as a word and a
+// The service tiles of the Stats page and the mark on its tab (RT-6.66, ADR-044 part 2;
+// operators only): the accepted picture of 2026-12-23. Four tiles, each with its state as a word and a
 // symbol, since when, up to two numbers, and one sentence only when it is not OK.
 import { useCallback, useState } from "react"
 import type { ConsoleApi, ServicesAnswer, ServiceTile } from "../api/types"

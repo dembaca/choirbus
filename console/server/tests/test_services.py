@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -18,6 +19,8 @@ from test_http import SETTINGS, get
 from test_person import Dialer, reader_with, record, until
 
 NOW = 1_790_000_000.0
+# what the two Go writers emit, byte for byte (their own tests compare the files)
+VECTORS = Path(__file__).resolve().parents[3] / "tests" / "vectors" / "status-records"
 
 
 def status(service: str = "bridge", **over: Any) -> bytes:
@@ -35,6 +38,27 @@ def ack(seq: int, ts: float) -> str:
 def deliver(book: ServiceBook, data: bytes, seq: int = 1, ts: float = NOW,
             subject: str = "presence.service.bridge.v1") -> None:
     book.on_delivery(subject, data, ack(seq, ts), "PRESENCE", "console")
+
+
+@pytest.mark.parametrize(("service", "state", "reason", "numbers"), [
+    ("auth", "ok", None, {"logins_1h": 42, "refused_1h": 3}),
+    ("bridge", "fault", "homes_stuck", {"oldest_undelivered_sec": 125, "homes_stuck": 1}),
+])
+def test_the_writers_records_are_the_tiles(service: str, state: str, reason: str | None,
+                                           numbers: dict[str, int]) -> None:
+    """RT-6.66: the fixtures of the login service and the bridge, as they are, through the reader."""
+    data = (VECTORS / f"{service}.json").read_bytes()
+    doc = json.loads(data)
+    # no field the reader does not know, none it waits for in vain
+    assert set(doc) == {"v", "service", "iat", "every", "started", "state", "since", "reason",
+                        *service_health.NUMBERS[service]}
+    book = ServiceBook()
+    deliver(book, data, ts=doc["iat"], subject=f"presence.service.{service}.v1")
+    last_fresh = doc["iat"] + service_health.STALE_AFTER * doc["every"]
+    assert book.tile(service, last_fresh) == {
+        "id": service, "state": state, "since": doc["since"], "last": None, "reason": reason,
+        "numbers": numbers}
+    assert book.tile(service, last_fresh + 1)["state"] == "none"
 
 
 def test_a_fresh_record_is_the_tile() -> None:
@@ -59,7 +83,7 @@ def test_no_record_and_a_record_older_than_three_intervals_are_no_report() -> No
 
 def test_an_older_delivery_never_replaces_a_newer_record() -> None:
     book = ServiceBook()
-    deliver(book, status(state="fault", reason="nats"), seq=2, ts=NOW)
+    deliver(book, status(state="fault", reason="failed"), seq=2, ts=NOW)
     deliver(book, status(), seq=1, ts=NOW - 60)
     assert book.tile("bridge", NOW)["state"] == "fault"
 

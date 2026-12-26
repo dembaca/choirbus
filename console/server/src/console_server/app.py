@@ -1853,8 +1853,8 @@ class Console:
 
     async def _services(self, query: dict[str, str],
                         headers: dict[str, str]) -> httpd.Response:
-        """`GET /v1/services` (ADR-044): the four tiles of the Stats page and the link to
-        Grafana; operators only."""
+        """`GET /v1/services` (RT-6.66, ADR-044): the four tiles of the Stats page and the
+        link to Grafana; operators only."""
         if refused := self._not_operator(headers):
             return refused
         view = self._view(self._session_token(headers))

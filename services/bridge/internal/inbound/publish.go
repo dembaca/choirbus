@@ -19,8 +19,12 @@ type Confirmed struct {
 	Timeout time.Duration // 5 s when zero
 }
 
-// Publish implements Publisher. One goroutine publishes through it at a time
-// (the inbound loop), so the last error it sees after its flush is its own.
+// Publish implements Publisher. Several goroutines publish through it on the
+// one connection (the homes' readers, the status record's writer), and the
+// connection keeps only its last error: Publish takes a refusal for its own
+// only when it names its subject, and of two refusals at the same moment the
+// later can hide the earlier, whose publish then counts as taken. That window
+// is a flush wide and is left as it is.
 func (c Confirmed) Publish(subject string, data []byte) error {
 	before := c.NC.LastError()
 	if err := c.NC.Publish(subject, data); err != nil {

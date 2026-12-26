@@ -1,4 +1,5 @@
-"""The console's four service tiles on the Stats page (ADR-044, part 2; operators only).
+"""The console's four service tiles on the Stats page (RT-6.66 step 6, ADR-044 part 2;
+operators only).
 
 The login service and the bridge each write a status record on
 ``<presence>.service.<auth|bridge>.v1``, kept in the presence stream (last per subject); an
