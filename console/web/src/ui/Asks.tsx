@@ -192,8 +192,8 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   /** The ask a link pointed at (#669, nav.focusOf): unfolded, marked and scrolled to
    * once; the operator may fold it again. */
   focus?: { id: string; by?: string } | null
-  /** The asks were read at least once: only then is a focus that matches none "not in
-   * your view" rather than "not read yet". */
+  /** The asks were read from the bus: only then is an empty list empty, and a focus that matches
+   * none "not in your view" rather than "not read yet". */
   loaded?: boolean
   /** "Show all asks" under the note for a focus that matches none. */
   onClearFocus?: () => void
@@ -245,7 +245,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   const missing = focus !== null && loaded && focused === null
   return (
     <FollowOffersContext.Provider value={offers}><SignerContext.Provider value={signer}>
-      <AsksHead rows={all} prefs={prefs} onPrefs={onPrefs} />
+      <AsksHead rows={all} loaded={loaded} prefs={prefs} onPrefs={onPrefs} />
       {notices}
       {missing && (
         <div className="asks__missing" role="status">
@@ -255,7 +255,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
         </div>
       )}
       <AskGroups groups={groupAsks(rows, prefs.asksBy)} prefs={prefs} onPrefs={onPrefs} focusKey={focusKey}
-        empty={rows.length === 0} state={prefs.asksState}
+        empty={rows.length === 0} loaded={loaded} state={prefs.asksState}
         row={(ask) => {
           const key = askKey(ask)
           const count = counts[key]
@@ -300,8 +300,9 @@ async function sendForeign(api: ConsoleApi, ask: Ask, at: number, onLoginStale: 
 }
 
 /** The page's head: how many asks are open, where an answer goes, and Group by (#800). */
-function AsksHead({ rows, prefs, onPrefs }: {
+function AsksHead({ rows, loaded, prefs, onPrefs }: {
   rows: readonly Ask[]
+  loaded: boolean
   prefs: Prefs
   onPrefs: (patch: Partial<Prefs>) => void
 }) {
@@ -312,10 +313,10 @@ function AsksHead({ rows, prefs, onPrefs }: {
     <div className="page-head">
       <div className="page-head__title">
         <h1>Asks</h1>
-        <span className="page-head__sub">
+        {(loaded || open > 0) && <span className="page-head__sub">
           {open} open · answer here or in the chat; an answer here counts as yours.
           {unmarked && <> "For you" is n/a without your anchor.</>}
-        </span>
+        </span>}
       </div>
       <div className="asks__controls">
         <AskStateFilter prefs={prefs} onPrefs={onPrefs} />
@@ -356,17 +357,21 @@ function AskGroupBy({ prefs, onPrefs }: { prefs: Prefs; onPrefs: (patch: Partial
   )
 }
 
+const NONE: Record<AskState, string> = { open: "No ask is open.", answered: "No ask is answered.", all: "No ask." }
+
 /** The asks in their groups (#800), each folding, with its count and how many wait on the
  * operator; a group with one that waits on them stays open. */
-function AskGroups({ groups, prefs, onPrefs, focusKey, empty, state, row }: {
+function AskGroups({ groups, prefs, onPrefs, focusKey, empty, loaded, state, row }: {
   groups: AskGroup[]
   prefs: Prefs
   onPrefs: (patch: Partial<Prefs>) => void
   focusKey: string | null
   empty: boolean
+  loaded: boolean
   state: AskState
   row: (ask: Ask) => ReactNode
 }) {
+  if (empty && !loaded) return null   // nothing is known: neither rows nor "none"
   return (
     <section className="panel asks" aria-label="Asks">
       {groups.map((group) => {
@@ -392,7 +397,7 @@ function AskGroups({ groups, prefs, onPrefs, focusKey, empty, state, row }: {
           </div>
         )
       })}
-      {empty && <p className="asks__empty">{state === "answered" ? "No ask is answered." : state === "all" ? "No ask." : "No ask is open."}</p>}
+      {empty && <p className="asks__empty">{NONE[state]}</p>}
     </section>
   )
 }

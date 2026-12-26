@@ -463,6 +463,20 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
     expect(elsewhere).toContain("Disabled:")
   })
 
+  it("every group of answer buttons looks disabled while an answer is sent, the primary one too (#1568)", () => {
+    const at = (rule: string): number => css.indexOf(`\n${rule} {`)
+    for (const group of [".asks__foreign-buttons", ".asks__confirm"]) {
+      const rule = css.slice(at(`${group} button:disabled`)).split("}")[0]
+      expect(at(`${group} button:disabled`)).toBeGreaterThan(at(`${group} button`)) // the plain rule sets the hand cursor
+      expect(rule).toContain("opacity: .55")
+      expect(rule).toContain("cursor: not-allowed")
+    }
+    // it stands beside the disabled rule and must not take the look back
+    const yes = css.slice(at(".asks__foreign-buttons .asks__foreign-yes")).split("}")[0]
+    expect(yes).toContain("--accent")
+    expect(yes).not.toMatch(/opacity|cursor/)
+  })
+
   it("the panel is prominent: an inverse button and a marked edge", () => {
     expect(css).toMatch(/\.asks__login \{[^}]*border-left: 4px solid var\(--ask-fill\)/)
     expect(css).toMatch(/\.asks__login-go \{[^}]*background: var\(--btn\)/)

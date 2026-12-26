@@ -521,6 +521,25 @@ async def test_a_session_has_one_key_which_the_wipe_takes_away() -> None:
     assert await s.send("t", decode(body()), "hu-dion") == "unavailable"
 
 
+def test_a_close_outside_the_loop_still_erases_key_and_tokens(monkeypatch) -> None:
+    from console_server import nats_read
+    monkeypatch.setattr(nats_read, "SEND_IDLE_SEC", 0.05)
+    s, conns, _t = sender_with([Conn()])
+    dropped: list[bool] = []
+
+    class Keys:
+        def drop(self) -> None:
+            dropped.append(True)
+
+    view = View("presence")
+    view.sender, view.keys = s, Keys()
+    with asyncio.Runner() as runner:
+        assert runner.run(s.send("t", decode(body()), "hu-dion")) == "sent"
+        view.close()                                          # no running loop
+        assert s._key is None and dropped == [True] and view.keys is None
+        runner.run(closed(conns[0]))                          # the idle timer still closes it
+
+
 async def test_a_full_8_kib_envelope_passes_the_real_server_and_one_above_is_413(
         console, monkeypatch) -> None:
     """The listener's own 4 KiB cap for a POST gives way to this path's (httpd.post_limits):

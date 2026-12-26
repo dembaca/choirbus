@@ -465,6 +465,27 @@ your services sign.
 `settings.differs` is empty, and
 `ask_mode.signed` is `true`.
 
+### Where a person sets the checked values
+
+A host cannot tell whether a person or the agent set `CB_JOIN_URL`,
+`CB_SETTINGS_FINGERPRINT` or `CB_OWNER_PIN`, and raises no warning about it
+([a pin the agent can write, RISK-48, and a join URL from the project, RISK-50](arc42/11-risks-and-technical-debt.md#111-risk-register)).
+So they belong where the agent cannot write and nothing it writes replaces them; which place
+that is depends on the harness ([checked values](join.md#checked-values)).
+`CB_OWNER_PIN_FILE` is no way around this: whoever can set the variable can name another file.
+
+### Short-lived pods
+
+For agents in a short-lived pod to follow the crown, the login service's key list is enough; set
+no `CB_OWNER_PIN`. The person registers a passkey on the console's "Your Passkeys" page; each
+start of a pod without a kept volume is a first use of the list, and its keys count for following
+at once ([RT-6.55 steps 6 and 7](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record);
+what following itself needs: [RT-6.54](arc42/06-runtime-view.md#654-following-another-persons-crown-the-signed-follow-record)).
+The price: such a pod trusts the server side (login service, console, Keycloak) at every start
+and never warns of a changed list. Whoever does not accept that sets `CB_OWNER_PIN` in the
+pod's environment (as above) and renews the line when the passkeys change: only keys in both the
+line and the list count.
+
 ### Served settings and the fingerprint hand-out
 
 The console serves the settings of a person's host that hold no secret at `GET
@@ -896,7 +917,7 @@ rights as today. Rehearse it on a copy of the volume, never on the only one.
 | every login refused after a restart | login service | `auth.directoryImported` is true and the directory is missing or unmarked: restore the volume (*Back up and restore*) |
 | `bridge resource not made` | login service | its JetStream user cannot create the bridge's buckets: grant `$JS.API.STREAM.CREATE` and `.INFO` on both |
 | `the permission prompts are off: …`, likewise `the ask cards`, `the goal records`, `the trust objects`, `the key list records` | login service | the line names what is missing: the stream's rights, or room in JetStream (`PROMPTS` needs 4 MiB of memory store). Everything else runs; the service makes the stream once a reload grants it |
-| the console shows a person no agents, no asks and no permission prompts, though there are some; `too many logins of this person: 8` | login service's log; the console's says `cannot connect` | the person has `CB_AUTH_PERSON_MAX_LOGINS` (8) console logins already; one ended counts for about 15 minutes more. Wait, or raise the number (at most 64). Meanwhile the direct message and the terminal answer a permission prompt |
+| the console says "The console cannot read the bus right now." to one person; `too many logins of this person: 8` | login service's log; the console's says `cannot connect` | the person has `CB_AUTH_PERSON_MAX_LOGINS` (8) console logins already; one ended counts for about 15 minutes more. Wait, or raise the number (at most 64). Meanwhile the direct message and the terminal answer a permission prompt |
 | `the trust stream is over three quarters full` | login service | `nats stream info TRUST` and who publishes; when full, the oldest message goes |
 | `answers not noted: ~<home>` | bridge `/healthz` body, an error line in its log | a home's consumer lacks the answers filter: run the `nats consumer edit` the log line names. `/healthz` stays 200 on purpose: alert on the line |
 | the bridge's readiness stays 503 | bridge | one home is stuck: its log names it (often a channel of that name the bridge did not make) |
