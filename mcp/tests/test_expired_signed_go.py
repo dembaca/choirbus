@@ -405,3 +405,51 @@ async def test_a_go_signed_anew_after_the_notice_approves_in_a_new_process(monke
         assert asks.chosen_answers(ME)[ASK_ID] == "go"
     finally:
         await w3.inbox.close()
+
+
+async def test_after_a_signed_go_the_agent_has_the_same_approval_again_expired_is_no_notice(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The agent got the real signed go and has not resolved the ask yet. The console's resend of the same
+    approval, under another stream sequence, is read after `exp`: no notice, which would say that nothing is
+    approved and to ask again. The go stays the ask's answer."""
+    w = _world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        card, env = _approval(w)
+        at = time.time()
+        assert await _deliver(w, card, env, at) == ""
+        ((e, go),) = await w.items()
+        assert go["signed"] is True and server._ask_answer(e, go)
+        await w.inbox.ack([e])
+        _later(monkeypatch)
+        assert await _deliver(w, card, env, at + 1, seq=ANSWER_SEQ + 1) == REPEAT
+        assert await w.items(timeout=0.3) == []
+        assert w.port._ran_out == {}  # no notice remembered either
+    finally:
+        await w.inbox.close()
+    assert asks.chosen_answers(ME)[ASK_ID] == "go"
+
+
+async def test_a_second_signature_that_also_runs_out_gives_no_second_notice(monkeypatch: pytest.MonkeyPatch,
+                                                                            tmp_path: Path) -> None:
+    """RT-6.56 step 5a: after the notice the person signs anew for the same open ask, a new approval with a new
+    nonce, and that one runs out before it is read too. The same process tells no second notice: the agent was
+    told to ask again. The ask stays open and no nonce is spent."""
+    card, env, at = await _signed_while_away(monkeypatch, tmp_path)
+    _later(monkeypatch)
+    w2 = _next(monkeypatch, tmp_path)
+    try:
+        await w2.inbox.ensure_connected()
+        assert await _deliver(w2, card, env, at) == ""
+        ((e, item),) = await w2.items()
+        _is_the_notice(e, item)
+        await w2.inbox.ack([e])
+        card2, env2 = _approval(w2, nonce=b64u(bytes(range(1, 17))))  # signed anew, now
+        again = time.time() + 1
+        _later(monkeypatch)  # and read 11 minutes after that
+        assert await _deliver(w2, card2, env2, again, seq=ANSWER_SEQ + 7) == REPEAT
+        assert await w2.items(timeout=0.3) == []
+    finally:
+        await w2.inbox.close()
+    _ask_still_open()
+    assert _store_files(tmp_path) == {}

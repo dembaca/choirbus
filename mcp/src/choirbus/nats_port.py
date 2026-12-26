@@ -4043,9 +4043,11 @@ class NatsPort:
         reads, and the ask stays open. "" when told, REPEAT for the same answer of that person to the ask again in
         this process, under any stream sequence (_new_notice); across processes its key in the asks file's SEEN
         says that it was handed over, as for any console answer (RT-6.11 step 8). It is no answer of the person:
-        what _new_answer remembers (_answered) is neither read nor written, so an unsigned 👍 before it does not
-        hide it, and one after it, in the chat or on the console, is told as ever."""
-        if not self._new_notice(ask, ev.anchor, emoji):
+        what _new_answer remembers (_answered) is never written, so an unsigned 👍 before it does not hide it, and
+        one after it, in the chat or on the console, is told as ever. It is read for one case only
+        (_has_signed): the agent already has that person's signed answer, the same one, to the ask; the notice
+        would then say that nothing is approved and to ask again, which is wrong."""
+        if self._has_signed(ask, ev.anchor, emoji) or not self._new_notice(ask, ev.anchor, emoji):
             return REPEAT
         ch = ev.where
         log.info("nats: a signed approval in ~%s ran out before it was read: told as expired, it approves nothing", ch)
@@ -4054,6 +4056,12 @@ class NatsPort:
         self._tell_person(ReactionEvent(reaction, cid, replayed=ev.replayed, via=CONSOLE, answer_seq=ev.stream_seq,
                                         expired=True, mark=self._pin(ch, ev.stream_seq)))
         return ""
+
+    def _has_signed(self, ask: natsbus.OpenAsk, anchor: str, emoji: str) -> bool:
+        """Whether this process told `anchor`'s signed answer `emoji` to `ask` (what _new_answer remembers as
+        their last one): read only, and an unsigned one of any kind is not it."""
+        held = self._held_answer(ask, anchor)
+        return held is not None and held[2] and held[0] == _answer_key(emoji)
 
     def _new_notice(self, ask: natsbus.OpenAsk, anchor: str, emoji: str) -> bool:
         """Whether the notice of `anchor`'s expired answer `emoji` to `ask` is told: once in this process per
