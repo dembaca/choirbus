@@ -558,13 +558,14 @@ SENDERS = {"a stranger's agent": {"user": STRANGERS_BOT}, "an own agent": OWN,
 BROADCAST = "@\u200bchannel please look"
 # what /v1/wake answers, whether the channel push wakes it, whether the server answers under the old copy
 AS_NEW, DIGEST, QUIET = (True, True, False), (True, False, False), (False, False, False)
+LEFT = QUIET  # for the digest, not gated: nothing wakes (RT-6.16 step 4)
 
 
 @pytest.mark.parametrize("who, text, wakes", [
-    ("a stranger's agent", TASK, DIGEST),
+    ("a stranger's agent", TASK, LEFT),
     ("an own agent", TASK, DIGEST),
-    ("the bridge's bot", TASK, DIGEST),
-    ("no props", TASK, DIGEST),
+    ("the bridge's bot", TASK, LEFT),
+    ("no props", TASK, LEFT),
     ("an own agent", BROADCAST, AS_NEW),
     ("a stranger's agent", BROADCAST, QUIET),
     ("the bridge's bot", BROADCAST, QUIET),
@@ -572,15 +573,14 @@ AS_NEW, DIGEST, QUIET = (True, True, False), (True, False, False), (False, False
 ])
 async def test_an_old_copy_without_a_record(
         restarted: Any, who: str, text: str, wakes: tuple[bool, bool, bool]) -> None:
-    """RT-6.2 step 4, RT-6.16: a name behind the bridge's zero-width mark is for the foreign-request gate alone. The
-    copy goes on as a watched_channel for the digest, as in v0.131.0: never pushed, never answered. /v1/wake wakes
-    for whatever waits in the inbox, there too."""
+    """RT-6.2 step 4, RT-6.16: an old copy goes on as a watched_channel for the digest: never pushed, never answered.
+    /v1/wake judges it as the push does; an own agent's waits in the pending count."""
     h = await restarted(copy(7, text=text, **SENDERS[who]))
     item = await h.only()
     assert item["kind"] == "watched_channel" and item["post"]["message"] == text
     assert bool(item.get("foreign")) is (who == "a stranger's agent")
     assert ((await h.wake())[0], await h.pushed(), bool(h.posted)) == wakes
-    assert bool(item.get("gated")) is not wakes[0]
+    assert bool(item.get("gated")) is (wakes == QUIET and text == BROADCAST)
 
 
 async def test_a_live_copy_gets_no_receipt_as_a_mention(restarted: Any, monkeypatch: pytest.MonkeyPatch) -> None:
