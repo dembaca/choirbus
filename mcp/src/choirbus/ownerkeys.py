@@ -22,7 +22,8 @@ stream's sequence) and judges **what counts** from it:
   approvals the pin needs no `key-added`.
 - **No record read yet, or one past its `exp`**: nothing counts. A record with an `iat` more than
   five minutes ahead of the host's clock, or an `exp` more than seven days after its `iat`, is
-  refused. A key list that is empty is a record, not a missing one.
+  refused. A key list that is empty is a record, not a missing one. One past its `exp` is a list the host no
+  longer has, never one it never had: for its own login, as one not read yet (`RAN_OUT`, #1635).
 - **More people than a host holds** (#1538): the records of all people reach every host, which keeps
   sixteen. The owner's own is never dropped once the owner or the own login is known; dropped before,
   it is not a missing one either: nothing counts until it comes again (`_was_dropped`).
@@ -717,6 +718,10 @@ DROPPED = (f"the owner's key list may have been dropped: this host holds the lis
            "writes it at this session's next credential, within 15 minutes; if this stays, restart the session")
 
 
+RAN_OUT = ("the owner's key list record has run out and no newer one came: nothing counts until it does; the login "
+           "service writes it at this session's next credential")
+
+
 def overlay(file_state: trust.State, now: float | None = None) -> trust.State:
     """The host's pin state: the environment's fixed pin first, then the memory; `file_state`
     (`trust.UNPINNED`) otherwise. From 0.130.0 no `trust.json` is read (ADR-038 point 4).
@@ -726,14 +731,17 @@ def overlay(file_state: trust.State, now: float | None = None) -> trust.State:
     owner, login = _owner(), _login()
     got = ownerpin.given()
     rec, dropped = _held(owner)
+    ran_out = rec is not None and at >= rec.exp
     key = (id(file_state), owner, login, rec.digest if rec else "", dropped, got.source, got.problem,
-           got.pin, memory_name(), _memory_sig(), at // 60 if rec is None else 0)
+           got.pin, memory_name(), _memory_sig(), at // 60 if rec is None else 0, ran_out)
     with _lock:
         if _resolved is not None and _resolved[0] == key:
             return _resolved[1]
         state, info = _resolve(file_state, (owner, login), rec, got, at)
         if dropped and not state.pinned:  # not "no key list": it is not known (#1538)
             state, info = _closed(DROPPED, unread=owner == login), {**info, "source": "memory", "problem": DROPPED}
+        elif ran_out and state.pins:  # not "no key list" either: one this host no longer has (#1635)
+            state, info = _closed(RAN_OUT, unread=owner == login), {**info, "problem": RAN_OUT}
         _resolved = None if info.pop("transient", False) else (key, state, info)  # a failed lock is tried again
         _shown.clear()
         _shown.update(info)

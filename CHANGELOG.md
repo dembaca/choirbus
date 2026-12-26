@@ -15,6 +15,7 @@ Needs: 0.133.0 on the central bridge before the login service.
 ### Fixed
 
 - **A host no longer takes its owner for one without passkeys when more than 16 people have some ([RT-6.55 step 5a](docs/arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record), #1538).** Every host receives the key lists of all people and holds 16; its own owner's could be among those dropped, and a new host then ran on names until the login service wrote the list again. Now the owner's list is never dropped once the host knows its login; if it was dropped before, nothing counts until it comes again (at most 15 minutes), and `bus_info` says why.
+- **A checked "Nobody" keeps holding foreign requests when the owner's key list runs out in a running session ([RT-6.63 step 4](docs/arc42/06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting), #1635).** The list's record lasts seven days; when it ran out with no newer one, the host forgot the passkey's pin and let foreign requests through as if no setting were made. Now a list that ran out counts as one not read yet: "Nobody" holds on, another setting waits up to 15 minutes and then goes as before, and `bus_info` says the list ran out. A newer list makes the signed setting count again at once.
 
 ## 0.132.0
 
