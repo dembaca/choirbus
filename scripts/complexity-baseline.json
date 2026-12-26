@@ -169,9 +169,6 @@
   "services/bridge/internal/presence/attest_consumer.go::consume": [20],
   "services/bridge/internal/presence/crownview.go::Of": [16],
   "services/bridge/internal/presence/members_consumer.go::consume": [20],
-  "services/bridge/internal/registrar/core/command.go::create": [29],
-  "services/bridge/internal/registrar/core/command.go::splitArgs": [16],
-  "services/bridge/internal/registrar/core/service.go::Register": [34],
   "services/bridge/internal/status/status.go::Pass": [20],
   "services/bridge/internal/store/store.go::Reaction": [17]
  }
