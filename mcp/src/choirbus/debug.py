@@ -296,6 +296,17 @@ async def _sig(client: ChatPort, state: State, item: Mapping[str, Any], author: 
     return tuple(rows)
 
 
+def _counts(item: Mapping[str, Any], answers: bool) -> str:
+    """Whether a reaction on an ask counts, and why (RT-6.11)."""
+    if not item.get("from_trusted_human"):
+        return "does not count: not by a trusted human"
+    if item.get("withdrawn"):
+        return "does not count: the person took it back"
+    if item.get("expired"):
+        return "does not count: more than 24 h after the ask"
+    return "counts: a trusted human, this ask, within 24 h" if answers else "does not count: no answer emoji"
+
+
 def _asks(item: Mapping[str, Any], uid: str, root: str, now: float) -> str:
     open_ = {pid: at for pid, at, _, _ in asks.waiting(uid)} if uid else {}
     queued = len(asks.queued(uid)) if uid else 0
@@ -303,14 +314,7 @@ def _asks(item: Mapping[str, Any], uid: str, root: str, now: float) -> str:
     ask = str(item.get("ask") or "")
     if ask:
         answer = item.get("answer") or (f"choice {item['choice']}" if item.get("choice") else "")
-        if not item.get("from_trusted_human"):
-            why = "does not count: not by a trusted human"
-        elif item.get("expired"):
-            why = "does not count: more than 24 h after the ask"
-        elif not answer:
-            why = "does not count: no answer emoji"
-        else:
-            why = "counts: a trusted human, this ask, within 24 h"
+        why = _counts(item, bool(answer))
         age = f", {int((now - open_[ask]) // 60)} min old" if ask in open_ else ""
         return f"reaction {answer or item.get('emoji', '')} on ask {ask}{age}: {why}; {tail}"
     if root and root in open_:

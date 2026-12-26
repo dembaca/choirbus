@@ -723,11 +723,11 @@ async def test_what_only_waited_in_the_queue_is_told_by_the_next_process(monkeyp
     await p2.inbox.close()
 
 
-async def test_a_remark_displaces_no_answer_and_a_removed_emoji_changes_nothing(
+async def test_a_remark_displaces_no_answer_and_a_removed_one_changes_nothing(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.11 step 3: an emoji that answers nothing (👀) is told once, by its key, and is no
-    last word: the 👍 before it stands. A removed emoji is not told and clears nothing, as
-    before; the same emoji given again is that answer again."""
+    last word: the 👍 before it stands. A removed remark is not told and clears nothing; an
+    answer taken back is test_withdrawn_answer's."""
     p = process(monkeypatch)
     ask = await ask_over_nats()
     await p.inbox.ensure_connected()
@@ -741,8 +741,6 @@ async def test_a_remark_displaces_no_answer_and_a_removed_emoji_changes_nothing(
     await p.thumb(ask, "eyes", seq=601)
     await p.thumb(ask, "eyes", seq=602, kind="unreaction")
     await p.thumb(ask, "eyes", seq=603)  # a remark is told once by its key, as before
-    await p.thumb(ask, seq=604, kind="unreaction")
-    await p.thumb(ask, seq=605)  # given again: the same answer, a repeat
     assert await p.reactions() == []
     assert last_word(ask) == yes
     await p.thumb(ask, "-1", seq=606)
@@ -929,6 +927,7 @@ async def test_a_thumbs_up_read_from_the_history_at_the_start_comes_once_however
     after it does not (it came again as `answer: yes`, `from_trusted_human`, not `expired`)."""
     history = History([])
     p1 = await first(monkeypatch, history)
+    time.sleep(0.02)  # the remark comes after p1's own posts, on a fast machine too
     before = now_ms() - 5
     ask = await ask_over_nats()
     seq = parse_post_id(ask)[1]  # type: ignore[index]

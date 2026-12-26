@@ -565,6 +565,7 @@ def person_id(anchor: str) -> str:
 
 # A person's answer from the operator console (RT-6.11 step 8, #285).
 CONSOLE = "console"  # its `via`; a chat reaction has none
+CONSOLE_EMOJI = frozenset(map(a2a.console_reaction, ("go", "no", *"ABCD")))  # what the reads show for its answers
 CHAT = "chat"  # a person's reaction in the chat, carried by the bridge, in _answered
 NOT_OWN_ASK = "no open ask of this session"  # every session of the home hears an answer: DEBUG
 REPEAT = "the same answer again"  # a person's repeat of their last answer, the console part of it
@@ -3791,8 +3792,8 @@ class NatsPort:
         self._on_person_reaction(ev, cid)
 
     def _on_person_reaction(self, ev: natsbus.PersonEvent, cid: str) -> None:
-        """_on_person's reaction or its removal: judged, kept for the reads and told, unless its
-        key is held. A chat answer on an open ask of this session that repeats its person's
+        """_on_person's reaction or its removal (_on_taken_back): judged, kept for the reads and told, unless
+        its key is held. A chat answer on an open ask of this session that repeats its person's
         console answer is dropped (RT-6.11 step 8, _chat_answer_new)."""
         m, ch = ev.message, ev.where
         uid, ms = person_id(ev.anchor), int(ev.time * 1000)
@@ -3806,8 +3807,7 @@ class NatsPort:
         self._people_at[ch] = max(self._people_at.get(ch, 0), ms)
         seq = m.ref if m.ref is not None and self._on_nats(ch, m.ref) else None
         if m.kind == "unreaction":
-            if seq is not None:
-                self._reacts.get(seq, {}).pop((m.emoji, uid), None)
+            self._on_taken_back(ev, cid, m.mm if seq is None else post_id(ch, seq))
             return
         # Judged under the Mattermost id and, for a NATS post, the id the reads give it.
         self._judge(("reaction", m.mm, m.emoji, ev.anchor), ev.anchor, lift=not ev.replayed)
@@ -3822,6 +3822,31 @@ class NatsPort:
         self._keep_reaction(ch, seq, m.emoji, uid, ms)
         self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=m.emoji, create_at=ms), cid,
                                         replayed=ev.replayed))
+
+    def _on_taken_back(self, ev: natsbus.PersonEvent, cid: str, target: str) -> None:
+        """RT-6.11 step 3: a person took their chat reaction off the post `target`. The reads lose it; on an open
+        ask of this session an answer taken back is told (`withdrawn`), and _answered forgets it, so the
+        console's same answer is no repeat. Not while the person's console answer says the same: that one
+        stands, and so does the reaction the reads show for it."""
+        uid, emoji = person_id(ev.anchor), ev.message.emoji or ""
+        ask, got = self._ask_of(target), parse_post_id(target)
+        stands = ask is not None and self._console_stands(ask, ev.anchor, emoji)
+        shown_for_console = stands and emoji in CONSOLE_EMOJI
+        if got is not None and not shown_for_console:
+            self._reacts.get(got[1], {}).pop((emoji, uid), None)
+        if ask is not None and not stands:  # a remark too: the inbox tells it to nobody
+            taken = Reaction(user_id=uid, post_id=target, emoji_name=emoji, create_at=int(ev.time * 1000))
+            self._tell_person(ReactionEvent(taken, cid, replayed=ev.replayed, withdrawn=True))
+
+    def _console_stands(self, ask: natsbus.OpenAsk, anchor: str, emoji: str) -> bool:
+        """Whether the console answer of `anchor` to `ask` says what the chat's `emoji` said. When the
+        remembered answer is that chat one, it is forgotten."""
+        held = self._held_answer(ask, anchor)
+        if held is None or held[0] != _answer_key(emoji):
+            return False
+        if held[1] != CONSOLE:
+            self._forget_answer(ask, anchor, None)
+        return held[1] == CONSOLE
 
     def _keep_reaction(self, ch: str, seq: int, emoji: str, uid: str, ms: int) -> None:
         """A person's reaction on the NATS post `seq` of `ch`, kept for the reads only with its post."""
@@ -3888,7 +3913,9 @@ class NatsPort:
         told and judged `not_approver`) is not remembered, so the same answer once their approver
         record is fresh again is told, not dropped as a repeat. A signed console answer is never
         the repeat of an unsigned one (#1168, RT-6.56): on a host that pins keys the unsigned 👍
-        approved nothing, the signed go is the only answer that approves."""
+        approved nothing, the signed go is the only answer that approves. A console answer dropped as the
+        repeat of a chat one is remembered as the console's: it stands when the chat's is taken back
+        (step 3)."""
         if not approves:
             return True
         answer = _answer_key(emoji)
@@ -3900,6 +3927,7 @@ class NatsPort:
                 self._answered.popitem(last=False)
         last = held.get(anchor)
         if last is not None and _repeats(last, answer, via, signed):
+            held[anchor] = (answer, CONSOLE, last[2])
             return False
         if last is not None or len(held) < MAX_REACTIONS:
             held[anchor] = (answer, via, signed)
@@ -3927,16 +3955,20 @@ class NatsPort:
         (_new_answer, RT-6.11 step 8), which is logged and dropped. A remark is no answer."""
         if a2a.answer_of(emoji) is None and a2a.choice_of(emoji) is None:
             return True  # a remark, no answer
-        try:
-            ask = next((a for a in self._asks() if a.mm == post_id(ch, seq)), None)
-        except Exception as exc:  # noqa: BLE001 — unknown: told, as without a console
-            log.info("nats: the open asks were not read (%s)", type(exc).__name__)
-            return True
+        ask = self._ask_of(post_id(ch, seq))
         if ask is None or self._new_answer(ask, anchor, emoji, CHAT, self._person_approves(anchor)):
             return True
         self._answer_drops.warn(REPEAT, ch, "nats: dropped a reaction on an ask in ~%s: %s", ch, REPEAT,
                                 level=logging.INFO)
         return False
+
+    def _ask_of(self, target: str) -> natsbus.OpenAsk | None:
+        """This session's open ask with the post id `target`; None for none, and when they cannot be read."""
+        try:
+            return next((a for a in self._asks() if a.mm == target), None)
+        except Exception as exc:  # noqa: BLE001 — unknown: as without a console
+            log.info("nats: the open asks were not read (%s)", type(exc).__name__)
+            return None
 
     async def _on_console_answer(self, ev: natsbus.AnswerEvent) -> None:
         """A person's answer from the operator console (RT-6.11 step 8): the reaction a chat
