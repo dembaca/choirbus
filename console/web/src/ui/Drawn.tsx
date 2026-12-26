@@ -1,9 +1,11 @@
 // Untrusted text of a permission prompt, drawn so that the person reads what is there (ADR-022's amendment of
 // 2026-12-23, point 11): every control, format and direction character, every unusual space and everything else
 // that is not seen or lies over its neighbour is an element of its own that shows its number, never the
-// character; a run of more than 8 spaces shows its count; a character outside ASCII is marked. Nothing is
-// left out: the drawn pieces of a text, joined, are that text (PermissionPrompts.test.tsx holds it).
-import type { ReactNode } from "react"
+// character; a run of more than 8 spaces shows its count. Nothing is left out: the drawn pieces of a text,
+// joined, are that text (PermissionPrompts.test.tsx holds it). Two styles: `RAW` marks every other character
+// outside ASCII; `CALM`, for a call drawn as its arguments (2026-12-26, #1680), leaves the letters of Latin-1 and
+// a few signs unmarked, and shows spaces at a text's start and end by their count.
+import { Fragment, type ReactNode } from "react"
 
 /** Never drawn as itself: controls, format and direction characters, surrogates, private and unassigned ones,
  * line and paragraph separators, spaces other than U+0020, combining marks (they lie over the letter before),
@@ -13,30 +15,46 @@ export const SPACES_MAX = 8
 
 export type Piece =
   | { kind: "plain"; text: string }
-  | { kind: "far"; text: string }      // one visible character outside ASCII
+  | { kind: "far"; text: string }      // one visible character the style marks
   | { kind: "code"; text: string }     // one character shown by its number
-  | { kind: "spaces"; text: string }   // more than 8 spaces
+  | { kind: "spaces"; text: string }   // spaces shown by their count
 
-const kindOf = (ch: string): "plain" | "far" | "code" => {
-  if (ch === " ") return "plain"
+/** Not marked in `CALM`: the letters of Latin-1, and · … § € ° */
+const KNOWN = /[\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff\u00b7\u2026\u00a7\u20ac\u00b0]/
+
+const farFromAscii = (ch: string): boolean => ch.codePointAt(0)! > 0x7e
+const foreign = (ch: string): boolean => farFromAscii(ch) && !KNOWN.test(ch)
+
+export interface Style { far: (ch: string) => boolean; edges: boolean }
+export const RAW: Style = { far: farFromAscii, edges: false }
+export const CALM: Style = { far: foreign, edges: true }
+
+const kindOf = (ch: string, style: Style): "plain" | "far" | "code" => {
   if (HIDDEN.test(ch)) return "code"
-  return ch.codePointAt(0)! > 0x7e ? "far" : "plain"
+  return style.far(ch) ? "far" : "plain"
 }
 
-export function pieces(text: string): Piece[] {
+/** Whether a run of spaces shows as its count: a long one, and where the style says so one at either end. */
+function counted(run: string, at: number, text: string, style: Style): boolean {
+  if (!run.startsWith(" ")) return false
+  if (run.length > SPACES_MAX) return true
+  return style.edges && [0, text.length - run.length].includes(at)
+}
+
+export function pieces(text: string, style: Style = RAW): Piece[] {
   const out: Piece[] = []
   let plain = ""
   const flush = () => {
     if (plain) out.push({ kind: "plain", text: plain })
     plain = ""
   }
-  for (const [run] of text.matchAll(/ +|[^ ]/gu)) {
-    if (run.length > SPACES_MAX && run.startsWith(" ")) {
+  for (const { 0: run, index } of text.matchAll(/ +|[^ ]/gu)) {
+    if (counted(run, index, text, style)) {
       flush()
       out.push({ kind: "spaces", text: run })
       continue
     }
-    const kind = run.startsWith(" ") ? "plain" : kindOf(run)
+    const kind = run.startsWith(" ") ? "plain" : kindOf(run, style)
     if (kind === "plain") plain += run
     else {
       flush()
@@ -47,10 +65,14 @@ export function pieces(text: string): Piece[] {
   return out
 }
 
-/** How many characters of these texts are outside ASCII. */
-export function outsideAscii(...texts: string[]): number {
-  return texts.reduce((n, t) => n + [...t].filter((ch) => ch.codePointAt(0)! > 0x7f).length, 0)
-}
+const howMany = (texts: string[], counts: (ch: string) => boolean): number =>
+  texts.reduce((n, t) => n + [...t].filter((ch) => ch.codePointAt(0)! > 0x7f && counts(ch)).length, 0)
+
+/** How many characters of these texts are outside ASCII: what `RAW` marks. */
+export const outsideAscii = (...texts: string[]): number => howMany(texts, () => true)
+
+/** How many are from another character set: what `CALM` marks. */
+export const foreignIn = (...texts: string[]): number => howMany(texts, foreign)
 
 const hex = (ch: string): string => ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")
 
@@ -59,7 +81,7 @@ function drawn(p: Piece, i: number): ReactNode {
     case "plain": return p.text
     case "far": return <span key={i} className="drawn__far" title={`U+${hex(p.text)}`}>{p.text}</span>
     case "code": return <span key={i} className="drawn__code" data-cp={hex(p.text)}>U+{hex(p.text)}</span>
-    case "spaces": return <span key={i} className="drawn__spaces" data-spaces={p.text.length}>{p.text.length} spaces</span>
+    case "spaces": return <span key={i} className="drawn__spaces" data-spaces={p.text.length}>{p.text.length} {p.text.length === 1 ? "space" : "spaces"}</span>
   }
 }
 
@@ -67,4 +89,15 @@ function drawn(p: Piece, i: number): ReactNode {
  * letters of a right-to-left script cannot move what stands beside them). */
 export function Drawn({ text }: { text: string }) {
   return <bdo dir="ltr" className="drawn">{pieces(text).map(drawn)}</bdo>
+}
+
+/** The same for a value or a description, with fewer marks (`CALM`). A real line break is its number and then a
+ * break; `flat`, for a text on one line: its number alone. */
+export function Calm({ text, flat = false }: { text: string; flat?: boolean }) {
+  const breaks = flat ? null : "\n"
+  return (
+    <bdo dir="ltr" className="drawn">
+      {pieces(text, CALM).map((p, i) => <Fragment key={i}>{drawn(p, i)}{p.text === breaks && <br />}</Fragment>)}
+    </bdo>
+  )
 }

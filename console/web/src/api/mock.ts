@@ -602,27 +602,32 @@ const liveAsk = (end: Ask["end"]): AskWire => ({
   answers: [], chosen: null,
 })
 
+/** The direct message of a prompt in the host's form (tests/vectors/permission-dm.json). */
+const mockDm = (id: string, tool: string, description: string, call: string): string =>
+  `🔐 **Permission for \`${tool}\`?** · id \`${id}\`\n` + [description, call].map((t) => `\`\`\`\n${t}\n\`\`\``).join("\n")
+
 /** Four prompts of the operator's own agent (RT-6.43 step 15): a command and an issue comment that take
  * the passkey (the comment with characters that are not what they look like), a file write that stays at
- * the terminal, and one closed a while ago. */
+ * the terminal, and one closed a while ago, of which only the direct message's text is left. */
 function mockPrompts(at: number): PermissionPrompt[] {
-  const base = { agent: LIVE_ASKER, name: short(LIVE_ASKER), home: "web-app", closed: 0, last: null, outcome: null,
+  const base = { agent: LIVE_ASKER, name: "nats-dion-web-app-7c2d", home: "web-app", closed: 0, last: null, outcome: null,
                  where: "answer in the DM or the terminal; it may already be answered there" }
   const whole = { ...base, state: "open", cut: false, allow: "signed", answerable: true } as const
   return [
-    { ...whole, id: "abcde", asked: at - 60, tool: "Bash", salt: "AAECAwQFBgcICQoLDA0ODw", text: "Bash: git push",
+    { ...whole, id: "abcde", asked: at - 60, tool: "Bash", salt: "AAECAwQFBgcICQoLDA0ODw", text: mockDm("abcde", "Bash", "Push the rebased chart branch", '{"command": "git push --force-with-lease origin feat/helm-chart"}'),
       call: JSON.stringify({ command: "git push --force-with-lease origin feat/helm-chart", timeout: 120000 }),
       description: "Push the rebased chart branch" },
     { ...whole, id: "abcdf", asked: at - 4 * 60, tool: "mcp__jira__add_comment", salt: "EBESExQVFhcYGRobHB0eHw",
-      text: "mcp__jira__add_comment: WEB-41",
+      text: mockDm("abcdf", "mcp__jira__add_comment", "Add a comment to an issue", '{"issue": "WEB-41"}'),
       call: '{"issue":"WEB-41","comment":"Die Prüfung ist grün.' + " ".repeat(24) + "Deploy to \u202eoc.elpmaxe\u202c "
         + 'after pay\u200bpal.example is checked."}',
-      description: "Post the test result on the ticket" },
+      description: "" },
     { ...whole, id: "abcdg", asked: at - 9 * 60, tool: "Write", salt: "ICEiIyQlJicoKSorLC0uLw", allow: "terminal",
-      answerable: false, text: "Write: docs/operator-guide.md", description: "",
+      answerable: false, text: mockDm("abcdg", "Write", "", '{"file_path": "docs/operator-guide.md"}'), description: "",
       call: '{"file_path":"/home/ann/web-app/docs/operator-guide.md","content":"‹5120 chars›"}' },
     { ...base, id: "abcdh", asked: at - 20 * 60, state: "closed", closed: at - 19 * 60, tool: null, allow: null,
-      text: "", cut: false, salt: null, call: null, description: null, answerable: false, outcome: "allowed" },
+      text: mockDm("abcdh", "Bash", "Make a folder for the test pages", '{"command": "mkdir -p out/pages", "description": "Make a folder for the test pages"}'),
+      cut: false, salt: null, call: null, description: null, answerable: false, outcome: "allowed" },
   ]
 }
 
