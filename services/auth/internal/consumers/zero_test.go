@@ -329,7 +329,7 @@ func TestAnOlderServicesConsumerIsConvertedAtTheNextSessionStart1446(t *testing.
 	l.madeWithNewMessages("agent-a_ch_dev", "agent-a_dm")
 	seq := l.post("dev", "handled before the upgrade")
 	l.want("handled before the upgrade")
-	l.loginSince(map[string]uint64{SincePresence: 1}) // the agent's next start
+	l.nextProcess(map[string]uint64{SincePresence: 1}) // the agent's next start
 	l.wantStart("agent-a_ch_dev", nats.DeliverByStartSequencePolicy, seq+1)
 	l.wantStart("agent-a_dm", nats.DeliverNewPolicy, 0) // quiet: left as it was
 	l.want("")
@@ -337,6 +337,22 @@ func TestAnOlderServicesConsumerIsConvertedAtTheNextSessionStart1446(t *testing.
 	l.want("dropped")
 	l.loginSince(unhandled(nil))
 	l.want("dropped")
+}
+
+// nextProcess is the agent's next start as a new process: the old one's subscription ended
+// cleanly, so nothing is bound and the login pauses nothing (#1401); then the new one subscribes.
+func (l *raceLab) nextProcess(since map[string]uint64) {
+	l.t.Helper()
+	if err := l.sub.Unsubscribe(); err != nil {
+		l.t.Fatal(err)
+	}
+	_ = l.nc.Flush()
+	l.loginSince(since)
+	sub, err := l.nc.SubscribeSync(DeliverPrefix + ".agent-a.ch.dev")
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	l.sub = sub
 }
 
 // madeWithNewMessages makes the consumers anew as an older login service did: new messages.
