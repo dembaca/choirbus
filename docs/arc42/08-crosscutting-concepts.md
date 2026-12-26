@@ -360,3 +360,62 @@ route updates this table.
 
 A member reads the bus only where the login service gives their session a reader of its own
 (0.125.0 or later, and a console connected to the bus); without one they have the Manage page alone.
+
+## 8.4 Metrics of the central components
+
+The central components' metrics pages, decided in
+[ADR-044](09-architecture-decisions.md#adr-044-monitoring-of-the-central-components-with-prometheus-and-grafana-then-service-health-in-the-console).
+Built so far: the login service's page and the bridge's (0.133.0, #1406 parts 1 and 2). The console's own page, behind a
+scrape token, is RT-6.43's and stays as it is.
+
+**The rules for every page.** No label names a person, an agent or a home: every label value comes
+from a fixed list in the code. Each Go service writes the page with a small writer of its own
+(`internal/metrics`: Prometheus's text format 0.0.4, `# HELP` and `# TYPE` per family, label values
+escaped, a histogram's buckets cumulative with `le="+Inf"` last), not the Prometheus client library;
+tests pin the exact text. The page lies on a **listener of its own**, off unless its address is set,
+and answers `GET` and `HEAD /metrics` only (any other method 405, any other path 404) with
+`Content-Type: text/plain; version=0.0.4; charset=utf-8`, **without a token**: it holds counts only,
+and who reaches the listener is the network's decision. An address that cannot be bound fails the
+start. No NATS subject, stream or right changes for a page.
+
+**The login service** (`CB_AUTH_METRICS_LISTEN_ADDR`, checked like `CB_AUTH_LISTEN_ADDR`, with the
+main listener's timeouts; `cmd/authd/main.go`):
+
+| Metric | Type, labels | Counted or read in |
+| --- | --- | --- |
+| `choirbus_auth_logins_total` | counter; `result` = `issued`, `refused`, `unanswered`; `reason` = `none` (issued), `token`, `not_member`, `no_home`, `copied_session`, `brake`, `rate_limited`, `directory`, `other` (refused), `other` (unanswered) | `internal/callout/service.go`: `Service.handle`, each request the callout takes from its queue |
+| `choirbus_auth_login_duration_seconds` | histogram, bounds 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 1.5, 2.5, 5, 10 s | the same, from reading the request to its answer |
+| `choirbus_auth_credentials_live` | gauge: agents whose last credential has not expired (15 minutes each); the bridge's and a person's credentials do not count | `Service.reply`'s issuing branch (`loginmetrics.go`); the names stay in the process's memory, never on the page |
+| `choirbus_auth_blocked_sessions` | gauge: Keycloak sessions the theft watch refuses now | `internal/theft/guard.go`: `Guard.Blocked` |
+| `choirbus_auth_keycloak_up` | gauge: 1 when Keycloak answered the last probe, else 0 (also before the first) | `internal/token/probe.go`: `Probe`, a `GET` of the signing keys' address (`CB_AUTH_KEYCLOAK_JWKS_URL`) once a minute with the keys' own client (no redirect, at most 1 MiB, 10 s); an answer 200 with at least one key is up. It runs beside the hourly refresh of the keys and changes none; it runs only while the page is on, and the log says each change of state |
+
+Every combination of `result` and `reason` that can occur is written from the start, at 0, ten
+series, so a rate over them works at once. A request is `unanswered` where `handle` returns without
+an answer and the server times it out: the request unreadable (not decryptable, not signed by the
+server it names, for another audience, expired), the answer not signed or not encrypted, or the
+request dropped before `handle` because no slot (`MaxPending`) freed within its timeout
+(`Service.serveOne`; the log says it too). Such a drop gets no duration in the histogram, which times
+only requests `handle` read. A request not answered because the service is stopping is no drop and is
+not counted, also when its timeout runs out in the same instant. The
+`reason` comes from the refusal by `errors.Is`: `token` from `token.ErrRefused`, which each of the
+token check's six reasons matches; `directory` from `token.ErrDirectory` (the callout's mark of a
+directory read or write that failed) or `directory.ErrFailed` (the account record's guard, which
+reaches the callout without that mark); `not_member`, `no_home`, `copied_session`, `brake` and
+`rate_limited` from `callout.ErrNotMember`, `ErrNoHome`, `ErrCopiedUse`, `ErrStopped` and
+`ErrTooMany`; anything else `other`. A restart starts every count at 0 and forgets the live agents and
+the blocks, as the service itself does. Without `CB_AUTH_NATS_URL` (no callout) the page is empty.
+
+**The bridge** (`CB_BRIDGE_METRICS_LISTEN_ADDR`, with the main listener's timeouts;
+`cmd/bridged/metrics.go`). Every metric is a gauge, read at each scrape:
+
+| Metric | Type, labels | Read in |
+| --- | --- | --- |
+| `choirbus_bridge_connected` | gauge; `to` = `nats`, `mattermost`: 1 while that connection is up, else 0 | the NATS connection's state; the Mattermost websocket's (`ws.Up`) |
+| `choirbus_bridge_homes_stuck` | gauge: homes that have been retrying for too long or whose reader stopped; a paused home does not count | `cmd/bridged/health.go`: the count `/healthz` answers from |
+| `choirbus_bridge_failed` | gauge: 1 once a part the bridge cannot run without has stopped | the same, `health.failed` |
+| `choirbus_bridge_oldest_undelivered_seconds` | gauge: age of the oldest bus post not yet in Mattermost, 0 with none | `cmd/bridged/carrier.go`: `carrier.oldestUndelivered`, over the carried homes |
+
+A post's age runs from its first attempt once that attempt failed or found its home paused. A reader
+that starts again keeps it (the same unacked post comes back), and a home no longer carried takes its
+age with it. A refused post whose skip cannot be stored counts too.
+

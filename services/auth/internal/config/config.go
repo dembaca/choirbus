@@ -33,6 +33,9 @@ type Config struct {
 	LogLevel slog.Level
 	// ShutdownTimeout bounds a graceful stop before it is cut off.
 	ShutdownTimeout time.Duration
+	// MetricsListenAddr is the host:port of the metrics page's own listener
+	// (CB_AUTH_METRICS_LISTEN_ADDR, ADR-044 point 3); empty: no metrics page.
+	MetricsListenAddr string
 }
 
 // Load reads the configuration from environment variables by their CB_AUTH_
@@ -63,6 +66,13 @@ func Load(env *envname.Env) (Config, error) {
 			return Config{}, fmt.Errorf("CB_AUTH_LISTEN_ADDR: %w", err)
 		}
 		cfg.ListenAddr = v
+	}
+
+	if v := strings.TrimSpace(getenv("CB_AUTH_METRICS_LISTEN_ADDR")); v != "" {
+		if err := validateListenAddr(v); err != nil {
+			return Config{}, fmt.Errorf("CB_AUTH_METRICS_LISTEN_ADDR: %w", err)
+		}
+		cfg.MetricsListenAddr = v
 	}
 
 	if v := strings.TrimSpace(getenv("CB_AUTH_LOG_LEVEL")); v != "" {

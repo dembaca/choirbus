@@ -277,7 +277,8 @@ type Service struct {
 	log      *slog.Logger
 	now      func() time.Time
 	pending  chan struct{}
-	limit    *sources // the requests per source (#652, limit.go)
+	limit    *sources   // the requests per source (#652, limit.go)
+	stats    loginStats // the metrics page's logins and live agents (ADR-044, loginmetrics.go)
 
 	subMu    sync.Mutex          // guards subLocks
 	subLocks map[string]*subLock // one lock per identity while its account record is written
@@ -378,19 +379,7 @@ func (s *Service) Serve(ctx context.Context, nc *nats.Conn) error {
 		// Counted before the answer can be sent, so whoever waits after a
 		// login finds its request.
 		s.bg.add()
-		go func() {
-			defer s.bg.done()
-			select {
-			case s.pending <- struct{}{}:
-			case <-time.After(s.cfg.Timeout):
-				s.log.Warn("auth callout", "event", "dropped", "reason", "too many requests at once")
-				return
-			case <-ctx.Done():
-				return
-			}
-			defer func() { <-s.pending }()
-			s.handle(ctx, m)
-		}()
+		go s.serveOne(ctx, m)
 	})
 	if err != nil {
 		return err
@@ -405,53 +394,90 @@ func (s *Service) Serve(ctx context.Context, nc *nats.Conn) error {
 	return err
 }
 
+// serveOne waits for a free slot (MaxPending) and answers m. A request that
+// finds none within its timeout is dropped and the server times it out: it
+// counts as unanswered on the metrics page, without a duration (ADR-044 point
+// 1). A request not answered because the service is stopping (ctx ended, also
+// when the timeout fires in the same instant) is no drop and is not counted.
+func (s *Service) serveOne(ctx context.Context, m *nats.Msg) {
+	defer s.bg.done()
+	select {
+	case s.pending <- struct{}{}:
+	case <-time.After(s.cfg.Timeout):
+		if ctx.Err() != nil {
+			return // stopping, not a load
+		}
+		s.log.Warn("auth callout", "event", "dropped", "reason", "too many requests at once")
+		s.stats.dropped()
+		return
+	case <-ctx.Done():
+		return
+	}
+	defer func() { <-s.pending }()
+	s.handle(ctx, m)
+}
+
+// handle answers one request and counts it for the metrics page: its result,
+// the reason of a refusal and how long it took (ADR-044 point 1).
 func (s *Service) handle(ctx context.Context, m *nats.Msg) {
+	start := time.Now()
+	result, err := s.reply(ctx, m)
+	s.stats.login(result, err, time.Since(start))
+}
+
+// reply answers one request and says what it came to: issued, refused (with
+// the refusal) or unanswered (with why). An issued credential's agent counts as
+// live until the credential expires.
+func (s *Service) reply(ctx context.Context, m *nats.Msg) (string, error) {
 	now := s.now()
 	data, serverXKey, err := s.open(m)
 	if err != nil {
 		s.log.Warn("auth callout", "event", "unanswered", "reason", err.Error())
-		return // without a readable request there is nobody to answer
+		return resultUnanswered, err // without a readable request there is nobody to answer
 	}
 	req, err := s.request(data, now)
 	if err != nil {
 		s.log.Warn("auth callout", "event", "unanswered", "reason", err.Error())
-		return
+		return resultUnanswered, err
 	}
 	who := []any{"server_id", req.Server.ID, "client_host", req.ClientInformation.Host, "user_nkey", req.UserNkey}
 
 	ctx, cancel := context.WithDeadline(ctx, deadline(now, s.cfg.Timeout, req.Expires))
 	defer cancel()
-	userJWT, more, err := s.answer(ctx, req, now)
+	userJWT, more, refusal := s.answer(ctx, req, now)
 	who = append(who, more...)
 
 	resp := jwt.NewAuthorizationResponseClaims(req.UserNkey)
 	resp.Audience = req.Server.ID
 	resp.IssuedAt = now.Unix()
+	result := resultRefused
 	switch {
-	case errors.Is(err, ErrTooMany):
-		resp.Error = err.Error() // logged by the limit, not once per request
-	case err != nil:
-		resp.Error = err.Error()
-		s.log.Info("auth callout", append([]any{"event", "refused"}, append(who, "reason", err.Error())...)...)
+	case errors.Is(refusal, ErrTooMany):
+		resp.Error = refusal.Error() // logged by the limit, not once per request
+	case refusal != nil:
+		resp.Error = refusal.Error()
+		s.log.Info("auth callout", append([]any{"event", "refused"}, append(who, "reason", refusal.Error())...)...)
 	default:
-		resp.Jwt = userJWT
+		result, resp.Jwt = resultIssued, userJWT
 		s.log.Info("auth callout", append([]any{"event", "issued"}, who...)...)
+		s.stats.credential(agentOf(who), now.Add(Lifetime), now)
 	}
 	out, err := resp.Encode(s.issuer)
 	if err != nil {
 		s.log.Error("auth callout", "event", "unanswered", "reason", "cannot sign the response: "+err.Error())
-		return
+		return resultUnanswered, err
 	}
 	if serverXKey != "" {
 		sealed, err := s.xkey.Seal([]byte(out), serverXKey)
 		if err != nil {
 			s.log.Error("auth callout", "event", "unanswered", "reason", "cannot encrypt the response: "+err.Error())
-			return
+			return resultUnanswered, err
 		}
 		_ = m.Respond(sealed)
-		return
+		return result, refusal
 	}
 	_ = m.Respond([]byte(out))
+	return result, refusal
 }
 
 // answer is authorize behind the limit per source (#652): a source over its

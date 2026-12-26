@@ -31,6 +31,7 @@ import (
 	"github.com/dembaca/choirbus/services/auth/internal/envname"
 	"github.com/dembaca/choirbus/services/auth/internal/homegroups"
 	"github.com/dembaca/choirbus/services/auth/internal/homes"
+	"github.com/dembaca/choirbus/services/auth/internal/metrics"
 	"github.com/dembaca/choirbus/services/auth/internal/notices"
 	"github.com/dembaca/choirbus/services/auth/internal/passkeys"
 	"github.com/dembaca/choirbus/services/auth/internal/realm"
@@ -102,6 +103,9 @@ type Settings struct {
 	// HomeGroups are the groups a home's owner may name (ADR-043 point 3, RT-6.61), read at the
 	// start from CB_AUTH_HOME_GROUPS_FILE and CB_AUTH_HOME_GROUP_PARENT; nil: none.
 	HomeGroups *homegroups.Allowed
+	// Metrics is the metrics page's registry (CB_AUTH_METRICS_LISTEN_ADDR, read by
+	// config and set by authd, ADR-044); nil: no page, and no probe of Keycloak.
+	Metrics *metrics.Registry
 }
 
 // loadDurations reads the request timeout and the token leeway. The timeout stays at
@@ -736,7 +740,10 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	trustIndex := &directory.TrustIndex{Store: dir, Log: log}
 	svc.SetTrustIndex(trustIndex)
 	// A session alternating between networks is refused, a host key reported (#154 step 3).
-	svc.SetWatcher(&theft.Guard{Log: log})
+	guard := &theft.Guard{Log: log}
+	svc.SetWatcher(guard)
+	// The metrics page's numbers and the minute's probe of Keycloak (ADR-044), with the page only.
+	watchMetrics(runCtx, s.Metrics, tc, svc, guard, log)
 	svc.SetAttester(callout.NATSAttester{NC: jsnc, Stream: consumers.PresenceStream}.WithAlias()) // #413
 	svc.SetKeysPublisher(callout.NATSAttester{NC: jsnc, Stream: consumers.KeysStream})            // RT-6.55
 	// Plan B's record for hosts before 0.118.0, beside every credential (RT-6.39 step 5).
@@ -801,6 +808,49 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 		return errors.New("the directory admin API stopped")
 	}
 	return err
+}
+
+// watchMetrics puts the login service's numbers on the metrics page reg (ADR-044 point 1;
+// docs/arc42/08-crosscutting-concepts.md, section 8.4): the callout's logins, their duration
+// and the live agents, the sessions the theft watch refuses now, and whether Keycloak answers
+// at the signing keys' address, probed once a minute until ctx ends. Without a page (reg nil)
+// it does nothing, and nothing probes Keycloak.
+func watchMetrics(ctx context.Context, reg *metrics.Registry, tc token.Config, svc *callout.Service,
+	guard *theft.Guard, log *slog.Logger) {
+	if reg == nil {
+		return
+	}
+	reg.Add(svc.MetricFamilies)
+	reg.Add(func() []metrics.Family {
+		return []metrics.Family{metrics.Gauge("choirbus_auth_blocked_sessions",
+			"Keycloak sessions the theft watch refuses now, after they alternated between networks.",
+			float64(guard.Blocked()))}
+	})
+	probe, err := token.NewProbe(tc, func(up bool, err error) {
+		if up {
+			log.Info("Keycloak answers", "event", "keycloak up", "url", tc.JWKSURL)
+			return
+		}
+		log.Warn("Keycloak does not answer", "event", "keycloak down", "url", tc.JWKSURL, "reason", err.Error())
+	})
+	if err != nil { // token.New took the same address already
+		log.Error("no probe of Keycloak", "reason", err.Error())
+		return
+	}
+	reg.Add(func() []metrics.Family {
+		return []metrics.Family{metrics.Gauge("choirbus_auth_keycloak_up",
+			"1 when Keycloak answered the last probe of the realm's signing keys (once a minute), else 0.",
+			boolValue(probe.Up()))}
+	})
+	go probe.Run(ctx, token.DefaultProbeEvery)
+}
+
+// boolValue is 1 for true, 0 for false.
+func boolValue(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // startHomes follows the directory for the bridge (#318, RT-6.50 step 12): each
