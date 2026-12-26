@@ -3746,7 +3746,8 @@ host asked.
      point 13 hides as a credential become a size here too. A `Bash` call carries the agent's
      description among its arguments; the host takes it out of the call. If it is not the same text as the
      description below, it stays in the call and no signature is offered.
-   - **the description:** the agent's own words about the call.
+   - **the description:** the agent's own words about the call. For a tool of an MCP server (`mcp__…`) Claude Code gives
+     the tool's help text there instead, so the host sends and hashes an empty one (0.133.0, [the addition of 2026-12-26](#permission-prompt-cards)).
 
    Tool, request id, agent and home are fields of their own, signed as such (point 3). The DM keeps its text and order.
    - The bridge rewrites its copy for Mattermost (odd links written out, a zero-width space in mentions:
@@ -3814,7 +3815,9 @@ host asked.
      "description", or the agent's words into the call, and the hash would stay the same.
    - The salt binds the verdict to this one prompt, also when an id and a text come again. It also keeps the hash from
      confirming a guessed command: the verdict lies on the stream `BUS` for 14 days, readable by the home's agents.
-   - **The browser computes the hash from the two strings it draws**, never from a hash it was given. It refuses a salt
+   - **The browser computes the hash from the two strings as it received them**, never from a hash it was given, nor from a string
+     it wrote again. It draws every name and value of the call, and offers an "Allow" only when the call it read, written again in the host's
+     form, is the received string (point 11). It refuses a salt
      of any other length: with a longer one a bridge could move the start of the call into the salt and hide it.
 
 3. **What is signed.** `signed-verdict`, canonical JSON by point 3's rules, with exactly these keys: `v` 1, `kind`,
@@ -3937,19 +3940,21 @@ host asked.
     *Contract:* the page adds the `prompt_ref` of the prompt it shows.
 
 11. **What the page draws.**
-    - **The call first, the description after it.** On top the tool, the agent and the home; then the call; then, in a
-      box of its own under the page's heading "This is how the agent describes it", the description. The heading is the page's,
-      not part of either string, so a call that imitates it stays inside the call's box.
-    - Both parts whole and wrapped, in no box that scrolls or folds; the buttons stand below the last line. Every
-      byte that is hashed is drawn, apart from the salt and the length.
+    - **The call first, the description after it.** On top the chip "permission", the tool, the agent and the home; then the call as its
+      arguments ([the addition of 2026-12-26](#permission-prompt-cards)); then the description on a line of its own after the page's words
+      "Agent intent:" ("Tool:" for a tool of an MCP server). Those words are the page's, not part of either string, and an argument's value
+      never leaves its own column, so a call that imitates them stays inside the call.
+    - Both parts whole and wrapped, in no box that scrolls or folds; the buttons stand below them. Every
+      name and value of the call and the whole description are drawn. The strings themselves, byte for byte, stand in the fold-out "Raw" below.
     - The console's server passes the text on unchanged. The page draws every control, format and direction character
       and every unusual space as an element of its own, not as characters, so that the typed letters `‹U+202E›` and a real
-      direction mark look different. A run of more than 8 spaces shows its count. Letters outside ASCII are marked, with
-      their number above the button. *Settled* (n1:ai-agent-bus-dev:36400): the number only where there is an "Allow"; the
-      marks in the text stay everywhere. The drawn elements of each part, joined, are that part's string; a test holds that.
-    - One fixed note under every call: "Line breaks arrive here as spaces. What is sent or run may be laid out differently
+      direction mark look different. A run of more than 8 spaces shows its count. Characters from another character set (outside ASCII,
+      the letters of Latin-1 and `· … § € °`) are marked, with their number above the button. *Settled* (n1:ai-agent-bus-dev:36400): the
+      number only where there is an "Allow"; the marks in the text stay everywhere. In "Raw" every character outside ASCII is marked, with a
+      number of its own. The call read back from what is drawn is the call's string, and the drawn elements of each text, joined, are that text; tests hold both.
+    - One note beside the buttons, only where a value holds a space or a `#`: "Line breaks arrive here as spaces. What is sent or run may be laid out differently
       from what you see, and what follows a `#` in a command may still run." *Settled* (bus post
-      n1:ai-agent-bus-dev:36400): to be seen are only "Line breaks show as spaces." and, where the call holds a `#`, "What
+      n1:ai-agent-bus-dev:36400): to be seen are only "Line breaks show as spaces." and, where a value holds a `#`, "What
       follows # may still run."; the whole sentence is the tooltip and what a screen reader reads.
     - Where content is left out the page says so ("file content, ‹1234 chars›, is not shown here") and points to the terminal.
     - One gesture answers one prompt. There is no "allow all", no shortcut key, and nothing happens on loading the page.
@@ -4017,6 +4022,32 @@ host asked.
       Nor is a relative path after a `cd`, or a name in some rarer spellings of the shell (`.e[[:alpha:]]v`, `.e${X:-${Y:-n}}v`, `.en$'v'`, `.e@(n)v`).
     - *Settled:* **the description is judged too,** for every tool: when `secret_scan.findings` finds a credential in it, that counts as left out (point 1),
       and neither call nor description is sent for the console.
+
+#### Permission prompt cards
+
+**Addition 2026-12-26 (accepted by the owner that day, bus ask n1:ai-agent-bus-dev:46160; built for 0.133.0;
+[#1680](https://github.com/dembaca/choirbus/issues/1680)): the call drawn as its arguments.** The owner found the cards hard to read:
+JSON for the call, an id for the agent, an MCP tool's help text as "how the agent describes it", a mark on every umlaut, and Markdown on a
+prompt that is over. What is signed (point 2) and who may answer do not change, only the drawing, and what the host sends as an MCP tool's description.
+
+1. **Open:** the chip "permission", the tool (one of an MCP server by its short name, the whole one small beside it), the agent's readable name
+   ([RT-6.43 step 11](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)) with its id small, the home, the age. A `Bash` call that starts with a text `command` shows that command large; every
+   other argument, and every other tool's, is a row of name and value, nested ones indented. The name is there to be read only: nothing is decided by it.
+2. **Read strictly.** The page reads the call in the one form the host writes (`promptoffer.write`): one object with arguments, no name twice, each
+   number as written. It writes the result again. **If that is not the received string, the page shows the string and no "Allow":** no host sends such a call.
+3. **Drawn only where that is safe:** names of the form `[A-Za-z_][A-Za-z0-9_.-]{0,63}`, at most 4 levels. Any other call is shown at once as the string it is, with "Allow".
+4. **Two different calls never look the same.** A text that reads as a number, `true`, `false` or `null`, or that starts with a quote, stands in quotes, and a real
+   value has none and another colour; an empty text, list or object is a filled mark; spaces at a text's start or end show their count; a real line break is its number and then a break
+   inside the same value; the items of a list are numbered, and no name starts with a digit. A test reads each of about 70 near-identical calls back from the page's elements, and holds that they differ without the colours too.
+5. **"Raw",** closed at first on every card: the call as received, every character outside ASCII marked, the description if there is one, and the number of those characters. A second look, never the
+   only one: what cannot be drawn is not hidden behind it, and "Allow" does not depend on it.
+6. **An MCP tool's help text** stays at the host: the description is empty, sent and hashed as such, whatever the help text holds. A description that is signed is always
+   shown, so one from a host before 0.133.0 stands there after "Tool:". The direct message keeps the help text.
+7. **Over:** one line with the chip, the outcome, the tool, the command, the agent's name and the age; unfolded the agent's words, the id, the home and "Raw". The bridge has overwritten the call by
+   then, and nothing keeps it anywhere else. So the page reads the record's copy of the direct message (at most 500 characters), strictly by the host's form of it
+   (`permission.prompt`; `tests/vectors/permission-dm.json` holds both to it); a copy in any other form is shown as plain text, as before.
+8. **What the quiet letters cost:** a Latin-1 letter in the place of an ASCII one (`é` for `e`) is no longer marked in the drawing, only in "Raw".
+9. **Older and newer parts:** a console before 0.133.0 draws an empty description as none and signs the same digest; the page of 0.133.0 reads what an older host sends in the same form.
 
 #### Settled before building (the signed permission verdict)
 
