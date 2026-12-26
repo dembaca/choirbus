@@ -1,0 +1,47 @@
+/* The service tiles of the Stats page and the mark on its tab (ADR-044). */
+.services { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.services__title { margin: 0; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.services__tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 14px; align-items: stretch; }
+.service {
+  border: 2px solid transparent;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.service--fault { border-color: var(--gone); background: var(--gone-bg); box-shadow: none; }
+.service--none { border: 2px dashed var(--muted); background: transparent; box-shadow: none; }
+.service__name { margin: 0; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.service__head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.service__state { display: flex; align-items: center; gap: 6px; font-size: 18px; font-weight: 700; }
+.service--ok .service__state { color: var(--done); }
+.service--fault .service__state { color: var(--gone); }
+.service--none .service__state { color: var(--muted); }
+.service__time { color: var(--muted); }
+.service__figures { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.service__figures div { display: flex; flex-direction: column-reverse; }
+.service__figures dt { color: var(--muted); font-size: 12px; }
+.service__figures dd { margin: 0; font-size: 20px; font-weight: 600; }
+.service__why { margin: 0; font-size: 12px; }
+
+.service-mark { width: 14px; height: 14px; display: grid; place-items: center; font-size: 10px; font-weight: 700; line-height: 1; }
+.service-mark--fault { border-radius: 50%; background: #c10007; color: #ffffff; box-shadow: 0 0 0 1px #ffffff; }
+.service-mark--none { border-radius: 2px; background: #d5dbe5; color: #1d293d; }
+
+.stats-head__end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.stats-grafana {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 600;
+}

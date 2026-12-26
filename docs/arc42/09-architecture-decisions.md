@@ -52,7 +52,7 @@ code does today and point here where a decision will change them.
 | ADR-041 | A session without access to its home runs without it, in its other granted channels, says what is missing, and the home comes by itself; what is meant for the home is refused, never sent elsewhere; reverses the 0.119.0 rule that kept it off the bus |
 | ADR-042 | A person's documents for the agent: the bridge passes the bytes of a PDF or an Office file on when asked; the host reads the text in a process of its own with limits, and hands Claude Code a PDF whole as an embedded resource; nothing is written to a file | Accepted 2026-12-23; built 0.132.0 (RT-6.23 step 5) | #1345 |
 | ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Accepted 2026-12-23 (ask n1:ai-agent-bus-dev:33288); the login service built for 0.132.0 (RT-6.61), the console not yet; who enters a group decided by the owner 2026-12-23; the rest postponed by the owner 2026-12-23 | #1328 |
-| ADR-044 | Monitoring of the central components: few metrics per service without a label naming a person, agent or home, nine alert rules, a Grafana dashboard, all off by default in the chart; new metrics pages on a listener of their own behind a NetworkPolicy without a token; a small own text writer in the Go services; NATS through the ready-made exporter; service health for operators on the console's Stats page | Accepted 2026-12-26 by the owner; proposed and updated 2026-12-23, targeted at 0.133.0; not built | #1406, #190 |
+| ADR-044 | Monitoring of the central components: few metrics per service without a label naming a person, agent or home, nine alert rules, a Grafana dashboard, all off by default in the chart; new metrics pages on a listener of their own behind a NetworkPolicy without a token; a small own text writer in the Go services; NATS through the ready-made exporter; service health for operators on the console's Stats page | Accepted 2026-12-26 by the owner; proposed and updated 2026-12-23, targeted at 0.133.0; built but for the console's tiles | #1406, #190 |
 | ADR-045 | Foreign requests per person: "Accept foreign requests from" Nobody, People I approve or Home members, a default and per home, for the person's own agents; at "People I approve" the server holds a stranger's request back and asks once per person, home and agent, the yes in the signed record; followed tasks, mandates and answers to the agent's own questions pass at every level; answers only, never a task or an approval; without a record today's rule | Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey for 0.132.0, the part without (#1507) for 0.133.0; the host's part (holding back, the ask, its answers) and the console's Manage and Asks pages built; the preselected level and the signature decided by the owner 2026-12-24 | #1495 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
@@ -9564,6 +9564,34 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
    `keycloak.yml` proves the loopback redirect on a random port and its refusal for any other
    host. A realm without the standard flow refuses the authorization request: the host then
    falls back to the device login, with one line in its start report.
+   **Amendment 2026-12-26 (#1616): a Keycloak passkey (sign-in), optional.** The flow stays as it
+   is (no cookie step, no second flow; the test realm's is one username and password form, an
+   operator's copy of the realm's flow also has the second-factor sub-flow, see below). A passkey is a setting of
+   the realm: the WebAuthn Passwordless Policy's "Enable Passkeys" (realm key
+   `webAuthnPolicyPasswordlessPasskeysEnabled`, Keycloak 26.4.2 and 26.8.4), with user
+   verification `required` (`webAuthnPolicyPasswordlessUserVerificationRequirement`) and the
+   required action "Webauthn Register Passwordless" on; the form then offers the passkey beside
+   the password, one touch, and a running Keycloak session still yields no code without a page.
+   In a copy of the realm's flow that passkey still asks for the one-time code unless the second-factor
+   sub-flow has the step `conditional-credential` with user verification `required` (operator guide).
+   Keycloak 26.8's "Passkey Mediation" is never `silent`. The switch is realm-wide (the button
+   shows on every login page of the realm) and needs a host name, since WebAuthn takes no IP
+   address as a relying-party id: `seed.sh` turns it on for the quick start profile
+   (`https://localhost`) and leaves it off on the test stack's `http://127.0.0.1` issuer, which
+   does not change. An existing realm changes only where its operator turns the switch on. It is
+   a "Keycloak passkey (sign-in)", a credential of the person's Keycloak account and separate from
+   the console's signing keys (RT-6.55). **The weak spot, said as it is** (RISK-29): the device
+   verification flow always ends in Keycloak's consent page, where only the Yes click approves
+   and signing in never does, but that page shows the client's name and scopes only, not the user
+   code or any device information, and a link with `?user_code=` skips the code-entry page. With a
+   passkey a stranger's device link for the same client now costs the person a click and a touch
+   instead of a typed password. For a stranger's login, which runs on their machine where neither
+   our host nor its check exists, only the consent click remains (the host's check of the user
+   code and the console's waiting-login view protect only a login that the host itself started).
+   The owner decided on 2026-12-26 (signed yes, bus post n1:ai-agent-bus-dev:48689) that the passkey goes in, with the warning in the operator guide
+   (approve only a login you started yourself). `keycloak.yml` proves the realm's policy and
+   required action, that `prompt=login` against `agent-bus` still shows a page, and password
+   sign-in; a real passkey is proven only in the lab, once, before the release.
 7. **Pull requests**, against this ADR:
    - **The host:** the tool `join`, the loopback listener and PKCE, the elicitation in URL mode,
      the choice of the fallback, the `systemMessage` line, `/choirbus:join` handing over to the
@@ -10008,8 +10036,9 @@ Later: removal from the Mattermost channel (point 10), as its own decision.
 ## ADR-044: Monitoring of the central components with Prometheus and Grafana, then service health in the console
 
 **Status:** Accepted 2026-12-26 by the owner; proposed 2026-12-23, updated 2026-12-23 against the code it
-would change, targeted at 0.133.0. Asked for by the owner that day (#1406). Settles the scrape question left open in #190. Nothing
-here is built.
+would change, targeted at 0.133.0. Asked for by the owner that day (#1406). Settles the scrape question left open in #190. Built in
+0.133.0 (#1406 parts 1 to 7): the metrics pages, the chart's scrape objects, alert rules and dashboards,
+the two services' status records and the console's tiles.
 
 **Context** (checked against `dev`): the console serves `/metrics`, and an unattended variant behind a
 scrape token (RT-6.43). The login service and the bridge serve `/healthz` only; the login service's
@@ -10145,6 +10174,22 @@ records. A tile with no report also puts a grey mark on the Stats tab (the owner
 with that mark on 2026-12-23, ask
 `n1:ai-agent-bus-dev:32972`). The records need new NATS
 rights (section 8.3) and the tiles a line in "Console functions by role".
+
+Built of part 2 (#1406 parts 6 and 7): the two records with their rights
+([RT-6.66](06-runtime-view.md#666-the-central-services-status-records)), on
+`<presence>.service.auth.v1` and `<presence>.service.bridge.v1`, with one fixture each for the
+console's reader (`tests/vectors/status-records/`). The login service's state is the
+minute's probe of Keycloak, which therefore runs without the metrics page too; "refusals" counts
+the refused and the unanswered requests together, as the alert rule and `choirbus_auth_logins_total`'s
+results other than `issued` do. The bridge's record alone calls a connection to Mattermost that has
+been down for 60 s a fault (`reason` `mattermost`); its `/healthz` does not.
+
+The console's side (`GET /v1/services`, operators only) judges a record by its stream time: **no report**
+without a readable record, or with one older than three of its own intervals (`every`); the writing
+service's clock plays no part. A record that does not fit the format is dropped whole, and a reason
+word the console does not know shows a plain sentence, never the word. The console's own tile is a fault
+only when its release pin does not verify; an unreachable NATS is the NATS tile's. The link to Grafana
+is `CB_CONSOLE_GRAFANA_URL`; unset, there is none.
 
 **Alternatives:** the Prometheus client library (point 4); a token or TLS on every page (point 3); the
 console collecting and storing all numbers itself (a second monitoring system); `/healthz` probes alone

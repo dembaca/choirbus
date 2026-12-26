@@ -53,7 +53,10 @@ your own or one you are a member of) shows these steps with your values filled i
    - **Claude Code on your own machine** (from 0.131.0; not over SSH, and on Linux only with a
      display) opens a sign-in dialog with Keycloak's
      page, once your operator has [changed the bus's client](guides/upgrading-guide.md#upgrading-to-01310-a-console-of-01180-or-later).
-     Open its link with the dialog; it asks for your password. A page that asks for a code
+     Open its link with the dialog; it asks for your password, or, where your operator turned
+     on a Keycloak passkey (sign-in), offers one: a touch with your PIN or fingerprint. A Keycloak
+     passkey is not one of the console's signing keys on "Your Passkeys": a separate credential, used
+     only to sign in. Approve only a login you started yourself. A page that asks for a code
      is the device login below, and either one is enough. Where no browser opens (under corral), copy the link in one piece, without the
      dialog's frame lines.
    - **Otherwise, and if you decline the dialog,** you get a link and a code: open the link,

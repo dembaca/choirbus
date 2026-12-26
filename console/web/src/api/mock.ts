@@ -13,7 +13,7 @@ import type {
   AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, KeysView, HomesAnswer, JoinPending, MyAgent, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
   GroupsAnswer, NoticeSeen, NoticesSeenAll, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
-  AnswerChoice, AnswerSent, PromptsAnswer,
+  AnswerChoice, AnswerSent, PromptsAnswer, ServicesAnswer,
 } from "./types"
 import { mockGoals } from "./mockGoals"
 
@@ -419,6 +419,17 @@ function stack(label: string, eq: number[], raw: number[]): ReportStack {
 // The per-agent rows (#201): the mock's two busiest agents, the operator's own; a runtime that
 // reports no token split (the first card, Claude Code behind the gateway)
 // shows n/a for its tokens, never 0.
+const services = (): ServicesAnswer => {
+  const since = (days: number) => Math.floor(now() / 1000) - days * 86400
+  const ok = (id: "auth" | "nats" | "bridge" | "console", days: number, numbers: Record<string, number>) =>
+    ({ id, state: "ok" as const, since: since(days), last: null, reason: null, numbers })
+  return {
+    services: [ok("auth", 12, { logins_1h: 12, refused_1h: 0 }), ok("nats", 24, { response_ms: 3, agents: 12 }),
+      ok("bridge", 8, { oldest_undelivered_sec: 0, homes_stuck: 0 }), ok("console", 5, { data_age_sec: 2 })],
+    grafana: "https://grafana.example.org/d/choirbus",
+  }
+}
+
 const agentStats = (): AgentStatsRow[] => [
   { agent: "agent-mac-ai-agent-164534",
     tok24h: null, tok24hEq: null, tok7d: null, posts24h: 21, wakes24h: 14, tools24h: 96 },
@@ -756,6 +767,9 @@ export function mockApi(): ConsoleApi {
     },
     async agentStats(): Promise<AgentStatsRow[]> {
       return agentStats()
+    },
+    async services(): Promise<ServicesAnswer> {
+      return services()
     },
     async thread(rootId: string, _next?: string | null): Promise<ThreadPage> {
       // One page; the server pages with a cursor, the mock has all of it.

@@ -36,6 +36,7 @@ type watchLab struct {
 	probes chan struct{}
 	reads  chan string
 	parts  metricsParts
+	token  token.Config
 	log    *slog.Logger
 }
 
@@ -52,7 +53,8 @@ func newWatchLab(t *testing.T) *watchLab {
 	cfg := callout.Config{Account: "BUS", MemberGroup: "bus", Limit: callout.Limit{Off: true}}.WithDefaults()
 	svc, err := callout.New(cfg, issuer, nil, noVerifier{}, noChannels{}, nil, l.log)
 	must(t, err)
-	l.parts = metricsParts{token: token.Config{JWKSURL: kc.URL}, svc: svc, guard: &theft.Guard{},
+	l.token = token.Config{JWKSURL: kc.URL}
+	l.parts = metricsParts{svc: svc, guard: &theft.Guard{},
 		streams: &streamSizes{names: []string{"BUS"}, info: func(_ context.Context, name string) (uint64, int64, error) {
 			l.reads <- name
 			return 10, 100, nil
@@ -79,8 +81,9 @@ func readSignal(reads <-chan string) <-chan struct{} {
 	return c
 }
 
-// ADR-044 point 1: without a page nothing is added, nothing probes Keycloak
-// and no stream is read.
+// ADR-044 point 1: without a page nothing is added and no stream is read. The
+// probe of Keycloak is no longer the page's: it runs for the status record too
+// (RT-6.66, probeKeycloak).
 func TestWatchMetricsWithoutAPageDoesNothing(t *testing.T) {
 	l := newWatchLab(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -88,10 +91,48 @@ func TestWatchMetricsWithoutAPageDoesNothing(t *testing.T) {
 	watchMetrics(ctx, nil, l.parts, l.log)
 	select {
 	case <-l.probes:
-		t.Fatal("Keycloak probed without a page")
+		t.Fatal("the page probed Keycloak")
 	case name := <-l.reads:
 		t.Fatalf("the stream %s read without a page", name)
 	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// RT-6.66: the probe of Keycloak runs without a metrics page, and the status
+// record's reason follows it: not known before the first probe, none while
+// Keycloak answers, keycloak while it does not.
+func TestTheProbeOfKeycloakRunsWithoutAPage(t *testing.T) {
+	if _, known := statusReason(nil)(); known {
+		t.Fatal("a state without a probe")
+	}
+	l := newWatchLab(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	probe := probeKeycloak(ctx, l.token, l.log)
+	select {
+	case <-l.probes:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no probe of Keycloak")
+	}
+	reason := statusReason(probe)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if r, known := reason(); known && r == statusReasonNone {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the reason never became none")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	down, err := token.NewProbe(token.Config{JWKSURL: "http://127.0.0.1:1/keys"}, nil)
+	must(t, err)
+	if _, known := statusReason(down)(); known {
+		t.Fatal("a state before the first probe")
+	}
+	_ = down.Check(context.Background())
+	if r, known := statusReason(down)(); !known || r != statusReasonKeycloak {
+		t.Fatalf("reason %q, known %v; want keycloak", r, known)
 	}
 }
 
@@ -103,6 +144,7 @@ func TestWatchMetricsPutsTheLoginServicesNumbersOnThePage(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	reg := &metrics.Registry{}
+	l.parts.probe = probeKeycloak(ctx, l.token, l.log)
 	watchMetrics(ctx, reg, l.parts, l.log)
 	l.awaitBoth(t)
 	got := gatherUntil(reg, []string{"choirbus_auth_keycloak_up 1\n", "choirbus_auth_stream_limit_bytes{"}, 5*time.Second)

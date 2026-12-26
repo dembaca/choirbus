@@ -881,6 +881,19 @@ export interface GoalsAnswer {
 }
 
 /** The whole API the app needs (ADR-015 point 10). */
+/** One service tile of `GET /v1/services` (ADR-044). `since` and `last` are Unix seconds;
+ * `reason` is one word with a fault; a number the server does not have is null. */
+export type ServiceTile = {
+  id: "auth" | "nats" | "bridge" | "console"
+  state: "ok" | "fault" | "none"
+  since: number | null
+  last: number | null
+  reason: string | null
+  numbers: Record<string, number | null>
+}
+
+export type ServicesAnswer = { services: ServiceTile[]; grafana: string | null }
+
 export interface ConsoleApi {
   /** `GET /v1/me`: the logged-in operator. */
   me(): Promise<Operator>
@@ -915,6 +928,8 @@ export interface ConsoleApi {
   goals(by: GoalBy, scope: Scope): Promise<GoalsAnswer>
   stats(range: RangeKey): Promise<Report[]>
   agentStats(): Promise<AgentStatsRow[]>
+  /** `GET /v1/services`: the four service tiles of the Stats page (ADR-044), operators only. */
+  services(): Promise<ServicesAnswer>
   thread(rootId: string, next?: string | null): Promise<ThreadPage>
   /** `GET /v1/homes`: the person's homes, the offers to them and the join texts. */
   homes(): Promise<HomesAnswer>

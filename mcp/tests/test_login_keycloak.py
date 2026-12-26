@@ -511,6 +511,52 @@ async def test_a_sign_in_without_a_page_is_refused_by_the_override(issuer):
     assert "error=login_required" in back.headers["location"] and "code=" not in back.headers["location"]
 
 
+async def test_an_explicit_prompt_login_still_shows_a_page_and_issues_no_code_without_one(issuer):
+    # #1616: the host always sends prompt=login; with the override's flow (no cookie step, so
+    # nothing reads the parameter) a running session still gets a page, and a code only after it.
+    redirect = "http://127.0.0.1:50007/callback"
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser = _Browser(http)
+        await _sign_in(browser, _authorize_url(issuer, redirect, _pkce()[1], "a"), redirect, "alice")
+        url = _authorize_url(issuer, redirect, _pkce()[1], "b") + "&prompt=login"
+        page = await browser.go("GET", url, stop_at=redirect)
+        assert not _redirect_of(page), page.headers.get("location")
+        parser = _Form()
+        parser.feed(page.text)
+        assert parser.forms and "password" in parser.forms[0]["fields"], page.text[:300]
+        back, _ = await _sign_in(_Browser(http), url, redirect, "alice")
+    assert "code=" in back.headers["location"]
+
+
+async def _realm_and_action(issuer: str) -> tuple[dict, dict]:
+    base = issuer.rsplit("/realms/", 1)[0]
+    async with httpx.AsyncClient(timeout=30) as http:
+        admin = (await http.post(f"{base}/realms/master/protocol/openid-connect/token", data={
+            "grant_type": "password", "client_id": "admin-cli", "username": "admin",
+            "password": "admin-test-only"})).json()["access_token"]
+        auth = {"Authorization": f"Bearer {admin}"}
+        realm = (await http.get(f"{base}/admin/realms/bus", headers=auth)).json()
+        action = (await http.get(f"{base}/admin/realms/bus/authentication/required-actions/"
+                                 "webauthn-register-passwordless", headers=auth)).json()
+    return realm, action
+
+
+async def test_the_realm_requires_user_verification_and_offers_the_passkey_registration(issuer):
+    # #1616: a Keycloak passkey (sign-in) needs the user verified, or Keycloak accepts a bare touch;
+    # the required action that registers one is on. Not the console's signing keys (RT-6.55).
+    realm, action = await _realm_and_action(issuer)
+    assert realm["webAuthnPolicyPasswordlessUserVerificationRequirement"] == "required"
+    assert action["enabled"] is True
+
+
+async def test_the_passkey_button_is_off_on_an_ip_issuer(issuer):
+    # WebAuthn takes no IP address as a relying-party id: seed.sh turns the realm's "Enable Passkeys"
+    # on only where Keycloak has a host name, and this test realm's issuer is 127.0.0.1.
+    assert urlsplit(issuer).hostname == "127.0.0.1"
+    realm, _ = await _realm_and_action(issuer)
+    assert realm.get("webAuthnPolicyPasswordlessPasskeysEnabled") in (False, None)
+
+
 async def test_the_device_page_asks_for_the_password_again_with_a_session(issuer):
     # The device login's page runs the same overridden flow: a Keycloak session in the browser
     # never approves a device code by itself.
