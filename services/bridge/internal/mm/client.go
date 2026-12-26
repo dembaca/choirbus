@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -22,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/linkguard"
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/netloc"
 )
@@ -776,12 +778,13 @@ func (c *Client) Create(ctx context.Context, channelID, text, rootID string,
 // compares. A refusal is mirror.Refused as Create's.
 func (c *Client) CreateWithFiles(ctx context.Context, channelID, text, rootID string,
 	props map[string]any, fileIDs []string) (string, []string, error) {
-	body := map[string]any{"channel_id": channelID, "message": text}
+	// every post the bridge writes goes through here or PatchMessage
+	body := map[string]any{"channel_id": channelID, "message": linkguard.Finished(text)}
 	if rootID != "" {
 		body["root_id"] = rootID
 	}
 	if len(props) > 0 {
-		body["props"] = props
+		body["props"] = finishedProps(props)
 	}
 	if len(fileIDs) > 0 {
 		body["file_ids"] = fileIDs
@@ -804,7 +807,39 @@ func (c *Client) CreateWithFiles(ctx context.Context, channelID, text, rootID st
 // dropped once its answer showed them.
 func (c *Client) PatchMessage(ctx context.Context, postID, text string) error {
 	return refuse(c.do(ctx, "PUT", "/api/v4/posts/"+url.PathEscape(postID)+"/patch",
-		map[string]any{"message": text}, nil))
+		map[string]any{"message": linkguard.Finished(text)}, nil))
+}
+
+// finishedProps are the props with every text of their attachments, which Mattermost shows
+// as markdown too, finished like a post's (linkguard.Finished).
+func finishedProps(props map[string]any) map[string]any {
+	cards, ok := props["attachments"]
+	if !ok {
+		return props
+	}
+	out := maps.Clone(props)
+	out["attachments"] = finished(cards)
+	return out
+}
+
+func finished(v any) any {
+	switch v := v.(type) {
+	case string:
+		return linkguard.Finished(v)
+	case []any:
+		out := make([]any, len(v))
+		for i := range v {
+			out[i] = finished(v[i])
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k := range v {
+			out[k] = finished(v[k])
+		}
+		return out
+	}
+	return v
 }
 
 // FileFacts is what the mirror checks of a file before it attaches it

@@ -50,7 +50,7 @@ from .model import Answer, Mark, Post, Reaction, Refused
 from .nats_port import NatsPort, NatsPortError
 from .natsbus import NatsBusError
 from .port import ChatPort
-from . import jointool, sandbox, secret_scan
+from . import jointool, mdcode, sandbox, secret_scan
 from .sandbox import corral_sandbox, sandbox_refusal
 from .websocket_inbox import FYI_EVENTS, OWN_EVENTS, WebSocketInbox, channel_type
 
@@ -2420,33 +2420,74 @@ def _questions(text: str) -> int:
 
 
 # A mention as Mattermost reads it: after anything but a letter or digit,
-# so also in italics (_@name_); @@ and a backtick open none.
-_MENTION_RE = re.compile(r"(?<![A-Za-z0-9@`])@([a-z0-9][a-z0-9._-]*[a-z0-9]|[a-z0-9])", re.I)
-_EVERYONE = ("channel", "all", "here")
+# so also in italics (_@name_); @@ opens none.
+_MENTION_RE = re.compile(r"(?<![A-Za-z0-9@])@([a-z0-9][a-z0-9._-]*[a-z0-9]|[a-z0-9])", re.I)
 # Mattermost strips a trailing . - : _ until a keyword matches: @all_x notifies all.
-_EVERYONE_RE = re.compile(rf"(?<![A-Za-z0-9`])@+({'|'.join(_EVERYONE)})(?![A-Za-z0-9])", re.I)
-# A code span, which Mattermost takes no mention from (RT-6.11).
-_CODE_SPAN = re.compile(r"```.*?```|``.+?``|`[^`]+`", re.S)
+_EVERYONE = ("channel", "all", "here")
 
 
 def _prose_parts(text: str) -> list[tuple[bool, str]]:
     """Text as (code, part) in order, the parts joined giving it back: code is
-    a fenced block or a code span, left as written (RT-6.11 step 1)."""
+    what is code beyond doubt, left as written (RT-6.11 step 13, #1562)."""
     parts: list[tuple[bool, str]] = []
-    for code, part in _fenced(text):
-        if code:
-            parts.append((True, part))
-            continue
-        at = 0
-        for m in _CODE_SPAN.finditer(part):
-            parts += [(False, part[at:m.start()]), (True, m.group(0))]
-            at = m.end()
-        parts.append((False, part[at:]))
+    at = 0
+    for start, end in mdcode.code_ranges(text):
+        parts += [(False, text[at:start]), (True, text[start:end])]
+        at = end
+    parts.append((False, text[at:]))
     return parts
 
 
 def _in_prose(text: str, change: Callable[[str], str]) -> str:
     return "".join(p if code else change(p) for code, p in _prose_parts(text))
+
+
+# What the guard looks for in the prose as Mattermost reads it (`mdcode.seen`).
+# A run of @ is taken whole, from its first: from each @ of a long run would take minutes.
+_AT_NAME = re.compile(r"(?<!@)@++([a-z0-9][a-z0-9._-]*[a-z0-9]|[a-z0-9])", re.I)
+_AT_EVERYONE = re.compile(rf"(?<!@)@++({'|'.join(_EVERYONE)})(?![A-Za-z0-9])", re.I)
+
+
+def _joined(part: str, start: int, end: int) -> bool:
+    """The @s from start to end, written as themselves, stand right after a letter or digit:
+    the first is none then, a second one is."""
+    before = part[start - 1] if start else ""
+    return not part[start:end].strip("@") and before.isascii() and before.isalnum()
+
+
+def _found(part: str, pattern: re.Pattern[str]) -> list[tuple[int, int, str]]:
+    """Where the @ of each mention stands in `part`, and the name. An @ right after a letter
+    or digit is none (`a@b.example`), unless a backslash or a reference spells it: that
+    splits the word Mattermost reads."""
+    read, at = mdcode.seen(part)
+    found = []
+    for m in pattern.finditer(read):
+        start = at[m.start()]
+        end = at[m.start(1)]
+        if _joined(part, start, end):
+            if end - start == 1:
+                continue
+            start += 1  # `a@@all`: the second @ follows none, as the bridge reads it
+        found.append((start, end, m.group(1)))
+    return found
+
+
+def _mentions(text: str, pattern: re.Pattern[str]) -> set[str]:
+    """The names `pattern` finds in the prose, references and escapes read."""
+    return {name for code, p in _prose_parts(text) if not code for _, _, name in _found(p, pattern)}
+
+
+def _plain(text: str, pattern: re.Pattern[str], take: Callable[[str], bool]) -> str:
+    """The text without the @ of each mention of `pattern` whose name `take`s; the rest as
+    written."""
+    def change(part: str) -> str:
+        out, done = [], 0
+        for start, end, name in _found(part, pattern):
+            if take(name):
+                out.append(part[done:start])
+                done = end
+        return "".join(out) + part[done:]
+    return _in_prose(mdcode.spaced(text), change)
 
 
 def _name_and_prefixes(name: str) -> list[str]:
@@ -2462,9 +2503,8 @@ def _unbroadcast(text: str) -> tuple[str, list[str]]:
     Mattermost would notify every human in the channel; agents wake each other
     with to="all", which needs no @ in the text.
     """
-    found = sorted({m.group(1).lower() for code, p in _prose_parts(text) if not code
-                    for m in _EVERYONE_RE.finditer(p)})
-    return _in_prose(text, lambda p: _EVERYONE_RE.sub(lambda m: m.group(1), p)), found
+    found = sorted({n.lower() for n in _mentions(text, _AT_EVERYONE)})
+    return _plain(text, _AT_EVERYONE, lambda n: True), found
 
 
 async def _unmention(client: ChatPort, text: str) -> tuple[str, list[str]]:
@@ -2479,8 +2519,7 @@ async def _unmention(client: ChatPort, text: str) -> tuple[str, list[str]]:
     unchanged.
     """
     text, everyone = _unbroadcast(text)
-    names = {m.group(1) for code, p in _prose_parts(text) if not code
-             for m in _MENTION_RE.finditer(p)}
+    names = _mentions(text, _AT_NAME)
     if not names:
         return text, everyone
     try:
@@ -2493,8 +2532,7 @@ async def _unmention(client: ChatPort, text: str) -> tuple[str, list[str]]:
     person = {n: p for n, p in person.items() if p}
     if not person:
         return text, everyone
-    out = _in_prose(text, lambda p: _MENTION_RE.sub(
-        lambda m: m.group(1) if m.group(1) in person else m.group(0), p))
+    out = _plain(text, _AT_NAME, lambda n: n in person)
     return out, sorted(set(person.values())) + everyone
 
 

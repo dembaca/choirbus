@@ -9,8 +9,11 @@ import (
 	"log/slog"
 	"math/bits"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/message"
 )
@@ -605,5 +608,66 @@ func TestAStrayBacktickHidesNothingFromTheGuard(t *testing.T) {
 	want := "a ` @\u200bx\nb ` @\u200by"
 	if got := DefuseMentions(in); got != want {
 		t.Errorf("DefuseMentions(%q) = %q; want %q", in, got, want)
+	}
+}
+
+// TestACutPostKeepsNoLiveMention: a cut can take the backtick that made a mention code
+// (#1562).
+func TestACutPostKeepsNoLiveMention(t *testing.T) {
+	for _, tail := range []string{"`@channel` and more", "``` @channel ```", "[x](https://a.example/ `@channel`"} {
+		for room := 1; room <= len(tail); room++ {
+			got := posted(strings.Repeat("a", MaxPost-room-1)+" "+tail, "")
+			// live: no backtick closes the code the cut opened
+			if i := strings.Index(got, "@channel"); i >= 0 && !strings.Contains(got[i:], "`") {
+				t.Errorf("room %d of %q: live mention in %q", room, tail, got[i-4:])
+			}
+			if n := utf8.RuneCountInString(got); n > MaxPost+cutRoom {
+				t.Errorf("room %d of %q: %d characters", room, tail, n)
+			}
+		}
+	}
+	many := posted(strings.Repeat("@all ", MaxPost/5), "")
+	if n := utf8.RuneCountInString(many); n > MaxPost+cutRoom || strings.Contains(many, "@all") {
+		t.Errorf("many mentions: %d characters, %.40q", n, many)
+	}
+}
+
+// TestDefusingManyAtSignsTakesLinearTime: a run of @ as long as a bus message and twice
+// that takes no more than three times as long: linear work doubles, quadratic work takes
+// four times as long. A ratio, not a time, so -race and a slow runner do not move it; a
+// short time below the floor counts as the floor, and only a miss is timed again (#1562).
+func TestDefusingManyAtSignsTakesLinearTime(t *testing.T) {
+	const floor = 10 * time.Millisecond
+	took := func(text string) time.Duration {
+		runtime.GC()
+		start := time.Now()
+		DefuseMentions(text)
+		return time.Since(start)
+	}
+	for name, text := range map[string]func(size int) string{
+		"@":        func(n int) string { return strings.Repeat("@", n) },
+		"@channel": func(n int) string { return strings.Repeat("@", n) + "channel" },
+		"code":     func(n int) string { return strings.Repeat("`@` ", n/4) },
+	} {
+		short, long := text(1<<16), text(1<<17)
+		half, full := took(short), took(long)
+		for range 2 {
+			if full > 3*max(half, floor) {
+				half, full = min(half, took(short)), min(full, took(long))
+			}
+		}
+		if full > 3*max(half, floor) {
+			t.Errorf("DefuseMentions of %s: %d bytes took %v, %d bytes %v, want linear time", name, len(short), half, len(long), full)
+		}
+	}
+}
+
+// TestACutPostKeepsNoMisleadingLink: a cut can take the backtick that made a link code
+// (#1562).
+func TestACutPostKeepsNoMisleadingLink(t *testing.T) {
+	const link = "[github.com](https://evil.example/login)"
+	got := posted(strings.Repeat("a", MaxPost-len(link)-10)+" `"+link+" "+strings.Repeat("x", 100)+"`", "")
+	if strings.Contains(got, "[github.com](") || !strings.Contains(got, "github.com (https://evil.example/login)") {
+		t.Errorf("the link cut out of its code stands: %q", got[len(got)-200:])
 	}
 }
