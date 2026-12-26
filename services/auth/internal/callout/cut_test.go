@@ -187,3 +187,17 @@ func TestAFailedPublishLeavesTheEarlierLoginsCutForItsOwnID(t *testing.T) {
 		t.Fatal("the record left behind names the new login's id")
 	}
 }
+
+// RT-6.65 step 2: the cut is read from each login's own since, not kept from the login that made
+// the consumer anew. A host whose login failed after the restart (the record or the reply was
+// lost) asks again with the same people position and a new id, and that login names the channel
+// again, although the consumer was already made at the stream's first message.
+func TestASecondLoginWithTheSamePositionNamesTheCutAgain(t *testing.T) {
+	c, f := cutLab(t)
+	first := c.truncated(t)
+	since := map[string]uint64{consumers.SinceHu + "home": first - 2}
+	got, ok := c.loginCut(t, f, cutIDA, since)
+	wantCut(t, got, ok, RecordCut{For: cutIDA, Channels: []string{"home"}})
+	got, ok = c.loginCut(t, f, cutIDB, since)
+	wantCut(t, got, ok, RecordCut{For: cutIDB, Channels: []string{"home"}})
+}

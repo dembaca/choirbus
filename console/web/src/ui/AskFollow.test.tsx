@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import type { Ask, MyAgent } from "../api/types"
 import { followPlace, asPlace, placeOfSearch, searchOf } from "../nav"
 import { ANSWER_START, answerStep, AnswerView } from "./Asks"
-import { followsNow, offerFor, type FollowOffers } from "./AskFollow"
+import { followsNow, heldFollows, offerFor, type FollowOffers } from "./AskFollow"
 import { agentsText, FOLLOW_DEFAULT, followsIn, offersSave, OtherHomes, type SavedFollow } from "./TrustFollow"
 
 const NOW = 1_800_000_000
@@ -14,6 +14,14 @@ const offers = (saved: Record<string, SavedFollow> = {}, onFollow = vi.fn()): Fo
 const noop = () => {}
 
 describe("RT-6.54 step 9: an ask's \"Yes, and accept tasks from <owner> here\"", () => {
+  it("is offered again once the first passkey ended a follow without a signature (RT-6.64)", () => {
+    const s: SavedFollow = { ...FOLLOW_DEFAULT, on: true, until: NOW + 60, owner: "a.lice", unsigned: true }
+    const offered = (keys: Parameters<typeof heldFollows>[1], saved = s) =>
+      offerFor(ASK, ["yes", "no"], offers(heldFollows({ "projekt-x": saved }, keys)), NOW) !== null
+    expect((["never", "unread", "key", "gone"] as const).map((k) => offered(k))).toEqual([false, false, true, true])
+    expect(offered("key", { ...s, unsigned: undefined })).toBe(false)
+  })
+
   it("is offered for the person's own yes-or-no ask in a home of another person she does not follow", () => {
     const o = offerFor(ASK, ["yes", "no"], offers(), NOW)
     expect(o).toMatchObject({ home: "projekt-x", owner: "alice" })

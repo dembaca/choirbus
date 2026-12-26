@@ -1,0 +1,179 @@
+{
+ "about": "A person's own setting without a signature (RT-6.64, #1494): `follow` and `foreign-requests` only, with the empty `signer_key` and empty `proofs` together. `good`: the record and its envelope byte for byte, as the console's page writes it (console/web/src/trust/build.ts, with this nonce) and as the host takes it (mcp/src/choirbus/unsigned.py). `bad`: envelopes that lack a signature or half of one; the host, the console's server (trustsend.py) and the page refuse each. `signed`: one with a key and a proof, which is none of these: the host's reader of unsigned records refuses it and the console's server hands it on unread.",
+ "good": [
+  {
+   "why": "a home's coordinator, with every condition",
+   "object": {
+    "v": 1,
+    "kind": "follow",
+    "signer": "hu:ann",
+    "signer_key": "",
+    "iat": 1800000000,
+    "exp": 1800604800,
+    "nonce": "AAECAwQFBgcICQoLDA0ODw",
+    "until": 1807776000,
+    "home": "projekt-x",
+    "persons": [
+     "a.lice"
+    ],
+    "owner": "named",
+    "sandboxed": "yes",
+    "repo": "github.com/acme/*",
+    "hosts": [
+     "mac-studio",
+     "nuc"
+    ]
+   },
+   "envelope": "{\"kind\":\"envelope\",\"object\":\"eyJleHAiOjE4MDA2MDQ4MDAsImhvbWUiOiJwcm9qZWt0LXgiLCJob3N0cyI6WyJtYWMtc3R1ZGlvIiwibnVjIl0sImlhdCI6MTgwMDAwMDAwMCwia2luZCI6ImZvbGxvdyIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm93bmVyIjoibmFtZWQiLCJwZXJzb25zIjpbImEubGljZSJdLCJyZXBvIjoiZ2l0aHViLmNvbS9hY21lLyoiLCJzYW5kYm94ZWQiOiJ5ZXMiLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiIiwidW50aWwiOjE4MDc3NzYwMDAsInYiOjF9\",\"proofs\":{},\"v\":1}"
+  },
+  {
+   "why": "whoever owns the home",
+   "object": {
+    "v": 1,
+    "kind": "follow",
+    "signer": "hu:ann",
+    "signer_key": "",
+    "iat": 1800000000,
+    "exp": 1800604800,
+    "nonce": "AAECAwQFBgcICQoLDA0ODw",
+    "until": 1807776000,
+    "home": "projekt-x",
+    "persons": [],
+    "owner": "any",
+    "sandboxed": "yes",
+    "repo": "",
+    "hosts": []
+   },
+   "envelope": "{\"kind\":\"envelope\",\"object\":\"eyJleHAiOjE4MDA2MDQ4MDAsImhvbWUiOiJwcm9qZWt0LXgiLCJob3N0cyI6W10sImlhdCI6MTgwMDAwMDAwMCwia2luZCI6ImZvbGxvdyIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm93bmVyIjoiYW55IiwicGVyc29ucyI6W10sInJlcG8iOiIiLCJzYW5kYm94ZWQiOiJ5ZXMiLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiIiwidW50aWwiOjE4MDc3NzYwMDAsInYiOjF9\",\"proofs\":{},\"v\":1}"
+  },
+  {
+   "why": "the end of a follow",
+   "object": {
+    "v": 1,
+    "kind": "follow",
+    "signer": "hu:ann",
+    "signer_key": "",
+    "iat": 1800000000,
+    "exp": 1800604800,
+    "nonce": "AAECAwQFBgcICQoLDA0ODw",
+    "until": 1807776000,
+    "home": "projekt-x",
+    "persons": [],
+    "owner": "named",
+    "sandboxed": "no",
+    "repo": "",
+    "hosts": []
+   },
+   "envelope": "{\"kind\":\"envelope\",\"object\":\"eyJleHAiOjE4MDA2MDQ4MDAsImhvbWUiOiJwcm9qZWt0LXgiLCJob3N0cyI6W10sImlhdCI6MTgwMDAwMDAwMCwia2luZCI6ImZvbGxvdyIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm93bmVyIjoibmFtZWQiLCJwZXJzb25zIjpbXSwicmVwbyI6IiIsInNhbmRib3hlZCI6Im5vIiwic2lnbmVyIjoiaHU6YW5uIiwic2lnbmVyX2tleSI6IiIsInVudGlsIjoxODA3Nzc2MDAwLCJ2IjoxfQ\",\"proofs\":{},\"v\":1}"
+  },
+  {
+   "why": "levels and approved persons",
+   "object": {
+    "v": 1,
+    "kind": "foreign-requests",
+    "signer": "hu:ann",
+    "signer_key": "",
+    "iat": 1800000000,
+    "exp": 1800604800,
+    "nonce": "AAECAwQFBgcICQoLDA0ODw",
+    "until": 1802592000,
+    "default": "approved",
+    "homes": [
+     {
+      "home": "projekt-x",
+      "level": "nobody",
+      "people": []
+     },
+     {
+      "home": "projekt-y",
+      "level": "approved",
+      "people": [
+       "bob.smith",
+       "carl"
+      ]
+     }
+    ]
+   },
+   "envelope": "{\"kind\":\"envelope\",\"object\":\"eyJkZWZhdWx0IjoiYXBwcm92ZWQiLCJleHAiOjE4MDA2MDQ4MDAsImhvbWVzIjpbeyJob21lIjoicHJvamVrdC14IiwibGV2ZWwiOiJub2JvZHkiLCJwZW9wbGUiOltdfSx7ImhvbWUiOiJwcm9qZWt0LXkiLCJsZXZlbCI6ImFwcHJvdmVkIiwicGVvcGxlIjpbImJvYi5zbWl0aCIsImNhcmwiXX1dLCJpYXQiOjE4MDAwMDAwMDAsImtpbmQiOiJmb3JlaWduLXJlcXVlc3RzIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwic2lnbmVyIjoiaHU6YW5uIiwic2lnbmVyX2tleSI6IiIsInVudGlsIjoxODAyNTkyMDAwLCJ2IjoxfQ\",\"proofs\":{},\"v\":1}"
+  },
+  {
+   "why": "nobody at all",
+   "object": {
+    "v": 1,
+    "kind": "foreign-requests",
+    "signer": "hu:ann",
+    "signer_key": "",
+    "iat": 1800000000,
+    "exp": 1800604800,
+    "nonce": "AAECAwQFBgcICQoLDA0ODw",
+    "until": 1802592000,
+    "default": "nobody",
+    "homes": []
+   },
+   "envelope": "{\"kind\":\"envelope\",\"object\":\"eyJkZWZhdWx0Ijoibm9ib2R5IiwiZXhwIjoxODAwNjA0ODAwLCJob21lcyI6W10sImlhdCI6MTgwMDAwMDAwMCwia2luZCI6ImZvcmVpZ24tcmVxdWVzdHMiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiIiwidW50aWwiOjE4MDI1OTIwMDAsInYiOjF9\",\"proofs\":{},\"v\":1}"
+  }
+ ],
+ "bad": [
+  {
+   "why": "Require Signed Approvals, which always needs a signature",
+   "envelope": "{\"kind\":\"envelope\",\"object\":\"eyJkZWZhdWx0Ijoibm9uZSIsImV4cCI6MTgwMDYwNDgwMCwiaG9tZXMiOltdLCJpYXQiOjE4MDAwMDAwMDAsImtpbmQiOiJjaGF0LWFwcHJvdmFscyIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsInNpZ25lciI6Imh1OmFubiIsInNpZ25lcl9rZXkiOiIiLCJ1bnRpbCI6MTgwMjU5MjAwMCwidiI6MX0\",\"proofs\":{},\"v\":1}"
+  },
+  {
+   "why": "a key's removal",
+   "envelope": "{\"kind\":\"envelope\",\"object\":\"eyJleHAiOjE4MDA2MDQ4MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6ImtleS1yZW1vdmVkIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwic2lnbmVyIjoiaHU6YW5uIiwic2lnbmVyX2tleSI6IiIsInRhcmdldCI6ImIyeGsiLCJ2IjoxfQ\",\"proofs\":{},\"v\":1}"
+  },
+  {
+   "why": "a kind of a later release",
+   "envelope": "{\"kind\":\"envelope\",\"object\":\"eyJleHAiOjE4MDA2MDQ4MDAsImhvbWUiOiJwcm9qZWt0LXgiLCJob3N0cyI6WyJtYWMtc3R1ZGlvIiwibnVjIl0sImlhdCI6MTgwMDAwMDAwMCwia2luZCI6Im1hbmRhdGUiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvd25lciI6Im5hbWVkIiwicGVyc29ucyI6WyJhLmxpY2UiXSwicmVwbyI6ImdpdGh1Yi5jb20vYWNtZS8qIiwic2FuZGJveGVkIjoieWVzIiwic2lnbmVyIjoiaHU6YW5uIiwic2lnbmVyX2tleSI6IiIsInVudGlsIjoxODA3Nzc2MDAwLCJ2IjoxfQ\",\"proofs\":{},\"v\":1}"
+  },
+  {
+   "why": "proofs and the empty key",
+   "envelope": "{\"kind\":\"envelope\",\"object\":\"eyJleHAiOjE4MDA2MDQ4MDAsImhvbWUiOiJwcm9qZWt0LXgiLCJob3N0cyI6WyJtYWMtc3R1ZGlvIiwibnVjIl0sImlhdCI6MTgwMDAwMDAwMCwia2luZCI6ImZvbGxvdyIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm93bmVyIjoibmFtZWQiLCJwZXJzb25zIjpbImEubGljZSJdLCJyZXBvIjoiZ2l0aHViLmNvbS9hY21lLyoiLCJzYW5kYm94ZWQiOiJ5ZXMiLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiIiwidW50aWwiOjE4MDc3NzYwMDAsInYiOjF9\",\"proofs\":{\"assertion\":{\"authenticator_data\":\"AA\",\"client_data_json\":\"AA\",\"signature\":\"AA\"}},\"v\":1}"
+  },
+  {
+   "why": "an empty assertion and the empty key",
+   "envelope": "{\"kind\":\"envelope\",\"object\":\"eyJkZWZhdWx0IjoiYXBwcm92ZWQiLCJleHAiOjE4MDA2MDQ4MDAsImhvbWVzIjpbeyJob21lIjoicHJvamVrdC14IiwibGV2ZWwiOiJub2JvZHkiLCJwZW9wbGUiOltdfSx7ImhvbWUiOiJwcm9qZWt0LXkiLCJsZXZlbCI6ImFwcHJvdmVkIiwicGVvcGxlIjpbImJvYi5zbWl0aCIsImNhcmwiXX1dLCJpYXQiOjE4MDAwMDAwMDAsImtpbmQiOiJmb3JlaWduLXJlcXVlc3RzIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwic2lnbmVyIjoiaHU6YW5uIiwic2lnbmVyX2tleSI6IiIsInVudGlsIjoxODAyNTkyMDAwLCJ2IjoxfQ\",\"proofs\":{\"assertion\":{}},\"v\":1}"
+  },
+  {
+   "why": "a key and no proofs",
+   "envelope": "{\"kind\":\"envelope\",\"object\":\"eyJleHAiOjE4MDA2MDQ4MDAsImhvbWUiOiJwcm9qZWt0LXgiLCJob3N0cyI6WyJtYWMtc3R1ZGlvIiwibnVjIl0sImlhdCI6MTgwMDAwMDAwMCwia2luZCI6ImZvbGxvdyIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm93bmVyIjoibmFtZWQiLCJwZXJzb25zIjpbImEubGljZSJdLCJyZXBvIjoiZ2l0aHViLmNvbS9hY21lLyoiLCJzYW5kYm94ZWQiOiJ5ZXMiLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiYjJ4ayIsInVudGlsIjoxODA3Nzc2MDAwLCJ2IjoxfQ\",\"proofs\":{},\"v\":1}"
+  },
+  {
+   "why": "a blank for the key",
+   "envelope": "{\"kind\":\"envelope\",\"object\":\"eyJkZWZhdWx0IjoiYXBwcm92ZWQiLCJleHAiOjE4MDA2MDQ4MDAsImhvbWVzIjpbeyJob21lIjoicHJvamVrdC14IiwibGV2ZWwiOiJub2JvZHkiLCJwZW9wbGUiOltdfSx7ImhvbWUiOiJwcm9qZWt0LXkiLCJsZXZlbCI6ImFwcHJvdmVkIiwicGVvcGxlIjpbImJvYi5zbWl0aCIsImNhcmwiXX1dLCJpYXQiOjE4MDAwMDAwMDAsImtpbmQiOiJmb3JlaWduLXJlcXVlc3RzIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwic2lnbmVyIjoiaHU6YW5uIiwic2lnbmVyX2tleSI6IiAiLCJ1bnRpbCI6MTgwMjU5MjAwMCwidiI6MX0\",\"proofs\":{},\"v\":1}"
+  },
+  {
+   "why": "proofs that are a list",
+   "envelope": "{\"kind\":\"envelope\",\"object\":\"eyJleHAiOjE4MDA2MDQ4MDAsImhvbWUiOiJwcm9qZWt0LXgiLCJob3N0cyI6WyJtYWMtc3R1ZGlvIiwibnVjIl0sImlhdCI6MTgwMDAwMDAwMCwia2luZCI6ImZvbGxvdyIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm93bmVyIjoibmFtZWQiLCJwZXJzb25zIjpbImEubGljZSJdLCJyZXBvIjoiZ2l0aHViLmNvbS9hY21lLyoiLCJzYW5kYm94ZWQiOiJ5ZXMiLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiIiwidW50aWwiOjE4MDc3NzYwMDAsInYiOjF9\",\"proofs\":[],\"v\":1}"
+  },
+  {
+   "why": "a field more in the envelope",
+   "envelope": "{\"kind\":\"envelope\",\"more\":1,\"object\":\"eyJleHAiOjE4MDA2MDQ4MDAsImhvbWUiOiJwcm9qZWt0LXgiLCJob3N0cyI6WyJtYWMtc3R1ZGlvIiwibnVjIl0sImlhdCI6MTgwMDAwMDAwMCwia2luZCI6ImZvbGxvdyIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm93bmVyIjoibmFtZWQiLCJwZXJzb25zIjpbImEubGljZSJdLCJyZXBvIjoiZ2l0aHViLmNvbS9hY21lLyoiLCJzYW5kYm94ZWQiOiJ5ZXMiLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiIiwidW50aWwiOjE4MDc3NzYwMDAsInYiOjF9\",\"proofs\":{},\"v\":1}"
+  },
+  {
+   "why": "another version of the envelope",
+   "envelope": "{\"kind\":\"envelope\",\"object\":\"eyJleHAiOjE4MDA2MDQ4MDAsImhvbWUiOiJwcm9qZWt0LXgiLCJob3N0cyI6WyJtYWMtc3R1ZGlvIiwibnVjIl0sImlhdCI6MTgwMDAwMDAwMCwia2luZCI6ImZvbGxvdyIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm93bmVyIjoibmFtZWQiLCJwZXJzb25zIjpbImEubGljZSJdLCJyZXBvIjoiZ2l0aHViLmNvbS9hY21lLyoiLCJzYW5kYm94ZWQiOiJ5ZXMiLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiIiwidW50aWwiOjE4MDc3NzYwMDAsInYiOjF9\",\"proofs\":{},\"v\":2}"
+  },
+  {
+   "why": "a field more in the record",
+   "envelope": "{\"kind\":\"envelope\",\"object\":\"eyJhcHByb3ZlcyI6InllcyIsImV4cCI6MTgwMDYwNDgwMCwiaG9tZSI6InByb2pla3QteCIsImhvc3RzIjpbIm1hYy1zdHVkaW8iLCJudWMiXSwiaWF0IjoxODAwMDAwMDAwLCJraW5kIjoiZm9sbG93Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3duZXIiOiJuYW1lZCIsInBlcnNvbnMiOlsiYS5saWNlIl0sInJlcG8iOiJnaXRodWIuY29tL2FjbWUvKiIsInNhbmRib3hlZCI6InllcyIsInNpZ25lciI6Imh1OmFubiIsInNpZ25lcl9rZXkiOiIiLCJ1bnRpbCI6MTgwNzc3NjAwMCwidiI6MX0\",\"proofs\":{},\"v\":1}"
+  },
+  {
+   "why": "a term over 90 days",
+   "envelope": "{\"kind\":\"envelope\",\"object\":\"eyJleHAiOjE4MDA2MDQ4MDAsImhvbWUiOiJwcm9qZWt0LXgiLCJob3N0cyI6WyJtYWMtc3R1ZGlvIiwibnVjIl0sImlhdCI6MTgwMDAwMDAwMCwia2luZCI6ImZvbGxvdyIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm93bmVyIjoibmFtZWQiLCJwZXJzb25zIjpbImEubGljZSJdLCJyZXBvIjoiZ2l0aHViLmNvbS9hY21lLyoiLCJzYW5kYm94ZWQiOiJ5ZXMiLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiIiwidW50aWwiOjE4MDc4NjI0MDAsInYiOjF9\",\"proofs\":{},\"v\":1}"
+  },
+  {
+   "why": "whoever owns the home, not sandboxed",
+   "envelope": "{\"kind\":\"envelope\",\"object\":\"eyJleHAiOjE4MDA2MDQ4MDAsImhvbWUiOiJwcm9qZWt0LXgiLCJob3N0cyI6W10sImlhdCI6MTgwMDAwMDAwMCwia2luZCI6ImZvbGxvdyIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm93bmVyIjoiYW55IiwicGVyc29ucyI6W10sInJlcG8iOiIiLCJzYW5kYm94ZWQiOiJubyIsInNpZ25lciI6Imh1OmFubiIsInNpZ25lcl9rZXkiOiIiLCJ1bnRpbCI6MTgwNzc3NjAwMCwidiI6MX0\",\"proofs\":{},\"v\":1}"
+  },
+  {
+   "why": "a home twice",
+   "envelope": "{\"kind\":\"envelope\",\"object\":\"eyJkZWZhdWx0IjoiYXBwcm92ZWQiLCJleHAiOjE4MDA2MDQ4MDAsImhvbWVzIjpbeyJob21lIjoicHJvamVrdC14IiwibGV2ZWwiOiJub2JvZHkiLCJwZW9wbGUiOltdfSx7ImhvbWUiOiJwcm9qZWt0LXgiLCJsZXZlbCI6Im5vYm9keSIsInBlb3BsZSI6W119XSwiaWF0IjoxODAwMDAwMDAwLCJraW5kIjoiZm9yZWlnbi1yZXF1ZXN0cyIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsInNpZ25lciI6Imh1OmFubiIsInNpZ25lcl9rZXkiOiIiLCJ1bnRpbCI6MTgwMjU5MjAwMCwidiI6MX0\",\"proofs\":{},\"v\":1}"
+  },
+  {
+   "why": "a record whose bytes are not the canonical ones",
+   "envelope": "{\"kind\":\"envelope\",\"object\":\"eyJ2IjogMSwgImtpbmQiOiAiZm9sbG93IiwgInNpZ25lciI6ICJodTphbm4iLCAic2lnbmVyX2tleSI6ICIiLCAiaWF0IjogMTgwMDAwMDAwMCwgImV4cCI6IDE4MDA2MDQ4MDAsICJub25jZSI6ICJBQUVDQXdRRkJnY0lDUW9MREEwT0R3IiwgInVudGlsIjogMTgwNzc3NjAwMCwgImhvbWUiOiAicHJvamVrdC14IiwgInBlcnNvbnMiOiBbImEubGljZSJdLCAib3duZXIiOiAibmFtZWQiLCAic2FuZGJveGVkIjogInllcyIsICJyZXBvIjogImdpdGh1Yi5jb20vYWNtZS8qIiwgImhvc3RzIjogWyJtYWMtc3R1ZGlvIiwgIm51YyJdfQ\",\"proofs\":{},\"v\":1}"
+  }
+ ],
+ "signed": "{\"kind\":\"envelope\",\"object\":\"eyJleHAiOjE4MDA2MDQ4MDAsImhvbWUiOiJwcm9qZWt0LXgiLCJob3N0cyI6WyJtYWMtc3R1ZGlvIiwibnVjIl0sImlhdCI6MTgwMDAwMDAwMCwia2luZCI6ImZvbGxvdyIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm93bmVyIjoibmFtZWQiLCJwZXJzb25zIjpbImEubGljZSJdLCJyZXBvIjoiZ2l0aHViLmNvbS9hY21lLyoiLCJzYW5kYm94ZWQiOiJ5ZXMiLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiYjJ4ayIsInVudGlsIjoxODA3Nzc2MDAwLCJ2IjoxfQ\",\"proofs\":{\"assertion\":{\"authenticator_data\":\"AA\",\"client_data_json\":\"AA\",\"signature\":\"AA\"}},\"v\":1}"
+}

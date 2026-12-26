@@ -2,7 +2,7 @@
  "about": "Functions above complexity 15 as of the ratchet's start (decision 8, 0.108.0), each name with the complexities of its functions above 15, largest first. It may only shrink: scripts/complexity.py --update lowers or drops entries and never adds or raises one, and --base compares it with the base branch's.",
  "limit": 15,
  "functions": {
-  "console/server/src/console_server/app.py::_route": [43],
+  "console/server/src/console_server/app.py::_route": [42],
   "console/server/src/console_server/auth.py::_check_claims": [17],
   "console/server/src/console_server/config.py::find": [17],
   "console/server/src/console_server/fleet.py::asks": [16],
@@ -166,9 +166,6 @@
   "services/bridge/internal/presence/attest_consumer.go::consume": [20],
   "services/bridge/internal/presence/crownview.go::Of": [16],
   "services/bridge/internal/presence/members_consumer.go::consume": [20],
-  "services/bridge/internal/registrar/core/command.go::create": [29],
-  "services/bridge/internal/registrar/core/command.go::splitArgs": [16],
-  "services/bridge/internal/registrar/core/service.go::Register": [34],
   "services/bridge/internal/status/status.go::Pass": [20],
   "services/bridge/internal/store/store.go::Reaction": [17]
  }

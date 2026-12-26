@@ -190,23 +190,59 @@ PROVEN = {
         # #1495 (0.132.0, RT-6.63 step 4): trust.State says that the login service's word is only not read yet
         # (`unread`), ownerkeys sets it and foreignrecord counts its wait by foreignterm's clock, which this walk
         # reaches; no reader of a bridge record changed: the tags pass again
+        # #1538 (0.133.0): ownerkeys never drops the owner's key list record and remembers whose it dropped, which
+        # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again;
+        # #1494 (0.133.0): decode_attestation reads the optional `owner_key_list` (absent or unknown: says nothing)
+        # and everpinned.py judges it, which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # the merge of #1521 with #1494 and #1538 (0.133.0): the walk reaches both, no reader changed: again
+        # merged with #1495's `unread` above, which a dropped list of the own login now carries too: the tags pass again
         # #1615: natsbus says an outlived attestation at the heartbeat (`_note_stale_records`), which
         # this walk reaches; no reader of a bridge record changed: the tags pass again
+        # the merge of #1615 with #1494 and #1538 (0.133.0): the walk reaches all three, no reader changed: again
         # #1659 (0.133.0): natsbus gained STOP_SEND_WAIT_SEC and STOP_BYE_FLUSH_SEC (NatsBus.stop's bye),
         # module names this walk reaches; no reader of a bridge record changed: the tags pass again
-        # #1538 (0.133.0): ownerkeys never drops the owner's key list record and remembers whose it dropped, which
-        # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again
+        # the merge of #1659 with #1494 (0.133.0): the walk reaches both, no reader changed: the tags pass again
         # #1416 (0.133.0): natsbus's renewal rule became the function `renewal_place`, which the console and
         # the bridge apply too; the rule is unchanged and no reader of a bridge record changed: the tags pass again;
         # merged with #1615 above (dev at 639c9a72b), the digest recomputed: the tags pass again
         # merged with #1659 and #1538 above (PR #1541 at 2a135b53e), the digest recomputed: the tags pass again
+        # #1420 (0.133.0): NatsBus notes when `synced` turned True (`synced_for`), which this walk reaches;
+        # no reader of a bridge record changed: the tags pass again
+        # #1419: NatsBus gained `outage` (reached the same way), no reader's behaviour: the tags pass.
         # #1401 (0.133.0, RT-6.38 step 2): natsbus judges the presence consumer's delivery numbers
         # (`_presence_order`, `_presence_gap`, PRESENCE_GAP_SEC) and waits longer for the sync before
         # it announces (MEMBER_SYNC_WAIT_SEC), which this walk reaches; no reader of a bridge record
         # changed: the tags pass again
         # merged with #1482 (fix/1416-crown-since at bdb46a83e) above, the digest recomputed: the tags pass again
         # merged with #1626 (fix/early-presence-twice at 42c9358f8) above, the digest recomputed: the tags pass again
-        "eb0bcefd8c0eb4d75ea2095adf2452ab09238922e284d38247998d6a5d674f27",
+        # merged with #1494 above (#1665 at 5f5d3ab14 into #1546), the digest recomputed: the tags pass again
+        # #1674 (0.133.0): ownerkeys dates its reports for `bus_info` and drops one whose key is gone, which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again
+        # merged with #1494 above (#1546 at 621737276), the digest recomputed: the tags pass again
+        # #1533 (0.133.0): ownerpin judges the opened pin file and folder (`_can_write`), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        # merged with #1494 and #1674 above (#1682 at 46399a3ff), the digest recomputed: the tags pass again
+        # #1579 (0.132.0, RT-6.55 step 6): a held lock of the memory of the owner's keys is `unread` too, and closed pins
+        # keep the gate on, which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1494 part 2 (0.133.0): the trust handler hands an unsigned setting to unsigned.py, and follow.py and
+        # foreignrecord.py ask what it stands on, which this walk reaches; no reader of a bridge record changed: again
+        # the merge of #1494 part 2 with dev's step 4 of RT-6.63 (`unread`, foreignterm): the walk reaches both, no
+        # reader changed: again; the unsigned setting's doubt goes by foreignterm's clock too, the same: again
+        # merged with the follow-up of #1538 for a dropped list above: the walk reaches both, no reader changed: again
+        # #1635 (0.133.0, RT-6.63 step 4): ownerkeys closes a run-out key list of the owner with `RAN_OUT`,
+        # which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # merged with #1556 (feat/1494-count at 6cd5911ea) above, the digest recomputed: the tags pass again
+        # #1545 (0.133.0, RT-6.63): foreignrecord tells foreignhold the number of the record in force
+        # (`_checked_now`, `record_checked`), which this walk reaches through the presence; no reader of a bridge
+        # record changed: the tags pass again
+        # merged with #1531 (at 1472c127d) and dev 5479b2cd9 above, the digest recomputed: the tags pass again
+        # #1573 (0.133.0): natsbus reads a crown claim's withdrawal (`_on_withdrawal`), no reader of a bridge record changed: the tags pass again
+        # merged with #1641 (0ae8f37b4) above, the digest recomputed: the tags pass again
+        # #1419: NatsBus gained `outage` (reached the same way), no reader's behaviour: the tags pass.
+        # merged with #1576 (7d3b87dd6) above, the digest recomputed: the tags pass again
+        # merged with #1420 (#1489) on #1488 at 466c45eb4, the digest recomputed: the tags pass again
+        # merged dev-to-be (#1552 at 22ebda8ad) into #1539 above, the digest recomputed: the tags pass again
+        "65830504bb13236fcc29e00ed85825a1d49a5464a12adfc529da5c2803d8f4b0",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

@@ -143,6 +143,7 @@ from . import (
     files,
     foreign_answers,
     hostsettings,
+    outage,
     identity,
     lease,
     links,
@@ -192,6 +193,8 @@ MAX_UNHEARD_DMS = 1000  # direct messages kept while no inbox listens (RT-6.36 s
 START_RETRY_SEC = 1.0  # first wait of a start that failed; doubles up to START_RETRY_MAX_SEC
 START_RETRY_MAX_SEC = 30.0
 RENEW_KEEPS_PLACE = (0, 131, 0)  # the first release that reads a renewal as keeping its place (RT-6.38 step 1)
+SENDER_WAIT_SEC = 5.0  # how long a judgement waits for a sender not read yet (#1420)
+SENDER_GRACE_SEC = 0.5  # how long after `synced` an unread sender is still waited for
 CLAIM_ECHO_SEC = 2.0  # how long a claim waits for its own copy (RT-6.38)
 ECHO_WAIT_SEC = 10.0  # how long a send waits for its own copy from the stream
 _NOTE = "a2a_"  # after the props prefix: the bus's own note, flat
@@ -511,6 +514,8 @@ class BusLike(Protocol):
 
     @property
     def synced(self) -> bool: ...
+
+    def synced_for(self) -> float | None: ...
 
     def is_member(self, channel: str, agent: str) -> bool: ...
 
@@ -929,6 +934,7 @@ class NatsPort:
         self.on_others: Callable[[dict[str, str], dict[str, str]], Awaitable[None]] | None = None
         self._came_at: dict[str, int] = {}  # guest or lobby -> server ms it last came or went: no replay before
         self._up = False  # the bus is started: once it is synced the switch can be read
+        self._sender_gave_up = float("-inf")  # #1420: when a wait for a sender last ran out
         self._ids: dict[str, str] | None = None  # channel name -> Mattermost id
         self._ids_shut: frozenset[str] = frozenset()  # the closed homes left out of _ids (RT-6.50 step 8)
         # Plan B piece 12 (RT-6.22 step 7): the guests and the lobby switched to NATS whose id the
@@ -1380,6 +1386,22 @@ class NatsPort:
                 f"lobby, so it gets in only with its home ~{self._s.home}, and access to that is missing: its owner "
                 "can add your person on the console's Homes page; the session keeps trying, without a restart")
 
+
+    def offline(self) -> str:
+        """Why a running session is not on the bus: without a connection for outage.NEUTRAL_SEC,
+        '' below that; from outage.CAUSE_SEC with refused tries and no other channel, with the two
+        likely causes, which look alike from here (#1419, RT-6.10 step 9)."""
+        state = getattr(self._live(), "outage", None)
+        sec, refused = state.read() if state is not None else (0.0, False)
+        if sec < outage.NEUTRAL_SEC:
+            return ""
+        said = f"no connection to the bus for {int(sec // 60)} min; the server keeps trying"
+        refused_long = refused and sec >= outage.CAUSE_SEC
+        if not refused_long or self.others():
+            return said
+        return (f"{said}. The login is refused, likely because either access to your home ~{self._s.home}, this "
+                "session's only channel, was removed (its owner can add your person again on the console's Homes "
+                "page), or the login service is not answering")
 
     def _home_grant(self) -> str:
         """The live bus's verdict on the own home (natsbus.HOME_*), '' for none (yet)."""
@@ -5408,6 +5430,36 @@ class NatsPort:
             return self._name2(user_id, bots)
         return user_id  # no Mattermost read (#479): an id in no record is named by itself
 
+    async def await_senders(self, user_ids: set[str]) -> None:
+        """RT-6.16 step 1, #1420: hold a judgement while a sender of it, or this session's own
+        attestation (it names the trusted humans), is not read and the presence stream is not
+        read through, at most SENDER_WAIT_SEC. One wait that ran out stands for SENDER_WAIT_SEC:
+        the checks that follow do not each add theirs. Only postpones; changes no verdict."""
+        end = time.monotonic() + SENDER_WAIT_SEC
+        while self._senders_unread(user_ids):
+            now = time.monotonic()
+            if now < self._sender_gave_up + SENDER_WAIT_SEC:
+                return
+            if now >= end:
+                self._sender_gave_up = now
+                log.info("nats: judging senders whose records were not read within %.0f s", SENDER_WAIT_SEC)
+                return
+            await asyncio.sleep(0.02)
+
+    def _senders_unread(self, user_ids: set[str]) -> bool:
+        """Whether waiting can still tell more of these senders. A known one (its attestation
+        and presence agree, and the own attestation is read) is never waited for. SENDER_GRACE_SEC
+        holds on after `synced`: the server has said "nothing pending" before the last record."""
+        bus = self._live()
+        if bus is None:
+            return False
+        read_for = bus.synced_for()
+        if read_for is not None and read_for >= SENDER_GRACE_SEC:
+            return False
+        if bus.attestation_of(bus.name) is None:
+            return True
+        return any(self._circle(u) is None for u in user_ids if is_nats_user(u))
+
     async def agents(self, user_ids: set[str]) -> set[str]:
         nats = {i for i in user_ids if is_nats_user(i)}
         rest = {i for i in user_ids if not is_nats_user(i) and not is_person(i)}
@@ -5651,9 +5703,15 @@ class NatsPort:
         return bool(self._account_anchor(user_id))
 
     async def trust_closed(self) -> bool:
-        """Piece 4 on and no fresh own attestation (RT-6.41 step 6): the gate and the owner
+        """Piece 4 on and no fresh own attestation (RT-6.41 step 6), or a pinned host of which
+        no key counts now, so that nobody is trusted (RT-6.55 step 10): the gate and the owner
         split stay on and nobody is a peer, whatever the host configured (fail closed)."""
-        return self._piece4() and self._own_attestation() is None
+        if not self._piece4():
+            return False
+        att = self._own_attestation()  # on a pinned host its trusted list is the live pins'
+        if att is None:
+            return True
+        return not att.trusted and trust.pinned()
 
     def _judge_on_mattermost(self, event: ChatEvent) -> None:
         """Piece 4: a post or reaction that comes on Mattermost (a DM, a channel without the
