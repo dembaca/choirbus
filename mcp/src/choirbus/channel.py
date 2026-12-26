@@ -451,6 +451,9 @@ class Pusher:
         self.held_since = 0.0
         # Called once when a confirmed channel's push fails (server._channel_lost).
         self.on_lost: Callable[[], None] = lambda: None
+        # RT-6.63, #1613: a held item that is out of date by now (a held_back event a release superseded,
+        # server._push_stale): the digest leaves it out.
+        self.stale: Callable[[dict[str, Any]], bool] = lambda _item: False
 
     def _lost(self) -> None:
         """The confirmation ends (a failed push, the connection gone, #539): the old code confirms
@@ -620,13 +623,19 @@ class Pusher:
                 await asyncio.sleep(retry_sec)
                 continue
             if self.held and time.time() - self.held_since >= self.digest_sec:
-                held, self.held = self.held, []
-                tag = digest(held, self.held_since)
-                if await self.send(tag):
-                    stats.record("inject", name="digest", chars=len(tag["content"]))  # RT-6.9 step 2
-                else:
-                    self.held = held + self.held  # not out: the digest waits
-                    await asyncio.sleep(retry_sec)  # held_since is old: no tight loop
+                await self._digest(retry_sec)
+
+    async def _digest(self, retry_sec: float) -> None:
+        """The held posts pushed as one digest, less those out of date by now (`stale`); none left, none sent."""
+        held, self.held = [h for h in self.held if not self.stale(h)], []
+        if not held:
+            return
+        tag = digest(held, self.held_since)
+        if await self.send(tag):
+            stats.record("inject", name="digest", chars=len(tag["content"]))  # RT-6.9 step 2
+        else:
+            self.held = held + self.held  # not out: the digest waits
+            await asyncio.sleep(retry_sec)  # held_since is old: no tight loop
 
     async def _checked(self, check_after: tuple[float, ...], check_every: float) -> None:
         """Until the session confirms the code: unconfirmed, the session may not see a single
