@@ -158,7 +158,7 @@ tests:
       - eval_time: 10m
         alertname: ChoirbusBridge
         exp_alerts:
-          - exp_labels: {"severity": "critical", "to": "nats"}
+          - exp_labels: {"severity": "critical", "cause": "connection", "to": "nats"}
             exp_annotations: {"summary": "Read the bridge's log: it is gone or has lost a connection."}
   - name: "a home is stuck"
     interval: 1m
@@ -171,7 +171,7 @@ tests:
       - eval_time: 20m
         alertname: ChoirbusBridge
         exp_alerts:
-          - exp_labels: {"severity": "warning"}
+          - exp_labels: {"severity": "warning", "cause": "stuck"}
             exp_annotations: {"summary": "Read the bridge's log, which names the stuck home."}
   - name: "a post is undelivered for 20 minutes"
     interval: 1m
@@ -184,7 +184,22 @@ tests:
       - eval_time: 20m
         alertname: ChoirbusBridge
         exp_alerts:
-          - exp_labels: {"severity": "warning"}
+          - exp_labels: {"severity": "warning", "cause": "undelivered"}
+            exp_annotations: {"summary": "Read the bridge's log, which names the home whose post does not arrive."}
+  - name: "a home is stuck and a post undelivered: two warnings"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_bridge_connected{to=\"nats\"}", values: "1x30"}
+      - {series: "choirbus_bridge_connected{to=\"mattermost\"}", values: "1x30"}
+      - {series: "choirbus_bridge_homes_stuck", values: "1x30"}
+      - {series: "choirbus_bridge_oldest_undelivered_seconds", values: "0+60x30"}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ChoirbusBridge
+        exp_alerts:
+          - exp_labels: {"severity": "warning", "cause": "stuck"}
+            exp_annotations: {"summary": "Read the bridge's log, which names the stuck home."}
+          - exp_labels: {"severity": "warning", "cause": "undelivered"}
             exp_annotations: {"summary": "Read the bridge's log, which names the home whose post does not arrive."}
   - name: "the bridge is well"
     interval: 1m

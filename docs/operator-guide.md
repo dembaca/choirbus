@@ -1009,7 +1009,7 @@ monitoring:
   | `ChoirbusLiveAgentsDropped` | live agents at or below half of the last hour's peak (3 or more), 20 min | the login service's page |
   | `ChoirbusStreamFull` | a stream above 85 % of its size limit for 15 min (not `ASKCARDS`, `TRUST`, `KEYS`, `PROMPTS`) | the login service's page |
   | `ChoirbusNatsAbsent` | no JetStream numbers for 5 min | the exporter |
-  | `ChoirbusBridge` | no bridge metrics or a connection down 5 min, a home stuck 15 min, a post undelivered 15 min | the bridge's page |
+  | `ChoirbusBridge` (label `cause`: `connection`, `stuck`, `undelivered`) | no bridge metrics or a connection down 5 min, a home stuck 15 min, a post undelivered 15 min | the bridge's page |
   | `ChoirbusConsole` | no console metrics or not ready, 5 min | the console's page (`console.metrics`) |
 
   With a NATS server of your own (`nats.bundled: false`) there is no `ChoirbusNatsAbsent`: add a

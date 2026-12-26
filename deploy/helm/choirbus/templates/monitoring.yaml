@@ -129,19 +129,19 @@ spec:
         - alert: ChoirbusBridge
           expr: absent(choirbus_bridge_connected) or choirbus_bridge_connected == 0
           for: {{ $t.bridgeDownFor }}
-          labels: {severity: critical}
+          labels: {severity: critical, cause: connection}
           annotations:
             summary: "Read the bridge's log: it is gone or has lost a connection."
         - alert: ChoirbusBridge
           expr: choirbus_bridge_homes_stuck > 0
           for: {{ $t.bridgeStuckFor }}
-          labels: {severity: warning}
+          labels: {severity: warning, cause: stuck}
           annotations:
             summary: "Read the bridge's log, which names the stuck home."
         - alert: ChoirbusBridge
           # The value is the post's age, so the rule needs no `for`.
           expr: choirbus_bridge_oldest_undelivered_seconds >= {{ $t.bridgeUndeliveredSeconds }}
-          labels: {severity: warning}
+          labels: {severity: warning, cause: undelivered}
           annotations:
             summary: "Read the bridge's log, which names the home whose post does not arrive."
         {{- end }}

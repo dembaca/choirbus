@@ -1555,6 +1555,7 @@ def test_the_dashboard_has_no_texts_and_only_the_tiles_of_pages_that_are_on():
 
 
 RULES_TEST = Path(__file__).with_name("rules_test.yaml")
+TILE_TEST = Path(__file__).with_name("tile_test.yaml")
 needs_promtool = pytest.mark.skipif(shutil.which("promtool") is None, reason="promtool is not installed")
 
 
@@ -1572,10 +1573,12 @@ def test_every_alert_has_a_case_that_fires_and_one_that_stays_quiet():
     for t in yaml.safe_load(RULES_TEST.read_text())["tests"]:
         for case in t["alert_rule_test"]:
             quiet |= set() if case["exp_alerts"] else {case["alertname"]}
-            fired += [(case["alertname"], e["exp_labels"]["severity"], e["exp_annotations"]["summary"])
+            fired += [(case["alertname"], e["exp_labels"]["severity"], e["exp_labels"].get("cause"),
+                       e["exp_annotations"]["summary"])
                       for e in case["exp_alerts"]]
-    # every rule fires in some case (the bridge's one name stands for three), no case expects another text
-    assert set(fired) == {(r["alert"], r["labels"]["severity"], r["annotations"]["summary"]) for r in rules}
+    # every rule fires in some case (the bridge's three differ by cause), no case expects another text
+    assert set(fired) == {(r["alert"], r["labels"]["severity"], r["labels"].get("cause"), r["annotations"]["summary"])
+                          for r in rules}
     assert quiet == {r["alert"] for r in rules}
 
 
@@ -1583,24 +1586,20 @@ def test_every_alert_has_a_case_that_fires_and_one_that_stays_quiet():
 def test_promtool_checks_and_tests_the_rules(tmp_path):
     (tmp_path / "rules.yaml").write_text(yaml.safe_dump(_operator_rules()))
     shutil.copy(RULES_TEST, tmp_path / "rules_test.yaml")
-    for args in (["check", "rules", "rules.yaml"], ["test", "rules", "rules_test.yaml"]):
+    for args in (["check", "rules", "--lint-fatal", "rules.yaml"], ["test", "rules", "rules_test.yaml"]):
         r = subprocess.run(["promtool", *args], cwd=tmp_path, capture_output=True, text=True)
         assert r.returncode == 0, r.stdout + r.stderr
 
 
-@needs_promtool
-def test_promtool_reads_the_bridge_tile_as_down_ok_or_stuck(tmp_path):
+def test_the_tile_test_asks_for_the_dashboards_expression():
     expr = _bridge_tile(_dashboard(*EVERY_PAGE))["targets"][0]["expr"]
-    cases = [{"interval": "1m",
-              "input_series": [{"series": f'choirbus_bridge_connected{{to="{to}"}}', "values": f"{nats}x5"}
-                               for to in ("nats", "mattermost")]
-              + [{"series": "choirbus_bridge_failed", "values": "0x5"},
-                 {"series": "choirbus_bridge_homes_stuck", "values": f"{stuck}x5"}],
-              "promql_expr_test": [{"expr": expr, "eval_time": "2m",
-                                    "exp_samples": [{"labels": "{}", "value": want}]}]}
-             for nats, stuck, want in ((1, 0, 1), (1, 3, 2), (0, 3, 0))]
-    (tmp_path / "tile_test.yaml").write_text(yaml.safe_dump({"tests": cases}))
-    r = subprocess.run(["promtool", "test", "rules", "tile_test.yaml"], cwd=tmp_path, capture_output=True, text=True)
+    asked = {q["expr"] for t in yaml.safe_load(TILE_TEST.read_text())["tests"] for q in t["promql_expr_test"]}
+    assert asked == {expr}
+
+
+@needs_promtool
+def test_promtool_reads_the_bridge_tile_as_down_ok_or_stuck():
+    r = subprocess.run(["promtool", "test", "rules", str(TILE_TEST)], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
 
 
@@ -1632,3 +1631,10 @@ def test_the_bridge_tile_tells_stuck_homes_from_a_bridge_that_is_down(numbers, t
     value = _tile_value(tile["targets"][0]["expr"], *numbers)
     shown = tile["fieldConfig"]["defaults"]["mappings"][0]["options"][str(value)]
     assert (shown["text"], shown["color"]) == (text, color)
+
+
+def test_no_two_rules_share_their_name_and_labels():
+    """promtool's duplicate-rules lint: rules under one alert name differ by a label."""
+    pairs = [(r["alert"], tuple(sorted(r["labels"].items())))
+             for g in _operator_rules()["groups"] for r in g["rules"]]
+    assert sorted(pairs) == sorted(set(pairs))
