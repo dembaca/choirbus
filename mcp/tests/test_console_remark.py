@@ -19,6 +19,7 @@ from older_hosts import OLDER_HOSTS, RENAMED_HOSTS, check_proven, file_digest, o
 from test_console_answer import ASK_ID, CARD, SEQ, World, _hu_reply
 from test_nats_port import ME
 from test_natsbus import FakeLogin, Rig, _api, until
+from test_two_people_marks import _hu, _wired
 
 from choirbus import asks, backlog, channel, foreignmark, login_notice, nats_port, natsbus, server
 from choirbus.nats_port import person_id
@@ -340,6 +341,31 @@ async def test_held_remarks_are_bounded_and_dropped_without_their_text(
     assert [i["post"]["message"] for _e, i in await world.items(timeout=0.5)] == told
     assert "dropped a console remark" in caplog.text
     assert not any(t in r.getMessage() for r in caplog.records for t in ("two", "three"))
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["in the queue", "waiting for the attestation"])
+async def test_the_durable_mark_waits_for_a_remark_not_yet_handed_over(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, held: bool) -> None:
+    """RT-6.65 step 5: a remark at 30 still in the inbox's queue, or waiting for this session's attestation,
+    keeps the durable people position before it; handed over, the position passes it."""
+    path = tmp_path / "m.json"
+    w, bus, _b = _wired(monkeypatch, path)
+    bus.on_remark = w.port._on_console_remark
+    att = w.fake.attestations.pop(ME) if held else None
+    try:
+        await w.inbox.ensure_connected()
+        await bus._on_person_deliver("home", "bus.remark.home.dembaca", _hu(bus, 30, 1), _body())
+        await asyncio.sleep(0.05)
+        assert bus._last_seq["hu.home"] == 30 and backlog.load_marks(path).seq == {"home": 29}
+        if att is not None:
+            w.fake.attestations[ME] = att
+            await w.port.check_people()
+        events = await w.inbox.take(timeout_sec=1)
+        assert [e.kind for e in events] == ["remark"]
+        await w.inbox.ack(events)
+        assert backlog.load_marks(path).seq == {"home": 30}
+    finally:
+        await w.inbox.close()
 
 
 # --- the hosts before it ---------------------------------------------------------------------------

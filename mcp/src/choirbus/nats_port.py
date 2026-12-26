@@ -546,15 +546,19 @@ def _open_ask_seqs(uid: str, now: float) -> dict[str, list[int]]:
     return out
 
 
-def _backlog_of(key: str, priors: dict[str, backlog.Marks]) -> backlog.Backlog | None:
+def _backlog_of(key: str, priors: dict[str, backlog.Marks],
+                channels: Iterable[str] | None = None) -> backlog.Backlog | None:
     """The people's backlog of the session's state key (RT-6.65); None without a key or when it cannot be read.
-    `priors` keeps the marks the process's first start found, so a start tried again reads no crash of its own."""
+    `priors` keeps the marks the process's first start found, so a start tried again reads no crash of its own;
+    `channels` the ones the settings name: the positions of others are deleted (`Backlog.serves`)."""
     if not key:
         return None
     try:
         now = time.time()
         kept = backlog.Kept(backlog.marks_path(session_file.state_key(key)), priors.get(key))
         b = backlog.Backlog(kept, _open_ask_seqs(key, now), now)
+        if channels is not None:
+            b.serves(channels)
     except Exception as exc:  # noqa: BLE001 — no backlog: the answers lapse as before
         log.info("nats: the people's backlog was not read: %s", type(exc).__name__)
         return None
@@ -594,6 +598,12 @@ def _host_ask(ask: natsbus.OpenAsk) -> bool:
     """An ask the server posted itself, which takes no remark (RT-6.11 step 13): for a held foreign
     request (ADR-045), or a login approval."""
     return ask.scope == foreignmark.MARK_SCOPE or ask.title == login_notice.ASK_TITLE
+
+
+def _unhold(mark: backlog.Pin | None) -> None:
+    """A held remark dropped: its pin goes (RT-6.65)."""
+    backlog.judging(mark)
+    backlog.let_go(mark)
 
 
 def person_id(anchor: str) -> str:
@@ -946,8 +956,9 @@ class NatsPort:
         # RT-6.11 step 13: console remarks, for get_thread alone. Never among the replies, which
         # the answered checks count.
         self._remarks: OrderedDict[str, Post] = OrderedDict()
-        # (channel, sequence) -> (until when, the event): senders not yet judged (REMARK_HOLD)
-        self._held_remarks: OrderedDict[tuple[str, int], tuple[float, natsbus.RemarkEvent]] = OrderedDict()
+        # (channel, sequence) -> (until when, the event, its backlog.Pin): senders not yet judged (REMARK_HOLD)
+        self._held_remarks: OrderedDict[tuple[str, int], tuple[float, natsbus.RemarkEvent, backlog.Pin | None]] = (
+            OrderedDict())
         # Plan B piece 7: the channel of a Mattermost post the session saw (a person's post over
         # NATS, or any post from Mattermost), "" for a channel not over NATS; and per channel the
         # NATS senders of reactions on Mattermost posts, whose own bots' copies are the bridge's
@@ -1206,7 +1217,7 @@ class NatsPort:
                               on_person=self._on_person, on_notice=self._on_notice,
                               session=self._session, since=since, **self._bus_options)
                 self._bus = bus
-                bus.backlog = _backlog_of(key, self._backlog_prior)  # RT-6.65: the people's backlog of its open asks
+                bus.backlog = _backlog_of(key, self._backlog_prior, getattr(bus, "channels", None))  # RT-6.65: the people's backlog of its open asks
                 bus.on_person_gap = self._person_gap
                 bus.on_person_dm = self._on_person_dm  # plan B piece 10 (RT-6.13 step 7)
                 bus.on_relay_dm = self._on_relay_dm  # RT-6.47: a DM the bridge relayed
@@ -1757,6 +1768,8 @@ class NatsPort:
         for ev in self._unheard_people:  # the inbox drops what its backfill read too (_seen_ids)
             if _event_ms(ev) >= floor:
                 q.put_nowait(ev)
+            elif ev.mark is not None:
+                ev.mark.settle()  # RT-6.65: older than the backfill reads: dropped, as the inbox would
         self._unheard_people.clear()
         self._subs.append(q)
         return q
@@ -3806,9 +3819,15 @@ class NatsPort:
                 self._person_replies[post.id] = post
                 while len(self._person_replies) > self._memory:
                     self._person_replies.popitem(last=False)
-            self._tell_person(PostEvent(post=post, channel_type=None, edited=False, replayed=ev.replayed))
+            self._tell_person(PostEvent(post=post, channel_type=None, edited=False, replayed=ev.replayed,
+                                        mark=self._pin(ch, ev.stream_seq)))
             return
         self._on_person_reaction(ev, cid)
+
+    def _pin(self, ch: str, seq: int) -> backlog.Pin | None:
+        """RT-6.65: the durable people position of `ch` stays before `seq` until the inbox lets the event go."""
+        b = getattr(self._bus, "backlog", None)
+        return b.pin(ch, seq) if isinstance(b, backlog.Backlog) else None
 
     def _on_person_reaction(self, ev: natsbus.PersonEvent, cid: str) -> None:
         """_on_person's reaction or its removal: judged, kept for the reads and told, unless its
@@ -3833,7 +3852,7 @@ class NatsPort:
         self._judge(("reaction", m.mm, m.emoji, ev.anchor), ev.anchor, lift=not ev.replayed)
         if seq is None:
             self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=m.mm, emoji_name=m.emoji, create_at=ms), cid,
-                                            replayed=ev.replayed))
+                                            replayed=ev.replayed, mark=self._pin(ch, ev.stream_seq)))
             return
         target = post_id(ch, seq)
         self._judge(("reaction", target, m.emoji, ev.anchor), ev.anchor, lift=not ev.replayed)
@@ -3841,7 +3860,7 @@ class NatsPort:
             return
         self._keep_reaction(ch, seq, m.emoji, uid, ms)
         self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=m.emoji, create_at=ms), cid,
-                                        replayed=ev.replayed))
+                                        replayed=ev.replayed, mark=self._pin(ch, ev.stream_seq)))
 
     def _keep_reaction(self, ch: str, seq: int, emoji: str, uid: str, ms: int) -> None:
         """A person's reaction on the NATS post `seq` of `ch`, kept for the reads only with its post."""
@@ -4030,19 +4049,20 @@ class NatsPort:
         self._keep_reaction(ch, got.ask, emoji, uid, ms)
         self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=emoji, create_at=ms),
                                         cid, via=CONSOLE, answer_seq=ev.stream_seq,
-                                        signed=signed))
+                                        signed=signed, mark=self._pin(ch, ev.stream_seq)))
         return ""
 
-    async def _on_console_remark(self, ev: natsbus.RemarkEvent) -> None:
+    async def _on_console_remark(self, ev: natsbus.RemarkEvent, mark: backlog.Pin | None = None) -> None:
         """A person's remark from the console (RT-6.11 step 13, ADR-031): told to the asking session
         alone. Anything else is dropped, logged with the reason and the home alone, once a minute."""
-        why = await self._console_remark(ev)
+        why = await self._console_remark(ev, mark)
         if why:
+            _unhold(mark)
             level = logging.DEBUG if why == NOT_OWN_ASK else logging.INFO
             self._answer_drops.warn(f"remark: {why}", ev.where, "nats: dropped a console remark in ~%s: %s",
                                     ev.where, why, level=level)
 
-    async def _console_remark(self, ev: natsbus.RemarkEvent) -> str:
+    async def _console_remark(self, ev: natsbus.RemarkEvent, mark: backlog.Pin | None) -> str:
         """_on_console_remark's checks and its event; the reason it was dropped, "" when told or held."""
         ch, got = ev.where, ev.remark
         cid = (await self._people_map()).get(ch)
@@ -4060,7 +4080,7 @@ class NatsPort:
             return "the ask is this server's own, not the agent's"
         uid = person_id(ev.anchor)
         if uid not in await self.trusted_humans():
-            return self._untrusted_remark(ev)
+            return self._untrusted_remark(ev, mark)
         target, root = post_id(ch, ev.stream_seq), post_id(ch, got.ask)
         ms = int(ev.time * 1000)
         raw = {"id": target, "channel_id": cid, "root_id": root, "user_id": uid, "create_at": ms,
@@ -4073,31 +4093,39 @@ class NatsPort:
         self._remarks[target] = post
         while len(self._remarks) > self._memory:
             self._remarks.popitem(last=False)
-        self._tell_person(RemarkEvent(post, cid, replayed=ev.replayed))
+        backlog.judging(mark)  # a held one's pin goes on with it: the inbox lets it go (RT-6.65)
+        self._tell_person(RemarkEvent(post, cid, replayed=ev.replayed, mark=mark or self._pin(ch, ev.stream_seq)))
         return ""
 
-    def _untrusted_remark(self, ev: natsbus.RemarkEvent) -> str:
+    def _untrusted_remark(self, ev: natsbus.RemarkEvent, mark: backlog.Pin | None) -> str:
         """The reason to drop a remark of a sender not among the trusted: a fresh attestation does not
         name them. Without one nobody is trusted yet (RT-6.41): the text waits for it, "" returned."""
         if self._own_attestation() is not None:
             return "the sender is not trusted by this session"
-        self._held_remarks.setdefault((ev.where, ev.stream_seq), (time.monotonic() + REMARK_HOLD_SEC, ev))
+        key = (ev.where, ev.stream_seq)
+        if key not in self._held_remarks:
+            mark = mark or self._pin(ev.where, ev.stream_seq)
+            if mark is not None:
+                mark.held = True  # RT-6.65: the durable position stays before it while it waits
+            self._held_remarks[key] = (time.monotonic() + REMARK_HOLD_SEC, ev, mark)
         if len(self._held_remarks) > REMARK_HOLD:
-            _key, (_until, old) = self._held_remarks.popitem(last=False)
+            _key, (_until, old, old_mark) = self._held_remarks.popitem(last=False)
+            _unhold(old_mark)
             log.warning("nats: dropped a console remark in ~%s: too many wait for this session's attestation",
                         old.where)
         return ""
 
     async def _judge_held_remarks(self) -> None:
         """Judges each held remark once the attestation is there, and drops one that waited too long."""
-        for key, (until, ev) in list(self._held_remarks.items()):
+        for key, (until, ev, mark) in list(self._held_remarks.items()):
             if time.monotonic() >= until:
                 del self._held_remarks[key]
+                _unhold(mark)
                 log.warning("nats: dropped a console remark in ~%s: no attestation of this session came in time",
                             ev.where)
             elif self._own_attestation() is not None:
                 del self._held_remarks[key]
-                await self._on_console_remark(ev)
+                await self._on_console_remark(ev, mark)
 
     def remarks_of(self, root: str) -> list[Post]:
         """The console remarks held for the thread `root`, oldest first (RT-6.11 step 13)."""
