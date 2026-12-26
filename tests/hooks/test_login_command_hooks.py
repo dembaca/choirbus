@@ -569,6 +569,29 @@ def test_a_join_after_a_leave_says_the_bus_starts_again(tmp_path):
     assert "Login state: token" in lines and not any(line.startswith(("Reason:", "✗")) for line in lines)
 
 
+@pytest.mark.parametrize("state", ["waiting", "cooling", "error"])
+def test_a_connection_whose_login_ended_gets_no_check_mark(tmp_path, state):
+    """#1617 (RT-6.34 step 10): a session still connected while its login waits, cools or failed
+    reads as on the bus only until its next reconnect: no "✓ On the bus" beside that state."""
+    body = {**(WAITING if state == "waiting" else {"state": state, "reason": "r"}),
+            "bus": {"on_bus": True, "home": "shop", "name": "nats-ann-shop-ab12"}}
+    p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, body)})
+    lines = p.stdout.splitlines()
+    assert not any(line.startswith("✓") for line in lines), lines
+    assert ("! Still connected as nats-ann-shop-ab12, but its login is not in order (Login state below): "
+            "it leaves the bus at its next reconnect") in lines
+    assert f"Login state: {state}" in lines
+
+
+@pytest.mark.parametrize("state", ["starting", "none"])
+def test_a_refresh_under_way_or_no_login_keeps_the_bus_line(tmp_path, state):
+    """Review of #1630: `starting` is also a refresh under way, `none` a session without a NATS
+    login (gate 9): neither reads as a login that ended."""
+    body = {"state": state, "reason": "r", "bus": {"on_bus": True, "home": "shop", "name": "nats-ann-shop-ab12"}}
+    p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, body)})
+    assert p.stdout.splitlines()[0] == "✓ On the bus: ~shop as nats-ann-shop-ab12"
+
+
 def test_the_join_starts_with_whether_the_session_is_on_the_bus_and_drops_the_reason_when_all_is_well(tmp_path):
     """RT-6.34 step 10 (dembaca's test of 0.130.0): the first line says `✓ On the bus: ~home as name` or `✗ Not
     on the bus: <cause>`, read from the server (`bus`); with a token held on the bus the `Reason:` line
