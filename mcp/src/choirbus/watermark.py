@@ -3,8 +3,9 @@ channel, the newest post this bot has handled. What came after it is what
 may still wait; Mattermost's unread counters decide nothing.
 
 Handled means handed to the agent (wait_for_events, the channel push), gated
-(RT-6.16), or the bot's own. A channel without a line reads from the bot's
-creation: nothing older can be for this session.
+(RT-6.16), or the bot's own. A channel without a line reads back a day at most, and
+never before the session began: ``@born``, when its first server started (born()), so
+nothing older is unread for a new session.
 
 ``read-<key>.env`` in the private state directory, 0600, one line per lane:
 ``<lane> <post_id> <create_at>``. The key is the session's state key
@@ -47,7 +48,10 @@ NATS_LANE = ":nats"
 # its mark is keyed on this word, which no channel name can look like (`CHANNEL_RE` allows
 # only [a-z0-9_-], never a leading '@').
 DM_LANE = "@dm"
-_KEY = re.compile(r"@dm|[a-z0-9]{1,64}(?::nats)?")
+# When the session began: a line beside the marks, no lane (born).
+BORN = "@born"
+BORN_SLACK_MS = 60_000  # this host's clock against a post's server's: just before the start counts as after
+_KEY = re.compile(r"@dm|@born|[a-z0-9]{1,64}(?::nats)?")
 # Where a lane started anew in this process, by the marks' file and the lane (restart).
 _restarted: dict[tuple[Path, str], int] = {}
 # Where a lane's mark stops for the rest of this process, alike (pin).
@@ -89,6 +93,22 @@ def at(uid: str, channel_id: str) -> int:
     """The create_at of the channel's newest handled post, 0 for none."""
     mark = read(uid).get(channel_id)
     return mark.at if mark else 0
+
+
+def born(uid: str, started: int) -> None:
+    """The session began at `started` (ms), kept once: a later server of it goes on from the first
+    one's start. Called once the kept state is under the session's key."""
+    marks = read(uid)
+    if uid and not _settled(marks, started):
+        _write(uid, {**marks, BORN: Mark("-", started)})
+
+
+def _settled(marks: dict[str, Mark], started: int) -> bool:
+    """No start is to be written: one is kept, or a mark is older than it, so an older version's
+    session. The connection is up before born(), so this server's own marks may be there already."""
+    if BORN in marks:
+        return True
+    return any(m.at < started - BORN_SLACK_MS for m in marks.values())
 
 
 def _write(uid: str, marks: dict[str, Mark]) -> None:
