@@ -135,15 +135,19 @@ async def test_reading_by_a_bus_id_changes_no_other_read(restarted: Any, monkeyp
 
 @pytest.mark.parametrize("answer,edited", [(foreignhold.ONCE, 0), (foreignhold.ONCE, 1), (foreignhold.NO, 0)],
                          ids=["released", "released and edited", "refused"])
+@pytest.mark.parametrize("written,text", [(SECRET, SECRET), (TASK.replace("\u200b", ""), TASK)],
+                         ids=["names nobody", "names the agent"])
 async def test_a_kept_entry_decides_alike_by_either_id(
-        restarted: Any, monkeypatch: pytest.MonkeyPatch, answer: str, edited: int) -> None:  # noqa: F811
+        restarted: Any, monkeypatch: pytest.MonkeyPatch, written: str, text: str,  # noqa: F811
+        answer: str, edited: int) -> None:
+    """The entry keeps the post as its author wrote it, the bridge writes a mention its own way."""
     at = int(time.time() * 1000)
-    h = await restarted(*own_thread(edit_at=edited and at), record=())
+    h = await restarted(*own_thread(text=PLAIN, message=text, edit_at=edited and at), record=())
     reads_by_bus_id(h, monkeypatch)
-    post = Post(id=bus(8), root_id=bus(7), user_id=STRANGER, message=SECRET)
+    post = Post(id=bus(8), root_id=bus(7), user_id=STRANGER, message=written)
     foreignhold.hold(Held(post=bus(8), root=bus(7), channel=rows.WORK, kind="mention", source="agent", who=STRANGER, anchor=BOB,
                           home="home", agent=h.p.me, at=at // 1000, answer=answer, **foreignhold.as_read(post)))
-    shown = SECRET if answer == foreignhold.ONCE and not edited else f"held back, from {STRANGER}"
+    shown = text if answer == foreignhold.ONCE and not edited else f"held back, from {STRANGER}"
     assert (await thread(mm(7)))[1] == shown
     assert (await thread(bus(7)))[1] == shown
 

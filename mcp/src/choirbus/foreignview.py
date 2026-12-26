@@ -226,11 +226,11 @@ def _by_store(client: Any, posts: Sequence[Post], me: str) -> tuple[dict[str, st
 
 def _shows(client: Any, h: Any, p: Post, page: Sequence[Post]) -> bool:
     """Released, and the post unchanged since it was held (foreignhold.changed): a changed one is held again. A
-    bridge's copy, which carries no digest of its own, by its NATS post where the session knows it; else only while
-    the bridge never edited it: the chat's times alone, never against the host's clock."""
+    bridge's copy, under whichever id, carries no digest of its own: by its NATS post where the session knows it;
+    else only while the bridge never edited it: the chat's times alone, never against the host's clock."""
     if not h.released:
         return False
-    if p.id == h.post:
+    if p.id == h.post and not mirrored(client, p):
         return not foreignhold.changed(h, p)
     if (got := original(client, p, page)) is not None:
         return not foreignhold.changed(h, got)
