@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import dataclasses
 import logging
 import re
 import time
@@ -93,11 +92,6 @@ CONNECT_JOIN_MIN_SEC = 5.0
 # An older ask's question, `🙋 @<human> — **<need>**`, as client.ask_title
 # reads it from a post without props (RT-6.11 step 1).
 _BOLD = re.compile(r"\*\*(.+?)\*\*", re.S)
-
-
-def _reword(event: ClassifiedEvent) -> None:
-    """The mirror_refused event's text from its lines (RT-6.47 step 13)."""
-    event.post = dataclasses.replace(event.post, message=refusals.render(event.lines.values()))
 
 
 def _made_up(raw: dict[str, Any], *, id: str, message: str, create_at: int, root_id: str = "",
@@ -980,7 +974,7 @@ class WebSocketInbox:
             self.notify(refusals.KIND, "")
             event = queue[-1]
         event.lines[post_id] = text
-        _reword(event)
+        event.post = refusals.reworded(event.post, event.lines.values())
         self._queued()
 
     def drop_refused(self, post_id: str) -> None:
@@ -988,7 +982,7 @@ class WebSocketInbox:
         queue = self._queue._queue  # type: ignore[attr-defined]  # see waits()
         for event in [e for e in queue if post_id in e.lines]:
             del event.lines[post_id]
-            _reword(event)
+            event.post = refusals.reworded(event.post, event.lines.values())
             if not event.lines:
                 queue.remove(event)
 
