@@ -34,6 +34,7 @@ from smoke_common import (
 )
 
 SIGN_LINE = "Approving needs your signature"
+SIGN_LINK = "sign on the console"  # the words of the link in a card's `Answer` field (#1718)
 
 
 def _owner_pin() -> str:
@@ -44,20 +45,25 @@ def _owner_pin() -> str:
 
 
 def _check_sign_line(row: str, ask_class: str, post: dict) -> None:
-    """An effect's copy carries the signature line and the link; another class's has neither."""
-    lines = [ln for ln in post["message"].splitlines() if SIGN_LINE in ln]
+    """An effect's copy has the console's link in its card's `Answer` field and no signature line in
+    its text (#1718); another class's has no such link and no such line."""
+    answer = _answer_field(post)
+    link = re.search(rf"\[{SIGN_LINK}\]\(([^)]*)\)", answer)
     if ask_class != "effect":
-        check(row, not lines, f"{ask_class} (control): no signature line", post["message"])
+        check(row, not link and SIGN_LINE not in post["message"],
+              f"{ask_class} (control): no link in the card and no signature line", (answer, post["message"]))
         return
-    check(row, len(lines) == 1 and f"{CONSOLE}/?" in lines[0] and "view=asks" in lines[0],
-          "effect: the copy carries the signature line and the console's link", post["message"])
+    check(row, bool(link) and link[1].startswith(f"{CONSOLE}/?") and "view=asks" in link[1]
+          and SIGN_LINE not in post["message"],
+          "effect: the card's Answer field has the console's link, the text no signature line",
+          (answer, post["message"]))
     props = sorted(post.get("props") or {})
     check(row, not any(k.endswith("ask_signed") for k in props), "effect: ask_signed is not a prop of the Mattermost post",
           props)
 
 
 async def _ask_copy(row: str, a: Agent, ask_class: str, **ask: str) -> None:
-    """One ask of `ask_class` and its copy in Mattermost: with the signature line or without."""
+    """One ask of `ask_class` and its copy in Mattermost: with the console's link in its card or without."""
     token = f"smoke-19-{ask_class}-{int(time.time())}"
     if ask_class == "effect":
         ask.update(action="deploy", object=token, scope="smoke")
@@ -72,10 +78,10 @@ async def _ask_copy(row: str, a: Agent, ask_class: str, **ask: str) -> None:
 
 
 async def row19() -> None:
-    """An ask only a signed answer releases carries the signature line and the console's link in
-    Mattermost from the start (#1312, CB_BRIDGE_CONSOLE_URL); an ask on the approach does not."""
+    """An ask only a signed answer releases has the console's link in its card in Mattermost from
+    the start (#1312, #1718, CB_BRIDGE_CONSOLE_URL); an ask on the approach does not."""
     row = "19"
-    say("\n== 19. an ask needing a signature shows the line and the console link in Mattermost (#1312)")
+    say("\n== 19. an ask needing a signature shows the console link in Mattermost (#1312)")
     a = await _heard(row, "smoke-signed", CB_OWNER_PIN=_owner_pin())
     if a is None:
         return
@@ -238,8 +244,8 @@ async def _row22_all_then_host(s: _Signed) -> int:
     if not ask:
         return 0
     answer = _answer_field(post)
-    check(s.row, bool(answer) and WAIVED not in json.dumps(post), "no setting signed: the card has no line of a waived signature",
-          answer)
+    check(s.row, SIGN_LINK in answer and WAIVED not in json.dumps(post),
+          "no setting signed: the card has the link to sign and no line of a waived signature", answer)
     s.refused(await s.thumbs_up(SIGNER, ask, post), "no setting signed")
     iat = await s.set_level("host")
     if iat:
@@ -254,9 +260,10 @@ async def _waived_ask(s: _Signed, what: str) -> tuple[str, dict]:
     if not ask:
         return ask, post
     said = rf"{WAIVED}(?: until \d{{1,2}} [A-Z][a-z]{{2}})?\. It approves only: merge org/app#118"  # the day: a setting that ends soon
-    check(s.row, bool(re.search(said, _answer_field(post))) and SIGN_LINE not in post["message"],
-          f"{what}: the card in Mattermost says that the 👍 is enough and for what, with no signature line",
-          (_answer_field(post), post["message"]))
+    answer = _answer_field(post)
+    check(s.row, bool(re.search(said, answer)) and SIGN_LINK not in answer and SIGN_LINE not in post["message"],
+          f"{what}: the card in Mattermost says that the 👍 is enough and for what, with no link to sign",
+          (answer, post["message"]))
     named = await _until(lambda: s.agents_page().get("asks") == [ask], 75, step=3)
     check(s.row, bool(named), f"{what}: GET /v1/my-agents names it in approvals.asks", s.agents_page())
     return ask, post
