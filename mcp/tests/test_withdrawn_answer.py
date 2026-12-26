@@ -614,7 +614,7 @@ async def test_a_withdrawal_wakes_the_listener_until_it_is_handed_over(
 
 async def _chat_back(w: World, emoji: str = "+1") -> None:
     w._seq += 1
-    await w.port._on_person(PersonEvent("home", "dembaca", w._seq, time.time(),
+    await w.port._on_person(PersonEvent("home", "dembaca", w._seq, w.when(),
                                         PersonMessage("unreaction", "q" * 26, "dembaca", emoji=emoji, ref=SEQ)))
 
 
