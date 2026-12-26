@@ -930,7 +930,7 @@ class WebSocketInbox:
         self._words[(r.post_id, r.user_id)] = asks.after(last, taken)
         post = _reaction_post(r, f"{key}!{word.at}", event.channel_id, f"took back :{r.emoji_name}:")
         await self._put_reaction(ClassifiedEvent(
-            kind="reaction", post=post, replayed=event.replayed,
+            kind="reaction", post=post, replayed=event.replayed, mark=event.mark,
             raw={"emoji": r.emoji_name, "ask": r.post_id, "withdrawn": True}))
 
     def _note_back(self, key: str, at: int) -> None:
@@ -970,6 +970,7 @@ class WebSocketInbox:
             return False
         for e in mine:
             queue.remove(e)
+            backlog.handed(e.mark)  # RT-6.65: out of the queue, nobody will hand it over
             self._seen_ids.discard(e.post.id)
         self._seen_ids.discard(asks.seen_key(*who, r.emoji_name))
         self._say(who, before)
@@ -1515,7 +1516,10 @@ class WebSocketInbox:
         unhandled, for the next connection's pusher or wait_for_events; but for an answer whose
         withdrawal the agent has heard meanwhile (RT-6.11 step 3)."""
         self._release(events)
-        self._put_front([e for e in events if not self._overtaken(e)])
+        gone = [e for e in events if self._overtaken(e)]
+        for e in gone:
+            backlog.handed(e.mark)  # RT-6.65: nobody will hand it over
+        self._put_front([e for e in events if e not in gone])
 
     def _overtaken(self, event: ClassifiedEvent) -> bool:
         """A person's reaction older than their withdrawal that reached the agent: it never comes after it."""

@@ -4476,7 +4476,8 @@ class NatsPort:
             self._reacts.get(got[1], {}).pop((emoji, uid), None)
         if ask is not None and not stands:  # a remark too: the inbox tells it to nobody
             taken = Reaction(user_id=uid, post_id=target, emoji_name=emoji, create_at=int(ev.time * 1000))
-            self._tell_person(ReactionEvent(taken, cid, replayed=ev.replayed, withdrawn=True))
+            self._tell_person(ReactionEvent(taken, cid, replayed=ev.replayed, withdrawn=True,
+                                            mark=self._pin(ev.where, ev.stream_seq)))
 
     def _console_stands(self, ask: natsbus.OpenAsk, anchor: str, emoji: str) -> bool:
         """Whether the console answer of `anchor` to `ask` says what the chat's `emoji` said. When the
