@@ -5423,9 +5423,9 @@ paper differs from this record.
      still has to build (#807):
      - after a withdrawal the host does not claim again right away (today its tick
        claims whenever its own claim is missing);
-     - an agent that hands the crown over and then leaves, leaves it with the
-       recipient (as built, a withdrawal also drops a handover the withdrawing
-       agent gave, and the claim order decides).
+     - an agent that has handed its crown over does not withdraw afterwards: with
+       the handover it no longer holds it, and a withdrawal would drop that
+       handover (as built, the claim order then decides).
    - **Ends:** by `until`, or by a newer record with `pattern: coordinator`, which
      counts on arrival. Then `coordinator` holds again: the owner's hosts claim at
      their next tick and the claim order picks a holder. There is no `off` at the
