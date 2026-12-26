@@ -1725,7 +1725,13 @@ def _on_the_bus(client: BusClient) -> bool:
     came): while a refused or held login waits for it, the bus has a name but the session is not
     on the bus, and `for_person` says why once the start gave up the first time (RT-6.48 step 20)."""
     port = compose.nats_port_of(client)
-    return bool(identity.key_now(client)) and (port is None or port.started)
+    return bool(identity.key_now(client)) and (port is None or port.started) and not _offline(client)
+
+
+def _offline(client: BusClient) -> str:
+    """NatsPort.offline: why a running session has been without a connection too long, else ''."""
+    port = compose.nats_port_of(client)
+    return port.offline() if port is not None else ""
 
 
 # #1326: a session with a home and no configured lobby runs without one; said once in bus_info, a
@@ -1886,6 +1892,10 @@ ALONE_HOW = ("tell your human what the reason says: once the home's owner has se
              "yours, and takes a restart")
 
 
+OFFLINE_HOW = ("tell your human what the reason says; the session comes back on the bus by itself once it gets a "
+               "connection, without a restart")
+
+
 def _off_how(client: BusClient | None = None) -> str:
     """bus_info's `how` off the bus: a stale copy's, the served settings' (RT-6.48 step 11),
     while the NATS login is awaited the login's (#637), the sandbox's, else how a session
@@ -1895,6 +1905,8 @@ def _off_how(client: BusClient | None = None) -> str:
     if hostsettings.gate():
         return hostsettings.HOW
     if client is not None and compose.has_nats_side(client):
+        if _offline(client):
+            return OFFLINE_HOW
         return ALONE_HOW if _alone(client) else LOGIN_HOW
     if marker := corral_sandbox():
         return sandbox_refusal(marker)
@@ -2008,7 +2020,9 @@ def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
     if _nats_phase == "handshake":
         return HANDSHAKE_REASON
     if compose.has_nats_side(client):
-        return str(login_info()["reason"]) if login.held() else _alone(client) or _login_wait_reason()
+        if login.held():
+            return str(login_info()["reason"])
+        return _offline(client) or _alone(client) or _login_wait_reason()
     return reason
 
 

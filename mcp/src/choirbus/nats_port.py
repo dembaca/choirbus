@@ -143,6 +143,7 @@ from . import (
     files,
     foreign_answers,
     hostsettings,
+    outage,
     identity,
     lease,
     links,
@@ -1315,6 +1316,22 @@ class NatsPort:
                 f"lobby, so it gets in only with its home ~{self._s.home}, and access to that is missing: its owner "
                 "can add your person on the console's Homes page; the session keeps trying, without a restart")
 
+
+    def offline(self) -> str:
+        """Why a running session is not on the bus: without a connection for outage.NEUTRAL_SEC,
+        '' below that; from outage.CAUSE_SEC with refused tries and no other channel, with the two
+        likely causes, which look alike from here (#1419, RT-6.10 step 9)."""
+        state = getattr(self._live(), "outage", None)
+        sec, refused = state.read() if state is not None else (0.0, False)
+        if sec < outage.NEUTRAL_SEC:
+            return ""
+        said = f"no connection to the bus for {int(sec // 60)} min; the server keeps trying"
+        refused_long = refused and sec >= outage.CAUSE_SEC
+        if not refused_long or self.others():
+            return said
+        return (f"{said}. The login is refused, likely because either access to your home ~{self._s.home}, this "
+                "session's only channel, was removed (its owner can add your person again on the console's Homes "
+                "page), or the login service is not answering")
 
     def _home_grant(self) -> str:
         """The live bus's verdict on the own home (natsbus.HOME_*), '' for none (yet)."""

@@ -198,7 +198,8 @@ PROVEN = {
         # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again
         # #1420 (0.133.0): NatsBus notes when `synced` turned True (`synced_for`), which this walk reaches;
         # no reader of a bridge record changed: the tags pass again
-        "7b33cf44cede05b73656dd9514cf3ed406a9b41edea89088f5cc0cedc43bffb7",
+        # #1419: NatsBus gained `outage` (reached the same way), no reader's behaviour: the tags pass.
+        "f7360fd09fc8e5d8f6e5c5013da9f2bff3ea7fa4de504fea34ec98a57aa8b6f2",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
