@@ -207,7 +207,9 @@ def test_a_window_file_without_post_keeps_listening_after_an_update(mm, run):
     set_window(run, UNTIL=now + 600, SINCE=now - 60, ASKED_AT=0, STARTED=0, PID=0, ENDED="event")
     r = run(STOP, **IN_PROJECT)
     assert r.blocked and int(window(run)["UNTIL"]) == now + 600 and not window(run).get("POST")
-    set_window(run, STARTED=now + 1, PID=0, ENDED="event")  # the listener ran and woke the agent
+    # the listener ran and woke the agent: after the ask the hook stamped with its own clock,
+    # however long that first run took (the test's `now` can be seconds older under load)
+    set_window(run, STARTED=int(window(run)["ASKED_AT"]) + 1, PID=0, ENDED="event")
     last_post(run, "RESULT · after its start", at=(now - 10) * 1000)
     r = run(STOP, **IN_PROJECT)
     assert r.blocked and int(window(run)["SINCE"]) >= now - 5
