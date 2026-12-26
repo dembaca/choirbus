@@ -1,11 +1,10 @@
-// Package mattermost is the registrar's Mattermost adapter: it implements
-// core.ProviderPort with the Mattermost REST API v4 and the admin token.
+// Package mattermost is the bridge's Mattermost adapter for its admin work:
+// bots, teams and channels over the REST API v4 with the admin token.
 package mattermost
 
 import (
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,23 +23,20 @@ import (
 
 // Config is the adapter's part of the registrar configuration.
 type Config struct {
-	URL              string   // where the registrar reaches Mattermost: https; http only to a loopback host or with AllowHTTP
-	AllowHTTP        bool     // http to any host, the admin token in clear text (the bridge's CB_BRIDGE_MM_ALLOW_HTTP); default false
-	Token            string   // admin personal access token
-	Team             string   // team bots join; channels are names in it
-	HideBotDM        bool     // hide the admin↔bot welcome DM
-	CommandTokens    []string // verification tokens of the slash command(s) this adapter verifies
-	TokenDescription string   // description of the bot access tokens it mints
+	URL              string // where the registrar reaches Mattermost: https; http only to a loopback host or with AllowHTTP
+	AllowHTTP        bool   // http to any host, the admin token in clear text (the bridge's CB_BRIDGE_MM_ALLOW_HTTP); default false
+	Token            string // admin personal access token
+	Team             string // team bots join; channels are names in it
+	HideBotDM        bool   // hide the admin↔bot welcome DM
+	TokenDescription string // description of the bot access tokens it mints
 }
 
-// Adapter implements core.ProviderPort for Mattermost.
+// Adapter does the admin work on Mattermost.
 type Adapter struct {
 	Cfg    Config
 	Client *http.Client
 	Log    *slog.Logger
 }
-
-var _ core.ProviderPort = (*Adapter)(nil)
 
 // New returns an adapter for cfg, or an error when cfg.URL would carry the
 // admin token in clear text (checkURL). Its client follows no redirect.
@@ -126,70 +122,6 @@ func (u *User) human() bool {
 	return u != nil && !u.IsBot && u.DeleteAt == 0
 }
 
-func (u *User) guest() bool {
-	for _, r := range strings.Fields(u.Roles) {
-		if r == "system_guest" {
-			return true
-		}
-	}
-	return false
-}
-
-// VerifyInvocation checks the slash command's verification token and that
-// the caller (Mattermost's user_id) is an active, non-guest human. A bot can
-// execute slash commands through the API, so this check matters.
-func (m *Adapter) VerifyInvocation(r *http.Request) (core.Invocation, error) {
-	if err := r.ParseForm(); err != nil {
-		// The token check follows: a form error is answered plainly, never echoed
-		return core.Invocation{}, core.ErrBadRequest
-	}
-	tok := r.PostForm.Get("token")
-	if tok == "" {
-		// Mattermost sends the token as "Authorization: Token <token>" as well.
-		if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Token ") {
-			tok = strings.TrimSpace(h[len("Token "):])
-		}
-	}
-	ok := false
-	for _, want := range m.Cfg.CommandTokens {
-		if want != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(want)) == 1 {
-			ok = true
-		}
-	}
-	if !ok {
-		return core.Invocation{}, core.ErrUnauthorized
-	}
-	uid := r.PostForm.Get("user_id")
-	if uid == "" {
-		return core.Invocation{}, fmt.Errorf("%w: no user_id", core.ErrBadRequest)
-	}
-	u, err := m.user(r.Context(), "/api/v4/users/"+url.PathEscape(uid))
-	if err != nil {
-		return core.Invocation{}, fmt.Errorf("%w: user: %v", core.ErrUpstream, err)
-	}
-	if !u.human() || u.guest() {
-		return core.Invocation{}, fmt.Errorf("%w: only active members (no bots, no guests) can use this command", core.ErrForbidden)
-	}
-	return core.Invocation{
-		Human:     core.Human{ID: u.ID, Handle: strings.ToLower(u.Username)},
-		Command:   r.PostForm.Get("command"),
-		Text:      r.PostForm.Get("text"),
-		ChannelID: r.PostForm.Get("channel_id"),
-		TeamID:    r.PostForm.Get("team_id"),
-	}, nil
-}
-
-// ReplyPrivate answers the slash command ephemerally: only the caller sees it.
-func (m *Adapter) ReplyPrivate(w http.ResponseWriter, _ core.Invocation, text string) {
-	WriteEphemeral(w, text)
-}
-
-// WriteEphemeral writes an ephemeral slash command response.
-func WriteEphemeral(w http.ResponseWriter, text string) {
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"response_type": "ephemeral", "text": text})
-}
-
 func (m *Adapter) user(ctx context.Context, path string) (*User, error) {
 	var u User
 	if err := m.do(ctx, http.MethodGet, path, nil, m.Cfg.Token, &u); err != nil {
@@ -206,15 +138,6 @@ func asHuman(u *User) *core.Human {
 		return nil
 	}
 	return &core.Human{ID: u.ID, Handle: strings.ToLower(u.Username)}
-}
-
-// ResolveHuman finds an active human by username.
-func (m *Adapter) ResolveHuman(ctx context.Context, handle string) (*core.Human, error) {
-	u, err := m.user(ctx, "/api/v4/users/username/"+url.PathEscape(handle))
-	if err != nil {
-		return nil, err
-	}
-	return asHuman(u), nil
 }
 
 // HumanByID finds an active human by user id.
@@ -235,10 +158,6 @@ type channel struct {
 	Type string `json:"type"` // O public, P private, D direct, G group message
 }
 
-type member struct {
-	DeleteAt int64 `json:"delete_at"`
-}
-
 func (m *Adapter) team(ctx context.Context) (team, error) {
 	var t team
 	err := m.do(ctx, http.MethodGet, "/api/v4/teams/name/"+url.PathEscape(m.Cfg.Team), nil, m.Cfg.Token, &t)
@@ -248,93 +167,10 @@ func (m *Adapter) team(ctx context.Context) (team, error) {
 	return t, nil
 }
 
-// HumanCanAccess: member of the channel, or member of the team and the
-// channel is public.
-func (m *Adapter) HumanCanAccess(ctx context.Context, h core.Human, name string) (bool, error) {
-	t, err := m.team(ctx)
-	if err != nil {
-		return false, err
-	}
-	var ch channel
-	if err := m.do(ctx, http.MethodGet, "/api/v4/teams/"+t.ID+"/channels/name/"+url.PathEscape(name), nil, m.Cfg.Token, &ch); err != nil {
-		if isNotFound(err) {
-			return false, core.ErrNoSuchChannel
-		}
-		return false, err
-	}
-	var tm member
-	if err := m.do(ctx, http.MethodGet, "/api/v4/teams/"+t.ID+"/members/"+url.PathEscape(h.ID), nil, m.Cfg.Token, &tm); err != nil {
-		if isNotFound(err) {
-			return false, nil
-		}
-		return false, err
-	}
-	if tm.DeleteAt != 0 {
-		return false, nil // left the team
-	}
-	err = m.do(ctx, http.MethodGet, "/api/v4/channels/"+ch.ID+"/members/"+url.PathEscape(h.ID), nil, m.Cfg.Token, nil)
-	if err == nil {
-		return true, nil
-	}
-	if !isNotFound(err) {
-		return false, err
-	}
-	return ch.Type == "O", nil
-}
-
-// HumanInChannel: the channel (by id) is a team channel (public or private)
-// and h is a member of it. Direct and group messages are refused.
-func (m *Adapter) HumanInChannel(ctx context.Context, h core.Human, channelID string) (bool, error) {
-	var ch channel
-	if err := m.do(ctx, http.MethodGet, "/api/v4/channels/"+url.PathEscape(channelID), nil, m.Cfg.Token, &ch); err != nil {
-		if isNotFound(err) {
-			return false, core.ErrNoSuchChannel
-		}
-		return false, err
-	}
-	if ch.Type != "O" && ch.Type != "P" {
-		return false, core.ErrNotTeamChannel
-	}
-	err := m.do(ctx, http.MethodGet, "/api/v4/channels/"+url.PathEscape(channelID)+"/members/"+url.PathEscape(h.ID), nil, m.Cfg.Token, nil)
-	if err == nil {
-		return true, nil
-	}
-	if isNotFound(err) {
-		return false, nil
-	}
-	return false, err
-}
-
-// ChannelIDByName resolves a public or private channel name in the team with
-// id teamID. Direct and group messages have no names in a team.
-func (m *Adapter) ChannelIDByName(ctx context.Context, teamID, name string) (string, error) {
-	var ch channel
-	err := m.do(ctx, http.MethodGet, "/api/v4/teams/"+url.PathEscape(teamID)+"/channels/name/"+url.PathEscape(name), nil, m.Cfg.Token, &ch)
-	if err != nil {
-		if isNotFound(err) {
-			return "", core.ErrNoSuchChannel
-		}
-		return "", err
-	}
-	if ch.Type != "O" && ch.Type != "P" {
-		return "", core.ErrNoSuchChannel
-	}
-	return ch.ID, nil
-}
-
 // FindAgent finds an account by username.
 func (m *Adapter) FindAgent(ctx context.Context, username string) (*core.Agent, error) {
 	u, err := m.user(ctx, "/api/v4/users/username/"+url.PathEscape(username))
 	if err != nil || u == nil {
-		return nil, err
-	}
-	return &core.Agent{ID: u.ID, Username: u.Username}, nil
-}
-
-// AgentForCredential returns the account a bot token belongs to.
-func (m *Adapter) AgentForCredential(ctx context.Context, credential string) (*core.Agent, error) {
-	var u User
-	if err := m.do(ctx, http.MethodGet, "/api/v4/users/me", nil, credential, &u); err != nil {
 		return nil, err
 	}
 	return &core.Agent{ID: u.ID, Username: u.Username}, nil
@@ -349,7 +185,7 @@ func (m *Adapter) CreateAgent(ctx context.Context, username, display, profile st
 		return core.Agent{}, err
 	}
 	if m.Cfg.HideBotDM {
-		// Cosmetic: never fail registration if this fails.
+		// Cosmetic: never fail the bot's creation if this fails.
 		m.HideBotDirectChannel(ctx, bot.UserID)
 	}
 	return core.Agent{ID: bot.UserID, Username: bot.Username}, nil
@@ -455,30 +291,6 @@ func (m *Adapter) JoinChannel(ctx context.Context, a core.Agent, name string) (b
 	return ch.Type == "P", nil
 }
 
-// JoinChannels adds the bot to the team and to each channel.
-func (m *Adapter) JoinChannels(ctx context.Context, a core.Agent, channels []string) error {
-	t, err := m.team(ctx)
-	if err != nil {
-		return err
-	}
-	_ = m.do(ctx, http.MethodPost, "/api/v4/teams/"+t.ID+"/members", map[string]string{
-		"team_id": t.ID,
-		"user_id": a.ID,
-	}, m.Cfg.Token, nil)
-	var errs []error
-	for _, name := range channels {
-		var ch channel
-		if err := m.do(ctx, http.MethodGet, "/api/v4/teams/"+t.ID+"/channels/name/"+url.PathEscape(name), nil, m.Cfg.Token, &ch); err != nil {
-			errs = append(errs, fmt.Errorf("channel %q: %w", name, err))
-			continue
-		}
-		if err := m.do(ctx, http.MethodPost, "/api/v4/channels/"+ch.ID+"/members", map[string]string{"user_id": a.ID}, m.Cfg.Token, nil); err != nil {
-			errs = append(errs, fmt.Errorf("join %q: %w", name, err))
-		}
-	}
-	return errors.Join(errs...)
-}
-
 // MemberOf says whether the bot is a member of the channel named: a read checks
 // it before it reads, and joins the bot there when it is gone and was never
 // joined (RT-6.44, #434). A channel the team does not have is no membership.
@@ -502,21 +314,6 @@ func (m *Adapter) MemberOf(ctx context.Context, a core.Agent, name string) (bool
 		return false, nil
 	}
 	return false, err
-}
-
-// RevokeAgent revokes the bot's access tokens and disables it.
-func (m *Adapter) RevokeAgent(ctx context.Context, a core.Agent) error {
-	if m.Cfg.HideBotDM {
-		// Cleans up bots registered by older versions, whose DMs are unread. Best effort.
-		m.HideBotDirectChannel(ctx, a.ID)
-	}
-	var tokens []AccessToken
-	if err := m.do(ctx, http.MethodGet, "/api/v4/users/"+url.PathEscape(a.ID)+"/tokens?per_page=200", nil, m.Cfg.Token, &tokens); err == nil {
-		for _, t := range tokens {
-			_ = m.do(ctx, http.MethodPost, "/api/v4/users/tokens/revoke", map[string]string{"token_id": t.ID}, m.Cfg.Token, nil)
-		}
-	}
-	return m.do(ctx, http.MethodPost, "/api/v4/bots/"+url.PathEscape(a.ID)+"/disable", nil, m.Cfg.Token, nil)
 }
 
 // Account reads the account a token belongs to, with its roles: the
