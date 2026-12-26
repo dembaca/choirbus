@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import Any
 
 from . import a2a, config, files, unread
@@ -147,7 +147,9 @@ def named(post: Mapping[str, Any], username: str) -> bool:
     """A mention of the agent, @channel/@all/@here, or a post for all agents."""
     if post.get("to") == "all":
         return True
-    words = {w.rstrip(".") for w in _MENTION.findall(a2a.visible(str(post.get("message") or "")).lower())}
+    # RT-6.2 step 4: a bridge's copy is read as it stands: a name behind its zero-width mark wakes nobody
+    text = str(post.get("message") or "")
+    words = {w.rstrip(".") for w in _MENTION.findall((text if post.get("copy") else a2a.visible(text)).lower())}
     return bool(words & {"@" + username.lower(), *_BROADCAST})
 
 
@@ -155,7 +157,9 @@ def _coordinator_of(coordinator: bool, plain: Callable[[Mapping[str, Any]], bool
                     ) -> Callable[[Mapping[str, Any]], bool]:
     """Whether a post counts as the coordinator's (RT-6.6 step 5): `plain`'s answer per post
     (RT-6.53 step 6, #1057), else the one flag."""
-    return plain if plain is not None else (lambda _post: coordinator)
+    # RT-6.2 step 4: a bridge's copy is nobody's to route
+    decides = plain if plain is not None else (lambda _post: coordinator)
+    return lambda post: not post.get("copy") and decides(post)
 
 
 def _called(p: Mapping[str, Any], username: str, coord: bool) -> bool:
@@ -205,12 +209,29 @@ def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]]
         else:
             others.append(p)
     if addressed:
-        return {"wake": True, "reason": "addressed", "count": addressed,
-                "text": f"Bus: {addressed} new post(s) for you in the work channel. "
-                        f"{COLLECT}, answer in their threads, then finish your turn."}
+        return wake_addressed(addressed)
+    return wake_digest(others, digest_sec, now)
+
+
+def wake_addressed(count: int) -> dict[str, Any]:
+    return {"wake": True, "reason": "addressed", "count": count,
+            "text": f"Bus: {count} new post(s) for you in the work channel. "
+                    f"{COLLECT}, answer in their threads, then finish your turn."}
+
+
+def _waits_since(post: Mapping[str, Any]) -> float:
+    """Since when (s) a post waits for the digest."""
+    return float(post.get("queued_at") or int(post.get("create_at") or 0) / 1000)
+
+
+def wake_digest(others: Collection[Mapping[str, Any]], digest_sec: float,
+                now: float | None = None) -> dict[str, Any]:
+    """The digest of the posts that wake nobody at once (`create_at` in ms, `fyi`), once the
+    oldest has waited `digest_sec`: since `queued_at` (s) where the inbox says it, as the channel
+    push counts from its hold, so a backlog read at a resume waits too; else since it was posted."""
     now = time.time() if now is None else now
     oldest = min((int(p.get("create_at") or 0) for p in others), default=0)
-    if others and now - oldest / 1000 >= digest_sec:
+    if others and now - min(map(_waits_since, others)) >= digest_sec:
         fyi = sum(1 for p in others if p.get("fyi"))
         at = time.strftime("%H:%M", time.localtime(oldest / 1000))
         return {"wake": True, "reason": "digest", "count": len(others),
@@ -219,6 +240,17 @@ def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]]
                         + ", none addressed to you. Skim them with wait_for_events(timeout_sec=1); "
                           "act only on what needs you, then finish your turn."}
     return no_wake()
+
+
+def wake_waiting(kinds: Collection[str], extra: int) -> dict[str, Any]:
+    """What waits in the inbox and wakes the agent at once (RT-6.2 step 4), worded by the events'
+    kinds; extra: the server's own events that wait with them."""
+    count = len(kinds) + extra
+    if all(k in ("mention", "dm") for k in kinds):
+        return wake_pending(count)
+    if all(k == "reaction" for k in kinds):
+        return wake_reactions(count)
+    return wake_addressed(count)
 
 
 def wake_pending(count: int) -> dict[str, Any]:

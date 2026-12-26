@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, channel, identity, lease, owners, session_file, tasks
+from . import a2a, channel, identity, lease, owners, session_file, tasks, threadread
 from .model import Mark, Post
 
 log = logging.getLogger(__name__)
@@ -213,7 +213,7 @@ async def _read_root(client: ChatPort, root_id: str) -> _Root | None:
         budget[0] -= 1
     old = _roots.get(root_id)
     try:
-        thread = await client.thread(root_id)
+        thread = await threadread.read(client, root_id)
         root = next((p for p in thread.posts if p.id == root_id), None)
         if root is None:
             raise LookupError("no root in the thread")

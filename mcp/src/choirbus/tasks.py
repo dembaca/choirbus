@@ -382,17 +382,48 @@ def resolved(reactions: Collection[Reaction], names: Mapping[str, str],
     foreign, and its own resolve_ask kept its ask open in the scan (#730). It
     answers nothing: no approval comes of it, and the reminders (RT-6.19) stop
     only with the asker's own resolve_ask."""
+    return any(a2a.is_done(r.emoji_name) and (r.user_id not in foreign or (bool(asker) and r.user_id == asker))
+               and _bus_agent(r.user_id, names) for r in reactions)
+
+
+def _bus_agent(uid: str, names: Mapping[str, str]) -> bool:
+    """A bus agent by the registrar's prefix, or by its NATS name, which has none since
+    #274 (#651, as gate.py's #599): never a person (`hu:<anchor>` over NATS)."""
     from .natsbus import is_nats_user  # natsbus pulls in the NATS client: only when asked
 
-    prefix = session_file.agent_prefix()
+    return names.get(uid, "").startswith(session_file.agent_prefix()) or is_nats_user(uid)
 
-    def agent(uid: str) -> bool:
-        # A bus agent by the registrar's prefix, or by its NATS name, which has none since
-        # #274 (#651, as gate.py's #599): a person's ✅ (`hu:<anchor>` over NATS) is no close.
-        return names.get(uid, "").startswith(prefix) or is_nats_user(uid)
-    return any(a2a.is_done(r.emoji_name) and (r.user_id not in foreign or (bool(asker) and r.user_id == asker))
-               and agent(r.user_id) for r in reactions)
 
+# Replies a server writes on its own: no sign that anyone dealt with the post above them.
+_SERVER_KINDS = (a2a.REMINDER, a2a.USAGE)
+
+
+def answerers(post_id: str, thread: Sequence[Post]) -> set[str]:
+    """RT-6.6 step 5: who may have dealt with the post: the author of a later reply under the crown
+    in its thread, or of a ✅ on it; never the post's own author. Empty where the thread shows
+    neither; whether one of them is an agent of this owner's, the caller reads (agents_of). A 👀
+    says only that the post arrived. The 👑 in a text is anyone's to type: a hint among this owner's
+    agents, never authority."""
+    post = next((p for p in thread if p.id == post_id), None)
+    if post is None:
+        return set()
+    ticked = {r.user_id for r in post.reactions if a2a.is_done(r.emoji_name)}
+    by = ticked | {q.user_id for q in _live(thread) if _later_reply(q, post)}
+    return by - {post.user_id, ""}
+
+
+def agents_of(uids: Collection[str], names: Mapping[str, str]) -> set[str]:
+    """The bus agents among `uids`: never a person."""
+    return {uid for uid in uids if _bus_agent(uid, names)}
+
+
+def _later_reply(q: Post, post: Post) -> bool:
+    """`q` was written in `post`'s thread after it, under the crown, by its author itself: no
+    bridge's copy and no line a server writes on its own. A member's status or remark has no crown
+    and answers nothing."""
+    if q.thread != post.thread or q.create_at <= post.create_at:
+        return False
+    return q.kind not in _SERVER_KINDS and not mirrored(q) and a2a.head(q.message).crowned
 
 def mirrored(p: Post) -> bool:
     """A Mattermost post that names the NATS post it mirrors (`<props prefix>nats_id`): the

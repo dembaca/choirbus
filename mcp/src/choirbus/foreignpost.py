@@ -81,11 +81,11 @@ async def once_note(client: ChatPort, held: Held) -> None:
 
 async def close_ask(client: ChatPort, held: Held) -> None:
     """The server's ask for `held` closed: no longer open for the agent, marked done for the person; also one this
-    process sent and could not write yet (`foreignhold.not_written`), which then no sweep writes."""
-    late = foreignhold.unwritten(held.key)
-    if late is not None and held.ask in ("", foreignhold.RESERVED, late[0]):
-        foreignhold.forget_unwritten(held.key)
-        held = replace(held, ask=late[0])
+    process sent and could not write yet (`foreignhold.slots`), which then no sweep writes."""
+    late = foreignhold.slots.unwritten(held.key)
+    if late is not None and held.ask in ("", foreignhold.RESERVED, late.ask):
+        foreignhold.slots.settled(held.key, late.ask)
+        held = replace(held, ask=late.ask)
     if not held.ask or held.ask == foreignhold.RESERVED:
         return
     asks.resolve(held.agent, held.ask)
@@ -93,6 +93,12 @@ async def close_ask(client: ChatPort, held: Held) -> None:
         await client.add_reaction(held.ask, a2a.done_reaction())
     except Exception as exc:  # noqa: BLE001 — closed here all the same
         log.info("foreign requests: the old ask %s not marked: %s", held.ask, type(exc).__name__)
+
+
+async def close_open(client: ChatPort, held: Held) -> None:
+    """The server's ask for `held` closed where it is still open: one answered or closed already stays as it is."""
+    if asks.is_open(held.agent, held.ask):
+        await close_ask(client, held)
 
 
 async def lost(client: ChatPort, held: Held) -> None:

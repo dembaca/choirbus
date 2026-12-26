@@ -1,5 +1,5 @@
 """RT-6.2 step 1, RT-6.36 step 7: a direct message that comes while no inbox listens. A server process has its NATS
-connection before its inbox opens (the first wait_for_events, /v1/wake or the channel pusher), and an inbox may close
+connection before its inbox opens (the first wait_for_events, a wake check of /v1/wake or the channel pusher), and an inbox may close
 with messages unread. A DM is in no channel, so no backfill reads it back: the port keeps it."""
 
 from __future__ import annotations
