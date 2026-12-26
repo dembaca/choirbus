@@ -612,16 +612,20 @@ def held_asks(uid: str) -> dict[str, bool]:
     the chat shows a trusted human's 👍, but an unsigned one approves nothing and is never
     noted as the answer, so the chat alone would close the ask. Post id -> whether a plain 👎
     in the chat still closes it: a refusal needs no signature (ADR-021 point 4) on an ask with
-    no answers of its own or exactly go / no-go. None without a bot id (`uid` "")."""
+    no answers of its own or exactly go / no-go. None without a bot id (`uid` "").
+
+    Also every open ask of the server's for a held foreign request (is_foreign): only an answer
+    that counts closes it, with the server's ✅ (RT-6.63 step 7), never the chat alone."""
     if not uid:
         return {}
     asks, _, whom = _read_all(uid)
+    foreign = {pid: False for pid in asks if is_foreign(uid, pid)}
     if not trust.pinned():
         then = _read_pinned(uid)
         asks = {pid: at for pid, at in asks.items() if pid in then}
     done, ks, cards, stored = _read_answered(uid), kinds(uid), _all_cards(uid), _all_answers(uid)
-    return {pid: _plain_no(_decoded(stored.get(pid, ""))) for pid in asks
-            if pid in whom and pid not in done and _approval(pid, ks, cards)}
+    return foreign | {pid: _plain_no(_decoded(stored.get(pid, ""))) for pid in asks
+                      if pid in whom and pid not in done and _approval(pid, ks, cards)}
 
 
 def _plain_no(answers: list[str]) -> bool:
