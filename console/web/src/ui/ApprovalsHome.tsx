@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
 import { APPROVAL_LEVELS } from "../trust/signedobj"
-import { LEVEL_NAMES, levelIn, levelShown, statedText } from "./approvalsState"
+import { LEVEL_NAMES, levelIn, rowLevel, type RowFacts, type Setting } from "./approvalsState"
+import { ClockIcon } from "./icons"
 import type { Approvals } from "./useApprovals"
 
 const COLUMN = "Signed approvals"
@@ -24,20 +25,21 @@ const LOOK = (own: boolean | null | undefined): string =>
   own === true ? " home-row__value--own" : own === false ? " home-row__value--default" : ""
 
 /** A home row's "Signed approvals": the level in force, grey where it is the default and bold where the home has
- * its own, "—" where the console does not know it; old → new where the unsigned pick would change it (RT-6.52
- * step 1c). */
-export function ApprovalsCell({ a, home }: { a: Approvals; home: string }) {
-  const to = levelIn(a.draft, home)
-  const moves = a.pending && to !== levelIn(a.base, home)
-  const shown = levelShown(statedText(a.mine, home, a.now), home, a.held, a.base)
+ * its own, "—" where the console does not know it; old → new where the unsigned pick would change it; a clock
+ * while an agent there has not taken over what was signed (RT-6.52 step 1c). */
+export function ApprovalsCell({ a, home }: { a: Omit<RowFacts, "home"> & { draft: Setting; pending: boolean }; home: string }) {
+  const shown = rowLevel({ ...a, home })
   const text = shown?.text ?? "—"
+  const to = levelIn(a.draft, home)
+  const moves = a.pending && to !== levelIn(a.base, home) && text !== LEVEL_NAMES[to]
+  const late = shown?.still && <span className="home-row__late"><ClockIcon label={shown.still} /></span>
   return (
     <div className="home-row__cell">
       <span className="home-row__label">{COLUMN}</span>
       {moves
-        ? <span className="home-row__value"><strong>{text} → {LEVEL_NAMES[to]}</strong></span>
+        ? <span className="home-row__value"><strong>{text} → {LEVEL_NAMES[to]}</strong>{late}</span>
         : <span className={`home-row__value${LOOK(shown?.own)}`}
-            title={shown ? undefined : UNKNOWN_TIP}>{text}</span>}
+            title={shown ? undefined : UNKNOWN_TIP}>{text}{late}</span>}
     </div>
   )
 }
