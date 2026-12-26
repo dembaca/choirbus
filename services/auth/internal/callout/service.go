@@ -668,7 +668,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	}
 	if at, tr := s.attestHooks(); at != nil {
 		att, err := s.issueAliasAndAttest(ctx, at, tr, agent, home,
-			id.Owner, hello, anchor, now, uc.Expires)
+			id, hello, anchor, now, uc.Expires)
 		if err != nil {
 			return "", who, fmt.Errorf("attestation: %w", err)
 		}
