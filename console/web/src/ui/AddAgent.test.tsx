@@ -111,8 +111,8 @@ describe("the tabs", () => {
     expect(withMp).toContain("Your Passkeys")
     expect(withMp).toContain("~/.zshrc")
     // RT-6.57, ADR-038 point 2: the checked values protect only where the agent cannot write them
-    expect(withMp).toContain("not in the project&#x27;s .envrc or .claude/settings.json")
-    expect(withMp).toContain("fixed environment")
+    expect(withMp).toContain("Claude Code in managed settings, others in corral&#x27;s fixed environment")
+    expect(withMp).toContain("docs/join.md#checked-values")
     expect(withMp).toContain("Start claude in the project and type /choirbus:join")
     expect(withMp).toContain("<code>claude</code>")
     const without = body("claude", me({ release: null, marketplace: null }))

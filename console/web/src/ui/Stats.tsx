@@ -3,6 +3,7 @@ import type { Activity, ConsoleApi, RangeKey, Report, ReportStack, TokenCategory
 import "./Stats.css"
 import { WaitHistogram } from "./WaitHistogram"
 import { cap } from "./text"
+import { useReading } from "./BusReading"
 
 type Fail = (what: string, error: unknown) => void
 
@@ -19,11 +20,15 @@ export const RANGES: readonly { key: RangeKey; label: string; named: string }[] 
  * them — counts and seconds only, no names, no post ids, no text — over one
  * time range for the whole page. A field a source line does not have shows
  * as "n/a", never as 0. */
-export function Stats({ api, onFail, range, onRange }: {
+export function Stats({ api, onFail, range, onRange, unread = false }: {
   api: ConsoleApi; onFail: Fail; range: RangeKey; onRange: (range: RangeKey) => void
+  /** Nothing was read from the bus: no card, its zeros would say nothing. */
+  unread?: boolean
 }) {
   const [reports, setReports] = useState<Report[]>([])
+  const reading = useReading()
   useEffect(() => {
+    if (unread) return   // zeros that say nothing would stand until the first read after it
     let gone = false
     const load = async () => {
       try {
@@ -36,7 +41,7 @@ export function Stats({ api, onFail, range, onRange }: {
     void load()
     const timer = setInterval(load, 30_000)
     return () => { gone = true; clearInterval(timer) }
-  }, [api, onFail, range])
+  }, [api, onFail, range, reading, unread])
 
   const named = RANGES.find((r) => r.key === range)?.named ?? ""
   return (
@@ -55,7 +60,7 @@ export function Stats({ api, onFail, range, onRange }: {
         ))}
       </div>
     </div>
-    <Cards reports={reports} />
+    {!unread && <Cards reports={reports} />}
     </>
   )
 }

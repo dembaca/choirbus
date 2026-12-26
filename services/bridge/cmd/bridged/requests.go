@@ -48,6 +48,7 @@ type requestWiring struct {
 	rq            *requests.Handler
 	permissionDMs bool // set once the permission handler is wired
 	fileCopies    bool // set once the file handler is wired
+	threadByBusID bool // set once the history reads a thread by its bus id (#1629)
 }
 
 // wireRequests wires the request scaffold when cfg.ReqPrefix is set.
@@ -95,6 +96,12 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 		People: accounts}
 	if bots != nil {
 		hist.Bots = bots
+	}
+	if kv != nil {
+		// a thread by its bus id, through the mirror's id map (#1629); never a nil
+		// *store.KV in the interface
+		hist.Copies, hist.PropsPrefix = kv, cfg.Prefix
+		out.threadByBusID = true
 	}
 	handlers["history"] = hist.Piece
 	fh := &files.Handler{Log: log, Team: cfg.MMTeam, Presence: snapshot,
