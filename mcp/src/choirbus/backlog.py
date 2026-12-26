@@ -172,8 +172,10 @@ def _first_start(seqs: Iterable[int], handled: int | None) -> int | None:
 class Item:
     """One held delivery: its stream sequence, the person, its kind, the ask's sequence it bears on
     (`target`: the reacted post, the reply's root, the console answer's ask; 0 none), the emoji or choice,
-    whether it arrived after the backlog was in (`live`), what the bus hands on (`payload`) and the server's
-    time it was stored at (`at`, epoch s)."""
+    whether it arrived after the backlog was in (`live`), what the bus hands on (`payload`), the server's
+    time it was stored at (`at`, epoch s), whether it is a console answer with a signed approval's proof
+    (`signed`, not yet checked) and whether the previous process handed it over or dropped it already (`done`: it
+    counts for the last word, never goes on)."""
 
     seq: int
     anchor: str
@@ -183,6 +185,8 @@ class Item:
     live: bool = False
     payload: Any = None
     at: float = 0.0
+    signed: bool = False
+    done: bool = False
 
     @property
     def answer(self) -> bool:
@@ -213,7 +217,7 @@ def survivors(items: Iterable[Item], asks: frozenset[int], processed: int, today
 
 def _goes_on(i: Item, today: int) -> bool:
     """An event on no open ask goes on when it is `live`, or at `today` or later unless it is an `OTHER`."""
-    return i.live or (i.seq >= today and i.kind != OTHER)
+    return not i.done and (i.live or (i.seq >= today and i.kind != OTHER))
 
 
 def _while_off(i: Item, processed: int) -> bool:
@@ -225,42 +229,89 @@ def _while_off(i: Item, processed: int) -> bool:
 def lapsed(items: Iterable[Item], today: int) -> list[Item]:
     """What a backlog that is not whole hands on: no answer, nothing on an ask and no `OTHER`, the rest as
     `survivors`."""
-    return [i for i in items if i.live or (i.seq >= today and not i.answer and i.kind not in (POST, OTHER))]
+    return [i for i in items
+            if not i.done and (i.live or (i.seq >= today and not i.answer and i.kind not in (POST, OTHER)))]
 
 
 def _standing(group: list[Item]) -> list[Item]:
-    """The person's events on one ask that still stand: a reaction not taken back, every answer and reply."""
-    reacted: dict[str, Item] = {}
+    """The person's events on one ask that still stand: a reaction not taken back (of an answer's emoji every one
+    since its last withdrawal, so a repeat handed over keeps the one still waiting; of a remark the newest), every
+    answer and reply."""
+    reacted: dict[str, list[Item]] = {}
     rest: list[Item] = []
     for i in sorted(group, key=lambda i: i.seq):
         if i.kind == REACTION:
-            reacted[i.emoji] = i
+            reacted[i.emoji] = [*(reacted.get(i.emoji, []) if i.answer else []), i]
         elif i.kind == UNREACTION:
             reacted.pop(i.emoji, None)
         else:
             rest.append(i)
-    return sorted([*reacted.values(), *rest], key=lambda i: i.seq)
+    return sorted([*(i for r in reacted.values() for i in r), *rest], key=lambda i: i.seq)
 
 
 def _told_back(i: Item, group: list[Item], processed: int) -> bool:
-    """A withdrawal past `processed` of a reaction that was handed on before it (or before the backlog)."""
-    if i.kind != UNREACTION or i.seq <= processed:
+    """A withdrawal past `processed`, not `done`, of a reaction that was handed on before it: one of the reactions
+    it takes back (`_taken_back`) is `done` or at most `processed`, or it takes back none (before the backlog)."""
+    if i.kind != UNREACTION or i.done:
         return False
-    before = [g.seq for g in group if g.kind == REACTION and g.emoji == i.emoji and g.seq < i.seq]
-    return not before or max(before) <= processed
+    if i.seq <= processed:
+        return False
+    taken = _taken_back(i, group)
+    return not taken or any(g.done or g.seq <= processed for g in taken)
+
+
+def _taken_back(i: Item, group: list[Item]) -> list[Item]:
+    """The reactions of `i`'s emoji a withdrawal at `i` takes back: every one since the withdrawal before it
+    (`_standing`)."""
+    same = [g for g in group if g.emoji == i.emoji and g.seq < i.seq and g.kind in (REACTION, UNREACTION)]
+    since = max((g.seq for g in same if g.kind == UNREACTION), default=0)
+    return [g for g in same if g.seq > since]
 
 
 def _settled(group: list[Item], processed: int) -> list[Item]:
-    """The latest answer alone, the remarks and replies that stand, and a withdrawal of what was handed on."""
+    """The latest answer alone, the remarks and replies that stand, and a withdrawal of what was handed on; nothing
+    `done`."""
     kept = _latest(_standing(group))
     told = [i for i in group if _told_back(i, group, processed)]
-    return [i for i in kept if i.seq > processed] + told
+    return [i for i in kept if i.seq > processed and not i.done] + told
 
 
 def _latest(standing: list[Item]) -> list[Item]:
-    """Of the answers that stand the latest alone, with every remark and reply."""
+    """Of the answers that stand the last word (`_last_word`), with every remark and reply."""
     answers = [i for i in standing if i.answer]
-    return [*answers[-1:], *(i for i in standing if not i.answer)]
+    return [*_last_word(answers), *(i for i in standing if not i.answer)]
+
+
+def _word(i: Item) -> tuple[Any, Any]:
+    return a2a.answer_of(i.emoji), a2a.choice_of(i.emoji)
+
+
+def _same_run(answers: list[Item]) -> list[Item]:
+    """The latest answer that stands and, newest first, those before it that say the same, up to the first other
+    word that stands (a withdrawn one is no longer among `answers`)."""
+    if not answers:
+        return []
+    last = answers[-1]
+    run = [last]
+    for i in reversed(answers[:-1]):
+        if _word(i) != _word(last):
+            break
+        run.append(i)
+    return run
+
+
+def _last_word(answers: list[Item]) -> list[Item]:
+    """The latest answer, but never one `done` (handed over by the previous process): where it is, the newest one
+    of the same word before it, with no other word that stands between, goes on in its place; none where there is
+    none, so a no handed over after a yes keeps the yes from coming back. Where the one that goes on is unsigned,
+    the newest signed console answer of that run before it goes on too, first, so a host with pinned keys still gets
+    its proof (RT-6.65 step 4)."""
+    waiting = [i for i in _same_run(answers) if not i.done]
+    if not waiting:
+        return []
+    word = waiting[0]
+    signed = [] if word.signed else [i for i in waiting[1:] if i.signed][:1]
+    return [*signed, word]
 
 
 def _others(items: list[Item], keep: list[Item]) -> list[Item]:
@@ -482,15 +533,21 @@ class Backlog:
     def add(self, ch: str, item: Item, pending: int) -> None:
         """A delivery of the people of `ch`; an old one at or before the start (`_before`) is no part of it."""
         c = self._chans[ch]
-        if self._skipped(c, item):
+        if self._was_done(c, item):
+            item = replace(item, done=True)  # counts for the last word, never goes on, and the cursor passes it
+        elif self._skipped(c, item):
             c.whole = c.whole or pending == 0  # a reconnect's repeat, done by the previous process, a start by time
             return
-        c.seen.add(item.seq)
-        if self._live(c, item):
+        elif self._live(c, item):
             item = replace(item, live=True)
             self._got_live(ch, item.seq)
+        c.seen.add(item.seq)
         c.items.append(item)
         c.whole = c.whole or pending == 0
+
+    def _was_done(self, c: _Channel, item: Item) -> bool:
+        """Handed over or dropped by the previous process (`skip`), met for the first time and past the start."""
+        return item.seq in c.skip and item.seq not in c.seen and not self._before(c, item)
 
     def due(self, now: float, ready: bool) -> list[tuple[str, list[Item], list[Item]]]:
         """The channels to hand on now: (channel, what goes on, what is dropped). Before SETTLE_SEC only
@@ -610,8 +667,9 @@ class Backlog:
 
     def renewed(self, ch: str, seq: int, at: float) -> None:
         """A delivery of `ch` at or below the durable position, stored after the newest event handled there
-        (`stamp`): `BUS` was made anew while no process ran, and the position falls away (RT-6.65 step 1), the
-        previous process's too, as the bus's cursor does at a reset (`NatsBus._stream_reset`)."""
+        (`stamp`; both `at` and it in whole ms, as `NatsBus._handed` gets them): `BUS` was made anew while no process
+        ran, and the position falls away (RT-6.65 step 1), the previous process's too, as the bus's cursor does at a
+        reset (`NatsBus._stream_reset`)."""
         stamp = self.marks.stamp.get(ch, 0.0)
         if not (0 < stamp < at and seq <= self.marks.seq.get(ch, 0)):
             return

@@ -2863,7 +2863,7 @@ def _answer_item(d: _Delivery) -> backlog.Item:
         return backlog.Item(d.ack.stream_seq, d.anchor, backlog.OTHER, payload=d, at=d.ack.time)
     got = decode_console_answer(d.data)
     return backlog.Item(d.ack.stream_seq, d.anchor, backlog.ANSWER, got.ask, a2a.console_reaction(got.choice),
-                        payload=d, at=d.ack.time)
+                        payload=d, at=d.ack.time, signed=bool(got.proof))
 
 
 class NatsBus:
@@ -3239,7 +3239,8 @@ class NatsBus:
         b = self.backlog
         if b is None:
             return False
-        b.renewed(d.channel, d.ack.stream_seq, d.ack.time)  # a BUS made anew while no process ran (RT-6.65 step 1)
+        b.renewed(d.channel, d.ack.stream_seq, d.at / 1000)  # a BUS made anew while no process ran (RT-6.65 step 1);
+        # whole ms, as `stamp` holds them (`_handed`): the last handed event again is no newer stream
         if not b.holds(d.channel):
             return False
         b.delivered(d.channel, d.ack.consumer_seq)  # a consumer begun past number 1 is no whole backlog
