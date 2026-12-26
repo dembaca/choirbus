@@ -3584,7 +3584,10 @@ anchors stay and have to be named, not denied.
      until `exp` plus the skew, and the ask closes with its first approval.
      Since 0.133.0 (#1653) each is kept with the one answer that spent it, and
      only that answer, delivered again to the same session whose process ended
-     before the hand-over, passes once more (RT-6.56 step 5).
+     before the hand-over, passes once more (RT-6.56 step 5). An approval that
+     ran out before the asking session read its answer still approves nothing;
+     since 0.133.0 (#1656) the agent is told so, once, where it holds in
+     everything but the time (RT-6.56 step 5a).
    - **The signature counter is not relied on:** synced passkeys report none.
 
 6. **Invitations**, the signed objects only, which ADR-024 refines with its

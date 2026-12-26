@@ -951,6 +951,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # RT-6.16 step 4 (0.133.0): turnend.py judges a mention as the push does (code lines, no model text).
 # Merged with dev after RT-6.2 step 3: both texts.
 # #1510 (0.133.0): turnend.py: the digest's age from `queued_at` (code and docstring lines, no model text).
+# #1656 (0.133.0): a pushed tag: `expired_hint`, a signed approval that ran out before it was read (RT-6.56 step 5a).
 _MODEL_TEXT_SHA256 = "a93a52f6c231361ac7e77287ae69d4b7b9d1f2fc7854115a5f9e8b78e2b1cdbe"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
@@ -999,7 +1000,8 @@ def _model_text(monkeypatch) -> bytes:
               {"mandated": "m", "mandated_by": "b"}, {"choice": "c", "chosen": "d"}, {"guest": True},
               {"lobby": True}, {"expired": True}, {"not_approver": True}, {"for_crown": True},
               {"debug": "d"}, {"kind": "reaction"}, {"via": "console"},
-              {"not_approver": True, "unsigned": True, "unsigned_hint": server.UNSIGNED_HINT}]
+              {"not_approver": True, "unsigned": True, "unsigned_hint": server.UNSIGNED_HINT},
+              {"expired": True, "via": "console", "expired_hint": server.EXPIRED_SIGNED_HINT}]
     parts += [json.dumps(channel.notification(base | x), sort_keys=True) for x in extras]
     held = [base, base | {"intent": "fyi"}, base | {"gated": "untrusted"}, {"kind": "stall", "post": {"message": "s"}}]
     parts.append(re.sub(r"\d\d:\d\d", "<t>", json.dumps(channel.digest(held * 6, 0.0), sort_keys=True)))

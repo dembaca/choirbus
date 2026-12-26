@@ -40,6 +40,14 @@ OWN_EVENTS = ("stall", askroute.KIND, askroute.POSTED, a2a.CROWN_MOVED, ctxhando
 FYI_EVENTS = (askroute.KIND, askroute.POSTED, ctxhandover.KIND, refusals.KIND)
 
 
+def _answer_marks(signed: bool, expired: bool) -> dict[str, bool]:
+    """What the port's own check found of a console answer's signed approval: `signed` (RT-6.56), or `expired`
+    for one that ran out before it was read (step 5a, #1656), never both."""
+    if expired:
+        return {"expired": True}
+    return {"signed": True} if signed else {}
+
+
 @dataclass
 class ClassifiedEvent:
     kind: str  # mention | dm | watched_channel | reaction (to an open ask) | OWN_EVENTS
@@ -775,11 +783,14 @@ class WebSocketInbox:
 
     async def _on_reaction(self, event: ReactionEvent) -> None:
         await self._queue_reaction(event.reaction, event.channel_id, replayed=event.replayed, via=event.via,
-                                   answer_seq=event.answer_seq, signed=event.signed, mark=event.mark)
+                                   answer_seq=event.answer_seq, signed=event.signed, expired=event.expired,
+                                   mark=event.mark)
 
     async def _queue_reaction(self, reaction: Reaction, channel_id: str, *, replayed: bool = False,
-                              via: str = "", answer_seq: int = 0, signed: bool = False, mark: Any = None) -> None:
-        """Queue a reaction to one of this bot's open asks (RT-6.11).
+                              via: str = "", answer_seq: int = 0, signed: bool = False, expired: bool = False,
+                              mark: Any = None) -> None:
+        """Queue a reaction to one of this bot's open asks (RT-6.11). `expired` (RT-6.56 step 5a): a console
+        answer whose signed approval ran out before it was read, a notice that goes the same way and approves nothing.
 
         Mattermost raises no unread counter for a reaction, and nothing but an
         ask makes one meaningful: a 👍 on any other post stays a remark.
@@ -789,7 +800,8 @@ class WebSocketInbox:
             return
         backlog.judging(mark)
         again = backlog.Retry(lambda: self._queue_reaction(  # RT-6.65: its pin waits with it
-            reaction, channel_id, replayed=replayed, via=via, answer_seq=answer_seq, signed=signed, mark=mark), mark)
+            reaction, channel_id, replayed=replayed, via=via, answer_seq=answer_seq, signed=signed, expired=expired,
+            mark=mark), mark)
         if not await self._foreign.for_model(pid, user, emoji, again):
             return  # not an open ask of the agent's; RT-6.63 step 7: the server's own ask takes its answers
         key = asks.seen_key(pid, user, emoji)
@@ -813,7 +825,7 @@ class WebSocketInbox:
                         id=key, root_id=pid, channel_id=channel_id, user_id=user,
                         create_at=reaction.create_at, message=f":{emoji}:")
         # via: an answer from the operator console (RT-6.11 step 8), the same reaction otherwise
-        raw = {"emoji": emoji, "ask": pid} | ({"via": via} if via else {}) | ({"signed": True} if signed else {})
+        raw = {"emoji": emoji, "ask": pid} | ({"via": via} if via else {}) | _answer_marks(signed, expired)
         event = ClassifiedEvent(kind="reaction", post=post, raw=raw, replayed=replayed, mark=mark)
         await self._gate_reaction(event)
         backlog.queued(mark)  # RT-6.65: until it is handed over

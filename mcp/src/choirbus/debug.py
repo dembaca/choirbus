@@ -296,6 +296,11 @@ async def _sig(client: ChatPort, state: State, item: Mapping[str, Any], author: 
     return tuple(rows)
 
 
+def _expired_why(item: Mapping[str, Any]) -> str:
+    """Why an `expired` answer does not count: the 24 h (RT-6.11), or its signed approval's time (RT-6.56 step 5a)."""
+    return "its signed approval ran out before it was read" if item.get("expired_hint") else "more than 24 h after the ask"
+
+
 def _asks(item: Mapping[str, Any], uid: str, root: str, now: float) -> str:
     open_ = {pid: at for pid, at, _, _ in asks.waiting(uid)} if uid else {}
     queued = len(asks.queued(uid)) if uid else 0
@@ -306,7 +311,7 @@ def _asks(item: Mapping[str, Any], uid: str, root: str, now: float) -> str:
         if not item.get("from_trusted_human"):
             why = "does not count: not by a trusted human"
         elif item.get("expired"):
-            why = "does not count: more than 24 h after the ask"
+            why = f"does not count: {_expired_why(item)}"
         elif not answer:
             why = "does not count: no answer emoji"
         else:

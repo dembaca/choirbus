@@ -4688,8 +4688,9 @@ WAS_PINNED_HINT = ("this host pinned keys when this ask went out and pins none n
 
 
 def _may_approve(uid: str, root: str, cls: str, item: dict[str, Any]) -> bool:
-    """A trusted human's answer to an ask that is not already one that approves nothing (RT-6.42 step 9)."""
-    return bool(uid and root) and cls == gate.TRUSTED and not item.get("not_approver")
+    """A trusted human's answer to an ask that is not already one that approves nothing (RT-6.42 step 9), nor
+    the notice of a signed approval that ran out before it was read (RT-6.56 step 5a, `expired_hint`)."""
+    return bool(uid and root) and cls == gate.TRUSTED and not item.get("not_approver") and not item.get("expired_hint")
 
 
 def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any],
@@ -4989,6 +4990,21 @@ def _signed(raw: Mapping[str, Any]) -> dict[str, bool]:
     return {"signed": True} if raw.get("signed") is True and raw.get("via") == "console" else {}
 
 
+# RT-6.56 step 5a (#1656): what an agent does with a signed answer whose approval ran out before it was read.
+EXPIRED_SIGNED_HINT = ("the person signed this answer on the console, but the signed approval ran out before "
+                       "this session read it (it is valid for 10 minutes at most, RT-6.56): it approves nothing "
+                       "and the ask is still open; close it with resolve_ask and ask again")
+
+
+def _ran_out(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """RT-6.56 step 5a (#1656): `expired` and `expired_hint` for a console answer whose signed approval held in
+    everything but the time when this server read it (NatsPort._only_ran_out). Only from the port's own event
+    and only with `via: console`; it is never `signed`, answers no ask and approves nothing."""
+    if raw.get("expired") is True and raw.get("via") == "console":
+        return {"expired": True, "expired_hint": EXPIRED_SIGNED_HINT}
+    return {}
+
+
 def _own_fields(event: Any) -> dict[str, Any]:
     """What a server's own event carries beside its text: crown_moved's to_me, from, to, why
     (ADR-007 amendment 2 point 2); none for the others."""
@@ -5131,7 +5147,7 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
             # RT-6.11: 👍/✅ yes, 👎/❌ no — an approval only from a trusted human,
             # and only for this ask.
             item |= {"ask": e.raw["ask"], "emoji": e.raw["emoji"],
-                     "answer": asks.answer_of(e.raw["emoji"]), **_via(e.raw), **_signed(e.raw)}
+                     "answer": asks.answer_of(e.raw["emoji"]), **_via(e.raw), **_signed(e.raw), **_ran_out(e.raw)}
             posted = asks.answers_of(uid, e.raw["ask"]) if uid else []
             if (choice := asks.choice_of(e.raw["emoji"])) is not None:
                 item["choice"] = choice  # RT-6.11: the keycap of one alternative
@@ -5154,9 +5170,10 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         # RT-6.9: the first answer by a trusted human ends the ask's wait. A
         # remark emoji answers nothing; the file remembers, so a second
         # reaction or a restarted server counts nothing again.
-        if uid and root and cls == gate.TRUSTED and not item.get("not_approver") and (
+        if _may_approve(uid, root, cls, item) and (
                 e.kind != "reaction" or item.get("answer") or item.get("choice")):
-            # RT-6.42 step 9: a not_approver answer leaves the ask waiting (reminded, queue held).
+            # RT-6.42 step 9: a not_approver answer leaves the ask waiting (reminded, queue held); so does the
+            # notice of a signed approval that ran out (RT-6.56 step 5a).
             _note_answer(uid, root, e.post.create_at, thread=e.kind != "reaction", questions=questions,
                          chosen="" if item.get("expired") else str(item.get("chosen") or ""))
         if raw:

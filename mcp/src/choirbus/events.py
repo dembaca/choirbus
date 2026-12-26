@@ -46,6 +46,9 @@ class ReactionEvent:
     # RT-6.56: a console answer whose signed approval this server checked against the pinned keys
     # (approvals.verify). Set only by the port's own check, never read from a message.
     signed: bool = False
+    # RT-6.56 step 5a (#1656): a console answer whose signed approval holds in everything but the time: it ran out
+    # before this process read it. A notice that approves nothing; set only by the port's own check, never `signed`.
+    expired: bool = False
     # RT-6.65: a person's event over NATS, a backlog.Pin the inbox lets go once handed over or dropped
     mark: Any = field(default=None, compare=False, repr=False)
 

@@ -624,6 +624,8 @@ CONSOLE = "console"  # its `via`; a chat reaction has none
 CHAT = "chat"  # a person's reaction in the chat, carried by the bridge, in _answered
 NOT_OWN_ASK = "no open ask of this session"  # every session of the home hears an answer: DEBUG
 REPEAT = "the same answer again"  # a person's repeat of their last answer, the console part of it
+# RT-6.56 step 5a (#1656): _verify_proof's word for an approval that holds in everything but the time; never logged
+RAN_OUT = "the signed approval ran out before it was read"
 MAX_ANSWERED_ASKS = 512  # asks whose answerers are remembered (_answered), the oldest forgotten
 
 
@@ -992,6 +994,9 @@ class NatsPort:
         # MAX_ANSWERED_ASKS asks, held in memory for the session's life. The ask's time keeps a new ask under a reused number apart.
         self._answered: OrderedDict[tuple[str, int], dict[str, tuple[str, str, bool]]] = OrderedDict()
         self._spent_before: OrderedDict[tuple[str, ...], float] = OrderedDict()  # #1596
+        # RT-6.56 step 5a (#1656): the notices told of approvals that ran out, per ask id and the ask's time:
+        # (anchor, answer). Apart from _answered: a notice is no answer of its person
+        self._ran_out: OrderedDict[tuple[str, int], set[tuple[str, str]]] = OrderedDict()
         self._foreign = foreign_answers.ForeignAnswers()  # other sessions' asks, for reads only
         self._answer_drops = natsbus.DropLog(log)  # once a minute per reason and home (RT-6.11 step 8)
         self._children: dict[str, set[int]] = {}  # root post id -> seqs of its replies (the count of _shown)
@@ -4170,6 +4175,8 @@ class NatsPort:
         bound = approvals.Binding(self.own_name(), ask.mm, ev.anchor, ev.stream_seq, int(ev.time * 1000))
         why, nonce = (await asyncio.to_thread(self._verify_proof, ask, got, ev.anchor, full, bound)
                       if got.proof else ("", None))
+        if why == RAN_OUT:
+            return self._tell_ran_out(ev, ask, emoji, cid)
         if why:
             return why
         if why := await self._take_answer(ask, ev.anchor, emoji, nonce, bound):
@@ -4185,6 +4192,49 @@ class NatsPort:
                                         cid, replayed=ev.replayed, via=CONSOLE, answer_seq=ev.stream_seq,
                                         signed=signed, mark=self._pin(ch, ev.stream_seq)))
         return ""
+
+    def _tell_ran_out(self, ev: natsbus.AnswerEvent, ask: natsbus.OpenAsk, emoji: str, cid: str) -> str:
+        """RT-6.56 step 5a (#1656): a console answer whose signed approval holds in everything but the time
+        (_only_ran_out) is told as a notice, `expired` and never `signed`: the person signed, and this process read
+        it after the approval's end. It approves nothing: no nonce is spent, nothing is judged or kept for the
+        reads, and the ask stays open. "" when told, REPEAT for the same answer of that person to the ask again in
+        this process, under any stream sequence (_new_notice); across processes its key in the asks file's SEEN
+        says that it was handed over, as for any console answer (RT-6.11 step 8). It is no answer of the person:
+        what _new_answer remembers (_answered) is never written, so an unsigned 👍 before it does not hide it, and
+        one after it, in the chat or on the console, is told as ever. It is read for one case only
+        (_has_signed): the agent already has that person's signed answer, the same one, to the ask; the notice
+        would then say that nothing is approved and to ask again, which is wrong."""
+        if self._has_signed(ask, ev.anchor, emoji) or not self._new_notice(ask, ev.anchor, emoji):
+            return REPEAT
+        ch = ev.where
+        log.info("nats: a signed approval in ~%s ran out before it was read: told as expired, it approves nothing", ch)
+        reaction = Reaction(user_id=person_id(ev.anchor), post_id=post_id(ch, ev.answer.ask), emoji_name=emoji,
+                            create_at=int(ev.time * 1000))
+        self._tell_person(ReactionEvent(reaction, cid, replayed=ev.replayed, via=CONSOLE, answer_seq=ev.stream_seq,
+                                        expired=True, mark=self._pin(ch, ev.stream_seq)))
+        return ""
+
+    def _has_signed(self, ask: natsbus.OpenAsk, anchor: str, emoji: str) -> bool:
+        """Whether this process told `anchor`'s signed answer `emoji` to `ask` (what _new_answer remembers as
+        their last one): read only, and an unsigned one of any kind is not it."""
+        held = self._held_answer(ask, anchor)
+        return held is not None and held[2] and held[0] == _answer_key(emoji)
+
+    def _new_notice(self, ask: natsbus.OpenAsk, anchor: str, emoji: str) -> bool:
+        """Whether the notice of `anchor`'s expired answer `emoji` to `ask` is told: once in this process per
+        ask (its id and time, as _new_answer), person and answer. A memory of its own, bounded as _answered."""
+        key = (ask.mm, int(ask.asked))
+        told = self._ran_out.get(key)
+        if told is None:
+            told = self._ran_out[key] = set()
+            while len(self._ran_out) > MAX_ANSWERED_ASKS:
+                self._ran_out.popitem(last=False)
+        mark = (anchor.lower(), _answer_key(emoji))
+        if mark in told:
+            return False
+        if len(told) < MAX_REACTIONS:
+            told.add(mark)
+        return True
 
     def _keep_foreign(self, ev: natsbus.AnswerEvent) -> None:
         """RT-6.11 step 8, #1405: a console answer to another session's ask, kept for the reads
@@ -4272,7 +4322,8 @@ class NatsPort:
         told, so one dropped as a repeat keeps its nonce (#1168). An answer without a proof is
         ("", None); on a host that pins no key a proof is ignored and the answer goes on as
         unsigned, as before 0.125.0 (a host that pins nothing wants no signature). `bound` is the
-        answer itself (#1653, _verified)."""
+        answer itself (#1653, _verified). (RAN_OUT, None) for an approval that was refused as expired
+        and holds in everything else (#1656, _only_ran_out): a notice, never an approval."""
         if not got.proof or not trust.load().pinned:
             return "", None
         if not ask.cls or ask.cls == "approach":
@@ -4283,10 +4334,28 @@ class NatsPort:
                 cls=ask.cls, action=ask.action, object=ask.object, scope=ask.scope, answers=(got.choice,))
             verified = self._verified(got.proof, facts, bound)
         except signedobj.SignedObjectError as exc:
+            if exc.rule == "expired" and self._only_ran_out(got.proof, facts, anchor, bound):
+                return RAN_OUT, None
             return f"the signed approval was refused ({exc.rule})", None
         if verified.signer.lower() != anchor.lower():
             return "the signed approval is another person's", None
         return "", (verified.nonce, verified.exp)
+
+    @staticmethod
+    def _only_ran_out(proof: bytes, facts: approvals.AskFacts, anchor: str, bound: approvals.Binding | None) -> bool:
+        """RT-6.56 step 5a (#1656): whether an approval refused as expired holds in everything but the time. It is
+        verified once more, whole, with only its times (and its certificate's) held against the answer's own
+        server time (approvals.verify's `valid_at`): the ask and its card, the answer, today's pin and keys and
+        every signature as of now, and the signer must be the answer's own subject. So an answer that itself came
+        into the stream after the approval's end, a forged or garbled one, another ask's or person's and one whose
+        key is no longer pinned are not it. Nothing is read from or written to the used nonces here."""
+        if bound is None or bound.at <= 0:
+            return False
+        try:
+            verified = approvals.verify(proof, facts, trust.load(), int(time.time()), valid_at=bound.at // 1000)
+        except signedobj.SignedObjectError:
+            return False
+        return verified.signer.lower() == anchor.lower()
 
     def _verified(self, proof: bytes, facts: approvals.AskFacts,
                   bound: approvals.Binding | None) -> approvals.Verified:
