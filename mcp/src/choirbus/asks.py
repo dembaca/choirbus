@@ -7,7 +7,8 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
 
     ASK=<post_id> <epoch> <human> <root_id>  an open ask, whom it asks (- for
                                              nobody), the thread it is in
-    SEEN=<post_id>:<user_id>:<emoji>   a reaction already handed to the agent
+    SEEN=<post_id>:<user_id>:<emoji>   a reaction already handed to the agent; a console
+                                       answer's ends with @<its stream sequence>
     ANSWERED=<post_id>                 a trusted human answered it (RT-6.9): the
                                        wait is counted once, whatever comes next
     CHOSEN=<post_id> <answer>          the answer a trusted human's reaction picked,
@@ -404,7 +405,7 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
     for pid, val in (question or {}).items():
         qs.pop(pid, None)
         qs[pid] = val
-    seen = {s for s in seen if s.split(":", 1)[0] in asks}
+    seen = {s for s in seen if _seen_ask(s, asks)}
     lines = [f"ASK={pid} {int(at)} {whom[pid]}".rstrip() if pid in whom
              else f"ASK={pid} {int(at)}" for pid, at in asks.items()]
     lines += [f"SEEN={s}" for s in sorted(seen)]
@@ -665,9 +666,16 @@ def was_seen(uid: str, key: str) -> bool:
     return key in _read(uid)[1]
 
 
+def _seen_ask(key: str, asks: dict[str, float]) -> bool:
+    """Whether the SEEN key `key` (seen_key, a console answer's with `@<its stream sequence>`) is of
+    an open ask. By the ask's whole id: a NATS ask's (`n1:<home>:<seq>`) holds colons itself, so
+    cutting the key at its first one named no ask and kept no SEEN line for it (#1653)."""
+    return any(key.startswith(pid + ":") for pid in asks)
+
+
 def mark_seen(uid: str, key: str) -> None:
     asks, seen = _read(uid)
-    if key.split(":", 1)[0] in asks:
+    if _seen_ask(key, asks):
         seen.add(key)
         _write(uid, asks, seen)
 
