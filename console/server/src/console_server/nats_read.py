@@ -104,6 +104,8 @@ DENIALS_MAX = 64           # publish refusals NATS reported, kept to tell an ans
 ANSWER_FLUSHES = 5         # flushes until an answer has left nats-py's pending buffer
 BACKOFF_MAX_SEC = 60.0
 CONNECT_TIMEOUT_SEC = 5.0
+SEND_IDLE_SEC = 5.0        # a send-only connection closes this long after its last send
+SEND_CONN_MAX_SEC = 40.0   # and is never used this long after its connect: the credential lasts 60 s
 REACH_TIMEOUT_SEC = 3.0
 PERSON = "person"          # deliver.person.<login>.… (the login service's contract)
 # The kind a member's reader names in the NATS connect option `name` (ADR-035 point 1): with it
@@ -603,7 +605,7 @@ class View:
 
     async def trust_send(self, req: trustsend.Request, access: str = "") -> str:
         """Hand a signed object to this login's reader (`PersonReader.trust_send`) or, for a person
-        outside the operators group, send it over one connection of its own (`SendOnly.send`, with the
+        outside the operators group, send it over the send-only connection (`SendOnly.send`, with the
         login's access token): `sent`, `refused` or `unavailable`; `unavailable` without either."""
         if self.reader is not None and not getattr(self.reader, "member", False):
             return await self.reader.trust_send(req)
@@ -833,11 +835,22 @@ class SendOnly(_Publisher):
     """The console's send for a person outside the operators group (RT-6.52 step 10a, ADR-024
     amendment of 2026-12-13): the login service gives them a credential that publishes exactly their
     own trust subject in the homes of their agents and subscribes to nothing, so this key has no record and no
-    inbox (a member's reading is a ``PersonReader`` of its own beside it, ADR-035). One key per console session; each send is its own connection: connect with the login's
-    access token, publish, flush, close. A core publish has no ack, so as for ``PersonReader.trust_send``
-    NATS's refusal is told by the -ERR it reports before the flush returns."""
+    inbox (a member's reading is a ``PersonReader`` of its own beside it, ADR-035). One key and at most one
+    connection per console session, never another's. The connection is kept for the homes of one signature
+    (#1603, ADR-024's amendment): one credential for all of them, closed SEND_IDLE_SEC after the last send,
+    never used SEND_CONN_MAX_SEC after its connect, and at once by ``wipe``. A core publish has no ack, so as
+    for ``PersonReader.trust_send`` NATS's refusal is told by the -ERR it reports before the flush returns."""
+
+    def __init__(self, settings: config.Settings) -> None:
+        super().__init__(settings)
+        self._nc: Conn | None = None
+        self._until = 0.0                # monotonic: no publish on `_nc` from then on
+        self._reopened = False           # a refusal has already bought `_nc` or its successor a new connect
+        self._timer: asyncio.TimerHandle | None = None
+        self._closing: set[asyncio.Task[None]] = set()
 
     def wipe(self) -> None:
+        self._drop()
         if self._key is not None:
             self._key.wipe()
             self._key = None
@@ -845,27 +858,94 @@ class SendOnly(_Publisher):
     async def send(self, access: str, req: trustsend.Request, anchor: str) -> str:
         """``sent``; ``refused`` when the bus refused the connect (no right any more: no agent of theirs, a
         stale login, the stream off, the per-person bucket) or the publish; ``unavailable`` when no
-        connection came, a publish or flush failed, or a refusal cannot be told apart."""
+        connection came, a publish or flush failed, or a refusal cannot be told apart.
+
+        A kept connection that fails or is refused is replaced once and the envelope goes out again (the
+        host takes a record once): refused, because a home may have joined since its connect; that only
+        once until the connection closes, so homes without a right do not each take a credential."""
         if self._key is None:
             return "unavailable"
         subject = trustsend.subject(self.settings.trust_subject, req, anchor)
+        async with self._answering:
+            self._disarm()
+            try:
+                return await self._send_on(access, subject, req.envelope)
+            finally:
+                self._arm()
+
+    async def _send_on(self, access: str, subject: str, envelope: bytes) -> str:
+        said, nc = "", self._usable()
+        if nc is not None:
+            said = await self._publish(nc, subject, lambda: envelope, "trust send", "the object")
+            final = ("sent", "refused") if self._reopened else ("sent",)
+            if said in final:
+                return said
+        return await self._send_anew(access, subject, envelope, refused=said == "refused")
+
+    async def _send_anew(self, access: str, subject: str, envelope: bytes, *, refused: bool) -> str:
+        """Publish on a new connection; `refused`: the kept one refused this publish."""
+        self._reopened = refused
+        if not refused:
+            self._drop()             # a refusing connection stays until a new one stands
+        failed = await self._open(access)
+        if failed or self._nc is None:
+            return failed or "unavailable"
+        said = await self._publish(self._nc, subject, lambda: envelope, "trust send", "the object")
+        if said == "unavailable":
+            self._drop()             # what NATS may still say of it is never read as the next one's
+        return said
+
+    def _usable(self) -> Conn | None:
+        """The kept connection, unless it is gone or past its age."""
+        nc = self._nc
+        if nc is None or nc.is_closed:
+            return None
+        return nc if time.monotonic() < self._until else None
+
+    async def _open(self, access: str) -> str:
+        """A new connection in `_nc`, the one before closed; else why not (`refused`, `unavailable`)."""
 
         async def lost() -> None:
             return None
 
-        async with self._answering:
-            try:
-                nc = await self.dial(access, lost)
-            except Exception as exc:  # noqa: BLE001 - told apart below
-                log.warning("console: trust send: no connection (%s)", connect_reason(exc))
-                return "refused" if "authorization" in str(exc).lower() else "unavailable"
-            try:
-                return await self._publish(nc, subject, lambda: req.envelope, "trust send", "the object")
-            finally:
-                try:
-                    await asyncio.wait_for(asyncio.shield(nc.close()), 2)
-                except BaseException:  # noqa: BLE001 - closing is best effort
-                    pass
+        until = time.monotonic() + SEND_CONN_MAX_SEC    # from before the connect: the credential is younger
+        try:
+            nc = await self.dial(access, lost)
+        except Exception as exc:  # noqa: BLE001 - told apart below
+            log.warning("console: trust send: no connection (%s)", connect_reason(exc))
+            return "refused" if "authorization" in str(exc).lower() else "unavailable"
+        self._drop()
+        self._nc, self._until = nc, until
+        if self._key is None:        # wiped while it connected
+            self._drop()
+            return "unavailable"
+        return ""
+
+    def _arm(self) -> None:
+        if self._nc is not None:
+            left = min(SEND_IDLE_SEC, self._until - time.monotonic())
+            self._timer = asyncio.get_running_loop().call_later(max(0.0, left), self._drop)
+
+    def _disarm(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+
+    def _drop(self) -> None:
+        """Close the kept connection now, without waiting for it."""
+        self._disarm()
+        nc, self._nc = self._nc, None
+        if nc is not None:
+            task = asyncio.get_running_loop().create_task(self._close(nc))
+            self._closing.add(task)
+            task.add_done_callback(self._closing.discard)
+
+    @staticmethod
+    async def _close(nc: Conn) -> None:
+        try:
+            await asyncio.wait_for(asyncio.shield(nc.close()), 2)
+        except BaseException:  # noqa: BLE001 - closing is best effort
+            pass
 
 
 class PersonReader(_Publisher):

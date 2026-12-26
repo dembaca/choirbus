@@ -589,6 +589,8 @@ class Login:
         self._watch: asyncio.Task[None] | None = None
         # RT-6.34 step 9: what the last token request ended in, for `state()`.
         self._ok = False
+        # #1617: set while `_ok` holds, whichever way the token came (`signed_in`)
+        self._signed = asyncio.Event()
         self._user = ""  # the last accepted token's preferred_username (#772)
         self._last_error: BaseException | None = None
         self._busy = 0  # token requests (and an `again` about to start one) under way
@@ -665,24 +667,47 @@ class Login:
         try:
             token = await self._access_token()
         except CoolingDown:
-            self._ok = False  # no token in hand
+            self._not_signed()  # no token in hand
             if isinstance(self._last_error, HeldElsewhere):  # no one holds it any more
                 self._last_error = None
             raise
         except Exception as exc:
-            self._ok, self._last_error = False, exc
+            self._not_signed()
+            self._last_error = exc
             raise
         finally:
             self._busy -= 1
             self._ended = True
-        self._ok, self._last_error = True, None
+        self._now_signed()
         return token
+
+    def _now_signed(self) -> None:
+        """A token request gave a token: `state()` says so, and `signed_in` wakes (#1617)."""
+        self._ok, self._last_error = True, None
+        self._signed.set()
+
+    def _not_signed(self) -> None:
+        self._ok = False
+        self._signed.clear()
+
+    async def signed_in(self) -> str:
+        """Wait until a token request of this login gives a token, whichever way brought it (the
+        device approval's poll, a login another session stored, the dialog's code), and return the
+        token's person (#1617). Returns at once while the last request's token is held and no new
+        one is sought; a request that drops the old token (a refresh, also one refused that goes on
+        to an approval) waits for the new one."""
+        await self._signed.wait()
+        return self._user
 
     async def _access_token(self) -> str:
         async with self._lock:
             if self._fresh():
                 return self._tokens.access
             self._tokens = _Tokens()
+            # the old token is gone: a dialog that waits now waits for the new one, even where no
+            # error ends this request (a refresh refused with invalid_grant goes on to an approval);
+            # `_ok` stays for its other readers until the request ends (#1617, review of #1630)
+            self._signed.clear()
             human = self._human().strip()
             if self._migrate:  # first, so a stored seed moves rather than being replaced
                 self._migrate = False
@@ -913,6 +938,7 @@ class Login:
     async def forget(self) -> None:
         """Drop every token, in memory and in the store (off the event loop)."""
         self._tokens = _Tokens()
+        self._signed.clear()
         if self._kept is not None:
             self._kept = ""
         await self._io(self._drop_refresh, self._human().strip())
@@ -1310,7 +1336,7 @@ class Login:
         async with self._lock, self._file_lock(self._entry(human), ROTATE_LOCK_WAIT_SEC):
             if await self._adopt_stored(human):
                 await self._io(self._clear_cooldown, human)
-                self._ok, self._last_error = True, None
+                self._now_signed()
                 log.warning("login: ready")
 
     def _has_or_seeks_a_login(self) -> bool:
