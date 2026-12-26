@@ -32,12 +32,12 @@ KNOWN = {
     "tests/vectors/permission-prompt.json": "internal/permission/contract_test.go",
     "tests/vectors/console-answer.json": "internal/mirror/answer_test.go",
     "tests/vectors/crown-handover.json": "internal/presence/crown_vectors_test.go",
-    "tests/vectors/crown-renewal.json": "internal/presence/crown_vectors_test.go",
+    "tests/vectors": "internal/presence/crown_vectors_test.go",
     "tests/vectors/mentions.json": "internal/mirror/mirror_test.go",
     "tests/vectors/foreign-ask.json": "internal/postlinks/request_test.go",
     "tests/vectors/status-records": "cmd/bridged/statusrecord_test.go",
     "mcp/tests/testdata/bridge_records": "internal/inbound/bridgerecords_test.go",
-    "mcp/tests/testdata": "internal/commands/commands_test.go",  # the bridge-*.jws files
+    "mcp/tests/testdata": "internal/records/records_test.go",  # the bridge-*.jws files
     "mcp/tests/testdata/release_record.txt": "internal/release/release_test.go",
     "mcp/tests/testdata/release_record_withdrawn.txt": "internal/release/release_test.go",
     "mcp/src/choirbus/natsbus.py": "internal/presence/crown_handover_test.go",
