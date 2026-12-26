@@ -79,3 +79,20 @@ func TestNewestTokenKeepsTheNewestAndBreaksTiesTowardNoApprover(t *testing.T) {
 		t.Errorf("another identity: %v %v", ok, err)
 	}
 }
+
+// ADR-044 point 1: the account record's guard, as the callout reads it
+// (Anchors), marks its errors ErrFailed and keeps the directory's own.
+func TestTheGuardsErrorsAreErrFailed(t *testing.T) {
+	a := Anchors{Store: New(&racyKV{}, false)}
+	_, err := a.NewestToken(context.Background(), "a.b", 1, false)
+	if !errors.Is(err, ErrFailed) || !errors.Is(err, ErrBadKey) {
+		t.Fatalf("NewestToken: %v", err)
+	}
+	_, err = a.TokenApprover(context.Background(), "a.b")
+	if !errors.Is(err, ErrFailed) || !errors.Is(err, ErrBadKey) {
+		t.Fatalf("TokenApprover: %v", err)
+	}
+	if failed(nil) != nil {
+		t.Fatal("nil is a failure")
+	}
+}

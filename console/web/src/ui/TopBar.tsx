@@ -1,10 +1,11 @@
 import { LogOut } from "lucide-react"
 import { useEffect, useRef } from "react"
-import type { ConnState } from "../api/types"
+import type { ConnState, ServicesAnswer } from "../api/types"
 import { toggleLabel, type Theme } from "../theme"
 import { clearAll } from "../trust/sessionStore"
 import { Logo, MoonIcon, SunIcon } from "./icons"
 import { headline } from "./JoinPending"
+import { ServiceMark } from "./Services"
 import { Badge, Conn } from "./TopBarState"
 import "./TopBar.css"
 
@@ -53,7 +54,7 @@ function useBarHeight() {
   return bar
 }
 
-export function TopBar({ view, setView, openAsks, asksLoaded, forMe, warnings = 0, joins = 0, conn, operator, theme, onToggleTheme, homesOnly = false, member = false }: {
+export function TopBar({ view, setView, openAsks, asksLoaded, forMe, warnings = 0, joins = 0, conn, operator, theme, onToggleTheme, homesOnly = false, member = false, services = null }: {
   view: View
   setView: (view: View) => void
   openAsks: number
@@ -72,6 +73,8 @@ export function TopBar({ view, setView, openAsks, asksLoaded, forMe, warnings = 
   homesOnly?: boolean
   /** A member's own view (ADR-035): every view but Stats. */
   member?: boolean
+  /** The service tiles (ADR-044): their worst state marks the Stats tab. */
+  services?: ServicesAnswer | null
 }) {
   const barHeight = useBarHeight()
   return (
@@ -96,6 +99,7 @@ export function TopBar({ view, setView, openAsks, asksLoaded, forMe, warnings = 
                 {/* the bold width, reserved: picking a view moves nothing */}
                 <span className="topbar__label-bold" aria-hidden="true">{VIEW_LABEL[id]}</span>
               </span>
+              {id === "stats" && <ServiceMark answer={services} />}
               {id === "asks" && (
                 <Badge total={openAsks + warnings + joins} forYou={forMe + warnings + joins} loaded={asksLoaded}
                   title={badgeTitle(openAsks, forMe, warnings, joins)} />

@@ -48,7 +48,7 @@ if [[ -z "$SINCE_MS" ]]; then
   SINCE_MS="$(( $(date +%s) * 1000 - 60000 ))"
 fi
 
-declare -A SEEN=()
+seen=" "  # the ids printed, a blank around each (bash 3.2 has no associative array, #1705)
 reached=0
 while true; do
   if CB_BUS_MAX_TIME="${CB_BUS_MAX_TIME:-10}" cb_bus GET "/v1/posts?since=${SINCE_MS}${CHANNEL:+&channel=${CHANNEL}}"; then
@@ -61,8 +61,8 @@ while true; do
       [[ -z "$line" ]] && continue
       id="$(jq -r .id <<<"$line")"
       ts="$(jq -r .create_at <<<"$line")"
-      [[ -n "${SEEN[$id]:-}" ]] && continue
-      SEEN[$id]=1
+      [[ "$seen" == *" $id "* ]] && continue
+      seen+="$id "
       echo "$line"
       if [[ "$ts" =~ ^[0-9]+$ && "$ts" -gt "$SINCE_MS" ]]; then
         SINCE_MS="$ts"

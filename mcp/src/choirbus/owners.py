@@ -36,7 +36,9 @@ description, logged once per agent; without pinned keys nothing changes.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping, Set as AbstractSet
+from collections.abc import Iterable, Iterator, Mapping, Set as AbstractSet
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from time import monotonic
 from typing import TYPE_CHECKING
@@ -45,6 +47,7 @@ from . import attest, identity, profile
 from .config import env
 
 if TYPE_CHECKING:
+    from .model import Post
     from .port import ChatPort
 
 log = logging.getLogger(__name__)
@@ -259,10 +262,10 @@ async def names_in_doubt(client: ChatPort) -> tuple[AbstractSet[str], str]:
     resolved, the ones last read (within OWNER_GRACE_SEC), else the configured
     ones, or with ids alone configured NOBODY, which no owner matches.
     (set(), '') only when none are configured. With trust closed (plan B
-    piece 4 without a fresh own attestation, ChatPort.trust_closed) none
-    read is NOBODY, neither the last names nor the host's variables. Never
-    raises: the crown (NATS prime, NatsPort.crown_view) and `mine` read
-    them here."""
+    piece 4 without a fresh own attestation, or a pinned host of which no
+    key counts now, ChatPort.trust_closed) none read is NOBODY, neither the
+    last names nor the host's variables. Never raises: the crown (NATS prime,
+    NatsPort.crown_view) and `mine` read them here."""
     global _mine
     now = monotonic()
     names: AbstractSet[str]
@@ -353,6 +356,41 @@ async def no_owner_reason(client: ChatPort, user_id: str) -> str:
         return "not readable now"
 
 
+# #1420: a request that must answer at once (the hook API: its callers give it 3 s) holds a
+# mark that is on only while the request runs, so a task it leaves behind waits again.
+_hurried: ContextVar[list[bool] | None] = ContextVar("cb_hurried", default=None)
+
+
+@contextmanager
+def no_wait() -> Iterator[None]:
+    """Senders judged inside are judged at once, as before #1420."""
+    mark = [True]
+    token = _hurried.set(mark)
+    try:
+        yield
+    finally:
+        mark[0] = False
+        _hurried.reset(token)
+
+
+async def settle(client: ChatPort, user_ids: Iterable[str]) -> None:
+    """RT-6.16 step 1, #1420: before a sender is judged, wait (at most about 5 s) while the
+    port has not read what it judges them by. It decides nothing: the judgement that follows
+    is the usual one, in doubt foreign. A port without the wait judges at once."""
+    mark = _hurried.get()
+    if mark and mark[0]:
+        return
+    ids = {u for u in user_ids if u}
+    wait = getattr(client, "await_senders", None)
+    if ids and wait is not None:
+        await wait(ids)
+
+
+async def settle_posts(client: ChatPort, posts: Iterable[Post]) -> None:
+    """`settle` for the authors of `posts`."""
+    await settle(client, [p.user_id for p in posts])
+
+
 async def foreign(client: ChatPort, agent_ids: Iterable[str], *,
                   at: Mapping[str, float] | None = None) -> dict[str, str]:
     """The foreign agents among `agent_ids` (bus agents), each with its owner
@@ -364,6 +402,7 @@ async def foreign(client: ChatPort, agent_ids: Iterable[str], *,
     ids = set(agent_ids)
     if not ids:
         return {}
+    await settle(client, ids)
     names, me = await mine(client)
     if not names:
         return {}

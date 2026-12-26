@@ -6,7 +6,7 @@ import { type Ask, type ConsoleApi, type ForeignInfo, type HomesAnswer, type Key
 import { loginHref } from "../api/http"
 import { foreignRequestsEnvelope } from "../trust/build"
 import {
-  heldRecord, namesByAnchor, requester, type HeldRecord, type Requester,
+  heldRecord, namesByAnchor, requester, unsignedRecord, type HeldRecord, type Requester,
 } from "../trust/foreign"
 import { approveHere, RENEW_SEC, yesHereOffered, type Approved } from "../trust/foreignRequests"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
@@ -15,7 +15,7 @@ import { approvalHomes, held, sendRecord } from "./approvalsSign"
 import { Sending, useSendingFocus } from "./Sending"
 import { Markdown } from "./markdown"
 import type { ShownName } from "./agents"
-import { approvalLines, type ApprovalLine, type ForeignSetting, type Mark, type Marked } from "./foreignState"
+import { approvalLines, publicHome, type ApprovalLine, type ForeignSetting, type Mark, type Marked } from "./foreignState"
 import { homeOf, MarkedPeople } from "./ForeignRequests"
 import { followSignerOf } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
@@ -56,6 +56,7 @@ export const WHY = {
   none: "Nothing signed yet: answer Once or No",
   passkey: "No passkey: answer Once or No",
   record: "The record does not verify: answer Once or No",
+  unsigned: "Not signed yet, and set in another browser: answer Once or No",
   newer: "Signed elsewhere since: answer Once or No",
   full: "The record is full: answer Once or No",
 } as const
@@ -82,8 +83,8 @@ const cardOrder = (here: string) => (a: ApprovalLine, b: ApprovalLine): number =
 export function preview({ old, next }: { old: Entries; next: Entries },
                         { here, who, data }: { here: string; who: Requester; data: HomesAnswer }): PreviewLine[] {
   const names = namesByAnchor(data).set(who.anchor, who.name)
-  const open = (home: string): boolean => data.owned.some((h) => h.name === home && h.public)
-  return approvalLines({ before: settingOf(old), after: settingOf(next) }, { homes: approvalHomes(data), open, same: normalAnchor })
+  return approvalLines({ before: settingOf(old), after: settingOf(next) },
+    { homes: approvalHomes(data), open: (home) => publicHome(data, home), same: normalAnchor })
     .sort(cardOrder(here))
     .map((l) => ({ home: homeOf(l, "~"), members: l.members, people: l.people.map((p) => ({ ...p, who: names.get(normalAnchor(p.who)) ?? p.who })) }))
 }
@@ -102,17 +103,33 @@ function passkey(me: Operator, keys: KeysView | null): { key: string; rp: string
   return key === null ? null : { key, rp, keys }
 }
 
+const anchorOf = (me: Operator): string => me.anchor ?? ""
+
+/** The setting on the card: verified against the person's keys, or the one this browser sent before the first
+ * passkey, which is then signed whole (RT-6.64). Else why there is none. */
+async function onCard(f: ForeignInfo, anchor: string, keys: KeysView, now: number): Promise<HeldRecord | string> {
+  const bare = unsignedRecord(f, loadForeign(anchor))
+  if (bare === "foreign") return WHY.unsigned
+  return bare?.own ?? await heldRecord(f, anchor, keys, now) ?? WHY.record
+}
+
+/** The setting that the next record is built on: the card's, while no newer one is known. */
+async function inForce(f: ForeignInfo, me: Operator, keys: KeysView, now: number): Promise<HeldRecord | string> {
+  const old = await onCard(f, anchorOf(me), keys, now)
+  const newest = yesHereOffered(f.iat, true, Math.max(f.known, signedHere(me)))
+  return newest || old === WHY.record ? old : WHY.newer
+}
+
 /** What "Yes, and here" would sign, or why it signs nothing. */
 export async function prepare(f: ForeignInfo, me: Operator, data: ForeignData, now: number): Promise<Plan | string> {
   if (data.homes === null) return WHY.homes
-  const who = requester(f, me.anchor ?? "", data.homes)
+  const who = requester(f, anchorOf(me), data.homes)
   if (who === null) return WHY.unconfirmed
   if (!f.record || !f.iat) return WHY.none
   const signer = passkey(me, data.keys)
   if (signer === null) return WHY.passkey
-  const old = await heldRecord(f, me.anchor ?? "", signer.keys, now)
-  if (old === null) return WHY.record
-  if (!yesHereOffered(f.iat, true, Math.max(f.known, signedHere(me)))) return WHY.newer
+  const old = await inForce(f, me, signer.keys, now)
+  if (typeof old === "string") return old
   const next = approveHere(old, f.home, who.anchor, now)
   if (next === null) return WHY.full
   return {

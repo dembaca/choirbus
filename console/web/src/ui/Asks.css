@@ -40,6 +40,9 @@
 .asks__age { text-align: right; }
 .asks__state { white-space: nowrap; }
 .asks__waived { display: block; margin-top: 4px; }
+/* the amber note wraps as the grey chip does: it never leaves the row's column on a phone */
+.asks__waived .term-soon { max-width: 100%; white-space: normal; border-radius: 12px; }
+.asks__waived .term-soon svg { flex: none; }
 .asks__state .chip + .chip { margin-left: 4px; }
 
 /* the thread button with the red count at its corner */

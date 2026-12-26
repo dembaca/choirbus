@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from . import a2a, channel, crownlog, crownmove, ctxhandover, identity, life, owners, ownpost, release, session_file, stats, tasks, usage
 from . import config
-from .model import ChannelUser, Mark, Refused, RosterEntry, StatusMark
+from .model import ChannelUser, Mark, Post, Refused, RosterEntry, StatusMark
 
 if TYPE_CHECKING:
     from .port import ChatPort
@@ -1519,6 +1519,17 @@ def _note_agent_names(rows: Sequence[Mapping[str, Any]]) -> None:
         log.debug("agent names not noted: %s", type(exc).__name__)
 
 
+async def bot_agents(client: ChatPort, posts: Iterable[Post]) -> dict[str, str]:
+    """The agents' bridge bots among these posts' authors, by the bridge's bot records (bot id ->
+    the agent's NATS name, ChatPort.bot_agents), for tasks.build (RT-6.14 step 3); {} when they
+    cannot be read. Never fails."""
+    try:
+        return await client.bot_agents({p.user_id for p in posts} - {""})
+    except Exception as exc:  # noqa: BLE001 — the roster's bots alone still count
+        log.debug("bot records not read: %s", type(exc).__name__)
+        return {}
+
+
 def _at_home(rows: list[dict[str, Any]], home: str) -> list[dict[str, Any]]:
     """The rows that count in the roster and the election of the channel
     `home` (RT-6.6, ADR-002): the agents whose status names it, and those
@@ -2421,16 +2432,24 @@ def _nats_target(source: NatsSource, view: CrownView, rows: list[dict[str, Any]]
 
 
 def _hand_back_due_nats(view: CrownView) -> bool:
-    """A young handover naming this session comes from the agent its own record says the crown
-    moved to (crownmove.went_to): it takes the crown back (point 3)."""
+    """A young handover naming this session takes the crown back (point 3) when it comes from the
+    agent its own record says the crown moved to (crownmove.went_to), or when this agent held the
+    crown within HANDOVER_KEEP_SEC and did not give it up itself: the claims may have moved it
+    unseen, or on through several agents (#1589)."""
+    if not view.handed_by or not view.member:
+        return False
+    if view.take_pending or view.held:
+        return False
     back = crownmove.went_to()
-    return bool(view.handed_by and back is not None and back.key == view.handed_by
-                and view.member and not view.take_pending and not view.held)
+    if back is not None and back.key == view.handed_by:
+        return True
+    return crownmove.held_within(HANDOVER_KEEP_SEC)
 
 
 async def _nats_hand_back(source: NatsSource, name: str, view: CrownView) -> None:
     """Point 3 over NATS: the hand-back of _hand_back_due_nats is taken as a take of this agent's
-    own (step 12 (a)), once: the claims ahead of it then step aside as for any handover."""
+    own (step 12 (a)), once (the pending take then shows): the claims ahead of it step aside as
+    for any handover."""
     if not _hand_back_due_nats(view):
         return
     crownmove.handed_back()

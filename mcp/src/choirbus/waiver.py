@@ -14,7 +14,7 @@ import logging
 import re
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from . import approvalclass, approvallevel, asks, compose, trust
@@ -34,11 +34,12 @@ REACTION_HINT = ("this ask needs no signature, but only the person's yes reactio
 @dataclass(frozen=True)
 class Waiver:
     """That an unsigned approval is enough: the ask's approval class, the level and the number (`iat`) of the
-    signed setting that says so."""
+    signed setting that says so. `until`, its end, is for the line at the ask alone: not kept, 0 once read back."""
 
     approval: str
     level: str
     record: int
+    until: int = field(default=0, compare=False)
 
     def __str__(self) -> str:
         return f"{self.approval} at level {self.level}, setting {self.record}"
@@ -55,6 +56,11 @@ class Verdict:
 
 
 NO_WAIVER = Verdict()
+
+# In its last 7 days the line at an ask names the setting's end, as the console does (#1493; web term.ts).
+_SOON_SEC = 7 * 86400
+# The console's month names (en-GB), not the host's locale's.
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec")
 
 
 @dataclass(frozen=True)
@@ -111,7 +117,7 @@ async def at_post(client: Any, to: str, typed: Typed | None, approval: str) -> W
     approval = approval if approval in approvalclass.CLASSES else approvalclass.HOST
     got = await approvallevel.current()
     if _in_home(got, _home(client)) and approvalclass.enough(got.level, approval):
-        return Waiver(approval, got.level, got.iat)
+        return Waiver(approval, got.level, got.iat, got.until)
     return None
 
 
@@ -122,7 +128,15 @@ def _wants_signature(typed: Typed | None) -> bool:
 
 def line(got: Waiver | None, typed: Typed | None) -> str:
     """The host's line under the ask's answers, "" for an ask that needs a signature."""
-    return "\n" + approvalclass.line(got.level, got.approval, typed) if got and typed else ""
+    return "\n" + approvalclass.line(got.level, got.approval, typed, _ends(got.until)) if got and typed else ""
+
+
+def _ends(until: int) -> str:
+    """The day of `until` by this host's time zone while it is at most 7 days ahead, "" else."""
+    if not 0 < until - time.time() <= _SOON_SEC:
+        return ""
+    day = time.localtime(until)
+    return f"{day.tm_mday} {_MONTHS[day.tm_mon - 1]}"
 
 
 def told(got: Waiver | None) -> dict[str, str]:
