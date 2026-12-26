@@ -1,13 +1,12 @@
 """RT-6.63 steps 5 to 7, the medium and small findings of the second review of #1521: a hold that waits for the
 store's lock, an ask whose slot was not taken, an entry the store displaced, a new session in one process, the
-17th open post of one person, a release retried outside `safely`, a broadcast in a bridge's copy, and a sweep that
+17th open post of one person, a release retried outside `safely`, a broadcast in a bridge's copy (wakes nobody since #1606), and a sweep that
 runs only while an entry has work left."""
 # ruff: noqa: F811 — the fixtures of test_foreigngate, imported, are taken by name
 
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import time
 from typing import Any
 
@@ -20,6 +19,7 @@ from test_foreigngate_release import Port, _gate, _held, _person_post, _react
 from test_foreignrequests_judge import host  # noqa: F401
 
 from choirbus import channel, foreigngate, foreignhold, foreignpost
+from choirbus.foreignslot import Sent
 
 
 @pytest.fixture(autouse=True)
@@ -167,8 +167,10 @@ def test_a_release_retried_that_fails_is_left_to_the_sweep(monkeypatch: pytest.M
     assert [q.post.id for q in g.inbox.queued] == [p.id]
 
 
-def test_a_broadcast_in_a_bridge_s_copy_counts() -> None:
-    assert channel.broadcast("@\u200bchannel please look") and channel.broadcast("@here\u2060!")
+def test_a_broadcast_in_a_bridge_s_copy_wakes_nobody() -> None:
+    """RT-6.2 step 4: the text as it stands, so the bridge's mark after the `@` leaves no broadcast."""
+    assert channel.broadcast("@channel please look") and channel.broadcast("@here!")
+    assert not channel.broadcast("@\u200bchannel please look")
 
 
 def test_the_sweep_stops_while_no_entry_has_work_left() -> None:
@@ -194,11 +196,11 @@ def test_an_ask_whose_write_did_not_land_is_closed_when_its_post_is_handed_on() 
     c = Port()
     p, held = _held(c)
     sent = held.ask
-    foreignhold._change(lambda s: s.held.__setitem__(held.key, dataclasses.replace(
-        s.held[held.key], ask=foreignhold.RESERVED, by=foreignhold.this_process())))
-    foreignhold.not_written(held.key, sent, held.iat)
+    foreignhold.update(held.key, ask="", wants_ask=True)
+    slot = foreignhold.reserve_ask(held.key)
+    foreignhold.slots.went_out(held.key, Sent(sent, held.iat, slot, held.digest, held.edit_at))
     _offer(_record("approved", at=30, people=("alice", "stranger")))
     g = _judging(c)
     asyncio.run(g.safely(p.id))
     assert [q.post.id for q in g.inbox.queued] == [p.id]
-    assert (sent, "white_check_mark") in c.marked and foreignhold.unwritten(held.key) is None
+    assert (sent, "white_check_mark") in c.marked and foreignhold.slots.unwritten(held.key) is None
