@@ -157,6 +157,15 @@ def _approvals_field(row: Mapping[str, object]) -> dict[str, dict[str, object]]:
     return {"approvals": {"level": said["level"], **numbers, **_waived_asks(said.get("asks"))}} if whole else {}
 
 
+def _foreign_requests_field(row: Mapping[str, object]) -> dict[str, dict[str, object]]:
+    """A `my-agents` row's `foreign_requests` (RT-6.52 step 13, #1495), the number of the record in force at the
+    agent's host: only `iat`, of a signed object's form, else nothing. The agent's own word."""
+    said = row.get("foreign_requests")
+    if not isinstance(said, dict) or not _is_number(said.get("iat")):
+        return {}
+    return {"foreign_requests": {"iat": said["iat"]}}
+
+
 def _waived_asks(said: object) -> dict[str, object]:
     """`approvals.asks`, the open asks for which an unsigned approval is enough: at most ASKS_MAX ids of a
     post on the bus, none twice, else none of them."""
@@ -716,7 +725,7 @@ class Console:
     async def _outsider_access(self, headers: dict[str, str], view: View,
                                req: trustsend.Request) -> str | httpd.Response:
         """A person outside the operators group sends never over a reader (a member's reads only,
-        ADR-035): their send is one connection of its own
+        ADR-035): their sends go over the send-only connection
         with the login's access token (RT-6.52 step 10a: how such a person pins their own key), and
         only for a home the login service lists for them. The access token, or the refusal: 403 `refused` for a home not listed (no connection
         is made, so the login service is not asked to refuse, and charge, the console's address), 503
@@ -739,15 +748,15 @@ class Console:
         host reads no other object there, ADR-038). The page's own fetch only (403), a session (401), JSON of at most 16.5 KiB (415, 413,
         400), an envelope of at most 8 KiB (413, nothing published), a Keycloak login of at
         most 10 minutes (403 `login_stale`, with the path of a fresh login: the carrier right
-        lasts that long), twelve sends a minute per person (429). The anchor is the login's
+        lasts that long), sixty sends a minute per person (429). The anchor is the login's
         own record's, never the body's; the console reads no envelope and answers only
         `{"sent": true}`, with no NATS ack: whether the host takes the object is the host's
         word (its `bus_info`). A publish NATS refuses is 403 `login_stale` once the login's window is
         over (the carrier right ended with it: a fresh login settles that), within it 403
         `refused` (no right in that home: a login would not help); no connection or a refusal that
         cannot be told apart 503. A person outside the operators group never sends over a reader: their send
-        is one connection of its own with the login's access token (the login service's send-only
-        credential, `SendOnly.send`), under the anchor the login service's `GET /v1/homes` answered;
+        goes over the send-only connection of the login's access token (the login service's send-only
+        credential, `SendOnly.send`, one connection for the homes of a signature), under the anchor the login service's `GET /v1/homes` answered;
         none known is 503. One INFO line names home and anchor; never the envelope."""
         if not self._same_origin(headers):
             return self._trust_refused("cross_site", 403)
@@ -974,7 +983,8 @@ class Console:
         credential now, as the login service lists them for her token: only name, readable name
         (`alias`, from 0.121.0, left out when it has none or is not of an alias's form), home,
         last credential and, from its presence, the two follow flags (RT-6.54 step 8) and the
-        level of signed approvals (RT-6.52 step 13) of each, whatever else the answer holds. The
+        level of signed approvals (RT-6.52 step 13) and the number of the foreign-requests record
+        (#1495) of each, whatever else the answer holds. The
         page is open to a person outside the operators group; the filter is the login service's, never a parameter."""
         got = await self._as_person(headers)
         if isinstance(got, httpd.Response):
@@ -992,7 +1002,8 @@ class Console:
             rows = doc.get("agents") if isinstance(doc, dict) else None
             doc = {"agents": [
                 {"name": r["name"], "home": r.get("home", ""), "last_login": r.get("last_login", 0),
-                 **_alias_field(r.get("alias")), **_follow_fields(r), **_approvals_field(r)}
+                 **_alias_field(r.get("alias")), **_follow_fields(r), **_approvals_field(r),
+                 **_foreign_requests_field(r)}
                 for r in (rows if isinstance(rows, list) else [])
                 if isinstance(r, dict) and isinstance(r.get("name"), str)]}
         return httpd.Response.json(doc, answer.status, API_HEADERS)
@@ -1768,7 +1779,7 @@ class Console:
         outside the operators group gets a member's reader (``member``, ADR-035): it names
         MEMBER_READ_KIND and reads what the login service cut to their sphere, the fleet
         listing only the agents whose presence came; and a `SendOnly` key: the objects of
-        their own key go over the send-only credential, one connection a send (RT-6.52
+        their own key go over the send-only credential, one connection a signature (RT-6.52
         step 10a), with the anchor and homes from the login service's `GET /v1/homes` as
         before. A login service before 0.125.0 issues the member's reader the send-only
         credential, with no own record: the reader ends its reading when no record came
@@ -1785,7 +1796,7 @@ class Console:
 
         view.keys = auth.Keys(tokens, renew)
         if s.nats_url and not in_group:
-            view.sender = SendOnly(s)       # the send-only credential: one key, one connection a send
+            view.sender = SendOnly(s)       # the send-only credential: one key, one connection a signature
         if s.nats_url:
             view.fleet.presence_only = not in_group
             view.fleet.member_anchor = None if in_group else view.anchor

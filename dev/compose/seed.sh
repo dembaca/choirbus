@@ -466,7 +466,7 @@ JSON
     fi
     uid=$(kc get users -r bus -q username=carol --fields id | jq -r '.[0].id')
     quiet kc update "users/$uid/groups/$mid" -r bus -n
-    # dana: as carol, for row 22 alone: once she has registered a passkey, every host of hers is pinned
+    # dana: as carol, for rows 22 to 24 alone: once she has registered a passkey, every host of hers is pinned
     # for good, also after the key is removed (RT-6.55), so no other row may use her
     if [ -z "$(kc get users -r bus -q username=dana --fields id | jq -r '.[0].id // empty')" ]; then
         kc create users -r bus -s username=dana -s enabled=true -s emailVerified=true \

@@ -1,6 +1,6 @@
 """What a permission prompt offers the person (RT-6.13; ADR-022's amendment of 2026-12-23, points 1, 2, 5 and
 13; #1380): the call as text, whether it may be signed for in the console, and the keys of the request that say
-so. The server asks it only while the bridge names piece 14 (`server._permission_over_nats`), which none does yet.
+so. The server asks it only while the bridge names piece 14 (`server._permission_over_nats`), as one does since 0.132.0.
 
 A wrong "whole" lets a person sign a call they did not see in full. So `signed` needs every check here to pass,
 and in doubt, on an error or after `permission.CHECK_SEC` the terminal alone answers (`terminal`). A host that

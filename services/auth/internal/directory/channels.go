@@ -60,21 +60,36 @@ func (c Channels) ClosedHomes(ctx context.Context, sub string, channels []string
 	return c.Store.ClosedHomes(ctx, sub, channels)
 }
 
-// HomeOwnerAnchor is the anchor of the home's owner, "" when the home is unknown, has no owner or
-// its owner has no identity (ADR-030 part C: the login record states it, so a host can read it).
-func (c Channels) HomeOwnerAnchor(ctx context.Context, home string) (string, error) {
+// HomeFacts is what the directory says of a home, as the agent's attestation states it (RT-6.41).
+type HomeFacts struct {
+	// Owner is the anchor of the home's owner, "" when it has none or its owner has no identity
+	// (ADR-030 part C).
+	Owner string
+	// Public says whether every identity of the tenant may read the home (ADR-016 decision 4), nil
+	// when the home was not read: a host counts that as public (#1495).
+	Public *bool
+}
+
+// Home is the home's facts, the zero value for an unknown home. They come from one read of the
+// channel; when the owner cannot be read, Public is returned beside the error.
+func (c Channels) Home(ctx context.Context, home string) (HomeFacts, error) {
 	if _, err := c.Store.Imported(ctx); err != nil {
-		return "", err
+		return HomeFacts{}, err
 	}
 	ch, _, ok, err := c.Store.Channel(ctx, home)
-	if err != nil || !ok || ch.Owner == "" {
-		return "", err
+	if err != nil || !ok {
+		return HomeFacts{}, err
+	}
+	facts := HomeFacts{Public: &ch.Public}
+	if ch.Owner == "" {
+		return facts, nil
 	}
 	id, _, found, err := c.Store.Identity(ctx, ch.Owner)
 	if err != nil || !found {
-		return "", err
+		return facts, err
 	}
-	return id.Anchor, nil
+	facts.Owner = id.Anchor
+	return facts, nil
 }
 
 // ListChannels is the directory's channels, for the bridge's credential
@@ -186,6 +201,11 @@ func Short(sub string) string {
 // PersonKeys is the person's key list (callout.KeyLister): read without writing.
 func (a Anchors) PersonKeys(ctx context.Context, sub string) (PersonKeys, uint64, bool, error) {
 	return a.Store.PersonKeys(ctx, sub)
+}
+
+// KeyListKept says whether a key list is kept for the identity (callout.KeyLister); a doubt is an error.
+func (a Anchors) KeyListKept(ctx context.Context, who Identity) (bool, error) {
+	return a.Store.KeyListKept(ctx, who)
 }
 
 // PersonKeyOwners are the `sub`s that hold a key list (callout.KeyLister).

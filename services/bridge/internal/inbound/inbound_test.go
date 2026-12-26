@@ -440,6 +440,33 @@ func TestWhatIsNoPersonsOwnPostIsDropped(t *testing.T) {
 	r.none(t)
 }
 
+// RT-6.42 step 14 (#1620): the reaction the bridge's bot puts on an ask for a
+// console answer is display only: live or read by the catch-up, set or taken
+// back, it is carried onto NATS as nothing, so no host counts it.
+func TestTheBridgesAnswerReactionIsNoAnswer(t *testing.T) {
+	r := newRig(t, nil)
+	r.connect(1)
+	r.none(t)
+	wm, ok, err := r.kv.Watermark(context.Background(), "home")
+	if !ok || err != nil {
+		t.Fatalf("watermark %d %v %v", wm, ok, err)
+	}
+	ask := pid(1)
+	var read []any
+	for _, emoji := range []string{"+1", "-1", "one", "two", "three", "four"} {
+		for _, added := range []bool{true, false} {
+			r.send(&mmws.Reaction{PostID: ask, UserID: botID, ChannelID: cid, EmojiName: emoji, CreateAt: wm + 1, Added: added})
+		}
+		read = append(read, map[string]any{"user_id": botID, "post_id": ask, "emoji_name": emoji, "create_at": wm + 200})
+	}
+	r.none(t)
+	r.up.Store(0)
+	r.mm.setPosts(map[string]any{"id": ask, "user_id": botID, "channel_id": cid, "message": "may I?",
+		"create_at": wm - 1000, "update_at": wm + 200, "metadata": map[string]any{"reactions": read}})
+	r.connect(2)
+	r.none(t)
+}
+
 // RT-6.42 step 3 (points 3, 4, 10): without a record, with a record that
 // does not decode, the account is carried under "-".
 func TestAnUnboundAccountIsCarriedUnderTheDash(t *testing.T) {
@@ -1471,19 +1498,27 @@ func TestARenewedIdentityRecordWakesNoSweep(t *testing.T) {
 
 // RT-6.11 step 7, RT-6.42 step 13, RT-6.33, RT-6.13: the signal names pieces 6
 // and 7 (asks, replies and reactions) always, piece 8 only while the file
-// handler is wired (FileCopies) and piece 10 only while the permission handler
-// is wired (PermissionDMs), so a host before 0.118.0 still sees them.
+// handler is wired (FileCopies) and pieces 10 and 14 (the prompt's text for the
+// console, #1380) only while the permission handler is wired (PermissionDMs), so a
+// host before 0.118.0 still sees them.
+//
+// #1629: piece 13 (the history reads a thread by its bus id) only while the
+// history handler holds the id map (ThreadByBusID), in order between 10 and 14.
 func TestTheSignalNamesThePiecesTheBridgeRuns(t *testing.T) {
 	for _, tc := range []struct {
-		files, permission bool
-		want              []any
+		files, permission, busThread bool
+		want                         []any
 	}{
-		{false, false, []any{float64(6), float64(7)}},
-		{true, false, []any{float64(6), float64(7), float64(8)}},
-		{false, true, []any{float64(6), float64(7), float64(10)}},
-		{true, true, []any{float64(6), float64(7), float64(8), float64(10)}},
+		{false, false, false, []any{float64(6), float64(7)}},
+		{true, false, false, []any{float64(6), float64(7), float64(8)}},
+		{false, true, false, []any{float64(6), float64(7), float64(10), float64(14)}},
+		{true, true, false, []any{float64(6), float64(7), float64(8), float64(10), float64(14)}},
+		{false, false, true, []any{float64(6), float64(7), float64(13)}},
+		{true, true, true, []any{float64(6), float64(7), float64(8), float64(10), float64(13), float64(14)}},
 	} {
-		r := newRigWith(t, nil, func(b *Bridge) { b.FileCopies, b.PermissionDMs = tc.files, tc.permission })
+		r := newRigWith(t, nil, func(b *Bridge) {
+			b.FileCopies, b.PermissionDMs, b.ThreadByBusID = tc.files, tc.permission, tc.busThread
+		})
 		r.connect(1)
 		var sig map[string]any
 		if err := json.Unmarshal(waitSignal(t, r.sig).Data, &sig); err != nil {
@@ -1491,7 +1526,7 @@ func TestTheSignalNamesThePiecesTheBridgeRuns(t *testing.T) {
 		}
 		got, _ := sig["pieces"].([]any)
 		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
-			t.Fatalf("files %v permission %v: signal %v", tc.files, tc.permission, sig)
+			t.Fatalf("files %v permission %v bus thread %v: signal %v", tc.files, tc.permission, tc.busThread, sig)
 		}
 	}
 }
