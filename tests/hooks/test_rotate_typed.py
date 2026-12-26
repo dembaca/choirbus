@@ -11,7 +11,7 @@ import re
 import subprocess
 
 import pytest
-from test_login_command import ROOT, _serve
+from test_login_command_hooks import ROOT, _serve
 
 
 def _typed(tmp_path, last=None, prompt="/choirbus:join rotate", event="UserPromptSubmit"):

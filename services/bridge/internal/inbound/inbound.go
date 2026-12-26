@@ -400,15 +400,16 @@ func (b *Bridge) signal(ctx context.Context, h *home) {
 // runs, so that hosts before 0.118.0 still wait for them: 6 (asks, RT-6.11
 // step 7) and 7 (replies and reactions to a person's post, RT-6.42 step 13),
 // 8 (files, RT-6.33) only while FileCopies says its handler is wired, and 10
-// (a tool permission prompt's DM, RT-6.13) only while PermissionDMs says its
-// handler is wired.
+// (a tool permission prompt's DM, RT-6.13) and 14 (that prompt's text for the
+// console and its signed answer, RT-6.13 steps 10 and 11, #1380) only while
+// PermissionDMs says their one handler is wired.
 func (b *Bridge) pieces() []int {
 	on := []int{6, 7} // asks; replies and reactions to a person's post
 	if b.FileCopies {
 		on = append(on, 8) // files, posted with the agent's own bot
 	}
 	if b.PermissionDMs {
-		on = append(on, 10) // a permission prompt's DM
+		on = append(on, 10, 14) // a permission prompt's DM; its text for the console
 	}
 	return on
 }

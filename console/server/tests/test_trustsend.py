@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from functools import partial
 from typing import Any
 
 import pytest
@@ -63,9 +64,9 @@ def test_the_subject_is_the_trust_prefix_the_home_and_the_logins_anchor() -> Non
     assert trustsend.subject("lab", decode(body()), "x") == "lab.dev.x"
 
 
-def test_twelve_sends_a_minute_per_person() -> None:
+def test_sixty_sends_a_minute_per_person() -> None:
     b = trustsend.Bounds()
-    assert all(b.take("a", now=float(i)) for i in range(12))
+    assert all(b.take("a", now=i / 10) for i in range(60))
     assert not b.take("a", now=12.0)
     assert b.take("b", now=12.0)                      # another person
     assert b.take("a", now=61.0)                      # the window moved on
@@ -189,12 +190,17 @@ async def test_a_refusal_by_nats_is_refused_or_login_stale_and_no_connection_503
     assert reader.sent == []
 
 
-async def test_a_person_may_send_twelve_a_minute(console, monkeypatch) -> None:
+async def test_two_signatures_to_16_homes_go_through_and_the_61st_send_is_refused(
+        console, monkeypatch) -> None:
+    """RT-6.52 step 10c, #1602: a signature is one send per home, sixty a minute per person."""
     _view, reader = wired(console, monkeypatch)
-    for _ in range(12):
+    for _signature in range(2):
+        for home in range(16):
+            assert (await post(console, body(home=f"home-{home}")))[0] == 200
+    for _ in range(60 - 2 * 16):
         assert (await post(console, body()))[0] == 200
-    assert (await post(console, body()))[0] == 429
-    assert len(reader.sent) == 12
+    assert await post(console, body()) == (429, {"state": "rate"})
+    assert len(reader.sent) == 60
 
 
 class Sender:
@@ -265,10 +271,10 @@ async def test_the_other_checks_come_before_a_send_for_a_person_outside_the_oper
     assert (await post(console, body(), ctype="text/plain"))[0] == 415
     assert (await post(console, body(), origin="https://evil.example"))[0] == 403
     assert (await post(console, body(envelope="x" * 9000)))[0] == 413
-    for _ in range(12):
+    for _ in range(60):
         assert (await post(console, body()))[0] == 200
     assert (await post(console, body()))[0] == 429
-    assert len(sender.calls) == 12
+    assert len(sender.calls) == 60
 
 
 def test_only_the_login_services_anchor_and_homes_are_kept_and_never_a_readers() -> None:
@@ -332,7 +338,7 @@ async def test_a_send_for_a_home_not_listed_is_refused_before_any_connection(con
     assert view.sender_homes is None and len(sender.calls) == 3
 
 
-# --- SendOnly: one connection a send -----------------------------------------------------------
+# --- SendOnly: one connection a signature -----------------------------------------------------------
 
 class Conn:
     def __init__(self, deny: bool = False) -> None:
@@ -373,14 +379,127 @@ def sender_with(outcomes: list[Any]) -> tuple[Any, list[Conn], list[str]]:
     return s, conns, tokens
 
 
-async def test_a_send_connects_publishes_flushes_and_closes() -> None:
+async def closed(conn: Conn) -> None:
+    for _ in range(100):
+        if conn.is_closed:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("the connection stayed open")
+
+
+async def test_the_homes_of_one_signature_share_one_connection_of_the_logins_token() -> None:
+    s, conns, tokens = sender_with([Conn()])
+    homes = [f"home{i}" for i in range(9)]
+    for i, home in enumerate(homes):
+        assert await s.send(f"tok-{i}", decode(body(home=home)), "hu-dion") == "sent"
+    assert tokens == ["tok-0"]
+    assert [subject for subject, _ in conns[0].published] == [f"trust.{h}.hu-dion" for h in homes]
+    assert not conns[0].is_closed
+    s.wipe()                                                  # logout and session end
+    await closed(conns[0])
+
+
+@pytest.mark.parametrize("limit", ["SEND_IDLE_SEC", "SEND_CONN_MAX_SEC"])
+async def test_the_connection_closes_when_idle_and_is_never_used_past_its_age(monkeypatch, limit) -> None:
+    from console_server import nats_read
+    monkeypatch.setattr(nats_read, limit, 0.05)
     s, conns, tokens = sender_with([Conn(), Conn()])
-    req = decode(body())
-    assert await s.send("tok-a", req, "first~last") == "sent"
-    assert await s.send("tok-b", req, "first~last") == "sent"
-    assert tokens == ["tok-a", "tok-b"]                      # the login's own token, a connection each
-    assert [c.published for c in conns] == [[("trust.dev.first~last", ENVELOPE.encode())]] * 2
-    assert all(c.is_closed for c in conns)
+    assert await s.send("tok-a", decode(body()), "hu-dion") == "sent"
+    await closed(conns[0])                                    # by itself, no further send
+    assert await s.send("tok-b", decode(body()), "hu-dion") == "sent"
+    assert tokens == ["tok-a", "tok-b"] and len(conns[0].published) == 1
+
+
+async def test_a_kept_connection_that_is_gone_is_replaced_once() -> None:
+    s, conns, tokens = sender_with([Conn(), Conn()])
+    assert await s.send("t", decode(body()), "hu-dion") == "sent"
+    conns[0].is_closed = True
+    assert await s.send("t", decode(body()), "hu-dion") == "sent"
+    assert len(tokens) == 2 and len(conns[1].published) == 1
+
+
+async def test_a_publish_that_fails_on_a_kept_connection_goes_out_again_on_a_new_one_once() -> None:
+    class Dead(Conn):
+        fail = False
+
+        async def flush(self, *a: Any, **k: Any) -> None:
+            if self.fail:
+                raise OSError("gone")
+
+    first, second = Dead(), Dead()
+    second.fail = True
+    s, conns, tokens = sender_with([first, second])
+    assert await s.send("t", decode(body()), "hu-dion") == "sent"
+    first.fail = True
+    assert await s.send("t", decode(body()), "hu-dion") == "unavailable"     # the new one failed too
+    assert len(tokens) == 2 and len(second.published) == 1
+    await closed(first)
+    await closed(second)
+
+
+async def send_home(sender: Any, home: str) -> str:
+    return await sender.send("t", decode(body(home=home)), "hu-dion")
+
+
+class Some(Conn):
+    """Refuses the publishes to `homes` alone."""
+
+    def __init__(self, *homes: str) -> None:
+        super().__init__()
+        self.homes = homes
+
+    async def publish(self, subject: str, payload: bytes = b"") -> None:
+        self.deny = subject.split(".")[1] in self.homes
+        await super().publish(subject, payload)
+
+
+async def test_a_home_refused_on_a_kept_connection_gets_one_new_connect_and_the_rest_none() -> None:
+    s, conns, tokens = sender_with([Some("new", "x", "y"), Some("x", "y")])
+    send = partial(send_home, s)
+    assert await send("dev") == "sent"
+    assert await send("new") == "sent"                        # joined after the first connect
+    await closed(conns[0])
+    assert [await send(h) for h in ("x", "y", "dev")] == ["refused", "refused", "sent"]
+    assert len(tokens) == 2 and not conns[1].is_closed        # no credential for each home without a right
+    s.wipe()
+
+
+async def test_a_refusal_on_a_fresh_connection_stays_and_one_after_it_reconnects_once() -> None:
+    s, conns, tokens = sender_with([Some("x"), Some("x")])
+    send = partial(send_home, s)
+    assert await send("x") == "refused" and len(tokens) == 1
+    assert await send("x") == "refused" and len(tokens) == 2
+    assert await send("x") == "refused" and len(tokens) == 2
+    s.wipe()
+
+
+async def test_a_new_connect_that_is_refused_keeps_the_connection_that_works() -> None:
+    s, conns, tokens = sender_with([Some("x"), Exception("nats: 'Authorization Violation'")])
+    send = partial(send_home, s)
+    assert [await send(h) for h in ("dev", "x", "dev")] == ["sent", "refused", "sent"]
+    assert len(tokens) == 2 and not conns[0].is_closed
+    s.wipe()
+
+
+async def test_a_late_refusal_of_an_earlier_send_is_not_the_next_ones() -> None:
+    s, conns, _t = sender_with([Conn()])
+    assert await s.send("t", decode(body(home="a")), "hu-dion") == "sent"
+    s._note_error('nats: permissions violation for publish to "trust.a.hu-dion"', conns[0])
+    assert await s.send("t", decode(body(home="b")), "hu-dion") == "sent"
+    s.wipe()
+
+
+async def test_a_refusal_that_names_no_subject_ends_the_connection() -> None:
+    class Unclear(Conn):
+        async def publish(self, subject: str, payload: bytes = b"") -> None:
+            self.published.append((subject, payload))
+            self.on_error("nats: permissions violation for publish")
+
+    s, conns, tokens = sender_with([Unclear(), Conn()])
+    assert await s.send("t", decode(body()), "hu-dion") == "unavailable"
+    await closed(conns[0])
+    assert await s.send("t", decode(body()), "hu-dion") == "sent" and len(tokens) == 2
+    s.wipe()
 
 
 async def test_a_refused_connect_or_publish_is_refused_and_a_dead_bus_unavailable() -> None:
@@ -388,7 +507,8 @@ async def test_a_refused_connect_or_publish_is_refused_and_a_dead_bus_unavailabl
     s, _c, _t = sender_with([Exception("nats: 'Authorization Violation'")])
     assert await s.send("t", req, "hu-dion") == "refused"        # the login service said no
     s, conns, _t = sender_with([Conn(deny=True)])
-    assert await s.send("t", req, "hu-dion") == "refused" and conns[0].is_closed
+    assert await s.send("t", req, "hu-dion") == "refused" and len(conns) == 1
+    s.wipe()
     s, _c, _t = sender_with([OSError("connection refused")])
     assert await s.send("t", req, "hu-dion") == "unavailable"
 

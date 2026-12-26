@@ -40,7 +40,7 @@ from choirbus.natsbus import (
     parse_ack,
 )
 
-from . import answers, notices
+from . import answers, foreign, notices
 
 log = logging.getLogger(__name__)
 # An ask older than this is shown as expired: a hint, a yes approves nothing then (RT-6.11);
@@ -140,11 +140,14 @@ class Fleet:
     _names: dict[str, str] = field(default_factory=dict)
     # agent -> the HELLO card's data its presence states (self-stated, bounded)
     _cards: dict[str, PresenceCard] = field(default_factory=dict)
+    # agent -> the `foreign_requests.iat` its presence states (ADR-045), 0 for none
+    _foreign_iat: dict[str, int] = field(default_factory=dict)
     # channel -> agent -> (stream sequence, server time) of its membership
     _members: dict[str, dict[str, tuple[int, float]]] = field(default_factory=dict)
     # channel -> agent -> stream sequence of its crown claim
     _claims: dict[str, dict[str, int]] = field(default_factory=dict)
-    _claim_at: dict[tuple[str, str], float] = field(default_factory=dict)
+    _claim_at: dict[tuple[str, str], float] = field(default_factory=dict)  # its place in the order
+    _claim_seen: dict[tuple[str, str], float] = field(default_factory=dict)  # its newest renewal
     # agent -> (stream sequence, server time, home, record) of its open asks (RT-6.43 step 6)
     _asks: dict[str, tuple[int, float, str, AskRecord]] = field(default_factory=dict)
     # #1265: the hint records, by agent: (stream seq, server time, exp, hints); a note, no state of an ask
@@ -207,6 +210,7 @@ class Fleet:
             # lost, and its record would linger until it ran out (RT-6.43 step 6).
             self._claims.clear()
             self._claim_at.clear()
+            self._claim_seen.clear()
             self._asks.clear()
             self._hints.clear()
             self.synced = False
@@ -230,7 +234,7 @@ class Fleet:
                     self._bots[agent] = bot
                 else:
                     self._bots.pop(agent, None)
-                self._cards[agent] = decode_presence_card(data)
+                self._take_card(agent, data)
                 label = decode_presence_name(data)
                 if label:
                     self._names[agent] = label
@@ -244,14 +248,7 @@ class Fleet:
                 return True
             if (len(t) == 4 and t[0] == p and t[1] == "crown"
                     and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
-                decode_claim(data)
-                claims = self._claims.setdefault(t[2], {})
-                if (ack.time, ack.stream_seq) > (self._claim_at.get((t[2], t[3]), 0.0),
-                                                 claims.get(t[3], 0)):
-                    claims[t[3]] = ack.stream_seq
-                    self._claim_at[(t[2], t[3])] = ack.time
-                    return True
-                return False
+                return self._on_claim(t[2], t[3], data, ack)
             if (len(t) == 4 and t[0] == p and t[1] == "member"
                     and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
                 decode_claim(data)
@@ -280,6 +277,33 @@ class Fleet:
             return False
         return False
 
+    def _on_claim(self, channel: str, agent: str, data: bytes, ack: Any) -> bool:
+        """A crown claim, as the hosts order it (natsbus.NatsBus._on_claim): a renewal keeps
+        its place (natsbus.renewal_place, RT-6.38 step 1, #1416), any other claim counts when
+        it is newer than the one in view and moves behind."""
+        decode_claim(data)
+        claims, key = self._claims.setdefault(channel, {}), (channel, agent)
+        kept = self._claim_at.get(key, 0.0) if agent in claims else None
+        place = natsbus.renewal_place(natsbus.decode_claim_since(data), ack.time, kept)
+        if place is not None:
+            claims.setdefault(agent, ack.stream_seq)
+            self._claim_at[key] = place
+            self._claim_seen[key] = max(self._claim_seen.get(key, 0.0), ack.time)
+            return True
+        if (ack.time, ack.stream_seq) > (self._claim_at.get(key, 0.0), claims.get(agent, 0)):
+            claims[agent] = ack.stream_seq
+            self._claim_at[key] = ack.time
+            return True
+        return False
+
+    def _prune_claims(self, edge: float) -> None:
+        """Drop the claims whose newest claim or renewal is older than `edge`, as NatsBus._see."""
+        for key in [k for k, at in self._claim_at.items() if max(at, self._claim_seen.get(k, 0.0)) < edge]:
+            self._claims.get(key[0], {}).pop(key[1], None)
+            self._claim_at.pop(key, None)
+            self._claim_seen.pop(key, None)
+        self._claims = {ch: c for ch, c in self._claims.items() if c}
+
     def _see(self, at: float) -> None:
         """The newest server timestamp this console has seen; prunes like
         NatsBus: nothing older than the stream's 24 h max age stays.
@@ -301,8 +325,10 @@ class Fleet:
                 self._bots.pop(agent, None)
                 self._names.pop(agent, None)
                 self._cards.pop(agent, None)
+                self._foreign_iat.pop(agent, None)
         self._attests = {a: row for a, row in self._attests.items()
                          if row[1] >= edge}
+        self._prune_claims(edge)
         self._asks = {a: row for a, row in self._asks.items() if self._ask_exp(row) > self.server_now}
         self._prune_hints()
         self._notices = {k: row for k, row in self._notices.items()
@@ -890,7 +916,28 @@ class Fleet:
                 # before that anchor is known, gets the title alone and no `card` key.
                 if rows[-1]["for_me"] is True or rows[-1]["may_answer"] is True:
                     rows[-1]["card"] = self._answer_card(agent, home, ask, rows[-1])
+                    self._foreign(agent, ask, rows[-1], me)
         return sorted(rows, key=lambda r: (not r["for_me"], r["at"]))
+
+    def _take_card(self, agent: str, data: bytes) -> None:
+        self._cards[agent] = decode_presence_card(data)
+        self._foreign_iat[agent] = foreign.stated_iat(data)
+
+    def _foreign(self, agent: str, ask: natsbus.OpenAsk, row: dict[str, Any], me: str | None) -> None:
+        """The server's ask about a foreign request (ADR-045): the owner of the asked agent alone
+        answers it here, with the row's `foreign` block."""
+        whole = self.full_card(agent, ask)
+        if not foreign.is_marked(ask if whole is None else whole):
+            return
+        own = self.own(me)
+        if me is None or agent not in own:
+            row["may_answer"] = False
+            row["card"]["console_answer"] = False
+            return
+        known = max((self._foreign_iat.get(a, 0) for a in own), default=0)
+        got = None if whole is None else foreign.block(whole, self._fresh_attestation, me, known)
+        if got:
+            row["foreign"] = got
 
     def _ask_group(self, agent: str, att: Attestation | None) -> tuple[str | None, str | None]:
         """What the Asks page groups an agent's asks by beside the home (#800): the repository
@@ -905,7 +952,8 @@ class Fleet:
         wording in the record, open, of a reachable agent whose release reads answers. A
         hint for the page; the route checks it all again."""
         whole = self.full_card(agent, ask) if ask.mm.startswith(f"n1:{home}:") else None
-        card = _card(ask) if whole is None else _card(whole, chosen=ask.chosen)
+        card = (_card(foreign.shown(ask)) if whole is None
+                else _card(foreign.shown(whole), chosen=ask.chosen))
         card["sha256"] = answers.card_sha256(ask, whole)
         card["cut"] = ask.cut
         if whole is not None and whole.cls:
@@ -950,6 +998,22 @@ class Fleet:
         att = self._fresh_attestation(agent)
         return att is not None and bool(att.home) and att.home == home
 
+    def verdict_home(self, agent: str, anchor: str | None) -> str:
+        """The home a console verdict to `agent`'s permission prompt goes to (#1380): the one its
+        fresh attestation states, when that names `anchor` as its OWNER (a trusted person answers
+        no prompt); else ""."""
+        att = self._fresh_attestation(agent)
+        if att is None or agent not in self.own(anchor):
+            return ""
+        return att.home or ""
+
+    def _answerable_by(self, anchor: str, agent: str, record: AskRecord) -> tuple[natsbus.OpenAsk, ...]:
+        """`record`'s asks `anchor` may answer: the server's ask about a foreign request is its owner's
+        alone (ADR-045)."""
+        if agent in self.own(anchor):
+            return record.asks
+        return tuple(a for a in record.asks if not foreign.is_marked(a))
+
     def answer_target(self, anchor: str | None, ask_id: str
                       ) -> tuple[str, natsbus.OpenAsk] | None:
         """The ask a console answer names (RT-6.43 step 14): (the asking agent, its open ask)
@@ -967,7 +1031,7 @@ class Fleet:
             _seq, _at, home, record = row
             if agent not in allowed or self._ask_exp(row) <= now:
                 continue
-            for ask in record.asks:
+            for ask in self._answerable_by(anchor, agent, record):
                 if (ask.mm == ask_id and ask_id.startswith(f"n1:{home}:")
                         and self.answers_in(agent, home)):
                     return agent, ask

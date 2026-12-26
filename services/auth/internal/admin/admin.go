@@ -85,7 +85,7 @@ type Config struct {
 	// threshold.
 	Rooms RoomSweeper
 	// Presence reads what the caller's own agents state in their presence about the follow
-	// (RT-6.54 step 8) for `GET /v1/my-agents`; nil: the rows say nothing about it.
+	// (RT-6.54 step 8) and signed approvals (RT-6.52 step 13) for `GET /v1/my-agents`; nil: the rows say nothing about it.
 	Presence PresenceReads
 	// KeysChanged writes the person's key list record after a change (RT-6.55 step 4; the callout's
 	// KeysRecordFor): skipped says why none was written. nil: the routes change the list and the
@@ -97,13 +97,14 @@ type Config struct {
 	Relying passkeys.Relying
 }
 
-// PresenceReads is the read of one agent's newest presence for the two follow flags (RT-6.54
-// step 8): whether its host follows its home's crown now and whether that host holds a live pin
-// of its owner's key. ok is false for no presence, one that is not fresh, a "bye" and one that
-// does not decode. anchor is the owner's anchor as the identity record holds it, agent the
-// credential's name.
+// PresenceReads is the read of one agent's newest presence for the two follow flags (RT-6.54 step
+// 8): whether its host follows its home's crown now and whether that host holds a live pin of its
+// owner's key; and for the level of signed approvals in its home (RT-6.52 step 13) and the number of
+// the foreign-requests record its host holds (#1495). ok is false for
+// no presence, one that is not fresh, a "bye" and one that does not decode. anchor is the owner's
+// anchor as the identity record holds it, agent the credential's name.
 type PresenceReads interface {
-	TrustFlags(ctx context.Context, anchor, agent string) (follows, pinned, ok bool, err error)
+	TrustFlags(ctx context.Context, anchor, agent string) (said directory.AgentPresence, ok bool, err error)
 }
 
 // RoomSweeper is the consumers manager's part in a halt or retirement.

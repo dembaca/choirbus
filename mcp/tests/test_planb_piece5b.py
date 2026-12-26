@@ -199,6 +199,14 @@ def _no_wait(port: NatsPort, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(nats_port, "THREAD_RETRY_SEC", (0.01,))
 
 
+def _short_ready_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#856's wait for the session's bot record, which no bridge in the rig makes: it still
+    runs to its end, but for half a second instead of THREAD_READY_SEC (#1484)."""
+    from choirbus import nats_port
+
+    monkeypatch.setattr(nats_port, "THREAD_READY_SEC", 0.5)
+
+
 async def test_with_the_switch_on_the_reads_come_from_the_bridge_and_no_mattermost(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.42 step 11: a person's post keeps its Mattermost id and is `hu:<anchor>` with no
@@ -722,6 +730,7 @@ async def test_an_unknown_post_id_asks_the_bridge_before_mattermost(
     because its channel is unknown and the bridge's request needs one; a thread and its
     reactions come from there and no Mattermost read is made."""
     port, inner = await _setup(rig, monkeypatch)
+    _short_ready_wait(monkeypatch)
     unknown, react_unknown = "y" * 26, "z" * 26
     base = _now() * 1000
     alice = _account("alice-anchor", ALICE, name="alice")
@@ -807,6 +816,7 @@ async def test_an_unknown_post_id_raises_on_another_bridge_failure(
     """RT-6.42 step 11: any bridge failure other than "the thread is not in" raises; an
     unknown id is never quietly read on Mattermost instead."""
     port, inner = await _setup(rig, monkeypatch)
+    _short_ready_wait(monkeypatch)
     unknown = "w" * 26
 
     def bridge(_payload: dict[str, Any]) -> Any:
@@ -916,6 +926,7 @@ async def test_a_reaction_without_a_channel_does_not_mark_a_home_post(
     id (or an empty one) and so overwrite a home post's entry from a history read; the post
     still reads through the bridge."""
     port, inner = await _setup(rig, monkeypatch)
+    _short_ready_wait(monkeypatch)
     post_id = "w" * 26
     base = _now() * 1000
     alice = _account("alice-anchor", ALICE, name="alice")
@@ -975,6 +986,7 @@ async def test_an_unknown_post_id_raises_when_the_answer_is_no_not_this_channel(
     """RT-6.42 step 11: a text that is none of the three, and no code, raises - a reworded or
     forged text falls into no Mattermost read."""
     port, inner = await _setup(rig, monkeypatch)
+    _short_ready_wait(monkeypatch)
     unknown = "y" * 26
 
     def bridge(_payload: dict[str, Any]) -> Any:
@@ -995,6 +1007,7 @@ async def test_an_unknown_post_id_raises_on_another_code(
     """RT-6.42 step 11: only the one code falls back; any other code, such as a busy bridge,
     raises, never Mattermost's read."""
     port, inner = await _setup(rig, monkeypatch)
+    _short_ready_wait(monkeypatch)
     unknown = "z" * 26
 
     def bridge(_payload: dict[str, Any]) -> Any:

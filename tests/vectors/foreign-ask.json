@@ -1,0 +1,14 @@
+{
+ "home": "projekt-x",
+ "text": "🙋 @dembaca",
+ "asks": [
+  {
+   "request": "n1:projekt-x:7",
+   "card": "[{\"color\":\"#e8a317\",\"fallback\":\"dembaca: May I answer a request from the agent agent-x of stranger?\",\"title\":\"May I answer a request from the agent agent-x of stranger?\",\"fields\":[{\"title\":\"From\",\"value\":\"@agent-worker\",\"short\":true},{\"title\":\"Blocking\",\"value\":\"no\",\"short\":true},{\"title\":\"Where\",\"value\":\"post `n1:projekt-x:7`\",\"short\":false},{\"title\":\"Context\",\"value\":\"Held back: post `n1:projekt-x:7` in projekt-x. I do not see its text before your answer.\\nYes, and here: this post and later ones of theirs here. Once: this post only. No: none, for 30 days.\\nAn answer given while no session runs may be lost; the agent then asks anew.\",\"short\":false},{\"title\":\"Answer\",\"value\":\"1️⃣ = Yes, and here · 2️⃣ = Once · 3️⃣ = No\",\"short\":false}]}]"
+  },
+  {
+   "request": "k3mbd1xq7jfr5e8ytg9wa2zcnh",
+   "card": "[{\"color\":\"#e8a317\",\"fallback\":\"dembaca: May I answer a request from agent-x?\",\"title\":\"May I answer a request from agent-x?\",\"fields\":[{\"title\":\"From\",\"value\":\"@agent-worker\",\"short\":true},{\"title\":\"Blocking\",\"value\":\"no\",\"short\":true},{\"title\":\"Where\",\"value\":\"post `k3mbd1xq7jfr5e8ytg9wa2zcnh`\",\"short\":false},{\"title\":\"Context\",\"value\":\"Held back: post `k3mbd1xq7jfr5e8ytg9wa2zcnh` in projekt-x. I do not see its text before your answer.\\nYes, and here: this post and later ones of theirs here. Once: this post only. No: none, for 30 days.\\nAn answer given while no session runs may be lost; the agent then asks anew.\",\"short\":false},{\"title\":\"Answer\",\"value\":\"1️⃣ = Yes, and here · 2️⃣ = Once · 3️⃣ = No\",\"short\":false}]}]"
+  }
+ ]
+}
