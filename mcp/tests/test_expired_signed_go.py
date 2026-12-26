@@ -507,3 +507,149 @@ async def test_a_go_that_ran_out_waiting_when_a_no_was_handed_over_gives_no_noti
     finally:
         await w.inbox.close()
     assert _store_files(tmp_path) == {}
+
+
+# --- the notice is never the person's last word (#1657 with #1650) ---------------------------------
+
+def _asks_file() -> str:
+    return asks._path(ME).read_text()
+
+
+async def _notice_handed_over(w: World, card: str, env: bytes, at: float) -> None:
+    assert await _deliver(w, card, env, at) == ""
+    ((e, item),) = await w.items()
+    _is_the_notice(e, item)
+    await w.inbox.ack([e])
+
+
+async def test_the_notice_is_not_the_persons_last_word_in_the_inbox_or_in_the_asks_file(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """RT-6.56 step 5a with RT-6.11 step 3: the notice is no answer of the person. Queued, it leaves what the
+    inbox remembers as their last word (`_words`) untouched; handed over, the asks file gets its `SEEN` key, so it
+    comes once across processes, and no `LAST` line."""
+    card, env, at = await _signed_while_away(monkeypatch, tmp_path)
+    _later(monkeypatch)
+    w2 = _next(monkeypatch, tmp_path)
+    try:
+        await w2.inbox.ensure_connected()
+        assert await _deliver(w2, card, env, at) == ""
+        assert w2.inbox._words == {}
+        ((e, item),) = await w2.items()
+        _is_the_notice(e, item)
+        await w2.inbox.ack([e])
+        assert w2.inbox._words == {}
+    finally:
+        await w2.inbox.close()
+    assert f"SEEN={_key()}\n" in _asks_file() and "LAST=" not in _asks_file()
+    assert asks.last_words(ME) == {}
+
+
+@pytest.mark.parametrize("process", ["the same", "a new"])
+async def test_a_notice_older_than_a_no_that_was_handed_over_is_not_told(monkeypatch: pytest.MonkeyPatch,
+                                                                         tmp_path: Path, process: str) -> None:
+    """The person signed the go and took it back with 👎; the 👎 reached the agent. The go, read after its 10
+    minutes by that process or the next, is older than the person's last word: no notice, which would ask the
+    agent to ask again for what the person refused. The 👎 stays their last word, the notice is not handed over."""
+    card, env, at = await _signed_while_away(monkeypatch, tmp_path)
+    _later(monkeypatch)
+    w = _next(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        await w.chat("-1", anchor=OWNER)
+        ((e, no),) = await w.items()
+        assert no["answer"] == "no"
+        await w.inbox.ack([e])
+        if process == "a new":
+            await w.inbox.close()
+            w = _next(monkeypatch, tmp_path)
+            await w.inbox.ensure_connected()
+        await _deliver(w, card, env, at)
+        assert await w.items(timeout=0.3) == []
+    finally:
+        await w.inbox.close()
+    assert [(w.answer, w.signed) for w in asks.last_words(ME).values()] == [("no", False)]
+    assert not asks.was_seen(ME, _key())
+
+
+async def test_a_no_before_the_signed_go_does_not_hide_the_notice(monkeypatch: pytest.MonkeyPatch,
+                                                                  tmp_path: Path) -> None:
+    """The person said 👎, which the agent got, then changed their mind and signed the go, read after its 10
+    minutes: the go is the later word, so the notice is told. The 👎 stays the last word that reached the agent."""
+    w = _world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        await w.chat("-1", anchor=OWNER)
+        ((e, no),) = await w.items()
+        await w.inbox.ack([e])
+        card, env = _approval(w)
+        at = time.time() + 1
+        _later(monkeypatch)
+        await _notice_handed_over(w, card, env, at)
+    finally:
+        await w.inbox.close()
+    assert [w.answer for w in asks.last_words(ME).values()] == ["no"]
+
+
+async def test_a_signed_go_that_was_handed_over_gives_no_notice_for_its_resend_in_a_new_process(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Process 1 handed the signed go over: it is the person's last word in the asks file, `signed`. The console
+    sends the same approval again under another stream sequence, and the next process reads that after `exp`: no
+    notice, which would say that nothing is approved and to ask again for what the agent has (as
+    `NatsPort._has_signed` says within one process). The go stays the person's last word."""
+    card, env, at = await _crashed(monkeypatch, tmp_path, hand_over=True)
+    assert [(w.answer, w.signed) for w in asks.last_words(ME).values()] == [("yes", True)]
+    before = _asks_file()
+    _later(monkeypatch, 300 + signedobj.SKEW_SEC + 5)
+    w2 = _next(monkeypatch, tmp_path)
+    try:
+        await w2.inbox.ensure_connected()
+        await _deliver(w2, card, env, at + 1, seq=ANSWER_SEQ + 1)
+        assert await w2.items(timeout=0.3) == []
+    finally:
+        await w2.inbox.close()
+    assert _asks_file() == before  # nothing handed over: the go stays the last word, signed
+
+
+@pytest.mark.parametrize("process", ["the same", "a new"])
+async def test_an_unsigned_thumb_handed_over_after_the_signature_does_not_hide_the_notice(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, process: str) -> None:
+    """The person signed the go while the session was away and gave 👍 in the chat after it. The session reads
+    the 👍 first (`unsigned`: it approves nothing) and hands it over, then the go, after its 10 minutes, in that
+    process or the next: the notice comes, although the 👍 is the later word. The agent would otherwise wait for a
+    signature the person already gave. The 👍 stays the last word, unsigned."""
+    card, env, at = await _signed_while_away(monkeypatch, tmp_path)
+    _later(monkeypatch)
+    w = _next(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        await w.chat("+1", anchor=OWNER)
+        ((e, thumb),) = await w.items()
+        assert thumb["unsigned"] is True
+        await w.inbox.ack([e])
+        if process == "a new":
+            await w.inbox.close()
+            w = _next(monkeypatch, tmp_path)
+            await w.inbox.ensure_connected()
+        await _notice_handed_over(w, card, env, at)
+    finally:
+        await w.inbox.close()
+    assert [(w.answer, w.signed, w.via) for w in asks.last_words(ME).values()] == [("yes", False, False)]
+    _ask_still_open()
+
+
+@pytest.mark.parametrize(("last", "seen", "told"), [
+    (None, False, True),
+    (None, True, False),  # handed over: once across processes
+    (asks.Word("yes", 500), False, True),  # an unsigned yes before it
+    (asks.Word("yes", 5000), False, True),  # and after it
+    (asks.Word("yes", 5000), True, False),
+    (asks.Word("yes", 500, signed=True, via=True), False, False),  # the agent has that signed answer
+    (asks.Word("yes", 5000, signed=True, via=True), False, False),
+    (asks.Word("no", 500), False, True),  # a no before the go
+    (asks.Word("no", 5000), False, False),  # the go taken back
+    (asks.Word("choice 2", 5000), False, False),
+])
+def test_the_notice_after_a_persons_last_word(last: asks.Word | None, seen: bool, told: bool) -> None:
+    """RT-6.56 step 5a (asks.notice_news): the notice of an expired signed yes of time 1000."""
+    assert asks.notice_news(last, asks.word_of("+1", 1000, False, True), seen) is told
+    assert asks.notice_news(last, None, seen) is (not seen)  # without a time: by its key
