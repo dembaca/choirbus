@@ -959,8 +959,9 @@ async def last_post(client: ChatPort, query: Mapping[str, str], body: Mapping[st
 
 
 def _back(uid: str, message: str) -> bool:
-    """The latest own post `message` is the BYE of an earlier server process: the same session is back (RT-6.2 step 3)."""
-    return a2a.status_word(message) == "BYE" and not ownpost.posted_here(uid)
+    """The latest own post `message` is the BYE of an earlier server process: the same session is back (RT-6.2 step 3);
+    never while it has left, where nothing wakes a listener (RT-6.59, #1608)."""
+    return a2a.status_word(message) == "BYE" and not ownpost.posted_here(uid) and not lease.has_left()
 
 
 def _listens(client: ChatPort, uid: str, message: str) -> bool:
