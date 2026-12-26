@@ -10,6 +10,7 @@ import { requester } from "../trust/foreign"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { b64u, parse, unb64u, loads, type Bytes } from "../trust/signedobj"
 import { softPasskey } from "../trust/softPasskey"
+import { UNSIGNED } from "../trust/unsigned"
 import { Asks } from "./Asks"
 import { deliverRecord, foreignTitle, prepare, preview, revealed, signRecord, WHY, type ForeignData, type Plan } from "./ForeignAsk"
 import { MarkedPeople } from "./ForeignRequests"
@@ -108,6 +109,53 @@ describe("RT-6.63 what Yes, and here would sign", () => {
     saveForeign("alex", saved({ iat: NOW + 5 }))
     expect(await why(info())).toBe(WHY.newer)
   })
+  describe("on a setting that went out without a signature (RT-6.64)", () => {
+    const people = [{ home: "data-lab", level: "approved", people: ["erin.x"] }, { home: "other", level: "nobody", people: [] }]
+    /** The setting as the page sent it before the first passkey, and the card that carries it. */
+    async function bare(over: Partial<SavedForeign> = {}) {
+      const raw = await foreignRequestsEnvelope({
+        signer: "alex", signerKey: UNSIGNED, rp: "", now: NOW, until: NOW + 30 * 86400, default: "members", homes: people })
+      const last = saved({ default: "members", homes: people as SavedForeign["homes"], own: ["other"],
+        envelope: new TextDecoder().decode(raw), unsigned: true, ...over })
+      return { card: info({ record: b64u(raw) }), last }
+    }
+
+    it("stays unavailable before the first passkey, as without one today", async () => {
+      const { card, last } = await bare()
+      saveForeign("alex", last)
+      expect(await prepare(card, alex(), { homes, keys: { ...keys, keys: [] } }, NOW)).toBe(WHY.passkey)
+    })
+
+    it("signs the whole setting and the new person once there is a passkey", async () => {
+      const { card, last } = await bare()
+      saveForeign("alex", last)
+      const plan = await prepare(card, alex(), data(), NOW) as Plan
+      expect(plan.lines.map((l) => [l.home, l.members, l.people.map((p) => p.mark + p.who)])).toEqual([
+        ["~web-shop", "", ["+mira"]], ["~data-lab", null, ["erin"]], ["Other homes", "", []]])
+      const got = signRecord(plan, alex(), NOW * 1000)
+      if (!("record" in got)) throw new Error(got.text)
+      const next = await got.record
+      const env = loads(new TextEncoder().encode(next.envelope)) as { object: string; proofs: object }
+      expect(Object.keys(env.proofs)).toEqual(["assertion"])
+      expect(parse(unb64u(env.object))[1]).toMatchObject({ iat: NOW + 1, default: "members", signer_key: keys.keys[0].credential_id,
+        homes: [...people, { home: "web-shop", level: "members", people: ["mira"] }] })
+      expect([next.unsigned, next.own]).toEqual([undefined, ["other"]])
+    })
+
+    it("signs none that this browser did not send, and says what is missing", async () => {
+      const { card, last } = await bare()
+      expect(await prepare(card, alex(), data(), NOW)).toBe(WHY.unsigned)
+      saveForeign("alex", { ...last, envelope: last.envelope.replace("proofs", "proof5") })
+      expect(await prepare(card, alex(), data(), NOW)).toBe(WHY.unsigned)
+    })
+
+    it("says that a newer one is signed where the card still carries the unsigned one", async () => {
+      const { card, last } = await bare({ iat: NOW + 1, unsigned: undefined })
+      saveForeign("alex", last)
+      expect(await prepare(card, alex(), data(), NOW)).toBe(WHY.newer)
+    })
+  })
+
   it("shows a person without a name here by their anchor", () => {
     const old = { default: "approved", homes: [{ home: "web-shop", level: "approved", people: ["zoe"] }] }
     const next = { default: "approved", homes: [{ home: "web-shop", level: "approved", people: ["zoe", "mira"] }] }
@@ -125,6 +173,14 @@ describe("RT-6.63 what Yes, and here would sign", () => {
       { home: "~other", members: "", people: [] },
       { home: "Other homes", members: "", people: [] },
     ])
+  })
+
+  it("shows no Home members for another person's public home (#1518)", () => {
+    const who = { anchor: "mira", name: "Mira" }
+    const entries = { default: "nobody", homes: [{ home: "other", level: "members", people: [] }] }
+    const next = { default: "nobody", homes: [...entries.homes, { home: "web-shop", level: "approved", people: ["mira"] }] }
+    const open = { ...homes, member: [{ ...homes.member![0]!, public: true }] }
+    expect(preview({ old: entries, next }, { here: "web-shop", who, data: open }).map((l) => l.home)).toEqual(["~web-shop"])
   })
 
   it("lists every home with someone approved or lost, unchanged ones plainly, and none with nobody (#1594)", () => {
@@ -317,6 +373,46 @@ describe("RT-6.63 the request's text on the Asks page", () => {
     expect(revealed("a\u200db a\ufe0fb 1\ufe0f")).toBe("a\ufffdb a\ufffdb 1\ufffd")
     expect(revealed("😀\u200d\u200d\ufe0f\u200d\ufe0f")).toBe(`😀${"\ufffd".repeat(5)}`)
     expect(revealed("❤\ufe0f\ufe0f")).toBe("❤\ufe0f\ufffd")
+  })
+
+  it("keeps what follows in sight when the request opens a code block and floods it (#1692)", () => {
+    const html = row({ text: `hi\n\`\`\`\n${"\n".repeat(900)}${" \u3000\n".repeat(300)}${" ".repeat(2000)}end`, cut: true, files: 2 })
+    expect([...quote(html).matchAll(/data-gap="([^"]*)"/g)].map((m) => m[1])).toEqual(["1200 blank lines", "2000 spaces"])
+    expect(quote(html).replace(/<span class="asks__ch">[^<]*<\/span>/g, "")).not.toMatch(/\s{3}/)
+    // the block ends inside the quote; the marking, the files and the answers come after it
+    const after = html.slice(html.indexOf("</blockquote>"))
+    expect(quote(html)).toMatch(/end<\/code><\/pre><\/div><span class="chip chip--for-me asks__cut">cut<\/span>$/)
+    for (const part of [">2 files<", ">Once<", ">No<"]) expect(after).toContain(part)
+  })
+
+  it.each<[string, string]>([
+    ["one line", "\u2800".repeat(3900)],
+    ["a line each", "\u2800\n".repeat(1900)],
+    ["paragraphs", "\u2800\n\n".repeat(1200)],
+    ["two long lines", `${"\u2800".repeat(1900)}\n${"\u2800".repeat(1900)}`],
+    ["within a sentence", `a${"\u2800".repeat(3900)}b`],
+    ["inline code", `\`${"\u2800".repeat(3900)}\``],
+    ["a heading", `# a${"\u2800".repeat(3900)}`],
+    ["list items", `- a\n\n${"  \u2800\n".repeat(900)}  b`],
+    ["a table cell", `|a|b|\n|-|-|\n|${"\u2800".repeat(3900)}|c|`],
+    ["other wide spaces", `a${"\u3000\xa0".repeat(1900)}b`],
+  ])("keeps what follows close when the request floods its running text: %s (#1692)", (_, flood) => {
+    const html = row({ text: `hi\n\n${flood}\n\nend`, cut: true, files: 2 })
+    expect(quote(html)).toContain("data-gap=")
+    const left = quote(html).replace(/<span class="asks__ch">[^<]*<\/span>/g, "")
+    expect(left).not.toMatch(/[\u2800\u3000\xa0]{9}/)
+    expect((left.match(/\u2800/g) ?? []).length).toBeLessThan(40)
+    for (const part of ["end", ">2 files<", ">Once<", ">No<"]) expect(html).toContain(part)
+  })
+
+  it.each<[string, string]>([
+    ["headings", "# \u2800\n".repeat(900)],
+    ["bold", "**\u2800**\n".repeat(600)],
+    ["list items", "- \u2800\n".repeat(900)],
+  ])("leaves no room without a sign: %s of nothing seen (#1692)", (_, text) => {
+    const shown = quote(row({ text }))
+    expect(shown).not.toMatch(/<(h\d|strong|ul)[ >]/)
+    expect(shown).toContain(text.slice(0, 2).trim())
   })
 
   it("renders every mark of the shared vectors", () => {

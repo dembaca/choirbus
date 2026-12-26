@@ -631,7 +631,7 @@ HOOK = ROOT / "hooks" / "join-command.sh"
 def test_the_script_says_a_dialog_opens_and_exits_10_when_the_server_offers_it(tmp_path):
     p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, {**WAITING, "dialog": True})})
     assert p.returncode == 10
-    assert p.stdout.splitlines()[-1].startswith("Sign-in: a dialog opens for it now")
+    assert p.stdout.splitlines()[-1].startswith("Sign-in: a dialog opens now")
     assert "either one is enough" in p.stdout.splitlines()[-1]  # #1302: two windows, one sign-in
     assert "Code: BCDF-GHJK" in p.stdout  # the device login stays the other way, for the person
 

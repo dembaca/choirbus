@@ -78,6 +78,43 @@ type loginStats struct {
 	count   float64
 	live    map[string]time.Time // agent -> its last credential's expiry
 	swept   time.Time
+	hour    hourWindow // the same increments, for the status record (RT-6.66)
+}
+
+// hourWindow counts the last hour's logins in 60 buckets of a minute each, from
+// the increments that feed choirbus_auth_logins_total: the status record's two
+// numbers (RT-6.66, ADR-044 part 2). A bucket is reused once its minute is an
+// hour old, so the sum covers the running minute and the 59 before it.
+type hourWindow struct {
+	minute  [60]int64 // the minute (unix time / 60) each bucket counts
+	issued  [60]int64
+	refused [60]int64 // refused or unanswered
+}
+
+// add counts one request at now: an issued credential, or one refused or unanswered.
+func (w *hourWindow) add(now time.Time, issued bool) {
+	m := now.Unix() / 60
+	i := int(((m % 60) + 60) % 60)
+	if w.minute[i] != m {
+		w.minute[i], w.issued[i], w.refused[i] = m, 0, 0
+	}
+	if issued {
+		w.issued[i]++
+	} else {
+		w.refused[i]++
+	}
+}
+
+// sum is the window's two counts at now.
+func (w *hourWindow) sum(now time.Time) (issued, refused int64) {
+	m := now.Unix() / 60
+	for i := range w.minute {
+		if age := m - w.minute[i]; age >= 0 && age < 60 {
+			issued += w.issued[i]
+			refused += w.refused[i]
+		}
+	}
+	return issued, refused
 }
 
 // login counts one request: its result, the reason from err, and how long it
@@ -86,6 +123,7 @@ func (l *loginStats) login(result string, err error, took time.Duration) {
 	secs := took.Seconds()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.hour.add(time.Now(), result == resultIssued)
 	switch result {
 	case resultIssued:
 		l.issued++
@@ -109,6 +147,7 @@ func (l *loginStats) dropped() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.silent++
+	l.hour.add(time.Now(), false)
 }
 
 // reasonIndex is reason's place in refusalReasons; "other" for one not there.
@@ -201,4 +240,13 @@ func agentOf(who []any) string {
 // choirbus_auth_credentials_live; ADR-044 point 1).
 func (s *Service) MetricFamilies() []metrics.Family {
 	return s.stats.families(s.now())
+}
+
+// LastHour is the status record's two numbers (RT-6.66): the credentials issued
+// in the last hour, and the requests refused or left unanswered in it, from the
+// increments of choirbus_auth_logins_total. A restart starts both at 0.
+func (s *Service) LastHour(now time.Time) (logins, refused int64) {
+	s.stats.mu.Lock()
+	defer s.stats.mu.Unlock()
+	return s.stats.hour.sum(now)
 }

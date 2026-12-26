@@ -284,3 +284,12 @@ def test_the_line_names_what_is_approved() -> None:
 ])
 def test_an_asks_own_words_in_the_line_are_plain(obj: str, shown: str) -> None:
     assert approvalclass.shown(obj) == shown
+
+
+def test_an_end_that_is_soon_stands_before_the_asks_own_words() -> None:
+    """#1493: a day the agent writes into its object comes after the host's own."""
+    merge = askclass.Typed("effect", "merge", "org/app#118 until 1 Jan")
+    assert approvalclass.line("host", "impact", merge, "3 Sept") == (
+        "Your approval here is enough until 3 Sept. It approves only: merge org/app#118 until 1 Jan")
+    assert approvalclass.line("none", "impact", merge, "3 Sept") == (
+        "Your approval here is enough until 3 Sept, without a signature.")

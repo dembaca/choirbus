@@ -12,7 +12,7 @@ import {
 } from "./ForeignRequests"
 import {
   anchorNames, approvalLines, approvedAfter, earliestEnd, entriesOf, foreignBox, foreignElsewhere, foreignInForce, NO_FOREIGN_PICKS,
-  settingOfRecord, statedForeign, type ForeignPicks,
+  publicHome, settingOfRecord, statedForeign, type ForeignPicks,
 } from "./foreignState"
 import { SignedApprovals } from "./SignedApprovals"
 import { useApprovals } from "./useApprovals"
@@ -146,6 +146,37 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     expect(html((f) => <ForeignSelect f={f} home="open" open data={data} />)).not.toContain("Home members")
   })
 
+  it("reads a signed Home members as People I approve in another person's public home, signing nothing", () => {
+    storage()
+    saveForeign("ann", saved({ default: "nobody", homes: [{ home: "acme", level: "members", people: [] }], own: ["acme"] }))
+    const row = (open: boolean | undefined): string => {
+      const homes = { ...data, member: [{ name: "acme", state: "active", public: open }] } as unknown as HomesAnswer
+      const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: 0 }
+      return html((f, s) => (
+        <>
+          <span>{f.pending ? "pending" : "as signed"}</span>
+          <ForeignCell f={f} home="acme" open={publicHome(homes, "acme")} />
+          <ForeignSelect f={f} home="acme" open={publicHome(homes, "acme")} data={homes} />
+          <GestureDialog f={f} s={{ ...s, flow }} data={homes} />
+        </>
+      ))
+    }
+    const shown = row(true)
+    expect(shown).not.toContain("Home members")
+    expect(shown).not.toContain("→")
+    expect(shown).toMatch(/home-row__value--own">People I approve</)
+    expect(shown).toContain('<option value="approved" selected="">People I approve</option>')
+    // nobody approved in acme as signed: #1594's lists show no line for a home with nobody
+    expect(shown).toContain('<ul class="foreign-after"></ul>')
+    expect(shown).toContain(">as signed<")
+    expect(loadForeign("ann")?.homes[0]?.level).toBe("members")
+    // without an explicit true, as before: a private home and a login service that says nothing
+    for (const open of [false, undefined]) {
+      expect(row(open)).toContain('<option value="members" selected="">Home members</option>')
+      expect(row(open)).toContain('<span class="foreign-after__home">acme:</span> <span><span>Home members</span></span>')
+    }
+  })
+
   it("says that someone signed elsewhere and offers nothing to change it", () => {
     storage()
     saveForeign("ann", saved())
@@ -191,7 +222,7 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     expect(earliestEnd(approvals, saved(), NOW + 100)).toBe(NOW + 500)
     storage()
     saveForeign("ann", saved({ until: NOW + 3 * 86400 }))
-    expect(html()).toContain("ends in 3 days")
+    expect(html()).toContain("term-soon")
   })
 
   it("lists before a gesture every home with someone approved or lost, the changes marked, none with nobody (#1594)", () => {
