@@ -182,6 +182,6 @@ describe("RT-6.43 a prompt that is over", () => {
   })
 
   it("the mock shows every kind of card without Markdown", async () => {
-    for (const p of await mockApi().prompts()) expect(textOf(card(p))).not.toMatch(/\*\*|`/)
+    for (const p of (await mockApi().prompts()).prompts) expect(textOf(card(p))).not.toMatch(/\*\*|`/)
   })
 })

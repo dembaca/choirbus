@@ -10,6 +10,7 @@ import { CallNote, RawFold } from "./promptDraw"
 import { changedSince, LineWatch, ordered, ShiftLock, shownFor, signatureOf } from "./promptGuards"
 import { shownOf, toolOf, type Shown } from "./promptRecord"
 import { failedOf, GONE, listIsOld, saidOf, shownSaid, UNCONFIRMED_MS, type Said } from "./promptSaid"
+import { Sending, useSendingFocus } from "./Sending"
 import "./PermissionPrompts.css"
 
 // The permission prompts on the Asks page (RT-6.13, RT-6.43 step 15; ADR-022's amendment of 2026-12-23,
@@ -201,14 +202,14 @@ const spoken = (text: string): string => text.replace(/[^\x20-\x7e]/gu, (ch) => 
 function Prompt({ focused, scrolled, nowMs, ...row }: RowProps & { focused: boolean; scrolled: Set<string>; nowMs: number }) {
   const { p } = row
   const item = useScrollOnce(focused, `${p.agent}/${p.id}`, scrolled)
-  const { said, status, off, answer } = useAnswer(row)
+  const { said, status, busy, off, answer } = useAnswer(row)
   const shown = shownOf(p)
   const open = p.state === "open"
   const cls = ["asks__item", ...(open ? ["prompts__item"] : []), ...(focused ? ["asks__item--focus"] : [])]
   return (
     <li ref={item} className={cls.join(" ")}>
       <div role="group" className="prompts__card" aria-label={spoken(`${toolOf(p, shown) ?? "tool"}, ${p.agent}, ${p.id}`)}>
-        {open ? <Open {...row} said={said} off={off} answer={answer} shown={shown} nowMs={nowMs} />
+        {open ? <Open {...row} said={said} busy={busy} off={off} answer={answer} shown={shown} nowMs={nowMs} />
           : <Over p={p} shown={shown} nowMs={nowMs} />}
         {/* the same element open and over, so that the focus it took after a click stays */}
         <SaidLine said={said} status={status} quiet={!open} />
@@ -259,7 +260,7 @@ function useComeBack(kept: Said | null, setSaid: (said: Said) => void, onAnswere
 }
 
 /** One click at a time on one prompt, and what it came to. */
-function useAnswer({ p, api, anchor, keys, onAnswered, onShift }: RowProps) {
+export function useAnswer({ p, api, anchor, keys, onAnswered, onShift }: RowProps) {
   const [busy, setBusy] = useState(false)
   const [kept, setSaid] = useState<Said | null>(null)
   const said = shownSaid(kept, p)
@@ -279,28 +280,33 @@ function useAnswer({ p, api, anchor, keys, onAnswered, onShift }: RowProps) {
       setBusy(false)
     }
   }
-  return { said, status, off: busy || said?.again === false, answer }
+  return { said, status, busy, off: said?.again === false, answer }
 }
 
 interface AnswerProps extends RowProps {
   said: Said | null
+  busy: boolean
   off: boolean
   answer: (behavior: "allow" | "deny") => Promise<void>
   shown: Shown | null
 }
 
-function Answer({ p, keys, changed, locked, said, off, answer, shown, buttons }: AnswerProps & { buttons: boolean }) {
+export function Answer({ p, keys, changed, locked, said, busy, off, answer, shown, buttons }: AnswerProps & { buttons: boolean }) {
   const disabled = off || locked
+  const sending = useSendingFocus(busy)
   return (
     <div className="prompts__answer">
       <OpenNote p={p} buttons={buttons} changed={changed} said={said} />
       {buttons && (<>
         {keys.pick && <HostKeyPick pick={keys.pick} />}
         <div className="prompts__buttons">
-          <button type="button" className="prompts__allow" disabled={disabled} onKeyDown={holdKeyRepeat}
-            onClick={() => { void answer("allow") }}>Allow</button>
-          <button type="button" className="prompts__deny" disabled={disabled} onKeyDown={holdKeyRepeat}
-            onClick={() => { void answer("deny") }}>Deny</button>
+          <Sending busy={busy} status={sending} />
+          {!busy && <>
+            <button type="button" className="prompts__allow" disabled={disabled} onKeyDown={holdKeyRepeat}
+              onClick={() => { void answer("allow") }}>Allow</button>
+            <button type="button" className="prompts__deny" disabled={disabled} onKeyDown={holdKeyRepeat}
+              onClick={() => { void answer("deny") }}>Deny</button>
+          </>}
           {shown && <CallNote shown={shown} />}
         </div>
       </>)}

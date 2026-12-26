@@ -27,7 +27,7 @@ the refresh token of the operator's ordinary Keycloak session and connects
 again with the same key: the consumers keep their position. A credential
 capped at the login's window is renewed at its ``exp`` instead (``_renew_after``). The new
 connection subscribes while the old one still stands, then the old one
-closes; a delivery seen on both is dropped the second time, so no repeat
+is drained (``early.retire``) and closes; a delivery seen on both is dropped the second time, so no repeat
 reads as a consumer made anew. A refresh the realm refuses, a refreshed
 token without the operators' group or of another ``sub``, ends the
 session. A connect the login service refuses (not an operator, unknown to
@@ -64,7 +64,7 @@ from choirbus import natsbus
 from choirbus.natsbus import NO_OWNER
 from choirbus.natsbus import connect_reason as _connect_reason
 
-from . import answers, askcards, config, early, goals, groups, notices, prompt_answer, prompts, trustsend, verdicts
+from . import answers, askcards, config, early, goals, groups, notices, prompt_answer, prompts, reading, trustsend, verdicts
 from .auth import Refused, Tokens
 from .dedupe import Dedupe
 from .fleet import ASK_EXPIRED_SEC, Fleet
@@ -104,6 +104,8 @@ DENIALS_MAX = 64           # publish refusals NATS reported, kept to tell an ans
 ANSWER_FLUSHES = 5         # flushes until an answer has left nats-py's pending buffer
 BACKOFF_MAX_SEC = 60.0
 CONNECT_TIMEOUT_SEC = 5.0
+SEND_IDLE_SEC = 5.0        # a send-only connection closes this long after its last send
+SEND_CONN_MAX_SEC = 40.0   # and is never used this long after its connect: the credential lasts 60 s
 REACH_TIMEOUT_SEC = 3.0
 PERSON = "person"          # deliver.person.<login>.… (the login service's contract)
 # The kind a member's reader names in the NATS connect option `name` (ADR-035 point 1): with it
@@ -205,6 +207,8 @@ class OwnRecord(NamedTuple):
 
 
 _RECORD_KEYS = frozenset({"v", "name", "anchor", "iat", "exp"})
+_RECORD_OPTIONAL = frozenset({"answer_until", "answer_grace"})
+GRACE_MAX_SEC = 7 * 86400      # answer_grace at most 7 days (#1547)
 
 
 def _names_ok(name: object, anchor: object) -> bool:
@@ -223,28 +227,43 @@ def _until_ok(doc: dict[str, Any], iat: int, exp: int) -> bool:
     return _int(until) and (until == 0 or iat < until <= exp)
 
 
+def _times_ok(iat: object, exp: object, at: float) -> bool:
+    """``iat`` not ahead (a minute's leeway), ``exp`` still ahead and at most 20 minutes
+    after ``iat``, both integers."""
+    return (_int(iat) and _int(exp) and iat <= at + RECORD_LEEWAY_SEC  # type: ignore[operator]
+            and exp > at and iat < exp <= iat + RECORD_SPAN_MAX_SEC)  # type: ignore[operator]
+
+
+def _grace_ok(doc: dict[str, Any]) -> bool:
+    """``answer_grace`` (#1547): absent (a login service before 0.134.0) or an integer
+    from 0 to ``GRACE_MAX_SEC``. Accepted from 0.133.0 and not used yet."""
+    if "answer_grace" not in doc:
+        return True
+    grace = doc["answer_grace"]
+    return _int(grace) and 0 <= grace <= GRACE_MAX_SEC
+
+
 def decode_record(data: bytes, now: float | None = None) -> OwnRecord | None:
     """The login's own record (``callout.PersonRecord``): name, anchor (its
     subject form), ``exp``, the credential's end, and ``answer_until``, the
     end of its answer right (RT-6.43 step 2, #628). Strict: exactly the five
-    fields, or those and ``answer_until``, ``v`` the integer 1, ``iat`` not
-    ahead (a minute's leeway), ``exp`` still ahead and at most 20 minutes
-    after ``iat``, ``answer_until`` 0 or within ``iat`` and ``exp``;
-    anything else is None and dropped."""
+    fields, or those and ``answer_until`` or ``answer_grace``, ``v`` the integer 1,
+    ``iat`` not ahead (a minute's leeway), ``exp`` still ahead and at most 20 minutes
+    after ``iat``, ``answer_until`` 0 or within ``iat`` and ``exp``, ``answer_grace``
+    an integer from 0 to 7 days (#1547, ignored); anything else is None and dropped."""
     if len(data) > RECORD_MAX:
         return None
     try:
         doc = json.loads(data)
     except ValueError:
         return None
-    if not isinstance(doc, dict) or set(doc) - {"answer_until"} != _RECORD_KEYS:
+    if not isinstance(doc, dict) or set(doc) - _RECORD_OPTIONAL != _RECORD_KEYS:
         return None
     v, name, anchor = doc["v"], doc["name"], doc["anchor"]
     iat, exp, until = doc["iat"], doc["exp"], doc.get("answer_until")
     at = time.time() if now is None else now
-    if not (_int(v) and v == 1 and _int(iat) and _int(exp) and _names_ok(name, anchor)
-            and iat <= at + RECORD_LEEWAY_SEC and exp > at
-            and iat < exp <= iat + RECORD_SPAN_MAX_SEC and _until_ok(doc, iat, exp)):
+    if not (_int(v) and v == 1 and _names_ok(name, anchor) and _times_ok(iat, exp, at)
+            and _until_ok(doc, iat, exp) and _grace_ok(doc)):
         return None
     return OwnRecord(name, anchor, exp, until, iat)
 
@@ -603,7 +622,7 @@ class View:
 
     async def trust_send(self, req: trustsend.Request, access: str = "") -> str:
         """Hand a signed object to this login's reader (`PersonReader.trust_send`) or, for a person
-        outside the operators group, send it over one connection of its own (`SendOnly.send`, with the
+        outside the operators group, send it over the send-only connection (`SendOnly.send`, with the
         login's access token): `sent`, `refused` or `unavailable`; `unavailable` without either."""
         if self.reader is not None and not getattr(self.reader, "member", False):
             return await self.reader.trust_send(req)
@@ -654,7 +673,7 @@ class View:
             # to show only; the id stands beside it, and is what is signed
             name_of=lambda a: self.fleet.alias_of(a) or self.fleet.shown_name(a),
             offers=lambda a: prompt_answer.offers(self.fleet, token, a)),
-            "state": self.bus()["state"]}
+            "state": self.bus()["state"], "reads": reading.reads(self.reader)}
 
     def goals(self, by: str, scope: str) -> dict[str, Any]:
         """`/v1/goals` (#326, RT-6.43 step 13): the goal records of the homes this login may
@@ -677,7 +696,7 @@ class View:
         return goals.answer(self.goal_book, visible=set(self.fleet.channels()),
                             scope_homes=scope_homes, by=by, scope=scope, anchor=anchor,
                             owners=owners, name=self.fleet.shown_name, alias=self.fleet.alias_of,
-                            now=self.fleet.server_now, reading=self.bus()["state"])
+                            now=self.fleet.server_now, reading=reading.unread_state(self.reader, self.bus()["state"]))
 
     def bus(self) -> dict[str, Any]:
         """What the browser sees of this session's reading (``/v1/me``)."""
@@ -696,6 +715,7 @@ class Conn(Protocol):
     async def subscribe(self, subject: str, *args: Any, **kwargs: Any) -> Any: ...
     async def publish(self, subject: str, payload: bytes = b"", *args: Any, **kwargs: Any) -> None: ...
     async def flush(self, *args: Any, **kwargs: Any) -> None: ...
+    async def drain(self) -> None: ...
     async def close(self) -> None: ...
 
     @property
@@ -834,39 +854,122 @@ class SendOnly(_Publisher):
     """The console's send for a person outside the operators group (RT-6.52 step 10a, ADR-024
     amendment of 2026-12-13): the login service gives them a credential that publishes exactly their
     own trust subject in the homes of their agents and subscribes to nothing, so this key has no record and no
-    inbox (a member's reading is a ``PersonReader`` of its own beside it, ADR-035). One key per console session; each send is its own connection: connect with the login's
-    access token, publish, flush, close. A core publish has no ack, so as for ``PersonReader.trust_send``
-    NATS's refusal is told by the -ERR it reports before the flush returns."""
+    inbox (a member's reading is a ``PersonReader`` of its own beside it, ADR-035). One key and at most one
+    connection per console session, never another's. The connection is kept for the homes of one signature
+    (#1603, ADR-024's amendment): one credential for all of them, closed SEND_IDLE_SEC after the last send,
+    never used SEND_CONN_MAX_SEC after its connect, and at once by ``wipe``. A core publish has no ack, so as
+    for ``PersonReader.trust_send`` NATS's refusal is told by the -ERR it reports before the flush returns."""
+
+    def __init__(self, settings: config.Settings) -> None:
+        super().__init__(settings)
+        self._nc: Conn | None = None
+        self._until = 0.0                # monotonic: no publish on `_nc` from then on
+        self._reopened = False           # a refusal has already bought `_nc` or its successor a new connect
+        self._timer: asyncio.TimerHandle | None = None
+        self._closing: set[asyncio.Task[None]] = set()
 
     def wipe(self) -> None:
-        if self._key is not None:
+        if self._key is not None:    # first: the erasing never depends on the close
             self._key.wipe()
             self._key = None
+        self._drop()
 
     async def send(self, access: str, req: trustsend.Request, anchor: str) -> str:
         """``sent``; ``refused`` when the bus refused the connect (no right any more: no agent of theirs, a
         stale login, the stream off, the per-person bucket) or the publish; ``unavailable`` when no
-        connection came, a publish or flush failed, or a refusal cannot be told apart."""
+        connection came, a publish or flush failed, or a refusal cannot be told apart.
+
+        A kept connection that fails or is refused is replaced once and the envelope goes out again (the
+        host takes a record once): refused, because a home may have joined since its connect; that only
+        once until the connection closes, so homes without a right do not each take a credential."""
         if self._key is None:
             return "unavailable"
         subject = trustsend.subject(self.settings.trust_subject, req, anchor)
+        async with self._answering:
+            self._disarm()
+            try:
+                return await self._send_on(access, subject, req.envelope)
+            finally:
+                self._arm()
+
+    async def _send_on(self, access: str, subject: str, envelope: bytes) -> str:
+        said, nc = "", self._usable()
+        if nc is not None:
+            said = await self._publish(nc, subject, lambda: envelope, "trust send", "the object")
+            final = ("sent", "refused") if self._reopened else ("sent",)
+            if said in final:
+                return said
+        return await self._send_anew(access, subject, envelope, refused=said == "refused")
+
+    async def _send_anew(self, access: str, subject: str, envelope: bytes, *, refused: bool) -> str:
+        """Publish on a new connection; `refused`: the kept one refused this publish."""
+        self._reopened = refused
+        if not refused:
+            self._drop()             # a refusing connection stays until a new one stands
+        failed = await self._open(access)
+        if failed or self._nc is None:
+            return failed or "unavailable"
+        said = await self._publish(self._nc, subject, lambda: envelope, "trust send", "the object")
+        if said == "unavailable":
+            self._drop()             # what NATS may still say of it is never read as the next one's
+        return said
+
+    def _usable(self) -> Conn | None:
+        """The kept connection, unless it is gone or past its age."""
+        nc = self._nc
+        if nc is None or nc.is_closed:
+            return None
+        return nc if time.monotonic() < self._until else None
+
+    async def _open(self, access: str) -> str:
+        """A new connection in `_nc`, the one before closed; else why not (`refused`, `unavailable`)."""
 
         async def lost() -> None:
             return None
 
-        async with self._answering:
-            try:
-                nc = await self.dial(access, lost)
-            except Exception as exc:  # noqa: BLE001 - told apart below
-                log.warning("console: trust send: no connection (%s)", connect_reason(exc))
-                return "refused" if "authorization" in str(exc).lower() else "unavailable"
-            try:
-                return await self._publish(nc, subject, lambda: req.envelope, "trust send", "the object")
-            finally:
-                try:
-                    await asyncio.wait_for(asyncio.shield(nc.close()), 2)
-                except BaseException:  # noqa: BLE001 - closing is best effort
-                    pass
+        until = time.monotonic() + SEND_CONN_MAX_SEC    # from before the connect: the credential is younger
+        try:
+            nc = await self.dial(access, lost)
+        except Exception as exc:  # noqa: BLE001 - told apart below
+            log.warning("console: trust send: no connection (%s)", connect_reason(exc))
+            return "refused" if "authorization" in str(exc).lower() else "unavailable"
+        self._drop()
+        self._nc, self._until = nc, until
+        if self._key is None:        # wiped while it connected
+            self._drop()
+            return "unavailable"
+        return ""
+
+    def _arm(self) -> None:
+        if self._nc is not None:
+            left = min(SEND_IDLE_SEC, self._until - time.monotonic())
+            self._timer = asyncio.get_running_loop().call_later(max(0.0, left), self._drop)
+
+    def _disarm(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+
+    def _drop(self) -> None:
+        """Close the kept connection now, without waiting for it. Outside the loop nothing can be
+        awaited: it stays for the armed timer, which closes it once the loop runs again."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._disarm()
+        nc, self._nc = self._nc, None
+        if nc is not None:
+            task = loop.create_task(self._close(nc))
+            self._closing.add(task)
+            task.add_done_callback(self._closing.discard)
+
+    @staticmethod
+    async def _close(nc: Conn) -> None:
+        try:
+            await asyncio.wait_for(asyncio.shield(nc.close()), 2)
+        except BaseException:  # noqa: BLE001 - closing is best effort
+            pass
 
 
 class PersonReader(_Publisher):
@@ -927,6 +1030,7 @@ class PersonReader(_Publisher):
         self._prompts_logged = False
         self._notices = Dedupe()
         self._started = time.time()
+        self.failing = reading.Failing()
 
     # --- the seam: one connection with this login's key -------------------------
 
@@ -1018,6 +1122,7 @@ class PersonReader(_Publisher):
                 raise
             except Exception as exc:  # noqa: BLE001
                 access = None
+                self.failing.failed()
                 if "authorization" in str(exc).lower():
                     # NATS says the same for a refusal (no operator, no
                     # anchor, too many logins) and for a login service that
@@ -1048,6 +1153,7 @@ class PersonReader(_Publisher):
             except Exception as exc:  # noqa: BLE001
                 log.warning("console: login %.10s…: subscribe failed (%s)",
                             self.login, connect_reason(exc))
+                self.failing.failed()
                 self._nc = old
                 await nc.close()
                 await asyncio.sleep(backoff)
@@ -1055,6 +1161,7 @@ class PersonReader(_Publisher):
                 continue
             await early.retire(old, self._answering)
             backoff = 1.0
+            self.failing.passed()
             self.connects += 1
             self.view.count("bus_connect")
             if self._record.is_set():
@@ -1146,6 +1253,7 @@ class PersonReader(_Publisher):
         except Exception as exc:  # noqa: BLE001 - the realm or the network, passing
             self.view.count("credential_renewal_failure")
             self.state = "waiting: the renewal is failing"
+            self.failing.failed()
             log.warning("console: login %.10s…: renewal failed (%s); retrying in %.0f s",
                         self.login, type(exc).__name__, backoff)
             await asyncio.sleep(backoff)

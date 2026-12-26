@@ -69,7 +69,8 @@
 .prompts__hidden { color: var(--danger); }
 .asks__item--focus .prompts__far { color: var(--ink); }   /* on that row's ground the other is too pale */
 .prompts__refused { color: var(--danger); }
-.prompts__buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+/* min-height: "Sending…" holds the buttons' place, so the rows below do not move (#1598) */
+.prompts__buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 37px; }
 .prompts__note { font-size: 12px; color: var(--muted); }
 .prompts__buttons button {
   min-width: 112px;
