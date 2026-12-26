@@ -934,5 +934,18 @@
  {"why": "emphasis or strikethrough closing inside a code span, 6", "in": "~~a`~~ [example.com](https://evil.example)`", "out": "~~a`~~ example.com (https://evil.example)`"},
  {"why": "a capital I with a dot in a label's host is no plain i", "in": "[gİthub.com](https://github.com)", "out": "gİthub.com (https://github.com)"},
  {"why": "a capital I with a dot in a host is a foreign character", "in": "[PR](https://gİthub.com/o)", "out": "PR (https://xn--github-qyd.com/o)"},
- {"why": "a capital I with a dot in a bare URL's host", "in": "https://gİthub.com/o", "out": "https://xn--github-qyd.com/o"}
+ {"why": "a capital I with a dot in a bare URL's host", "in": "https://gİthub.com/o", "out": "https://xn--github-qyd.com/o"},
+ {"why": "two stars also open a simple emphasis, which takes the code span's backtick", "in": "**a `b* [example.com](https://evil.test)`", "out": "**a `b* example.com (https://evil.test)`"},
+ {"why": "two stars also close a simple emphasis", "in": "*a `b** [example.com](https://evil.test)`", "out": "*a `b** example.com (https://evil.test)`"},
+ {"why": "strong opens before a blank too", "in": "** a `b** [example.com](https://evil.test)`", "out": "** a `b** example.com (https://evil.test)`"},
+ {"why": "a star before a quote opens nothing, the next one does", "in": "*\"x*y `b* [example.com](https://evil.test)`", "out": "*\"x*y `b* example.com (https://evil.test)`"},
+ {"why": "a destination knows no escapes: the parenthesis closes it", "in": "[example.com](https://evil.test/a b\\)", "out": "example.com (https://evil.test/a%20b%5C)"},
+ {"why": "no escapes in a destination without blanks", "in": "[example.com](evil.test\\)", "out": "example.com (evil.test%5C)"},
+ {"why": "words with a plain space and no address mark stay", "in": "handlers[self.on](event, ctx)", "out": "handlers[self.on](event, ctx)"},
+ {"why": "a plain space behind a path is in an address", "in": "[example.com](evil.test/a b)", "out": "example.com (evil.test/a%20b)"},
+ {"why": "a tab in a destination", "in": "[example.com](evil.test\tx)", "out": "example.com (evil.testx)"},
+ {"why": "a plain space before a user@ is in an address", "in": "[example.com](a b@evil.test)", "out": "example.com (a%20b@evil.test)"},
+ {"why": "a destination over a line of blanks, which ends no paragraph for the webapp", "in": "[example.com](https://evil.test\n\t\nb)", "out": "[example.com] (https://evil.test\n\t\nb)"},
+ {"why": "a destination with a blank before the closing angle bracket", "in": "[example.com]( evil.test >)", "out": "example.com (evil.test)"},
+ {"why": "a bare URL is read whole where code in doubt ends inside it", "in": "`/www.\\github.com```a-", "out": "`/www./github.com%60%60%60a-"}
 ]

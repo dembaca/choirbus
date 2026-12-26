@@ -14,8 +14,8 @@ Code is:
   from four spaces on, inside a list item;
 - a code span within one line, with no link, `<…>`, address and no leftover or escaped
   backtick earlier in the same paragraph, none right behind what may start a URL, no `|`
-  in it where the line may be a table's row, and no emphasis or strikethrough that opens
-  before it and closes inside it.
+  in it where the line may be a table's row, and ending before the closer of any emphasis
+  or strikethrough open where it starts, paired as the webapp pairs them.
 A fence is in doubt where the parsers may see another block start: a tilde in its info, a
 quote or a list that may hold it, a table, an HTML block or a long definition above it. A
 line that closes a fence for one parser only ends the code before it. After either, no later
@@ -26,6 +26,7 @@ not code here.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left, bisect_right
 from html.entities import html5
 
 _LINE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)?")
@@ -92,24 +93,118 @@ def _html(flat: str) -> bool:
     return m is not None and m[1] not in _INLINE
 
 
-# What may stand around words to emphasise or strike them: the webapp pairs it before it
-# reads code, so a pair may close over a backtick.
+# Emphasis and strikethrough as the webapp pairs them, which it does before it reads code: at
+# each opener, the first closer under the same conditions, inside whatever is open already.
+# (`marked`'s rules `strong`, `em` and `del`; a `_` opens only at the start of a word.)
 _DELIMITERS = frozenset("*_~")
+_WS = r"\s\ufeff"  # what the webapp takes as a blank
+_PUNCT = r"!\"#$%&'()*+,\-./:;<=>?@\[^_{|}~"
+_AFTER_UNDERSCORE = rf"(?!_|[^{_WS}{_PUNCT}])"
+# a closer by kind: its length, what it is with what stands before it, and what may follow
+_CLOSERS = {
+    "**": (2, r"\*\*", r"(?!\*)"),
+    "__": (2, r"__", r"(?!_)"),
+    "~~": (2, rf"(?<![{_WS}])~~", ""),
+    "_solid": (1, rf"(?<![{_WS}_])_", _AFTER_UNDERSCORE),
+    "_any": (1, rf"(?<![{_WS}])_", _AFTER_UNDERSCORE),
+    "*solid": (1, rf"(?<![{_WS}*])\*", r"(?!\*)"),
+    "*any": (1, rf"(?<![{_WS}])\*", r"(?!\*)"),
+}
+_BEFORE = {kind: re.compile(before) for kind, (_, before, _) in _CLOSERS.items()}
+_EMPTY_LINE = re.compile(r"(?:\A|[\r\n])(?=\r?\n|\r)")
+# what an opener of one `*` or `_` may stand before, per rule: the rule's closer kind and the
+# characters that rule refuses there
+_EM = {"*": (("*solid", '"<'), ("*any", '*"<')), "_": (("_solid", ""), ("_any", "_"))}
+_SINGLE_REFUSES = {"*": '*"<', "_": "_"}
 
 
-def _delimiter(line: str, i: int) -> tuple[int, tuple[str, ...], bool, bool]:
-    """The run of `*`, `_` or `~` at i: its end, what it counts as (one or two of the mark),
-    and whether it may open and close. `_` does neither inside a word; a single `~` is text."""
-    mark = line[i]
-    end = i + 1
-    while end < len(line) and line[end] == mark:
-        end += 1
-    before, after = line[i - 1] if i else " ", line[end] if end < len(line) else " "
-    sizes = (2,) if mark == "~" else (1, 2) if end - i > 2 else (end - i,)
-    keys = tuple(mark * n for n in sizes if end - i >= n)
-    opens = not (after.isspace() or mark == "_" and before.isalnum())
-    closes = not (before.isspace() or mark == "_" and after.isalnum())
-    return end, keys, opens, closes
+def _blank(char: str) -> bool:
+    return not char or char.isspace() or char == "\ufeff"
+
+
+class _Emphasis:
+    """What is open at the position the scan of a text has reached: a code span must end
+    before the closer of the innermost one."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.open: list[tuple[int, int]] = []  # the closers, as (start, end), innermost last
+        self.skip = 0  # an opener or closer goes on up to here
+        self.token = 0  # where the last token ended
+        self.found: dict[str, list[int]] = {}
+        self.empty: list[int] | None = None
+
+    def clear(self) -> None:
+        self.open.clear()
+
+    def reach(self, i: int) -> None:
+        """Leave what has closed before i."""
+        while self.open and i >= self.open[-1][0]:
+            self.skip = self.token = self.open.pop()[1]
+
+    def holds(self, end: int) -> bool:
+        """A span that ends at `end` is inside all that is open."""
+        return not self.open or end <= self.open[-1][0]
+
+    def at(self, i: int) -> None:
+        """The mark at i, outside code: note what it opens."""
+        self.reach(i)
+        if i < self.skip or not (found := self._opened(i)):
+            return
+        closer, size = found
+        self.open.append(closer)
+        self.skip = self.token = i + size
+
+    def _bound(self, i: int) -> int:
+        """Where what may close at i ends: the innermost closer, else the paragraph."""
+        if self.open:
+            return self.open[-1][0]
+        if self.empty is None:
+            self.empty = [m.end() for m in _EMPTY_LINE.finditer(self.text)]
+        k = bisect_right(self.empty, i)
+        return self.empty[k] if k < len(self.empty) else len(self.text)
+
+    def _first(self, kind: str, i: int) -> tuple[int, int] | None:
+        """The first closer of `kind` behind an opener at i and its first character. At the
+        bound nothing follows, so what may follow is not asked there."""
+        size, before, after = _CLOSERS[kind]
+        if kind not in self.found:
+            self.found[kind] = [m.start() for m in re.finditer(f"(?={before}{after})", self.text)]
+        positions, low, last = self.found[kind], i + 3, self._bound(i) - size
+        k = bisect_left(positions, low)
+        if k < len(positions) and positions[k] <= last:
+            return positions[k], positions[k] + size
+        return (last, last + size) if last >= low and _BEFORE[kind].match(self.text, last) else None
+
+    def _opened(self, i: int) -> tuple[tuple[int, int], int] | None:
+        """The closer of what opens at i and the length of the opener."""
+        mark = self.text[i]
+        if mark == "_" and i != self.token and i and (self.text[i - 1].isascii() and (
+                self.text[i - 1].isalnum() or self.text[i - 1] == "_")):
+            return None
+        double = self.text.startswith(mark * 2, i)
+        if mark == "~":
+            strikes = double and not _blank(self.text[i + 2:i + 3])
+            closer = self._first("~~", i) if strikes else None
+            return (closer, 2) if closer else None
+        if double and (closer := self._first(mark * 2, i)):
+            return closer, 2
+        closer = self._emphasised(i, mark)
+        return (closer, 1) if closer else None
+
+    def _emphasised(self, i: int, mark: str) -> tuple[int, int] | None:
+        """The closer of an emphasis with one mark at i."""
+        first = self.text[i + 1:i + 2]
+        if _blank(first):
+            return None
+        end = i + 3
+        if first not in _SINGLE_REFUSES[mark] and self.text.startswith(mark, i + 2) and (
+                end <= (bound := self._bound(i))) and (end == bound or self.text[end:end + 1] != mark):
+            return i + 2, end
+        for kind, refused in _EM[mark]:
+            if first not in refused and (closer := self._first(kind, i)):
+                return closer
+        return None
 
 
 def _escapes(text: str, i: int) -> bool:
@@ -128,7 +223,7 @@ class _Scan:
         self.no_fence = False  # a fence line was in doubt: no later one is trusted
         self.in_item = False  # a list item holds a fence: no indented one until the item ends
         self.tainted = False  # the paragraph holds what may take a backtick
-        self.open: set[str] = set()  # the emphasis and strikethrough the paragraph has open
+        self.emphasis = _Emphasis(text)
         # what may hold a later fence for the webapp: a quote; a list, by its markers' indent
         self.quoted = False
         self.marker = -1
@@ -149,8 +244,6 @@ class _Scan:
         if not line.strip(" \t"):
             # the webapp goes on with a paragraph over a line of blanks
             self.tainted = self.raw or self.tainted and bool(line)
-            if not line:
-                self.open.clear()
             return i + 1
         if line[0] not in " \t":
             self.in_item = False
@@ -204,7 +297,7 @@ class _Scan:
         end = self.starts[last] + len(self.lines[last])
         self.out.append((self.starts[first], end))
         self.tainted = False
-        self.open.clear()
+        self.emphasis.clear()
         return last + 1
 
     def _top(self, i: int, run: str) -> int | None:
@@ -286,11 +379,14 @@ class _Scan:
                 self.tainted = self.tainted or line[j + 1] == "`" or bool(_TAKES.match(line, j + 1))
                 url = url or line[j + 1] in ":/"
                 j += 2
+                self.emphasis.token = self.starts[i] + j
             elif line[j] == "`":
                 self.tainted = self.tainted or url
                 j, url = self._span(i, j), False
-            elif line[j] in _DELIMITERS:
-                j = self._emphasis(line, j)
+            elif line[j] in _DELIMITERS and not self.tainted:
+                self.emphasis.at(self.starts[i] + j)
+                url = url or line[j] in ":/"
+                j += 1
             else:
                 self.tainted = self.tainted or bool(_TAKES.match(line, j))
                 url = line[j] not in " \t" and (url or line[j] in ":/")
@@ -301,33 +397,13 @@ class _Scan:
         start, line = self.starts[i], self.lines[i]
         n = len(line) - j - len(line[j:].lstrip("`"))
         close = None if self.tainted else re.compile(rf"(?<!`)`{{{n}}}(?!`)").search(line, j + n)
-        if not close or self._celled(i, line[j:close.end()]) or self._swallowed(line, j + n, close.start()):
+        self.emphasis.reach(start + j)
+        if not close or self._celled(i, line[j:close.end()]) or not self.emphasis.holds(start + close.end()):
             self.tainted = True
             return j + n
         self.out.append((start + j, start + close.end()))
+        self.emphasis.token = start + close.end()
         return close.end()
-
-    def _emphasis(self, line: str, j: int) -> int:
-        """Note what the run at j outside code opens or closes; where it ends."""
-        end, keys, opens, closes = _delimiter(line, j)
-        for key in keys:
-            if closes and key in self.open:
-                self.open.discard(key)
-            elif opens:
-                self.open.add(key)
-        return end
-
-    def _swallowed(self, line: str, j: int, shut: int) -> bool:
-        """What the paragraph has open closes between j and shut, inside what would be a code
-        span: it takes the span's opening backtick."""
-        while self.open and j < shut:
-            if line[j] in _DELIMITERS:
-                j, keys, _, closes = _delimiter(line, j)
-                if closes and self.open.intersection(keys):
-                    return True
-            else:
-                j += 1
-        return False
 
     def _celled(self, i: int, span: str) -> bool:
         """A table's row, which the webapp splits at each `|`, may hold the span."""

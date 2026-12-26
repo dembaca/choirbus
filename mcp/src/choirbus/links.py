@@ -351,8 +351,10 @@ _OPENING_MARKS = re.compile(r"(?:[ \t]*(?:>|[-+*]|[0-9]{1,9}[.)]))*[ \t]*")
 _HEADING = re.compile(r"#{1,6}[ \t]")
 # an escape (skipped), a parenthesis or a blank
 _PAREN = re.compile(r"\\[!-/:-@\[-`{-~]|[() \t\n\v\f\r]")
-# the parentheses of a destination with blanks, and what ends its paragraph
-_SPACED_PAREN = re.compile(r"\\[!-/:-@\[-`{-~]|[()]|\n(?:[ \t]*+>)*+[ \t\r]*+(?=\n)")
+# the parentheses of a destination as the webapp pairs them, which knows no escapes there, and
+# what ends its paragraph: an empty line, in a quote too (the webapp reads on over a line of
+# blanks)
+_SPACED_PAREN = re.compile(r"[()]|\n(?:(?:[ \t]*+>)++[ \t\r]*+|\r?+)(?=\n)")
 # what may stand between a usage's `]` and its `[ref]`: blanks of any kind, quote marks
 _GAP = re.compile(r"(?:\n(?:[ \t]*+>)++|[\s\ufeff])++")
 _ASCII_WHITE = re.compile(r"(?:[ \t\v\f\r]|\n(?:[ \t]*+>)*+)*+")
@@ -553,6 +555,8 @@ class _Links:
         self._closers = _closer_positions(text)
         self._parens = _paragraph_parens(text)
         self._blanks = [m.start() for m in found(r"\s", text)]
+        self._past = [m.start() for m in found(r"[:/\\?#]", text)]
+        self._ats = [m.start() for m in found("@", text)]
         self._spaced: set[int] = set()  # the `]`+1 whose destination has blanks
         self._blank_lines = [m.start() for m in found(r"\n[ \t\r]*+(?=\n)", text)]
         self._angle = [m.start() for m in found(r"[<>\n]", text)]
@@ -633,7 +637,8 @@ class _Links:
         return found
 
     def _spaced_dest(self, p: int) -> tuple[int, int, int, str | None] | None:
-        """A destination with blanks in it: all up to the `)` that pairs with the `(` at p."""
+        """A destination the other readings miss, as the webapp reads it: all up to the `)`
+        that pairs with the `(` at p, escaped or not, blanks in it."""
         shut = self._parens.get(p)
         if shut is None:
             return None
@@ -641,10 +646,19 @@ class _Links:
         a, b = _WHITE.match(text, p + 1).end(), shut  # type: ignore[union-attr]
         while b > a and text[b - 1].isspace():
             b -= 1
-        if self._next(self._blanks, a) >= b:
-            return None
         a += text.startswith("<", a)
-        return shut + 1, a, b - text.endswith(">", a, b), None
+        b -= text.endswith(">", a, b)
+        while b > a and text[b - 1].isspace():
+            b -= 1
+        return (shut + 1, a, b, None) if self._counts(a, b) else None
+
+    def _counts(self, a: int, b: int) -> bool:
+        """The destination from a to b is one a browser may go to: with no `:/\\?#` before a
+        plain space in it, and no `user@`, the space is in the host's name."""
+        blank = self._next(self._blanks, a)
+        if blank >= b or self.text[blank] != " " or self._next(self._ats, a) < b:
+            return True
+        return self._next(self._past, a) < blank
 
     def _title_end(self, k: int) -> int:
         """Where a title at k ends as Mattermost reads it (it may hold escaped closers
@@ -806,6 +820,20 @@ def _judged(message: str, one: Callable[[Any], str], link: _Link) -> tuple[str, 
     return out, link.end()
 
 
+def _bare_urls(message: str, one: Callable[[Any], str], a: int, stop: int, code: int) -> tuple[str, int]:
+    """The text from a to stop, code only in doubt, with `one` of its bare URLs, and where it
+    ends: a URL that starts before stop is read whole, up to the code at `code`."""
+    out, pos = [], a
+    for m in _URL.finditer(message, a, stop):
+        # cut at stop: the URL is read on (the search itself stays within, so it stays linear)
+        url = m if m.end() < stop else _URL.match(message, m.start(), code)
+        assert url  # it matched up to stop already
+        out += [message[pos:url.start()], one(url)]
+        pos = url.end()
+    end = max(pos, stop)
+    return "".join(out) + message[pos:end], end
+
+
 def _token(message: str, one: Callable[[Any], str], link: _Link | None, found: re.Match[str] | None,
            code: tuple[int, int], pos: int) -> tuple[str, int]:
     """What stands from pos on up to the next token, that token judged, and where it ends."""
@@ -818,8 +846,8 @@ def _token(message: str, one: Callable[[Any], str], link: _Link | None, found: r
         piece, stop = _judged(message, one, link)
         return (_URL.sub(one, before) if loose else before) + piece, stop
     if found and loose:
-        stop = min(found.end(), start)
-        return message[pos:found.start()] + _URL.sub(one, message[found.start():stop]), stop
+        read, stop = _bare_urls(message, one, found.start(), min(found.end(), start), start)
+        return message[pos:found.start()] + read, stop
     if found:
         return message[pos:found.start()] + one(found), found.end()
     return message[pos:end], end

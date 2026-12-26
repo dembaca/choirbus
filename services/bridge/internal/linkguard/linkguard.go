@@ -138,8 +138,8 @@ type cursor struct {
 	fences []int
 	// around pairs each `(` with its `)` in the paragraph, blanks or not; gaps are the
 	// blanks, in order
-	around map[int]int
-	gaps   []int
+	around          map[int]int
+	gaps, past, ats []int
 	// badges are the `[` of the images that need no check against their own address
 	badges, later map[int]bool
 }
@@ -187,6 +187,7 @@ func (c *cursor) bracketed() {
 	c.closers, c.blankLines = closers(c.r), blankLines(c.r)
 	c.fences = fences(c.r)
 	c.around, c.gaps = paragraphParens(c.r), spaces(c.r)
+	c.past, c.ats = positions(c.r, ":/\\?#"), positions(c.r, "@")
 	c.escapes()
 	c.pairs = pairs(c.r)
 	c.badges, c.later = badges(c.r)
@@ -265,32 +266,50 @@ func parens(r []rune) map[int]int {
 	return out
 }
 
-// paragraphParens gives each `(` the `)` that pairs with it in its paragraph, blanks or not.
+// paragraphParens gives each `(` the `)` that pairs with it in its paragraph, blanks or not, as
+// the webapp does, which knows no escapes there.
 func paragraphParens(r []rune) map[int]int {
 	out := map[int]int{}
 	var open []int
 	for i := 0; i < len(r); i++ {
 		switch {
-		case escaped(r, i):
-			i++
 		case r[i] == '(':
 			open = append(open, i)
 		case r[i] == ')' && len(open) > 0:
 			out[open[len(open)-1]] = i
 			open = open[:len(open)-1]
-		case r[i] == '\n' && blankQuoteAfter(r, i+1):
+		case r[i] == '\n' && emptyQuoteAfter(r, i+1):
 			open = open[:0]
 		}
 	}
 	return out
 }
 
-// blankQuoteAfter: the line that starts at i is blank, quote marks aside, and ends with a newline.
-func blankQuoteAfter(r []rune, i int) bool {
-	for i < len(r) && (r[i] == ' ' || r[i] == '\t' || r[i] == '>') {
+// emptyQuoteAfter: the line that starts at i is empty, or blank behind quote marks, and ends
+// with a newline. The webapp reads on over a line of blanks.
+func emptyQuoteAfter(r []rune, i int) bool {
+	quoted := false
+	for ; i < len(r) && (r[i] == ' ' || r[i] == '\t' || r[i] == '>'); i++ {
+		quoted = quoted || r[i] == '>'
+	}
+	if quoted {
+		return blankAfter(r, i)
+	}
+	if i < len(r) && r[i] == '\r' {
 		i++
 	}
-	return blankAfter(r, i)
+	return i < len(r) && r[i] == '\n' && r[i-1] != ' ' && r[i-1] != '\t'
+}
+
+// positions are where one of the characters stands.
+func positions(r []rune, chars string) []int {
+	var out []int
+	for i, c := range r {
+		if strings.ContainsRune(chars, c) {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 // spaces are where the blanks stand.
@@ -772,8 +791,8 @@ func (c *cursor) readDest(p int) dest {
 	return dest{end: end, from: from, to: to, ok: ok}
 }
 
-// spacedDest reads a destination with blanks in it: all up to the `)` that pairs with the
-// `(` at p.
+// spacedDest reads a destination the other readings miss, as the webapp does: all up to the
+// `)` that pairs with the `(` at p, escaped or not, blanks in it.
 func (c *cursor) spacedDest(p int) dest {
 	shut, ok := c.around[p]
 	if !ok {
@@ -784,16 +803,29 @@ func (c *cursor) spacedDest(p int) dest {
 	for b > a && isSpace(r[b-1]) {
 		b--
 	}
-	if c.following(c.gaps, a) >= b {
-		return dest{}
-	}
-	if r[a] == '<' {
+	if a < b && r[a] == '<' {
 		a++
 	}
 	if b > a && r[b-1] == '>' {
 		b--
 	}
+	for b > a && isSpace(r[b-1]) {
+		b--
+	}
+	if !c.counts(a, b) {
+		return dest{}
+	}
 	return dest{end: shut + 1, from: a, to: b, ok: true, spaced: true}
+}
+
+// counts: the destination from a to b is one a browser may go to: with no `:/\?#` before a
+// plain space in it, and no `user@`, the space is in the host's name.
+func (c *cursor) counts(a, b int) bool {
+	blank := c.following(c.gaps, a)
+	if blank >= b || c.r[blank] != ' ' || c.following(c.ats, a) < b {
+		return true
+	}
+	return c.following(c.past, a) < blank
 }
 
 // angled: a destination written in angle brackets.
