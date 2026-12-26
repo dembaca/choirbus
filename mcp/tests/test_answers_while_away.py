@@ -241,7 +241,7 @@ async def test_a_held_requests_old_ask_is_asked_anew_whatever_the_backlog_holds(
         asked.append(held.post)
         return ""
 
-    monkeypatch.setattr(foreigngate, "owner", lambda client: ("dembaca", "dembaca"))
+    monkeypatch.setattr(foreigngate.foreignask, "owner", lambda client: ("dembaca", "dembaca"))
     monkeypatch.setattr(foreignhold, "clear_ask", lambda key, ask, **kw: cleared.append(ask) or True)
     monkeypatch.setattr(foreigngate, "close_ask", close_ask)
     monkeypatch.setattr(foreigngate.foreignsweep, "ask", ask)
