@@ -100,6 +100,11 @@ OPEN_SYNC_SEC = 10
 # At most one reconnect per flush timeout within this interval: a server that answers
 # every agent slowly must not make every agent reconnect at once.
 FLUSH_RECONNECT_SEC = 30.0
+# stop(): how long a send in flight may end on its own before the tasks are cancelled, and how long the flush after
+# the bye waits when it did; the exit gives the bus 2.0 s (NATS_BYE_SEC in server.py) after STATS and the BYE post,
+# which may take 1.4 s of it (RT-6.37)
+STOP_SEND_WAIT_SEC = 0.3
+STOP_BYE_FLUSH_SEC = 0.5
 RENEW_SINCE_MAX_SEC = 7 * 86400.0  # how long a claim may keep its place by renewals: one rotation a week (RT-6.38 step 1)
 RENEW_MIN_AGE_SEC = 22 * 3600.0  # an honest renewal is older than this (23 h less a slack): a younger one is plain
 MAX_AGE_SEC = 86400.0  # the PRESENCE stream's max_age: older claims and presence are gone
@@ -3164,6 +3169,7 @@ class NatsBus:
             self._member_task.cancel()
             self._tasks.append(self._member_task)
             self._member_task = None
+        send_ended = await self._let_the_send_end()
         for t in self._tasks:
             t.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
@@ -3182,7 +3188,11 @@ class NatsBus:
                     log.info("nats bus: stop: the empty ask state record: %s", type(exc).__name__)
             try:
                 await nc.publish(self._presence_subject, self._presence_body("bye"))
-                await asyncio.wait_for(nc.drain(), 5)
+                # no drain: it waits for PONGs that a send cancelled in its flush leaves unanswered, 5 s and
+                # more. A send that did not end: no flush either (its PONG cannot come before the missing one),
+                # close() writes the pending bye; otherwise a bounded flush puts it on the wire
+                if send_ended:
+                    await asyncio.wait_for(nc.flush(), STOP_BYE_FLUSH_SEC)
             except Exception as exc:  # the bus is going away anyway
                 log.warning("nats bus: stop: %s", type(exc).__name__)
         if nc is not None:
@@ -3192,6 +3202,17 @@ class NatsBus:
                 pass
         self._connected = False
         self._nc = None
+
+    async def _let_the_send_end(self) -> bool:
+        """A send in flight ends on its own, if it does so in STOP_SEND_WAIT_SEC: cancelled in its flush it leaves a
+        cancelled PONG future in nats-py's queue, and the PONG's arrival ends the read loop (RT-6.37). True when it
+        ended (or none was in flight)."""
+        try:
+            await asyncio.wait_for(self._send_lock.acquire(), STOP_SEND_WAIT_SEC)
+        except TimeoutError:
+            return False
+        self._send_lock.release()
+        return True
 
     def _cancel_timers(self) -> None:
         for t in (self._renew_task, self._gap_task, self._flush_task):
@@ -3790,9 +3811,11 @@ class NatsBus:
         given up and the supervisor makes a new one, at most once per FLUSH_RECONNECT_SEC."""
         if self._nc is not nc:
             return
-        self._connected = False
         if self._stopping:
-            return  # a cancel of the bus's own stop: no new connection (review of #667 part 2)
+            # a cancel of the bus's own stop: no new connection (review of #667 part 2), and `_connected`
+            # stays as it was: stop() reads it next to decide whether the bye goes out (RT-6.37)
+            return
+        self._connected = False
         now = time.monotonic()
         wait = FLUSH_RECONNECT_SEC - (now - self._last_flush_reconnect)
         if wait <= 0:
