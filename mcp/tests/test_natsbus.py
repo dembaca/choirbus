@@ -1293,6 +1293,7 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
         users.append(
             f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: ["bus.ch.home.{n}", '
             f'"presence.crown.home.{n}", "presence.member.home.{n}", "bus.dm.*.{n}", '
+            f'"presence.ask.home.{n}", "presence.askhint.home.{n}", "presence.askstate.home.{n}", '
             f'"req.*.{n}", '
             f'"{f"presence.{n}" if w == "carol" else f"presence.{w}.{n}"}"]}}, '
             f'subscribe: {{allow: ["deliver.{n}.>"]{deny}}}}}}}')
