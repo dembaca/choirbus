@@ -533,7 +533,9 @@ class Gate:
 
     def _anew(self, r: foreignanswer.Reaction) -> None:
         """A reaction the store could not judge, taken anew in RETRY_SEC: on the agent's own ask each one, on the
-        server's ask only the newest answer, under the ask's one timer."""
+        server's ask only the newest answer, under the ask's one timer. Only the own ask's reaction holds the durable
+        people position while it waits (`_retry_waits`): since #1707 an answer to the server's ask counts only in the
+        process that sent that ask, so after a restart it releases nothing and the request is asked anew."""
         if r.own and r.again is not None:
             _retry_waits(r.again)
             self.once_in(f"{_AGAIN}{r.ask} {r.user} {r.emoji}", RETRY_SEC, r.again)
