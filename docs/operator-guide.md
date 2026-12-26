@@ -1001,8 +1001,8 @@ set, the render is the one without them.
 From 0.133.0 the chart can open the metrics pages of the login service and the bridge and put an
 exporter beside NATS ([section 8.4](arc42/08-crosscutting-concepts.md#84-metrics-of-the-central-components),
 [ADR-044](arc42/09-architecture-decisions.md#adr-044-monitoring-of-the-central-components-with-prometheus-and-grafana-then-service-health-in-the-console)).
-Everything is off by default. The chart renders no scrape object yet: point your scraper at the
-Service's port named `metrics`.
+Everything is off by default. Let the chart render the scrape objects (below), or point your
+scraper at the Service's port named `metrics`.
 
 | Page | Switch it on | Who may read it (required) | Where |
 |---|---|---|---|
@@ -1033,6 +1033,55 @@ networkPolicy:
   crashes leaves the NATS pod not Ready, and its Service then sends it no connections.
 - **The console's page** has its own values (`console.metrics`, with a token) and its own peers
   (`networkPolicy.console.metricsFrom`); nothing about it changes.
+
+#### Scrape objects, alert rules and the dashboard
+
+Each is off by default and covers only the pages that are on; switching one on with no page on
+stops the render.
+
+```yaml
+monitoring:
+  kind: prometheus-operator   # or victoriametrics
+  scrape:
+    enabled: true
+    console: true             # the console's own switch, see below
+    labels: {release: prometheus}   # whatever your Prometheus selects by
+  rules:
+    enabled: true
+    labels: {release: prometheus}
+  dashboard:
+    enabled: true
+```
+
+- **`monitoring.kind`** names the objects: `ServiceMonitor` and `PrometheusRule`, or
+  `VMServiceScrape` and `VMRule`. The cluster must have their definitions already; the chart does
+  not guess from the cluster which to render.
+- **`monitoring.scrape.console`** is off unless you set it: leave it off where something else
+  scrapes the console's page (a sidecar with remote write), or its numbers are counted twice. The
+  object names the Secret of `console.metrics.token`, needs `networkPolicy.console.metricsFrom`,
+  and cannot reach a page that listens on `127.0.0.1`.
+- **The alert rules** (`monitoring.rules.enabled`), each with one sentence saying what to do as its
+  `summary`; the thresholds are `monitoring.rules.thresholds`:
+
+  | Alert | When (defaults) | Rendered with |
+  |---|---|---|
+  | `ChoirbusLoginServiceAbsent` | no login metrics for 5 min | the login service's page |
+  | `ChoirbusKeycloakDown` | Keycloak does not answer for 5 min | the login service's page |
+  | `ChoirbusLoginsFailing` | 5 or more logins refused or unanswered and none issued, in 10 min | the login service's page |
+  | `ChoirbusSessionBlocked` | the theft watch refuses a session | the login service's page |
+  | `ChoirbusLiveAgentsDropped` | live agents at or below half of the last hour's peak (3 or more), 20 min | the login service's page |
+  | `ChoirbusStreamFull` | a stream above 85 % of its size limit for 15 min (not `ASKCARDS`, `TRUST`, `KEYS`, `PROMPTS`) | the login service's page |
+  | `ChoirbusNatsAbsent` | no JetStream numbers for 5 min | the exporter |
+  | `ChoirbusBridge` (label `cause`: `connection`, `stuck`, `undelivered`) | no bridge metrics or a connection down 5 min, a home stuck 15 min, a post undelivered 15 min | the bridge's page |
+  | `ChoirbusConsole` | no console metrics or not ready, 5 min | the console's page (`console.metrics`) |
+
+  With a NATS server of your own (`nats.bundled: false`) there is no `ChoirbusNatsAbsent`: add a
+  rule for your own exporter.
+- **The dashboard** (`monitoring.dashboard.enabled`) is a ConfigMap labelled
+  `grafana_dashboard: "1"`, which Grafana's dashboard sidecar picks up (if it searches the
+  release's namespace): a tile per component, green OK or red DOWN (the
+  bridge's also orange STUCK: it is up and connected, but a home is stuck), and a few curves. Its data source is
+  chosen at the top of the dashboard.
 
 ### Network policies
 

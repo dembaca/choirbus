@@ -1,0 +1,180 @@
+{{- /* Scrape objects, alert rules and the Grafana dashboard (ADR-044, points 2 and 6). All off
+by default. A part is rendered for the metrics pages that are on; monitoring.kind is chosen, not
+guessed from the cluster's API versions, so a rendering shows what will be applied. */ -}}
+{{- $m := .Values.monitoring -}}
+{{- $k := .Values.console.metrics -}}
+{{- $pages := dict "auth" .Values.auth.metrics.enabled "bridge" .Values.bridge.metrics.enabled "nats" .Values.nats.exporter.enabled "console" (and .Values.console.enabled (not (empty (or $k.seed $k.token)))) -}}
+{{- $any := or $pages.auth $pages.bridge $pages.nats $pages.console -}}
+{{- range $part := list "scrape" "rules" "dashboard" -}}
+{{- if and (index $m $part).enabled (not $any) -}}
+{{- fail (printf "monitoring.%s.enabled needs a metrics page: auth.metrics.enabled, bridge.metrics.enabled, nats.exporter.enabled or console.metrics" $part) -}}
+{{- end -}}
+{{- end -}}
+{{- $operator := eq $m.kind "prometheus-operator" -}}
+{{- if and (or $m.scrape.enabled $m.rules.enabled) (not (has $m.kind (list "prometheus-operator" "victoriametrics"))) -}}
+{{- fail (printf "monitoring.kind: prometheus-operator or victoriametrics, got %q" (toString $m.kind)) -}}
+{{- end -}}
+{{- if $m.scrape.enabled }}
+{{- if $m.scrape.console }}
+{{- if not $pages.console }}{{ fail "monitoring.scrape.console needs the console's unattended metrics page (console.enabled, console.metrics.seed and .token)" }}{{ end }}
+{{- if hasPrefix "127." $k.listenAddr }}{{ fail "monitoring.scrape.console: console.metrics.listenAddr keeps the page inside the pod; a scraper cannot reach it" }}{{ end }}
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.console.metricsFrom) }}{{ fail "networkPolicy.console.metricsFrom: the peers (your Prometheus) that may scrape the console on 8748" }}{{ end }}
+{{- end }}
+{{- range $component := list "auth" "bridge" "nats" "console" }}
+{{- if and (index $pages $component) (or (ne $component "console") $m.scrape.console) }}
+{{- $c := dict "root" $ "component" $component }}
+---
+apiVersion: {{ ternary "monitoring.coreos.com/v1" "operator.victoriametrics.com/v1beta1" $operator }}
+kind: {{ ternary "ServiceMonitor" "VMServiceScrape" $operator }}
+metadata:
+  name: {{ include "choirbus.name" $c }}
+  labels:
+    {{- include "choirbus.labels" $c | nindent 4 }}
+    {{- with $m.scrape.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels: {{- include "choirbus.selector" $c | nindent 6 }}
+  endpoints:
+    # Only the Service that has a port of this name is scraped.
+    - port: metrics
+      path: /metrics
+      {{- with $m.scrape.interval }}
+      interval: {{ . | quote }}
+      {{- end }}
+      {{- if eq $component "console" }}
+      # The console's page keeps its token: the Secret the console reads it from.
+      {{- if $operator }}
+      authorization:
+        credentials: {name: {{ $k.token.name | quote }}, key: {{ $k.token.key | quote }}}
+      {{- else }}
+      bearerTokenSecret: {name: {{ $k.token.name | quote }}, key: {{ $k.token.key | quote }}}
+      {{- end }}
+      {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if $m.rules.enabled }}
+{{- $t := $m.rules.thresholds }}
+{{- $c := dict "root" . "component" "alerts" }}
+{{- $kept := `stream!~"ASKCARDS|TRUST|KEYS|PROMPTS"` }}
+---
+apiVersion: {{ ternary "monitoring.coreos.com/v1" "operator.victoriametrics.com/v1beta1" $operator }}
+kind: {{ ternary "PrometheusRule" "VMRule" $operator }}
+metadata:
+  name: {{ include "choirbus.name" $c }}
+  labels:
+    {{- include "choirbus.labels" $c | nindent 4 }}
+    {{- with $m.rules.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    # Metric names and absent() only, never the scraper's job label: the rules also work for
+    # series that arrive by remote write (ADR-044, point 2).
+    - name: choirbus
+      rules:
+        {{- if $pages.auth }}
+        - alert: ChoirbusLoginServiceAbsent
+          expr: absent(choirbus_auth_logins_total)
+          for: {{ $t.loginAbsentFor }}
+          labels: {severity: critical}
+          annotations:
+            summary: "Look at the login service's pod and log: nobody can log in."
+        - alert: ChoirbusKeycloakDown
+          expr: choirbus_auth_keycloak_up == 0
+          for: {{ $t.keycloakDownFor }}
+          labels: {severity: critical}
+          annotations:
+            summary: "Check Keycloak and the network to it."
+        - alert: ChoirbusLoginsFailing
+          expr: >-
+            sum without (result, reason) (increase(choirbus_auth_logins_total{result=~"refused|unanswered"}[{{ $t.failedLoginsWindow }}])) >= {{ $t.failedLogins }}
+            and sum without (result, reason) (increase(choirbus_auth_logins_total{result="issued"}[{{ $t.failedLoginsWindow }}])) == 0
+          labels: {severity: critical}
+          annotations:
+            summary: "Read the result and reason labels of choirbus_auth_logins_total, then the login service's log."
+        - alert: ChoirbusSessionBlocked
+          expr: choirbus_auth_blocked_sessions > 0
+          labels: {severity: warning}
+          annotations:
+            summary: "Ask the session's owner whether both networks are theirs (then name them in CB_AUTH_CALLOUT_SAME_NETWORKS), else treat the login as copied."
+        - alert: ChoirbusLiveAgentsDropped
+          expr: >-
+            choirbus_auth_credentials_live <= {{ $t.liveAgentsDropRatio }} * max_over_time(choirbus_auth_credentials_live[{{ $t.liveAgentsPeakWindow }}])
+            and max_over_time(choirbus_auth_credentials_live[{{ $t.liveAgentsPeakWindow }}]) >= {{ $t.liveAgentsPeakMin }}
+          for: {{ $t.liveAgentsDropFor }}
+          labels: {severity: warning}
+          annotations:
+            summary: "Ask a person whether their agents can log in, and check Keycloak's log."
+        - alert: ChoirbusStreamFull
+          expr: >-
+            choirbus_auth_stream_bytes{ {{- $kept -}} } / choirbus_auth_stream_limit_bytes{ {{- $kept -}} } > {{ $t.streamFullRatio }}
+          for: {{ $t.streamFullFor }}
+          labels: {severity: warning}
+          annotations:
+            summary: "Raise the stream's size limit or check who writes so much."
+        {{- end }}
+        {{- if $pages.nats }}
+        - alert: ChoirbusNatsAbsent
+          # The exporter writes this series only while NATS answers it.
+          expr: absent(jetstream_server_total_streams)
+          for: {{ $t.natsAbsentFor }}
+          labels: {severity: critical}
+          annotations:
+            summary: "Look at the NATS pod: the bus is down."
+        {{- end }}
+        {{- if $pages.bridge }}
+        - alert: ChoirbusBridge
+          expr: absent(choirbus_bridge_connected) or choirbus_bridge_connected == 0
+          for: {{ $t.bridgeDownFor }}
+          labels: {severity: critical, cause: connection}
+          annotations:
+            summary: "Read the bridge's log: it is gone or has lost a connection."
+        - alert: ChoirbusBridge
+          expr: choirbus_bridge_homes_stuck > 0
+          for: {{ $t.bridgeStuckFor }}
+          labels: {severity: warning, cause: stuck}
+          annotations:
+            summary: "Read the bridge's log, which names the stuck home."
+        - alert: ChoirbusBridge
+          # The value is the post's age, so the rule needs no `for`.
+          expr: choirbus_bridge_oldest_undelivered_seconds >= {{ $t.bridgeUndeliveredSeconds }}
+          labels: {severity: warning, cause: undelivered}
+          annotations:
+            summary: "Read the bridge's log, which names the home whose post does not arrive."
+        {{- end }}
+        {{- if $pages.console }}
+        - alert: ChoirbusConsole
+          expr: absent(choirbus_console_ready) or choirbus_console_ready == 0
+          for: {{ $t.consoleDownFor }}
+          labels: {severity: critical}
+          annotations:
+            summary: "Look at the console's pod and at NATS."
+        {{- end }}
+{{- end }}
+{{- if $m.dashboard.enabled }}
+{{- $c := dict "root" . "component" "dashboard" }}
+{{- /* Only the tiles of pages that are on: a page that is off would show as DOWN. */ -}}
+{{- $dash := .Files.Get "files/dashboard.json" | fromJson }}
+{{- $panels := list }}
+{{- range $p := $dash.panels }}
+{{- $on := false }}
+{{- range $page := splitList "," $p.choirbusPage }}{{ if index $pages $page }}{{ $on = true }}{{ end }}{{ end }}
+{{- if $on }}{{ $panels = append $panels (omit $p "choirbusPage") }}{{ end }}
+{{- end }}
+{{- $_ := set $dash "panels" $panels }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "choirbus.name" $c }}
+  labels:
+    {{- include "choirbus.labels" $c | nindent 4 }}
+    # Grafana's sidecar picks it up by this label.
+    grafana_dashboard: "1"
+data:
+  choirbus.json: |-
+    {{- $dash | toPrettyJson | nindent 4 }}
+{{- end }}

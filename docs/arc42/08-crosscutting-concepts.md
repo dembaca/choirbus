@@ -387,6 +387,14 @@ writes no size limit per stream with `-jsz=streams`: a stream's bytes and limit 
 service's metrics page, as `choirbus_auth_stream_bytes{stream}` and
 `choirbus_auth_stream_limit_bytes{stream}`.
 
+**Scrape objects, alert rules, dashboard** (`monitoring.*`, `templates/monitoring.yaml`, all off by
+default): the kinds `monitoring.kind` names, the nine rules of ADR-044 point 2 (thresholds in
+`monitoring.rules.thresholds`) and the dashboard (`files/dashboard.json`), each only for the pages
+that are on ([the setup guide](../operator-guide.md#scrape-objects-alert-rules-and-the-dashboard)).
+The NATS rule asks for `jetstream_server_total_streams`, which the pinned exporter writes only
+while NATS answers it; its `-varz` numbers (`gnatsd_varz_*`, on the dashboard) keep their last
+value when NATS stops answering, so no rule reads them.
+
 **The login service** (`CB_AUTH_METRICS_LISTEN_ADDR`, checked like `CB_AUTH_LISTEN_ADDR`, with the
 main listener's timeouts; `cmd/authd/main.go`):
 
