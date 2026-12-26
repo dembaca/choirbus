@@ -226,7 +226,9 @@ PROVEN = {
         # this walk reaches; no reader of a bridge record changed: the tags pass again
         # its next round (a bye is a clean end only once it is on the wire; foreigngate._anew's docstring), the
         # same: the tags pass again
-        "9a4723d6a99f19de6f8225b6d80ec9dd398b8740043ab06859cefd5e2c98acab",
+        # #1723: natsbus's stop() says bye over a connection given up too (`_say_bye`, `_give_up`), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        "4e70fe07be2de1578f4966b50fcd0b6d99b296a4cebfde98d572bbe45aedd72e",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

@@ -1286,6 +1286,7 @@ class NatsPort:
                 bus.trust_source = self._trust_flags  # RT-6.54 step 8
                 bus.shown_source = lease.presence_shown  # plan B piece 9: None while it is off
                 bus.ask_source = self._asks
+                bus.left_source = lambda: self.left  # RT-6.59 step 2: a leave stops this bus next (#1723)
                 bus.hint_source = self.hint_source
                 bus.waived_source = self.waived_source
                 bus.on_home_grant = self._on_home_grant  # RT-6.10 step 8

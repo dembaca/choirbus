@@ -109,6 +109,9 @@ FLUSH_RECONNECT_SEC = 30.0
 # which may take 1.4 s of it (RT-6.37)
 STOP_SEND_WAIT_SEC = 0.3
 STOP_BYE_FLUSH_SEC = 0.5
+# How long a connection given up during a leave is kept for the bye of the stop that comes next (RT-6.59 step 2,
+# #1723): longer than what the leave does before it (GUEST_LEFT_SEC in server.py); then the reconnect comes after all.
+LEAVE_KEEP_SEC = 5.0
 RENEW_SINCE_MAX_SEC = 7 * 86400.0  # how long a claim may keep its place by renewals: one rotation a week (RT-6.38 step 1)
 RENEW_MIN_AGE_SEC = 22 * 3600.0  # an honest renewal is older than this (23 h less a slack): a younger one is plain
 MAX_AGE_SEC = 86400.0  # the PRESENCE stream's max_age: older claims and presence are gone
@@ -336,6 +339,12 @@ def reconnect_waits(jitter: Callable[[], float] | None = None, *,
 
 class NatsBusError(Exception):
     """A bus operation failed. The text never holds a token or a seed."""
+
+
+def _reads(nc: NatsClient) -> bool:
+    """Whether nats-py's read loop of `nc` still runs: a PONG that finds its flush cancelled ends it."""
+    task = getattr(nc, "_reading_task", None)
+    return task is None or not task.done()
 
 
 def _nothing() -> None:
@@ -3013,6 +3022,9 @@ class NatsBus:
         self._last_presence_gap = -1e18  # the last reconnect for a presence gap (PRESENCE_GAP_SEC)
         self._last_flush_reconnect = -1e18  # storm control for flush-triggered reconnects
         self._flush_task: asyncio.Task[None] | None = None
+        self._given_up = False  # `_nc` was given up by _give_up: open, maybe, but its flushes prove nothing
+        # RT-6.59 step 2: whether the session is leaving, so that stop() comes next; None: never known
+        self.left_source: Callable[[], bool] | None = None
         self._last_echo_reconnect = -1e18
         self._echo_backoff = 0.0  # the wait after an echo reconnect that brought no echo back; 0: none yet
         self._feeds_denied: set[str] = set()  # of _HOME_FEEDS, what this connection's credential denies
@@ -3411,36 +3423,42 @@ class NatsBus:
         await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks = []
         nc = self._nc
-        if nc is not None and self._connected:
-            if self.ask_source is not None and not self._home_away():
-                try:  # at the bye an empty list once: the console drops the asks at once (RT-6.43 step 5)
-                    await nc.publish(self._ask_subject, encode_ask_record((), self._iat()))
-                except Exception as exc:  # noqa: BLE001 — the record runs out by its exp anyway
-                    log.info("nats bus: stop: the empty ask record: %s", type(exc).__name__)
-                try:  # and its state record (#1295): the other sessions stop holding its asks at once
-                    if time.monotonic() >= self._states_refused_until:
-                        await nc.publish(self._state_subject, askstate.encode([], self._iat()))
-                except Exception as exc:  # noqa: BLE001 — the record runs out by its exp anyway
-                    log.info("nats bus: stop: the empty ask state record: %s", type(exc).__name__)
-            try:
-                await nc.publish(self._presence_subject, self._presence_body("bye"))
-                # no drain: it waits for PONGs that a send cancelled in its flush leaves unanswered, 5 s and
-                # more. A send that did not end: no flush either (its PONG cannot come before the missing one),
-                # close() writes the pending bye; otherwise a bounded flush puts it on the wire
-                if send_ended:
-                    await asyncio.wait_for(nc.flush(), STOP_BYE_FLUSH_SEC)
-                    self._backlog_bye()  # RT-6.65: a clean end only once the bye is on the wire
-            except Exception as exc:  # the bus is going away anyway
-                log.warning("nats bus: stop: %s", type(exc).__name__)
         if nc is not None:
-            try:
-                await nc.close()
+            if self._connected or (self._given_up and not nc.is_closed):
+                await self._say_bye(nc, send_ended and not self._given_up)
+            try:  # a connection given up may not answer: its close is bounded as the flush after a bye is (#1723)
+                await asyncio.wait_for(nc.close(), STOP_BYE_FLUSH_SEC if self._given_up else None)
             except Exception:
                 pass
         self._connected = False
         self._nc = None
         if self.backlog is not None:
             self.backlog.alive()  # RT-6.65: the durable people positions written at every end, a bye or not
+
+    async def _say_bye(self, nc: NatsClient, flush: bool) -> None:
+        """The last words on `nc`: the empty ask record and ask state record, then the presence's bye. `flush`: the
+        connection still matches its PONGs, so a bounded flush may prove the bye a clean end."""
+        if self.ask_source is not None and not self._home_away():
+            try:  # at the bye an empty list once: the console drops the asks at once (RT-6.43 step 5)
+                await nc.publish(self._ask_subject, encode_ask_record((), self._iat()))
+            except Exception as exc:  # noqa: BLE001 — the record runs out by its exp anyway
+                log.info("nats bus: stop: the empty ask record: %s", type(exc).__name__)
+            try:  # and its state record (#1295): the other sessions stop holding its asks at once
+                if time.monotonic() >= self._states_refused_until:
+                    await nc.publish(self._state_subject, askstate.encode([], self._iat()))
+            except Exception as exc:  # noqa: BLE001 — the record runs out by its exp anyway
+                log.info("nats bus: stop: the empty ask state record: %s", type(exc).__name__)
+        try:
+            await nc.publish(self._presence_subject, self._presence_body("bye"))
+            # no drain: it waits for PONGs that a send cancelled in its flush leaves unanswered, 5 s and
+            # more. A send that did not end, or a connection given up: no flush either (its PONG cannot come
+            # before the missing one), close() writes the pending bye; otherwise a bounded flush puts it on the wire
+            if flush:
+                await asyncio.wait_for(nc.flush(), STOP_BYE_FLUSH_SEC)
+                if _reads(nc):  # without its read loop nats-py's flush returns with no round trip (#1723)
+                    self._backlog_bye()  # RT-6.65: a clean end only once the bye is on the wire
+        except Exception as exc:  # the bus is going away anyway
+            log.warning("nats bus: stop: %s", type(exc).__name__)
 
     async def _let_the_send_end(self) -> bool:
         """A send in flight ends on its own, if it does so in STOP_SEND_WAIT_SEC: cancelled in its flush it leaves a
@@ -3867,7 +3885,7 @@ class NatsBus:
         return list(left)
 
     async def _close_old(self) -> None:
-        old, self._nc, self._connected = self._nc, None, False
+        old, self._nc, self._connected, self._given_up = self._nc, None, False, False
         if old is not None:
             try:
                 # Bounded: this runs under _send_lock, so a close that never
@@ -4060,9 +4078,11 @@ class NatsBus:
 
     def _give_up(self, nc: NatsClient) -> None:
         """A flush that cannot be matched any more (timed out or cancelled): the connection is
-        given up and the supervisor makes a new one, at most once per FLUSH_RECONNECT_SEC."""
+        given up and the supervisor makes a new one, at most once per FLUSH_RECONNECT_SEC. During a
+        leave that waits LEAVE_KEEP_SEC at least: the stop comes first and says bye over it (#1723)."""
         if self._nc is not nc:
             return
+        self._given_up = True
         if self._stopping:
             # a cancel of the bus's own stop: no new connection (review of #667 part 2), and `_connected`
             # stays as it was: stop() reads it next to decide whether the bye goes out (RT-6.37)
@@ -4070,6 +4090,8 @@ class NatsBus:
         self._connected = False
         now = time.monotonic()
         wait = FLUSH_RECONNECT_SEC - (now - self._last_flush_reconnect)
+        if self.left_source is not None and self.left_source():
+            wait = max(wait, LEAVE_KEEP_SEC)
         if wait <= 0:
             self._last_flush_reconnect = now
             self._wake.set()

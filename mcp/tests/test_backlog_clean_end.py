@@ -21,7 +21,8 @@ class FakeNc:
     def __init__(self, hang: bool = False) -> None:
         self.hang = hang
         self.published: list[str] = []
-        self.closed = False
+        self.closed = self.is_closed = False
+        self._reading_task: asyncio.Task[None] | None = None
 
     async def publish(self, subject: str, payload: bytes = b"") -> None:
         self.published.append(subject)
@@ -58,3 +59,21 @@ async def test_a_bye_is_a_clean_end_only_once_it_was_put_on_the_wire(
     await bus.stop()
     assert nc.published and nc.closed  # the bye was published and the connection closed in every case
     assert backlog.load_marks(path).clean == (case == "ended")
+
+
+@pytest.mark.parametrize("case", ["given up", "given up and closed", "read loop ended"])
+async def test_a_connection_that_proves_no_round_trip_makes_no_clean_end(tmp_path: Path, case: str) -> None:
+    """RT-6.65 step 7 (#1723): the bye goes out over a connection given up but still open, and over one whose read
+    loop ended (nats-py's flush then returns at once), but neither is a clean end; a closed one gets no bye."""
+    nc = FakeNc()
+    bus, path = _bus(tmp_path, nc)
+    if case == "read loop ended":
+        nc._reading_task = asyncio.create_task(asyncio.sleep(0))
+        await nc._reading_task
+    else:
+        bus._give_up(nc)  # type: ignore[arg-type]
+        nc.is_closed = case == "given up and closed"
+        assert not bus._connected
+    await bus.stop()
+    assert nc.published == ([] if case == "given up and closed" else [bus._presence_subject])
+    assert nc.closed and not backlog.load_marks(path).clean
