@@ -3429,7 +3429,7 @@ class NatsBus:
                 # close() writes the pending bye; otherwise a bounded flush puts it on the wire
                 if send_ended:
                     await asyncio.wait_for(nc.flush(), STOP_BYE_FLUSH_SEC)
-                self._backlog_bye()  # RT-6.65: a clean end
+                    self._backlog_bye()  # RT-6.65: a clean end only once the bye is on the wire
             except Exception as exc:  # the bus is going away anyway
                 log.warning("nats bus: stop: %s", type(exc).__name__)
         if nc is not None:
