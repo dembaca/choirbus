@@ -350,12 +350,22 @@ async def in_thread(client: ChatPort, root_id: str, uid: str) -> tuple[bool, boo
     return uid in facts.posters or facts.author == uid, facts.author == uid
 
 
+async def _in_own_home(client: ChatPort, post: Post) -> bool:
+    """The post is in the own home; False where that cannot be told (no channel record yet, a
+    closed home)."""
+    try:
+        return post.channel_id == await lease.home_id(client)
+    except Exception as exc:  # noqa: BLE001 — not known: wake as before
+        log.info("home not read: %s", type(exc).__name__)
+        return False
+
+
 async def left_to_named(client: ChatPort, post: Post, uid: str) -> bool:
     """RT-6.14 step 8: an agent's post (the caller knows the author) is for the agents it names,
     none of the thread's business for `uid` beyond its digest; a BLOCKED, NO or CANCEL one stays
     the thread starter's. Only in the own home (a guest channel and the lobby have no digest). An
-    unreadable thread: not left, it wakes as before."""
-    if not channel.names_others(post) or post.channel_id != await lease.home_id(client):
+    unreadable thread or home: not left, it wakes as before."""
+    if not (channel.names_others(post) and await _in_own_home(client, post)):
         return False
     if not (post.root_id and channel.wakes_starter(post)):
         return True

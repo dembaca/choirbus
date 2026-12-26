@@ -153,6 +153,16 @@ async def test_a_post_outside_the_home_is_counted_receipted_and_due_as_before(mo
     assert unanswered.read(ME)
 
 
+async def test_a_home_that_cannot_be_read_leaves_nothing_to_the_named(monkeypatch):
+    """No channel record yet, or a closed home: wake as before."""
+    async def broken(_client):
+        raise RuntimeError("no channel record")
+
+    monkeypatch.setattr(lease, "home_id", broken)
+    post = _post("@agent-named rebase")
+    assert await gate.left_to_named(Chat(_root(ME), post), post, ME) is False
+
+
 # --- the roster as it stands (over NATS) ----------------------------------------------------
 
 
