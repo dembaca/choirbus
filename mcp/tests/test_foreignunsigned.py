@@ -15,7 +15,7 @@ import unsigned_world as w
 from test_pinning import OWN_PHONE
 from unsigned_world import ALICE, AT, BOB, DAY, ENTRY, FRIEND, HOME, NOW, OWN, SIGNED_ENTRY
 
-from choirbus import (approvallevel, follow, foreignask, foreignmark, foreignrecord as rec, foreignrequests as fr,
+from choirbus import (approvallevel, follow, foreignask, foreignhold, foreignmark, foreignrecord as rec, foreignrequests as fr,
                       foreignterm, foreignunsigned, keystore, natsbus, ownerkeys, signedobj, unsigned)
 
 TODAY = fr.AS_TODAY
@@ -564,3 +564,19 @@ def test_the_presence_states_the_number_of_the_unsigned_one_in_force() -> None:
     assert asyncio.run(rec.stated(AT)) == {"iat": NOW}
     w.word(None)
     assert asyncio.run(rec.stated(AT)) is None
+
+
+@pytest.mark.parametrize("doubt", [False, True])
+def test_the_mark_for_lost_nos_holds_the_number_of_an_unsigned_record_too(doubt: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.63, #1545: a record whose number is ahead of this host's clock ends no mark set while it was in force, also
+    where it cannot be judged at that moment."""
+    foreignhold.reset()
+    w.send(MEMBERS)
+    assert w.setting().iat == NOW + 20
+    if doubt:
+        w.word(None)
+        assert _held(w.setting())
+    foreignhold._store().save(foreignhold._name(), "{ broken")
+    foreignhold._forget()
+    monkeypatch.setattr(foreignhold.time, "time", lambda: NOW + 5.0)
+    assert foreignhold.nos_lost() == NOW + 20

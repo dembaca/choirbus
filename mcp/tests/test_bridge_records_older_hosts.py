@@ -233,7 +233,7 @@ PROVEN = {
         # (`_checked_now`, `record_checked`), which this walk reaches through the presence; no reader of a bridge
         # record changed: the tags pass again
         # merged with #1531 (at 1472c127d) and dev 5479b2cd9 above, the digest recomputed: the tags pass again
-        "63c4019484629756c613abce9e871238ec4838f2df3153b14b1e71c6166927f9",
+        "487994f3e9163976b7c6c3aff592b9eda3a5c5c00a6314fad2c8e82890ee7581",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

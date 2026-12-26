@@ -242,10 +242,14 @@ async def current(now: float | None = None) -> Setting:
 
 
 def _holds(at: int, wait: float) -> Setting:
-    """The signed record's setting, or an unsigned one's where it has a say."""
-    from . import foreignunsigned  # late: it imports this module
+    """The signed record's setting, or an unsigned one's where it has a say. Its number is what the mark for lost
+    "No"s goes by (foreignhold.record_checked); one that cannot be judged now leaves the number as it was."""
+    from . import foreignhold, foreignunsigned  # late: they import this module, or are the store's
 
-    return foreignunsigned.over(_look(at, wait), at, wait)
+    got = foreignunsigned.over(_look(at, wait), at, wait)
+    if got.iat or got.sure:
+        foreignhold.record_checked(got.iat)
+    return got
 
 
 def _look(at: int, wait: float) -> Setting:
@@ -269,8 +273,6 @@ NO_HOME = "the login service attests no home for this session now"
 
 def _checked_now(got: Setting) -> None:
     """A judgement not in doubt: the record it found (or that none holds) is what doubt later goes by."""
-    from . import foreignhold  # late: it is the store's
-
     global _last
     _doubt.clear()
     with _lock:
@@ -278,7 +280,6 @@ def _checked_now(got: Setting) -> None:
             _last = got
         elif got.sure:
             _last = None
-        foreignhold.record_checked(_last.iat if _last else 0)
 
 
 def _in_doubt(doubt: Setting, state: trust.State | None, now: int) -> Setting:
