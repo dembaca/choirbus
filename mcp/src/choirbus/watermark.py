@@ -50,6 +50,7 @@ NATS_LANE = ":nats"
 DM_LANE = "@dm"
 # When the session began: a line beside the marks, no lane (born).
 BORN = "@born"
+BORN_SLACK_MS = 60_000  # this host's clock against a post's server's: just before the start counts as after
 _KEY = re.compile(r"@dm|@born|[a-z0-9]{1,64}(?::nats)?")
 # Where a lane started anew in this process, by the marks' file and the lane (restart).
 _restarted: dict[tuple[Path, str], int] = {}
@@ -95,11 +96,13 @@ def at(uid: str, channel_id: str) -> int:
 
 
 def born(uid: str, started: int) -> None:
-    """The session began at `started` (ms), kept once, for a session with no kept marks: a later
-    server of it goes on from the first one's start. Kept marks without it (an older version's
-    session) stay as they are. Called once the kept state is under the session's key."""
-    if uid and not path(uid).exists():
-        _write(uid, {BORN: Mark("-", started)})
+    """The session began at `started` (ms), kept once: a later server of it goes on from the first
+    one's start. The connection is up by then, so a post may have left a mark first; marks no older
+    than the start are this session's. An older mark means an older version's session, which gets no
+    start. Called once the kept state is under the session's key."""
+    marks = read(uid)
+    if uid and BORN not in marks and all(m.at >= started - BORN_SLACK_MS for m in marks.values()):
+        _write(uid, {**marks, BORN: Mark("-", started)})
 
 
 def _write(uid: str, marks: dict[str, Mark]) -> None:

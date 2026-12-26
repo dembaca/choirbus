@@ -8,12 +8,12 @@ from typing import Any
 
 import pytest
 from fakes import WORK, FakeBus, FakeRegistrar
-from test_nats_port import ME, FakeNats, _settings, arrive
+from test_nats_port import ALICE, ME, FakeNats, _settings, arrive
 from test_people_over_nats import _att, all_on
 from test_planb_gate5_replay import HOUR_MS, MM1, MM2, MM3, History, _now, _raw
 
 from choirbus import compose, hookapi, server, watermark
-from choirbus.natsbus import Message
+from choirbus.natsbus import DM_SINCE, Message
 from choirbus.nats_port import NatsEvents, NatsPort
 from choirbus.websocket_inbox import WebSocketInbox
 
@@ -36,6 +36,10 @@ class _Session:
         self.port._history = self.history  # type: ignore[method-assign]
         self.client = compose.Remembered(self.port)  # type: ignore[arg-type]
         monkeypatch.setattr(server, "_get_client", lambda: self.client)
+        self.connect(monkeypatch)
+
+    def connect(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A new inbox on the port: the next connection, with its backfill."""
         self.inbox = WebSocketInbox(client=self.client, watched_channel_ids={WORK},  # type: ignore[arg-type]
                                     source=NatsEvents(self.port))
         monkeypatch.setattr(server, "_inbox", self.inbox)
@@ -101,8 +105,39 @@ async def test_a_restarted_session_keeps_what_came_while_it_was_down(
         await s.inbox.close()
 
 
-def test_marks_kept_by_an_older_version_get_no_start() -> None:
-    """A session that already has marks was not born now: no start is written into them."""
-    watermark.advance(ME, WORK, "", 5)
-    watermark.born(ME, 10)
-    assert watermark.at(ME, watermark.BORN) == 0 and watermark.at(ME, WORK) == 5
+async def test_a_dm_that_beats_the_start_does_not_lose_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The connection is up before the start is written: a DM's mark is kept first, and the start
+    still goes beside it, so the home's older posts stay old."""
+    s = _Session(monkeypatch, [_old(MM1, 5), _old(MM2, 2, f"@{ME} from before you")])
+    early = s.inbox
+    try:
+        await early.ensure_connected()
+        await arrive(s.port, DM_SINCE, ALICE, 21, Message("post", "welcome"))
+        assert len(await early.take(timeout_sec=2, max_events=10)) == 1
+    finally:
+        await early.close()
+    assert watermark.DM_LANE in watermark.read(ME)
+    s.start()
+    assert watermark.at(ME, watermark.BORN) == s.port._born_ms
+    await arrive(s.port, "home", ME, 30, Message("post", "HELLO"))
+    s.connect(monkeypatch)
+    try:
+        await s.inbox.ensure_connected()
+        assert await s.turn_end() == (0, [])
+    finally:
+        await s.inbox.close()
+
+
+async def test_marks_kept_by_an_older_version_get_no_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A mark from before this server's start: the session was not born now, so it reads a day
+    back as before."""
+    s = _Session(monkeypatch, [_old(MM2, 2, f"@{ME} while you were down")])
+    watermark.advance(ME, f"{WORK}{watermark.NATS_LANE}", "n1:home:3", _now() - 3 * HOUR_MS)
+    s.start()
+    assert watermark.at(ME, watermark.BORN) == 0
+    await arrive(s.port, "home", ME, 10, Message("post", "HELLO"))
+    try:
+        await s.inbox.ensure_connected()
+        assert await s.turn_end() == (1, [MM2])
+    finally:
+        await s.inbox.close()

@@ -38,7 +38,6 @@ log = logging.getLogger(__name__)
 
 DETAIL_CHANNELS = 5
 DAY_MS = 86_400_000
-BORN_SLACK_MS = 60_000  # this host's clock against Mattermost's: a post just after the start counts
 _MENTION = re.compile(r"@[a-z0-9_.-]+")
 _EVERYONE = ("@channel", "@all", "@here")
 
@@ -81,7 +80,7 @@ async def after(client: ChatPort, unread: set[str] | None = None) -> list[After]
     # The floor is a day back, and never before the session began (#1670): the home's older
     # posts in the bridge's history are not for it. The NATS lane never takes it (below).
     floor = max(int(time.time() * 1000) - DAY_MS,
-                watermark.at(uid, watermark.BORN) - BORN_SLACK_MS)
+                watermark.at(uid, watermark.BORN) - watermark.BORN_SLACK_MS)
     gated = gate.gated(uid)
     out: list[After] = []
     for ch in await client.member_channels():
