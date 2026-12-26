@@ -2408,7 +2408,10 @@ The rule that an operator reads the guest channels of agents that trust them onl
     below only where the row is `open`, `answerable` and `signed` and the page can sign exactly what it draws;
     otherwise the line says to answer at the terminal (or, for `plain`, in the DM or there). "Allow" takes a
     fresh gesture of the person's passkey over the digest of the drawn strings and is never sent without it,
-    at any level of signed approvals; "Deny" is a click that names the prompt by `prompt_ref`. The DM's link
+    at any level of signed approvals; "Deny" is a click that names the prompt by `prompt_ref`. From the click
+    until the console's answer, "Sending…" stands in the two buttons' place, at their height (#1598; an ask's
+    answer, "Send", and "Yes, and here", "Once" and "No" of a foreign request do the same); after a failure
+    the buttons are back with the reason. The DM's link
     (`?view=asks&agent=…&prompt=…`) marks its row, or says that no open prompt with this id is there for this
     person; the latter only while the bus is read (below). So that a click lands on what was read: open prompts stand oldest first; after every change of
     the list's order or content, and when a row's own status line comes or goes, all buttons are locked for a second (a new

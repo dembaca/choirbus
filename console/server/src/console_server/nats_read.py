@@ -207,6 +207,8 @@ class OwnRecord(NamedTuple):
 
 
 _RECORD_KEYS = frozenset({"v", "name", "anchor", "iat", "exp"})
+_RECORD_OPTIONAL = frozenset({"answer_until", "answer_grace"})
+GRACE_MAX_SEC = 7 * 86400      # answer_grace at most 7 days (#1547)
 
 
 def _names_ok(name: object, anchor: object) -> bool:
@@ -225,28 +227,43 @@ def _until_ok(doc: dict[str, Any], iat: int, exp: int) -> bool:
     return _int(until) and (until == 0 or iat < until <= exp)
 
 
+def _times_ok(iat: object, exp: object, at: float) -> bool:
+    """``iat`` not ahead (a minute's leeway), ``exp`` still ahead and at most 20 minutes
+    after ``iat``, both integers."""
+    return (_int(iat) and _int(exp) and iat <= at + RECORD_LEEWAY_SEC  # type: ignore[operator]
+            and exp > at and iat < exp <= iat + RECORD_SPAN_MAX_SEC)  # type: ignore[operator]
+
+
+def _grace_ok(doc: dict[str, Any]) -> bool:
+    """``answer_grace`` (#1547): absent (a login service before 0.134.0) or an integer
+    from 0 to ``GRACE_MAX_SEC``. Accepted from 0.133.0 and not used yet."""
+    if "answer_grace" not in doc:
+        return True
+    grace = doc["answer_grace"]
+    return _int(grace) and 0 <= grace <= GRACE_MAX_SEC
+
+
 def decode_record(data: bytes, now: float | None = None) -> OwnRecord | None:
     """The login's own record (``callout.PersonRecord``): name, anchor (its
     subject form), ``exp``, the credential's end, and ``answer_until``, the
     end of its answer right (RT-6.43 step 2, #628). Strict: exactly the five
-    fields, or those and ``answer_until``, ``v`` the integer 1, ``iat`` not
-    ahead (a minute's leeway), ``exp`` still ahead and at most 20 minutes
-    after ``iat``, ``answer_until`` 0 or within ``iat`` and ``exp``;
-    anything else is None and dropped."""
+    fields, or those and ``answer_until`` or ``answer_grace``, ``v`` the integer 1,
+    ``iat`` not ahead (a minute's leeway), ``exp`` still ahead and at most 20 minutes
+    after ``iat``, ``answer_until`` 0 or within ``iat`` and ``exp``, ``answer_grace``
+    an integer from 0 to 7 days (#1547, ignored); anything else is None and dropped."""
     if len(data) > RECORD_MAX:
         return None
     try:
         doc = json.loads(data)
     except ValueError:
         return None
-    if not isinstance(doc, dict) or set(doc) - {"answer_until"} != _RECORD_KEYS:
+    if not isinstance(doc, dict) or set(doc) - _RECORD_OPTIONAL != _RECORD_KEYS:
         return None
     v, name, anchor = doc["v"], doc["name"], doc["anchor"]
     iat, exp, until = doc["iat"], doc["exp"], doc.get("answer_until")
     at = time.time() if now is None else now
-    if not (_int(v) and v == 1 and _int(iat) and _int(exp) and _names_ok(name, anchor)
-            and iat <= at + RECORD_LEEWAY_SEC and exp > at
-            and iat < exp <= iat + RECORD_SPAN_MAX_SEC and _until_ok(doc, iat, exp)):
+    if not (_int(v) and v == 1 and _names_ok(name, anchor) and _times_ok(iat, exp, at)
+            and _until_ok(doc, iat, exp) and _grace_ok(doc)):
         return None
     return OwnRecord(name, anchor, exp, until, iat)
 
