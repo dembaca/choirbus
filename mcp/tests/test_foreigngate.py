@@ -248,12 +248,8 @@ def test_tasks_first_followed_and_mandated_pass_and_a_follow_not_settled_waits_w
     assert [h.later for h in foreignhold.held_for(AGENT).values()] == [True]  # kept as not judged yet, no ask
 
 
-def test_an_answer_to_the_agent_s_own_question_passes(monkeypatch: pytest.MonkeyPatch) -> None:
-    _setting("nobody")
-    now = int(time.time() * 1000)
-    facts = gate._Root(author=AGENT, by_agent=False, named=(), posters={AGENT}, last={AGENT: now - 1000},
-                       people=("stranger",))
-
+def _own_thread(monkeypatch: pytest.MonkeyPatch, facts: Any) -> None:
+    """The thread every read finds, by its facts; each author's name shown is `stranger`."""
     async def got(*_a: Any, **_kw: Any) -> Any:
         return facts
 
@@ -261,6 +257,14 @@ def test_an_answer_to_the_agent_s_own_question_passes(monkeypatch: pytest.Monkey
         return "stranger"
     monkeypatch.setattr(gate, "thread_facts", got)
     monkeypatch.setattr(gate, "author_name", name)
+
+
+def test_an_answer_to_the_agent_s_own_question_passes(monkeypatch: pytest.MonkeyPatch) -> None:
+    _setting("nobody")
+    now = int(time.time() * 1000)
+    facts = gate._Root(author=AGENT, by_agent=False, named=(), posters={AGENT}, last={AGENT: now - 1000},
+                       people=("stranger",))
+    _own_thread(monkeypatch, facts)
     e = _event(root_id="n1:projekt-x:500", kind="watched_channel")
     assert _arrive(Client(), e, mine=True) == foreigngate.PASS
     facts.last[AGENT] = now - 25 * 3600 * 1000                             # past 24 h: no answer any more
@@ -278,20 +282,26 @@ def test_a_person_is_never_the_agent_of_the_same_name_the_root_asked(monkeypatch
         foreignhold.refuse("stranger", HOME, iat=2**40)               # a "No" after the record in force
     now = int(time.time() * 1000)
     msg = "@stranger which port?"
-
-    async def got(*_a: Any, **_kw: Any) -> Any:
-        return facts
-
-    async def name(_c: Any, _p: Post) -> str:
-        return "stranger"
-    monkeypatch.setattr(gate, "thread_facts", got)
-    monkeypatch.setattr(gate, "author_name", name)
     monkeypatch.setattr(tasks, "_known", {*tasks._known, "stranger"})  # the roster shows an agent `stranger`
     facts = gate._Root(author=AGENT, by_agent=False, named=tuple(tasks.mentions(msg)), posters={AGENT},
                        last={AGENT: now - 1000}, people=tuple(tasks.person_mentions(msg)))
     assert facts.named == ("stranger",) and facts.people == ()
+    _own_thread(monkeypatch, facts)
     e = _event(root_id="n1:projekt-x:500", kind="watched_channel")
     assert _arrive(Client(), e, mine=True) == foreigngate.DECIDED and e.held_back
+
+
+@pytest.mark.parametrize(("author", "got"), [(STRANGER, foreigngate.PASS), (FRIEND, foreigngate.DECIDED)])
+def test_a_name_no_agent_is_known_by_is_answered_by_that_very_anchor_alone(
+        monkeypatch: pytest.MonkeyPatch, author: str, got: str) -> None:
+    """RT-6.63 step 3, #1545: a name no agent is known by reads as a person's; its anchor counts, never a name shown."""
+    _setting("nobody")
+    people = tuple(tasks.person_mentions("@stranger which port?"))
+    assert people == ("stranger",)
+    _own_thread(monkeypatch, gate._Root(author=AGENT, by_agent=False, named=(), posters={AGENT},
+                                        last={AGENT: int(time.time() * 1000) - 1000}, people=people))
+    e = _event(author, root_id="n1:projekt-x:500", kind="watched_channel")
+    assert _arrive(Client(), e, mine=True) == got and e.held_back == (got == foreigngate.DECIDED)
 
 
 # --- the answers ---------------------------------------------------------------------------------------------
