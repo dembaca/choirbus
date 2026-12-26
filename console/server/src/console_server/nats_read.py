@@ -850,10 +850,10 @@ class SendOnly(_Publisher):
         self._closing: set[asyncio.Task[None]] = set()
 
     def wipe(self) -> None:
-        self._drop()
-        if self._key is not None:
+        if self._key is not None:    # first: the erasing never depends on the close
             self._key.wipe()
             self._key = None
+        self._drop()
 
     async def send(self, access: str, req: trustsend.Request, anchor: str) -> str:
         """``sent``; ``refused`` when the bus refused the connect (no right any more: no agent of theirs, a
@@ -932,11 +932,16 @@ class SendOnly(_Publisher):
             self._timer = None
 
     def _drop(self) -> None:
-        """Close the kept connection now, without waiting for it."""
+        """Close the kept connection now, without waiting for it. Outside the loop nothing can be
+        awaited: it stays for the armed timer, which closes it once the loop runs again."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
         self._disarm()
         nc, self._nc = self._nc, None
         if nc is not None:
-            task = asyncio.get_running_loop().create_task(self._close(nc))
+            task = loop.create_task(self._close(nc))
             self._closing.add(task)
             task.add_done_callback(self._closing.discard)
 
