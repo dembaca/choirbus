@@ -1637,6 +1637,23 @@ def decode_claim(data: bytes) -> tuple[bool, str]:
     return obj.get("take") is True, to if isinstance(to, str) and agent_ok(to) else ""
 
 
+def renewal_place(since: float, at: float, kept: float | None) -> float | None:
+    """The place a renewal claim keeps in the claim order (RT-6.38 step 1, #1416: the one rule of
+    NatsBus._on_renewal, the console's fleet view and the bridge's presence.Claims): `since` is the
+    renewal's (0.0: a plain claim), `at` its server time, `kept` the place of the agent's claim in
+    view (None: none). The place is `kept`, else `since`; None (a plain claim) when it is more than
+    RENEW_SINCE_MAX_SEC before `at` or after it, or, with no claim in view, when `since` is younger
+    than RENEW_MIN_AGE_SEC."""
+    if since <= 0.0:
+        return None
+    place = since if kept is None else kept
+    if at - place > RENEW_SINCE_MAX_SEC or place > at:
+        return None
+    if kept is None and at - since < RENEW_MIN_AGE_SEC:
+        return None
+    return place
+
+
 def decode_claim_since(data: bytes) -> float:
     """The `since` of a renewal claim (RT-6.38 step 1): 0.0 for a plain claim, and for a value
     that is no finite positive number, which counts as absent like a bad `take` or `to`."""
@@ -4881,24 +4898,19 @@ class NatsBus:
 
     def _on_renewal(self, channel: str, agent: str, since: float, ack: Any) -> bool:
         """A renewal claim (RT-6.38 step 1) keeps the place of the claim it renews, by one rule on
-        both paths: the claim's place (the one in view, else the `since` it names) is no more than
+        both paths (renewal_place, which the console and the bridge apply too, #1416): the claim's place (the one in view, else the `since` it names) is no more than
         RENEW_SINCE_MAX_SEC older than the renewal (past that it is a plain claim: one rotation a
         week, the same on every host), and, where the claim is not in view, no younger than
         RENEW_MIN_AGE_SEC less a slack (an honest renewal is 23 h old; a new agent's forged one
         is not, ADR-001: the crown routes, it authorises nothing) and not ahead of the renewal.
         A renewal carries no flags: a pending take does not survive it. False: a plain claim."""
-        if since <= 0.0:
-            return False
         claims = self._claims.setdefault(channel, {})
         key = (channel, agent)
         in_view = agent in claims
-        place = self._claim_at.get(key, 0.0) if in_view else since
-        if ack.time - place > RENEW_SINCE_MAX_SEC or place > ack.time:
+        if renewal_place(since, ack.time, self._claim_at.get(key, 0.0) if in_view else None) is None:
             return False
         if in_view:
             self._claim_seen[key] = max(self._claim_seen.get(key, 0.0), ack.time)
-        elif ack.time - since < RENEW_MIN_AGE_SEC:
-            return False
         else:
             claims[agent] = ack.stream_seq
             self._claim_at[key] = since
