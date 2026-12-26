@@ -266,7 +266,7 @@ describe("Asks (#285)", () => {
   })
 
   it("boxes a command in the monospaced font, not bold, a long line never cut (#1691)", () => {
-    expect(css).toMatch(/\.asks__cmd \{[^}]*font-family: var\(--mono\);[^}]*font-size: 13px;[^}]*line-height: 1\.5;[^}]*[^}]*line-height: 1\.5;[^}]*font-weight: 400/)
+    expect(css).toMatch(/\.asks__cmd \{[^}]*font-family: var\(--mono\);[^}]*font-size: 13px;[^}]*line-height: 1\.5;[^}]*font-weight: 400/)
     expect(css).not.toMatch(/\.asks__cmd \{[^}]*white-space/)  // wraps as the decision around it does
     const long = "x".repeat(600)
     expect(boxes(unfolded({ ...base, decision: "```\n" + long + "\n```" }))[0]).toContain(long)
