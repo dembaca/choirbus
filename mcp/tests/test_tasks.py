@@ -945,7 +945,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # RT-6.2 step 3 (0.132.0): turnend.py takes `back`, the BYE of an earlier server process (code lines, no model text).
 # #1510 (0.133.0): turnend.py: the listener's wake texts built by helpers, the same words.
 # #1510 (0.133.0): turnend.py: the digest's age from `queued_at` (code and docstring lines, no model text).
-_MODEL_TEXT_SHA256 = "76820a48c037a8f75bd291ee22412fa746dc9b78a4b9b996e4ddacdfc1a1cc4b"
+# #1702 (0.133.0): the listener's line where its last check got no answer; runtime-claude-code.md: do as its line says.
+_MODEL_TEXT_SHA256 = "454bc91f67aea7aaf141bd00cb50acfff311eb38994cbabbd85079491e442f13"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

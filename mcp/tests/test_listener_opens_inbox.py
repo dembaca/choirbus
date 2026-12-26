@@ -138,6 +138,29 @@ async def test_a_dm_after_the_start_wakes_the_listener(fresh: Fresh) -> None:
     assert [e.post.id for e in await fresh.inbox.wait_for_events(timeout_sec=1)] == ["x" * 26]
 
 
+async def test_the_connect_goes_on_when_the_check_s_caller_leaves(fresh: Fresh) -> None:
+    """RT-6.17 step 1 (#1702): the check is given up with its caller, the inbox's connect is everyone's."""
+    fresh.source.delay = 0.5
+    with pytest.raises(httpx.ReadTimeout):
+        await fresh.http.get(f"/v1/wake?since={fresh.started}&until={fresh.started // 1000 + 600}", timeout=0.2)
+    assert not fresh.inbox.connected
+    await asyncio.sleep(0.8)
+    assert fresh.inbox.connected and fresh.source.opens == 1
+
+
+async def test_a_connect_that_fails_after_the_caller_left_is_kept_for_the_agent(fresh: Fresh) -> None:
+    """RT-6.17 step 7 (#1702): giving the check up takes the failure from nobody: the agent's next
+    wait_for_events, which asks aloud, raises it."""
+    fresh.source.delay, fresh.source.fail = 0.5, RuntimeError("bus down")
+    with pytest.raises(httpx.ReadTimeout):
+        await fresh.http.get(f"/v1/wake?since={fresh.started}&until={fresh.started // 1000 + 600}", timeout=0.2)
+    await asyncio.sleep(0.8)
+    fresh.source.fail = None
+    with pytest.raises(RuntimeError, match="bus down"):
+        await fresh.inbox.wait_for_events(timeout_sec=1)
+    assert fresh.source.opens == 1
+
+
 async def test_a_mention_from_before_the_start_wakes_the_listener(fresh: Fresh) -> None:
     """RT-6.2 step 4: older than the listener's `since`, read by the inbox's backfill. The mark stays before it
     until wait_for_events hands it over."""

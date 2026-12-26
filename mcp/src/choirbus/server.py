@@ -34,7 +34,7 @@ from . import (
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission, promptoffer, rebind,
-    identity, joined, natsbus, receipt, release, remind, requests, session_file, signedobj, slim, stall, startstage, statusfile, stats, tasks, trust,
+    identity, joined, natsbus, receipt, release, remind, requests, session_file, signedobj, slim, stall, startstage, statusfile, stats, tasks, threadread, trust,
     unanswered, unread, usage, waiver, workspace_project,
     natsfiles,
     refusals,
@@ -5073,7 +5073,7 @@ async def _in_my_thread(item: dict[str, Any], uid: str, *, copies_unsure: bool =
     root = slim.root_of(item)
     if root and root not in _my_threads:
         try:
-            thread = await _get_client().thread(root)
+            thread = await threadread.read(_get_client(), root)
         except Exception:  # noqa: BLE001
             return None
         got = _mine_in(thread.posts, root, uid)

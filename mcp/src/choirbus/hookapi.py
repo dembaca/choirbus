@@ -79,7 +79,8 @@ request carries ``Authorization: Bearer <key>``, compared in constant time, or
 gets 401 (a malformed request: 400, before the key is looked at). 503 means
 no bus session: the session has no NATS name yet (every route keys by the NATS
 name, identity.py; no session holds a Mattermost bot, ADR-032). 502 means the chat failed. At most
-MAX_CONNECTIONS connections at once and MAX_HEAVY_RUNS Mattermost-heavy requests.
+MAX_CONNECTIONS connections at once and MAX_HEAVY_RUNS Mattermost-heavy requests; a check of
+/v1/wake ends with its slot when its caller leaves, a route that writes never does.
 The hooks find endpoint and key in CB_BUS_ENDPOINT / CB_BUS_KEY, else in the
 discovery file ``endpoint-sid-<key>.env`` (0600) in the state dir, keyed like the
 session file (session_file.keyed_path: the Claude Code session, else the
@@ -106,7 +107,8 @@ import re
 import secrets
 import sys
 import time
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
@@ -717,7 +719,7 @@ class HookAPI:
                 answer.update(theft_fields())
             return 503, answer
         try:
-            run = (self._long_poll(client, query, payload, reader) if route is wake and "wait" in query
+            run = (self._wake(client, query, payload, reader) if route is wake
                    else self._run(route, client, query, payload))
             reply = await asyncio.wait_for(run, ROUTE_TIMEOUT_SEC)
         except (BadRequest, InvalidId) as exc:  # InvalidId: refused before any request (#81)
@@ -746,10 +748,21 @@ class HookAPI:
             async with self._heavy:  # each makes several Mattermost calls: a few at a time
                 reply = await route(client, query, payload)
         status, answer = reply
-        if status == 200 and (answer.get("wake") if route is wake else
-                              answer.get("count", 0) > 0 if route is pending else
+        if status == 200 and (answer.get("count", 0) > 0 if route is pending else
                               route is ask_reactions and answer.get("fresh", 0) > 0):
             life.pushed()  # the listener or the plugin wakes the agent with it
+        return reply
+
+    async def _wake(self, client: ChatPort, query: Mapping[str, str],
+                    payload: Mapping[str, Any], reader: asyncio.StreamReader) -> Reply:
+        """GET /v1/wake: the long poll, or one check (without wait, and wait=0). A wake is noted
+        as pushed only while its caller is still there to take it."""
+        long = "wait" in query and wait_sec(query) > 0
+        with _caller(reader) as gone:
+            reply = await (self._long_poll(client, query, payload, gone) if long else
+                           _while_there(self._run(wake, client, query, payload), gone))
+            if reply[1].get("wake") and not gone.done():
+                life.pushed()
         return reply
 
     async def _wake_check(self, client: ChatPort, query: Mapping[str, str],
@@ -760,7 +773,7 @@ class HookAPI:
         return await self._run(wake, client, query, payload)
 
     async def _long_poll(self, client: ChatPort, query: Mapping[str, str],
-                         payload: Mapping[str, Any], reader: asyncio.StreamReader) -> Reply:
+                         payload: Mapping[str, Any], gone: asyncio.Future[bytes]) -> Reply:
         """GET /v1/wake?wait=S (ADR-009 phase 1, RT-6.17 step 7): hold the
         request until wake() says the agent wakes, by the rules it has
         without wait, and answer as it does; S seconds (at most MAX_WAIT_SEC)
@@ -769,11 +782,9 @@ class HookAPI:
         reason "replaced" and gives up its check, the heavy slot with it; the
         client closing its side or the server's exit ends it empty. A slot is
         held only for a check; the session's checks are MIN_GAP_SEC apart,
-        from the end of one to the start of the next. wait=0 asks once."""
+        from the end of one to the start of the next."""
         wait = wait_sec(query)
         _wake_query(query)  # a bad since or until: 400 before an older wait ends
-        if wait == 0:
-            return await self._run(wake, client, query, payload)  # asks once
         loop = asyncio.get_running_loop()
         end = loop.time() + wait
         if self._poll is not None:
@@ -781,9 +792,6 @@ class HookAPI:
         poll = self._poll = _Poll()
         bell = asyncio.Event()
         _bells.add(bell)
-        # The client sends nothing after its request (Connection: close): EOF
-        # or a reset says it is gone.
-        gone = asyncio.ensure_future(reader.read(1))
         check: asyncio.Future[Reply] | None = None
         due = loop.time()  # the first check at once, as far as the session's gap allows
         try:
@@ -811,10 +819,6 @@ class HookAPI:
         finally:
             if check is not None and not check.done():
                 check.cancel()
-            if gone.done() and not gone.cancelled():
-                gone.exception()  # a reset connection: retrieved, not logged
-            else:
-                gone.cancel()
             _bells.discard(bell)
             if self._poll is poll:
                 self._poll = None
@@ -853,6 +857,34 @@ def _body(route: Route, method: str, raw: bytes,
             refusal := login_mod.refusal_in(payload, dict(query or {}))):
         return payload, (422, {"error": refusal})
     return payload, None
+
+
+@contextmanager
+def _caller(reader: asyncio.StreamReader) -> Iterator[asyncio.Future[bytes]]:
+    """Done once the request's caller is gone: it sends nothing after its request
+    (Connection: close), so EOF or a reset says so."""
+    gone = asyncio.ensure_future(reader.read(1))
+    try:
+        yield gone
+    finally:
+        if gone.done() and not gone.cancelled():
+            gone.exception()  # a reset connection: retrieved, not logged
+        else:
+            gone.cancel()
+
+
+async def _while_there(asked: Coroutine[Any, Any, Reply], gone: asyncio.Future[bytes]) -> Reply:
+    """The answer of a check that only looks, given up with its heavy slot once its caller is
+    gone; what runs in a task of its own goes on (the inbox's connect, a thread's read). Never
+    for a route that writes: that one ends whoever waits for it."""
+    check = asyncio.ensure_future(asked)
+    either: set[asyncio.Future[Any]] = {gone, check}
+    try:
+        await asyncio.wait(either, return_when=asyncio.FIRST_COMPLETED)
+        return check.result() if check.done() else (200, turnend.no_wake())
+    finally:
+        if not check.done():
+            await _give_up(check)
 
 
 async def _give_up(check: asyncio.Future[Reply]) -> None:
@@ -1093,8 +1125,8 @@ async def _not_judged() -> tuple[list[str], list[dict[str, Any]]] | None:
 # (the kinds of what wakes at once, the digest's posts); None with no inbox to judge.
 judge_waiting: Callable[[], Awaitable[tuple[list[str], list[dict[str, Any]]] | None]] = _not_judged
 
-# A wake check without ?wait= joins the inbox's connect for this long: the shell's request
-# gives up after CB_BUS_MAX_TIME (3 s). The connect goes on by itself.
+# A wake check without ?wait= joins the inbox's connect for this long, so that a slow connect
+# leaves the listener's 15 s to the check itself. The connect goes on by itself.
 CONNECT_WAIT_SEC = 1.0
 
 # Set by server.py: opens the inbox if it is not open and waits for that at most the seconds
