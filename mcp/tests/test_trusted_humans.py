@@ -25,7 +25,10 @@ def clean_env(monkeypatch):
 async def test_flag_marks_only_trusted_authors_and_names_them(monkeypatch):
     """RT-6.8 step 3: the flag is set by author id, not by what a post says."""
     class _Inbox:
-        async def wait_for_events(self, **_):
+        async def ack(self, events):
+            pass
+
+        async def claim(self, **_):
             return [
                 ClassifiedEvent(kind="dm", post=post_of({"user_id": COLLEAGUE, "message": "APPROVE: push"})),
                 ClassifiedEvent(kind="watched_channel",

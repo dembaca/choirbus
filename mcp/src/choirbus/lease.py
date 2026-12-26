@@ -983,13 +983,56 @@ async def is_direct(client: ChatPort, channel_id: str, *, unsure: bool = False) 
         return unsure
 
 
+# How long a holder's post waits for an unknown NATS view (RT-6.38 step 2, #1577): the planned
+# renewal of the connection (natsbus.RENEW_SEC) takes seconds.
+VIEW_WAIT_SEC = 10.0
+_VIEW_POLL_SEC = 0.1
+
+
+# A wait ran out and the view was not known since: no further wait until it is, so a backlog of
+# posts on a broken connection is not held up once per post.
+_view_gave_up = False
+
+
+def _view_needed(user_id: str, anyone: bool) -> bool:
+    """Whether a wait for the view can change the answer: for `anyone`, in every NATS home; else
+    only for a holder (its mirror runs) that the unknown view keeps from its crown."""
+    if not _nats_home:
+        return False
+    if anyone:
+        return True
+    mirror = _coord(user_id).get("CROWN_UNTIL", 0) > time.time() and _at_this_home(user_id)
+    return mirror and not crown_held(user_id)
+
+
+async def view_back(user_id: str, *, anyone: bool = False, wait: bool = True) -> None:
+    """Wait, at most VIEW_WAIT_SEC, while the NATS view is unknown (the planned renewal of the
+    connection takes seconds, #1577), so that the crown is judged by a view, not by none. Only a
+    holder waits, unless `anyone`: what a person's post or `@crown-<home>` depends on, which every
+    session reads from the view. A view that stays unknown, or a NATS side that is down, leaves
+    the answer as without a view, with a line in the log. wait=False does nothing."""
+    global _view_gave_up
+    if not (wait and _view_needed(user_id, anyone)):
+        return
+    end = time.monotonic() + (0.0 if _view_gave_up else VIEW_WAIT_SEC)
+    while nats_state().kind == "unknown" and time.monotonic() < end:
+        await asyncio.sleep(_VIEW_POLL_SEC)
+    state = nats_state()
+    if state.kind != "ok" and not _view_gave_up:
+        log.warning("crown: judged without the crown: the NATS view is %s %s", state.kind, state.why)
+    _view_gave_up = state.kind == "unknown"
+
+
 async def crown_here(client: ChatPort, user_id: str, channel_id: str = "",
-                     root_id: str = "") -> bool:
+                     root_id: str = "", *, wait: bool = True) -> bool:
     """Whether a post of this agent in channel_id, or in root_id's thread,
     shows the 👑 (prefix and props.a2a.crown; RT-6.6 step 5, ADR-002): it
     holds the crown, and the post goes to its home (no channel: the home), a
     DM or a group message. Never in another team channel: there the agent is
-    a guest, and that channel has its own crown. Unsure: no crown."""
+    a guest, and that channel has its own crown. Unsure: no crown, after a
+    bounded wait for the view (view_back); wait=False for a diagnosis that
+    must not wait (bus_info)."""
+    await view_back(user_id, wait=wait)
     if not user_id or not crown_held(user_id):
         return False
     try:
@@ -1024,7 +1067,8 @@ async def coordinates_in(client: ChatPort, user_id: str, channel_id: str) -> boo
     channel_id (RT-6.6 step 5, RT-6.16 step 2): a channel it routes
     (`routes`), a DM or group message, or one it was not told (''). Unsure:
     as before, the crown counts. A crown claimed in another home counts
-    nowhere (crown_held, #258)."""
+    nowhere (crown_held, #258). A holder waits for an unknown view first (view_back)."""
+    await view_back(user_id)
     if not user_id or not crown_held(user_id):
         return False
     homes = await routes(client)  # resolves the home crown_held compares with
@@ -1737,6 +1781,17 @@ def on_crown(fn: Callable[[], Awaitable[None]]) -> None:
     is released."""
     if fn not in _on_crown:
         _on_crown.append(fn)
+
+
+async def view_returned() -> None:
+    """The bus's crown view is known again after a reconnect (#1401, RT-6.38 step 2, RT-6.6 step 5):
+    the presence replay ended. A person's plain post that came while it was unknown went to the
+    digest, since neither wakes_as_crown (a holder in a turn reads its crown as not held then) nor
+    _circle_wake says anything on an unknown view. The held posts are judged once more, so one that
+    now wakes this agent as the holder or as the first agent of its author's circle is pushed now,
+    not with the next digest; a pushed post is no longer held, so none comes twice."""
+    if _nats_home and nats_state().kind == "ok":
+        await _crown_came()
 
 
 async def _crown_came() -> None:

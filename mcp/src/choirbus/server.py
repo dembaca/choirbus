@@ -5,10 +5,13 @@ from __future__ import annotations
 import asyncio
 import atexit
 import base64
+import contextlib
+import functools
 import inspect
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import signal
@@ -40,7 +43,7 @@ from . import (
     refusals,
 )
 from .a2a import attachment_props, props_view, with_debug
-from .buserror import BusError
+from .buserror import BusError, BusRuntimeError
 from .compose import BusClient
 from .homes import guest_ids
 from .ids import NATS_POST, InvalidId, dm_seq, mm_id, mm_name, post_id_arg
@@ -408,13 +411,15 @@ async def _bus_up(client: BusClient, timeout: float = ARRIVAL_WAIT_SEC) -> bool:
 
 
 async def _arrival(client: BusClient) -> None:
-    """Once the bus is up: `joined as guest` in each guest channel, then, once per process, the
-    auto-HELLO's wait. Never raises."""
+    """Once the bus is up: the note of a return (RT-6.59 step 4), `joined as guest` in each guest
+    channel, then, once per process, the auto-HELLO's wait. Never raises."""
     global _auto_hello_done
     try:
-        if not await _bus_up(client):
+        # a return is told whenever the bus comes up, however late; a first start waits its time
+        if not await _bus_up(client, math.inf if _return_untold else ARRIVAL_WAIT_SEC):
             log.info("arrival: the bus did not come up")
             return
+        _tell_return()
         home = client.work_channel_name
         told = await arrival.guests_joined(client, home)
         if told:
@@ -1092,6 +1097,7 @@ def _inbox_queued() -> list[unread.Pending]:
 
 
 hookapi.queued = _inbox_queued
+hookapi.back_waits = lambda: _inbox is not None and _inbox.waits(a2a.SESSION_BACK)
 
 
 async def _wake_connect() -> None:
@@ -1595,10 +1601,6 @@ NO_REGISTRATION = ("no Mattermost bot registers since 0.118.0 (ADR-032): a sessi
 @tool()
 async def session_end(name: str = "") -> str:
     """Close the inbox and leave the bus: bus and heartbeat stop, /choirbus:join returns (RT-6.59)."""
-    global _inbox
-    if _inbox is not None:
-        await _inbox.close()
-        _inbox = None
     await _leave_bus()
     return _out("session_end", {"ok": True, "ended": ""})
 
@@ -1642,12 +1644,48 @@ def _leave_or_join() -> asyncio.Lock:
     return _leave_lock
 
 
+async def _close_inbox() -> None:
+    """RT-6.59 step 2: the read under way ends (WebSocketInbox.close). Before the bus stops, so that the port
+    keeps a person's post that comes in meanwhile for the inbox of the join. Dropped after the close, whatever
+    becomes of it: a push under way still moves the read mark of this inbox, else the join brings its post again."""
+    global _inbox
+    if _inbox is None:
+        return
+    try:
+        await _inbox.close()
+    except Exception as exc:  # noqa: BLE001 — leaving never fails the sign-off
+        log.info("leave: closing the inbox failed: %s", type(exc).__name__)
+    finally:
+        _inbox = None
+
+
+# A join ended a leave and the agent was not told yet (RT-6.59 step 4). The prompt hook answers `/choirbus:join`
+# to the person only, so the last the model read is `/choirbus:leave`: post nothing more.
+_return_untold = False
+
+
+def _tell_return() -> None:
+    """RT-6.59 step 4: the bus is up again after a leave, and one event of the server's own says so: no task, no
+    approval, nothing of the login or of a person in it."""
+    global _return_untold
+    if not _return_untold:
+        return
+    _return_untold = False
+    _get_inbox().notify(a2a.SESSION_BACK, (
+        f"This session is back on the bus since {time.strftime('%H:%M')}: /choirbus:join signed it on again, the "
+        "leave is over. Answer messages as before, also one that came just before this note. The note itself "
+        "needs no answer."))
+
+
 async def _leave_bus() -> None:
-    """RT-6.59 step 2: a start under way ends, the heartbeat stops and the NATS bus says bye in
-    the presence. Never raises."""
+    """RT-6.59 step 2: the inbox closes, a start under way ends, the heartbeat stops and the NATS bus says
+    bye in the presence. The note of an earlier return that nobody collected goes with the inbox. Never raises."""
+    global _return_untold
     async with _leave_or_join():
         lease.set_left(True)
+        _return_untold = False
         _mark_port_left(True)
+        await _close_inbox()
         try:
             await _stop_nats_start()
             await _guests_left()  # RT-6.22 step 9: before the presence's bye
@@ -1660,11 +1698,14 @@ async def _leave_bus() -> None:
 async def rejoin() -> bool:
     """RT-6.59 step 4: `/choirbus:join` after a leave starts the NATS bus and the heartbeat again.
     False when the session had not left. The bus's start runs in the background, as at the
-    server's start (_nats_start), and only one runs at a time."""
+    server's start (_nats_start), and only one runs at a time; the agent is told once it is up (_tell_return)."""
+    global _return_untold
     async with _leave_or_join():
         if not lease.has_left():
             return False
         lease.set_left(False)
+        _return_untold = True
+        ownpost.returned()
         _mark_port_left(False)
         if _nats_task is None or _nats_task.done():
             _start_nats()
@@ -1812,7 +1853,7 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
     held = False
     if name:
         try:
-            held = await lease.crown_here(client, name)
+            held = await lease.crown_here(client, name, wait=False)  # a diagnosis, at once (#1577)
         except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
             log.info("bus_info: the crown was not read (%s)", exc)
     out |= {"crown": f"~{client.work_channel_name}" if held else False}
@@ -2476,6 +2517,7 @@ async def _crown_alias(client: ChatPort, text: str) -> tuple[str, str]:
     if not any(alias.search(p) for code, p in _prose_parts(text) if not code):
         return text, ""
     try:
+        await lease.view_back(await _my_id(client), anyone=True)  # RT-6.38 step 2: a renewal (#1577)
         holder = await lease.command(client, "who")
     except Exception as exc:  # noqa: BLE001 — the post still goes out, with the alias plain
         log.info("crown alias skipped: %s", exc)
@@ -3025,6 +3067,19 @@ async def _dm_away(client: ChatPort, name: str) -> bool:
     return bool(await look(name)) if look is not None else False
 
 
+async def _dm_away_note(client: ChatPort, name: str) -> str:
+    """What the answer says of a DM that waits for an offline agent (RT-6.36 step 7, #1640): it
+    reads the DM only if that same session is resumed, within 14 days (a new session has a new
+    name). '' when the agent is not offline; the port's `signed off since 09:41Z` when it can tell."""
+    if not await _dm_away(client, name):
+        return ""
+    since = ""
+    if (look := getattr(client, "dm_away_note", None)) is not None:
+        since = str(await look(name) or "")
+    return (f"; recipient offline{f' ({since})' if since else ''}: it reads this only if that "
+            "same session is resumed, within 14 days")
+
+
 async def _join_named(client: ChatPort, channel_id: str, channel_name: str, to: str) -> tuple[str, str]:
     """post_message(channel=…) without a channel_id or a DM: the channel joined (RT-6.22), as (id, refusal)."""
     if not (channel_name.strip() and not channel_id and not to.strip()):
@@ -3147,8 +3202,7 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
         except Exception as exc:  # noqa: BLE001 — bookkeeping never fails a post
             log.info("the open direct messages were not cleared: %s", type(exc).__name__)
         stats.record("post", chars=len(message), w=_post_word(message))
-        note = ("; recipient offline: read when it returns" if await _dm_away(client, dm_sent)
-                else "")
+        note = await _dm_away_note(client, dm_sent)
         return {"posted": True, "over": "nats", "to": dm_sent,
                 "message": f"the direct message is on its way over NATS{note}"}
     if nats_dm:
@@ -4315,7 +4369,9 @@ async def get_thread(post_id: str, raw: bool = False) -> str:
     if bad := _bad_id(post=post_id or "-"):
         return _refused("get_thread", bad)
     client = _get_client()
-    data = await client.thread(post_id)
+    # #1629: the bridge's history for a bus id the memory lacks, for this tool only (RT-6.42 step 11)
+    read = getattr(client, "shown_thread", None) or client.thread
+    data = await read(post_id)
     uid = await _my_id(client)  # RT-6.63 step 5: a stranger's post the setting holds shows only who sent it
     held = await foreignview.hidden(client, data.posts, uid, whole=True)
     if raw:
@@ -4426,23 +4482,51 @@ async def wait_for_events(
     With an ask waiting on a human in a channel session the result ends with
     {kind: hint, text}: end the turn, the answer is pushed (RT-6.11).
     """
+    if lease.has_left():  # RT-6.59 step 2: the answer of a stopped bus, also while it still stops: a read on it
+        raise identity.NoName("no NATS name yet")  # would last its whole timeout and hold the pusher back
     inbox = _get_inbox()
     _tool_idle.clear()  # the pusher steps aside while the agent waits itself
     try:
-        events = await inbox.wait_for_events(
-            timeout_sec=timeout_sec, max_events=max_events
-        )
+        events = await inbox.claim(timeout_sec=timeout_sec, max_events=max_events)
     finally:
         _tool_idle.set()
-    receipt.delivered(e.post.id for e in events)  # RT-6.12 step 7: the 👑's 👀 with the return
+    async with _handing_over(inbox, events):
+        return await _waited_result(inbox, events, raw)
+
+
+@contextlib.asynccontextmanager
+async def _handing_over(inbox: Any, events: list[Any]) -> AsyncIterator[None]:
+    """RT-6.2 step 2 (#1582): the claimed events are handed over (read mark, typing) once the
+    block has built the result. A call cancelled before that puts them back, and no typing stays
+    for them. A block that fails hands them over all the same: put back, the same error would
+    fail every later call."""
+    try:
+        yield
+    except asyncio.CancelledError:
+        inbox.nack(events)
+        inbox.stop_typing()
+        raise
+    except BaseException:
+        await inbox.ack(events)
+        raise
+    await inbox.ack(events)
+
+
+async def _waited_result(inbox: Any, events: list[Any], raw: bool) -> str:
+    """The result of wait_for_events for its claimed events. Everything that waits on the network
+    comes before what books a hand-over (👀, the post to answer, the counters), so a cancel books
+    nothing."""
     payload = await _event_items(events, raw)
+    await _view_before_judging(events)
+    await _typing_for_task(events, payload)
+    await _crown_events(events, payload)
+    hint = await _ask_hint()
+    await _note_unanswered(events, payload)  # reads before the cut what a cut leaves alone
+    await _note_delivered(events, payload)
+    receipt.delivered(e.post.id for e in events)  # RT-6.12 step 7: the 👑's 👀 with the return
     for e in events:
         debug.delivered_via(e.post.id, "returned by wait_for_events")  # RT-6.31
-    await _typing_for_task(events, payload)
-    await _note_delivered(events, payload)
     _note_heard(events, payload)
-    await _crown_events(events, payload)
-    await _note_unanswered(events, payload)
     if not raw:
         await _compact_bystander(payload)
         for item in payload:
@@ -4460,9 +4544,16 @@ async def wait_for_events(
     if events and more:
         # More than max_events were queued; mentions and DMs came first.
         payload.append({"kind": "more_pending", "count": more})
-    if _confirmed is not None and (uid := await _my_id(_get_client())) and any(time.time() - at < asks.APPROVAL_SEC for _, at, _, _ in asks.waiting(uid)):
-        payload.append({"kind": "hint", "text": ASK_PUSH_HINT})
+    payload.extend(hint)
     return _out("wait_for_events", payload)
+
+
+async def _ask_hint() -> list[dict[str, Any]]:
+    """RT-6.11: with an ask waiting on a human in a channel session, the result's last item."""
+    if _confirmed is None or not (uid := await _my_id(_get_client())):
+        return []
+    waiting = any(time.time() - at < asks.APPROVAL_SEC for _, at, _, _ in asks.waiting(uid))
+    return [{"kind": "hint", "text": ASK_PUSH_HINT}] if waiting else []
 
 
 def _catching_up_item(inbox: Any, events: list[Any]) -> list[dict[str, Any]]:
@@ -4642,6 +4733,16 @@ def _woken_plain(item: dict[str, Any]) -> bool:
     return bool(item.get("for_crown") or item.get("for_circle"))
 
 
+def _never_answered(event: Any, item: Mapping[str, Any], uid: str) -> bool:
+    """No post waits for an answer: gated, fyi, an expired answer, the 👑's advice, a reaction, a
+    system, webhook or server-own post, the server's own event, the agent's own (or no `uid`)."""
+    post = event.post
+    return bool(not uid or event.kind in OWN_EVENTS or event.kind == "reaction" or event.gated or item.get("gated")
+                or item.get("intent") == a2a.FYI or item.get("expired") or item.get("advice")
+                or post.user_id == uid or post.type or post.from_webhook or a2a.system(post)
+                or post.kind in _NO_ANSWER_KINDS)
+
+
 async def _note_unanswered(events: list[Any], items: list[dict[str, Any]]) -> None:
     """RT-6.2 step 2: a delivered post that needs an answer waits for one in
     its thread (unanswered.py): a mention or DM, a post for the crown holder
@@ -4653,16 +4754,15 @@ async def _note_unanswered(events: list[Any], items: list[dict[str, Any]]) -> No
     TASK, DELEGATE, HANDOVER, CANCEL, BLOCKED, NO), so no courtesy reply between
     agents ("thanks" → "np") blocks, and an ACK or RESULT never owes one back.
     Never: gated, fyi, an expired answer, the 👑's advice, a reaction, a system,
-    webhook or server-own post, the server's own event. Never raises: bookkeeping."""
+    webhook or server-own post, the server's own event. Never raises: bookkeeping. They are written
+    together after the last wait, so a cancelled call notes none (#1582)."""
+    noted: list[Callable[[], None]] = []
     try:
         client = _get_client()
         uid = await _my_id(client) if events else ""
         for e, item in zip(events, items, strict=False):
             post = e.post
-            if (not uid or e.kind in OWN_EVENTS or e.kind == "reaction" or e.gated or item.get("gated")
-                    or item.get("intent") == a2a.FYI or item.get("expired") or item.get("advice")
-                    or post.user_id == uid or post.type or post.from_webhook or a2a.system(post)
-                    or post.kind in _NO_ANSWER_KINDS):
+            if _never_answered(e, item, uid):
                 continue
             dm = e.kind == "dm" or channel_type(e) in ("D", "G")
             if item.get("from_agent") and not (
@@ -4675,10 +4775,12 @@ async def _note_unanswered(events: list[Any], items: list[dict[str, Any]]) -> No
             slim_post = item.get("post") or {}
             if not (slim_post.get("channel") and slim_post.get("author")):
                 slim_post = await slim.post(client, post)  # raw=true: names for the reason
-            unanswered.add(uid, post, channel=str(slim_post.get("channel") or ""),
-                           author=str(slim_post.get("author") or ""), dm=dm)
+            noted.append(functools.partial(unanswered.add, uid, post, channel=str(slim_post.get("channel") or ""),
+                                           author=str(slim_post.get("author") or ""), dm=dm))
     except Exception as exc:  # noqa: BLE001 — the post is delivered all the same
         log.info("unanswered post not kept: %s", exc)
+    for note in noted:
+        note()
 
 
 async def _typing_for_task(events: list[Any], items: list[dict[str, Any]]) -> None:
@@ -5060,6 +5162,20 @@ async def _agent_thread(item: dict[str, Any], uid: str, wake: str = lease.WAKE_C
                                                circle=wake == lease.WAKE_CIRCLE))
 
 
+async def _view_before_judging(events: list[Any]) -> None:
+    """RT-6.6 step 5, RT-6.53 step 6 (#1577): a plain post is judged by the crown view, so while
+    the connection is renewed it waits for the view (lease.view_back), once per batch: a person's
+    post for every session, an agent's for the holder. An agent's fyi post wakes nobody either way."""
+    plain = [e for e in events if getattr(e, "kind", "") == "watched_channel" and e.post.intent != a2a.FYI]
+    if not plain:
+        return
+    person = any(e.post.user_id.startswith(lease.PERSON) for e in plain)
+    try:
+        await lease.view_back(await _my_id(_get_client()), anyone=person)
+    except Exception as exc:  # noqa: BLE001 — judged without the view rather than not at all
+        log.warning("no wait for the crown view: %s", exc)
+
+
 async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
     """Whether the pusher wakes the agent with item now (RT-6.12 step 3).
     unsure: the answer where the bot or the thread cannot be read; the
@@ -5072,6 +5188,7 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
         return unsure
     root = slim.root_of(item)
     event = getattr(item, "event", None)
+    await _view_before_judging([] if event is None else [event])
     # #618: the awaited taker too, for the window without a 👑; RT-6.53 step 6: a person's plain
     # post wakes the first agent of its author's circle, the holder only where none comes first.
     wake = lease.plain_wake(uid, event.post.user_id if event is not None else "")
@@ -5201,6 +5318,8 @@ async def _push_wait(timeout: float) -> list[dict[str, Any]]:
     it (_push_delivered), or given back (_push_give_back), so a connection that
     ends meanwhile loses nothing and no later hand-over passes them."""
     await _tool_idle.wait()
+    if lease.has_left():  # RT-6.59 step 2: asked again every few seconds until the join
+        raise BusRuntimeError("this session left the bus, /choirbus:join brings it back")
     inbox = _get_inbox()
     events = await inbox.take(timeout_sec=timeout, max_events=10)
     try:
