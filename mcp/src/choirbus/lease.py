@@ -996,7 +996,7 @@ async def _view_back(user_id: str, wait: bool) -> None:
         await asyncio.sleep(_VIEW_POLL_SEC)
     state = nats_state()
     if state.kind != "ok":
-        log.warning("crown: a post goes out without the 👑: the NATS view is %s %s", state.kind, state.why)
+        log.warning("crown: a post goes out without the crown: the NATS view is %s %s", state.kind, state.why)
 
 
 async def crown_here(client: ChatPort, user_id: str, channel_id: str = "",

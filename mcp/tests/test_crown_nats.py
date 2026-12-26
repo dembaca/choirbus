@@ -1787,7 +1787,7 @@ async def test_a_post_never_shows_the_crown_in_doubt(
     back = asyncio.create_task(read())
     assert not await lease.crown_here(w.port, NAME_ME)  # type: ignore[arg-type]
     await back
-    assert ("without the 👑" in caplog.text) is (then == "stays unknown")
+    assert ("goes out without the crown" in caplog.text) is (then == "stays unknown")
 
 
 async def test_a_session_without_a_crown_mirror_does_not_wait(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
