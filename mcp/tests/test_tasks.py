@@ -944,7 +944,12 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1521's smoke run (0.132.0): turnend.py reads a mention through a2a.visible (a code line, no model text).
 # RT-6.2 step 3 (0.132.0): turnend.py takes `back`, the BYE of an earlier server process (code lines, no model text).
 # RT-6.16 step 4 (0.133.0): turnend.py judges a mention as the push does (code lines, no model text).
-_MODEL_TEXT_SHA256 = "5fb9b5e13b0e9fd334c6048383c70850a2802b6ba5b6ef944d81ac6b92b2ee8c"
+# #1640 (0.133.0): SKILL.md: `recipient offline` means the DM waits, for that session only, 14 days (RT-6.36);
+# the text got no longer: two other lines of that paragraph shortened to stay within the budget.
+# #1668 (0.133.0): turnend.wake_back, the line that wakes a session without a channel for the note that it is back (RT-6.59).
+# #1680 (0.133.0): hooks.json: the PermissionRequest hook and what its description says of it (RT-6.13 step 5).
+# The same (0.133.0): hooks.json: the turn's end leaves a waiting subagent's prompt open.
+_MODEL_TEXT_SHA256 = "2760d70c812ac64c781c7066672eadcc5c7ce7df3447be4ccf308dcf0287af94"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

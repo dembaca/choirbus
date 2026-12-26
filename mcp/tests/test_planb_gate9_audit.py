@@ -46,6 +46,7 @@ from test_natsbus import (
     _server_binary,
     live_nats,
     until,
+    server_has_subs,
 )
 from test_planb_piece12 import Rig
 
@@ -194,7 +195,7 @@ class Bridge:
 
     async def start(self) -> None:
         self.sub = await self.admin.subscribe("req.>", cb=self._on)
-        await self.admin.flush()  # the server holds it before another connection sends
+        await server_has_subs(self.admin)
 
     async def stop(self) -> None:
         if self.sub is not None:
@@ -1025,6 +1026,13 @@ async def _(a: Audit) -> None:
     assert (
         await a.call("POST", "/v1/waiting", body={"who": "audit"})
     ).status_code == 200
+
+
+@row("hook_permission_asked")
+async def _(a: Audit) -> None:
+    """RT-6.13 step 5 (#1680): who asks for a permission, kept in memory, no chat call."""
+    body = {"tool": "Bash", "subagent": False}
+    assert (await a.call("POST", "/v1/permission/asked", body=body)).status_code == 200
 
 
 @row("hook_denied")

@@ -21,7 +21,7 @@ from test_nats_port import _settings
 from test_planb_piece6 import Recording
 from fakes import WORK, FakeRegistrar
 
-from choirbus import approvals, channel, keystore, natsbus, ownerkeys, permission, requests, server, signedobj, trust
+from choirbus import approvals, background, channel, keystore, natsbus, ownerkeys, permission, requests, server, signedobj, trust
 from choirbus.nats_port import NatsPort
 from choirbus.natsbus import Attestation, PersonMessage
 from choirbus.signedobj import b64u, unb64u
@@ -187,6 +187,8 @@ class Host:
         await self.port._on_person_dm(natsbus.PersonEvent(natsbus.DM_SINCE, sender, 1, time.time(), message))
 
     async def turn_ends(self) -> None:
+        """No subagent runs on, as the Stop hook reports it first."""
+        background.record((0, 0))
         await server.permissions_obsolete(self.port)
 
     # --- what became of it

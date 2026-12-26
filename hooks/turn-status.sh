@@ -11,8 +11,9 @@
 # process runs), a new turn always clears the last turn's state and stops a
 # running listener. Only the status waits on the server; without one, or
 # without a bus session, nothing more happens, and nothing is printed.
-# Spec: RT-6.2 (step 6), RT-6.3 in docs/arc42/06-runtime-view.md.
+# Spec: RT-6.2 (step 6), RT-6.3, RT-6.13 (step 5) in docs/arc42/06-runtime-view.md.
 set -uo pipefail
+began="$(date +%s)"   # first of all: a permission prompt asked from now on is not the last turn's (RT-6.13 step 5)
 
 # shellcheck source=../cli/choirbus-lib.sh
 CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../cli" && pwd)/choirbus-lib.sh"
@@ -59,14 +60,25 @@ person_line() {
   line="$(jq -r '.line // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)" || line=""
   [[ -z "$line" ]] || jq -nc --arg m "$line" '{systemMessage: $m, suppressOutput: true}'
 }
+
+# When this prompt came, for the server to close the permission prompts the turn before left open
+# (RT-6.13 step 5, #1680). Nothing for a prompt Claude Code made itself, which may come in the middle
+# of a turn: a subagent's report, another session's message, a channel's push. They come as a tag.
+left_before() {
+  case "$typed" in
+    "" | '<'* | *'<task-notification>'* | *'<cross-session-message'* | *'<teammate-message'* | *'<channel source='*) ;;
+    *) printf '%s' "$began" ;;
+  esac
+}
+
 cb_state_key >/dev/null 2>&1 || cb_bus_me || { person_line; exit 0; }   # the session's key keys the turn and listen state
 
 # The turn begins: tell the server first, before anything else may use up the
 # 5 s. Its sign-of-life rule (RT-6.6 step 1) counts a turn only from here; a
 # turn it does not know runs as no turn, and a push in it turns the agent
 # silent after 45 s, its crown with it (#64). A killed listener writes nothing.
-cb_bus POST /v1/presence "$(jq -nc --arg l "$(basename "${CORRAL_WORKDIR:-$PWD}")" \
-  '{state: "working", label: $l}')" || true
+cb_bus POST /v1/presence "$(jq -nc --arg l "$(basename "${CORRAL_WORKDIR:-$PWD}")" --arg at "$(left_before)" \
+  '{state: "working", label: $l} + if $at == "" then {} else {prompt_at: ($at | tonumber)} end')" || true
 
 # Who started this turn: the bus (a channel push, or the listener that ended on
 # a message) or the human. The Stop hook that ends the turn notes the end, so
