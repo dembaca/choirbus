@@ -3,17 +3,7 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## Unreleased (0.133.0)
-
-### Fixed
-
-- A session's stop no longer loses its bye (RT-6.37): `NatsBus.stop()` cancels the bus's tasks first, and a send of
-  one of them that was waiting for its flush gave its connection up and cleared `_connected`, which `stop()` read next
-  and so skipped the bye without a log line (about 15 of 20 stops right after a delivery, none with a 0.5 s pause). A
-  stopping bus now keeps `_connected` as it was (`_give_up`). `stop()` also waits up to 0.3 s for a send in flight
-  before it cancels the tasks; when that send did not end, it publishes the bye without a flush and `close()` writes
-  it, and when it ended, it flushes for at most 0.5 s; no drain any more (a drain after a cancelled flush took 5 s to
-  15 s, the exit gives the bus 2.0 s, `NATS_BYE_SEC`, after STATS and the BYE post). Tests: `mcp/tests/test_bye_on_stop_live.py`.
+## 0.133.0
 
 ## 0.132.0
 
