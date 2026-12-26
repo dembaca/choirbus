@@ -408,6 +408,8 @@ async def test_the_delivered_items_carry_the_live_trust_marks(monkeypatch: pytes
     items = {e.post.id: i for e, i in await _through_server(monkeypatch, history, set())}
     assert items[MM2]["from_trusted_human"] is True and "not_approver" not in items[MM2]
     assert items[MM2]["replayed"] is True
+    # RT-6.65 step 8 (#1645): an outage's replay while the session runs is no post from while it was off
+    assert "stale" not in items[MM2] and "stale_hint" not in items[MM2]
     assert items[MM3]["from_trusted_human"] is False and items[MM3]["replayed"] is True
     assert "replayed" not in items[MM1]  # the live post before the outage
     assert channel.notification(items[MM2])["meta"]["replayed"] == "true"

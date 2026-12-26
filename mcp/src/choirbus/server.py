@@ -4837,10 +4837,10 @@ def _foreign_marks(e: Any) -> dict[str, Any]:
 
 
 def _class_now(e: Any, cls: str) -> str:
-    """RT-6.65 step 8 (#1645): a trusted human's post from while the session was off that came back `stale`
-    (older than 24 h, or in a thread that is no open ask's or could not be read) counts as anyone's: not
-    from_trusted_human, so it approves nothing and answers no ask; whose thread it hangs in is still asked as
-    for a trusted human's (`_stale_trusted`). Every other event keeps its class."""
+    """RT-6.65 step 8 (#1645): a trusted human's post from while the session was off comes back `stale` (every
+    one but a reply on an open ask) and counts as anyone's: not from_trusted_human, so it is no task, approves
+    nothing and answers no ask; whose thread it hangs in is still asked as for a trusted human's
+    (`_stale_trusted`). Every other event keeps its class."""
     if cls != gate.TRUSTED or not getattr(e, "stale", ""):
         return cls
     _stale_trusted[e.post.id] = None
@@ -4856,13 +4856,13 @@ _stale_trusted: dict[str, None] = {}
 
 
 def _stale_marks(e: Any) -> dict[str, Any]:
-    """RT-6.65 step 8: `stale` and `stale_hint` (comeback.HINTS: why, and to ask the person again) on a person's
-    post read back that is not trusted; in the thread of an ask no longer open also `expired`."""
+    """RT-6.65 step 8: `stale` and `stale_hint` (comeback.HINTS: why, and to ask the person before acting) on a
+    person's post from while the session was off; in the thread of an ask no longer open also `expired`."""
     why = getattr(e, "stale", "")
     if not why:
         return {}
     late = {"expired": True} if why == comeback.ASK else {}
-    return {"stale": True, "stale_hint": comeback.HINTS.get(why, comeback.HINTS[comeback.OLD]), **late}
+    return {"stale": True, "stale_hint": comeback.HINTS.get(why, comeback.HINTS[comeback.AWAY]), **late}
 
 
 async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, Any]]:

@@ -68,8 +68,9 @@ class ClassifiedEvent:
     # RT-6.42 step 12: a person's post or reaction read back through the bridge's history
     # after an outage, late: the agent reads its thread before acting on it.
     replayed: bool = False
-    # RT-6.65 step 8: a person's post from while the session was off, not trusted as an instruction: why
-    # (comeback.OLD, UNMATCHED or ASK). The item drops from_trusted_human and says `stale` with its `stale_hint`.
+    # RT-6.65 step 8: a person's post from while the session was off, never trusted as an instruction: why
+    # (comeback.AWAY, UNMATCHED, ASK or UNJUDGED). The item drops from_trusted_human and says `stale` with its
+    # `stale_hint`. "" for every other post, a reply on an open ask included.
     stale: str = ""
     # RT-6.47 step 13: the lines of a mirror_refused event, by post id.
     lines: dict[str, str] = field(default_factory=dict)
@@ -527,7 +528,8 @@ class WebSocketInbox:
     async def _backfill_one(self, post: Post, channel_type: str) -> None:
         """One post of the backfill's snapshot: classified, dropped (RT-6.22),
         or gated (RT-6.16) and queued, unless it was queued before. A person's post from before this process
-        by its verdict (`comeback.read_back`, RT-6.65 step 8): dropped, or queued `replayed` (and `stale`)."""
+        by its verdict (`comeback.read_back`, RT-6.65 step 8): dropped, or queued `replayed` and `stale` (on an
+        open ask `replayed` alone)."""
         back = self._back.get(post.id)
         kind = classify_post(
             post,
@@ -730,9 +732,9 @@ class WebSocketInbox:
 
     async def _classified(self, event: ClassifiedEvent, channel_type: str | None, kind: str = "") -> None:
         """A classified post judged (RT-6.63, RT-6.16), its departed agents told (RT-6.21) and queued; a live one
-        (`kind`) also receipted. Not now when its follow is not settled (foreigngate.Gate.judge). One read back
-        and not trusted (`stale`, RT-6.65 step 8) is not checked for departed agents: nobody waits to hear that
-        an agent is gone."""
+        (`kind`) also receipted. Not now when its follow is not settled (foreigngate.Gate.judge). One from while
+        the session was off (`stale`, RT-6.65 step 8) is not checked for departed agents: the server acts on no
+        such post by itself."""
         backlog.judging(event.mark)
         try:
             if not await self._foreign.judge(event, channel_type):

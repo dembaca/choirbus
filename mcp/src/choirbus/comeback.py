@@ -8,22 +8,27 @@ the thread of an ask of its own. A plain post in the home, a reply in somebody e
 verdict on a permission prompt never do by that path. What the bridge's history brings at the inbox's backfill
 (the read mark's posts, a day back) comes whatever its kind (`Entry.plain`): the crown holder's plain posts and a
 person's reply in another agent's thread too, as before; so does a post of the people's consumer that counts as
-today after a crash (`backlog.TODAY`), which is judged here all the same. By the post's age, now (the later of the host's clock
-and the server's) minus its server time:
+today after a crash (`backlog.TODAY`), which is judged here all the same.
 
-- up to TRUST_SEC: as a live post, marked `replayed`;
-- up to MAX_AGE_SEC: `replayed` and `stale`: not `from_trusted_human`, with `stale_hint` saying to ask again;
-- older: not delivered.
+Always ask first (the owner's decision): whatever comes back comes `replayed` and `stale`, at any age, also one
+written a minute before the session returned. It is not `from_trusted_human`, so it is no task and no approval by
+itself, and its `stale_hint` says why (HINTS) and to ask the person whether it still holds before acting on it; a
+plain question the agent may answer. It still wakes the agent. Older than MAX_AGE_SEC (now, the later of the
+host's clock and the server's, minus the post's server time) it is not delivered. The one exception is a reply
+in the thread of an ask of the session's that is still open: it comes `replayed` and not `stale`, and the ask's
+own rules judge it (its 24 h, the signature where one is needed, RT-6.11). What a short outage's replay brings
+while the session runs is not judged here at all (RT-6.42 step 12).
 
-A reply whose thread the session cannot match to its own posts (its asks, its memory, the kept lists: the last
-post, the HELLO, the task threads it took) has its thread read once from the bridge's history; so has one in a
-guest thread the session took part in whose root it does not hold, since the kept list does not say whether that
-root was an ask of its own. A read that fails, or a thread that is an ask of the session's no longer open, makes
-it `stale` too (UNMATCHED, ASK): an answer to an old ask never approves, wherever the session kept the thread.
-One start reads at most ROOTS_MAX threads within READ_SEC in all, the newest replies first; past that a reply
-that names the agent, and any reply of the history's, comes `stale`, any other not at all.
+Why a post is `stale`: written while the session was off (AWAY, the plain case); in a thread that could not be
+matched to the session's posts (UNMATCHED); in the thread of an ask of the session's no longer open (ASK, also
+`expired`); not judged at all (UNJUDGED). A reply whose thread the session cannot match to its own posts (its
+asks, its memory, the kept lists: the last post, the HELLO, the task threads it took) has its thread read once
+from the bridge's history; so has one in a guest thread the session took part in whose root it does not hold,
+since the kept list does not say whether that root was an ask of its own. One start reads at most ROOTS_MAX
+threads within READ_SEC in all, the newest replies first; past that a reply that names the agent, and any reply
+of the history's, comes as UNMATCHED, any other not at all.
 
-Where the history's posts cannot be judged at all (`NatsPort.read_back`), they come `stale` (UNJUDGED).
+Where the history's posts cannot be judged at all (`NatsPort.read_back`), they come as UNJUDGED.
 
 The two paths that bring such a post, the people's consumer after the durable position (`backlog.Backlog.off`)
 and the bridge's history at the inbox's backfill, are judged here alike (`judge`); `backlog.Marks.told` keeps one
@@ -48,23 +53,23 @@ from .model import Post
 
 log = logging.getLogger(__name__)
 
-TRUST_SEC = 24 * 3600.0     # older than this a post read back is no instruction (the approval's 24 h, RT-6.11 step 5)
 MAX_AGE_SEC = 14 * 86400.0  # older than this it is not delivered (BUS keeps 14 days, the bridge's history reads 14)
 ROOTS_MAX = 20              # the distinct threads one start reads to match a reply
 READ_SEC = 10.0             # and the time all those reads may take together
 
 # Why a post read back is not trusted (`stale`), and what the agent is told with it (`stale_hint`).
-OLD, UNMATCHED, ASK, UNJUDGED = "old", "unmatched", "ask", "unjudged"
+AWAY, UNMATCHED, ASK, UNJUDGED = "away", "unmatched", "ask", "unjudged"
 HINTS = {
-    OLD: ("Written more than 24 h ago, while this session was off: not trusted as an instruction. "
-          "Ask the person again before you act on it."),
+    AWAY: ("Written while this session was off: it is no instruction and no approval. You may answer a plain "
+           "question. Before you act on it, ask the person whether it still holds."),
     UNMATCHED: ("Written while this session was off, in a thread that could not be matched to your posts: it may "
-                "answer an ask of yours that is closed, so it is not trusted and approves nothing. "
-                "Ask the person again before you act on it."),
+                "answer an ask of yours that is closed, so it is no instruction and approves nothing. "
+                "Before you act on it, ask the person whether it still holds."),
     ASK: ("Written while this session was off, in the thread of an ask of yours that is no longer open: "
-          "it approves nothing. Ask the person again before you act on it."),
+          "it approves nothing. Before you act on it, ask the person again."),
     UNJUDGED: ("Written while this session was off, and what it answers could not be checked at this start: "
-               "not trusted as an instruction, it approves nothing. Ask the person again before you act on it."),
+               "it is no instruction and approves nothing. Before you act on it, ask the person whether it still "
+               "holds."),
 }
 
 # What the thread of a reply is to the session.
@@ -82,8 +87,9 @@ class Thread:
 
 @dataclass(frozen=True)
 class Verdict:
-    """Whether a post read back reaches the agent (`keep`), why it is not trusted (`stale`: OLD, UNMATCHED, ASK,
-    UNJUDGED or ""), and the root it hangs under where that is an open ask of the session's the post does not name (`root`)."""
+    """Whether a post read back reaches the agent (`keep`), why it is not trusted (`stale`: AWAY, UNMATCHED, ASK
+    or UNJUDGED; "" only for a reply on an open ask of the session's, which the ask's rules judge), and the root
+    it hangs under where that is an open ask of the session's the post does not name (`root`)."""
 
     keep: bool
     stale: str = ""
@@ -103,7 +109,7 @@ def under(post: Post, root: str) -> Post:
 
 @dataclass(frozen=True)
 class Entry:
-    """One post to judge: its id, its age (s), whether it names the agent, whether it comes from a backlog that
+    """One post to judge: its id, its age (s: past MAX_AGE_SEC it does not come), whether it names the agent, whether it comes from a backlog that
     is not whole (`cut`: a mention alone goes on), and of a reply its thread as the session's own records know it
     (`local`: None where they do not) with the channel and the Mattermost root to read it by ("" none). `plain`:
     the bridge's history brought it, or it counts as today after a crash (`backlog.TODAY`), so it goes on whatever
@@ -166,46 +172,42 @@ class Reads:
             return Thread(UNREAD)
 
 
-def _aged(age: float) -> str:
-    return OLD if age > TRUST_SEC else ""
-
-
 def _alone(e: Entry) -> Verdict:
-    """A post judged without a thread: one that goes on (`Entry.goes`) and is young enough to be delivered, by
-    its age; any other not at all."""
+    """A post judged without a thread: one that goes on (`Entry.goes`) and is young enough to be delivered comes
+    as written while the session was off; any other not at all."""
     if not e.goes or e.age > MAX_AGE_SEC:
         return DROP
-    return Verdict(True, _aged(e.age))
+    return Verdict(True, AWAY)
 
 
-# A thread no reply in it is trusted in, and why: an ask of the session's no longer open, one that was not read.
-_NEVER = MappingProxyType({CLOSED_ASK: ASK, UNREAD: UNMATCHED})
+# Why a reply is not trusted by what its thread is: the agent's own, an ask of the session's no longer open, one
+# that was not read.
+_WHY = MappingProxyType({MINE: AWAY, CLOSED_ASK: ASK, UNREAD: UNMATCHED})
 
 
 def _in_thread(e: Entry, thread: Thread) -> Verdict:
-    """A reply by what its thread is: the agent's or an open ask's (`_in_mine`); a closed ask's or one not read
-    never trusted; somebody else's (`_in_others`)."""
-    if thread.what in (MINE, OPEN_ASK):
-        return _in_mine(e, thread)
-    if thread.what in _NEVER:
-        return Verdict(True, _NEVER[thread.what])
+    """A reply by what its thread is: an open ask's (`_on_ask`); the agent's, a closed ask's or one not read,
+    never trusted, each for its reason (`_WHY`); somebody else's (`_in_others`)."""
+    if thread.what == OPEN_ASK:
+        return _on_ask(e, thread)
+    if thread.what in _WHY:
+        return Verdict(True, _WHY[thread.what])
     return _in_others(e, thread)
 
 
-def _in_mine(e: Entry, thread: Thread) -> Verdict:
-    """A reply in the agent's thread (or an open ask's, which the usual rules judge, `expired` past its 24 h):
-    by its age. Of a backlog that is not whole nothing on an open ask goes on (`backlog.lapsed`)."""
-    if e.cut and thread.what == OPEN_ASK:
-        return DROP
-    return Verdict(True, _aged(e.age), thread.root)
+def _on_ask(e: Entry, thread: Thread) -> Verdict:
+    """A reply on an open ask of the session's: the one post from while the session was off that does not come
+    `stale`, since the ask's own rules judge it (`expired` past its 24 h, the signature where one is needed,
+    RT-6.11). Of a backlog that is not whole nothing on an open ask goes on (`backlog.lapsed`)."""
+    return DROP if e.cut else Verdict(True, "", thread.root)
 
 
 def _in_others(e: Entry, thread: Thread) -> Verdict:
     """A reply in somebody else's thread: only where it names the agent or the history brought it
-    (`Entry.goes`), by its age, and not trusted where no read was left for its thread."""
+    (`Entry.goes`); as not matched where no read was left for its thread."""
     if not e.goes:
         return DROP
-    return Verdict(True, UNMATCHED if thread.what == OVER else _aged(e.age))
+    return Verdict(True, UNMATCHED if thread.what == OVER else AWAY)
 
 
 def _needs_thread(e: Entry) -> bool:
@@ -271,7 +273,7 @@ def told(client: object, post: Post) -> None:
 async def read_back(client: object, unhandled: Iterable[tuple[Any, Sequence[Post]]],
                     queues: Callable[[Post, str], Awaitable[bool]]) -> dict[str, Verdict]:
     """The port's verdict on each person's post of the backfill's snapshot written before this process
-    (`NatsPort.read_back`): not for this agent, `replayed`, or `replayed` and `stale`. `unhandled`: the
+    (`NatsPort.read_back`): not for this agent, `replayed` and `stale`, or on an open ask `replayed` alone. `unhandled`: the
     snapshot's channels (`channel_type`) with their posts. Asked only for the posts the backfill would queue
     (`queues`): one it drops anyway or had before uses up none of the start's thread reads. Empty for a port
     without it. The port answers also where it cannot judge (those posts come `stale`); a failure here is the

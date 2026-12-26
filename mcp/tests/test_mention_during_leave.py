@@ -1,7 +1,7 @@
 """RT-6.65 step 8 (#1645) with RT-6.59: a person's mention of the agent, or reply in the agent's thread, written
 while the session was off the bus by `/choirbus:leave` (`session_end`; the MCP server's process keeps running) and
-read after `/choirbus:join` in the SAME process. Expected as for a process that ended: it arrives once, `replayed`,
-with `from_trusted_human` while under 24 h old, and not again at a later restart.
+read after `/choirbus:join` in the SAME process. Expected as for a process that ended: it arrives once, `replayed`
+and `stale` (never `from_trusted_human`: the agent asks first), and not again at a later restart.
 
 What is real here: `server.session_end` (the inbox closed and forgotten, `NatsPort.stop`, the left mark),
 `server.rejoin` (its gate and task), the same `NatsPort` before and after (its keys, its `_born_ms`, its
@@ -40,6 +40,7 @@ from test_person_mention_while_off import (
     Proc,
     Threads,
     _own_post,
+    asks_first,
     away,
     copy_raw,
     lean,
@@ -165,8 +166,7 @@ async def later_restart(monkeypatch: pytest.MonkeyPatch, path: Path, history: Th
 
 def as_a_post_from_while_off(got: list[dict[str, Any]]) -> None:
     assert len(got) == 1, f"once: {lean(got)}"
-    assert got[0]["from_trusted_human"] is True and STALE not in got[0] and not got[0].get("gated"), lean(got)
-    assert got[0].get("replayed") is True, f"not marked replayed: {lean(got)}"
+    asks_first(got[0])
 
 
 # --- the people's consumer ------------------------------------------------------------------------------
@@ -176,8 +176,8 @@ async def test_a_mention_written_during_a_leave_arrives_once_replayed_after_the_
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, earlier: bool) -> None:
     """RT-6.65 step 8 with RT-6.59: session up, `/choirbus:leave`, a person names the agent in its home,
     `/choirbus:join` in the same process, nothing else new in the home: the mention reaches the agent once,
-    `replayed` and trusted (ten minutes old), the mention handed over before the leave not again; and not at a
-    later restart."""
+    `replayed` and `stale` (ten minutes old: the agent still asks first), the mention handed over before the leave
+    not again; and not at a later restart."""
     path, history = tmp_path / "m.json", Threads([])
     p, stream = await up(monkeypatch, path, history, earlier)
     await leave(monkeypatch, p)
@@ -377,7 +377,7 @@ async def test_a_post_still_in_the_inboxs_queue_at_the_leave_comes_once_after_th
     """RT-6.65 steps 7 and 8: a person's mention the people's consumer delivered and the inbox queued, never
     handed to the agent, when the session leaves. The marks the `bye` saves do not count it: the position stays
     before it (its pin), no `done` and no `told` name it. After the join it reaches the agent once, by the
-    people's consumer or by the bridge's history."""
+    people's consumer or by the bridge's history, `stale` as every post from before the join."""
     path, history = tmp_path / "m.json", Threads([])
     p, stream = await up(monkeypatch, path, history, False)
     stream.append((42, post_body(QUEUED, f"@{ME} still in the queue"), PRE - 60))
@@ -396,7 +396,7 @@ async def test_a_post_still_in_the_inboxs_queue_at_the_leave_comes_once_after_th
     assert await consumer(q, stream) == [42]
     got = only(first_items + await q.items(), QUEUED)
     assert len(got) == 1, f"once: {lean(got)}"
-    assert got[0]["from_trusted_human"] is True and got[0].get("replayed") is True
+    asks_first(got[0])
     await q.end()
     await later_restart(monkeypatch, path, history, stream, QUEUED)
 
@@ -444,7 +444,8 @@ async def test_the_renewals_replay_brings_a_mention_the_consumer_did_not(
     """The lab's round before this fix, and the second net after it: the people's consumer brings nothing at the
     join (here: it is not run, as a consumer made anew at the stream's next message delivers nothing), the
     backfill does not read the home; the renewal's replay reads the bridge's history from the last people event
-    before the leave and hands the mention over, late, once, `replayed`. Not again from the consumer after it."""
+    before the leave and hands the mention over, late, once, `replayed` and, written before the join, `stale` as
+    by the other two paths. Not again from the consumer after it."""
     path, history = tmp_path / "m.json", Threads([])
     p, stream = await up(monkeypatch, path, history, False)
     await leave(monkeypatch, p)
@@ -464,6 +465,22 @@ async def test_the_renewals_replay_brings_a_mention_the_consumer_did_not(
 
 
 # --- what a leave is not: a reconnect, a start tried again, a new agent's licence to read old posts --------
+
+async def test_an_outages_replay_while_the_session_runs_stays_trusted(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """RT-6.42 step 12, RT-6.65 step 8: "always ask first" is for what was written while the session was off. A
+    mention written while it ran, which only the replay after a short outage brings (no leave, no restart), comes
+    `replayed` and trusted as before, not `stale`."""
+    path, history = tmp_path / "m.json", Threads([])
+    p, stream = await up(monkeypatch, path, history, True)
+    written_during_the_leave(history, stream, 42)  # no leave here: written while the session was on
+    await renewal(p)
+    got = only(await p.items(), MM)
+    assert len(got) == 1, lean(got)
+    assert got[0].get("replayed") is True and got[0]["from_trusted_human"] is True and STALE not in got[0]
+    await p.end()
+
+
 
 async def test_a_reconnect_without_a_leave_marks_no_live_post_as_replayed(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -581,8 +598,8 @@ async def test_a_leave_whose_bye_failed_counts_as_a_crash_of_a_moment_ago(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """RT-6.65 (the crash rule) with RT-6.59: the bus was not connected at the leave, so no `bye` was said and the
     marks stay as running. The rejoin reads them as a crash of a moment ago: what came past the first event this
-    process got live counts as today, a plain post too, each still judged by its age and its thread and marked
-    `replayed`; the mention comes once."""
+    process got live counts as today, a plain post too, each marked `replayed` and `stale`; the mention comes
+    once."""
     path, history = tmp_path / "m.json", Threads([])
     p, stream = await up(monkeypatch, path, history, False)
     monkeypatch.setattr(server, "_client", p.client)

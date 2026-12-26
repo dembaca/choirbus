@@ -27,8 +27,8 @@ class PostEvent:
     edited: bool
     # RT-6.42 step 12: read back through the bridge's history after an outage, not live
     replayed: bool = False
-    # RT-6.65 step 8: a person's post from while the session was off that is not trusted as an instruction, and why
-    # (comeback.OLD, UNMATCHED or ASK); "" for every other post
+    # RT-6.65 step 8: a person's post from while the session was off, never trusted as an instruction, and why
+    # (comeback.AWAY, UNMATCHED, ASK or UNJUDGED); "" for every other post, a reply on an open ask included
     stale: str = ""
     # RT-6.65: a person's event over NATS, a backlog.Pin the inbox lets go once handed over or dropped
     mark: Any = field(default=None, compare=False, repr=False)

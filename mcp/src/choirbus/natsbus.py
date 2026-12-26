@@ -2720,7 +2720,7 @@ class PersonEvent:
     replayed: bool = False
     # RT-6.65 step 8 (#1645): a post of the backlog that is not live, on no open ask: backlog.OFF or backlog.CUT
     # (from while no process ran) or backlog.TODAY (it counts as today after a crash), as `Backlog.off` says: the
-    # port judges each by its age and its thread; "" for every other event
+    # port judges each by its thread and hands it over `stale`; "" for every other event
     off: str = ""
 
 

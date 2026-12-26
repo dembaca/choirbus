@@ -18,9 +18,9 @@ the presences are read is it evaluated (`Backlog.due`):
 The crash rule: after a crash (no clean `bye`) whose last sign of life is under CRASH_SEC old, what came past
 the durable position counts as it would have today, every post and reaction; after a clean `bye`, or
 later, only answers to open asks count, and a post on no open ask goes on marked as one from while no process ran
-(`Backlog.off`, #1645): the port keeps of those what is for the agent (comeback). A post that counts as today is
-marked too (TODAY): it goes on whatever its kind, but the port still judges it by its age and its thread, so one
-that was old already when the process before got it is no instruction after that process's crash either. What the server stored after the process's first login began (up to
+(`Backlog.off`, #1645): the port keeps of those what is for the agent (comeback), each `stale`: the agent asks
+the person first. A post that counts as today is marked too (TODAY): it goes on whatever its kind, but the port
+judges it as the others, so it is no instruction after the process's crash either. What the server stored after the process's first login began (up to
 SKEW_SEC before it only past the handled position) is live and goes on whatever the verdict, on an open ask by the latest state per person; SETTLE_SEC runs from the last login that succeeded. What is held is never
 handed out before the verdict, and a verdict goes on in stream order; the server judges each released event as
 every other, the 24 h by its delivery too (RT-6.11).
@@ -632,7 +632,7 @@ class Backlog:
 
     def off(self, ch: str, seq: int) -> str:
         """How a kept event of `ch` goes on where it is a person's post that is not live, on no open ask (#1645),
-        which the port judges by its age and its thread: OFF (from while no process ran, a whole backlog: the port
+        which the port judges by its thread and hands over `stale`: OFF (from while no process ran, a whole backlog: the port
         keeps a mention of the agent and a reply in its thread), CUT (not whole: a mention alone), TODAY (it counts
         as today after a crash: whatever its kind); "" for every other event, which goes the usual way."""
         c = self._chans.get(ch)

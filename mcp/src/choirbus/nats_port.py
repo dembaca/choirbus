@@ -3691,9 +3691,11 @@ class NatsPort:
                     if not self._replay_take(key, partial(self._keys.take, key)):
                         continue  # came live meanwhile
                     taken = key
-                    self._judge(key, anchor, lift=False)
-                    post = await self._with_files(item) if item.raw.get("file_count") else item
-                    event = PostEvent(post=post, channel_type=None, edited=False, replayed=True)
+                    got = await self._replay_post(key, anchor, item)
+                    if got is None:
+                        taken = None  # from while the session was off and not delivered: its key stays held
+                        continue
+                    event = got
                 else:
                     if not self._replay_take(key, partial(self._keys.take_reaction, *key)):
                         continue
@@ -3724,6 +3726,21 @@ class NatsPort:
                 log.warning("nats: the replay of ~%s stopped: a full read did not move on", ch)
         log.info("nats: ~%s replayed through the bridge's history: %d people's events of the gap%s",
                  ch, told, " (the page cap: the rest at the next look)" if more_left else "")
+
+    async def _replay_post(self, key: tuple[str, ...], anchor: str, item: Post) -> PostEvent | None:
+        """The replay's event for a person's post: judged by the live rule (`_judge`, never lifting) and marked
+        `replayed`. One written before the session was (again) on the bus (`_back_since_ms`: the replay after a
+        `/choirbus:join` reaches back into the leave) is no post of an outage but one from while the session was
+        off, and gets the verdict of the history's posts at the backfill (`read_back`, RT-6.65 step 8): `stale`,
+        or None where it does not come at all."""
+        self._judge(key, anchor, lift=False)
+        back = (await self.read_back([item])).get(item.id, comeback.Verdict(True))
+        if not back.keep:
+            return None
+        post = comeback.under(item, back.root)
+        if post.raw.get("file_count"):
+            post = await self._with_files(post)
+        return PostEvent(post=post, channel_type=None, edited=False, replayed=True, stale=back.stale)
 
     def _replay_new(self, key: tuple[str, ...]) -> bool:
         """Whether the replay has not delivered this event and no key holds it (nothing taken)."""
@@ -3998,8 +4015,8 @@ class NatsPort:
     def _back_entry(self, post: Post, ch: str, names: tuple[str, str, frozenset[str]], *, cut: bool = False,
                     nats_root: str = "", mm_root: str = "", plain: bool = False) -> comeback.Entry:
         """A person's post from while the session was off as comeback.judge takes it: its age by the later of
-        the host's clock and the server's, whether it names this agent as the inbox reads a mention, and of a
-        reply what the session's own records say of its thread."""
+        the host's clock and the server's (past 14 days it does not come), whether it names this agent as the
+        inbox reads a mention, and of a reply what the session's own records say of its thread."""
         age = (self._history_now_ms() - post.create_at) / 1000
         ids = [i for i in (nats_root, post.root_id, mm_root) if i]
         return comeback.Entry(post.id, age, unread.names_me(post.message, *names), cut, bool(ids),
@@ -4041,7 +4058,8 @@ class NatsPort:
         """The verdict on a person's post the bus hands on (RT-6.65 step 8): kept as it is where it is live or
         on an open ask; one of the backlog that is neither (`ev.off`: from while the session was off, or one that
         counts as today after a crash) as `_on_people_off` judged it, or judged now where the bus did not ask
-        ahead. Where it cannot be judged it comes all the same, `stale` (comeback.UNJUDGED), as `read_back`'s:
+        ahead: `stale` where it comes. Where it cannot be judged it comes all the same, `stale`
+        (comeback.UNJUDGED), as `read_back`'s:
         `_on_person` took its key already, so a hand-over tried again would drop it. Never raises."""
         if not ev.off:
             return comeback.Verdict(True)
@@ -4087,8 +4105,9 @@ class NatsPort:
         """For the inbox's backfill (RT-6.65 step 8): post id -> the verdict on each person's post of `posts`
         written before this process began or, after a leave, before its `/choirbus:join` (`_back_since_ms`), which
         the bridge's history brings: none before `_floor_ms` (a new
-        agent), the rest whatever their kind (`plain`: the crown holder's plain posts too), by their age and
-        their thread as the people consumer's (comeback.judge). Where they cannot be judged (the session's
+        agent), the rest whatever their kind (`plain`: the crown holder's plain posts too), `stale` for the reason
+        their thread gives, as the people consumer's (comeback.judge); a reply on an open ask alone comes without.
+        The gap's replay asks it too for a post from before a join (`_replay_post`). Where they cannot be judged (the session's
         names or its channels are not to be had) they come all the same, `stale` (comeback.UNJUDGED): none is
         lost, none waits before its read mark, none counts as an instruction. A post not named is live and
         goes on as before. Never raises."""
@@ -4121,7 +4140,7 @@ class NatsPort:
         return await comeback.judge(todo, self._reads())
 
     def _unjudged(self, post: Post) -> comeback.Verdict:
-        """A person's post from before this process that could not be judged: `stale`, by its age not at all."""
+        """A person's post from before this process that could not be judged: `stale`, past 14 days not at all."""
         old = (self._history_now_ms() - post.create_at) / 1000 > comeback.MAX_AGE_SEC
         return comeback.DROP if old else comeback.Verdict(True, comeback.UNJUDGED)
 

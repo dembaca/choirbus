@@ -1,10 +1,11 @@
 """RT-6.65 (#1645): a person's mention, or reply in the agent's thread, from while the agent's session was off arrives
-once when it returns, marked `replayed`; up to 24 h old it keeps `from_trusted_human`, older (up to the stream's
-14 days) it comes without it and with a hint to ask again, older still not at all. By the people's consumer a plain
-home post, a remark and a verdict on a permission prompt never come back; what the bridge's history still holds past
-the read mark comes whatever its kind (the crown holder's plain posts). An old approval never comes alive, a `stale`
-post switches nothing in the server either, and the same message reaches the agent once whether the people's
-consumer (the durable mark) or the bridge's history brings it.
+once when it returns, marked `replayed` and `stale`, whatever its age up to the stream's 14 days (older not at all):
+never `from_trusted_human`, with a hint that says to ask the person first whether it still holds. Only an answer to
+an open ask keeps its own rules. By the people's consumer a plain home post, a remark and a verdict on a permission
+prompt never come back; what the bridge's history still holds past the read mark comes whatever its kind (the crown
+holder's plain posts). An old approval never comes alive, a `stale` post switches nothing in the server either, and
+the same message reaches the agent once whether the people's consumer (the durable mark) or the bridge's history
+brings it.
 
 Each process of the session is a new `NatsPort`, inbox, `NatsBus` and `Backlog` over the test's one state directory
 and marks file (`process`). The login service's restart of the people's consumer at the hello's `@hu.<channel>` is
@@ -37,10 +38,18 @@ NATS_LANE = f"{WORK}{watermark.NATS_LANE}"
 MM = "m" * 26
 HOUR, DAY = 3600.0, 86400.0
 HOUR_MS = 3_600_000
-# The mark of a person's post read back that is not trusted (older than 24 h, in a thread that could not be matched,
-# or in the thread of an ask no longer open): the flag, and the text beside it that tells the agent to ask again
-# before it acts (comeback.HINTS; as `unsigned` and `unsigned_hint`).
+# The mark of a person's post from while the session was off: the flag, and the text beside it that says why and
+# tells the agent to ask the person before it acts (comeback.HINTS; as `unsigned` and `unsigned_hint`).
 STALE, STALE_HINT = "stale", "stale_hint"
+
+
+def asks_first(item: Mapping[str, Any], why: str = "") -> None:
+    """The item is a person's post from while the session was off: `replayed` and `stale`, never
+    `from_trusted_human` and naming no trusted human, with the hint of `why` (comeback.AWAY where none is named);
+    and no gate holds it back from its agent."""
+    assert item.get("replayed") is True and item["from_trusted_human"] is False, item
+    assert "trusted_human" not in item and not item.get("gated"), item
+    assert item.get(STALE) is True and item.get(STALE_HINT) == comeback.HINTS[why or comeback.AWAY], item
 
 
 class Threads(History):
@@ -232,7 +241,8 @@ async def test_a_persons_mention_from_while_the_session_was_off_arrives_once_rep
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, how: str) -> None:
     """RT-6.65 (#1645): after a clean exit (the consumers deleted at once) and after more than the consumer's hour
     (it is gone): the next process's hello starts the people after the durable mark 40, the mention 41 comes with
-    `replayed` and, ten minutes old, with `from_trusted_human`. A second restart brings nothing again."""
+    `replayed` and, though only ten minutes old, `stale`: the agent asks first. A second restart brings nothing
+    again."""
     path = tmp_path / "m.json"
     await away(monkeypatch, path, how)
     p2 = process(monkeypatch, path)
@@ -242,8 +252,7 @@ async def test_a_persons_mention_from_while_the_session_was_off_arrives_once_rep
     await p2.verdict()
     items = await p2.items()
     assert [(i["id"], i["kind"]) for i in lean(items)] == [(MM, "mention")], lean(items)
-    assert items[0].get("replayed") is True and items[0]["from_trusted_human"] is True
-    assert STALE not in items[0] and not items[0].get("gated")
+    asks_first(items[0])
     assert backlog.load_marks(path).seq == {"home": 41}
     await p2.end()
 
@@ -256,20 +265,24 @@ async def test_a_persons_mention_from_while_the_session_was_off_arrives_once_rep
     await p3.end()
 
 
-@pytest.mark.parametrize(("age", "trusted", "comes"), [
-    (23 * HOUR, True, True),
-    (25 * HOUR, False, True),
-    (13 * DAY, False, True),
-    (15 * DAY, False, False),
+@pytest.mark.parametrize(("age", "comes"), [
+    (300.0, True),
+    (23 * HOUR, True),
+    (25 * HOUR, True),
+    (13 * DAY, True),
+    (15 * DAY, False),
 ])
-async def test_the_age_steps_of_a_mention_read_back(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, age: float,
-                                                    trusted: bool, comes: bool) -> None:
-    """RT-6.65 (#1645): by now minus the event's server time (`Item.at`): up to 24 h `replayed` and
-    `from_trusted_human`; past 24 h and up to 14 days `replayed`, never `from_trusted_human`, with the hint to ask
-    again; past 14 days not delivered. The durable mark passes it either way."""
+async def test_a_mention_read_back_is_never_trusted_whatever_its_age(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+                                                                    age: float, comes: bool) -> None:
+    """RT-6.65 (#1645): no age makes a mention from while the session was off an instruction. Five minutes old or
+    thirteen days, it comes `replayed` and `stale`, never `from_trusted_human`, with the hint to ask the person
+    first; past 14 days (by now minus the event's server time, `Item.at`) it is not delivered. The durable mark
+    passes it either way. It still wakes the agent it names, a worker with the gate on (RT-6.16) too: only the
+    item is marked down."""
     path = tmp_path / "m.json"
     await away(monkeypatch, path, "bye")
     p2 = await back(monkeypatch, path)
+    assert await server.gate.active(p2.client)
     await p2.deliver(41, post_body(), age=age)
     await p2.verdict()
     items = await p2.items()
@@ -278,13 +291,9 @@ async def test_the_age_steps_of_a_mention_read_back(monkeypatch: pytest.MonkeyPa
     else:
         assert [(i["id"], i["kind"]) for i in lean(items)] == [(MM, "mention")], lean(items)
         (item,) = items
-        assert item.get("replayed") is True and item["from_trusted_human"] is trusted
-        assert not item.get("gated")  # it still wakes its agent: the agent asks, it does not act
-        if trusted:
-            assert STALE not in item and STALE_HINT not in item
-        else:
-            assert item.get(STALE) is True and "ask" in str(item.get(STALE_HINT, "")).lower()
-            assert "trusted_human" not in item  # no name of a trusted human on an item that is not one's
+        asks_first(item)
+        assert "ask" in item[STALE_HINT].lower()
+        assert await server._push_addressed(dict(item), unsure=False) is True, "it wakes the agent it names"
     assert backlog.load_marks(path).seq == {"home": 41}
     await p2.end()
 
@@ -301,7 +310,7 @@ async def _own_post(p: Proc) -> int:
 
 async def test_a_reply_in_the_agents_own_thread_comes_back(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """RT-6.65 (#1645): a person's reply under a post of the agent itself (the bridge's `root`: that post's stream
-    sequence), written while the session was off, comes back as a mention does; it names nobody."""
+    sequence), written while the session was off, comes back as a mention does, `stale`; it names nobody."""
     path = tmp_path / "m.json"
     p1 = await first(monkeypatch, path)
     own = await _own_post(p1)
@@ -311,7 +320,9 @@ async def test_a_reply_in_the_agents_own_thread_comes_back(monkeypatch: pytest.M
     await p2.verdict()
     items = await p2.items()
     assert [i["id"] for i in lean(items)] == [MM_REPLY], lean(items)
-    assert items[0].get("replayed") is True and items[0]["from_trusted_human"] is True
+    asks_first(items[0])
+    # the mark holds no wake back: a reply in the agent's thread wakes it, stale or not (RT-6.12 step 3)
+    assert channel.wake_reason(items[0], coordinator=False, in_my_thread=True) == channel.ADDRESSED
     await p2.end()
 
 
@@ -404,6 +415,95 @@ async def test_a_thumbs_up_on_an_ask_older_than_24_h_does_not_come_back(monkeypa
     await p2.end()
 
 
+# --- an answer to an open ask keeps its own rules ------------------------------------------------------
+
+@pytest.mark.parametrize("path_", ["the consumer", "the history"])
+async def test_a_reply_to_an_open_ask_from_while_the_session_was_off_keeps_its_rules(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path_: str) -> None:
+    """RT-6.65 steps 5 and 8 (#1645), RT-6.11: "always ask first" is not for an answer to an ask that is still
+    open. The session asked an hour ago and ended; the person's "go ahead" in the ask's thread, written while it
+    was off, comes `replayed` under the ask and as the usual rules judge it: `from_trusted_human`, not `stale`,
+    not `expired`. By the people's consumer, and by the bridge's history."""
+    path = tmp_path / "m.json"
+    history = Threads([])
+    p1 = await first(monkeypatch, path, history)
+    out = json.loads(await server.ask_human(need="Merge #42?", decision="merge #42 into main", human="dembaca",
+                                            answers=["go", "no-go"]))
+    ask = str(out["ask"])
+    await p1.end()
+    ended(path)
+    got = parse_post_id(ask)
+    assert got is not None and ask in asks.open_asks(ME)
+    history.posts.append(ask_copy(ask, now_ms() - HOUR_MS))
+    if path_ == "the consumer":
+        p2 = await back(monkeypatch, path, history)
+        await p2.deliver(got[1] + 1, post_body(MM_REPLY, "go ahead", root=got[1], mm_root=MM_COPY))
+        await p2.verdict()
+    else:
+        history.posts.append(person_raw(now_ms() - 600_000, MM_REPLY, "go ahead", root=MM_COPY))
+        p2 = process(monkeypatch, path, history)
+        await _history_read(p2)
+    (item,) = [i for i in await p2.items() if i["post"]["id"] == MM_REPLY]
+    assert item.get("replayed") is True and item["post"]["root_id"] == ask
+    assert item["from_trusted_human"] is True and item.get("trusted_human")
+    assert STALE not in item and STALE_HINT not in item and "expired" not in item
+    await p2.end()
+
+
+# --- the verdicts and their hints ----------------------------------------------------------------------
+
+async def _no_read(_channel: str, _root: str) -> comeback.Thread:
+    raise AssertionError("no thread is read here")
+
+
+@pytest.mark.parametrize(("entry", "verdict"), [
+    (comeback.Entry("p", 300.0, True), comeback.Verdict(True, comeback.AWAY)),
+    (comeback.Entry("p", 13 * DAY, True), comeback.Verdict(True, comeback.AWAY)),
+    (comeback.Entry("p", 15 * DAY, True), comeback.DROP),
+    (comeback.Entry("p", 300.0, False), comeback.DROP),                                # a plain post of the consumer
+    (comeback.Entry("p", 300.0, False, plain=True), comeback.Verdict(True, comeback.AWAY)),  # the history's, or today's
+    (comeback.Entry("p", 15 * DAY, False, plain=True), comeback.DROP),
+    (comeback.Entry("p", 300.0, False, reply=True, local=comeback.Thread(comeback.MINE)),
+     comeback.Verdict(True, comeback.AWAY)),
+    (comeback.Entry("p", 300.0, False, reply=True, local=comeback.Thread(comeback.NOT_MINE)), comeback.DROP),
+    (comeback.Entry("p", 300.0, True, reply=True, local=comeback.Thread(comeback.NOT_MINE)),
+     comeback.Verdict(True, comeback.AWAY)),
+    (comeback.Entry("p", 300.0, True, reply=True, local=comeback.Thread(comeback.OVER)),
+     comeback.Verdict(True, comeback.UNMATCHED)),
+    (comeback.Entry("p", 300.0, False, reply=True, local=comeback.Thread(comeback.CLOSED_ASK)),
+     comeback.Verdict(True, comeback.ASK)),
+    (comeback.Entry("p", 300.0, False, reply=True), comeback.Verdict(True, comeback.UNMATCHED)),  # nothing to read by
+    # an answer to an open ask is not this rule's: the usual ones judge it, at any age the stream holds
+    (comeback.Entry("p", 300.0, False, reply=True, local=comeback.Thread(comeback.OPEN_ASK, "n1:home:30")),
+     comeback.Verdict(True, "", "n1:home:30")),
+    (comeback.Entry("p", 2 * DAY, False, reply=True, local=comeback.Thread(comeback.OPEN_ASK, "n1:home:30")),
+     comeback.Verdict(True, "", "n1:home:30")),
+    (comeback.Entry("p", 300.0, True, cut=True, reply=True, local=comeback.Thread(comeback.OPEN_ASK, "n1:home:30")),
+     comeback.DROP),
+])
+async def test_the_verdict_on_a_post_from_while_the_session_was_off(entry: comeback.Entry,
+                                                                    verdict: comeback.Verdict) -> None:
+    """RT-6.65 step 8 (#1645): what comes is `stale`, whatever its age, with the reason for its hint; only a reply
+    in the thread of an open ask comes without, and nothing past 14 days."""
+    assert await comeback.judge([entry], comeback.Reads(_no_read)) == {"p": verdict}
+
+
+def test_the_hint_of_a_post_from_while_the_session_was_off_says_to_ask_first() -> None:
+    """RT-6.65 step 8 (#1645): the hint the agent reads with a `stale` post: written while this session was off,
+    no instruction and no approval, a plain question may be answered, and before acting the agent asks the person
+    whether it still holds. Every reason has a hint, and each says to ask the person before acting."""
+    hint = comeback.HINTS[comeback.AWAY].lower()
+    for words in ("while this session was off", "no instruction", "no approval", "plain question",
+                  "before you act on it", "ask the person", "still holds"):
+        assert words in hint, words
+    assert set(comeback.HINTS) == {comeback.AWAY, comeback.UNMATCHED, comeback.ASK, comeback.UNJUDGED}
+    assert all("ask the person" in h.lower() and "while this session was off" in h.lower()
+               for h in comeback.HINTS.values())
+    assert server._stale_marks(nats_port.PostEvent(post=nats_port.Post(id=MM), channel_type=None, edited=False,
+                                                   stale=comeback.AWAY)) == {
+        "stale": True, "stale_hint": comeback.HINTS[comeback.AWAY]}
+
+
 # --- changed channels, a new agent --------------------------------------------------------------------
 
 async def test_the_position_of_a_channel_no_longer_served_is_not_kept(tmp_path: Path) -> None:
@@ -468,7 +568,7 @@ async def _history_read(p: Proc) -> None:
 async def test_a_persons_post_from_before_the_process_read_from_the_history_is_replayed(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """RT-6.65 (#1645): the people's consumer brings nothing (its position was cut), the bridge's history holds the
-    mention from ten minutes before this process: it arrives with `replayed`, and `from_trusted_human`."""
+    mention from ten minutes before this process: it arrives `replayed` and `stale`, as the consumer's."""
     path = tmp_path / "m.json"
     history = Threads([])
     await away(monkeypatch, path, "bye", history)
@@ -477,8 +577,8 @@ async def test_a_persons_post_from_before_the_process_read_from_the_history_is_r
     p2 = process(monkeypatch, path, history)
     await _history_read(p2)
     got = [i for i in await p2.items() if i["post"]["id"] == MM]
-    assert len(got) == 1 and got[0]["kind"] == "mention" and got[0]["from_trusted_human"] is True
-    assert got[0].get("replayed") is True
+    assert len(got) == 1 and got[0]["kind"] == "mention"
+    asks_first(got[0])
     await p2.end()
 
 
@@ -739,7 +839,8 @@ async def test_a_reply_under_a_closed_ask_in_a_kept_guest_thread_is_not_trusted(
 async def test_a_reply_in_a_kept_guest_thread_that_is_no_ask_is_the_agents(monkeypatch: pytest.MonkeyPatch,
                                                                            tmp_path: Path) -> None:
     """RT-6.65 step 8 (#1645): a guest thread the session took part in whose root is another agent's post, no
-    ask: read once, and the reply there comes back trusted as in any thread of the agent's."""
+    ask: read once, and the reply there comes back as in any thread of the agent's (`stale`, written while the
+    session was off; not as one in a thread that was not matched)."""
     path = tmp_path / "m.json"
     history = Threads([copy_raw(MM_COPY, "n1:home:7", now_ms() - 2 * HOUR_MS, by=OTHER_BOT)])
     p1 = await first(monkeypatch, path, history)
@@ -749,7 +850,8 @@ async def test_a_reply_in_a_kept_guest_thread_that_is_no_ask_is_the_agents(monke
     await p2.deliver(41, post_body(MM_REPLY, "fine by me", root=7, mm_root=MM_COPY))
     await p2.verdict()
     (item,) = await p2.items()
-    assert item["post"]["id"] == MM_REPLY and item["from_trusted_human"] is True and STALE not in item
+    assert item["post"]["id"] == MM_REPLY
+    asks_first(item)
     assert history.threads_read() == [MM_COPY]
     await p2.end()
 
@@ -829,14 +931,14 @@ async def test_an_old_mention_left_waiting_at_a_crash_comes_back_stale(monkeypat
                                                                        tmp_path: Path) -> None:
     """RT-6.65 step 8 (#1645, review finding): two mentions of three days ago. Process 2 hands the first over
     and is killed while the second waits; process 3 starts within the hour, where what lies past the position
-    counts as today. The second is still judged by its age: `replayed` and `stale`, never `from_trusted_human`."""
+    counts as today. The second is still one from while the session was off: `replayed` and `stale`, never
+    `from_trusted_human`."""
     path = tmp_path / "m.json"
     await away(monkeypatch, path, "bye")
     p3 = await _killed_before_the_second(monkeypatch, path, 41, post_body(), 3 * DAY)
     (item,) = await p3.items()
-    assert item["post"]["id"] == MM and item.get("replayed") is True
-    assert item["from_trusted_human"] is False and "trusted_human" not in item
-    assert item.get(STALE) is True and item.get(STALE_HINT) == comeback.HINTS[comeback.OLD]
+    assert item["post"]["id"] == MM
+    asks_first(item)
     assert backlog.load_marks(path).seq == {"home": 42}
     await p3.end()
 
@@ -868,9 +970,10 @@ async def test_a_yes_under_a_closed_ask_left_waiting_at_a_crash_comes_back_stale
 
 async def test_a_plain_post_left_waiting_at_a_crash_still_comes_back(monkeypatch: pytest.MonkeyPatch,
                                                                     tmp_path: Path) -> None:
-    """RT-6.65 steps 4 and 8: the crash rule stays for what is young. A plain home post (no mention) that the
-    process got live and had not handed over when it was killed goes on in the next one, started within the
-    hour, as it would have today: `replayed` and trusted, whatever its kind."""
+    """RT-6.65 steps 4 and 8, RT-6.6 step 5: the crash rule stays for what comes. A plain home post (no mention)
+    that the process got live and had not handed over when it was killed goes on in the next one, started within
+    the hour, whatever its kind; but not as it would have today: thirty seconds old, it is `replayed` and `stale`
+    like every post from before this process. It still wakes the crown holder, marked `for_crown`."""
     path = tmp_path / "m.json"
     await away(monkeypatch, path, "bye")
     p2 = await back(monkeypatch, path)
@@ -879,13 +982,17 @@ async def test_a_plain_post_left_waiting_at_a_crash_still_comes_back(monkeypatch
     m = backlog.load_marks(path)
     assert m.seq == {"home": 40} and m.today == {"home": 41}
     await p2.end("kill")
+    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author: server.lease.WAKE_CROWN)
     p3 = await back(monkeypatch, path)
     assert p3.backlog.fresh
     await p3.deliver(41, post_body(MM, "lunch at twelve?"), age=30.0)
     await p3.verdict()
-    (item,) = await p3.items()
-    assert item["post"]["id"] == MM and item["kind"] == "watched_channel" and item.get("replayed") is True
-    assert item["from_trusted_human"] is True and STALE not in item
+    assert p3.backlog.off("home", 41) == backlog.TODAY
+    (item,) = await _crown_items(p3)
+    assert item["post"]["id"] == MM and item["kind"] == "watched_channel"
+    asks_first(item)
+    assert item.get("for_crown") is True, lean([item])
+    assert await server._push_addressed(dict(item), unsure=False) is True, "it wakes the crown holder"
     await p3.end()
 
 
@@ -916,13 +1023,13 @@ async def test_a_post_of_the_consumer_that_cannot_be_judged_comes_once_stale(mon
 
 # --- what the server does with a trusted author's post on its own (review finding 2) -----------------
 
-@pytest.mark.parametrize(("age", "switches"), [(600.0, True), (10 * DAY, False)])
+@pytest.mark.parametrize("age", [600.0, 10 * DAY])
 async def test_an_ask_mode_post_read_back_stale_switches_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-                                                                 age: float, switches: bool) -> None:
+                                                                 age: float) -> None:
     """RT-6.65 step 8 (#1645, review finding 2), RT-6.25 step 2: a trusted human's `ask-mode coordinator` post
-    that names the agent, written while the session was off. Ten minutes old it is the server's as ever: kept,
-    and no item. Ten days old it comes back `stale` and switches nothing: the home's mode stays, and the post
-    reaches the agent as data, without `from_trusted_human`."""
+    that names the agent, written while the session was off. Ten minutes old or ten days, it comes back `stale`
+    and switches nothing: the home's mode stays, and the post reaches the agent as data, without
+    `from_trusted_human`."""
     path = tmp_path / "m.json"
     await away(monkeypatch, path, "bye")
     if age > DAY:
@@ -932,19 +1039,18 @@ async def test_an_ask_mode_post_read_back_stale_switches_nothing(monkeypatch: py
     await p2.deliver(41, post_body(MM, f"ask-mode coordinator\n@{ME} from now on"), age=age)
     await p2.verdict()
     items = await p2.items()
-    if switches:
-        assert items == [] and (await server.askroute.mode(p2.client, ME))[0] == "coordinator"
-    else:
-        assert await server.askroute.mode(p2.client, ME) == before and before[0] == "direct"
-        (item,) = items
-        assert item["post"]["id"] == MM and item["from_trusted_human"] is False and item.get(STALE) is True
+    assert await server.askroute.mode(p2.client, ME) == before and before[0] == "direct"
+    (item,) = items
+    assert item["post"]["id"] == MM
+    asks_first(item)
     await p2.end()
 
 
 async def test_a_stale_post_is_shown_to_neither_the_ask_mode_nor_the_mandate(monkeypatch: pytest.MonkeyPatch,
                                                                             tmp_path: Path) -> None:
     """RT-6.65 step 8 (#1645, review finding 2): the inbox asks neither `askroute.observe` nor `mandate.observe`
-    about a post the people's consumer read back `stale`; one not stale is shown to both as before."""
+    about a post the people's consumer read back `stale`, two days old or ten minutes; a live one, written once
+    the session is back, is shown to both as before."""
     import choirbus.websocket_inbox as wi
 
     seen: list[str] = []
@@ -962,9 +1068,13 @@ async def test_a_stale_post_is_shown_to_neither_the_ask_mode_nor_the_mandate(mon
     await p2.deliver(41, post_body(MM), age=2 * DAY, pending=1)   # two days old
     await p2.deliver(42, post_body("c" * 26), age=600.0)          # and one of ten minutes ago
     await p2.verdict()
+    await p2.deliver(43, post_body("d" * 26), age=0.0)            # live: written now
     items = {i["post"]["id"]: i for i in await p2.items()}
-    assert items[MM].get(STALE) is True and items["c" * 26]["from_trusted_human"] is True
-    assert MM not in seen and seen.count("c" * 26) == 2, seen
+    asks_first(items[MM])
+    asks_first(items["c" * 26])
+    assert items["d" * 26]["from_trusted_human"] is True and STALE not in items["d" * 26]
+    assert "replayed" not in items["d" * 26]
+    assert MM not in seen and "c" * 26 not in seen and seen.count("d" * 26) == 2, seen
     await p2.end()
 
 
@@ -972,10 +1082,10 @@ async def test_a_stale_post_is_shown_to_neither_the_ask_mode_nor_the_mandate(mon
 async def test_a_stale_post_of_the_history_is_shown_to_neither_the_ask_mode_nor_the_mandate(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, judged: bool) -> None:
     """RT-6.65 step 8 (#1645, review finding 2), RT-6.25 step 2: the bridge's history brings a trusted human's
-    `ask-mode coordinator` post of ten minutes ago (its read reaches a day back, so only a post that young). Where
-    the port judges it, it is the server's as ever: shown to `askroute.observe`, kept, no item. Where the port
-    cannot judge it, it comes `stale` (comeback.UNJUDGED): the backfill shows it to neither `askroute.observe`
-    nor `mandate.observe`, the home's mode stays, and the post reaches the agent as data."""
+    `ask-mode coordinator` post of ten minutes ago (its read reaches a day back, so only a post that young). It
+    comes `stale`, where the port judges it (comeback.AWAY) and where it cannot (comeback.UNJUDGED): the backfill
+    shows it to neither `askroute.observe` nor `mandate.observe`, the home's mode stays, and the post reaches the
+    agent as data."""
     import choirbus.websocket_inbox as wi
 
     seen: list[str] = []
@@ -997,15 +1107,10 @@ async def test_a_stale_post_of_the_history_is_shown_to_neither_the_ask_mode_nor_
     before = await server.askroute.mode(p2.client, ME)
     await _history_read(p2)
     items = [i for i in await p2.items() if i["post"]["id"] == "b" * 26]
-    if judged:
-        assert items == [] and "b" * 26 in seen
-        assert (await server.askroute.mode(p2.client, ME))[0] == "coordinator"
-    else:
-        (item,) = items
-        assert item.get(STALE) is True and item.get(STALE_HINT) == comeback.HINTS[comeback.UNJUDGED]
-        assert item["from_trusted_human"] is False
-        assert "b" * 26 not in seen, "a stale post is shown to no observer"
-        assert await server.askroute.mode(p2.client, ME) == before and before[0] == "direct"
+    (item,) = items
+    asks_first(item, comeback.AWAY if judged else comeback.UNJUDGED)
+    assert "b" * 26 not in seen, "a stale post is shown to no observer"
+    assert await server.askroute.mode(p2.client, ME) == before and before[0] == "direct"
     await p2.end()
 
 
@@ -1022,7 +1127,8 @@ async def test_a_reply_under_an_own_post_no_kept_list_names_is_matched_by_the_th
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """RT-6.65 step 8 (#1645): the reply hangs under a post of the agent that is neither its last post, its
     HELLO, a taken task thread nor a guest thread: the thread is read once from the bridge, its root is the copy
-    of a NATS post under the session's own bot, and the reply comes back trusted."""
+    of a NATS post under the session's own bot, and the reply comes back as one in the agent's thread (`stale`
+    as written while the session was off, not as unmatched)."""
     path = tmp_path / "m.json"
     history = Threads([])
     p1 = await first(monkeypatch, path, history)
@@ -1035,7 +1141,8 @@ async def test_a_reply_under_an_own_post_no_kept_list_names_is_matched_by_the_th
     await p2.verdict()
     items = await p2.items()
     assert [i["id"] for i in lean(items)] == [MM_REPLY, "s" * 26], lean(items)
-    assert all(i.get("replayed") is True and i["from_trusted_human"] is True and STALE not in i for i in items)
+    for i in items:
+        asks_first(i)
     assert history.threads_read() == [MM_COPY], "one read per thread"
     await p2.end()
 
@@ -1053,7 +1160,7 @@ async def test_a_reply_in_another_agents_thread_comes_back_only_with_a_mention(m
     await p2.verdict()
     items = await p2.items()
     assert [(i["id"], i["kind"]) for i in lean(items)] == [(MM_REPLY, "mention")], lean(items)
-    assert items[0]["from_trusted_human"] is True and STALE not in items[0]
+    asks_first(items[0])
     assert backlog.load_marks(path).seq == {"home": 42}
     await p2.end()
 
@@ -1072,8 +1179,9 @@ async def _deliver_all(p: Proc, rows: list[tuple[int, bytes]], oldest: float = 3
 async def test_only_twenty_threads_are_read_per_start_the_newest_replies_first(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """RT-6.65 step 8 (#1645): 23 replies in 23 threads of the agent no kept list names, and one more old one
-    that names the agent: the 20 newest have their thread read and come back; of the four oldest the one that
-    names the agent comes `stale`, the three others not at all, and one log line says so."""
+    that names the agent: the 20 newest have their thread read and come back, `stale` as written while the
+    session was off; of the four oldest the one that names the agent comes `stale` as not matched, the three
+    others not at all, and one log line says so."""
     path = tmp_path / "m.json"
     history = Threads([copy_raw(f"{k:02d}".rjust(26, "t"), f"n1:home:{k + 1}", now_ms() - 2 * HOUR_MS)
                        for k in range(24)])
@@ -1087,8 +1195,9 @@ async def test_only_twenty_threads_are_read_per_start_the_newest_replies_first(
     items = await p2.items(sec=1.0)
     ids = [i["post"]["id"] for i in items]
     assert ids == ["01".rjust(26, "y"), *(f"{k:02d}".rjust(26, "y") for k in range(4, 24))], ids
-    assert items[0]["from_trusted_human"] is False and items[0].get(STALE_HINT) == comeback.HINTS[comeback.UNMATCHED]
-    assert all(i["from_trusted_human"] is True and i.get("replayed") is True for i in items[1:])
+    asks_first(items[0], comeback.UNMATCHED)
+    for i in items[1:]:
+        asks_first(i)
     assert len(history.threads_read()) == comeback.ROOTS_MAX
     lines = [r.getMessage() for r in caplog.records if "not delivered" in r.getMessage()]
     assert len(lines) == 1 and lines[0].startswith("comeback: 3 replies"), lines
@@ -1099,7 +1208,8 @@ async def test_only_twenty_threads_are_read_per_start_the_newest_replies_first(
 async def test_a_bridge_that_does_not_answer_at_all_does_not_hold_the_start(monkeypatch: pytest.MonkeyPatch,
                                                                             tmp_path: Path) -> None:
     """RT-6.65 step 8 (#1645): the bridge answers no thread read at all. The reads of one start end together
-    after comeback.READ_SEC: the newest reply, whose read ran into it, and a mention come `stale`, the other
+    after comeback.READ_SEC: the newest reply, whose read ran into it, comes `stale` as not matched, a mention
+    `stale` as written while the session was off, the other
     replies do not come back, and the start runs through: the durable mark passes them all."""
     monkeypatch.setattr(comeback, "READ_SEC", 0.3)
     path = tmp_path / "m.json"
@@ -1115,8 +1225,9 @@ async def test_a_bridge_that_does_not_answer_at_all_does_not_hold_the_start(monk
     items = await p2.items()
     items.sort(key=lambda i: i["kind"] == "mention")
     assert [i["post"]["id"] for i in items] == ["04".rjust(26, "y"), MM], lean(items)
-    assert items[0]["from_trusted_human"] is False and items[0].get(STALE) is True
-    assert items[1]["kind"] == "mention" and items[1]["from_trusted_human"] is True  # no thread: nothing to read
+    asks_first(items[0], comeback.UNMATCHED)
+    assert items[1]["kind"] == "mention"  # no thread: nothing to read
+    asks_first(items[1])
     assert len(history.threads_read()) == 1
     assert backlog.load_marks(path).seq == {"home": 46}
     history.hold.set()
@@ -1129,7 +1240,7 @@ async def test_a_mention_survives_a_backlog_that_is_not_whole(monkeypatch: pytes
                                                              tmp_path: Path) -> None:
     """RT-6.65 step 8 (#1645): the login service says the stream no longer held the start of home (`cut`): the
     answers lapse as before, a reply in the agent's own thread without a mention does not come back, the mention
-    of the agent does, `replayed`."""
+    of the agent does, `replayed` and `stale`."""
     path = tmp_path / "m.json"
     p1 = await first(monkeypatch, path)
     own = await _own_post(p1)
@@ -1145,7 +1256,7 @@ async def test_a_mention_survives_a_backlog_that_is_not_whole(monkeypatch: pytes
     assert not b.whole
     items = await p2.items()
     assert [(i["id"], i["kind"]) for i in lean(items)] == [(MM, "mention")], lean(items)
-    assert items[0].get("replayed") is True and items[0]["from_trusted_human"] is True
+    asks_first(items[0])
     assert backlog.load_marks(path).seq == {"home": own + 2}
     await p2.end()
 
@@ -1188,7 +1299,8 @@ async def test_the_history_brings_what_the_previous_process_never_handed_over(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """RT-6.65 step 8 (#1645): the previous process was alive five minutes ago; a mention in the bridge's history
     from ten minutes ago that it never handed over (the read mark is before it) is not lost to a floor at its last
-    sign of life: it comes `replayed`, as the one from two minutes ago does. Only a new agent has a floor."""
+    sign of life: it comes `replayed` and `stale`, as the one from two minutes ago does. Only a new agent has a
+    floor."""
     path = tmp_path / "m.json"
     history = Threads([])
     await away(monkeypatch, path, "bye", history)
@@ -1198,7 +1310,8 @@ async def test_the_history_brings_what_the_previous_process_never_handed_over(
     await _history_read(p2)
     got = [i for i in await p2.items() if i["post"]["id"] in (MM, "b" * 26)]
     assert [i["post"]["id"] for i in got] == ["b" * 26, MM]
-    assert all(i.get("replayed") is True and i["from_trusted_human"] is True for i in got)
+    for i in got:
+        asks_first(i)
     await p2.end()
 
 
@@ -1216,8 +1329,8 @@ async def _crown_items(p: Proc) -> list[dict[str, Any]]:
 async def test_a_plain_post_from_while_the_coordinator_was_off_reaches_it_once(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, consumer: str) -> None:
     """RT-6.65 step 8 (#1645), RT-6.6 step 5: the crown holder ends cleanly, a person writes a plain post in the
-    home (no mention), the holder starts again: the bridge's history brings the post, `replayed`, trusted and
-    for the crown, exactly once: the people's consumer, where it delivers the post too, hands no plain post on,
+    home (no mention), the holder starts again: the bridge's history brings the post, `replayed`, `stale` and
+    for the crown (it wakes the holder), exactly once: the people's consumer, where it delivers the post too, hands no plain post on,
     and one written after this process began is live as before."""
     path = tmp_path / "m.json"
     history = Threads([])
@@ -1235,8 +1348,10 @@ async def test_a_plain_post_from_while_the_coordinator_was_off_reaches_it_once(
     got = [i for i in await _crown_items(p2) if i["post"]["id"] in ("b" * 26, "d" * 26)]
     assert [i["post"]["id"] for i in got] == ["b" * 26, "d" * 26], lean(got)
     old, live = got
-    assert old.get("replayed") is True and old["from_trusted_human"] is True and STALE not in old
+    asks_first(old)
     assert old.get("for_crown") is True and "replayed" not in live
+    assert live["from_trusted_human"] is True and STALE not in live
+    assert await server._push_addressed(dict(old), unsure=False) is True, "it wakes the crown holder"
     await p2.inbox._backfill()
     assert [i for i in await p2.items() if i["post"]["id"] == "b" * 26] == [], "not a second time"
     await p2.end()
@@ -1249,7 +1364,7 @@ async def test_a_plain_post_from_while_the_coordinator_was_off_reaches_it_once(
 async def test_a_reply_in_another_agents_thread_still_comes_from_the_history(monkeypatch: pytest.MonkeyPatch,
                                                                              tmp_path: Path) -> None:
     """RT-6.65 step 8 (#1645): a person's reply without a mention in another agent's thread, written while the
-    session was off, comes from the bridge's history as before, `replayed` and trusted (the root's copy is in the
+    session was off, comes from the bridge's history as before, `replayed` and `stale` (the root's copy is in the
     read)."""
     path = tmp_path / "m.json"
     history = Threads([])
@@ -1261,7 +1376,7 @@ async def test_a_reply_in_another_agents_thread_still_comes_from_the_history(mon
     p2 = process(monkeypatch, path, history)
     await _history_read(p2)
     (item,) = [i for i in await p2.items() if i["post"]["id"] == MM_REPLY]
-    assert item.get("replayed") is True and item["from_trusted_human"] is True and STALE not in item
+    asks_first(item)
     await p2.end()
 
 
@@ -1270,8 +1385,8 @@ async def test_a_stale_reply_in_another_agents_thread_is_not_the_crowns(monkeypa
                                                                        tmp_path: Path, judged: bool) -> None:
     """RT-6.65 step 8 (#1645, review point d), RT-6.6 step 5: the crown holder returns, and the bridge's history
     brings a trusted human's reply in a thread of a reachable peer. That reply is the peer's to answer: no
-    `for_crown`, and it does not wake the holder. Read back `stale` (here: not judged) it is the peer's just the
-    same: that it is no longer `from_trusted_human` does not make it the crown's task, with the gate on either."""
+    `for_crown`, and it does not wake the holder. It comes `stale`, judged or not, and is the peer's all the
+    same: that it is not `from_trusted_human` does not make it the crown's task, with the gate on either."""
     path = tmp_path / "m.json"
     history = Threads([])
     await away(monkeypatch, path, "bye", history)
@@ -1291,7 +1406,7 @@ async def test_a_stale_reply_in_another_agents_thread_is_not_the_crowns(monkeypa
         await _unjudged(monkeypatch, p2)
     await _history_read(p2)
     (item,) = [i for i in await _crown_items(p2) if i["post"]["id"] == MM_REPLY]
-    assert (item.get(STALE) is True) is not judged and item["from_trusted_human"] is judged
+    asks_first(item, comeback.AWAY if judged else comeback.UNJUDGED)
     assert "for_crown" not in item, lean([item])
     assert await server._push_addressed(dict(item), unsure=False) is False, "it does not wake the holder"
     await p2.end()
@@ -1300,8 +1415,9 @@ async def test_a_stale_reply_in_another_agents_thread_is_not_the_crowns(monkeypa
 async def test_a_reply_of_the_history_left_without_a_thread_read_comes_stale(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """RT-6.65 step 8 (#1645): 22 replies of people in 22 threads whose roots the channel's read no longer holds:
-    the 20 newest have their thread read (another agent's: trusted as before); the two oldest, for which no read
-    is left, still come, `stale` with the hint to ask again: nothing of the history is dropped for the cap."""
+    the 20 newest have their thread read (another agent's: `stale` as written while the session was off); the two
+    oldest, for which no read is left, still come, `stale` as not matched: nothing of the history is dropped for
+    the cap."""
     path = tmp_path / "m.json"
     history = Window([])
     await away(monkeypatch, path, "bye", history)
@@ -1319,9 +1435,10 @@ async def test_a_reply_of_the_history_left_without_a_thread_read_comes_stale(
     assert sorted(by_id) == [f"{k:02d}".rjust(26, "y") for k in range(22)]
     assert all(i.get("replayed") is True for i in items)
     late = [by_id[f"{k:02d}".rjust(26, "y")] for k in (0, 1)]
-    assert all(i["from_trusted_human"] is False and i.get(STALE_HINT) == comeback.HINTS[comeback.UNMATCHED]
-               for i in late)
-    assert all(by_id[f"{k:02d}".rjust(26, "y")]["from_trusted_human"] is True for k in range(2, 22))
+    for i in late:
+        asks_first(i, comeback.UNMATCHED)
+    for k in range(2, 22):
+        asks_first(by_id[f"{k:02d}".rjust(26, "y")])
     assert len(history.threads_read()) == comeback.ROOTS_MAX
     await p2.end()
 
@@ -1390,8 +1507,8 @@ async def test_the_thread_reads_are_not_spent_on_posts_the_backfill_drops(monkey
                                                                          tmp_path: Path) -> None:
     """RT-6.65 step 8 (#1645), RT-6.22: 21 replies of people in a guest channel, in threads the agent has no part
     in (the backfill drops them), newer than one reply in the home under a post of the agent no kept list names.
-    Only the home's reply is judged: its thread is the one read, and it comes back trusted, not `stale` for a cap
-    the guest channel's replies used up."""
+    Only the home's reply is judged: its thread is the one read, and it comes back as one in the agent's thread,
+    not as unmatched for a cap the guest channel's replies used up."""
     from types import SimpleNamespace
 
     from choirbus import unread
@@ -1425,15 +1542,16 @@ async def test_the_thread_reads_are_not_spent_on_posts_the_backfill_drops(monkey
     got = await comeback.read_back(p2.inbox.client, [unread.After(entry, [*there, home])],  # type: ignore[arg-type]
                                    p2.inbox._queues)
     assert asked == [[MM_REPLY]], asked
-    assert got == {MM_REPLY: comeback.Verdict(True)} and history.threads_read() == [MM_COPY]
+    assert got == {MM_REPLY: comeback.Verdict(True, comeback.AWAY)} and history.threads_read() == [MM_COPY]
     assert watermark.read(ME).get(guest) is None, "asking moves no mark"
     await p2.end()
 
 
 async def test_nobody_is_told_that_an_agent_is_gone_for_a_stale_post(monkeypatch: pytest.MonkeyPatch,
                                                                     tmp_path: Path) -> None:
-    """RT-6.65 step 8 (#1645), RT-6.21: a mention read back `stale` (two days old) is not checked for agents that
-    are gone: no "agent is gone" answer to a post that old. One of ten minutes ago is checked as ever."""
+    """RT-6.65 step 8 (#1645), RT-6.21: a mention read back `stale` (two days old, or ten minutes) is not checked
+    for agents that are gone: no "agent is gone" answer to a post from while the session was off. A live one,
+    written once the session is back, is checked as ever."""
     import choirbus.websocket_inbox as wi
 
     checked: list[str] = []
@@ -1450,9 +1568,12 @@ async def test_nobody_is_told_that_an_agent_is_gone_for_a_stale_post(monkeypatch
     await p2.deliver(41, post_body(MM, f"@{ME} @gone-agent look"), age=2 * DAY, pending=1)
     await p2.deliver(42, post_body("c" * 26, f"@{ME} @gone-agent look"), age=600.0)
     await p2.verdict()
+    await p2.deliver(43, post_body("d" * 26, f"@{ME} @gone-agent look"), age=0.0)
     items = {i["post"]["id"]: i for i in await p2.items()}
-    assert items[MM].get(STALE) is True and STALE not in items["c" * 26]
-    assert MM not in checked and "c" * 26 in checked, checked
+    asks_first(items[MM])
+    asks_first(items["c" * 26])
+    assert STALE not in items["d" * 26]
+    assert MM not in checked and "c" * 26 not in checked and "d" * 26 in checked, checked
     await p2.end()
 
 
@@ -1520,7 +1641,7 @@ def test_the_marks_file_names_the_posts_handed_over_for_14_days_and_at_most_1024
 def test_the_pushed_tag_says_stale_and_its_hint() -> None:
     """RT-6.65 step 8 (#1645), RT-6.12: a channel push carries `stale` and `stale_hint` as the tool's item does."""
     item = {"kind": "mention", "from_trusted_human": False, "from_agent": False, "replayed": True, "stale": True,
-            "stale_hint": comeback.HINTS[comeback.OLD], "post": {"id": MM, "message": "x"}}
+            "stale_hint": comeback.HINTS[comeback.AWAY], "post": {"id": MM, "message": "x"}}
     meta = channel.notification(item)["meta"]
-    assert meta["stale"] == "true" and meta["stale_hint"] == comeback.HINTS[comeback.OLD]
+    assert meta["stale"] == "true" and meta["stale_hint"] == comeback.HINTS[comeback.AWAY]
     assert meta["from_trusted_human"] == "false"
