@@ -90,47 +90,53 @@ func TestOwnStreamsIsTheFixedList(t *testing.T) {
 	}
 }
 
-// jsStreamInfo reads a real stream's bytes and limit through STREAM.INFO, a
-// stream without a limit as -1, and a missing stream as an error.
-func TestJSStreamInfoReadsAStream(t *testing.T) {
+// jsLab is an in-process NATS server on loopback with JetStream, ended with the
+// test, and a JetStream client of it.
+func jsLab(t *testing.T) jetstream.JetStream {
+	t.Helper()
 	srv, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: t.TempDir(), NoLog: true, NoSigs: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	srv.Start()
 	t.Cleanup(srv.Shutdown)
 	if !srv.ReadyForConnections(5 * time.Second) {
 		t.Fatal("no server")
 	}
 	nc, err := nats.Connect(srv.ClientURL())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	t.Cleanup(nc.Close)
 	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
+	return js
+}
+
+// jsStreamInfo reads a real stream's bytes and limit through STREAM.INFO, a
+// stream without a limit as no limit, and a missing stream as an error.
+func TestJSStreamInfoReadsAStream(t *testing.T) {
+	js := jsLab(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := js.CreateStream(ctx, jetstream.StreamConfig{Name: "BUS", Subjects: []string{"bus.>"}, MaxBytes: 1 << 20}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := js.CreateStream(ctx, jetstream.StreamConfig{Name: "OPEN", Subjects: []string{"open.>"}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := js.Publish(ctx, "bus.x", []byte("hello")); err != nil {
-		t.Fatal(err)
-	}
+	_, err := js.CreateStream(ctx, jetstream.StreamConfig{Name: "BUS", Subjects: []string{"bus.>"}, MaxBytes: 1 << 20})
+	must(t, err)
+	_, err = js.CreateStream(ctx, jetstream.StreamConfig{Name: "OPEN", Subjects: []string{"open.>"}})
+	must(t, err)
+	_, err = js.Publish(ctx, "bus.x", []byte("hello"))
+	must(t, err)
+
 	info := jsStreamInfo(js)
 	b, l, err := info(ctx, "BUS")
-	if err != nil || b == 0 || l != 1<<20 {
-		t.Fatalf("BUS: %d bytes, limit %d, %v", b, l, err)
+	must(t, err)
+	if b == 0 {
+		t.Error("BUS: no bytes after a message")
 	}
-	if _, l, err := info(ctx, "OPEN"); err != nil || l > 0 {
-		t.Fatalf("OPEN: limit %d, %v", l, err)
+	if l != 1<<20 {
+		t.Errorf("BUS: limit %d, want 1 MiB", l)
+	}
+	_, l, err = info(ctx, "OPEN")
+	must(t, err)
+	if l > 0 {
+		t.Errorf("OPEN: limit %d, want none", l)
 	}
 	if _, _, err := info(ctx, "NONE"); err == nil {
-		t.Fatal("a missing stream read")
+		t.Error("a missing stream read")
 	}
 }
