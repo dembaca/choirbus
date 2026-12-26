@@ -123,15 +123,15 @@ async def test_nobody_holds_a_stranger_s_request(start: Start, asked: list[str],
 
 
 @by_each_way
-@pytest.mark.parametrize("world, asks_now", [(_open, 1), (_unread, 0)], ids=["open", "unread"])
+@_worlds(_open, _unread)
 async def test_people_i_approve_holds_whom_it_does_not_name(start: Start, asked: list[str], world: World,  # noqa: F811
-                                                           asks_now: int, by: str) -> None:
+                                                           by: str) -> None:
     """With the key list unread nobody could answer: no ask goes out."""
     p = await world(start, "approved")
     await p.attested(time.time(), STRANGER, CAROL)
     post = await _send(p, by)
     await _settled()
-    assert p.reached() == [] and p.kept(post) is not None and len(asked) == asks_now
+    assert p.reached() == [] and p.kept(post) is not None and len(asked) == (1 if world is _open else 0)
 
 
 @by_each_way
@@ -155,10 +155,11 @@ async def test_an_approved_person_s_agent_waits_for_the_key_list_only(start: Sta
 
 
 @by_each_way
-@pytest.mark.parametrize("level", ["", "nobody"])
-@_worlds(_removed, _never, _dropped)
-async def test_where_no_signed_record_counts_a_request_comes_as_today(start: Start, asked: list[str], world: World,  # noqa: F811
-                                                                      level: str, by: str) -> None:
+@pytest.mark.parametrize("case", [pytest.param((world, level), id=f"{world.__name__.strip('_')}-{level or 'no-record'}")
+                                  for world in (_removed, _never, _dropped) for level in ("", "nobody")])
+async def test_where_no_signed_record_counts_a_request_comes_as_today(start: Start, asked: list[str],  # noqa: F811
+                                                                      case: tuple[World, str], by: str) -> None:
+    world, level = case
     p = await world(start, level)
     post = await _send(p, by)
     await until(lambda: p.reached() == [post], what="the request, as today")
