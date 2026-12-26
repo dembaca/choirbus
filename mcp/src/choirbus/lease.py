@@ -1007,7 +1007,7 @@ async def view_back(user_id: str, *, anyone: bool = False, wait: bool = True) ->
         await asyncio.sleep(_VIEW_POLL_SEC)
     state = nats_state()
     if state.kind != "ok" and not _view_gave_up:
-        log.warning("crown: judged without the 👑: the NATS view is %s %s", state.kind, state.why)
+        log.warning("crown: judged without the crown: the NATS view is %s %s", state.kind, state.why)
     _view_gave_up = state.kind == "unknown"
 
 
