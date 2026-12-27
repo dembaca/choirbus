@@ -1,0 +1,22 @@
+# The corral config for step 2 of #1473 (a real Claude Code through the ACP adapter).
+# Copy it as `.corral.yml` into the agent's working directory (<T>/work), replace <T> and <REPO>
+# with absolute paths, and run `corral validate` there. corral asks once to approve it.
+#
+#   <T>/work           the project: the only directory the agent works in (read-write, empty but for this file)
+#   <T>/claude-config  CLAUDE_CONFIG_DIR: an empty Claude configuration of its own (no plugins, no hooks but corral's)
+#   <T>/adapter        `npm install` of @agentclientprotocol/claude-agent-acp 0.120.1 (read-only here)
+#   <T>/state          the host's nonces and the agent's stderr log (read-write: the host writes it)
+#   <T>/signers        the pinned client key(s) (read-only)
+#   <REPO>             this worktree: the host's code and mcp/.venv (read-only)
+#
+# Known limit: host and agent share the sandbox, so Claude Code's own tools could reach <T>/state;
+# every tool call still goes through corral's policy and the permission asks of the client.
+providers:
+  paths:
+    ro:
+      - <REPO>
+      - ~/.local/share/uv/python
+      - <T>/adapter
+      - <T>/signers
+    rw:
+      - <T>/state

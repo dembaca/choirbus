@@ -96,3 +96,12 @@ overwritten; `keygen` appends the pin line to the signer file. Exit codes: 0 a s
 Not yet handled by the client: a host restart (a new epoch needs a new signed start and
 `session/load`), `authenticate`, and any agent request but `session/request_permission`, which it
 answers -32601.
+
+## Under corral (step 2, a real Claude Code)
+
+`corral/run-host.sh` starts the host with `mcp/.venv`'s Python as the program of a corral sandbox:
+`CLAUDE_CONFIG_DIR=<T>/claude-config corral run claude --project <T>/work --command <REPO>/experiments/acp-nats/corral/run-host.sh -- <host args>`.
+`corral/corral.yml.example` is the `.corral.yml` for `<T>/work`: read-only grants for the worktree, uv's Pythons,
+the adapter and the signer file, read-write for the host's state. Host, adapter and Claude Code share that sandbox;
+the `CLAUDE_CONFIG_DIR` keeps the person's own Claude configuration, plugins and hooks out. Not yet run under corral:
+`corral validate` and `--dry-run` on the host come first.
