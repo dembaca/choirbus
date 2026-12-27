@@ -352,6 +352,31 @@ async def in_thread(client: ChatPort, root_id: str, uid: str) -> tuple[bool, boo
     return uid in facts.posters or facts.author == uid, facts.author == uid
 
 
+async def in_own_home(client: ChatPort, channel_id: str) -> bool:
+    """The channel is the own home; False where that cannot be told (no channel record yet, a
+    closed home)."""
+    try:
+        return channel_id == await lease.home_id(client)
+    except Exception as exc:  # noqa: BLE001 — not known: wake as before
+        log.info("home not read: %s", type(exc).__name__)
+        return False
+
+
+async def left_to_named(client: ChatPort, post: Post, uid: str, named: bool | None = None) -> bool:
+    """RT-6.14 step 8: an agent's post (the caller knows the author) is for the agents it names,
+    none of the thread's business for `uid` beyond its digest; a BLOCKED, NO or CANCEL one stays
+    the thread starter's. Only in the own home (a guest channel and the lobby have no digest). An
+    unreadable thread or home: not left, it wakes as before. `named`: what the inbox fixed when the
+    post arrived (ClassifiedEvent.named_awake); None: told now."""
+    named = channel.names_others(post) if named is None else named
+    if not (named and await in_own_home(client, post.channel_id)):
+        return False
+    if not (post.root_id and channel.wakes_starter(post)):
+        return True
+    got = await in_thread(client, post.root_id, uid)
+    return got is not None and not got[1]
+
+
 def wake_reason(kind: str, post: Post, in_my_thread: bool) -> str:
     """Why the post would wake a worker (RT-6.2 step 4): mention, dm, thread or
     broadcast (@channel in the text, or props to="all"); '' for a post that

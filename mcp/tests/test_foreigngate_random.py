@@ -45,7 +45,8 @@ from test_foreigngate_release import Port, _restart, quick  # noqa: F401
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import host  # noqa: F401
 
-from choirbus import foreignanswer, asks, foreigngate, foreignhold, foreignpost, foreignrecord, foreignsweep, keystore
+from choirbus import (foreignanswer, asks, foreigngate, foreignhold, foreignpost, foreignrecord, foreignrequests,
+                      foreignsweep, keystore)
 from choirbus.foreignhold import Held
 from choirbus.model import Post
 from choirbus.websocket_inbox import ClassifiedEvent
@@ -391,20 +392,24 @@ class Walk:
 
     def _unasked(self) -> list[str]:
         """Before the last restart, the carrier and attestation read: each open foreign post is asked about, or
-        waits for a slot behind an open ask (of that person, or ASKS_MAX of the agent), or is held quietly; none is
-        left waiting to be judged."""
+        waits for a slot behind an open ask (of that person, or ASKS_MAX of the agent), or is held quietly, which
+        only a "No" to its person does here; none is left waiting to be judged."""
         now = time.time()
         held = [h for h in foreignhold.load().held.values() if not h.out and not h.answer and not h.gone]
         asking = [h for h in held if h.asking(now)]
-        out = [f"{h.key} still waits to be judged" for h in held if h.later]
-        for h in held:
-            if h.later or h.asking(now) or not h.wants_ask:
-                continue
-            mine = [o for o in asking if o.agent == h.agent]
-            if not (any(o.person() == h.person() and o.home == h.home for o in mine)
-                    or len(mine) >= foreignhold.ASKS_MAX):
-                out.append(f"{h.key} neither asked about nor waiting behind an open ask")
-        return out
+        return [f"{h.key} {why}" for h in held
+                if (h.later or h not in asking) and (why := self._why_unasked(h, asking))]
+
+    def _why_unasked(self, h: Held, asking: list[Held]) -> str:
+        """What is wrong with an open entry not judged yet or without an open ask, "" for nothing."""
+        if h.later:
+            return "still waits to be judged"
+        if not h.wants_ask:
+            quiet = self.client.memory[h.post].user_id in self.refused
+            return "" if quiet else 'held quietly, and its person got no "No"'
+        mine = [o for o in asking if o.agent == h.agent]
+        behind = [o for o in mine if (o.person(), o.home) == (h.person(), h.home)]
+        return "" if behind or len(mine) >= foreignhold.ASKS_MAX else "neither asked about nor waiting behind an open ask"
 
     def _once_unkept(self) -> list[str]:
         """Before the last restart: each "Once" the store kept led to a delivery, or, for a post edited since, to a
@@ -497,6 +502,14 @@ async def _no_answer(*_a: Any, **_k: Any) -> bool:
     return True  # every owner's answer taken and ignored
 
 
+_act = foreigngate._act
+
+
+async def _quiet(a: Any, v: Any) -> str:
+    """A post the owner is to be asked about, held as if a "No" were kept for its person."""
+    return await _act(a, dataclasses.replace(v, got=foreignrequests.HOLD) if v.got == foreignrequests.HOLD_ASK else v)
+
+
 def _cleared(s: Any) -> None:
     s.held.clear()
     s.nos.clear()
@@ -505,12 +518,13 @@ def _cleared(s: Any) -> None:
 
 MUTANTS = {"waiting posts dropped": (foreigngate.Gate, "wait", _no_wait),
            "no ask ever sent": (foreignsweep, "ask", _no_ask),
-           "every answer ignored": (foreignanswer, "answer", _no_answer)}
+           "every answer ignored": (foreignanswer, "answer", _no_answer),
+           "held quietly, nobody asked": (foreigngate, "_act", _quiet)}
 
 
 @pytest.mark.parametrize("mutant", sorted(MUTANTS))
 def test_the_walk_sees_a_broken_gate(mutant: str, monkeypatch: pytest.MonkeyPatch, gatehost: SimpleNamespace) -> None:
-    """The checks bite: each of three broken gates fails some of the first MUTANT_SEEDS walks."""
+    """The checks bite: each of the broken gates fails some of the first MUTANT_SEEDS walks."""
     owner, name, broken = MUTANTS[mutant]
     failed = []
     for seed in range(MUTANT_SEEDS):
