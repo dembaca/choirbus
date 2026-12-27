@@ -163,7 +163,11 @@ def test_an_older_host_keeps_the_mark_of_a_lapsed_ask_when_it_writes_the_file(
         mods, from_tag = older(tag, TODAY, PROVEN, _digests, monkeypatch, TEST)
     old = mods["asks"]
     old.answered("bot1", "ask1")
-    old.mark_seen("bot1", old.seen_key("ask1", "u", "eyes"))
+    key = old.seen_key("ask1", "u", "eyes")
+    if from_tag:
+        old.mark_seen("bot1", key)
+    else:  # gone since 0.133.0, also where the tags are not fetched
+        old.handed("bot1", key, "ask1", "u", None)
     assert "ask1:u:eyes" in asks._path("bot1").read_text()
     assert asks.lapsed("bot1", "ask1") and asks.expired("bot1", "ask1") and asks._read_answered("bot1") == set()
     check_proven(from_tag, _digests, PROVEN)
