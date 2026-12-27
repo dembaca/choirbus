@@ -116,6 +116,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -787,7 +788,10 @@ func (h *Handler) shape(ctx context.Context, bot *mm.Client, post mm.Post, ids b
 // the mirror put into its card (RT-6.36 step 10) the message and that answer,
 // without the card's quote.
 func shownMessage(post mm.Post, prefix string, isBot bool) string {
-	if _, ok := post.Props[prefix+mirror.AnswerCardProp]; !ok || !isBot || prefix == "" {
+	if !isBot || prefix == "" {
+		return post.Message
+	}
+	if _, ok := post.Props[prefix+mirror.AnswerCardProp]; !ok {
 		return post.Message
 	}
 	cards, _ := post.Props["attachments"].([]any)
@@ -796,7 +800,16 @@ func shownMessage(post mm.Post, prefix string, isBot bool) string {
 	}
 	card, _ := cards[0].(map[string]any)
 	text, _ := card["text"].(string)
-	return post.Message + mirror.CardAnswer(text)
+	return joined(post.Message, mirror.CardAnswer(text))
+}
+
+// joined is the message and the answer as one text, a paragraph apart (the sender
+// line and a line on files not attached end the message).
+func joined(message, answer string) string {
+	if message = strings.TrimRight(message, "\n"); message == "" {
+		return answer
+	}
+	return message + "\n\n" + answer
 }
 
 // person is a Mattermost account as the answer names it: its anchor and record

@@ -1549,3 +1549,16 @@ func TestTheAnswerCardsAnswerIsTheMessage(t *testing.T) {
 		}
 	}
 }
+
+// RT-6.36 step 10: the answer stands a paragraph apart from the line on files not attached.
+func TestTheAnswerCardsAnswerFollowsTheMessageAsAParagraph(t *testing.T) {
+	if got := joined("▍**a**\n\n_files not attached: x_", "all green"); got != "▍**a**\n\n_files not attached: x_\n\nall green" {
+		t.Fatalf("%q", got)
+	}
+	if got := joined("▍**a**\n\n", "all green"); got != "▍**a**\n\nall green" {
+		t.Fatalf("%q", got)
+	}
+	if got := joined("", "all green"); got != "all green" {
+		t.Fatalf("%q", got)
+	}
+}

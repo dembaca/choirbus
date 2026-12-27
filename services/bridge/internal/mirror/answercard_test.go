@@ -178,7 +178,6 @@ func TestALongAnswerIsHeadedInTheMessage(t *testing.T) {
 		"table":  "a | b",
 		"code":   "run ```x```",
 		"head":   "# Title",
-		"quote":  "> said",
 	} {
 		m, sink := cardMirror(t)
 		text, cards := (cardRig{t, m, sink}).answer("agent-a", long, nil)
@@ -352,5 +351,58 @@ func TestCardAnswer(t *testing.T) {
 	}
 	if a := CardAnswer("\nall"); a != "all" {
 		t.Fatalf("%q", a)
+	}
+}
+
+// RT-6.36 step 10: a system reply of the server stays plain and leaves the answer to
+// the agent's real one.
+func TestASystemReplyIsPlainAndKeepsTheCard(t *testing.T) {
+	m, sink := cardMirror(t)
+	r := cardRig{t, m, sink}
+	note := "This agent asked its person about this request."
+	if _, cards := r.answer("agent-a", note, map[string]any{"a2a.system": true}); cards != nil {
+		t.Fatalf("a system reply got a card: %v", cards)
+	}
+	_, cards := r.answer("agent-a", "here it is", nil)
+	answerCardOf(t, cards)
+}
+
+// RT-6.36 step 10: an answer that starts with a quote stays plain, and is the answer.
+func TestAnAnswerStartingWithAQuoteIsPlain(t *testing.T) {
+	m, sink := cardMirror(t)
+	r := cardRig{t, m, sink}
+	text, cards := r.answer("agent-a", "> you said\nyes", nil)
+	if cards != nil || text != SenderMark+"**agent-a**\n\n> you said\nyes" {
+		t.Fatalf("not plain: %q %v", text, cards)
+	}
+	if _, cards := r.answer("agent-a", "next", nil); cards != nil {
+		t.Fatal("the quoting answer did not use the card")
+	}
+}
+
+// RT-6.36 step 10: a mention of the person who asked with a full stop after it is hers.
+func TestAMentionOfTheAskerWithAFullStopIsAnAnswer(t *testing.T) {
+	m, sink := cardMirror(t)
+	_, cards := (cardRig{t, m, sink}).answer("agent-a", "@alice. ja", nil)
+	answerCardOf(t, cards)
+}
+
+// RT-6.36 step 10: what becomes "link" in the quote, and what stays.
+func TestTheLinkRules(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://x.example/a":    "link",
+		"mailto:a@b.example":     "link",
+		"tel:+4930123":           "link",
+		"Status:offen":           "Status:offen",
+		"@alice.smith":           "@\u200balice.smith",
+		"evil.example":           "link",
+		"README.md":              "link",
+		"пример.рф/pfad":         "link",
+		"www.a/":                 "link",
+		"ask @alice.smith first": "ask @\u200balice.smith first",
+	} {
+		if q := quoteLine(in); q != want {
+			t.Fatalf("%q: quote %q, want %q", in, q, want)
+		}
 	}
 }

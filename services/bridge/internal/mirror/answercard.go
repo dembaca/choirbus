@@ -57,10 +57,12 @@ const (
 // a quote at a line's start, a table's pipe, a fence, an indented code line.
 var blockRE = regexp.MustCompile("(?m)^[ \t]*(?:[-*+][ \t]|[0-9]+[.)][ \t]|#|>)|\\||```|~~~|^(?: {4}|\t)")
 
-// linkRE is what Mattermost may make a link of in a quoted line: a URL, a bare
-// domain (each label of letters, digits, `_` or `-`, the last of letters), with
-// its path. It is the word "link" in the quote.
-var linkRE = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*:\S+|(?:[a-z0-9_-]+\.)+[a-z]{2,}\b\S*`)
+// linkRE is what may be a link in a quoted line: a URL with `://`, `mailto:` or
+// `tel:`, a `www.` name, a bare domain (labels of letters, digits, `_` or `-`, the
+// last of two letters or more: `README.md` too), each with what follows up to a
+// space. It is the word "link" in the quote, unless an @ stands right before it
+// (a mention, `@alice.smith`); `Status:offen` is none.
+var linkRE = regexp.MustCompile(`(?i)\pL[\pL\pN+.-]*://\S*|(?:mailto|tel):\S+|www\.\S*|(?:[\pL\pN_-]+\.)+\pL{2,}\S*`)
 
 // leadingMention is a post that starts, after a 👑 and its bus word, with an
 // @-mention: work between agents, unless it names the person who asked.
@@ -176,8 +178,12 @@ func (m *Mirror) answerForm(in answerIn) *answerUndo {
 	return u
 }
 
-// answers says the post can answer the person of q.
+// answers says the post can answer the person of q in an answer form. One that
+// starts with a quote stays plain: Mattermost would join it to the person's quote.
 func (m *Mirror) answers(q *question, msg message.Msg, cards []any) bool {
+	if strings.HasPrefix(strings.TrimSpace(msg.Text), ">") {
+		return false
+	}
 	return cards == nil && m.askKind(msg) == "" && !m.noAnswer(msg) && !toAgent(msg.Text, q.raw)
 }
 
@@ -221,7 +227,8 @@ func short(text string) bool {
 // other name counts as an agent's.
 func toAgent(text, person string) bool {
 	m := leadingMention.FindStringSubmatch(text)
-	return m != nil && !strings.EqualFold(m[1], person)
+	// a `.` after the name ends the sentence, as for Mattermost's mention (`@alice.`)
+	return m != nil && !strings.EqualFold(strings.TrimRight(m[1], "."), person)
 }
 
 func cardOf(q *question, text string) map[string]any {
@@ -278,10 +285,31 @@ func (m *Mirror) answered(sender, root string, msg message.Msg) {
 	}
 }
 
-// noAnswer says the post's bus word marks work, not an answer.
+// noAnswer says the post is a system reply of the server (`<prefix>system`, RT-6.16
+// step 9: an agent's note on a request, on an absent agent) or its bus word marks
+// work, not an answer.
 func (m *Mirror) noAnswer(msg message.Msg) bool {
+	if system, _ := msg.Props[m.Prefix+"system"].(bool); system {
+		return true
+	}
 	k, _ := msg.Props[m.Prefix+askKind].(string)
 	return noAnswer[strings.ToUpper(k)]
+}
+
+// unlinked is line with each match of linkRE the word "link", but one right after an @.
+func unlinked(line string) string {
+	var b strings.Builder
+	last := 0
+	for _, at := range linkRE.FindAllStringIndex(line, -1) {
+		if at[0] > 0 && line[at[0]-1] == '@' {
+			continue
+		}
+		b.WriteString(line[last:at[0]])
+		b.WriteString("link")
+		last = at[1]
+	}
+	b.WriteString(line[last:])
+	return b.String()
 }
 
 // quoteLine is a text's first line that is not blank (any line end counts, a lone
@@ -295,7 +323,7 @@ func quoteLine(text string) string {
 			break
 		}
 	}
-	line = linkRE.ReplaceAllString(line, "link")
+	line = unlinked(line)
 	if utf8.RuneCountInString(line) > maxQuote {
 		line = string([]rune(line)[:maxQuote-1]) + "…"
 	}
