@@ -41,9 +41,10 @@ const (
 	replyDoneKeep = ReplyLookback
 	// replyDoneMax bounds that memory; past it the oldest settled entry goes.
 	replyDoneMax = 4096
-	// LookupsPerMinute bounds the lookups for a request id's post per agent in a
-	// sliding minute; beyond them a reply answers `retry` with no request.
-	LookupsPerMinute = 2 * RepliesPerMinute
+	// AttemptsPerMinute bounds an agent's reply attempts in a sliding minute,
+	// resends included (the host tries a request 3 times); beyond them a reply
+	// answers `retry` with no request.
+	AttemptsPerMinute = 3 * RepliesPerMinute
 	// MaxPostsInFlight bounds the replies' posts running at once over all agents;
 	// beyond them a reply answers `retry` and posts nothing.
 	MaxPostsInFlight = 16
@@ -222,8 +223,8 @@ func replyResult(post string) ([]requests.Reply, error) {
 // id stays with the DM of its first try (the key's account and DM then): a later
 // try names that DM, whatever its `to` and text. Unless this process already looked
 // and found none, it first looks in that DM for a post of this request id, and one
-// found is the answer before any other check; the lookups are bounded per agent
-// (LookupsPerMinute, beyond them `retry` with no request). An id whose post began
+// found is the answer before any other check. Every attempt counts first against
+// AttemptsPerMinute per agent (beyond them `retry` with no request). An id whose post began
 // gets no final refusal before that lookup ran: only `retry`. Then: the minute's
 // limit (a request id counts once, whatever its resends, refused ones too: counted
 // at the start, refused only here), the key still naming that DM and account, no
@@ -240,13 +241,13 @@ func (h *Handler) reply(ctx context.Context, agent, request string, p replyReque
 			h.settleReply(key, d, post, err) // a post running settles itself
 		}
 	}()
+	if !h.allowAttempt(agent) {
+		return "", errRetry // the attempts' bound: no request to Mattermost
+	}
 	if !h.Presence.PresencesRead() || !h.Attest.Read() || !h.clockMeasured() {
 		return "", errRetry
 	}
 	allowed := h.allowReply(agent, request) // counted here, refused only after the lookup
-	if !d.looked && !h.allowLookup(agent) {
-		return "", errRetry // the lookups' bound: no request to Mattermost
-	}
 	ctx, cancel := context.WithTimeout(ctx, h.deadline())
 	defer cancel()
 	ctx = h.withBound(ctx, ReplyWait)
@@ -304,6 +305,10 @@ func (h *Handler) prepare(ctx context.Context, agent, request, anchor string, d 
 	}
 	if done, err = h.postedBefore(ctx, t.bot, t.me, t.dm, request); err != nil {
 		h.pauseOn(err)
+		var be botError
+		if errors.As(err, &be) && isStatus(err, http.StatusUnauthorized) {
+			h.forget(agent, t.bot) // the refused client goes as on any other request
+		}
 		return t, "", errRetry // the lookup did not answer: never a final refusal
 	}
 	d.looked = done == ""
@@ -351,6 +356,11 @@ func (h *Handler) postAndWait(ctx context.Context, agent string, t target, root,
 	if err := h.wait(ctx); err != nil {
 		h.settleReply(key, d, "", err)
 		return "", err
+	}
+	if ctx.Err() != nil {
+		err := refusal{"the reply's time is over; ask again", "retry"}
+		h.settleReply(key, d, "", err)
+		return "", err // no post after the request's end
 	}
 	if !h.startPost() {
 		err := refusal{"too many replies are being posted; ask again", "retry"}
@@ -414,8 +424,8 @@ func (h *Handler) endPost() {
 	h.posts.Done()
 }
 
-// WaitPosts waits for the replies' posts still running (each bounded by PostFor),
-// at the bridge's end.
+// WaitPosts waits for the replies' posts still running (each bounded by PostFor);
+// Run calls it at its end.
 func (h *Handler) WaitPosts() { h.posts.Wait() }
 
 // postedBefore is the post of this request the agent's bot already made in the DM
@@ -690,6 +700,9 @@ func (h *Handler) reserveReply(key string) (*replyDone, error) {
 	if ok && d.pending {
 		return nil, refusal{"this reply is still being posted; ask again", "retry"}
 	}
+	if ok && d.post != "" {
+		return d, nil // posted: the answer, the entry stays settled
+	}
 	if !ok {
 		h.dropOldestReply()
 		d = &replyDone{}
@@ -727,24 +740,24 @@ func (h *Handler) settleReply(key string, d *replyDone, post string, err error) 
 	}
 }
 
-// allowLookup takes one lookup of the agent's minute (LookupsPerMinute).
-func (h *Handler) allowLookup(agent string) bool {
+// allowAttempt takes one attempt of the agent's minute (AttemptsPerMinute).
+func (h *Handler) allowAttempt(agent string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.now()
-	if h.lookups == nil || len(h.lookups) > 4096 {
-		h.lookups = map[string][]time.Time{}
+	if h.attempts == nil || len(h.attempts) > 4096 {
+		h.attempts = map[string][]time.Time{}
 	}
 	var kept []time.Time
-	for _, at := range h.lookups[agent] {
+	for _, at := range h.attempts[agent] {
 		if now.Sub(at) < time.Minute {
 			kept = append(kept, at)
 		}
 	}
-	if len(kept) >= LookupsPerMinute {
-		h.lookups[agent] = kept
+	if len(kept) >= AttemptsPerMinute {
+		h.attempts[agent] = kept
 		return false
 	}
-	h.lookups[agent] = append(kept, now)
+	h.attempts[agent] = append(kept, now)
 	return true
 }
