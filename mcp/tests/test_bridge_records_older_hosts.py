@@ -24,11 +24,13 @@ from older_hosts import (
     TESTDATA,
     check_proven,
     file_digest,
+    load,
     older,
     reader_digest,
+    tag_source,
 )
 
-from choirbus import attest, natsbus
+from choirbus import attest, natsbus, permission
 from choirbus import requests as bus_requests
 
 RECORDS = TESTDATA / "bridge_records"
@@ -38,14 +40,16 @@ TODAY = {"natsbus": natsbus, "requests": bus_requests, "attest": attest}
 # module-level name it reaches (older_hosts.reader_digest).
 READERS = {
     "natsbus": ("decode_bot_record", "decode_bridge_signal_pieces", "decode_person", "decode_relay",
-                "decode_goal"),
+                "decode_goal", "decode_presence_card"),
     "requests": ("_decode_answer",),
     "attest": ("pinned", "verify_mode", "verify_mandate", "verify_debug", "verify_crown"),
 }
 JWS = ("bridge-crown.jws", "bridge-debug.jws", "bridge-mandate.jws", "bridge-mode.jws")
 PROVEN = {
-    "natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal":
-        "37755cda2920fb3e0ee1fb7651e12c087e4bb6290e9bc37cbfb8cf79ccdc6f2c",
+    # RT-6.67 (#1756): `decode_presence_card` joined the readers (the presence that states `person_dm`); the
+    # tags pass with it, v0.131.0 and v0.132.0 too
+    "natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card":
+        "4b7c0583d7a5f6c2d825e7e64076b222703d19464f3465bbb366a3412c4fee6a",
     "requests.py _decode_answer":
         # #352: natsbus's presence card gained `hello` and `capabilities`, which the walk reaches
         # from here; the older readers pass with the tags, so only the digest moves. #831: planb.py
@@ -280,7 +284,9 @@ PROVEN = {
         # of a bridge record changed: the tags pass again
         # RT-6.65 step 4: a tick that fails ends no hand-over (`NatsBus._backlog_wait` logs its type once and goes
         # on), which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "cbda5e35f0e82855bfcfb1d72844a79ce038fad6203558f938fac4966f201db1",
+        # RT-6.67 (#1756): the request kind `persondm` and the presence's `person_dm`, which this walk reaches; no
+        # reader of a bridge record changed: the tags pass again
+        "2b4afe78d52dfd9d5f4b1185703c11f5bd3544e7ad2d409efff97b5b0039e218",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -445,6 +451,65 @@ def test_every_host_reads_a_person_s_post_and_reaction(host: str, monkeypatch: p
     reaction = mods["natsbus"].decode_person(_raw("person_reaction.json"))
     assert (reaction.kind, reaction.mm, reaction.name, reaction.emoji, reaction.ref) == (
         "reaction", "pst0000000000000000000000r", "alice", "white_check_mark", 41)
+    check_proven(from_tag, _digests, PROVEN)
+
+
+# --- a person's direct message to an agent (RT-6.67, #1756) ---------------------------
+# The hosts released before it: they read the lane for a permission prompt's answers alone.
+BEFORE_PERSON_DM = (*HOSTS, "v0.131.0", "v0.132.0")
+
+
+@pytest.mark.parametrize("host", BEFORE_PERSON_DM)
+def test_every_host_reads_a_signal_that_names_piece_15(host: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.67 step 11: a bridge that sends an agent's reply into a person's DM names piece 15. A released host
+    reads that signal whole, people over NATS as before, and has no use for the number."""
+    mods, from_tag = _readers(host, monkeypatch)
+    signal = _obj("bridge_signal_prefix_pieces.json")
+    body = json.dumps(signal | {"pieces": [*signal["pieces"], 15]}).encode()
+    assert mods["natsbus"].decode_bridge_signal_pieces(body, "home") == (
+        float(EXP), "ab-", frozenset({6, 7, 8, 10, 13, 14, 15}))
+    check_proven(from_tag, _digests, PROVEN)
+
+
+@pytest.mark.parametrize("host", BEFORE_PERSON_DM)
+@pytest.mark.parametrize("text, extra", [
+    ("Please look at the build.", {"files": 0}),
+    ("See the two files.", {"files": ["fil0000000000000000000000a", "fil0000000000000000000000b"]}),
+    ("A long one", {"files": 0, "cut": True}),
+    ("and the tests too", {"files": 0, "mm_root": "pst0000000000000000000000r"}),
+])
+def test_a_released_host_drops_a_persons_dm_that_is_no_prompts_answer(
+        host: str, text: str, extra: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.67 step 9: what the bridge now carries on `<bus>.hu.dm.<agent>.<anchor>` is the body a prompt's answer
+    has. A released host hands it to its permission relay alone, which takes `yes <id>` and `no <id>`: this text is
+    none, so it approves nothing and reaches no agent (or the body is refused whole and the cursor passes it).
+    Today's host makes the `dm` event of it (test_person_dm.py)."""
+    mods, from_tag = _readers(host, monkeypatch)
+    nb = mods["natsbus"]
+    body = json.dumps({"v": 1, "kind": "post", "text": text, "name": "alice",
+                       "mm": "pst0000000000000000000000a"} | extra).encode()
+    try:
+        post = nb.decode_person(body)
+    except nb.MessageError:
+        assert host != "today"  # dropped as malformed
+    else:
+        assert (post.kind, post.text) == ("post", text)
+        source = tag_source(host, "permission") if from_tag else None
+        parse = load(host, "permission", source, monkeypatch).parse if source else permission.parse
+        assert parse(post.text) is None  # the relay's "not a verdict": nothing more happens
+    check_proven(from_tag, _digests, PROVEN)
+
+
+@pytest.mark.parametrize("host", BEFORE_PERSON_DM)
+def test_every_host_reads_a_presence_that_states_person_dm(host: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.67 step 9: `person_dm` is one more key of the presence; a released host reads the card as before."""
+    mods, from_tag = _readers(host, monkeypatch)
+    nb = mods["natsbus"]
+    body = natsbus.encode_presence("online", "", dm=True, dm_lane=True, person_dm=True)
+    assert json.loads(body)["person_dm"] is True
+    card = nb.decode_presence_card(body)
+    assert nb.decode_presence(body) == "online"
+    assert card == nb.decode_presence_card(natsbus.encode_presence("online", "", dm=True, dm_lane=True))
     check_proven(from_tag, _digests, PROVEN)
 
 

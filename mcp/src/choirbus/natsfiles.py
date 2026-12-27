@@ -311,7 +311,7 @@ def _described(info: FileInfo, author: dict[str, Any]) -> dict[str, Any]:
 
 
 async def fetch(bus: NatsBus, file_id: str, channel: str,
-                author_of: AuthorOf | None = None) -> files.Fetched:
+                author_of: AuthorOf | None = None, *, dm: bool = False) -> files.Fetched:
     """One person's file from the bridge (the ``get`` flow), naming the
     channel its post was seen in: the metadata and the bytes, checked by the
     length and the hash the answer must name before anything is served. A
@@ -319,8 +319,10 @@ async def fetch(bus: NatsBus, file_id: str, channel: str,
     what the file is, and images and text files are asked for as ever.
     Raises ``RequestError`` when the bridge is away, the file is not the
     agent's to read in that channel, the piece is off there, or the answer
-    does not hold together — the caller reports it as today's refusal."""
-    ask = {"op": "get", "id": file_id, "channel": channel}
+    does not hold together — the caller reports it as today's refusal.
+    ``dm``: a file of a person's direct message to this agent (RT-6.67 step 10): the request
+    names no channel and says ``"dm": true``."""
+    ask: dict[str, Any] = {"op": "get", "id": file_id, "dm": True} if dm else {"op": "get", "id": file_id, "channel": channel}
     meta, data = _checked(await request(bus, "file", ask))
     info = _file_info(meta, file_id)
     out = files.Fetched(_described(info, _author_fields(meta, author_of)))

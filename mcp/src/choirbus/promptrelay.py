@@ -222,6 +222,15 @@ async def _post_known(anchor: str, message: natsbus.PersonMessage) -> None:
         await _relay.settled("", anchor, named[1])
 
 
+async def claims(anchor: str, message: natsbus.PersonMessage) -> bool:
+    """Whether a person's reply in a thread of the DM lane is the relay's (RT-6.67 step 9): its root is the post
+    of a prompt of this relay, open or closed in this process. It waits for nothing (a remark under a post is
+    behind no request, RT-6.13 step 7): a reply that overtakes the bridge's word on its prompt is the agent's
+    `dm`, which approves nothing. The bridge decides first, by the root post itself; this is the host's second
+    line."""
+    return _relay.knows(message.mm_root or "")
+
+
 def _verdict_of(message: natsbus.PersonMessage) -> tuple[str, str] | None:
     """What a person's direct message says of a prompt, (behavior, request id): a reaction on an
     open prompt's post, or `yes <id>` / `no <id>`. None for anything else."""

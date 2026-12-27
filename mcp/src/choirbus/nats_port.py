@@ -134,7 +134,7 @@ from collections.abc import Set as AbstractSet
 from datetime import datetime, timezone
 from functools import partial
 from types import MappingProxyType
-from typing import Any, NamedTuple, Protocol, TypeGuard, cast
+from typing import Any, NamedTuple, NoReturn, Protocol, TypeGuard, cast
 
 from . import (
     a2a,
@@ -155,6 +155,7 @@ from . import (
     natsfiles,
     owners,
     permission,
+    persondm,
     promptoffer,
     records,
     refusals,
@@ -779,6 +780,37 @@ def _text(raw: Mapping[str, Any], key: str) -> str:
     return value if isinstance(value, str) else ""
 
 
+def _no_channel(root_id: str | None) -> NoReturn:
+    """Says why a post that names none of the session's NATS channels goes nowhere (taken out of `post`, which
+    gained the reply to a person's direct message, RT-6.67 step 11)."""
+    if root_id and parse_post_id(root_id):
+        raise NatsPortRefusal("a reply to a NATS post goes into its own NATS home, "
+                              "not into another channel: nothing sent")
+    raise NatsPortRefusal("this is none of this session's NATS channels (a guest or the lobby is "
+                          "named by its ~name, a Mattermost channel id reaches none of them), and a "
+                          "session without a Mattermost bot posts nowhere else: nothing sent")
+
+
+def _person_dm_post(ev: natsbus.PersonEvent, post_id: str, user_id: str) -> Post:
+    """The carried direct message as the agent reads it: no channel and no thread (a direct message has none on
+    the bus), the files the body names by their Mattermost ids (else their count), `cut` where the bridge cut the
+    text, and `task_only` (RT-6.67 step 10)."""
+    m = ev.message
+    raw: dict[str, Any] = {"id": post_id, "channel_id": "", "root_id": "", "user_id": user_id,
+                           "create_at": int(ev.time * 1000), "message": m.text, "props": {}, persondm.TASK_ONLY: True}
+    ids = tuple(FileInfo(id=i) for i in m.files)
+    if ids:
+        raw["file_count"] = len(ids)
+        raw["file_ids"] = list(m.files)
+    elif m.file_count:
+        raw["file_count"] = m.file_count
+    if m.cut:
+        raw["cut"] = True
+    return Post(id=post_id, channel_id="", root_id="", user_id=user_id, create_at=raw["create_at"],
+                message=m.text, kind=a2a.kind_of(raw), pr=a2a.pr_of(raw), branch=a2a.branch_of(raw), files=ids,
+                raw=MappingProxyType(raw))
+
+
 def for_people(message: str) -> str:
     """A text an agent sends over NATS as people read it in the bridge's copy (RT-6.15, #599):
     the bot path's guard (client.post's links.send), odd links written out and a blank line
@@ -1149,6 +1181,10 @@ class NatsPort:
         # Plan B piece 10 (RT-6.13 step 7): a person's direct message carried by the bridge,
         # (anchor, message), for the permission relay's verdict; nothing else reads the lane.
         self.on_permission: Callable[[str, natsbus.PersonMessage, float], Awaitable[None]] | None = None
+        # RT-6.67 step 9: whether the relay takes a person's reply in a thread of that lane, (anchor, message):
+        # one under a post of a prompt of its own. None: no relay, so no such reply is its.
+        self.permission_claims: Callable[[str, natsbus.PersonMessage], Awaitable[bool]] | None = None
+        self._dms = persondm.Lane()  # RT-6.67: the people's direct messages this process handed on
         # An answer to a permission prompt from the console, (anchor, verdict); it must not wait (step 11).
         self.on_permission_verdict: Callable[[str, natsbus.ConsoleVerdict], None] | None = None
         # The session's channel names: the composition root gives them (the home, the lobby, the
@@ -1335,6 +1371,7 @@ class NatsPort:
                 self._earlier(key)  # before this process posts or reads anything: what an earlier one left
                 bus.on_person_gap = self._person_gap
                 bus.on_person_dm = self._on_person_dm  # plan B piece 10 (RT-6.13 step 7)
+                bus.person_dm = True  # RT-6.67 step 9: stated in every presence
                 bus.on_relay_dm = self._on_relay_dm  # RT-6.47: a DM the bridge relayed
                 refusals.reports.keyed(key)
                 bus.on_mirror_refused = refusals.reports.report  # RT-6.47 step 13
@@ -2925,6 +2962,10 @@ class NatsPort:
         seen post names. The channel
         names itself in the request, and the author fields come from the
         port's own classifier (_file_author), never a Mattermost read."""
+        if self._dms.has_file(file_id) and not files.channel_of(file_id):
+            # RT-6.67 step 10: a carried direct message's file; the bridge serves it only for a carried post
+            # in a DM of this agent's own bot.
+            return await natsfiles.fetch(self._dm_files_bus(), file_id, "", self._file_author, dm=True)
         token, bus = self._files_route(files.channel_of(file_id))
         if not token:
             return None
@@ -2970,6 +3011,8 @@ class NatsPort:
     async def post(self, message: str, *, channel_id: str | None = None,
                    root_id: str | None = None, props: dict[str, Any] | None = None,
                    file_ids: Sequence[str] = ()) -> Post:
+        if root_id and (dm := self._dms.of(parse_dm_id(root_id))) is not None:
+            return await self._reply_person(root_id, dm, message, file_ids)  # RT-6.67 step 11
         channel_id = await self._away_target(channel_id, root_id)
         cid = await self._home_or(channel_id)
         name = await self.nats_name(cid)
@@ -2994,12 +3037,7 @@ class NatsPort:
             if where != name:
                 name, cid = where, (self._ids or {})[where]
         if name is None:
-            if root_id and parse_post_id(root_id):
-                raise NatsPortRefusal("a reply to a NATS post goes into its own NATS home, "
-                                    "not into another channel: nothing sent")
-            raise NatsPortRefusal("this is none of this session's NATS channels (a guest or the lobby is "
-                                  "named by its ~name, a Mattermost channel id reaches none of them), and a "
-                                  "session without a Mattermost bot posts nowhere else: nothing sent")
+            _no_channel(root_id)
         kind = a2a.kind_of({"props": props or {}, "message": message})
         if file_ids and bool(name):
             # Plan B piece 8 (RT-6.33 step 5, #411): the files were uploaded by the agent's bridge
@@ -6784,9 +6822,13 @@ class NatsPort:
         self.on_permission_verdict(ev.anchor, ev.verdict)
 
     async def _on_person_dm(self, ev: natsbus.PersonEvent) -> None:
-        """A person's direct message the bridge carried to this agent (plan B piece 10, RT-6.13
-        step 7): to the permission relay while the switch is on, else dropped (the lane is read
-        by nothing else)."""
+        """A person's direct message the bridge carried to this agent (`<bus>.hu.dm.<agent>.<anchor>`). What is
+        a permission prompt's answer goes to the permission relay alone, as before (plan B piece 10, RT-6.13
+        step 7; dropped while the switch is off or no relay listens): a reaction, a verdict-shaped text, a reply
+        under a post of one of the relay's prompts. Everything else is the agent's event `dm` (RT-6.67 step 9)."""
+        if not await self._for_relay(ev):
+            await self._on_person_direct(ev)
+            return
         if not self.piece10():
             log.debug("nats: dropped a person's direct message: plan B piece 10 is off")
             return
@@ -6795,6 +6837,121 @@ class NatsPort:
             log.debug("nats: dropped a person's direct message: no permission relay")
             return
         await callback(ev.anchor, ev.message, ev.time)  # the server's time of it: what it may answer
+
+    async def _for_relay(self, ev: natsbus.PersonEvent) -> bool:
+        """RT-6.67 step 9, the host's second line behind the bridge's own rule: by its form (`persondm.for_relay`),
+        or a reply the relay claims (`promptrelay.claims`)."""
+        m = ev.message
+        if persondm.for_relay(m):
+            return True
+        claims = self.permission_claims
+        return m.mm_root is not None and claims is not None and await claims(ev.anchor, m)
+
+    async def _on_person_direct(self, ev: natsbus.PersonEvent) -> None:
+        """A person's direct message as the agent's event (RT-6.67 step 10): once by its Mattermost id, as a
+        mention (`_keys`); judged by its anchor (`_judge`), so the inbox says `from_trusted_human` for an
+        attested trusted one; a direct message of the DM lane (`n1:@dm:<seq>`, no channel), which keeps the
+        lane's read mark before it until it is handed over; `task_only` (`_person_dm_post`). One from before
+        this process was on the bus (a start, a `/choirbus:join`) comes `replayed` and `stale` (RT-6.65 step 8:
+        always ask first), past the stream's 14 days not at all. The foreign gate judges it in the inbox as any
+        `dm` (RT-6.63)."""
+        m, seq, ms = ev.message, ev.stream_seq, int(ev.time * 1000)
+        if not self._keys.take(("post", m.mm)):
+            return
+        self._judge(("post", m.mm), ev.anchor, lift=not ev.replayed)
+        uid = person_id(ev.anchor)
+        self._person_names[uid] = m.name
+        before = ms < self._back_since_ms()
+        if before and (self._history_now_ms() - ms) / 1000 > comeback.MAX_AGE_SEC:
+            log.info("nats: a person's direct message older than the bus's history is not handed on")
+            return
+        post = _person_dm_post(ev, dm_post_id(seq), uid)
+        if m.cut:
+            log.info("nats: a person's direct message was cut by the bridge at its bound")
+        self._dms.carried(seq, persondm.Carried(ev.anchor, m.mm, m.mm_root or "", ms), m.files)
+        self._keep_dm_post(seq, post)
+        if self._replayed_for_gate(DM_SINCE, seq, ms):
+            return  # RT-6.63 step 7: read again for a held post's release, handed to nobody
+        self._tell_dm(PostEvent(post=self.with_links(post), channel_type="D", edited=False, replayed=before,
+                                stale=comeback.AWAY if before else ""))
+
+    def _keep_dm_post(self, seq: int, post: Post) -> None:
+        """The direct message in this session's memory (`known_post`), the oldest going first."""
+        mem = self._posts.setdefault(DM_SINCE, OrderedDict())
+        mem[seq] = post
+        self._where[seq] = DM_SINCE
+        self._highest[DM_SINCE] = max(self._highest.get(DM_SINCE, -1), seq)
+        while len(mem) > self._memory:
+            old = min(mem)
+            mem.pop(old)
+            self._where.pop(old, None)
+
+    def person_dm(self, post_id: str) -> bool:
+        """Whether `post_id` is a person's direct message this process handed on: `reply_in_thread` answers it
+        (RT-6.67 step 11); any other direct message has no thread."""
+        return self._dms.of(parse_dm_id(post_id)) is not None
+
+    def _dm_files_bus(self) -> Any:
+        bus = self._bus
+        if bus is None or not isinstance(bus, natsbus.NatsBus) or not bus.connected:
+            raise NatsPortError("a direct message's file comes through the bridge, but the bus is not connected: "
+                                "nothing fetched")
+        return bus
+
+    def dm_mark_note(self) -> str:
+        """RT-6.67 step 13: `bus_info.warning`'s line on a `@dm` mark older than the stream's history."""
+        return persondm.mark_note(identity.key_now(self))
+
+    async def _reply_person(self, root_id: str, dm: persondm.Carried, message: str,
+                            file_ids: Sequence[str]) -> Post:
+        """The agent's reply to a person's direct message (RT-6.67 step 11): a request to the bridge,
+        `<req>.persondm.<agent>` (op `reply`), which posts it in that DM with the agent's own bot. Only while a
+        fresh signal of the bridge names piece 15; refused while a direct message of that sender is held back
+        (RT-6.63) and later than 24 h after their last carried one. The text is guarded as every text for people
+        (for_people, RT-6.15). The answer is the post the bridge made, in the thread of the post answered; no
+        Mattermost call here. Raises NatsPortRefusal where nothing was sent, NatsPortError where that is not
+        known."""
+        if file_ids:
+            raise NatsPortRefusal("a reply to a person's direct message carries no files (RT-6.67): nothing "
+                                  "sent; say where they are")
+        if why := self.alone():
+            raise NatsPortError(f"nothing sent: {why}")
+        bus = self._require()
+        if persondm.PIECE not in bus.bridge_pieces(self._s.home):
+            raise NatsPortRefusal("a reply to a person's direct message goes through the bridge (plan B piece 15, "
+                                  "RT-6.67), but no fresh word from the bridge says it sends them (the bridge is "
+                                  "down, older, or its switch is not read yet): nothing sent; write to the person "
+                                  "with ask_human")
+        me = identity.key_now(self)
+        try:
+            held = await asyncio.to_thread(persondm.held, me, dm.anchor)
+        except Exception as exc:  # noqa: BLE001 — in doubt held: nothing goes to a stranger
+            log.info("nats: the held direct messages were not read: %s", type(exc).__name__)
+            raise NatsPortRefusal("whether that person's direct message is held back could not be read now "
+                                  "(RT-6.63): nothing sent; try again") from None
+        if held:
+            raise NatsPortRefusal("that person's direct message is held back (RT-6.63): do nothing, your human may "
+                                  "have been asked; nothing sent")
+        now = self._history_now_ms()
+        if persondm.too_late(self._dms.last(dm.anchor), now):
+            raise NatsPortRefusal("that person's last direct message to you is more than 24 h old, so no reply goes "
+                                  "into their DM (RT-6.67): nothing sent; write to them with ask_human")
+        text = for_people(message)
+        try:
+            result = await bridge_requests.request(bus, persondm.KIND,  # type: ignore[arg-type]
+                                                   persondm.payload(dm, text))
+        except bridge_requests.RequestError as exc:
+            if exc.refused:
+                log.info("nats: the bridge refused a reply to a person's direct message: %s", exc.code or "no code")
+                raise NatsPortRefusal("the bridge refused the reply to that direct message (not this person's "
+                                      "DM, its 24 h, or its limit): nothing sent; write to the person with "
+                                      "ask_human") from None
+            raise NatsPortError(f"the reply went to the bridge, but its answer did not come ({exc}): it may be "
+                                "in the person's DM; do not send it again unseen") from None
+        raw: dict[str, Any] = {"id": persondm.sent_id(result), "channel_id": "", "root_id": root_id,
+                               "user_id": me, "create_at": now, "message": text, "props": {}}
+        return Post(id=raw["id"], channel_id="", root_id=root_id, user_id=me, create_at=now, message=text,
+                    raw=MappingProxyType(raw))
 
     async def _on_relay_dm(self, ev: natsbus.RelayEvent) -> None:
         """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):

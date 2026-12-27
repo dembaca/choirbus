@@ -733,8 +733,18 @@ def nats_notes() -> list[str]:
             out.append(f"plan B piece 10 is on in ~{_nats_home}, but no fresh signal of the bridge says it relays "
                        "tool permission prompts there (the bridge is down, older, or its switch is not read yet): "
                        "your permission prompts stay in your terminal, none goes to Mattermost (RT-6.13)")
-    out.extend(note for note in (closed_home_note(), missing_home_note()) if note)
+    out.extend(note for note in (closed_home_note(), missing_home_note(), _dm_mark_note()) if note)
     return out
+
+
+def _dm_mark_note() -> str:
+    """RT-6.67 step 13: the `@dm` mark is older than the bus's history (the port's `dm_mark_note`)."""
+    note = getattr(_nats_source, "dm_mark_note", None)
+    try:
+        return str(note()) if callable(note) else ""
+    except Exception as exc:  # noqa: BLE001 — a note, never a reason for bus_info to fail
+        log.info("the direct messages' read mark was not looked at: %s", type(exc).__name__)
+        return ""
 
 
 def wakes_as_crown(user_id: str) -> bool:
