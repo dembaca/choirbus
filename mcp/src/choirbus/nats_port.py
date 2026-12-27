@@ -829,8 +829,9 @@ def _reply_refused(code: str) -> NoReturn:
                                   "the bridge may only just have started): nothing sent; try once more in a "
                                   "minute, then write to the person with ask_human") from None
         case "text":
-            raise NatsPortRefusal("the bridge takes no reply with this text (empty, or not valid text): "
-                                  "nothing sent") from None
+            raise NatsPortRefusal("the bridge takes no reply with this text: it is empty or not valid text, it "
+                                  "names the id of one of your open permission prompts (only the person's own "
+                                  "post answers a prompt), or Mattermost refused it: nothing sent") from None
         case "payload":
             raise NatsPortRefusal("the bridge did not take the form of this reply (it may be older or newer "
                                   "than this host): nothing sent; write to the person with ask_human") from None

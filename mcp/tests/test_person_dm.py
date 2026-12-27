@@ -642,7 +642,7 @@ async def test_the_bridges_refusal_and_its_silence_are_told_apart(dm: Callable[[
                         ("unbound", "did not deliver.*right now"), ("too_long", "16,000 characters.*shorten it"),
                         ("no_bot", "may be disabled.*only just have started.*once more in a minute.*ask_human"),
                         ("no_dm", "never carried.*ask_human"), ("root", "reply under the person's own direct message"),
-                        ("text", "no reply with this text"), ("payload", "form of this reply")):  # the bridge's list
+                        ("text", "open permission prompts"), ("text", "Mattermost refused it"), ("payload", "form of this reply")):  # the bridge's list
         p.sent.clear()
         p.answer = requests.RequestError("the bridge's own words, never shown", code=code, refused=True)
         with pytest.raises(nats_port.NatsPortRefusal, match=words) as said:
