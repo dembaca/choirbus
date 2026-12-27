@@ -261,7 +261,7 @@ func TestRT667AReplysLinksAreGuardedAndMentionsDefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := r.replies(); len(got) != 1 || got[0].text != want {
-		t.Fatalf("posted %q, want %q", got, want)
+		t.Fatalf("posted %+v, want %q", got, want)
 	}
 	if _, err := r.ask(t, agent, replyTo("alice", strings.Repeat("x", MaxReplyText+1), "")); err == nil {
 		t.Fatal("a text over 16,000 characters was taken")
@@ -865,9 +865,10 @@ func TestRT667AnAdminTokens401AtTheMembershipAsksAgain(t *testing.T) {
 	}
 }
 
-// RT-6.67 step 11: the membership re-read is final (`unbound`) for a home the
-// bridge does not carry or knows no channel of, or a 404, once the homes are read
-// to their end, and for the open-channel refusal; any other failure asks again.
+// RT-6.67 step 11: the membership re-read follows the carry's rule (step 5): final
+// (`unbound`) only for a home the bridge does not carry or knows no channel of, a
+// channel more open than the home, or a 404, once the homes are read to their end;
+// before that, and any other failure, asks again.
 func TestRT667AReplysHomeIsFinalOnlyByTheCarrysRule(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -881,7 +882,7 @@ func TestRT667AReplysHomeIsFinalOnlyByTheCarrysRule(t *testing.T) {
 		{"no home, not read to the end", fmt.Errorf("%w %q", homes.ErrNoHome, "home"), false, "retry"},
 		{"a 403, read to the end", &mm.StatusError{Status: http.StatusForbidden, Err: errors.New("403")}, true, "retry"},
 		{"the open-channel refusal", fmt.Errorf("%w: home", homes.ErrOpenChannel), true, "unbound"},
-		{"the open-channel refusal, not read to the end", fmt.Errorf("%w: home", homes.ErrOpenChannel), false, "unbound"},
+		{"the open-channel refusal, not read to the end", fmt.Errorf("%w: home", homes.ErrOpenChannel), false, "retry"},
 		{"another error", errors.New("refused"), true, "retry"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -894,6 +895,29 @@ func TestRT667AReplysHomeIsFinalOnlyByTheCarrysRule(t *testing.T) {
 				t.Fatalf("want %s: %v", tc.code, err)
 			}
 		})
+	}
+}
+
+// RT-6.67 step 11: a membership read that failed within the last minute for that
+// home and account is not asked again: the reply answers `retry` at once, and
+// asks Mattermost again only after UnreadPause.
+func TestRT667AHeldMembershipFailureAsksAgainAtOnce(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmC, carol, "me too")
+	r.c.add(CacheFor + time.Second)
+	r.members.err = &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}
+	if _, err := r.ask(t, agent, replyTo("carol", "hi", "")); codeOf(err) != "retry" {
+		t.Fatalf("a failed membership read: %v", err)
+	}
+	r.members.err = nil
+	calls := r.members.calls
+	if _, err := r.ask(t, agent, replyTo("carol", "hi", "")); codeOf(err) != "retry" || r.members.calls != calls {
+		t.Fatalf("the held failure: %v, %d reads", err, r.members.calls-calls)
+	}
+	r.c.add(UnreadPause)
+	if _, err := r.ask(t, agent, replyTo("carol", "hi", "")); err != nil {
+		t.Fatalf("after the pause: %v", err)
 	}
 }
 

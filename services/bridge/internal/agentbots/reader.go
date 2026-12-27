@@ -53,16 +53,17 @@ func (b *Bots) ReaderCounted(ctx context.Context, name string) (*mm.Client, int,
 		return b.heldReader(ctx, e, &n)
 	}
 	b.dropReader(ctx, e, &n)
-	if len(e.owed) > 0 {
-		// an owed revoke never touches a token issued after it: no mint until it went
-		return nil, n, errors.New("agentbots: a revoke of the DM reader's token is still owed")
-	}
 	a, err := b.enabledBot(ctx, name, owner, &n)
 	if errors.Is(err, ErrNotEnabled) {
 		b.revokeStale(ctx, e, name, a, &n)
 	}
 	if err != nil {
 		return nil, n, err
+	}
+	if owes(e, a.ID) {
+		// an owed revoke never touches a token issued after it: no mint for that
+		// bot until it went
+		return nil, n, errors.New("agentbots: a revoke of the DM reader's token is still owed")
 	}
 	b.tick(ctx, &n, 2) // the token list and, mostly, one revocation
 	if err := b.Admin.RevokeIssuedAs(ctx, a, ReaderTokenDescription); err != nil {
@@ -164,6 +165,8 @@ func (b *Bots) ownerActive(ctx context.Context, owner string, n *int) (bool, err
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.ownerChecks == nil || len(b.ownerChecks) > 4096 {
+		// past 4,096 owners the list starts over: a reader whose owner's check
+		// fails right then ends at once, not 10 minutes after its last confirmation
 		b.ownerChecks = map[string]ownerCheck{}
 	}
 	if err != nil {
@@ -228,11 +231,27 @@ func (b *Bots) settleRevokes(ctx context.Context, e *entry, n *int) {
 	for _, a := range e.owed {
 		b.tick(ctx, n, 2)
 		if err := b.Admin.RevokeIssuedAs(ctx, a, ReaderTokenDescription); err != nil {
-			b.Log.Warn("agentbots: the DM reader's token was not revoked; tried again", "bot", a.Username, "error", err)
+			if !e.revokeWarned {
+				e.revokeWarned = true // once, not at every try
+				b.Log.Warn("agentbots: the DM reader's token was not revoked; tried again", "bot", a.Username, "error", err)
+			}
 			left = append(left, a)
 		}
 	}
 	e.owed = left
+	if len(left) == 0 {
+		e.revokeWarned = false
+	}
+}
+
+// owes says whether a revoke of a reader token of the bot id is still owed.
+func owes(e *entry, id string) bool {
+	for _, a := range e.owed {
+		if a.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // ForgetReader drops the reader's client after Mattermost refused its token, and

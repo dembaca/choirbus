@@ -59,6 +59,7 @@ func (c *clock) Sleep(_ context.Context, d time.Duration) { c.add(d) }
 type created struct {
 	channel, text, root string
 	props               map[string]any
+	at                  time.Time
 }
 
 // fakeBot is one agent's bot in Mattermost.
@@ -170,7 +171,7 @@ func (b *fakeBot) CreateQuiet(_ context.Context, ch, text, root string, props ma
 	if err := b.createFail; err != nil {
 		return "", err
 	}
-	b.created = append(b.created, created{ch, text, root, props})
+	b.created = append(b.created, created{ch, text, root, props, b.c.Now()})
 	pid := id(fmt.Sprintf("notice%d", len(b.created)))
 	b.byID[pid] = mm.Post{ID: pid, UserID: b.me, ChannelID: ch, Props: props, CreateAt: b.c.Now().UnixMilli()}
 	return pid, nil
@@ -296,9 +297,13 @@ type fakeProver struct {
 	cached  []bool
 	err     error            // answered once
 	always  map[string]error // answered for this account, every time
+	onCall  func()           // run at each call
 }
 
 func (p *fakeProver) AnchorOf(_ context.Context, account string, cached bool) (string, error) {
+	if p.onCall != nil {
+		p.onCall()
+	}
 	if err := p.err; err != nil {
 		p.err = nil
 		return "", err
@@ -475,11 +480,17 @@ type fakeSeen struct {
 	mu   sync.Mutex
 	m    map[string]string
 	fail bool
+	c    *clock               // with ttl: the bucket's max age
+	ttl  time.Duration        // 0: keys live for ever
+	at   map[string]time.Time // when each key was written
 }
 
 func (s *fakeSeen) DMPost(_ context.Context, p string) (string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.ttl > 0 && s.c.Now().Sub(s.at[p]) > s.ttl {
+		return "", false, nil
+	}
 	v, ok := s.m[p]
 	return v, ok, nil
 }
@@ -488,6 +499,12 @@ func (s *fakeSeen) MarkDMPost(_ context.Context, p, v string) error {
 	defer s.mu.Unlock()
 	if s.fail {
 		return errors.New("seen bucket down")
+	}
+	if s.c != nil {
+		if s.at == nil {
+			s.at = map[string]time.Time{}
+		}
+		s.at[p] = s.c.Now()
 	}
 	s.m[p] = v
 	return nil
@@ -681,7 +698,10 @@ func TestRT667AHomeMemberMayWrite(t *testing.T) {
 		t.Fatalf("an unread membership: published %d, notices %v", r.pub.n(), r.bot.texts())
 	}
 	r.members.err = nil
-	r.run(2 * FreshEvery)
+	for range 4 { // asked again after the pause, the agent kept fresh
+		r.fresh(agent)
+		r.run(UnreadPause / 3)
+	}
 	if r.carried()["again"] != 1 {
 		t.Fatalf("not carried once the membership reads: %v", r.carried())
 	}
@@ -1296,7 +1316,7 @@ func TestRT667ATransientMembershipErrorRetries(t *testing.T) {
 		t.Fatalf("on a 503: published %d, notices %v", r.pub.n(), r.bot.texts())
 	}
 	r.members.err = nil
-	r.run(2 * FreshEvery)
+	r.run(UnreadPause + 2*FreshEvery)
 	if r.pub.n() != 1 || len(r.bot.texts()) != 0 {
 		t.Fatalf("after the 503: published %d, notices %v", r.pub.n(), r.bot.texts())
 	}
@@ -1661,7 +1681,7 @@ func TestRT667AnUnknownHomeChannelRetries(t *testing.T) {
 		t.Fatalf("published %d, notices %v", r.pub.n(), r.bot.texts())
 	}
 	r.homes.err = nil
-	r.run(2 * FreshEvery)
+	r.run(UnreadPause + 2*FreshEvery)
 	if r.pub.n() != 1 || len(r.bot.texts()) != 0 {
 		t.Fatalf("published %d, notices %v", r.pub.n(), r.bot.texts())
 	}
@@ -1749,13 +1769,14 @@ func TestRT667TheOverlapGoesByMattermostsClock(t *testing.T) {
 }
 
 // RT-6.67 step 5: a home channel the bridge cannot have for good (Mattermost's
-// 404, no channel known, a home it carries not) is no membership: the member gets
+// 404, no channel known, a home it carries not, a channel more open than the home) is no membership: the member gets
 // `other`, and the watermark moves on.
 func TestRT667AGoneHomeChannelIsOther(t *testing.T) {
 	for _, err := range []error{
 		&mm.StatusError{Status: http.StatusNotFound, Err: errors.New("404")},
 		fmt.Errorf("%w %q", homes.ErrNoChannel, "home"),
 		fmt.Errorf("%w %q", homes.ErrNoHome, "home"),
+		homes.ErrOpenChannel,
 	} {
 		r := newRig(t)
 		r.started(t)
@@ -1972,7 +1993,6 @@ func TestRT667OnlyAMissingHomeIsNoMembership(t *testing.T) {
 		{"401", &mm.StatusError{Status: http.StatusUnauthorized, Err: errors.New("401")}},
 		{"nats timeout", errors.New("nats: timeout")},
 		{"canceled", fmt.Errorf("read: %w", context.Canceled)},
-		{"open channel", homes.ErrOpenChannel},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)
@@ -1985,7 +2005,7 @@ func TestRT667OnlyAMissingHomeIsNoMembership(t *testing.T) {
 			}
 			r.homes.err = nil
 			r.h.members = nil
-			r.run(3 * FreshEvery)
+			r.run(UnreadPause + 3*FreshEvery)
 			if r.carried()["from a member"] != 1 || len(r.bot.texts()) != 0 {
 				t.Fatalf("carried %v, notices %v", r.carried(), r.bot.texts())
 			}
@@ -2015,14 +2035,15 @@ func TestRT667A429OnTheAwayNoticePauses(t *testing.T) {
 }
 
 // RT-6.67 step 1: the bot's access waits a pause out before it starts, so it holds
-// its lock across no pause; and its id is read only after a slot was taken.
-func TestRT667TheAccessWaitsThePauseOutAndMeTakesASlot(t *testing.T) {
+// its lock across no pause; a request costs a slot, a cached value does not: the
+// client's own id (Me) takes none.
+func TestRT667TheAccessWaitsThePauseOutAndACachedMeTakesNoSlot(t *testing.T) {
 	r := newRig(t)
 	var readEnd time.Time
 	r.bots.after = func() { readEnd = r.c.Now() }
 	r.started(t)
-	if len(r.bot.meAt) != 1 || !r.bot.meAt[0].After(readEnd) {
-		t.Fatalf("Me at %v, the access ended %v: no slot taken", r.bot.meAt, readEnd)
+	if len(r.bot.meAt) != 1 || !r.bot.meAt[0].Equal(readEnd) {
+		t.Fatalf("Me at %v, the access ended %v: a slot for no request", r.bot.meAt, readEnd)
 	}
 	pause := r.c.Now().Add(time.Minute)
 	r.h.pausedTill = pause
@@ -2056,5 +2077,132 @@ func TestRT667FreshTimesArePruned(t *testing.T) {
 	r.h.mu.Unlock()
 	if kept {
 		t.Fatal("an absence older than the keep time is still kept")
+	}
+}
+
+// RT-6.67 step 5: a membership that cannot be read for 30 minutes gets the neutral
+// notice `other` and a log line, so the post holds the watermark no longer.
+func TestRT667AnUnreadMembershipEndsInOtherAfterHalfAnHour(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.members.err = &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}
+	p := r.bot.write(dmC, carol, "from a member", r.c.Now())
+	for r.c.Now().Before(t0.Add(UnreadFor - time.Minute)) {
+		r.fresh(agent)
+		r.run(time.Minute)
+	}
+	if len(r.bot.texts()) != 0 {
+		t.Fatalf("a notice before the half hour: %v", r.bot.texts())
+	}
+	for range 3 {
+		r.fresh(agent)
+		r.run(time.Minute)
+	}
+	if texts := r.bot.texts(); len(texts) != 1 || texts[0] != TextOther || r.pub.n() != 0 {
+		t.Fatalf("notices %v, published %d", texts, r.pub.n())
+	}
+	if wm, _ := strconv.ParseInt(string(r.kv.m[watermarkKey(agent)]), 10, 64); wm < p.CreateAt {
+		t.Fatalf("the mark %d stays before the post %d", wm, p.CreateAt)
+	}
+	if r.logs.count("the membership could not be read for too long") != 1 {
+		t.Fatal("no log line")
+	}
+}
+
+// RT-6.67 step 5: a failed membership read stands a minute for its home and
+// account: a waiting DM does not ask again at every round.
+func TestRT667AFailedMembershipIsAskedOnceAMinute(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.members.err = &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}
+	r.bot.write(dmC, carol, "from a member", r.c.Now())
+	for range 10 {
+		r.fresh(agent)
+		r.run(time.Minute)
+	}
+	if r.members.calls > 11 {
+		t.Fatalf("asked %d times in 10 minutes", r.members.calls)
+	}
+}
+
+// RT-6.67 steps 2 and 5: a membership that cannot be read never makes the owner's
+// DMs go out twice: the seen keys live an hour, the waiting post at most half of it.
+func TestRT667AnUnreadMembershipNeverRepeatsTheOwnersDMs(t *testing.T) {
+	r := newRig(t)
+	r.seen.c, r.seen.ttl = r.c, time.Hour
+	r.started(t)
+	r.members.err = &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}
+	r.bot.write(dmC, carol, "from a member", r.c.Now())
+	for i := range 13 {
+		r.fresh(agent)
+		r.run(time.Second)
+		r.bot.write(dmA, alice, fmt.Sprintf("owner %d", i), r.c.Now())
+		r.run(5*time.Minute - time.Second)
+	}
+	r.c.add(time.Minute)
+	r.fresh(agent)
+	r.h = r.handler() // a restart, the earliest seen keys gone
+	r.run(3 * FreshEvery)
+	for i := range 13 {
+		if n := r.carried()[fmt.Sprintf("owner %d", i)]; n != 1 {
+			t.Fatalf("owner %d carried %d times: %v", i, n, r.carried())
+		}
+	}
+}
+
+// RT-6.67 step 3: a 429 on an owner's post past 24 h is tried a few times before
+// the post is given up, so after a restart `aged` still reaches who may write.
+func TestRT667A429PastADayIsTriedAgain(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.pub.fail = errors.New("nats: timeout")
+	r.bot.write(dmA, alice, "stuck", r.c.Now())
+	r.run(2 * FreshEvery)
+	r.c.add(MaxAge + time.Minute)
+	r.fresh(agent)
+	r.h = r.handler() // a restart: who may write is not known yet
+	r.prover.err = &mm.StatusError{Status: http.StatusTooManyRequests, RetryAfter: 30 * time.Second, Err: errors.New("429")}
+	for range 4 {
+		r.fresh(agent)
+		r.run(time.Minute)
+	}
+	if texts := r.bot.texts(); len(texts) != 1 || texts[0] != TextAged {
+		t.Fatalf("notices %v", texts)
+	}
+}
+
+// RT-6.67 step 3: the give-up after 24 h reaches who may write with `aged`, and a
+// 429 that ends in a give-up pauses every round.
+func TestRT667TheGiveUpTellsAgedAndPausesOnA429(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.pub.fail = errors.New("nats: timeout")
+	r.bot.write(dmA, alice, "stuck", r.c.Now())
+	r.run(2 * FreshEvery)
+	r.c.add(MaxAge + time.Minute)
+	r.fresh(agent)
+	r.prover.always = map[string]error{alice: &mm.StatusError{Status: http.StatusTooManyRequests, RetryAfter: 3 * time.Minute, Err: errors.New("429")}}
+	var last time.Time // the proof's last 429
+	r.prover.onCall = func() { last = r.c.Now() }
+	for r.logs.count("given up") == 0 {
+		r.fresh(agent)
+		r.h.Step(context.Background())
+	}
+	if texts := r.bot.texts(); len(texts) != 1 || texts[0] != TextAged {
+		t.Fatalf("notices %v", texts)
+	}
+	// the notice after the give-up waited the give-up's 429 out
+	if waited := r.bot.created[0].at.Sub(last); waited < 3*time.Minute {
+		t.Fatalf("the give-up's 429 paused nothing: the notice %v after it", waited)
+	}
+}
+
+// RT-6.67 step 3: a wait for the homes longer than a minute is logged, once.
+func TestRT667ALongWaitForTheHomesIsLogged(t *testing.T) {
+	r := newRig(t)
+	r.homes.notCaught = true
+	r.run(3 * time.Minute)
+	if n := r.logs.count("the homes are not read yet"); n != 1 {
+		t.Fatalf("logged %d times", n)
 	}
 }
