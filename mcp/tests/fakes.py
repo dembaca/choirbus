@@ -112,11 +112,14 @@ ACTIVE: FakeChat | None = None
 
 
 async def member_rows(client: ChatPort, name: str) -> list[dict[str, Any]]:
-    """The home's roster as a test with only the chat fake has it (conftest swaps lease._rows for
-    it while no NATS home is registered): its members' statuses, as the bridge shows each agent's
-    presence, in the rows NatsPort.roster_rows makes for lease (#1548: the server reads no
-    Mattermost roster). Only the home has one, whichever channel is asked about, as over NATS; a
-    member counts by the registrar's prefix, the fake's way to tell its agents from its people."""
+    """A test double for the NATS roster of the home (NatsPort.roster_rows), for tests with only
+    the chat fake: conftest and hook_rig swap lease._rows for it while no NATS home is registered.
+    The server reads no Mattermost roster (#1548); this builds the home's rows from the fake's
+    members and their statuses, as the bridge shows each agent's presence, with the keys lease
+    reads; not all of roster_rows' (no nats, names, guest or status), the crown by the 👑 emoji and
+    not the view's holder, oldest first. Only the home has one, whichever channel is asked about,
+    as over NATS; a member counts by the registrar's prefix, the fake's way to tell its agents from
+    its people. It is to shrink (#1550): tests that pin the emoji crown or the order pin it."""
     from choirbus import a2a, lease, session_file
     from choirbus.model import StatusMark
     from datetime import datetime, timezone
