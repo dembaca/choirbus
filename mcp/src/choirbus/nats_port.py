@@ -4175,8 +4175,11 @@ class NatsPort:
         """RT-6.65 step 4: whether the agent holds an answer of the person of `i` on its ask in `ch` that `i` ends (a no,
         a withdrawal) or, an answer itself, replaces: the last one this process told, which may still wait in the
         inbox, else what reached the agent (`asks.holds`, a reply too). Not one that says the same, nor a plain no
-        for an answer. In doubt it does."""
+        for an answer. In doubt it does; but the answer of somebody who may not approve replaces none."""
         key, target = identity.key_now(self), post_id(ch, i.target)
+        ends = i.kind == backlog.UNREACTION or "no" == _answer_key(i.emoji)
+        if not (ends or self._may_count(i.anchor)):
+            return False
         if not key or not asks.readable(key):
             return True
         ended = {_answer_key(i.emoji)} if i.kind != backlog.UNREACTION else set()
@@ -4186,8 +4189,15 @@ class NatsPort:
         told = self._held_answer(ask, i.anchor) if ask is not None else None
         if told is not None:
             return told[0] not in ended
-        ends = i.kind == backlog.UNREACTION or "no" == _answer_key(i.emoji)
         return asks.holds(key, target, person_id(i.anchor), ended, ends=ends)
+
+    def _may_count(self, anchor: str) -> bool:
+        """Whether an answer of `anchor` may count (`_person_approves`): in doubt it may, so while this session's own
+        attestation cannot be read; never one of an account bound to nobody."""
+        if anchor == natsbus.UNBOUND:
+            return False
+        unknown = self._live() is None or (self._piece4() and self._own_attestation() is None)
+        return unknown or self._person_approves(anchor)
 
     def lapsed_asks(self) -> tuple[str, ...]:
         """This session's open asks that lapsed (RT-6.11), for bus_info; never the server's own for a held foreign
