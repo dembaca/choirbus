@@ -54,7 +54,7 @@ from nats.errors import AuthorizationError, InvalidUserCredentialsError
 from nats.errors import Error as NatsError
 
 from . import a2a, askhint, askstate, backlog, foreignmark, handover, ids, outage, refusals, secret_scan
-from .backlog import Backlog, Item as BacklogItem, Skipped, Stuck
+from .backlog import Backlog, Item as BacklogItem, Pin, Skipped, Stuck
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -3016,6 +3016,19 @@ class _BacklogFails(NamedTuple):
     times: int
 
 
+@dataclass
+class _LiveTry:
+    """A person's live event on its way to the port (RT-6.65 step 4), one per channel. It outlives a cancelled
+    hand-over: the delivery that brings the same event again goes on with it, its live marks and its count."""
+    d: _Delivery
+    replayed: bool
+    times: int = 0  # failures in a row
+    error: str = ""  # the newest failure's type
+    since: float = 0.0  # the first failure, epoch s
+    on_ask: bool = False  # its tries are used up, and it bears on an open ask
+    pin: Pin | None = None  # from the first failure on: no position of the channel's passes it
+
+
 def _backlog_item(d: _Delivery) -> backlog.Item | None:
     """The backlog's view of a delivery (RT-6.65): kind, the ask it bears on, the emoji or choice; None for
     one that does not decode."""
@@ -3149,6 +3162,7 @@ class NatsBus:
         # channel (or "@dm") -> last stream sequence handed to the agent: the host's read mark
         # at the start (#213), and this process's own hand-overs since (a reconnect)
         self._last_seq: dict[str, int] = {}
+        self._live_tries: dict[str, _LiveTry] = {}  # `hu.<channel>` -> its live event not handed on yet
         # channel (or `@dm`) -> the server time of the message whose sequence is in
         # `_last_seq`, in integer milliseconds (as the read mark and a post's create_at hold
         # it): the stream-reset's second sign (#213)
@@ -3365,7 +3379,7 @@ class NatsBus:
     _backlog_tries: tuple[tuple[str, int], int] = (("", 0), 0)  # the entry whose callback failed last, how often in a row
     _backlog_on_ask: tuple[str, int] | None = None  # that entry once its tries are used up, where it bears on an ask
     _backlog_skips: tuple[Skipped, ...] = ()  # one per channel, for as long as this bus lives
-    # RT-6.65 step 4: whether an entry bears on an open ask of the session's now, asked of the port at each such try
+    # RT-6.65 step 4: whether an event bears on an open ask of the session's now, asked of the port at each such try
     bears_on_ask: Callable[[str, BacklogItem], bool] | None = None
 
     def _backlog_cuts(self) -> str:
@@ -3438,7 +3452,7 @@ class NatsBus:
         return Stuck(fails.front[0], fails.error, fails.since, self._backlog_on_ask == fails.front)
 
     def backlog_skipped(self) -> tuple[Skipped, ...]:
-        """For bus_info (RT-6.65 step 4): what this bus skipped, per channel."""
+        """For bus_info (RT-6.65 step 4): what this bus skipped, live events too, per channel."""
         return self._backlog_skips
 
     async def _backlog_tick(self) -> None:
@@ -3504,18 +3518,70 @@ class NatsBus:
         if self.bears_on_ask is None or self.bears_on_ask(ch, i):
             self._backlog_on_ask = front
             raise error
-        self._handed(i.payload.key, i.payload.ack.stream_seq, i.payload.at)
-        self._backlog_skipped_one(ch, type(error).__name__)
-        log.warning("backlog: an entry of ~%s is skipped, its hand-over failed %d times (%s)", ch, times,
-                    type(error).__name__)
-
-    def _backlog_skipped_one(self, ch: str, error: str) -> None:
-        """Counts the skipped entry for bus_info."""
         fails = self._backlog_fails
         since = fails.since if fails is not None and fails.front == self._backlog_front() else time.time()
+        self._skip(i.payload, type(error).__name__, since)
+
+    def _skip(self, d: _Delivery, error: str, since: float) -> None:
+        """The cursor passes an event whose hand-over failed at every try; counted for bus_info."""
+        ch = d.channel
+        self._handed(d.key, d.ack.stream_seq, d.at)
+        log.warning("nats bus: a person's event of ~%s is skipped, its hand-over failed %d times (%s)", ch,
+                    BACKLOG_STUCK_AFTER, error)
         was = next((s for s in self._backlog_skips if s.channel == ch), Skipped(ch, 0, error, since))
         now = was._replace(number=was.number + 1, error=error)
         self._backlog_skips = (*(s for s in self._backlog_skips if s.channel != ch), now)
+
+    async def _hand_live(self, d: _Delivery) -> None:
+        """A live delivery, tried until the port took it or it is skipped, as an entry of the backlog (RT-6.65 step 4).
+        It waits in the subscription's callback: nats-py runs a channel's one after the other, so what came later
+        waits, and the cursor stays before it. The connection's close cancels it, and the next one brings it again."""
+        t = self._live_try(d)
+        while True:
+            try:
+                with handover.trying():
+                    await self._hand_person(d, replayed=t.replayed)
+                break
+            except handover.Failed as exc:
+                if self._live_failed(t, type(exc.error).__name__):
+                    break
+            await asyncio.sleep(BACKLOG_TICK_SEC)
+        self._live_over(d.key)
+
+    def _live_try(self, d: _Delivery) -> _LiveTry:
+        """The tries of `d`: those a cancelled hand-over of the same event left, else new ones."""
+        was = self._live_tries.get(d.key)
+        if was is not None and (was.d.ack.stream_seq, was.d.at) == (d.ack.stream_seq, d.at):
+            return was
+        self._live_over(d.key)
+        self._live_tries[d.key] = t = _LiveTry(d, self._late(d.ack.time))
+        return t
+
+    def _live_over(self, key: str) -> None:
+        if (t := self._live_tries.pop(key, None)) is not None and t.pin is not None:
+            t.pin.settle()
+
+    def _live_failed(self, t: _LiveTry, error: str) -> bool:
+        """Counts a failed try; whether the event is skipped now: after BACKLOG_STUCK_AFTER in a row, but for one on
+        an open ask (`bears_on_ask`, asked anew at each try)."""
+        ch, item = t.d.channel, _backlog_item(t.d)
+        if error != t.error:
+            log.warning("nats bus: person callback failed: %s", error)
+        if t.times == 0:
+            t.since = time.time()
+            t.pin = self.backlog.pin(ch, t.d.ack.stream_seq) if self.backlog is not None else None
+        t.times, t.error = t.times + 1, error
+        if t.times < BACKLOG_STUCK_AFTER:
+            return False
+        t.on_ask = item is None or self.bears_on_ask is None or self.bears_on_ask(ch, item)
+        if not t.on_ask:
+            self._skip(t.d, error, t.since)
+        return not t.on_ask
+
+    def live_stuck(self) -> tuple[Stuck, ...]:
+        """For bus_info (RT-6.65 step 4): the live events on an open ask that failed BACKLOG_STUCK_AFTER times in a
+        row, one per channel at most."""
+        return tuple(Stuck(t.d.channel, t.error, t.since, True, True) for t in self._live_tries.values() if t.on_ask)
 
     # RT-6.65 step 8 (#1645): the port judges the posts from while no process ran before any is handed on
     on_people_off: Callable[[list[PersonEvent]], Awaitable[None]] | None = None
@@ -3580,6 +3646,8 @@ class NatsBus:
         for key, mark in people.items():
             if self._last_seq.get(mark):
                 out[key] = (self._last_seq[mark], self._last_time.get(mark, 0))
+            elif (t := self._live_tries.get(mark)) is not None:
+                out[key] = (t.d.ack.stream_seq - 1, 0)  # its first event is not handed on yet (RT-6.65 step 4)
         fed = [ch for ch in self.channels if not self._not_granted(ch)]
         lanes = [*fed, *(HU_SINCE + ch for ch in fed), DM_SINCE]
         if self._lost and self._bus_handed:
@@ -3672,6 +3740,7 @@ class NatsBus:
                 await asyncio.wait_for(nc.close(), STOP_BYE_FLUSH_SEC if self._given_up else None)
             except Exception:
                 pass
+            _drop_subscriptions(nc)  # a close cut short leaves them, and one that tries an event again never ends
         self._connected = False
         self._nc = None
         if self.backlog is not None:
@@ -5745,7 +5814,7 @@ class NatsBus:
             if self._backlog_kick is not None:  # RT-6.65 step 4: handed on by `_backlog_wait`, never in this
                 self._backlog_kick.set()  # callback, which nats-py cancels at the connection's close
             return
-        await self._hand_person(d, replayed=self._late(ack.time))
+        await self._hand_live(d)
 
     async def _hand_person(self, d: _Delivery, *, replayed: bool, off: str = "",
                            unheard: tuple[float, float] = (0.0, 0.0)) -> None:
@@ -5770,9 +5839,8 @@ class NatsBus:
             if inspect.isawaitable(res):
                 await res
         except Exception as exc:
-            handover.failed(exc)  # one of the backlog: tried again (RT-6.65 step 4)
-            log.warning("nats bus: person callback failed: %s", type(exc).__name__)
-            return  # not handed: a repeat is handed again
+            handover.failed(exc)  # tried again (RT-6.65 step 4), but for an event the agent has already
+            log.warning("nats bus: person callback failed after the hand-over: %s", type(exc).__name__)
         self._handed(d.key, d.ack.stream_seq, d.at)
 
     def _late(self, server_time: float) -> bool:
@@ -5822,9 +5890,8 @@ class NatsBus:
                 if inspect.isawaitable(res):
                     await res
             except Exception as exc:
-                handover.failed(exc)  # one of the backlog: tried again (RT-6.65 step 4)
-                log.warning("nats bus: console answer callback failed: %s", type(exc).__name__)
-                return  # not handed: a repeat is handed again
+                handover.failed(exc)  # as a person's event (_hand_person)
+                log.warning("nats bus: console answer callback failed after the hand-over: %s", type(exc).__name__)
         self._handed(key, ack.stream_seq, at)
 
     def _on_verdict_deliver(self, ev: VerdictEvent) -> None:

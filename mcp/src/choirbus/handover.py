@@ -1,9 +1,9 @@
-"""One try to hand an entry of the people's backlog on (RT-6.65 step 4): what the port remembers on the way (a key
-taken, an answer noted) is named with its way back (`undo`), and a callback that fails gives it all back
-(`failed`), so the next try is no repeat of this one.
+"""One try to hand a person's event on, one of the backlog or live (RT-6.65 step 4): what the port remembers on the
+way (a key taken, an answer noted) is named with its way back (`undo`), and a callback that fails (`failed`) or is
+cancelled gives it all back, so the next try is no repeat of this one. Once the event is queued for the agent
+(`told`) nothing is given back any more: it is handed on, whatever fails after it.
 
-A try is its task's own: a live delivery handed on meanwhile, in a task of its own, has none, and there `undo` and
-`failed` do nothing."""
+A try is its task's own; outside one, `undo`, `told` and `failed` do nothing."""
 
 from __future__ import annotations
 
@@ -34,14 +34,18 @@ def _mine() -> asyncio.Task[Any] | None:
 
 @contextlib.contextmanager
 def trying() -> Iterator[None]:
-    """The running task hands one entry on."""
+    """The running task hands one event on. A cancel takes back what it had remembered: the next connection brings
+    the event again."""
     task = asyncio.current_task()
     assert task is not None
     _tries[task] = []
     try:
         yield
+    except asyncio.CancelledError:
+        _take_back(task)
+        raise
     finally:
-        del _tries[task]
+        _tries.pop(task, None)
 
 
 def undo(step: Callable[[], object]) -> None:
@@ -50,11 +54,22 @@ def undo(step: Callable[[], object]) -> None:
         _tries[task].append(step)
 
 
+def told() -> None:
+    """The event is queued for the agent: the try is over, and nothing of it is taken back."""
+    if (task := _mine()) is not None:
+        del _tries[task]
+
+
+def _take_back(task: asyncio.Task[Any]) -> None:
+    """Everything the try remembered, the newest first; nothing once the event is `told`."""
+    for step in reversed(_tries.pop(task, [])):
+        step()
+
+
 def failed(error: Exception) -> None:
-    """The callback raised `error`: within a try everything it remembered is taken back, the newest first, and
-    `Failed` is raised; a live delivery goes on as before."""
+    """The callback raised `error`: within a try everything it remembered is taken back and `Failed` is raised. It
+    returns where the event was `told` before: that one is handed on."""
     if (task := _mine()) is None:
         return
-    for step in reversed(_tries[task]):
-        step()
+    _take_back(task)
     raise Failed(error) from error

@@ -1,8 +1,7 @@
 """RT-6.65 step 4: an entry of the people's backlog whose hand-over fails is tried again at the next tick, whole: what
 the failed try had remembered (a key taken, a nonce spent) is no repeat for the next one. After 5 failures in a row it
 is skipped and `bus_info` says so, but for one on an ask of the session's that is open and under 24 h: it may change
-an answer, so it stays in front and `bus_info` says to act on none there. A live delivery whose callback fails is as
-before."""
+an answer, so it stays in front and `bus_info` says to act on none there. A live event: test_live_tried_again."""
 
 from __future__ import annotations
 
@@ -23,7 +22,7 @@ from test_signed_go_after_crash import _process, _reply, _signed_go
 from test_two_people_marks import _reaction_body, _wired
 from test_withdrawn_marks import _back_body, _comes, _console, _go, _off
 
-from choirbus import asks, backlog, handover, lease, natsbus, server
+from choirbus import asks, backlog, lease, natsbus, server
 from choirbus.natsbus import AnswerEvent, NatsBus
 
 __all__ = ["stuck"]  # the fixture
@@ -326,24 +325,5 @@ async def test_an_asks_file_that_cannot_be_read_skips_nothing_on_a_post(monkeypa
         asks._path(ME).write_bytes(b"\xff\xfe")
         assert w.port._bears_on_ask("home", backlog.Item(62, "dembaca", backlog.REACTION, SEQ + 400, "+1"))
         assert not w.port._bears_on_ask("home", backlog.Item(62, "dembaca", backlog.POST))
-    finally:
-        await w.inbox.close()
-
-
-# --- live ----------------------------------------------------------------------------------------
-
-async def test_a_live_delivery_whose_callback_fails_is_as_before(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-                                                                 caplog: pytest.LogCaptureFixture) -> None:
-    """Logged once by its type, not handed, and what it remembered stays remembered; the next one arrives."""
-    w, bus, _b = _wired(monkeypatch, tmp_path / "m.json")
-    w.port._tell_person = fails(w.port._tell_person, 1)  # type: ignore[method-assign]
-    try:
-        await w.inbox.ensure_connected()
-        await _comes(w, bus, 60, 1, _reaction_body(SEQ), 0)
-        assert "person callback failed: KeyError" in caplog.text and bus._last_seq.get("hu.home", 0) < 60
-        assert not handover._tries
-        await _comes(w, bus, 61, 2, _reaction_body(SEQ, "-1"), 0)
-        ((_e, item),) = await w.items(timeout=0.3)
-        assert item["answer"] == "no"
     finally:
         await w.inbox.close()

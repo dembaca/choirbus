@@ -217,6 +217,7 @@ class Stuck(NamedTuple):
     error: str    # the newest failure's type
     since: float  # the first failure, epoch s
     on_ask: bool  # it bears on an open ask, so it is never skipped
+    live: bool = False  # it came live, not from while the session was off
 
 
 class Skipped(NamedTuple):
@@ -790,7 +791,7 @@ class Backlog:
         pins = self._pins.get(p.ch, [])
         if p in pins:
             pins.remove(p)
-            if p.seq <= self._cursor.get(p.ch, 0):
+            if p.seq <= self._cursor.get(p.ch, 0) and not any(q.seq == p.seq for q in pins):
                 self._done(p.ch, p.seq)  # one the cursor has not passed yet is done once it does (`handled`)
             self._advance(p.ch)
 
