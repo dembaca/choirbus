@@ -6592,11 +6592,12 @@ class NatsPort:
     @staticmethod
     def _held_back_by(bus: Any, home: str) -> list[tuple[str, str]]:
         """(agent, the version its card states or "none") of each agent because of which a renewal of
-        `home`'s crown goes out plain: every one with a claim or a membership in the home (the stream
-        keeps both 24 h, so one whose presence lapsed a minute ago still counts) that does not show
-        0.131.0 or newer."""
+        `home`'s crown goes out plain: every one with a claim in the home (the stream keeps it 24 h, so
+        one whose presence lapsed a minute ago still counts) that does not show 0.131.0 or newer. Every
+        agent whose home this is claims; a guest cannot and reads no crown there, so it holds none back
+        (#1588)."""
         held = []
-        for agent in sorted(set(bus.claim_info(home)) | set(bus.member_names(home))):  # held 24 h, not 90 s
+        for agent in sorted(bus.claim_info(home)):  # held 24 h, not 90 s
             version = release.from_status(bus.card_of(agent).release or "").get("version", "")
             if release._key(version) < RENEW_KEEPS_PLACE:
                 held.append((agent, version or "none"))

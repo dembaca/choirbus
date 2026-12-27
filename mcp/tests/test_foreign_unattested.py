@@ -20,8 +20,8 @@ from test_natsbus import FakeLogin, FakeMsg, _presence_reply, _reply, _settings,
 from test_ownerkeys import _entry, _rec, make_host
 from test_pinning import DAY, OWN, _times
 
-from choirbus import (asks, compose, follow, foreigngate, foreignhold, foreignrecord, foreignterm, foreignview, gate,
-                      nats_port, ownerkeys, ownerpin, trust)
+from choirbus import (asks, compose, follow, foreignarrival, foreigngate, foreignhold, foreignjudge, foreignrecord,
+                      foreignsweep, foreignterm, foreignview, gate, nats_port, ownerkeys, ownerpin, trust)
 from choirbus.natsbus import DM_SINCE, Message, NatsBus, encode, encode_presence
 from choirbus.nats_port import NatsEvents, NatsPort
 from choirbus.websocket_inbox import WebSocketInbox
@@ -39,8 +39,8 @@ class Process:
     def __init__(self, login: FakeLogin) -> None:
         for module in (follow, foreignrecord, foreignhold, foreignview, ownerkeys):
             module.reset()
-        foreigngate._SWEPT.clear()
-        foreigngate._OWNER_UNREAD.clear()
+        foreignsweep._SWEPT.clear()
+        foreignjudge._OWNER_UNREAD.clear()
         self.port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
         self.bus = NatsBus(_settings(), login, ME, self.port._on_event, on_person=self.port._on_person)
         self.bus._connected = True
@@ -107,7 +107,7 @@ async def start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterato
     make_host(tmp_path, monkeypatch)
     monkeypatch.setattr(nats_port, "CHANNEL_RECORD_WAIT_SEC", 0.05)
     monkeypatch.setattr(nats_port, "SENDER_WAIT_SEC", 0.05)  # #1420: here the records often never come
-    monkeypatch.setattr(foreigngate, "RETRY_SEC", 0.05)
+    monkeypatch.setattr(foreignsweep, "RETRY_SEC", 0.05)
     monkeypatch.setattr(foreigngate, "SWEEP_WAIT_SEC", 0.01)
     login, running = FakeLogin(), []
 
@@ -125,11 +125,11 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The server's asks that went out, each open until it is resolved."""
     out: list[str] = []
 
-    async def post_ask(_client: Any, ask: foreigngate.Ask) -> str:
+    async def post_ask(_client: Any, ask: foreignsweep.Ask) -> str:
         out.append(f"n1:home:{800 + len(out)}")
         asks.add(ask.held.agent, out[-1], ask.to, kind="question")
         return out[-1]
-    monkeypatch.setattr(foreigngate, "post_ask", post_ask)
+    monkeypatch.setattr(foreignsweep, "post_ask", post_ask)
     return out
 
 
@@ -268,13 +268,13 @@ async def test_the_first_sweep_is_done_only_once_the_attestation_is_read(
     await p.dm(7, now + 1)  # the rewound consumer brings the post again
     await p.inbox.ensure_connected()
     await _settled()
-    assert p.me not in foreigngate._SWEPT and p.kept(post).ask == asked[0] and asks.is_open(p.me, asked[0])
+    assert p.me not in foreignsweep._SWEPT and p.kept(post).ask == asked[0] and asks.is_open(p.me, asked[0])
     await p.replayed(now + 2, raw)
     await until(lambda: len(asked) == 2, what="the new ask")
     await _settled()
     await p.inbox._foreign.connected()
     await _settled()
-    assert len(asked) == 2 and p.kept(post).ask == asked[1] and p.me in foreigngate._SWEPT
+    assert len(asked) == 2 and p.kept(post).ask == asked[1] and p.me in foreignsweep._SWEPT
     assert not asks.is_open(p.me, asked[0]) and asks.is_open(p.me, asked[1]) and p.reached() == []
 
 
@@ -290,7 +290,7 @@ async def test_a_first_sweep_past_the_wait_is_not_done_either(
     await p.dm(7, now + 1)
     await p.inbox.ensure_connected()
     await _settled()
-    assert p.reached() == [] and p.kept(post).ask == asked[0] and p.me not in foreigngate._SWEPT
+    assert p.reached() == [] and p.kept(post).ask == asked[0] and p.me not in foreignsweep._SWEPT
     await p.replayed(now + 2, raw)
     await until(lambda: len(asked) == 2, what="the new ask")
     await _settled()
@@ -305,7 +305,7 @@ async def test_a_held_post_that_is_a_task_now_is_freed_without_the_attestation(
 
     async def task(_client: Any, posts: list[Any]) -> dict[str, str]:
         return {q.id: "a task of a followed crown" for q in posts}
-    monkeypatch.setattr(foreigngate, "tasks_of", task)
+    monkeypatch.setattr(foreignjudge, "tasks_of", task)
     p = start()
     await p.dm(7, now + 1)
     await p.inbox.ensure_connected()
@@ -483,7 +483,7 @@ async def test_the_read_paths_hide_a_request_while_the_key_list_is_not_read(
                            root_id="", create_at=int(now * 1000), type="", props={}, channel_id=WORK, intent="")
     assert await gate.active(p.inbox.client)
     assert (await foreignview._in_force(p.inbox.client)).wait
-    assert await foreigngate._stranger(p.inbox.client, post)
+    assert await foreignarrival._stranger(p.inbox.client, post)
     ownerkeys.offer(_keys()[1], ME, 99)
     assert not (await foreignview._in_force(p.inbox.client)).wait
 
@@ -543,13 +543,13 @@ async def test_the_first_sweep_is_done_only_once_the_key_list_is_read(
     await p.dm(7, now + 1)
     await p.inbox.ensure_connected()
     await _settled()
-    assert p.me not in foreigngate._SWEPT and p.kept(post).ask == asked[0] and asks.is_open(p.me, asked[0])
+    assert p.me not in foreignsweep._SWEPT and p.kept(post).ask == asked[0] and asks.is_open(p.me, asked[0])
     ownerkeys.offer(_keys()[1], ME, 99)
     await until(lambda: len(asked) == 2, what="the new ask")
     await _settled()
     await p.inbox._foreign.connected()
     await _settled()
-    assert len(asked) == 2 and p.kept(post).ask == asked[1] and p.me in foreigngate._SWEPT
+    assert len(asked) == 2 and p.kept(post).ask == asked[1] and p.me in foreignsweep._SWEPT
     assert not asks.is_open(p.me, asked[0]) and p.reached() == []
 
 

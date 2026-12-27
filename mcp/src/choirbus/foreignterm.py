@@ -9,7 +9,7 @@ import time
 from collections.abc import Iterator
 from contextvars import ContextVar
 
-GAP_SEC = 90.0  # three foreigngate.RETRY_SEC: a held post is judged that often, so a longer silence ended the term
+GAP_SEC = 90.0  # three foreignsweep.RETRY_SEC: a held post is judged that often, so a longer silence ended the term
 _showing: ContextVar[bool] = ContextVar("foreign_term_showing", default=False)
 
 
