@@ -4162,12 +4162,10 @@ class NatsPort:
         return self.asks_known.late() if self.asks_known is not None and not self.left else 0.0
 
     def _asks_by_channel(self) -> dict[str, list[int]]:
-        """`_open_ask_seqs` of the session, now that it has its name; {} where they cannot be read."""
-        try:
-            return _open_ask_seqs(identity.key_now(self), time.time())
-        except (OSError, UnicodeError) as exc:
-            log.info("nats: the open asks were not read: %s", type(exc).__name__)
-            return {}
+        """`_open_ask_seqs` of the session, now that it has its name; raises where they cannot be read."""
+        key = identity.key_now(self)
+        asks.must_read(key)
+        return _open_ask_seqs(key, time.time())
 
     def _agent_has(self, ch: str, i: backlog.Item) -> bool:
         """RT-6.65 step 4: whether the agent holds an answer of the person of `i`, a no or a withdrawal on `ch`, on its

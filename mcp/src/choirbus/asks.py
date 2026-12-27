@@ -259,18 +259,16 @@ def over(uid: str, post_id: str) -> str:
 def readable(uid: str) -> bool:
     """Whether the asks file can be read; one that is not there holds no ask."""
     try:
-        _path(uid).read_text()
-    except FileNotFoundError:
-        return True
+        must_read(uid)
     except (OSError, UnicodeError):
         return False
     return True
 
 
 def must_read(uid: str) -> None:
-    """Raises where the asks file cannot be read: nobody knows then whether an ask is open."""
-    if not readable(uid):
-        raise OSError("the asks file cannot be read")
+    """Raises where the asks file cannot be read (OSError, UnicodeError): nobody knows then whether an ask is open."""
+    with contextlib.suppress(FileNotFoundError):  # holds no ask
+        _path(uid).read_text()
 
 
 def lapse(uid: str, post_id: str, now: float) -> bool:

@@ -423,6 +423,11 @@ def _others(items: list[Item], keep: list[Item]) -> list[Item]:
     return [i for i in items if i.seq not in seqs]
 
 
+def _read_back(c: _Channel, i: Item) -> Item:
+    """`i`, but a reply from before a lost connection (`broke`) as one read back."""
+    return replace(i, live=False) if i.kind == POST and i.target and i.seq in c.broke else i
+
+
 def _doubtful(c: _Channel, i: Item, processed: int) -> bool:
     """An answer of a backlog that is not whole which is not sure to be its person's last word: the connection was
     lost since it came, or its consumer has more to deliver. Never a no nor a withdrawal, nor a choice where the
@@ -603,6 +608,7 @@ class Backlog:
         # the server's clock minus the host's (`NatsBus.server_clock`), None while unknown: `live_from` and
         # `_attempt` are the host's, an item's `at` the server's (RT-6.65 step 3)
         self.offset: float | None = None
+        self.asks_unread = False  # the session's asks cannot be read: any post answered may be one, nothing is whole
         # whether the agent holds an answer of its person on its ask which this no or withdrawal of a channel may end
         self.agent_has: Callable[[str, Item], bool] | None = None
         self._cursor: dict[str, int] = {}  # the bus's cursor per channel (`handled`)
@@ -744,7 +750,7 @@ class Backlog:
         """Caught up from a start the login service took (a 0 it ignores), every consumer's first delivery its
         number 1, and the record of this very login says the stream still held it."""
         c = self._chans[ch]
-        return c.whole and not c.missed and c.start > 0 and self._not_cut(ch)
+        return c.whole and not c.missed and c.start > 0 and self._not_cut(ch) and not self.asks_unread
 
     def _not_cut(self, ch: str) -> bool:
         if self.cut is None or not self.cuts_id:
@@ -797,8 +803,7 @@ class Backlog:
         read back (`replayed`). A no or a withdrawal read back goes on where the agent holds what it ends."""
         c, has = self._chans[ch], self.agent_has
         c.broke.update(i.seq for i in c.items if self._from_before(i))
-        keep = [replace(i, live=False) if i.kind == POST and i.target and i.seq in c.broke else i
-                for i in lapsed(c.items, today) if not _doubtful(c, i, processed)]
+        keep = [_read_back(c, i) for i in lapsed(c.items, today) if not _doubtful(c, i, processed)]
         keep += [i for i in _ending(c.items, processed) if has is not None and has(ch, i)]
         cut = [i for i in _others(c.items, keep) if _while_off(i, processed) and i.target not in c.asks]
         c.off.update({i.seq: CUT for i in cut})

@@ -144,6 +144,7 @@ BACKLOG_TICK_SEC = 0.5  # how often the backlog's verdict is tried while it wait
 # callback fails until it is skipped
 BACKLOG_STUCK_AFTER = 5
 ASK_LAPSES_SEC = 30.0  # how long an event on an open ask is tried, before the ask lapses and the event is skipped
+ASKS_READ_SEC = 30.0  # how long the backlog waits for an asks file that cannot be read (RT-6.65 step 4)
 # While the own home is not granted (HOME_MISSING), a session renews sooner for a while, to see that
 # the person was let in (RT-6.10 step 8): spread, so sessions started together do not log in together.
 HOME_LOOK_SEC = 120.0
@@ -3433,8 +3434,8 @@ class NatsBus:
         knows its own asks (`_knows_asks`), not at SETTLE_SEC either."""
         await self._knows_asks()
         b, kick = self.backlog, self._backlog_kick
-        if b is not None and self.open_asks is not None:
-            b.knows(self.open_asks())
+        if b is not None:
+            await self._reads_asks(b)
         failed: type[Exception] | None = None
         while b is not None and not b.settled.is_set():
             if kick is None:
@@ -3485,6 +3486,22 @@ class NatsBus:
         sent is judged or counts as handed; a `stop` before it leaves the durable position before it."""
         if self.asks_known is not None:
             await self.asks_known.wait()
+
+    async def _reads_asks(self, b: Backlog) -> None:
+        """The session's open asks, for the verdict. While they cannot be read there is none, and they are read again
+        every tick, up to ASKS_READ_SEC: then any post may be an open ask (`Backlog.asks_unread`)."""
+        until, said = time.monotonic() + ASKS_READ_SEC, False
+        while self.open_asks is not None:
+            try:
+                return b.knows(self.open_asks())
+            except (OSError, UnicodeError) as e:
+                if not said:
+                    log.warning("backlog: the session's asks cannot be read (%s): what people wrote waits", type(e).__name__)
+                said = True
+            if time.monotonic() >= until:
+                b.asks_unread = True
+                return None
+            await asyncio.sleep(BACKLOG_TICK_SEC)
 
     async def _backlog_tick(self) -> None:
         """Hands on what the evaluation keeps of each channel now due, and moves the cursor past the rest
