@@ -35,6 +35,9 @@ import (
 type StatusError struct {
 	Status int
 	Err    error
+	// RetryAfter is how long a 429 says to wait (Retry-After, else
+	// X-RateLimit-Reset, both in seconds); 0 when it says nothing (RT-6.67 step 1).
+	RetryAfter time.Duration
 }
 
 func (e *StatusError) Error() string { return e.Err.Error() }
@@ -68,6 +71,33 @@ type Client struct {
 func New(baseURL, token string) *Client {
 	return &Client{base: strings.TrimRight(baseURL, "/"), token: token,
 		http: &http.Client{Timeout: 20 * time.Second, CheckRedirect: netloc.NoRedirect}}
+}
+
+// Channel is one of the bot's channels as MyChannels lists it.
+type Channel struct {
+	ID         string
+	Type       string // "O", "P", "D" (direct), "G" (group)
+	Name       string // a direct channel's is "<user id>__<user id>"
+	LastPostAt int64  // ms
+}
+
+// MyChannels lists the channels of the client's own account in every team and
+// its direct channels (GET /api/v4/users/me/channels, RT-6.67 step 1).
+func (c *Client) MyChannels(ctx context.Context) ([]Channel, error) {
+	var raw []struct {
+		ID         string `json:"id"`
+		Type       string `json:"type"`
+		Name       string `json:"name"`
+		LastPostAt int64  `json:"last_post_at"`
+	}
+	if err := c.doLimit(ctx, "GET", "/api/v4/users/me/channels", nil, &raw, catchUpCap); err != nil {
+		return nil, fmt.Errorf("mattermost: my channels: %w", err)
+	}
+	out := make([]Channel, 0, len(raw))
+	for _, ch := range raw {
+		out = append(out, Channel{ID: ch.ID, Type: ch.Type, Name: ch.Name, LastPostAt: ch.LastPostAt})
+	}
+	return out, nil
 }
 
 // As sets the bot's user id when the caller knows it (an agent's own bot,
@@ -778,6 +808,21 @@ func (c *Client) Create(ctx context.Context, channelID, text, rootID string,
 // compares. A refusal is mirror.Refused as Create's.
 func (c *Client) CreateWithFiles(ctx context.Context, channelID, text, rootID string,
 	props map[string]any, fileIDs []string) (string, []string, error) {
+	return c.create(ctx, "/api/v4/posts", channelID, text, rootID, props, fileIDs)
+}
+
+// CreateQuiet is Create with `set_online=false`: a bot's own post sets a status
+// Mattermost set itself (not a manual one) back to online, so a notice to a
+// person posted as an agent's bot passes it, and the bot's status stays what
+// the bridge's status mirror wrote (RT-6.67 step 12).
+func (c *Client) CreateQuiet(ctx context.Context, channelID, text, rootID string,
+	props map[string]any) (string, error) {
+	id, _, err := c.create(ctx, "/api/v4/posts?set_online=false", channelID, text, rootID, props, nil)
+	return id, err
+}
+
+func (c *Client) create(ctx context.Context, path, channelID, text, rootID string,
+	props map[string]any, fileIDs []string) (string, []string, error) {
 	// every post the bridge writes goes through here or PatchMessage
 	body := map[string]any{"channel_id": channelID, "message": linkguard.Finished(text)}
 	if rootID != "" {
@@ -793,7 +838,7 @@ func (c *Client) CreateWithFiles(ctx context.Context, channelID, text, rootID st
 		ID      string   `json:"id"`
 		FileIDs []string `json:"file_ids"`
 	}
-	if err := c.do(ctx, "POST", "/api/v4/posts", body, &p); err != nil {
+	if err := c.do(ctx, "POST", path, body, &p); err != nil {
 		return "", nil, refuse(err)
 	}
 	if p.ID == "" {
@@ -1126,9 +1171,24 @@ func (c *Client) request(ctx context.Context, method, path string, in any) (io.R
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		resp.Body.Close()
-		return nil, &StatusError{Status: resp.StatusCode,
+		return nil, &StatusError{Status: resp.StatusCode, RetryAfter: retryAfter(resp),
 			Err: fmt.Errorf("mattermost %s %s: %s: %s", method, path, resp.Status,
 				errorBody(msg))}
 	}
 	return resp.Body, nil
+}
+
+// retryAfter is the wait a 429 names: Retry-After, else X-RateLimit-Reset
+// (Mattermost's: seconds until its window resets), at most 10 minutes; 0 for
+// any other answer or none given.
+func retryAfter(resp *http.Response) time.Duration {
+	if resp.StatusCode != http.StatusTooManyRequests {
+		return 0
+	}
+	for _, h := range []string{"Retry-After", "X-RateLimit-Reset"} {
+		if n, err := strconv.Atoi(strings.TrimSpace(resp.Header.Get(h))); err == nil && n > 0 {
+			return min(time.Duration(n)*time.Second, 10*time.Minute)
+		}
+	}
+	return 0
 }

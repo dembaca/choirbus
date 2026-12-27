@@ -1,0 +1,394 @@
+// Package persondm carries a person's DM to an agent's own bot onto NATS (RT-6.67,
+// steps 1 to 9 and 12; ADR-014 piece 10's amendment of 2026-12-27): the bridge polls
+// the DMs of every enabled agent bot with that bot's own token, judges each new post
+// once, and publishes what a person who may write to the agent wrote on
+// <bus>.hu.dm.<agent>.<anchor> with inbound.EncodePost's body. Whatever it does not
+// carry it tells the person in the DM with a fixed notice, once.
+//
+// Noticing (step 1) is a poll of the bot's channel list (GET /api/v4/users/me/channels,
+// the D channels) and of the posts since the bot's watermark (`pdm.w.<agent>`) of each
+// DM whose last post is newer: every 10 s while the agent's presence is fresh, every
+// 60 s while it is away and its bot still enabled. The polls of all bots are spread
+// over their period and share one bound of 5 Mattermost requests a second; with more
+// bots than that bound holds the period stretches, logged once. A 429 pauses every
+// poll for what Mattermost names. The bridge opens no WebSocket per bot: an open one
+// changes the bot's Mattermost status.
+//
+// One goroutine runs every poll and judges every post (step 2): seen check, publish,
+// seen key (`pdm.<post>` in the seen bucket), so no post is handled twice at once; a
+// bridge that dies between publish and seen key carries it twice and the host drops
+// the repeat by its key.
+package persondm
+
+import (
+	"context"
+	"hash/fnv"
+	"log/slog"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/presence"
+)
+
+// The cadence and the bounds (RT-6.67 steps 1, 3, 5, 6 and 8).
+const (
+	FreshEvery   = 10 * time.Second // the poll of a bot whose agent's presence is fresh
+	AwayEvery    = 60 * time.Second // the poll of a bot whose agent is away
+	PerSecond    = 5                // Mattermost requests a second, over all bots
+	RefreshEvery = time.Minute      // how often the list of bots is read again
+	// NotEnabledRetry is how long an agent without an enabled bot is not asked again.
+	NotEnabledRetry = 10 * time.Minute
+	// DefaultPause is a 429's wait when Mattermost names none.
+	DefaultPause = 10 * time.Second
+	MaxAge       = 24 * time.Hour   // older posts are not carried (as asks and prompts, RT-6.11)
+	CacheFor     = 10 * time.Second // a proof, a membership, an account read
+	PerAccount   = 12               // carried a minute per agent and account
+	PerAgent     = 60               // carried a minute per agent
+	NoticeAgain  = 24 * time.Hour   // the same notice again after this
+	MemoryNotes  = 1024             // notices kept in memory when the bucket refuses
+	// FreshWindow is how young a presence must be for the agent to count as there.
+	FreshWindow = presence.CrownWindow
+)
+
+// Bot is one agent's own bot as the reader uses it (mm.Client).
+type Bot interface {
+	Me(ctx context.Context) (string, error)
+	MyChannels(ctx context.Context) ([]mm.Channel, error)
+	PostsSince(ctx context.Context, channelID string, since int64) ([]mm.Post, error)
+	PostByID(ctx context.Context, postID string) (mm.Post, error)
+	GetUser(ctx context.Context, userID string) (mm.User, error)
+	CreateQuiet(ctx context.Context, channelID, text, rootID string, props map[string]any) (string, error)
+}
+
+// Bots gives an agent's enabled bot for reading, without keeping it alive
+// (agentbots.Bots.Reader, RT-6.67 step 1); an error while it has none.
+type Bots interface {
+	Reader(ctx context.Context, agent string) (Bot, error)
+}
+
+// Prover is the account proof the prompts use (permission.Handler.AnchorOf,
+// RT-6.67 step 6): "" when the account binds nobody or no admin token checks it.
+type Prover interface {
+	AnchorOf(ctx context.Context, account string, cached bool) (string, error)
+}
+
+// Claimer says whether an open permission prompt in the DM takes the post as its
+// answer (permission.Handler.Claims, RT-6.67 step 7).
+type Claimer interface {
+	Claims(dm string, post mm.Post) bool
+}
+
+// Presence is the agents' presences (presence.Snapshot).
+type Presence interface {
+	Get(name string) (presence.Info, bool)
+	Names() []string
+	ServerNow() time.Time
+	PresencesRead() bool
+}
+
+// Attest is the login service's attestations of the agents (presence.Attestations).
+type Attest interface {
+	Get(agent string) (presence.Attestation, bool)
+	Read() bool
+}
+
+// Members reads a channel membership with the admin token (mm.Client.Member).
+type Members interface {
+	Member(ctx context.Context, channelID, userID string) (bool, error)
+}
+
+// HomeIDs is a home's Mattermost channel id (homes.Set).
+type HomeIDs interface {
+	ChannelID(ctx context.Context, name string) (string, error)
+}
+
+// Publisher publishes and returns once the server took the message (inbound.Confirmed).
+type Publisher interface {
+	Publish(subject string, data []byte) error
+}
+
+// State is the reader's keys in the bridge's bucket (store.KV's PDM methods).
+type State interface {
+	PDM(ctx context.Context, key string) ([]byte, bool, error)
+	SetPDM(ctx context.Context, key string, value []byte) error
+	DeletePDM(ctx context.Context, key string) error
+}
+
+// Seen is the posts the reader noted (store.Seen's DM methods).
+type Seen interface {
+	DMPost(ctx context.Context, post string) (string, bool, error)
+	MarkDMPost(ctx context.Context, post, value string) error
+}
+
+// Handler is the person-DM reader. Every field is set once before Run.
+type Handler struct {
+	Log         *slog.Logger
+	Bots        Bots
+	Prover      Prover   // nil: nobody is proven, nothing is carried
+	Claims      Claimer  // nil: no prompt claims a post
+	Presence    Presence // required
+	Attest      Attest   // required
+	Members     Members  // nil: only the owner may write
+	Homes       HomeIDs  // nil: only the owner may write
+	Publisher   Publisher
+	State       State
+	Seen        Seen
+	BusPrefix   string        // "bus"
+	PropsPrefix string        // the bus's props prefix: `<prefix>dm_reply`, `<prefix>dm_notice`
+	Keep        time.Duration // CB_BRIDGE_MM_BOT_KEEP: no presence within it is `gone`
+	Now         func() time.Time
+	// Sleep waits d or until ctx ends; the tests give a fake clock's.
+	Sleep func(ctx context.Context, d time.Duration)
+
+	bots       map[string]*botState
+	refreshAt  time.Time
+	nextSlot   time.Time // the request bound's next free slot
+	pausedTill time.Time // a 429's pause
+	stretched  bool      // the stretched period was logged
+	lagged     bool      // a poll this refresh round started a period late
+
+	mu       sync.Mutex
+	anchors  map[string]cached[string]
+	users    map[string]cached[mm.User]
+	members  map[string]cached[bool]
+	rates    map[string][]time.Time
+	notes    map[string]note // the in-memory fallback of the notice keys
+	noteList []string        // their order, oldest first
+}
+
+type cached[T any] struct {
+	v  T
+	at time.Time
+}
+
+// botState is one bot the reader polls.
+type botState struct {
+	agent   string
+	bot     Bot
+	me      string
+	next    time.Time
+	retryAt time.Time // not enabled: asked again then
+	logged  time.Time // the last failure logged
+}
+
+func (h *Handler) now() time.Time {
+	if h.Now != nil {
+		return h.Now()
+	}
+	return time.Now()
+}
+
+func (h *Handler) sleep(ctx context.Context, d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	if h.Sleep != nil {
+		h.Sleep(ctx, d)
+		return
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	}
+}
+
+func (h *Handler) keep() time.Duration {
+	if h.Keep > 0 {
+		return h.Keep
+	}
+	return 24 * time.Hour
+}
+
+// Run polls until ctx ends.
+func (h *Handler) Run(ctx context.Context) {
+	for ctx.Err() == nil {
+		h.Step(ctx)
+	}
+}
+
+// Step is one turn of Run: the list of bots when it is due, then the poll of the
+// bot most due, or a wait until one is. Nothing is judged before the presences
+// and the attestations are read (RT-6.67 step 3): the posts wait in Mattermost.
+func (h *Handler) Step(ctx context.Context) {
+	if !h.Presence.PresencesRead() || !h.Attest.Read() {
+		h.sleep(ctx, time.Second)
+		return
+	}
+	now := h.now()
+	if !now.Before(h.refreshAt) {
+		h.refresh(ctx)
+		h.refreshAt = now.Add(RefreshEvery)
+	}
+	b := h.due()
+	if b == nil {
+		h.sleep(ctx, h.refreshAt.Sub(now))
+		return
+	}
+	if wait := b.next.Sub(now); wait > 0 {
+		h.sleep(ctx, min(wait, h.refreshAt.Sub(now)))
+		return
+	}
+	due := b.next
+	h.poll(ctx, b)
+	h.schedule(b, due)
+}
+
+// due is the polled bot whose next poll is earliest; nil without one.
+func (h *Handler) due() *botState {
+	var out *botState
+	for _, b := range h.bots {
+		if b.bot == nil {
+			continue
+		}
+		if out == nil || b.next.Before(out.next) || (b.next.Equal(out.next) && b.agent < out.agent) {
+			out = b
+		}
+	}
+	return out
+}
+
+// period is a bot's poll period by its agent's presence.
+func (h *Handler) period(agent string) time.Duration {
+	if info, ok := h.Presence.Get(agent); ok && presence.Fresh(info, h.Presence.ServerNow(), FreshWindow) {
+		return FreshEvery
+	}
+	return AwayEvery
+}
+
+// schedule sets a bot's next poll one period after the one that was due; a poll
+// that started a period late is the request bound stretching the period, and the
+// next goes from now, logged once.
+func (h *Handler) schedule(b *botState, due time.Time) {
+	period, now := h.period(b.agent), h.now()
+	b.next = due.Add(period)
+	if now.Sub(due) > period {
+		h.lagged = true
+		if !h.stretched {
+			h.stretched = true
+			h.Log.Warn("persondm: more bots than 5 requests a second poll in their period; the polls stretch",
+				"bots", len(h.bots), "period", period.String())
+		}
+	}
+	if b.next.Before(now) {
+		b.next = now
+	}
+}
+
+// spread is where in its period a bot's first poll falls: by its name, so the
+// polls of many bots spread over the period.
+func spread(agent string, period time.Duration) time.Duration {
+	f := fnv.New32a()
+	_, _ = f.Write([]byte(agent))
+	return time.Duration(f.Sum32()) % period
+}
+
+// refresh reads which agents have an enabled bot (RT-6.67 step 1): every agent with
+// a presence within the keep time, asked through the reader's access, which neither
+// sets a bot up nor keeps it alive; a bot the sweep disabled drops out here.
+func (h *Handler) refresh(ctx context.Context) {
+	if h.bots == nil {
+		h.bots = map[string]*botState{}
+	}
+	if !h.lagged {
+		h.stretched = false
+	}
+	h.lagged = false
+	now, server := h.now(), h.Presence.ServerNow()
+	names := h.Presence.Names()
+	sort.Strings(names)
+	seen := map[string]bool{}
+	for _, name := range names {
+		info, ok := h.Presence.Get(name)
+		if !ok || server.Sub(info.At) > h.keep() {
+			continue
+		}
+		seen[name] = true
+		h.refreshOne(ctx, name, now)
+	}
+	for name := range h.bots {
+		if !seen[name] {
+			delete(h.bots, name)
+		}
+	}
+}
+
+func (h *Handler) refreshOne(ctx context.Context, name string, now time.Time) {
+	b := h.bots[name]
+	if b == nil {
+		b = &botState{agent: name}
+		h.bots[name] = b
+	}
+	if b.bot == nil && now.Before(b.retryAt) {
+		return
+	}
+	bot, err := h.Bots.Reader(ctx, name)
+	if err != nil || bot == nil {
+		if b.bot != nil {
+			h.Log.Info("persondm: the agent's bot is not enabled; its DMs are not read", "agent", name)
+		}
+		b.bot, b.retryAt = nil, now.Add(NotEnabledRetry)
+		return
+	}
+	if b.bot == bot {
+		return
+	}
+	me, err := bot.Me(ctx)
+	if err != nil {
+		b.retryAt = now.Add(RefreshEvery)
+		return
+	}
+	first := b.bot == nil
+	b.bot, b.me = bot, me
+	if first {
+		period := h.period(name)
+		b.next = now.Add(spread(name, period))
+	}
+}
+
+// take waits for the request bound's next slot (5 a second over all bots) and for a
+// 429's pause.
+func (h *Handler) take(ctx context.Context) {
+	now := h.now()
+	at := latest(now, h.nextSlot, h.pausedTill)
+	h.nextSlot = at.Add(time.Second / PerSecond)
+	h.sleep(ctx, at.Sub(now))
+}
+
+// pauseOn pauses every poll after a 429 for what Mattermost named.
+func (h *Handler) pauseOn(err error) {
+	var st *mm.StatusError
+	if !asStatus(err, &st) || st.Status != 429 {
+		return
+	}
+	wait := st.RetryAfter
+	if wait <= 0 {
+		wait = DefaultPause
+	}
+	until := h.now().Add(wait)
+	if until.After(h.pausedTill) {
+		h.pausedTill = until
+		h.Log.Warn("persondm: Mattermost limits the requests; every poll waits", "wait", wait.String())
+	}
+}
+
+// warn logs a bot's failure at most once a minute.
+func (h *Handler) warn(b *botState, msg string, err error) {
+	if now := h.now(); now.Sub(b.logged) >= time.Minute {
+		b.logged = now
+		h.Log.Warn(msg, "agent", b.agent, "error", err)
+	}
+}
+
+func latest(ts ...time.Time) time.Time {
+	var out time.Time
+	for _, t := range ts {
+		if t.After(out) {
+			out = t
+		}
+	}
+	return out
+}

@@ -29,6 +29,9 @@ type Info struct {
 	Bot    string // the agent's Mattermost bot id, "" when it named none
 	Status Status
 	At     time.Time
+	// PersonDM is the presence's `person_dm: true`: the host takes a person's DM
+	// (RT-6.67 step 9); a host before 0.133.0 states none.
+	PersonDM bool
 }
 
 // MemberKeep is how long a membership counts (RT-6.37, RT-6.42 step 11). The
@@ -94,6 +97,31 @@ func (s *Snapshot) Observed(name, owner, bot string, status Status, at time.Time
 	defer s.mu.Unlock()
 	s.by[name] = Info{Owner: owner, Bot: bot, Status: status, At: at}
 	s.observe(at)
+}
+
+// ObservedInfo records one presence message with every field of i (RT-6.67:
+// its person_dm flag too).
+func (s *Snapshot) ObservedInfo(name string, i Info) {
+	if name == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.by[name] = i
+	s.observe(i.At)
+}
+
+// DecodePersonDM reads a presence body's `person_dm` (RT-6.67 step 9): true only
+// for a JSON true, false for anything else or none.
+func DecodePersonDM(body []byte) bool {
+	var raw struct {
+		PersonDM any `json:"person_dm"`
+	}
+	if json.Unmarshal(body, &raw) != nil {
+		return false
+	}
+	v, ok := raw.PersonDM.(bool)
+	return ok && v
 }
 
 // ObservedMember records that name announced a membership of channel, stamped

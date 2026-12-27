@@ -18,6 +18,7 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/permission"
+	"github.com/dembaca/choirbus/services/bridge/internal/persondm"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 	"github.com/dembaca/choirbus/services/bridge/internal/store"
@@ -30,6 +31,7 @@ type requestDeps struct {
 	log         *slog.Logger
 	nc          *nats.Conn
 	kv          *store.KV
+	seen        *store.Seen // nil: no person's DM is read (RT-6.67)
 	set         *homes.Set
 	client      *mm.Client
 	accounts    *inbound.Accounts
@@ -92,6 +94,7 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 		defer wg.Done()
 		perm.Run(ctx)
 	}()
+	fhDMs := wirePersonDM(ctx, d, perm)
 	hist := &history.Handler{Log: log, Team: cfg.MMTeam, Homes: set, Presence: snapshot,
 		People: accounts}
 	if bots != nil {
@@ -108,6 +111,9 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 		People: accounts, Copies: copies, Positions: kv, Homes: set}
 	if bots != nil {
 		fh.Bots = bots
+	}
+	if fhDMs {
+		fh.DMs, fh.DMBots = d.seen, bots
 	}
 	handlers["file"] = fh.Piece
 	// The goal record (RT-6.46): the home's crown holder writes it, the
@@ -160,4 +166,26 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 		}
 	}()
 	return out
+}
+
+// wirePersonDM starts the person-DM reader (RT-6.67) when the bridge has the agents'
+// own bots, the admin token (the account proof) and both buckets; it shares the
+// prompts' account proof and their claim on an answer (perm). It says whether the
+// reader runs, so the file handler serves the files of its carried posts.
+func wirePersonDM(ctx context.Context, d requestDeps, perm *permission.Handler) bool {
+	if d.bots == nil || d.cfg.AdminToken == "" || d.kv == nil || d.seen == nil {
+		d.log.Info("bridge: a person's DM to an agent is not read: it needs the agents' own bots, " +
+			"the admin token and both buckets")
+		return false
+	}
+	pdm := &persondm.Handler{Log: d.log, Bots: readerBots{d.bots}, Prover: perm, Claims: perm,
+		Presence: d.snapshot, Attest: d.attests, Members: mm.New(d.cfg.MMURL, d.cfg.AdminToken), Homes: d.set,
+		Publisher: inbound.Confirmed{NC: d.nc}, State: d.kv, Seen: d.seen, BusPrefix: d.cfg.BusPrefix,
+		PropsPrefix: d.cfg.Prefix, Keep: d.cfg.BotKeep}
+	d.wg.Add(1)
+	go func() {
+		defer d.wg.Done()
+		pdm.Run(ctx)
+	}()
+	return true
 }

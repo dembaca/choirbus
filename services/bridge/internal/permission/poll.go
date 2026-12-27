@@ -155,7 +155,7 @@ func (h *Handler) pollOne(ctx context.Context, k key, p *prompt, posts []mm.Post
 		case post.UserID != p.account || post.CreateAt <= p.createAt || post.DeleteAt != 0 || post.Type != "" ||
 			isWebhook(post) || h.isSeen(p, false, post.ID):
 			continue
-		case post.RootID == p.post || (post.RootID == "" && re.MatchString(post.Message)):
+		case answers(re, p, post):
 		default:
 			h.Log.Debug("permission: a post in the DM is no answer; left in Mattermost", "agent", k.agent)
 			continue
@@ -180,6 +180,30 @@ func (h *Handler) pollOne(ctx context.Context, k key, p *prompt, posts []mm.Post
 		}
 	}
 	return firstErr
+}
+
+// answers is the predicate of a prompt's answer, shared by the poll and Claims
+// (RT-6.13 step 7, RT-6.67 step 7): the prompt's person's post after the prompt,
+// in its thread or a top-level "yes <id>" / "no <id>".
+func answers(re *regexp.Regexp, p *prompt, post mm.Post) bool {
+	if post.UserID != p.account || post.CreateAt <= p.createAt {
+		return false
+	}
+	return post.RootID == p.post || (post.RootID == "" && re.MatchString(post.Message))
+}
+
+// Claims says whether an open prompt in the DM dm claims post as its answer, so
+// the person-DM reader leaves it to this handler, which carries it once
+// (RT-6.67 step 7). A prompt still being posted claims nothing yet.
+func (h *Handler) Claims(dm string, post mm.Post) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for k, p := range h.open {
+		if !p.pending && p.dm == dm && answers(answerRE(k.id), p, post) {
+			return true
+		}
+	}
+	return false
 }
 
 func isWebhook(p mm.Post) bool {

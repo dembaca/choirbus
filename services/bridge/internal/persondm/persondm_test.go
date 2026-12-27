@@ -1,0 +1,877 @@
+package persondm
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/presence"
+)
+
+var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+// id is a Mattermost id of 26 characters from a short name.
+func id(s string) string { return (s + strings.Repeat("0", 26))[:26] }
+
+var (
+	botMe   = id("botagent")
+	alice   = id("alice")    // the owner
+	carol   = id("carol")    // a member of the home
+	eve     = id("eve")      // a stranger, bound to a person
+	creator = id("creator")  // the admin account that made the bot
+	other   = id("otherbot") // another agent's bot
+	dmA     = id("dmalice")
+	dmC     = id("dmcarol")
+	dmE     = id("dmeve")
+	dmMade  = id("dmcreator")
+	t0      = time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+)
+
+const agent = "agent-a"
+
+// clock is the tests' fake clock; Sleep moves it.
+type clock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *clock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
+func (c *clock) add(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+}
+func (c *clock) Sleep(_ context.Context, d time.Duration) { c.add(d) }
+
+type created struct {
+	channel, text, root string
+	props               map[string]any
+}
+
+// fakeBot is one agent's bot in Mattermost.
+type fakeBot struct {
+	mu       sync.Mutex
+	c        *clock
+	me       string
+	channels []mm.Channel
+	posts    map[string][]mm.Post // channel -> posts
+	byID     map[string]mm.Post
+	users    map[string]mm.User
+	created  []created
+	requests []time.Time // MyChannels and PostsSince
+	listErr  error
+}
+
+func newBot(c *clock) *fakeBot {
+	return &fakeBot{c: c, me: botMe, posts: map[string][]mm.Post{}, byID: map[string]mm.Post{},
+		users: map[string]mm.User{
+			alice: {ID: alice, Username: "alice"}, carol: {ID: carol, Username: "carol"},
+			eve: {ID: eve, Username: "eve"}, creator: {ID: creator, Username: "bus-admin"},
+			other: {ID: other, Username: "bb-other", IsBot: true}, botMe: {ID: botMe, Username: "bb-agent-a", IsBot: true}}}
+}
+
+func (b *fakeBot) Me(context.Context) (string, error) { return b.me, nil }
+func (b *fakeBot) MyChannels(context.Context) ([]mm.Channel, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.requests = append(b.requests, b.c.Now())
+	if b.listErr != nil {
+		err := b.listErr
+		b.listErr = nil
+		return nil, err
+	}
+	return append([]mm.Channel(nil), b.channels...), nil
+}
+func (b *fakeBot) PostsSince(_ context.Context, ch string, since int64) ([]mm.Post, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.requests = append(b.requests, b.c.Now())
+	var out []mm.Post
+	for _, p := range b.posts[ch] {
+		if p.CreateAt > since || p.UpdateAt > since {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+func (b *fakeBot) PostByID(_ context.Context, pid string) (mm.Post, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	p, ok := b.byID[pid]
+	if !ok {
+		return mm.Post{}, &mm.StatusError{Status: http.StatusNotFound, Err: errors.New("404")}
+	}
+	return p, nil
+}
+func (b *fakeBot) GetUser(_ context.Context, uid string) (mm.User, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	u, ok := b.users[uid]
+	if !ok {
+		return mm.User{}, &mm.StatusError{Status: http.StatusNotFound, Err: errors.New("404")}
+	}
+	return u, nil
+}
+func (b *fakeBot) CreateQuiet(_ context.Context, ch, text, root string, props map[string]any) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.created = append(b.created, created{ch, text, root, props})
+	pid := id(fmt.Sprintf("notice%d", len(b.created)))
+	b.byID[pid] = mm.Post{ID: pid, UserID: b.me, ChannelID: ch, Props: props, CreateAt: b.c.Now().UnixMilli()}
+	return pid, nil
+}
+
+// write is a post in a DM, at the clock's now plus offset.
+func (b *fakeBot) write(ch, user, text string, at time.Time) mm.Post {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := 0
+	for _, ps := range b.posts {
+		n += len(ps)
+	}
+	p := mm.Post{ID: id(fmt.Sprintf("p%s%d", ch[:3], n)), UserID: user, ChannelID: ch, Message: text,
+		CreateAt: at.UnixMilli(), UpdateAt: at.UnixMilli()}
+	b.posts[ch] = append(b.posts[ch], p)
+	b.byID[p.ID] = p
+	b.touch(ch, p.CreateAt)
+	return p
+}
+
+func (b *fakeBot) add(p mm.Post) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.posts[p.ChannelID] = append(b.posts[p.ChannelID], p)
+	b.byID[p.ID] = p
+	b.touch(p.ChannelID, p.CreateAt)
+}
+
+func (b *fakeBot) touch(ch string, at int64) {
+	for i := range b.channels {
+		if b.channels[i].ID == ch {
+			b.channels[i].LastPostAt = max(b.channels[i].LastPostAt, at)
+			return
+		}
+	}
+	b.channels = append(b.channels, mm.Channel{ID: ch, Type: "D", LastPostAt: at})
+}
+
+func (b *fakeBot) texts() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []string
+	for _, c := range b.created {
+		out = append(out, c.text)
+	}
+	return out
+}
+
+type fakeBots struct {
+	mu   sync.Mutex
+	bots map[string]Bot
+	err  error
+	asks int
+}
+
+func (f *fakeBots) Reader(_ context.Context, a string) (Bot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asks++
+	if f.err != nil {
+		return nil, f.err
+	}
+	b, ok := f.bots[a]
+	if !ok {
+		return nil, errors.New("no enabled bot")
+	}
+	return b, nil
+}
+
+type fakeProver struct {
+	anchors map[string]string
+	calls   int
+	cached  []bool
+}
+
+func (p *fakeProver) AnchorOf(_ context.Context, account string, cached bool) (string, error) {
+	p.calls++
+	p.cached = append(p.cached, cached)
+	return p.anchors[account], nil
+}
+
+type fakeClaims map[string]bool
+
+func (f fakeClaims) Claims(_ string, p mm.Post) bool { return f[p.ID] }
+
+type fakePresence struct {
+	mu     sync.Mutex
+	c      *clock
+	by     map[string]presence.Info
+	unread bool
+}
+
+func (p *fakePresence) Get(n string) (presence.Info, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	i, ok := p.by[n]
+	return i, ok
+}
+func (p *fakePresence) Names() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []string
+	for n := range p.by {
+		out = append(out, n)
+	}
+	return out
+}
+func (p *fakePresence) ServerNow() time.Time { return p.c.Now() }
+func (p *fakePresence) PresencesRead() bool  { return !p.unread }
+func (p *fakePresence) set(n string, i presence.Info) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.by[n] = i
+}
+
+type fakeAttest struct {
+	by     map[string]presence.Attestation
+	unread bool
+}
+
+func (a *fakeAttest) Get(n string) (presence.Attestation, bool) { v, ok := a.by[n]; return v, ok }
+func (a *fakeAttest) Read() bool                                { return !a.unread }
+
+type fakeMembers struct {
+	in    map[string]bool
+	err   error
+	calls int
+}
+
+func (m *fakeMembers) Member(_ context.Context, ch, u string) (bool, error) {
+	m.calls++
+	return m.in[ch+"/"+u], m.err
+}
+
+type fakeHomes struct{}
+
+func (fakeHomes) ChannelID(_ context.Context, name string) (string, error) {
+	return "chan-" + name, nil
+}
+
+type published struct {
+	subject string
+	body    map[string]any
+}
+
+type fakePub struct {
+	mu  sync.Mutex
+	got []published
+}
+
+func (f *fakePub) Publish(subject string, data []byte) error {
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.got = append(f.got, published{subject, m})
+	return nil
+}
+func (f *fakePub) n() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.got) }
+
+type fakeKV struct {
+	mu     sync.Mutex
+	m      map[string][]byte
+	refuse bool // every write fails, as a full bucket
+}
+
+func (k *fakeKV) PDM(_ context.Context, key string) ([]byte, bool, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	v, ok := k.m[key]
+	return v, ok, nil
+}
+func (k *fakeKV) SetPDM(_ context.Context, key string, v []byte) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.refuse && strings.HasPrefix(key, "pdm.n.") {
+		return errors.New("maximum bytes exceeded")
+	}
+	k.m[key] = v
+	return nil
+}
+func (k *fakeKV) DeletePDM(_ context.Context, key string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	delete(k.m, key)
+	return nil
+}
+
+type fakeSeen struct {
+	mu sync.Mutex
+	m  map[string]string
+}
+
+func (s *fakeSeen) DMPost(_ context.Context, p string) (string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.m[p]
+	return v, ok, nil
+}
+func (s *fakeSeen) MarkDMPost(_ context.Context, p, v string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.m[p] = v
+	return nil
+}
+
+type logs struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logs) Write(p []byte) (int, error) { l.mu.Lock(); defer l.mu.Unlock(); return l.b.Write(p) }
+func (l *logs) count(s string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Count(l.b.String(), s)
+}
+
+// rig is one reader over one agent's bot: alice its owner, carol a home member,
+// eve a stranger; the agent's presence fresh and with person_dm.
+type rig struct {
+	c       *clock
+	bot     *fakeBot
+	bots    *fakeBots
+	prover  *fakeProver
+	pres    *fakePresence
+	att     *fakeAttest
+	members *fakeMembers
+	pub     *fakePub
+	kv      *fakeKV
+	seen    *fakeSeen
+	claims  fakeClaims
+	logs    *logs
+	h       *Handler
+}
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	c := &clock{now: t0}
+	r := &rig{c: c, bot: newBot(c), prover: &fakeProver{anchors: map[string]string{alice: "alice", carol: "carol", eve: "eve"}},
+		pres:    &fakePresence{c: c, by: map[string]presence.Info{}},
+		att:     &fakeAttest{by: map[string]presence.Attestation{agent: {Owner: "alice", Home: "home", HasHome: true}}},
+		members: &fakeMembers{in: map[string]bool{"chan-home/" + carol: true}},
+		pub:     &fakePub{}, kv: &fakeKV{m: map[string][]byte{}}, seen: &fakeSeen{m: map[string]string{}},
+		claims: fakeClaims{}, logs: &logs{}}
+	r.bots = &fakeBots{bots: map[string]Bot{agent: r.bot}}
+	r.fresh(agent)
+	r.h = r.handler()
+	return r
+}
+
+// handler is a new reader over the rig's world: a restart keeps the buckets.
+func (r *rig) handler() *Handler {
+	return &Handler{Log: slog.New(slog.NewTextHandler(r.logs, nil)), Bots: r.bots, Prover: r.prover, Claims: r.claims,
+		Presence: r.pres, Attest: r.att, Members: r.members, Homes: fakeHomes{}, Publisher: r.pub,
+		State: r.kv, Seen: r.seen, BusPrefix: "bus", PropsPrefix: "cb_", Keep: 24 * time.Hour,
+		Now: r.c.Now, Sleep: r.c.Sleep}
+}
+
+func (r *rig) fresh(a string) {
+	r.pres.set(a, presence.Info{Owner: "alice", Status: presence.Online, At: r.c.Now(), PersonDM: true})
+}
+
+// started is the rig after the first poll: the watermark at t0.
+func (r *rig) started(t *testing.T) {
+	t.Helper()
+	r.run(FreshEvery)
+	if _, ok := r.kv.m[watermarkKey(agent)]; !ok {
+		t.Fatal("no watermark after the first poll")
+	}
+}
+
+// run steps the reader for d of fake time.
+func (r *rig) run(d time.Duration) {
+	end := r.c.Now().Add(d)
+	for r.c.Now().Before(end) {
+		r.h.Step(context.Background())
+	}
+}
+
+// RT-6.67 step 3: a first start (no watermark) carries no old DM and no old prompt
+// answer; the watermark is now.
+func TestRT667FirstStartCarriesNothingOld(t *testing.T) {
+	r := newRig(t)
+	r.bot.write(dmA, alice, "an hour ago", t0.Add(-time.Hour))
+	r.bot.write(dmA, alice, "yes abcde", t0.Add(-time.Minute))
+	r.run(2 * time.Minute)
+	if r.pub.n() != 0 || len(r.bot.texts()) != 0 {
+		t.Fatalf("a first start carried %d, noticed %v", r.pub.n(), r.bot.texts())
+	}
+	if got := string(r.kv.m[watermarkKey(agent)]); got != fmt.Sprint(t0.UnixMilli()) && got == "" {
+		t.Fatalf("watermark %q", got)
+	}
+}
+
+// RT-6.67 steps 2 and 9: the owner's new DM is carried once on
+// <bus>.hu.dm.<agent>.<anchor> with its post id, its seen key written; a repeat
+// poll carries it no second time.
+func TestRT667TheOwnersDMIsCarriedOnce(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	p := r.bot.write(dmA, alice, "please look at the build", r.c.Now())
+	r.run(3 * FreshEvery)
+	if r.pub.n() != 1 {
+		t.Fatalf("published %d", r.pub.n())
+	}
+	got := r.pub.got[0]
+	if got.subject != "bus.hu.dm."+agent+".alice" || got.body["mm"] != p.ID || got.body["text"] != "please look at the build" ||
+		got.body["kind"] != "post" || got.body["name"] != "alice" {
+		t.Fatalf("published %+v", got)
+	}
+	if r.seen.m[p.ID] != "c "+agent+" "+dmA {
+		t.Fatalf("seen %q", r.seen.m[p.ID])
+	}
+	// the watermark moved back: the post is read again, and its seen key keeps it once
+	r.kv.m[watermarkKey(agent)] = []byte(fmt.Sprint(p.CreateAt - 1))
+	r.run(2 * FreshEvery)
+	if r.pub.n() != 1 || len(r.bot.texts()) != 0 {
+		t.Fatalf("carried again: %d, notices %v", r.pub.n(), r.bot.texts())
+	}
+}
+
+// RT-6.67 step 4: the DM with the bot's creator and its system post, the bot's own
+// post, another bot's, a webhook's, an override_username one and a deleted one
+// trigger nothing: no publish, no notice.
+func TestRT667NotCarriedPostsTriggerNothing(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	now := r.c.Now().UnixMilli()
+	r.bot.add(mm.Post{ID: id("sys"), UserID: creator, ChannelID: dmMade, Type: "system_join_channel",
+		Message: "bus-admin joined the channel.", CreateAt: now + 1})
+	r.bot.add(mm.Post{ID: id("own"), UserID: botMe, ChannelID: dmA, Message: "the agent's own", CreateAt: now + 2})
+	r.bot.add(mm.Post{ID: id("otherbot"), UserID: other, ChannelID: dmA, Message: "relay", CreateAt: now + 3})
+	r.bot.add(mm.Post{ID: id("hook"), UserID: alice, ChannelID: dmA, Message: "hook", CreateAt: now + 4,
+		Props: map[string]any{"from_webhook": "true"}})
+	r.bot.add(mm.Post{ID: id("override"), UserID: alice, ChannelID: dmA, Message: "o", CreateAt: now + 5,
+		Props: map[string]any{"override_username": "x"}})
+	r.bot.add(mm.Post{ID: id("deleted"), UserID: alice, ChannelID: dmA, Message: "d", CreateAt: now + 6, DeleteAt: now + 7})
+	r.bot.add(mm.Post{ID: id("group"), UserID: alice, ChannelID: id("gchan"), Message: "g", CreateAt: now + 8})
+	r.bot.channels[len(r.bot.channels)-1].Type = "G"
+	r.run(3 * FreshEvery)
+	if r.pub.n() != 0 || len(r.bot.texts()) != 0 {
+		t.Fatalf("published %d, notices %v", r.pub.n(), r.bot.texts())
+	}
+}
+
+// RT-6.67 step 5: a stranger's DM is not published, and the notice is the same
+// neutral text whether the agent runs or is gone; nothing about its state shows.
+func TestRT667AStrangerGetsTheSameNoticeWhateverTheAgentsState(t *testing.T) {
+	var seen []string
+	for _, state := range []string{"fresh", "gone", "nohost"} {
+		r := newRig(t)
+		r.started(t)
+		switch state {
+		case "gone":
+			r.pres.set(agent, presence.Info{Owner: "alice", Status: presence.Offline, At: r.c.Now().Add(-48 * time.Hour)})
+		case "nohost":
+			r.pres.set(agent, presence.Info{Owner: "alice", Status: presence.Online, At: r.c.Now()})
+		}
+		r.bot.write(dmE, eve, "hello agent", r.c.Now())
+		r.run(2 * AwayEvery)
+		if r.pub.n() != 0 {
+			t.Fatalf("%s: a stranger's DM was published", state)
+		}
+		texts := r.bot.texts()
+		if len(texts) != 1 {
+			t.Fatalf("%s: notices %v", state, texts)
+		}
+		seen = append(seen, texts[0])
+	}
+	if seen[0] != TextOther || seen[1] != seen[0] || seen[2] != seen[0] {
+		t.Fatalf("the stranger's notices differ: %q", seen)
+	}
+}
+
+// RT-6.67 step 5: a member of the agent's home may write; a membership that cannot
+// be read is none.
+func TestRT667AHomeMemberMayWrite(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.bot.write(dmC, carol, "from a member", r.c.Now())
+	r.run(2 * FreshEvery)
+	if r.pub.n() != 1 || r.pub.got[0].subject != "bus.hu.dm."+agent+".carol" {
+		t.Fatalf("the member's DM: %+v", r.pub.got)
+	}
+	r.c.add(CacheFor)
+	r.members.err = errors.New("500")
+	r.bot.write(dmC, carol, "again", r.c.Now())
+	r.run(2 * FreshEvery)
+	if r.pub.n() != 1 || len(r.bot.texts()) != 1 || r.bot.texts()[0] != TextOther {
+		t.Fatalf("an unread membership: published %d, notices %v", r.pub.n(), r.bot.texts())
+	}
+}
+
+// RT-6.67 step 6: without an admin token the proof binds nobody: nothing is
+// published (never under "-"), and the sender gets the stranger's notice.
+func TestRT667NoAdminTokenRefuses(t *testing.T) {
+	for _, noProver := range []bool{false, true} {
+		r := newRig(t)
+		r.prover.anchors = map[string]string{} // AnchorOf answers "" without the admin token
+		r.h = r.handler()
+		if noProver {
+			r.h.Prover = nil
+		}
+		r.started(t)
+		r.bot.write(dmA, alice, "from the owner", r.c.Now())
+		r.bot.write(dmC, carol, "from a member", r.c.Now())
+		r.run(2 * FreshEvery)
+		if r.pub.n() != 0 {
+			t.Fatalf("published without a proof: %+v", r.pub.got)
+		}
+		if texts := r.bot.texts(); len(texts) != 2 || texts[0] != TextOther || texts[1] != TextOther {
+			t.Fatalf("notices %v", texts)
+		}
+	}
+}
+
+// RT-6.67 step 6: the proof is the prompts' read uncached; its result holds 10 s, so
+// a second DM within them uses it and a later one reads again.
+func TestRT667TheProofIsReadUncachedAndHeldTenSeconds(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.bot.write(dmA, alice, "one", r.c.Now())
+	r.bot.write(dmA, alice, "two", r.c.Now().Add(time.Millisecond)) // judged in the same poll
+	r.run(FreshEvery)
+	calls := r.prover.calls
+	if r.pub.n() != 2 {
+		t.Fatalf("published %d", r.pub.n())
+	}
+	if calls != 1 {
+		t.Fatalf("the proof was read %d times within 10 s", calls)
+	}
+	r.c.add(CacheFor + time.Second)
+	r.bot.write(dmA, alice, "three", r.c.Now())
+	r.run(2 * FreshEvery)
+	if r.pub.n() != 3 || r.prover.calls != 2 {
+		t.Fatalf("published %d, proof read %d times", r.pub.n(), r.prover.calls)
+	}
+	for _, c := range r.prover.cached {
+		if c {
+			t.Fatal("the proof was read through the prompts' 60 s cache")
+		}
+	}
+}
+
+// RT-6.67 step 7: a reply under a post of the agent's bot that is no DM reply (a
+// prompt, open or closed) is never carried, also after a restart, since the root
+// is read from Mattermost; the person gets the no-prompt line in that thread. A
+// reply under a notice gets "write a new message"; under the person's own post or
+// the agent's DM reply it is carried.
+func TestRT667APromptRootsReplyIsNeverCarried(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	prompt := mm.Post{ID: id("prompt"), UserID: botMe, ChannelID: dmA, Message: "Bash: ls", CreateAt: r.c.Now().UnixMilli()}
+	r.bot.add(prompt)
+	r.h = r.handler() // a restart: nothing of the prompt is in memory
+	ok := r.bot.write(dmA, alice, "ok, go", r.c.Now())
+	ok.RootID = prompt.ID
+	r.bot.posts[dmA][len(r.bot.posts[dmA])-1] = ok
+	r.run(3 * FreshEvery)
+	if r.pub.n() != 0 {
+		t.Fatalf("a reply under a prompt was carried: %+v", r.pub.got)
+	}
+	if len(r.bot.created) != 1 || r.bot.created[0].text != TextNoPrompt || r.bot.created[0].root != prompt.ID {
+		t.Fatalf("the line: %+v", r.bot.created)
+	}
+	notice := mm.Post{ID: id("notice"), UserID: botMe, ChannelID: dmA, CreateAt: r.c.Now().UnixMilli(),
+		Props: map[string]any{"cb_dm_notice": true}}
+	reply := mm.Post{ID: id("dmreply"), UserID: botMe, ChannelID: dmA, CreateAt: r.c.Now().UnixMilli(),
+		Props: map[string]any{"cb_dm_reply": true}}
+	mine := r.bot.write(dmA, alice, "my own root", r.c.Now())
+	r.bot.add(notice)
+	r.bot.add(reply)
+	now := r.c.Now().UnixMilli() + 1
+	r.bot.add(mm.Post{ID: id("undernotice"), UserID: alice, ChannelID: dmA, RootID: notice.ID, Message: "x", CreateAt: now})
+	r.bot.add(mm.Post{ID: id("underreply"), UserID: alice, ChannelID: dmA, RootID: reply.ID, Message: "y", CreateAt: now + 1})
+	r.bot.add(mm.Post{ID: id("undermine"), UserID: alice, ChannelID: dmA, RootID: mine.ID, Message: "z", CreateAt: now + 2})
+	r.run(3 * FreshEvery)
+	if r.pub.n() != 3 { // mine, under the reply, under mine
+		t.Fatalf("published %d: %+v", r.pub.n(), r.pub.got)
+	}
+	for _, p := range r.pub.got {
+		if p.body["mm"] == id("undernotice") {
+			t.Fatal("a reply under a notice was carried")
+		}
+	}
+	if last := r.bot.created[len(r.bot.created)-1]; last.text != TextReplyToNotice || last.root != notice.ID {
+		t.Fatalf("under a notice: %+v", last)
+	}
+}
+
+// RT-6.67 step 7: a post an open prompt claims is left to the permission handler,
+// which carries it once: the reader publishes nothing, notes nothing, posts nothing.
+func TestRT667AClaimedPostIsLeftToThePrompt(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	p := r.bot.write(dmA, alice, "yes abcde", r.c.Now())
+	r.claims[p.ID] = true
+	r.run(3 * FreshEvery)
+	if r.pub.n() != 0 || len(r.bot.texts()) != 0 || r.seen.m[p.ID] != "" {
+		t.Fatalf("published %d, notices %v, seen %q", r.pub.n(), r.bot.texts(), r.seen.m[p.ID])
+	}
+}
+
+// RT-6.67 step 8: 12 a minute per agent and account, 60 a minute per agent; past
+// them not carried and one notice `limit`.
+func TestRT667Limits(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	for i := range 14 {
+		r.bot.write(dmA, alice, fmt.Sprintf("m%d", i), r.c.Now().Add(time.Duration(i)*time.Millisecond))
+	}
+	r.run(2 * FreshEvery)
+	if r.pub.n() != PerAccount {
+		t.Fatalf("published %d, want %d", r.pub.n(), PerAccount)
+	}
+	if texts := r.bot.texts(); len(texts) != 1 || texts[0] != TextLimit {
+		t.Fatalf("notices %v", texts)
+	}
+
+	r = newRig(t)
+	people := map[string]string{}
+	for i := range 6 {
+		u := id(fmt.Sprintf("member%d", i))
+		people[u] = fmt.Sprintf("member%d", i)
+		r.prover.anchors[u] = people[u]
+		r.members.in["chan-home/"+u] = true
+		r.bot.users[u] = mm.User{ID: u, Username: people[u]}
+	}
+	r.started(t)
+	n := 0
+	for u := range people {
+		for range 11 {
+			n++
+			r.bot.write(id("dm"+people[u]), u, "x", r.c.Now().Add(time.Duration(n)*time.Millisecond))
+		}
+	}
+	r.run(2 * FreshEvery)
+	if r.pub.n() != PerAgent {
+		t.Fatalf("published %d for the agent, want %d", r.pub.n(), PerAgent)
+	}
+}
+
+// RT-6.67 step 12: one notice per agent, account and reason over a restart (the key
+// in the bridge's bucket): a host without person_dm gets one `nohost` for two DMs;
+// a bucket that refuses keeps the notice in memory; a carried DM clears the key.
+func TestRT667ANoticeOnceAcrossARestart(t *testing.T) {
+	r := newRig(t)
+	r.pres.set(agent, presence.Info{Owner: "alice", Status: presence.Online, At: r.c.Now()}) // no person_dm
+	r.started(t)
+	r.bot.write(dmA, alice, "one", r.c.Now())
+	r.run(2 * FreshEvery)
+	r.h = r.handler()
+	r.bot.write(dmA, alice, "two", r.c.Now())
+	r.run(2 * FreshEvery)
+	if r.pub.n() != 0 {
+		t.Fatalf("carried to a host without person_dm: %d", r.pub.n())
+	}
+	if texts := r.bot.texts(); len(texts) != 1 || texts[0] != TextNoHost {
+		t.Fatalf("notices %v", texts)
+	}
+	r.fresh(agent)
+	r.bot.write(dmA, alice, "three", r.c.Now())
+	r.run(2 * FreshEvery)
+	if r.pub.n() != 1 {
+		t.Fatal("not carried once the host takes DMs")
+	}
+	if _, ok := r.kv.m[noticeKey(agent, alice)]; ok {
+		t.Fatal("a carried DM left the notice's key")
+	}
+
+	r = newRig(t)
+	r.kv.refuse = true
+	r.pres.set(agent, presence.Info{Owner: "alice", Status: presence.Online, At: r.c.Now()})
+	r.started(t)
+	r.bot.write(dmA, alice, "one", r.c.Now())
+	r.bot.write(dmA, alice, "two", r.c.Now().Add(time.Millisecond))
+	r.run(3 * FreshEvery)
+	if texts := r.bot.texts(); len(texts) != 1 {
+		t.Fatalf("a full bucket: notices %v", texts)
+	}
+}
+
+// RT-6.67 step 12: a notice is posted with set_online=false (CreateQuiet, the one
+// way the reader posts), and it carries the notice prop a reply is told by.
+func TestRT667NoticesLeaveTheBotsStatus(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.bot.write(dmE, eve, "x", r.c.Now())
+	r.run(2 * FreshEvery)
+	if len(r.bot.created) != 1 || r.bot.created[0].props["cb_dm_notice"] != true {
+		t.Fatalf("created %+v", r.bot.created)
+	}
+}
+
+// RT-6.67 step 3: a post older than 24 h (an outage of three days) is not carried
+// and gets one notice `aged`.
+func TestRT667AgeLimit(t *testing.T) {
+	r := newRig(t)
+	r.kv.m[watermarkKey(agent)] = []byte(fmt.Sprint(r.c.Now().Add(-72 * time.Hour).UnixMilli()))
+	r.bot.write(dmA, alice, "three days ago", r.c.Now().Add(-71*time.Hour))
+	r.bot.write(dmA, alice, "two days ago", r.c.Now().Add(-48*time.Hour))
+	r.bot.write(dmA, alice, "now", r.c.Now())
+	r.run(2 * FreshEvery)
+	if r.pub.n() != 1 || r.pub.got[0].body["text"] != "now" {
+		t.Fatalf("published %+v", r.pub.got)
+	}
+	if texts := r.bot.texts(); len(texts) != 1 || texts[0] != TextAged {
+		t.Fatalf("notices %v", texts)
+	}
+}
+
+// RT-6.67 step 3: after a restart nothing is judged before the presences and the
+// attestations are read: no notice `nohost`, the DM carried once they are.
+func TestRT667WaitsForPresencesAndAttestations(t *testing.T) {
+	r := newRig(t)
+	r.kv.m[watermarkKey(agent)] = []byte(fmt.Sprint(r.c.Now().Add(-time.Second).UnixMilli()))
+	r.pres.unread, r.att.unread = true, true
+	r.pres.set(agent, presence.Info{})
+	r.bot.write(dmA, alice, "right after the start", r.c.Now())
+	r.run(30 * time.Second)
+	if r.pub.n() != 0 || len(r.bot.texts()) != 0 || len(r.bot.requests) != 0 {
+		t.Fatalf("judged before the presences were read: %d %v %d", r.pub.n(), r.bot.texts(), len(r.bot.requests))
+	}
+	r.pres.unread = false
+	r.fresh(agent)
+	r.run(30 * time.Second)
+	if len(r.bot.requests) != 0 {
+		t.Fatal("polled before the attestations were read")
+	}
+	r.att.unread = false
+	r.run(2 * FreshEvery)
+	if r.pub.n() != 1 || len(r.bot.texts()) != 0 {
+		t.Fatalf("published %d, notices %v", r.pub.n(), r.bot.texts())
+	}
+}
+
+// RT-6.67 step 12: an agent away (enabled bot, no fresh presence) gets the DM and
+// the person the notice `away`; one gone (no presence within the keep time) does
+// not, with the notice `gone`.
+func TestRT667AwayIsCarriedGoneIsNot(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.pres.set(agent, presence.Info{Owner: "alice", Status: presence.Away, At: r.c.Now().Add(-time.Hour), PersonDM: true})
+	r.bot.write(dmA, alice, "while away", r.c.Now())
+	r.run(2 * AwayEvery)
+	if r.pub.n() != 1 || len(r.bot.texts()) != 1 || r.bot.texts()[0] != TextAway {
+		t.Fatalf("away: published %d, notices %v", r.pub.n(), r.bot.texts())
+	}
+	r = newRig(t)
+	r.started(t)
+	r.h.Keep = 2 * time.Hour
+	r.pres.set(agent, presence.Info{Owner: "alice", Status: presence.Bye, At: r.c.Now().Add(-time.Hour - 59*time.Minute), PersonDM: true})
+	r.c.add(2 * time.Minute)
+	r.h.refreshAt = time.Time{}
+	r.bot.write(dmA, alice, "after it left", r.c.Now())
+	// the bot is no longer polled once the agent is gone: a poll right now judges the post
+	b := r.h.bots[agent]
+	r.h.poll(context.Background(), b)
+	if r.pub.n() != 0 || len(r.bot.texts()) != 1 || r.bot.texts()[0] != TextGone {
+		t.Fatalf("gone: published %d, notices %v", r.pub.n(), r.bot.texts())
+	}
+}
+
+// RT-6.67 step 1: a fresh agent's bot is polled every 10 s, an away one's every 60 s.
+func TestRT667CadenceByPresence(t *testing.T) {
+	r := newRig(t)
+	away := newBot(r.c)
+	r.bots.bots["agent-b"] = away
+	r.pres.set("agent-b", presence.Info{Owner: "alice", Status: presence.Away, At: r.c.Now().Add(-time.Hour), PersonDM: true})
+	r.started(t)
+	// a presence renewed all along: stamped ahead of the run
+	r.pres.set(agent, presence.Info{Owner: "alice", Status: presence.Online, At: r.c.Now().Add(time.Hour), PersonDM: true})
+	r.bot.requests, away.requests = nil, nil
+	r.run(10 * time.Minute)
+	if n := len(r.bot.requests); n < 58 || n > 61 {
+		t.Fatalf("the fresh bot was polled %d times in 10 min", n)
+	}
+	if n := len(away.requests); n < 9 || n > 11 {
+		t.Fatalf("the away bot was polled %d times in 10 min", n)
+	}
+}
+
+// RT-6.67 step 1: 100 fresh bots share 5 requests a second: no second holds more,
+// every bot is still polled, the period stretches and that is logged once.
+func TestRT667FiveRequestsASecondOverAllBots(t *testing.T) {
+	r := newRig(t)
+	var all []*fakeBot
+	for i := range 100 {
+		name := fmt.Sprintf("agent-%03d", i)
+		b := newBot(r.c)
+		all = append(all, b)
+		r.bots.bots[name] = b
+		r.kv.m[watermarkKey(name)] = []byte(fmt.Sprint(r.c.Now().UnixMilli()))
+		r.pres.set(name, presence.Info{Owner: "alice", Status: presence.Online, At: r.c.Now().Add(time.Hour), PersonDM: true})
+	}
+	start := r.c.Now()
+	r.run(2 * time.Minute)
+	perSecond := map[int64]int{}
+	for _, b := range all {
+		if len(b.requests) == 0 {
+			t.Fatal("a bot was never polled")
+		}
+		for _, at := range b.requests {
+			perSecond[at.Sub(start).Milliseconds()/1000]++
+		}
+	}
+	for s, n := range perSecond {
+		if n > PerSecond {
+			t.Fatalf("second %d held %d requests", s, n)
+		}
+	}
+	if n := r.logs.count("the polls stretch"); n != 1 {
+		t.Fatalf("the stretch was logged %d times", n)
+	}
+}
+
+// RT-6.67 step 1: a 429 pauses every poll for what Mattermost named.
+func TestRT667A429PausesThePolls(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.bot.listErr = &mm.StatusError{Status: http.StatusTooManyRequests, RetryAfter: 30 * time.Second, Err: errors.New("429")}
+	r.bot.requests = nil
+	r.run(time.Minute)
+	if len(r.bot.requests) < 2 || r.bot.requests[1].Sub(r.bot.requests[0]) < 30*time.Second {
+		t.Fatalf("requests after the 429: %v", r.bot.requests)
+	}
+	if n := r.logs.count("Mattermost limits the requests"); n != 1 {
+		t.Fatalf("logged %d", n)
+	}
+}
+
+// RT-6.67 step 1: a bot that is no longer enabled (the sweep) is no longer polled.
+func TestRT667ADisabledBotIsNoLongerPolled(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.bots.mu.Lock()
+	delete(r.bots.bots, agent)
+	r.bots.mu.Unlock()
+	r.run(RefreshEvery + time.Second)
+	r.bot.requests = nil
+	r.run(5 * time.Minute)
+	if len(r.bot.requests) != 0 {
+		t.Fatalf("a disabled bot was polled %d times", len(r.bot.requests))
+	}
+}

@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -304,6 +305,61 @@ func (s *KV) SetWatermark(ctx context.Context, home string, ms int64) error {
 	}
 	_, err := s.kv.Put(ctx, "wm."+home, []byte(strconv.FormatInt(ms, 10)))
 	return err
+}
+
+// PDM reads one of the person-DM reader's keys (RT-6.67): `pdm.w.<agent>`, a
+// bot's watermark, and `pdm.n.<agent>.<account>`, the last notice to a person.
+func (s *KV) PDM(ctx context.Context, key string) ([]byte, bool, error) {
+	if !pdmKey(key) {
+		return nil, false, fmt.Errorf("store: %q is no person-DM key", key)
+	}
+	e, err := s.kv.Get(ctx, key)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return e.Value(), true, nil
+}
+
+// SetPDM writes one of the person-DM reader's keys.
+func (s *KV) SetPDM(ctx context.Context, key string, value []byte) error {
+	if !pdmKey(key) {
+		return fmt.Errorf("store: %q is no person-DM key", key)
+	}
+	_, err := s.kv.Put(ctx, key, value)
+	return err
+}
+
+// DeletePDM drops one of the person-DM reader's keys; a missing one is no error.
+func (s *KV) DeletePDM(ctx context.Context, key string) error {
+	if !pdmKey(key) {
+		return fmt.Errorf("store: %q is no person-DM key", key)
+	}
+	err := s.kv.Delete(ctx, key)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return nil
+	}
+	return err
+}
+
+// pdmKey is "pdm." and then one to three tokens of validKey.
+func pdmKey(key string) bool {
+	rest, ok := strings.CutPrefix(key, "pdm.")
+	if !ok {
+		return false
+	}
+	parts := strings.Split(rest, ".")
+	if len(parts) > 3 {
+		return false
+	}
+	for _, p := range parts {
+		if !validKey(p) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *KV) uint(ctx context.Context, key string) (uint64, bool, error) {

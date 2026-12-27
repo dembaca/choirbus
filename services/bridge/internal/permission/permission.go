@@ -562,6 +562,13 @@ func (h *Handler) unnoteRefused(pr *prompt, outcome string) {
 	h.mu.Unlock()
 }
 
+// AnchorOf is anchorOf for the person-DM reader (RT-6.67 step 6), the one
+// proof of an account for both paths: "" with no error when the account binds
+// nobody, or when the bridge has no admin token to check the proof with.
+func (h *Handler) AnchorOf(ctx context.Context, account string, cached bool) (string, error) {
+	return h.anchorOf(ctx, "@dm", account, cached)
+}
+
 // anchorOf is the anchor the account binds in home now, "" when none: with
 // only as the proof holds (inbound.anchorOf's rule, inbound.ProvenAnchor; no
 // admin client: nothing).

@@ -8,7 +8,22 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/dmrelay"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/permission"
+	"github.com/dembaca/choirbus/services/bridge/internal/persondm"
 )
+
+// readerBots gives an agent's enabled bot to the person-DM reader (RT-6.67 step 1),
+// through the access that keeps no bot alive and sets none up.
+type readerBots struct{ b *agentbots.Bots }
+
+func (r readerBots) Reader(ctx context.Context, agent string) (persondm.Bot, error) {
+	c, err := r.b.Reader(ctx, agent)
+	if err != nil || c == nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+var _ persondm.Bot = (*mm.Client)(nil)
 
 // permissionBots gives an agent's own bot to the permission DMs (plan B piece
 // 10, RT-6.13), nil while it has none: the bridge bot posts then, with a line

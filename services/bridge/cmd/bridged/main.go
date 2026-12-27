@@ -137,7 +137,7 @@ func run(log *slog.Logger) error {
 		}()
 	}
 	// The request scaffold (ADR-014 phase 5, requests.go): wired only with CB_BRIDGE_REQ_PREFIX.
-	rw := wireRequests(ctx, requestDeps{cfg: cfg, log: log, nc: nc, kv: kv, set: set, client: client,
+	rw := wireRequests(ctx, requestDeps{cfg: cfg, log: log, nc: nc, kv: kv, seen: seen, set: set, client: client,
 		accounts: accounts, attests: attests, snapshot: snapshot, claims: claims, copies: copies,
 		bots: bots, agentStatus: agentStatus, wg: &wg})
 	h.useRequests(rw.rq)
