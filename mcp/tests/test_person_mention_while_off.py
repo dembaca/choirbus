@@ -151,7 +151,7 @@ class Proc:
 
 
 def process(monkeypatch: pytest.MonkeyPatch, path: Path, history: History | None = None,
-            guests: tuple[str, ...] = ()) -> Proc:
+            guests: tuple[str, ...] = (), skew: float = 0.0) -> Proc:
     """One server process of the session (no bot, ADR-032): its port and inbox, its bus and its backlog wired as
     nats_port does (`_backlog_of`, `use_bus`), the first login done."""
     port, _inner, fake = _world(monkeypatch)
@@ -180,6 +180,8 @@ def process(monkeypatch: pytest.MonkeyPatch, path: Path, history: History | None
     bus.on_answer = port._on_console_answer
     bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
     bus._presence_read = True
+    # the echo of its own presence came back: the server's clock is known, `skew` s ahead of the host's
+    bus._echo = (now + skew, time.monotonic(), now, now)
     b.next_cuts(now)
     b.logged_in(now)
     p = Proc()
@@ -1739,4 +1741,40 @@ async def test_a_stale_post_kept_before_the_inbox_subscribes_comes_up_to_14_days
     assert [(i["id"], i["kind"]) for i in lean(items)] == [(MM, "mention")], lean(items)
     asks_first(items[0])
     assert backlog.load_marks(path).seq == {"home": 41}
+    await p2.end()
+
+
+# --- the host's clock and the server's (RT-6.65 step 3) ---------------------------------------------
+
+async def test_a_host_clock_behind_makes_no_post_from_before_the_login_live(monkeypatch: pytest.MonkeyPatch,
+                                                                            tmp_path: Path) -> None:
+    """RT-6.65 step 3: the host's clock is ten minutes behind the server's. A mention the server stored five minutes
+    before this process's login is not live: what is new goes by the server's clock (`Backlog.offset`), so it comes
+    `stale`, as every post from while the session was off."""
+    path = tmp_path / "m.json"
+    await away(monkeypatch, path, "bye")
+    p2 = process(monkeypatch, path, skew=600.0)
+    await p2.inbox.ensure_connected()
+    await p2.deliver(41, post_body(), age=-300.0)  # the server's now is the host's + 600
+    await p2.verdict()
+    items = await p2.items()
+    assert [(i["id"], i["kind"]) for i in lean(items)] == [(MM, "mention")], lean(items)
+    asks_first(items[0])
+    await p2.end()
+
+
+async def test_a_host_clock_ahead_still_gets_a_new_post_live(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """RT-6.65 step 3: the host's clock is ten minutes ahead of the server's. A mention the server stored a second
+    after this process's login is live: neither `replayed` nor `stale`."""
+    path = tmp_path / "m.json"
+    await away(monkeypatch, path, "bye")
+    p2 = process(monkeypatch, path, skew=-600.0)
+    await p2.inbox.ensure_connected()
+    await p2.deliver(41, post_body(), age=599.0)
+    b = p2.backlog
+    b.cut = (b.cuts_id, frozenset())
+    await p2.bus._backlog_tick()  # the server's now as its clock says, not the host's (`Proc.verdict`)
+    items = await p2.items()
+    assert [(i["id"], i["kind"]) for i in lean(items)] == [(MM, "mention")], lean(items)
+    assert not items[0].get("replayed") and not items[0].get(STALE), items[0]
     await p2.end()

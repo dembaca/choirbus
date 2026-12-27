@@ -262,6 +262,7 @@ def test_the_first_live_post_after_a_clean_start_is_not_lost_at_a_crash(tmp_path
     first.handled("home", 40)
     first.bye()
     second = Backlog(path, {})
+    second.offset = 0.0  # the server's clock known, as the host's (RT-6.65 step 3)
     now = time.time()
     second.next_cuts(now)
     second.logged_in(now)

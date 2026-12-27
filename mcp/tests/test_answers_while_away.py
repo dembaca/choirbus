@@ -562,6 +562,7 @@ async def test_a_new_post_of_a_channel_judged_with_another_follows_its_empty_ver
     bus.backlog = b = Backlog(tmp_path / "m.json", {"home": [ASK], "work": [ASK]}, now=now - backlog.SETTLE_SEC)
     b.next_cuts(now - backlog.SETTLE_SEC - 1)
     b.logged_in(now - backlog.SETTLE_SEC - 1)
+    b.offset = 0.0  # the server's clock known, as the host's (RT-6.65 step 3)
     bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
     bus._presence_read = True
     assert bus._backlog_holds(_delivery(45, "reaction", anchor="bob")._replace(ack=natsbus.Ack(45, 1, now - 99, 0)))

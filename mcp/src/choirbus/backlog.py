@@ -498,6 +498,9 @@ class Backlog:
         self.login_at = 0.0   # the last login that succeeded: SETTLE_SEC runs from it
         self.live_from = 0.0  # the first login that succeeded began: what the server took since is live
         self._attempt = 0.0
+        # the server's clock minus the host's (`NatsBus.server_clock`), None while unknown: `live_from` and
+        # `_attempt` are the host's, an item's `at` the server's (RT-6.65 step 3)
+        self.offset: float | None = None
         self._cursor: dict[str, int] = {}  # the bus's cursor per channel (`handled`)
         self._pins: dict[str, list[Pin]] = {}
         if not self._chans:
@@ -552,21 +555,32 @@ class Backlog:
         return [ch for ch, c in self._chans.items() if c.judged]
 
     def _live(self, c: _Channel, item: Item) -> bool:
-        """After the backlog was in, or new (`_new`)."""
-        return c.whole or self._new(c, item)
+        """After the backlog was in, or new by the server's clock (`_new`; not while `offset` is unknown)."""
+        return c.whole or (self.offset is not None and self._new(c, item, self.offset))
 
-    def _new(self, c: _Channel, item: Item) -> bool:
+    def _relive(self, ch: str, c: _Channel) -> None:
+        """At the verdict: what is new by the server's clock, now that `offset` may be known, is live."""
+        if self.offset is None:
+            return
+        for k, i in enumerate(c.items):
+            if not (i.live or i.done) and self._new(c, i, self.offset):
+                c.items[k] = replace(i, live=True)
+                self._got_live(ch, i.seq)
+
+    def _new(self, c: _Channel, item: Item, offset: float = 0.0) -> bool:
         """Stored by the server once this process's first login began, or up to SKEW_SEC before it (a local
         clock ahead) and past the previous process's handled position, so what it handled never comes twice
-        after a quick restart. By the server's time, so a repeat of an old event is never new."""
+        after a quick restart. By the server's time, so a repeat of an old event is never new; `offset` takes the
+        host's begin to the server's clock (RT-6.65 step 3)."""
         since = self.live_from or self._attempt
         if since <= 0:
             return False
+        since += offset
         return item.at >= since or (item.at >= since - SKEW_SEC and item.seq > c.handled)
 
     def _before(self, c: _Channel, item: Item) -> bool:
         """At or before the start (a start by time, a stream made anew) and not new: no part of the backlog."""
-        return item.seq <= c.start and not self._new(c, item)
+        return item.seq <= c.start and not self._new(c, item, self.offset or 0.0)
 
     def _skipped(self, c: _Channel, item: Item) -> bool:
         """A reconnect's repeat, done by the previous process, or at or before the start (`_before`)."""
@@ -620,6 +634,7 @@ class Backlog:
 
     def _verdict(self, ch: str, whole: bool) -> tuple[list[Item], list[Item]]:
         c = self._chans[ch]
+        self._relive(ch, c)
         processed, today = self._processed(ch)
         keep = survivors(c.items, c.asks, processed, today) if whole else self._lapsed(c, processed, today)
         if whole:
@@ -642,6 +657,7 @@ class Backlog:
     def more(self, ch: str) -> tuple[list[Item], list[Item]]:
         """What came for a judged channel while its verdict was handed on: live goes on, the rest as a lapse."""
         c = self._chans[ch]
+        self._relive(ch, c)
         keep = self._lapsed(c, *self._processed(ch))
         dropped = _others(c.items, keep)
         c.items = []

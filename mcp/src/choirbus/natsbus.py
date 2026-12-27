@@ -3395,6 +3395,8 @@ class NatsBus:
         self._backlog_busy = True
         try:
             ready = self.attestation_known(self.name) and self._presence_read
+            if (clock := self.server_clock()) > 0:  # RT-6.65 step 3: live by the server's clock, not the host's
+                b.offset = clock - time.time()
             left = self._backlog_left = [*(self._backlog_left or ()), *b.due(time.time(), ready)]
             while left:
                 await self._backlog_hand(left)
