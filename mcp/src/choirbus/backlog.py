@@ -385,9 +385,16 @@ def _held_before(c: _Channel, i: Item, processed: int) -> bool:
     same = [g for g in c.items if g.answer and (g.anchor, g.target) == (i.anchor, i.target) and g.seq < i.seq]
     held: Item | None = None
     for g in sorted(same, key=lambda g: g.seq):
-        if g.done or g.seq <= processed or (g.live and _ends(g)):
+        if _reaches(g, processed):
             held = _held_after(held, g)
     return held is not None
+
+
+def _reaches(g: Item, processed: int) -> bool:
+    """Whether the agent has `g`: handed on by the process before, or a live no or withdrawal, which always goes on."""
+    if g.done or g.seq <= processed:
+        return True
+    return g.live and _ends(g)
 
 
 def _ends(g: Item) -> bool:
