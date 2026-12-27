@@ -553,12 +553,18 @@ def dm_claim(author: str) -> str:
     return f"dm:{author}"
 
 
+def _claimed(at: float | None, every: float) -> bool:
+    """Whether a claim made at `at` (None: none) still stands: for good without `every`, else for so many seconds."""
+    if at is None:
+        return False
+    return not every or time.time() - at < every
+
+
 def first_reply(uid: str, root_id: str, key: str = "REPLIED", *, every: float = 0) -> bool:
     """Claim the thread for the one answer: False when it had one already; with `every`, when it had one
     within so many seconds."""
     state = _read(uid)
-    at = state[key].get(root_id)
-    if at is not None and (not every or time.time() - at < every):
+    if _claimed(state[key].get(root_id), every):
         return False
     state[key][root_id] = time.time()
     _write(uid, state)

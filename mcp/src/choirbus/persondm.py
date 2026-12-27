@@ -66,6 +66,7 @@ class Lane:
         self._last: OrderedDict[str, int] = OrderedDict()
         self._files: OrderedDict[str, None] = OrderedDict()
         self._told: OrderedDict[str, int] = OrderedDict()
+        self._relayed: OrderedDict[str, int] = OrderedDict()
 
     def carried(self, seq: int, dm: Carried, files: tuple[str, ...] = ()) -> None:
         self._posts[seq] = dm
@@ -84,6 +85,14 @@ class Lane:
 
     def has_file(self, file_id: str) -> bool:
         return file_id in self._files
+
+    def relayed(self, mm: str, seq: int) -> None:
+        """A post of the lane that went to the permission relay, by its Mattermost id: its stream sequence."""
+        self._relayed[mm] = seq
+        _bound(self._relayed, self._most)
+
+    def relayed_seq(self, mm: str) -> int | None:
+        return self._relayed.get(mm)
 
     def tell(self, anchor: str, now_ms: int) -> bool:
         """Claims the relay's "no open permission prompt" line for this person (RT-6.67 step 9): False when

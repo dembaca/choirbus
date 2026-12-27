@@ -4515,10 +4515,20 @@ async def goal(action: str = "read", home: str = "", goals: list[dict[str, Any]]
     return _out("goal", {"home": name, "stored": bool(out.get("stored"))})
 
 
+def _dm_back_marks(port: Any, post: Any) -> dict[str, Any]:
+    """The rule of RT-6.67 step 10 for a read: a person's direct message from before this process was on the bus
+    carries on `get_thread` what its event carries, `replayed`, `stale` and the hint (`_stale_marks`)."""
+    back = port.dm_read_back(post)
+    if not back:
+        return {}
+    return {"replayed": True} | _stale_marks(SimpleNamespace(stale=back["stale"]))
+
+
 async def _dm_thread(client: ChatPort, post_id: str, raw: bool) -> str:
     """get_thread for a direct message's id. A person's direct message this process handed on (RT-6.67 step 10)
-    is read from the port's memory in full, as a thread of that one post, marked `task_only`: a pushed tag ends
-    at slim.BODY_MAX and names this tool for the rest. One it no longer holds cannot be read again, and an
+    is read from the port's memory in full, as a thread of that one post, marked `task_only` and, where its
+    event is, `replayed` and `stale`: a pushed tag ends at slim.BODY_MAX and names this tool for the rest. One
+    it no longer holds cannot be read again, and an
     agent's direct message has no thread (RT-6.36 step 7): refused, nothing read."""
     port = compose.nats_port_of(client)
     post = port.known_post(post_id) if port is not None and port.person_dm(post_id) else None
@@ -4527,7 +4537,7 @@ async def _dm_thread(client: ChatPort, post_id: str, raw: bool) -> str:
                         "start cannot be read again: they can write again; nothing read")
     uid = await _my_id(client)  # RT-6.63 step 5: a stranger's held direct message shows only who sent it
     held = await foreignview.hidden_to_read(client, [post], uid, whole=True)
-    mark = {persondm.TASK_ONLY: True} | ({"cut": True} if post.raw.get("cut") else {})
+    mark = {persondm.TASK_ONLY: True} | ({"cut": True} if post.raw.get("cut") else {}) | _dm_back_marks(port, post)
     if raw:
         return _out("get_thread", {"root_id": post_id, "posts": foreignview.shown_raw([post.json()], held)} | mark)
     shown = await slim.posts(client, foreignview.blanked([post], held), judge=_card_judge(client))

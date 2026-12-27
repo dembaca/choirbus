@@ -197,6 +197,40 @@ def _connection(bus: NatsBus) -> Any:
     return bus._nc  # noqa: SLF001
 
 
+def _id_for(request_id: str | None) -> str:
+    """The request's id: the caller's own, in the form `_new_id` makes (else ``ValueError``), or a new one."""
+    if request_id is None:
+        return _new_id()
+    if not _ID_FORM.fullmatch(request_id):
+        raise ValueError("a request id is 16 characters of [0-9a-f]")
+    return request_id
+
+
+async def _subscribed(nc: Any, subject: str, cb: Callable[[Any], Any]) -> Any:
+    """The subscription for the answer. A connection that closes or fails here has sent nothing: a
+    ``RequestError`` that says so, never the client library's own error."""
+    try:
+        return await nc.subscribe(subject, cb=cb)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — the connection's own errors (nats), whatever their class
+        raise RequestError(f"the connection closed ({type(exc).__name__}); the request was not sent") from None
+
+
+async def _flushed(bus: NatsBus, nc: Any) -> None:
+    """The subscription is at the server before the request goes out; where that fails, the request was not
+    sent: a ``RequestError`` that says so."""
+    try:
+        with bus.gives_up(nc):  # cancelled or without its PONG, the flush would leave the bus deaf (#1726)
+            await nc.flush()
+    except TimeoutError:
+        raise RequestError("the connection stopped answering; the request was not sent") from None
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — the connection closed meanwhile (nats' ConnectionClosedError)
+        raise RequestError(f"the connection closed ({type(exc).__name__}); the request was not sent") from None
+
+
 async def _unsubscribe(sub: Any) -> None:
     try:
         await sub.unsubscribe()
@@ -232,10 +266,7 @@ async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = N
         raise ValueError(f"unknown request kind {kind!r}; one of {', '.join(KINDS)}")
     if timeout is None:
         timeout = default_timeout(kind)
-    if request_id is None:
-        request_id = _new_id()
-    elif not _ID_FORM.fullmatch(request_id):
-        raise ValueError("a request id is 16 characters of [0-9a-f]")
+    request_id = _id_for(request_id)
     prefix = prefix or bus._s.req  # noqa: SLF001 - the settings the bus was made with
     subject = f"{prefix}.{kind}.{bus.name}"
     answer_subject = f"deliver.{bus.name}.req.{request_id}"
@@ -246,13 +277,9 @@ async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = N
     async def on_answer(msg: Any) -> None:
         answers.put_nowait(msg)
 
-    sub = await nc.subscribe(answer_subject, cb=on_answer)
+    sub = await _subscribed(nc, answer_subject, on_answer)
     try:
-        try:
-            with bus.gives_up(nc):  # cancelled or without its PONG, the flush would leave the bus deaf (#1726)
-                await nc.flush()  # subscribed before the request goes out
-        except TimeoutError:
-            raise RequestError("the connection stopped answering; the request was not sent") from None
+        await _flushed(bus, nc)  # subscribed before the request goes out
         await bus._publish(subject, body, written)  # noqa: SLF001 - same path as a post, same rights check
         parts = await _collect(answers, _Asked(request_id, kind, timeout, most or default_total(kind)))
         return parts[0] if len(parts) == 1 else {"parts": parts}

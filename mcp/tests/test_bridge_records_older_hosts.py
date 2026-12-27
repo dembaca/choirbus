@@ -290,7 +290,10 @@ PROVEN = {
         # reader of a bridge record changed: the tags pass again
         # RT-6.67 step 11 (#1756): `request` takes a caller's `request_id` for a repeat (`_ID_FORM`), which this
         # walk reaches; `_decode_answer` and every other reader of a bridge record are unchanged: the tags pass again
-        "884762610ce60ead6b17e8ad994d1956eebdb5c19ca9e52c1a9d17aed6efa185",
+        # RT-6.67 step 11 (#1756): `request` says "not sent" when the connection closes at its subscription or
+        # flush (`_subscribed`, `_flushed`) and draws its id in `_id_for`, which this walk reaches; `_decode_answer`
+        # and every other reader of a bridge record are unchanged: the tags pass again
+        "2dc9c85c02e892b22962d4a716358435d111664da215559fda1ef30ca0cc574e",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

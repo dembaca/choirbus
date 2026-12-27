@@ -408,6 +408,13 @@ class NatsPortRefusal(NatsPortError, BusError):
     """A refusal of the port whose text the bus wrote (`buserror`): shown as written (#408)."""
 
 
+class NatsPortDoubt(NatsPortError):
+    """A send whose end is not known: it may have arrived. Never raised where nothing was sent
+    (`maybe_sent`: what a caller that claimed the send for once reads, RT-6.67 step 10)."""
+
+    maybe_sent = True
+
+
 class _RecordLate(NatsPortError):
     """The login service's channel record has not come within its wait: no setting is wrong,
     so a start that fails on it is tried again (_final), as a failed connect is (#831)."""
@@ -850,6 +857,56 @@ def _person_dm_post(ev: natsbus.PersonEvent, post_id: str, user_id: str) -> Post
     return Post(id=post_id, channel_id="", root_id="", user_id=user_id, create_at=raw["create_at"],
                 message=m.text, kind=a2a.kind_of(raw), pr=a2a.pr_of(raw), branch=a2a.branch_of(raw), files=ids,
                 raw=MappingProxyType(raw))
+
+
+_SURE, _DOUBT, _UNSENT = "sure", "doubt", "unsent"  # how one send of a `persondm` request ended
+_MAYBE_SENT = ("the bridge could not say that it posted the reply (Mattermost paused it or failed), also when "
+               "this host sent it again: it may have been sent; look before you send it again, and not before a "
+               "minute has passed")
+
+
+def _connected(bus: object) -> TypeGuard[natsbus.NatsBus]:
+    """A NATS bus of this process whose connection is up."""
+    return isinstance(bus, natsbus.NatsBus) and bus.connected
+
+
+def _send_end(exc: Exception, written: bool) -> str:
+    """How a failed send of a `persondm` request ended (RT-6.67 step 11). _SURE: this send posted nothing (the
+    body is over the bus's bound, the NATS server refused the publish, the bridge refused with a code other than
+    `retry`). _DOUBT: it may be posted (the bridge's `retry`; no answer or a broken one to a request that was
+    written to the connection). _UNSENT: it never reached the connection."""
+    if isinstance(exc, (ValueError, natsbus.PublishRefused)):
+        return _SURE
+    if isinstance(exc, bridge_requests.RequestError) and exc.refused:
+        return _DOUBT if exc.code == "retry" else _SURE
+    return _DOUBT if written else _UNSENT
+
+
+def _send_refused(exc: Exception) -> NoReturn:
+    """The refusal for a send that surely posted nothing, with no doubt from a send before it."""
+    if isinstance(exc, ValueError):  # the request's body is over the bus's bound
+        raise NatsPortRefusal("the reply is too long for one request to the bridge: nothing sent; "
+                              "shorten it") from None
+    if isinstance(exc, natsbus.PublishRefused):
+        raise NatsPortRefusal("the bus refused the request for a reply to a person's direct message "
+                              "(this agent's credential may not send it): nothing sent") from None
+    code = getattr(exc, "code", "")
+    log.info("nats: the bridge refused a post into a person's DM: %s", code or "no code")
+    _reply_refused(code)
+
+
+def _sends_ended(exc: Exception, end: str, doubt: bool) -> NoReturn:
+    """The error after the last send (RT-6.67 step 11). No send was ever written to the connection: nothing was
+    sent. Else the reply may be in the DM: after no answer to the last send the text says so with what failed,
+    after anything else that it may have been sent."""
+    if not doubt:
+        raise NatsPortRefusal("the request for a reply to a person's direct message did not get onto the bus "
+                              "(no connection), also when this host tried again: nothing sent; try again "
+                              "in a minute") from None
+    if end == _DOUBT and not getattr(exc, "refused", False):
+        raise NatsPortDoubt(f"the reply went to the bridge, but its answer did not come ({exc}): it may "
+                            "be in the person's DM; do not send it again unseen") from None
+    raise NatsPortDoubt(_MAYBE_SENT) from None
 
 
 def for_people(message: str) -> str:
@@ -6871,6 +6928,8 @@ class NatsPort:
         if not await self._for_relay(ev):
             await self._on_person_direct(ev)
             return
+        if ev.message.kind == "post":
+            self._dms.relayed(ev.message.mm, ev.stream_seq)  # RT-6.67 step 9: what `tell_in_dm` judges it by
         if not self.piece10():
             log.debug("nats: dropped a person's direct message: plan B piece 10 is off")
             return
@@ -6913,9 +6972,28 @@ class NatsPort:
         self._dms.carried(seq, persondm.Carried(ev.anchor, m.mm, m.mm_root or "", ms), m.files)
         self._keep_dm_post(seq, post)
         if self._replayed_for_gate(DM_SINCE, seq, ms):
+            await self._hold_replayed(post)
             return  # RT-6.63 step 7: read again for a held post's release, handed to nobody
         self._tell_dm(PostEvent(post=self.with_links(post), channel_type="D", edited=False,
                                 **self.dm_read_back(post)))
+
+    async def _hold_replayed(self, post: Post) -> None:
+        """The rule of RT-6.63 step 5 for a direct message read again for the gate: the files of a post that is
+        held back are refused to `get_file` from the moment this process holds the post, as the files of one
+        held as it arrives are (`foreignview.hold_files`). The store not readable: held, until a read judges
+        the post."""
+        if not post.files:
+            return
+        from . import foreignhold, foreignview  # late: they read this module's clients
+
+        try:
+            kept = (await asyncio.to_thread(foreignhold.held_for, identity.key_now(self))).get(post.id)
+        except Exception as exc:  # noqa: BLE001 — in doubt held
+            log.info("nats: the held direct messages were not read: %s", type(exc).__name__)
+            foreignview.hold_files(post)
+            return
+        if kept is not None and not kept.released:
+            foreignview.hold_files(post)
 
     def dm_read_back(self, post: Post) -> dict[str, Any]:
         """The rule of RT-6.67 step 10 for every event made of a person's direct message, at its arrival and
@@ -6944,7 +7022,7 @@ class NatsPort:
 
     def _dm_files_bus(self) -> Any:
         bus = self._bus
-        if bus is None or not isinstance(bus, natsbus.NatsBus) or not bus.connected:
+        if not _connected(bus):
             raise NatsPortError("a direct message's file comes through the bridge, but the bus is not connected: "
                                 "nothing fetched")
         return bus
@@ -6989,7 +7067,9 @@ class NatsPort:
             if ms < self._back_since_ms():
                 raise NatsPortRefusal("written before this process was on the bus")
             bus = await self._person_dm_open(dm)
-            if not self._dms.tell(anchor, self._history_now_ms()):
+            if not await self._dm_let_through(anchor, message, at):
+                raise NatsPortRefusal("that person's direct message is not let through to this agent (RT-6.63)")
+            if not self._dms.tell(anchor, self._history_now_ms()):  # claimed last: only a line that goes out
                 raise NatsPortRefusal("that person got this line within the last ten minutes")
             await self._ask_person_dm(bus, persondm.payload(dm, for_people(text)), 0)
         except Exception as exc:  # noqa: BLE001 — a notice: whatever keeps it from the DM ends here
@@ -6997,6 +7077,20 @@ class NatsPort:
                      exc if isinstance(exc, NatsPortRefusal) else type(exc).__name__)
             return False
         return True
+
+    async def _dm_let_through(self, anchor: str, message: natsbus.PersonMessage, at: float) -> bool:
+        """The rule for a line that says whether a prompt's id is open (RT-6.67 step 9): it goes only to a person
+        whose direct message this agent would read as it is, by the judgement its reads use (`foreignview.hidden`:
+        trusted, a request the setting accepts, or today's rule), never to one whose direct message is held back
+        or not judged yet; that judgement holds back in doubt. No post of the lane known for it: not let through."""
+        from . import foreignview  # late: it reads this module's clients
+
+        seq = self._dms.relayed_seq(message.mm)
+        if seq is None:
+            return False
+        post = _person_dm_post(natsbus.PersonEvent(DM_SINCE, anchor, seq, at, message), dm_post_id(seq),
+                               person_id(anchor))
+        return post.id not in await foreignview.hidden(self, [post], identity.key_now(self))
 
     async def _person_dm_open(self, dm: persondm.Carried) -> BusLike:
         """The bus, while a post may go into that person's DM (RT-6.67 step 11): the session is on the bus, a
@@ -7026,38 +7120,27 @@ class NatsPort:
         (Mattermost paused it, no slot, an error there, or the same request is still being posted) and after an
         answer that did not come, the post may be in the DM or on its way: a new request could post it twice,
         so this host sends the same request again, with the same request id, up to `more` times,
-        persondm.RETRY_SEC apart; the bridge answers a repeated id with the first result. Only when the last
-        one ends so too does the caller get a NatsPortError, which never says that nothing was sent. Every
-        other code means nothing was sent and is not repeated (`_reply_refused`); a request that cannot go out
-        at all is a NatsPortRefusal."""
-        rid = bridge_requests.new_id()
+        persondm.RETRY_SEC apart; the bridge answers a repeated id with the first result. Once one send ended
+        so, the caller's error is a NatsPortDoubt, which never says that nothing was sent, whatever a later
+        send ends in. A doubt begins only with a send that was written to the connection (`written`): sends
+        that never got there end in a refusal. A first send the bridge refuses with another code, a body over
+        the bus's bound and a publish the NATS server refuses mean nothing was sent and are not repeated
+        (`_send_refused`)."""
+        rid, doubt = bridge_requests.new_id(), False
         for left in range(more, -1, -1):
+            out: list[bool] = []
             try:
                 return await bridge_requests.request(bus, persondm.KIND, payload,  # type: ignore[arg-type]
-                                                     request_id=rid)
-            except ValueError:  # the request's body is over the bus's bound
-                raise NatsPortRefusal("the reply is too long for one request to the bridge: nothing sent; "
-                                      "shorten it") from None
-            except natsbus.PublishRefused:
-                raise NatsPortRefusal("the bus refused the request for a reply to a person's direct message "
-                                      "(this agent's credential may not send it): nothing sent") from None
-            except natsbus.NatsBusError as exc:  # the bridge's refusal, its silence, or a publish in doubt
-                code = exc.code if isinstance(exc, bridge_requests.RequestError) and exc.refused else None
-                if code is not None and code != "retry":
-                    log.info("nats: the bridge refused a post into a person's DM: %s", code or "no code")
-                    _reply_refused(code)
-                if left:
-                    log.info("nats: a post into a person's DM is sent again under its request id: %s",
-                             code or "no answer")
-                    await asyncio.sleep(persondm.RETRY_SEC)
-                    continue
-                if code:
-                    raise NatsPortError("the bridge could not say that it posted the reply (Mattermost paused "
-                                        "it or failed), also when this host sent it again: it may have been "
-                                        "sent; look before you send it again, and not before a minute has "
-                                        "passed") from None
-                raise NatsPortError(f"the reply went to the bridge, but its answer did not come ({exc}): it may "
-                                    "be in the person's DM; do not send it again unseen") from None
+                                                     request_id=rid, written=partial(out.append, True))
+            except (ValueError, natsbus.NatsBusError) as exc:
+                end = _send_end(exc, bool(out))
+                doubt = doubt or end == _DOUBT
+                if end == _SURE and not doubt:
+                    _send_refused(exc)
+                if end == _SURE or not left:
+                    _sends_ended(exc, end, doubt)
+                log.info("nats: a post into a person's DM is sent again under its request id: %s", end)
+                await asyncio.sleep(persondm.RETRY_SEC)
         raise NatsPortError("no request for a reply to a person's direct message was made")  # `more` below 0
 
     async def _on_relay_dm(self, ev: natsbus.RelayEvent) -> None:
