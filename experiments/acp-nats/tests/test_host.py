@@ -536,3 +536,100 @@ async def test_nan_or_infinity_in_a_request_gets_a_parse_error(make_host: Any, c
         error = (await run.client.until(_answer(rid), timeout=5))[-1].get("error")
         assert error == {"code": -32700, "message": "Parse error", "data": {"rule": "parse-error"}}, value
     assert seen == []
+
+
+# -- review 42aq, round 3: a linear depth scan on UTF-8 only, the group ended at the agent's own exit --
+
+_UNTERMINATED = b'{"jsonrpc":"2.0","id":5,"method":"initialize","params":"'
+_PARSE_TIMED = r"""
+import sys, time
+sys.path.insert(0, sys.argv[1])
+from acpx.host import MIB, _request_id, parse
+head = %r
+shapes = {"escaped quotes": head + b'\\"' * ((MIB - len(head)) // 2),
+          "brackets": b"[" * MIB,
+          "one long string": head + b"x" * (MIB - len(head) - 3) + b'"}',
+          "flat array": b"[" + b"[1]," * (MIB // 4 - 1) + b"[1]]"}
+for name, payload in shapes.items():
+    began = time.perf_counter()
+    if parse(payload)[1]:
+        _request_id(payload)          # what the `.in` callback does with a refused message
+    print(name, time.perf_counter() - began)
+""" % _UNTERMINATED
+
+
+def test_parse_takes_linear_time_on_a_mebibyte() -> None:
+    """Round 3, finding 1: `_TOKEN` went back over the rest of the payload from every `"` of an
+    unterminated string of `\\"`: 160 KB took about 3 minutes. In a child process, so that a
+    regression fails at the time limit instead of freezing the suite."""
+    import subprocess
+    try:
+        out = subprocess.run([sys.executable, "-I", "-c", _PARSE_TIMED, str(Path(acpx.__file__).parent.parent)],
+                             capture_output=True, text=True, timeout=30, check=True).stdout
+    except subprocess.TimeoutExpired:
+        pytest.fail("parse took more than 30 s on 1 MiB")
+    times = {line.rsplit(" ", 1)[0]: float(line.rsplit(" ", 1)[1]) for line in out.splitlines()}
+    assert len(times) == 4 and max(times.values()) < 0.5, times
+
+
+@pytest.mark.parametrize("size", [30_000, 160_000])
+async def test_an_unterminated_string_of_escaped_quotes_holds_up_no_other_session(
+        make_host: Any, client_for: Any, signer: Signer, work: Path, size: int) -> None:
+    """Round 3, finding 1: 30 KB of `\\"` on session A held up session B's signed prompt for 6.5 s,
+    160 KB for about 3 minutes, all in the one `.in` callback, before gate and signature."""
+    run = await _started(make_host, client_for, signer, work)
+    other, start, acp = await _open(client_for, signer, work, "sess-000b")
+    msg = other.prompt_msg(signer, "hello", start, acp)
+    began = time.monotonic()                     # before A's frames: the host shares this loop
+    await _send_raw(run.client, _UNTERMINATED + b'\\"' * (size // 2))
+    await run.client.nc.flush()
+    await other.send(msg)
+    got = await other.until(_answer(msg["id"]), timeout=30, poke=False)
+    assert got[-1]["result"] == {"stopReason": "end_turn"}
+    assert time.monotonic() - began < 2.0
+    assert run.session.refused == 1
+
+
+@pytest.mark.parametrize(("encoding", "rule"), [("utf-16", "not-utf8"), ("utf-32", "not-utf8"),
+                                                ("utf-16-be", "parse-error")])
+async def test_a_deep_initialize_in_utf16_or_utf32_never_reaches_the_agent(
+        make_host: Any, client_for: Any, signer: Signer, work: Path, encoding: str, rule: str) -> None:
+    """Round 3, finding 2: `json.loads` on bytes detects UTF-16 and UTF-32 by itself, the depth
+    count read the raw bytes, where `\\"` lost its escape and hid the brackets behind it in a
+    "string": an `initialize` 5000 levels deep reached the agent. Only UTF-8 is read now: with a
+    BOM it is no UTF-8 (`not-utf8`); without one, ASCII in UTF-16 is UTF-8 with NULs, which JSON
+    refuses (`parse-error`). Either way -32700, and the agent sees nothing of it."""
+    run = await _started(make_host, client_for, signer, work)
+    seen = _spy_stdin(run)
+    deep = ('{"jsonrpc":"2.0","id":88,"method":"initialize","params":{"protocolVersion":1,'
+            '"clientInfo":{"name":"\\"","deep":%s%s,"tail":"x"}}}' % ("[" * 5000, "]" * 5000))
+    await _send_raw(run.client, deep.encode(encoding))
+    error = (await run.client.until(_answer(88), timeout=5))[-1].get("error")
+    assert error == {"code": -32700, "message": "Parse error", "data": {"rule": rule}}
+    msg = run.prompt("after")                    # sent later, so written to the agent later
+    await run.client.send(msg)
+    await run.client.until(_answer(msg["id"]))
+    assert [_strict(line).get("method") for line in b"".join(seen).splitlines()] == ["session/prompt"]
+
+
+async def test_an_agent_that_exits_by_itself_has_its_group_ended_and_never_signalled_again(
+        make_host: Any, client_for: Any, signer: Signer, work: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Round 3, finding 3: the session outlived its agent and a later stop sent SIGTERM and SIGKILL
+    to the remembered group, by then perhaps someone else's. The leader of forking_agent exits at
+    once and leaves a child that ignores SIGTERM and would live 60 s."""
+    monkeypatch.setitem(TEMPLATES, "fake", [sys.executable, "-I", str(HERE / "forking_agent.py")])
+    host = await make_host()
+    client = await client_for(attach=False)
+    envelope, _ = signer.start(work)
+    reply = await ctl(client.nc, start_req(envelope))
+    assert reply["ok"], reply
+    s, pgid = host.sessions[SESSION], reply["pid"]
+    assert await wait_group_gone(pgid, timeout=10), "the agent's child outlived it"
+    await _eventually(lambda: s.pgid is None and all(t.done() for t in s.tasks))
+    assert s.state == "ended"
+    signalled: list[tuple[int, int]] = []
+    monkeypatch.setattr(os, "killpg", lambda g, sig: signalled.append((g, sig)))
+    assert (await ctl(client.nc, {"op": "ping"}))["sessions"] == {SESSION: "ended"}
+    assert await ctl(client.nc, {"op": "stop", "session": SESSION}) == {"ok": True}
+    assert signalled == [] and SESSION not in host.sessions

@@ -13,8 +13,10 @@ Without `CB_TEST_NATS=1` only the frame and resume tests run; the host tests are
 
 Per session the host has one writer to `.out` and one to the agent's stdin; the `.in` callback
 waits on neither, so a session whose client does not acknowledge or whose agent does not read
-holds up no other. Client messages are parsed strictly (at most 64 levels deep, no NaN or
-Infinity); the host's docstring (`src/acpx/host.py`) says what each refusal answers.
+holds up no other. Client messages are parsed strictly (UTF-8 only, at most 64 levels deep,
+counted in one linear pass, no NaN or Infinity); the host's docstring (`src/acpx/host.py`) says
+what each refusal answers. An agent that exits by itself has its process group ended at once, and
+that group id is never signalled again.
 
 Known and left open: the client's `Acp-Epoch` and `Acp-Seq` are deduplicated before anything is
 verified, so any sender on `.in` can shut a tunnel with a high epoch or take a seq first.

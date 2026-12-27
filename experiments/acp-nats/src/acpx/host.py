@@ -11,11 +11,14 @@ session id has the form `SESSION_RE`, `[A-Za-z0-9_-]{8,64}`, a NATS subject toke
 `session` only routes: it must equal the `session` signed in the envelope (else
 `session-mismatch`, nothing spent, nothing started), and only the signed value is used.
 
-Per client message: dedupe by (epoch, seq), reassemble, parse strictly (`parse`: at most
-`DEPTH_MAX` levels of nesting, no NaN or Infinity, no float that overflows), `Gate.allowed`, for
-a prompt `signed.verify_prompt` (which spends its nonce `open`), then `Gate.rewrite` last, then
-the agent's stdin. A message that does not parse gets -32700 `parse-error` or -32600 `too-deep`
-when its top level still shows a request with an id; anything else that fails is dropped.
+Per client message: dedupe by (epoch, seq), reassemble, parse strictly (`parse`: UTF-8 only,
+decoded before anything else and handed to `json` as `str`; at most `DEPTH_MAX` levels of
+nesting, counted in one linear pass that stops past the limit; no NaN or Infinity, no float that
+overflows), `Gate.allowed`, for a prompt `signed.verify_prompt` (which spends its nonce `open`),
+then `Gate.rewrite` last, then the agent's stdin. A message that does not parse gets -32700
+`not-utf8` or `parse-error`, or -32600 `too-deep`, when its top level still shows a request with
+an id (read for that answer only, a UTF-16 or UTF-32 one in its own encoding); anything else that
+fails is dropped.
 Per agent message: the same parse, `Gate.allowed`, `Gate.rewrite` (which marks a prompt's nonce
 answered when its response passes), then frames to `.out`. Everything forwarded is serialised
 with `allow_nan=False`. Nonces left open by an earlier run are listed in the next start's reply
@@ -36,6 +39,10 @@ client does not acknowledge, or whose agent does not read, holds up no other ses
 The agent runs from a fixed template in its own process group, which the host ends on stop,
 on its own exit and on error, by the group id recorded at spawn even when the group's leader has
 exited already; the agent itself ends at end of file on stdin, so also when the host is killed.
+The group is ended once (`Host._end_group`): when the agent exits by itself, at once (SIGTERM, a
+grace, SIGKILL); at the end of its output the session is closed (`ended`, its tasks cancelled).
+Then `Session.pgid` is None, and no later stop, close or start signals that id, which the system
+may by then have given to someone else.
 """
 
 from __future__ import annotations
@@ -50,7 +57,7 @@ import re
 import signal
 import sys
 import time
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -97,7 +104,8 @@ class Session:
     ctx: signed.SessionContext
     gate: Gate
     proc: asyncio.subprocess.Process
-    pgid: int
+    #: the agent's process group, recorded at spawn; None once `Host._end_group` has ended it
+    pgid: int | None
     out: Outgoing
     buf: OutBuffer
     inbound: Reassembler
@@ -113,24 +121,40 @@ class Session:
     #: lines for the agent's stdin
     agentq: asyncio.Queue[bytes] = field(default_factory=asyncio.Queue)
     agent_bytes: int = 0
+    #: the one ending of the process group (`Host._end_group`), which every later caller awaits
+    ending: asyncio.Future[None] | None = None
 
 
 # -- strict JSON ------------------------------------------------------------------------------
 
-_TOKEN = re.compile(rb'"(?:[^"\\]++|\\.)*+"|[\[\]{}]', re.DOTALL)
-_OPEN, _CLOSE = b"[{", b"]}"
+def _brackets(text: str) -> Iterator[tuple[int, str]]:
+    """(index, char) of every `[ ] { }` outside a string, in one pass over `text`: a state machine
+    of in-string and escape, no regex, so no input makes it go back over what it has read."""
+    in_string = escaped = False
+    for i, c in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif c == "\\":
+                escaped = True
+            elif c == '"':
+                in_string = False
+        elif c == '"':
+            in_string = True
+        elif c in "[]{}":
+            yield i, c
 
 
-def _too_deep(payload: bytes, limit: int = DEPTH_MAX) -> bool:
-    """Nests deeper than `limit`? Counts brackets outside strings, without parsing."""
+def _too_deep(text: str, limit: int = DEPTH_MAX) -> bool:
+    """Nests deeper than `limit`? Counts brackets outside strings, without parsing; stops at the
+    first bracket past `limit`."""
     depth = 0
-    for m in _TOKEN.finditer(payload):
-        c = payload[m.start()]
-        if c in _OPEN:
+    for _, c in _brackets(text):
+        if c in "[{":
             depth += 1
             if depth > limit:
                 return True
-        elif c in _CLOSE:
+        else:
             depth -= 1
     return False
 
@@ -146,9 +170,10 @@ def _finite(text: str) -> float:
     return value
 
 
-def loads(payload: bytes) -> Any:
-    """JSON without NaN, Infinity, -Infinity and floats that overflow (1e400)."""
-    return json.loads(payload, parse_constant=_no_constant, parse_float=_finite)
+def loads(text: str) -> Any:
+    """JSON without NaN, Infinity, -Infinity and floats that overflow (1e400). Takes `str` only:
+    given bytes, `json.loads` would guess UTF-16 or UTF-32 by itself."""
+    return json.loads(text, parse_constant=_no_constant, parse_float=_finite)
 
 
 def dumps(msg: Any) -> bytes:
@@ -157,40 +182,47 @@ def dumps(msg: Any) -> bytes:
 
 
 def parse(payload: bytes) -> tuple[Any, str]:
-    """(message, "") or (None, rule): `too-deep` past DEPTH_MAX, `parse-error` for anything not
-    strict JSON. Never raises."""
-    if _too_deep(payload):
+    """(message, "") or (None, rule): `not-utf8` for bytes that are not strict UTF-8 (UTF-16 and
+    UTF-32 included), `too-deep` past DEPTH_MAX, `parse-error` for anything not strict JSON.
+    Linear in the payload's size; never raises."""
+    try:
+        text = payload.decode("utf-8")
+    except UnicodeDecodeError:
+        return None, "not-utf8"
+    if _too_deep(text):
         return None, "too-deep"
     try:
-        return loads(payload), ""
+        return loads(text), ""
     except (ValueError, RecursionError):
         return None, "parse-error"
 
 
-def _shallow(payload: bytes) -> bytes:
-    """`payload` with every array or object inside the top-level one replaced by null: the top
+def _shallow(text: str) -> str:
+    """`text` with every array or object inside the top-level one replaced by null: the top
     level's names and scalar values, however deep or broken what is under them."""
     out, depth, keep = [], 0, 0
-    for m in _TOKEN.finditer(payload):
-        c = payload[m.start()]
-        if c in _OPEN:
+    for i, c in _brackets(text):
+        if c in "[{":
             depth += 1
             if depth == 2:
-                out.append(payload[keep:m.start()])
-        elif c in _CLOSE:
+                out.append(text[keep:i])
+        else:
             if depth == 2:
-                out.append(b"null")
-                keep = m.end()
+                out.append("null")
+                keep = i + 1
             depth -= 1
-    out.append(payload[keep:] if depth < 2 else b"")
-    return b"".join(out)
+    out.append(text[keep:] if depth < 2 else "")
+    return "".join(out)
 
 
 def _request_id(payload: bytes) -> Any:
     """The id of a message that did not parse, when its top level still reads as a request (a
-    `method` string and an int or string `id`); None otherwise, and then nobody is answered."""
+    `method` string and an int or string `id`); None otherwise, and then nobody is answered.
+    Only to answer: bytes that are not UTF-8 are read here in the encoding `json` detects (UTF-16
+    or UTF-32), undecodable bytes replaced, and nothing read here is ever forwarded."""
     try:
-        head = loads(_shallow(payload))
+        text = payload.decode(json.detect_encoding(payload), errors="replace")
+        head = loads(_shallow(text))
     except (ValueError, RecursionError):
         return None
     if isinstance(head, dict) and isinstance(head.get("method"), str) and id_key(head.get("id")) is not None:
@@ -219,7 +251,7 @@ def _signed_session(envelope: Any) -> str | None:
     """The `session` the envelope's object names, read before it is verified (verify_start then
     binds it), or None when the envelope does not decode that far."""
     try:
-        obj = json.loads(unb64u(json.loads(envelope)["object"]))
+        obj = json.loads(unb64u(json.loads(envelope)["object"]).decode("utf-8"))
     except (TypeError, ValueError, KeyError, RecursionError, SignedObjectError):
         return None
     session = obj.get("session") if isinstance(obj, dict) else None
@@ -359,8 +391,8 @@ class Host:
                     OutBuffer(o.buffer_limit, o.stall_after, o.clock),
                     Reassembler(CLIENT_TO_HOST_MAX, 1, o.incomplete_sec, o.clock))
         self.sessions[name] = s
-        s.tasks = [asyncio.create_task(c) for c in
-                   (self._read_agent(s), self._watch(s), self._write_out(s), self._write_agent(s))]
+        s.tasks = [asyncio.create_task(c) for c in (self._read_agent(s), self._await_exit(s), self._watch(s),
+                                                    self._write_out(s), self._write_agent(s))]
         return {**reply, "session": name, "epoch": self.epoch, "pid": proc.pid}
 
     async def stop_session(self, name: str) -> None:
@@ -368,20 +400,46 @@ class Host:
         s.state = "ended"
         for task in s.tasks:
             task.cancel()
-        await end_process(s.proc, pgid=s.pgid)
+        await self._end_group(s)
+
+    async def _end_group(self, s: Session) -> None:
+        """Ends the agent's process group once (`end_process`), then forgets its id: the first
+        caller signals, every later one (stop, close, a new start, the agent's own exit) waits for
+        that ending and signals nothing, so a pgid the system has given out again is never hit."""
+        if s.ending is None:
+            s.ending = asyncio.ensure_future(self._reap(s))
+        await asyncio.shield(s.ending)
+
+    async def _reap(self, s: Session) -> None:
+        if s.pgid is not None:
+            await end_process(s.proc, pgid=s.pgid)
+        s.pgid = None
+
+    async def _await_exit(self, s: Session) -> None:
+        """The agent exited by itself: its group is ended at once, while its id is still the
+        agent's; what it wrote before is still read to the end of its output."""
+        await s.proc.wait()
+        log.info("session %s: the agent exited; ending its process group", s.name)
+        await self._end_group(s)
 
     # -- agent -> client -----------------------------------------------------------------
 
     async def _read_agent(self, s: Session) -> None:
+        """Reads the agent to the end of its output; then (or when its output is refused) ends its
+        group and closes the session: state `ended`, its other tasks cancelled. A stop that is
+        cancelling this task does that itself."""
         try:
             async for line in _lines(s.proc.stdout, HOST_TO_CLIENT_MAX):  # type: ignore[arg-type]
                 s.lines_read += 1
                 await self._from_agent(s, line)
+            log.info("session %s: the agent's output ended", s.name)
         except FrameError as e:
             log.warning("session %s: agent output refused: %s; ending it", s.name, e.rule)
-            await end_process(s.proc, pgid=s.pgid)
-        finally:
-            s.state = "ended"
+        s.state = "ended"
+        await self._end_group(s)
+        for task in s.tasks:
+            if task is not asyncio.current_task():
+                task.cancel()
 
     async def _from_agent(self, s: Session, line: bytes) -> None:
         """One agent message to the `.out` writer; returns once all its parts are buffered."""
