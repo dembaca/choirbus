@@ -74,8 +74,9 @@ DONE_CAP = 256           # the events past the durable position the file names a
 TOLD_SEC = 14 * 86400.0  # a person's post handed over is named so long (`Marks.told`): the stream's and the history's 14 days
 TOLD_CAP = 1024          # and at most so many of them, the newest
 # A post that is not live, on no open ask (`Backlog.off`): from while no process ran, of a whole backlog (OFF) or
-# of one that is not (CUT); or one that counts as today after a crash (TODAY). The port judges each (comeback).
-OFF, CUT, TODAY = "off", "cut", "today"
+# of one that is not (CUT); or one that counts as today after a crash (TODAY). The port judges each (comeback). And a
+# reply on an open ask of a backlog that is not whole (REPLY): it goes on, `stale`.
+OFF, CUT, TODAY, REPLY = "off", "cut", "today", "reply"
 NEVER = 1 << 62          # no sequence: nothing past the position counts as today
 POST, REACTION, UNREACTION, ANSWER, OTHER = "post", "reaction", "unreaction", "answer", "other"
 
@@ -227,7 +228,8 @@ class Item:
     at: float = 0.0
     signed: bool = False
     done: bool = False
-    # Dropped, though it may be its person's last word (`_unsure`): where the agent holds an earlier one, the ask lapses.
+    # Dropped, though it may be its person's last word (`_unsure`), or a reply that goes on (`_reply_in_doubt`): where the
+    # agent holds an earlier answer, the ask lapses.
     unsure: bool = False
     # Of a withdrawal (_undone): when the unheard answer it takes back was given, and the person's latest unheard
     # one that said something else (0: none).
@@ -314,8 +316,8 @@ def _how_off(i: Item, asks: frozenset[int], today: int) -> str:
 
 
 def lapsed(items: Iterable[Item], today: int) -> list[Item]:
-    """What a backlog that is not whole hands on: no answer, nothing on an ask and no `OTHER`, the rest as
-    `survivors`."""
+    """What a backlog that is not whole hands on: no answer and no `OTHER`, the rest as `survivors`; the posts from
+    while no process ran are not in it (`Backlog._lapsed`)."""
     return [i for i in items
             if not i.done and (i.live or (i.seq >= today and not i.answer and i.kind not in (POST, OTHER)))]
 
@@ -434,6 +436,16 @@ def _doubtful(c: _Channel, i: Item) -> bool:
     """An answer of a backlog that is not whole which is not sure to be its person's last word: the connection was
     lost since it came, or its consumer has more to deliver. Never a no nor a withdrawal."""
     return i.answer and not _ends(i) and not (c.whole and i.seq not in c.broke)
+
+
+def _reply_in_doubt(c: _Channel, i: Item, processed: int) -> bool:
+    """A reply on an open ask of a backlog that is not whole after which its person may have written more: read back, or
+    as an answer that is `_doubtful`. Never one the process before handed on."""
+    if i.kind != POST or i.target not in c.asks:
+        return False
+    if i.live:
+        return not i.done and not (c.whole and i.seq not in c.broke)
+    return _while_off(i, processed)
 
 
 def _ends(g: Item) -> bool:
@@ -560,7 +572,7 @@ class _Channel:
     first: bool = True    # the next delivery is the first of this login's consumer (`delivered`)
     missed: bool = False  # a consumer's first delivery was not its number 1: its beginning went elsewhere
     judged: bool = False  # its verdict is out: what comes now goes on after the verdict's events (`more`)
-    off: dict[int, str] = field(default_factory=dict)  # a kept post from while no process ran -> OFF or CUT (`Backlog.off`)
+    off: dict[int, str] = field(default_factory=dict)  # a kept post the port judges or marks -> how (`Backlog.off`)
     done: bool = False    # handed on: its deliveries go the usual way
 
 
@@ -759,6 +771,7 @@ class Backlog:
 
     def _verdict(self, ch: str, whole: bool) -> tuple[list[Item], list[Item]]:
         c = self._chans[ch]
+        c.off = {}  # a verdict before the last login may have said it otherwise
         self._relive(ch, c)
         processed, today = self._processed(ch)
         keep = survivors(c.items, c.asks, processed, today) if whole else self._lapsed(ch, processed, today)
@@ -797,23 +810,26 @@ class Backlog:
 
     def _lapsed(self, ch: str, processed: int, today: int) -> list[Item]:
         """`lapsed`, and in stream order with it the posts on no open ask from while no process ran (`_while_off`):
-        marked CUT, of which the port keeps a mention alone (#1645); nothing on an open ask, as before. A live
+        marked CUT, of which the port keeps a mention alone (#1645). A live
         answer that is not sure lapses too (`_doubtful`), with its ask where the agent holds an earlier one of that
-        person (`_unsure`), and a reply of which that holds goes on as read back (`replayed`). A no or a withdrawal
+        person (`_unsure`). A reply on an open ask of which that holds, or read back, goes on marked REPLY, and its
+        ask lapses where the agent holds an answer (`_reply_in_doubt`). A no or a withdrawal
         read back goes on where the agent holds what it ends."""
         c, has = self._chans[ch], self.agent_has
         c.broke.update(i.seq for i in c.items if self._from_before(i))
-        keep = [_read_back(c, i) for i in lapsed(c.items, today) if not _doubtful(c, i)]
+        replies = [replace(i, live=False, unsure=True) for i in c.items if _reply_in_doubt(c, i, processed)]
+        keep = [_read_back(c, i) for i in _others(lapsed(c.items, today), replies) if not _doubtful(c, i)] + replies
         keep += [i for i in _ending(c.items, processed) if has is not None and has(ch, i)]
         cut = [i for i in _others(c.items, keep) if _while_off(i, processed) and i.target not in c.asks]
-        c.off.update({i.seq: CUT for i in cut})
+        c.off.update({i.seq: CUT for i in cut} | {i.seq: REPLY for i in replies})
         return sorted([*keep, *cut], key=lambda i: i.seq)
 
     def off(self, ch: str, seq: int) -> str:
         """How a kept event of `ch` goes on where it is a person's post that is not live, on no open ask (#1645),
         which the port judges by its thread and hands over `stale`: OFF (from while no process ran, a whole backlog: the port
         keeps a mention of the agent and a reply in its thread), CUT (not whole: a mention alone), TODAY (it counts
-        as today after a crash: whatever its kind); "" for every other event, which goes the usual way."""
+        as today after a crash: whatever its kind); or a reply on an open ask of a backlog that is not whole (REPLY),
+        `stale` too; "" for every other event, which goes the usual way."""
         c = self._chans.get(ch)
         return c.off.get(seq, "") if c is not None else ""
 

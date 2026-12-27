@@ -86,8 +86,8 @@ class ClassifiedEvent:
     # after an outage, late: the agent reads its thread before acting on it.
     replayed: bool = False
     # RT-6.65 step 8: a person's post from while the session was off, never trusted as an instruction: why
-    # (comeback.AWAY, UNMATCHED, ASK or UNJUDGED). The item drops from_trusted_human and says `stale` with its
-    # `stale_hint`. "" for every other post, a reply on an open ask included.
+    # (comeback.AWAY, UNMATCHED, ASK, UNSURE or UNJUDGED). The item drops from_trusted_human and says `stale` with its
+    # `stale_hint`. "" for every other post, a reply on an open ask from a whole backlog included.
     stale: str = ""
     # RT-6.47 step 13: the lines of a mirror_refused event, by post id.
     lines: dict[str, str] = field(default_factory=dict)

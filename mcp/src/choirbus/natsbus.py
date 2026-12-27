@@ -3555,6 +3555,8 @@ class NatsBus:
                 self._backlog_drop(ch, i)
                 dropped.remove(i)
                 continue
+            if i.unsure:  # a reply on an open ask (`Backlog._lapsed`)
+                self.lapses_unsure(ch, i)
             try:
                 with handover.trying():
                     await self._hand_person(i.payload, replayed=not i.live, off=off.get(i.seq, ""), unheard=i.unheard)
@@ -3575,12 +3577,17 @@ class NatsBus:
         return not left
 
     def _backlog_drop(self, ch: str, i: BacklogItem) -> None:
-        """The cursor passes `i`, which counts not. One that may be its person's last word (`unsure`) lapses its ask where
-        the agent holds an earlier answer of theirs by now: neither holds for sure (RT-6.65 step 4, RT-6.11)."""
-        if i.unsure and self.agent_has is not None and self.agent_has(ch, i):
-            log.info("backlog: an answer in ~%s may not be its person's last: its ask lapses", ch)
-            self._lapses_now(ch, i)
+        """The cursor passes `i`, which counts not."""
+        if i.unsure:
+            self.lapses_unsure(ch, i)
         self._handed(i.payload.key, i.payload.ack.stream_seq, i.payload.at)
+
+    def lapses_unsure(self, ch: str, i: BacklogItem) -> None:
+        """`i` may be its person's last word, an answer or a reply. Its ask lapses where the agent holds an earlier answer
+        by now: neither holds for sure (RT-6.65 step 4, RT-6.11)."""
+        if self.agent_has is not None and self.agent_has(ch, i):
+            log.info("backlog: what a person wrote on an ask in ~%s may not be their last word: the ask lapses", ch)
+            self._lapses_now(ch, i)
 
     def _backlog_skip(self, ch: str, i: BacklogItem, error: Exception) -> None:
         """The callback failed at `i`: raises its `error`, so the next tick tries `i` again, until it is given up
@@ -3612,6 +3619,8 @@ class NatsBus:
     def _lapses_now(self, ch: str, i: BacklogItem) -> None:
         """The ask `i` bears on lapses (RT-6.11); while the asks file does not say so it is tried again (`_lapses_again`)."""
         at = time.time()
+        if any((where, was.seq) == (ch, i.seq) for where, was, _at, _pin in self._lapses):
+            return  # waits already: its hand-over is tried again
         if self.lapse_ask is not None and not self.lapse_ask(ch, i, at):
             self._lapses.append((ch, i, at, self.backlog.pin(ch, i.seq) if self.backlog is not None else None))
 
@@ -3692,8 +3701,8 @@ class NatsBus:
     on_people_off: Callable[[list[PersonEvent]], Awaitable[None]] | None = None
 
     async def _backlog_off(self, keep: list[BacklogItem]) -> dict[int, str]:
-        """Stream sequence -> backlog.OFF, backlog.CUT or backlog.TODAY for the kept posts the port judges before
-        they go on (`Backlog.off`). The port gets them all at once first (`on_people_off`), so it reads the
+        """Stream sequence -> backlog.OFF, backlog.CUT, backlog.TODAY or backlog.REPLY for the kept posts the port judges
+        before they go on (`Backlog.off`). The port gets them all at once first (`on_people_off`), so it reads the
         threads of the newest replies first (comeback.judge); a failure there leaves each to its own hand-over."""
         b = self.backlog
         if b is None:

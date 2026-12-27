@@ -5277,7 +5277,7 @@ def _foreign_marks(e: Any) -> dict[str, Any]:
 
 def _class_now(e: Any, cls: str) -> str:
     """RT-6.65 step 8 (#1645): a trusted human's post from while the session was off comes back `stale` (every
-    one but a reply on an open ask) and counts as anyone's: not from_trusted_human, so it is no task, approves
+    one but a reply on an open ask from a whole backlog) and counts as anyone's: not from_trusted_human, so it is no task, approves
     nothing and answers no ask; whose thread it hangs in is still asked as for a trusted human's
     (`_stale_trusted`). Every other event keeps its class."""
     if cls != gate.TRUSTED or not getattr(e, "stale", ""):

@@ -4175,13 +4175,16 @@ class NatsPort:
         """RT-6.65 step 4: whether the agent holds an answer of the person of `i` on its ask in `ch` that `i` ends (a no,
         a withdrawal) or, an answer itself, replaces: the last one this process told, which may still wait in the
         inbox, else what reached the agent (`asks.holds`, a reply too). Not one that says the same, nor a plain no
-        for an answer. In doubt it does; but the answer of somebody who may not approve replaces none."""
+        for an answer. In doubt it does; but the answer of somebody who may not approve replaces none. For a reply:
+        whether it holds anybody's answer to that ask (`_holds_any`)."""
         key, target = identity.key_now(self), post_id(ch, i.target)
         ends = i.kind == backlog.UNREACTION or "no" == _answer_key(i.emoji)
         if not (ends or self._may_count(i.anchor)):
             return False
         if not key or not asks.readable(key):
             return True
+        if i.kind == backlog.POST:
+            return self._holds_any(key, target)
         ended = {_answer_key(i.emoji)} if i.kind != backlog.UNREACTION else set()
         if ended and asks.refuses(key, target):
             ended.add("no")
@@ -4190,6 +4193,17 @@ class NatsPort:
         if told is not None:
             return told[0] not in ended
         return asks.holds(key, target, person_id(i.anchor), ended, ends=ends)
+
+    def _holds_any(self, key: str, target: str) -> bool:
+        """Whether the agent holds an answer to its ask `target` that counted or whose person may approve, no refusal
+        and not taken back (`asks.held_by`). Never to the server's own ask for a held foreign request."""
+        if asks.is_foreign(key, target):
+            return False
+        ask = self._ask_of(target)
+        said = self._answered.get((ask.mm, int(ask.asked)), {}) if ask is not None else {}
+        held = asks.held_by(key, target, {person_id(a): got[0] for a, got in said.items()})
+        return any(counted or not is_person(who) or self._may_count(who.removeprefix(PERSON))
+                   for who, counted in held.items())
 
     def _may_count(self, anchor: str) -> bool:
         """Whether an answer of `anchor` may count (`_person_approves`): in doubt it may, so while this session's own
@@ -4372,7 +4386,7 @@ class NatsPort:
         todo: list[comeback.Entry] = []
         for ev in events:
             cid = ids.get(ev.where)
-            if cid is None or ev.message.kind != "post":
+            if cid is None or ev.message.kind != "post" or ev.off == backlog.REPLY:
                 continue
             todo.append(self._person_entry(ev, self._person_post(ev, cid), names))
             entries[ev.message.mm] = (ev.where, ev.stream_seq)
@@ -4385,12 +4399,23 @@ class NatsPort:
         counts as today after a crash) as `_on_people_off` judged it, or judged now where the bus did not ask
         ahead: `stale` where it comes. Where it cannot be judged it comes all the same, `stale`
         (comeback.UNJUDGED), as `read_back`'s:
-        what cannot be judged once is asked about, not tried again. Never raises."""
-        if not ev.off:
-            return comeback.Verdict(True)
-        got = self._back.pop((ev.where, ev.stream_seq), None)
-        if got is not None:
-            return got
+        what cannot be judged once is asked about, not tried again. A reply on an open ask of a backlog that is not
+        whole comes `stale` (comeback.UNSURE); the bus let its ask lapse, but where the thread's read found the ask."""
+        if ev.off in ("", backlog.REPLY):
+            return comeback.Verdict(True, comeback.UNSURE if ev.off else "")
+        got = self._back.pop((ev.where, ev.stream_seq), None) or await self._judged_now(ev, post)
+        if got.stale == comeback.UNSURE:
+            self._unsure_under(ev, got.root)
+        return got
+
+    def _unsure_under(self, ev: natsbus.PersonEvent, root: str) -> None:
+        """The ask `root`, which the reply `ev` does not name itself, lapses as one it names (`NatsBus.lapses_unsure`)."""
+        ask, lapses = parse_post_id(root), getattr(self._bus, "lapses_unsure", None)  # a stand-in of a test has none
+        if ask is not None and lapses is not None:
+            lapses(ev.where, backlog.Item(ev.stream_seq, ev.anchor, backlog.POST, ask[1]))
+
+    async def _judged_now(self, ev: natsbus.PersonEvent, post: Post) -> comeback.Verdict:
+        """The verdict where the bus did not ask ahead. Never raises."""
         try:
             entry = self._person_entry(ev, post, await self._own_names())
             return (await comeback.judge([entry], self._reads()))[post.id]
