@@ -280,9 +280,11 @@ PROVEN = {
         # of a bridge record changed: the tags pass again
         # RT-6.65 step 4: a tick that fails ends no hand-over (`NatsBus._backlog_wait` logs its type once and goes
         # on), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # a follow counts only from its signer's own subject (0.133.0, RT-6.54 step 3): follow.py, which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
         # #1767: natsbus sends an ask's card again (`publish_cards`, `_card_due`), which this walk reaches; the
         # bus writes it, no host reads it, and no reader of a bridge record changed: the tags pass again
-        "15576dd20a73532af5ba1699d2d09e1d8ea6c58eb4dbaa7c5348f2f556e35a76",
+        "c79b2d60a1964f9de4ebd6f084facc89c071edf2fe5c2407441ee329897c7bbb",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

@@ -1,7 +1,6 @@
 """The foreign-request gate's calls out (RT-6.63 steps 5 to 7): into the store, which may wait for its lock or fail
 to write (`off_loop`), and to the chat: the server's own reply to the requester, closing its ask, a held post that
 is gone, and reading a held post again (`original`). foreigngate decides when."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -11,9 +10,9 @@ import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, asks, foreignhold, stats
+from . import a2a, asks, foreignentry, foreignhold, foreignslot, stats
 from .foreignask import ASKED_AGAIN_TEXT, ONCE_MANAGE_TEXT, ONCE_TEXT, WRITE_AGAIN_TEXT
-from .foreignhold import Held
+from .foreignentry import Held
 from .ids import dm_seq
 
 if TYPE_CHECKING:
@@ -91,12 +90,12 @@ async def _note(client: ChatPort, ask: str, text: str) -> None:
 
 async def close_ask(client: ChatPort, held: Held) -> str:
     """The server's ask for `held` closed: no longer open for the agent, marked done for the person; also one this
-    process sent and could not write yet (`foreignhold.slots`), which then no sweep writes. The closed ask, "" where there was none."""
-    late = foreignhold.slots.unwritten(held.key)
-    if late is not None and held.ask in ("", foreignhold.RESERVED, late.ask):
-        foreignhold.slots.settled(held.key, late.ask)
+    process sent and could not write yet (`foreignslot.slots`), which then no sweep writes. The closed ask, "" where there was none."""
+    late = foreignslot.slots.unwritten(held.key)
+    if late is not None and held.ask in ("", foreignentry.RESERVED, late.ask):
+        foreignslot.slots.settled(held.key, late.ask)
         held = replace(held, ask=late.ask)
-    if not held.ask or held.ask == foreignhold.RESERVED:
+    if not held.ask or held.ask == foreignentry.RESERVED:
         return ""
     asks.resolve(held.agent, held.ask)
     try:

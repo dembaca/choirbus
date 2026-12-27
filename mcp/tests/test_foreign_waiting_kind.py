@@ -15,7 +15,7 @@ from test_foreigngate_rejudge import _wait_setting
 from test_foreigngate_release import Port, _person_post, _restart
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 
-from choirbus import compose, foreigngate, foreignhold, identity, natsbus, server
+from choirbus import compose, foreignarrival, foreignhold, foreignsweep, identity, natsbus, server
 from choirbus.nats_port import NatsPort
 from choirbus.websocket_inbox import WebSocketInbox
 
@@ -76,18 +76,18 @@ def env(monkeypatch: pytest.MonkeyPatch, gatehost: Any) -> Any:
     monkeypatch.setattr(identity, "nats_name", lambda _c: AGENT)  # AGENT is no valid state-key name
     port = NatsFake()
     monkeypatch.setattr(compose, "nats_port_of", lambda _c: port)
-    monkeypatch.setattr(foreigngate, "RETRY_SEC", 60.0)
-    foreigngate._SWEEPING.clear()
+    monkeypatch.setattr(foreignsweep, "RETRY_SEC", 60.0)
+    foreignsweep._SWEEPING.clear()
 
     async def nope(*_a: Any, **_k: Any) -> bool:
         return False
     monkeypatch.setattr(WebSocketInbox, "_ask_mode", nope)
     wait = [True]
-    real = foreigngate.current
+    real = foreignarrival.current
 
     async def cur(now: float | None = None) -> Any:
         return _wait_setting() if wait[0] else await real(now)
-    monkeypatch.setattr(foreigngate, "current", cur)
+    monkeypatch.setattr(foreignarrival, "current", cur)
     return SimpleNamespace(port=port, wait=wait, host=gatehost)
 
 

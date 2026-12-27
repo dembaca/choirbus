@@ -20,7 +20,7 @@ from test_lost_posts import PAUSE_SEC, Start, _make_people, _spy_hellos
 from test_nats_port import ME
 from test_natsbus import FakeLogin, Rig, _login_service, until
 
-from choirbus import asks, backlog, foreigngate, foreignhold, nats_port, natsbus, ownerkeys, server, trust
+from choirbus import asks, backlog, foreignentry, foreigngate, foreignopenask, nats_port, natsbus, ownerkeys, server, trust
 from choirbus.backlog import ANSWER, POST, REACTION, UNREACTION, Backlog, Item, Marks
 from choirbus.natsbus import NatsBus, NatsSettings, PersonEvent, PersonMessage
 
@@ -226,10 +226,10 @@ async def test_a_read_back_answer_from_someone_no_longer_trusted_approves_nothin
 
 # --- a held foreign request: an answer read back releases nothing (RT-6.63 step 7, #1707) -----------
 
-def _held_request() -> foreignhold.Held:
-    return foreignhold.Held(post="p1", root="", channel="home", kind="mention", source="person", who="erin",
-                            anchor="erin", home="home", agent="bot1", at=int(time.time()), ask="n1:home:40",
-                            by="an earlier process")
+def _held_request() -> foreignentry.Held:
+    return foreignentry.Held(post="p1", root="", channel="home", kind="mention", source="person", who="erin",
+                             anchor="erin", home="home", agent="bot1", at=int(time.time()), ask="n1:home:40",
+                             by="an earlier process")
 
 
 async def test_a_held_requests_old_ask_is_asked_anew_whatever_the_backlog_holds(
@@ -247,7 +247,7 @@ async def test_a_held_requests_old_ask_is_asked_anew_whatever_the_backlog_holds(
         return ""
 
     monkeypatch.setattr(foreigngate.foreignask, "owner", lambda client: ("dembaca", "dembaca"))
-    monkeypatch.setattr(foreignhold, "clear_ask", lambda key, ask, **kw: cleared.append(ask) or True)
+    monkeypatch.setattr(foreignopenask, "clear_ask", lambda key, ask, **kw: cleared.append(ask) or True)
     monkeypatch.setattr(foreigngate, "close_ask", close_ask)
     monkeypatch.setattr(foreigngate.foreignsweep, "ask", ask)
     g = foreigngate.Gate(inbox=SimpleNamespace(client=SimpleNamespace(), _bot_user_id="bot1"))

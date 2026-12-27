@@ -9,7 +9,7 @@ records carry every piece for the home, the guest channel and the lobby, and a c
 is no Mattermost client at all since ADR-032 - a request that would leave the process records the attempt
 and raises what the token-less adapter raises - behind two wire guards: every httpx request
 to the chat URL and the WebSocket dial are recorded and refused, so a path that bypasses the
-adapter's own methods (adopt_sync, the stale-session reap, a WebSocket) cannot pass unheard.
+adapter's own methods (the stale-session reap, a WebSocket) cannot pass unheard.
 
 Every row asserts `sorted(attempts) == KNOWN[row]` - the adapter methods (and wire requests)
 the row's work still reaches today, each naming the gate or piece that removes them - or, for

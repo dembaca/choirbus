@@ -1,6 +1,6 @@
 """The asks this process sent for held foreign requests (RT-6.63 steps 6 and 7), in memory alone: which slot each was
 sent for, what its card shows, and whether its write is still owed. An entry in the store says only that a slot is
-taken and by which process (foreignhold.RESERVED, `Held.by`); the number of the slot tells one ask of a post from
+taken and by which process (foreignentry.RESERVED, `Held.by`); the number of the slot tells one ask of a post from
 the next one, so a late write of an ask lands only on its own slot."""
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class Sent:
     """An ask that went out: `ask` its post id, `iat` the record's number on its card, `slot` the number of the slot
-    it was sent for, `digest` and `edit_at` the post as its card shows it (foreignhold.as_read)."""
+    it was sent for, `digest` and `edit_at` the post as its card shows it (foreignentry.as_read)."""
 
     ask: str
     iat: int
@@ -23,7 +23,7 @@ class Sent:
 
 
 class Slots:
-    """Per entry (foreignhold.key) this process's newest slot and the ask sent for it."""
+    """Per entry (foreignentry.key) this process's newest slot and the ask sent for it."""
 
     def __init__(self) -> None:
         self._numbers = itertools.count(1)
@@ -35,7 +35,7 @@ class Slots:
         self._noted: set[str] = set()  # every ask that was ever among them: one note each
 
     def take(self, entry: str) -> int:
-        """A new slot of `entry`, taken under the store's lock (foreignhold.reserve_ask): its number, never 0."""
+        """A new slot of `entry`, taken under the store's lock (foreignopenask.reserve_ask): its number, never 0."""
         with self._lock:
             self._slot[entry] = next(self._numbers)
             return self._slot[entry]
@@ -93,3 +93,6 @@ class Slots:
             self._noted.clear()
             for kept in (self._slot, self._sent, self._unwritten, self._replaced):
                 kept.clear()
+
+
+slots = Slots()  # the asks this process sent: their slots, what each card shows, the writes still owed

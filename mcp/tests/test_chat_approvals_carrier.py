@@ -26,12 +26,12 @@ def test_a_chat_approvals_record_leaves_pins_and_follow_alone(
     monkeypatch.setattr(approvallevel, "offer", lambda raw, sender="": (taken.append(sender), take(raw, sender=sender))[1])
     subject = "trust.projekt-x.ann~lee"
     with caplog.at_level("DEBUG"):
-        _deliver(_raw(_obj()), 1, pending=5, subject=subject)
+        _deliver(_raw(_obj()), 1, pending=5)
         for seq, raw in enumerate(chats, start=2):
             _deliver(raw, seq, pending=6 - seq, subject=subject)
             assert set(follow._kept) == {HOME} and follow._suspended == {}
         assert _now()[0] is None                               # one more is to come
-        _deliver(_raw(_obj(persons=[BOB], **_times(NOW + 10))), 6, subject=subject)
+        _deliver(_raw(_obj(persons=[BOB], **_times(NOW + 10))), 6)
     assert _now()[0].persons == {BOB}  # type: ignore[union-attr]
     assert trust.load() == before and taken == ["ann.lee"] * 4
     dropped = [r for r in caplog.records if "of no kind this host reads dropped" in r.getMessage()]

@@ -14,7 +14,7 @@ from test_foreign_unattested import (BOB, LIFE, ME, SIBLING, STRANGER, TEXT, Pro
 from test_natsbus import until
 from test_pinning import DAY, OWN, _times
 
-from choirbus import foreigngate, foreignrecord, foreignview, gate, ownerkeys, owners, trust
+from choirbus import foreignarrival, foreignjudge, foreignrecord, foreignview, gate, ownerkeys, owners, trust
 from choirbus.foreigngate import _event
 from choirbus.model import Post
 from choirbus.natsbus import encode_presence
@@ -196,8 +196,8 @@ async def test_the_owner_s_own_message_is_no_request(start: Start, world: World)
                   create_at=int(time.time() * 1000)) for n, who in enumerate((ME, CAROL), 31)]
     assert list(await foreignview.hidden(p.inbox.client, posts, p.me)) == [posts[1].id]
     for post, passes in zip(posts, (True, False), strict=True):
-        a = foreigngate._Arrival(p.inbox._foreign, _event(kind="mention", post=post), False, "O")
-        assert foreigngate._passes(await foreigngate.verdict(a)) is passes
+        a = foreignarrival._Arrival(p.inbox._foreign, _event(kind="mention", post=post), False, "O")
+        assert foreignarrival._passes(await foreignjudge.verdict(a)) is passes
 
 
 async def test_what_the_host_states_while_the_key_list_is_unread(start: Start) -> None:  # noqa: F811

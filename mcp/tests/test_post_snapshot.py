@@ -107,7 +107,7 @@ def _events():
     return [ClassifiedEvent(kind="mention", post=_wrap(POSTS[0])),
             ClassifiedEvent(kind="watched_channel", post=_wrap(POSTS[1]), gated="from x"),
             ClassifiedEvent(kind="watched_channel", post=_wrap(POSTS[2]), departed="agent-z"),
-            ClassifiedEvent(kind="dm", post=_wrap(POSTS[3]), channel=client_mod.channel_of({"id": CH, "type": "D"})),
+            ClassifiedEvent(kind="dm", post=_wrap(POSTS[3]), channel=model.Channel(id=CH, type="D", raw={"id": CH, "type": "D"})),
             ClassifiedEvent(kind="reaction", post=_wrap(reaction),
                             raw={"emoji": "+1", "ask": POSTS[0]["id"]}),
             ClassifiedEvent(kind="stall", post=_wrap(stall))]
