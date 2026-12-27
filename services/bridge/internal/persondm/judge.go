@@ -10,6 +10,7 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
+	"github.com/dembaca/choirbus/services/bridge/internal/store"
 )
 
 // mmID is a Mattermost id: 26 characters of a-z and 0-9.
@@ -54,14 +55,15 @@ func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.P
 		// bound to nobody, a guest, or no admin token: never carried as "-" (step 6)
 		return h.handled(ctx, b, channel, p, reasonOther)
 	}
+	if !h.mayWrite(ctx, b.agent, anchor, p.UserID) {
+		// everyone else gets `other` wherever they write, under a prompt or a notice too
+		return h.handled(ctx, b, channel, p, reasonOther)
+	}
 	if line, err := h.rootLine(ctx, b, p); err != nil || line != "" {
 		if err != nil {
 			return err
 		}
 		return h.answerLine(ctx, b, channel, p, line)
-	}
-	if !h.mayWrite(ctx, b.agent, anchor, p.UserID) {
-		return h.handled(ctx, b, channel, p, reasonOther)
 	}
 	return h.carry(ctx, b, channel, p, u, anchor)
 }
@@ -112,6 +114,13 @@ func (h *Handler) carry(ctx context.Context, b *botState, channel string, p mm.P
 	if err := h.Seen.MarkDMPost(ctx, p.ID, carriedValue(b.agent, channel)); err != nil {
 		h.Log.Warn("persondm: a carried DM's seen key was not written; the host drops a repeat", "agent", b.agent,
 			"error", err)
+	}
+	if p.FileCount > 0 || len(p.FileIDs) > 0 {
+		m := store.DMFileMark{Agent: b.agent, Channel: channel, At: h.now()}
+		if err := h.State.MarkDMFile(ctx, p.ID, m); err != nil {
+			h.Log.Warn("persondm: a carried DM's file mark was not written; its files will be refused",
+				"agent", b.agent, "post", p.ID, "error", err)
+		}
 	}
 	h.clearNotice(ctx, b.agent, p.UserID)
 	h.Log.Info("persondm: a person's DM was carried", "agent", b.agent, "post", p.ID, "subject", subject)

@@ -75,6 +75,7 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
+	"github.com/dembaca/choirbus/services/bridge/internal/store"
 )
 
 const (
@@ -168,10 +169,10 @@ type People interface {
 	CaughtUp() bool
 }
 
-// DMFiles is the person-DM reader's notes of the posts it carried (store.Seen.DMPost):
-// "c <agent> <channel>" for one carried to the agent from that DM.
+// DMFiles is the person-DM reader's marks of the carried DMs with files
+// (store.KV.DMFile, `pdm.c.<post>`, RT-6.67 step 10).
 type DMFiles interface {
-	DMPost(ctx context.Context, post string) (string, bool, error)
+	DMFile(ctx context.Context, post string) (store.DMFileMark, bool, error)
 }
 
 // DMBots is an agent's enabled bot for a read that keeps it no longer alive
@@ -201,7 +202,7 @@ type Handler struct {
 	// BriefWait overrides copyBriefWait in tests.
 	BriefWait time.Duration
 	// DMs and DMBots serve a file of a person's DM to the agent's own bot (RT-6.67
-	// step 10): the reader's notes of its carried posts (store.Seen) and the bot's
+	// step 10): the reader's marks of its carried posts with files (store.KV) and the bot's
 	// reading access (agentbots.Bots.Reader); nil refuses every such get.
 	DMs    DMFiles
 	DMBots DMBots
@@ -549,7 +550,7 @@ func (h *Handler) get(ctx context.Context, agent string, p payload) ([]requests.
 
 // getDM is a get of a file in a DM of the agent's own bot (RT-6.67 step 10): only
 // for a file on a post the person-DM reader carried for this agent from that very
-// DM (its seen key), read with the bot's reading access, which keeps no bot alive;
+// DM within store.DMFileKeep (its mark `pdm.c.<post>`), read with the bot's reading access, which keeps no bot alive;
 // any other file there is refused.
 func (h *Handler) getDM(ctx context.Context, agent string, p payload) ([]requests.Reply, error) {
 	if h.DMs == nil || h.DMBots == nil {
@@ -575,11 +576,11 @@ func (h *Handler) getDM(ctx context.Context, agent string, p payload) ([]request
 	if err != nil {
 		return nil, fmt.Errorf("the file's post: %w", err)
 	}
-	noted, ok, err := h.DMs.DMPost(ctx, info.PostID)
+	mark, ok, err := h.DMs.DMFile(ctx, info.PostID)
 	if err != nil {
 		return nil, fmt.Errorf("the file's post: %w", err)
 	}
-	if !ok || noted != "c "+agent+" "+post.ChannelID {
+	if !ok || mark.Agent != agent || mark.Channel != post.ChannelID || h.now().Sub(mark.At) >= store.DMFileKeep {
 		return nil, errNotDM
 	}
 	return h.serve(ctx, bot, info, post, "", p.Document)

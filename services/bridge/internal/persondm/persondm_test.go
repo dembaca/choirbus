@@ -16,6 +16,7 @@ import (
 
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
+	"github.com/dembaca/choirbus/services/bridge/internal/store"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -290,9 +291,39 @@ func (f *fakePub) Publish(subject string, data []byte) error {
 func (f *fakePub) n() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.got) }
 
 type fakeKV struct {
-	mu     sync.Mutex
-	m      map[string][]byte
-	refuse bool // every write fails, as a full bucket
+	mu        sync.Mutex
+	m         map[string][]byte
+	refuse    bool // every write fails, as a full bucket
+	files     map[string]store.DMFileMark
+	failFiles bool
+	sweeps    []time.Time
+}
+
+func (k *fakeKV) MarkDMFile(_ context.Context, post string, m store.DMFileMark) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.failFiles {
+		return errors.New("maximum bytes exceeded")
+	}
+	if k.files == nil {
+		k.files = map[string]store.DMFileMark{}
+	}
+	k.files[post] = m
+	return nil
+}
+
+func (k *fakeKV) SweepDMFiles(_ context.Context, before time.Time) (int, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.sweeps = append(k.sweeps, before)
+	n := 0
+	for p, m := range k.files {
+		if m.At.Before(before) {
+			delete(k.files, p)
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (k *fakeKV) PDM(_ context.Context, key string) ([]byte, bool, error) {
@@ -873,5 +904,83 @@ func TestRT667ADisabledBotIsNoLongerPolled(t *testing.T) {
 	r.run(5 * time.Minute)
 	if len(r.bot.requests) != 0 {
 		t.Fatalf("a disabled bot was polled %d times", len(r.bot.requests))
+	}
+}
+
+// strangerUnder is a stranger's reply under one post of the agent's bot in its DM;
+// it must get `other` and nothing else, and nothing is carried (RT-6.67 steps 5 and 7).
+func strangerUnder(t *testing.T, root mm.Post, claimed bool) {
+	t.Helper()
+	r := newRig(t)
+	r.started(t)
+	root.UserID, root.ChannelID, root.CreateAt = botMe, dmE, r.c.Now().UnixMilli()
+	r.bot.add(root)
+	reply := mm.Post{ID: id("ereply"), UserID: eve, ChannelID: dmE, RootID: root.ID, Message: "ok", CreateAt: root.CreateAt + 1}
+	r.bot.add(reply)
+	r.claims[reply.ID] = claimed
+	r.run(3 * FreshEvery)
+	if r.pub.n() != 0 {
+		t.Fatalf("a stranger's reply was carried: %+v", r.pub.got)
+	}
+	if len(r.bot.created) != 1 || r.bot.created[0].text != TextOther || r.bot.created[0].root != "" {
+		t.Fatalf("the stranger got %+v", r.bot.created)
+	}
+	if r.seen.m[reply.ID] != "n" {
+		t.Fatalf("seen %q", r.seen.m[reply.ID])
+	}
+}
+
+// RT-6.67 steps 5 and 7: a stranger under an open prompt (which claims only its
+// person's answers, so not this reply) gets `other`.
+func TestRT667AStrangerUnderAnOpenPromptGetsOther(t *testing.T) {
+	strangerUnder(t, mm.Post{ID: id("openprompt"), Message: "Bash: ls"}, false)
+}
+
+// RT-6.67 steps 5 and 7: a stranger under a closed prompt gets `other`, not the
+// no-prompt line.
+func TestRT667AStrangerUnderAClosedPromptGetsOther(t *testing.T) {
+	strangerUnder(t, mm.Post{ID: id("closedprompt"), Message: "Bash: ls"}, false)
+}
+
+// RT-6.67 steps 5 and 7: a stranger under a notice gets `other`, not "write a new
+// message".
+func TestRT667AStrangerUnderANoticeGetsOther(t *testing.T) {
+	strangerUnder(t, mm.Post{ID: id("anotice"), Props: map[string]any{"cb_dm_notice": true}}, false)
+}
+
+// RT-6.67 step 10: a carried DM with files gets its mark (agent, DM, time), one
+// without files none; a mark that cannot be written leaves the text carried and
+// says so in the log; an hourly sweep deletes the marks past store.DMFileKeep.
+func TestRT667ACarriedDMWithFilesIsMarked(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	now := r.c.Now().UnixMilli()
+	r.bot.add(mm.Post{ID: id("withfile"), UserID: alice, ChannelID: dmA, Message: "see the log", CreateAt: now + 1,
+		FileIDs: []string{id("file1")}, FileCount: 1})
+	r.bot.add(mm.Post{ID: id("nofile"), UserID: alice, ChannelID: dmA, Message: "plain", CreateAt: now + 2})
+	r.run(2 * FreshEvery)
+	if r.pub.n() != 2 {
+		t.Fatalf("published %d", r.pub.n())
+	}
+	if m, ok := r.kv.files[id("withfile")]; !ok || m.Agent != agent || m.Channel != dmA {
+		t.Fatalf("marks %+v", r.kv.files)
+	}
+	if _, ok := r.kv.files[id("nofile")]; ok || len(r.kv.files) != 1 {
+		t.Fatalf("a post without files was marked: %+v", r.kv.files)
+	}
+	r.kv.failFiles = true
+	r.bot.add(mm.Post{ID: id("unmarked"), UserID: alice, ChannelID: dmA, Message: "another file",
+		CreateAt: r.c.Now().UnixMilli() + 1, FileIDs: []string{id("file2")}, FileCount: 1})
+	r.run(2 * FreshEvery)
+	if r.pub.n() != 3 || r.logs.count("its files will be refused") != 1 {
+		t.Fatalf("published %d, logged %d", r.pub.n(), r.logs.count("its files will be refused"))
+	}
+	r.c.add(store.DMFileKeep + time.Hour)
+	r.run(SweepEvery + time.Minute)
+	if len(r.kv.files) != 0 {
+		t.Fatalf("the old mark was not swept: %+v", r.kv.files)
+	}
+	if len(r.kv.sweeps) < 2 {
+		t.Fatalf("sweeps %v", r.kv.sweeps)
 	}
 }

@@ -113,7 +113,7 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 		fh.Bots = bots
 	}
 	if fhDMs {
-		fh.DMs, fh.DMBots = d.seen, bots
+		fh.DMs, fh.DMBots = d.kv, bots
 	}
 	handlers["file"] = fh.Piece
 	// The goal record (RT-6.46): the home's crown holder writes it, the

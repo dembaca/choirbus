@@ -30,6 +30,7 @@ import (
 
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
+	"github.com/dembaca/choirbus/services/bridge/internal/store"
 )
 
 // The cadence and the bounds (RT-6.67 steps 1, 3, 5, 6 and 8).
@@ -38,6 +39,7 @@ const (
 	AwayEvery    = 60 * time.Second // the poll of a bot whose agent is away
 	PerSecond    = 5                // Mattermost requests a second, over all bots
 	RefreshEvery = time.Minute      // how often the list of bots is read again
+	SweepEvery   = time.Hour        // how often the file marks past store.DMFileKeep are deleted
 	// NotEnabledRetry is how long an agent without an enabled bot is not asked again.
 	NotEnabledRetry = 10 * time.Minute
 	// DefaultPause is a 429's wait when Mattermost names none.
@@ -114,6 +116,9 @@ type State interface {
 	PDM(ctx context.Context, key string) ([]byte, bool, error)
 	SetPDM(ctx context.Context, key string, value []byte) error
 	DeletePDM(ctx context.Context, key string) error
+	// the marks of carried DMs with files (`pdm.c.<post>`, RT-6.67 step 10)
+	MarkDMFile(ctx context.Context, post string, m store.DMFileMark) error
+	SweepDMFiles(ctx context.Context, before time.Time) (int, error)
 }
 
 // Seen is the posts the reader noted (store.Seen's DM methods).
@@ -144,6 +149,7 @@ type Handler struct {
 
 	bots       map[string]*botState
 	refreshAt  time.Time
+	sweepAt    time.Time
 	nextSlot   time.Time // the request bound's next free slot
 	pausedTill time.Time // a 429's pause
 	stretched  bool      // the stretched period was logged
@@ -223,6 +229,10 @@ func (h *Handler) Step(ctx context.Context) {
 		h.refresh(ctx)
 		h.refreshAt = now.Add(RefreshEvery)
 	}
+	if !now.Before(h.sweepAt) {
+		h.sweepFiles(ctx, now)
+		h.sweepAt = now.Add(SweepEvery)
+	}
 	b := h.due()
 	if b == nil {
 		h.sleep(ctx, h.refreshAt.Sub(now))
@@ -235,6 +245,17 @@ func (h *Handler) Step(ctx context.Context) {
 	due := b.next
 	h.poll(ctx, b)
 	h.schedule(b, due)
+}
+
+// sweepFiles deletes the file marks older than store.DMFileKeep (RT-6.67 step 10).
+func (h *Handler) sweepFiles(ctx context.Context, now time.Time) {
+	n, err := h.State.SweepDMFiles(ctx, now.Add(-store.DMFileKeep))
+	if err != nil {
+		h.Log.Warn("persondm: the old file marks were not swept; tried again in an hour", "error", err)
+	}
+	if n > 0 {
+		h.Log.Info("persondm: old file marks swept", "marks", n)
+	}
 }
 
 // due is the polled bot whose next poll is earliest; nil without one.
