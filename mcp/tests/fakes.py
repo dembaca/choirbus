@@ -22,7 +22,7 @@ import time
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
-from choirbus import attest, owners, profile
+from choirbus import attest, owners, profile, session_file
 from choirbus.mmjson import post_of, reaction_of, read_links, with_links
 from choirbus.events import ChatEvent, MembershipEvent, PostEvent, ReactionEvent
 from choirbus.foreign_answers import ForeignAnswer
@@ -854,3 +854,16 @@ def decide(native: str | None, description: str | None, user_id: str = "",
     if not claimed and profile.by_registrar(description):
         return ""  # the registrar's account owns it
     return native
+
+
+def older_host_seen(uid: str, key: str) -> None:
+    """The asks file's line `SEEN=<key>` as a host before 0.133.0 wrote it (`asks.mark_seen`, gone
+    since; this host writes its SEEN keys with the person's last word, `asks.handed`), added to the
+    file as it stands: `asks.was_seen` reads it at once, and the next write of the file
+    (`asks._write`) keeps it while its ask is open and drops it otherwise (RT-6.11 step 3)."""
+    path = session_file.state_dir() / f"asks-{session_file.state_key(uid)}.env"
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        text = ""
+    path.write_text(f"{text}SEEN={key}\n")
