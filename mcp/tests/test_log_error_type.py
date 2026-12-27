@@ -45,10 +45,22 @@ async def _handed(h: Heard) -> None:
     await h.w.inbox.ack([_event()])
 
 
+async def _reaction_channel(h: Heard) -> None:
+    h.w.inbox.client.post_channel_id = _broken  # type: ignore[method-assign]
+    await h.w.inbox._channel_of("p" * 26)
+
+
+async def _reactions_back(h: Heard) -> None:
+    h.w.inbox.client.reactions = _broken  # type: ignore[method-assign]
+    await h.w.inbox._backfill()
+
+
 INBOX: dict[str, tuple[list[tuple[Any, str]], Callable[[Heard], Any]]] = {
     "websocket reader stopped": ([], _reader),
     "the connect and its backfill failed": ([], _connect),
     "could not look for missed messages": ([(unread, "after")], lambda h: h.w.inbox._backfill()),
+    "could not read reactions to ask": ([], _reactions_back),
+    "the channel of a reaction's post": ([], _reaction_channel),
     "wake gate open for reaction": ([(lease, "coordinates_in")], lambda h: h.w.inbox._gate_reaction(_event("reaction"))),
     "wake gate open for post": ([(gate, "active"), (gate, "author_classes"), (lease, "coordinates_in")],
                                 lambda h: h.w.inbox._gate(_event(), "O")),
