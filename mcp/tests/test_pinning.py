@@ -24,7 +24,8 @@ RP, ORIGIN = "console.example.org", "https://console.example.org"
 NOW = 1_800_000_000
 DAY = 86400
 CODE = "ABCDEFGHIJKLMNOP"  # the owner-key's code, 16 characters
-OWNER, ANN, BOB = "hu:owner", "hu:ann", "hu:bob"
+OWNER = "hu.owner"  # in the form a carrier's subject can name (natsbus.owner_token)
+ANN, BOB = "hu:ann", "hu:bob"
 
 
 @dataclass

@@ -1801,7 +1801,7 @@ async def test_a_renewal_that_keeps_its_place_goes_out_only_to_a_fleet_that_read
 
 
 async def test_an_older_agent_whose_presence_lapsed_still_holds_the_renewal_back(w: World) -> None:
-    """RT-6.38 step 1: the check reads every claim and membership the stream still keeps (24 h),
+    """RT-6.38 step 1: the check reads every claim the stream still keeps (24 h),
     not only the fresh presences: an agent on 0.130.0 that hung for a minute reads a renewal as
     a plain claim when it is back, and would hold the crown in its own view."""
     await _two(w, me_first=True)
@@ -1826,6 +1826,7 @@ async def test_who_holds_the_renewal_back_is_named_in_the_log_and_in_bus_info(
     w.fake.cards[NAME_ME] = w.fake.cards[NAME_A] = natsbus.PresenceCard(release="v0.131.0 plugin")
     assert lease.renewal_held() == {}
     w.fake.members.add((HOME, NAME_B))
+    w.fake.claims[HOME][NAME_B] = (7, w.fake.server_now)
     w.fake.cards[NAME_A] = natsbus.PresenceCard(release="v0.130.0 plugin")
     w.fake.cards[NAME_B] = natsbus.PresenceCard()  # a card without a version
     held = {"renewal_held_by": [{"agent": a, "version": v} for a, v in sorted(
