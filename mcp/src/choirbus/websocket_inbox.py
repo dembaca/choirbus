@@ -12,7 +12,7 @@ import contextlib
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Iterator
 from dataclasses import InitVar, dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
@@ -114,7 +114,7 @@ ADDRESSED = ("mention", "dm")
 # A call joins a connect under way for at least this long (RT-6.2 step 1): a one-second check on a
 # reconnect gets through a short backfill instead of always answering "catching up".
 CONNECT_JOIN_MIN_SEC = 5.0
-TRIES, TRY_AGAIN_SEC = 5, 0.5  # a withdrawal whose hand-over fails (RT-6.65 step 4), as natsbus.BACKLOG_STUCK_AFTER and _TICK_SEC
+TRIES, TRY_AGAIN_SEC = 5, 0.5  # an answer or a withdrawal whose hand-over fails (RT-6.65 step 4), as natsbus.BACKLOG_STUCK_AFTER and _TICK_SEC
 
 # An older ask's question, `🙋 @<human> — **<need>**`, as client.ask_title
 # reads it from a post without props (RT-6.11 step 1).
@@ -562,7 +562,7 @@ class WebSocketInbox:
                 log.warning("could not read reactions to ask %s: %s", pid, exc)
                 continue
             for reaction in found:
-                await self._queue_reaction(reaction, "")
+                await self._on_reaction(ReactionEvent(reaction, ""))
 
     async def _queues(self, post: Post, channel_type: str) -> bool:
         """Whether the backfill would queue `post` (`_backfill_one`): it classifies, was not seen before, and is
@@ -853,52 +853,86 @@ class WebSocketInbox:
                     and post.create_at > time.time() * 1000 - unread.DAY_MS)
 
     async def _on_reaction(self, event: ReactionEvent) -> None:
-        if event.withdrawn:
-            await self._try_withdrawal(event)
-            return
-        await self._queue_reaction(event.reaction, event.channel_id, replayed=event.replayed, via=event.via,
-                                   answer_seq=event.answer_seq, signed=event.signed, expired=event.expired,
-                                   mark=event.mark)
+        """A person's reaction, or its withdrawal, whose hand-over fails is tried again, and what comes later waits;
+        after TRIES in a row it is given up and its ask lapses (RT-6.11), since an answer the agent holds may have
+        ended with it. A remark ends none: one that fails is dropped."""
+        r, error = event.reaction, ""
+        answer = asks.is_answer(r.emoji_name)
+        for n in range(TRIES if answer else 1):
+            if n:
+                await asyncio.sleep(TRY_AGAIN_SEC)
+            try:
+                return await (self._on_withdrawal(event) if event.withdrawn else self._queue_reaction(event))
+            except Exception as exc:  # noqa: BLE001 — the type only: a message may carry a post's text
+                error = type(exc).__name__
+        if answer:
+            log.warning("%s was not handed on, tried %d times (%s): its ask lapses",
+                        "a withdrawal" if event.withdrawn else "an answer", TRIES, error)
+            self._lapse(r.post_id, event.mark)
+        else:
+            log.info("a remark was not handed on (%s): dropped", error)
 
-    async def _queue_reaction(self, reaction: Reaction, channel_id: str, *, replayed: bool = False,
-                              via: str = "", answer_seq: int = 0, signed: bool = False, expired: bool = False,
-                              mark: Any = None) -> None:
+    def _lapse(self, ask: str, mark: Any) -> None:
+        """The ask `ask` lapses and the agent is told; where that cannot be written, `mark` holds the durable position."""
+        if not asks.lapse(self._bot_user_id, ask, time.time()) and mark is not None:
+            mark.held = True  # the next process reads the event again
+        try:
+            asklapse.tell(self._bot_user_id)
+        except Exception as exc:  # noqa: BLE001 — told at the next heartbeat (asklapse.tick)
+            log.info("the agent was not told of a lapsed ask yet: %s", type(exc).__name__)
+
+    async def _queue_reaction(self, event: ReactionEvent) -> None:
         """Queue a reaction to one of this bot's open asks (RT-6.11). `expired` (RT-6.56 step 5a): a console
         answer whose signed approval ran out before it was read, a notice that goes the same way and approves nothing.
+        Raises while the asks file cannot be read: that is not "no open ask".
 
         Mattermost raises no unread counter for a reaction, and nothing but an
         ask makes one meaningful: a 👍 on any other post stays a remark.
         """
-        pid, user, emoji = reaction.post_id, reaction.user_id, reaction.emoji_name
-        if not pid or not emoji or user == self._bot_user_id:
+        r = event.reaction
+        if not r.post_id or not r.emoji_name or r.user_id == self._bot_user_id:
             return
-        backlog.judging(mark)
-        again = backlog.Retry(lambda: self._queue_reaction(  # RT-6.65: its pin waits with it
-            reaction, channel_id, replayed=replayed, via=via, answer_seq=answer_seq, signed=signed, expired=expired,
-            mark=mark), mark)
-        if not await self._foreign.for_model(pid, user, emoji, again):
+        backlog.judging(event.mark)
+        asks.must_read(self._bot_user_id)
+        again = backlog.Retry(lambda: self._on_reaction(event), event.mark)  # RT-6.65: its pin waits with it
+        if not await self._foreign.for_model(r.post_id, r.user_id, r.emoji_name, again):
             return  # not an open ask of the agent's; RT-6.63 step 7: the server's own ask takes its answers
-        key = asks.seen_key(pid, user, emoji)
-        if via and answer_seq:
+        key = asks.seen_key(r.post_id, r.user_id, r.emoji_name)
+        if event.via and event.answer_seq:
             # a console answer is one message of its own (RT-6.11 step 8): keyed by its stream
             # sequence, so the same person's change back to an earlier answer is told
-            key = f"{key}@{answer_seq}"
-        if not self._reaction_news(reaction, key, via, signed, expired):
-            return
-        self._seen_ids.add(key)  # before the await: a second copy in the meantime is no second ask
-        if not channel_id:
-            # #429 point 4: a reaction_added that names no channel (Mattermost leaves it out
-            # for some, and so can a bridge event) takes the post's own, so its event says
-            # where it is; a post no read knows stays without one, as before.
-            try:
-                channel_id = await self.client.post_channel_id(pid)
-            except Exception as exc:  # noqa: BLE001 — unknown: the post stays without one
-                log.info("the channel of a reaction's post %s was not read: %s", pid, exc)
-        post = _reaction_post(reaction, key, channel_id, f":{emoji}:")
-        # via: an answer from the operator console (RT-6.11 step 8), the same reaction otherwise
-        raw = {"emoji": emoji, "ask": pid} | ({"via": via} if via else {}) | _answer_marks(signed, expired)
-        event = ClassifiedEvent(kind="reaction", post=post, raw=raw, replayed=replayed, mark=mark)
-        await self._put_reaction(event)
+            key = f"{key}@{event.answer_seq}"
+        with self._unsaid_if_failed((r.post_id, r.user_id), key):
+            if not self._reaction_news(r, key, event.via, event.signed, event.expired):
+                return
+            self._seen_ids.add(key)  # before the await: a second copy in the meantime is no second ask
+            post = _reaction_post(r, key, event.channel_id or await self._channel_of(r.post_id), f":{r.emoji_name}:")
+            # via: an answer from the operator console (RT-6.11 step 8), the same reaction otherwise
+            raw = ({"emoji": r.emoji_name, "ask": r.post_id} | ({"via": event.via} if event.via else {})
+                   | _answer_marks(event.signed, event.expired))
+            await self._put_reaction(ClassifiedEvent(kind="reaction", post=post, raw=raw, replayed=event.replayed,
+                                                     mark=event.mark))
+
+    async def _channel_of(self, pid: str) -> str:
+        """#429 point 4: a reaction_added that names no channel (Mattermost leaves it out for some, and so can a
+        bridge event) takes the post's own, so its event says where it is; a post no read knows stays without one."""
+        try:
+            return await self.client.post_channel_id(pid)
+        except Exception as exc:  # noqa: BLE001 — unknown: the post stays without one
+            log.info("the channel of a reaction's post %s was not read: %s", pid, exc)
+            return ""
+
+    @contextlib.contextmanager
+    def _unsaid_if_failed(self, who: tuple[str, str], key: str = "") -> Iterator[None]:
+        """A try that fails here leaves neither the last word of `who` (ask, person) nor `key`: the next is no repeat."""
+        said, seen = self._words.get(who), key in self._seen_ids
+        try:
+            yield
+        except Exception:
+            self._say(who, said)
+            if not seen:
+                self._seen_ids.discard(key)
+            raise
 
     async def _put_reaction(self, event: ClassifiedEvent) -> None:
         """Gate a reaction or its withdrawal (RT-6.16) and queue it, but for one taken back meanwhile."""
@@ -907,30 +941,14 @@ class WebSocketInbox:
             return  # its pin goes with the step (backlog.let_go)
         backlog.queued(event.mark)  # RT-6.65: until it is handed over
         await self._queue.put(event)
-        self._queued()
+        try:
+            self._queued()
+        except Exception as exc:  # noqa: BLE001 — it is queued: no failed hand-over, or it would come twice
+            log.info("a queued reaction was not announced: %s", type(exc).__name__)
 
     def _is_back(self, key: str, at: int) -> bool:
         """Whether the reaction `key` given at `at` was taken back since (RT-6.11 step 3)."""
         return at <= self._taken_back.get(key, -1)  # one without a time (0) has no order: told by its key
-
-    async def _try_withdrawal(self, event: ReactionEvent) -> None:
-        """A withdrawal whose hand-over fails is tried again, and what comes later waits; after TRIES in a row it is
-        given up and its ask lapses (RT-6.11), since the answer it may end holds no more for sure."""
-        error = ""
-        for n in range(TRIES):
-            if n:
-                await asyncio.sleep(TRY_AGAIN_SEC)
-            try:
-                return await self._on_withdrawal(event)
-            except Exception as exc:  # noqa: BLE001 — the type only: a message may carry a post's text
-                error = type(exc).__name__
-        log.warning("a withdrawal was not handed on, tried %d times (%s): its ask lapses", TRIES, error)
-        if not asks.lapse(self._bot_user_id, event.reaction.post_id, time.time()) and event.mark is not None:
-            event.mark.held = True  # not written: the durable position stays before it, the next process reads it again
-        try:
-            asklapse.tell(self._bot_user_id)
-        except Exception as exc:  # noqa: BLE001 — told at the next heartbeat (asklapse.tick)
-            log.info("the agent was not told of a lapsed ask yet: %s", type(exc).__name__)
 
     async def _on_withdrawal(self, event: ReactionEvent) -> None:
         """RT-6.11 step 3 (#1660): a person took back their answer to an open ask of the agent. Told when it
@@ -951,16 +969,12 @@ class WebSocketInbox:
         if takenback.stands(last, word, others, event.unheard) or self._drop_unheard(r, word):
             return
         who = (r.post_id, r.user_id)
-        said = self._words.get(who)
-        self._say(who, asks.after(last, asks.Word(asks.WITHDRAWN, word.at)))
         post = _reaction_post(r, f"{key}!{word.at}", event.channel_id, f"took back :{r.emoji_name}:")
-        try:
+        with self._unsaid_if_failed(who):
+            self._say(who, asks.after(last, asks.Word(asks.WITHDRAWN, word.at)))
             await self._put_reaction(ClassifiedEvent(
                 kind="reaction", post=post, replayed=event.replayed, mark=event.mark,
                 raw={"emoji": r.emoji_name, "ask": r.post_id, "withdrawn": True}))
-        except Exception:
-            self._say(who, said)  # not told: the next try is no repeat
-            raise
 
     def _note_back(self, key: str, at: int) -> None:
         """The reaction `key` was taken back at `at` (_is_back); what was noted of asks settled since goes."""

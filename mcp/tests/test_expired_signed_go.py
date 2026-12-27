@@ -22,6 +22,7 @@ from test_signed_approval_answer import OWNER, _approval, _world
 from test_signed_go_after_crash import ANSWER_SEQ, _crashed, _deliver, _key, _next
 
 from choirbus import approvals, asks, channel, server, signedobj, trust
+from choirbus.events import ReactionEvent
 from choirbus.nats_port import REPEAT, person_id
 from choirbus.model import Reaction
 from choirbus.natsbus import AnswerEvent, ConsoleAnswer, Event, Message
@@ -752,7 +753,8 @@ async def test_a_no_that_waits_stays_the_last_word_when_the_thumb_leaves_for_its
     w2 = _next(monkeypatch, tmp_path)
     try:
         await w2.inbox.ensure_connected()
-        await w2.inbox._queue_reaction(Reaction(user_id=owner, post_id=ASK_ID, emoji_name="-1", create_at=ms - 60_000), "")
+        await w2.inbox._queue_reaction(ReactionEvent(
+            Reaction(user_id=owner, post_id=ASK_ID, emoji_name="-1", create_at=ms - 60_000), ""))
         await _reads_show(w2, ms)
         assert w2.inbox._words[(ASK_ID, owner)] == asks.Word("yes", ms, since=ms - 60_000)
         assert await _deliver(w2, card, env, at) == ""
@@ -761,8 +763,8 @@ async def test_a_no_that_waits_stays_the_last_word_when_the_thumb_leaves_for_its
                 break
             await asyncio.sleep(0.01)
         assert w2.inbox._words[(ASK_ID, owner)] == asks.Word("no", ms - 60_000)
-        await w2.inbox._queue_reaction(
-            Reaction(user_id=owner, post_id=ASK_ID, emoji_name="white_check_mark", create_at=ms - 90_000), "")
+        await w2.inbox._queue_reaction(ReactionEvent(
+            Reaction(user_id=owner, post_id=ASK_ID, emoji_name="white_check_mark", create_at=ms - 90_000), ""))
         got = await w2.items()
         assert [i["answer"] for _e, i in got if "expired" not in i] == ["no"]
         assert [i.get("expired") for _e, i in got] == [None, True]
