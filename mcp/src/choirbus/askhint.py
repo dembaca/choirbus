@@ -119,6 +119,13 @@ class HintBook:
         if self.on_change is not None:
             self.on_change()
 
+    def drop(self, ask: str) -> None:
+        """The unsigned answer to `ask` was taken back (RT-6.11 step 3): nothing is left to sign."""
+        with self._lock:
+            gone = self._by_ask.pop(ask, None)
+        if gone is not None and self.on_change is not None:
+            self.on_change()
+
     def items(self) -> list[AskHint]:
         """The hints not older than HINT_KEEP_SEC, oldest first."""
         floor = self._clock() - HINT_KEEP_SEC

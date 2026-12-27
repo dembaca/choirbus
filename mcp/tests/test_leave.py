@@ -232,7 +232,7 @@ class Bus:
     """A session whose bus comes up when the test says so: the real rejoin, _leave_bus and _arrival around it."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.port = SimpleNamespace(started=False, left=False)
+        self.port = SimpleNamespace(started=False, left=False, rejoined=lambda: None)  # RT-6.65 step 8: the join's time
         self.chat = FakeBus(FakeRegistrar())
 
         async def start() -> None:

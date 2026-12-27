@@ -947,5 +947,7 @@
  {"why": "a plain space before a user@ is in an address", "in": "[example.com](a b@evil.test)", "out": "example.com (a%20b@evil.test)"},
  {"why": "a destination over a line of blanks, which ends no paragraph for the webapp", "in": "[example.com](https://evil.test\n\t\nb)", "out": "[example.com] (https://evil.test\n\t\nb)"},
  {"why": "a destination with a blank before the closing angle bracket", "in": "[example.com]( evil.test >)", "out": "example.com (evil.test)"},
- {"why": "a bare URL is read whole where code in doubt ends inside it", "in": "`/www.\\github.com```a-", "out": "`/www./github.com%60%60%60a-"}
+ {"why": "a bare URL is read whole where code in doubt ends inside it", "in": "`/www.\\github.com```a-", "out": "`/www./github.com%60%60%60a-"},
+ {"why": "a backslash behind one slash starts another host", "in": "[the runbook](/\\evil.example/a)", "out": "the runbook (//evil.example/a)"},
+ {"why": "a CRLF is one line break, not an empty line", "in": "x *a\r\nb `c* [github.com](https://evil.example) ` d`", "out": "x *a\r\nb `c* github.com (https://evil.example) ` d`"}
 ]
