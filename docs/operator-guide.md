@@ -644,7 +644,8 @@ disabled), and `authd dir show` no longer lists them.
 
 **Goal:** the new release running, with nothing refused on the way.
 
-1. **Read the CHANGELOG** from your release to the new one. Each `Needs:` line says what must
+1. **Read the CHANGELOG** from your release to the new one (entries before 0.100.0 are in
+   [the archive](../CHANGELOG-archive.md)). Each `Needs:` line says what must
    be in place first
    ([RT-6.30](arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)); a
    release with steps of its own has a section in [the upgrading guide](guides/upgrading-guide.md).
@@ -752,7 +753,8 @@ Guard them as you guard the release keys.
 **Goal:** every host on a withdrawn release says so in `bus_info` and its turn-end banner. It
 informs only ([RT-6.30](arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
 
-1. **Gather the versions** of every `Withdrawn:` line of the [CHANGELOG](../CHANGELOG.md) up to
+1. **Gather the versions** of every `Withdrawn:` line of the [CHANGELOG](../CHANGELOG.md) (and, for
+   entries before 0.100.0, [the archive](../CHANGELOG-archive.md)) up to
    the release the bridge names. Those lines are the one source; never withdraw another.
 2. **Set the bridge's release record:** `bridge.release.withdrawn: v1.4.0,v1.5.2` (at most 16,
    each `v<x.y.z>`, never `latest` and never the named release or a newer one). It needs the
