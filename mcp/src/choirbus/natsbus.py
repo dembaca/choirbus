@@ -5956,6 +5956,8 @@ class NatsBus:
             return
         self._see(ack.time)
         gap = self._gaps.observe(key, ack.consumer_seq)
+        if self.backlog is not None:  # before a repeat or a message without a sender is dropped: it is its number 1 too
+            self.backlog.delivered(channel, ack.consumer_seq)
         sender = self._person_sender(channel, subject)
         if sender is None:
             return
