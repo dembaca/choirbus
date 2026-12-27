@@ -8,9 +8,11 @@
 #   <T>/state          the host's nonces and the agent's stderr log (read-write: the host writes it)
 #   <T>/signers        the pinned client key(s) (read-only)
 #   <REPO>             this worktree: the host's code and mcp/.venv (read-only)
+#   ~/acp-client       the client's key: never granted, so the agent cannot sign its own prompts
 #
-# Known limit: host and agent share the sandbox, so Claude Code's own tools could reach <T>/state;
-# every tool call still goes through corral's policy and the permission asks of the client.
+# Known limit: host and agent share the sandbox, so Claude Code's own tools could write <T>/state (the used
+# nonces, the stderr log); the signer list is read-only. Every tool call still goes through corral's policy and
+# the client's permission asks. A host outside the agent's sandbox is a point for ADR-034.
 providers:
   paths:
     ro:

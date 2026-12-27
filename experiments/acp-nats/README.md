@@ -103,5 +103,7 @@ answers -32601.
 `CLAUDE_CONFIG_DIR=<T>/claude-config corral run claude --project <T>/work --command <REPO>/experiments/acp-nats/corral/run-host.sh -- <host args>`.
 `corral/corral.yml.example` is the `.corral.yml` for `<T>/work`: read-only grants for the worktree, uv's Pythons,
 the adapter and the signer file, read-write for the host's state. Host, adapter and Claude Code share that sandbox;
-the `CLAUDE_CONFIG_DIR` keeps the person's own Claude configuration, plugins and hooks out. Not yet run under corral:
-`corral validate` and `--dry-run` on the host come first.
+the `CLAUDE_CONFIG_DIR` keeps the person's own Claude configuration, plugins and hooks out. The step scripts `corral/0-prepare.sh` … `5-check.sh`
+(settings in `corral/env.sh`: `ACP_T`, default `~/acp-test`; `ACP_K`, default `~/acp-client`, the client's key, which
+no grant reaches) hold the long commands. Not yet run under corral: `0-prepare.sh` ends with `corral validate` and
+`--dry-run`.
