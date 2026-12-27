@@ -1525,10 +1525,10 @@ service, not first for bot accounts the move removes; the action-bound approval 
       get one neutral notice), the account proved as for a prompt's answer. The host makes it the event `dm` with
       `task_only`: a task, never an approval, never `mandated` or `followed`. The agent answers with
       `reply_in_thread` on that post (`<req>.persondm.<agent>`, piece 15), within 24 h, by its own bot. No new NATS
-      right. **Open:** how the bridge notices a new DM, a WebSocket per bot (at once) or a read of each bot's
-      channel list every 30 s (within 30 s), is decided after the compose and lab measurement of whether an open
-      socket changes the status the bridge sets for the bot. Rejected: outgoing webhooks (none in DMs), a
-      Mattermost plugin (a component of its own). [RT-6.67](06-runtime-view.md#667-a-persons-dm-to-an-agent).
+      right. The bridge **polls** each bot's channel list (every 10 s while its agent runs, 60 s while it is away,
+      at most 5 requests a second in all). Rejected: a WebSocket per bot, since in compose (Mattermost 12.1.1) an
+      open socket set the bot's status itself and after a reconnect left it `offline` while the bridge held it
+      `online`; outgoing webhooks (none in DMs); a Mattermost plugin (a component of its own). [RT-6.67](06-runtime-view.md#667-a-persons-dm-to-an-agent).
     - **Requests to the bridge that are no channel message** (history, file parts, header, permission prompts)
       go on `<req>.<kind>.<agent>`, the sender last, under a prefix of its own (`CB_AUTH_REQ_PREFIX`,
       `CB_BRIDGE_REQ_PREFIX`, default `req`) that no stream covers (owner, 2026-11-27, ask
