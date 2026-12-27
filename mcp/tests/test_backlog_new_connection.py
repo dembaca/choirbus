@@ -13,6 +13,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -21,6 +22,7 @@ from test_leave_rejoin_live import HOME, Spec, world  # noqa: F401
 from test_lost_posts import _drop, _person
 from test_natsbus import until
 from test_renewal_drain import _renew
+from test_two_people_marks import _wired
 
 from choirbus import backlog, natsbus, server
 from choirbus.backlog import ANSWER, OTHER, POST, REACTION, UNREACTION, Backlog, Item
@@ -146,6 +148,64 @@ def test_a_choice_lapses_where_the_agent_holds_none_any_more(tmp_path: Path, hea
     assert _seqs(bus.due(LATE)) == [i.seq for i in then]
 
 
+@pytest.mark.parametrize(("handed", "then", "keeps"), [
+    ([_item(41, ONE)], [_item(42, TWO)], [42]),
+    ([_item(41, YES)], [_item(42, TWO)], [42]),
+    ([_item(41, ONE)], [_item(42, YES)], []),
+    ([_item(41, ONE)], [_item(42, NO), _item(43, TWO)], [42]),
+    ([_item(41, ONE)], [_item(42, ONE, UNREACTION), _item(43, TWO)], [42]),
+    ([_item(41, ONE), _item(42, NO)], [_item(43, TWO)], []),
+    ([_item(41, ONE), _item(42, ONE, UNREACTION)], [_item(43, TWO)], []),
+    ([_item(41, "eyes")], [_item(42, TWO)], []),
+], ids=["a choice", "a yes", "a yes after it", "a no since", "taken back since", "a no", "taken back", "a remark"])
+@pytest.mark.parametrize("whole", [True, False])
+def test_what_the_verdict_handed_on_counts_as_held(tmp_path: Path, whole: bool, handed: list[Item],
+                                                   then: list[Item], keeps: list[int]) -> None:
+    """The connection is lost while the channel's verdict is handed on; what comes then (`more`) is not sure."""
+    bus = Bus(tmp_path, cut=whole)
+    bus.login(START)
+    for i in handed:
+        bus.comes(i)
+    assert bus.due(START + (5 if whole else backlog.SETTLE_SEC)) is not None
+    bus.login(START + 100)
+    for i in then:
+        bus.comes(i, pending=1)
+    keep, _dropped = bus.b.more("home")
+    assert _seqs(keep) == keeps
+
+
+def test_what_came_while_it_was_handed_on_counts_as_held_too(bus: Bus) -> None:
+    bus.comes(_item(41, "", POST))
+    assert _seqs(bus.due(START + 5)) == [41]
+    bus.comes(_item(42, ONE))
+    assert _seqs(bus.b.more("home")[0]) == [42]
+    bus.b.lost()
+    bus.comes(_item(43, TWO), pending=1)
+    assert _seqs(bus.b.more("home")[0]) == [43]
+
+
+@pytest.mark.parametrize(("since", "keeps"), [([], [43]), ([_item(42, NO)], []), ([_item(42, ONE, UNREACTION)], [])],
+                         ids=["held", "a no since", "taken back since"])
+def test_what_the_process_before_handed_on_counts_after_the_verdict_too(tmp_path: Path, since: list[Item],
+                                                                        keeps: list[int]) -> None:
+    """The verdict hands none of it on again, and what ended it while no process ran is known."""
+    backlog.save_marks(tmp_path / "m.json", backlog.Marks({"home": 41}, START - 5, True))
+    bus = Bus(tmp_path)
+    bus.login(START)
+    for i in [_item(41, ONE), *since]:
+        bus.comes(replace(i, at=START - 10), pending=1)
+    assert _seqs(bus.due(START + backlog.SETTLE_SEC)) == []
+    bus.comes(_item(43, TWO), pending=1)
+    assert _seqs(bus.b.more("home")[0]) == keeps
+
+
+def test_an_answer_that_lapsed_with_the_verdict_is_not_held(bus: Bus) -> None:
+    bus.comes(_item(41, ONE), pending=1)
+    assert _seqs(bus.due(START + backlog.SETTLE_SEC)) == []
+    bus.comes(_item(42, TWO), pending=1)
+    assert _seqs(bus.b.more("home")[0]) == []
+
+
 def test_an_answer_is_doubtful_while_the_consumer_has_more_to_deliver(bus: Bus) -> None:
     bus.comes(_item(41), pending=1)
     assert _seqs(bus.due(START + backlog.SETTLE_SEC)) == []
@@ -168,6 +228,40 @@ def test_a_reply_from_before_the_loss_goes_on_as_read_back(bus: Bus) -> None:
     bus.login(START + 100, first=4)
     got = bus.due(LATE)
     assert got is not None and [(i.seq, i.live) for i in got] == [(41, False), (42, True), (43, True)]
+
+
+@pytest.mark.parametrize("ends", ["closed", "a login that breaks off"])
+async def test_the_backlog_waits_as_soon_as_the_connection_ends(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+                                                                ends: str) -> None:
+    """Not only from the next login on: what is held then is from before the loss."""
+    w, bus, b = _wired(monkeypatch, tmp_path / "m.json", {"home": [ASK]})
+    b.logged_in(time.time() - backlog.SETTLE_SEC - 5)
+    b.add("home", replace(_item(41), at=time.time()), 0)
+    try:
+        if ends == "closed":
+            await bus._close_old()
+        else:
+            nc = SimpleNamespace(client_ip=None, subscribe=_refused, close=_nothing, is_closed=True)
+
+            async def connected(*_a: Any) -> Any:
+                return nc
+
+            monkeypatch.setattr(natsbus, "connect_in_order", connected)
+            monkeypatch.setattr(bus, "_watch_read_loop", lambda _nc: None)
+            with pytest.raises(TimeoutError):
+                await bus._open()
+        assert b.due(time.time() + backlog.SETTLE_SEC, ready=True) == []
+        assert b._chans["home"].broke == {41}
+    finally:
+        await w.inbox.close()
+
+
+async def _refused(*_a: Any, **_kw: Any) -> None:
+    raise TimeoutError
+
+
+async def _nothing() -> None:
+    return None
 
 
 # --- a real nats-server ------------------------------------------------------------------------------

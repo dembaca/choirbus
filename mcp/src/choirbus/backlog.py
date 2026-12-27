@@ -439,10 +439,19 @@ def _doubtful(c: _Channel, i: Item, processed: int) -> bool:
     return a2a.choice_of(i.emoji) is None or not _held_before(c, i, processed)
 
 
+def _judged(c: _Channel, keep: list[Item], processed: int) -> list[Item]:
+    """What of the held items is dropped, now that `keep` goes on; the answers the agent has with it stay in `given`."""
+    seqs = {i.seq for i in keep}
+    c.given += [replace(i, done=True) for i in c.items if i.answer and (i.seq in seqs or _reaches(i, processed))]
+    dropped, c.items = _others(c.items, keep), []
+    return dropped
+
+
 def _held_before(c: _Channel, i: Item, processed: int) -> bool:
     """Whether the agent still holds an answer of that person on that ask as `i` comes: one handed on, with no no
-    and no withdrawal of it since. One before it does not count again (RT-6.11 step 3)."""
-    same = [g for g in c.items if g.answer and (g.anchor, g.target) == (i.anchor, i.target) and g.seq < i.seq]
+    and no withdrawal of it since. One before it does not count again (RT-6.11 step 3). Not by `agent_has`: that
+    knows an answer only once it reached the agent, not while it waits in the inbox, and says yes in doubt."""
+    same = [g for g in [*c.given, *c.items] if g.answer and (g.anchor, g.target) == (i.anchor, i.target) and g.seq < i.seq]
     held: Item | None = None
     for g in sorted(same, key=lambda g: g.seq):
         if _reaches(g, processed):
@@ -568,6 +577,7 @@ class _Channel:
     start: int
     asks: frozenset[int]
     items: list[Item] = field(default_factory=list)
+    given: list[Item] = field(default_factory=list)  # the answers of judged items the agent has (`_held_before`)
     seen: set[int] = field(default_factory=set)
     skip: set[int] = field(default_factory=set)  # handed over or dropped by the previous process: skipped
     handled: int = 0      # the previous process's handled position: SKEW_SEC applies only past it
@@ -766,8 +776,8 @@ class Backlog:
         if whole:
             c.off.update({i.seq: how for i in keep if (how := _how_off(i, c.asks, today))})
         self._note(ch, whole)
-        dropped = _others(c.items, keep)
-        c.items, c.judged = [], True
+        dropped = _judged(c, keep, processed)
+        c.judged = True
         self.whole = self.whole and whole
         return keep, dropped
 
@@ -784,10 +794,9 @@ class Backlog:
         """What came for a judged channel while its verdict was handed on: live goes on, the rest as a lapse."""
         c = self._chans[ch]
         self._relive(ch, c)
-        keep = self._lapsed(ch, *self._processed(ch))
-        dropped = _others(c.items, keep)
-        c.items = []
-        return keep, dropped
+        processed, today = self._processed(ch)
+        keep = self._lapsed(ch, processed, today)
+        return keep, _judged(c, keep, processed)
 
     def _from_before(self, i: Item) -> bool:
         """In a start tried again: stored before its first login, so the connection was lost since (`broke`). By the

@@ -297,7 +297,7 @@ PROVEN = {
         # RT-6.65 step 4: a person's live event waits for the session's name and keeps its place; the tags pass
         # RT-6.65 step 4: a lost connection before the verdict (`Backlog.lost`, `backlog._doubtful`), which this walk
         # reaches; no reader of a bridge record changed: the tags pass again
-        "6ec8709f89c9bccd144fe25226e3941cbf0e4e6bc20b88a7d60d357b18c07de2",
+        "b332dbac45e854ee22aacd95408799f82d235988ae195b17e9e8583313e71f79",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
