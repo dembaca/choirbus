@@ -192,12 +192,16 @@ async def test_and_while_nobody_can_tell_which_asks_are_answered(begin: Begin) -
 
 # --- what is not known is not certain -------------------------------------------------------------------
 
-async def test_without_the_record_of_this_login_nothing_is_certain(begin: Begin) -> None:  # noqa: F811
-    """An older login service writes none, and may keep the consumer with its numbers."""
+@pytest.mark.parametrize("number", [0, 1])
+async def test_without_the_record_of_this_login_nothing_is_certain(begin: Begin, caplog: pytest.LogCaptureFixture,  # noqa: F811
+                                                                   number: int) -> None:
+    """An older login service writes none, and may keep the consumer with its numbers. The log says so."""
+    caplog.set_level("INFO")
     s = await begin(["+1"])
-    s.number = 1
+    s.number = number
     await s.comes(62, "eyes", READ_BACK)
     assert await _judged(s) == [] and not asks.lapsed(ME, ASK_ID) and not s.backlog.whole
+    assert ("the asks answered there stay" in caplog.text) is (number > 0)
 
 
 @pytest.mark.parametrize("how", ["missed", "cut"])
