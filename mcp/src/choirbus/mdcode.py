@@ -111,7 +111,7 @@ _CLOSERS = {
     "*any": (1, rf"(?<![{_WS}])\*", r"(?!\*)"),
 }
 _BEFORE = {kind: re.compile(before) for kind, (_, before, _) in _CLOSERS.items()}
-_EMPTY_LINE = re.compile(r"(?:\A|[\r\n])(?=\r?\n|\r)")
+_EMPTY_LINE = re.compile(r"(?:\A|\n|\r(?!\n))(?=\r?\n|\r)")
 # what an opener of one `*` or `_` may stand before, per rule: the rule's closer kind and the
 # characters that rule refuses there
 _EM = {"*": (("*solid", '"<'), ("*any", '*"<')), "_": (("_solid", ""), ("_any", "_"))}

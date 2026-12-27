@@ -44,7 +44,7 @@ func hides(s string) bool { return dropHidden(s) != s }
 
 // backslashedRE: a backslash in the host of a web address, or in the slashes before it: a
 // browser reads it as `/`.
-var backslashedRE = regexp.MustCompile(`(?i)^(?:https?:/*|//+|)(?:[^/?#\\]+)?\\(?s:.)`)
+var backslashedRE = regexp.MustCompile(`(?i)^(?:https?:/*|/+|)(?:[^/?#\\]+)?\\(?s:.)`)
 
 var webRE = regexp.MustCompile(`(?i)^(?:https?:|[/\\]{2}|www\.)`)
 
