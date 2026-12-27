@@ -29,7 +29,7 @@ const NAME = "nats-alice-docs-4f2k"
 const row = (over: Partial<PermissionPrompt> = {}): PermissionPrompt => ({
   agent: AGENT, name: NAME, home: "demo", id: "abcde", text: "", cut: false, asked: NOW / 1000 - 60, state: "open", closed: 0,
   where: "", tool: "Bash", allow: "signed", salt: SALT, call: '{"command":"npm test"}', description: "Run the tests",
-  answerable: true, last: null, outcome: null, ...over })
+  answerable: true, doubt: false, last: null, outcome: null, ...over })
 const over = (more: Partial<PermissionPrompt> = {}): PermissionPrompt => row({ state: "closed", outcome: "allowed", tool: null, allow: null,
   salt: null, call: null, description: null, answerable: false, text: V.cases[0].text, ...more })
 

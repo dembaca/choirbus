@@ -28,6 +28,7 @@ export function openPrompts(prompts: readonly PermissionPrompt[]): PermissionPro
 
 const NO_ASKS: never[] = []
 export const CHANGED = "Changed. Answer at the terminal."
+export const DOUBT = "answered at the terminal?"
 
 const ID = /^[a-km-z]{5}$/
 const TOOL = /^[A-Za-z0-9_.:-]{1,128}$/
@@ -302,7 +303,7 @@ export function Answer({ p, keys, changed, locked, said, busy, off, answer, show
         <div className="prompts__buttons">
           <Sending busy={busy} status={sending} />
           {!busy && <>
-            <button type="button" className="prompts__allow" disabled={disabled} onKeyDown={holdKeyRepeat}
+            <button type="button" className={p.doubt ? "prompts__allow prompts__allow--back" : "prompts__allow"} disabled={disabled} onKeyDown={holdKeyRepeat}
               onClick={() => { void answer("allow") }}>Allow</button>
             <button type="button" className="prompts__deny" disabled={disabled} onKeyDown={holdKeyRepeat}
               onClick={() => { void answer("deny") }}>Deny</button>
@@ -320,6 +321,7 @@ function OpenNote({ p, buttons, changed, said }: {
   // the row's own word, unless an answer given here says something newer
   const refused = p.last === "refused" && (said === null || (said.waits === true && said.again))
   return (<>
+    {p.doubt && <p className="prompts__doubt small">{DOUBT}</p>}
     {!buttons && <p className="prompts__where small">{changed ? CHANGED : whereOf(p)}</p>}
     {refused && <p className="prompts__refused small">The host refused the last signature.</p>}
   </>)

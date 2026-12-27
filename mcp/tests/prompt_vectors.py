@@ -662,6 +662,41 @@ def _outcomes() -> list[Obj]:
     ]
 
 
+# --- the bridge's doubt message to the console (#1696) -------------------------------------------
+
+def doubt(**more: Any) -> Obj:
+    return changed({"v": 1, "kind": "doubt", "asked": NOW, "iat": NOW + 60, "exp": NOW + 60 + LIFE}, more)
+
+
+def _doubts() -> list[Obj]:
+    at = subject("doubt")
+    body = dump(doubt())
+
+    def d(why: str, message: Obj, rule: str = "ok") -> Obj:
+        return {"why": why, "rule": rule, "subject": at, "body": dump(message)}
+
+    return [
+        d("a doubt about an open prompt", doubt()),
+        *({"why": why, "rule": "subject", "subject": s, "body": body} for why, s in (
+            ("a part in place of the word", subject(1)),
+            ("the word in another case", subject("Doubt")),
+            ("a token more", f"{at}.x"),
+            ("no id", f"prompt.{TOKEN}.{AGENT}~doubt"),
+            ("an id with a letter Claude Code does not use", subject("doubt", rid="abcdl")),
+            ("the owner token of nobody", f"prompt.-.{AGENT}~{ID}~doubt"),
+        )),
+        *({"subject": at} | c for c in raw_cases(body)),
+        {"why": "asked twice", "rule": "duplicate-key", "subject": at, "body": body[:-1] + f',"asked":{NOW}}}'},
+        d("an unknown key", doubt(tool="Bash"), "keys"),
+        d("no time of asking", doubt(asked=GONE), "keys"),
+        d("v 2", doubt(v=2), "version"),
+        d("the kind of a closed message", doubt(kind="closed"), "kind"),
+        d("asked as text", doubt(asked=str(NOW)), "number"),
+        d("it ends before it starts", doubt(exp=NOW), "times"),
+        d("it lasts longer than 30 minutes", doubt(exp=NOW + 61 + LIFE), "times"),
+    ]
+
+
 ABOUT = (
     "What the host, the bridge, the console and its page say to each other about one permission prompt (ADR-022's amendment "
     "of 2026-12-23, #1380). Read by mcp/tests/test_permission_prompt_vectors.py, "
@@ -683,6 +718,11 @@ def build() -> Obj:
         "messages": {
             "about": "C2, bridge to console: one message each on <prompt>.<owner token>.<agent>~<id>~<1|2>, judged alone.",
             "cases": [*_good_messages(), *_bad_subjects(), *_bad_heads(), *_bad_bodies()]},
+        "doubts": {
+            "about": "C2, bridge to console, from a later bridge (#1696): on <prompt>.<owner token>.<agent>~<id>~doubt, "
+                     "that the open prompt of this agent, id and `asked` may already be answered at the terminal. A hint "
+                     "for the card: it opens and closes nothing, and a closed prompt wins over it.",
+            "cases": _doubts()},
         "joined": {
             "about": "C2 put together at `now` (Unix seconds): the messages in the stream's order, `stored` its time. `state` whole: "
                      "`call` and `description` as drawn, `digest` over them; withheld: the host did not hand the text over; cut: "

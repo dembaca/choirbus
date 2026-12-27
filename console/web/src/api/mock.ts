@@ -621,7 +621,7 @@ const mockDm = (id: string, tool: string, ...texts: string[]): string =>
  * the passkey (the comment with characters that are not what they look like), a file write that stays at
  * the terminal, and one closed a while ago, of which only the direct message's text is left. */
 function mockPrompts(at: number): PermissionPrompt[] {
-  const base = { agent: LIVE_ASKER, name: "nats-dion-web-app-7c2d", home: "web-app", closed: 0, last: null, outcome: null,
+  const base = { agent: LIVE_ASKER, name: "nats-dion-web-app-7c2d", home: "web-app", closed: 0, last: null, outcome: null, doubt: false,
                  where: "answer in the DM or the terminal; it may already be answered there" }
   const whole = { ...base, state: "open", cut: false, allow: "signed", answerable: true } as const
   return [

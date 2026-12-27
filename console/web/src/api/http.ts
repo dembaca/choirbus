@@ -131,7 +131,7 @@ export function promptOf(row: Partial<PermissionPrompt>): PermissionPrompt {
     ...(row as PermissionPrompt),
     tool: textOrNull(row.tool), allow: wordOf(row.allow, ["plain", "signed", "terminal"] as const),
     salt: textOrNull(row.salt), call: textOrNull(row.call), description: textOrNull(row.description),
-    answerable: row.answerable === true, last: wordOf(row.last, ["refused"] as const),
+    answerable: row.answerable === true, doubt: row.doubt === true, last: wordOf(row.last, ["refused"] as const),
     outcome: wordOf(row.outcome, PROMPT_OUTCOMES),
   }
 }
