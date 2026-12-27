@@ -34,7 +34,7 @@ from pydantic import ValidationError
 
 from . import config
 from . import (
-    __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, asklapse, askroute, asks, attach, attest, background, channel, compose, comeback, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
+    __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, asklapse, askroute, asks, attach, attest, background, backlog, channel, compose, comeback, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission, promptrelay, rebind,
@@ -364,7 +364,7 @@ async def _nats_start() -> None:
         port = compose.nats_port_of(client)
         if port is not None:
             wire_nats(port)
-            port.asks_known = asyncio.Event()  # RT-6.65 step 4: set once this start has the session's name
+            port.asks_known = backlog.AsksKnown()  # RT-6.65 step 4: set once this start has the session's name
             _nats_phase = "handshake"  # #527 row 9: bus_info says what the bus waits for
             try:
                 settled = await _settle_session()

@@ -1150,7 +1150,7 @@ class NatsPort:
         # set like card_source, read at every check of the bus. None: no record.
         self.ask_source: Callable[[], list[natsbus.OpenAsk]] | None = None
         # RT-6.65 step 4: the server's, set once ask_source can read this session's asks; None: nothing to wait for
-        self.asks_known: asyncio.Event | None = None
+        self.asks_known: backlog.AsksKnown | None = None
         # The unsigned answers this host dropped, for the hint record on
         # `<presence>.askhint.<home>.<name>` (#1265, RT-6.11 step 11); None: no record.
         self.hint_source: Callable[[], list[askhint.AskHint]] | None = None
@@ -1348,6 +1348,7 @@ class NatsPort:
                 bus.shown_source = lease.presence_shown  # plan B piece 9: None while it is off
                 bus.ask_source = self._asks
                 bus.asks_known = self.asks_known  # RT-6.65 step 4
+                bus.open_asks = self._asks_by_channel
                 bus.left_source = lambda: self.left  # RT-6.59 step 2: a leave stops this bus next (#1723)
                 bus.hint_source = self.hint_source
                 bus.waived_source = self.waived_source
@@ -4154,6 +4155,18 @@ class NatsPort:
         (lease.backlog_notes); None without one, and with no bus."""
         read = getattr(self._bus, "backlog_stuck", None)  # a stand-in of a test has none
         return read() if read is not None else None
+
+    def name_late(self) -> float:
+        """Since when what people write waits for the session's name (`backlog.AsksKnown.late`), for bus_info."""
+        return self.asks_known.late() if self.asks_known is not None and not self.left else 0.0
+
+    def _asks_by_channel(self) -> dict[str, list[int]]:
+        """`_open_ask_seqs` of the session, now that it has its name; {} where they cannot be read."""
+        try:
+            return _open_ask_seqs(identity.key_now(self), time.time())
+        except (OSError, UnicodeError) as exc:
+            log.info("nats: the open asks were not read: %s", type(exc).__name__)
+            return {}
 
     def lapsed_asks(self) -> tuple[str, ...]:
         """This session's open asks that lapsed (RT-6.11), for bus_info; never the server's own for a held foreign

@@ -3036,7 +3036,7 @@ class _LiveTry:
     error: str = ""  # the newest failure's type
     since: float = 0.0  # the first failure, epoch s
     started: float = 0.0  # the same, monotonic
-    pin: Pin | None = None  # from the first failure on: no position of the channel's passes it
+    pin: Pin | None = None  # from the first failure or a wait for the name on: no position of the channel's passes it
 
 
 def _backlog_item(d: _Delivery) -> backlog.Item | None:
@@ -3173,6 +3173,7 @@ class NatsBus:
         # at the start (#213), and this process's own hand-overs since (a reconnect)
         self._last_seq: dict[str, int] = {}
         self._lapses: list[tuple[str, BacklogItem, float, Pin | None]] = []  # the lapses the asks file does not hold yet
+        self._lanes: dict[str, asyncio.Lock] = {}  # `hu.<channel>` -> held while one of its live events is handed on
         self._live_tries: dict[str, _LiveTry] = {}  # `hu.<channel>` -> its live event not handed on yet
         # channel (or `@dm`) -> the server time of the message whose sequence is in
         # `_last_seq`, in integer milliseconds (as the read mark and a post's create_at hold
@@ -3383,6 +3384,7 @@ class NatsBus:
     backlog: Backlog | None = None  # RT-6.65: set by the port before `start`
     # RT-6.65 step 4: set once the session knows its own asks; None (no server behind the port): nothing to wait for
     asks_known: asyncio.Event | None = None
+    open_asks: Callable[[], dict[str, list[int]]] | None = None  # channel -> the sequences of its open asks, from then on
     _backlog_task: asyncio.Future[None] | None = None
     _backlog_busy = False  # a tick hands a verdict on: another one waits for it, a delivery is held meanwhile
     _backlog_kick: asyncio.Event | None = None  # a held delivery wakes `_backlog_wait` (RT-6.65 step 4)
@@ -3430,6 +3432,8 @@ class NatsBus:
         knows its own asks (`_knows_asks`), not at SETTLE_SEC either."""
         await self._knows_asks()
         b, kick = self.backlog, self._backlog_kick
+        if b is not None and self.open_asks is not None:
+            b.knows(self.open_asks())
         failed: type[Exception] | None = None
         while b is not None and not b.settled.is_set():
             if kick is None:
@@ -3477,7 +3481,7 @@ class NatsBus:
 
     async def _knows_asks(self) -> None:
         """Waits until the session has its name and can read its asks (RT-6.65 step 4). Until then nothing a person
-        sent is judged or counts as handed; a `stop` before it leaves the durable position where it is."""
+        sent is judged or counts as handed; a `stop` before it leaves the durable position before it."""
         if self.asks_known is not None:
             await self.asks_known.wait()
 
@@ -3582,8 +3586,12 @@ class NatsBus:
     async def _hand_live(self, d: _Delivery) -> None:
         """A live delivery, tried until the port took it or it is skipped, as an entry of the backlog (RT-6.65 step 4).
         It waits in the subscription's callback: nats-py runs a channel's one after the other, so what came later
-        waits, and the cursor stays before it. The connection's close cancels it, and the next one brings it again."""
+        waits, and the cursor stays before it. The connection's close cancels it, and the next one brings it again.
+        One that comes before the session has its name waits here for it first, kept as one that failed is."""
         t = self._live_try(d)
+        if self.asks_known is not None and not self.asks_known.is_set():
+            self._live_pin(t)
+            await self._knows_asks()
         while True:
             try:
                 with handover.trying():
@@ -3604,6 +3612,13 @@ class NatsBus:
         self._live_tries[d.key] = t = _LiveTry(d, self._late(d.ack.time))
         return t
 
+    def _live_pin(self, t: _LiveTry) -> None:
+        """No durable position passes the event from now on, and a channel without one gets the one before it."""
+        ch, seq = t.d.channel, t.d.ack.stream_seq
+        if self.backlog is not None and t.pin is None:
+            self.backlog.begin(ch, seq - 1, t.d.at / 1000)
+            t.pin = self.backlog.pin(ch, seq)
+
     def _live_over(self, key: str) -> None:
         if (t := self._live_tries.pop(key, None)) is not None and t.pin is not None:
             t.pin.settle()
@@ -3615,7 +3630,7 @@ class NatsBus:
             log.warning("nats bus: person callback failed: %s", error)
         if t.times == 0:
             t.since, t.started = time.time(), time.monotonic()
-            t.pin = self.backlog.pin(ch, t.d.ack.stream_seq) if self.backlog is not None else None
+            self._live_pin(t)
         t.times, t.error = t.times + 1, error
         if not self._tried_enough(ch, _backlog_item(t.d), t.times, t.started):
             return False
@@ -5890,24 +5905,29 @@ class NatsBus:
             if self.on_person_gap is not None:
                 self.on_person_gap(channel)
         at = int(ack.time * 1000)  # ms, as `_last_time` holds server time
-        if ack.stream_seq <= self._last_seq.get(key, 0):
-            # A BUS stream made anew restarts its sequences: the consumer's first delivery (1)
-            # with a NEWER time is not a repeat then. A person's key (`hu.<channel>`) goes into
-            # the hello as HU_SINCE + channel only within this process (#1363); the host keeps no
-            # read mark for it, so a new session starts their consumer with new messages
-            # (RT-6.42 step 9). A repeat of a replay that also reached another connection of
-            # this process is dropped here, by stream sequence.
-            if ack.consumer_seq == 1 and at > self._last_time.get(key, 0):
-                self._forget_cursor(key)
-            else:
-                return  # a repeat
+        if self._person_repeat(key, ack, at):
+            return
         d = _Delivery(channel, key, anchor, ack, data, answer)
         if self._backlog_holds(d):
             if self._backlog_kick is not None:  # RT-6.65 step 4: handed on by `_backlog_wait`, never in this
                 self._backlog_kick.set()  # callback, which nats-py cancels at the connection's close
             return
-        await self._knows_asks()  # a live event too; the channel's next ones wait behind it, in order
-        await self._hand_live(d)
+        async with self._lanes.setdefault(key, asyncio.Lock()):
+            if not self._person_repeat(key, ack, at):  # another connection of this process may have brought it too
+                await self._hand_live(d)
+
+    def _person_repeat(self, key: str, ack: Any, at: int) -> bool:
+        """Whether the delivery was handed on already. A BUS stream made anew restarts its sequences: the consumer's
+        first delivery (1) with a NEWER time is not a repeat then. A person's key (`hu.<channel>`) goes into the hello
+        as HU_SINCE + channel only within this process (#1363); the host keeps no read mark for it, so a new session
+        starts their consumer with new messages (RT-6.42 step 9). A repeat of a replay that also reached another
+        connection of this process is found here, by stream sequence."""
+        if ack.stream_seq > self._last_seq.get(key, 0):
+            return False
+        if ack.consumer_seq != 1 or at <= self._last_time.get(key, 0):
+            return True
+        self._forget_cursor(key)
+        return False
 
     async def _hand_person(self, d: _Delivery, *, replayed: bool, off: str = "",
                            unheard: tuple[float, float] = (0.0, 0.0)) -> None:
