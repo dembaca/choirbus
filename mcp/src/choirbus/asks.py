@@ -640,6 +640,20 @@ def in_thread(uid: str, root: str) -> list[str]:
     return [pid for pid in asks if pid in whom and root in (pid, *whom[pid].split(" ")[1:])]
 
 
+def open_on(uid: str, post_id: str, now: float) -> bool:
+    """Whether an ask that is open and under 24 h (APPROVAL_SEC) at `now` is the post `post_id` or in its thread; so
+    it is said, too, where the file cannot be read."""
+    try:
+        _path(uid).read_text()
+    except FileNotFoundError:
+        return False
+    except (OSError, UnicodeError):
+        return True
+    asks, _, whom = _read_all(uid)
+    return any(now - at < APPROVAL_SEC and post_id in (pid, *whom.get(pid, "").split(" ")[1:])
+               for pid, at in asks.items())
+
+
 def wants_signature(uid: str, post_id: str, *, thread: bool = False) -> bool:
     """Whether an unsigned yes to that open ask approves nothing: the host pins keys now, or it did when
     the ask went out (sent_pinned)."""

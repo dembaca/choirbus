@@ -1,5 +1,5 @@
-"""RT-6.65 step 4 (#1749): an entry of the people's backlog that cannot be handed on, time after time, holds everything
-behind it, since nothing is ever skipped. After 5 failures in a row `bus_info` says so: the channel, the newest
+"""RT-6.65 step 4 (#1749): an entry of the people's backlog that fails before the port gets it, time after time, holds
+everything behind it: it is never skipped. After 5 failures in a row `bus_info` says so: the channel, the newest
 error's type and since when, never the post's text, its author or the error's message; once it is handed on, the
 line is gone. The session is `test_person_mention_while_off`'s: a person wrote while it was off, and now it is back."""
 
@@ -66,6 +66,7 @@ async def stuck(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> AsyncIterato
     path = tmp_path / "people.json"
     await away(monkeypatch, path, "bye")
     p = await back(monkeypatch, path)
+    p.bus.bears_on_ask = p.port._bears_on_ask
     p.fake.backlog_stuck = lambda: p.bus.backlog_stuck()  # the port's bus is a stand-in, the backlog's the real one
     lease.use_nats("home", p.port)
     monkeypatch.setattr(natsbus, "BACKLOG_TICK_SEC", 0.001)

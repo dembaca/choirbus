@@ -40,6 +40,7 @@ from . import config
 from .model import ChannelUser, Mark, Post, Refused, RosterEntry, StatusMark
 
 if TYPE_CHECKING:
+    from .backlog import Stuck
     from .port import ChatPort
 
 log = logging.getLogger(__name__)
@@ -704,25 +705,37 @@ def closed_home_note() -> str:
             "(RT-6.50 step 8)")
 
 
-def backlog_note() -> str:
-    """bus_info's note while the same post or answer of people cannot be handed on, time after time (RT-6.65
-    step 4, #1749), else ''. Never its text, its author or the error's message."""
-    read = getattr(_nats_source, "backlog_stuck", None)  # a stand-in of a test has none
-    stuck = read() if read is not None else None
-    if stuck is None:
-        return ""
-    channel, error, since = stuck
-    where = f" in ~{channel}" if channel else ""
+def backlog_notes() -> list[str]:
+    """bus_info's notes on the people's backlog (RT-6.65 step 4, #1749): that the same post or answer cannot be
+    handed on, time after time, and what was skipped, one per channel. Never a text, an author or an error's
+    message."""
+    stuck = _of_source("backlog_stuck", None)
+    out = [f"{s.number} of the posts and answers people wrote in ~{s.channel} while this session was off, or since, "
+           f"could not be handed on since {_rfc3339(int(s.since))} ({s.error}) and were skipped, none of them on an "
+           "open ask of yours; tell your human, who can read them in the chat (RT-6.65)"
+           for s in _of_source("backlog_skipped", ())]
+    return ([_stuck_note(stuck)] if stuck is not None else []) + out
+
+
+def _of_source(name: str, none: Any) -> Any:
+    """What the NATS side says to `name`; `none` without one, and for a stand-in of a test that has none."""
+    read = getattr(_nats_source, name, None)
+    return read() if read is not None else none
+
+
+def _stuck_note(stuck: Stuck) -> str:
+    where = f" in ~{stuck.channel}" if stuck.channel else ""
+    then = ("it is on an open ask of yours and may change the answer, so do not act on an answer to an ask there now; "
+            if stuck.on_ask else "") + "it is tried again by itself; tell your human"
     return (f"what people wrote{where} while this session was off, and since, waits: handing it on has failed every "
-            f"time since {_rfc3339(int(since))} ({error}); nothing is lost or skipped, it is tried again by itself; "
-            "tell your human (RT-6.65)")
+            f"time since {_rfc3339(int(stuck.since))} ({stuck.error}); nothing of it is lost; {then} (RT-6.65)")
 
 
 def nats_notes() -> list[str]:
     """What bus_info says about the crown over NATS (RT-6.38 steps 7 and 8): the home that
     has no NATS side, a link tag that fits more than one fresh name; the channels whose
     people are not heard (plan B piece 11, RT-6.42 step 12); and people's posts that wait
-    because one of them cannot be handed on (RT-6.65 step 4)."""
+    because one of them cannot be handed on, or that were skipped (RT-6.65 step 4)."""
     out: list[str] = []
     if refused := session_file.latch_refused():
         out.append(f"the kept state stays keyed by the bot id, not by the NATS name: {refused} "
@@ -748,7 +761,7 @@ def nats_notes() -> list[str]:
             out.append(f"plan B piece 10 is on in ~{_nats_home}, but no fresh signal of the bridge says it relays "
                        "tool permission prompts there (the bridge is down, older, or its switch is not read yet): "
                        "your permission prompts stay in your terminal, none goes to Mattermost (RT-6.13)")
-    out.extend(note for note in (closed_home_note(), missing_home_note(), backlog_note()) if note)
+    out.extend(note for note in (closed_home_note(), missing_home_note(), *backlog_notes()) if note)
     return out
 
 

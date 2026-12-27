@@ -53,8 +53,8 @@ from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 from nats.errors import Error as NatsError
 
-from . import a2a, askhint, askstate, backlog, foreignmark, ids, outage, refusals, secret_scan
-from .backlog import Backlog, Item as BacklogItem
+from . import a2a, askhint, askstate, backlog, foreignmark, handover, ids, outage, refusals, secret_scan
+from .backlog import Backlog, Item as BacklogItem, Skipped, Stuck
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -140,7 +140,9 @@ RENEW_CHECK_SEC = 2.0
 # `replayed`, as the bridge's replay of the outage marked it; a short drop marks nothing
 PEOPLE_LATE_SEC = 60.0
 BACKLOG_TICK_SEC = 0.5  # how often the backlog's verdict is tried while it waits (RT-6.65 step 3)
-BACKLOG_STUCK_AFTER = 5  # failed ticks in a row at the same front entry until bus_info says so (RT-6.65 step 4)
+# RT-6.65 step 4: failed ticks in a row at the same front entry until bus_info says so, and tries of an entry whose
+# callback fails until it is skipped
+BACKLOG_STUCK_AFTER = 5
 # While the own home is not granted (HOME_MISSING), a session renews sooner for a while, to see that
 # the person was let in (RT-6.10 step 8): spread, so sessions started together do not log in together.
 HOME_LOOK_SEC = 120.0
@@ -3360,6 +3362,11 @@ class NatsBus:
     # the next bus or process reads it again
     _backlog_left: list[tuple[str, list[BacklogItem], list[BacklogItem]]] | None = None
     _backlog_fails: _BacklogFails | None = None  # None: the last tick succeeded, or none ran yet
+    _backlog_tries: tuple[tuple[str, int], int] = (("", 0), 0)  # the entry whose callback failed last, how often in a row
+    _backlog_on_ask: tuple[str, int] | None = None  # that entry once its tries are used up, where it bears on an ask
+    _backlog_skips: tuple[Skipped, ...] = ()  # one per channel, for as long as this bus lives
+    # RT-6.65 step 4: whether an entry bears on an open ask of the session's now, asked of the port at each such try
+    bears_on_ask: Callable[[str, BacklogItem], bool] | None = None
 
     def _backlog_cuts(self) -> str:
         """The hello's `cuts`: a new id for each login, a reconnect's too, while the backlog waits for its
@@ -3422,14 +3429,17 @@ class NatsBus:
             was = _BacklogFails(front, error, time.time(), 0)
         self._backlog_fails = was._replace(error=error, times=was.times + 1)
 
-    def backlog_stuck(self) -> tuple[str, str, float] | None:
-        """For bus_info (RT-6.65 step 4, #1749): the channel ("" where no entry was reached), the error's type and
-        the time of the first failure, once the same front entry failed BACKLOG_STUCK_AFTER times in a row; None
-        before that and as soon as the entry is handed on, also while the tick that did it still runs."""
+    def backlog_stuck(self) -> Stuck | None:
+        """For bus_info (RT-6.65 step 4, #1749), once the same front entry failed BACKLOG_STUCK_AFTER times in a
+        row; None before that and as soon as the entry is handed on, also while the tick that did it still runs."""
         fails = self._backlog_fails
         if fails is None or fails.times < BACKLOG_STUCK_AFTER or fails.front != self._backlog_front():
             return None
-        return fails.front[0], fails.error, fails.since
+        return Stuck(fails.front[0], fails.error, fails.since, self._backlog_on_ask == fails.front)
+
+    def backlog_skipped(self) -> tuple[Skipped, ...]:
+        """For bus_info (RT-6.65 step 4): what this bus skipped, per channel."""
+        return self._backlog_skips
 
     async def _backlog_tick(self) -> None:
         """Hands on what the evaluation keeps of each channel now due, and moves the cursor past the rest
@@ -3459,23 +3469,53 @@ class NatsBus:
         b = self.backlog
         while b is not None:
             ch, keep, dropped = left[0]
-            await self._backlog_in_order(keep, dropped)
+            await self._backlog_in_order(ch, keep, dropped)
             left[0] = (ch, *b.more(ch))
             if not (left[0][1] or left[0][2]):
                 b.close(ch)
                 return
 
-    async def _backlog_in_order(self, keep: list[BacklogItem], dropped: list[BacklogItem]) -> None:
+    async def _backlog_in_order(self, ch: str, keep: list[BacklogItem], dropped: list[BacklogItem]) -> None:
         """Hands on `keep` and drops `dropped` in stream order, each taken out of its list once it is done."""
         kept = {id(i) for i in keep}
         off = await self._backlog_off(keep)
         for i in sorted([*keep, *dropped], key=lambda i: i.seq):
             if id(i) in kept:
-                await self._hand_person(i.payload, replayed=not i.live, off=off.get(i.seq, ""), unheard=i.unheard)
+                try:
+                    with handover.trying():
+                        await self._hand_person(i.payload, replayed=not i.live, off=off.get(i.seq, ""), unheard=i.unheard)
+                except handover.Failed as exc:
+                    self._backlog_skip(ch, i, exc.error)
                 keep.remove(i)
             else:
                 self._handed(i.payload.key, i.payload.ack.stream_seq, i.payload.at)
                 dropped.remove(i)
+
+    def _backlog_skip(self, ch: str, i: BacklogItem, error: Exception) -> None:
+        """The callback failed at `i`: raises its `error`, so the next tick tries `i` again, until it failed
+        BACKLOG_STUCK_AFTER times in a row. Then `i` is skipped and the cursor passes it, but for one that bears on
+        an open ask: it may end or change an answer, so it stays in front as long as the ask is open and under 24 h
+        (`bears_on_ask`, asked anew at each try; RT-6.65 step 4)."""
+        front, was = (ch, i.seq), self._backlog_tries
+        times = was[1] + 1 if was[0] == front else 1
+        self._backlog_tries = (front, times)
+        if times < BACKLOG_STUCK_AFTER:
+            raise error
+        if self.bears_on_ask is None or self.bears_on_ask(ch, i):
+            self._backlog_on_ask = front
+            raise error
+        self._handed(i.payload.key, i.payload.ack.stream_seq, i.payload.at)
+        self._backlog_skipped_one(ch, type(error).__name__)
+        log.warning("backlog: an entry of ~%s is skipped, its hand-over failed %d times (%s)", ch, times,
+                    type(error).__name__)
+
+    def _backlog_skipped_one(self, ch: str, error: str) -> None:
+        """Counts the skipped entry for bus_info."""
+        fails = self._backlog_fails
+        since = fails.since if fails is not None and fails.front == self._backlog_front() else time.time()
+        was = next((s for s in self._backlog_skips if s.channel == ch), Skipped(ch, 0, error, since))
+        now = was._replace(number=was.number + 1, error=error)
+        self._backlog_skips = (*(s for s in self._backlog_skips if s.channel != ch), now)
 
     # RT-6.65 step 8 (#1645): the port judges the posts from while no process ran before any is handed on
     on_people_off: Callable[[list[PersonEvent]], Awaitable[None]] | None = None
@@ -5730,6 +5770,7 @@ class NatsBus:
             if inspect.isawaitable(res):
                 await res
         except Exception as exc:
+            handover.failed(exc)  # one of the backlog: tried again (RT-6.65 step 4)
             log.warning("nats bus: person callback failed: %s", type(exc).__name__)
             return  # not handed: a repeat is handed again
         self._handed(d.key, d.ack.stream_seq, d.at)
@@ -5781,6 +5822,7 @@ class NatsBus:
                 if inspect.isawaitable(res):
                     await res
             except Exception as exc:
+                handover.failed(exc)  # one of the backlog: tried again (RT-6.65 step 4)
                 log.warning("nats bus: console answer callback failed: %s", type(exc).__name__)
                 return  # not handed: a repeat is handed again
         self._handed(key, ack.stream_seq, at)
