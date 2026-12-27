@@ -7001,12 +7001,27 @@ class NatsPort:
         if persondm.too_late(self._dms.last(dm.anchor), now):
             raise NatsPortRefusal("that person's last direct message to you is more than 24 h old, so no reply goes "
                                   "into their DM (RT-6.67): nothing sent; write to them with ask_human")
+        await self._dm_answerable(root_id, me)
         text = for_people(message)
         result = await self._ask_person_dm(bus, persondm.payload(dm, text), persondm.RETRY_MORE)
         raw: dict[str, Any] = {"id": persondm.sent_id(result), "channel_id": "", "root_id": root_id,
                                "user_id": me, "create_at": now, "message": text, "props": {}}
         return Post(id=raw["id"], channel_id="", root_id=root_id, user_id=me, create_at=now, message=text,
                     raw=MappingProxyType(raw))
+
+    async def _dm_answerable(self, root_id: str, me: str) -> None:
+        """The rule (RT-6.63, RT-6.67 step 11): a direct message the agent reads only as held back takes no reply,
+        by the judgement its reads use (`foreignview.hidden`). One this process no longer knows cannot be judged:
+        no reply either. Raises NatsPortRefusal."""
+        from . import foreignview  # late: it reads this module's clients
+
+        post = self.known_post(root_id)
+        if post is None:
+            raise NatsPortRefusal("that person's direct message is not known here any more, so whether it is held back "
+                                  "(RT-6.63) cannot be told: nothing sent; write to the person with ask_human")
+        if post.id in await foreignview.hidden(self, [post], me):
+            raise NatsPortRefusal("that person's direct message is held back (RT-6.63): do nothing, your human may "
+                                  "have been asked; nothing sent")
 
     async def tell_in_dm(self, anchor: str, message: natsbus.PersonMessage, at: float, text: str) -> bool:
         """The permission relay's line for a person whose verdict-shaped direct message named no open prompt

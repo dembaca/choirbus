@@ -3549,12 +3549,20 @@ def _took(uid: str, root_id: str) -> bool:
     return root_id in _my_tasks
 
 
+def _may_claim(uid: str, root_id: str, message: str) -> bool:
+    """Whether a post under `root_id` may claim a task there (`_claimed`). Never under a direct message, which has
+    no thread (RT-6.36 step 7, RT-6.67 step 11)."""
+    if not root_id or dm_seq(root_id):
+        return False
+    return a2a.word(message) in tasks.TAKES and not _took(uid, root_id)
+
+
 async def _claimed(client: ChatPort, root_id: str, message: str, uid: str,
                    result: dict[str, Any]) -> dict[str, Any]:
     """RT-6.14 step 3: a task goes to the first claim in its thread, so a later
     ACK, PROGRESS or RESULT gets taken_by back. One thread read per task and
     claim, none once the bot holds the task."""
-    if not root_id or a2a.word(message) not in tasks.TAKES or _took(uid, root_id):
+    if not _may_claim(uid, root_id, message):
         return result
     try:
         thread = await client.thread(root_id)

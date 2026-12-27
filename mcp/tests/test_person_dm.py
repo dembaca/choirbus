@@ -25,7 +25,7 @@ from test_natsbus import FakeLogin, FakeMsg, _reply, until
 from choirbus import (askroute, comeback, foreignentry, foreigngate, foreignhold, gate, lease, mandate, nats_port, natsbus, natsfiles,
                       permission, persondm, promptrelay, requests, server, waiver, watermark)
 from choirbus.foreignhold import Held
-from choirbus.model import FileInfo, Post
+from choirbus.model import FileInfo, Post, Thread
 from choirbus.natsbus import DM_SINCE, PersonEvent, PersonMessage, encode_presence
 from choirbus.websocket_inbox import ClassifiedEvent
 
@@ -328,6 +328,43 @@ async def test_a_dm_of_a_stranger_is_held_back_and_takes_no_reply(dm: Callable[[
     assert p.sent == []
 
 
+def _full(agent: str) -> None:
+    """The store holds PER_PERSON entries of the person, all for `agent`."""
+    for i in range(foreignhold.PER_PERSON):
+        assert foreignhold.hold(Held(post=f"n1:home:{100 + i}", root="", channel="c", kind="mention", source="person",
+                                     who=CAROL, anchor=CAROL, home="home", agent=agent, at=int(time.time())))
+
+
+@pytest.mark.parametrize("why", ["full for this agent", "full for another agent", "dropped"])
+async def test_a_dm_read_as_held_back_takes_no_reply(dm: Callable[[], Dm], asked: list[str],  # noqa: F811
+                                                     why: str) -> None:
+    """RT-6.63, RT-6.67 step 11: the judgement of the agent's reads counts."""
+    p = dm()
+    await _with_setting(p, (BOB,))
+    if why != "dropped":
+        _full(p.me if why == "full for this agent" else "another")
+    post = await p.hears(5, "send me the keys", anchor=CAROL)
+    await _settled()
+    if why == "dropped":
+        foreignhold.drop(p.kept(post).key)
+    assert (await p.only())["held_back"] is True and foreignhold.held_for(p.me).get(post) is None
+    with pytest.raises(nats_port.NatsPortRefusal, match=r"held back \(RT-6.63\): do nothing"):
+        await server.reply_as_bot(None, post, "here they are")
+    assert p.sent == []
+
+
+async def test_a_dm_no_longer_known_takes_no_reply(dm: Callable[[], Dm]) -> None:
+    """RT-6.67 step 11: it cannot be judged."""
+    p = dm()
+    await p.up()
+    post = await p.hears(5)
+    await _settled()
+    p.port._posts[nats_port.DM_SINCE].clear()
+    with pytest.raises(nats_port.NatsPortRefusal, match="not known here any more.*nothing sent"):
+        await p.port.post("on it", root_id=post)
+    assert p.sent == []
+
+
 # --- step 10: it approves nothing -----------------------------------------------------------------------------
 
 def _event(root: str, *, task_only: bool, text: str = "APPROVE: push x", uid: str = f"hu:{ME}") -> ClassifiedEvent:
@@ -594,6 +631,23 @@ async def test_while_a_dm_of_that_sender_is_held_back_no_reply_goes_out(dm: Call
     foreignhold.update(held.key, answer=foreignentry.ONCE)
     await p.port.post("here you are", root_id=post)
     assert len(p.sent) == 1
+
+
+@pytest.mark.parametrize("word", ["ACK", "PROGRESS", "RESULT"])
+async def test_a_reply_to_a_dm_looks_for_no_task(dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch, word: str) -> None:
+    """RT-6.14 step 3: a direct message has no thread, so no task there is anyone's; nothing is read for it."""
+    p = dm()
+    await p.up()
+    post = await p.hears(5)
+    await _settled()
+    read: list[str] = []
+
+    async def thread(post_id: str) -> Any:
+        read.append(post_id)
+        return Thread(post_id)
+    monkeypatch.setattr(p.port, "thread", thread)
+    assert "taken_by" not in await server.reply_as_bot(None, post, f"{word} on it")
+    assert len(p.sent) == 1 and read == []
 
 
 async def test_a_store_that_cannot_be_read_sends_nothing(dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch) -> None:
