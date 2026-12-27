@@ -619,3 +619,92 @@ def test_a_crash_read_back_at_once_or_with_a_clock_set_back_a_little_is_fresh(tm
     found = backlog.load_marks(path)
     assert found.at <= at
     assert found.fresh_crash(at - back) is fresh
+
+
+# --- a hand-over cancelled (RT-6.65 step 4) ------------------------------------------------------------
+
+def _hu_of(bus: NatsBus, ch: str, sseq: int, cseq: int, pending: int = 0) -> str:
+    return f"$JS.ACK.BUS.{bus.name}_hu_{ch}.1.{sseq}.{cseq}.{int((time.time() - 600) * 1e9)}.{pending}"
+
+
+@pytest.mark.parametrize("where", ["first of two channels", "middle of a channel"])
+async def test_a_cancelled_hand_over_loses_nothing_and_hands_nothing_twice(tmp_path: Path, where: str) -> None:
+    """RT-6.65 step 4: the verdict on home and town goes on while the port judges the posts from while no process
+    ran (`on_people_off`). The hand-over is cancelled there (a `stop`): in home before anything of it went on, or,
+    home's backlog not whole and lapsed at SETTLE_SEC, after home's first post went on and the one that came
+    meanwhile waits for its judgement. The next tick goes on where it stood: every post goes on exactly once, in
+    stream order, each marked as written while no process ran (`stale` at the port), and no channel is closed
+    before its verdict went on."""
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps({"seq": {"home": 40, "town": 70}, "at": time.time() - 5 * 3600, "clean": True}))
+    bus = NatsBus(NatsSettings(servers=("nats://127.0.0.1:1",), home="home", guests=("town",)), FakeLogin(), "alice",
+                  lambda e: None)
+    got: list[tuple[str, int, str]] = []
+    bus._on_person = lambda e: got.append((e.where, e.stream_seq, e.off))
+    bus.backlog = b = Backlog(path, {})
+    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    bus._presence_read = True
+    b.cuts_id = "a" * 32
+    b.cut = (b.cuts_id, frozenset())
+    middle = where == "middle of a channel"
+    b.logged_in(time.time() - (backlog.SETTLE_SEC + 1 if middle else 0))
+    how = backlog.CUT if middle else backlog.OFF
+    judging = asyncio.Event()
+    calls: list[list[int]] = []
+
+    async def deliver(ch: str, sseq: int, cseq: int, pending: int) -> None:
+        await bus._on_person_deliver(ch, f"bus.hu.{ch}.dembaca", _hu_of(bus, ch, sseq, cseq, pending),
+                                     _post_body(chr(ord("a") + sseq % 26) * 26))
+
+    async def off(events: list[natsbus.PersonEvent]) -> None:
+        calls.append([e.stream_seq for e in events])
+        if middle and len(calls) == 1:
+            await deliver("home", 42, 2, 3)  # comes while home's verdict goes on, more behind it: `more`
+            return
+        if len(calls) == (2 if middle else 1):
+            judging.set()
+            await asyncio.Event().wait()  # cancelled here
+
+    bus.on_people_off = off
+    await asyncio.wait_for(deliver("home", 41, 1, 4 if middle else 0), 1)  # a callback hands nothing on
+    await asyncio.wait_for(deliver("town", 71, 1, 0), 1)
+    tick = asyncio.ensure_future(bus._backlog_tick())
+    await asyncio.wait_for(judging.wait(), 5)
+    tick.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await tick
+    assert b.holds("home") and b.holds("town"), "no channel closed before its verdict went on"
+    await bus._backlog_tick()
+    home = [("home", 41, how), ("home", 42, how)] if middle else [("home", 41, how)]
+    assert got == [*home, ("town", 71, backlog.OFF)], got
+    assert b.settled.is_set()
+
+
+async def test_a_held_delivery_hands_nothing_on_in_the_subscriptions_callback(tmp_path: Path) -> None:
+    """RT-6.65 step 4: nats-py cancels a subscription's callback at the connection's close (a reconnect). A
+    delivery the backlog holds therefore only wakes `_backlog_wait`: the callback returns at once, even where the
+    verdict is due and the port's judgement would wait, and the wait task hands the post on, marked."""
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps({"seq": {"home": 40}, "at": time.time() - 5 * 3600, "clean": True}))
+    bus, _ = _unit_bus()
+    got: list[tuple[int, str]] = []
+    bus._on_person = lambda e: got.append((e.stream_seq, e.off))
+    bus.backlog = b = Backlog(path, {})
+    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    bus._presence_read = True
+    hold = asyncio.Event()
+
+    async def off(events: list[natsbus.PersonEvent]) -> None:
+        await hold.wait()
+
+    bus.on_people_off = off
+    assert bus._backlog_cuts()  # the hello's cuts start the wait task
+    b.cut = (b.cuts_id, frozenset())
+    b.logged_in(time.time())
+    await asyncio.wait_for(bus._on_person_deliver("home", "bus.hu.home.dembaca", _hu(bus, 41, 1, 0),
+                                                  _post_body("a" * 26)), 1)
+    assert got == []
+    hold.set()
+    assert bus._backlog_task is not None
+    await asyncio.wait_for(bus._backlog_task, 5)
+    assert got == [(41, backlog.OFF)]

@@ -1692,3 +1692,51 @@ def test_the_pushed_tag_says_stale_and_its_hint() -> None:
     meta = channel.notification(item)["meta"]
     assert meta["stale"] == "true" and meta["stale_hint"] == comeback.HINTS[comeback.AWAY]
     assert meta["from_trusted_human"] == "false"
+
+
+# --- the hand-over, cancelled; a post kept while no inbox listens ------------------------------------
+
+async def test_a_reconnect_while_the_threads_are_read_loses_no_stale_post(monkeypatch: pytest.MonkeyPatch,
+                                                                          tmp_path: Path) -> None:
+    """RT-6.65 step 4 and 8: the backlog's last delivery, a reply in the agent's thread, makes the verdict due while
+    the port reads that thread (`on_people_off`), and the connection closes: nats-py cancels the subscription's
+    callback. The hand-over never runs in that callback, so nothing of the verdict is lost and the channel is not
+    closed before it went on: the reply arrives once, `stale`."""
+    path = tmp_path / "m.json"
+    history = Threads([copy_raw("t" * 26, "n1:home:30", now_ms() - 2 * HOUR_MS)])
+    await away(monkeypatch, path, "bye", history)
+    p2 = await back(monkeypatch, path, history)
+    history.hold = asyncio.Event()
+    b = p2.backlog
+    b.cut = (b.cuts_id, frozenset())
+    p2.bus._see(time.time())
+    callback = asyncio.ensure_future(p2.deliver(41, post_body("y" * 26, "and this?", mm_root="t" * 26)))
+    await asyncio.sleep(0.2)
+    callback.cancel()  # the connection's close (nats-py: `sub._wait_for_msgs_task.cancel()`)
+    await asyncio.gather(callback, return_exceptions=True)
+    history.hold.set()
+    await p2.verdict()
+    items = await p2.items()
+    assert [i["post"]["id"] for i in items] == ["y" * 26], lean(items)
+    asks_first(items[0])
+    assert backlog.load_marks(path).seq == {"home": 41}
+    await p2.end()
+
+
+async def test_a_stale_post_kept_before_the_inbox_subscribes_comes_up_to_14_days(monkeypatch: pytest.MonkeyPatch,
+                                                                                  tmp_path: Path) -> None:
+    """RT-6.65 step 8: a mention three days old from while the session was off is told before any inbox
+    subscribed. At `subscribe` it is past the day a person's kept event waits for, but read back `stale` it comes
+    as far back as it is delivered at all (14 days): once, `stale`, and the durable mark passes it."""
+    path = tmp_path / "m.json"
+    await away(monkeypatch, path, "bye")
+    p2 = process(monkeypatch, path)
+    await p2.deliver(41, post_body(), age=3 * DAY)
+    await p2.verdict()
+    assert p2.port._unheard_people, "told while no inbox listened"
+    await p2.inbox.ensure_connected()
+    items = await p2.items()
+    assert [(i["id"], i["kind"]) for i in lean(items)] == [(MM, "mention")], lean(items)
+    asks_first(items[0])
+    assert backlog.load_marks(path).seq == {"home": 41}
+    await p2.end()

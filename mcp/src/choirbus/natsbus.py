@@ -3344,6 +3344,10 @@ class NatsBus:
     backlog: Backlog | None = None  # RT-6.65: set by the port before `start`
     _backlog_task: asyncio.Future[None] | None = None
     _backlog_busy = False  # a tick hands a verdict on: another one waits for it, a delivery is held meanwhile
+    _backlog_kick: asyncio.Event | None = None  # a held delivery wakes `_backlog_wait` (RT-6.65 step 4)
+    # RT-6.65 step 4: the verdicts `due` gave and not yet handed on, the current channel's rest first; a hand-over
+    # cancelled at `stop` leaves them here, and the next tick goes on with them before it asks `due` again
+    _backlog_left: list[tuple[str, list[BacklogItem], list[BacklogItem]]] | None = None
 
     def _backlog_cuts(self) -> str:
         """The hello's `cuts`: a new id for each login, a reconnect's too, while the backlog waits for its
@@ -3354,6 +3358,7 @@ class NatsBus:
         b.alive()
         cuts = b.next_cuts(getattr(self, "_open_wall", 0.0) or time.time())
         if cuts and self._backlog_task is None:
+            self._backlog_kick = asyncio.Event()
             self._backlog_task = asyncio.ensure_future(self._backlog_wait())
             self._tasks.append(self._backlog_task)
         return cuts
@@ -3366,10 +3371,17 @@ class NatsBus:
         return {HU_SINCE + ch: (seq, 0) for ch, seq in b.starts().items() if b.holds(ch) and ch in self.channels}
 
     async def _backlog_wait(self) -> None:
-        """Evaluates the backlog as soon as it can be, at the latest at backlog.SETTLE_SEC."""
-        b = self.backlog
+        """Evaluates the backlog as soon as it can be, at the latest at backlog.SETTLE_SEC: every BACKLOG_TICK_SEC
+        and at once for a held delivery (`_backlog_kick`). Only this task hands a verdict on, never the
+        subscription's callback, which nats-py cancels at a connection's close (RT-6.65 step 4)."""
+        b, kick = self.backlog, self._backlog_kick
         while b is not None and not b.settled.is_set():
-            await asyncio.sleep(BACKLOG_TICK_SEC)
+            if kick is None:
+                await asyncio.sleep(BACKLOG_TICK_SEC)
+            else:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(kick.wait(), BACKLOG_TICK_SEC)
+                kick.clear()
             await self._backlog_tick()
 
     async def _backlog_tick(self) -> None:
@@ -3383,31 +3395,38 @@ class NatsBus:
         self._backlog_busy = True
         try:
             ready = self.attestation_known(self.name) and self._presence_read
-            for ch, keep, dropped in b.due(time.time(), ready):
-                await self._backlog_hand(ch, keep, dropped)
+            left = self._backlog_left = [*(self._backlog_left or ()), *b.due(time.time(), ready)]
+            while left:
+                await self._backlog_hand(left)
+                left.pop(0)
             b.finish()
         finally:
             self._backlog_busy = False
 
-    async def _backlog_hand(self, ch: str, keep: list[BacklogItem], dropped: list[BacklogItem]) -> None:
-        """A channel's verdict in stream order, then what came meanwhile, until nothing more (`more` asked at
-        least once, an empty verdict too): no new event overtakes the backlog, and the cursor never goes back."""
+    async def _backlog_hand(self, left: list[tuple[str, list[BacklogItem], list[BacklogItem]]]) -> None:
+        """The first channel's verdict in stream order, then what came meanwhile, until nothing more (`more` asked
+        at least once, an empty verdict too): no new event overtakes the backlog, and the cursor never goes back.
+        What is not handed on yet stays in `left[0]` (RT-6.65 step 4): a cancelled hand-over loses none of it."""
         b = self.backlog
         while b is not None:
+            ch, keep, dropped = left[0]
             await self._backlog_in_order(keep, dropped)
-            keep, dropped = b.more(ch)
-            if not (keep or dropped):
+            left[0] = (ch, *b.more(ch))
+            if not (left[0][1] or left[0][2]):
                 b.close(ch)
                 return
 
     async def _backlog_in_order(self, keep: list[BacklogItem], dropped: list[BacklogItem]) -> None:
+        """Hands on `keep` and drops `dropped` in stream order, each taken out of its list once it is done."""
         kept = {id(i) for i in keep}
         off = await self._backlog_off(keep)
         for i in sorted([*keep, *dropped], key=lambda i: i.seq):
             if id(i) in kept:
                 await self._hand_person(i.payload, replayed=not i.live, off=off.get(i.seq, ""), unheard=i.unheard)
+                keep.remove(i)
             else:
                 self._handed(i.payload.key, i.payload.ack.stream_seq, i.payload.at)
+                dropped.remove(i)
 
     # RT-6.65 step 8 (#1645): the port judges the posts from while no process ran before any is handed on
     on_people_off: Callable[[list[PersonEvent]], Awaitable[None]] | None = None
@@ -5634,7 +5653,8 @@ class NatsBus:
                 return  # a repeat
         d = _Delivery(channel, key, anchor, ack, data, answer)
         if self._backlog_holds(d):
-            await self._backlog_tick()
+            if self._backlog_kick is not None:  # RT-6.65 step 4: handed on by `_backlog_wait`, never in this
+                self._backlog_kick.set()  # callback, which nats-py cancels at the connection's close
             return
         await self._hand_person(d, replayed=self._late(ack.time))
 

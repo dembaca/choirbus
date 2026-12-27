@@ -1939,10 +1939,10 @@ class NatsPort:
 
     def subscribe(self) -> asyncio.Queue[ChatEvent | NatsPortError | None]:
         q: asyncio.Queue[ChatEvent | NatsPortError | None] = asyncio.Queue(MAX_QUEUE)
-        floor = int(time.time() * 1000) - UNHEARD_PEOPLE_MS  # a day back, as the backfill reads
-        people = [ev for ev in self._unheard_people if _event_ms(ev) >= floor]
+        now = int(time.time() * 1000)
+        people = [ev for ev in self._unheard_people if _event_ms(ev) >= _unheard_floor(ev, now)]
         for ev in self._unheard_people:
-            if ev.mark is not None and _event_ms(ev) < floor:
+            if ev.mark is not None and _event_ms(ev) < _unheard_floor(ev, now):
                 ev.mark.settle()  # RT-6.65: older than the backfill reads: dropped, as the inbox would
         # By time; the inbox drops what its backfill read too (_seen_ids).
         for ev in heapq.merge(people, self._unheard_dms.values(), key=_event_ms):
@@ -1968,6 +1968,8 @@ class NatsPort:
                 elif isinstance(ev, PostEvent) and parse_dm_id(ev.post.id) is not None:
                     self._keep_dm(ev)
             self._unheard_people[:0] = unread
+            # what falls out keeps its pin (RT-6.65 step 7): the durable position stays before it, and the next
+            # process reads it again
             del self._unheard_people[:-MAX_UNHEARD_PEOPLE]
         self._lost(_put_last(q, None))
 
@@ -7081,6 +7083,14 @@ def _of_person(ev: ChatEvent | NatsPortError | None) -> TypeGuard[PostEvent | Re
 
 def _event_ms(ev: PostEvent | ReactionEvent) -> int:
     return ev.post.create_at if isinstance(ev, PostEvent) else ev.reaction.create_at
+
+
+def _unheard_floor(ev: PostEvent | ReactionEvent, now_ms: int) -> int:
+    """The time before which a person's event kept while no inbox listened is dropped at `subscribe`: a day back,
+    as the backfill reads; a post read back `stale` as far back as it is delivered (RT-6.65 step 8, 14 days)."""
+    if isinstance(ev, PostEvent) and ev.stale:
+        return now_ms - int(comeback.MAX_AGE_SEC * 1000)
+    return now_ms - UNHEARD_PEOPLE_MS
 
 
 def _put_last(q: asyncio.Queue[Any], item: Any) -> int:
