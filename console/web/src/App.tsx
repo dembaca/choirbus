@@ -471,12 +471,13 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
               </div>
             )}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
+              waitingPrompts={waitingPrompts}
               notices={<><JoinPendingView waiting={joins.waiting} now={joins.now} /><Notices notices={notices} agentLogins={joins.waiting?.agent_logins} onSeen={seeNotice} onSeenAll={seeAllNotices} /><PermissionPrompts prompts={prompts} api={api} operator={me} onAnswered={() => { void loadPrompts() }}
                 focus={promptFocusOf(place)}
                 loaded={reading === "yes"} onClearFocus={() => { go({ view: "asks" }) }} /></>}
               onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }}
               focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }}
-              prefs={prefs} onPrefs={setPrefs} onFollow={(home) => { go(followPlace(home)) }} />}
+              prefs={prefs} onPrefs={setPrefs} onFollow={(home) => { go(followPlace(home)) }} onManage={() => { go({ view: "homes" }) }} />}
             <ProgressOrStats view={view} api={api} me={me} cards={cards} reads={counts} unread={unread} prefs={prefs} onPrefs={setPrefs} onFail={fail} services={services}
               onAddAgent={openAddAgent} follow={place.follow} onMe={(who) => { setMe((prev) => keepAnchor(prev, who)) }} />
           </div>

@@ -148,6 +148,8 @@ class Fleet:
     _claims: dict[str, dict[str, int]] = field(default_factory=dict)
     _claim_at: dict[tuple[str, str], float] = field(default_factory=dict)  # its place in the order
     _claim_seen: dict[tuple[str, str], float] = field(default_factory=dict)  # its newest renewal
+    # #1573: (channel, agent) -> (server time, stream sequence) of its claim's withdrawal, kept 24 h
+    _withdrawn: dict[tuple[str, str], tuple[float, int]] = field(default_factory=dict)
     # agent -> (stream sequence, server time, home, record) of its open asks (RT-6.43 step 6)
     _asks: dict[str, tuple[int, float, str, AskRecord]] = field(default_factory=dict)
     # #1265: the hint records, by agent: (stream seq, server time, exp, hints); a note, no state of an ask
@@ -280,9 +282,16 @@ class Fleet:
     def _on_claim(self, channel: str, agent: str, data: bytes, ack: Any) -> bool:
         """A crown claim, as the hosts order it (natsbus.NatsBus._on_claim): a renewal keeps
         its place (natsbus.renewal_place, RT-6.38 step 1, #1416), any other claim counts when
-        it is newer than the one in view and moves behind."""
+        it is newer than the one in view and moves behind. A withdrawal drops it, and a claim
+        from before a withdrawal counts for nothing (natsbus.withdrawn_before, #1573)."""
+        key = (channel, agent)
+        if natsbus.is_withdrawal(data):
+            return self._on_withdrawal(key, ack)
         decode_claim(data)
-        claims, key = self._claims.setdefault(channel, {}), (channel, agent)
+        if natsbus.withdrawn_before(self._withdrawn.get(key), ack.time, ack.stream_seq,
+                                    natsbus.decode_claim_since(data)):
+            return False
+        claims = self._claims.setdefault(channel, {})
         kept = self._claim_at.get(key, 0.0) if agent in claims else None
         place = natsbus.renewal_place(natsbus.decode_claim_since(data), ack.time, kept)
         if place is not None:
@@ -296,13 +305,32 @@ class Fleet:
             return True
         return False
 
+    def _on_withdrawal(self, key: tuple[str, str], ack: Any) -> bool:
+        """A claim's withdrawal (RT-6.38 step 1, #1573), as NatsBus._on_withdrawal: the claim and
+        its place are dropped, the withdrawal's (server time, sequence) kept 24 h; a claim newer
+        than it stays."""
+        mark, claims = (ack.time, ack.stream_seq), self._claims.get(key[0], {})
+        if mark <= self._withdrawn.get(key, (0.0, 0)):
+            return False
+        if key[1] in claims and mark <= (max(self._claim_at.get(key, 0.0), self._claim_seen.get(key, 0.0)),
+                                         claims[key[1]]):
+            return False
+        self._withdrawn[key] = mark
+        self._forget_claim(key)
+        return True
+
+    def _forget_claim(self, key: tuple[str, str]) -> None:
+        self._claims.get(key[0], {}).pop(key[1], None)
+        self._claim_at.pop(key, None)
+        self._claim_seen.pop(key, None)
+
     def _prune_claims(self, edge: float) -> None:
-        """Drop the claims whose newest claim or renewal is older than `edge`, as NatsBus._see."""
+        """Drop the claims whose newest claim or renewal is older than `edge`, as NatsBus._see,
+        and the withdrawals older than it."""
         for key in [k for k, at in self._claim_at.items() if max(at, self._claim_seen.get(k, 0.0)) < edge]:
-            self._claims.get(key[0], {}).pop(key[1], None)
-            self._claim_at.pop(key, None)
-            self._claim_seen.pop(key, None)
+            self._forget_claim(key)
         self._claims = {ch: c for ch, c in self._claims.items() if c}
+        self._withdrawn = {k: mark for k, mark in self._withdrawn.items() if mark[0] >= edge}
 
     def _see(self, at: float) -> None:
         """The newest server timestamp this console has seen; prunes like

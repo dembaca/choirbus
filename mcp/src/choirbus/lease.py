@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from . import a2a, channel, crownlog, crownmove, ctxhandover, identity, life, owners, ownpost, release, session_file, stats, tasks, usage
 from . import config
-from .model import ChannelUser, Mark, Refused, RosterEntry, StatusMark
+from .model import ChannelUser, Mark, Post, Refused, RosterEntry, StatusMark
 
 if TYPE_CHECKING:
     from .port import ChatPort
@@ -448,7 +448,8 @@ def use_nats(home: str, source: NatsSource | None, why: str = "") -> None:
     """Register this session's NATS home and its NATS
     side; `source` None where none was built (no login, no URL): the home then has no crown
     and no Mattermost election, logged once. use_nats("", None) clears it."""
-    global _nats_home, _nats_source, _nats_why
+    global _nats_home, _nats_source, _nats_why, _view_gave_up
+    _view_gave_up = False  # another NATS side: its view was not waited for yet
     _nats_home = home.lstrip("~").lower()
     _nats_source, _nats_why = source, why
     if _nats_home and source is None:
@@ -483,17 +484,21 @@ def _warn_down(why: str) -> None:
 
 
 def nats_state() -> NatsState:
-    """This session's home as the crown sees it (RT-6.38): see NatsState."""
+    """This session's home as the crown sees it (RT-6.38): see NatsState. A view seen again ends
+    view_back's give-up, whoever looked: the next renewal is waited for (#1577)."""
+    global _view_gave_up
     if not _nats_home:
         return NatsState("none")
     source = _nats_source
     why = (_nats_why or "no NATS side was built") if source is None else source.down()
     if why:
+        _view_gave_up = False
         _warn_down(why)
         return NatsState("down", why=why)
     assert source is not None
     view = _crown_away(source) or source.crown_view(_nats_home)
     if view is not None:
+        _view_gave_up = False
         return NatsState("ok", view)
     return NatsState("unknown")
 
@@ -522,6 +527,18 @@ async def home_lost(client: ChatPort) -> None:
     crownmove.reset()
     _forget_handover()
     await command(client, "tick")
+
+
+def renewal_held() -> dict[str, Any]:
+    """bus_info's `renewal_held_by` (RT-6.38 step 1): the agents because of which the next renewal
+    of this home's crown would go out as a plain claim, {} when none; never raises."""
+    read = getattr(_nats_source, "renewal_held_by", None)  # a stand-in of a test has none
+    try:
+        held = read(_nats_home) if read is not None and _nats_home else []
+    except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
+        log.info("who holds the renewal back is unreadable: %s", type(exc).__name__)
+        return {}
+    return {"renewal_held_by": [{"agent": agent, "version": version} for agent, version in held]} if held else {}
 
 
 def crown_view_line(view: CrownView) -> str:
@@ -971,13 +988,56 @@ async def is_direct(client: ChatPort, channel_id: str, *, unsure: bool = False) 
         return unsure
 
 
+# How long a holder's post waits for an unknown NATS view (RT-6.38 step 2, #1577): the planned
+# renewal of the connection (natsbus.RENEW_SEC) takes seconds.
+VIEW_WAIT_SEC = 10.0
+_VIEW_POLL_SEC = 0.1
+
+
+# A wait ran out and the view was not known since: no further wait until it is, so a backlog of
+# posts on a broken connection is not held up once per post.
+_view_gave_up = False
+
+
+def _view_needed(user_id: str, anyone: bool) -> bool:
+    """Whether a wait for the view can change the answer: for `anyone`, in every NATS home; else
+    only for a holder (its mirror runs) that the unknown view keeps from its crown."""
+    if not _nats_home:
+        return False
+    if anyone:
+        return True
+    mirror = _coord(user_id).get("CROWN_UNTIL", 0) > time.time() and _at_this_home(user_id)
+    return mirror and not crown_held(user_id)
+
+
+async def view_back(user_id: str, *, anyone: bool = False, wait: bool = True) -> None:
+    """Wait, at most VIEW_WAIT_SEC, while the NATS view is unknown (the planned renewal of the
+    connection takes seconds, #1577), so that the crown is judged by a view, not by none. Only a
+    holder waits, unless `anyone`: what a person's post or `@crown-<home>` depends on, which every
+    session reads from the view. A view that stays unknown, or a NATS side that is down, leaves
+    the answer as without a view, with a line in the log. wait=False does nothing."""
+    global _view_gave_up
+    if not (wait and _view_needed(user_id, anyone)):
+        return
+    end = time.monotonic() + (0.0 if _view_gave_up else VIEW_WAIT_SEC)
+    while nats_state().kind == "unknown" and time.monotonic() < end:
+        await asyncio.sleep(_VIEW_POLL_SEC)
+    state = nats_state()
+    if state.kind != "ok" and not _view_gave_up:
+        log.warning("crown: judged without the crown: the NATS view is %s %s", state.kind, state.why)
+    _view_gave_up = state.kind == "unknown"
+
+
 async def crown_here(client: ChatPort, user_id: str, channel_id: str = "",
-                     root_id: str = "") -> bool:
+                     root_id: str = "", *, wait: bool = True) -> bool:
     """Whether a post of this agent in channel_id, or in root_id's thread,
     shows the 👑 (prefix and props.a2a.crown; RT-6.6 step 5, ADR-002): it
     holds the crown, and the post goes to its home (no channel: the home), a
     DM or a group message. Never in another team channel: there the agent is
-    a guest, and that channel has its own crown. Unsure: no crown."""
+    a guest, and that channel has its own crown. Unsure: no crown, after a
+    bounded wait for the view (view_back); wait=False for a diagnosis that
+    must not wait (bus_info)."""
+    await view_back(user_id, wait=wait)
     if not user_id or not crown_held(user_id):
         return False
     try:
@@ -1012,7 +1072,8 @@ async def coordinates_in(client: ChatPort, user_id: str, channel_id: str) -> boo
     channel_id (RT-6.6 step 5, RT-6.16 step 2): a channel it routes
     (`routes`), a DM or group message, or one it was not told (''). Unsure:
     as before, the crown counts. A crown claimed in another home counts
-    nowhere (crown_held, #258)."""
+    nowhere (crown_held, #258). A holder waits for an unknown view first (view_back)."""
+    await view_back(user_id)
     if not user_id or not crown_held(user_id):
         return False
     homes = await routes(client)  # resolves the home crown_held compares with
@@ -1517,6 +1578,17 @@ def _note_agent_names(rows: Sequence[Mapping[str, Any]]) -> None:
         tasks.note_agents(names, [prefix] if isinstance(prefix, str) and prefix else [], bots)
     except Exception as exc:  # noqa: BLE001 — the forms alone still count
         log.debug("agent names not noted: %s", type(exc).__name__)
+
+
+async def bot_agents(client: ChatPort, posts: Iterable[Post]) -> dict[str, str]:
+    """The agents' bridge bots among these posts' authors, by the bridge's bot records (bot id ->
+    the agent's NATS name, ChatPort.bot_agents), for tasks.build (RT-6.14 step 3); {} when they
+    cannot be read. Never fails."""
+    try:
+        return await client.bot_agents({p.user_id for p in posts} - {""})
+    except Exception as exc:  # noqa: BLE001 — the roster's bots alone still count
+        log.debug("bot records not read: %s", type(exc).__name__)
+        return {}
 
 
 def _at_home(rows: list[dict[str, Any]], home: str) -> list[dict[str, Any]]:
@@ -2421,16 +2493,24 @@ def _nats_target(source: NatsSource, view: CrownView, rows: list[dict[str, Any]]
 
 
 def _hand_back_due_nats(view: CrownView) -> bool:
-    """A young handover naming this session comes from the agent its own record says the crown
-    moved to (crownmove.went_to): it takes the crown back (point 3)."""
+    """A young handover naming this session takes the crown back (point 3) when it comes from the
+    agent its own record says the crown moved to (crownmove.went_to), or when this agent held the
+    crown within HANDOVER_KEEP_SEC and did not give it up itself: the claims may have moved it
+    unseen, or on through several agents (#1589)."""
+    if not view.handed_by or not view.member:
+        return False
+    if view.take_pending or view.held:
+        return False
     back = crownmove.went_to()
-    return bool(view.handed_by and back is not None and back.key == view.handed_by
-                and view.member and not view.take_pending and not view.held)
+    if back is not None and back.key == view.handed_by:
+        return True
+    return crownmove.held_within(HANDOVER_KEEP_SEC)
 
 
 async def _nats_hand_back(source: NatsSource, name: str, view: CrownView) -> None:
     """Point 3 over NATS: the hand-back of _hand_back_due_nats is taken as a take of this agent's
-    own (step 12 (a)), once: the claims ahead of it then step aside as for any handover."""
+    own (step 12 (a)), once (the pending take then shows): the claims ahead of it step aside as
+    for any handover."""
     if not _hand_back_due_nats(view):
         return
     crownmove.handed_back()

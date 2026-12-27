@@ -18,11 +18,11 @@ the session already read (gate.thread_facts with no reads left), so a reply in a
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import a2a, foreignask, foreigngate, foreignnames, foreignrequests as fr, foreignhold, gate, homes, identity, ids, tasks, trust, unread
+from . import a2a, foreignask, foreigngate, foreignnames, foreignrequests as fr, foreignhold, gate, homes, identity, ids, tasks, unread
 from .foreignrecord import AS_TODAY
 from .model import Post
 
@@ -74,9 +74,38 @@ def _raw_blank(item: Mapping[str, Any], who: str) -> dict[str, Any]:
     return foreignhold.blank_raw(item, foreignhold.held_text(who, foreignhold.status_word(a2a.kind_of(item), who)))
 
 
+async def hidden_to_read(client: Any, posts: Sequence[Post], me: str, *, whole: bool = False) -> dict[str, str]:
+    """hidden() for get_thread and list_recent alone: a bridge's copy it cannot name is shown where the bridge's
+    record proves it this agent's or one of its owner's (#1612). Reading only: the unread count, the tasks, the
+    stall check and /v1/posts go by hidden(), so such a proof wakes, releases and tasks nothing. Its files are
+    free on every path (hidden)."""
+    got = await hidden(client, posts, me, whole=whole)
+    own = _own_copies(client, posts, got, me)
+    return {i: who for i, who in got.items() if i not in own} if own else got
+
+
+def _own_copies(client: Any, posts: Sequence[Post], got: Mapping[str, str], me: str) -> set[str]:
+    """Of the posts held back, the bridge's copies proven this agent's circle's own (`_proven_own`)."""
+    return {p.id for p in posts if got.get(p.id) == COPY_WHO and _proven_own(client, p, me)}
+
+
+def _proven_own(client: Any, p: Post, me: str) -> bool:
+    """An unedited copy by the bot the bridge's record, fresh or stale, names for `me` or for an agent whose
+    presence names this host's owner. Its props and text prove nothing; a webhook is no bot; unknown is no."""
+    if p.edit_at or p.from_webhook:
+        return False
+    named = getattr(client, "agent_of_bot", None)
+    agent = str(named(p.user_id)) if callable(named) and p.user_id else ""
+    if not agent:
+        return False
+    return agent == me or _of(_circle(client), foreigngate.author_of(client, replace(p, user_id=agent)))
+
+
 async def hidden(client: Any, posts: Sequence[Post], me: str, *, whole: bool = False) -> dict[str, str]:
     """Post id -> who, for each post `me` reads only as "held back, from <who>". In doubt (the judgement failed)
-    every addressed post of an author the setting judges is held back."""
+    every addressed post of an author the setting judges is held back. A copy proven the agent's circle's own
+    (`_own_copies`, the proof hidden_to_read shows it by) stays held back here, its files alone are not refused:
+    a pass for the unread count, the tasks or the stall check does not take back a file its reader may fetch."""
     if not me or not posts:
         return {}
     try:
@@ -84,7 +113,7 @@ async def hidden(client: Any, posts: Sequence[Post], me: str, *, whole: bool = F
     except Exception as exc:  # noqa: BLE001 — in doubt held back
         log.info("foreign requests: a read not judged, its strangers' posts held back: %s", type(exc).__name__)
         got = _in_doubt(client, posts, me)
-    _hold_files_of(posts, got)
+    _hold_files_of(posts, got, _own_copies(client, posts, got, me))
     return got
 
 
@@ -99,7 +128,7 @@ def _in_doubt(client: Any, posts: Sequence[Post], me: str) -> dict[str, str]:
         out = {}
     copies = {p.id: n for p in posts if (n := mirrored(client, p))}
     own, names = _circle(client), _names(client)
-    for p in (p for p in posts if _judged_here(client, p, me, copies) and _may_address(p, me, names)):
+    for p in (p for p in posts if _judged_here(client, p, me, copies) and _may_address(client, p, me, names)):
         author = foreigngate.author_of(client, p)
         if not _of(own, author):
             out[p.id] = _who(author) if author is not None else COPY_WHO
@@ -122,8 +151,8 @@ def _names(client: Any) -> frozenset[str] | None:
         return None
 
 
-def _may_address(p: Post, me: str, names: frozenset[str] | None) -> bool:
-    if names is None:
+def _may_address(client: Any, p: Post, me: str, names: frozenset[str] | None) -> bool:
+    if names is None or foreignnames.by_bot_name(client, me, p.message):
         return True
     return bool(p.root_id) or ids.dm_seq(p.id) is not None or unread.names_me(p.message, me, me, names)
 
@@ -135,11 +164,11 @@ def _of(own: str, author: Any) -> bool:
     return bool(own and author is not None and anchor(author.anchor) == own)
 
 
-def _hold_files_of(posts: Sequence[Post], got: Mapping[str, str]) -> None:
+def _hold_files_of(posts: Sequence[Post], got: Mapping[str, str], own: Collection[str] = ()) -> None:
     """The files of the posts held back are refused, those of the posts shown free again (the same post judged
-    by a read that knows its thread, or released)."""
+    by a read that knows its thread, or released), and those of a held copy proven own (`own`)."""
     for p in posts:
-        if p.id in got:
+        if p.id in got and p.id not in own:
             hold_files(p)
         else:
             _free_own(p)
@@ -213,11 +242,11 @@ def _judged_here(client: Any, p: Post, me: str, copies: Mapping[str, str]) -> bo
 
 async def _in_force(client: Any) -> Any:
     """The setting in force for the read paths, None where nothing beyond the store holds: no record (and no
-    wait), a host without pins, the gate off."""
+    wait), the gate off."""
     setting = await foreigngate.in_force()
     if setting.level == AS_TODAY and not setting.wait:
         return None
-    return setting if trust.pinned() and await foreignask.gate_on(client) else None
+    return setting if await gate.active(client) else None
 
 
 async def _hidden(client: Any, posts: Sequence[Post], me: str, whole: bool) -> dict[str, str]:
@@ -395,6 +424,8 @@ async def _addressed(r: _Read, p: Post, facts: Any = _UNREAD) -> bool:
     if p.channel_id in r.elsewhere or a2a.system(p):
         return False
     if ids.dm_seq(p.id) is not None or unread.names_me(p.message, r.me, r.username, r.names):
+        return True
+    if foreignnames.by_bot_name(r.client, r.me, p.message):
         return True
     if foreignnames.may_name_it(r.client, r.me, p.message):
         return True  # by a name not read now: judged as one that names the agent (RT-6.63 step 4)

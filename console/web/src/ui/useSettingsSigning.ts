@@ -13,6 +13,10 @@ export interface Flow { steps: Step[]; at: number; wanted: "picked" | "renew"; s
 const stepsOf = (approvals: boolean, foreign: boolean): Step[] =>
   [...(approvals ? ["approvals" as const] : []), ...(foreign ? ["foreign" as const] : [])]
 
+/** What "Sign" signs. A person who never had a passkey can send their foreign requests and nothing else (RT-6.64):
+ * those go alone, and picked approvals stay picked. */
+const pickedSteps = (a: Approvals, f: Foreign): Step[] => f.unsigned && f.pending ? ["foreign"] : stepsOf(a.pending, f.pending)
+
 /** The first of the open homes with a change of its own, while neither default changed: its forms hold "Sign"
  * and "Discard". null: the box does. */
 export function pairOf(a: Approvals, f: Foreign, open: readonly (string | null)[]): string | null {
@@ -41,7 +45,7 @@ export function useSettingsSigning(a: Approvals, f: Foreign, quiet?: (wanted: Fl
     f.reload()
     setFlow({ steps, at: 0, wanted, seen: loadForeign(f.anchor)?.iat ?? 0 })
   }
-  const picked = (): void => { open("picked", stepsOf(a.pending, f.pending)) }
+  const picked = (): void => { open("picked", pickedSteps(a, f)) }
   const next = (was: Flow): void => { setFlow(was.at + 1 < was.steps.length ? { ...was, at: was.at + 1 } : null) }
   /** The click that starts one gesture: nothing is awaited before it. */
   const gesture = (): void => {
@@ -56,11 +60,13 @@ export function useSettingsSigning(a: Approvals, f: Foreign, quiet?: (wanted: Fl
   return {
     pending, flow, asksOff, gesture,
     busy: a.busy || f.busy,
+    unsigned: f.unsigned && f.pending,
     renewable: !pending && (a.renewable || f.renewable),
     pairAt: (row: string | null) => pairOf(a, f, [row, a.editing]),
     sign: (): void => {
       if (!f.pending) { a.sign(); return }
-      if (a.pending && a.asks) setAsksOff(true)
+      const asks = a.asks && pickedSteps(a, f).includes("approvals")
+      if (asks) setAsksOff(true)
       else picked()
     },
     renew: (): void => {

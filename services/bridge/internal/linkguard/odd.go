@@ -6,37 +6,149 @@ import (
 	"unicode"
 )
 
-// hidden are the characters that hide where a link goes: bidi controls,
-// zero-width characters, the soft hyphen (links.py _HIDDEN).
-var hidden = regexp.MustCompile(`[\x{00ad}\x{061c}\x{180e}\x{200b}-\x{200f}\x{202a}-\x{202e}\x{2060}-\x{2064}\x{2066}-\x{2069}\x{feff}]`)
+// hidden are the characters that show as nothing: bidi controls, zero-width characters, the
+// soft hyphen, the grapheme joiner and the variation selectors (links.py _HIDDEN). The
+// selector that only picks how an emoji is drawn (U+FE0E, U+FE0F behind one, or in a keycap)
+// is none.
+var hidden = regexp.MustCompile(`[\x{00ad}\x{034f}\x{061c}\x{180e}\x{200b}-\x{200f}\x{202a}-\x{202e}\x{2060}-\x{2064}\x{2066}-\x{2069}\x{feff}\x{fe00}-\x{fe0f}\x{e0100}-\x{e01ef}]`)
 
-// oddHost is a host in non-ASCII or punycode, or hidden characters in the URL.
-func oddHost(url string) bool {
-	h := host(url)
-	return !isASCII(h) || strings.Contains(h, "xn--") || hidden.MatchString(url)
+var emojiRE = regexp.MustCompile(`^[\x{00a9}\x{00ae}\x{203c}\x{2049}\x{2122}\x{2139}\x{2194}-\x{21aa}\x{231a}-\x{23ff}\x{24c2}\x{25aa}-\x{27bf}\x{2934}\x{2935}\x{2b05}-\x{2b55}\x{3030}\x{303d}\x{3297}\x{3299}\x{1f000}-\x{1faff}]$`)
+
+// dropHidden is s without its hidden characters.
+func dropHidden(s string) string {
+	if !hidden.MatchString(s) {
+		return s
+	}
+	r := []rune(s)
+	out := make([]rune, 0, len(r))
+	for i, c := range r {
+		if !hidden.MatchString(string(c)) || drawsEmoji(r, i) {
+			out = append(out, c)
+		}
+	}
+	return string(out)
 }
 
-// odd is a link that is not what it shows (links.py _odd, no permalinks).
-func odd(label, url string) bool {
-	if hidden.MatchString(label) || oddHost(url) {
-		return true
+// drawsEmoji: the selector at i only picks how the emoji before it is drawn.
+func drawsEmoji(r []rune, i int) bool {
+	if r[i] != 0xfe0e && r[i] != 0xfe0f || i == 0 {
+		return false
 	}
-	p, err := split(url)
+	if strings.ContainsRune("0123456789#*", r[i-1]) {
+		return i+1 < len(r) && r[i+1] == 0x20e3
+	}
+	return emojiRE.MatchString(string(r[i-1]))
+}
+
+func hides(s string) bool { return dropHidden(s) != s }
+
+// backslashedRE: a backslash in the host of a web address, or in the slashes before it: a
+// browser reads it as `/`.
+var backslashedRE = regexp.MustCompile(`(?i)^(?:https?:/*|/+|)(?:[^/?#\\]+)?\\(?s:.)`)
+
+var webRE = regexp.MustCompile(`(?i)^(?:https?:|[/\\]{2}|www\.)`)
+
+func backslashed(url string) bool { return webRE.MatchString(url) && backslashedRE.MatchString(url) }
+
+// slashed is a web address with a backslash in its host as a browser reads it: the host
+// ends there.
+func slashed(url string) string {
+	if !backslashed(url) {
+		return url
+	}
+	end := strings.IndexAny(url, "?#")
+	if end < 0 {
+		end = len(url)
+	}
+	return strings.ReplaceAll(url[:end], `\`, "/") + url[end:]
+}
+
+// oddHost is a host in non-ASCII or punycode, a backslash in it, or hidden characters in
+// the URL.
+func oddHost(url string) bool {
+	h := host(url)
+	return !isASCII(h) || strings.Contains(h, "xn--") || hides(url) || backslashed(url)
+}
+
+// emphasis is what a label may wear inside a host without hiding it.
+var emphasis = strings.NewReplacer("`", "", "*", "", "~", "")
+
+// quoteRE is the `>` of a quote at the start of a label's line.
+var quoteRE = regexp.MustCompile(`\n(?:[ \t]*>)+`)
+
+// imageRE: an image in a label (`[![text]()host](…)`): the label is read without it and
+// with its text in its place.
+var imageRE = regexp.MustCompile(`!\[([^\[\]]*)\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\[\]\n]*\])?`)
+
+// target is a destination as Mattermost reads its references and escapes, without the
+// blanks a reference may spell before it.
+func target(url string) string { return strings.TrimLeft(Unescape(url), " \t\r\n\f\v") }
+
+// aroundHost: what a label may wear around the host without hiding it: brackets, `_` and
+// blanks of any script.
+func aroundHost(c rune) bool { return c == '_' || c == '[' || c == ']' || isSpace(c) }
+
+// urlFacts are what a destination is whatever label stands over it: odd under any, and what
+// a label is compared with.
+type urlFacts struct {
+	url, path string
+	odd       bool
+}
+
+// judgeURL reads a destination; a variable for the test that counts the reads.
+var judgeURL = func(url string) urlFacts {
+	f := urlFacts{url: target(url)}
+	if f.odd = oddHost(f.url); f.odd {
+		return f
+	}
+	p, err := split(f.url)
 	if err != nil {
-		return true
+		f.odd = true
+		return f
 	}
 	switch p.scheme {
 	case "", "http", "https", "mailto":
+		f.odd = strings.Contains(p.netloc, "@")
 	default:
+		f.odd = true
+	}
+	f.path = p.path
+	return f
+}
+
+// odd is a link that is not what it shows (links.py _odd, no permalinks).
+func odd(label, url string) bool { return judgeURL(url).misleads(label) }
+
+func (f urlFacts) misleads(label string) bool {
+	if f.odd || hides(label) {
 		return true
 	}
-	if strings.Contains(p.netloc, "@") {
-		return true
-	}
-	label = strings.Trim(trimSpace(label), "`*_~ \t")
+	label = quoteRE.ReplaceAllString(label, "\n")
+	return oddShown(imageRE.ReplaceAllString(label, ""), f.url, f.path) ||
+		imageRE.MatchString(label) && oddShown(imageRE.ReplaceAllString(label, "$1"), f.url, f.path)
+}
+
+// oddShown: the text shown names a post or a host that the target is not.
+func oddShown(label, url, path string) bool {
+	label = labelText(Unescape(label))
 	if isPostID(label) {
 		return url != label
 	}
+	return misnames(label, url, path)
+}
+
+// endDotsRE: the dots that may end a host name in a label (of a top-level domain: two
+// characters or more).
+var endDotsRE = regexp.MustCompile(`([\p{L}\p{N}_-]{2})[.\x{3002}\x{ff0e}\x{ff61}]+($|[/:?#])`)
+
+// labelText is a label without what it may wear around a host.
+func labelText(label string) string {
+	label = strings.TrimFunc(emphasis.Replace(label), aroundHost)
+	return strings.TrimFunc(endDotsRE.ReplaceAllString(label, "$1$2"), aroundHost)
+}
+
+// misnames: the label names another host than url, with the path `path`, goes to.
+func misnames(label, url, path string) bool {
 	name := isName(label)
 	if !name && !isAddress(label) {
 		return false
@@ -46,12 +158,28 @@ func odd(label, url string) bool {
 		return false
 	}
 	// `README.md` is a file name, not a host, where the link ends in it.
-	return !(name && strings.HasSuffix(p.path, label))
+	return !(name && isFile(label) && strings.HasSuffix(path, label))
+}
+
+// fileExtensions are those a file name in a post really has (filenames.py),
+// never `com` or `zip`. `md`, `py` and `sh` are top-level domains too: accepted (RT-6.15).
+var fileExtensions = map[string]bool{
+	"cfg": true, "conf": true, "css": true, "csv": true, "docx": true, "gif": true,
+	"go": true, "gz": true, "html": true, "ini": true, "jpeg": true, "jpg": true,
+	"js": true, "json": true, "lock": true, "log": true, "md": true, "mjs": true,
+	"mod": true, "pdf": true, "png": true, "pptx": true, "py": true, "rst": true,
+	"sh": true, "sql": true, "sum": true, "svg": true, "tgz": true, "toml": true,
+	"ts": true, "tsv": true, "tsx": true, "txt": true, "xlsx": true, "xml": true,
+	"yaml": true, "yml": true,
+}
+
+func isFile(name string) bool {
+	return fileExtensions[strings.ToLower(name[strings.LastIndexByte(name, '.')+1:])]
 }
 
 // writtenOut is the label plus the full ASCII URL.
 func writtenOut(label, url string) string {
-	label, full := trimSpace(hidden.ReplaceAllString(label, "")), ascii(url)
+	label, full := trimSpace(dropHidden(label)), ascii(target(url))
 	if label != "" && label != full {
 		return label + " (" + full + ")"
 	}
@@ -60,7 +188,7 @@ func writtenOut(label, url string) string {
 
 // removed is the label alone, for a usage past the growth bound.
 func removed(label string) string {
-	if label = trimSpace(hidden.ReplaceAllString(label, "")); label != "" {
+	if label = trimSpace(dropHidden(label)); label != "" {
 		return label + " (link removed)"
 	}
 	return "(link removed)"
@@ -126,7 +254,7 @@ func isIPv4(segs []string) bool {
 			return false
 		}
 		for _, c := range seg {
-			if !unicode.IsDigit(c) {
+			if c < '0' || c > '9' {
 				return false
 			}
 		}

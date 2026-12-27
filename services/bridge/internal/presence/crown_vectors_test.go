@@ -51,14 +51,15 @@ func TestTheHandoverVectorsHoldAsOnTheMCPServer(t *testing.T) {
 }
 
 // renewalVector is one case of tests/vectors/crown-renewal.json (#1416, RT-6.38
-// step 1): the MCP server's and the console's tests read the same cases, so the
-// bridge orders a renewal's claim as the hosts do.
+// step 1) or crown-since.json (#1573's review): the MCP server's and the
+// console's tests read the same cases, so the bridge orders a renewal's claim
+// and reads its since as the hosts do. Since is any JSON value, as it stands.
 type renewalVector struct {
 	Name   string `json:"name"`
 	Events []struct {
-		At    float64  `json:"at"`
-		Name  string   `json:"name"`
-		Since *float64 `json:"since"`
+		At    float64         `json:"at"`
+		Name  string          `json:"name"`
+		Since json.RawMessage `json:"since"`
 	} `json:"events"`
 	Now   float64  `json:"now"`
 	Order []string `json:"order"`
@@ -74,7 +75,7 @@ func replayVector(t *testing.T, c *Claims, snap *Snapshot, v renewalVector) {
 	for i, ev := range v.Events {
 		msg := map[string]any{"v": 1}
 		if ev.Since != nil {
-			msg["since"] = *ev.Since
+			msg["since"] = ev.Since
 		}
 		data, _ := json.Marshal(msg)
 		body, err := DecodeClaim(data)
@@ -87,17 +88,21 @@ func replayVector(t *testing.T, c *Claims, snap *Snapshot, v renewalVector) {
 }
 
 func TestTheRenewalVectorsOrderAsOnTheMCPServer(t *testing.T) {
-	raw, err := os.ReadFile("../../../../tests/vectors/crown-renewal.json")
-	if err != nil {
-		t.Fatal(err)
+	var cases []renewalVector
+	for _, file := range []string{"crown-renewal.json", "crown-since.json"} {
+		raw, err := os.ReadFile("../../../../tests/vectors/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Cases []renewalVector `json:"cases"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Cases) == 0 {
+			t.Fatalf("vectors %s: %v", file, err)
+		}
+		cases = append(cases, doc.Cases...)
 	}
-	var doc struct {
-		Cases []renewalVector `json:"cases"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Cases) == 0 {
-		t.Fatalf("vectors: %v", err)
-	}
-	for _, v := range doc.Cases {
+	for _, v := range cases {
 		t.Run(v.Name, func(t *testing.T) {
 			now := epoch(v.Now)
 			c := &Claims{Clock: func() time.Time { return now }}

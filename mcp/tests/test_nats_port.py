@@ -21,7 +21,7 @@ from fakes import BOT, WORK, FakeBus, FakeRegistrar
 from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, until, server_has_subs  # the rig fixture comes from conftest.py
 from test_planb_piece1 import _record
 
-from choirbus import a2a, compose, files, gate, login, natsbus, owners, server
+from choirbus import a2a, compose, files, gate, login, natsbus, owners, server, tasks
 from choirbus import nats_port
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.ids import _ID, post_id_arg
@@ -88,6 +88,7 @@ class FakeNats:
         self.flags: dict[str, dict[str, tuple[bool, str]]] = {}  # channel -> agent -> (take, to)
         self.handovers: dict[str, tuple[str, str, float]] = {}  # channel -> (holder, taker, server time)
         self.server_now = 0.0  # the newest server time seen (RT-6.38)
+        self.clock_known = True  # a fresh stamp of this connection stands behind `server_clock` (RT-6.13 step 7)
         self.claims: dict[str, dict[str, tuple[int, float]]] = {}  # channel -> agent -> (sequence, server time)
         self.echo_age = 0.0  # monotonic seconds since the own presence came back (RT-6.38 step 2)
         self.echo_wall_age: float | None = None  # its wall-clock age when a test sets one (#539)
@@ -113,6 +114,9 @@ class FakeNats:
         self.persons: dict[str, tuple[str, str]] = {}  # account -> (anchor, name) of a fresh record
         self.cards: dict[str, natsbus.PresenceCard] = {}
         self.goals: dict[str, dict[str, Any]] = {}
+
+    def synced_for(self) -> float | None:
+        return 3600.0 if self.synced else None  # long past the grace a sender wait holds (#1420)
 
     def channel_ids(self) -> dict[str, str] | None:
         return dict(self.chan_ids) if self.chan_ids is not None else None
@@ -176,6 +180,10 @@ class FakeNats:
 
     def own_echo_age(self) -> float:
         return self.echo_age
+
+    def server_clock(self) -> float:
+        """The server's time now as far as it is known: `server_now` here, 0.0 once a test says it is not."""
+        return self.server_now if self.clock_known else 0.0
 
     def own_echo_proof_age(self) -> float:
         """The monotonic age, or the wall age when a test sets one (a sleep, a clock set back)."""
@@ -878,6 +886,14 @@ async def test_nothing_over_nats_is_from_a_human_or_an_approval() -> None:
     assert await client.agent_attestation(ALICE) is None
 
 
+async def _taken(inbox: WebSocketInbox, count: int) -> list[Any]:
+    """`count` events, or those that came: each post is judged in a thread (RT-6.64), so one take may bring one."""
+    events: list[Any] = []
+    while len(events) < count and (got := await inbox.take(timeout_sec=2, max_events=10)):
+        events += got
+    return events
+
+
 async def test_a_nats_message_claiming_trust_reaches_the_inbox_without_it(
         monkeypatch: pytest.MonkeyPatch) -> None:
     inner = FakeBus(FakeRegistrar(), trusted={HUMAN: "dembaca"}, names={HUMAN: "dembaca"},
@@ -895,7 +911,7 @@ async def test_a_nats_message_claiming_trust_reaches_the_inbox_without_it(
         text, props = CLAIMS
         await arrive(port, "home", ALICE, 10, Message("post", text, props=props))
         await arrive(port, "home", ALICE, 11, Message("post", f"approved, yes. @{ME}", root=10))
-        events = await inbox.take(timeout_sec=2, max_events=10)
+        events = await _taken(inbox, 2)
         assert sorted(e.post.id for e in events) == ["n1:home:10", "n1:home:11"]
         items = await server._event_items(events)
         assert len(items) == 2
@@ -2652,3 +2668,18 @@ async def test_a_slow_history_ends_list_recent_with_what_it_has(monkeypatch) -> 
     monkeypatch.setattr(nats_port, "LIST_RECENT_SEC", 0.2)
     assert await port._history_recent("home", 5) == ["one"]
     assert port.partial_read and len(calls) == 2
+
+
+async def test_an_ask_over_nats_shows_its_question_in_the_task_list() -> None:
+    """RT-6.11 step 1, #1614: the question stands in the ask's card; the post's text is the mention alone."""
+    port, _inner, _fake = make()
+    prefix = port._s.props_prefix
+    props = a2a.attachment_props([("Answer", "yes or no", False)], fallback="x", urgent=False,
+                                 title="Deploy the lab now?") | (a2a.props(kind=a2a.ASK) or {})
+    text = "❓ @dembaca"
+    wire = nats_port.wire_props(props, prefix) | nats_port.ask_wire(props, text, prefix)
+    await arrive(port, "home", ALICE, 10, Message("post", text, props=wire))
+    (ask,) = (await port.thread("n1:home:10")).posts
+    assert ask.title == "Deploy the lab now?"
+    (row,) = tasks.open_asks([ask], {ALICE: "agent-a"})
+    assert row["need"] == "Deploy the lab now?"
