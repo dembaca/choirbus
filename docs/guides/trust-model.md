@@ -139,7 +139,7 @@ not hold for someone who can change the host's files (see [the end of this guide
   stands beside "Allow". A yes that does not count gets a line under the prompt; with the
   prompt's time unknown a no denies, and a no older than the prompt gets no line
   ([RT-6.13](../arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)). From 0.133.0 a person's
-  direct message to an agent is a task at most, never an approval. The prompt's direct
+  direct message to an agent is a task at most, never an approval ([RT-6.67](../arc42/06-runtime-view.md#667-a-persons-dm-to-an-agent)). The prompt's direct
   message, with a preview of the tool call, goes to Mattermost from
   pinned hosts too: file contents and values that look like secrets appear only as their size, as far as the check
   can tell; a shell command appears in full.

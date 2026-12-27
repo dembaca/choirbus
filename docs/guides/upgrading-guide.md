@@ -39,7 +39,7 @@ nothing is lost, and updating the hosts removes the warning
 
 **Rolling back:** the login service before the bridge, for the same reason.
 
-The bridge and the host both need 0.133.0 for a person's direct messages to reach an agent.
+The bridge and the host both need 0.133.0 for a person's direct messages to reach an agent ([RT-6.67](../arc42/06-runtime-view.md#667-a-persons-dm-to-an-agent)).
 
 From 0.133.0 a host no longer sends the old bus line: a central bridge before 0.110.0 writes none into the header, so
 update it first.
