@@ -40,13 +40,13 @@ func wired(t *testing.T, cfg config.Config, bots *agentbots.Bots) (requestWiring
 	snapshot := presence.New()
 	claims := newClaims(cfg, snapshot)
 	attests := &presence.Attestations{Now: snapshot.ServerNow}
-	p9 := newPiece9(cfg, set, log, client, bots, snapshot, claims, attests)
+	agentStatus := newAgentStatus(cfg, set, log, client, bots, snapshot, claims, attests)
 	var wg sync.WaitGroup
 	ctx, cancel := context.WithCancel(context.Background())
 	rw := wireRequests(ctx, requestDeps{cfg: cfg, log: log, nc: nc, set: set, client: client,
 		accounts: &inbound.Accounts{Log: log, Deliver: cfg.Deliver + ".identity", Stream: "PRESENCE"},
 		attests:  attests, snapshot: snapshot, claims: claims,
-		copies: &mirror.Copies{}, bots: bots, p9: p9, wg: &wg})
+		copies: &mirror.Copies{}, bots: bots, agentStatus: agentStatus, wg: &wg})
 	stop := func() {
 		cancel()
 		done := make(chan struct{})
@@ -88,7 +88,7 @@ func equal(a, b []string) bool {
 }
 
 // #346: the lab runs the bridge without the agents' own bots and with CB_BRIDGE_REQ_PREFIX set. The
-// 0.105.0 bridge panicked at its start there (an assignment into the nil map piece 9 returned),
+// 0.105.0 bridge panicked at its start there (an assignment into the nil map the agent status returned),
 // and no test started the wiring that way. Each case below starts it as the lab does, with the
 // admin token absent and present: the permission, history, file, goal and DM pieces are wired,
 // nothing panics and every goroutine ends with the context.
@@ -111,7 +111,7 @@ func TestTheRequestWiringStartsWithoutAgentBotsAsTheLabRunsIt(t *testing.T) {
 	}
 }
 
-func TestTheRequestWiringWithTheAgentsOwnBotsAddsThePiece9Header(t *testing.T) {
+func TestTheRequestWiringWithTheAgentsOwnBotsAddsTheAgentStatusHeader(t *testing.T) {
 	for _, token := range []string{"", "admin-token"} {
 		rw, stop := wired(t, lab(token), &agentbots.Bots{})
 		if rw.rq == nil || !rw.permissionDMs || !rw.fileCopies {

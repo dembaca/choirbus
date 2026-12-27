@@ -26,7 +26,8 @@ const none = (what: string) => <span className="prompts__none">empty {what}</spa
 
 function TextValue({ text }: { text: string }) {
   if (text === "") return none("text")
-  return AMBIGUOUS.test(text) ? <>{quote}<Calm text={text} />{quote}</> : <Calm text={text} />
+  const value = <Calm text={text} wrap />
+  return AMBIGUOUS.test(text) ? <>{quote}{value}{quote}</> : value
 }
 
 function ValueView({ value }: { value: Value }): ReactNode {
@@ -53,7 +54,7 @@ export function CallView({ tool, call }: { tool: string | null; call: Call }) {
   const command = commandOf(tool, call)
   if (command === null) return <Rows pairs={call.pairs} />
   return (<>
-    <div className="prompts__command">{command === "" ? none("text") : <Calm text={command} />}</div>
+    <div className="prompts__command">{command === "" ? none("text") : <Calm text={command} wrap />}</div>
     {call.pairs.length > 1 && <Rows pairs={call.pairs.slice(1)} more />}
   </>)
 }
@@ -109,7 +110,7 @@ export function Parsed({ shown, call, counted }: { shown: Shown; call: Call; cou
 }
 
 function CallText({ raw }: { raw: string }) {
-  return raw === "" ? null : <pre className="prompts__text" aria-label="Call"><Drawn text={raw} /></pre>
+  return raw === "" ? null : <pre className="prompts__text" aria-label="Call"><Drawn text={raw} wrap /></pre>
 }
 
 /** What cannot be drawn as arguments: the text itself, at once. */
@@ -126,7 +127,7 @@ export function RawFold({ shown, onToggle }: { shown: Shown; onToggle?: () => vo
   return (
     <Fold onToggle={onToggle}>
       <CallText raw={shown.raw} />
-      {shown.description !== "" && <pre className="prompts__text" aria-label="Description"><Drawn text={shown.description} /></pre>}
+      {shown.description !== "" && <pre className="prompts__text" aria-label="Description"><Drawn text={shown.description} wrap /></pre>}
       <Counts texts={[shown.raw, shown.description]} raw />
     </Fold>
   )

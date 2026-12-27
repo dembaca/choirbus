@@ -168,12 +168,7 @@ def process(monkeypatch: pytest.MonkeyPatch, path: Path, history: History | None
     assert identity.key_now(port) == ME
     bus, _ = _unit_bus(guests=guests) if guests else _unit_bus()
     now = time.time()
-    seqs: dict[str, list[int]] = {}
-    for pid, at, _human, _root in asks.waiting(ME):  # nats_port._open_ask_seqs
-        got = parse_post_id(pid)
-        if got and now - at < backlog.WINDOW_SEC:
-            seqs.setdefault(got[0], []).append(got[1])
-    b = Backlog(path, seqs, now)
+    b = Backlog(path, nats_port._open_ask_seqs(ME, now), now)
     bus.backlog = fake.backlog = b
     bus._on_person = port._on_person
     bus.on_people_off = port._on_people_off
