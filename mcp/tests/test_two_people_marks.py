@@ -709,3 +709,40 @@ async def test_a_held_delivery_hands_nothing_on_in_the_subscriptions_callback(tm
     assert bus._backlog_task is not None
     await asyncio.wait_for(bus._backlog_task, 5)
     assert got == [(41, backlog.OFF)]
+
+
+async def test_a_tick_that_fails_ends_no_hand_over_and_is_logged_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                      caplog: pytest.LogCaptureFixture) -> None:
+    """RT-6.65 step 4: `_backlog_wait` is the only task that hands the people's backlog on. A tick that raises
+    unexpectedly does not end it: the next tick hands the post on exactly once, and two failures of the same type
+    in a row are logged once, by the error's type, never its text."""
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps({"seq": {"home": 40}, "at": time.time() - 5 * 3600, "clean": True}))
+    monkeypatch.setattr(natsbus, "BACKLOG_TICK_SEC", 0.01)
+    bus, _ = _unit_bus()
+    got: list[tuple[int, str]] = []
+    bus._on_person = lambda e: got.append((e.stream_seq, e.off))
+    bus.backlog = b = Backlog(path, {})
+    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    bus._presence_read = True
+    tick, fails = bus._backlog_tick, [0]
+
+    async def flaky() -> None:
+        if fails[0] < 2:
+            fails[0] += 1
+            raise RuntimeError("a post's text")
+        await tick()
+
+    bus._backlog_tick = flaky  # type: ignore[method-assign]
+    caplog.set_level("WARNING", logger=natsbus.__name__)
+    assert bus._backlog_cuts()
+    b.cut = (b.cuts_id, frozenset())
+    b.logged_in(time.time())
+    await asyncio.wait_for(bus._on_person_deliver("home", "bus.hu.home.dembaca", _hu(bus, 41, 1, 0),
+                                                  _post_body("a" * 26)), 1)
+    assert bus._backlog_task is not None
+    await asyncio.wait_for(bus._backlog_task, 5)
+    assert fails[0] == 2
+    assert got == [(41, backlog.OFF)]
+    warned = [r.getMessage() for r in caplog.records if r.name == natsbus.__name__ and "tick failed" in r.getMessage()]
+    assert len(warned) == 1 and "RuntimeError" in warned[0] and "a post's text" not in warned[0], warned

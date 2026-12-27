@@ -278,7 +278,9 @@ PROVEN = {
         # (`NatsBus._backlog_left`), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # RT-6.65 step 3: what is new goes by the server's clock (`Backlog.offset`), which this walk reaches; no reader
         # of a bridge record changed: the tags pass again
-        "a12f03cc2e17ccebd301d011875f504e2037086a1371e3457a19bf809bf0a51d",
+        # RT-6.65 step 4: a tick that fails ends no hand-over (`NatsBus._backlog_wait` logs its type once and goes
+        # on), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        "cbda5e35f0e82855bfcfb1d72844a79ce038fad6203558f938fac4966f201db1",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

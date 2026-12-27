@@ -3345,8 +3345,10 @@ class NatsBus:
     _backlog_task: asyncio.Future[None] | None = None
     _backlog_busy = False  # a tick hands a verdict on: another one waits for it, a delivery is held meanwhile
     _backlog_kick: asyncio.Event | None = None  # a held delivery wakes `_backlog_wait` (RT-6.65 step 4)
-    # RT-6.65 step 4: the verdicts `due` gave and not yet handed on, the current channel's rest first; a hand-over
-    # cancelled at `stop` leaves them here, and the next tick goes on with them before it asks `due` again
+    # RT-6.65 step 4: the verdicts `due` gave and not yet handed on, the current channel's rest first; a tick that
+    # broke off with an error leaves them here, and the next tick goes on with them before it asks `due` again. After
+    # a `stop` this bus ticks no more (the port builds a new one): the durable position stays before the rest, and
+    # the next bus or process reads it again
     _backlog_left: list[tuple[str, list[BacklogItem], list[BacklogItem]]] | None = None
 
     def _backlog_cuts(self) -> str:
@@ -3373,8 +3375,11 @@ class NatsBus:
     async def _backlog_wait(self) -> None:
         """Evaluates the backlog as soon as it can be, at the latest at backlog.SETTLE_SEC: every BACKLOG_TICK_SEC
         and at once for a held delivery (`_backlog_kick`). Only this task hands a verdict on, never the
-        subscription's callback, which nats-py cancels at a connection's close (RT-6.65 step 4)."""
+        subscription's callback, which nats-py cancels at a connection's close (RT-6.65 step 4). An unexpected
+        error in a tick ends no hand-over: it is logged by its type only, once until a tick succeeds, and the next
+        tick goes on; a cancellation (`stop`) is no `Exception` and ends the task."""
         b, kick = self.backlog, self._backlog_kick
+        failed: type[Exception] | None = None
         while b is not None and not b.settled.is_set():
             if kick is None:
                 await asyncio.sleep(BACKLOG_TICK_SEC)
@@ -3382,7 +3387,14 @@ class NatsBus:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(kick.wait(), BACKLOG_TICK_SEC)
                 kick.clear()
-            await self._backlog_tick()
+            try:
+                await self._backlog_tick()
+            except Exception as e:  # the type only: a message may carry a post's text
+                if type(e) is not failed:
+                    log.warning("backlog: a hand-over tick failed (%s), the next one goes on", type(e).__name__)
+                failed = type(e)
+            else:
+                failed = None
 
     async def _backlog_tick(self) -> None:
         """Hands on what the evaluation keeps of each channel now due, and moves the cursor past the rest
