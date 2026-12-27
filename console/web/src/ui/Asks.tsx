@@ -916,6 +916,13 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
   </>)
 }
 
+/** The "Sent" line to show: of the answer just sent, else of one sent before on this card (#1767), none while
+ * a send runs. */
+function wentOf({ busy, outcome }: AnswerState, earlier: Sent | undefined): Sent | undefined {
+  if (outcome?.kind === "sent" || outcome?.kind === "confirmed") return outcome.kind
+  return busy ? undefined : earlier
+}
+
 /** What the answer buttons show for a state (AnswerHere keeps the state). */
 export function AnswerView({ answers, state, buttons, sendButton, status, who = null, follow, held, earlier, onPick, onSend, onCancel }: {
   answers: readonly string[]
@@ -938,7 +945,7 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
 }) {
   const { busy, outcome } = state
   const as = who ? `as ${who}` : "under your name"
-  const went = outcome?.kind === "sent" || outcome?.kind === "confirmed" ? outcome.kind : busy ? undefined : earlier
+  const went = wentOf(state, earlier)
   return (
     <>
       {!busy && <AnswerChoices answers={answers} state={state} buttons={buttons} sendButton={sendButton}
@@ -974,13 +981,7 @@ function AnswerChoices({ answers, state, buttons, sendButton, follow, held = () 
           </button>
         ))}
       </div>
-      {follow && (
-        <div className="asks__answers asks__answers--stack">
-          <button type="button" disabled={sent || held(0)} aria-pressed={following} onClick={() => onPick(0, true)}>
-            <span>Yes, and accept tasks from {follow.offer.owner} here</span>
-          </button>
-        </div>
-      )}
+      <FollowButton follow={follow} sent={sent} held={held(0)} pressed={following} onPick={onPick} />
       {picked !== null && !sent && (
         <div className="asks__confirm" role="group" aria-label="Send the answer">
           <p className="small">
@@ -995,6 +996,21 @@ function AnswerChoices({ answers, state, buttons, sendButton, follow, held = () 
         </div>
       )}
     </>
+  )
+}
+
+/** "Yes, and accept tasks from <owner> here" (RT-6.54 step 9), where it is offered. */
+function FollowButton({ follow, sent, held, pressed, onPick }: {
+  follow: { offer: FollowOffer } | undefined; sent: boolean; held: boolean; pressed: boolean
+  onPick: (at: number, follow: boolean) => void
+}) {
+  if (!follow) return null
+  return (
+    <div className="asks__answers asks__answers--stack">
+      <button type="button" disabled={sent || held} aria-pressed={pressed} onClick={() => onPick(0, true)}>
+        <span>Yes, and accept tasks from {follow.offer.owner} here</span>
+      </button>
+    </div>
   )
 }
 
