@@ -1,7 +1,7 @@
 """Smoke row 26: a person's DM to an agent's bot reaches the agent, which answers there (#1756, RT-6.67).
 
-A draft, written before the bridge's and the host's code: what the spec leaves open is a constant
-marked TODO(1756). The agent is alice's, in ~web-app, and trusts alice and carol (its circle); carol and bob
+Checked against the code of #1760 (bridge), #1761 (the bridge's reply) and #1769 (host), not yet run: the
+reply steps need all three. The agent is alice's, in ~web-app, and trusts alice and carol (its circle); carol and bob
 are members of the home only while their case runs: bob is first no member, then a member outside the
 circle. The older host is a real one, the MCP server of the tag OLD_HOST, built below secrets/.
 """
@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import io
+import json
 import re
 import secrets
 import ssl
@@ -36,16 +37,24 @@ OLD_HOST = "v0.132.0"   # the last release without `person_dm` in its presence
 BOT_MARKER = "bus bridge copies of "  # agentbots.Marker: an agent's bot says in its description whose it is
 
 # The bridge polls a bot's DMs every 10 s while its agent is present and every 60 s while it is away
-# (RT-6.67 step 1). WARMUP lets the first round set the watermark: a DM older than it counts as old.
-WARMUP_SEC = 15
+# (RT-6.67 step 1). It finds a new bot only at its next list of bots (every minute, asked again a minute after
+# a list that found none); a DM written since the bot was made waits for that and is carried then.
+FIRST_SEC = 180         # how long the first DM to a new bot may take
 CARRY_SEC = 60          # how long a present agent's DM may take to arrive, or its notice to appear
 QUIET_SEC = 25          # two rounds of a present agent: after it, nothing more comes
 AWAY_SEC = 180          # how long the bridge may take to show a stopped session's bot as not online
 AWAY_NOTICE_SEC = 100   # one round of an away agent, and slack
 AWAY_QUIET_SEC = 130    # two rounds of an away agent
 
-# TODO(1756): the presence's capability (step 9 names `person_dm: true`; how it is encoded is the host's).
-PERSON_DM_KEY = "person_dm"
+PERSON_DM_KEY = "person_dm"  # the presence's capability, a JSON true (step 9)
+
+# The bridge's fixed notices, by the reason it keeps (notice.go).
+NOTICES = {
+    "other": "This message was not delivered: you cannot write to this agent here.",
+    "nohost": "Not delivered: the agent's session cannot take direct messages yet. "
+              "Mention it in its home channel instead.",
+    "away": "Delivered. The agent is away and reads it when it comes back.",
+}
 
 
 @dataclasses.dataclass
@@ -53,12 +62,13 @@ class _DM:
     """One person's direct channel with an agent's bot."""
     user: str
     bot_id: str
+    account: str = ""
     channel: str = ""
     since: int = 0
 
     def __post_init__(self) -> None:
-        me = mm("GET", "/users/me", token=person_token(self.user))["id"]
-        self.channel = mm("POST", "/channels/direct", [me, self.bot_id], token=person_token(self.user))["id"]
+        self.account = mm("GET", "/users/me", token=person_token(self.user))["id"]
+        self.channel = mm("POST", "/channels/direct", [self.account, self.bot_id], token=person_token(self.user))["id"]
         self.mark_now()
 
     def mark_now(self) -> None:
@@ -124,13 +134,16 @@ async def _states_person_dm(agent: str) -> bool:
     return any(re.search(rb'"%s"\s*:\s*true' % PERSON_DM_KEY.encode(), m.data or b"") for m in cards)
 
 
-async def _noticed(agent: str) -> list[bytes]:
-    """What the bridge keeps of the last notice to each person, pdm.n.<agent>.<account> (step 12).
-
-    TODO(1756): the value's encoding is the bridge's; the row only looks for the reason's name in it."""
+async def _noticed(agent: str, account: str) -> str:
+    """The reason of the last notice to that person, from the bridge's `pdm.n.<agent>.<account>` (step 12),
+    "" while it keeps none (a carried DM deletes the key)."""
+    subject = f"$KV.BUS_BRIDGE.pdm.n.{agent}.{account}"
     async with _operator() as js:
-        info = await js.stream_info("KV_BUS_BRIDGE", subjects_filter=f"$KV.BUS_BRIDGE.pdm.n.{agent}.>")
-        return [(await js.get_last_msg("KV_BUS_BRIDGE", s)).data or b"" for s in (info.state.subjects or {})]
+        info = await js.stream_info("KV_BUS_BRIDGE", subjects_filter=subject)
+        if not info.state.subjects:
+            return ""
+        data = (await js.get_last_msg("KV_BUS_BRIDGE", subject)).data
+    return str(json.loads(data).get("reason", "")) if data else ""
 
 
 def _text(ev: dict) -> str:
@@ -151,13 +164,15 @@ async def _nothing_delivered(a: Agent, seen: list[dict], marks: list[str], carri
 
 
 async def _one_notice(a: Agent, dm: _DM, reason: str, what: str, wait: float, quiet: float) -> None:
-    """One post of the bot, and after two more rounds still only that one; its reason by the bridge's record."""
+    """One post of the bot, the reason's fixed text, and after two more rounds still only that one; the
+    bridge's record names the reason."""
     await _until(dm.from_bot, wait, step=2)
     await asyncio.sleep(quiet)
     posts = dm.from_bot()
     check(ROW, len(posts) == 1, f"{what}: the bot sends one notice for two DMs", [p["message"] for p in posts])
-    kept = await _noticed(a.agent_name)
-    check(ROW, any(reason.encode() in value for value in kept), f"{what}: it is the notice `{reason}`", kept)
+    kept = await _noticed(a.agent_name, dm.account)
+    check(ROW, kept == reason and [p["message"] for p in posts] == [NOTICES[reason]],
+          f"{what}: it is the notice `{reason}`", (kept, [p["message"] for p in posts]))
 
 
 def _is_task(ev: dict) -> bool:
@@ -168,12 +183,18 @@ def _is_task(ev: dict) -> bool:
             and not any(ev.get(k) for k in ("mandated", "followed", "held_back")))
 
 
+def _not_sent(got: Any) -> bool:
+    """A tool error, or a refusal, which is a plain result: {"posted": false, "refused": …}."""
+    return isinstance(got, dict) and bool(got.get("_error") or got.get("refused"))
+
+
 async def _reply(a: Agent, root: str, answer: str) -> Any:
-    """reply_in_thread, tried again while refused: it works only once the host read piece 15 in the bridge's signal."""
+    """reply_in_thread, tried again while refused or in error: it works only once the host read piece 15 in the
+    bridge's signal."""
     end = time.monotonic() + CARRY_SEC
     while True:
-        got = await a.call("reply_in_thread", post_id=root, message=answer)
-        if not (isinstance(got, dict) and got.get("_error")) or time.monotonic() >= end:
+        got = await a.call("reply_in_thread", root_id=root, message=answer)
+        if not _not_sent(got) or time.monotonic() >= end:
             return got
         await asyncio.sleep(3)
 
@@ -182,7 +203,7 @@ async def _reply_lands(a: Agent, dm: _DM, ev: dict, post_id: str, what: str) -> 
     """The agent answers with reply_in_thread; its bot writes that under the person's post in the same DM."""
     answer = f"smoke-26-answer-{secrets.token_hex(4)}"
     got = await _reply(a, str(ev.get("post_id") or (ev.get("post") or {}).get("id") or ""), answer)
-    check(ROW, not (isinstance(got, dict) and got.get("_error")), f"{what}: {a.name} replies in the thread", got)
+    check(ROW, not _not_sent(got), f"{what}: {a.name} replies in the thread", got)
     hit = await _until(lambda: next((p for p in dm.from_bot() if answer in p["message"]), None), CARRY_SEC) or {}
     check(ROW, hit.get("root_id") == post_id and any(k.endswith("dm_reply") for k in hit.get("props") or {}),
           f"{what}: the bot's reply is in the same DM, under the person's post", hit)
@@ -193,7 +214,7 @@ async def _carried_dm(a: Agent, dm: _DM, what: str) -> None:
     dm.mark_now()
     carried, seen = await _carried(a.agent_name), []
     mark, pid = dm.says("please answer here")
-    ev = await _event(a, seen, mark)
+    ev = await _event(a, seen, mark, FIRST_SEC)
     check(ROW, _is_task(ev), f"{what}: {a.name} gets it as kind dm, task_only, in no channel", ev or seen)
     check(ROW, ev.get("from_trusted_human") is True and not ev.get("gated"),
           f"{what}: from_trusted_human, not gated", ev)
@@ -266,8 +287,7 @@ async def _agent_with_bot(a: Agent) -> str:
     a.agent_name = str((await a.call("get_me")).get("username"))
     await a.call("post_message", message=f"{a.name}: here for smoke row 26", kind="fyi")
     bot = str(await _until(lambda: _bot_of(a.agent_name), CARRY_SEC, step=2) or "")
-    if check(ROW, bool(bot), f"the bridge makes a bot for {a.agent_name}"):
-        await asyncio.sleep(WARMUP_SEC)
+    check(ROW, bool(bot), f"the bridge makes a bot for {a.agent_name}")
     return bot
 
 
@@ -351,7 +371,7 @@ async def _older_host() -> None:
         dm = _DM(OWNER, bot)
         carried, seen = await _carried(a.agent_name), []
         marks = [dm.says("can you hear me")[0], dm.says("anybody?")[0]]
-        await _one_notice(a, dm, "nohost", what, CARRY_SEC, QUIET_SEC)
+        await _one_notice(a, dm, "nohost", what, FIRST_SEC, QUIET_SEC)
         await _nothing_delivered(a, seen, marks, carried, what)
     finally:
         await a.__aexit__()
