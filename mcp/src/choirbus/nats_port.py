@@ -4483,10 +4483,13 @@ class NatsPort:
     def _on_person_reaction(self, ev: natsbus.PersonEvent, cid: str) -> None:
         """_on_person's reaction or its removal (_on_taken_back): judged, kept for the reads and told, unless
         its key is held. A chat answer on an open ask of this session that repeats its person's
-        console answer is dropped (RT-6.11 step 8, _chat_answer_new)."""
+        console answer is dropped (RT-6.11 step 8, _chat_answer_new). An answer raises while the asks file
+        cannot be read, so it is tried again (RT-6.65 step 4)."""
         m, ch = ev.message, ev.where
         uid, ms = person_id(ev.anchor), int(ev.time * 1000)
         assert m.emoji is not None
+        if asks.is_answer(m.emoji):
+            asks.must_read(identity.key_now(self))
         if not self._keys.take_reaction(m.kind, m.mm, m.emoji, ev.anchor):
             return
         if m.kind == "reaction":
@@ -4697,8 +4700,10 @@ class NatsPort:
         (natsbus.ask_card_sha256), with a choice the ask offers (console_emoji), and unless it
         repeats its person's last answer (_new_answer). The author is the subject's anchor, the time the
         stream's. Then it goes the reaction's way, `via: console`: trust, approver and the 24 h
-        are judged as for a chat reaction (server._event_items)."""
+        are judged as for a chat reaction (server._event_items). Raises while the asks file cannot be read, so the
+        answer is tried again (RT-6.65 step 4)."""
         ch, got = ev.where, ev.answer
+        asks.must_read(identity.key_now(self))
         cid = (await self._people_map()).get(ch)
         if cid is None:
             return "the channel is not known"

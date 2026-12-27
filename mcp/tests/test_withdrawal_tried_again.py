@@ -17,7 +17,7 @@ from test_nats_port import ME
 from test_two_people_marks import _reaction_body, _wired
 from test_withdrawn_marks import _back_body, _comes
 
-from choirbus import asklapse, asks, backlog, websocket_inbox
+from choirbus import asklapse, asks, backlog, natsbus, websocket_inbox
 from choirbus.natsbus import NatsBus
 
 
@@ -59,6 +59,8 @@ async def heard(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> AsyncIterato
     w, bus, _b = _wired(monkeypatch, path)
     monkeypatch.setattr(asklapse, "inbox", lambda: w.inbox)
     await w.inbox.ensure_connected()
+    bus.bears_on_ask, bus.lapse_ask = w.port._bears_on_ask, w.port._lapse_ask
+    w.port.on_ask_lapsed = lambda: asklapse.tell(ME)
     h = Heard(w, bus, path)
     await _comes(w, bus, 60, 1, _reaction_body(SEQ), 9)
     assert [i["answer"] for i in await h.told()] == [YES]
@@ -96,6 +98,8 @@ async def test_the_position_stays_before_it_while_the_lapse_is_not_written(heard
                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     """The next process reads the withdrawal again."""
     monkeypatch.setattr(asks, "must_read", _shut)
+    monkeypatch.setattr(natsbus, "BACKLOG_TICK_SEC", 0.01)
+    monkeypatch.setattr(natsbus, "ASK_LAPSES_SEC", 0.1)
     await _comes(heard.w, heard.bus, 61, 2, _back_body(SEQ), 8)
     await _comes(heard.w, heard.bus, 62, 3, _post(), 7)
     got = [*await heard.told(), *await heard.told()]
