@@ -5429,8 +5429,7 @@ paper differs from this record.
    - **Ends:** by `until`, or by a newer record with `pattern: coordinator`, which
      counts on arrival. Then `coordinator` holds again: the owner's hosts claim at
      their next tick and the claim order picks a holder. There is no `off` at the
-     host (ADR-038). Whether the owner is reminded before the term ends is open
-     (point 8).
+     host (ADR-038). The owner is reminded before the term ends (point 8).
    - **Visible:**
      - a terminal line and an `fyi` when a host starts or stops counting a
        record; the `fyi` is a reply in the agent's HELLO thread;
