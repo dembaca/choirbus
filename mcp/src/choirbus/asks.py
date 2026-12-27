@@ -267,6 +267,12 @@ def readable(uid: str) -> bool:
     return True
 
 
+def must_read(uid: str) -> None:
+    """Raises where the asks file cannot be read: nobody knows then whether an ask is open."""
+    if not readable(uid):
+        raise OSError("the asks file cannot be read")
+
+
 def lapse(uid: str, post_id: str, now: float) -> bool:
     """The asks open at `now` that are the post `post_id`, or in its thread, lapse (RT-6.11, RT-6.65 step 4): from now
     on in this process, whatever the file says. Whether the file says so too; else the caller tries again."""

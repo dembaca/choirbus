@@ -17,7 +17,7 @@ from dataclasses import InitVar, dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
 
-from . import (a2a, askroute, asks, backlog, comeback, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost,
+from . import (a2a, asklapse, askroute, asks, backlog, comeback, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost,
                receipt, remind, stats, takenback, unread, watermark, refusals)
 from .buserror import BusRuntimeError
 from .channel import broadcast, names_others
@@ -114,6 +114,7 @@ ADDRESSED = ("mention", "dm")
 # A call joins a connect under way for at least this long (RT-6.2 step 1): a one-second check on a
 # reconnect gets through a short backfill instead of always answering "catching up".
 CONNECT_JOIN_MIN_SEC = 5.0
+TRIES, TRY_AGAIN_SEC = 5, 0.5  # a withdrawal whose hand-over fails (RT-6.65 step 4), as natsbus.BACKLOG_STUCK_AFTER and _TICK_SEC
 
 # An older ask's question, `🙋 @<human> — **<need>**`, as client.ask_title
 # reads it from a post without props (RT-6.11 step 1).
@@ -853,7 +854,7 @@ class WebSocketInbox:
 
     async def _on_reaction(self, event: ReactionEvent) -> None:
         if event.withdrawn:
-            await self._on_withdrawal(event)
+            await self._try_withdrawal(event)
             return
         await self._queue_reaction(event.reaction, event.channel_id, replayed=event.replayed, via=event.via,
                                    answer_seq=event.answer_seq, signed=event.signed, expired=event.expired,
@@ -912,6 +913,25 @@ class WebSocketInbox:
         """Whether the reaction `key` given at `at` was taken back since (RT-6.11 step 3)."""
         return at <= self._taken_back.get(key, -1)  # one without a time (0) has no order: told by its key
 
+    async def _try_withdrawal(self, event: ReactionEvent) -> None:
+        """A withdrawal whose hand-over fails is tried again, and what comes later waits; after TRIES in a row it is
+        given up and its ask lapses (RT-6.11), since the answer it may end holds no more for sure."""
+        error = ""
+        for n in range(TRIES):
+            if n:
+                await asyncio.sleep(TRY_AGAIN_SEC)
+            try:
+                return await self._on_withdrawal(event)
+            except Exception as exc:  # noqa: BLE001 — the type only: a message may carry a post's text
+                error = type(exc).__name__
+        log.warning("a withdrawal was not handed on, tried %d times (%s): its ask lapses", TRIES, error)
+        if not asks.lapse(self._bot_user_id, event.reaction.post_id, time.time()) and event.mark is not None:
+            event.mark.held = True  # not written: the durable position stays before it, the next process reads it again
+        try:
+            asklapse.tell(self._bot_user_id)
+        except Exception as exc:  # noqa: BLE001 — told at the next heartbeat (asklapse.tick)
+            log.info("the agent was not told of a lapsed ask yet: %s", type(exc).__name__)
+
     async def _on_withdrawal(self, event: ReactionEvent) -> None:
         """RT-6.11 step 3 (#1660): a person took back their answer to an open ask of the agent. Told when it
         reached the agent and nothing says the same any more (takenback.stands); an answer that still waits in
@@ -919,7 +939,10 @@ class WebSocketInbox:
         request (RT-6.63 step 7), whose answers are the server's."""
         r = event.reaction
         word = asks.word_of(r.emoji_name, r.create_at)
-        if word is None or not self._own_open_ask(r.post_id):
+        if word is None:
+            return
+        asks.must_read(self._bot_user_id)
+        if not self._own_open_ask(r.post_id):
             return
         key = asks.seen_key(r.post_id, r.user_id, r.emoji_name)
         self._note_back(key, word.at)
@@ -927,12 +950,17 @@ class WebSocketInbox:
         last = self._last_word((r.post_id, r.user_id)) or self._seen_word(key, word)
         if takenback.stands(last, word, others, event.unheard) or self._drop_unheard(r, word):
             return
-        taken = asks.Word(asks.WITHDRAWN, word.at)
-        self._words[(r.post_id, r.user_id)] = asks.after(last, taken)
+        who = (r.post_id, r.user_id)
+        said = self._words.get(who)
+        self._say(who, asks.after(last, asks.Word(asks.WITHDRAWN, word.at)))
         post = _reaction_post(r, f"{key}!{word.at}", event.channel_id, f"took back :{r.emoji_name}:")
-        await self._put_reaction(ClassifiedEvent(
-            kind="reaction", post=post, replayed=event.replayed, mark=event.mark,
-            raw={"emoji": r.emoji_name, "ask": r.post_id, "withdrawn": True}))
+        try:
+            await self._put_reaction(ClassifiedEvent(
+                kind="reaction", post=post, replayed=event.replayed, mark=event.mark,
+                raw={"emoji": r.emoji_name, "ask": r.post_id, "withdrawn": True}))
+        except Exception:
+            self._say(who, said)  # not told: the next try is no repeat
+            raise
 
     def _note_back(self, key: str, at: int) -> None:
         """The reaction `key` was taken back at `at` (_is_back); what was noted of asks settled since goes."""
