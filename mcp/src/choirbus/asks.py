@@ -799,6 +799,26 @@ def approval_open(uid: str, post_id: str, *, thread: bool = False) -> bool:
                if pid in whom and (pid == post_id or (thread and whom[pid].split(" ")[1:] == [post_id])))
 
 
+def holds(uid: str, ask: str, person: str, ended: Collection[str], *, ends: bool) -> bool:
+    """RT-6.65 step 4: whether the agent holds an answer of `person` on the open ask that is none of `ended`: by their
+    last word that reached it, without one by the SEEN keys of their answers. An ask answered with no word of theirs
+    standing was answered by a reply, of theirs for all the file says; for an answer in its place (not one that
+    `ends` it) only where no reaction of anyone's counted."""
+    last = last_words(uid).get((ask, person))
+    if last is not None and last.answer != WITHDRAWN:
+        return last.answer not in ended
+    if last is None and _heard(uid, ask, person) - set(ended):
+        return True
+    return ask in _read_answered(uid) and (ends or ask not in {pid for pid, _ in last_words(uid, COUNTED)})
+
+
+def _heard(uid: str, ask: str, person: str) -> set[str]:
+    """The answers of `person` to `ask` whose SEEN keys say that they reached the agent."""
+    start = seen_key(ask, person, "")
+    words = (word_of(s.removeprefix(start).partition("@")[0], 1) for s in _read(uid)[1] if s.startswith(start))
+    return {w.answer for w in words if w is not None}
+
+
 def in_thread(uid: str, root: str) -> list[str]:
     """The open asks to someone in the thread with that root: the ask itself, and before 0.56.0 others too."""
     asks, _, whom = _read_all(uid)
@@ -872,6 +892,12 @@ def _reopened(uid: str, asks: Iterable[str]) -> set[str]:
     took theirs back (RT-6.11 step 3)."""
     back = {ask for (ask, _), w in last_words(uid).items() if w.answer == WITHDRAWN}
     return back.intersection(asks) - _read_answered(uid)
+
+
+def refuses(uid: str, post_id: str) -> bool:
+    """Whether a no to that ask is a refusal; of exactly two answers other than go and no-go it picks the second."""
+    answers = answers_of(uid, post_id)
+    return len(answers) != 2 or go_no_go_of(answers)
 
 
 def _plain_no(answers: list[str]) -> bool:

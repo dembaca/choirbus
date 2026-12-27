@@ -4172,14 +4172,22 @@ class NatsPort:
         return _open_ask_seqs(key, time.time())
 
     def _agent_has(self, ch: str, i: backlog.Item) -> bool:
-        """RT-6.65 step 4: whether the agent holds an answer of the person of `i`, a no or a withdrawal on `ch`, on its
-        ask: their last word that reached it, but not one taken back, nor for a no a no; in doubt it does."""
-        key = identity.key_now(self)
+        """RT-6.65 step 4: whether the agent holds an answer of the person of `i` on its ask in `ch` that `i` ends (a no,
+        a withdrawal) or, an answer itself, replaces: the last one this process told, which may still wait in the
+        inbox, else what reached the agent (`asks.holds`, a reply too). Not one that says the same, nor a plain no
+        for an answer. In doubt it does."""
+        key, target = identity.key_now(self), post_id(ch, i.target)
         if not key or not asks.readable(key):
             return True
-        last = asks.last_words(key).get((post_id(ch, i.target), person_id(i.anchor)))
-        ended = {asks.WITHDRAWN} | ({"no"} if i.kind != backlog.UNREACTION else set())
-        return last is not None and last.answer not in ended
+        ended = {_answer_key(i.emoji)} if i.kind != backlog.UNREACTION else set()
+        if ended and asks.refuses(key, target):
+            ended.add("no")
+        ask = self._ask_of(target)
+        told = self._held_answer(ask, i.anchor) if ask is not None else None
+        if told is not None:
+            return told[0] not in ended
+        ends = i.kind == backlog.UNREACTION or "no" == _answer_key(i.emoji)
+        return asks.holds(key, target, person_id(i.anchor), ended, ends=ends)
 
     def lapsed_asks(self) -> tuple[str, ...]:
         """This session's open asks that lapsed (RT-6.11), for bus_info; never the server's own for a held foreign

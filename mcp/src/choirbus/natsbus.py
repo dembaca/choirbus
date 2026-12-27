@@ -3012,6 +3012,10 @@ class _Delivery(NamedTuple):
         return int(self.ack.time * 1000)  # ms, as `_last_time` holds server time
 
 
+# One channel's verdict of the backlog: the channel, what goes on, what is dropped (`Backlog.due`)
+_Verdict = tuple[str, list[BacklogItem], list[BacklogItem]]
+
+
 class _Tries(NamedTuple):
     """The hand-overs of one event of the backlog that failed in a row (RT-6.65 step 4)."""
     front: tuple[str, int]  # its channel and stream sequence
@@ -3394,7 +3398,7 @@ class NatsBus:
     # broke off with an error leaves them here, and the next tick goes on with them before it asks `due` again. After
     # a `stop` this bus ticks no more (the port builds a new one): the durable position stays before the rest, and
     # the next bus or process reads it again
-    _backlog_left: list[tuple[str, list[BacklogItem], list[BacklogItem]]] | None = None
+    _backlog_left: list[_Verdict] | None = None
     _backlog_fails: _BacklogFails | None = None  # None: the last tick succeeded, or none ran yet
     _backlog_tries: _Tries | None = None  # the entry whose callback failed last
     _backlog_skips: tuple[Skipped, ...] = ()  # one per channel, for as long as this bus lives
@@ -3520,40 +3524,63 @@ class NatsBus:
             due = [] if self._stood and not self._connected else b.due(time.time(), ready)  # none between two logins
             left = self._backlog_left = [*(self._backlog_left or ()), *due]
             while left:
-                await self._backlog_hand(left)
-                left.pop(0)
+                await self._backlog_hand(b, left)
             b.finish()
         finally:
             self._backlog_busy = False
 
-    async def _backlog_hand(self, left: list[tuple[str, list[BacklogItem], list[BacklogItem]]]) -> None:
+    async def _backlog_hand(self, b: Backlog, left: list[_Verdict]) -> None:
         """The first channel's verdict in stream order, then what came meanwhile, until nothing more (`more` asked
         at least once, an empty verdict too): no new event overtakes the backlog, and the cursor never goes back.
         What is not handed on yet stays in `left[0]` (RT-6.65 step 4): a cancelled hand-over loses none of it."""
-        b = self.backlog
-        while b is not None:
-            ch, keep, dropped = left[0]
-            await self._backlog_in_order(ch, keep, dropped)
-            left[0] = (ch, *b.more(ch))
-            if not (left[0][1] or left[0][2]):
-                b.close(ch)
-                return
+        ch, keep, dropped = left[0]
+        await self._backlog_in_order(b, left)
+        if self._backlog_back(left):
+            return
+        left[0] = (ch, *b.more(ch))
+        if not (left[0][1] or left[0][2]):
+            b.close(ch)
+            left.pop(0)
 
-    async def _backlog_in_order(self, ch: str, keep: list[BacklogItem], dropped: list[BacklogItem]) -> None:
-        """Hands on `keep` and drops `dropped` in stream order, each taken out of its list once it is done."""
+    async def _backlog_in_order(self, b: Backlog, left: list[_Verdict]) -> None:
+        """Hands on what the first verdict keeps and drops the rest in stream order, each taken out of its list once
+        it is done; nothing more once the connection is lost (`_backlog_back`)."""
+        ch, keep, dropped = left[0]
         kept = {id(i) for i in keep}
         off = await self._backlog_off(keep)
         for i in sorted([*keep, *dropped], key=lambda i: i.seq):
-            if id(i) in kept:
-                try:
-                    with handover.trying():
-                        await self._hand_person(i.payload, replayed=not i.live, off=off.get(i.seq, ""), unheard=i.unheard)
-                except handover.Failed as exc:
-                    self._backlog_skip(ch, i, exc.error)
-                keep.remove(i)
-            else:
-                self._handed(i.payload.key, i.payload.ack.stream_seq, i.payload.at)
+            if self._backlog_back(left):
+                return
+            if id(i) not in kept:
+                self._backlog_drop(ch, i)
                 dropped.remove(i)
+                continue
+            try:
+                with handover.trying():
+                    await self._hand_person(i.payload, replayed=not i.live, off=off.get(i.seq, ""), unheard=i.unheard)
+            except handover.Failed as exc:
+                self._backlog_skip(ch, i, exc.error)
+            keep.remove(i)
+            if not left:  # lost meanwhile
+                b.passed(ch, i.seq)
+
+    def _backlog_back(self, left: list[_Verdict], lost: bool = False) -> bool:
+        """Without a connection (`lost`: it is gone now) what is `left` of the verdicts goes back to its channels, to be
+        judged anew after the next login (RT-6.65 step 4): a person may have taken it back meanwhile. Whether nothing is
+        left."""
+        while left and (lost or (self._stood and not self._connected)):
+            ch, keep, dropped = left.pop()
+            if self.backlog is not None:
+                self.backlog.again(ch, [*keep, *dropped])
+        return not left
+
+    def _backlog_drop(self, ch: str, i: BacklogItem) -> None:
+        """The cursor passes `i`, which counts not. One that may be its person's last word (`unsure`) lapses its ask where
+        the agent holds an earlier answer of theirs by now: neither holds for sure (RT-6.65 step 4, RT-6.11)."""
+        if i.unsure and self.agent_has is not None and self.agent_has(ch, i):
+            log.info("backlog: an answer in ~%s may not be its person's last: its ask lapses", ch)
+            self._lapses_now(ch, i)
+        self._handed(i.payload.key, i.payload.ack.stream_seq, i.payload.at)
 
     def _backlog_skip(self, ch: str, i: BacklogItem, error: Exception) -> None:
         """The callback failed at `i`: raises its `error`, so the next tick tries `i` again, until it is given up
@@ -3579,10 +3606,14 @@ class NatsBus:
         on_ask = self.bears_on_ask is not None and self.bears_on_ask(ch, i)
         if on_ask and time.monotonic() - started < ASK_LAPSES_SEC:
             return False
+        self._lapses_now(ch, i)
+        return True
+
+    def _lapses_now(self, ch: str, i: BacklogItem) -> None:
+        """The ask `i` bears on lapses (RT-6.11); while the asks file does not say so it is tried again (`_lapses_again`)."""
         at = time.time()
         if self.lapse_ask is not None and not self.lapse_ask(ch, i, at):
             self._lapses.append((ch, i, at, self.backlog.pin(ch, i.seq) if self.backlog is not None else None))
-        return True
 
     def _lapses_again(self) -> None:
         """The lapses the asks file does not hold yet, tried again; once it does, the durable position may pass the
@@ -3694,7 +3725,9 @@ class NatsBus:
         return True
 
     def _backlog_waits(self) -> None:
-        """The connection is gone, a renewal's too: no verdict before the next login (RT-6.65 step 4)."""
+        """The connection is gone, a renewal's too: no verdict before the next login (RT-6.65 step 4), and nothing more
+        of one."""
+        self._backlog_back(self._backlog_left or [], lost=True)
         if self.backlog is not None:
             self.backlog.lost()
 

@@ -227,6 +227,8 @@ class Item:
     at: float = 0.0
     signed: bool = False
     done: bool = False
+    # Dropped, though it may be its person's last word (`_unsure`): where the agent holds an earlier one, the ask lapses.
+    unsure: bool = False
     # Of a withdrawal (_undone): when the unheard answer it takes back was given, and the person's latest unheard
     # one that said something else (0: none).
     unheard: tuple[float, float] = (0.0, 0.0)
@@ -428,41 +430,10 @@ def _read_back(c: _Channel, i: Item) -> Item:
     return replace(i, live=False) if i.kind == POST and i.target and i.seq in c.broke else i
 
 
-def _doubtful(c: _Channel, i: Item, processed: int) -> bool:
+def _doubtful(c: _Channel, i: Item) -> bool:
     """An answer of a backlog that is not whole which is not sure to be its person's last word: the connection was
-    lost since it came, or its consumer has more to deliver. Never a no nor a withdrawal, nor a choice where the
-    agent still holds an earlier answer of that person (`_held_before`), which it replaces."""
-    if not i.answer or _ends(i):
-        return False
-    if c.whole and i.seq not in c.broke:
-        return False
-    return a2a.choice_of(i.emoji) is None or not _held_before(c, i, processed)
-
-
-def _judged(c: _Channel, keep: list[Item], processed: int) -> list[Item]:
-    """What of the held items is dropped, now that `keep` goes on; the answers the agent has with it stay in `given`."""
-    seqs = {i.seq for i in keep}
-    c.given += [replace(i, done=True) for i in c.items if i.answer and (i.seq in seqs or _reaches(i, processed))]
-    dropped, c.items = _others(c.items, keep), []
-    return dropped
-
-
-def _held_before(c: _Channel, i: Item, processed: int) -> bool:
-    """Whether the agent still holds an answer of that person on that ask as `i` comes: one handed on, with no no
-    and no withdrawal of it since. One before it does not count again (RT-6.11 step 3). Not by `agent_has`: that
-    knows an answer only once it reached the agent, not while it waits in the inbox, and says yes in doubt."""
-    same = [g for g in [*c.given, *c.items] if g.answer and (g.anchor, g.target) == (i.anchor, i.target) and g.seq < i.seq]
-    held: Item | None = None
-    for g in sorted(same, key=lambda g: g.seq):
-        if _reaches(g, processed):
-            held = _held_after(held, g)
-    return held is not None
-
-
-def _reaches(g: Item, processed: int) -> bool:
-    """Whether the agent has `g`: handed on by the process before, or a no or a withdrawal, which goes on where it
-    ends an answer (live, or `_ending`)."""
-    return g.done or g.seq <= processed or _ends(g)
+    lost since it came, or its consumer has more to deliver. Never a no nor a withdrawal."""
+    return i.answer and not _ends(i) and not (c.whole and i.seq not in c.broke)
 
 
 def _ends(g: Item) -> bool:
@@ -470,12 +441,16 @@ def _ends(g: Item) -> bool:
     return g.kind == UNREACTION or a2a.answer_of(g.emoji) == Answer.NO
 
 
-def _held_after(held: Item | None, g: Item) -> Item | None:
-    if not _ends(g):
-        return g
-    if g.kind != UNREACTION or held is None:
-        return None
-    return None if (held.kind, held.emoji) == (REACTION, g.emoji) else held
+def _unsure(dropped: list[Item], keep: list[Item], processed: int) -> list[Item]:
+    """`dropped` of a backlog that is not whole, each answer marked that may be its person's last word: it counts not,
+    and an earlier one of theirs does not hold for sure any more (RT-6.65 step 4). Never one the process before
+    handed on, nor one with a later answer or no of theirs in `keep`."""
+    said: dict[tuple[str, int], int] = {}
+    for i in keep:
+        if i.answer and i.kind != UNREACTION:
+            said[i.anchor, i.target] = max(i.seq, said.get((i.anchor, i.target), 0))
+    return [replace(i, unsure=i.answer and not _ends(i) and not i.done
+                    and i.seq > max(processed, said.get((i.anchor, i.target), 0))) for i in dropped]
 
 
 @dataclass(frozen=True)
@@ -577,7 +552,6 @@ class _Channel:
     start: int
     asks: frozenset[int]
     items: list[Item] = field(default_factory=list)
-    given: list[Item] = field(default_factory=list)  # the answers of judged items the agent has (`_held_before`)
     seen: set[int] = field(default_factory=set)
     skip: set[int] = field(default_factory=set)  # handed over or dropped by the previous process: skipped
     handled: int = 0      # the previous process's handled position: SKEW_SEC applies only past it
@@ -619,7 +593,8 @@ class Backlog:
         # `_attempt` are the host's, an item's `at` the server's (RT-6.65 step 3)
         self.offset: float | None = None
         self.asks_unread = False  # the session's asks cannot be read: any post answered may be one, nothing is whole
-        # whether the agent holds an answer of its person on its ask which this no or withdrawal of a channel may end
+        # whether the agent holds an answer of its person on its ask which this no or withdrawal of a channel may end,
+        # or which this answer replaces
         self.agent_has: Callable[[str, Item], bool] | None = None
         self._cursor: dict[str, int] = {}  # the bus's cursor per channel (`handled`)
         self._pins: dict[str, list[Pin]] = {}
@@ -657,6 +632,20 @@ class Backlog:
         for c in self._chans.values():
             c.whole = False
             c.broke.update(i.seq for i in c.items)
+
+    def again(self, ch: str, items: Iterable[Item]) -> None:
+        """What a verdict had not handed on or dropped yet as the connection was lost: held again for the verdict after
+        the next login, to which it is from before the loss (`lost`). The consumer brings it once more, a repeat;
+        the rules put it in stream order."""
+        if (c := self._chans.get(ch)) is None:
+            return
+        c.items = [*(replace(i, unsure=False, unheard=(0.0, 0.0)) for i in items), *c.items]
+        c.judged = False
+
+    def passed(self, ch: str, seq: int) -> None:
+        """The event was on its way as the connection was lost, and is handed on: no later verdict has it (`again`)."""
+        if (c := self._chans.get(ch)) is not None:
+            c.items = [i for i in c.items if i.seq != seq]
 
     def logged_in(self, now: float) -> None:
         """A login succeeded: SETTLE_SEC runs from now; the first one's begin divides the backlog from live."""
@@ -776,10 +765,10 @@ class Backlog:
         if whole:
             c.off.update({i.seq: how for i in keep if (how := _how_off(i, c.asks, today))})
         self._note(ch, whole)
-        dropped = _judged(c, keep, processed)
+        dropped, c.items = _others(c.items, keep), []
         c.judged = True
         self.whole = self.whole and whole
-        return keep, dropped
+        return keep, dropped if whole else _unsure(dropped, keep, processed)
 
     def _processed(self, ch: str) -> tuple[int, int]:
         """The previous process's handled position of `ch`, and the first sequence past it that counts as today:
@@ -796,7 +785,8 @@ class Backlog:
         self._relive(ch, c)
         processed, today = self._processed(ch)
         keep = self._lapsed(ch, processed, today)
-        return keep, _judged(c, keep, processed)
+        dropped, c.items = _others(c.items, keep), []
+        return keep, _unsure(dropped, keep, processed)
 
     def _from_before(self, i: Item) -> bool:
         """In a start tried again: stored before its first login, so the connection was lost since (`broke`). By the
@@ -808,11 +798,12 @@ class Backlog:
     def _lapsed(self, ch: str, processed: int, today: int) -> list[Item]:
         """`lapsed`, and in stream order with it the posts on no open ask from while no process ran (`_while_off`):
         marked CUT, of which the port keeps a mention alone (#1645); nothing on an open ask, as before. A live
-        answer that is not sure lapses too (`_doubtful`), and a reply of which that holds goes on as
-        read back (`replayed`). A no or a withdrawal read back goes on where the agent holds what it ends."""
+        answer that is not sure lapses too (`_doubtful`), with its ask where the agent holds an earlier one of that
+        person (`_unsure`), and a reply of which that holds goes on as read back (`replayed`). A no or a withdrawal
+        read back goes on where the agent holds what it ends."""
         c, has = self._chans[ch], self.agent_has
         c.broke.update(i.seq for i in c.items if self._from_before(i))
-        keep = [_read_back(c, i) for i in lapsed(c.items, today) if not _doubtful(c, i, processed)]
+        keep = [_read_back(c, i) for i in lapsed(c.items, today) if not _doubtful(c, i)]
         keep += [i for i in _ending(c.items, processed) if has is not None and has(ch, i)]
         cut = [i for i in _others(c.items, keep) if _while_off(i, processed) and i.target not in c.asks]
         c.off.update({i.seq: CUT for i in cut})
