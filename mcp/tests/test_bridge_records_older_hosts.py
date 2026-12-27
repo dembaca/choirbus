@@ -282,7 +282,9 @@ PROVEN = {
         # on), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # a follow counts only from its signer's own subject (0.133.0, RT-6.54 step 3): follow.py, which this walk
         # reaches; no reader of a bridge record changed: the tags pass again
-        "6bf4b83ff29a60c0e79b708916affc30193cd07f6ba73b4b8ca90ae6c947b2f5",
+        # #1767: natsbus sends an ask's card again (`publish_cards`, `_card_due`), which this walk reaches; the
+        # bus writes it, no host reads it, and no reader of a bridge record changed: the tags pass again
+        "c79b2d60a1964f9de4ebd6f084facc89c071edf2fe5c2407441ee329897c7bbb",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

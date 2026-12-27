@@ -246,3 +246,17 @@ describe("/v1/me's login window (RT-6.43 step 14)", () => {
     }
   })
 })
+
+describe("#1767: an ask whose class is not known yet", () => {
+  it("is read from the card's class_pending, and absent without it", async () => {
+    const http = await fresh()
+    const row = (id: string, more: object) => ({ id, home: "dev", agent: "a", need: "Merge?", kind: "approval",
+      human: "dion", at: 0, end: "open", for_me: true, may_answer: true, agent_gone: false, thread_id: id,
+      card: { context: "", recommendation: "", where: "", decision: "", answers: [], chosen: null, ...more } })
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(
+      [row("n1:dev:1", { class_pending: true }), row("n1:dev:2", {})]), { status: 200 })))
+    const [pending, read] = await http.httpApi("").asks()
+    expect(pending.classPending).toBe(true)
+    expect(read.classPending).toBeUndefined()
+  })
+})
