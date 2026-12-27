@@ -19,10 +19,10 @@ const switchWait = 5 * time.Second
 
 // crownClaims reads the crown claims (RT-6.38 step 1) through the bridge's own
 // consumer, bridge_crown, made at every start, into the one view that both
-// piece 9 (the crown its bots show, the header line), the crown records
+// the agent status (the crown its bots show, the header line), the crown records
 // (RT-6.26, the read route /register/v1/crowns/<channel id>) and the goal
 // record's writer (RT-6.46) read. The consumer is made only once want says the
-// claims are needed: piece 9 on in a served home, the crown records served (the
+// claims are needed: the agent status on in a served home, the crown records served (the
 // commands' listener on), or the goal writer wired (the request prefix set,
 // which CB_BRIDGE_REQ_PREFIX defaults to `req`, so in practice at every start).
 // A bridge whose NATS user lacks the right therefore logs the reader's error at
@@ -58,7 +58,7 @@ func (c *crownClaims) run(ctx context.Context, wg *sync.WaitGroup, nc *nats.Conn
 
 // newClaims are the crown claims with the claim order's own rule over the
 // presences and memberships the bridge reads, and the hosts' crown beat, so a
-// handover names its taker the holder for piece 9's crown and header line and
+// handover names its taker the holder for the agent status's crown and header line and
 // for the goal record (RT-6.38 step 12, #597).
 func newClaims(cfg config.Config, snapshot *presence.Snapshot) *presence.Claims {
 	return &presence.Claims{Presence: snapshot, Member: snapshot.CrownMember, MembersRead: snapshot.MembersRead,

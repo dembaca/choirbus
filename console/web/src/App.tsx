@@ -471,6 +471,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
               </div>
             )}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
+              waitingPrompts={waitingPrompts}
               notices={<><JoinPendingView waiting={joins.waiting} now={joins.now} /><Notices notices={notices} agentLogins={joins.waiting?.agent_logins} onSeen={seeNotice} onSeenAll={seeAllNotices} /><PermissionPrompts prompts={prompts} api={api} operator={me} onAnswered={() => { void loadPrompts() }}
                 focus={promptFocusOf(place)}
                 loaded={reading === "yes"} onClearFocus={() => { go({ view: "asks" }) }} /></>}

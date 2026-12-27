@@ -232,7 +232,7 @@ def login_fresh(auth_time: float, now: float | None = None) -> bool:
 def login_fresh_sec(auth_time: float, now: float | None = None) -> int:
     """The whole seconds left until the login is no longer fresh enough to send keys
     (login_fresh, the trust right's window, RT-6.52 step 10a), 0 when it is not fresh now.
-    `/v1/me` hands it to the page, whose Your Passkeys page asks for a fresh login once it
+    `/v1/me` hands it to the page, whose box "Your Passkeys" asks for a fresh login once it
     runs out: a hint the browser counts down. Answering an ask needs no fresh login since
     0.127.0 (#1167)."""
     at = time.time() if now is None else now

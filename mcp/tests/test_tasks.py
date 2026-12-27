@@ -966,6 +966,10 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1494 (0.133.0): SKILL.md and the instructions: `followed` by your human's follow, which may be unsigned (RT-6.64).
 # The prompts chain merged with dev-to-be (1ce999b80): both sides' texts above, recomputed.
 # The Permission Prompts chain (#1722, 38ee96de7) merged into the Wecken chain (#1591, 85be5cae6): both sides' texts, recomputed.
+# #1695 (0.133.0): bus_info's docstring: "Your Passkeys" is a box on the console's page "Manage", no page of its own.
+# #1695 merged with dev 6f92710e1: both sides recomputed.
+# #1734 merged into the Wecken chain with fix/1612-own-copy-files (cb0f99a05): both sides' texts, recomputed.
+# The merged chain (0.133.0): bus_info's `trust` sentence shortened to fit the static bound, the same rules.
 # RT-6.14 step 8 (#1698): a post that names agents wakes only them (instructions, SKILL.md, coordinator.md;
 # turnend.py reads the same, code lines).
 # #1698 merged with the Wecken chain and #1673: all texts, recomputed.
@@ -977,7 +981,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1645 merged with #1656 on #1738 (98a7c870a): all texts, recomputed.
 # #1660 (0.133.0): SKILL.md, the instructions (one phrase shorter for the bound) and a pushed tag: `withdrawn`, an answer its person took back (RT-6.11 step 3).
 # #1660 merged with #1645 (#1663, 9cfd4ae04): all texts, recomputed.
-_MODEL_TEXT_SHA256 = "b53bfb6a515e1aae50fbfc7765169bc1fd2aacbca7125c92a65c5f88994706de"
+# This chain merged with dev 707d5e29f: both sides' texts above, recomputed.
+_MODEL_TEXT_SHA256 = "d550ad59b8157421d2181ca9d9ab4f1a84fd294c4e6eb101d3c84eab7c283881"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

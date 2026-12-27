@@ -32,6 +32,11 @@ describe("Stats (#284)", () => {
     expect(html).toContain("TASK, HELLO, IDLE, BYE, plain posts")
     expect(html).toContain("Every post of an agent starts with a bus word")
     expect(html).toContain("people&#x27;s posts are not in it")
+    // one legend, and no paragraph of explanation: the words and the footnote are in tooltips and for screen readers
+    for (const l of groups) expect(html.split(`>${l.label}<`)).toHaveLength(2)
+    expect(html).toContain('title="ACK, PROGRESS">working on it<span class="sr-only"> (ACK, PROGRESS)</span>')
+    expect(html).toContain('<span class="info" title="Every post of an agent starts with a bus word.')
+    expect(html).not.toMatch(/<p[ >]/)
     expect(html).not.toMatch(/fleet/i)
   })
 

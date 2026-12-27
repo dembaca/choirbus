@@ -59,6 +59,8 @@ type codeScan struct {
 	// holds a fence, no indented one until the item ends; tainted: the paragraph holds
 	// what may take a backtick
 	noFence, inItem, tainted bool
+	// emphasis: what is open where the scan stands
+	emphasis openMarks
 	// what may hold a later fence for the webapp: a quote; a list, by its markers' indent
 	quoted bool
 	marker int
@@ -76,7 +78,7 @@ type itemSeen struct{ line, low int }
 
 // CodeRanges is the code of a text, in order, none overlapping.
 func CodeRanges(text string) []Range {
-	s := &codeScan{text: text, items: map[int]itemSeen{}, marker: -1, bracket: -1}
+	s := &codeScan{text: text, items: map[int]itemSeen{}, emphasis: openMarks{text: text}, marker: -1, bracket: -1}
 	for _, m := range lineRE.FindAllStringIndex(text, -1) {
 		if m[1] > m[0] {
 			s.starts = append(s.starts, m[0])
@@ -219,6 +221,7 @@ func (s *codeScan) fence(first, last int) int {
 	end := s.starts[last] + len(s.lines[last])
 	s.out = append(s.out, Range{s.starts[first], end})
 	s.tainted = false
+	s.emphasis.open = nil
 	return last + 1
 }
 
@@ -352,9 +355,14 @@ func (s *codeScan) spans(i int) {
 			s.tainted = s.tainted || line[j+1] == '`' || takes(line, j+1)
 			url = url || startsURL(line[j+1])
 			j += 2
+			s.emphasis.token = s.starts[i] + j
 		case line[j] == '`':
 			s.tainted = s.tainted || url
 			j, url = s.span(i, j), false
+		case isDelimiter(line[j]) && !s.tainted:
+			s.emphasis.at(s.starts[i] + j)
+			url = url || startsURL(line[j])
+			j++
 		default:
 			s.tainted = s.tainted || takes(line, j)
 			url = inWord(line[j], url)
@@ -396,8 +404,10 @@ func ticks(line string, j int) int { return len(line) - j - len(strings.TrimLeft
 func (s *codeScan) span(i, j int) int {
 	start, line := s.starts[i], s.lines[i]
 	n := ticks(line, j)
+	s.emphasis.reach(start + j)
 	if !s.tainted {
-		if end := closingRun(line, j+n, n); end > 0 && !s.celled(i, line[j:end]) {
+		if end := closingRun(line, j+n, n); end > 0 && !s.celled(i, line[j:end]) && s.emphasis.holds(start+end) {
+			s.emphasis.token = start + end
 			s.out = append(s.out, Range{start + j, start + end})
 			return end
 		}

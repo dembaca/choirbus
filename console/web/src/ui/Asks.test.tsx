@@ -395,9 +395,9 @@ describe("Asks (#285)", () => {
     expect(html.match(/<button type="button" disabled/g)?.length).toBe(3)
   })
 
-  it("says in one short sentence where an ask is answered and that it counts as the operator's", () => {
+  it("says under the heading only how many asks are open", () => {
     const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base]} onThread={() => {}} />)
-    expect(html).toContain("answer here or in the chat; an answer here counts as yours.")
+    expect(html.replaceAll("<!-- -->", "")).toContain('<span class="page-head__sub">1 open</span>')
     expect(html).not.toContain("0.111.0")
     expect(html).not.toContain("answering here comes with its own build")
   })
@@ -863,6 +863,24 @@ describe("the Asks page's filter (open / answered / all)", () => {
     expect(none("answered", [base])).toContain("No ask is answered.")
     expect(none("open", [done])).toContain("No ask is open.")
     expect(none("all", [])).toContain("No ask.")
+  })
+
+  it("counts open permission prompts as the tab does, and then never says no ask is open", () => {
+    const page = (state: "open" | "answered" | "all", asks: Ask[]) => renderToStaticMarkup(<Asks api={mockApi()} asks={asks}
+      onThread={() => {}} waitingPrompts={2} prefs={{ ...DEFAULT_PREFS, asksState: state }} />).replaceAll("<!-- -->", "")
+    for (const state of ["open", "all"] as const) {
+      expect(page(state, [])).toContain(">2 open</span>")
+      expect(page(state, [])).not.toMatch(/No ask|aria-label="Asks"/)
+    }
+    expect(page("open", [base])).toContain(">3 open</span>")
+    expect(page("answered", [])).toContain("No ask is answered.")
+  })
+
+  it("on a phone shows the age, and the thread button in its own size", () => {
+    const narrow = css.slice(css.indexOf("@media (max-width: 799px)"), css.indexOf("/* the thread drawer"))
+    expect(narrow).not.toContain("asks__age")
+    expect(narrow).toContain(".asks__main { grid-column: 1 / -1; }")
+    expect(narrow).toContain(".asks__thread { grid-column: 3; justify-self: end; }")
   })
 
   it("the three buttons say Show and which is on", () => {
