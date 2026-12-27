@@ -26,7 +26,10 @@ class Dedupe:
     sequence only rises, so a step back there is the new consumer's start. A
     run counts the consumers seen; the memory of what was read is the
     current run's, and what a connection still gets from an older run (its
-    old consumer's tail) is dropped."""
+    old consumer's tail) is dropped. A connection that joined and has read
+    nothing yet has no old consumer to trail: when a new run starts, it is in
+    it (#1767: the consumer made anew at a renewal's connect delivers to the old
+    connection, which may read it only after the new one joined)."""
 
     def __init__(self) -> None:
         self.consumer = ""
@@ -35,13 +38,17 @@ class Dedupe:
         self._last_cseq = 0
         self._run = 0
         self._on: dict[int, tuple[int, int]] = {}   # per connection: its run and last consumer sequence
+        self._unread: set[int] = set()              # the connections nothing was read on yet
 
     def join(self, conn: int) -> None:
         """A connection is about to subscribe: what it gets follows what was read."""
         self._on.pop(conn, None)
         self._on[conn] = (self._run, self._last_cseq)
+        self._unread.add(conn)
         if len(self._on) > 8:                       # the oldest connections are long closed
-            del self._on[next(iter(self._on))]
+            oldest = next(iter(self._on))
+            del self._on[oldest]
+            self._unread.discard(oldest)
 
     def _run_of(self, conn: int, cseq: int) -> int:
         """The run a delivery on `conn` belongs to: a step back there starts the next."""
@@ -49,6 +56,7 @@ class Dedupe:
         if cseq <= last:
             run += 1
         self._on[conn] = (run, cseq)
+        self._unread.discard(conn)
         return run
 
     def take(self, reply: str | None, conn: int = 0) -> str:
@@ -75,6 +83,8 @@ class Dedupe:
     def _start(self, run: int) -> None:
         """A consumer made anew: what was read is forgotten."""
         self._run = run
+        for conn in self._unread:
+            self._on[conn] = (run, 0)
         self._seen.clear()
         self._seen_set.clear()
 

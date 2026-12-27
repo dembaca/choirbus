@@ -68,3 +68,16 @@ def test_another_consumers_delivery_is_dropped() -> None:
     d.join(1)
     assert d.take(reply(10, 1), 1) == C
     assert d.take(reply(11, 1).replace(C, "other"), 1) == ""
+
+
+def test_a_connection_that_joined_before_the_new_consumer_was_read_is_not_left_behind() -> None:
+    """#1767: the renewal's connect makes the consumer anew, the old connection reads it only after the
+    new one joined. The new one is not taken for the old consumer's tail."""
+    d = Dedupe()
+    d.join(1)
+    assert taken(d, 1, (10, 1), (11, 2)) == [(10, 1), (11, 2)]
+    d.join(2)                                                       # the last consumer sequence: 2
+    assert taken(d, 1, (10, 1), (11, 2), (12, 3), (13, 4)) == [(10, 1), (11, 2), (12, 3), (13, 4)]
+    assert taken(d, 2, (14, 5)) == [(14, 5)]                        # its first delivery, after the replay
+    assert taken(d, 1, (14, 5)) == []
+    assert taken(d, 2, (15, 6)) == [(15, 6)]
