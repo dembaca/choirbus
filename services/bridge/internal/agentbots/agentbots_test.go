@@ -57,6 +57,7 @@ type fakeMM struct {
 	failTokens  map[string]bool // users whose token list answers 500
 	noTokens    map[string]bool // users whose token list answers 404
 	bare404     bool            // a 404 without Mattermost's error id (a proxy's)
+	bareNames   map[string]bool // usernames whose lookup answers such a 404
 	userReads   map[string]int  // GET users/<id> by id
 }
 
@@ -142,12 +143,15 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 		out(map[string]any{})
 	case r.Method == "GET" && len(p) == 3 && p[0] == "users" && p[1] == "username":
 		for _, u := range f.users {
-			if u["username"] == p[2] {
+			if u["username"] == p[2] && !f.bareNames[p[2]] {
 				out(u)
 				return
 			}
 		}
 		w.WriteHeader(http.StatusNotFound)
+		if !f.bare404 && !f.bareNames[p[2]] {
+			out(map[string]any{"id": "app.user.get_by_username.app_error", "status_code": 404})
+		}
 	case key == "POST bots":
 		f.tried++
 		if f.users[caller]["is_bot"] == true { // Mattermost's createBot refuses a bot's session (#366)

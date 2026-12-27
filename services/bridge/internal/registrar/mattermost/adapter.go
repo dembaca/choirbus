@@ -169,9 +169,13 @@ func (m *Adapter) team(ctx context.Context) (team, error) {
 
 // FindAgent finds an account by username.
 func (m *Adapter) FindAgent(ctx context.Context, username string) (*core.Agent, error) {
-	u, err := m.user(ctx, "/api/v4/users/username/"+url.PathEscape(username))
-	if err != nil || u == nil {
-		return nil, err
+	var u User
+	err := m.do(ctx, http.MethodGet, "/api/v4/users/username/"+url.PathEscape(username), nil, m.Cfg.Token, &u)
+	if mmNotFound(err, mmMissingUsername) {
+		return nil, nil // Mattermost itself: no account of that name
+	}
+	if err != nil {
+		return nil, err // any other answer, a bare 404 too, is no answer
 	}
 	return &core.Agent{ID: u.ID, Username: u.Username}, nil
 }
@@ -551,12 +555,15 @@ func (m *Adapter) userGone(ctx context.Context, id string) bool {
 // source has them (mattermost/mattermost at 9af3ac39243b):
 //   - GET /api/v4/users/{id} of an account gone: server/channels/app/user.go:601
 //     (GetUser) with MissingAccountError, server/channels/app/constants.go:7;
+//   - GET /api/v4/users/username/{name} of no such account:
+//     server/channels/app/user.go (GetUserByUsername), its 404 branch;
 //   - POST /api/v4/users/tokens/revoke of a token gone:
 //     server/channels/app/session.go:1013 (GetUserAccessToken, which
 //     revokeUserAccessToken in server/channels/api4/user.go calls first).
 const (
-	mmMissingAccount = "app.user.missing_account.const"
-	mmMissingToken   = "app.user_access_token.get_by_user.app_error"
+	mmMissingAccount  = "app.user.missing_account.const"
+	mmMissingToken    = "app.user_access_token.get_by_user.app_error"
+	mmMissingUsername = "app.user.get_by_username.app_error"
 )
 
 // mmNotFound says whether err is a 404 whose body is Mattermost's error id.

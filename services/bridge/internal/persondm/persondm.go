@@ -236,6 +236,7 @@ type Handler struct {
 	replied     map[string]*replyDone  // the replies' request ids by agent and id
 	lookups     map[string][]time.Time // the agents' lookups of the last minute
 	inflight    int                    // the replies' posts running
+	restWarned  map[string]bool        // agents whose record had a resting DM's mark that does not read
 	posts       sync.WaitGroup         // those posts, for WaitPosts
 
 	// slot guards nextSlot, pausedTill and skew: the replies (RT-6.67 step 11) take the

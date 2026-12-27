@@ -220,7 +220,9 @@ func (b *Bots) revokeStale(ctx context.Context, e *entry, name string, a core.Ag
 			b.tick(ctx, n, 1)
 			found, err := b.Admin.FindAgent(ctx, user)
 			if err != nil {
-				return // tried again at the next call
+				b.Log.Warn("agentbots: the DM reader's bot was not found; its earlier tokens are revoked at the next call",
+					"bot", user, "error", err)
+				return // the cleanup stays owed
 			}
 			if found != nil {
 				bots = append(bots, *found)

@@ -52,11 +52,30 @@ func (h *Handler) watermark(ctx context.Context, agent string) (int64, map[strin
 	dms := map[string]int64{}
 	for _, f := range fields[1:] {
 		ch, at, _ := strings.Cut(f, "@")
-		if ms, err := strconv.ParseInt(at, 10, 64); err == nil && ch != "" {
-			dms[ch] = ms
+		ms, err := strconv.ParseInt(at, 10, 64)
+		if err != nil || ch == "" {
+			h.warnBrokenRest(agent, f)
+			continue
 		}
+		dms[ch] = ms
 	}
 	return n, dms, true, nil
+}
+
+// warnBrokenRest logs once per agent a resting DM's mark that does not read, which
+// is left out.
+func (h *Handler) warnBrokenRest(agent, field string) {
+	h.mu.Lock()
+	if h.restWarned == nil {
+		h.restWarned = map[string]bool{}
+	}
+	first := !h.restWarned[agent]
+	h.restWarned[agent] = true
+	h.mu.Unlock()
+	if first {
+		h.Log.Warn("persondm: a resting DM's mark in the watermark record does not read; left out", "agent", agent,
+			"field", field)
+	}
 }
 
 // errBrokenMark is a record that does not read as a watermark.
@@ -203,7 +222,7 @@ func (h *Handler) poll(ctx context.Context, b *botState) {
 		if ch.Type != "D" || ctx.Err() != nil {
 			continue
 		}
-		top, read, _ := h.pollDM(ctx, b, ch, since)
+		top, read, _ := h.pollDM(ctx, b, ch, since, wm)
 		if b.bot == nil {
 			return // the bot's token was refused: the round ends, the mark stays
 		}
@@ -231,7 +250,7 @@ type dmRest struct {
 // a DM that cannot be read, makes the DM rest from there; a DM caught up rests no
 // more. It answers the newest post judged (all before it in the DM are, so the
 // bot's mark may pass it), whether the DM's rest changed, and whether it was read.
-func (h *Handler) pollDM(ctx context.Context, b *botState, ch mm.Channel, since int64) (int64, bool, bool) {
+func (h *Handler) pollDM(ctx context.Context, b *botState, ch mm.Channel, since, wm int64) (int64, bool, bool) {
 	r := b.rests[ch.ID]
 	if r != nil && h.now().Before(r.until) {
 		return 0, false, false // resting: no request at all
@@ -247,8 +266,9 @@ func (h *Handler) pollDM(ctx context.Context, b *botState, ch mm.Channel, since 
 	top, waitAt, readErr := h.pollChannel(ctx, b, ch, from)
 	switch {
 	case readErr:
-		// not readable: it rests at its mark, which does not move
-		mark := from - 1
+		// not readable: it rests at its mark, which does not move; a first rest at the
+		// bot's mark (wm), never before it (the overlap's posts are judged already)
+		mark := max(from-1, wm)
 		if r != nil {
 			mark = r.mark
 		}

@@ -59,7 +59,7 @@ func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.P
 		return err
 	}
 	h.wroteYes(p.ID)
-	if !h.within(b.agent, p.UserID) { // step 8, also for the lines under the bot's posts
+	if !h.within(b.agent, p.UserID, p.CreateAt) { // step 8, also for the lines under the bot's posts
 		if p.RootID != "" {
 			h.noteDone(ctx, p.ID, "n") // over the limit, a reply gets no line
 			return nil
@@ -165,7 +165,7 @@ func (h *Handler) carry(ctx context.Context, b *botState, channel string, p mm.P
 		return err
 	}
 	h.noteDone(ctx, p.ID, carriedValue(b.agent, channel))
-	h.count(b.agent, p.UserID)
+	h.count(b.agent, p.UserID, p.CreateAt)
 	if p.FileCount > 0 || len(p.FileIDs) > 0 {
 		m := store.DMFileMark{Agent: b.agent, Channel: channel, At: h.now()}
 		h.markFiles(ctx, b, p, m)
@@ -292,7 +292,7 @@ func (h *Handler) answerLine(ctx context.Context, b *botState, channel string, p
 		return err
 	}
 	h.noteDone(ctx, p.ID, "n")
-	h.count(b.agent, p.UserID)
+	h.count(b.agent, p.UserID, p.CreateAt)
 	return nil
 }
 
@@ -482,39 +482,58 @@ func put[T any](m map[string]cached[T], k string, v cached[T]) map[string]cached
 	return m
 }
 
-// allow counts one carry against the limits (step 8): PerAccount a minute per agent
-// and account, PerAgent a minute per agent.
-func (h *Handler) within(agent, account string) bool {
+// within checks one post against the limits (step 8) by the posts' own times:
+// PerAccount within a minute of its CreateAt per agent and account, PerAgent per
+// agent; so a backlog read late counts as it was written.
+func (h *Handler) within(agent, account string, at int64) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	now := h.now()
 	if h.rates == nil || len(h.rates) > 4096 {
 		h.rates = map[string][]time.Time{} // a minute's counts at most are lost
 	}
+	t := timeOf(at)
 	ka, kp := "a "+agent, "p "+agent+" "+account
-	a, p := recent(h.rates[ka], now), recent(h.rates[kp], now)
+	a, p := kept(h.rates[ka], t), kept(h.rates[kp], t)
 	h.rates[ka], h.rates[kp] = a, p
-	return len(a) < PerAgent && len(p) < PerAccount
+	return near(a, t) < PerAgent && near(p, t) < PerAccount
 }
 
-// count counts one post toward the limits: only one carried or answered with a
-// line, once (a repeat, a notice `aged` or `gone` counts nothing).
-func (h *Handler) count(agent, account string) {
+// count counts one post toward the limits at its CreateAt: only one carried or
+// answered with a line, once (a repeat, a notice `aged` or `gone` counts nothing).
+func (h *Handler) count(agent, account string, at int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.rates == nil {
 		h.rates = map[string][]time.Time{}
 	}
-	now := h.now()
+	t := timeOf(at)
 	ka, kp := "a "+agent, "p "+agent+" "+account
-	h.rates[ka], h.rates[kp] = append(h.rates[ka], now), append(h.rates[kp], now)
+	h.rates[ka], h.rates[kp] = append(h.rates[ka], t), append(h.rates[kp], t)
 }
 
-func recent(list []time.Time, now time.Time) []time.Time {
+// near is how many of the times lie within a minute of t, either side.
+func near(list []time.Time, t time.Time) int {
+	n := 0
+	for _, s := range list {
+		if d := s.Sub(t); d > -time.Minute && d < time.Minute {
+			n++
+		}
+	}
+	return n
+}
+
+// kept drops the times more than two minutes before the newest of them and t.
+func kept(list []time.Time, t time.Time) []time.Time {
+	newest := t
+	for _, s := range list {
+		if s.After(newest) {
+			newest = s
+		}
+	}
 	out := list[:0]
-	for _, t := range list {
-		if now.Sub(t) < time.Minute {
-			out = append(out, t)
+	for _, s := range list {
+		if newest.Sub(s) < 2*time.Minute {
+			out = append(out, s)
 		}
 	}
 	return out
