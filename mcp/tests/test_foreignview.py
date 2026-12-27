@@ -20,8 +20,8 @@ from test_foreigngate import AGENT, FRIEND, STRANGER, TEXT, Client, _arrive, _ev
 from test_foreigngate import gatehost  # noqa: F401 — the fixture
 from test_foreignrequests_judge import HOME, host  # noqa: F401
 
-from choirbus import foreigngate, foreignhold, foreignview, gate, natsbus, server, tasks, unread
-from choirbus.foreignhold import Held
+from choirbus import foreignarrival, foreignentry, foreignform, foreigngate, foreignhold, foreignview, gate, natsbus, server, tasks, unread
+from choirbus.foreignentry import Held
 from choirbus.model import FileInfo, Post, Thread, UnreadChannel
 
 HELD = "held back, from stranger"
@@ -67,7 +67,7 @@ def test_after_24_hours_and_after_a_no_the_text_stays_hidden() -> None:
     _setting()
     old = int(time.time()) - 25 * 3600
     foreignhold.hold(_entry(1, at=old, ask="n1:x:801"))
-    foreignhold.hold(_entry(2, at=old, ask="n1:x:802", answer=foreignhold.NO))
+    foreignhold.hold(_entry(2, at=old, ask="n1:x:802", answer=foreignentry.NO))
     posts = [_post(1, message=f"@{AGENT} {TEXT}"), _post(2, message=f"@{AGENT} {TEXT}")]
     assert _read(posts) == [HELD, HELD]
     foreignhold._change(lambda s: s.held.clear())             # dropped out of the store: judged anew
@@ -116,7 +116,7 @@ def test_a_judgement_that_fails_holds_back(monkeypatch: pytest.MonkeyPatch) -> N
 def test_one_look_up_of_the_record_and_one_author_check_per_read(monkeypatch: pytest.MonkeyPatch) -> None:
     _setting()
     calls = {"current": 0, "classes": 0, "refused": 0}
-    current, classes, refused = foreigngate.in_force, gate.author_classes, foreignhold.refused_iat
+    current, classes, refused = foreignarrival.in_force, gate.author_classes, foreignhold.refused_iat
 
     async def counted_current() -> Any:
         calls["current"] += 1
@@ -129,7 +129,7 @@ def test_one_look_up_of_the_record_and_one_author_check_per_read(monkeypatch: py
     def counted_refused(*a: Any, **kw: Any) -> int:
         calls["refused"] += 1
         return refused(*a, **kw)
-    monkeypatch.setattr(foreigngate, "in_force", counted_current)
+    monkeypatch.setattr(foreignarrival, "in_force", counted_current)
     monkeypatch.setattr(gate, "author_classes", counted_classes)
     monkeypatch.setattr(foreignhold, "refused_iat", counted_refused)
     posts = [_post(n, STRANGER if n % 2 else "hu:bob", f"@{AGENT} {TEXT}") for n in range(1, 21)]
@@ -150,7 +150,7 @@ def test_get_file_refuses_a_held_post_s_file() -> None:
 def test_the_inbox_s_held_post_s_file_is_refused_too() -> None:
     _setting()
     e = _event(files=(FileInfo(id="g" * 26),))
-    assert _arrive(Client(), e) == foreigngate.DECIDED and e.held_back
+    assert _arrive(Client(), e) == foreignarrival.DECIDED and e.held_back
     assert foreignview.file_held("g" * 26)
 
 
@@ -210,14 +210,14 @@ def test_a_mandated_and_a_followed_task_read_as_delivered(monkeypatch: pytest.Mo
     async def mandated(_c: Any, posts: list[Post], *_a: Any) -> dict[str, Any]:
         return {p.id: ("n1:x:1", "carl") for p in posts}
     monkeypatch.setattr(mandate, "judge", mandated)
-    assert _arrive(Client(), _event(agent, kind="mention")) == foreigngate.PASS
+    assert _arrive(Client(), _event(agent, kind="mention")) == foreignarrival.PASS
     assert _thread_of(root) == [root.message]
     monkeypatch.setattr(mandate, "judge", lambda *_a, **_k: asyncio.sleep(0, {}))
 
     async def followed(_c: Any, posts: list[Post], *_a: Any, **_kw: Any) -> dict[str, Any]:
         return {p.id: ("rec", "dembaca") for p in posts}
     monkeypatch.setattr(follow, "judge", followed)
-    assert _arrive(Client(), _event(agent, 2, kind="mention")) == foreigngate.PASS
+    assert _arrive(Client(), _event(agent, 2, kind="mention")) == foreignarrival.PASS
     assert _thread_of(root) == [root.message]
     monkeypatch.setattr(follow, "judge", lambda *_a, **_k: asyncio.sleep(0, {}))
     assert _thread_of(root) == ["held back, from " + agent]               # neither: held at Nobody
@@ -239,7 +239,7 @@ def test_an_answer_to_the_agent_s_own_question_reads_as_delivered(monkeypatch: p
         return facts
     monkeypatch.setattr(gate, "thread_facts", got)
     e = _event(agent, root_id=root.id, kind="watched_channel")
-    assert _arrive(Client(), e, mine=True) == foreigngate.PASS               # the inbox delivers it
+    assert _arrive(Client(), e, mine=True) == foreignarrival.PASS               # the inbox delivers it
     assert _thread_of(root, answer) == [root.message, "8080"]                # and get_thread shows it
     other = _post(3, "hu:bob", "me too", root_id=root.id, create_at=now)     # one the root did not ask
     assert _thread_of(root, answer, other) == [root.message, "8080", "held back, from bob"]
@@ -250,7 +250,7 @@ def test_a_dm_answer_reads_as_delivered() -> None:
     agent = natsbus.agent_name("carl", "U" + "C" * 55)
     foreignhold.dm_sent(AGENT, agent)
     dm = _post(1, agent, "the answer", id="n1:@dm:5")
-    assert _arrive(Client(), _event(agent, kind="dm")) == foreigngate.PASS
+    assert _arrive(Client(), _event(agent, kind="dm")) == foreignarrival.PASS
     assert _read([dm]) == ["the answer"]
     assert _read([_post(2, natsbus.agent_name("dora", "U" + "D" * 55), "hi", id="n1:@dm:6")])[0].startswith(
         "held back")
@@ -259,7 +259,7 @@ def test_a_dm_answer_reads_as_delivered() -> None:
 def test_a_request_ok_reads_as_delivered() -> None:
     _setting()
     e = _event(FRIEND)
-    assert _arrive(Client(), e) == foreigngate.DECIDED and e.request_ok
+    assert _arrive(Client(), e) == foreignarrival.DECIDED and e.request_ok
     assert _thread_of(_post(1, FRIEND, f"@{AGENT} {TEXT}")) == [f"@{AGENT} {TEXT}"]
 
 
@@ -270,7 +270,7 @@ def test_the_store_stays_within_its_bytes_and_keeps_working() -> None:
     for n in range(300):
         foreignhold.hold(_entry(n, who=f"p{n}"))
     text = _stored()
-    assert len(text) <= foreignhold.BYTES_MAX and json.loads(text)["form"] == foreignhold.FORM
+    assert len(text) <= foreignform.BYTES_MAX and json.loads(text)["form"] == foreignform.FORM
     foreignhold.reset()
     assert foreignhold.hold(_entry(1000, who="late")) and mm_id(1000) in foreignhold.held_for(AGENT)
     _setting()
@@ -287,26 +287,26 @@ def test_at_most_16_unanswered_entries_a_person_then_held_with_no_ask() -> None:
 
 def test_when_full_entries_with_no_ask_go_first_then_answered_ones() -> None:
     now = time.time()
-    state = foreignhold._State({}, {})
+    state = foreignform._State({}, {})
     for n in range(400):
         kind = ({}, {"ask": "a", "answer": "once"}, {"ask": "a"}, {"ask": "a", "answer": "no"})[n % 4]
         h = _entry(n, who=f"p{n}", **kind)
         state.held[h.key] = h
-    foreignhold._fit(state, now)
-    assert len(foreignhold._encode(state)) <= foreignhold.BYTES_MAX
-    left = [foreignhold._tier(h, now) for h in state.held.values()]
+    foreignform._fit(state, now)
+    assert len(foreignform._encode(state)) <= foreignform.BYTES_MAX
+    left = [foreignform._tier(h, now) for h in state.held.values()]
     assert 0 not in left and left.count(2) == 200                           # open asks and "No"s all stay
 
 
 def test_an_unknown_field_is_kept_and_only_a_broken_entry_is_skipped() -> None:
     """Finding 4: a later release's field reads, and is written back as it was."""
-    good = {**foreignhold._entry_json(_entry(1)), "delivered": False}
-    broken = {**foreignhold._entry_json(_entry(2)), "at": "yesterday"}
+    good = {**foreignform._entry_json(_entry(1)), "delivered": False}
+    broken = {**foreignform._entry_json(_entry(2)), "at": "yesterday"}
     text = json.dumps({"form": 1, "held": [good, broken, "junk"], "nos": {"x h": [1, 2], "y h": "?"},
                        "dms": {"a b": 3, "c d": None}})
-    state = foreignhold._decode(text)
-    assert list(state.held) == [foreignhold.key(AGENT, mm_id(1))] and list(state.nos) == ["x h"] and list(state.dms) == ["a b"]
-    assert json.loads(foreignhold._encode(state))["held"][0]["delivered"] is False
+    state = foreignform._decode(text)
+    assert list(state.held) == [foreignentry.key(AGENT, mm_id(1))] and list(state.nos) == ["x h"] and list(state.dms) == ["a b"]
+    assert json.loads(foreignform._encode(state))["held"][0]["delivered"] is False
 
 
 def test_a_file_that_cannot_be_decoded_is_set_aside_and_started_anew() -> None:
@@ -339,7 +339,7 @@ def test_a_person_s_post_under_a_mattermost_id_is_judged_by_its_author() -> None
     _setting()
     e = _event()
     e.post = _post(1, message=f"@{AGENT} {TEXT}")
-    assert _arrive(Client(), e) == foreigngate.DECIDED and e.held_back
+    assert _arrive(Client(), e) == foreignarrival.DECIDED and e.held_back
     assert foreignhold.held_for(AGENT)[mm_id(1)].who == "stranger"
     assert _read([_post(2, message=f"@{AGENT} {TEXT}")]) == [HELD]          # never stored: judged all the same
     assert _read([_post(3, FRIEND, f"@{AGENT} hi")]) == [f"@{AGENT} hi"]     # an approved person: as it is
@@ -351,13 +351,13 @@ def test_the_bridge_s_copy_of_a_held_post_is_held_and_never_delivered() -> None:
     foreignhold.hold(_entry(7, post=nats_post))
     copy = _copy(1, nats_post)
     assert _read([copy]) == [HELD]
-    assert _arrive(Client(), _copy_event(copy)) == foreigngate.SKIP
+    assert _arrive(Client(), _copy_event(copy)) == foreignarrival.SKIP
 
 
 def test_a_released_post_reads_through_its_copy_and_is_delivered_once() -> None:
     _setting()
     nats_post = f"n1:{HOME}:8"
-    foreignhold.hold(_entry(8, post=nats_post, ask="n1:x:1", answer=foreignhold.ONCE))
+    foreignhold.hold(_entry(8, post=nats_post, ask="n1:x:1", answer=foreignentry.ONCE))
     copy = _copy(1, nats_post)
     assert _read([copy]) == [copy.message]                                  # readable under the copy too
     handled: list[str] = []
@@ -370,10 +370,10 @@ def test_a_released_post_reads_through_its_copy_and_is_delivered_once() -> None:
 def test_a_copy_whose_author_cannot_be_named_is_held_while_a_record_is_in_force() -> None:
     copy = _copy(1, f"n1:{HOME}:9")
     assert _read([copy]) == [copy.message]                                  # no record: as today
-    assert _arrive(Client(), _copy_event(copy)) == foreigngate.PASS
+    assert _arrive(Client(), _copy_event(copy)) == foreignarrival.PASS
     _setting()
     assert _read([copy]) == ["held back, from " + foreignview.COPY_WHO]
-    assert _arrive(Client(), _copy_event(copy)) == foreigngate.SKIP
+    assert _arrive(Client(), _copy_event(copy)) == foreignarrival.SKIP
 
 
 def test_a_copy_with_the_bridge_s_zero_width_mark_after_the_at_is_held_back() -> None:
@@ -453,7 +453,7 @@ def test_hold_says_no_when_the_full_store_drops_the_new_entry_at_once() -> None:
     """Point 4: a store full of open asks drops a new entry with no ask first: no ask may go out for it."""
     for n in range(220):
         foreignhold.hold(_entry(n, who=f"p{n}", ask=f"n1:x:{n + 1}"))
-    assert len(_stored()) <= foreignhold.BYTES_MAX
+    assert len(_stored()) <= foreignform.BYTES_MAX
     assert not foreignhold.hold(_entry(999, who="late" * 300))               # larger than any slack left
     assert mm_id(999) not in foreignhold.held_for(AGENT)
 
@@ -464,8 +464,8 @@ def test_a_released_post_s_copy_is_judged_by_the_chat_s_times_alone() -> None:
     clock against the bridge's."""
     _setting("nobody")
     original = _post(11, "nats-stranger", f"@{AGENT} {TEXT}", id=f"n1:{HOME}:11")
-    foreignhold.hold(_entry(11, post=original.id, source="agent", answer=foreignhold.ONCE,
-                            **foreignhold.as_read(original)))
+    foreignhold.hold(_entry(11, post=original.id, source="agent", answer=foreignentry.ONCE,
+                            **foreignentry.as_read(original)))
     later = int(time.time() * 1000) + 3_600_000                          # a bridge's clock an hour ahead
     copy = _copy(2, original.id, message=f"@\u200b{AGENT} {TEXT}")
     assert _read([original, dataclasses.replace(copy, edit_at=later)])[1] == copy.message

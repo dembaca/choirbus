@@ -18,26 +18,27 @@ from test_foreigngate_rejudge import MM_SECOND, _judging, _wait_setting
 from test_foreigngate_release import Port, _held, _person_post, _restart
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 
-from choirbus import approvallevel, foreignask, foreigngate, foreignhold, foreignpost, foreignrewind, foreignsweep
-from choirbus.foreignhold import Held
+from choirbus import (approvallevel, foreignarrival, foreignask, foreignentry, foreigngate, foreignhandover,
+                      foreignhold, foreignpost, foreignrewind, foreignslot, foreignsweep)
+from choirbus.foreignentry import Held
 
 
 @pytest.fixture(autouse=True)
 def fast(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(foreignhold, "LOCK_SEC", 0.02)
     monkeypatch.setattr(foreignpost, "BUSY_RETRY_SEC", 0.0)
-    monkeypatch.setattr(foreigngate, "RETRY_SEC", 0.05)
-    foreigngate._SWEEPING.clear()
+    monkeypatch.setattr(foreignsweep, "RETRY_SEC", 0.05)
+    foreignsweep._SWEEPING.clear()
 
 
 def _flagged(monkeypatch: pytest.MonkeyPatch, on: bool = True) -> list[bool]:
     """The setting in doubt (the carrier not read) while flag[0] is set."""
     flag = [on]
-    real = foreigngate.current
+    real = foreignarrival.current
 
     async def cur(now: float | None = None) -> Any:
         return _wait_setting() if flag[0] else await real(now)
-    monkeypatch.setattr(foreigngate, "current", cur)
+    monkeypatch.setattr(foreignarrival, "current", cur)
     return flag
 
 
@@ -90,7 +91,7 @@ def test_no_attestation_under_nobody_holds_the_text(monkeypatch: pytest.MonkeyPa
     """The record is checked in this process; then neither home nor attestation (a disconnect past its term): the
     stranger's post waits, its text reaches nobody (RT-6.63 step 4)."""
     _setting("nobody", ())
-    assert asyncio.run(foreigngate.current()).level == "nobody"
+    assert asyncio.run(foreignarrival.current()).level == "nobody"
     monkeypatch.setattr(approvallevel, "_home", lambda: "")
     c = Port()
     c.attestation = None
@@ -99,7 +100,7 @@ def test_no_attestation_under_nobody_holds_the_text(monkeypatch: pytest.MonkeyPa
     g = _judging(c)
 
     async def run() -> None:
-        assert (await foreigngate.current()).level == "nobody"
+        assert (await foreignarrival.current()).level == "nobody"
         await g.inbox._classified(e, None)
     asyncio.run(run())
     assert all(TEXT not in q.post.message for q in g.inbox.queued)
@@ -115,7 +116,7 @@ def test_an_entry_handed_on_stays_until_collected_and_a_new_process_hands_it_on_
     _restart()
     g = _judging(c)
     asyncio.run(g.connected())
-    assert len(g.inbox.queued) == 1 and foreignhold.out_for(AGENT)
+    assert len(g.inbox.queued) == 1 and foreignhandover.out_for(AGENT)
     _restart()                                                     # ends before the agent collected it
     g = _judging(c)
     asyncio.run(g.connected())
@@ -126,7 +127,7 @@ def test_an_entry_handed_on_stays_until_collected_and_a_new_process_hands_it_on_
         g.collected(g.inbox.queued[0].post)
         await asyncio.sleep(0.05)
     asyncio.run(collect())
-    assert not foreignhold.out_for(AGENT) and p.id not in foreignhold.held_for(AGENT)
+    assert not foreignhandover.out_for(AGENT) and p.id not in foreignhold.held_for(AGENT)
 
 
 # --- the second read of part 1 (60494111a): in flight, queued, and the sweep after each post judged ---------------
@@ -145,11 +146,11 @@ def test_the_sweep_runs_for_an_entry_that_came_after_the_connect(monkeypatch: py
         await g.connected()                                            # nothing held yet: no next sweep
         await g.inbox._classified(e, None)
         assert foreignhold.held_for(AGENT)[e.post.id].ask             # asked: nothing for the sweep to do
-        assert foreigngate._SWEEP not in g._timers, list(g._timers)
+        assert foreignsweep._SWEEP not in g._timers, list(g._timers)
         flag[0] = True
         await g.inbox._classified(waiting, None)
         assert foreignhold.held_for(AGENT)[waiting.post.id].later
-        assert foreigngate._SWEEP in g._timers, list(g._timers)
+        assert foreignsweep._SWEEP in g._timers, list(g._timers)
     asyncio.run(run())
 
 
@@ -177,7 +178,7 @@ def test_a_cancel_between_marking_the_entry_and_queueing_its_post_leaves_it_to_t
         await g.connected()
         await asyncio.sleep(0.3)
     asyncio.run(run())
-    assert len(g.inbox.queued) == 1, foreignhold.out_for(AGENT)
+    assert len(g.inbox.queued) == 1, foreignhandover.out_for(AGENT)
 
 
 def test_a_replay_in_doubt_of_a_post_an_earlier_process_handed_on_comes_through(
@@ -191,7 +192,7 @@ def test_a_replay_in_doubt_of_a_post_an_earlier_process_handed_on_comes_through(
     flag = _flagged(monkeypatch, on=False)
     g = _judging(c)
     asyncio.run(g.connected())
-    assert len(g.inbox.queued) == 1 and foreignhold.out_for(AGENT)     # queued, never collected
+    assert len(g.inbox.queued) == 1 and foreignhandover.out_for(AGENT)     # queued, never collected
     _restart()
     flag[0] = True
     g2 = _judging(c)
@@ -204,7 +205,7 @@ def test_a_replay_in_doubt_of_a_post_an_earlier_process_handed_on_comes_through(
         await g2.connected()
         await asyncio.sleep(0.4)
     asyncio.run(run())
-    assert len(g2.inbox.queued) == 1, foreignhold.out_for(AGENT)
+    assert len(g2.inbox.queued) == 1, foreignhandover.out_for(AGENT)
 
 
 def test_the_home_s_consumer_starts_at_an_entry_handed_on_and_not_collected() -> None:
@@ -212,7 +213,7 @@ def test_the_home_s_consumer_starts_at_an_entry_handed_on_and_not_collected() ->
     entry = Held(post=f"n1:{HOME}:12", root="", channel="c", kind="mention", source="person", who="x", anchor="x",
                  home=HOME, agent=AGENT, at=int(time.time()), post_at=512, later=True)
     assert foreignhold.wait(entry)
-    assert foreignhold.settle(entry.key, later=True) and foreignhold.out_for(AGENT)
+    assert foreignhandover.settle(entry.key, later=True) and foreignhandover.out_for(AGENT)
     got, upto = foreignrewind.rewind({HOME: (40, 1_000)}, AGENT, HOME)
     assert got == {HOME: (11, 512)} and upto == {HOME: 40}
 
@@ -221,32 +222,32 @@ def test_an_entry_handed_on_whose_post_is_not_there_goes_only_after_the_release_
         monkeypatch: pytest.MonkeyPatch) -> None:
     """Not there at a sweep (a DM after a restart, the rewound consumer not there yet): kept and tried again; gone
     after RELEASE_TRIES sweeps, the requester asked to write anew, as a release does."""
-    monkeypatch.setattr(foreigngate, "RELEASE_TRIES", 3)
+    monkeypatch.setattr(foreignsweep, "RELEASE_TRIES", 3)
     c = Port()
     p, h = _held(c)
-    assert foreignhold.settle(h.key, later=False)
+    assert foreignhandover.settle(h.key, later=False)
     del c.memory[p.id]
     _restart()
     g = _judging(c)
     sent = len(c.sent)
     for _ in range(2):
         asyncio.run(g.sweep())
-        assert foreignhold.out_for(AGENT) and len(c.sent) == sent
+        assert foreignhandover.out_for(AGENT) and len(c.sent) == sent
     asyncio.run(g.sweep())
-    assert not foreignhold.out_for(AGENT) and c.sent[-1][0] == foreignask.WRITE_AGAIN_TEXT
+    assert not foreignhandover.out_for(AGENT) and c.sent[-1][0] == foreignask.WRITE_AGAIN_TEXT
 
 
 def test_an_entry_handed_on_lapses_after_24_hours() -> None:
     """An entry marked `out` past HELD_SEC from its hold is never handed on again."""
     c = Port()
     p, h = _held(c)
-    assert foreignhold.settle(h.key, later=False)
-    old = dataclasses.replace(foreignhold.out_for(AGENT)[0], at=int(time.time()) - foreignhold.HELD_SEC - 10)
+    assert foreignhandover.settle(h.key, later=False)
+    old = dataclasses.replace(foreignhandover.out_for(AGENT)[0], at=int(time.time()) - foreignentry.HELD_SEC - 10)
     foreignhold._change(lambda s: s.held.__setitem__(old.key, old))
     _restart()
     g = _judging(c)
     asyncio.run(g.sweep())
-    assert not g.inbox.queued and not foreignhold.out_for(AGENT), p.id
+    assert not g.inbox.queued and not foreignhandover.out_for(AGENT), p.id
 
 
 # --- the read of part 2 (3acd3740d) --------------------------------------------------------------------------------
@@ -260,7 +261,7 @@ def test_a_waiting_entry_displaced_after_its_second_doubt_is_held_and_asked_abou
     hand, so nothing hangs on the clock."""
     _setting("approved", ("alice",))
     flag = _flagged(monkeypatch)
-    monkeypatch.setattr(foreigngate, "RETRY_SEC", 1000.0)
+    monkeypatch.setattr(foreignsweep, "RETRY_SEC", 1000.0)
     c = Port()
     g = _judging(c)
     e = _person_post()
@@ -302,9 +303,9 @@ async def _twice_in_doubt(g: Any, monkeypatch: pytest.MonkeyPatch, e: Any) -> li
 def _displace_at(monkeypatch: pytest.MonkeyPatch, moment: str, pid: str) -> None:
     """The entry of `pid` displaced (what `_fit` does for room) at `moment` of its next judgement."""
     def pop() -> None:
-        foreignhold._change(lambda s: s.held.pop(foreignhold.key(AGENT, pid), None))
+        foreignhold._change(lambda s: s.held.pop(foreignentry.key(AGENT, pid), None))
 
-    real_arrive, real_current, real_step = foreigngate.arrive, foreigngate.current, foreignsweep.step
+    real_arrive, real_current, real_step = foreigngate.arrive, foreignarrival.current, foreignsweep.step
 
     async def arrive(a: Any) -> str:
         pop()
@@ -313,7 +314,7 @@ def _displace_at(monkeypatch: pytest.MonkeyPatch, moment: str, pid: str) -> None
 
     async def current(now: float | None = None) -> Any:
         pop()
-        monkeypatch.setattr(foreigngate, "current", real_current)
+        monkeypatch.setattr(foreignarrival, "current", real_current)
         return await real_current(now)
 
     async def step(g: Any, held: Any, first: bool) -> str:
@@ -325,7 +326,7 @@ def _displace_at(monkeypatch: pytest.MonkeyPatch, moment: str, pid: str) -> None
     elif moment == "after the timer read":
         monkeypatch.setattr(foreigngate, "arrive", arrive)
     elif moment == "during the verdict":
-        monkeypatch.setattr(foreigngate, "current", current)
+        monkeypatch.setattr(foreignarrival, "current", current)
     elif moment == "before a sweep's step":
         monkeypatch.setattr(foreignsweep, "step", step)
     else:
@@ -339,7 +340,7 @@ def test_a_waiting_entry_displaced_while_it_passes_is_delivered_once(
     """As above, but the post may pass by then: it reaches the agent, once."""
     _setting("approved", ("alice",))
     flag = _flagged(monkeypatch)
-    monkeypatch.setattr(foreigngate, "RETRY_SEC", 1000.0)
+    monkeypatch.setattr(foreignsweep, "RETRY_SEC", 1000.0)
     c = Port()
     g = _judging(c)
     e = _person_post()
@@ -363,7 +364,7 @@ def test_the_late_retry_of_a_failed_ask_never_frees_the_slot_of_the_next_try(
     _setting("approved", ("alice",))
     c = Port()
     g = _judging(c)
-    real = foreigngate.post_ask
+    real = foreignsweep.post_ask
     box: dict[str, Any] = {}
     most: list[str] = []
     e, e2 = _person_post(), _person_post(MM_SECOND)
@@ -377,7 +378,7 @@ def test_the_late_retry_of_a_failed_ask_never_frees_the_slot_of_the_next_try(
             await box["go"].wait()
         assert real is not None
         return await real(cl, a)
-    monkeypatch.setattr(foreigngate, "post_ask", send)
+    monkeypatch.setattr(foreignsweep, "post_ask", send)
 
     async def run() -> None:
         box["sending"], box["go"] = asyncio.Event(), asyncio.Event()
@@ -385,13 +386,13 @@ def test_the_late_retry_of_a_failed_ask_never_frees_the_slot_of_the_next_try(
         t = asyncio.ensure_future(g.inbox._classified(e, None))
         await box["sending"].wait()
         held = foreignhold.held_for(AGENT)[e.post.id]
-        await foreignsweep.free_slot(g, held, foreignhold.slots.number(held.key) - 1, again=True)  # the timer of try 1 (" free " + post)
+        await foreignsweep.free_slot(g, held, foreignslot.slots.number(held.key) - 1, again=True)  # the timer of try 1 (" free " + post)
         most.append(foreignhold.held_for(AGENT)[e.post.id].ask)
         await g.inbox._classified(e2, None)                 # the same person writes again
         box["go"].set()
         await t
     asyncio.run(run())
-    assert most == [foreignhold.RESERVED] and len(gatehost.asked) == 1, (most, len(gatehost.asked))
+    assert most == [foreignentry.RESERVED] and len(gatehost.asked) == 1, (most, len(gatehost.asked))
 
 
 @pytest.mark.parametrize("path", ["passes", "held with no entry"])
@@ -401,7 +402,7 @@ def test_a_sweep_that_lists_a_post_while_it_is_acted_on_does_not_act_again(
     reaches its step after the agent collected the post: once."""
     _setting("approved", ("alice",))
     flag = _flagged(monkeypatch)
-    monkeypatch.setattr(foreigngate, "RETRY_SEC", 1000.0)
+    monkeypatch.setattr(foreignsweep, "RETRY_SEC", 1000.0)
     c = Port()
     g = _judging(c)
     e = _person_post()
@@ -417,7 +418,7 @@ def test_a_sweep_that_lists_a_post_while_it_is_acted_on_does_not_act_again(
         listed, go = asyncio.Event(), asyncio.Event()
         sweeps = _sweep_while_writing(g, monkeypatch, listed, go)
         await g.safely(e.post.id, event=events[-1], channel_type=None)
-        await asyncio.to_thread(foreignhold.collected, foreignhold.key(AGENT, e.post.id))
+        await asyncio.to_thread(foreignhandover.collected, foreignentry.key(AGENT, e.post.id))
         go.set()
         await sweeps[0]
     asyncio.run(run())
@@ -435,7 +436,7 @@ def _sweep_while_writing(g: Any, monkeypatch: pytest.MonkeyPatch, listed: Any, g
         return await real_step(gate_, held, first)
 
     async def off(fn: Any, *args: Any, **kw: Any) -> Any:
-        if fn in (foreignhold.settle, foreignhold.hold) and not sweeps:
+        if fn in (foreignhandover.settle, foreignhold.hold) and not sweeps:
             sweeps.append(asyncio.ensure_future(foreignsweep.sweep_once(g, False)))
             await listed.wait()
         return await real_off(fn, *args, **kw)
@@ -450,7 +451,7 @@ def test_a_post_that_waits_no_more_is_forgotten(monkeypatch: pytest.MonkeyPatch,
     """The posts the process waits for do not pile up in a long-running one."""
     _setting("approved", ("alice",))
     _flagged(monkeypatch)
-    monkeypatch.setattr(foreigngate, "RETRY_SEC", 1000.0)
+    monkeypatch.setattr(foreignsweep, "RETRY_SEC", 1000.0)
     monkeypatch.setattr(foreigngate, "SWEEP_WAIT_SEC", 0.0)
     c = Port()
     g = _judging(c)
@@ -458,18 +459,18 @@ def test_a_post_that_waits_no_more_is_forgotten(monkeypatch: pytest.MonkeyPatch,
     if path == "too old to wait":
         e.post = dataclasses.replace(e.post, create_at=e.post.create_at - 25 * 3600 * 1000)
     c.memory[e.post.id] = e.post
-    key = foreignhold.key(AGENT, e.post.id)
+    key = foreignentry.key(AGENT, e.post.id)
 
     async def run() -> None:
         await g.inbox._classified(e, None)
         if path == "lapsed":
-            foreignhold._change(lambda s: foreignhold._set(s, key, at=int(time.time()) - foreignhold.HELD_SEC - 10))
+            foreignhold._change(lambda s: foreignhold._set(s, key, at=int(time.time()) - foreignentry.HELD_SEC - 10))
             await g.safely(e.post.id, event=e, channel_type=None)
         elif path == "post gone":
             del c.memory[e.post.id]
             await g.safely(e.post.id)
         elif path == "handed on already":
-            foreignhold.queued(key)
+            foreignhandover.queued(key)
             await g._judge_again(e, None)
     asyncio.run(run())
     assert not g._waiting

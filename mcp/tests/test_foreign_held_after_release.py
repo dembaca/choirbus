@@ -19,7 +19,7 @@ from test_foreigngate import AGENT, OWNER_ID, _setting, gatehost  # noqa: F401
 from test_foreigngate_release import _person_post
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 
-from choirbus import asks, channel, foreignhold, server
+from choirbus import asks, channel, foreignhandover, foreignhold, server
 from choirbus.websocket_inbox import WebSocketInbox, _lane
 
 ALIAS = "kim-helper"
@@ -165,7 +165,7 @@ def test_a_dropped_event_never_collects_the_release(env: Any, monkeypatch: pytes
         assert [e.request_ok for e in out] == [True]
         await asyncio.sleep(0.01)
         assert foreignhold.held_for(AGENT)[post.id].pending
-        assert foreignhold.handed_here(held.key)
+        assert foreignhandover.handed_here(held.key)
         assert [p.waiting for p in i.queued()] == [1]    # the request_ok still counts as waiting
         assert i._first_waiting(lane) == post.create_at  # ... and holds the read mark at its post
         await i.ack(out, typing=False)                   # once it is handed over, it is collected

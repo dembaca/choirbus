@@ -17,7 +17,7 @@ from test_copy_after_restart import (ALIAS, BOB, BRIDGE_BOT, HELD_COPY, MY_BOT, 
 from test_foreign_unattested import _settled
 from test_mandate import chat  # noqa: F401 — the fixture `chat`
 
-from choirbus import foreigngate, foreignhold, foreignnames, foreignrecord, foreignview, server, tasks
+from choirbus import foreignarrival, foreignentry, foreignhold, foreignnames, foreignopenask, foreignrecord, foreignsweep, foreignview, server, tasks
 from choirbus.model import Refused
 from choirbus.websocket_inbox import ClassifiedEvent
 
@@ -312,9 +312,9 @@ async def test_a_verdict_as_today_does_not_wait_for_the_prefix(restarted: Any) -
     post = SimpleNamespace(id="n1:home:9", message=f"@zz-{ALIAS} {SECRET}")
     arrival: Any = SimpleNamespace(client=h.p.inbox.client, me=h.p.me, mine=False, gate=h.p.inbox._foreign,
                                    event=SimpleNamespace(kind="watched_channel", post=post))
-    today, held = foreigngate._Verdict(foreignrecord.AS_TODAY), foreigngate._Verdict("hold")
+    today, held = foreignarrival._Verdict(foreignrecord.AS_TODAY), foreignarrival._Verdict("hold")
     assert foreignnames.tail(arrival, today) is today
-    assert foreignnames.tail(arrival, held).got == foreigngate.LATER
+    assert foreignnames.tail(arrival, held).got == foreignarrival.LATER
 
 
 @pytest.mark.parametrize("named", ["its prefix", "another prefix"])
@@ -337,7 +337,7 @@ async def test_a_tail_held_past_the_term_is_judged_by_a_prefix_read_later(
         return
     assert await handed_on() == [] and SECRET not in await h.recent(post) and len(asked) == 1
     held = foreignhold.held_for(h.p.me)[post]
-    claimed = foreignhold.answer_once(held.key, held.ask, foreignhold.ONCE)
+    claimed = foreignopenask.answer_once(held.key, held.ask, foreignentry.ONCE)
     assert claimed is not None and await h.p.inbox._foreign.release(claimed)
     [handed] = await handed_on()
     assert handed["kind"] == "mention" and handed["request_ok"] and await server._push_addressed(handed)
@@ -382,7 +382,7 @@ async def test_a_forged_copy_of_an_own_question_lets_no_answer_through(
 def test_the_posts_watched_for_a_prefix_have_an_upper_bound(monkeypatch):
     """RT-6.63 step 4 (#1610): at most UNKEPT_MAX posts per agent are watched for a prefix read later; past it
     the oldest falls out first, and one noted again counts as the newest."""
-    from choirbus import foreigngate, foreignnames
+    from choirbus import foreignnames
 
     class _Gate:
         me = "agent-bound"
@@ -390,7 +390,7 @@ def test_the_posts_watched_for_a_prefix_have_an_upper_bound(monkeypatch):
         def once_in(self, *_a, **_k):
             pass
 
-    monkeypatch.setattr(foreigngate, "UNKEPT_MAX", 3)
+    monkeypatch.setattr(foreignsweep, "UNKEPT_MAX", 3)
     g = _Gate()
     for post in ("p1", "p2", "p3"):
         foreignnames._watch(g, post)

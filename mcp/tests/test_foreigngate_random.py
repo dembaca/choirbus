@@ -45,9 +45,9 @@ from test_foreigngate_release import Port, _restart, quick  # noqa: F401
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import host  # noqa: F401
 
-from choirbus import (foreignanswer, asks, foreigngate, foreignhold, foreignpost, foreignrecord, foreignrequests,
-                      foreignsweep, keystore)
-from choirbus.foreignhold import Held
+from choirbus import (foreignanswer, asks, foreignarrival, foreignentry, foreigngate, foreignhandover, foreignhold,
+                      foreignopenask, foreignpost, foreignrecord, foreignrequests, foreignsweep, keystore)
+from choirbus.foreignentry import Held
 from choirbus.model import Post
 from choirbus.websocket_inbox import ClassifiedEvent
 
@@ -84,7 +84,7 @@ class Walk:
         self.asks_seen: dict[tuple[str, str], set[str]] = {}  # (asking process, entry key) -> its asks seen open
         self.problems: list[str] = []
         self.ops: list[str] = []
-        real_current, real_save = foreigngate.current, keystore.HostFile.save
+        real_current, real_save = foreignarrival.current, keystore.HostFile.save
 
         async def current(now: float | None = None) -> foreignrecord.Setting:
             return _wait_setting() if self.unread else await real_current(now)
@@ -110,7 +110,7 @@ class Walk:
         self.refused: set[str] = set()  # the people the owner said "No" to: their edited posts are held quietly
         self.sent: dict[str, str] = {}          # the asks that went out to the owner's chat -> their entry key
         self.here: set[str] = set()             # those of them the process that runs sent
-        real_post_ask = foreigngate.post_ask
+        real_post_ask = foreignsweep.post_ask
 
         async def post_ask(client: Any, ask: Any) -> str:
             assert real_post_ask is not None
@@ -118,8 +118,8 @@ class Walk:
             self.sent[got] = ask.held.key
             self.here.add(got)
             return got
-        monkeypatch.setattr(foreigngate, "post_ask", post_ask)
-        monkeypatch.setattr(foreigngate, "current", current)
+        monkeypatch.setattr(foreignsweep, "post_ask", post_ask)
+        monkeypatch.setattr(foreignarrival, "current", current)
         monkeypatch.setattr(keystore.HostFile, "save", save)
         monkeypatch.setattr(asyncio, "to_thread", to_thread)
 
@@ -161,7 +161,7 @@ class Walk:
         try:
             await task
         except asyncio.CancelledError:
-            self.cut.add(foreignhold.key(agent, p.id))
+            self.cut.add(foreignentry.key(agent, p.id))
         for other in self.to[p.id]:
             if other != agent:
                 await self.gates[other].inbox._classified(ClassifiedEvent(kind="mention", post=p), None)
@@ -206,7 +206,7 @@ class Walk:
             for e in events:
                 if e.held_back:
                     continue
-                self.delivered[foreignhold.key(agent, e.post.id)] += 1
+                self.delivered[foreignentry.key(agent, e.post.id)] += 1
                 self._check_text(agent, e.post)
                 gate.collected(e.post)
         await self._settle_tasks()
@@ -221,7 +221,7 @@ class Walk:
         self._owed_again()
         kept = foreignhold.load().held  # the consumer reads again from the read mark: what was not collected
         uncollected = [(agent, pid) for pid, agents in self.to.items() for agent in agents
-                       if foreignhold.key(agent, pid) not in kept and not self.delivered[foreignhold.key(agent, pid)]]
+                       if foreignentry.key(agent, pid) not in kept and not self.delivered[foreignentry.key(agent, pid)]]
         # an answer still waiting for the store's lock ends with the process: the new one asks anew (RT-6.63 step 7)
         self.answered = {k: a for k, a in self.answered.items() if k in kept and kept[k].answer}
         self.texts = {k: t for k, t in self.texts.items() if k in self.answered or self.delivered[k]}
@@ -340,7 +340,7 @@ class Walk:
                 break
             seen = now
         self.problems += [f"{h.key} left with its ask's slot reserved in its process" for h in
-                          foreignhold.load().held.values() if h.ask == foreignhold.RESERVED]
+                          foreignhold.load().held.values() if h.ask == foreignentry.RESERVED]
         self.problems += self._lost_posts() + self._unasked() + self._once_unkept()
         await self.restart()
         for _ in range(2):
@@ -358,7 +358,7 @@ class Walk:
     def _check_text(self, agent: str, post: Post) -> None:
         if post.user_id == "hu:alice":
             return
-        if self.texts.get(foreignhold.key(agent, post.id)) != post.message:
+        if self.texts.get(foreignentry.key(agent, post.id)) != post.message:
             self.problems.append(f"a stranger's text reached {agent} unreleased: {post.id} {post.message!r}")
 
     def _check_asks(self) -> None:
@@ -373,7 +373,7 @@ class Walk:
 
     def _one_ask_here(self, h: Held) -> None:
         """Per process at most one ask per entry (`by`: the process that sent it), an edited post aside (`ask_anew`)."""
-        if h.ask == foreignhold.RESERVED or h.post in self.edited:
+        if h.ask == foreignentry.RESERVED or h.post in self.edited:
             return
         seen = self.asks_seen.setdefault((h.by, h.key), set())
         seen.add(h.ask)
@@ -387,7 +387,7 @@ class Walk:
         held = foreignhold.load().held
         full = Counter(h.person() for h in held.values() if not h.answer and not h.later)
         return [f"{k} lost before the last restart" for pid, agents in self.to.items() for a in agents
-                if (k := foreignhold.key(a, pid)) not in held and not self.delivered[k] and k not in self.cut
+                if (k := foreignentry.key(a, pid)) not in held and not self.delivered[k] and k not in self.cut
                 and full[self.client.memory[pid].user_id.removeprefix("hu:")] < foreignhold.PER_PERSON]
 
     def _unasked(self) -> list[str]:
@@ -409,7 +409,7 @@ class Walk:
             return "" if quiet else 'held quietly, and its person got no "No"'
         mine = [o for o in asking if o.agent == h.agent]
         behind = [o for o in mine if (o.person(), o.home) == (h.person(), h.home)]
-        return "" if behind or len(mine) >= foreignhold.ASKS_MAX else "neither asked about nor waiting behind an open ask"
+        return "" if behind or len(mine) >= foreignopenask.ASKS_MAX else "neither asked about nor waiting behind an open ask"
 
     def _once_unkept(self) -> list[str]:
         """Before the last restart: each "Once" the store kept led to a delivery, or, for a post edited since, to a
@@ -437,13 +437,13 @@ class Walk:
                    if self._owed(k, h)]
                 + [f"{k} of an approved person delivered {self.delivered[k]} times"
                    for pid, p in self.client.memory.items() for a in self.to[pid]
-                   if self._approved_owed(k := foreignhold.key(a, pid), p)]
+                   if self._approved_owed(k := foreignentry.key(a, pid), p)]
                 + [f"the owner's answer to {ask} for {k} is lost" for k, ask in self.answered.items()
                    if self._lost(k, kept.get(k))]
                 + [f"the ask {h.ask} for {k} is an ended process's" for k, h in kept.items()
-                   if h.asking(time.time()) and h.by != foreignhold.this_process()]
+                   if h.asking(time.time()) and h.by != foreignentry.this_process()]
                 + [f"{k} left with its ask's slot reserved" for k, h in kept.items()
-                   if h.ask == foreignhold.RESERVED])
+                   if h.ask == foreignentry.RESERVED])
 
     def _owed(self, k: str, h: Held) -> bool:
         """Released with its text unchanged: delivered exactly once (once more per restart before it was
@@ -474,10 +474,10 @@ class Walk:
 def _walk_setup(monkeypatch: pytest.MonkeyPatch) -> None:
     _setting("approved", ("alice",))
     monkeypatch.setattr(foreignhold, "LOCK_SEC", 0.01)
-    monkeypatch.setattr(foreigngate, "RETRY_SEC", 0.03)
+    monkeypatch.setattr(foreignsweep, "RETRY_SEC", 0.03)
     monkeypatch.setattr(foreignanswer, "ANSWER_RETRY_SEC", 0.02)
     monkeypatch.setattr(foreignpost, "BUSY_RETRY_SEC", 0.0)
-    foreigngate._SWEEPING.clear()
+    foreignsweep._SWEEPING.clear()
 
 
 @pytest.mark.parametrize("seed", SEEDS)
@@ -495,7 +495,7 @@ async def _no_wait(*_a: Any, **_k: Any) -> None:
 
 
 async def _no_ask(*_a: Any, **_k: Any) -> str:
-    return foreigngate.WAITS  # no ask ever goes out
+    return foreignsweep.WAITS  # no ask ever goes out
 
 
 async def _no_answer(*_a: Any, **_k: Any) -> bool:
@@ -549,7 +549,8 @@ def _logged(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
     lines: list[str] = []
     start = time.monotonic()
     for name in _TRACED:
-        monkeypatch.setattr(foreignhold, name, _traced(getattr(foreignhold, name), name, lines, start))
+        owner = next(m for m in (foreignhold, foreignopenask, foreignhandover) if name in vars(m))
+        monkeypatch.setattr(owner, name, _traced(getattr(owner, name), name, lines, start))
     handler = logging.Handler(logging.DEBUG)
     handler.emit = lambda r: lines.append(f"{(r.created - time.time() + time.monotonic() - start) * 1000:9.1f} "
                                           f"{r.name} {r.getMessage()}")  # type: ignore[method-assign]
