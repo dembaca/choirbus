@@ -248,9 +248,10 @@
 .sign__row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 16px; border-top: 1px solid var(--line); }
 .sign__row--now { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
 .sign__what { font-weight: 600; }
-.sign__row .foreign-after { margin: 2px 0 0; max-height: none; overflow: visible; }
+/* under the name and the state, across both: a home's name has the row's width */
+.sign__row .foreign-after { grid-column: 2 / -1; margin: 2px 0 0; max-height: none; overflow: visible; }
 .sign__row .foreign-after li { flex-wrap: wrap; gap: 0 12px; padding: 1px 0; }
-.sign__row .foreign-after__home { flex-basis: 96px; font-family: var(--mono); }
+.sign__row .foreign-after__home { flex: 0 1 auto; min-width: 96px; max-width: 100%; font-family: var(--mono); overflow-wrap: break-word; }
 /* below the home where the row is too narrow for both */
 .sign__says { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
 .sign__state { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }

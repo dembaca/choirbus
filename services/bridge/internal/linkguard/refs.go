@@ -5,8 +5,9 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/cases"
 )
 
 const (
@@ -24,11 +25,12 @@ const (
 // REF_GROWTH_MAX).
 const refGrowthMax = 16384
 
-// refState is what one pass over a text remembers: the growth so far and, per
-// usage text and label, whether its definition is odd, so a long URL is judged
-// once and not at every usage.
+// refState is what one pass over a text remembers: the growth so far, each destination as
+// judged, so a long URL is judged once however many usage texts stand over it, and per
+// usage text and label the odd definition.
 type refState struct {
 	grown int
+	dests map[string]urlFacts
 	odd   map[string]string
 }
 
@@ -43,7 +45,7 @@ func refs(text string, grown *int) string {
 	shut, code, c := brackets(r), codeAt(r), newCursor(r)
 	defined := definitionLines(r, lines)
 	var out strings.Builder
-	st := refState{grown: *grown, odd: map[string]string{}}
+	st := refState{grown: *grown, dests: map[string]urlFacts{}, odd: map[string]string{}}
 	defer func() { *grown = st.grown }()
 	for i := 0; i < len(r); {
 		var n int
@@ -72,7 +74,7 @@ func usage(c *cursor, shut []int, i int, defs map[string][]string, defined map[i
 	if !ok {
 		return 0, ""
 	}
-	ref, refEnd, ok := reference(c, shut, defined[i], end)
+	ref, refEnd, ok := reference(c, shut, defined, i, end)
 	if !ok {
 		return 0, ""
 	}
@@ -82,10 +84,12 @@ func usage(c *cursor, shut []int, i int, defs map[string][]string, defined map[i
 		shown = ""
 	}
 	url := st.oddRef(defs, shown, cmp.Or(ref, text))
-	// Mattermost may take `[text]` alone where the ref is undefined or over lines
-	if url == "" && ref != "" && (strings.Contains(ref, "\n") || len(defs[label(ref)]) == 0) {
+	// Mattermost may take `[text]` alone where the ref is undefined, over lines or apart
+	if url == "" && ref != "" && (refEnd == end || strings.Contains(ref, "\n") || len(defs[label(ref)]) == 0) {
 		refEnd = end
 		url = st.oddRef(defs, shown, text)
+	} else if url != "" && spansParagraphEnd(c.r, i, end-1, refEnd) {
+		refEnd = end // lines that end the paragraph stay, only the text is replaced
 	}
 	if url == "" {
 		// Mattermost may read a link further in: read on from there
@@ -130,7 +134,16 @@ func usageText(c *cursor, shut []int, i int) (string, int, bool) {
 // beforeRef: the text from the `[` at p to the `]` at k, brackets and all, is short enough
 // and stands before a ref.
 func beforeRef(r []rune, p, k int) bool {
-	return k-p <= labelMax && k+1 < len(r) && r[k+1] == '['
+	if k-p > labelMax {
+		return false
+	}
+	at := pastGap(r, k+1)
+	return at < len(r) && r[at] == '['
+}
+
+// pastGap is where the blanks from p end, quote marks at the start of a line among them.
+func pastGap(r []rune, p int) int {
+	return skip(r, p, func(c rune) bool { return isSpace(c) || c == '\ufeff' })
 }
 
 // replaced is what stands for an odd usage of size runes: written out, or past the growth
@@ -149,15 +162,20 @@ func (st *refState) replaced(text, url string, size int) string {
 	return rep
 }
 
-// reference reads what follows the text of a usage that ends at end: a `[ref]`, or
-// nothing; false before the `:` of a line that is a definition and no usage (defined)
-// and before an inline link's destination.
-func reference(c *cursor, shut []int, defined bool, end int) (string, int, bool) {
+// reference reads what follows the text of the usage at i that ends at end: a `[ref]`, or
+// nothing; false before the `:` of a line that is a definition and no usage (defined) and
+// before an inline link's destination. Where blanks stand before the `[ref]`, the usage ends
+// with its text: only that is replaced.
+func reference(c *cursor, shut []int, defined map[int]bool, i, end int) (string, int, bool) {
 	r := c.r
-	if ref, e, ok := bracket(r, shut, end); ok {
+	at := pastGap(r, end)
+	if ref, e, ok := bracket(r, shut, at); ok && !definitionAfter(r, defined[at], e) {
+		if at > end {
+			e = end
+		}
 		return ref, e, true
 	}
-	if definitionAfter(r, defined, end) || c.destination(end).ok {
+	if d := c.destination(end); definitionAfter(r, defined[i], end) || d.ok && !d.spaced {
 		return "", 0, false
 	}
 	return "", end, true
@@ -180,7 +198,7 @@ func (st *refState) oddURL(text, ref string, urls []string) string {
 		st.odd[key] = found
 	} else if !seen {
 		for _, url := range urls {
-			if odd(text, url) {
+			if st.facts(url).misleads(text) {
 				found = url
 				break
 			}
@@ -188,6 +206,16 @@ func (st *refState) oddURL(text, ref string, urls []string) string {
 		st.odd[key] = found
 	}
 	return found
+}
+
+// facts are what url is whatever label stands over it, read once.
+func (st *refState) facts(url string) urlFacts {
+	f, ok := st.dests[url]
+	if !ok {
+		f = judgeURL(url)
+		st.dests[url] = f
+	}
+	return f
 }
 
 // bracket reads `[text]` at p: text holds no bracket unescaped and no line
@@ -225,30 +253,9 @@ func brackets(r []rune) []int {
 }
 
 // norm is a reference label as CommonMark matches it: blanks folded, case
-// folded (simple folding, `ß` as `ss`).
+// folded (full folding, as Python's casefold).
 func norm(ref string) string {
-	var b strings.Builder
-	for i, f := range strings.FieldsFunc(ref, isSpace) {
-		if i > 0 {
-			b.WriteByte(' ')
-		}
-		for _, c := range f {
-			if c == 'ß' || c == 'ẞ' {
-				b.WriteString("SS")
-				continue
-			}
-			b.WriteRune(fold(c))
-		}
-	}
-	return b.String()
-}
-
-func fold(c rune) rune {
-	least := c
-	for f := unicode.SimpleFold(c); f != c; f = unicode.SimpleFold(f) {
-		least = min(least, f)
-	}
-	return least
+	return cases.Fold().String(strings.Join(strings.FieldsFunc(ref, isSpace), " "))
 }
 
 // definitions are the URLs of the `[ref]: url` lines outside code, by label. A

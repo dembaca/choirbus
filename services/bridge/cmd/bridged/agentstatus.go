@@ -15,7 +15,7 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/status"
 )
 
-// piece9 is the status and header piece (ADR-014 phase 5; RT-6.6 steps 1 and 7,
+// agentStatus is the status and header piece (ADR-014 phase 5; RT-6.6 steps 1 and 7,
 // RT-6.38 step 3, RT-6.44 step 9): in every home the bridge serves, each agent's own
 // bot shows the status, presence and crown its session no longer writes to
 // Mattermost, and the crown holder's header line is written with its own bot.
@@ -23,7 +23,7 @@ import (
 // never shows an agent's status or writes its header under the bridge bot.
 // The crown claims come through the bridge's own consumer, bridge_crown, made
 // at every start (crowns.go), which the crown records read too.
-type piece9 struct {
+type agentStatus struct {
 	homes  *homes.Set
 	claims *presence.Claims
 	shown  *presence.ShownStore
@@ -32,13 +32,13 @@ type piece9 struct {
 	log    *slog.Logger
 }
 
-// newPiece9 is nil without the agents' own bots.
-func newPiece9(cfg config.Config, set *homes.Set, log *slog.Logger, client *mm.Client, bots *agentbots.Bots,
-	snapshot *presence.Snapshot, claims *presence.Claims, attests *presence.Attestations) *piece9 {
+// newAgentStatus is nil without the agents' own bots.
+func newAgentStatus(cfg config.Config, set *homes.Set, log *slog.Logger, client *mm.Client, bots *agentbots.Bots,
+	snapshot *presence.Snapshot, claims *presence.Claims, attests *presence.Attestations) *agentStatus {
 	if bots == nil {
 		return nil
 	}
-	p := &piece9{homes: set, claims: claims,
+	p := &agentStatus{homes: set, claims: claims,
 		shown: &presence.ShownStore{}, log: log}
 	own := ownBots{bots}
 	p.mirror = &status.Mirror{Homes: set, Presence: snapshot, Shown: p.shown, Claims: p.claims, Holders: holderView(claims, snapshot, attests),
@@ -54,10 +54,10 @@ func newPiece9(cfg config.Config, set *homes.Set, log *slog.Logger, client *mm.C
 	return p
 }
 
-// handlers are the request kinds piece 9 answers: the header line; none
+// handlers are the request kinds the agent status answers: the header line; none
 // without the agents' own bots ("not built"). The map is never nil: the
 // caller adds the other pieces' kinds to it, and a nil map panics on that.
-func (p *piece9) handlers() map[string]requests.Piece {
+func (p *agentStatus) handlers() map[string]requests.Piece {
 	if p == nil {
 		return map[string]requests.Piece{}
 	}
@@ -66,7 +66,7 @@ func (p *piece9) handlers() map[string]requests.Piece {
 
 // shownStore is where the presence reader keeps each presence's status; nil
 // reads none.
-func (p *piece9) shownStore() *presence.ShownStore {
+func (p *agentStatus) shownStore() *presence.ShownStore {
 	if p == nil {
 		return nil
 	}
@@ -75,7 +75,7 @@ func (p *piece9) shownStore() *presence.ShownStore {
 
 // on says whether the bridge serves a home with the status and header piece;
 // never without the agents' own bots.
-func (p *piece9) on() bool {
+func (p *agentStatus) on() bool {
 	if p == nil {
 		return false
 	}
@@ -84,7 +84,7 @@ func (p *piece9) on() bool {
 
 // run keeps the bots' statuses until ctx ends; the claims they show come
 // through crownClaims.
-func (p *piece9) run(ctx context.Context, wg *sync.WaitGroup) {
+func (p *agentStatus) run(ctx context.Context, wg *sync.WaitGroup) {
 	if p == nil {
 		return
 	}

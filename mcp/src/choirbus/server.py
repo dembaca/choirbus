@@ -1120,6 +1120,7 @@ async def _wake_items(events: list[Any]) -> list[_PushItem]:
         cls = gate.author_class(e.post, trusted, agents, foreign_of(e))
         item = _PushItem({"kind": e.kind, "from_trusted_human": cls == gate.TRUSTED,
                           "from_agent": cls in gate.AGENTS, **_routing_marks(e, cls), **_foreign_marks(e),
+                          **({"foreign": True} if cls == gate.FOREIGN else {}),  # RT-6.6 step 15: the wake budget
                           "post": {"id": e.post.id, "root_id": e.post.root_id, "type": e.post.type,
                                    "message": e.post.text}})
         item.event = e
@@ -1560,7 +1561,7 @@ async def _key_on_roots(session: Any) -> None:
 
 async def _trust_line() -> dict[str, Any]:
     """`bus_info.trust` (ADR-024 point 9, RT-6.52): the pins of a host that pins; on one without
-    a pin the warning that names the console's "Your Passkeys" page; under corral without the settings
+    a pin the warning that names "Your Passkeys" on the console's page "Manage"; under corral without the settings
     directory, why it cannot be told. In a thread: it may wait for a memory's lock."""
     return {"trust": await asyncio.to_thread(trust.info)}
 
@@ -2225,8 +2226,8 @@ async def bus_info() -> str:
     closed_homes: RT-6.50 step 8; its why is data.
     renewal_held_by: old agents, RT-6.38.
     settings: RT-6.48; never copy its computed value.
-    trust: RT-6.52, RT-6.55; its warning on a host without a pin is for your human, who lists a
-    passkey in the console's "Your Passkeys" page; never pin a key yourself.
+    trust: RT-6.52, RT-6.55; its no-pin warning is for your human, who lists a passkey in the
+    console under Manage, "Your Passkeys"; never pin a key yourself.
 
     trusted_humans says whose posts are marked from_trusted_human and their source; if
     empty, approvals over the bus are off. Off the bus (no NATS home, the login not

@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
+import { sourceText } from "../sourceText"
 import { SignAllDialog } from "./SignAllDialog"
 import type { RowState, SignRow, SignRun } from "./signRun"
 import type { Note } from "./useApprovals"
@@ -17,6 +18,15 @@ const html = (rows: SignRow[], patch: Partial<SignRun> = {}, shown: { busy?: boo
   renderToStaticMarkup(<SignAllDialog run={{ rows, at: 0, stale: false, ...patch }} act={act} busy={shown.busy ?? false} note={shown.note ?? null} />)
 
 describe("the dialog after the first passkey (RT-6.64 step 8)", () => {
+  it("gives a home's name the row's width and breaks it within a word only where it must", () => {
+    const box = html([foreign("open")])
+    // the lines are the row's own child, across the name's and the state's columns
+    expect(box).toMatch(/<\/div><ul class="foreign-after">/)
+    const css = sourceText("ui/Homes.css")
+    expect(css).toMatch(/\.sign__row \.foreign-after \{ grid-column: 2 \/ -1;/)
+    expect(css).toMatch(/\.sign__row \.foreign-after__home \{[^}]*max-width: 100%;[^}]*overflow-wrap: break-word;/)
+  })
+
   it("lists a row per signature: a follow Off, the foreign requests On until their end, home by home", () => {
     const box = html([row("recipes", "open"), foreign("open")])
     for (const t of [

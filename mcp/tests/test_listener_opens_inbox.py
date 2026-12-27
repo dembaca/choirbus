@@ -19,8 +19,9 @@ from test_nats_port import ALICE, BOB, ME, make
 from test_planb_gate5_replay import History
 from test_restart_dms import cursor, dm, handed
 
-from choirbus import compose, hookapi, identity, lease, ownpost, receipt, server, session_file, stall, watermark
+from choirbus import a2a, compose, hookapi, identity, joined, lease, ownpost, receipt, server, session_file, stall, watermark
 from choirbus.events import PostEvent
+from choirbus.mmjson import post_of
 from choirbus.model import Post, UnreadChannel
 from choirbus.nats_port import NatsEvents, NatsPort
 from choirbus.natsbus import Attestation, Event, Message, PersonEvent, PersonMessage
@@ -126,6 +127,52 @@ async def fresh(monkeypatch: pytest.MonkeyPatch) -> Any:
         yield out
     await api.close()
     await out.inbox.close()
+
+
+def hello(f: Fresh, pid: str, user: str) -> None:
+    """A new agent's HELLO in the home, its task open (RT-6.6 step 15), live on the stream."""
+    card = a2a.card(name=pid, task="pending", version="0.132.0", model="m", responsible="r")
+    post = post_of({"id": pid, "channel_id": WORK, "user_id": user, "create_at": f.now + 1,
+                    "message": "`HELLO` · **pending**", "props": a2a.props("HELLO", card=card)})
+    f.source.push(PostEvent(post=post, channel_type="O", edited=False))
+
+
+@pytest.fixture
+def holds_crown(fresh: Fresh, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The session holds the 👑; an author whose id starts with `f` is another owner's agent, all are agents."""
+    async def agents(ids: Any) -> set[str]:
+        return set(ids)
+
+    async def active(_client: Any) -> bool:
+        return True
+
+    async def foreign(_client: Any, ids: Any, **_kw: Any) -> dict[str, str]:
+        return {i: "eve" for i in ids if i.startswith("f")}
+
+    monkeypatch.setattr(fresh.client, "agents", agents)
+    monkeypatch.setattr(server.gate, "active", active)
+    monkeypatch.setattr(server.owners, "foreign", foreign)
+    monkeypatch.setattr(server.lease, "plain_wake", lambda _uid, _author: lease.WAKE_CROWN)
+    joined.forget()
+    yield
+    joined.forget()
+
+
+@pytest.mark.usefixtures("holds_crown")
+async def test_a_sixth_foreign_hello_within_a_minute_does_not_wake_the_listener(fresh: Fresh) -> None:
+    """RT-6.6 step 15, ADR-001: /v1/wake keeps the push's limit for another owner's agents."""
+    for i in range(joined.FOREIGN_WAKES + 1):
+        hello(fresh, f"foreign{i}", f"f{i:025d}")
+    assert (await fresh.woken())["count"] == joined.FOREIGN_WAKES
+
+
+@pytest.mark.usefixtures("holds_crown")
+async def test_an_own_agents_hello_wakes_the_listener_past_the_foreign_limit(fresh: Fresh) -> None:
+    """RT-6.6 step 15: an own owner's agents have no limit."""
+    for i in range(joined.FOREIGN_WAKES):
+        hello(fresh, f"spent{i}", f"f{i:025d}")
+    hello(fresh, "own", "n" * 26)
+    assert (await fresh.woken())["count"] == joined.FOREIGN_WAKES + 1
 
 
 # --- what wakes -------------------------------------------------------------------------------------
