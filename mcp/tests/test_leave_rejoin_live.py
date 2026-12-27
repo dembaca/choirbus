@@ -82,6 +82,8 @@ class AuthService:
         if bus.backlog is not None:  # the hello, and with it `cuts`, is made after the token this hook is part of
             self._answers.add(asyncio.ensure_future(self._cuts_answered(bus.backlog, bus.backlog.cuts_id)))
         since = {k: v[0] for k, v in bus._hello_since().items()}
+        if bus.backlog is not None and not bus.backlog.settled.is_set():  # in the hello once it has its `cuts`
+            since |= {HU_SINCE + ch: start for ch, start in bus.backlog.starts().items()}
         for stream, name, cfg, key in self._specs():
             if key:
                 after = since.get(key) or await self._delivered(stream, name) or await self._last()

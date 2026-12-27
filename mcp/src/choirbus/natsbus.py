@@ -3342,6 +3342,8 @@ class NatsBus:
         return out
 
     backlog: Backlog | None = None  # RT-6.65: set by the port before `start`
+    # RT-6.65 step 4: set once the session knows its own asks; None (no server behind the port): nothing to wait for
+    asks_known: asyncio.Event | None = None
     _backlog_task: asyncio.Future[None] | None = None
     _backlog_busy = False  # a tick hands a verdict on: another one waits for it, a delivery is held meanwhile
     _backlog_kick: asyncio.Event | None = None  # a held delivery wakes `_backlog_wait` (RT-6.65 step 4)
@@ -3377,7 +3379,9 @@ class NatsBus:
         and at once for a held delivery (`_backlog_kick`). Only this task hands a verdict on, never the
         subscription's callback, which nats-py cancels at a connection's close (RT-6.65 step 4). An unexpected
         error in a tick ends no hand-over: it is logged by its type only, once until a tick succeeds, and the next
-        tick goes on; a cancellation (`stop`) is no `Exception` and ends the task."""
+        tick goes on; a cancellation (`stop`) is no `Exception` and ends the task. No verdict before the session
+        knows its own asks (`_knows_asks`), not at SETTLE_SEC either."""
+        await self._knows_asks()
         b, kick = self.backlog, self._backlog_kick
         failed: type[Exception] | None = None
         while b is not None and not b.settled.is_set():
@@ -3395,6 +3399,12 @@ class NatsBus:
                 failed = type(e)
             else:
                 failed = None
+
+    async def _knows_asks(self) -> None:
+        """Waits until the session has its name and can read its asks (RT-6.65 step 4). Until then nothing a person
+        sent is judged or counts as handed; a `stop` before it leaves the durable position where it is."""
+        if self.asks_known is not None:
+            await self.asks_known.wait()
 
     async def _backlog_tick(self) -> None:
         """Hands on what the evaluation keeps of each channel now due, and moves the cursor past the rest
@@ -5670,6 +5680,7 @@ class NatsBus:
             if self._backlog_kick is not None:  # RT-6.65 step 4: handed on by `_backlog_wait`, never in this
                 self._backlog_kick.set()  # callback, which nats-py cancels at the connection's close
             return
+        await self._knows_asks()  # a live event too; the channel's next ones wait behind it, in order
         await self._hand_person(d, replayed=self._late(ack.time))
 
     async def _hand_person(self, d: _Delivery, *, replayed: bool, off: str = "",
