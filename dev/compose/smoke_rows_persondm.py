@@ -1,6 +1,6 @@
 """Smoke row 26: a person's DM to an agent's bot reaches the agent, which answers there (#1756, RT-6.67).
 
-Checked against the merged code of #1760 (bridge), #1761 (the bridge's reply) and #1769 (host), not yet run.
+Checked against the merged code of #1760 (bridge), #1761 (the bridge's reply) and #1769 (host).
 The agent is alice's, in ~web-app, and trusts alice and carol (its circle); carol and bob
 are members of the home only while their case runs: bob is first no member, then a member outside the
 circle. The older host is a real one, the MCP server of the tag OLD_HOST, built below secrets/.
@@ -41,10 +41,13 @@ BOT_MARKER = "bus bridge copies of "  # agentbots.Marker: an agent's bot says in
 # a list that found none); a DM written since the bot was made waits for that and is carried then.
 FIRST_SEC = 180         # how long the first DM to a new bot may take
 CARRY_SEC = 60          # how long a present agent's DM may take to arrive, or its notice to appear
+CROWN_SEC = 180         # how long the first session may take to hold the home's crown
 QUIET_SEC = 25          # two rounds of a present agent: after it, nothing more comes
 AWAY_SEC = 180          # how long the bridge may take to show a stopped session's bot as not online
 AWAY_NOTICE_SEC = 100   # one round of an away agent, and slack
 AWAY_QUIET_SEC = 130    # two rounds of an away agent
+
+WELCOME = "add_bot_teams_channels"  # the type of the post Mattermost itself writes to a bot's creator
 
 PERSON_DM_KEY = "person_dm"  # the presence's capability, a JSON true (step 9)
 
@@ -230,7 +233,8 @@ def _creator_dm_is_quiet(bot_id: str) -> None:
     admin = mm("GET", "/users/me")["id"]
     ch = mm("POST", "/channels/direct", [admin, bot_id])["id"]
     posts = mm("GET", f"/channels/{ch}/posts")["posts"].values()
-    sent = [p["message"] for p in posts if p["user_id"] == bot_id and not str(p.get("type", "")).startswith("system_")]
+    sent = [p["message"] for p in posts if p["user_id"] == bot_id and not str(p.get("type", "")).startswith("system_")
+            and p.get("type") != WELCOME]
     check(ROW, not sent, "the bot sends nothing in the DM it has with its creator", sent)
 
 
@@ -292,7 +296,7 @@ async def _agent_away(a: _Lasting, dm: _DM) -> None:
 
 async def _agent_with_bot(a: Agent) -> str:
     """The session's agent name and its bot, which the bridge makes for its first post: the bot's id."""
-    a.agent_name = str((await a.call("get_me")).get("username"))
+    a.agent_name = str((await a.on_bus()).get("nats_name"))  # get_me gives the readable alias, no NATS name
     await a.call("post_message", message=f"{a.name}: here for smoke row 26", kind="fyi")
     bot = str(await _until(lambda: _bot_of(a.agent_name), CARRY_SEC, step=2) or "")
     check(ROW, bool(bot), f"the bridge makes a bot for {a.agent_name}")
@@ -329,13 +333,24 @@ async def _cases(a: _Lasting, bot: str) -> None:
     await _agent_away(a, owner)
 
 
+async def _holds_crown(a: Agent) -> bool:
+    """`a` takes the home's crown, by a tick up to a minute after its start, an earlier run's lapsed before."""
+    end = time.monotonic() + CROWN_SEC
+    while (crown := (await a.call("bus_info")).get("crown")) != f"~{HOME_CH}" and time.monotonic() < end:
+        await asyncio.sleep(2)
+    return check(ROW, crown == f"~{HOME_CH}", f"{a.name} holds the crown of ~{HOME_CH}", crown)
+
+
 async def _current_host() -> None:
-    console_browser(MEMBER)  # the directory takes a person by name after a first login
+    for who in (MEMBER, OUTSIDER):
+        console_browser(who)  # the bridge binds an account to its person only after a first login
     # The home's first session holds its crown, so the asked agent does not: a crown holder is never gated.
     lead = await _heard(ROW, "smoke-persondm-lead", _Lasting)
     if lead is None:
         return
     try:
+        if not await _holds_crown(lead):
+            return
         a = await _heard(ROW, "smoke-persondm", _Lasting, CB_TRUSTED_HUMANS=f"{OWNER},{MEMBER}")
         if a is None:
             return
