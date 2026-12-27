@@ -36,7 +36,8 @@ _DIRECT = re.compile(r"(?:Popen|create_subprocess_exec|subprocess\.run|check_out
 
 
 def test_python_tests_and_the_rig_start_nats_server_through_the_one_helper() -> None:
-    files = _tracked("mcp/tests/*.py", "console/server/tests/*.py", "testrig/*.py", "tests/*.py")
+    files = _tracked("mcp/tests/*.py", "console/server/tests/*.py", "testrig/*.py", "tests/*.py",
+                     "experiments/*.py")
     # tests/helm runs `nats-server -t`, which checks a configuration and listens nowhere
     skip = {"testrig/src/bus_testrig/natsproc.py", "tests/helm/test_chart.py", _rel(Path(__file__))}
     found = [_rel(f) for f in files if _rel(f) not in skip and _DIRECT.search(f.read_text())]
