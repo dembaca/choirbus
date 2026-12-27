@@ -379,7 +379,8 @@ MCP server calls it on its own ask and compares in constant time; any other hash
 answers nothing.
 
 **The full card and its v2 hash** (#667 part 2, since 0.113.0). Beside its record the
-asking MCP server publishes each open ask's whole wording once, on a stream of its own
+asking MCP server publishes each open ask's whole wording, sent again while the ask is open
+([RT-6.43 step 5](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)), on a stream of its own
 (`ASKCARDS`, kept 24 h, a message at most 20 480 bytes; the login service grants the agent
 its home's subject and nothing to read, the person a consumer filtered to the channels
 whose records they read):
@@ -464,7 +465,7 @@ answers `{"state": …}`:
 | 403 | `cross_site` | Not the page's own fetch |
 | 403 | `login_stale` | The login is older than 10 minutes, the credential's answer right ended (`answer_until`), or NATS refused the publish (#628); `login` names `/login?fresh=1` |
 | 404 | `unknown` | No open ask over NATS the person may answer |
-| 409 | `ambiguous`, `cut`, `agent_gone`, `agent_release`, `choice`, `card` | The ask cannot take this answer from the console (`ambiguous`: another agent's record lists the same id) |
+| 409 | `ambiguous`, `cut`, `agent_gone`, `agent_release`, `choice`, `card`, `proof`, `class_unknown` | The ask cannot take this answer from the console (`ambiguous`: another agent's record lists the same id; `proof`: a signed approval for an ask that takes none; `class_unknown`: an answer without one, but a go / no-go ask's "no", while the console has not read the ask's full card, which alone states its class, RT-6.43 step 14) |
 | 410 | `expired` | Older than 24 h |
 | 413, 415 | `body`, `media_type` | Over 512 bytes, not JSON |
 | 429 | `rate` | Over a bound |
