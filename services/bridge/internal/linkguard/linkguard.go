@@ -136,6 +136,10 @@ type cursor struct {
 	blankLines []int
 	// fences are the line breaks before a line that opens a code block
 	fences []int
+	// around pairs each `(` with its `)` in the paragraph, blanks or not; gaps are the
+	// blanks, in order
+	around          map[int]int
+	gaps, past, ats []int
 	// badges are the `[` of the images that need no check against their own address
 	badges, later map[int]bool
 }
@@ -151,6 +155,8 @@ type closed struct {
 type dest struct {
 	end, from, to int
 	ok            bool
+	// spaced: the destination has blanks, the link counts only where it is odd
+	spaced bool
 }
 
 func newCursor(r []rune) *cursor {
@@ -180,6 +186,8 @@ func (c *cursor) bracketed() {
 	c.ends = destEnds(c.r)
 	c.closers, c.blankLines = closers(c.r), blankLines(c.r)
 	c.fences = fences(c.r)
+	c.around, c.gaps = paragraphParens(c.r), spaces(c.r)
+	c.past, c.ats = positions(c.r, ":/\\?#"), positions(c.r, "@")
 	c.escapes()
 	c.pairs = pairs(c.r)
 	c.badges, c.later = badges(c.r)
@@ -253,6 +261,63 @@ func parens(r []rune) map[int]int {
 			open = open[:len(open)-1]
 		case isBlank(r[i]):
 			open = open[:0]
+		}
+	}
+	return out
+}
+
+// paragraphParens gives each `(` the `)` that pairs with it in its paragraph, blanks or not, as
+// the webapp does, which knows no escapes there.
+func paragraphParens(r []rune) map[int]int {
+	out := map[int]int{}
+	var open []int
+	for i := 0; i < len(r); i++ {
+		switch {
+		case r[i] == '(':
+			open = append(open, i)
+		case r[i] == ')' && len(open) > 0:
+			out[open[len(open)-1]] = i
+			open = open[:len(open)-1]
+		case r[i] == '\n' && emptyQuoteAfter(r, i+1):
+			open = open[:0]
+		}
+	}
+	return out
+}
+
+// emptyQuoteAfter: the line that starts at i is empty, or blank behind quote marks, and ends
+// with a newline. The webapp reads on over a line of blanks.
+func emptyQuoteAfter(r []rune, i int) bool {
+	quoted := false
+	for ; i < len(r) && (r[i] == ' ' || r[i] == '\t' || r[i] == '>'); i++ {
+		quoted = quoted || r[i] == '>'
+	}
+	if quoted {
+		return blankAfter(r, i)
+	}
+	if i < len(r) && r[i] == '\r' {
+		i++
+	}
+	return i < len(r) && r[i] == '\n' && r[i-1] != ' ' && r[i-1] != '\t'
+}
+
+// positions are where one of the characters stands.
+func positions(r []rune, chars string) []int {
+	var out []int
+	for i, c := range r {
+		if strings.ContainsRune(chars, c) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// spaces are where the blanks stand.
+func spaces(r []rune) []int {
+	var out []int
+	for i, ch := range r {
+		if isSpace(ch) {
+			out = append(out, i)
 		}
 	}
 	return out
@@ -478,10 +543,11 @@ func scan(r []rune, at func(*cursor) (int, string)) string {
 
 var (
 	// endsParagraphRE: a line that ends the paragraph of a link running over it:
-	// blank (a blank quote line too), a heading, a thematic break, a setext
+	// blank (a blank quote line too), a heading, an HTML block, a thematic break, a setext
 	// underline or a list item. A code fence ends it too (fenceRE).
-	endsParagraphRE = regexp.MustCompile(`^(?:[ \t]*>)*(?:[ \t\r]*$| {0,3}(?:#{1,6}(?:[ \t\r]|$)` +
-		`|(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|=+[ \t]*|-+[ \t]*)\r?$` +
+	endsParagraphRE = regexp.MustCompile(`^(?:[ \t]*>)*(?:[ \t\r]*$|[ \t]*(?:#{1,6}(?:[ \t\r]|$)` +
+		`|<(?:[!/?]|[a-zA-Z](?:[a-zA-Z0-9+.-]*(?:[^a-zA-Z0-9+.:-]|$)|:)))` + // a heading or HTML, however deep
+		`| {0,3}(?:(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|=+[ \t]*|-+[ \t]*)\r?$` +
 		`|(?:[-+*]|1[.)])[ \t]+[^ \t\r\n]))`)
 	quoteMarksRE   = regexp.MustCompile(`^(?:[ \t]*>)*`)
 	openingMarksRE = regexp.MustCompile(`^(?:[ \t]*(?:>|[-+*]|[0-9]{1,9}[.)]))*[ \t]*`)
@@ -542,7 +608,7 @@ func (c *cursor) token() (int, string) {
 				// label's `]` makes it no link, every other character stays
 				return l.shut + 1, string(c.r[c.i:c.i+l.shut+1]) + " "
 			}
-			if out != l.raw || !l.nested {
+			if out != l.raw || !l.nested && !l.spaced {
 				return l.n, out
 			}
 			c.again = l.n
@@ -632,6 +698,8 @@ type link struct {
 	dest  string
 	// shut is where the `]` after the label stands, from the link's start
 	shut int
+	// spaced: its destination has blanks, it counts only where it is odd
+	spaced bool
 	// nested: a `[` stands inside, after its own. Mattermost may read a link there instead, so
 	// a link left as written is read on from inside.
 	nested bool
@@ -683,7 +751,7 @@ func (c *cursor) link() (link, bool) {
 	if c.badges[ls-1] {
 		label = ""
 	}
-	return link{n: d.end - c.i, raw: string(r[c.i:d.end]), label: label, dest: string(r[d.from:d.to]), shut: end - c.i, nested: slices.Contains(r[ls:d.end], '[')}, true
+	return link{n: d.end - c.i, raw: string(r[c.i:d.end]), label: label, dest: string(r[d.from:d.to]), shut: end - c.i, spaced: d.spaced, nested: slices.Contains(r[ls:d.end], '[')}, true
 }
 
 // destination reads what follows a label's `]` at p: `(`, blanks, the
@@ -694,6 +762,9 @@ func (c *cursor) destination(p int) dest {
 		return d
 	}
 	d := c.readDest(p)
+	if !d.ok {
+		d = c.spacedDest(p)
+	}
 	if d.ok && c.following(c.fences, p) < d.end {
 		// a code block ends the paragraph: Mattermost reads no link across it
 		d = dest{}
@@ -718,6 +789,43 @@ func (c *cursor) readDest(p int) dest {
 		from, to = p+1, k-1
 	}
 	return dest{end: end, from: from, to: to, ok: ok}
+}
+
+// spacedDest reads a destination the other readings miss, as the webapp does: all up to the
+// `)` that pairs with the `(` at p, escaped or not, blanks in it.
+func (c *cursor) spacedDest(p int) dest {
+	shut, ok := c.around[p]
+	if !ok {
+		return dest{}
+	}
+	r := c.r
+	a, b := skipSpace(r, p+1), shut
+	for b > a && isSpace(r[b-1]) {
+		b--
+	}
+	if a < b && r[a] == '<' {
+		a++
+	}
+	if b > a && r[b-1] == '>' {
+		b--
+	}
+	for b > a && isSpace(r[b-1]) {
+		b--
+	}
+	if !c.counts(a, b) {
+		return dest{}
+	}
+	return dest{end: shut + 1, from: a, to: b, ok: true, spaced: true}
+}
+
+// counts: the destination from a to b is one a browser may go to: with no `:/\?#` before a
+// plain space in it, and no `user@`, the space is in the host's name.
+func (c *cursor) counts(a, b int) bool {
+	blank := c.following(c.gaps, a)
+	if blank >= b || c.r[blank] != ' ' || c.following(c.ats, a) < b {
+		return true
+	}
+	return c.following(c.past, a) < blank
 }
 
 // angled: a destination written in angle brackets.

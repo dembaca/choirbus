@@ -319,7 +319,7 @@ FULL_MARK = "full"
 # process alone, since the agent's shell can read the file (RT-6.63 step 6). Another process, or this session's next,
 # finds the CARD line without FULL_MARK, so it publishes no full card and takes no hash from the shortened one.
 _whole: dict[str, str] = {}
-WHOLE_MAX = 16  # at most three such asks are open per agent (foreignhold.ASKS_MAX)
+WHOLE_MAX = 16  # at most three such asks are open per agent (foreignopenask.ASKS_MAX)
 
 
 def _kept_card(post_id: str, parts: dict[str, str]) -> dict[str, str]:
@@ -488,13 +488,19 @@ def waiting(uid: str) -> list[tuple[str, float, str, str]]:
     when, the human, the thread root ('' for a top-level ask). A permission
     prompt names no human here and is left out, and so is a question to the
     👑 (RT-6.25: its server asks the human after the wait instead)."""
-    asks, _, whom = _read_all(uid)
     done = _read_answered(uid)
+    return [a for a in open_to_people(uid) if a[0] not in done]
+
+
+def open_to_people(uid: str) -> list[tuple[str, float, str, str]]:
+    """The open asks to a human as `waiting` gives them, and those answered already: until the ask is closed
+    the person may still take the answer back or change it (RT-6.11 step 3)."""
+    asks, _, whom = _read_all(uid)
     routed = questions(uid)
     out = []
     for pid, at in asks.items():
         human, _, root = whom.get(pid, "").partition(" ")
-        if human and human != "-" and pid not in done and pid not in routed:
+        if human and human != "-" and pid not in routed:
             out.append((pid, at, human, root))
     return out
 

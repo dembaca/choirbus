@@ -117,6 +117,8 @@ export const RenewIcon = () => <RowIcon size={14} d="M20 11a8 8 0 1 0-2.3 6.3M20
 /** A clock: not yet over, or (labelled) signed and not yet taken over everywhere. */
 export const ClockIcon = ({ label }: { label?: string }) =>
   <RowIcon size={13} label={label} d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM12 7v5l3.5 2" />
+/** "i" in a circle: more is in the tooltip. */
+export const InfoIcon = () => <RowIcon size={14} d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM12 11v5.5M12 7.5v.5" />
 /** An approval class: a pencil where it needs a signature, struck through where it does not. */
 export const SignIcon = ({ signed }: { signed: boolean }) =>
   <RowIcon d={`M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16zM13.5 6.5l4 4${signed ? "" : "M3 3l18 18"}`} />

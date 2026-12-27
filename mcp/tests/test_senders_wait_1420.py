@@ -10,9 +10,9 @@ from typing import Any
 
 import pytest
 
-import test_planb_gate9_audit as gate9
+import audit_rig as gate9
 from test_natsbus import _api, _consumer_specs
-from test_planb_gate9_audit import HOME, HOME_ID
+from audit_rig import HOME, HOME_ID
 
 from choirbus import compose, gate, natsbus, nats_port, owners, server
 from choirbus.model import Post

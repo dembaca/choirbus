@@ -16,9 +16,10 @@ import pytest
 from test_natsbus import _unit_bus
 from test_permission_prompt_vectors import read_note, read_prompt
 from test_pinning import ORIGIN, RP, Dev
-from test_planb_piece7 import ALL_PIECES, Carrier
+from ask_world import ALL_PIECES
+from reply_world import Carrier
 from test_nats_port import _settings
-from test_planb_piece6 import Recording
+from ask_world import Recording
 from fakes import WORK, FakeRegistrar
 
 from choirbus import approvals, background, channel, keystore, natsbus, ownerkeys, permission, promptrelay, requests, server, signedobj, trust

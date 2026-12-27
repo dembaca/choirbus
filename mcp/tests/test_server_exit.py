@@ -1,8 +1,8 @@
 """The MCP server ends with its client (RT-6.10 error handling, RT-6.17) and
 runs in channel mode for Claude Code only (RT-6.12).
 
-Each test starts the real server over pipes, as a harness does, against the
-fake Mattermost of hook_rig.py.
+Each test starts the real server over pipes, as a harness does, with a Mattermost
+URL nothing listens on (the server only reads it at start).
 """
 
 from __future__ import annotations
@@ -16,19 +16,22 @@ import time
 from pathlib import Path
 
 import pytest
-from hook_rig import ROOT, TEAM
 
+ROOT = Path(__file__).resolve().parents[2]
+# nothing listens on the discard port; no request goes there before a post
+MM_URL = "http://127.0.0.1:9"
+TEAM = "t" * 26
 PY = ROOT / "mcp" / ".venv" / "bin" / "python"
 
 
-def _env(mm, tmp_path: Path, **extra: str) -> dict[str, str]:
+def _env(tmp_path: Path, **extra: str) -> dict[str, str]:
     return {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
             # no bot of its own since 0.118.0 (ADR-032): its token and id set refuse the start
             # a home over NATS makes a bus client (nothing is dialled until the login is ready), so
             # the hook API starts and writes its endpoint file; no NATS or login server exists here
             "CB_AGENT_HOMES": "agents", "CB_NATS_URL": "tls://nats.invalid:4222",
             "CB_LOGIN_ISSUER": "https://login.invalid/realms/x", "CB_LOGIN_CLIENT_ID": "bus",
-            "CB_MM_CHAT_URL": mm.url,
+            "CB_MM_CHAT_URL": MM_URL,
             "CB_MM_TEAM_ID": TEAM, "MM_CHANNEL_PUSH": "0", **extra}
 
 
@@ -88,7 +91,7 @@ def _wait_for(cond, timeout: float = 10) -> bool:
 
 
 @pytest.fixture
-def start(mm, tmp_path):
+def start(tmp_path):
     procs: list[subprocess.Popen] = []
     logs: list[Path] = []
 
@@ -101,7 +104,7 @@ def start(mm, tmp_path):
         with log.open("wb") as sink:
             p = subprocess.Popen([str(PY), "-m", "choirbus"],
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=sink,
-                                 cwd=_project(tmp_path), env=_env(mm, tmp_path, **extra))
+                                 cwd=_project(tmp_path), env=_env(tmp_path, **extra))
         procs.append(p)
         p.stderr_log = log  # type: ignore[attr-defined]
         return p
@@ -142,7 +145,7 @@ def test_sigterm_ends_the_server_within_seconds(start, tmp_path, push):
     assert _endpoint_files(tmp_path) == [], f"file left behind; stderr tail:\n{tail}"
 
 
-def test_the_server_ends_when_its_client_dies(mm, tmp_path):
+def test_the_server_ends_when_its_client_dies(tmp_path):
     """RT-6.10 error handling: the client (here a shell) is killed while
     something else keeps the server's stdin open, so no EOF comes — the
     server notices its parent is gone and leaves, file and all."""
@@ -151,7 +154,7 @@ def test_the_server_ends_when_its_client_dies(mm, tmp_path):
               f'"{PY}" -m choirbus <"{fifo}" >/dev/null 2>&1 & echo "$! $SL"; '
               'while ! ls "$XDG_STATE_HOME"/choirbus/endpoint-*.env >/dev/null 2>&1; do sleep 0.1; done; '
               'exit 0')
-    shell = subprocess.run(["bash", "-c", script], cwd=_project(tmp_path), env=_env(mm, tmp_path),
+    shell = subprocess.run(["bash", "-c", script], cwd=_project(tmp_path), env=_env(tmp_path),
                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=30)
     pid, holder = (int(x) for x in shell.stdout.split())
     try:

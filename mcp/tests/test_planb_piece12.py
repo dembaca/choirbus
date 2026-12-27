@@ -10,32 +10,26 @@ nats-server whose users hold the login service's rights for a home, a guest and 
 
 import asyncio
 import json
-import os
-import subprocess
-from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 import pytest
-from bus_testrig import natsproc
 from fakes import WORK, FakeBus, FakeEvents, FakeRegistrar
-from nats.aio.client import Client as NatsClient
-from test_planb_piece5b import Bridge, Refused
-from test_natsbus import (BUS_STREAM, PRESENCE_STREAM, FakeLogin, Rig, _api, _free_port,
-                          _login_service, _server_binary, live_nats)
+from bridge_rig import Bridge
+from test_natsbus import (FakeLogin, Rig, _login_service)
 
 from choirbus import compose, homes, identity, natsbus
 from choirbus.events import MembershipEvent, PostEvent
 from choirbus.model import BusNotFound, Post, UnreadChannel
 from choirbus.nats_port import NatsPort, NatsPortError, NatsPortRefusal
-from choirbus.natsbus import NatsSettings, agent_name
+from choirbus.natsbus import NatsSettings
 from choirbus.websocket_inbox import WebSocketInbox
+from bridge_rig import CHANNELS, GUEST_ID, LOBBY_ID, _history
+import bridge_rig
+rig = bridge_rig.rig  # the fixtures, moved to bridge_rig
 
-GUEST_ID = "g" * 26  # what the directory binds ~guest to
-LOBBY_ID = "l" * 26  # ... and the lobby
 MM_GUEST = "m" * 26  # a guest that stays on Mattermost (the bot's membership there)
 MM_LOBBY = "k" * 26  # the lobby's Mattermost id (CB_MM_CHANNEL_ID)
-CHANNELS = ("home", "guest", "lobby")
 
 
 # --- the settings: the hello asks for the guests and the lobby --------------------------------------
@@ -70,52 +64,6 @@ def NatsBusChannels(s: NatsSettings) -> list[str]:  # noqa: N802 — what NatsBu
 
 
 # --- the real server ----------------------------------------------------------------------------------
-
-@pytest.fixture
-async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
-    """test_natsbus's rig, with the rights callout/perms.go grants for a home, a guest and the lobby."""
-    if not live_nats():
-        pytest.skip("CB_TEST_NATS=1 runs the tests against a real nats-server")
-    binary = _server_binary()
-    if not binary or not Path(binary).exists():
-        pytest.fail("nats-server 2.15.3 not found: set CB_NATS_SERVER=<path> or put it on PATH")
-    logins = {"alice": FakeLogin(), "bob": FakeLogin(), "carol": FakeLogin()}
-    names = {w: agent_name(w, lg.nkey().public_key) for w, lg in logins.items()}
-    admin_pw = os.urandom(8).hex()
-    users = [f'{{user: admin, password: "{admin_pw}"}}']
-    for w, lg in logins.items():
-        n = names[w]
-        pub = [f'"bus.ch.{c}.{n}", "presence.member.{c}.{n}"' for c in CHANNELS]
-        users.append(f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: [{", ".join(pub)}, '
-                     f'"presence.crown.home.{n}", "bus.dm.*.{n}", "req.*.{n}", "presence.{w}.{n}"]}}, '
-                     f'subscribe: {{allow: ["deliver.{n}.>"]}}}}}}')
-    port = _free_port()
-    conf = tmp_path / "nats.conf"
-    conf.write_text(f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
-                    f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n')
-    proc = natsproc.popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    admin = NatsClient()
-    try:
-        url = f"nats://127.0.0.1:{port}"
-        for _ in range(100):
-            try:
-                await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False,
-                                    reconnect_time_wait=0.1)
-                break
-            except Exception:
-                await asyncio.sleep(0.1)
-        else:
-            pytest.fail("nats-server did not start")
-        for name, cfg in (("BUS", BUS_STREAM), ("PRESENCE", PRESENCE_STREAM)):
-            await _api(admin, f"$JS.API.STREAM.CREATE.{name}", cfg)
-        r = Rig(url, admin, names, logins)
-        yield r
-        for b in r.buses:
-            await b.stop()
-        await admin.close()
-    finally:
-        proc.terminate()
-        proc.wait(10)
 
 
 TRACKED = ("get_channel_id", "join_channel", "get_channel", "lobby_channel_id", "list_recent",
@@ -174,17 +122,6 @@ async def _until(cond: Any, timeout: float = 10.0) -> None:
     while not cond():
         assert loop.time() < end, "timed out"
         await asyncio.sleep(0.05)
-
-
-IDS = {"home": WORK, "guest": GUEST_ID, "lobby": LOBBY_ID}
-
-
-def _history(payload: dict[str, Any]) -> Any:
-    """The bridge's history (plan B piece 5, always on): no Mattermost post in any channel, and
-    a thread it does not hold is "not this channel"."""
-    if "thread" in payload:
-        return Refused("the thread is not in ~" + payload["channel"], code="not_this_channel")
-    return {"v": 1, "channel": payload["channel"], "channel_id": IDS[payload["channel"]], "posts": []}
 
 
 def _posts(q: "asyncio.Queue[Any]") -> list[Post]:

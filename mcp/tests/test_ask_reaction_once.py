@@ -30,8 +30,8 @@ import pytest
 from fakes import WORK, FakeChat, FakeEvents, read_frames
 from test_console_answer import ASK_ID, SEQ, World
 from test_nats_port import ALICE, ME
-from test_planb_gate5_replay import History
-from test_planb_piece6 import HUMAN, MM_COPY, P, _att, _person, _world
+from replay_rig import History
+from ask_world import HUMAN, MM_COPY, P, _att, _person, _world
 from test_signed_approval_answer import _approval as signed_approval
 from test_signed_approval_answer import _send as signed_send
 from test_signed_approval_answer import _world as signed_world

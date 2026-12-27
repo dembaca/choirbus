@@ -24,8 +24,8 @@ import pytest
 from fakes import WORK
 from test_lost_posts import _people, _person
 from test_natsbus import Rig, _api, _consumer_specs, until
-from test_planb_gate5_replay import _raw
-from test_planb_piece5b import Bridge
+from replay_rig import _raw
+from bridge_rig import Bridge
 
 from choirbus import backlog, channel, compose, hookapi, identity, lease, login, server, unanswered
 from choirbus.nats_port import NatsPort

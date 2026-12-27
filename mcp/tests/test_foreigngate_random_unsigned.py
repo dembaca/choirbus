@@ -27,8 +27,8 @@ from test_follow import HOLDER, _Client, _post
 from test_foreigngate import Client, _arrive, _event, plain_gate
 from test_foreigngate_release import _restart as _new_gate
 
-from choirbus import (approvallevel, everpinned, follow, foreigngate, foreignhold, foreignterm, foreignunsigned, lease, ownerkeys, signedobj,
-                      unsigned, unsignedfollow)
+from choirbus import (approvallevel, everpinned, follow, foreignarrival, foreignhold, foreignterm, foreignunsigned, lease, ownerkeys,
+                      signedobj, unsigned, unsignedfollow)
 from choirbus.everpinned import NEVER, UNSURE, Standing
 
 SEEDS = range(int(os.environ.get("CB_UNSIGNED_SEEDS", "150")))
@@ -345,7 +345,7 @@ class Walk:
         e = _event(f"hu:{person}", self.n_post)
         text = e.post.message
         verdict = _arrive(client, e)
-        return all((verdict in (foreigngate.PASS, foreigngate.DECIDED), not e.gated, not e.held_back, e.post.message == text))
+        return all((verdict in (foreignarrival.PASS, foreignarrival.DECIDED), not e.gated, not e.held_back, e.post.message == text))
 
     def followed(self, seqs: list[int]) -> dict[int, bool]:
         """Each TASK as it is seen now: first as an event, then in `tasks`. The event of one that rests says so."""
