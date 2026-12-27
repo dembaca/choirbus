@@ -22,7 +22,7 @@ from typing import Any
 
 import pytest
 
-from console_server import auth, config, nats_read, reading
+from console_server import auth, config, nats_read, notices, reading
 from console_server.app import Console
 from console_server.nats_read import PersonReader, View
 from choirbus import stats
@@ -365,6 +365,60 @@ async def test_a_renewals_overlap_drops_repeats_not_a_new_consumer() -> None:
         # a consumer made anew: sequence 1 again, a later stream sequence
         await cb(online("agent-a", ack(consumer, 9, 1)))
         assert view.fleet.holder_of("dev") is None      # claims forgotten, replay comes
+    finally:
+        await r.aclose()
+
+
+async def test_a_late_delivery_on_the_newer_connection_clears_no_claim_and_no_notice() -> None:
+    """#1767: a renewal's connect makes the consumers anew; the newer connection still reads the old
+    ones' late deliveries, with high sequences, and then the new ones' low ones. Claims and theft
+    notices stay; a consumer really made anew later still drops what it no longer delivers."""
+    dialer = Dialer()
+    r, view = reader_with(dialer, renew=None)
+    r.start()
+    try:
+        await until(lambda: r.state.startswith("waiting"))
+        old = dialer.conns[0]
+        c = "svc-own-name"
+
+        def claim(home: str, reply: str) -> SimpleNamespace:
+            return SimpleNamespace(subject=f"presence.crown.{home}.agent-a", data=b'{"v": 1}', reply=reply)
+
+        now = int(time.time())
+
+        def notice(n: int, sseq: int, cseq: int) -> SimpleNamespace:
+            key = f"c{n:015d}"
+            rec = {"v": 1, "key": key, "kind": "session", "verdict": "copied", "agent": "agent-a",
+                   "iat": now, "exp": now + 86400, "state": "open"}
+            return SimpleNamespace(subject=f"$KV.BUS_NOTICES.{notices.anchor_key('alice~example')}.{key}", headers=None,
+                                   data=json.dumps(rec).encode(),
+                                   reply=f"$JS.ACK.KV_BUS_NOTICES.{c}.1.{sseq}.{cseq}.{now * 10**9}.0")
+        await old.subs[r.deliver_presence](online("agent-a", ack(c, 1, 1)))
+        await old.subs[r.deliver_presence](claim("gone", ack(c, 2, 2)))
+        await old.subs[r.deliver_notices](notice(1, 1, 1))
+        await old.subs[r.deliver_notices](notice(2, 2, 2))
+        new = await other_connection(r)
+        # the consumers made anew: the old connection reads their first deliveries
+        await old.subs[r.deliver_presence](online("agent-a", ack(c, 9, 1)))
+        await old.subs[r.deliver_notices](notice(3, 7, 1))
+        assert view.fleet.holder_of("gone") is None           # what the new one does not deliver is gone
+        assert list(view.fleet._notices) == [f"c{3:015d}"]
+        await old.subs[r.deliver_presence](claim("dev", ack(c, 10, 2)))
+        await old.subs[r.deliver_notices](notice(4, 8, 2))
+        # the newer connection: the old consumers' late ones first, then the new ones'
+        await new.subs[r.deliver_presence](online("agent-a", ack(c, 3, 40)))
+        await new.subs[r.deliver_notices](notice(5, 3, 40))
+        await new.subs[r.deliver_presence](online("agent-a", ack(c, 9, 1)))
+        await new.subs[r.deliver_notices](notice(3, 7, 1))
+        await new.subs[r.deliver_presence](online("agent-a", ack(c, 11, 3)))
+        await new.subs[r.deliver_notices](notice(6, 9, 3))
+        assert view.fleet.holder_of("dev") == "agent-a"
+        assert sorted(view.fleet._notices) == [f"c{n:015d}" for n in (3, 4, 5, 6)]
+        # really made anew again
+        await new.subs[r.deliver_presence](online("agent-a", ack(c, 20, 1)))
+        await new.subs[r.deliver_notices](notice(7, 20, 1))
+        assert view.fleet.holder_of("dev") is None
+        assert list(view.fleet._notices) == [f"c{7:015d}"]
     finally:
         await r.aclose()
 

@@ -2,7 +2,7 @@
 needs from the bridge but that is no channel message.
 
 An agent publishes on ``<req>.<kind>.<agent>``, ``<kind>`` one of ``history``, ``file``,
-``header``, ``permission``, ``goal`` (RT-6.46) and ``dm`` (RT-6.47); the agent's name is the last token, as on every bus subject, and the
+``header``, ``permission``, ``goal`` (RT-6.46), ``dm`` (RT-6.47) and ``persondm`` (RT-6.67); the agent's name is the last token, as on every bus subject, and the
 credential lets it publish there only under its own name (``callout/perms.go``). The
 bridge answers on ``deliver.<agent>.req.<request id>``, which only the agent's own
 subscription right covers. No stream carries either subject, so nothing is kept: a
@@ -33,9 +33,9 @@ from .natsbus import MAX_BODY, NatsBus, NatsBusError, _nothing
 
 REQUEST_SEC = 5.0  # how long a request waits for the bridge's answer, in all
 HISTORY_SEC = 35.0  # a history read may take the bridge up to 30 s: give it headroom
-KINDS = ("history", "file", "header", "permission", "goal", "dm")  # permission: plan B piece 10, RT-6.13;
-# goal: a home's goal record (RT-6.46); dm: a DM through the bridge for a session with no
-# Mattermost path of its own (RT-6.47)
+KINDS = ("history", "file", "header", "permission", "goal", "dm", "persondm")  # permission: plan B piece 10,
+# RT-6.13; goal: a home's goal record (RT-6.46); dm: a DM through the bridge for a session with no
+# Mattermost path of its own (RT-6.47); persondm: the reply to a person's direct message (RT-6.67 step 11)
 MAX_PARTS = 64  # an answer's parts: a file's chunks or a history read's pages
 MAX_TOTAL = 4 * 1024 * 1024  # the bytes an answer's parts may add up to
 FILE_BODY = 1 << 20  # the kind "file" alone: a part carries bytes, and the bridge's own
@@ -43,6 +43,7 @@ FILE_BODY = 1 << 20  # the kind "file" alone: a part carries bytes, and the brid
 # stream's MAX_BODY, for the bridge keeps those small (an anchor, never the messages).
 FILE_TOTAL = 8 * 1024 * 1024  # and its parts may add up to an image's base64 (IMAGE_MAX 5 MB)
 _REQUEST_ID = 16
+_ID_FORM = re.compile(r"[0-9a-f]{16}")  # what `_new_id` makes: the only form a caller's own id may have
 _CODE = re.compile(r"[a-z0-9_]{1,64}")  # an answer's code: a short token, never text
 
 
@@ -86,6 +87,12 @@ def _body_max(kind: str) -> int:
 def _new_id() -> str:
     """16 characters of ``[a-z0-9]``: ``hex`` is 4 bits a character, so 8 bytes."""
     return secrets.token_hex(8)
+
+
+def new_id() -> str:
+    """A request id for a caller that sends one request more than once (`request`'s `request_id`): the bridge
+    knows a repeat by it (RT-6.67 step 11)."""
+    return _new_id()
 
 
 def _decode_answer(body: bytes | bytearray, request: str, kind: str) -> dict[str, Any]:
@@ -190,6 +197,40 @@ def _connection(bus: NatsBus) -> Any:
     return bus._nc  # noqa: SLF001
 
 
+def _id_for(request_id: str | None) -> str:
+    """The request's id: the caller's own, in the form `_new_id` makes (else ``ValueError``), or a new one."""
+    if request_id is None:
+        return _new_id()
+    if not _ID_FORM.fullmatch(request_id):
+        raise ValueError("a request id is 16 characters of [0-9a-f]")
+    return request_id
+
+
+async def _subscribed(nc: Any, subject: str, cb: Callable[[Any], Any]) -> Any:
+    """The subscription for the answer. A connection that closes or fails here has sent nothing: a
+    ``RequestError`` that says so, never the client library's own error."""
+    try:
+        return await nc.subscribe(subject, cb=cb)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — the connection's own errors (nats), whatever their class
+        raise RequestError(f"the connection closed ({type(exc).__name__}); the request was not sent") from None
+
+
+async def _flushed(bus: NatsBus, nc: Any) -> None:
+    """The subscription is at the server before the request goes out; where that fails, the request was not
+    sent: a ``RequestError`` that says so."""
+    try:
+        with bus.gives_up(nc):  # cancelled or without its PONG, the flush would leave the bus deaf (#1726)
+            await nc.flush()
+    except TimeoutError:
+        raise RequestError("the connection stopped answering; the request was not sent") from None
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — the connection closed meanwhile (nats' ConnectionClosedError)
+        raise RequestError(f"the connection closed ({type(exc).__name__}); the request was not sent") from None
+
+
 async def _unsubscribe(sub: Any) -> None:
     try:
         await sub.unsubscribe()
@@ -199,7 +240,8 @@ async def _unsubscribe(sub: Any) -> None:
 
 async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = None, *,
                   timeout: float | None = None, prefix: str | None = None,
-                  most: int | None = None, written: Callable[[], None] = _nothing) -> dict[str, Any]:
+                  most: int | None = None, written: Callable[[], None] = _nothing,
+                  request_id: str | None = None) -> dict[str, Any]:
     """Ask the bridge for one ``kind`` and collect its answer (``default_timeout``:
     ``HISTORY_SEC`` for a history read, ``REQUEST_SEC`` for the other kinds).
 
@@ -212,7 +254,9 @@ async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = N
     bridge that answers with an ``error``. ``most`` is the bytes its parts may add up to
     when a request needs more than its kind's (``default_total``): a document's does.
     ``written`` is called once the request is on the connection: whatever fails before it,
-    the bridge does not have the request.
+    the bridge does not have the request. ``request_id``: the id of a request sent before (``new_id``), for a
+    repeat the bridge must know as one (RT-6.67 step 11); in any other form a ``ValueError``. Without it every
+    call has an id of its own.
 
     Raises ``RequestError`` when the bus is not connected, when nothing answers within
     ``timeout``, when the bridge answers with an error (the scaffold answers "not
@@ -222,7 +266,7 @@ async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = N
         raise ValueError(f"unknown request kind {kind!r}; one of {', '.join(KINDS)}")
     if timeout is None:
         timeout = default_timeout(kind)
-    request_id = _new_id()
+    request_id = _id_for(request_id)
     prefix = prefix or bus._s.req  # noqa: SLF001 - the settings the bus was made with
     subject = f"{prefix}.{kind}.{bus.name}"
     answer_subject = f"deliver.{bus.name}.req.{request_id}"
@@ -233,13 +277,9 @@ async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = N
     async def on_answer(msg: Any) -> None:
         answers.put_nowait(msg)
 
-    sub = await nc.subscribe(answer_subject, cb=on_answer)
+    sub = await _subscribed(nc, answer_subject, on_answer)
     try:
-        try:
-            with bus.gives_up(nc):  # cancelled or without its PONG, the flush would leave the bus deaf (#1726)
-                await nc.flush()  # subscribed before the request goes out
-        except TimeoutError:
-            raise RequestError("the connection stopped answering; the request was not sent") from None
+        await _flushed(bus, nc)  # subscribed before the request goes out
         await bus._publish(subject, body, written)  # noqa: SLF001 - same path as a post, same rights check
         parts = await _collect(answers, _Asked(request_id, kind, timeout, most or default_total(kind)))
         return parts[0] if len(parts) == 1 else {"parts": parts}

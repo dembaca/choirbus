@@ -92,7 +92,9 @@ def test_every_host_reads_the_record_of_an_ask_with_a_code_block(host: str, monk
 
 
 # the readers of an ask's `Answer` field (#1493), apart: a2a needs its own tag's `symbols`
-ANSWER_PROVEN = {"a2a.py ask_card+ask_answers": "e641c8b9bab765fcbd4f46efa5324f9aa68118e98ecd42b14fa8da9a809d4b75"}
+# #1548 PR 4 (0.133.0): a2a.py lost card()'s `attestation=` (no session has one of its own), which
+# the walk from ask_card reaches; no reader of an ask's answers changed: the tags pass again.
+ANSWER_PROVEN = {"a2a.py ask_card+ask_answers": "4a77c8f465ff9d0a99fa11551014870c62e03042461f217b9328e4bb0fb08fc3"}
 
 
 def _answer_digests() -> dict[str, str]:

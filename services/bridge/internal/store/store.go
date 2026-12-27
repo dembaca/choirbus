@@ -25,6 +25,8 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -304,6 +306,167 @@ func (s *KV) SetWatermark(ctx context.Context, home string, ms int64) error {
 	}
 	_, err := s.kv.Put(ctx, "wm."+home, []byte(strconv.FormatInt(ms, 10)))
 	return err
+}
+
+// PDM reads one of the person-DM reader's keys (RT-6.67): `pdm.w.<agent>`, a
+// bot's watermark, and `pdm.n.<agent>.<account>`, the last notice to a person.
+func (s *KV) PDM(ctx context.Context, key string) ([]byte, bool, error) {
+	if !pdmKey(key) {
+		return nil, false, fmt.Errorf("store: %q is no person-DM key", key)
+	}
+	e, err := s.kv.Get(ctx, key)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return e.Value(), true, nil
+}
+
+// SetPDM writes one of the person-DM reader's keys.
+func (s *KV) SetPDM(ctx context.Context, key string, value []byte) error {
+	if !pdmKey(key) {
+		return fmt.Errorf("store: %q is no person-DM key", key)
+	}
+	_, err := s.kv.Put(ctx, key, value)
+	return err
+}
+
+// DeletePDM drops one of the person-DM reader's keys; a missing one is no error.
+func (s *KV) DeletePDM(ctx context.Context, key string) error {
+	if !pdmKey(key) {
+		return fmt.Errorf("store: %q is no person-DM key", key)
+	}
+	err := s.kv.Delete(ctx, key)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return nil
+	}
+	return err
+}
+
+// DMFileKeep is how long a carried DM's file mark holds (RT-6.67 step 10).
+const DMFileKeep = 14 * 24 * time.Hour
+
+// dmFileIndex is the key listing the file marks and their times, so the sweep
+// finds them without listing the bucket's keys (the bridge's NATS user may only
+// get and put keys, ADR-014's rights).
+const dmFileIndex = "pdm.ci"
+
+// maxDMFileMarks bounds the index: a full one refuses a new mark (ErrDMFilesFull)
+// and drops none before its 14 days.
+var maxDMFileMarks = 8192
+
+// ErrDMFilesFull refuses a mark while the index holds maxDMFileMarks.
+var ErrDMFilesFull = errors.New("store: the index of the DM file marks is full")
+
+// DMFileMark is the mark of a carried DM with files: the agent it was carried to,
+// its DM and when.
+type DMFileMark struct {
+	Agent, Channel string
+	At             time.Time
+}
+
+// MarkDMFile writes the mark `pdm.c.<post>` of a carried DM with files (RT-6.67
+// step 10), and its entry in the index the sweep reads.
+func (s *KV) MarkDMFile(ctx context.Context, post string, m DMFileMark) error {
+	if !validKey(post) || !validKey(m.Agent) || !validKey(m.Channel) {
+		return fmt.Errorf("store: %q, %q or %q is no key token", post, m.Agent, m.Channel)
+	}
+	index, err := s.dmFileIndex(ctx)
+	if err != nil {
+		return err
+	}
+	if _, ok := index[post]; !ok && len(index) >= maxDMFileMarks {
+		return ErrDMFilesFull // nothing goes before its 14 days
+	}
+	value := m.Agent + " " + m.Channel + " " + strconv.FormatInt(m.At.UnixMilli(), 10)
+	if _, err := s.kv.Put(ctx, "pdm.c."+post, []byte(value)); err != nil {
+		return err
+	}
+	index[post] = m.At.UnixMilli()
+	return s.putDMFileIndex(ctx, index)
+}
+
+// DMFile reads a carried DM's file mark; false when there is none.
+func (s *KV) DMFile(ctx context.Context, post string) (DMFileMark, bool, error) {
+	if !validKey(post) {
+		return DMFileMark{}, false, nil
+	}
+	raw, ok, err := s.PDM(ctx, "pdm.c."+post)
+	if err != nil || !ok {
+		return DMFileMark{}, false, err
+	}
+	parts := strings.Split(string(raw), " ")
+	if len(parts) != 3 {
+		return DMFileMark{}, false, fmt.Errorf("store: pdm.c.%s %q", post, raw)
+	}
+	ms, err := strconv.ParseInt(parts[2], 10, 64)
+	if err != nil {
+		return DMFileMark{}, false, fmt.Errorf("store: pdm.c.%s %q: %w", post, raw, err)
+	}
+	return DMFileMark{Agent: parts[0], Channel: parts[1], At: time.UnixMilli(ms)}, true, nil
+}
+
+// SweepDMFiles deletes the file marks older than before and answers how many.
+func (s *KV) SweepDMFiles(ctx context.Context, before time.Time) (int, error) {
+	index, err := s.dmFileIndex(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for post, at := range index {
+		if at >= before.UnixMilli() {
+			continue
+		}
+		if err := s.DeletePDM(ctx, "pdm.c."+post); err != nil {
+			return n, err
+		}
+		delete(index, post)
+		n++
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	return n, s.putDMFileIndex(ctx, index)
+}
+
+func (s *KV) dmFileIndex(ctx context.Context) (map[string]int64, error) {
+	index := map[string]int64{}
+	raw, ok, err := s.PDM(ctx, dmFileIndex)
+	if err != nil || !ok {
+		return index, err
+	}
+	if err := json.Unmarshal(raw, &index); err != nil {
+		return map[string]int64{}, fmt.Errorf("store: %s: %w", dmFileIndex, err)
+	}
+	return index, nil
+}
+
+func (s *KV) putDMFileIndex(ctx context.Context, index map[string]int64) error {
+	raw, err := json.Marshal(index)
+	if err != nil {
+		return err
+	}
+	return s.SetPDM(ctx, dmFileIndex, raw)
+}
+
+// pdmKey is "pdm." and then one to three tokens of validKey.
+func pdmKey(key string) bool {
+	rest, ok := strings.CutPrefix(key, "pdm.")
+	if !ok {
+		return false
+	}
+	parts := strings.Split(rest, ".")
+	if len(parts) > 3 {
+		return false
+	}
+	for _, p := range parts {
+		if !validKey(p) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *KV) uint(ctx context.Context, key string) (uint64, bool, error) {

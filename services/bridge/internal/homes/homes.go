@@ -169,6 +169,13 @@ type Set struct {
 // the home public, and say so without failing the bridge's health.
 var ErrOpenChannel = errors.New("a home that is not public is not carried into an open channel")
 
+// ErrNoHome and ErrNoChannel say ChannelID has no channel for a home: the bridge
+// carries no home of that name, or no Mattermost channel is known for it.
+var (
+	ErrNoHome    = errors.New("the bridge carries no home")
+	ErrNoChannel = errors.New("no Mattermost channel is known for the home")
+)
+
 // openTTL is how long a reading of a channel's type holds: a channel a Mattermost administrator opens
 // (or closes again) later is seen within this, one read per home. A post of the type
 // system_change_chan_privacy in the channel drops the reading at once (ChannelChanged).
@@ -407,20 +414,20 @@ func (s *Set) guardOpenBy(ctx context.Context, name, id string, open func(ctx co
 
 func (s *Set) channelID(ctx context.Context, name string) (string, error) {
 	if s == nil {
-		return "", fmt.Errorf("the bridge carries no home %q", name)
+		return "", fmt.Errorf("%w %q", ErrNoHome, name)
 	}
 	s.mu.RLock()
 	rec, carried, found := s.recs[name], s.carried(name), s.found[name]
 	s.mu.RUnlock()
 	switch {
 	case !carried:
-		return "", fmt.Errorf("the bridge carries no home %q", name)
+		return "", fmt.Errorf("%w %q", ErrNoHome, name)
 	case rec.ChatID() != "":
 		return s.verifyID(ctx, name, rec)
 	case found != "":
 		return found, nil
 	case s.lookup == nil:
-		return "", fmt.Errorf("no Mattermost channel is known for the home %q", name)
+		return "", fmt.Errorf("%w %q", ErrNoChannel, name)
 	}
 	id, err := s.lookup(ctx, name)
 	if err != nil {

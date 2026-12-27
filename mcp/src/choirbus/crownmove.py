@@ -55,7 +55,6 @@ _left = False  # this agent gave the crown up itself since it last held it
 _came_from: Agent | None = None  # who held it before this agent got it by a move
 _went_to: Agent | None = None  # whom it moved to from this agent (a move, not its own release)
 _gained_at: float | None = None  # when (time.monotonic) this agent's view first named it holder
-_went_at = 0.0  # when (time.monotonic): a hand-back is watched for at every crown beat a while
 _held_at: float | None = None  # when (time.monotonic) last named holder; None once given up
 
 # Set by server.py: the event for this agent, `(text, fields)`; fields: kind, to_me, from, to, why.
@@ -113,9 +112,7 @@ def lost(me: str, holder: Agent) -> bool:
         return False
     _came_from, _gained_at = None, None
     told = not _left
-    global _went_at
     _left, _went_to = False, holder if told else None
-    _went_at = time.monotonic()
     return told
 
 
@@ -133,11 +130,6 @@ def came_from() -> Agent | None:
 def went_to() -> Agent | None:
     """The agent the crown moved to from this one, while a hand-back from it is still welcome."""
     return _went_to
-
-
-def went_age() -> float:
-    """Seconds since the move went_to records (monotonic); infinity without one."""
-    return time.monotonic() - _went_at if _went_to is not None else float("inf")
 
 
 def handed_back() -> None:

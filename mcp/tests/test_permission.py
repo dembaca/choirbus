@@ -651,6 +651,7 @@ async def test_no_trusted_responsible_human_keeps_the_terminal(relay, monkeypatc
 async def test_unknown_id(relay):
     """RT-6.13 error handling: in the DM a short reply; in a channel it may be
     another agent's prompt, so it passes on untouched."""
+    # RT-6.67 (accepted, #1756, not built): a verdict-shaped text in a DM stays the relay's, never a `dm` event.
     c, conn = relay
     assert await server._push_intercept(_item("yes zzzzz"))
     assert c.posted[-1]["message"] == ("No open permission prompt `zzzzz`: it was answered or closed, "

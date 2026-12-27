@@ -225,6 +225,8 @@ services:
     build:
       context: ../../services/bridge
     restart: unless-stopped
+    # a reply's post still running ends within 20 s, the reader tokens' revokes in 5 more (RT-6.67 step 11)
+    stop_grace_period: 30s
     depends_on:
       nats:
         condition: service_started

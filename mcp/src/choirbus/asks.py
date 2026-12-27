@@ -766,13 +766,6 @@ def was_seen(uid: str, key: str) -> bool:
     return key in _read(uid)[1]
 
 
-def mark_seen(uid: str, key: str) -> None:
-    asks, seen = _read(uid)
-    if _of_open_ask(key, asks):
-        seen.add(key)
-        _write(uid, asks, seen)
-
-
 @dataclass(frozen=True)
 class Word:
     """What a person said to an ask with a reaction or a console answer (RT-6.11 step 3):
