@@ -557,15 +557,8 @@ def _the_hook_clients_have_a_nats_name(monkeypatch):
     # the status goes to the bridge in the presence in every home (ADR-032): the server keeps its
     # presence file and heartbeat as it does on a NATS home
     monkeypatch.setattr(lease, "status_mirrored", lambda name: True)
-    real_rows = lease._rows
-
-    async def rows(client, channel_id, name=""):
-        # the roster is NATS's alone (#1548): without a NATS home the chat fake's members are it
-        if lease._nats_source is None and not lease._nats_home:
-            return await fakes.member_rows(client, name)
-        return await real_rows(client, channel_id, name)
-
-    monkeypatch.setattr(lease, "_rows", rows)
+    # the roster is NATS's alone (#1548): without a NATS home the chat fake's members are it
+    monkeypatch.setattr(lease, "_rows", fakes.rows_without_nats_home(lease._rows))
 
 
 @contextlib.contextmanager

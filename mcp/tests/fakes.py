@@ -120,11 +120,10 @@ async def member_rows(client: ChatPort, name: str) -> list[dict[str, Any]]:
     not the view's holder, oldest first. Only the home has one, whichever channel is asked about,
     as over NATS; a member counts by the registrar's prefix, the fake's way to tell its agents from
     its people. It is to shrink (#1550): tests that pin the emoji crown or the order pin it."""
-    from choirbus import a2a, lease, session_file
-    from choirbus.model import StatusMark
+    from choirbus import session_file
     from datetime import datetime, timezone
 
-    if not name or name.lstrip("~").lower() != str(client.work_channel_name or "").lstrip("~").lower():
+    if not _is_home(client, name):
         return []
     prefix = session_file.agent_prefix()
     users = sorted((u for u in await client.channel_users(await client.work_channel_id())
@@ -133,19 +132,49 @@ async def member_rows(client: ChatPort, name: str) -> list[dict[str, Any]]:
         return []
     status = await client.presences([u.id for u in users])
     now = datetime.now(timezone.utc)
-    rows = []
-    for u in users:
-        custom = u.custom_status
-        emoji = str(custom.get("emoji") or "")
-        on = lease.live(custom, now)
-        presence = status.get(u.id) or "offline"
-        reachable = presence != "offline" and on and emoji != a2a.status_emoji(StatusMark.IDLE)
-        until = lease._at(custom.get("expires_at")) if custom.get("duration") else None
-        text = str(custom.get("text") or "")
-        rows.append({"id": u.id, "username": u.username, "create_at": u.create_at, "presence": presence,
-                     "emoji": emoji, "text": text, "home": lease.home_of(text), "live": on,
-                     "until_ms": int(until.timestamp() * 1000) if until else 0, "reachable": reachable,
-                     "crown": reachable and emoji == a2a.status_emoji(StatusMark.COORDINATOR)})
+    return [_member_row(u, status.get(u.id) or "offline", now) for u in users]
+
+
+def _is_home(client: ChatPort, name: str) -> bool:
+    """Whether `name` is the client's home, with or without its `~`, in any case."""
+    home = str(client.work_channel_name or "").lstrip("~").lower()
+    return bool(name) and name.lstrip("~").lower() == home
+
+
+def _member_row(u: Any, presence: str, now: Any) -> dict[str, Any]:
+    """One member's roster row for member_rows, from its custom status and presence."""
+    from choirbus import a2a, lease
+    from choirbus.model import StatusMark
+
+    custom = u.custom_status
+    emoji = str(custom.get("emoji") or "")
+    on = lease.live(custom, now)
+    reachable = presence != "offline" and on and emoji != a2a.status_emoji(StatusMark.IDLE)
+    until = lease._at(custom.get("expires_at")) if custom.get("duration") else None
+    text = str(custom.get("text") or "")
+    return {"id": u.id, "username": u.username, "create_at": u.create_at, "presence": presence,
+            "emoji": emoji, "text": text, "home": lease.home_of(text), "live": on,
+            "until_ms": int(until.timestamp() * 1000) if until else 0, "reachable": reachable,
+            "crown": reachable and emoji == a2a.status_emoji(StatusMark.COORDINATOR)}
+
+
+def rows_without_nats_home(real: Any, *, needs_active: bool = False) -> Any:
+    """lease._rows for a test or the hook rig: member_rows while no NATS home is registered (and,
+    with needs_active, a chat fake is shown on), else the real one. The roster is NATS's alone
+    (#1548); without a NATS home the chat fake's members stand for it."""
+    from choirbus import lease
+
+    def chat_only() -> bool:
+        if needs_active and ACTIVE is None:
+            return False
+        return lease._nats_source is None and not lease._nats_home
+
+    async def rows(client: ChatPort, channel_id: str, name: str = "") -> list[dict[str, Any]]:
+        if chat_only():
+            return await member_rows(client, name)
+        got: list[dict[str, Any]] = await real(client, channel_id, name)
+        return got
+
     return rows
 # lease.status_mirrored as it is (conftest swaps it for tests that have only the chat fake).
 REAL_MIRRORED: Any = None
