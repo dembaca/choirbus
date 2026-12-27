@@ -349,17 +349,17 @@ def _member(uid, name, home):
         "duration": "date_and_time", "expires_at": until})
 
 
-async def test_the_gate_reply_names_the_guest_channels_coordinator(chat, monkeypatch):
+async def test_the_gate_reply_in_a_guest_channel_names_the_trusted_humans(chat, monkeypatch):
+    """RT-6.22 step 5: a session has the roster of its home alone (over NATS, #1548), none of a
+    guest channel, so its "Not woken" there names no coordinator, also where an agent of that
+    channel wears its 👑, but the trusted humans."""
     monkeypatch.delenv("MM_AGENT_PREFIX", raising=False)
     monkeypatch.setenv("CB_MM_BOT_USERNAME", "agent-me")
     chat.trusted = {HUMAN: "dembaca"}
     chat.members = [_member("c" * 26, "agent-mine", "agents"), _member("o" * 26, "agent-theirs", "guest-a")]
     chat.presence = {"c" * 26: "online", "o" * 26: "online"}
     text = await gate.reply_text(chat, "mallory", dm=False, guest=GUEST)
-    assert text == "Not woken: mallory is not on my trusted list. agent-theirs (\U0001F451) will look at it."
-    chat.members = chat.members[:1]  # only a guest's crown of its own home: none here
-    text = await gate.reply_text(chat, "mallory", dm=False, guest=GUEST)
-    assert text.endswith("no agent coordinates ~guest-a. Ask dembaca.")
+    assert text == "Not woken: mallory is not on my trusted list, and no agent coordinates ~guest-a. Ask dembaca."
 
 
 async def test_bus_info_lists_home_guests_and_lobby(chat, monkeypatch):

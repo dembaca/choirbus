@@ -402,7 +402,6 @@ async def test_bus_info_shows_the_signed_source(pinned, monkeypatch):
     monkeypatch.setattr(server, "_get_client", lambda: c)
     monkeypatch.setattr(server, "_guest_names", none)
     monkeypatch.setattr(server, "_own_channels", none)
-    monkeypatch.setattr(server, "_newer_installed", lambda: None)
     c.mode_records[WORK] = record()
     assert json.loads(await server.bus_info())["ask_mode"] == {
         "mode": "coordinator", "source": "registrar", "set_by": "dembaca", "signed": True}

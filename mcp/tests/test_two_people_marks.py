@@ -167,7 +167,7 @@ async def test_a_death_between_hand_over_and_file_hands_on_twice_but_approves_on
                                                                                    tmp_path: Path) -> None:
     """RT-6.65 step 5: process 1 hands the yes 60 to the agent and dies before the file says so, and dies with the post
     61 still queued: process 2 (a fresh crash) reads both back. The post comes again, marked replayed: rather twice
-    than lost. The yes comes to no second approval: its seen mark (asks.mark_seen) is kept at the hand-over."""
+    than lost. The yes comes to no second approval: its seen mark (asks.handed) is kept at the hand-over."""
     path = tmp_path / "m.json"
     w, bus, _b = _wired(monkeypatch, path)
     try:

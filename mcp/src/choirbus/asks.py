@@ -303,7 +303,9 @@ def lapse_told(uid: str, post_id: str) -> None:
     """The agent was told that the ask lapsed: once per ask, also after a restart."""
     _lapse_told.add((_path(uid), post_id))
     with contextlib.suppress(OSError, UnicodeError):  # this process knows it all the same
-        mark_seen(uid, f"{post_id}:{LAPSE_TOLD}")
+        asks, seen = _read(uid)
+        if post_id in asks:
+            _write(uid, asks, seen | {f"{post_id}:{LAPSE_TOLD}"})
 
 
 def _read_pinned(uid: str) -> set[str]:
@@ -873,13 +875,6 @@ def _of_open_asks(seen: set[str], asks: Iterable[str]) -> set[str]:
 
 def was_seen(uid: str, key: str) -> bool:
     return key in _read(uid)[1]
-
-
-def mark_seen(uid: str, key: str) -> None:
-    asks, seen = _read(uid)
-    if _of_open_ask(key, asks):
-        seen.add(key)
-        _write(uid, asks, seen)
 
 
 @dataclass(frozen=True)

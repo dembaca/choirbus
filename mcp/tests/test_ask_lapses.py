@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from fakes import older_host_seen
 from test_backlog_stuck import MESSAGE, SECRET
 from test_backlog_tried_again import ALWAYS, SKIPPED, THEN, _breaks, _heard, _post, _tick, at, fails
 from test_console_answer import ASK_ID, SEQ, World
@@ -358,7 +359,8 @@ async def test_a_host_that_knows_no_lapse_keeps_the_mark(live: Live) -> None:
     says = f"ANSWERED={ASK_ID}\nCHOSEN={ASK_ID} yes\n{asks.COUNTED}={ASK_ID} dembaca 1 0 0 1 yes\n"
     asks._path(ME).write_text(before + says)
     _nothing_counts()
-    asks.mark_seen(ME, asks.seen_key(ASK_ID, "u", "eyes"))
+    older_host_seen(ME, asks.seen_key(ASK_ID, "u", "eyes"))
+    asks.handed(ME, "", ASK_ID, "u", None)  # this host's next write of the file
     _another_process()
     _nothing_counts()
     assert not [v for name in ("ANSWERED", "CHOSEN", asks.COUNTED) for v in asks._lines(ME, name) if ASK_ID in v]

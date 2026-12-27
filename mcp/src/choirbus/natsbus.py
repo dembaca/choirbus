@@ -4600,10 +4600,6 @@ class NatsBus:
         body = encode(Message("reaction", ref=ref, emoji=emoji), self._s.props_prefix)
         await self._publish(f"{self._s.bus}.ch.{self._sendable(channel)}.{self.name}", body)
 
-    async def unreact(self, channel: str, ref: int, emoji: str) -> None:
-        body = encode(Message("unreaction", ref=ref, emoji=emoji), self._s.props_prefix)
-        await self._publish(f"{self._s.bus}.ch.{self._sendable(channel)}.{self.name}", body)
-
     async def post_mm(self, channel: str, text: str, mm_root: str,
                       props: dict[str, Prop] | None = None, files: Iterable[str] = ()) -> None:
         """Plan B piece 7 (RT-6.42 step 13): a reply in the thread of the Mattermost post
@@ -4614,10 +4610,9 @@ class NatsBus:
                       self._s.props_prefix)
         await self._publish(f"{self._s.bus}.ch.{self._sendable(channel)}.{self.name}", body)
 
-    async def react_mm(self, channel: str, mm_ref: str, emoji: str, remove: bool = False) -> None:
-        """Plan B piece 7: a reaction, or its removal, on the Mattermost post `mm_ref`."""
-        body = encode(Message("unreaction" if remove else "reaction", emoji=emoji, mm_ref=mm_ref),
-                      self._s.props_prefix)
+    async def react_mm(self, channel: str, mm_ref: str, emoji: str) -> None:
+        """Plan B piece 7: a reaction on the Mattermost post `mm_ref`."""
+        body = encode(Message("reaction", emoji=emoji, mm_ref=mm_ref), self._s.props_prefix)
         await self._publish(f"{self._s.bus}.ch.{self._sendable(channel)}.{self.name}", body)
 
     def _dm_subject(self, recipient: str) -> str:
@@ -4631,10 +4626,9 @@ class NatsBus:
         await self._publish(subject, encode(Message("post", text, root=root, props=props or {}),
                                             self._s.props_prefix))
 
-    async def dm_react(self, recipient: str, ref: int, emoji: str, remove: bool = False) -> None:
+    async def dm_react(self, recipient: str, ref: int, emoji: str) -> None:
         subject = self._dm_subject(recipient)
-        await self._publish(subject, encode(Message("unreaction" if remove else "reaction",
-                                                    ref=ref, emoji=emoji), self._s.props_prefix))
+        await self._publish(subject, encode(Message("reaction", ref=ref, emoji=emoji), self._s.props_prefix))
 
     async def claim(self, channel: str, take: bool = False, to: str = "", since: float = 0.0) -> None:
         """Claim the crown of a channel (again): the claim moves behind every other (RT-6.38).
