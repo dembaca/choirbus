@@ -1,14 +1,13 @@
-# ruff: noqa: F811 — pytest fixtures imported from test_lease, named as parameters
 """Every move of the crown is told, and release names whom it hands to (ADR-007 amendment 2
 points 2 and 3, #539; RT-6.6 steps 4 and 11, RT-6.38 steps 4, 5 and 12; crownmove.py, lease.py).
 
-Over NATS on the fake bus of test_crown_nats.py, in a Mattermost home on the fake Mattermost of
-test_lease.py: a move without a take or handover posts one `crown_moved` line and gives both
-agents their event (to_me true and false); a mirror armed again, an unknown view and a
-`crown_taken` takeover post no second line; a `crown_moved` post written by another agent moves
-nothing and gives no event; `release(to=)`, `release` with a pending take and `release` after a
-move each hand to the agent the answer names, the earliest take first; a hand-back to an agent
-that is no standing, reachable peer of the home goes to the election.
+Over NATS on the fake bus of test_crown_nats.py: a move without a take or handover posts one
+`crown_moved` line and gives both agents their event (to_me true and false); a mirror armed
+again, an unknown view and a `crown_taken` takeover post no second line; a `crown_moved` post
+written by another agent moves nothing and gives no event; `release(to=)`, `release` with a
+pending take and `release` after a move each hand to the agent the answer names, the earliest
+take first; a hand-back to an agent that is no standing, reachable peer of the home goes to the
+claim order.
 """
 
 import time
@@ -18,7 +17,6 @@ import pytest
 from test_crown_nats import (
     BOT, BOT_A, HOME, NAME_A, NAME_B, NAME_ME, PREFIX, TAG, World, _take, _three, _two, bot, claimant,
 )
-from test_lease import OLDER, UID, _status_text, client, me, mm  # noqa: F401 — fixtures
 from test_stall import Client as StallClient
 from test_stall import post as stall_post
 
@@ -242,13 +240,6 @@ async def test_a_mirror_armed_again_or_an_unknown_view_posts_nothing(
     assert posts == [] and told == []
 
 
-# --- point 2 in a Mattermost home (RT-6.6 steps 2, 10 and 11) -----------------------------------------
-
-def _row(mm: Any, uid: str, name: str, created: int, emoji: str, text: str, **kw: Any) -> None:
-    mm.agent(uid, name, created, emoji, **kw)
-    _status_text(mm, uid, text)
-
-
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(lease, "_header_line", {})
@@ -385,32 +376,6 @@ async def test_the_agent_handed_back_to_marks_its_take_once(w: World, told: list
     await w.tick()
     assert w.fake.claim_marks[marks:] == [(True, "")]  # once
     assert w.view().take_pending  # type: ignore[union-attr]
-
-
-# --- point 3 in a Mattermost home (RT-6.6 step 4) -------------------------------------------------------
-
-
-def test_a_hand_mark_the_named_agent_does_not_take_ends_after_a_heartbeat_and_a_beat() -> None:
-    """fcae45's read of 8fef8d30: the named agent takes at its next tick or not at all (a restart
-    lost its record); the mark holds a free crown back no longer than that tick and a crown beat."""
-    now = time.time()
-    span = lease._hand_mark_sec()
-    assert span == lease.heartbeat_sec() + lease.crown_beat_sec() < 600
-    text = f"working · handed to agent-named until {time.strftime('%H:%M:%SZ', time.gmtime(now + span))}"
-    assert lease._handed_shown(text, now) == "agent-named"
-    assert lease._handed_shown(text, now + span + 1) == ""
-
-
-async def test_a_server_the_crown_moved_from_ticks_every_beat_for_a_while(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Point 3 (RT-6.6 step 4): after the crown moved from this agent, its heartbeat ticks at each
-    crown beat for HANDOVER_KEEP_SEC, so it takes a hand-back within the beat its peers wait."""
-    assert not lease._hand_back_watch()
-    crownmove.saw(crownmove.Agent(UID, "agent-me"))
-    assert crownmove.lost(UID, crownmove.Agent(OLDER, "agent-old"))
-    assert lease._hand_back_watch() and not lease._hand_back_watch()  # once per crown beat
-    monkeypatch.setattr(lease, "_hand_watched", 0.0)
-    monkeypatch.setattr(crownmove, "_went_at", time.monotonic() - lease.HANDOVER_KEEP_SEC - 1)
-    assert not lease._hand_back_watch()
 
 
 async def _claim_as(w: World, name: str, **kw: Any) -> None:

@@ -465,18 +465,16 @@ class BusLike(Protocol):
 
     async def react(self, channel: str, ref: int, emoji: str) -> None: ...
 
-    async def unreact(self, channel: str, ref: int, emoji: str) -> None: ...
-
     async def post_mm(self, channel: str, text: str, mm_root: str,
                       props: dict[str, natsbus.Prop] | None = None,
                       files: Iterable[str] = ()) -> None: ...
 
-    async def react_mm(self, channel: str, mm_ref: str, emoji: str, remove: bool = False) -> None: ...
+    async def react_mm(self, channel: str, mm_ref: str, emoji: str) -> None: ...
 
     async def dm(self, recipient: str, text: str, root: int | None = None,
                  props: dict[str, natsbus.Prop] | None = None) -> None: ...
 
-    async def dm_react(self, recipient: str, ref: int, emoji: str, remove: bool = False) -> None: ...
+    async def dm_react(self, recipient: str, ref: int, emoji: str) -> None: ...
 
     def dm_of(self, agent: str) -> bool: ...
 
@@ -1268,6 +1266,8 @@ class NatsPort:
         # The open asks for the ask record on `<presence>.ask.<home>.<name>` (RT-6.43 step 5);
         # set like card_source, read at every check of the bus. None: no record.
         self.ask_source: Callable[[], list[natsbus.OpenAsk]] | None = None
+        # RT-6.65 step 4: the server's, set once ask_source can read this session's asks; None: nothing to wait for
+        self.asks_known: asyncio.Event | None = None
         # The unsigned answers this host dropped, for the hint record on
         # `<presence>.askhint.<home>.<name>` (#1265, RT-6.11 step 11); None: no record.
         self.hint_source: Callable[[], list[askhint.AskHint]] | None = None
@@ -1465,6 +1465,7 @@ class NatsPort:
                 bus.trust_source = self._trust_flags  # RT-6.54 step 8
                 bus.shown_source = lease.presence_shown  # plan B piece 9: None while it is off
                 bus.ask_source = self._asks
+                bus.asks_known = self.asks_known  # RT-6.65 step 4
                 bus.left_source = lambda: self.left  # RT-6.59 step 2: a leave stops this bus next (#1723)
                 bus.hint_source = self.hint_source
                 bus.waived_source = self.waived_source

@@ -27,7 +27,7 @@ from typing import Any
 
 import httpx
 import pytest
-from fakes import WORK, FakeChat, FakeEvents, read_frames
+from fakes import WORK, FakeChat, FakeEvents, older_host_seen, read_frames
 from test_console_answer import ASK_ID, SEQ, World
 from test_nats_port import ALICE, ME
 from replay_rig import History
@@ -90,23 +90,23 @@ def last_word(ask: str, who: str = DEMBACA) -> asks.Word | None:
     return asks.last_words(ME).get((ask, who))
 
 
-# --- the asks file (asks.mark_seen, asks.was_seen, asks._write) ---------------------------------------
+# --- the asks file (asks.was_seen, asks._write, a SEEN line an older host wrote) ------------------------
 
 @pytest.mark.parametrize("ask", [MM_ASK, "n1:home:104", "n1:proj-vtpm:7"])
 @pytest.mark.parametrize("who", [HUMAN, DEMBACA])
 @pytest.mark.parametrize("tail", ["", "@512"])
 def test_a_seen_key_of_an_open_ask_is_kept_until_the_ask_is_resolved(ask: str, who: str, tail: str) -> None:
     """RT-6.11 step 3, for both forms of an ask's id, a person's id of either form and a console
-    answer's key: written, read back, kept by every later write of the file, gone with the ask."""
+    answer's key: an older host's line is read, kept by every later write of the file, gone with the ask."""
     key = asks.seen_key(ask, who, "+1") + tail
     asks.add(ME, ask, "dembaca", ask, title="Merge #42?")
     assert not asks.was_seen(ME, key)
-    asks.mark_seen(ME, key)
+    older_host_seen(ME, key)
     assert asks.was_seen(ME, key) and seen_lines() == [key]
+    older_host_seen(ME, key)  # again: the next write keeps one line
     # every other writer of the file reads the keys and writes them back (asks._write)
     asks.add(ME, "n1:home:900", "dembaca", "n1:home:900", title="another ask")
     assert asks.answered(ME, ask) is not None
-    asks.mark_seen(ME, key)  # again: one line
     assert asks.was_seen(ME, key) and seen_lines() == [key]
     assert asks.resolve(ME, ask)
     assert not asks.was_seen(ME, key) and seen_lines() == []  # no line outlives its ask
@@ -115,36 +115,35 @@ def test_a_seen_key_of_an_open_ask_is_kept_until_the_ask_is_resolved(ask: str, w
 
 def test_an_asks_id_that_begins_another_takes_none_of_its_keys() -> None:
     """RT-6.11 step 3: `n1:home:10` is open; the key of `n1:home:104` starts with its id, but
-    not with its id and the `:` before the person: it is no key of an open ask."""
+    not with its id and the `:` before the person: it is no key of an open ask, and the next
+    write of the file drops it."""
     short, long = "n1:home:10", "n1:home:104"
     theirs = asks.seen_key(long, DEMBACA, "+1")
     asks.add(ME, short, "dembaca", short, title="ten")
-    asks.mark_seen(ME, theirs)
+    older_host_seen(ME, theirs)
+    assert asks.answered(ME, short) is not None  # a write of the file
     assert not asks.was_seen(ME, theirs) and seen_lines() == []
     # both open: each ask's keys go with that ask alone, whichever is resolved first
     asks.add(ME, long, "dembaca", long, title="a hundred and four")
     mine = asks.seen_key(short, DEMBACA, "+1")
-    asks.mark_seen(ME, theirs)
-    asks.mark_seen(ME, mine)
+    older_host_seen(ME, theirs)
+    older_host_seen(ME, mine)
     assert seen_lines() == sorted([mine, theirs])
     assert asks.resolve(ME, long)
     assert seen_lines() == [mine] and asks.was_seen(ME, mine) and not asks.was_seen(ME, theirs)
     asks.add(ME, long, "dembaca", long, title="a hundred and four")
-    asks.mark_seen(ME, theirs)
+    older_host_seen(ME, theirs)
     assert asks.resolve(ME, short)
     assert seen_lines() == [theirs]
 
 
-def test_a_key_of_no_open_ask_is_not_written_and_a_stale_line_goes_at_the_next_write() -> None:
-    """As before for a Mattermost id: a reaction on a post that is no open ask leaves no line,
-    and a line whose ask is gone (an older file) is dropped when the file is next written."""
+def test_a_key_of_no_open_ask_and_a_stale_line_go_at_the_next_write() -> None:
+    """As before for a Mattermost id: a line for a post that is no open ask, and a line whose
+    ask is gone (an older file), are dropped when the file is next written."""
     asks.add(ME, MM_ASK, "dembaca", MM_ASK)
-    for key in (asks.seen_key("o" * 26, HUMAN, "+1"), asks.seen_key("n1:home:5", DEMBACA, "+1"), "n1", MM_ASK, ""):
-        asks.mark_seen(ME, key)
-        assert seen_lines() == []
-    path = session_file.state_dir() / f"asks-{session_file.state_key(ME)}.env"
     kept, stale = asks.seen_key(MM_ASK, HUMAN, "+1"), asks.seen_key("n1:home:5", DEMBACA, "+1")
-    path.write_text(path.read_text() + f"SEEN={stale}\nSEEN={kept}\n")
+    for key in (asks.seen_key("o" * 26, HUMAN, "+1"), stale, "n1", MM_ASK, "", kept):
+        older_host_seen(ME, key)
     assert asks.was_seen(ME, kept)
     asks.add(ME, "n1:home:6", "dembaca", "n1:home:6")
     assert seen_lines() == [kept]
@@ -299,7 +298,7 @@ def test_the_last_word_is_kept_with_the_ask_and_goes_with_it(ask: str) -> None:
     want[(ask, DEMBACA)] = asks.Word("no", 1003, since=1002)
     asks.add(ME, "n1:home:900", "dembaca", "n1:home:900")
     assert asks.answered(ME, ask) is not None
-    asks.mark_seen(ME, asks.seen_key(other, DEMBACA, "+1"))
+    older_host_seen(ME, asks.seen_key(other, DEMBACA, "+1"))
     assert asks.last_words(ME) == want and asks.open_asks(ME) == [ask, other, "n1:home:900"]
     assert asks.resolve(ME, other)  # the ask whose id begins this one's takes nothing along
     assert asks.last_words(ME) == want

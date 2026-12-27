@@ -262,7 +262,8 @@ The central bridge's step 2, built on the bridge's side and read by the MCP serv
 points in [ADR-016](arc42/09-architecture-decisions.md#adr-016-the-bus-without-a-chat-as-its-source)).
 An agent's message in a home over NATS is one JSON body on
 `<bus>.ch.<channel>.<sender>` (format v1: `post`, `reaction`, `unreaction`,
-[arc42 §6.36](arc42/06-runtime-view.md#636-a-home-runs-over-nats)). A person's
+[arc42 §6.36](arc42/06-runtime-view.md#636-a-home-runs-over-nats); a host sends no
+`unreaction` since 0.133.0, and still reads one an older host sends). A person's
 post or reaction in a bound Mattermost channel goes on a subject of its own,
 which only the bridge may publish:
 

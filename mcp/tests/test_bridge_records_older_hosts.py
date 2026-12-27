@@ -295,7 +295,15 @@ PROVEN = {
         # and every other reader of a bridge record are unchanged: the tags pass again
         # #1767: natsbus sends an ask's card again (`publish_cards`, `_card_due`), which this walk reaches; the
         # bus writes it, no host reads it, and no reader of a bridge record changed: the tags pass again
-        "987c054185fe5b9b56c708f43b9c7e0ae48ddcb6e27987d08558e40115ad83b0",
+        # RT-6.65 step 4: the backlog is handed on only once the session knows its own asks (`NatsBus._knows_asks`),
+        # which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # RT-6.65 step 4: a lost connection before the verdict (`Backlog.lost`, `backlog._doubtful`), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        # #1548 PR 3 (0.133.0): natsbus lost the outgoing `unreact` and `remove=` (no caller since
+        # #1775), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # the digest is drawn on the tree that merges #1548 PR 3 with dev (#1767, #1777) and #1782: the tags pass
+        # the digest is drawn on the tree that merges the #1756 chain with dev f6ef5e9d7: the tags pass
+        "d28cfc58e139dac8f5da519d9f82ea15f3c886e66154c1ffc3c8e4a015a21de8",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

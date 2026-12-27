@@ -257,7 +257,6 @@ async def test_bus_info_shows_the_mandate(chat, monkeypatch):
     chat.__class__ = _Info
     monkeypatch.setattr(server, "_guest_names", none)
     monkeypatch.setattr(server, "_own_channels", none)
-    monkeypatch.setattr(server, "_newer_installed", lambda: None)
     got = json.loads(await server.bus_info())["mandate"]
     assert got == {"role": "coordinator of ~agents", "by": "dembaca",
                    "until": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime((NOW_MS - 60_000 + 7 * DAY) / 1000)),

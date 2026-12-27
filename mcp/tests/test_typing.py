@@ -208,8 +208,6 @@ def _answer(**kw) -> dict:
 async def test_a_trusted_answer_on_an_ask_shows_typing_in_its_thread(crowned, monkeypatch, path):
     """RT-6.5 / RT-6.11: a trusted human's 👍 on an open ask shows the agent
     typing in the ask's thread, from wait_for_events and from the push (RT-6.12)."""
-    from choirbus import asks
-
     server, inbox, ws, crown = crowned
     crown["held"] = False  # not the crown's rule: any agent's own ask
 
@@ -221,7 +219,6 @@ async def test_a_trusted_answer_on_an_ask_shows_typing_in_its_thread(crowned, mo
 
     monkeypatch.setattr(server, "_event_items", items)
     monkeypatch.setattr(server, "_compact_bystander", nothing)
-    monkeypatch.setattr(asks, "mark_seen", lambda uid, key: None)
     await inbox._queue.put(_reaction())
     if path == "push":  # the pusher hands over, and shows typing, once it dealt with an item
         for pushed in await server._push_wait(1):
