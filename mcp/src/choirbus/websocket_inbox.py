@@ -448,7 +448,7 @@ class WebSocketInbox:
         if (exc := task.exception()) is None:
             self._connect_error = None
             return
-        log.warning("the connect and its backfill failed: %s", exc)
+        log.warning("the connect and its backfill failed: %s", type(exc).__name__)
         self._connect_error = exc
 
     async def _connect_once(self) -> None:
@@ -531,7 +531,7 @@ class WebSocketInbox:
             self._unread = failed
             self._snapshot_ok = True
         except Exception as exc:  # noqa: BLE001
-            log.warning("could not look for missed messages: %s", exc)
+            log.warning("could not look for missed messages: %s", type(exc).__name__)
             self._snapshot_through()
             return
         self._unqueued = {}
@@ -715,7 +715,7 @@ class WebSocketInbox:
             # from here on; the stream is closed all the same (finally).
             raise
         except Exception as exc:  # noqa: BLE001
-            log.error("websocket reader stopped: %s", exc)
+            log.error("websocket reader stopped: %s", type(exc).__name__)
         finally:
             # Reached on a dropped connection, a clean server-side close, an
             # event that failed here, or a cancel. The stream ends, so the
@@ -1157,7 +1157,7 @@ class WebSocketInbox:
             who = await gate.author_name(self.client, event.post)
             gate.mark_gated(me, event.post.id)
         except Exception as exc:  # noqa: BLE001 — fail open
-            log.info("wake gate open for reaction %s: %s", event.post.id, exc)
+            log.info("wake gate open for reaction %s: %s", event.post.id, type(exc).__name__)
             return
         event.gated = f"from {who}, not trusted by me: approves nothing"
 
@@ -1229,7 +1229,7 @@ class WebSocketInbox:
             ) and not await gate.mentioned_agent_trusts(
                 self.client, post, who, me) and gate.first_reply(me, root)
         except Exception as exc:  # noqa: BLE001 — fail open
-            log.info("wake gate open for post %s: %s", post.id or None, exc)
+            log.info("wake gate open for post %s: %s", post.id or None, type(exc).__name__)
             return
         event.gated = (f"from {who}, an agent of another owner: its broadcast is no task"
                        if cls == gate.FOREIGN else
@@ -1252,7 +1252,7 @@ class WebSocketInbox:
                 self.handled(await self.client.post(
                     text, channel_id=cid or None, root_id=root, props={a2a.system_key(): True}))
             except Exception as exc:  # noqa: BLE001 — the post is gated all the same
-                log.info("no answer to the gated post in thread %s: %s", root, exc)
+                log.info("no answer to the gated post in thread %s: %s", root, type(exc).__name__)
                 with contextlib.suppress(OSError):
                     gate.forget_reply(self._bot_user_id, root)
         if event.kind != "reaction":  # a reaction is no post: it moves no mark
@@ -1278,7 +1278,7 @@ class WebSocketInbox:
                 return False
             return await gate.left_to_named(self.client, event.post, self._bot_user_id, named=True)
         except Exception as exc:  # noqa: BLE001 — unsure: it counts as before
-            log.info("named agents of post %s not judged: %s", event.post.id or None, exc)
+            log.info("named agents of post %s not judged: %s", event.post.id or None, type(exc).__name__)
             return False
 
     async def _departed(self, event: ClassifiedEvent) -> None:
@@ -1291,7 +1291,7 @@ class WebSocketInbox:
             found, tell = await departed.check(self.client, post, me, self._bot_username,
                                                identity.own_names(self.client))
         except Exception as exc:  # noqa: BLE001 — fail open
-            log.info("departed agents in post %s not checked: %s", post.id or None, exc)
+            log.info("departed agents in post %s not checked: %s", post.id or None, type(exc).__name__)
             return
         if not found:
             return
@@ -1557,7 +1557,7 @@ class WebSocketInbox:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — out of `_out`: a failure here is bookkeeping, never a loss
-            log.warning("hand-over of %d event(s) failed: %s", len(events), exc)
+            log.warning("hand-over of %d event(s) failed: %s", len(events), type(exc).__name__)
 
     def nack(self, events: list[ClassifiedEvent]) -> None:
         """Taken events that did not go out: back to the front of the queue, still
