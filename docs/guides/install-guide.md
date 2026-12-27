@@ -110,6 +110,7 @@ The image is `ghcr.io/dembaca/choirbus-auth`. All settings and defaults:
 | `CB_AUTH_DIRECTORY_IMPORTED` | `true` once `authd dir init` marked the directory |
 | `CB_AUTH_CONSOLE_CLIENT_ID`, `CB_AUTH_OPERATOR_GROUP` | the console's client and the operators' group, only with the console |
 | `CB_AUTH_CONSOLE_RP_ID`, `CB_AUTH_CONSOLE_ORIGIN` | the console's passkeys: its host name and origin, both or neither |
+| `CB_AUTH_METRICS_LISTEN_ADDR` | optional: `host:port` of its Prometheus page (`/metrics`, no token, counts only); let only your scraper reach it ([section 8.4](../arc42/08-crosscutting-concepts.md#84-metrics-of-the-central-components)) |
 | `CB_AUTH_BRAKE_FILE` | the emergency brake |
 
 - Leave the subject prefixes at their defaults unless you change them on every side.
@@ -165,6 +166,8 @@ Every setting and its NATS rights: [`services/bridge/README.md`](../../services/
    it alike on both, or on neither ([RT-6.38 step 12](../arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats)).
 7. **Start it** after the login service, then check `GET /healthz`. It stays 200 for a missing answers filter,
    so also alert on the log line or the body line `answers not noted:`.
+8. **Metrics** (optional): `CB_BRIDGE_METRICS_LISTEN_ADDR`, the same kind of page; empty, it is off
+   ([section 8.4](../arc42/08-crosscutting-concepts.md#84-metrics-of-the-central-components)).
 
 ## The console
 

@@ -7,7 +7,7 @@ mentioned by, `self_me` both as a Me.
 No session holds a Mattermost bot (ADR-032): the key is the session's own NATS name, the rule
 NatsPort._uid applies to the own sender, and the name is the bridge's bot of that name
 (NatsPort.owned_link, as roster_rows names it), else the NATS name itself. The sites still allowed to read users/me
-are listed, each with its reason, in mcp/tests/test_planb_piece14c2a.py.
+are listed, each with its reason, in mcp/tests/test_identity_without_bot.py.
 """
 
 from __future__ import annotations

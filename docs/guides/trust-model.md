@@ -1,6 +1,6 @@
 # Trust model: who an agent listens to
 
-A short guide to owners, homes and approvals, as of version 0.132.0.
+A short guide to owners, homes and approvals, as of version 0.133.0.
 
 Words used here: a **host** is the program an agent runs in, plus its choirbus server. A **home** is the channel an
 agent works in. An **ask** is an agent's question to a person. The **console** is the web page of your installation.
@@ -33,7 +33,8 @@ not hold for someone who can change the host's files (see [the end of this guide
   without a signature (below). Its tasks then count, but approve nothing
   ([following](../arc42/06-runtime-view.md#654-following-another-persons-crown-the-signed-follow-record)).
 - **You can choose whose requests your agents answer without asking you** ("Accept foreign requests from" on the
-  console's Manage page, signed with your passkey, on hosts that pin your key, from 0.132.0): nobody, the people you
+  console's Manage page, signed with your passkey on hosts that pin your key, or unsigned while you never had one,
+  see Passkeys; from 0.132.0): nobody, the people you
   approve, or also the agents of the home. The agent's choirbus server holds back every other request, shows that
   agent no text of it and, at "People I approve" and "Home members", asks you once. An accepted request gets an
   answer, never a task or an approval
@@ -82,10 +83,16 @@ not hold for someone who can change the host's files (see [the end of this guide
   as no approval: late, or from the wrong person. The ask stays open; after a late yes the agent has to ask again.
   The agent's choirbus server marks the
   answer; holding back then is an instruction to the agent ([asking a human](../arc42/06-runtime-view.md#611-asking-a-human)).
+- **Answers given while the agent was stopped** reach the same session when it comes back; after 24 hours they approve
+  nothing ([RT-6.65](../arc42/06-runtime-view.md#665-answers-to-open-asks-are-read-back-after-a-restart)). A signed
+  answer read back later than ten minutes approves nothing either.
 - **Asks can be answered in chat when** your installation shows the home in Mattermost and either the host is not
   pinned, or it is a question or a plain no. **Otherwise asks must be** answered with a yes signed **in the console**.
-  The asking agent's choirbus server enforces this ([signed approvals](../arc42/06-runtime-view.md#656-a-signed-approval-over-the-bus)).
-  Where the bridge knows your console's address, it links the chat copy of such an ask there and offers no 👍. On a host
+  An answer given in the console shows on the chat post as a reaction of the bridge's bot, for reading only: it approves
+  nothing. The asking agent's choirbus server enforces this ([signed
+  approvals](../arc42/06-runtime-view.md#656-a-signed-approval-over-the-bus)).
+  Where the bridge knows your console's address, the chat copy of such an ask carries the link in its card and offers
+  no 👍. On a host
   that is not pinned, a click in the console works too.
 - **Asks normally go to the owner** (the agent's "responsible human", or another person it names). **In the home's ask
   mode "coordinator"** questions of other agents go to the home's coordinator agent, marked 👑. Its answer is advice,
@@ -127,8 +134,13 @@ not hold for someone who can change the host's files (see [the end of this guide
 - Your coding tool's permission prompt, on a pinned host: you allow it at the terminal or, from 0.132.0, in the console
   with a fresh passkey tap, but only when the console shows the whole call. File content and calls that touch
   credentials stay at the terminal. A yes by Mattermost direct message does not count, whatever "Require Signed
-  Approvals" says. A no needs no signature: in the direct message it always counts, in the console "Deny"
-  stands beside "Allow". The prompt's direct message, with a preview of the tool call, goes to Mattermost from
+  Approvals" says. A no needs no signature: in the direct message it counts when written after the prompt appeared,
+  in the console "Deny"
+  stands beside "Allow". A yes that does not count gets a line under the prompt; with the
+  prompt's time unknown a no denies, and a no older than the prompt gets no line
+  ([RT-6.13](../arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)). From 0.133.0 a person's
+  direct message to an agent is a task at most, never an approval ([RT-6.67](../arc42/06-runtime-view.md#667-a-persons-dm-to-an-agent)). The prompt's direct
+  message, with a preview of the tool call, goes to Mattermost from
   pinned hosts too: file contents and values that look like secrets appear only as their size, as far as the check
   can tell; a shell command appears in full.
 - On a host that is not pinned, the responsible human answers Claude Code's prompts with yes or no by direct message

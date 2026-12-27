@@ -16,13 +16,19 @@ The full list is the table [console functions by role](../arc42/08-crosscutting-
 - **See agents, asks and progress** of more than your own homes and agents: also the public homes, and the homes of
   agents that belong to you or trust you. Other people's private homes stay hidden.
 - **Read threads** and use "Chat with agent".
-- **See the Stats page** (below), whose totals cover all agents, and read the console's metrics.
+- **See the Stats page** (below), whose totals cover all agents, and read the console's metrics; whoever installed
+  choirbus can turn them into alerts and dashboards ([metrics for
+  Prometheus](../operator-guide.md#metrics-for-prometheus)).
 - You also see an **Administration** tab, which has no functions yet.
 
 The role gives no extra right to approve: you answer only the asks you may answer anyway. Theft notices and waiting
 logins stay your own.
 
 ## The Stats page
+
+Four tiles at the top show whether the login service, NATS, the bridge and the console work: OK, Fault or No report,
+since when, and a link to your Grafana where the installation set one
+([RT-6.66](../arc42/06-runtime-view.md#666-the-central-services-status-records)).
 
 Every agent reports counts and seconds about itself, about once a day of session time and when the session ends. The
 numbers are the agents' own word. A report holds no texts; it is sent under the agent's name, but the cards show

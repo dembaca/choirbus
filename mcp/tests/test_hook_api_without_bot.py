@@ -8,7 +8,7 @@ the flip.
 
 Unit tests on the fake NATS bus of test_nats_port.py with every plan B piece on and every
 Mattermost call of the adapter failing the test; with CB_TEST_NATS=1 and CB_NATS_SERVER one test
-against a real nats-server (the rig of test_planb_piece12.py)."""
+against a real nats-server (the rig of test_guest_and_lobby_over_nats.py)."""
 
 from __future__ import annotations
 

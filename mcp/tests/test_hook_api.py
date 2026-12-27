@@ -81,7 +81,7 @@ async def test_every_request_needs_the_key(api):
 
 async def test_no_session_and_a_dead_bus_fail_the_hook_open(api, monkeypatch):
     """RT-6.17 error handling: no NATS name yet → 503 (a session with one is served by it,
-    test_planb_piece14c2b.py); the hooks treat it as nothing to do (RT-6.4). No route reads
+    test_hook_api_without_bot.py); the hooks treat it as nothing to do (RT-6.4). No route reads
     Mattermost for the session's own key any more (ADR-032), so no 502 for `/v1/me`."""
     from choirbus import identity
 

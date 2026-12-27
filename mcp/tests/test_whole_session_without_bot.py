@@ -3,7 +3,7 @@ against a real nats-server (CB_TEST_NATS=1, CB_NATS_SERVER or on PATH; skipped w
 
 Gate 16 of the cutover plan (removed; ADR-032) asks for the phase 4 and phase 5 rows again with no agent
 holding a Mattermost token. Each test here runs the fully switched session of the gate 9 audit
-(test_planb_gate9_audit.switched: a session without any Mattermost client, every wire request
+(test_zero_mattermost_calls.switched: a session without any Mattermost client, every wire request
 recorded and refused, every plan B piece in every channel's record): no bot when every channel
 and piece runs over NATS (RT-6.18 step 13), its login, the crown over NATS between sessions
 without a bot and in a mixed home, and its hand-over at a hard stop (RT-6.38), an ask and its
@@ -42,7 +42,7 @@ STRANGER = "mallory"  # a person the bridge carries, outside every attestation's
 UNATTESTED = "carol"
 MM_COPY, MM_REPLY = "c" * 26, "r" * 26
 # What a fully switched session still reaches today, each with the gate that removes it
-# (test_planb_gate9_audit.KNOWN): the rows here may reach these and nothing else.
+# (test_zero_mattermost_calls.KNOWN): the rows here may reach these and nothing else.
 OPEN = frozenset(m for _, methods in KNOWN.values() for m in methods)
 
 
