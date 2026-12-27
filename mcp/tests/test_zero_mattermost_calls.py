@@ -51,7 +51,7 @@ from audit_rig import Audit, FILE_ID, HOME, HOME_ID, KNOWN, OTHER_FILE_ID, ROOT,
 import audit_rig
 rig = audit_rig.rig  # the fixtures, moved to audit_rig
 
-# every plan B piece: all are on in every channel since ADR-032 (test_planb_flip_nats.py)
+# every plan B piece: all are on in every channel since ADR-032 (test_whole_session_without_bot.py)
 PIECES = "1,2,3,4,5,6,7,8,9,10,11,12,13"
 OTHER_AGENT = "m" * 25  # another agent's NATS name, for the hand_over row
 
@@ -692,7 +692,7 @@ async def test_the_start_s_own_users_me_read(audit: Any) -> None:
     """The start itself reaches nothing: while the decision about a Mattermost bot is open
     (piece 14a's bot_deferred) the presence's bot link is skipped (nats_port.py:714), so the
     users/me read of nats_port._bot_name does not even happen. The read is piece 14c-2b's
-    (test_planb_piece14c2a.ALLOWED): should a start ever reach it, this row fails and names
+    (test_identity_without_bot.ALLOWED): should a start ever reach it, this row fails and names
     its fix."""
     assert audit.started == [], audit.started
 

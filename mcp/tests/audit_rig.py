@@ -47,10 +47,10 @@ class AuditChat:
 
 @pytest.fixture
 async def rig(tmp_path: Path, request: pytest.FixtureRequest) -> Any:
-    """test_natsbus's rig as test_planb_piece12 shapes it (a home, a guest, the lobby), with
+    """test_natsbus's rig as test_guest_and_lobby_over_nats shapes it (a home, a guest, the lobby), with
     the STATS subject (RT-6.43) added to alice's publish rights: the audit's rows publish
     their own presence, crown and STATS on it. A test may ask for more agents (indirect
-    parametrization, worker -> owner: test_planb_flip_nats.py), each with the same rights."""
+    parametrization, worker -> owner: test_whole_session_without_bot.py), each with the same rights."""
     if not live_nats():
         pytest.skip("CB_TEST_NATS=1 runs the tests against a real nats-server")
     binary = _server_binary()
@@ -296,7 +296,7 @@ async def switched(
 ) -> AsyncIterator[Audit]:
     """`audit`'s session, as `who` (a login of the rig) of `owner`: `filters` are added to its
     presence consumer, and `before_start` runs with the agent's name once its consumers exist,
-    before its bus starts (test_planb_flip_nats.py adds what its rows read). One at a time:
+    before its bus starts (test_whole_session_without_bot.py adds what its rows read). One at a time:
     the server's module state is the session's."""
     for name, value in (
         ("CB_NATS_HOMES", " ".join(CHANNELS)),

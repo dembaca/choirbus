@@ -4,7 +4,7 @@ home's own name resolves over NATS (RT-6.17); the login ask an earlier session w
 open is resolved in the bus record when this session decides without one (RT-6.34). With a bot
 every answer is as before. Switched on by the flip (piece 14c-2c).
 
-Unit tests on the bot-less world of test_planb_piece14c2b.py: every Mattermost call of the
+Unit tests on the bot-less world of test_hook_api_without_bot.py: every Mattermost call of the
 adapter fails the test."""
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from botless_rig import HOME_ID, BotLess, forbid
 import botless_rig as p14c2b
 from choirbus import asks, login_notice, model, server, stats, identity
 
-# test_planb_piece14c2b's fixtures: the bot-less world, the hook API, the clean state (autouse)
+# test_hook_api_without_bot's fixtures: the bot-less world, the hook API, the clean state (autouse)
 bl, serve, _clean = p14c2b.bl, p14c2b.serve, p14c2b._clean
 
 GUEST, GUEST_ID = "guest", "g" * 26
