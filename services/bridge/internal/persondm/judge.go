@@ -3,6 +3,7 @@ package persondm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"regexp"
@@ -79,6 +80,44 @@ func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.P
 	return h.carry(ctx, b, channel, p, u, anchor)
 }
 
+// unreadTooLong notes a failed membership read for the post and says whether the
+// first one is more than UnreadFor ago.
+func (h *Handler) unreadTooLong(post string) bool {
+	now := h.now()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.unread == nil || len(h.unread) > MemoryDone {
+		h.unread = map[string]time.Time{}
+	}
+	first, ok := h.unread[post]
+	if !ok {
+		h.unread[post] = now
+		return false
+	}
+	return now.Sub(first) > UnreadFor
+}
+
+// errUnread is a membership read that failed within UnreadPause, not asked again.
+var errUnread = errors.New("persondm: the membership read failed lately")
+
+// unreadPair is the failure kept for the home and account, if within UnreadPause.
+func (h *Handler) unreadPair(key string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c, ok := h.unreadPairs[key]; ok && h.now().Sub(c.at) < UnreadPause {
+		return fmt.Errorf("%w: %s", errUnread, c.v.Error())
+	}
+	return nil
+}
+
+// failedPair keeps a failed membership read for the home and account.
+func (h *Handler) failedPair(key string, err error) error {
+	h.mu.Lock()
+	h.unreadPairs = put(h.unreadPairs, key, cached[error]{err, h.now()})
+	h.mu.Unlock()
+	return err
+}
+
 // wroteYes notes that writer said yes for the post (giveUp's `aged`).
 func (h *Handler) wroteYes(post string) {
 	h.mu.Lock()
@@ -122,7 +161,13 @@ func (h *Handler) writer(ctx context.Context, b *botState, channel string, p mm.
 	}
 	may, err := h.mayWrite(ctx, b.agent, anchor, p.UserID)
 	if err != nil {
-		return "", false, err
+		if !h.unreadTooLong(p.ID) {
+			return "", false, err
+		}
+		// a membership that cannot be read for UnreadFor: the neutral notice
+		h.Log.Warn("persondm: the membership could not be read for too long; answered `other`",
+			"agent", b.agent, "post", p.ID, "error", err)
+		return "", false, h.handled(ctx, b, channel, p, reasonOther)
 	}
 	if !may {
 		return "", false, h.handled(ctx, b, channel, p, reasonOther)
@@ -394,19 +439,23 @@ func (h *Handler) mayWrite(ctx context.Context, agent, anchor, account string) (
 	if ok && h.now().Sub(c.at) < CacheFor {
 		return c.v, nil
 	}
+	pair := att.Home + "/" + account
+	if err := h.unreadPair(pair); err != nil {
+		return false, err // asked again after UnreadPause, not at every round
+	}
 	cid, err := h.Homes.ChannelID(ctx, att.Home)
 	if err != nil {
 		h.pauseOn(err)
 		if h.homeGone(err) {
 			return false, nil // no membership
 		}
-		return false, err // a refused token, a 5xx, a timeout, a cancel: tried again
+		return false, h.failedPair(pair, err) // a refused token, a 5xx, a timeout, a cancel: tried again
 	}
 	h.take(ctx)
 	member, err := h.Members.Member(ctx, cid, account)
 	if err != nil {
 		h.pauseOn(err)
-		return false, err // a refused token, a 5xx, a timeout, a cancel: tried again
+		return false, h.failedPair(pair, err) // a refused token, a 5xx, a timeout, a cancel: tried again
 	}
 	h.mu.Lock()
 	h.members = put(h.members, key, cached[bool]{member, h.now()})
@@ -415,9 +464,9 @@ func (h *Handler) mayWrite(ctx context.Context, agent, anchor, account string) (
 }
 
 // homeGone says ChannelID's error means the home has no channel for good: a 404,
-// or a home the bridge does not carry or knows no channel of, those two only once
-// the homes are read to their end. Every other error (a refused token, a 5xx, a
-// timeout, a cancel, the open-channel refusal) is tried again.
+// a home the bridge does not carry or knows no channel of, or a channel more open
+// than the home, those only once the homes are read to their end. Every other
+// error (a refused token, a 5xx, a timeout, a cancel) is tried again.
 func (h *Handler) homeGone(err error) bool {
 	if !h.Homes.CaughtUp() {
 		return false
@@ -426,7 +475,7 @@ func (h *Handler) homeGone(err error) bool {
 	if errors.As(err, &st) {
 		return st.Status == http.StatusNotFound
 	}
-	return errors.Is(err, homes.ErrNoHome) || errors.Is(err, homes.ErrNoChannel)
+	return errors.Is(err, homes.ErrNoHome) || errors.Is(err, homes.ErrNoChannel) || errors.Is(err, homes.ErrOpenChannel)
 }
 
 // transientOnly is err when it is one that passes (a 429, a 5xx, the network),

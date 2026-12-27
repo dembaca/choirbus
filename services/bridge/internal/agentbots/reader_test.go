@@ -1,14 +1,19 @@
 package agentbots
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
+	"github.com/dembaca/choirbus/services/bridge/internal/registrar/core"
 )
 
 // RT-6.67 step 1: the person-DM reader's access keeps no bot alive. A reader that
@@ -642,5 +647,104 @@ func TestRT667AReaderWhoseOwnerCannotBeConfirmedEnds(t *testing.T) {
 	}
 	if n := readerTokens(f, id); n != 0 {
 		t.Fatalf("its token stays: %d", n)
+	}
+}
+
+// RT-6.67 step 1: a revoke Mattermost answers 404 (the token or the bot is gone)
+// is done: nothing is owed, the mint goes.
+func TestRT667ARevokeOfATokenGoneIsDone(t *testing.T) {
+	f, b, _, _, _ := sweepWorld(t)
+	ctx := context.Background()
+	if _, err := b.Reader(ctx, "agent-a"); err != nil {
+		t.Fatal(err)
+	}
+	f.locked(func() { f.revokeCode = http.StatusNotFound })
+	b.ForgetReader(ctx, "agent-a")
+	if cl, err := b.Reader(ctx, "agent-a"); err != nil || cl == nil {
+		t.Fatalf("no mint after a 404: %v", err)
+	}
+	e := b.entry("agent-a")
+	e.rmu.Lock()
+	defer e.rmu.Unlock()
+	if len(e.owed) != 0 {
+		t.Fatalf("owed %v", e.owed)
+	}
+}
+
+// RT-6.67 step 1: an owed revoke blocks the mint for its own bot id only: a bot
+// made anew under the name gets its reader.
+func TestRT667AnOwedRevokeBlocksOnlyItsOwnBot(t *testing.T) {
+	f, b, _, _, _ := sweepWorld(t)
+	ctx := context.Background()
+	f.locked(func() { f.failTokens = map[string]bool{"old-bot": true} })
+	e := b.entry("agent-a")
+	e.rmu.Lock()
+	e.owed = []core.Agent{{ID: "old-bot", Username: "bb-agent-a"}} // the bot deleted since
+	e.rmu.Unlock()
+	if cl, err := b.Reader(ctx, "agent-a"); err != nil || cl == nil {
+		t.Fatalf("the new bot is blocked by the old one's revoke: %v", err)
+	}
+}
+
+// RT-6.67 step 1: a revoke refused for good (403) keeps blocking the mint and is
+// logged once, not at every try.
+func TestRT667ARefusedRevokeBlocksAndIsLoggedOnce(t *testing.T) {
+	f, b, _, c, _ := sweepWorld(t)
+	var buf bytes.Buffer
+	b.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	ctx := context.Background()
+	if _, err := b.Reader(ctx, "agent-a"); err != nil {
+		t.Fatal(err)
+	}
+	f.locked(func() { f.revokeCode = http.StatusForbidden })
+	b.ForgetReader(ctx, "agent-a")
+	for range 5 {
+		c.add(time.Minute)
+		if cl, _ := b.Reader(ctx, "agent-a"); cl != nil {
+			t.Fatal("a mint while the revoke is refused")
+		}
+	}
+	if n := strings.Count(buf.String(), "was not revoked"); n != 1 {
+		t.Fatalf("logged %d times", n)
+	}
+}
+
+// RT-6.67 step 1: the sweep holds the reader's lock until the bot is disabled: no
+// reader token is issued between the revoke and the disable.
+func TestRT667TheSweepHoldsTheReadersLockToTheDisable(t *testing.T) {
+	f, b, snap, c, _ := sweepWorld(t)
+	e := b.entry("agent-a")
+	free, seen := false, false
+	f.locked(func() {
+		f.onKey = func(k string) {
+			if strings.HasSuffix(k, "/disable") {
+				seen = true
+				if e.rmu.TryLock() {
+					free = true
+					e.rmu.Unlock()
+				}
+			}
+		}
+	})
+	s := &Sweeper{Bots: b, Keep: 24 * time.Hour, Start: t0}
+	c.at(25 * time.Hour)
+	if n := pass(s, snap, c); n != 1 {
+		t.Fatalf("swept %d", n)
+	}
+	if !seen || free {
+		t.Fatalf("disable seen %v, the reader's lock free at it %v", seen, free)
+	}
+}
+
+// RT-6.67 step 1: a presence whose owner has no binding gets no reader, also
+// when the attestation record names a bound owner: no fallback to the record.
+func TestRT667APresenceWithoutABindingNeverFallsBackToTheRecord(t *testing.T) {
+	_, b, snap, c, _ := sweepWorld(t)
+	snap.Observed("agent-a", "bob~y", "", presence.Online, c.now()) // bob.y is bound to nobody
+	att := &presence.Attestations{Now: c.now}
+	att.Observed("agent-a", presence.Attestation{Owner: "alice.x", Exp: c.now().Add(time.Hour)}, 1)
+	b.Aliases = att
+	if cl, err := b.Reader(context.Background(), "agent-a"); err == nil || cl != nil {
+		t.Fatalf("a reader by the record: %v", err)
 	}
 }

@@ -470,13 +470,19 @@ func (m *Adapter) tokens(ctx context.Context, a core.Agent) ([]AccessToken, erro
 
 func (m *Adapter) revoke(ctx context.Context, a core.Agent, all bool, description string) error {
 	tokens, err := m.tokens(ctx, a)
+	if isNotFound(err) {
+		return nil // the bot is gone, and its tokens with it
+	}
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, t := range tokens {
 		if t.IsActive && (all || t.Description == description) {
-			errs = append(errs, m.do(ctx, http.MethodPost, "/api/v4/users/tokens/revoke", map[string]string{"token_id": t.ID}, m.Cfg.Token, nil))
+			err := m.do(ctx, http.MethodPost, "/api/v4/users/tokens/revoke", map[string]string{"token_id": t.ID}, m.Cfg.Token, nil)
+			if !isNotFound(err) { // a token gone already is revoked
+				errs = append(errs, err)
+			}
 		}
 	}
 	return errors.Join(errs...)

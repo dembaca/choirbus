@@ -52,6 +52,9 @@ type fakeMM struct {
 	tokenCalls  int             // token lists and revocations
 	failRevokes int             // the next revocations that answer 500
 	onCall      func()          // run at each request, under mu
+	revokeCode  int             // every revocation's answer, when set
+	onKey       func(string)    // run at each request with its method and path, under mu
+	failTokens  map[string]bool // users whose token list answers 500
 	userReads   map[string]int  // GET users/<id> by id
 }
 
@@ -96,6 +99,9 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 	p := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v4/"), "/")
 	out := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 	key := r.Method + " " + strings.Join(p, "/")
+	if f.onKey != nil {
+		f.onKey(key)
+	}
 	switch {
 	case key == "GET users/me":
 		out(f.users[caller])
@@ -206,6 +212,10 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 		f.bots[p[1]]["owner_id"] = p[3]
 		out(f.bots[p[1]])
 	case (key == "POST users/tokens/revoke" || len(p) == 3 && p[0] == "users" && p[2] == "tokens" && r.Method == "GET") && f.count():
+	case key == "POST users/tokens/revoke" && f.revokeCode != 0:
+		w.WriteHeader(f.revokeCode)
+	case len(p) == 3 && p[0] == "users" && p[2] == "tokens" && r.Method == "GET" && f.failTokens[p[1]]:
+		w.WriteHeader(http.StatusInternalServerError)
 	case key == "POST users/tokens/revoke" && f.failRevokes > 0:
 		f.failRevokes--
 		w.WriteHeader(http.StatusInternalServerError)

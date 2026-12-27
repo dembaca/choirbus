@@ -212,6 +212,9 @@ func (h *Handler) giveUp(ctx context.Context, b *botState, channel string, p mm.
 		return false
 	}
 	h.pauseOn(err)
+	if h.busyAgain(p.ID, err) {
+		return false // a 429: tried again after the pause, so `aged` can still go
+	}
 	// a notice that names a reason goes only to who may write: `aged` only once
 	// writer said yes for this post, else nothing but the log line; the give-up
 	// never waits on the notice
@@ -224,6 +227,21 @@ func (h *Handler) giveUp(ctx context.Context, b *botState, channel string, p mm.
 	h.Log.Warn("persondm: a DM older than 24 h could not be judged; given up", "agent", b.agent,
 		"post", p.ID, "error", err)
 	return true
+}
+
+// busyAgain says whether a 429 on the post is tried again (BusyTries in all).
+func (h *Handler) busyAgain(post string, err error) bool {
+	var st *mm.StatusError
+	if !asStatus(err, &st) || st.Status != http.StatusTooManyRequests {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.busyTries == nil || len(h.busyTries) > MemoryDone {
+		h.busyTries = map[string]int{}
+	}
+	h.busyTries[post]++
+	return h.busyTries[post] < BusyTries
 }
 
 // botUnauthorized says whether Mattermost refused the bot's own token (a 401).

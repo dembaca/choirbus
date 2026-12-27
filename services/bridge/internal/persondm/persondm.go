@@ -57,6 +57,16 @@ const (
 	RetryFresh = time.Minute
 	// NoticeTries is how often a post's notice is tried before the post is left.
 	NoticeTries = 3
+	// UnreadFor is how long a post whose membership read keeps failing waits: then
+	// it gets `other`, so it holds the watermark below the seen keys' hour.
+	UnreadFor = 30 * time.Minute
+	// UnreadPause is how long a failed membership read stands for its home and
+	// account before it is asked again.
+	UnreadPause = time.Minute
+	// BusyTries is how often a 429 on a post past MaxAge is tried before giving up.
+	BusyTries = 3
+	// HomesWaitLog is how long Step waits for the homes before it logs that.
+	HomesWaitLog = time.Minute
 	// ListEvery is how often the enabled bots are listed (step 1).
 	ListEvery = 10 * time.Minute
 	// RefreshBatch is how many agents' bots a turn of Step reads before a poll.
@@ -196,6 +206,11 @@ type Handler struct {
 	queue       []string             // the agents of a list of bots still to read
 	writers     map[string]bool      // posts writer said yes for
 	tries       map[string]int       // failed notices per post
+	unread      map[string]time.Time // posts by their first failed membership read
+	unreadPairs map[string]cached[error]
+	busyTries   map[string]int // a 429 on a post past MaxAge, per post
+	homesWait   time.Time      // since when Step waits for the homes
+	homesLogged bool
 	listed      []string             // the agents with an enabled bot, by the last list
 	listAt      time.Time            // the next list
 	freshAt     map[string]time.Time // when each agent was last fresh at a list
@@ -266,7 +281,7 @@ func (h *Handler) Run(ctx context.Context) {
 // bot most due, or a wait until one is. Nothing is judged before the presences
 // and the attestations are read (RT-6.67 step 3): the posts wait in Mattermost.
 func (h *Handler) Step(ctx context.Context) {
-	if !h.Presence.PresencesRead() || !h.Attest.Read() || (h.Homes != nil && !h.Homes.CaughtUp()) {
+	if !h.Presence.PresencesRead() || !h.Attest.Read() || !h.homesRead() {
 		h.sleep(ctx, time.Second)
 		return
 	}
@@ -499,8 +514,7 @@ func (h *Handler) refreshOne(ctx context.Context, name string, now time.Time) {
 		h.measure(ctx, bot, now)
 		return
 	}
-	h.take(ctx)
-	me, err := bot.Me(ctx)
+	me, err := bot.Me(ctx) // the client's cached id: no request, no slot
 	if err != nil {
 		b.retryAt = now.Add(RefreshEvery)
 		return
@@ -556,4 +570,22 @@ func latest(ts ...time.Time) time.Time {
 		}
 	}
 	return out
+}
+
+// homesRead says the homes were read to their end; a wait longer than
+// HomesWaitLog is logged once.
+func (h *Handler) homesRead() bool {
+	if h.Homes == nil || h.Homes.CaughtUp() {
+		h.homesWait, h.homesLogged = time.Time{}, false
+		return true
+	}
+	now := h.now()
+	if h.homesWait.IsZero() {
+		h.homesWait = now
+	}
+	if !h.homesLogged && now.Sub(h.homesWait) > HomesWaitLog {
+		h.homesLogged = true
+		h.Log.Warn("persondm: the homes are not read yet; no DM is judged", "waited", now.Sub(h.homesWait).String())
+	}
+	return false
 }

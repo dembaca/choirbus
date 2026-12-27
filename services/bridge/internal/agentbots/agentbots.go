@@ -183,6 +183,7 @@ type entry struct {
 	readerAgent   core.Agent   // the bot whose reader token reader holds
 	readerChecked time.Time    // when the reader was minted
 	owed          []core.Agent // bots whose reader token is still to be revoked
+	revokeWarned  bool         // an owed revoke's failure was logged
 	cleaned       bool         // no reader, and its tokens revoked since (revokeStale)
 	checkFailed   bool         // logged that the owner check failed
 	// posted is the time of the agent's latest message (Bot), Unix
