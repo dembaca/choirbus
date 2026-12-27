@@ -28,7 +28,8 @@ asks, its memory, the kept lists: the last post, the HELLO, the task threads it 
 from the bridge's history; so has one in a guest thread the session took part in whose root it does not hold,
 since the kept list does not say whether that root was an ask of its own. One start reads at most ROOTS_MAX
 threads within READ_SEC in all, the newest replies first; past that a reply that names the agent, and any reply
-of the history's, comes as UNMATCHED, any other not at all.
+of the history's, comes as UNMATCHED, any other not at all. Of a backlog that is not whole a reply that does not name
+the agent comes only where its thread is an open ask's: those are read last (`_in_turn`).
 
 Where the history's posts cannot be judged at all (`NatsPort.read_back`), they come as UNJUDGED.
 
@@ -115,7 +116,7 @@ def under(post: Post, root: str) -> Post:
 @dataclass(frozen=True)
 class Entry:
     """One post to judge: its id, its age (s: past MAX_AGE_SEC it does not come), whether it names the agent, whether it comes from a backlog that
-    is not whole (`cut`: a mention alone goes on), and of a reply its thread as the session's own records know it
+    is not whole (`cut`: a mention and a reply on an open ask alone go on), and of a reply its thread as the session's own records know it
     (`local`: None where they do not) with the channel and the Mattermost root to read it by ("" none). `plain`:
     the bridge's history brought it, or it counts as today after a crash (`backlog.TODAY`), so it goes on whatever
     its kind, as a post that names the agent does."""
@@ -195,6 +196,8 @@ def _in_thread(e: Entry, thread: Thread) -> Verdict:
     never trusted, each for its reason (`_WHY`); somebody else's (`_in_others`)."""
     if thread.what == OPEN_ASK:
         return _on_ask(e, thread)
+    if e.cut and not e.goes:
+        return DROP  # of a backlog that is not whole only a reply on an open ask comes without a mention
     if thread.what in _WHY:
         return Verdict(True, _WHY[thread.what])
     return _in_others(e, thread)
@@ -216,10 +219,14 @@ def _in_others(e: Entry, thread: Thread) -> Verdict:
 
 
 def _needs_thread(e: Entry) -> bool:
-    """A reply young enough to be delivered; of a backlog not whole only one that names the agent, or one the
-    session's own records know as an open ask's."""
-    on_ask = e.local is not None and e.local.what == OPEN_ASK
-    return e.reply and e.age <= MAX_AGE_SEC and (e.mention or on_ask or not e.cut)
+    """A reply young enough to be delivered. Of a backlog not whole one that does not name the agent comes only where
+    its thread is an open ask's (`_in_thread`)."""
+    return e.reply and e.age <= MAX_AGE_SEC
+
+
+def _in_turn(e: Entry) -> tuple[bool, float]:
+    """The order of the thread reads: the newest first, but those that come only on an open ask after all others."""
+    return e.cut and not e.goes, e.age
 
 
 async def _thread_of(e: Entry, reads: Reads) -> Thread:
@@ -235,7 +242,7 @@ async def judge(entries: Sequence[Entry], reads: Reads) -> dict[str, Verdict]:
     are counted, and one log line says how many did not come back for it."""
     out: dict[str, Verdict] = {}
     lost = 0
-    for e in sorted(entries, key=lambda e: e.age):
+    for e in sorted(entries, key=_in_turn):
         if not _needs_thread(e):
             out[e.post_id] = _alone(e)
             continue

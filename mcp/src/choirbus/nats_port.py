@@ -4429,9 +4429,17 @@ class NatsPort:
     def _person_entry(self, ev: natsbus.PersonEvent, post: Post,
                       names: tuple[str, str, frozenset[str]]) -> comeback.Entry:
         m = ev.message
-        return self._back_entry(post, ev.where, names, cut=ev.off == backlog.CUT,
-                                nats_root=post_id(ev.where, m.root) if m.root is not None else "",
-                                mm_root=m.mm_root or "", plain=ev.off == backlog.TODAY)
+        entry = self._back_entry(post, ev.where, names, cut=ev.off == backlog.CUT,
+                                 nats_root=post_id(ev.where, m.root) if m.root is not None else "",
+                                 mm_root=m.mm_root or "", plain=ev.off == backlog.TODAY)
+        if entry.cut and not entry.goes and not (m.root is None and self._asks_open(ev.where)):
+            return dataclasses.replace(entry, mm_root="")  # on no open ask for sure: no thread is read for it
+        return entry
+
+    def _asks_open(self, ch: str) -> bool:
+        """Whether the session has an open ask in `ch`; not while its asks cannot be read."""
+        key = identity.key_now(self)
+        return bool(key) and asks.readable(key) and ch in _open_ask_seqs(key, time.time())
 
     async def _on_people_off(self, events: list[natsbus.PersonEvent]) -> None:
         """The bus's posts from while no process ran, all of a channel's verdict before any is handed on
