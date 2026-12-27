@@ -41,6 +41,9 @@ nothing is lost, and updating the hosts removes the warning
 
 The bridge and the host both need 0.133.0 for a person's direct messages to reach an agent.
 
+From 0.133.0 a host no longer sends the old bus line: a central bridge before 0.110.0 writes none into the header, so
+update it first.
+
 **One new NATS right, with a NATS of your own.** The login service and the bridge now each write a small status record
 for the console's Stats page ([RT-6.66](../arc42/06-runtime-view.md#666-the-central-services-status-records)). Give the
 login service's JetStream user the publish right `presence.service.auth.v1`
