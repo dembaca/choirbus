@@ -3869,6 +3869,28 @@ async def _advance_queue(client: ChatPort, key: str, answered: set[str]) -> None
 remind.advance = _advance_queue
 
 
+def _asks_known(uid: str) -> None:
+    """RT-6.11 step 1: no ask goes out while the asks file cannot be read: it could not be noted there, and no answer
+    to it would reach the agent."""
+    try:
+        with asks.one_read(uid):
+            pass
+    except asks.Unread as exc:
+        raise BusRuntimeError(f"{exc}: the ask was not posted, try again later or tell your human") from None
+
+
+@contextlib.asynccontextmanager
+async def _recording(client: ChatPort, ask: str) -> AsyncIterator[None]:
+    """The ask is out and noted in the asks file; where that fails it gets the done mark, so nobody answers it in vain."""
+    try:
+        yield
+    except OSError as exc:
+        with contextlib.suppress(Exception):
+            await client.add_reaction(ask, a2a.done_reaction())
+        raise BusRuntimeError(f"the ask {ask} was posted but could not be noted ({type(exc).__name__}): no answer to it "
+                              "reaches you, it is marked done; ask again") from None
+
+
 async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
                     context: str, recommendation: str, decision: str, where: str,
                     blocking: bool, answers: list[str], root_id: str,
@@ -3921,14 +3943,16 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
     # Always top-level, its thread its own: only a reply there answers it, not
     # a later post in a shared thread; too late after 24 h (RT-6.11).
     pinned = trust.pinned()  # as the ask goes out (#1397)
+    _asks_known(me.id)
     post = await client.post(text, props=shown)
-    asks.add(me.id, post.id, to, post.id, title=head, question=human, blocking=blocking,
-             answers=answers or None, kind=kind, at=post.create_at / 1000 if post.create_at else 0,
-             # RT-6.43 step 5: the card as posted, for the record on NATS (the console server
-             # shows it only to the asked human and those the asking agent trusts)
-             card={"context": context, "recommendation": recommendation, "decision": decision,
-                   "where": where},
-             typed=_typed_dict(typed), pinned=pinned, unsigned=waiver.kept(waived, post.id))
+    async with _recording(client, post.id):
+        asks.add(me.id, post.id, to, post.id, title=head, question=human, blocking=blocking,
+                 answers=answers or None, kind=kind, at=post.create_at / 1000 if post.create_at else 0,
+                 # RT-6.43 step 5: the card as posted, for the record on NATS (the console server
+                 # shows it only to the asked human and those the asking agent trusts)
+                 card={"context": context, "recommendation": recommendation, "decision": decision,
+                       "where": where},
+                 typed=_typed_dict(typed), pinned=pinned, unsigned=waiver.kept(waived, post.id))
     waiver.show_soon(client, waived)
     # RT-6.9: coord marks a question to the 👑 (RT-6.25), else it reached a human.
     # forwarded: the server's ask for a question the 👑 left open, which counts already.
@@ -4164,6 +4188,8 @@ def _ask_args_bad(root_id: str, texts: dict[str, Any]) -> str:
 
 async def _withdraw_queued(post_id: str) -> str:
     me = await identity.self_me(_get_client())
+    if not asks.readable(me.id):
+        return _refused("resolve_ask", ASKS_UNREAD)
     return _out("resolve_ask", {"ask": post_id, "queued": True,
                                 "was_open": asks.claim(me.id, post_id) is not None})
 
@@ -4194,12 +4220,17 @@ def _held_ask(uid: str, post_id: str) -> bool:
         return True
 
 
+ASKS_UNREAD = "your asks file cannot be read now, so nothing was closed: try again later, or tell your human"
+
+
 def _not_resolvable(uid: str, post_id: str) -> str:
-    """Why `resolve_ask` closes nothing ("" when it may): the server's own ask for a held foreign request, which
-    only the person's answer closes (RT-6.63 step 6); or (#651) an ask from before this home went over NATS, not
-    open in this session's own asks (another agent's, or its own long closed or expired), whose Mattermost post is
-    in no channel this session marks over NATS: the bridge would drop the ✅ silently, so say so, rather than an
-    answer that looks done (RT-6.11, RT-6.19)."""
+    """Why `resolve_ask` closes nothing ("" when it may): an asks file that cannot be read; the server's own ask
+    for a held foreign request, which only the person's answer closes (RT-6.63 step 6); or (#651) an ask from
+    before this home went over NATS, not open in this session's own asks (another agent's, or its own long
+    closed or expired), whose Mattermost post is in no channel this session marks over NATS: the bridge would
+    drop the ✅ silently, so say so, rather than an answer that looks done (RT-6.11, RT-6.19)."""
+    if not asks.readable(uid):
+        return ASKS_UNREAD
     if asks.is_foreign(uid, post_id) or _held_ask(uid, post_id):
         return "that is the server's ask for a held foreign request: only your human's answer closes it (RT-6.63)"
     if not asks.is_open(uid, post_id) and lease.nats_visibility() and not NATS_POST.fullmatch(post_id):
@@ -4691,9 +4722,18 @@ def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any], *, 
     are exactly go / no-go is its no-go: a refusal, no signature (ADR-021 point 4). It is judged by
     the stored answers, not the class: an ask made before a host pinned, or by an older host, may
     carry free alternatives."""
-    thread = kind != "reaction"
     if item.get("signed") is True:  # RT-6.56: signed, and checked at this host
         return False
+    try:
+        with asks.one_read(uid):
+            return _wants_signature(uid, root, kind, item, card=card)
+    except asks.Unread:  # nobody knows whether it needs one
+        return True
+
+
+def _wants_signature(uid: str, root: str, kind: str, item: dict[str, Any], *, card: bool) -> bool:
+    """`_unsigned_approval` of an unsigned answer, by one read of the asks file."""
+    thread = kind != "reaction"
     if not asks.wants_signature(uid, root, thread=thread):  # no pin, neither now nor when the ask went out
         return False
     if kind == "reaction" and (not (item.get("answer") or item.get("choice"))
@@ -4803,6 +4843,53 @@ def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any
         item["unsigned_hint"] = verdict.hint or UNSIGNED_HINT
         if verdict.sign and not card:
             askhint.BOOK.add(root, str(item.get("emoji") or ""))  # #1265: a note for people, never a go
+
+
+# RT-6.11: what an answer means that the asks file could not judge or keep.
+ASKS_UNREAD_HINT = ("the file that keeps your open asks could not be read or written as this was handed to you, so "
+                    "nobody can say whether it counts: a yes or a choice approves nothing, ask again; a no or an "
+                    "answer taken back holds all the same")
+
+
+def _mark_unread(item: dict[str, Any]) -> None:
+    """The asks file could not be read or written: the answer approves nothing, and it says why."""
+    item["not_approver"], item["asks_unread_hint"] = True, ASKS_UNREAD_HINT
+    if item.get("withdrawn"):
+        item["withdrawn_hint"] = WITHDRAWN_HINT
+
+
+def _mark_late(uid: str, root: str, e: Any, item: dict[str, Any]) -> None:
+    """RT-6.11: `expired` for an answer that comes too late or to an ask that lapsed (_too_late); while the asks file
+    cannot be read nobody knows either (_mark_unread)."""
+    try:
+        with asks.one_read(uid):
+            late = _too_late(uid, root, e)
+    except asks.Unread:
+        _mark_unread(item)
+        return
+    if late:
+        item["expired"] = True
+
+
+async def _note_judged(uid: str, e: Any, item: dict[str, Any], trusted: Mapping[str, str]) -> None:
+    """What the judged answer changes in the asks file: whether it counted, what it took back, and that the ask is
+    answered. Where the file does not take it, the answer counts for nothing (_mark_unread)."""
+    root, cls = e.post.root_id, gate.TRUSTED if item["from_trusted_human"] else ""
+    try:
+        _note_counted(uid, e, item, cls)
+        if item.get("withdrawn"):
+            await _note_withdrawn(uid, e, item, trusted)
+        # RT-6.9: the first answer by a trusted human ends the ask's wait. A
+        # remark emoji answers nothing; the file remembers, so a second
+        # reaction or a restarted server counts nothing again.
+        if _may_approve(uid, root, cls, item) and (e.kind != "reaction" or item.get("answer") or item.get("choice")):
+            # RT-6.42 step 9: a not_approver answer leaves the ask waiting (reminded, queue held); so does the
+            # notice of a signed approval that ran out (RT-6.56 step 5a).
+            _note_answer(uid, root, e.post.create_at, thread=e.kind != "reaction", questions=asks.questions(uid),
+                         chosen="" if item.get("expired") else str(item.get("chosen") or ""))
+    except OSError as exc:
+        log.warning("an answer to an ask is not kept (%s): it counts for nothing", type(exc).__name__)
+        _mark_unread(item)
 
 
 def _too_late(uid: str, root: str, e: Any) -> bool:
@@ -5291,21 +5378,10 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         if uid and root and cls in gate.AGENTS and root in questions:
             item["advice"] = root
             stats.record("advice", id=root)  # RT-6.9: the 👑 settled it (first one counts)
-        if uid and root and cls == gate.TRUSTED and _too_late(uid, root, e):
-            item["expired"] = True
+        if uid and root and cls == gate.TRUSTED:
+            _mark_late(uid, root, e, item)
         await _judge_unsigned(uid, root, cls, e, item)
-        _note_counted(uid, e, item, cls)
-        if item.get("withdrawn"):
-            await _note_withdrawn(uid, e, item, trusted)
-        # RT-6.9: the first answer by a trusted human ends the ask's wait. A
-        # remark emoji answers nothing; the file remembers, so a second
-        # reaction or a restarted server counts nothing again.
-        if _may_approve(uid, root, cls, item) and (
-                e.kind != "reaction" or item.get("answer") or item.get("choice")):
-            # RT-6.42 step 9: a not_approver answer leaves the ask waiting (reminded, queue held); so does the
-            # notice of a signed approval that ran out (RT-6.56 step 5a).
-            _note_answer(uid, root, e.post.create_at, thread=e.kind != "reaction", questions=questions,
-                         chosen="" if item.get("expired") else str(item.get("chosen") or ""))
+        await _note_judged(uid, e, item, trusted)
         if raw:
             item |= {"post": e.post.json(), "channel": e.channel.json() if e.channel else None}
         else:

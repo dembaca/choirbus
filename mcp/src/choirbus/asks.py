@@ -79,18 +79,25 @@ from __future__ import annotations
 import base64
 import contextlib
 import fcntl
+import functools
 import json
+import logging
 import os
+import threading
 import time
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable, Iterator
 import dataclasses
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, ParamSpec, TypeVar
 
 from . import a2a, session_file, trust
 from .model import MAX_CHOICES, Answer
+
+log = logging.getLogger(__name__)
+P = ParamSpec("P")
+T = TypeVar("T")
 
 MAX_AGE_SEC = 7 * 86400
 # A yes approves only this long after the ask (RT-6.11): a day later the
@@ -117,6 +124,8 @@ LAPSED_HINT = ("no earlier answer to this ask holds for sure any more, and no la
 # say it, and what every write of this process puts back; and those the agent was told of.
 _lapsing: dict[tuple[Path, str], float] = {}
 _lapse_told: set[tuple[Path, str]] = set()
+# The queued asks taken out and given back (`unclaim`) that the file does not hold yet, by asks file.
+_returned: dict[Path, list[dict[str, Any]]] = {}
 # Asks that wait behind an open ask to the same target, per target (RT-6.11).
 QUEUE_MAX = 5
 # Called after every write of the file in this process: the MCP server sets it, so the
@@ -182,6 +191,59 @@ def _path(uid: str) -> Path:
     return session_file.state_dir() / f"asks-{session_file.state_key(uid)}.env"
 
 
+class Unread(OSError):
+    """The asks file cannot be read; `why` the failure's type alone."""
+
+    def __init__(self, why: str) -> None:
+        super().__init__(f"the asks file cannot be read ({why})")
+
+
+# (path, lines) of the one read the running thread works on (`one_read`)
+_reading = threading.local()
+
+
+@contextlib.contextmanager
+def one_read(uid: str) -> Iterator[None]:
+    """What the block reads of the asks file is one read of it, and what `_write` makes of it. Raises Unread where the
+    file cannot be read: it holds nobody knows what, so nothing is judged by it and it is never written. One that is
+    not there holds no ask. No await in the block."""
+    before, path = getattr(_reading, "held", None), _path(uid)
+    if before is not None and before[0] == path:
+        yield
+        return
+    lines: list[str] = []
+    try:
+        with contextlib.suppress(FileNotFoundError):
+            lines = path.read_text().splitlines()
+    except (OSError, UnicodeError) as exc:
+        raise Unread(type(exc).__name__) from None
+    _reading.held = (path, lines)
+    try:
+        yield
+    finally:
+        _reading.held = before
+
+
+def _whole_read(change: Callable[P, T]) -> Callable[P, T]:
+    """A function (`uid` first) that reads the file and then writes it: `one_read`."""
+    @functools.wraps(change)
+    def changed(*a: P.args, **kw: P.kwargs) -> T:
+        with one_read(str(a[0])):
+            return change(*a, **kw)
+    return changed
+
+
+def _text(uid: str) -> list[str]:
+    """The file's lines; none where it cannot be read, but in a block of `one_read`."""
+    held, path = getattr(_reading, "held", None), _path(uid)
+    if held is not None and held[0] == path:
+        return list(held[1])
+    try:
+        return path.read_text().splitlines()
+    except (OSError, UnicodeError):
+        return []
+
+
 def _read(uid: str) -> tuple[dict[str, float], set[str]]:
     asks, seen, _ = _read_all(uid)
     return asks, seen
@@ -192,12 +254,8 @@ def _read_all(uid: str) -> tuple[dict[str, float], set[str], dict[str, str]]:
     asks: dict[str, float] = {}
     whom: dict[str, str] = {}
     seen: set[str] = set()
-    try:
-        lines = _path(uid).read_text().splitlines()
-    except OSError:
-        return asks, seen, whom
     now = time.time()
-    for line in lines:
+    for line in _text(uid):
         key, _, val = line.partition("=")
         if key == "ASK":
             parts = val.split()
@@ -216,11 +274,7 @@ def _read_all(uid: str) -> tuple[dict[str, float], set[str], dict[str, str]]:
 
 
 def _lines(uid: str, key: str) -> list[str]:
-    try:
-        lines = _path(uid).read_text().splitlines()
-    except OSError:
-        return []
-    return [v for k, _, v in (line.partition("=") for line in lines) if k == key and v]
+    return [v for k, _, v in (line.partition("=") for line in _text(uid)) if k == key and v]
 
 
 def _read_answered(uid: str) -> set[str]:
@@ -275,14 +329,13 @@ def lapse(uid: str, post_id: str, now: float) -> bool:
     """The asks open at `now` that are the post `post_id`, or in its thread, lapse (RT-6.11, RT-6.65 step 4): from now
     on in this process, whatever the file says. Whether the file says so too; else the caller tries again."""
     _lapsing[(_path(uid), post_id)] = max(now, _lapsing.get((_path(uid), post_id), 0.0))
-    if not readable(uid):
-        return False
-    asks, seen, whom = _read_all(uid)
-    marks = _lapse_marks(_lapsed_of(uid, asks, seen, whom))
-    if marks <= seen:
-        return True
     try:
-        _write(uid, asks, seen, whom)
+        with one_read(uid):
+            asks, seen, whom = _read_all(uid)
+            marks = _lapse_marks(_lapsed_of(uid, asks, seen, whom))
+            if marks <= seen:
+                return True
+            _write(uid, asks, seen, whom)
     except OSError:
         return False
     return marks <= _read(uid)[1]
@@ -302,7 +355,7 @@ def lapses_untold(uid: str) -> list[tuple[str, bool]]:
 def lapse_told(uid: str, post_id: str) -> None:
     """The agent was told that the ask lapsed: once per ask, also after a restart."""
     _lapse_told.add((_path(uid), post_id))
-    with contextlib.suppress(OSError, UnicodeError):  # this process knows it all the same
+    with contextlib.suppress(OSError), one_read(uid):  # this process knows it all the same
         asks, seen = _read(uid)
         if post_id in asks:
             _write(uid, asks, seen | {f"{post_id}:{LAPSE_TOLD}"})
@@ -510,6 +563,7 @@ def questions(uid: str) -> dict[str, str]:
     return out
 
 
+@_whole_read
 def _write(uid: str, asks: dict[str, float], seen: set[str],
            whom: dict[str, str] | None = None, done: set[str] | None = None,
            title: dict[str, str] | None = None, question: dict[str, str] | None = None,
@@ -519,6 +573,8 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
            pinned: str = "", unsigned: dict[str, str] | None = None,
            last: dict[tuple[str, str], Word] | None = None,
            counted: dict[tuple[str, str], Word] | None = None) -> None:
+    """The file written whole. Raises Unread, and writes nothing, where it cannot be read: what is kept of the other
+    asks would be lost."""
     if whom is None:
         whom = _read_all(uid)[2]
     if done is None:
@@ -567,6 +623,8 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
         path.unlink(missing_ok=True)
     else:
         session_file.write_private(path, "\n".join(lines) + "\n")
+    _reading.held = (path, lines)
+    _returned.pop(path, None)  # the queue written holds them (`queued`)
     if on_change is not None:
         try:
             on_change()
@@ -613,6 +671,7 @@ def _card_parts(card: dict[str, str] | None, typed: dict[str, str] | None) -> di
     return parts
 
 
+@_whole_read
 def add(uid: str, post_id: str, human: str = "", root_id: str = "", title: str = "",
         *, question: str = "", blocking: bool = False,
         answers: list[str] | None = None, kind: str = "", at: float = 0,
@@ -687,6 +746,7 @@ def questions_open(uid: str) -> list[tuple[str, float, str, str]]:
     return out
 
 
+@_whole_read
 def question_settled(uid: str, post_id: str) -> None:
     """The 👑 or a trusted human answered: no human is asked for it."""
     asks, seen = _read(uid)
@@ -823,6 +883,7 @@ def _approval(pid: str, ks: dict[str, str], cards: dict[str, str]) -> bool:
     return ks.get(pid) != "question" and typed_of(cards.get(pid, "")).get("class") != "approach"
 
 
+@_whole_read
 def answered(uid: str, post_id: str, at: float = 0, *, thread: bool = False,
              chosen: str = "") -> tuple[str, int] | None:
     """A trusted human's answer at `at` (default now) to an ask_human ask: with
@@ -1019,6 +1080,7 @@ def _word_lines(uid: str, line: str, new: dict[tuple[str, str], Word] | None, as
             for (ask, who), w in sorted(words.items()) if ask in open_ids]
 
 
+@_whole_read
 def handed(uid: str, key: str, ask: str, person: str, word: Word | None, also: str = "") -> None:
     """A reaction reached the agent (RT-6.11 step 3): its SEEN key, and what its word makes
     the person's last one on that open ask (after), in one write. A withdrawal has no key (""): its
@@ -1033,19 +1095,25 @@ def handed(uid: str, key: str, ask: str, person: str, word: Word | None, also: s
 
 
 def resolve(uid: str, post_id: str) -> bool:
-    _whole.pop(post_id, None)
-    asks, seen = _read(uid)
-    if asks.pop(post_id, None) is None:
-        return False
-    _write(uid, asks, seen)
-    return True
+    """Closes that open ask; whether it did. One in a file that cannot be read stays as it is."""
+    try:
+        with one_read(uid):
+            asks, seen = _read(uid)
+            if asks.pop(post_id, None) is not None:
+                _write(uid, asks, seen)
+                _whole.pop(post_id, None)
+                return True
+            _whole.pop(post_id, None)
+    except Unread:
+        log.warning("an ask is not closed: the asks file cannot be read")
+    return False
 
 
 def queued(uid: str, target: str = "") -> list[dict[str, Any]]:
     """Asks waiting behind an open ask (RT-6.11 step 2), oldest first: the
     fields of ask_human and `target`, whom it goes to; of that target only,
     when given. A line that does not read, or older than MAX_AGE_SEC, is gone."""
-    out = []
+    out = [e for e in _returned.get(_path(uid), ()) if not target or e["target"] == target.lower()]
     now = time.time()
     for v in _lines(uid, "QUEUED"):
         who, _, blob = v.partition(" ")
@@ -1078,6 +1146,7 @@ def _queue_lock(uid: str) -> Any:
             os.close(fd)
 
 
+@_whole_read
 def enqueue(uid: str, target: str, fields: dict[str, Any]) -> tuple[int, str]:
     """Queue an ask to `target` behind its open one: its place in that queue
     and its id (`q-…`, what resolve_ask takes to withdraw it). The caller
@@ -1090,6 +1159,7 @@ def enqueue(uid: str, target: str, fields: dict[str, Any]) -> tuple[int, str]:
     return len([e for e in everything if e["target"] == entry["target"]]), entry["id"]
 
 
+@_whole_read
 def claim(uid: str, qid: str) -> dict[str, Any] | None:
     """Take the entry `qid` out of the queue (it is posted, or withdrawn): the
     entry, or None when it is gone, so only one caller gets it."""
@@ -1104,10 +1174,11 @@ def claim(uid: str, qid: str) -> dict[str, Any] | None:
 
 
 def unclaim(uid: str, entry: dict[str, Any]) -> None:
-    """Put a claimed entry back in front: it was not posted."""
-    with _queue_lock(uid):
-        asks, seen = _read(uid)
-        _write(uid, asks, seen, queue=[entry, *queued(uid)])
+    """Put a claimed entry back in front: it was not posted. While the file does not take it, this process keeps it, and
+    its next write puts it there."""
+    _returned.setdefault(_path(uid), []).insert(0, entry)
+    with contextlib.suppress(OSError), _queue_lock(uid), one_read(uid):
+        _write(uid, *_read(uid))
 
 
 def queued_targets(uid: str) -> list[str]:

@@ -1135,12 +1135,19 @@ class WebSocketInbox:
     def _handed_reaction(self, event: ClassifiedEvent) -> None:
         """A reaction reached the agent (RT-6.11 step 3): its key is SEEN and its word is the
         person's last one on that ask (asks.handed). The notice of a signed approval that ran out
-        (RT-6.56 step 5a, `expired`) is no word of theirs: its key alone, so it comes once."""
+        (RT-6.56 step 5a, `expired`) is no word of theirs: its key alone, so it comes once. Where the asks file does not
+        take the word of an answer or a withdrawal, it still says what was before it: the ask lapses."""
         post, raw = event.post, event.raw or {}
         key = "" if raw.get("withdrawn") else post.id
         also = (asks.read_key(post.root_id, post.user_id, str(raw.get("emoji") or ""), post.create_at)
                 if raw.get("expired") is True else "")
-        asks.handed(self._bot_user_id, key, post.root_id, post.user_id, _event_word(event), also)
+        word = _event_word(event)
+        try:
+            asks.handed(self._bot_user_id, key, post.root_id, post.user_id, word, also)
+        except OSError as exc:
+            log.warning("what a person said to an ask is not kept (%s)", type(exc).__name__)
+            if word is not None:
+                self._lapse(post.root_id, event.mark)
 
     async def _gate_reaction(self, event: ClassifiedEvent) -> None:
         """RT-6.16 step 7: with trusted humans configured, a reaction by anyone
