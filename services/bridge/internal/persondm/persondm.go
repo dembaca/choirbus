@@ -411,13 +411,32 @@ func (h *Handler) refreshOne(ctx context.Context, name string, now time.Time) {
 
 // take waits for the request bound's next slot (5 a second over all bots) and for a
 // 429's pause.
-func (h *Handler) take(ctx context.Context) {
+func (h *Handler) take(ctx context.Context) { _ = h.wait(ctx) }
+
+// boundKey marks a context of a request worker (an agent's reply, RT-6.67 step 11)
+// with the latest time its Mattermost requests may wait for.
+type boundKey struct{}
+
+// wait is take that may refuse: under a request worker's bound (withBound) it never
+// waits through a 429's pause nor for a slot past the bound, and answers errRetry;
+// the reader's own rounds wait for every slot and always get nil.
+func (h *Handler) wait(ctx context.Context) error {
 	h.slot.Lock()
 	now := h.now()
 	at := latest(now, h.nextSlot, h.pausedTill)
+	if bound, ok := ctx.Value(boundKey{}).(time.Time); ok && (h.pausedTill.After(now) || at.After(bound)) {
+		h.slot.Unlock()
+		return errRetry
+	}
 	h.nextSlot = at.Add(time.Second / PerSecond)
 	h.slot.Unlock()
 	h.sleep(ctx, at.Sub(now))
+	return nil
+}
+
+// withBound marks ctx as a request worker's, its waits bounded by d from now.
+func (h *Handler) withBound(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, boundKey{}, h.now().Add(d))
 }
 
 // pauseOn pauses every poll after a 429 for what Mattermost named.

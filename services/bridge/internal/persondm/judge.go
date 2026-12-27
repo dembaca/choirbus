@@ -296,7 +296,9 @@ func (h *Handler) anchor(ctx context.Context, account string) (string, error) {
 	if ok && h.now().Sub(c.at) < CacheFor {
 		return c.v, nil
 	}
-	h.take(ctx)
+	if err := h.wait(ctx); err != nil { // a reply's bound (RT-6.67 step 11)
+		return "", err
+	}
 	a, err := h.Prover.AnchorOf(ctx, account, false)
 	if err != nil {
 		return "", err
@@ -340,7 +342,9 @@ func (h *Handler) mayWrite(ctx context.Context, agent, anchor, account string) (
 	if err != nil {
 		return false, transientOnly(err)
 	}
-	h.take(ctx)
+	if err := h.wait(ctx); err != nil { // a reply's bound (RT-6.67 step 11)
+		return false, err
+	}
 	member, err := h.Members.Member(ctx, cid, account)
 	if err != nil {
 		h.pauseOn(err)

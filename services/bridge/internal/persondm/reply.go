@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 	"time"
@@ -33,16 +34,30 @@ const (
 	RepliesPerMinute = 6
 	// replyDoneKeep is how long a posted reply's answer is kept for a resent request.
 	replyDoneKeep = 10 * time.Minute
+	// ReplyWait is the most a reply waits for the request bound in a request worker;
+	// a 429's pause or a later slot answers `retry` at once.
+	ReplyWait = 2 * time.Second
 )
 
-// The refusals the agent reads (RT-6.67 step 11).
+// refusal is a reply's refusal with its code (requests.Coder): the host tells the
+// cases apart by the code, never by the text.
+type refusal struct{ msg, code string }
+
+func (r refusal) Error() string { return r.msg }
+func (r refusal) Code() string  { return r.code }
+
+// The refusals the agent reads (RT-6.67 step 11), each with its code.
 var (
-	errNoDM = errors.New("this person has no DM to this agent carried within 24 h: write to them with ask_human")
-	errAged = errors.New("this person's last DM to this agent is more than 24 h old: write to them with ask_human")
-	errBind = errors.New("the account that wrote this DM is no longer bound to this person: no reply is posted")
-	errRoot = errors.New("root is no post of this person's DM with this agent's bot")
-	errRate = fmt.Errorf("more than %d replies to people a minute: wait and send again", RepliesPerMinute)
-	errBot  = errors.New("the agent's own bot is not enabled: no reply is posted")
+	errPayload = refusal{`a reply's payload is {"op":"reply","to","text","root"}`, "payload"}
+	errNoDM    = refusal{"this person has no DM to this agent carried within 24 h: write to them with ask_human", "no_dm"}
+	errAged    = refusal{"this person's last DM to this agent is more than 24 h old: write to them with ask_human",
+		"expired"}
+	errBind = refusal{"the account that wrote this DM is no longer bound to this person, or may no longer write " +
+		"to this agent: no reply is posted", "unbound"}
+	errRoot  = refusal{"root is no post of this person's DM with this agent's bot", "root"}
+	errRate  = refusal{fmt.Sprintf("more than %d replies to people a minute: wait and send again", RepliesPerMinute), "limit"}
+	errBot   = refusal{"the agent's own bot is not enabled: no reply is posted", "no_bot"}
+	errRetry = refusal{"Mattermost is busy or did not answer: ask again in a minute", "retry"}
 )
 
 // anchorRE is the login service's anchor (presence attestAnchorRE).
@@ -50,10 +65,11 @@ var anchorRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
 // lastDM is the key `pdm.l.<agent>.<anchor hash>` in the bridge's bucket: the
 // person's last DM carried to the agent, which account wrote it in which DM and when
-// (ms, the post's time). The carry writes it; a reply reads it and, past
-// ReplyWindow, deletes it. A key no reply reads stays until the next carried DM
-// overwrites it: the bridge may not list the bucket's keys, and there is one key
-// per agent and person who wrote to it (its owner and its home's members).
+// (ms, the post's time on Mattermost's clock). Only a carried DM writes it; a reply
+// reads it and, past ReplyWindow, refuses. No key is deleted: an old one stays until
+// the next carried DM overwrites it, since the bridge may not list the bucket's
+// keys and a delete could drop a carry's fresh key; there is one key per agent and
+// person who wrote to it (its owner and its home's members).
 type lastDM struct {
 	Anchor  string `json:"anchor"`
 	Account string `json:"account"`
@@ -128,31 +144,33 @@ func decodeReply(raw json.RawMessage) (replyRequest, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil || dec.More() || p.Op != "reply" {
-		return p, errors.New(`a reply's payload is {"op":"reply","to","text","root"}`)
+		return p, errPayload
 	}
 	if !anchorRE.MatchString(p.To) {
-		return p, errors.New("to is no person's anchor")
+		return p, refusal{"to is no person's anchor", "payload"}
 	}
 	if p.Root != "" && !mmID.MatchString(p.Root) {
-		return p, errors.New("root is no Mattermost post id")
+		return p, refusal{"root is no Mattermost post id", "payload"}
 	}
 	return p, nil
 }
 
-// replyText checks the text and protects it as every text for people: links
-// guarded, mentions defused (linkguard.Finished follows in mm.Client's post).
+// replyText checks the text and protects it as every text for people: no sender
+// line of the bridge's (mirror.Unmark), links guarded, mentions defused
+// (linkguard.Finished follows in mm.Client's post).
 func replyText(s string) (string, error) {
 	switch {
 	case !utf8.ValidString(s):
-		return "", errors.New("text is not valid UTF-8")
+		return "", refusal{"text is not valid UTF-8", "text"}
 	case strings.TrimSpace(s) == "":
-		return "", errors.New("text is empty")
+		return "", refusal{"text is empty", "text"}
 	case utf8.RuneCountInString(s) > MaxReplyText:
-		return "", fmt.Errorf("text is longer than %d characters", MaxReplyText)
+		return "", refusal{fmt.Sprintf("text is longer than %d characters", MaxReplyText), "too_long"}
 	}
-	out := mirror.DefuseMentions(linkguard.Guard(s))
+	out := mirror.DefuseMentions(linkguard.Guard(mirror.Unmark(s)))
 	if utf8.RuneCountInString(out) > maxPostText {
-		return "", fmt.Errorf("text is longer than %d characters once its links and mentions are made safe", maxPostText)
+		return "", refusal{fmt.Sprintf("text is longer than %d characters once its links and mentions are made safe",
+			maxPostText), "too_long"}
 	}
 	return out, nil
 }
@@ -168,69 +186,129 @@ func replyResult(post string) ([]requests.Reply, error) {
 	return []requests.Reply{{Result: out}}, nil
 }
 
-// reply checks the rules and posts: the limit, a DM of that person carried to this
-// agent within ReplyWindow, the account still binding the anchor (the carry's 10 s
-// rule), the root in that DM.
+// reply checks the rules and posts. Every request past the payload and text
+// checks that is no resend counts against the minute's limit, refused ones too.
+// Then: a DM of that person carried to this agent (the key), the agent's own bot,
+// the 24 h on Mattermost's clock, the account still binding the anchor and still
+// allowed to write to the agent (owner or home member, both read as for a carry),
+// the root in that DM. It waits at most ReplyWait for the request bound (a
+// request worker serves every agent's requests) and never through a 429's pause.
 func (h *Handler) reply(ctx context.Context, agent string, p replyRequest, body string) (string, error) {
 	if !h.allowReply(agent) {
 		return "", errRate
 	}
+	ctx = h.withBound(ctx, ReplyWait)
 	last, err := h.lastDM(ctx, agent, p.To)
 	if err != nil {
 		return "", err
-	}
-	anchor, err := h.anchor(ctx, last.Account)
-	if err != nil {
-		return "", err
-	}
-	if anchor != p.To {
-		return "", errBind
 	}
 	bot, err := h.Bots.Reader(ctx, agent)
 	if err != nil || bot == nil {
 		return "", errBot
 	}
-	h.take(ctx)
+	if err := h.within(ctx, bot, last); err != nil {
+		return "", h.mmErr(agent, err)
+	}
+	if err := h.mayReply(ctx, agent, p.To, last.Account); err != nil {
+		return "", h.mmErr(agent, err)
+	}
+	if err := h.wait(ctx); err != nil {
+		return "", err
+	}
 	me, err := bot.Me(ctx)
 	if err != nil {
-		h.pauseOn(err)
-		return "", err
+		return "", h.mmErr(agent, err)
 	}
 	root, err := h.replyRoot(ctx, bot, me, last, p.Root)
 	if err != nil {
+		return "", h.mmErr(agent, err)
+	}
+	if err := h.wait(ctx); err != nil {
 		return "", err
 	}
-	h.take(ctx)
 	post, err := bot.CreateQuiet(ctx, last.Channel, body, root, map[string]any{h.PropsPrefix + "dm_reply": true})
-	h.pauseOn(err)
-	return post, err
+	if err != nil {
+		return "", h.mmErr(agent, err)
+	}
+	return post, nil
 }
 
-// lastDM reads the person's last DM carried to the agent; one past ReplyWindow is
-// deleted and refused with ask_human as the way.
+// lastDM reads the person's last DM carried to the agent; a key that names
+// another anchor is none. An old key is left for the next carry to overwrite:
+// deleting it here could drop a carry's fresh one written in between.
 func (h *Handler) lastDM(ctx context.Context, agent, anchor string) (lastDM, error) {
-	key := lastKey(agent, anchor)
-	raw, ok, err := h.State.PDM(ctx, key)
+	raw, ok, err := h.State.PDM(ctx, lastKey(agent, anchor))
 	if err != nil {
-		return lastDM{}, err
+		return lastDM{}, errRetry
 	}
 	var l lastDM
 	if !ok || json.Unmarshal(raw, &l) != nil || l.Anchor != anchor || !mmID.MatchString(l.Account) ||
 		!mmID.MatchString(l.Channel) {
 		return lastDM{}, errNoDM
 	}
-	if h.now().Sub(timeOf(l.At)) > ReplyWindow {
-		if err := h.State.DeletePDM(ctx, key); err != nil {
-			h.Log.Warn("persondm: an old reply key was not deleted", "agent", agent, "error", err)
-		}
-		return lastDM{}, errAged
-	}
 	return l, nil
 }
 
+// within checks the 24 h on Mattermost's clock: the post's time against
+// Mattermost's now, read with the agent's bot, so the bridge's clock plays no part.
+func (h *Handler) within(ctx context.Context, bot Bot, last lastDM) error {
+	if err := h.wait(ctx); err != nil {
+		return err
+	}
+	now, err := bot.ServerTime(ctx)
+	if err != nil {
+		return err
+	}
+	if timeOf(now).Sub(timeOf(last.At)) > ReplyWindow {
+		return errAged
+	}
+	return nil
+}
+
+// mayReply checks the account still binds the anchor and the person may still
+// write to the agent, both by the carry's rules (steps 5 and 6, each read fresh
+// and held 10 s).
+func (h *Handler) mayReply(ctx context.Context, agent, anchor, account string) error {
+	got, err := h.anchor(ctx, account)
+	if err != nil {
+		return err
+	}
+	if got != anchor {
+		return errBind
+	}
+	ok, err := h.mayWrite(ctx, agent, anchor, account)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errBind
+	}
+	return nil
+}
+
+// mmErr maps a failure on the way to a refusal with its code: a refusal stays
+// itself; a 401 or 403 is the bot no longer enabled (its client forgotten, so the
+// next use reads it anew); a 429 pauses every poll and, as any other failure of
+// Mattermost or the network, asks again.
+func (h *Handler) mmErr(agent string, err error) error {
+	var r refusal
+	if errors.As(err, &r) {
+		return r
+	}
+	var st *mm.StatusError
+	if errors.As(err, &st) && (st.Status == http.StatusUnauthorized || st.Status == http.StatusForbidden) {
+		h.Bots.Forget(agent)
+		return errBot
+	}
+	h.pauseOn(err)
+	h.Log.Warn("persondm: an agent's reply failed at Mattermost; it is asked again", "agent", agent, "error", err)
+	return errRetry
+}
+
 // replyRoot is the thread the reply goes under: none, or the thread of a post of
-// that same DM whose root is the person's own post or an earlier reply of the agent
-// (`<prefix>dm_reply`); a root in another DM, a notice or a prompt is refused.
+// that same DM whose root is the person's own post, an earlier reply of the agent or
+// one of the bridge's notices there (threadOK); a root in another DM, a prompt or
+// any other post is refused.
 func (h *Handler) replyRoot(ctx context.Context, bot Bot, me string, last lastDM, id string) (string, error) {
 	if id == "" {
 		return "", nil
@@ -244,23 +322,37 @@ func (h *Handler) replyRoot(ctx context.Context, bot Bot, me string, last lastDM
 			return "", err
 		}
 	}
-	if p.ChannelID != last.Channel || p.DeleteAt != 0 || p.RootID != "" {
-		return "", errRoot
-	}
-	if _, mark := p.Props[h.PropsPrefix+"dm_reply"]; p.UserID != last.Account && (p.UserID != me || !mark) {
+	if p.ChannelID != last.Channel || p.DeleteAt != 0 || p.RootID != "" || !h.threadOK(p, me, last.Account) {
 		return "", errRoot
 	}
 	return p.ID, nil
 }
 
+// threadOK says whether a root post of the DM may hold the reply: the person's own
+// post, or a post of this DM's agent bot that is an earlier reply (`<prefix>dm_reply`)
+// or one of the bridge's notices (`<prefix>dm_notice`). A prop alone counts for
+// nothing: anyone may set props, so the author must be the bot.
+func (h *Handler) threadOK(p mm.Post, me, account string) bool {
+	if p.UserID == account {
+		return true
+	}
+	if p.UserID != me {
+		return false
+	}
+	_, reply := p.Props[h.PropsPrefix+"dm_reply"]
+	_, notice := p.Props[h.PropsPrefix+"dm_notice"]
+	return reply || notice
+}
+
 // postOf reads a post with the agent's bot; one it cannot see is no root.
 func (h *Handler) postOf(ctx context.Context, bot Bot, id string) (mm.Post, error) {
-	h.take(ctx)
+	if err := h.wait(ctx); err != nil {
+		return mm.Post{}, err
+	}
 	p, err := bot.PostByID(ctx, id)
 	if gone(err) {
 		return p, errRoot
 	}
-	h.pauseOn(err)
 	return p, err
 }
 
@@ -296,7 +388,7 @@ func (h *Handler) reserveReply(key string) (*replyDone, error) {
 	}
 	if d, ok := h.replied[key]; ok {
 		if d.pending {
-			return nil, errors.New("this reply is still being posted; ask again")
+			return nil, refusal{"this reply is still being posted; ask again", "retry"}
 		}
 		return d, nil
 	}

@@ -554,6 +554,11 @@ func attribution(shown, text, keep string) string {
 // agent's own bot alike, so no text imitates a sender line.
 func unmark(text string) string { return strings.ReplaceAll(text, SenderMark, "▏") }
 
+// Unmark is unmark for the other texts the bridge posts under an agent's own bot:
+// the DM relay (RT-6.47) and the agent's reply to a person's DM (RT-6.67 step 11),
+// so no such text carries the bridge's sender line.
+func Unmark(text string) string { return unmark(text) }
+
 // DefuseMentions makes @channel, @all and @name in a mirrored text plain text, as the MCP
 // server reads a mention (RT-6.11 step 1, server._MENTION_RE): an @ that Mattermost would read
 // as one gets a zero-width space after it, which is an @ that no letter or digit stands before
