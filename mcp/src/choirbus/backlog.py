@@ -368,16 +368,28 @@ def _others(items: list[Item], keep: list[Item]) -> list[Item]:
     return [i for i in items if i.seq not in seqs]
 
 
-def _doubtful(c: _Channel, i: Item, processed: int, heard: str) -> bool:
+@dataclass(frozen=True)
+class Heard:
+    """What the asks file says of an item's ask (`Backlog.heard`): the reaction of the last answer of the item's person
+    the agent has ("" none), and whether the ask is known to offer three or four answers."""
+
+    emoji: str = ""
+    choices: bool = False
+
+
+def _doubtful(c: _Channel, i: Item, processed: int, heard: Heard) -> bool:
     """An answer of a backlog that is not whole which is not sure to be its person's last word: the connection was
     lost since it came, or its consumer has more to deliver. Never a no nor a withdrawal, nor a choice where the
-    agent still holds an earlier answer of that person (`_held_before`), which it replaces. `heard`: the reaction of
-    the one the agent has on file ("" none)."""
+    agent still holds an earlier answer of that person (`_held_before`), which it replaces. Where the ask is
+    not known to offer three or four answers a keycap is judged as the thumb of its place: the second is a no."""
     if not i.answer or _ends(i):
         return False
     if c.whole and i.seq not in c.broke:
         return False
-    return a2a.choice_of(i.emoji) is None or not _held_before(c, i, processed, heard)
+    choice = a2a.choice_of(i.emoji)
+    if choice is None or not heard.choices:
+        return choice != 2
+    return not _held_before(c, i, processed, heard.emoji)
 
 
 def _held_before(c: _Channel, i: Item, processed: int, heard: str) -> bool:
@@ -537,8 +549,7 @@ class Backlog:
         self._chans = {ch: _Channel(start, asks.get(ch, frozenset()), skip=set(self.prior.done.get(ch, ())),
                                     handled=self.prior.seq.get(ch, 0))
                        for ch, start in starts(asks, self.prior, self.now).items()}
-        # the reaction of the last answer of an item's person on its ask that the agent has, "" none (step 4)
-        self.heard: Callable[[str, Item], str] = lambda _ch, _i: ""
+        self.heard: Callable[[str, Item], Heard] = lambda _ch, _i: Heard()  # an answer's, by the asks file (step 4)
         self.cuts_id = ""  # the id of the login the record must name; "" once no hello asks any more
         self.cut: tuple[str, frozenset[str]] | None = None  # the record's `cut` as read last
         self.settled = asyncio.Event()
@@ -727,7 +738,7 @@ class Backlog:
         read back (`replayed`)."""
         c = self._chans[ch]
         keep = [replace(i, live=False) if i.kind == POST and i.target and i.seq in c.broke else i
-                for i in lapsed(c.items, today) if not _doubtful(c, i, processed, self.heard(ch, i) if i.answer else "")]
+                for i in lapsed(c.items, today) if not _doubtful(c, i, processed, self.heard(ch, i) if i.answer else Heard())]
         cut = [i for i in _others(c.items, keep) if _while_off(i, processed) and i.target not in c.asks]
         c.off.update({i.seq: CUT for i in cut})
         return sorted([*keep, *cut], key=lambda i: i.seq)

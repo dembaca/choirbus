@@ -599,7 +599,7 @@ def _open_ask_seqs(uid: str, now: float) -> dict[str, list[int]]:
 
 def _backlog_of(key: str, priors: dict[str, backlog.Marks],
                 channels: Iterable[str] | None = None,
-                heard: Callable[[str, backlog.Item], str] | None = None) -> backlog.Backlog | None:
+                heard: Callable[[str, backlog.Item], backlog.Heard] | None = None) -> backlog.Backlog | None:
     """The people's backlog of the session's state key (RT-6.65); None without a key or when it cannot be read.
     `priors` keeps the marks the process's first start found, so a start tried again reads no crash of its own;
     `channels` the ones the settings name: the positions of others are deleted (`Backlog.serves`);
@@ -4391,9 +4391,11 @@ class NatsPort:
                                 nats_root=post_id(ev.where, m.root) if m.root is not None else "",
                                 mm_root=m.mm_root or "", plain=ev.off == backlog.TODAY)
 
-    def _heard(self, ch: str, i: backlog.Item) -> str:
-        """`Backlog.heard` from the session's asks file."""
-        return asks.heard_answer(identity.key_now(self), post_id(ch, i.target), person_id(i.anchor))
+    def _heard(self, ch: str, i: backlog.Item) -> backlog.Heard:
+        """`Backlog.heard` from the session's asks file. The server's ask for a held request has three (RT-6.63)."""
+        me, ask = identity.key_now(self), post_id(ch, i.target)
+        return backlog.Heard(asks.heard_answer(me, ask, person_id(i.anchor)),
+                             len(asks.answers_of(me, ask)) > 2 or asks.is_foreign(me, ask))
 
     async def _on_people_off(self, events: list[natsbus.PersonEvent]) -> None:
         """The bus's posts from while no process ran, all of a channel's verdict before any is handed on

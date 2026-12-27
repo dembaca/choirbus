@@ -99,18 +99,29 @@ async def test_the_choice_goes_on_nowhere_where_the_file_cannot_be_read(after: N
         assert await after.told() == []
 
 
-@pytest.mark.parametrize("emoji", ["one", "+1", "white_check_mark"])
-@pytest.mark.parametrize("before", ["", "-1"], ids=["no answer before", "a no before"])
-async def test_a_first_answer_that_is_not_sure_approves_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-                                                                emoji: str, before: str) -> None:
-    """Nothing the agent has is replaced by it."""
-    now = time.time()
+GO = ["go", "no-go"]
+YES_THEN_NO = ["+1", "-1"]
+
+
+@pytest.mark.parametrize("last", [True, False], ids=["last word", "seen before 0.133.0"])
+@pytest.mark.parametrize(("answers", "before", "emoji", "told"), [
+    *((GO, before, emoji, []) for before in ([], ["-1"], ["+1"], ["two"], YES_THEN_NO)
+      for emoji in ("one", "+1", "white_check_mark")),
+    (GO, ["+1"], "two", ["no-go"]), (GO, [], "two", ["no-go"]), (GO, ["+1"], "-1", ["no-go"]),
+    ([], ["+1"], "one", []), ([], ["two"], "one", []), ([], ["+1"], "two", [None]),
+    (ANSWERS, [], "one", []), (ANSWERS, [], "two", []), (ANSWERS, ["three"], "+1", []),
+    (ANSWERS, ["three"], "two", ["stop"]),
+])
+async def test_what_goes_on_of_an_answer_that_is_not_sure(  # noqa: PLR0913
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, last: bool, answers: list[str], before: list[str],
+        emoji: str, told: list[str | None]) -> None:
+    """On an ask not known to offer three or four answers a keycap is judged as the thumb of its place."""
+    now, person = time.time(), "hu:dembaca"
     w, bus, _ = _wired(monkeypatch, tmp_path / "m.json")
-    asks.add(ME, ASK_ID, "dembaca", ASK_ID, title="Merge?", answers=["go", "no-go"], kind="approval", at=now - 900,
-             typed={"class": "effect", "action": "merge", "object": "PR 1", "scope": ""})
-    if before:
-        asks.handed(ME, asks.seen_key(ASK_ID, "hu:dembaca", before), ASK_ID, "hu:dembaca",
-                    asks.word_of(before, int(now - 600) * 1000))
+    asks.add(ME, ASK_ID, "dembaca", ASK_ID, title="Merge?", answers=answers, at=now - 900)
+    for n, was in enumerate(before):
+        asks.handed(ME, asks.seen_key(ASK_ID, person, was), ASK_ID, person,
+                    asks.word_of(was, int(now - 600 + n) * 1000) if last else None)
     await w.inbox.close()
     w, bus, b = _off(monkeypatch, tmp_path / "m.json")
     b.offset, b.heard = 0.0, w.port._heard
@@ -120,10 +131,18 @@ async def test_a_first_answer_that_is_not_sure_approves_nothing(monkeypatch: pyt
         n = Next(w, bus, b, now)
         await n.lost()
         await n.comes(61, _reaction_body(SEQ, emoji), pending=1)
-        assert await n.told() == []
-        assert ASK_ID not in asks.chosen_answers(ME) and ASK_ID not in asks._read_answered(ME)
+        assert await n.told() == told
+        assert (ASK_ID in asks.chosen_answers(ME)) is any(told)
     finally:
         await w.inbox.close()
+
+
+def test_the_servers_ask_for_a_held_request_offers_three(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Also where the file does not say so: no answer to it goes on for its place."""
+    w, _, b = _wired(monkeypatch, tmp_path / "m.json", ask=False)
+    asks.add(ME, ASK_ID, "dembaca", ASK_ID, kind="question",
+             typed={"class": "approach", "object": "n1:home:1", "scope": asks.FOREIGN_SCOPE})
+    assert w.port._heard("home", backlog.Item(61, "dembaca", backlog.REACTION, SEQ, "two")) == backlog.Heard("", True)
 
 
 @pytest.mark.parametrize(("said", "heard"), [

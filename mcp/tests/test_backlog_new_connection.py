@@ -23,7 +23,7 @@ from test_natsbus import until
 from test_renewal_drain import _renew
 
 from choirbus import asks, backlog, nats_port, natsbus, server
-from choirbus.backlog import ANSWER, OTHER, POST, REACTION, UNREACTION, Backlog, Item
+from choirbus.backlog import ANSWER, OTHER, POST, REACTION, UNREACTION, Backlog, Heard, Item
 
 ASK, START = 40, 1000.0
 YES, NO, ONE, TWO = "+1", "-1", "one", "two"
@@ -40,6 +40,7 @@ class Bus:
     def __init__(self, path: Path, cut: bool = True) -> None:
         self.b, self.cut = Backlog(path / "m.json", {"home": [ASK]}, now=START), cut
         self.b.offset, self.number = 0.0, 0
+        self.b.heard = lambda _ch, _i: Heard(choices=True)  # a question with three or four answers
 
     def login(self, at: float, first: int = 1) -> None:
         cuts = self.b.next_cuts(at)
@@ -152,7 +153,7 @@ def test_a_choice_lapses_where_the_agent_holds_none_any_more(tmp_path: Path, hea
 ], ids=["a choice", "a yes", "none", "taken back since", "a no since", "another taken back"])
 def test_a_choice_replaces_the_answer_on_file(bus: Bus, heard: str, then: list[Item], goes: bool) -> None:
     """The agent has `heard` from before the start: it comes in no backlog again. A yes is not sure either way."""
-    bus.b.heard = lambda ch, i: heard if (ch, i.anchor, i.target) == ("home", "dembaca", ASK) else ""
+    bus.b.heard = lambda ch, i: Heard(heard if (ch, i.anchor, i.target) == ("home", "dembaca", ASK) else "", True)
     for i in [*then, _item(44, ONE)]:
         bus.comes(i, pending=44 - i.seq)
     bus.login(START + 100, first=3)
@@ -160,7 +161,7 @@ def test_a_choice_replaces_the_answer_on_file(bus: Bus, heard: str, then: list[I
 
 
 def test_a_yes_that_is_not_sure_lapses_whatever_the_agent_has(bus: Bus) -> None:
-    bus.b.heard = lambda _ch, _i: TWO
+    bus.b.heard = lambda _ch, _i: Heard(TWO, True)
     bus.comes(_item(44, YES))
     bus.login(START + 100, first=3)
     assert _seqs(bus.due(LATE)) == []
