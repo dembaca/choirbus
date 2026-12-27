@@ -354,7 +354,8 @@ func text(s string) (string, error) {
 	if strings.TrimSpace(s) == "" {
 		return "", errors.New("text is empty")
 	}
-	out := mirror.DefuseMentions(linkguard.Guard(s)) // RT-6.15 step 4 (#627)
+	// RT-6.15 step 4 (#627); no sender line of the bridge's (mirror.SenderMark)
+	out := mirror.DefuseMentions(linkguard.Guard(mirror.Unmark(s)))
 	if utf8.RuneCountInString(out) > MaxText {
 		return "", fmt.Errorf("text is longer than %d characters", MaxText)
 	}
