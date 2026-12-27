@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 import pytest
+from fakes import older_host_seen
 from test_console_answer import ASK_ID
 from test_nats_port import ME
 
@@ -24,12 +25,12 @@ def test_a_seen_line_is_kept_for_a_nats_ask(monkeypatch: pytest.MonkeyPatch) -> 
     for pid in (ASK_ID, "n1:home:7", "a" * 26):
         asks.add(ME, pid, OWNER, pid, title="t", answers=["go", "no-go"], at=time.time())
     key, chat = _key(), asks.seen_key("a" * 26, "u" * 26, "+1")
-    asks.mark_seen(ME, key)
-    asks.mark_seen(ME, chat)
-    asks.mark_seen(ME, asks.seen_key("n1:home:78", person_id(OWNER), "+1"))  # no open ask: not kept
+    older_host_seen(ME, key)
+    older_host_seen(ME, chat)
+    older_host_seen(ME, asks.seen_key("n1:home:78", person_id(OWNER), "+1"))  # no open ask: not kept
     assert asks.was_seen(ME, key) and asks.was_seen(ME, chat)
+    asks.resolve(ME, "n1:home:7")  # the next write of the file
     assert asks._read(ME)[1] == {key, chat}
-    asks.resolve(ME, "n1:home:7")
     assert asks.was_seen(ME, key)  # n1:home:7 is no prefix of n1:home:77
     asks.resolve(ME, ASK_ID)
     assert not asks.was_seen(ME, key) and asks.was_seen(ME, chat)

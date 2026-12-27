@@ -859,7 +859,7 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
                     shown: Mapping[str, Any] | None = None,
                     dm_lane: bool = False, follows: bool = False, pinned: bool = False,
                     approvals: Mapping[str, Any] | None = None,
-                    foreign_requests: Mapping[str, Any] | None = None) -> bytes:
+                    foreign_requests: Mapping[str, Any] | None = None, person_dm: bool = False) -> bytes:
     """The presence body; `bot` is the agent's Mattermost bot id (RT-6.37) and `name` that
     bot's username, the name people and coordinator("who") know the agent by (the operator
     console shows it, ADR-015); each left out when ''. `card`: the HELLO card's data
@@ -879,7 +879,9 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     (RT-6.52 step 13): what approvallevel.stated says, left out on a host without pins; its
     `asks` go first when the body would pass PRESENCE_BODY_MAX, the rest of it never.
     `foreign_requests` (RT-6.52 step 13, RT-6.63): `{"iat": n}` of the record in force, as
-    foreignrecord.stated says; left out without one.
+    foreignrecord.stated says; left out without one. `person_dm` (RT-6.67 step 9): this host hands a person's
+    direct message to its agent as the event `dm`; the bridge carries one only to an agent whose last presence
+    says so. Left out when False, and an older bridge ignores the key.
     """
     if status not in _STATUSES:
         raise MessageError("unknown status")
@@ -889,7 +891,7 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     if bot_name:
         body["name"] = bot_name
     body.update({key: True for key, on in (("dm", dm), ("dm_lane", dm_lane), ("follows", follows),
-                                           ("pinned", pinned)) if on})
+                                           ("pinned", pinned), ("person_dm", person_dm)) if on})
     if approvals is not None:
         body["approvals"] = dict(approvals)
     if foreign_requests is not None:
@@ -3078,6 +3080,9 @@ class NatsBus:
         self.on_synced: Callable[[], None] | None = None  # the presence replay read again (#1401)
         # A person's direct message to this agent (plan B piece 10, RT-6.13): `where` is DM_SINCE.
         self.on_person_dm: PersonCallback | None = None
+        # RT-6.67 step 9: whoever reads that lane makes a person's direct message the agent's event `dm`; the
+        # presence says so (`person_dm`). The port sets it; a bus without one states nothing.
+        self.person_dm = False
         # A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):
         # `where` is DM_SINCE and the sender is that bot, not a NATS name.
         self.on_relay_dm: RelayCallback | None = None
@@ -3346,6 +3351,8 @@ class NatsBus:
         return out
 
     backlog: Backlog | None = None  # RT-6.65: set by the port before `start`
+    # RT-6.65 step 4: set once the session knows its own asks; None (no server behind the port): nothing to wait for
+    asks_known: asyncio.Event | None = None
     _backlog_task: asyncio.Future[None] | None = None
     _backlog_busy = False  # a tick hands a verdict on: another one waits for it, a delivery is held meanwhile
     _backlog_kick: asyncio.Event | None = None  # a held delivery wakes `_backlog_wait` (RT-6.65 step 4)
@@ -3381,7 +3388,9 @@ class NatsBus:
         and at once for a held delivery (`_backlog_kick`). Only this task hands a verdict on, never the
         subscription's callback, which nats-py cancels at a connection's close (RT-6.65 step 4). An unexpected
         error in a tick ends no hand-over: it is logged by its type only, once until a tick succeeds, and the next
-        tick goes on; a cancellation (`stop`) is no `Exception` and ends the task."""
+        tick goes on; a cancellation (`stop`) is no `Exception` and ends the task. No verdict before the session
+        knows its own asks (`_knows_asks`), not at SETTLE_SEC either."""
+        await self._knows_asks()
         b, kick = self.backlog, self._backlog_kick
         failed: type[Exception] | None = None
         while b is not None and not b.settled.is_set():
@@ -3400,6 +3409,12 @@ class NatsBus:
             else:
                 failed = None
 
+    async def _knows_asks(self) -> None:
+        """Waits until the session has its name and can read its asks (RT-6.65 step 4). Until then nothing a person
+        sent is judged or counts as handed; a `stop` before it leaves the durable position where it is."""
+        if self.asks_known is not None:
+            await self.asks_known.wait()
+
     async def _backlog_tick(self) -> None:
         """Hands on what the evaluation keeps of each channel now due, and moves the cursor past the rest
         (RT-6.65 step 3): only once the record, the attestation and the presences are read."""
@@ -3413,7 +3428,8 @@ class NatsBus:
             ready = self.attestation_known(self.name) and self._presence_read
             if (clock := self.server_clock()) > 0:  # RT-6.65 step 3: live by the server's clock, not the host's
                 b.offset = clock - time.time()
-            left = self._backlog_left = [*(self._backlog_left or ()), *b.due(time.time(), ready)]
+            due = [] if self._stood and not self._connected else b.due(time.time(), ready)  # none between two logins
+            left = self._backlog_left = [*(self._backlog_left or ()), *due]
             while left:
                 await self._backlog_hand(left)
                 left.pop(0)
@@ -3481,6 +3497,11 @@ class NatsBus:
             return False  # does not decode: dropped the way it always was
         b.add(d.channel, item, d.ack.pending)
         return True
+
+    def _backlog_waits(self) -> None:
+        """The connection is gone, a renewal's too: no verdict before the next login (RT-6.65 step 4)."""
+        if self.backlog is not None:
+            self.backlog.lost()
 
     def _backlog_bye(self) -> None:
         if self.backlog is not None:
@@ -3726,6 +3747,7 @@ class NatsBus:
         except BaseException:
             await nc.close()
             self._nc = None
+            self._backlog_waits()
             raise
         self._connected = True
         self.login_refused = False
@@ -4060,6 +4082,7 @@ class NatsBus:
 
     async def _close_old(self) -> None:
         old, self._nc, self._connected, self._given_up = self._nc, None, False, False
+        self._backlog_waits()
         if old is not None:
             try:
                 # Bounded: this runs under _send_lock, so a close that never
@@ -4379,10 +4402,6 @@ class NatsBus:
         body = encode(Message("reaction", ref=ref, emoji=emoji), self._s.props_prefix)
         await self._publish(f"{self._s.bus}.ch.{self._sendable(channel)}.{self.name}", body)
 
-    async def unreact(self, channel: str, ref: int, emoji: str) -> None:
-        body = encode(Message("unreaction", ref=ref, emoji=emoji), self._s.props_prefix)
-        await self._publish(f"{self._s.bus}.ch.{self._sendable(channel)}.{self.name}", body)
-
     async def post_mm(self, channel: str, text: str, mm_root: str,
                       props: dict[str, Prop] | None = None, files: Iterable[str] = ()) -> None:
         """Plan B piece 7 (RT-6.42 step 13): a reply in the thread of the Mattermost post
@@ -4393,10 +4412,9 @@ class NatsBus:
                       self._s.props_prefix)
         await self._publish(f"{self._s.bus}.ch.{self._sendable(channel)}.{self.name}", body)
 
-    async def react_mm(self, channel: str, mm_ref: str, emoji: str, remove: bool = False) -> None:
-        """Plan B piece 7: a reaction, or its removal, on the Mattermost post `mm_ref`."""
-        body = encode(Message("unreaction" if remove else "reaction", emoji=emoji, mm_ref=mm_ref),
-                      self._s.props_prefix)
+    async def react_mm(self, channel: str, mm_ref: str, emoji: str) -> None:
+        """Plan B piece 7: a reaction on the Mattermost post `mm_ref`."""
+        body = encode(Message("reaction", emoji=emoji, mm_ref=mm_ref), self._s.props_prefix)
         await self._publish(f"{self._s.bus}.ch.{self._sendable(channel)}.{self.name}", body)
 
     def _dm_subject(self, recipient: str) -> str:
@@ -4410,10 +4428,9 @@ class NatsBus:
         await self._publish(subject, encode(Message("post", text, root=root, props=props or {}),
                                             self._s.props_prefix))
 
-    async def dm_react(self, recipient: str, ref: int, emoji: str, remove: bool = False) -> None:
+    async def dm_react(self, recipient: str, ref: int, emoji: str) -> None:
         subject = self._dm_subject(recipient)
-        await self._publish(subject, encode(Message("unreaction" if remove else "reaction",
-                                                    ref=ref, emoji=emoji), self._s.props_prefix))
+        await self._publish(subject, encode(Message("reaction", ref=ref, emoji=emoji), self._s.props_prefix))
 
     async def claim(self, channel: str, take: bool = False, to: str = "", since: float = 0.0) -> None:
         """Claim the crown of a channel (again): the claim moves behind every other (RT-6.38).
@@ -4760,7 +4777,8 @@ class NatsBus:
         return encode_presence(status, self._bot, self._bot_name, card, dm=dm, shown=shown,
                                dm_lane=True,  # RT-6.36 step 7: this bus reads its DM lane
                                follows=follows, pinned=pinned, approvals=approvals,
-                               foreign_requests=getattr(self, "_foreign_stated", None) if status != "bye" else None)
+                               foreign_requests=getattr(self, "_foreign_stated", None) if status != "bye" else None,
+                               person_dm=self.person_dm)  # RT-6.67 step 9
 
     def _own_trust_flags(self) -> tuple[bool, bool]:
         """(follows, pinned) for this presence (RT-6.54 step 8); a failing source states neither."""
@@ -5708,6 +5726,7 @@ class NatsBus:
             if self._backlog_kick is not None:  # RT-6.65 step 4: handed on by `_backlog_wait`, never in this
                 self._backlog_kick.set()  # callback, which nats-py cancels at the connection's close
             return
+        await self._knows_asks()  # a live event too; the channel's next ones wait behind it, in order
         await self._hand_person(d, replayed=self._late(ack.time))
 
     async def _hand_person(self, d: _Delivery, *, replayed: bool, off: str = "",

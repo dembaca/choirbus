@@ -18,16 +18,13 @@ at ``…/register/v1/keys`` by hand and compares them out of band. Without a
 pinned key nothing here changes what the bus does.
 
 ``verify`` is strict: whatever is malformed gives no claim and a reason,
-never an exception. ``check_own`` compares the session's own attestation with
-its configuration (the environment stays authoritative for the own session);
-``start`` checks and logs it; it is not written to the bot's account (a bot's
-patch of its own user props is a 403, so no other agent's owner read found it
-there, owners.attested), the HELLO card carries it.
+never an exception. No session holds an attestation of its own: none has a
+Mattermost bot since 0.118.0 (ADR-032), so ``MM_BOT_ATTESTATION`` is read by
+no code since 0.133.0 and the HELLO card carries none (RT-6.24 steps 1-3).
 """
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import binascii
 import functools
@@ -41,16 +38,13 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import Any, TypeVar
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from . import a2a
 from . import config
-
-if TYPE_CHECKING:
-    from .port import ChatPort
 
 log = logging.getLogger(__name__)
 _T = TypeVar("_T")
@@ -86,7 +80,6 @@ RELEASE_KEY = re.compile(r"(ssh-ed25519|sk-ssh-ed25519@openssh\.com)[ \t]+([A-Za
 # compares versions as ints (release._key), and a signed record must not name a
 # number int() refuses instead of giving no notice (RT-6.30).
 _RELEASE_VERSION = re.compile(r"v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})")
-ENV = "MM_BOT_ATTESTATION"
 KEYS_ENV = "CB_RECORD_SIGNERS"
 # #671: the old name, no longer read since 0.114.0 (config.REMOVED_SINCE): set alone it refuses the start.
 OLD_KEYS_ENV = "MM_REGISTRAR_KEYS"
@@ -114,9 +107,6 @@ _ANCHOR = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")  # an owner anchor (natsbus.O
 # them, the bridge signs them from the directory). It only names the setter: a host follows
 # the record only when it is one of its own trusted humans, in either form.
 _SETTER_ID = re.compile(r"[a-z0-9]{26}|hu:[a-z0-9][a-z0-9._-]{0,63}")
-
-# The status words bus_info shows (RT-6.24 step 2).
-VALID, INVALID, UNVERIFIED, NONE = "valid", "invalid", "unverified", "none"
 
 
 @dataclass(frozen=True)
@@ -739,133 +729,3 @@ def verify_release(token: object, keys: Mapping[str, Ed25519PublicKey],
         log.debug("release record not verified: %s", type(exc).__name__)
         return None, "malformed"
 
-
-def _unverified_payload(token: str) -> dict[str, Any] | None:
-    """The payload as it is, unchecked: only to tell whether an attestation
-    that cannot be verified here names this bot at all."""
-    parts = token.split(".") if len(token) <= MAX_LEN else []
-    return _json(parts[1]) if len(parts) == 3 and all(_SEGMENT.fullmatch(p) for p in parts) else None
-
-
-# --- the own session (RT-6.24 steps 1–2) ---------------------------------------
-
-@dataclass(frozen=True)
-class Own:
-    """What this session's own attestation is worth, and what to warn about."""
-
-    status: str  # VALID, INVALID, UNVERIFIED or NONE
-    reason: str = ""
-    claim: Claim | None = None
-    warnings: tuple[str, ...] = ()
-    publish: bool = False  # worth carrying on the HELLO card
-
-    @property
-    def label(self) -> str:
-        """`valid`, `invalid (<reason>)`, `unverified (no pinned key)` or `none`."""
-        return f"{self.status} ({self.reason})" if self.reason else self.status
-
-
-def own_config(environ: Mapping[str, str] | None = None) -> tuple[str, list[str], str]:
-    """What this session sent to the registrar (client._registration_fields):
-    the responsible human, the trusted names and the kind."""
-    env = os.environ if environ is None else environ
-
-    def get(name: str) -> str:
-        return config.env(name, environ=env)
-
-    trusted = [n.strip().lstrip("@") for n in
-               (get("CB_TRUSTED_HUMANS") or get("CB_OWNER")).split(",") if n.strip()]
-    responsible = get("CB_RESPONSIBLE_HUMAN").strip().lstrip("@") or (
-        trusted[0] if trusted else "")
-    kind = "autonomous" if get("CB_AGENT_KIND") == "autonomous" else "session"
-    return responsible, trusted, kind
-
-
-def secret_warning(bot: str, owner: str) -> str:
-    """The own bot's attestation says `via: secret` (RT-6.24 step 2)."""
-    return (f"@{bot} was registered with the shared secret (attestation via secret): its owner "
-            f"{'@' + owner if owner else '(none)'} is only claimed: other agents count it only "
-            f"where Mattermost's native owner agrees, else they treat @{bot} as foreign (a bot "
-            f"registered at a registrar is a legacy setup)")
-
-
-def _compare(bot: str, claim: Claim, environ: Mapping[str, str] | None) -> list[str]:
-    """The own claim against the session's configuration: '' where they agree."""
-    responsible, trusted, kind = own_config(environ)
-    out = []
-    if claim.responsible != responsible.lower():
-        out.append(f"the attestation of @{bot} names {'@' + claim.responsible if claim.responsible else 'no one'} "
-                   f"as responsible, this session {'@' + responsible if responsible else 'no one'}: "
-                   f"other agents judge @{bot} by the attestation (ADR-001); this session keeps "
-                   f"CB_RESPONSIBLE_HUMAN")
-    mine = {n.lower() for n in trusted}
-    extra = sorted(set(claim.trusted) - mine)
-    missing = [n for n in trusted if n.lower() not in claim.trusted]
-    if extra:
-        out.append(f"the attestation of @{bot} trusts {', '.join('@' + n for n in extra)}, "
-                   f"whom this session does not trust")
-    if claim.trusted_cut:
-        out.append(f"the attestation of @{bot} lists only part of its trusted names "
-                   f"(+{claim.trusted_cut} cut): other owners' agents treat @{bot} as foreign")
-    elif missing:
-        out.append(f"the attestation of @{bot} lacks {len(missing)} of {len(trusted)} trusted "
-                   f"names ({', '.join(missing)}), but this session trusts all of them")
-    if claim.kind != kind:
-        out.append(f"the attestation of @{bot} says kind {claim.kind}, this session {kind}")
-    if claim.via == SECRET:
-        out.append(secret_warning(bot, claim.responsible))
-    return out
-
-
-def check_own(token: str, *, bot_id: str, username: str,
-              keys: Mapping[str, Ed25519PublicKey] | None = None,
-              environ: Mapping[str, str] | None = None, now: float | None = None) -> Own:
-    """This session's attestation (MM_BOT_ATTESTATION) against the pinned
-    keys, its own bot and its configuration. The configuration stays
-    authoritative here: a difference is only a warning (issue #83)."""
-    if not token:
-        return Own(NONE)
-    # A setting with entries but no valid key verifies nothing: invalid, not unverified.
-    broken = keys is None and configured()
-    keys = pinned() if keys is None else keys
-    if not keys and not broken:
-        payload = _unverified_payload(token)
-        mine = (payload is not None and payload.get("bot_id") == bot_id
-                and payload.get("username") == username)
-        return Own(UNVERIFIED, "no pinned key", publish=mine)
-    claim, why = verify(token, keys, bot_id=bot_id, username=username, now=now)
-    if claim is None:
-        return Own(INVALID, why, warnings=(
-            f"the attestation of @{username} is invalid ({why}): agents with pinned keys "
-            f"judge @{username} by its profile; check {KEYS_ENV} and the registrar",))
-    return Own(VALID, claim=claim, warnings=tuple(_compare(username, claim, environ)), publish=True)
-
-
-_started: set[tuple[str, str]] = set()
-
-
-async def start(client: ChatPort) -> Own:
-    """At session start (RT-6.24 steps 1–2): check the own attestation and log
-    what differs. It is not written onto the bot's account: Mattermost refuses
-    a bot's patch of its own user props with a 403 (measured 2026-11-05), so
-    the only carrier left is the HELLO card (a2a). Once per bot and
-    attestation; never raises."""
-    token = os.environ.get(ENV, "")
-    if not token or not client.token:
-        return Own(NONE)
-    try:
-        me = await client.get_me()
-        own = check_own(token, bot_id=me.id, username=me.username)
-        key = (me.id, hashlib.sha256(token.encode()).hexdigest())
-        if key in _started:
-            return own
-        for w in own.warnings:
-            log.warning("own attestation: %s", w)
-        log.info("own attestation: %s", own.label)
-        _started.add(key)
-        return own
-    except asyncio.CancelledError:
-        raise
-    except Exception as exc:  # noqa: BLE001 — the bus works without it
-        log.warning("own attestation not checked: %s", exc)
-        return Own(NONE)

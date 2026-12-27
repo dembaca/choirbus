@@ -156,6 +156,9 @@ type Handler struct {
 	rates   map[string][]time.Time
 	recs    map[string]*agentRecord
 	closing map[key]*closing // closed prompts whose text messages are to be overwritten
+	// closed is the prompts closed within ClosedClaims, whose answers written before
+	// the close Claims still takes (RT-6.67 step 7)
+	closed map[key]closedPrompt
 }
 
 type key struct{ agent, id string }
@@ -170,6 +173,7 @@ type prompt struct {
 	owner                                 string // the owner's anchor by the agent's attestation
 	poster                                Poster
 	createAt                              int64 // ms, the prompt post's
+	readTo                                int64 // ms, Mattermost's: the newest post the poll judged in the DM
 	opened, next                          time.Time
 	pending                               bool // reserved, not posted yet
 	seenPosts, seenReactions              map[string]bool
@@ -470,6 +474,7 @@ func (h *Handler) expireLocked() {
 	for k, p := range h.open {
 		if now.Sub(p.opened) >= Lifetime {
 			delete(h.open, k)
+			h.closedLocked(k, p)
 			h.archiveLocked(k, p, stateOnLeaving(p, "expired"), "lapsed")
 		}
 	}
@@ -560,6 +565,13 @@ func (h *Handler) unnoteRefused(pr *prompt, outcome string) {
 	h.mu.Lock()
 	pr.refusedNoted = false
 	h.mu.Unlock()
+}
+
+// AnchorOf is anchorOf for the person-DM reader (RT-6.67 step 6), the one
+// proof of an account for both paths: "" with no error when the account binds
+// nobody, or when the bridge has no admin token to check the proof with.
+func (h *Handler) AnchorOf(ctx context.Context, account string, cached bool) (string, error) {
+	return h.anchorOf(ctx, "@dm", account, cached)
 }
 
 // anchorOf is the anchor the account binds in home now, "" when none: with

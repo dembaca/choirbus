@@ -566,8 +566,8 @@ The session files also carry variables from the first table
 others). Those keys follow the same mapping and the same rule; their readers
 include `cli/choirbus-statusline.sh`, which takes `MM_BOT_USERNAME` and
 `MM_BOT_USER_ID` from the session file. The registrar's keys in them
-(`MM_REG_BOT_NAME`, `MM_AGENT_PREFIX`, `MM_BOT_ATTESTATION`) keep their
-names.
+(`MM_REG_BOT_NAME`, `MM_AGENT_PREFIX`) keep their names; `MM_BOT_ATTESTATION`
+is no longer carried or read since 0.133.0.
 
 #### Shell variables that are not environment
 
@@ -857,7 +857,7 @@ no code today. The column says where each name still appears in the code (checke
 | `MM_REGISTER_URL` | read nowhere; named in `config.py`'s docstring | the registrar's URL; it also served the release record |
 | `MM_REG_BOT_NAME` | `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | the registrar's short name of the bot; names the old session files the sweep still reads |
 | `MM_AGENT_PREFIX` | `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | the username prefix of the registrar's bots, set from its answer (the host half is gone since 0.118.0); the bridge's bots have their own, `BRIDGE_BOT_PREFIX` |
-| `MM_BOT_ATTESTATION` | `attest.py`, `server.py`; `cli/choirbus-lib.sh` | the registrar's signed record of the bot |
+| `MM_BOT_ATTESTATION` | (read nowhere since 0.133.0; `server.py` read it for the HELLO card, `cli/choirbus-lib.sh` carried it from a session file) | the registrar's signed record of the bot |
 
 `MM_REGISTRAR_KEYS`, the pinned keys, used to be here. It pins more than the
 registrar's bots: it checks every signed record the bridge serves (the release

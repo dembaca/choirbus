@@ -87,7 +87,7 @@ func (r *Reader) one(m *nats.Msg) {
 		r.Log.Warn("presence: unreadable", "subject", m.Subject, "error", err)
 		return
 	}
-	r.Into.Observed(name, owner, bot, status, at)
+	r.Into.ObservedInfo(name, Info{Owner: owner, Bot: bot, Status: status, At: at, PersonDM: DecodePersonDM(m.Data)})
 	if r.Shown != nil {
 		shown, err := DecodeShown(m.Data)
 		if err != nil && r.Shown.Warn(name) {
