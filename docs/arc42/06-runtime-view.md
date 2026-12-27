@@ -754,7 +754,7 @@ Every block carries two texts: the instruction for the agent (`reason`) and a on
 | 7 | The bridge refuses the prompt (no single account bound to the anchor, another name on the record, piece 4's proof missing or no admin token for it) or does not answer | `posting failed` with the error's class; the terminal dialog is still open |
 | 7 | An answer from anyone but the person the prompt went to: another trusted human, an account bound to nobody, a stranger | Approves nothing and reaches no agent: `verdict refused`, `not the responsible human` |
 | 7 | The person no longer approves (the session's own attestation no longer names the person as a trusted approver), or the session's own attestation is gone | Approves nothing: `verdict refused`, `not a trusted approver`; the prompt stays open for the terminal or a later answer |
-| 7 | Another post of the person in the DM, or another person's DM to the bot | Not carried: it stays on Mattermost (a person's other DMs to an agent are not part of this piece) |
+| 7 | Another post of the person in the DM, or another person's DM to the bot | No answer: it goes as [a person's DM to an agent (RT-6.67)](#667-a-persons-dm-to-an-agent) |
 | 7 | The bridge restarts while a prompt is open | Its prompts are in memory only: answers to them are no longer carried; the terminal answers, and the session's line under it fails quietly |
 | 7 | The line under the prompt fails | Logged; the verdict was sent all the same |
 | 10 | An unsigned yes on a host that pins keys, or that pinned them when the prompt went out (#1397) | Approves nothing: `verdict refused`, `an unsigned verdict approves nothing on a host that pins keys RT-6.52`; one line per prompt says so, names the terminal (and the console, when the prompt offers a signature) and asks for a no as a new message (a failed line is tried again at a later yes); the prompt stays open for the terminal, a signed yes or that no |
@@ -3740,3 +3740,46 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 | 4 | A login service before 0.133.0 serving a newer console | Its consumer has no filter for the records: both services' tiles say "no report" |
 | 6 | A record the reader cannot take (more than 4 KiB, not a JSON object, another `v` or `service`, a `state` or `every` out of range) | Dropped whole; the last readable record stands until it is three intervals old |
 | 6 | The console's own read of `/v1/services` fails | The tiles and the tab's mark are taken away: an old OK would say nothing about now |
+
+## 6.67 A person's DM to an agent
+
+**Purpose:** **Accepted for 0.133.0 (#1756, the build plan); not built yet: the docs first, then the bridge (steps 1 to 9, 12 and 13), then the host (steps 9 to 11).** A person writes to an agent's bot in Mattermost and the agent gets it as a task, never as an approval, and answers in the same DM. Until it is built such a DM stays on Mattermost (RT-6.13's error handling, step 7).
+
+**Trigger:** A person's new post in the direct channel of a person and an agent's own bot; the agent's `reply_in_thread` on such a post.
+
+**Participants:** Central bridge, MCP server; Mattermost REST API, NATS server (`BUS`), Login service
+
+**Quality goal illustrated:** `#secure` A DM opens no path a mention does not (who may write, account proof, no approval, the foreign gate); `#usable` What a person writes to an agent's bot reaches the agent, and the person always learns when it does not
+
+### Sequence
+
+1. **Noticing** (`internal/persondm`). The bridge reads the DMs of **every enabled agent bot**, the agent away or not, with that bot's own token (`agentbots.Own`); the sweep that disables a bot after `CB_BRIDGE_MM_BOT_KEEP` (24 h) ends its reader. How it notices a new post is **open until the bot's Mattermost status is measured** (ADR-014's amendment of 2026-12-27): a WebSocket per bot notices it at once; the fallback reads each bot's channel list every 30 s and notices it within 30 s. Either way a catch-up at each connect and reconnect, and a sweep every 10 min, read the bot's channels (`GET /api/v4/users/me/channels`) and the posts since the bot's watermark (`pdm.w.<agent>` in `KV_BUS_BRIDGE`) of each DM whose last post is newer.
+2. **One worker per bot.** Live events, catch-up and sweep go through one goroutine in order: seen check, publish, seen key (`pdm.<post>` in `KV_BUS_BRIDGE_SEEN`), so no post is handled by two paths at once. A bridge that dies between publish and seen key carries the post twice; the host drops the repeat by its key.
+3. **Start and age.** No watermark counts as now: a first start carries no old DM and no old prompt answer. A post older than 24 h (as asks and prompts, RT-6.11) is not carried; the person gets the notice `aged` (step 12). After a restart the bridge judges nothing before it has read the presences and the agents' attestations; until then posts wait in the worker and no notice goes out.
+4. **Not carried:** posts of bots (so the agents' DM relay of RT-6.47 stays apart), webhook posts and posts with `override_username`, system posts, deleted posts, edits (as RT-6.42 step 1) and reactions. A DM to the bridge's own bot gets one notice: write to the agent's bot.
+5. **Who may write.** Only those who could mention the agent: its attested owner and the members of its attested home's Mattermost channel, read fresh (`mm.Client.Member`, cached at most 10 s per account). Everyone else gets the same neutral notice (`other`), whether the agent runs or not, and nothing is delivered. The limits for strangers stay those of RT-6.63 steps 5 and 6.
+6. **Proof of account.** The same function as for a prompt's answer (`permission.Handler.anchorOf` with `inbound.ProvenAnchor`, shared), called at the carry, at most once per account per 10 s. An account bound to nobody, a guest, and a bridge without an admin token are refused, never carried as `-`: the notice `other`.
+7. **Prompt answers stay apart.** A post the open prompt in that DM claims (`permission.Handler.Claims`) goes as RT-6.13 step 7, once. A thread reply is carried only when its root, read from Mattermost (`PostByID`), is a person's post or a reply the agent sent through step 11 (prop `<prefix>dm_reply`); so the decision survives a restart. Any other reply under a post of the agent's bot is never a DM: under a prompt, open or closed, the person gets "No open permission prompt …"; under one of the bridge's notices, "Write a new message: a reply here reaches nobody."
+8. **Limits.** 12 a minute per agent and account, 60 a minute per agent; past them not carried, and the notice `limit`.
+9. **Delivery.** On `<bus>.hu.dm.<agent>.<anchor>`, the body of a person's post (`inbound.EncodePost`, v1, cut at 16,000 characters) with its DM post id. The host takes as before whatever is a prompt's answer (a reaction, a reply under a post of its relay, a verdict-shaped text, RT-6.13 step 7); `yes <id>` for an unknown id is no `dm`. Everything else is the event of step 10. A host states `person_dm: true` in its presence; to an agent whose last presence lacks it nothing is carried (the notice `nohost`).
+10. **The host's event.** Kind `dm`, `channel_id` empty, `task_only: true`: it approves nothing (no `APPROVE:` in a DM counts, also from a trusted human); approvals come only on an ask (a reaction, a reply in the ask's thread, the console; RT-6.11). It never carries `mandated` or `followed`. Once and trust as for a mention (`from_trusted_human` by the anchor, RT-6.42 step 3). The foreign gate holds `dm` (RT-6.63): a home member outside the owner's circle is a request or held back. A DM from while no process ran comes `stale`, one delivered before the process's first login `replayed` (RT-6.65 step 8). Its files: `get_file` through the bridge only for a carried post (its seen key) in a DM of this agent's own bot; any other file there is refused. A shortened body is marked `cut`.
+11. **The agent's reply.** Only `reply_in_thread` on the person's DM post; `post_message(to=…)` stays for agents and takes no username. The host sends a request on `<req>.persondm.<agent>` (`{"op": "reply", "to": <anchor>, "text", "root"}`) while the bridge's signal names piece 15, and refuses: while that sender's post is held back (RT-6.63: do nothing), and 24 h after the person's last carried DM, with "write to them with `ask_human`". The bridge checks that this anchor wrote to this agent and was carried within 24 h, the binding read fresh, and that `root` is empty or a post of that same DM; it posts with the agent's own bot, never its own. The text is protected as every text for people: `for_people` at the host, `linkguard.Guard`, `mirror.DefuseMentions` and `linkguard.Finished` at the bridge, so `@channel` is written plain.
+12. **Notices to the person**, by the agent's bot in the DM, fixed texts. The owner and home members see the reason: `nohost` (the host cannot take DMs yet), `away` (the bot is enabled but no fresh presence: the DM is carried, the agent reads it when it comes back), `gone` (no presence within the keep time: not carried), `limit`, `aged`. Everyone else always gets `other`'s one neutral text. **Once:** `pdm.n.<agent>.<account>` in `KV_BUS_BRIDGE` keeps the reason and its time; the next notice goes only when the reason changes or after 24 h, and a carried DM deletes the key. A full bucket falls back to an in-memory list of 1,024.
+13. **The `@dm` lane's gap.** A DM waits in `BUS` for the agent's next process; the login service records no cut for `@dm` (RT-6.65), so `bus_info.warning` says so once the host's `@dm` mark is older than the stream's 14 days. A stream cut by its size (1 GiB) cannot be seen from the host.
+
+### Error Handling
+
+| Step | Failure | System Response |
+|------|---------|----------------|
+| 1 | A bridge before 0.133.0 | DMs stay on Mattermost, as before |
+| 1 | The reader of a bot fails | The next catch-up (reconnect, 10-minute sweep) carries what came since the watermark, each post once |
+| 3 | A bridge outage longer than 24 h | Older posts are not carried; one notice `aged` |
+| 3 | A DM in the first seconds after a bridge start | Waits until presences and attestations are read; no `nohost` |
+| 5 | The membership cannot be read | Not carried; the notice `other` |
+| 6 | No admin token, an unbound account | Not carried; the notice `other` |
+| 7 | "ok" under a prompt closed before a restart | No `dm`; "No open permission prompt …" |
+| 9 | A host before 0.133.0 (no `person_dm`) | Not carried; one notice `nohost` for any number of DMs |
+| 9 | Such a host gets one anyway | It drops a post that is no answer (`_verdict_of` gives none) |
+| 11 | `to` another anchor, or `root` in another person's DM | Refused by the bridge |
+| 11 | The sender is held back, or 24 h passed | Refused by the host; past 24 h the refusal names `ask_human` |
+| 12 | `KV_BUS_BRIDGE` full | Notices kept in memory; a restart may send one again |

@@ -982,7 +982,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1660 (0.133.0): SKILL.md, the instructions (one phrase shorter for the bound) and a pushed tag: `withdrawn`, an answer its person took back (RT-6.11 step 3).
 # #1660 merged with #1645 (#1663, 9cfd4ae04): all texts, recomputed.
 # This chain merged with dev 707d5e29f: both sides' texts above, recomputed.
-_MODEL_TEXT_SHA256 = "d550ad59b8157421d2181ca9d9ab4f1a84fd294c4e6eb101d3c84eab7c283881"
+# #1756 (RT-6.67): SKILL.md's approval bullet names no DM (a DM is `task_only`), its DM line "No DM approves anything".
+_MODEL_TEXT_SHA256 = "f550f14cdba5f79212c05ce4e046b7841d324782dfa5e5bdf0645f6f61b2bce2"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
