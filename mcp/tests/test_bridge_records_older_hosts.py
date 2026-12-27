@@ -286,7 +286,9 @@ PROVEN = {
         # bus writes it, no host reads it, and no reader of a bridge record changed: the tags pass again
         # RT-6.65 step 4: the backlog is handed on only once the session knows its own asks (`NatsBus._knows_asks`),
         # which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "0c0f38945d1c2c50f58b174c1aabc9ddfca4227ebff580d406b1fea75f703411",
+        # RT-6.65 step 4: a lost connection before the verdict (`Backlog.lost`, `backlog._doubtful`), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        "1c25d14a05cb7e8d8ea2f066f52fb56f328c8943858548d84232118af20f4e2e",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

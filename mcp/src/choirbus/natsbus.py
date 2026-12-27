@@ -3492,6 +3492,11 @@ class NatsBus:
         b.add(d.channel, item, d.ack.pending)
         return True
 
+    def _backlog_waits(self) -> None:
+        """The connection is gone, a renewal's too: no verdict before the next login (RT-6.65 step 4)."""
+        if self.backlog is not None:
+            self.backlog.lost()
+
     def _backlog_bye(self) -> None:
         if self.backlog is not None:
             self.backlog.bye()
@@ -3736,6 +3741,7 @@ class NatsBus:
         except BaseException:
             await nc.close()
             self._nc = None
+            self._backlog_waits()
             raise
         self._connected = True
         self.login_refused = False
@@ -4070,6 +4076,7 @@ class NatsBus:
 
     async def _close_old(self) -> None:
         old, self._nc, self._connected, self._given_up = self._nc, None, False, False
+        self._backlog_waits()
         if old is not None:
             try:
                 # Bounded: this runs under _send_lock, so a close that never
