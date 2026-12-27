@@ -109,6 +109,41 @@ def _reaction(msg: dict[str, Any]) -> ReactionEvent | None:
 
 # The chat the status of the running test is shown on (see conftest: _show_by_bridge).
 ACTIVE: FakeChat | None = None
+
+
+async def member_rows(client: ChatPort, name: str) -> list[dict[str, Any]]:
+    """The home's roster as a test with only the chat fake has it (conftest swaps lease._rows for
+    it while no NATS home is registered): its members' statuses, as the bridge shows each agent's
+    presence, in the rows NatsPort.roster_rows makes for lease (#1548: the server reads no
+    Mattermost roster). Only the home has one, whichever channel is asked about, as over NATS; a
+    member counts by the registrar's prefix, the fake's way to tell its agents from its people."""
+    from choirbus import a2a, lease, session_file
+    from choirbus.model import StatusMark
+    from datetime import datetime, timezone
+
+    if not name or name.lstrip("~").lower() != str(client.work_channel_name or "").lstrip("~").lower():
+        return []
+    prefix = session_file.agent_prefix()
+    users = sorted((u for u in await client.channel_users(await client.work_channel_id())
+                    if u.username.startswith(prefix) and not u.deleted), key=lambda u: u.create_at)
+    if not users:
+        return []
+    status = await client.presences([u.id for u in users])
+    now = datetime.now(timezone.utc)
+    rows = []
+    for u in users:
+        custom = u.custom_status
+        emoji = str(custom.get("emoji") or "")
+        on = lease.live(custom, now)
+        presence = status.get(u.id) or "offline"
+        reachable = presence != "offline" and on and emoji != a2a.status_emoji(StatusMark.IDLE)
+        until = lease._at(custom.get("expires_at")) if custom.get("duration") else None
+        text = str(custom.get("text") or "")
+        rows.append({"id": u.id, "username": u.username, "create_at": u.create_at, "presence": presence,
+                     "emoji": emoji, "text": text, "home": lease.home_of(text), "live": on,
+                     "until_ms": int(until.timestamp() * 1000) if until else 0, "reachable": reachable,
+                     "crown": reachable and emoji == a2a.status_emoji(StatusMark.COORDINATOR)})
+    return rows
 # lease.status_mirrored as it is (conftest swaps it for tests that have only the chat fake).
 REAL_MIRRORED: Any = None
 

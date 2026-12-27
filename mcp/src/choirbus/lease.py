@@ -1478,42 +1478,18 @@ def nats_unreadable(name: str) -> bool:
 
 
 async def _rows(client: ChatPort, channel_id: str, name: str = "") -> list[dict[str, Any]]:
-    """The bus's bots in a channel (the registrar's prefix), oldest first, with
-    what the lease rules need: id, username, create_at, presence, emoji, text,
-    home (the one its status names, None: none), live, until_ms (the lease's
-    end, 0 unknown), reachable, crown. A custom
-    status counts (live) while its lease has not expired;
-    one without an expiry predates the lease (or was set by hand) and proves
-    nothing about a live session. Reachable: not offline, a live status, not
-    💤. Crown: reachable with a live 👑."""
-    if nats_roster_on(name):
-        # plan B piece 2: no Mattermost read at all (channel_users, status, owner)
-        assert _nats_source is not None
-        rows = _nats_source.roster_rows(_nats_home)
-        _note_agent_names(rows)
-        return rows
-    prefix = session_file.agent_prefix()
-    users = sorted((u for u in await client.channel_users(channel_id)
-                    if u.username.startswith(prefix) and not u.deleted),
-                   key=lambda u: u.create_at)
-    if not users:
+    """The bus's agents in the channel `name` (NatsPort.roster_rows), oldest first, with what
+    the lease rules need: id, username, create_at, presence, emoji, text, home (the one its
+    status names, None: none), live, until_ms (the lease's end, 0 unknown), reachable, crown.
+    Only this session's NATS home has a roster (plan B piece 2, RT-6.37 step 6): no Mattermost
+    read at all (channel_users, status, owner). Any other channel (a guest channel, the lobby
+    when it is not the home), or a home without a NATS side, has none: [] (#1548). `client`
+    and `channel_id` are the callers' and read nothing here."""
+    if not nats_roster_on(name):
         return []
-    status = await client.presences([u.id for u in users])
-    now = datetime.now(timezone.utc)
-    rows = []
-    for u in users:
-        custom = u.custom_status
-        emoji = str(custom.get("emoji") or "")
-        on = live(custom, now)
-        presence = status.get(u.id) or "offline"
-        reachable = presence != "offline" and on and emoji != a2a.status_emoji(StatusMark.IDLE)
-        until = _at(custom.get("expires_at")) if custom.get("duration") else None
-        text = str(custom.get("text") or "")
-        rows.append({"id": u.id, "username": u.username,
-                     "create_at": u.create_at, "presence": presence,
-                     "emoji": emoji, "text": text, "home": home_of(text), "live": on,
-                     "until_ms": int(until.timestamp() * 1000) if until else 0,
-                     "reachable": reachable, "crown": reachable and emoji == a2a.status_emoji(StatusMark.COORDINATOR)})
+    assert _nats_source is not None
+    rows = _nats_source.roster_rows(_nats_home)
+    _note_agent_names(rows)
     return rows
 
 

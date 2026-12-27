@@ -300,26 +300,6 @@ async def test_without_a_crown_the_roster_marks_no_coordinator(mm, client):
         ("agent-old", False, False), ("agent-young", False, False)]
 
 
-async def test_roster_and_crown_follow_the_registrar_prefix(mm, client, monkeypatch):
-    """RT-6.6, arc42 §7.1: the bus's bots are the ones with the registrar's
-    prefix, handed in as MM_AGENT_PREFIX or derived from the session's own bot."""
-    mm.agent(OLDER, "bot-old", 1000, "hammer_and_wrench")
-    mm.agent(YOUNGER, "bot-young", 3000, "crown")
-    mm.agent("x" * 26, "agent-other", 2000, "hammer_and_wrench")
-
-    async def names() -> list[str]:
-        return [r.username for r in await lease.roster(client)]
-
-    monkeypatch.setenv("MM_AGENT_PREFIX", "bot-")
-    assert await names() == ["bot-young", "bot-old"]
-    monkeypatch.delenv("MM_AGENT_PREFIX")
-    monkeypatch.setenv("CB_MM_BOT_USERNAME", "bot-me")
-    monkeypatch.setenv("MM_REG_BOT_NAME", "me")
-    monkeypatch.delenv("CB_MM_BOT_USERNAME")
-    monkeypatch.delenv("MM_REG_BOT_NAME")
-    assert await names() == ["agent-other"]
-
-
 async def test_an_unreadable_roster_is_empty(mm, client):
     me(mm)
     mm.fail = True
@@ -408,7 +388,7 @@ async def test_an_agent_without_a_sign_is_silent_and_not_reachable(mm, client, m
     me(mm, "zzz")
     mm.users[-1]["props"]["customStatus"] = json.dumps({**json.loads(mm.users[-1]["props"]["customStatus"]),
                                                         "text": s["text"]})
-    rows = await lease._rows(client, CHANNEL)
+    rows = await lease._rows(client, CHANNEL, "agents")
     assert lease.not_reachable(rows[0]) == "silent"
     life.take_up()
     await lease.set_status(client, "renew")

@@ -52,6 +52,7 @@ for _olds in _config.RENAMED.values():
         os.environ.pop(_name, None)
 
 from choirbus import compose, gate, hookapi, release, server, threadread  # noqa: E402,F401
+import fakes  # noqa: E402
 from fakes import FakeChat  # noqa: E402
 from choirbus.mmjson import post_of  # noqa: E402
 from choirbus.model import ChannelUser, Thread, UnreadChannel  # noqa: E402
@@ -556,6 +557,15 @@ def _the_hook_clients_have_a_nats_name(monkeypatch):
     # the status goes to the bridge in the presence in every home (ADR-032): the server keeps its
     # presence file and heartbeat as it does on a NATS home
     monkeypatch.setattr(lease, "status_mirrored", lambda name: True)
+    real_rows = lease._rows
+
+    async def rows(client, channel_id, name=""):
+        # the roster is NATS's alone (#1548): without a NATS home the chat fake's members are it
+        if lease._nats_source is None and not lease._nats_home:
+            return await fakes.member_rows(client, name)
+        return await real_rows(client, channel_id, name)
+
+    monkeypatch.setattr(lease, "_rows", rows)
 
 
 @contextlib.contextmanager
