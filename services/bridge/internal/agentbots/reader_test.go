@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -873,5 +874,46 @@ func TestRT667A404WithoutMattermostsIDKeepsTheRevokeOwed(t *testing.T) {
 				t.Fatalf("owed %v after a bare 404", e.owed)
 			}
 		})
+	}
+}
+
+// RT-6.67 step 1: when the bot cannot be looked up, the earlier reader tokens'
+// revoke is logged as owed and done at a later call.
+func TestRT667AnUnfoundReadersRevokeIsLoggedAndOwed(t *testing.T) {
+	f := newFake(t)
+	snap := presence.New()
+	snap.Observed("agent-a", "alice~x", "", presence.Online, t0)
+	b := newBots(t, f, snap)
+	if b.Bot(context.Background(), "agent-a", "home") == nil {
+		t.Fatal("no bot")
+	}
+	id := botID(f, "bb-agent-a")
+	if _, err := b.Reader(context.Background(), "agent-a"); err != nil {
+		t.Fatal(err)
+	}
+	o := aliceRecord()
+	restarted := newBotsOf(t, f, snap, o)
+	var mu sync.Mutex
+	var buf strings.Builder
+	restarted.Log = slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.Write(p)
+	}), nil))
+	delete(o, "alice.x")
+	f.locked(func() { f.bareNames = map[string]bool{"bb-agent-a": true} })
+	if cl, _ := restarted.Reader(context.Background(), "agent-a"); cl != nil {
+		t.Fatal("a reader after the cut")
+	}
+	mu.Lock()
+	logged := strings.Contains(buf.String(), "the DM reader's bot was not found")
+	mu.Unlock()
+	if !logged || readerTokens(f, id) == 0 {
+		t.Fatalf("logged %v, tokens %d", logged, readerTokens(f, id))
+	}
+	f.locked(func() { f.bareNames = nil })
+	_, _ = restarted.Reader(context.Background(), "agent-a")
+	if n := readerTokens(f, id); n != 0 {
+		t.Fatalf("the owed revoke was not done: %d", n)
 	}
 }

@@ -452,12 +452,12 @@ func TestRT667NoPostAfterTheRequestsEnd(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
 	r.carriedDM(t, dmA, alice, "please look")
-	r.h.Deadline = time.Nanosecond
-	for range 20 {
-		r.c.add(11 * time.Second)
-		if _, err := r.ask(t, agent, replyTo("alice", "late", "")); codeOf(err) != "retry" {
-			t.Fatalf("%v", err)
-		}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the request's time is over before its post
+	raw, _ := json.Marshal(replyTo("alice", "late", ""))
+	_, err := r.h.Reply(ctx, agent, requests.Request{V: 1, Request: "req-late", Kind: "persondm", Payload: raw})
+	if codeOf(err) != "retry" {
+		t.Fatalf("%v", err)
 	}
 	r.h.WaitPosts()
 	if len(r.replies()) != 0 {
@@ -569,5 +569,77 @@ func TestRT667SixRepliesOfThreeTriesGoThrough(t *testing.T) {
 	}
 	if len(r.replies()) != RepliesPerMinute {
 		t.Fatalf("%d posted", len(r.replies()))
+	}
+}
+
+type deadlineBot struct {
+	*fakeBot
+	left *time.Duration
+}
+
+func (b deadlineBot) CreateQuiet(ctx context.Context, ch, text, root string, props map[string]any) (string, error) {
+	if dl, ok := ctx.Deadline(); ok {
+		*b.left = time.Until(dl)
+	}
+	return b.fakeBot.CreateQuiet(ctx, ch, text, root, props)
+}
+
+// RT-6.67 step 11: the post itself is bounded by 20 s of its own, not by the
+// request's deadline.
+func TestRT667ThePostIsBoundedByItsOwnTwentySeconds(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	var left time.Duration
+	r.bots.bots[agent] = deadlineBot{r.bot, &left}
+	if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); err != nil {
+		t.Fatal(err)
+	}
+	if left <= 19*time.Second || left > 20*time.Second {
+		t.Fatalf("the post's bound: %v", left)
+	}
+}
+
+// RT-6.67 step 11: an id whose lookup found no post is not looked up again, and
+// the lookup reaches 15 minutes back on Mattermost's clock.
+func TestRT667ALookupThatFoundNoneIsNotRepeated(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	var since []int64
+	r.bots.bots[agent] = sinceBot{r.bot, &since}
+	before := r.h.mmNow().UnixMilli()
+	for range 3 {
+		if _, err := r.askID(t, "req-once", replyTo("alice", "hi", id("unknown"))); codeOf(err) != "root" {
+			t.Fatalf("%v", err)
+		}
+	}
+	back := (15 * time.Minute).Milliseconds()
+	if len(since) != 1 || since[0] < before-back || since[0] > r.h.mmNow().UnixMilli()-back {
+		t.Fatalf("lookups %v, want one from %d on", since, before-back)
+	}
+}
+
+// RT-6.67 step 11: the request ids' memory never drops an entry still being
+// posted, neither by its age nor by the memory's bound.
+func TestRT667TheMemoryKeepsAnEntryBeingPosted(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	now := r.c.Now()
+	running := fmt.Sprint(agent, "\x00running")
+	r.h.mu.Lock()
+	r.h.replied = map[string]*replyDone{running: {pending: true, at: now.Add(-time.Hour)}}
+	for i := range replyDoneMax - 1 {
+		r.h.replied[fmt.Sprint(agent, "\x00old-", i)] = &replyDone{post: id("p"), at: now.Add(time.Duration(i) * time.Millisecond)}
+	}
+	r.h.mu.Unlock()
+	if _, err := r.askID(t, "req-new", replyTo("alice", "hi", "")); err != nil {
+		t.Fatal(err)
+	}
+	r.h.mu.Lock()
+	defer r.h.mu.Unlock()
+	if d, ok := r.h.replied[running]; !ok || !d.pending || len(r.h.replied) != replyDoneMax {
+		t.Fatalf("kept %v, %d entries", ok, len(r.h.replied))
 	}
 }
