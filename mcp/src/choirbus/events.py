@@ -10,8 +10,8 @@ nothing of the wire: the tools asked for raw=true show the post's own JSON
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Protocol, TypeAlias
+from dataclasses import dataclass, field
+from typing import Any, Protocol, TypeAlias
 
 from .model import Post, Reaction
 
@@ -27,6 +27,11 @@ class PostEvent:
     edited: bool
     # RT-6.42 step 12: read back through the bridge's history after an outage, not live
     replayed: bool = False
+    # RT-6.65 step 8: a person's post from while the session was off, never trusted as an instruction, and why
+    # (comeback.AWAY, UNMATCHED, ASK or UNJUDGED); "" for every other post, a reply on an open ask included
+    stale: str = ""
+    # RT-6.65: a person's event over NATS, a backlog.Pin the inbox lets go once handed over or dropped
+    mark: Any = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -44,6 +49,16 @@ class ReactionEvent:
     # RT-6.56: a console answer whose signed approval this server checked against the pinned keys
     # (approvals.verify). Set only by the port's own check, never read from a message.
     signed: bool = False
+    # RT-6.11 step 3: a person took this reaction off again; create_at is when. No answer.
+    withdrawn: bool = False
+    # ms; of a withdrawal read back (RT-6.65 step 4): when the answer it takes back, never told, was given, and
+    # when the person's latest one never told that said something else was (0: none)
+    unheard: tuple[int, int] = (0, 0)
+    # RT-6.56 step 5a (#1656): a console answer whose signed approval holds in everything but the time: it ran out
+    # before this process read it. A notice that approves nothing; set only by the port's own check, never `signed`.
+    expired: bool = False
+    # RT-6.65: a person's event over NATS, a backlog.Pin the inbox lets go once handed over or dropped
+    mark: Any = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)

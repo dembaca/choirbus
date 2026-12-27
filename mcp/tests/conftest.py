@@ -95,6 +95,15 @@ def _no_stats_key(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _own_owner_forgotten(monkeypatch):
+    """The agent's own owner as read for one test (owners._mine, kept for minutes) must not judge the agents of the
+    next: the listener tests in tests/hooks took a peer for a foreign agent after a test over NATS in one process."""
+    from choirbus import owners
+
+    monkeypatch.setattr(owners, "_mine", None)
+
+
+@pytest.fixture(autouse=True)
 def _forget_the_no_bot_decision():
     """A test that decides its session runs without a bot (`identity.settle`) must not make the
     next one bot-less: the decision is process-wide state."""

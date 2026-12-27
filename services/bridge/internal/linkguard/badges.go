@@ -116,7 +116,7 @@ func (to targets) misnamed(shown string) bool {
 	if to.bad {
 		return true
 	}
-	shown = strings.TrimFunc(emphasis.Replace(Unescape(shown)), aroundHost)
+	shown = labelText(Unescape(shown))
 	if isPostID(shown) {
 		return len(to.urls) != 1 || !to.urls[shown]
 	}

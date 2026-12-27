@@ -217,7 +217,7 @@ func TestTheBridgePublishesAPromptsTextSubjects(t *testing.T) {
 
 // updateBridgeRights rewrites the bridge's rights fixture from the code, the one
 // way it changes; without it the committed file is what the bridge's own tests
-// run the bridge with (services/bridge: reader, requests, commands).
+// run the bridge with (services/bridge: reader, requests, records).
 var updateBridgeRights = flag.Bool("update-bridge-rights", false, "rewrite testdata/bridge_rights.json")
 
 // #318, RT-6.39 step 7: the bridge's rights for one home, <HOME>, as the
