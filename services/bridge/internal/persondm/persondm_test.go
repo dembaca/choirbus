@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/store"
@@ -62,22 +63,25 @@ type created struct {
 
 // fakeBot is one agent's bot in Mattermost.
 type fakeBot struct {
-	mu        sync.Mutex
-	c         *clock
-	me        string
-	channels  []mm.Channel
-	posts     map[string][]mm.Post // channel -> posts
-	byID      map[string]mm.Post
-	users     map[string]mm.User
-	created   []created
-	requests  []time.Time // MyChannels and PostsSince
-	listErr   error
-	onSince   func(ch string)  // run once at a PostsSince, then cleared
-	skew      time.Duration    // Mattermost's clock less the bridge's
-	sinceErr  map[string]error // PostsSince's answer per channel
-	createErr error            // CreateQuiet's answer once
-	timeErr   error            // ServerTime's answer once
-	rootReads int              // PostByID calls
+	mu          sync.Mutex
+	c           *clock
+	me          string
+	channels    []mm.Channel
+	posts       map[string][]mm.Post // channel -> posts
+	byID        map[string]mm.Post
+	users       map[string]mm.User
+	created     []created
+	requests    []time.Time // MyChannels and PostsSince
+	listErr     error
+	onSince     func(ch string)  // run once at a PostsSince, then cleared
+	skew        time.Duration    // Mattermost's clock less the bridge's
+	sinceErr    map[string]error // PostsSince's answer per channel
+	createErr   error            // CreateQuiet's answer once
+	createFail  error            // CreateQuiet's answer every time
+	createTries int              // CreateQuiet calls
+	meAt        []time.Time      // Me calls
+	timeErr     error            // ServerTime's answer once
+	rootReads   int              // PostByID calls
 }
 
 func newBot(c *clock) *fakeBot {
@@ -88,7 +92,12 @@ func newBot(c *clock) *fakeBot {
 			other: {ID: other, Username: "bb-other", IsBot: true}, botMe: {ID: botMe, Username: "bb-agent-a", IsBot: true}}}
 }
 
-func (b *fakeBot) Me(context.Context) (string, error) { return b.me, nil }
+func (b *fakeBot) Me(context.Context) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.meAt = append(b.meAt, b.c.Now())
+	return b.me, nil
+}
 func (b *fakeBot) ServerTime(context.Context) (int64, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -153,8 +162,12 @@ func (b *fakeBot) GetUser(_ context.Context, uid string) (mm.User, error) {
 func (b *fakeBot) CreateQuiet(_ context.Context, ch, text, root string, props map[string]any) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.createTries++
 	if err := b.createErr; err != nil {
 		b.createErr = nil
+		return "", err
+	}
+	if err := b.createFail; err != nil {
 		return "", err
 	}
 	b.created = append(b.created, created{ch, text, root, props})
@@ -216,6 +229,8 @@ type fakeBots struct {
 	given   map[string]Bot
 	enabled []string        // what Enabled lists
 	costly  map[string]bool // agents whose refusal costs a request
+	before  func()          // run at each Reader's start
+	after   func()          // run at each Reader's end
 }
 
 func (f *fakeBots) Enabled(ctx context.Context) ([]string, error) {
@@ -238,9 +253,15 @@ func (f *fakeBots) Forget(a string) {
 const fakeReaderRequests = 4
 
 func (f *fakeBots) Reader(ctx context.Context, a string) (Bot, error) {
+	if f.before != nil {
+		f.before()
+	}
 	b, k, err := f.reader(a)
 	for range k {
 		mm.Throttle(ctx)
+	}
+	if f.after != nil {
+		f.after()
 	}
 	return b, err
 }
@@ -344,7 +365,12 @@ func (m *fakeMembers) Member(_ context.Context, ch, u string) (bool, error) {
 	return m.in[ch+"/"+u], m.err
 }
 
-type fakeHomes struct{ err error }
+type fakeHomes struct {
+	err       error
+	notCaught bool // the homes not read to their end yet
+}
+
+func (f *fakeHomes) CaughtUp() bool { return !f.notCaught }
 
 func (f *fakeHomes) ChannelID(_ context.Context, name string) (string, error) {
 	if f.err != nil {
@@ -359,8 +385,9 @@ type published struct {
 }
 
 type fakePub struct {
-	mu  sync.Mutex
-	got []published
+	mu   sync.Mutex
+	got  []published
+	fail error // every Publish's answer
 }
 
 func (f *fakePub) Publish(subject string, data []byte) error {
@@ -370,6 +397,9 @@ func (f *fakePub) Publish(subject string, data []byte) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.fail != nil {
+		return f.fail
+	}
 	f.got = append(f.got, published{subject, m})
 	return nil
 }
@@ -634,7 +664,7 @@ func TestRT667AStrangerGetsTheSameNoticeWhateverTheAgentsState(t *testing.T) {
 }
 
 // RT-6.67 step 5: a member of the agent's home may write; a membership that cannot
-// be read is none.
+// be read is tried again, no notice.
 func TestRT667AHomeMemberMayWrite(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
@@ -647,8 +677,13 @@ func TestRT667AHomeMemberMayWrite(t *testing.T) {
 	r.members.err = errors.New("500")
 	r.bot.write(dmC, carol, "again", r.c.Now())
 	r.run(2 * FreshEvery)
-	if r.pub.n() != 1 || len(r.bot.texts()) != 1 || r.bot.texts()[0] != TextOther {
+	if r.pub.n() != 1 || len(r.bot.texts()) != 0 {
 		t.Fatalf("an unread membership: published %d, notices %v", r.pub.n(), r.bot.texts())
+	}
+	r.members.err = nil
+	r.run(2 * FreshEvery)
+	if r.carried()["again"] != 1 {
+		t.Fatalf("not carried once the membership reads: %v", r.carried())
 	}
 }
 
@@ -1719,7 +1754,8 @@ func TestRT667TheOverlapGoesByMattermostsClock(t *testing.T) {
 func TestRT667AGoneHomeChannelIsOther(t *testing.T) {
 	for _, err := range []error{
 		&mm.StatusError{Status: http.StatusNotFound, Err: errors.New("404")},
-		errors.New("no Mattermost channel is known for the home"),
+		fmt.Errorf("%w %q", homes.ErrNoChannel, "home"),
+		fmt.Errorf("%w %q", homes.ErrNoHome, "home"),
 	} {
 		r := newRig(t)
 		r.started(t)
@@ -1828,18 +1864,177 @@ func TestRT667A429OnTheClockPauses(t *testing.T) {
 	}
 }
 
-// RT-6.67 step 3: a post given up after 24 h tells `aged` once.
+// RT-6.67 step 3: a post of one who may write, given up after 24 h, tells `aged` once.
 func TestRT667AGivenUpPostTellsAged(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
-	r.prover.always = map[string]error{carol: errors.New("the proof keeps failing")}
-	r.bot.write(dmC, carol, "stuck", r.c.Now())
+	r.pub.fail = errors.New("nats: timeout")
+	r.bot.write(dmA, alice, "stuck", r.c.Now())
 	r.run(2 * FreshEvery)
 	r.c.add(MaxAge + time.Minute)
 	r.fresh(agent)
 	r.run(3 * FreshEvery)
 	if texts := r.bot.texts(); len(texts) != 1 || texts[0] != TextAged {
 		t.Fatalf("notices %v", texts)
+	}
+}
+
+// RT-6.67 steps 3 and 12: a notice that names a reason goes only to who may
+// write: a post given up after 24 h before it was known who wrote it gets no
+// notice, only the log line, and the watermark moves on.
+func TestRT667ANoticeThatNamesAReasonGoesOnlyToWhoMayWrite(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.prover.always = map[string]error{eve: &mm.StatusError{Status: http.StatusTooManyRequests, Err: errors.New("429")}}
+	p := r.bot.write(dmE, eve, "stuck", r.c.Now())
+	r.run(2 * FreshEvery)
+	r.c.add(MaxAge + time.Minute)
+	r.fresh(agent)
+	r.run(3 * AwayEvery)
+	if texts := r.bot.texts(); len(texts) != 0 {
+		t.Fatalf("notices %v", texts)
+	}
+	if wm, _ := strconv.ParseInt(string(r.kv.m[watermarkKey(agent)]), 10, 64); wm < p.CreateAt {
+		t.Fatalf("the mark %d stays before the post %d", wm, p.CreateAt)
+	}
+}
+
+// RT-6.67 steps 3 and 12: the give-up never waits on the notice: an owner's post
+// that cannot be carried for 24 h, its `aged` notice failing too, is left and
+// the mark moves on.
+func TestRT667AGiveUpNeverWaitsOnTheNotice(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.pub.fail = errors.New("nats: timeout")
+	p := r.bot.write(dmA, alice, "stuck", r.c.Now())
+	r.run(2 * FreshEvery)
+	r.bot.createFail = &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}
+	r.prover.always = map[string]error{alice: errors.New("the proof fails now")} // judged no further
+	r.c.add(MaxAge + time.Minute)
+	r.fresh(agent)
+	r.run(3 * FreshEvery)
+	if wm, _ := strconv.ParseInt(string(r.kv.m[watermarkKey(agent)]), 10, 64); wm < p.CreateAt {
+		t.Fatalf("the mark %d stays before the post %d", wm, p.CreateAt)
+	}
+}
+
+// RT-6.67 step 12: a post's notice is tried NoticeTries times, then the post is
+// left (logged) and the mark moves on.
+func TestRT667ANoticeIsTriedAFewTimes(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.bot.createFail = &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}
+	p := r.bot.write(dmE, eve, "hello", r.c.Now())
+	r.run(20 * FreshEvery)
+	if r.bot.createTries != NoticeTries {
+		t.Fatalf("tried %d times", r.bot.createTries)
+	}
+	if wm, _ := strconv.ParseInt(string(r.kv.m[watermarkKey(agent)]), 10, 64); wm < p.CreateAt {
+		t.Fatalf("the mark %d stays before the post %d", wm, p.CreateAt)
+	}
+}
+
+// RT-6.67 step 3: after a restart nothing is judged before the homes are read: a
+// home member's DM waits and is carried then, never `other`.
+func TestRT667NothingIsJudgedBeforeTheHomesAreRead(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.homes.notCaught = true
+	r.homes.err = fmt.Errorf("%w %q", homes.ErrNoHome, "home")
+	r.h = r.handler() // the restart
+	r.bot.write(dmC, carol, "from a member", r.c.Now())
+	r.bot.mu.Lock()
+	r.bot.requests = nil
+	r.bot.mu.Unlock()
+	r.run(3 * FreshEvery)
+	if r.pub.n() != 0 || len(r.bot.texts()) != 0 || len(r.bot.requests) != 0 {
+		t.Fatalf("judged before the homes: published %d, notices %v, polls %d", r.pub.n(), r.bot.texts(), len(r.bot.requests))
+	}
+	if r.h.homeGone(fmt.Errorf("%w %q", homes.ErrNoHome, "home")) {
+		t.Fatal("a home unknown before the homes are read counts as gone")
+	}
+	r.homes.notCaught, r.homes.err = false, nil
+	r.run(3 * FreshEvery)
+	if r.carried()["from a member"] != 1 || len(r.bot.texts()) != 0 {
+		t.Fatalf("carried %v, notices %v", r.carried(), r.bot.texts())
+	}
+}
+
+// RT-6.67 step 5: a home whose channel cannot be read now is no "not a member":
+// a refused token, a timeout, a cancel are tried again, no notice; only a home
+// the bridge carries no channel for, once the homes are read, is final.
+func TestRT667OnlyAMissingHomeIsNoMembership(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"403", &mm.StatusError{Status: http.StatusForbidden, Err: errors.New("403")}},
+		{"401", &mm.StatusError{Status: http.StatusUnauthorized, Err: errors.New("401")}},
+		{"nats timeout", errors.New("nats: timeout")},
+		{"canceled", fmt.Errorf("read: %w", context.Canceled)},
+		{"open channel", homes.ErrOpenChannel},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.started(t)
+			r.homes.err = tc.err
+			r.bot.write(dmC, carol, "from a member", r.c.Now())
+			r.run(3 * FreshEvery)
+			if r.pub.n() != 0 || len(r.bot.texts()) != 0 {
+				t.Fatalf("published %d, notices %v", r.pub.n(), r.bot.texts())
+			}
+			r.homes.err = nil
+			r.h.members = nil
+			r.run(3 * FreshEvery)
+			if r.carried()["from a member"] != 1 || len(r.bot.texts()) != 0 {
+				t.Fatalf("carried %v, notices %v", r.carried(), r.bot.texts())
+			}
+		})
+	}
+}
+
+// RT-6.67 step 12: a 429 on the `away` notice pauses the polls as any other.
+func TestRT667A429OnTheAwayNoticePauses(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.pres.set(agent, presence.Info{Owner: "alice", Status: presence.Away, At: r.c.Now().Add(-time.Hour), PersonDM: true})
+	r.bot.createErr = &mm.StatusError{Status: http.StatusTooManyRequests, RetryAfter: 3 * time.Minute, Err: errors.New("429")}
+	r.bot.write(dmA, alice, "x", r.c.Now())
+	for r.pub.n() == 0 {
+		r.h.Step(context.Background())
+	}
+	r.bot.mu.Lock()
+	r.bot.requests = nil
+	r.bot.mu.Unlock()
+	r.run(150 * time.Second)
+	r.bot.mu.Lock()
+	defer r.bot.mu.Unlock()
+	if len(r.bot.requests) != 0 {
+		t.Fatalf("polled during the pause: %v", r.bot.requests)
+	}
+}
+
+// RT-6.67 step 1: the bot's access waits a pause out before it starts, so it holds
+// its lock across no pause; and its id is read only after a slot was taken.
+func TestRT667TheAccessWaitsThePauseOutAndMeTakesASlot(t *testing.T) {
+	r := newRig(t)
+	var readEnd time.Time
+	r.bots.after = func() { readEnd = r.c.Now() }
+	r.started(t)
+	if len(r.bot.meAt) != 1 || !r.bot.meAt[0].After(readEnd) {
+		t.Fatalf("Me at %v, the access ended %v: no slot taken", r.bot.meAt, readEnd)
+	}
+	pause := r.c.Now().Add(time.Minute)
+	r.h.pausedTill = pause
+	var starts []time.Time
+	r.bots.before = func() { starts = append(starts, r.c.Now()) }
+	r.h.refreshAt = time.Time{}
+	r.run(2 * time.Minute)
+	if len(starts) == 0 {
+		t.Fatal("no access")
+	}
+	if starts[0].Before(pause) {
+		t.Fatalf("the access started at %v, inside the pause till %v", starts[0], pause)
 	}
 }
 

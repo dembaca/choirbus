@@ -56,6 +56,8 @@ const (
 	MemoryDone   = 4096             // judged posts kept in memory beside their seen keys
 	// RetryFresh is how soon an agent with a fresh presence and no enabled bot is asked again.
 	RetryFresh = time.Minute
+	// NoticeTries is how often a post's notice is tried before the post is left.
+	NoticeTries = 3
 	// ListEvery is how often the enabled bots are listed (step 1).
 	ListEvery = 10 * time.Minute
 	// RefreshBatch is how many agents' bots a turn of Step reads before a poll.
@@ -136,6 +138,9 @@ type Members interface {
 // HomeIDs is a home's Mattermost channel id (homes.Set).
 type HomeIDs interface {
 	ChannelID(ctx context.Context, name string) (string, error)
+	// CaughtUp says the homes were read to their end once: before it, every home
+	// is unknown, so nothing is judged (step 3).
+	CaughtUp() bool
 }
 
 // Publisher publishes and returns once the server took the message (inbound.Confirmed).
@@ -199,6 +204,8 @@ type Handler struct {
 	done        map[string]bool // the posts judged, beside their seen keys
 	doneList    []string
 	queue       []string              // the agents of a list of bots still to read
+	writers     map[string]bool       // posts writer said yes for
+	tries       map[string]int        // failed notices per post
 	listed      []string              // the agents with an enabled bot, by the last list
 	listAt      time.Time             // the next list
 	freshAt     map[string]time.Time  // when each agent was last fresh at a list
@@ -276,7 +283,7 @@ func (h *Handler) Run(ctx context.Context) {
 // bot most due, or a wait until one is. Nothing is judged before the presences
 // and the attestations are read (RT-6.67 step 3): the posts wait in Mattermost.
 func (h *Handler) Step(ctx context.Context) {
-	if !h.Presence.PresencesRead() || !h.Attest.Read() {
+	if !h.Presence.PresencesRead() || !h.Attest.Read() || (h.Homes != nil && !h.Homes.CaughtUp()) {
 		h.sleep(ctx, time.Second)
 		return
 	}
@@ -504,6 +511,8 @@ func (h *Handler) refreshOne(ctx context.Context, name string, now time.Time) {
 	// finding a bot and minting its token are admin reads: each one made counts
 	// toward the bound before it goes, a client held or a refusal from the
 	// bridge's records none
+	// a pause is waited out before the access, so its lock is never held across it
+	h.sleep(ctx, h.pausedTill.Sub(h.now()))
 	bot, err := h.Bots.Reader(mm.WithThrottle(ctx, h.take), name)
 	if err != nil || bot == nil {
 		if b.bot != nil {

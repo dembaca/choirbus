@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/linkguard"
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
@@ -212,8 +213,9 @@ func TestRT667AtMostSixRepliesAMinute(t *testing.T) {
 
 // RT-6.67 step 11: the reply is posted by the agent's own bot through the reader's
 // access or not at all (the handler holds no other poster): without an enabled
-// bot it is `no_bot`; a reader that fails at Mattermost (a 429, a 5xx) is no
-// missing bot and asks again; nothing is posted either way.
+// bot it is `no_bot`; a reader that fails at Mattermost (a 429, a 5xx) or refuses
+// while a revoke is owed is no missing bot and asks again; nothing is posted
+// either way.
 func TestRT667AReplyIsNeverPostedByTheBridgeBot(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
@@ -228,6 +230,11 @@ func TestRT667AReplyIsNeverPostedByTheBridgeBot(t *testing.T) {
 			t.Fatalf("a reader failing with %d: %v", status, err)
 		}
 		r.unpause()
+	}
+	// the access refusing while a revoke of the reader's token is owed
+	r.bots.err = errors.New("agentbots: a revoke of the DM reader's token is still owed")
+	if _, err := r.ask(t, agent, replyTo("alice", "hello", "")); codeOf(err) != "retry" {
+		t.Fatalf("a reader whose revoke is owed: %v", err)
 	}
 	if len(r.replies()) != 0 {
 		t.Fatalf("posted %+v", r.replies())
@@ -805,6 +812,37 @@ func TestRT667AnAdminTokens401AtTheMembershipAsksAgain(t *testing.T) {
 	r.members.err = &mm.StatusError{Status: http.StatusUnauthorized, Err: errors.New("401")}
 	if _, err := r.ask(t, agent, replyTo("carol", "hi", "")); codeOf(err) != "retry" {
 		t.Fatalf("an admin 401 at the membership: %v", err)
+	}
+}
+
+// RT-6.67 step 11: the membership re-read follows the carry's rule: only a home
+// the bridge does not carry or knows no channel of, or a 404, once the homes are
+// read to their end, is final (`unbound`); before that, and any other failure,
+// asks again.
+func TestRT667AReplysHomeIsFinalOnlyByTheCarrysRule(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		caught bool
+		code   string
+	}{
+		{"no home, read to the end", fmt.Errorf("%w %q", homes.ErrNoHome, "home"), true, "unbound"},
+		{"no channel, read to the end", fmt.Errorf("%w %q", homes.ErrNoChannel, "home"), true, "unbound"},
+		{"a 404, read to the end", &mm.StatusError{Status: http.StatusNotFound, Err: errors.New("404")}, true, "unbound"},
+		{"no home, not read to the end", fmt.Errorf("%w %q", homes.ErrNoHome, "home"), false, "retry"},
+		{"a 403, read to the end", &mm.StatusError{Status: http.StatusForbidden, Err: errors.New("403")}, true, "retry"},
+		{"another error", errors.New("open channel refused"), true, "retry"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.started(t)
+			r.carriedDM(t, dmC, carol, "me too")
+			r.c.add(CacheFor + time.Second)
+			r.homes.err, r.homes.notCaught = tc.err, !tc.caught
+			if _, err := r.ask(t, agent, replyTo("carol", "hi", "")); codeOf(err) != tc.code {
+				t.Fatalf("want %s: %v", tc.code, err)
+			}
+		})
 	}
 }
 

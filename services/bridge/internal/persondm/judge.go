@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
@@ -57,6 +58,7 @@ func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.P
 	if err != nil || !ok {
 		return err
 	}
+	h.wroteYes(p.ID)
 	if !h.within(b.agent, p.UserID) { // step 8, also for the lines under the bot's posts
 		if p.RootID != "" {
 			h.noteDone(ctx, p.ID, "n") // over the limit, a reply gets no line
@@ -75,6 +77,22 @@ func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.P
 		return h.answerLine(ctx, b, channel, p, line)
 	}
 	return h.carry(ctx, b, channel, p, u, anchor)
+}
+
+// wroteYes notes that writer said yes for the post (giveUp's `aged`).
+func (h *Handler) wroteYes(post string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.writers == nil || len(h.writers) > MemoryDone {
+		h.writers = map[string]bool{}
+	}
+	h.writers[post] = true
+}
+
+func (h *Handler) mayWriteSaid(post string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.writers[post]
 }
 
 // notCarried is the reason a post of one who may write is not carried whatever its
@@ -159,7 +177,9 @@ func (h *Handler) carry(ctx context.Context, b *botState, channel string, p mm.P
 	if h.agentState(b.agent) == reasonAway {
 		// once per absence: the key stays until a DM reaches the agent fresh; the
 		// post is out, so a notice that failed is not tried again
-		_ = h.notify(ctx, b, channel, p.UserID, reasonAway)
+		if err := h.notify(ctx, b, channel, p.UserID, reasonAway); err != nil {
+			h.pauseOn(err)
+		}
 	} else {
 		h.clearNotice(ctx, b.agent, p.UserID)
 	}
@@ -192,10 +212,25 @@ func carriedValue(agent, channel string) string { return "c " + agent + " " + ch
 func (h *Handler) handled(ctx context.Context, b *botState, channel string, p mm.Post, reason string) error {
 	h.Log.Info("persondm: a person's DM was not carried", "agent", b.agent, "post", p.ID, "reason", reason)
 	if err := h.notify(ctx, b, channel, p.UserID, reason); err != nil {
-		return err // a notice that failed for a while: the post is judged again
+		if h.noticeTried(p.ID) < NoticeTries {
+			return err // a notice that failed for a while: the post is judged again
+		}
+		h.pauseOn(err)
+		h.Log.Warn("persondm: a notice failed too often; the post is left", "agent", b.agent, "post", p.ID, "error", err)
 	}
 	h.noteDone(ctx, p.ID, "n")
 	return nil
+}
+
+// noticeTried counts one failed notice for the post and answers the count.
+func (h *Handler) noticeTried(post string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.tries == nil || len(h.tries) > MemoryDone {
+		h.tries = map[string]int{}
+	}
+	h.tries[post]++
+	return h.tries[post]
 }
 
 // noteDone notes a judged post: in memory first, so a seen key that cannot be
@@ -365,7 +400,10 @@ func (h *Handler) mayWrite(ctx context.Context, agent, anchor, account string) (
 	cid, err := h.Homes.ChannelID(ctx, att.Home)
 	if err != nil {
 		h.pauseOn(err)
-		return false, transientOnly(err) // a home gone or refused is no membership; a failed read retries
+		if h.homeGone(err) {
+			return false, nil // no membership
+		}
+		return false, err // a refused token, a 5xx, a timeout, a cancel: tried again
 	}
 	if err := h.wait(ctx); err != nil { // a reply's bound (RT-6.67 step 11)
 		return false, err
@@ -373,7 +411,7 @@ func (h *Handler) mayWrite(ctx context.Context, agent, anchor, account string) (
 	member, err := h.Members.Member(ctx, cid, account)
 	if err != nil {
 		h.pauseOn(err)
-		return false, transientOnly(err)
+		return false, err // a refused token, a 5xx, a timeout, a cancel: tried again
 	}
 	h.mu.Lock()
 	h.members = put(h.members, key, cached[bool]{member, h.now()})
@@ -381,14 +419,27 @@ func (h *Handler) mayWrite(ctx context.Context, agent, anchor, account string) (
 	return member, nil
 }
 
-// transientOnly is err when it is one that passes (a 429, a 5xx, the network,
-// the admin token's 401),
+// homeGone says ChannelID's error means the home has no channel for good: a 404,
+// or a home the bridge does not carry or knows no channel of, those two only once
+// the homes are read to their end. Every other error (a refused token, a 5xx, a
+// timeout, a cancel, the open-channel refusal) is tried again.
+func (h *Handler) homeGone(err error) bool {
+	if !h.Homes.CaughtUp() {
+		return false
+	}
+	var st *mm.StatusError
+	if errors.As(err, &st) {
+		return st.Status == http.StatusNotFound
+	}
+	return errors.Is(err, homes.ErrNoHome) || errors.Is(err, homes.ErrNoChannel)
+}
+
+// transientOnly is err when it is one that passes (a 429, a 5xx, the network),
 // nil for a clear answer: that one reads as no membership.
 func transientOnly(err error) error {
 	var st *mm.StatusError
 	if errors.As(err, &st) {
-		// a 401 is the admin token refused, no answer on membership
-		if st.Status == http.StatusTooManyRequests || st.Status >= 500 || st.Status == http.StatusUnauthorized {
+		if st.Status == http.StatusTooManyRequests || st.Status >= 500 {
 			return err
 		}
 		return nil
