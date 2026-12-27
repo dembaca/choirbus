@@ -3640,7 +3640,7 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 | 6 | The host's entry is locked, unreadable or cannot be written | The unsigned record does not count, and foreign requests are held as in doubt, at most 15 minutes; a "Nobody" found in force before holds on (step 6) |
 | 6 | The noted record is not on the carrier | "As today", said in `bus_info`; no other unsigned record takes its place |
 | 6 | The key list record is not read yet after a restart, on a host that remembers the owner's keys (RT-6.63 step 4) | The noted record holds on, since the key list, once read, changes nothing about it; no ask goes out and no answer counts until then |
-| 6 | Every passkey is removed again | The noted record holds on; no ask goes out and no answer counts, since the closed host has no owner to ask |
+| 6 | Every passkey is removed again | The noted record holds on; no ask goes out and no answer counts, since the closed host has no owner to ask. Only this unsigned record: a signed one ends with its key |
 | 5, 6 | A host that has not read the key list record yet | It acts on the unsigned record until it reads the key list record, at most 15 minutes after the key was stored: then the attestation that said `"never"` has ended, and the next one says `"listed"` |
 
 ## 6.65 Answers to open asks are read back after a restart

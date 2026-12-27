@@ -826,6 +826,18 @@ says (RT-6.55 step 8). With `CB_OWNER_PIN_FILE` already set, a new line in that 
 no restart. **Check:** in `bus_info.trust.keys` the lost key must not be under `keys`; while the record
 still lists it, its label is under `unpinned`.
 
+**Replacing a passkey:** add the new one and sign it with the old one, wait until every host lists it
+under `bus_info.trust.keys.approvals` (the first 8 characters of its credential id), sign the settings
+again with it, and only then remove the old one. A host that only sees the new key once the old one is
+gone takes no approval from it.
+
+**It was the only one, or the old one went first and no other passkey approves:** those hosts take no approvals, and foreign requests
+arrive without asking the person. The way out is the person's own step on each such host, never an
+agent's: put the pin line the console now shows, with the new passkey, into `CB_OWNER_PIN` and restart
+the session. A pinned key approves without the old one's signature. The pin then stays: without it
+the new passkey approves nothing again, and every later change of passkeys needs the new line. Nothing
+the host remembers is deleted; sign the settings again with the new passkey.
+
 ## Back up and restore
 
 **Goal:** the bus survives the loss of its volume.
