@@ -3561,7 +3561,7 @@ class NatsBus:
                 self._backlog_drop(ch, i)
                 dropped.remove(i)
                 continue
-            if i.unsure:  # a reply on an open ask (`Backlog._lapsed`)
+            if i.unsure:  # a reply on an open ask, or a withdrawal of what never arrived (`Backlog._lapsed`)
                 self.lapses_unsure(ch, i)
             try:
                 with handover.trying():
