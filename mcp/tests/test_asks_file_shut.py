@@ -20,7 +20,7 @@ from test_nats_port import ME
 from test_two_people_marks import _reaction_body, _wired
 from test_withdrawn_marks import _back_body, _comes
 
-from choirbus import a2a, asklapse, asks, backlog, channel, homeaccess, server, slim, takenback, trust
+from choirbus import a2a, asklapse, asks, backlog, channel, homeaccess, lease, server, slim, takenback, trust
 from choirbus.buserror import BusRuntimeError
 from choirbus.natsbus import NatsBus
 
@@ -332,3 +332,20 @@ async def test_resolve_ask_closes_nothing_meanwhile(bus: Any, how: str) -> None:
     assert bus.reacted == [] and asks.is_open(BOT, first["ask"]) and len(asks.queued(BOT)) == 1
 
 
+# --- bus_info ----------------------------------------------------------------------------------------
+
+@SHUT
+async def test_bus_info_says_so_while_it_lasts(heard: Heard, monkeypatch: pytest.MonkeyPatch, how: str) -> None:
+    """One line, the same whatever the reason."""
+    monkeypatch.setattr(lease, "_nats_source", heard.w.port)
+    assert lease.backlog_notes() == []
+    with _shut(ME, how):
+        assert lease.backlog_notes() == [lease.ASKS_UNREAD_NOTE]
+    assert lease.backlog_notes() == []
+    assert "cannot be read" in lease.ASKS_UNREAD_NOTE and "ask_human is refused" in lease.ASKS_UNREAD_NOTE
+
+
+def test_bus_info_says_nothing_of_a_file_that_is_not_there(heard: Heard, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lease, "_nats_source", heard.w.port)
+    asks._path(ME).unlink()
+    assert lease.backlog_notes() == []
