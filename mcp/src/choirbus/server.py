@@ -471,8 +471,8 @@ HANDSHAKE_REASON = ("the bus is not up yet: waiting for the MCP handshake (the c
 async def _settle_session(timeout: float = SETTLE_SEC) -> bool:
     """RT-6.2 step 9: whether the session the name's own part is kept for is known, waiting at
     most `timeout`: the client named itself (_name_client drops a Claude session id it only
-    inherited), the initialized notification came and the roots it was asked for are in, as
-    _adopt waits. False: the bus gets a part of its own, kept nowhere."""
+    inherited), the initialized notification came and the roots it was asked for are in. False:
+    the bus gets a part of its own, kept nowhere."""
     deadline = time.monotonic() + timeout
     while not (_client_named and _handshake_done and not _roots_pending):
         if time.monotonic() >= deadline:
@@ -486,10 +486,8 @@ async def _settle_session(timeout: float = SETTLE_SEC) -> bool:
 async def _final_stats_on_nats(timeout: float = 5.0) -> None:
     """RT-6.43 step 7: the session's last STATS part on NATS, while the bus still runs, with a
     bot or without; nothing goes to the chat (#542), the exit handler only says what became of
-    it (stats.end). Once it went out, not again. Nothing for a bot kept for `--continue`, which
-    sends no last part. Never raises."""
-    if (stats.nats_publish is None or _client is None or _exit_handled or _client.keeps_bot_on_exit
-            or stats.final_nats == "published"):
+    it (stats.end). Once it went out, not again. Never raises."""
+    if stats.nats_publish is None or _client is None or _exit_handled or stats.final_nats == "published":
         return
     try:
         stats.final_nats = await asyncio.wait_for(stats.publish_nats(stats.final(VERSION, _fixed())), timeout)
@@ -914,33 +912,19 @@ _inbox: WebSocketInbox | None = None
 _client_named = False
 # The initialized notification was handled: a roots request, if any, is under way (_roots_pending).
 _handshake_done = False
-_adopt_tried = False
 # The client was asked for its roots and has not answered: the workspace, and
-# with it the bot to take over, is not known yet (RT-6.10 step 7).
+# with it the name's part to take over, is not known yet (RT-6.10 step 7).
 _roots_pending = False
 
 
 def _get_client() -> BusClient:
-    global _client, _adopt_tried
+    global _client
     if STALE:
         # A stale copy registers no bot and takes none over (RT-6.10 steps 1, 5).
         raise RuntimeError(STALE)
     if _client is None:
         _client = compose.client_from_env()
-    if _client_named and not _adopt_tried and not _roots_pending:
-        _adopt_tried = True
-        _adopt(_client)
     return _client
-
-
-def _adopt(client: BusClient) -> None:
-    """After `claude --continue` (same session id), or a harness restarting
-    this workspace's server, the bot of the server that ended is still there:
-    take it over (RT-6.10)."""
-    info = client.adopt_sync()
-    if info is not None:
-        stats.set_user(info.user_id)
-        log.info("took over %s from %s", info.username, session_file.session_file_path())
 
 
 CLAUDE_CODE = rebind.CLAUDE_CODE
@@ -5938,11 +5922,6 @@ def _cleanup_on_exit() -> None:
         return
     _nats_bye_sync()  # the last STATS part; without a bot the BYE over NATS (bye_sync needs a token)
     _exit_handled = True
-    if _client.keeps_bot_on_exit:
-        # The bot lives on for `claude --continue`; so does its counter file,
-        # which the next server keeps adding to.
-        log.info("exit cleanup: %s", _client.shutdown_sync())
-        return
     # Before unregistering: the bot must still exist to post.
     try:
         log.info("BYE: %s", ownpost.bye_sync(_client, identity.key_now(_client)))

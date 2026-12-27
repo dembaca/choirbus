@@ -52,7 +52,7 @@ async def test_a_bus_starts_without_the_bots_id() -> None:
 @pytest.fixture
 def mcp(monkeypatch: pytest.MonkeyPatch) -> Any:
     for name, value in (("STALE", ""), ("_client", None), ("_inbox", None), ("_client_named", True),
-                        ("_adopt_tried", True), ("_roots_pending", False), ("_handshake_done", True)):
+                        ("_roots_pending", False), ("_handshake_done", True)):
         monkeypatch.setattr(server, name, value)
     for marker in sandbox.SANDBOX_MARKERS:
         monkeypatch.delenv(marker, raising=False)

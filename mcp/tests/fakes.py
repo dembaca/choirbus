@@ -9,9 +9,8 @@ the port's signature; what is no port member (the adapter's own attributes)
 goes into a subclass in the test. FakeRegistrar does the same for the
 registration port, FakeEvents for the inbox's event source (events.py);
 frames() reads Mattermost WebSocket messages into events for it, and
-read_frames() hands them to an inbox as its reader does. FakeBus is what
-compose.client_from_env returns in the test of the whole server
-(test_server_on_fakes): FakeChat and a FakeRegistrar on one object.
+read_frames() hands them to an inbox as its reader does. FakeBus is a
+compose.BusClient: FakeChat and a FakeRegistrar on one object.
 """
 
 from __future__ import annotations
@@ -521,22 +520,17 @@ class HookClient(FakeChat):
 class FakeRegistrar:
     """A RegistrationPort for tests: the registrar session without a registrar.
 
-    info: the bot session_start registers; kept: the bot of an ended server
-    that adopt_sync takes over (None: none); keeps: whether the bot outlives
-    the server (keeps_bot_on_exit); setup: what finish_session_setup
+    info: the bot session_start registers; setup: what finish_session_setup
     reports. calls: what was asked of it, in order.
     Its public methods are the port's, each with the port's signature.
-    Unlike the adapter, keeps is a free flag (the adapter derives it from the
-    session and its file) and session_end never raises (the adapter does
-    without a name and a bot).
+    Unlike the adapter, session_end never raises (the adapter does without a
+    name and a bot).
     """
 
-    def __init__(self, *, info: SessionInfo | None = None, kept: SessionInfo | None = None,
-                 keeps: bool = False, setup: Mapping[str, Any] | None = None) -> None:
+    def __init__(self, *, info: SessionInfo | None = None,
+                 setup: Mapping[str, Any] | None = None) -> None:
         self.info = info or SessionInfo(url="https://mm.example", name="agent-x",
                                         username="agent-agent-x", user_id=BOT)
-        self.kept = kept
-        self.keeps_bot_on_exit = keeps
         self.setup = dict(setup or {})
         self.session: SessionInfo | None = None
         self.reused = False
@@ -567,20 +561,12 @@ class FakeRegistrar:
         self.calls.append(f"session_end {name or ''}".rstrip())
         self.session = None
 
-    def adopt_sync(self) -> SessionInfo | None:
-        """Takes `kept` over, once."""
-        self.calls.append("adopt_sync")
-        if self.session is not None or self.kept is None:
-            return None
-        self.session, self.kept = self.kept, None
-        return self.session
-
     def shutdown_sync(self) -> str:
         self.calls.append("shutdown_sync")
         if self.session is None:
             return "no session"
         name, self.session = self.session.name, None
-        return f"kept {name} for claude --continue" if self.keeps_bot_on_exit else f"unregistered {name}"
+        return f"unregistered {name}"
 
 
 class FakeBus(FakeChat):
@@ -616,10 +602,6 @@ class FakeBus(FakeChat):
         return self.registrar.bot_id
 
     @property
-    def keeps_bot_on_exit(self) -> bool:
-        return self.registrar.keeps_bot_on_exit
-
-    @property
     def reused(self) -> bool:
         return self.registrar.reused
 
@@ -644,9 +626,6 @@ class FakeBus(FakeChat):
 
     async def session_end(self, name: str | None = None) -> None:
         await self.registrar.session_end(name)
-
-    def adopt_sync(self) -> SessionInfo | None:
-        return self.registrar.adopt_sync()
 
     def shutdown_sync(self) -> str:
         return self.registrar.shutdown_sync()

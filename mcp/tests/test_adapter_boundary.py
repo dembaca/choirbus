@@ -326,9 +326,8 @@ def imports_module(source: str, name: str) -> bool:
     return False
 
 
-# The entry points (arc42 §5.2): they drive the bus through ChatPort,
-# RegistrationPort and the EventSource, and compose.py builds what stands
-# behind them; the whole server runs on stand-ins (test_server_on_fakes).
+# The entry points (arc42 §5.2): they drive the bus through ChatPort and the
+# EventSource, and compose.py builds what stands behind them.
 ENTRY_POINTS = ("entry.py", "server.py", "hookapi.py", "websocket_inbox.py")
 
 

@@ -1214,15 +1214,8 @@ class NatsPort:
         """No Mattermost read: no session has a bot to read it with (#479)."""
         return {}
 
-    # The registration port's few members a server still drives (RT-6.10): no session registers or
-    # holds a bot (ADR-032), so there is nothing to keep, take over or remove at the exit.
-    @property
-    def keeps_bot_on_exit(self) -> bool:
-        return False
-
-    def adopt_sync(self) -> None:
-        return None
-
+    # The registration port's one member a server still drives (RT-6.10): no session registers or
+    # holds a bot (ADR-032), so there is nothing to remove at the exit.
     def shutdown_sync(self) -> str:
         return "no bot: nothing to remove"
 

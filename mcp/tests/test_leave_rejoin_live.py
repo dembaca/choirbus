@@ -203,7 +203,7 @@ def _session(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
         monkeypatch.setenv(name, value)
     for name in ("_client", "_inbox", "_nats_task", "_arrival_task", "_confirmed"):
         monkeypatch.setattr(server, name, None)
-    for name in ("_adopt_tried", "_client_named", "_handshake_done"):
+    for name in ("_client_named", "_handshake_done"):
         monkeypatch.setattr(server, name, True)
     monkeypatch.setattr(server, "_return_untold", False)
     monkeypatch.setattr(server, "_pusher", channel.Pusher(digest_sec=3600.0))
