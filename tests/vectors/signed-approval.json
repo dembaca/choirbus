@@ -775,6 +775,36 @@
    "why": "a pattern valid longer than seven days",
    "rule": "life",
    "raw": "{\"exp\":1800604801,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"ad-hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a pattern without the pattern",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a pattern with partners as a number",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":1,\"pattern\":\"ad-hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a pattern with until as true",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"ad-hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":true,\"v\":1}"
+  },
+  {
+   "why": "a pattern with until as a fraction",
+   "rule": "number",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"ad-hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000.5,\"v\":1}"
+  },
+  {
+   "why": "a pattern whose term ends before it is signed",
+   "rule": "term",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"ad-hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1799999999,\"v\":1}"
+  },
+  {
+   "why": "a pattern with an empty signer_key",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"ad-hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"\",\"until\":1802592000,\"v\":1}"
   }
  ],
  "assertions": [

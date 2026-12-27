@@ -97,17 +97,33 @@ def test_the_older_settings_readers_take_no_pattern(tag: str, monkeypatch: pytes
         assert mods["foreignrecord"].offer(raw, sender=w.ALICE, now=w.AT) is False
 
 
+def _readers(tag: str) -> tuple[str, ...]:
+    """The older host's own carrier handler with the readers it hands a record to (from 0.132.0 two more)."""
+    if tag == "v0.131.0":
+        return ("signedobj", "pinning", "follow", "natsbus")
+    return ("signedobj", "pinning", "follow", "approvallevel", "foreignrecord", "natsbus")
+
+
+@pytest.mark.parametrize("follow_first", [True, False], ids=["follow-first", "follow-last"])
 @pytest.mark.parametrize("tag", HOSTS)
-def test_the_older_carrier_handler_drops_it_and_reads_on(tag: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_older_carrier_handler_drops_it_and_keeps_the_follow(tag: str, follow_first: bool,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """The older host's own handler and readers: the follow before the patterns and after them stays in force."""
     _today_takes_them()
-    older = _host(tag, ("natsbus",), monkeypatch)["natsbus"]
+    mods = _host(tag, _readers(tag), monkeypatch)
+    if "approvallevel" in mods:
+        mods["approvallevel"].bind(lambda: w.HOME)
+    follow, older = mods["follow"], mods["natsbus"]
+    fol = w.signed(w.follow_obj())
+    order = (fol, *PATTERNS) if follow_first else (*PATTERNS, fol)
     bus = SimpleNamespace(name="agent-a", _later_login=False)
-    for n, raw in enumerate((*PATTERNS, w.signed(w.follow_obj())), start=1):
-        reply = f"$JS.ACK.TRUST.agent-a_trust.1.{n}.{n}.{w.NOW}000000000.{len(PATTERNS) + 1 - n}"
+    for n, raw in enumerate(order, start=1):
+        reply = f"$JS.ACK.TRUST.agent-a_trust.1.{n}.{n}.{w.NOW}000000000.{len(order) - n}"
         asyncio.run(older.NatsBus._on_trust_msg(
             bus, SimpleNamespace(reply=reply, data=raw, subject=f"trust.{w.HOME}.{w.ALICE}")))
-    assert w.follow.current(w.HOME, w.AT)[0] is not None
-    assert w.follow._suspended == {}
+    rec, why = follow.current(w.HOME, w.AT)
+    assert rec is not None and rec.iat == w.NOW, why
+    assert set(follow._kept) == {w.HOME} and follow._suspended == {}
 
 
 def test_today_s_host_takes_it_in_pattern_offer_and_keeps_its_follow() -> None:
