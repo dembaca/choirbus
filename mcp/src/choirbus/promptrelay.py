@@ -113,6 +113,8 @@ async def _ask_bridge(port: Any, rid: str, pending: permission.Pending, text: st
         _relay.take(rid, pending)
     elif pending.again is not None and rid not in _relay:
         await _permission_line(port, rid, pending.again[0], outcome=pending.again[1])
+    if pending.doubt:  # left in doubt while the request was out
+        await _tell_doubt(port, rid, pending)
     if failed is not None:
         raise failed
 
@@ -162,6 +164,34 @@ async def _closing_line(port: Any, rid: str, pending: permission.Pending, text: 
         pending.again = (text, outcome)
     if await _permission_line(port, rid, text, outcome=outcome):
         pending.again = None
+
+
+async def _tell_doubt(port: Any, rid: str, pending: permission.Pending) -> None:
+    """Tells the bridge, once per prompt, that an open one may already be answered at the terminal, for the
+    console's card (RT-6.13 step 5, #1696). Only to a bridge that names piece 14, and only once the request
+    for the prompt is over. A hint: the prompt stays open whatever the bridge says, and nothing takes it back."""
+    if pending.doubt_sent or not pending.asked.is_set() or _relay.get(rid) is not pending:
+        return
+    if not port.permission_console():
+        return
+    pending.doubt_sent = True
+    try:
+        await port.permission_doubt(rid)
+    except Exception as exc:  # noqa: BLE001 — an older bridge refuses the op
+        log.info("permission prompt %s: the bridge took no word that it may be answered: %s", rid,
+                 type(exc).__name__)
+
+
+async def _tell_doubts(client: ChatPort) -> None:
+    if (port := compose.nats_port_of(client)) is not None:
+        for rid, pending in _relay.doubted().items():
+            await _tell_doubt(port, rid, pending)
+
+
+def _doubts_in_background(client: ChatPort) -> None:
+    """The hook that left a prompt in doubt does not wait for the bridge."""
+    if _relay.doubted():
+        _in_background(_tell_doubts(client))
 
 
 async def _tell_unsigned_yes(port: Any, rid: str, pending: permission.Pending) -> None:
@@ -477,6 +507,7 @@ async def permissions_obsolete(client: ChatPort) -> None:
     close only when the turn's report names none; without a report in doubt. The bridge writes the
     line under each (RT-6.13 step 7) and a late `yes <id>` gets the unknown-id reply."""
     ended = _relay.take_all() if background.subagents() == 0 else _relay.take_left()
+    _doubts_in_background(client)
     await _close_answered(client, ended, "closed at turn end")
 
 
@@ -486,6 +517,7 @@ def permissions_left(client: ChatPort, prompt_at: float) -> None:
     once; the lines under them go out in the background, since the person's prompt waits for this answer."""
     if left := _relay.take_left(prompt_at):
         _in_background(_close_answered(client, left, "closed at next prompt"))
+    _doubts_in_background(client)
 
 
 async def _close_answered(client: ChatPort, taken: dict[str, permission.Pending], step: str) -> None:

@@ -63,6 +63,8 @@ class Bridge:
         self.prompts: list[Obj] = []
         self.notes: list[Obj] = []  # each closing or open line that reached it, `ok` False when it refused it
         self.open: set[str] = set()
+        self.doubts: list[Obj] = []  # each `doubt` that reached it, `ok` False when it refused it
+        self.older = False  # a bridge from before #1696, which has no op `doubt`
         self.refuse = ""  # an explicit refusal of the prompt
         self.lost = False  # it made the prompt, its answer never came
         self.unsent: Exception | None = None  # what fails before the request is on the connection
@@ -76,6 +78,8 @@ class Bridge:
         raw = json.dumps(payload, ensure_ascii=False).encode()
         if payload["op"] == "note":
             return self._note(payload, raw)
+        if payload["op"] == "doubt":
+            return self._doubt(payload)
         read_prompt(raw)
         if self.unsent:
             self.prompts.append(dict(payload))
@@ -103,6 +107,15 @@ class Bridge:
         if closes:
             self.open.discard(payload["id"])
         return {"v": 1, "posted": True}
+
+    def _doubt(self, payload: Obj) -> Obj:
+        assert set(payload) == {"op", "channel", "id"}
+        known = payload["id"] in self.open and not self.older
+        self.doubts.append(dict(payload) | {"ok": known})
+        if not known:
+            raise requests.RequestError('op "doubt" is not prompt or note' if self.older else "no open prompt",
+                                        refused=True)
+        return {"v": 1}
 
     def told(self) -> list[tuple[bool, str | None]]:
         """(close, outcome) of each line it took."""

@@ -723,6 +723,8 @@ class Pending:
     said: set[str] = field(default_factory=set)  # the reasons a yes did not count that the person was told
     checking: asyncio.Lock = field(default_factory=asyncio.Lock)  # one signature at a time
     crowded_out: bool = False  # closed by MAYBE_WAITING_MAX alone: it may still wait at the terminal
+    doubt: bool = False  # left standing by take_left: perhaps answered at the terminal already (#1696)
+    doubt_sent: bool = False  # the bridge was told so, once
 
     def went_out(self) -> None:
         self.out = True
@@ -793,7 +795,7 @@ class Relay:
     def take_left(self, before: float = math.inf) -> dict[str, Pending]:
         """The prompts of the main conversation asked before the person's new prompt, or all of its own at
         the turn's end, now closed (RT-6.13 step 5): it waits at none of them any more. Of those that are
-        not surely its own (promptorigin.of_main) the newest MAYBE_WAITING_MAX stay."""
+        not surely its own (promptorigin.of_main) the newest MAYBE_WAITING_MAX stay, marked `doubt`."""
         self._expire()
         old = {r: p for r, p in self.pending.items() if p.at < before}
         maybe = sorted((r for r, p in old.items() if not promptorigin.of_main(p.tool, p.at)), key=lambda r: old[r].at)
@@ -802,7 +804,14 @@ class Relay:
         taken = {r: p for r, p in old.items() if r not in maybe[-MAYBE_WAITING_MAX:]}
         for rid in taken:
             del self.pending[rid]
+        for rid in maybe[-MAYBE_WAITING_MAX:]:
+            old[rid].doubt = True
         return taken
+
+    def doubted(self) -> dict[str, Pending]:
+        """The open prompts in doubt that the bridge was not told about."""
+        self._expire()
+        return {r: p for r, p in self.pending.items() if p.doubt and not p.doubt_sent}
 
     def take_all(self) -> dict[str, Pending]:
         """Every open prompt, now closed: the turn ended and no subagent runs (RT-6.13 step 5)."""
