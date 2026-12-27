@@ -375,6 +375,17 @@ async def test_an_agent_not_told_before_the_process_ended_is_told_by_the_next(he
     assert await heard.told() == []
 
 
+async def test_a_heartbeat_with_nothing_to_tell_asks_for_no_inbox(heard: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    """server.py builds the client and the inbox where there is none yet."""
+    asked: list[int] = []
+    monkeypatch.setattr(asklapse, "inbox", lambda: asked.append(1))
+    await asklapse.tick(None, ME)  # type: ignore[arg-type]
+    assert asked == []
+    assert asks.lapse(ME, ASK_ID, time.time())
+    await asklapse.tick(None, ME)  # type: ignore[arg-type]
+    assert asked == [1]
+
+
 @pytest.mark.parametrize("ends", ["writable again", "a new process"])
 async def test_an_asks_file_that_takes_no_mark_holds_the_durable_position(heard: Session, monkeypatch: pytest.MonkeyPatch,
                                                                           ends: str) -> None:
