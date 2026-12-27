@@ -69,3 +69,35 @@ async def test_no_ask_lapses_and_the_reply_is_as_ever(off: Off, monkeypatch: pyt
     assert await _mentions(1) == [(False, True)]
     await until(bus.backlog.settled.is_set, what="the verdict")
     assert bus.backlog.whole and not asks.lapsed(off.w.me, nats_port.post_id(HOME, off.ask))
+
+
+@pytest.mark.parametrize("goes", [_drop, _renewed], ids=["lost", "renewed"])
+async def test_nor_does_one_where_the_connection_goes_while_the_verdict_is_handed_on(
+        off: Off, monkeypatch: pytest.MonkeyPatch, goes: Callable[[Any], Awaitable[None]]) -> None:  # noqa: F811
+    """The next login's consumer begins with what was handed on before: a repeat, and its number 1 all the same."""
+    await off.logged_in()
+    await off.says("chat")
+    assert len(await off.answers(10)) == 1
+    await off.w.leave()
+    await _person(off.w.rig, HOME, {"kind": "post", "mm": "q" * 26, "text": f"@{off.w.me} hello"})
+    await _person(off.w.rig, HOME, {"kind": "post", "mm": "r" * 26, "root": off.ask, "text": f"@{off.w.me} thanks"})
+    port, on_its_way = off.w.port, asyncio.Event()
+    real = type(port)._on_person
+
+    async def slow(self: Any, ev: Any) -> None:
+        if not on_its_way.is_set():
+            on_its_way.set()
+            await asyncio.sleep(1.5)
+        await real(self, ev)
+
+    monkeypatch.setattr(type(port), "_on_person", slow)
+    await off.w.back()
+    await asyncio.wait_for(on_its_way.wait(), 20)
+    bus = port._bus
+    assert bus is not None and bus.backlog is not None
+    first = bus._nc
+    await goes(bus)
+    await until(lambda: bus._nc not in (None, first) and bus._connected, timeout=20, what="a new connection")
+    assert await _mentions(2) == [(False, True), (False, True)]  # back within seconds: written as if it had been there
+    await until(bus.backlog.settled.is_set, what="the verdict")
+    assert bus.backlog.whole and not asks.lapsed(off.w.me, nats_port.post_id(HOME, off.ask))

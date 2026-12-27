@@ -303,7 +303,9 @@ PROVEN = {
         # RT-6.11, RT-6.65: the ask that lapses and dev together; no wire form moves, the tags pass
         # RT-6.65 step 4 (0.134.0): what NatsBus does with a verdict of the backlog as the connection is lost, which this walk
         # reaches; no reader of a bridge record changed: the tags pass again
-        "75073e7898f38594596811f3f25ee76d10b4898109ef882838677603714d5622",
+        # RT-6.65 step 4: `NatsBus` lets an ask lapse by an unsure reply too and counts a repeat as a consumer's first
+        # delivery; no older reader reaches either and no record changes: the tags pass, only the digest moves
+        "75c1f5b1335b978bcb1a86d9f409367e49057034beed83623c042a3fd613b334",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
