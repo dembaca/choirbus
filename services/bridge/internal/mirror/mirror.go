@@ -178,6 +178,7 @@ type Mirror struct {
 	folds         map[string]Fold // fold.<home>, read once (loadFolds)
 	foldsRead     bool
 	lookup        lookupState
+	asked         answerCards      // a person's last post per thread (answercard.go, RT-6.36 step 10)
 	clock         func() time.Time // tests: the lookup bound's and the note limit's clock
 }
 
@@ -251,6 +252,8 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 				props[m.Prefix+"nats_root"] = fmt.Sprintf("n1:%s:%d", m.Home, *msg.Root)
 			}
 		}
+		// RT-6.36 step 10: an agent's first answer after a person's post, as a card
+		cards = append(cards, m.answerCard(sender, root, msg, cards)...)
 		if cards != nil {
 			props["attachments"] = cards
 		}
@@ -298,6 +301,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 			}
 			return err
 		}
+		m.answered(sender, root, msg)
 		p = Post{ID: pid, RootID: root, Answers: m.askAnswers(msg), Asker: m.askerOf(msg, sender)}
 		// Recorded before the position moves, so a copy request that sees
 		// the position past it finds its entry (internal/files).
