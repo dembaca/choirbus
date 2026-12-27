@@ -19,8 +19,8 @@ from test_ownerkeys import MEM
 from test_pinning import OWN_PHONE, _chat_approvals_obj
 from unsigned_world import ALICE, AT, BOB, DAY, HOME, NOW, OWN
 
-from choirbus import (approvallevel, everpinned, follow, foreigngate, lease, natsbus, ownerkeys, permission, pinning, server, signedobj, trust,
-                      unsigned, unsignedfollow)
+from choirbus import (approvallevel, everpinned, follow, foreignarrival, foreignjudge, lease, natsbus, ownerkeys, permission, pinning, server,
+                      signedobj, trust, unsigned, unsignedfollow)
 from choirbus.signedobj import SignedObjectError
 
 
@@ -266,9 +266,9 @@ def test_the_gate_for_foreign_requests_judges_a_resting_task_later() -> None:
     client, task = _Client([_post(1)]), _post(1)
     assert _marks(1) == {1}
     w.word(None)
-    assert asyncio.run(foreigngate.tasks_of(client, [task])) == {task.id: foreigngate.LATER}  # type: ignore[arg-type]
+    assert asyncio.run(foreignjudge.tasks_of(client, [task])) == {task.id: foreignarrival.LATER}  # type: ignore[arg-type]
     w.word("never")
-    assert "followed crown" in asyncio.run(foreigngate.tasks_of(client, [task]))[task.id]  # type: ignore[arg-type]
+    assert "followed crown" in asyncio.run(foreignjudge.tasks_of(client, [task]))[task.id]  # type: ignore[arg-type]
 
 
 def test_a_resting_task_makes_no_reply_a_task() -> None:

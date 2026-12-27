@@ -284,11 +284,13 @@ PROVEN = {
         # of a bridge record changed: the tags pass again
         # RT-6.65 step 4: a tick that fails ends no hand-over (`NatsBus._backlog_wait` logs its type once and goes
         # on), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # a follow counts only from its signer's own subject (0.133.0, RT-6.54 step 3): follow.py, which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
         # RT-6.67 (#1756): the request kind `persondm` and the presence's `person_dm`, which this walk reaches; no
         # reader of a bridge record changed: the tags pass again
         # RT-6.67 step 11 (#1756): `request` takes a caller's `request_id` for a repeat (`_ID_FORM`), which this
         # walk reaches; `_decode_answer` and every other reader of a bridge record are unchanged: the tags pass again
-        "f7149e67465b32349e543031f6139ac251afd95591de1c261be4560cecde5d09",
+        "884762610ce60ead6b17e8ad994d1956eebdb5c19ca9e52c1a9d17aed6efa185",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

@@ -22,7 +22,7 @@ from fakes import WORK
 from test_foreign_unattested import BOB, LIFE, ME, Process, _set, _settled
 from test_natsbus import FakeLogin, FakeMsg, _reply, until
 
-from choirbus import (askroute, comeback, foreigngate, foreignhold, gate, lease, mandate, nats_port, natsbus, natsfiles,
+from choirbus import (askroute, comeback, foreignentry, foreigngate, foreignhold, gate, lease, mandate, nats_port, natsbus, natsfiles,
                       permission, persondm, promptrelay, requests, server, waiver, watermark)
 from choirbus.foreignhold import Held
 from choirbus.model import Post
@@ -574,7 +574,7 @@ async def test_a_signal_that_names_piece_15_is_read(dm: Callable[[], Dm]) -> Non
     assert persondm.PIECE == 15 <= natsbus.MAX_PIECE and p.bus.bridge_pieces("home") == frozenset(PIECES)
 
 
-@pytest.mark.parametrize("answer", ["", foreignhold.NO], ids=["no answer", "No"])
+@pytest.mark.parametrize("answer", ["", foreignentry.NO], ids=["no answer", "No"])
 async def test_while_a_dm_of_that_sender_is_held_back_no_reply_goes_out(dm: Callable[[], Dm], answer: str) -> None:
     """RT-6.63: do nothing. Also for another DM of theirs that was handed on before; once the owner let the held
     one through, a reply goes out."""
@@ -589,7 +589,7 @@ async def test_while_a_dm_of_that_sender_is_held_back_no_reply_goes_out(dm: Call
     with pytest.raises(nats_port.NatsPortRefusal, match="held back"):
         await p.port.post("here you are", root_id=post)
     assert p.sent == []
-    foreignhold.update(held.key, answer=foreignhold.ONCE)
+    foreignhold.update(held.key, answer=foreignentry.ONCE)
     await p.port.post("here you are", root_id=post)
     assert len(p.sent) == 1
 
@@ -1179,7 +1179,7 @@ async def test_a_dm_judged_again_keeps_stale_and_replayed(dm: Callable[[], Dm], 
         again = foreigngate._again(p.inbox.client, kind="dm", post=post)
         assert (again.replayed, again.stale) == ((True, comeback.AWAY) if pid == old else (False, ""))
     held = p.kept(old)
-    foreignhold.update(held.key, answer=foreignhold.ONCE, pending=True)  # the owner's "Once"
+    foreignhold.update(held.key, answer=foreignentry.ONCE, pending=True)  # the owner's "Once"
     assert await gate_.release(p.kept(old))
     await _settled()
     [out] = [e for e in p.events() if e.post.id == old and e.request_ok]
