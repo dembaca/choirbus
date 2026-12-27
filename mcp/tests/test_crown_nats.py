@@ -972,7 +972,6 @@ async def test_bus_info_says_so_when_the_crown_is_not_reachable(
     monkeypatch.setattr(server, "_get_client", lambda: inner)
     monkeypatch.setattr(server, "_guest_names", none)
     monkeypatch.setattr(server, "_own_channels", none)
-    monkeypatch.setattr(server, "_newer_installed", lambda: None)
     inner.trusted_source = "x"
     out = json.loads(await server.bus_info())
     assert "runs its crown over NATS" in out["warning"] and "no Mattermost election" in out["warning"]
@@ -1835,7 +1834,6 @@ async def test_who_holds_the_renewal_back_is_named_in_the_log_and_in_bus_info(
     monkeypatch.setattr(server, "_get_client", lambda: w.inner)
     monkeypatch.setattr(server, "_guest_names", none)
     monkeypatch.setattr(server, "_own_channels", none)
-    monkeypatch.setattr(server, "_newer_installed", lambda: None)
     w.inner.trusted_source = "x"
     assert json.loads(await server.bus_info())["renewal_held_by"] == held["renewal_held_by"]
     w.fake.presence[NAME_ME] = w.fake.presence[NAME_A] = "online"
