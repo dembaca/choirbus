@@ -290,7 +290,7 @@ PROVEN = {
         # reaches; no reader of a bridge record changed: the tags pass again
         # #1548 PR 3 (0.133.0): natsbus lost the outgoing `unreact` and `remove=` (no caller since
         # #1775), which this walk reaches; no reader of a bridge record changed: the tags pass again
-        # the digest is drawn on the tree that merges #1548 PR 3 with #1777/#1782/#1781 (the lines above): the tags pass
+        # the digest is drawn on the tree that merges #1548 PR 3 with dev (#1767, #1777) and #1782: the tags pass
         "2324a4c81e2a0c9541aca11f3f0d2ffe9d35b3c3dff49b1fcc4d9774277d29f7",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
