@@ -200,9 +200,16 @@ func (m *Adapter) BindOwner(ctx context.Context, a core.Agent, owner core.Human)
 
 // IssueCredential mints the bot's access token.
 func (m *Adapter) IssueCredential(ctx context.Context, a core.Agent) (string, error) {
+	return m.IssueCredentialAs(ctx, a, m.Cfg.TokenDescription)
+}
+
+// IssueCredentialAs mints a bot's access token under another description, so a
+// second user of the bot (the bridge's DM reader, RT-6.67) holds a token of its
+// own that RevokeIssued leaves, as RevokeIssuedAs leaves Cfg.TokenDescription's.
+func (m *Adapter) IssueCredentialAs(ctx context.Context, a core.Agent, description string) (string, error) {
 	var tok AccessToken
 	err := m.do(ctx, http.MethodPost, "/api/v4/users/"+url.PathEscape(a.ID)+"/tokens",
-		map[string]string{"description": m.Cfg.TokenDescription}, m.Cfg.Token, &tok)
+		map[string]string{"description": description}, m.Cfg.Token, &tok)
 	if err != nil {
 		return "", err
 	}
@@ -412,14 +419,19 @@ const (
 // description is Cfg.TokenDescription); other tokens stay. It reads every
 // page first and revokes then, so no revocation shifts a page under it.
 func (m *Adapter) RevokeIssued(ctx context.Context, a core.Agent) error {
-	return m.revoke(ctx, a, false)
+	return m.revoke(ctx, a, false, m.Cfg.TokenDescription)
+}
+
+// RevokeIssuedAs revokes the agent's active tokens of this description only.
+func (m *Adapter) RevokeIssuedAs(ctx context.Context, a core.Agent, description string) error {
+	return m.revoke(ctx, a, false, description)
 }
 
 // RevokeAll revokes every active token of the agent, whoever minted it (the
 // bridge's sweep, RT-6.44 step 8), reading every page first as RevokeIssued
 // does.
 func (m *Adapter) RevokeAll(ctx context.Context, a core.Agent) error {
-	return m.revoke(ctx, a, true)
+	return m.revoke(ctx, a, true, "")
 }
 
 // Issued says whether the agent holds a token this adapter minted (its
@@ -456,14 +468,14 @@ func (m *Adapter) tokens(ctx context.Context, a core.Agent) ([]AccessToken, erro
 	}
 }
 
-func (m *Adapter) revoke(ctx context.Context, a core.Agent, all bool) error {
+func (m *Adapter) revoke(ctx context.Context, a core.Agent, all bool, description string) error {
 	tokens, err := m.tokens(ctx, a)
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, t := range tokens {
-		if t.IsActive && (all || t.Description == m.Cfg.TokenDescription) {
+		if t.IsActive && (all || t.Description == description) {
 			errs = append(errs, m.do(ctx, http.MethodPost, "/api/v4/users/tokens/revoke", map[string]string{"token_id": t.ID}, m.Cfg.Token, nil))
 		}
 	}

@@ -22,6 +22,7 @@ package persondm
 
 import (
 	"context"
+	"errors"
 	"hash/fnv"
 	"log/slog"
 	"sort"
@@ -50,6 +51,12 @@ const (
 	PerAgent     = 60               // carried a minute per agent
 	NoticeAgain  = 24 * time.Hour   // the same notice again after this
 	MemoryNotes  = 1024             // notices kept in memory when the bucket refuses
+	MemoryDone   = 4096             // judged posts kept in memory beside their seen keys
+	// RetryFresh is how soon an agent with a fresh presence and no enabled bot is asked again.
+	RetryFresh = time.Minute
+	// readerRequests is what a bot's first read through Bots.Reader may cost: finding
+	// it under both names, its bot record, revoking and minting its token.
+	readerRequests = 4
 	// FreshWindow is how young a presence must be for the agent to count as there.
 	FreshWindow = presence.CrownWindow
 )
@@ -62,12 +69,20 @@ type Bot interface {
 	PostByID(ctx context.Context, postID string) (mm.Post, error)
 	GetUser(ctx context.Context, userID string) (mm.User, error)
 	CreateQuiet(ctx context.Context, channelID, text, rootID string, props map[string]any) (string, error)
+	ServerTime(ctx context.Context) (int64, error)
 }
+
+// ErrNoBot says an agent has no enabled bot (agentbots.ErrNotEnabled): asked again
+// after NotEnabledRetry, or RetryFresh while its presence is fresh. Any other error
+// of Bots.Reader is asked again at the next list.
+var ErrNoBot = errors.New("persondm: the agent has no enabled bot")
 
 // Bots gives an agent's enabled bot for reading, without keeping it alive
 // (agentbots.Bots.Reader, RT-6.67 step 1); an error while it has none.
 type Bots interface {
 	Reader(ctx context.Context, agent string) (Bot, error)
+	// Forget drops the bot's client after Mattermost refused its token (401).
+	Forget(agent string)
 }
 
 // Prover is the account proof the prompts use (permission.Handler.AnchorOf,
@@ -93,6 +108,7 @@ type Presence interface {
 // Attest is the login service's attestations of the agents (presence.Attestations).
 type Attest interface {
 	Get(agent string) (presence.Attestation, bool)
+	Last(agent string) (presence.Attestation, bool)
 	Read() bool
 }
 
@@ -154,14 +170,19 @@ type Handler struct {
 	pausedTill time.Time // a 429's pause
 	stretched  bool      // the stretched period was logged
 	lagged     bool      // a poll this refresh round started a period late
+	filesFull  bool      // a full file index was logged
 
-	mu       sync.Mutex
-	anchors  map[string]cached[string]
-	users    map[string]cached[mm.User]
-	members  map[string]cached[bool]
-	rates    map[string][]time.Time
-	notes    map[string]note // the in-memory fallback of the notice keys
-	noteList []string        // their order, oldest first
+	mu         sync.Mutex
+	anchors    map[string]cached[string]
+	users      map[string]cached[mm.User]
+	members    map[string]cached[bool]
+	rates      map[string][]time.Time
+	done       map[string]bool // the posts judged, beside their seen keys
+	doneList   []string
+	start      int64           // ms, the reader's first start (`pdm.s`), 0 until read
+	startDirty bool            // the first start is not written yet
+	notes      map[string]note // the in-memory fallback of the notice keys
+	noteList   []string        // their order, oldest first
 }
 
 type cached[T any] struct {
@@ -177,6 +198,8 @@ type botState struct {
 	next    time.Time
 	retryAt time.Time // not enabled: asked again then
 	logged  time.Time // the last failure logged
+	wm      int64     // the watermark this process holds, 0 before the first
+	wmDirty bool      // its last write failed: written again at the next round
 }
 
 func (h *Handler) now() time.Time {
@@ -304,7 +327,7 @@ func (h *Handler) schedule(b *botState, due time.Time) {
 func spread(agent string, period time.Duration) time.Duration {
 	f := fnv.New32a()
 	_, _ = f.Write([]byte(agent))
-	return time.Duration(f.Sum32()) % period
+	return time.Duration(float64(f.Sum32()) / (1 << 32) * float64(period)) // [0, period)
 }
 
 // refresh reads which agents have an enabled bot (RT-6.67 step 1): every agent with
@@ -318,15 +341,12 @@ func (h *Handler) refresh(ctx context.Context) {
 		h.stretched = false
 	}
 	h.lagged = false
-	now, server := h.now(), h.Presence.ServerNow()
+	now := h.now()
 	names := h.Presence.Names()
 	sort.Strings(names)
 	seen := map[string]bool{}
 	for _, name := range names {
-		info, ok := h.Presence.Get(name)
-		if !ok || server.Sub(info.At) > h.keep() {
-			continue
-		}
+		// every enabled bot, its agent there, away or gone, until the sweep disables it
 		seen[name] = true
 		h.refreshOne(ctx, name, now)
 	}
@@ -346,12 +366,24 @@ func (h *Handler) refreshOne(ctx context.Context, name string, now time.Time) {
 	if b.bot == nil && now.Before(b.retryAt) {
 		return
 	}
+	if b.bot == nil {
+		// finding a bot and minting its token are admin reads: they count toward the bound
+		for range readerRequests {
+			h.take(ctx)
+		}
+	}
 	bot, err := h.Bots.Reader(ctx, name)
 	if err != nil || bot == nil {
 		if b.bot != nil {
 			h.Log.Info("persondm: the agent's bot is not enabled; its DMs are not read", "agent", name)
 		}
-		b.bot, b.retryAt = nil, now.Add(NotEnabledRetry)
+		b.bot, b.retryAt = nil, now // any other failure: at the next list
+		if errors.Is(err, ErrNoBot) || err == nil {
+			b.retryAt = now.Add(NotEnabledRetry)
+			if h.period(name) == FreshEvery {
+				b.retryAt = now.Add(RetryFresh) // a new agent's bot may come any moment
+			}
+		}
 		return
 	}
 	if b.bot == bot {

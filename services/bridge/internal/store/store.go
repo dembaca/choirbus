@@ -353,8 +353,12 @@ const DMFileKeep = 14 * 24 * time.Hour
 // get and put keys, ADR-014's rights).
 const dmFileIndex = "pdm.ci"
 
-// maxDMFileMarks bounds the index: past it the oldest marks go early.
-const maxDMFileMarks = 8192
+// maxDMFileMarks bounds the index: a full one refuses a new mark (ErrDMFilesFull)
+// and drops none before its 14 days.
+var maxDMFileMarks = 8192
+
+// ErrDMFilesFull refuses a mark while the index holds maxDMFileMarks.
+var ErrDMFilesFull = errors.New("store: the index of the DM file marks is full")
 
 // DMFileMark is the mark of a carried DM with files: the agent it was carried to,
 // its DM and when.
@@ -369,25 +373,18 @@ func (s *KV) MarkDMFile(ctx context.Context, post string, m DMFileMark) error {
 	if !validKey(post) || !validKey(m.Agent) || !validKey(m.Channel) {
 		return fmt.Errorf("store: %q, %q or %q is no key token", post, m.Agent, m.Channel)
 	}
-	value := m.Agent + " " + m.Channel + " " + strconv.FormatInt(m.At.UnixMilli(), 10)
-	if _, err := s.kv.Put(ctx, "pdm.c."+post, []byte(value)); err != nil {
-		return err
-	}
 	index, err := s.dmFileIndex(ctx)
 	if err != nil {
 		return err
 	}
-	index[post] = m.At.UnixMilli()
-	for len(index) > maxDMFileMarks {
-		oldest := ""
-		for p, at := range index {
-			if oldest == "" || at < index[oldest] {
-				oldest = p
-			}
-		}
-		_ = s.DeletePDM(ctx, "pdm.c."+oldest)
-		delete(index, oldest)
+	if _, ok := index[post]; !ok && len(index) >= maxDMFileMarks {
+		return ErrDMFilesFull // nothing goes before its 14 days
 	}
+	value := m.Agent + " " + m.Channel + " " + strconv.FormatInt(m.At.UnixMilli(), 10)
+	if _, err := s.kv.Put(ctx, "pdm.c."+post, []byte(value)); err != nil {
+		return err
+	}
+	index[post] = m.At.UnixMilli()
 	return s.putDMFileIndex(ctx, index)
 }
 

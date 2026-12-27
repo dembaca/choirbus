@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/agentbots"
@@ -17,11 +18,16 @@ type readerBots struct{ b *agentbots.Bots }
 
 func (r readerBots) Reader(ctx context.Context, agent string) (persondm.Bot, error) {
 	c, err := r.b.Reader(ctx, agent)
+	if errors.Is(err, agentbots.ErrNotEnabled) {
+		return nil, persondm.ErrNoBot
+	}
 	if err != nil || c == nil {
 		return nil, err
 	}
 	return c, nil
 }
+
+func (r readerBots) Forget(agent string) { r.b.ForgetReader(agent) }
 
 var _ persondm.Bot = (*mm.Client)(nil)
 

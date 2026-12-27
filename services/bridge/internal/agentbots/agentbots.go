@@ -60,6 +60,11 @@ var errBotAdmin = errors.New("agent bots cannot be created with a bot admin: " +
 // revokes its own earlier tokens and no other.
 const TokenDescription = "bus bridge (RT-6.44)"
 
+// ReaderTokenDescription marks the tokens the bridge mints for its DM reader
+// (RT-6.67): the reader's and the posting path's tokens never revoke each other,
+// and the sweep revokes both.
+const ReaderTokenDescription = "bus bridge DM reader (RT-6.67)"
+
 // DefaultBackoff is how long a name posts with the bridge bot after its own
 // bot failed, before the bridge tries again.
 const DefaultBackoff = 5 * time.Minute
@@ -169,6 +174,10 @@ type entry struct {
 	noOwner    bool   // logged once that no record names the owner
 	noRecord   bool   // logged once that the agent's attestation is not read yet (#413)
 	off        bool   // logged once that an admin disabled the bot
+	// reader is the DM reader's own client of the bot (RT-6.67, Reader), with a
+	// token of its own (ReaderTokenDescription), for readerOwner; never e.client
+	reader      *mm.Client
+	readerOwner string
 	// posted is the time of the agent's latest message (Bot), Unix
 	// nanoseconds: a sign for the sweep beside the presence (RT-6.44 step 8)
 	posted atomic.Int64
