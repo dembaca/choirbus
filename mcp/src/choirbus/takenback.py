@@ -11,6 +11,7 @@ from . import asks
 from .model import Reaction
 
 
+@asks._whole_read
 def counted(uid: str, who: tuple[str, str], word: asks.Word, counts: bool) -> None:
     """The answer of `who` (ask, person) to an open ask was handed over (RT-6.11 step 3): kept when it `counts` as judged then, never
     judged again by what holds later. One that does not count ends an older one of theirs that said something else;
@@ -27,6 +28,7 @@ def counted(uid: str, who: tuple[str, str], word: asks.Word, counts: bool) -> No
         _write(uid, who[0], words)
 
 
+@asks._whole_read
 def standing(uid: str, ask: str, taken_by: str) -> tuple[bool, dict[str, asks.Word]]:
     """Whether the answer `taken_by` took back had counted, and the people whose counted answer to that ask stands,
     with it. Whether they may still approve is the caller's to ask."""
@@ -43,6 +45,7 @@ def _write(uid: str, ask: str, words: dict[tuple[str, str], asks.Word]) -> None:
         asks._write(uid, open_, seen, counted=words)
 
 
+@asks._whole_read
 def reopened(uid: str, ask: str, stands: asks.Word | None = None) -> None:
     """The answer to an open ask was taken back (RT-6.11 step 3): it waits again, for the reminders, the queue
     behind it and the record on NATS, and has no chosen answer. Where another person's answer `stands`, the ask

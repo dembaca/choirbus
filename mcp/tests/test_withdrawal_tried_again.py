@@ -39,10 +39,6 @@ class Heard:
                 else fails(getattr(self.w.inbox, point), times, after=after))
 
 
-def _shut(_uid: str) -> None:
-    raise PermissionError(13, "no")
-
-
 def _afails(call: Any, times: int) -> Any:
     gate = fails(lambda *_a, **_kw: None, times)
 
@@ -97,7 +93,7 @@ async def test_the_ask_lapses_once_its_withdrawal_is_given_up(heard: Heard, poin
 async def test_the_position_stays_before_it_while_the_lapse_is_not_written(heard: Heard,
                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     """The next process reads the withdrawal again."""
-    monkeypatch.setattr(asks, "must_read", _shut)
+    asks._path(ME).chmod(0)
     monkeypatch.setattr(natsbus, "BACKLOG_TICK_SEC", 0.01)
     monkeypatch.setattr(natsbus, "ASK_LAPSES_SEC", 0.1)
     await _comes(heard.w, heard.bus, 61, 2, _back_body(SEQ), 8)
