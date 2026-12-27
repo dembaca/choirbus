@@ -312,7 +312,6 @@ async def test_the_bye_without_a_bot_goes_over_nats(bl: BotLess, monkeypatch: py
     monkeypatch.setattr(ownpost, "bye_sync", lambda client, uid: seen.append(uid) or "no announcement")
     monkeypatch.setattr(server, "_hook_api", None)
     monkeypatch.setattr(server, "_confirmed", None)
-    monkeypatch.setattr(type(bl.inner), "keeps_bot_on_exit", False, raising=False)
     monkeypatch.setattr(bl.inner, "shutdown_sync", lambda: "no session", raising=False)
     server._cleanup_on_exit()
     assert seen == [NAME_ME] and bl.calls == []
@@ -349,7 +348,6 @@ async def test_a_signal_without_a_bot_says_bye_over_nats(bl: BotLess, monkeypatc
                         ("_loop", asyncio.get_running_loop()), ("_hook_api", None), ("_confirmed", None)):
         monkeypatch.setattr(server, name, value)
     monkeypatch.setattr(ownpost, "bye_sync", lambda client, uid: "no announcement")
-    monkeypatch.setattr(type(bl.inner), "keeps_bot_on_exit", False, raising=False)
     monkeypatch.setattr(bl.inner, "shutdown_sync", lambda: "no session", raising=False)
     await asyncio.wait_for(asyncio.to_thread(server._cleanup_on_exit), server.NATS_BYE_SEC + 2)
     assert "BYE" in ownpost.read(NAME_ME)["MSG"] and stopped == [bl.port]
