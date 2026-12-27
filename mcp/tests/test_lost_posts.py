@@ -27,8 +27,8 @@ from typing import Any
 import pytest
 from test_console_answer import ASK_ID, World, _body
 from test_natsbus import HOUR_NS, Rig, _api, _login_service, until
-from test_planb_gate5_replay import MM2, History, _ids, _raw, _reaction, _setup
-from test_planb_piece11 import _events, _queued, _settle
+from replay_rig import MM2, History, _ids, _raw, _reaction, _setup
+from replay_rig import _events, _queued, _settle
 from test_renewal_drain import _renew, _slow_bob
 
 from choirbus import asks, natsbus, server

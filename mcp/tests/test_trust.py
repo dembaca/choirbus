@@ -11,7 +11,7 @@ from collections.abc import Callable
 
 import asyncio
 import pytest
-from test_planb_piece4 import ALICE, HUMAN, _attest, _world
+from trust_world import ALICE, HUMAN, _attest, _world
 
 from choirbus import asks, channel, gate, joinfile, ownerkeys, server, signedobj, trust
 from choirbus.nats_port import NatsPort, person_id

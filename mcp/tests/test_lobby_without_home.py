@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from fakes import WORK, FakeChat, FakeEvents
-from test_planb_piece12 import LOBBY_ID
+from bridge_rig import LOBBY_ID
 
 from choirbus import (askroute, asks, channel, follow, gate, homes, lease,
                       mandate, natsbus, remind, server)

@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from fakes import WORK
 from test_natsbus import T0, FakeMsg, _presence_reply
-from test_planb_piece2 import AGENT_A, AGENT_B, _bot_body, _world
+from names_world import AGENT_A, AGENT_B, _bot_body, _world
 
 from choirbus import departed, identity, lease, natsbus, unread
 from choirbus.model import ChannelUser, Post
@@ -316,7 +316,7 @@ async def test_bus_info_shows_the_own_readable_name(monkeypatch: pytest.MonkeyPa
     """#413: bus_info carries `alias` — the session's own record's readable name —
     beside the NATS name; absent when no record states one."""
     from choirbus import server
-    from test_planb_piece2 import AGENT_B
+    from names_world import AGENT_B
 
     port, bus, inner = await _world(monkeypatch)
     lease.use_nats("home", port)  # type: ignore[arg-type]

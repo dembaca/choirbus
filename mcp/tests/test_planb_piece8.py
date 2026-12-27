@@ -28,9 +28,9 @@ from choirbus.nats_port import NatsPort, NatsPortRefusal
 from choirbus.natsbus import NatsBus, NatsSettings, PersonEvent, PersonMessage
 from choirbus.requests import HISTORY_SEC, RequestError, request
 from test_natsbus import server_has_subs
+from files_world import FILE_ID, Script, _copied, _world8
 
 PART = natsfiles.PART_MAX
-FILE_ID = "f" * 26
 CID = "d" * 26  # the directory's id of the home, never the fake chat's WORK id
 
 
@@ -47,27 +47,6 @@ class DummyBus:
     """natsfiles hands the bus to `request` alone: a scripted request never sees it."""
 
     name = "agent-x"
-
-
-class Script:
-    """The bridge's answers, in order (an Exception is raised, as `request` does);
-    every request is recorded."""
-
-    def __init__(self, *answers: Any) -> None:
-        self.answers = list(answers)
-        self.asked: list[tuple[str, dict[str, Any]]] = []
-        self.timeouts: list[float | None] = []
-
-    async def __call__(self, bus: Any, kind: str, payload: dict[str, Any] | None = None,
-                       *, timeout: float | None = None, prefix: str | None = None) -> Any:
-        self.asked.append((kind, dict(payload or {})))
-        self.timeouts.append(timeout)
-        if not self.answers:
-            raise RequestError("the bridge did not answer")
-        answer = self.answers.pop(0)
-        if isinstance(answer, BaseException):
-            raise answer
-        return answer
 
 
 def _meta(**over: Any) -> dict[str, Any]:
@@ -583,19 +562,9 @@ async def test_with_piece_8_on_and_the_bus_down_files_raise_instead_of_mattermos
 from choirbus import a2a, natsbus, server  # noqa: E402
 from choirbus.nats_port import NatsPortError, parse_post_id  # noqa: E402
 from choirbus.natsbus import Message, MessageError, decode, encode  # noqa: E402
-from test_planb_piece7 import PERSON_POST, _sent, _world  # noqa: E402
+from reply_world import PERSON_POST, _sent  # noqa: E402
 
 GID = "g" * 26  # a second file
-
-
-def _copied(*ids: str, post_id: str = "c" * 26) -> dict[str, Any]:
-    return {"post_id": post_id, "attached": list(ids), "refused": [], "pending": False}
-
-
-def _world8(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any, Any]:
-    port, inner, fake = _world(monkeypatch)
-    attach._pending.clear()
-    return port, inner, fake
 
 
 def _upload(fid: str = FILE_ID) -> None:

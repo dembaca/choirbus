@@ -14,9 +14,9 @@ from typing import Any
 
 import pytest
 from test_crown_nats import HOME, NAME_ME
-from test_planb_piece14c2b import HOME_ID, BotLess, forbid
+from botless_rig import HOME_ID, BotLess, forbid
 
-import test_planb_piece14c2b as p14c2b
+import botless_rig as p14c2b
 from choirbus import asks, login_notice, model, server, stats, identity
 
 # test_planb_piece14c2b's fixtures: the bot-less world, the hook API, the clean state (autouse)

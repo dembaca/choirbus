@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from choirbus import asks, remind, session_file
-from test_planb_piece14c import NAME, NAME_B, _harness, _restart
+from takeover_rig import NAME, NAME_B, _harness, _restart
 
 HOME = "work"
 NAME_C = "c4e6g2j3" * 3 + "m"  # a third process's name

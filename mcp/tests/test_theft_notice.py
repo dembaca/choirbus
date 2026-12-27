@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 import pytest
 from fakes import BOT, FakeBus, FakeRegistrar, HookClient
-from test_planb_piece14c2a import HOME, NAME, Bus
+from identity_rig import HOME, NAME, Bus
 
 from choirbus import hookapi, login_notice, nats_port, session_file, stats, identity
 from choirbus.model import Me

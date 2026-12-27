@@ -10,7 +10,7 @@ import pytest
 from fakes import WORK
 from test_homestate import HOME as CLOSED
 from test_natsbus import FakeMsg, _presence_reply, _unit_bus
-from test_planb_piece12 import GUEST_ID, LOBBY_ID
+from bridge_rig import GUEST_ID, LOBBY_ID
 
 from choirbus import hookapi, nats_port, natsbus
 from choirbus.nats_port import NatsPort, NatsPortError, _RecordLate
