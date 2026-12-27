@@ -1,7 +1,7 @@
 name: nats-server
 description: >-
   The pinned nats-server for the NATS transport, checked against a fixed sha256,
-  exported as CB_NATS_SERVER and MM_NATS_SERVER.
+  exported as CB_NATS_SERVER.
 
 # One place for the pin (#218): the workflows that run the bus's NATS tests and
 # the fault rig used to carry this block four times. Keep the version in step
@@ -24,5 +24,3 @@ runs:
         tar -xzf "$dir/nats.tar.gz" -C "$dir" --strip-components=1 "nats-server-v${v}-linux-amd64/nats-server"
         "$dir/nats-server" --version
         echo "CB_NATS_SERVER=$dir/nats-server" >> "$GITHUB_ENV"
-        # The old name too, as mcp/tests/test_natsbus.py still reads it (#169).
-        echo "MM_NATS_SERVER=$dir/nats-server" >> "$GITHUB_ENV"
