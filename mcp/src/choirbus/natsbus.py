@@ -1481,6 +1481,7 @@ def ask_card_sha256(a: OpenAsk) -> str:
 ASK_CARD_TEXT_MAX = 16_000
 ASK_CARD_MAX_BYTES = 20_480
 CARD_RETRY_SEC = 600  # a refused card publish is tried again after ten minutes
+CARD_AGAIN_SEC = 60.0  # each card goes out once more this long after its first send (#1767)
 _SEQ_RE = re.compile(r"[0-9]{1,18}")  # a NATS ask's sequence: ASCII digits (isdigit takes ²)
 
 
@@ -3219,7 +3220,10 @@ class NatsBus:
         self._ask_sent_at = 0.0  # monotonic
         self._ask_failed: tuple[tuple[OpenAsk, ...], float] | None = None  # (asks, retry after)
         self._ask_cut: frozenset[str] = frozenset()  # the asks the last record published marks cut
-        self._cards_sent: set[str] = set()  # the asks whose full card went out (#667 part 2)
+        # The asks whose full card went out (#667 part 2): when last (monotonic), and whether the
+        # second copy did (#1767).
+        self._cards_sent: dict[str, tuple[float, bool]] = {}
+        self._card_again_at = 0.0  # no card is sent again before this (monotonic)
         self._cards_refused_until = 0.0  # no card publish before this (monotonic) after a refusal
         self._cards_refused_logged = False
         self._states_refused_until = 0.0  # #1295: no ask state publish before this after a refusal
@@ -4500,42 +4504,76 @@ class NatsBus:
         return f"{self._s.askcards}.{self._channel(self._s.home)}.{self.name}.{seq}"
 
     async def publish_cards(self) -> int:
-        """#667 part 2: the full card of each open ask over NATS in the home (`n1:<home>:<seq>`),
-        once per ask; how many went out. Run in the ask loop's own task, never under a timeout
-        from outside (_publish_locked's cancel). A refused publish (a login service before the
+        """#667 part 2: the full card of each open ask over NATS in the home (`n1:<home>:<seq>`)
+        that the ask record can list; how many went out. A card is a core publish nobody confirms
+        and a console keeps only so many, so it goes out again (#1767): once more CARD_AGAIN_SEC
+        after its first send, then whenever its last send is ASK_RENEW_SEC old, one card per
+        heartbeat in all (_card_due). Run in the ask loop's own task, never under a timeout from
+        outside (_publish_locked's cancel). A refused publish (a login service before the
         stream, no right) is logged once and tried again after CARD_RETRY_SEC; it never fails
         an ask: the console then shows the record's wording."""
         source = self.ask_source
         if source is None or time.monotonic() < self._cards_refused_until:
             return 0
-        prefix = f"n1:{self._s.home}:"
-        open_ids: set[str] = set()
+        asks = self._card_asks(source())
+        # an ask that ended needs no memory, and nothing of it goes out again
+        self._cards_sent = {mm: s for mm, s in self._cards_sent.items() if mm in asks}
         sent = 0
-        for a in source():
-            if not card_whole(a) or not a.mm.startswith(prefix) or not _SEQ_RE.fullmatch(a.mm[len(prefix):]):
+        for mm, a in asks.items():
+            if mm in self._cards_sent:
                 continue
-            open_ids.add(a.mm)
-            if a.mm in self._cards_sent:
-                continue
-            try:
-                body = encode_ask_card(a)
-            except NatsBusError as exc:
-                log.warning("nats bus: the card of ask %s is not sent: %s", a.mm, exc)
-                self._cards_sent.add(a.mm)
-                continue
-            try:
-                await self._publish(self._card_subject(int(a.mm[len(prefix):])), body)
-            except NatsBusError as exc:
-                self._cards_refused_until = time.monotonic() + CARD_RETRY_SEC
-                if not self._cards_refused_logged:
-                    self._cards_refused_logged = True
-                    log.warning("nats bus: an ask's full card was not published (%s): the console "
-                                "shows its record's wording; tried again in %d s", exc, CARD_RETRY_SEC)
+            went = await self._send_card(a, again=False)
+            if went is None:
                 return sent
-            self._cards_sent.add(a.mm)
+            sent += went
+        now = time.monotonic()
+        due = self._card_due(now)
+        if due is not None and await self._send_card(asks[due], again=True):
+            self._card_again_at = now + self._heartbeat_sec
             sent += 1
-        self._cards_sent &= open_ids  # an ask that ended needs no memory
         return sent
+
+    def _card_asks(self, asks: Iterable[OpenAsk]) -> dict[str, OpenAsk]:
+        """The asks that have a card, by id: of the first ASK_MAX the record can list (a console
+        shows no other, so more would only push listed ones out of what it keeps), those over
+        NATS in the home with their whole wording."""
+        home = self._channel(self._s.home)
+        listed = list({a.mm: a for a in asks if ask_id_ok(a.mm, home)}.values())[:ASK_MAX]
+        prefix = f"n1:{self._s.home}:"
+        return {a.mm: a for a in listed
+                if card_whole(a) and a.mm.startswith(prefix) and _SEQ_RE.fullmatch(a.mm[len(prefix):])}
+
+    def _card_due(self, now: float) -> str | None:
+        """The ask whose card goes out again now, None for none: first a second copy that is
+        due, else the card sent longest ago once that is over ASK_RENEW_SEC; none within a
+        heartbeat of the last one sent again."""
+        if now < self._card_again_at:
+            return None
+        sent = self._cards_sent.items()
+        second = [(at, mm) for mm, (at, again) in sent if not again and now - at >= CARD_AGAIN_SEC]
+        due = second or [(at, mm) for mm, (at, again) in sent if again and now - at > ASK_RENEW_SEC]
+        return min(due)[1] if due else None
+
+    async def _send_card(self, a: OpenAsk, *, again: bool) -> bool | None:
+        """One publish of an ask's card: True when it went out, False when the ask has none that
+        fits (never tried again), None when the publish was refused (CARD_RETRY_SEC)."""
+        try:
+            body = encode_ask_card(a)
+        except NatsBusError as exc:
+            log.warning("nats bus: the card of ask %s is not sent: %s", a.mm, exc)
+            self._cards_sent[a.mm] = (math.inf, True)
+            return False
+        try:
+            await self._publish(self._card_subject(int(a.mm.rsplit(":", 1)[1])), body)
+        except NatsBusError as exc:
+            self._cards_refused_until = time.monotonic() + CARD_RETRY_SEC
+            if not self._cards_refused_logged:
+                self._cards_refused_logged = True
+                log.warning("nats bus: an ask's full card was not published (%s): the console "
+                            "shows its record's wording; tried again in %d s", exc, CARD_RETRY_SEC)
+            return None
+        self._cards_sent[a.mm] = (time.monotonic(), again)
+        return True
 
     def _iat(self) -> int:
         """A record's issue time: the server's clock as this host last saw it, carried forward
