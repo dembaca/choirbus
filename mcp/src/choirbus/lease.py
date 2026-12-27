@@ -715,7 +715,10 @@ def backlog_notes() -> list[str]:
            "tell your human, who can read them in the chat (RT-6.65)"
            for s in _of_source("backlog_skipped", ())]
     gone = [f"your ask {ask} lapsed: {asks.LAPSED_HINT}" for ask in _of_source("lapsed_asks", ())]
-    return ([_stuck_note(stuck)] if stuck is not None else []) + gone + out
+    late = _of_source("name_late", 0.0)
+    waits = [f"what people write to this session is not handed on since {_rfc3339(int(late))}: it has no name yet; "
+             "it arrives once the session has one, tell your human (RT-6.65)"] if late else []
+    return waits + ([_stuck_note(stuck)] if stuck is not None else []) + gone + out
 
 
 def _of_source(name: str, none: Any) -> Any:

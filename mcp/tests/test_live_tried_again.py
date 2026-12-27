@@ -202,15 +202,15 @@ async def test_an_entry_of_the_backlog_that_fails_after_it_was_queued_is_queued_
 
 
 async def test_a_retried_event_holds_the_durable_position_until_it_is_handed_over(live: Live) -> None:
-    """While it is tried, an agent's post gives the channel no position past it; once told, it is not `done` as long
-    as it waits in the inbox's queue."""
+    """While it is tried, the channel's position is the one before it, which an agent's post does not move; once told,
+    it is not `done` as long as it waits in the inbox's queue."""
     person = live.bus._on_person
     live.bus._on_person = fails(person, ALWAYS)
     live.lane.comes(60, _reaction_body(SEQ))
     await until(lambda: tried(live.bus) > 2)
     assert live.bus.backlog is not None
     live.bus.backlog.begin("home", 70, time.time())
-    assert backlog.load_marks(live.path).seq == {}
+    assert backlog.load_marks(live.path).seq == {"home": 59}
     live.bus._on_person = person
     await live.passed(60)
     marks = backlog.load_marks(live.path)

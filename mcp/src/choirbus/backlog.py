@@ -46,6 +46,7 @@ the start a `/choirbus:join` makes reads the file as the leave left it (`nats_po
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import math
@@ -55,7 +56,7 @@ import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 from . import a2a, session_file
 
@@ -65,6 +66,7 @@ WINDOW_SEC = 24 * 3600   # an ask older than this is answered too late (asks.APP
 CRASH_SEC = 3600.0       # after a crash the consumer would still run so long (RT-6.35 step 7)
 CLOCK_BACK_SEC = 60.0    # a crash whose last sign of life lies up to this far ahead is fresh still: a clock set back
 SETTLE_SEC = 30.0        # the backlog is whole within this, or its answers lapse (10 s of it the pause)
+NAME_LATE_SEC = 30.0     # a wait for the session's name is logged and named in bus_info from then on
 SKEW_SEC = 5.0           # stored up to this long before the login is new still: a local clock ahead delivers
 DONE_CAP = 256           # the events past the durable position the file names as handled; past it the position moves
 TOLD_SEC = 14 * 86400.0  # a person's post handed over is named so long (`Marks.told`): the stream's and the history's 14 days
@@ -79,6 +81,28 @@ POST, REACTION, UNREACTION, ANSWER, OTHER = "post", "reaction", "unreaction", "a
 def new_cuts_id() -> str:
     """A login's own id for the record's `cut`: 32 characters a-z0-9 (the login service takes 16 to 64)."""
     return secrets.token_hex(16)
+
+
+class AsksKnown(asyncio.Event):
+    """Set once the session has its name and can read its asks (RT-6.65 step 4). A start tried again keeps it, so a
+    wait counts from its first one: after NAME_LATE_SEC one log line and bus_info (`late`) say so."""
+
+    _since, _said = 0.0, False
+
+    async def wait(self) -> Literal[True]:
+        if not self.is_set():
+            self._since = self._since or time.time()
+            with contextlib.suppress(TimeoutError):
+                return await asyncio.wait_for(super().wait(), self._since + NAME_LATE_SEC - time.time())
+            if not self._said:
+                self._said = True
+                log.warning("backlog: what people write to this session waits: it has no name yet")
+        return await super().wait()
+
+    def late(self) -> float:
+        """Since when it waits (epoch s), once that is NAME_LATE_SEC ago; else 0."""
+        waits = self._since > 0 and not self.is_set() and time.time() - self._since >= NAME_LATE_SEC
+        return self._since if waits else 0.0
 
 
 # --- the marks file ---------------------------------------------------------------------------------
@@ -100,6 +124,7 @@ class Marks:
     done: dict[str, list[int]] = field(default_factory=dict)
     stamp: dict[str, float] = field(default_factory=dict)
     told: dict[str, int] = field(default_factory=dict)
+    began: float = 0.0  # not in the file: the first login of the process that found these marks (`Backlog.live_from`)
 
     def fresh_crash(self, now: float) -> bool:
         """A crash whose consumer would still run today: what came past `seq` counts as today. A last sign of life
@@ -505,15 +530,17 @@ class Backlog:
         self.prior, self.marks = _marks_of(kept.path, kept.prior, self.now)
         self.fresh = self.prior.fresh_crash(self.now)
         asks = {ch: frozenset(s) for ch, s in open_asks.items()}
+        # `marks.seq`: also what an earlier start of this process placed before the session had its name
+        begins = {**self.marks.seq, **starts(asks, self.prior, self.now)}
         self._chans = {ch: _Channel(start, asks.get(ch, frozenset()), skip=set(self.prior.done.get(ch, ())),
                                     handled=self.prior.seq.get(ch, 0))
-                       for ch, start in starts(asks, self.prior, self.now).items()}
+                       for ch, start in begins.items()}
         self.cuts_id = ""  # the id of the login the record must name; "" once no hello asks any more
         self.cut: tuple[str, frozenset[str]] | None = None  # the record's `cut` as read last
         self.settled = asyncio.Event()
         self.whole = True  # every channel's backlog was whole (`due`)
         self.login_at = 0.0   # the last login that succeeded: SETTLE_SEC runs from it
-        self.live_from = 0.0  # the first login that succeeded began: what the server took since is live
+        self.live_from = self.prior.began  # the first login that succeeded began: what the server took since is live
         self._attempt = 0.0
         # the server's clock minus the host's (`NatsBus.server_clock`), None while unknown: `live_from` and
         # `_attempt` are the host's, an item's `at` the server's (RT-6.65 step 3)
@@ -548,9 +575,14 @@ class Backlog:
     def logged_in(self, now: float) -> None:
         """A login succeeded: SETTLE_SEC runs from now; the first one's begin divides the backlog from live."""
         self.login_at = now
-        self.live_from = self.live_from or self._attempt or now
+        self.live_from = self.prior.began = self.live_from or self._attempt or now
         for c in self._chans.values():
             c.first = True  # its hello asked for the start again: the consumer is made anew
+
+    def knows(self, open_asks: Mapping[str, Iterable[int]]) -> None:
+        """The session's open asks, read once it has its name: those copied to it only then count too."""
+        for ch, c in self._chans.items():
+            c.asks |= frozenset(open_asks.get(ch, ()))
 
     def delivered(self, ch: str, consumer_seq: int) -> None:
         """A delivery of the people consumer of `ch`, by its consumer sequence: the first one after a login must

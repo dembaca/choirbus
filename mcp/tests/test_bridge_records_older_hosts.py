@@ -294,7 +294,8 @@ PROVEN = {
         # RT-6.65 step 4: natsbus tries a live event whose callback fails again (`_hand_live`, handover.py), which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
         # RT-6.11, RT-6.65: an ask lapses, a permission answer is tried again; no wire form moves, the tags pass
-        "ed90e3b17e69225fc426d4e758b368af6397d0c26ab00e248672b12d27dd7a42",
+        # RT-6.65 step 4: a person's live event waits for the session's name and keeps its place; the tags pass
+        "543fcda466a354ffb6b83483d4eb34a326c2452262c49f1c8d8ecc225d48944d",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
