@@ -3,16 +3,20 @@
   keygen --key FILE --pin FILE [--anchor A]   a P-256 test key (0600, never overwritten) and its pin
                                               line appended to FILE, the host's --signer-file
   run --nats URL --machine M --key FILE --template fake|claude --cwd DIR [--session ID] [--anchor A]
+      [--nats-user client --nats-password-file FILE]   the server's user `client` (`natsconf`)
 
 `run` signs a start (`acp-start`) for the template and cwd, sends `initialize` (protocol 1, no fs, no
 terminal) and `session/new`, then takes one prompt per line on stdin and signs each (`acp-prompt`).
 It shows the agent's text chunks as they come and every other update as one short line, asks
 `allow? [y/N]` for a `session/request_permission` (yes: `allow_once`, no: `reject_once`, never
-`allow_always`), and ends a turn at its `stopReason`. Ctrl-C in a turn sends `session/cancel`; a
+`allow_always`), and ends a turn at its `stopReason`. While a question is open, updates are shown
+and the question asked again; another request of the agent (a second permission request too) waits
+and is asked after it. At a terminal only a line typed after the question was shown answers it;
+from a pipe the next line does, also one typed ahead. Ctrl-C in a turn sends `session/cancel`; a
 second Ctrl-C in that turn, a Ctrl-C at the prompt or SIGTERM sends `stop` and exits. End of file
 means no more input: the turn and the lines typed ahead still run (a question with no line left
 is answered `cancelled`), then `stop`; so `printf 'hello\nASK\ny\n' | ... run ...` works.
-An `Authentication required` error (-32000) to `session/new` or a prompt prints that Claude Code is not
+ACP's `Authentication required` error (code -32000 and a message that says so) to `session/new` or a prompt prints that Claude Code is not
 logged in on this machine and stops. Exit codes: 0 a session that ended as asked, 1 one that ended
 on an error answer, 2 a start that was refused.
 
@@ -26,6 +30,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import secrets
 import signal
 import sys
@@ -36,6 +41,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, TextIO
 
+from . import natsconf
 from .frames import CLIENT_TO_HOST_MAX, EPOCH, HOST_TO_CLIENT_MAX, Frame, FrameError, Outgoing, Reassembler
 from .host import dumps, parse
 from .methods import CLIENT_CAPABILITIES, PROTOCOL_VERSION
@@ -43,7 +49,9 @@ from .resume import GAP, InOrder, parse_gap
 from .signed import SESSION_RE
 from .signer import Signer
 
-AUTH_REQUIRED = -32000   # ACP's "Authentication required"
+AUTH_REQUIRED = -32000   # ACP's "Authentication required" (RequestError.authRequired)
+AUTH_TEXT = re.compile(r"\bauth(?:entication)?[ _-]?required\b", re.IGNORECASE)
+QUESTION = "allow? [y/N] "
 NOT_LOGGED_IN = "Claude Code is not logged in on this machine"
 CTL_TIMEOUT = 15.0
 Event = tuple[str, Any]  # ("msg"|"gap"|"bad"|"line"|"eof"|"sigint"|"term", value)
@@ -166,8 +174,20 @@ def _summary(update: dict[str, Any]) -> str:
 
 
 def _is_auth_error(error: Any) -> bool:
-    return isinstance(error, dict) and (error.get("code") == AUTH_REQUIRED
-                                        or "auth" in str(error.get("message", "")).lower())
+    """ACP's auth-required error only: code -32000 and a message "Authentication required" (or "auth
+    required"); not any message with "auth" in it ("author", "OAuth")."""
+    return (isinstance(error, dict) and error.get("code") == AUTH_REQUIRED
+            and isinstance(error.get("message"), str) and bool(AUTH_TEXT.search(error["message"])))
+
+
+def _option_label(option: dict[str, Any]) -> str:
+    """An option as `kind: name` (the name says what the kind means here, e.g. a mode switch)."""
+    kind, name = short(option.get("kind"), 20), option.get("name")
+    return f"{kind}: {short(name, 60)}" if isinstance(name, str) and name else kind
+
+
+def _yes(line: Any) -> bool:
+    return str(line).strip().lower() in ("y", "yes")
 
 
 class ClientSession:
@@ -185,7 +205,8 @@ class ClientSession:
         self.acp = ""
         self.exit_code = 0
         self.eof = False                       # stdin has ended: no line comes after `held`
-        self.echo = not sys.stdin.isatty()     # a terminal shows what is typed by itself
+        self.tty = sys.stdin.isatty()
+        self.echo = not self.tty               # a terminal shows what is typed by itself
 
     # -- events ------------------------------------------------------------------------------
 
@@ -320,32 +341,56 @@ class ClientSession:
         if not cancelled:
             tool = params.get("toolCall")
             call: dict[str, Any] = tool if isinstance(tool, dict) else {}
-            kinds = ", ".join(short(o.get("kind"), 20) for o in options or [] if isinstance(o, dict))
-            self.term.line(f"[permission] {short(call.get('title', '?'), 120)} ({kinds})")
-            self.term.ask("allow? [y/N] ")
+            labels = ", ".join(_option_label(o) for o in options or [] if isinstance(o, dict))
+            self.term.line(f"[permission] {short(call.get('title', '?'), 120)} ({labels})")
+            self.term.ask(QUESTION)
             answer, how = await self.read_answer()
             cancelled = how != "line"
         await self.tunnel.send({"jsonrpc": "2.0", "id": rid, "result": {"outcome": choose(options, answer)}})
         return cancelled
 
     async def read_answer(self) -> tuple[bool | None, str]:
-        """(yes?, how): from a line typed ahead or typed now; (None, why) when none comes: end of
-        file, Ctrl-C or SIGTERM, and then the turn is cancelled."""
-        kind: str = "held" if self.held else "eof" if self.eof else ""
-        value: Any = self.held.popleft() if self.held else None
-        while kind not in ("line", "held"):
+        """(yes?, how): from a line typed now, or from a pipe one typed ahead; (None, why) when none
+        comes: end of file, Ctrl-C or SIGTERM, and then the turn is cancelled. At a terminal a line
+        typed ahead is no answer (it stays the next prompt): only one typed after the question was
+        shown counts. While it waits it awaits the event queue itself, so Ctrl-C and stdin are never
+        starved: an update is shown and the question asked again, a gap or refusal reported, and
+        any other event (another permission request, an answer) waits in `later` for the turn."""
+        if self.held and not self.tty:
+            line = self.held.popleft()
+            self.typed(line, True)
+            return _yes(line), "line"
+        kind, value = ("eof", None) if self.eof else await self.events.get()
+        while kind != "line":
             if kind in ("sigint", "term", "eof"):
-                self.term.line("[no answer: cancelled]")
-                self.eof = self.eof or kind == "eof"
-                if kind == "term":
-                    self.later.append((kind, None))    # the turn leaves after the answer
-                await self.cancel()
-                return None, kind
-            if kind:
-                self.later.append((kind, value))
-            kind, value = await self.next_event(poke=False)
-        self.typed(str(value), kind == "held")
-        return str(value).strip().lower() in ("y", "yes"), "line"
+                return await self.no_answer(kind)
+            self.while_asking(kind, value)
+            kind, value = await self.events.get()
+        self.typed(str(value), False)
+        return _yes(value), "line"
+
+    def while_asking(self, kind: str, value: Any) -> None:
+        """An event while a question is open: shown (then the question again) or kept for later."""
+        if kind == "msg" and isinstance(value, dict) and value.get("method") == "session/update" \
+                and "id" not in value:
+            params = value.get("params")
+            self.term.line("")
+            self.show(params.get("update") if isinstance(params, dict) else None)
+            self.term.ask(QUESTION)
+        elif kind in ("gap", "bad"):
+            self.term.line("")
+            self.aside(kind, value)
+            self.term.ask(QUESTION)
+        else:
+            self.later.append((kind, value))
+
+    async def no_answer(self, kind: str) -> tuple[None, str]:
+        self.term.line("[no answer: cancelled]")
+        self.eof = self.eof or kind == "eof"
+        if kind == "term":
+            self.later.append((kind, None))    # the turn leaves after the answer
+        await self.cancel()
+        return None, kind
 
     def typed(self, line: str, ahead: bool) -> None:
         """Shows a line typed ahead (during a turn), or one from a stdin that is no terminal."""
@@ -421,13 +466,14 @@ def _read_stdin(loop: asyncio.AbstractEventLoop, events: asyncio.Queue[Event]) -
         pass   # the loop is closed: the client is leaving
 
 
-async def _connect(url: str, on_reconnect: Callable[[], Awaitable[None]]) -> Any:
+async def _connect(url: str, on_reconnect: Callable[[], Awaitable[None]], creds: dict[str, str]) -> Any:
+    """`creds`: `natsconf.credentials` (user and password, never in the URL or argv), or {}."""
     import nats  # from mcp's environment, as choirbus is
     return await nats.connect(url, name="acpx-client", max_reconnect_attempts=-1,
-                              reconnect_time_wait=0.2, reconnected_cb=on_reconnect)
+                              reconnect_time_wait=0.2, reconnected_cb=on_reconnect, **creds)
 
 
-async def run(args: argparse.Namespace) -> int:
+async def run(args: argparse.Namespace, creds: dict[str, str]) -> int:
     signer = Signer.load(Path(args.key), args.anchor)
     holder: list[ClientSession] = []
 
@@ -435,7 +481,7 @@ async def run(args: argparse.Namespace) -> int:
         if holder:
             await holder[0].tunnel.poke()
 
-    nc = await _connect(args.nats, again)
+    nc = await _connect(args.nats, again, creds)
     cs = ClientSession(nc, args, signer, Terminal())
     holder.append(cs)
     loop = asyncio.get_running_loop()
@@ -493,12 +539,20 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--template", required=True, help="fake, or claude where the host has it")
     r.add_argument("--cwd", required=True, type=_abs_dir, help="under the template's root on the host")
     r.add_argument("--session", type=_session_id, default=f"cli-{secrets.token_hex(6)}")
+    natsconf.add_switches(r)
     return p
 
 
 def main() -> None:
-    args = parser().parse_args()
-    sys.exit(keygen(args) if args.cmd == "keygen" else asyncio.run(run(args)))
+    p = parser()
+    args = p.parse_args()
+    if args.cmd == "keygen":
+        sys.exit(keygen(args))
+    try:
+        creds = natsconf.credentials(args.nats_user, args.nats_password_file)
+    except natsconf.PasswordFileError as exc:
+        p.error(str(exc))
+    sys.exit(asyncio.run(run(args, creds)))
 
 
 if __name__ == "__main__":

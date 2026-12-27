@@ -1,4 +1,6 @@
 #!/bin/sh
-# Step 2: a private nats-server on 127.0.0.1 only; Ctrl-C ends it.
+# Step 2: the private nats-server, 127.0.0.1 only, with the users client and host (0-prepare.sh
+# wrote its configuration); Ctrl-C ends it.
 set -eu
-exec nats-server -a 127.0.0.1 -p 14222
+. "$(dirname "$0")/env.sh"
+exec nats-server -c "$K/nats.conf"

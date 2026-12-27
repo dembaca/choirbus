@@ -1,6 +1,7 @@
 #!/bin/sh
-# Step 0: install the adapter, make the client's key, write the corral config, sync corral's hooks
-# into the empty Claude configuration, and show corral's view. Starts no Claude Code.
+# Step 0: install the adapter, make the client's key, the NATS passwords and the server's
+# configuration, write the corral config, sync corral's hooks into the empty Claude configuration,
+# and show corral's view. Starts no Claude Code. What exists already is kept.
 set -eu
 . "$(dirname "$0")/env.sh"
 mkdir -p "$T/work" "$T/claude-config" "$T/adapter" "$T/state" "$K"
@@ -8,6 +9,15 @@ chmod 700 "$K"
 uv sync --directory "$R/mcp"
 (cd "$T/adapter" && npm install --omit=optional --ignore-scripts --save-exact @agentclientprotocol/claude-agent-acp@0.120.1)
 [ -f "$K/client.key" ] || uv run --directory "$R/mcp" python -m acpx.client keygen --key "$K/client.key" --pin "$T/signers"
+# The NATS users (src/acpx/natsconf.py): the client's password and the server's configuration stay
+# in $K, which no grant reaches; the host's is read-only in the sandbox.
+for pass in "$K/nats-client.pass" "$T/nats-host.pass"; do
+  [ -f "$pass" ] || (umask 077 && openssl rand -hex 24 > "$pass")
+  chmod 600 "$pass"
+done
+[ -f "$K/nats.conf" ] || uv run --directory "$R/mcp" python -m acpx.natsconf --port "$NATS_PORT" \
+  --machine "$MACHINE" --client-password-file "$K/nats-client.pass" --host-password-file "$T/nats-host.pass" \
+  --out "$K/nats.conf"
 sed "s|<T>|$T|g; s|<REPO>|$R|g" "$R/experiments/acp-nats/corral/corral.yml.example" > "$T/work/.corral.yml"
 corral sync
 cd "$T/work" && corral validate

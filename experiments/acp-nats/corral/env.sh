@@ -3,7 +3,8 @@
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=${ACP_T:-$HOME/acp-test}
 K=${ACP_K:-$HOME/acp-client}
-NATS=nats://127.0.0.1:14222
+NATS_PORT=14222
+NATS=nats://127.0.0.1:$NATS_PORT
 MACHINE=amalthea
 ADAPTER=$T/adapter/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js
 export CLAUDE_CONFIG_DIR="$T/claude-config"

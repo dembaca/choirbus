@@ -3,6 +3,7 @@ a signed start and prompts, output, a permission yes and no, cancel, stop, and i
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import os
@@ -16,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from acpx.client import Terminal, Tunnel, choose, clean
+from acpx.client import ClientSession, Terminal, Tunnel, _is_auth_error, choose, clean
 from acpx.frames import EPOCH, Outgoing
 from acpx.host import Template
 from acpx.resume import GAP
@@ -38,9 +39,10 @@ def _keygen(tmp: Path) -> Path:
 class ClientProc:
     """`python -m acpx.client run` with a pipe for stdin; its stdout read by a thread."""
 
-    def __init__(self, url: str, key: Path, cwd: Path, template: str = "fake", session: str = "cli-session-1") -> None:
+    def __init__(self, url: str, key: Path, cwd: Path, template: str = "fake", session: str = "cli-session-1",
+                 extra: list[str] | None = None) -> None:
         argv = [sys.executable, "-m", "acpx.client", "run", "--nats", url, "--machine", MACHINE, "--key", str(key),
-                "--template", template, "--cwd", str(cwd), "--session", session]
+                "--template", template, "--cwd", str(cwd), "--session", session, *(extra or [])]
         self.session = session
         self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, env=ENV)
@@ -119,7 +121,7 @@ async def test_prompt_permission_yes_and_no_cancel_and_stop(make_host: Any, clie
     client.type("ASK")
     asked = await client.expect("allow? [y/N] ")
     assert "[tool_call] Write notes.txt (pending)" in asked
-    assert "[permission] Write notes.txt (allow_once, reject_once)" in asked     # allow_always held back
+    assert "[permission] Write notes.txt (allow_once: Allow, reject_once: Reject)" in asked   # allow_always held back
     client.type("y")
     assert "permission: allow-once" in await client.expect("[end_turn]")
     client.type("ASK")
@@ -153,6 +155,59 @@ async def test_piped_lines_run_to_the_end_then_stop(make_host: Any, client_proc:
     assert "echo: hello (done)" in out and "permission: allow-once" in out and out.count("[end_turn]") == 2
     assert await client.exit_code() == 0
     assert client.session not in host.sessions and await wait_group_gone(pgid)
+
+
+async def test_updates_during_a_question_are_shown_and_it_is_still_answered(
+        make_host: Any, client_proc: Any, tmp_path: Path, work: Path) -> None:
+    """A tool_call_update, a thought and a plan while `allow? [y/N]` is open: shown, the question
+    asked again, and the answer still goes out (they once made the client spin without yielding)."""
+    key = _keygen(tmp_path)
+    await make_host()
+    client = client_proc(key, work)
+    await client.expect("[session fs-")
+    client.type("ASKBUSY")
+    await client.expect("allow? [y/N] ")
+    shown = await client.expect("[plan]", timeout=5)
+    assert "[tool_call_update] Write notes.txt (waiting) (pending)" in shown and "[agent_thought_chunk]" in shown
+    await client.expect("allow? [y/N] ", timeout=5)
+    client.type("y")
+    assert "permission: allow-once" in await client.expect("[end_turn]", timeout=10)
+    client.interrupt()
+    await client.expect("[stopped]", timeout=10)
+
+
+async def test_ctrl_c_during_a_busy_question_cancels(make_host: Any, client_proc: Any, tmp_path: Path,
+                                                     work: Path) -> None:
+    key = _keygen(tmp_path)
+    host = await make_host()
+    client = client_proc(key, work)
+    await client.expect("[session fs-")
+    pgid = host.sessions[client.session].proc.pid
+    client.type("ASKBUSY")
+    await client.expect("[plan]", timeout=5)
+    client.interrupt()
+    assert "[no answer: cancelled]" in await client.expect("[cancelled]", timeout=5)
+    client.interrupt()
+    await _stopped(host, client, pgid)
+
+
+async def test_two_permission_requests_at_once_are_asked_one_after_the_other(
+        make_host: Any, client_proc: Any, tmp_path: Path, work: Path) -> None:
+    """Chosen: a second request while one is open waits and is asked after it (not answered
+    `cancelled`), as a real adapter's parallel tool calls need."""
+    key = _keygen(tmp_path)
+    await make_host()
+    client = client_proc(key, work)
+    await client.expect("[session fs-")
+    client.type("ASK2")
+    assert "[permission] Write notes.txt" in await client.expect("allow? [y/N] ", timeout=5)
+    client.type("y")
+    await client.expect("[permission] Write more.txt", timeout=5)   # its tool_call came during the first
+    await client.expect("allow? [y/N] ", timeout=5)
+    client.type("n")
+    assert "permission: allow-once, reject-once" in await client.expect("[end_turn]", timeout=10)
+    client.interrupt()
+    await client.expect("[stopped]", timeout=10)
 
 
 async def test_a_second_ctrl_c_in_a_turn_stops(make_host: Any, client_proc: Any, tmp_path: Path,
@@ -220,6 +275,69 @@ async def test_the_agents_control_characters_do_not_reach_the_terminal(
 
 
 # -- pieces ---------------------------------------------------------------------------------------
+
+class Captured:
+    text = ""
+
+    def write(self, s: str) -> None:
+        self.text += s
+
+    def flush(self) -> None:
+        pass
+
+
+def _session(tty: bool) -> tuple[ClientSession, list[dict[str, Any]], Captured]:
+    args = argparse.Namespace(machine=MACHINE, session="cli-session-1")
+    out = Captured()
+    cs = ClientSession(None, args, None, Terminal(out))  # type: ignore[arg-type]
+    cs.tty, cs.echo = tty, not tty
+    sent: list[dict[str, Any]] = []
+
+    async def send(msg: dict[str, Any]) -> None:
+        sent.append(msg)
+    cs.tunnel.send = send  # type: ignore[method-assign]
+    return cs, sent, out
+
+
+ASKED = {"options": [{"optionId": "o", "kind": "allow_once", "name": "Allow"},
+                     {"optionId": "r", "kind": "reject_once", "name": "Reject"}],
+         "toolCall": {"title": "Write notes.txt"}}
+
+
+@pytest.mark.parametrize("tty", [True, False])
+async def test_a_line_typed_ahead_answers_only_from_a_pipe(tty: bool) -> None:
+    cs, sent, _ = _session(tty)
+    cs.held.append("y")                      # typed during the turn, before the question
+    cs.events.put_nowait(("line", "n"))      # typed after it was shown
+    await asyncio.wait_for(cs.permission("fake-1", ASKED, False), 5)
+    chosen = sent[-1]["result"]["outcome"]["optionId"]
+    assert chosen == ("r" if tty else "o")
+    assert list(cs.held) == (["y"] if tty else [])     # at a terminal it stays the next prompt
+
+
+async def test_events_during_a_question_are_shown_or_kept_and_nothing_spins() -> None:
+    cs, sent, out = _session(True)
+    second = {"jsonrpc": "2.0", "id": "fake-2", "method": "session/request_permission", "params": ASKED}
+    update = {"jsonrpc": "2.0", "method": "session/update",
+              "params": {"update": {"sessionUpdate": "tool_call_update", "title": "busy", "status": "pending"}}}
+    for event in (("msg", update), ("msg", second), ("gap", (3, 5)), ("line", "y")):
+        cs.events.put_nowait(event)
+    await asyncio.wait_for(cs.permission("fake-1", ASKED, False), 5)
+    assert sent == [{"jsonrpc": "2.0", "id": "fake-1", "result": {"outcome": {"outcome": "selected", "optionId": "o"}}}]
+    assert list(cs.later) == [("msg", second)]
+    assert "allow? [y/N] \n[tool_call_update] busy (pending)\nallow? [y/N] \n[gap: frames 3..4 lost]\nallow? [y/N] " \
+        in out.text
+
+
+def test_only_acps_auth_required_error_counts_as_not_logged_in() -> None:
+    assert _is_auth_error({"code": -32000, "message": "Authentication required"})
+    assert _is_auth_error({"code": -32000, "message": "auth required", "data": {}})
+    for error in ({"code": -32000, "message": "author not found"},
+                  {"code": -32000, "message": "OAuth token refresh failed"},
+                  {"code": -32603, "message": "Authentication required"},
+                  {"code": -32000}, "Authentication required", None):
+        assert not _is_auth_error(error), error
+
 
 def test_choose_offers_allow_once_or_reject_once_never_allow_always() -> None:
     options = [{"optionId": "a", "kind": "allow_always"}, {"optionId": "o", "kind": "allow_once"},

@@ -288,7 +288,8 @@ def test_the_boot_fence_lasts_660_s_and_only_the_clock_ends_it(tmp_path: Path) -
     # but `agent_env`, which hands an agent only AGENT_ENV_PASS (test_agent_env.py)
     options = {o for action in parser()._actions for o in action.option_strings}
     assert options == {"-h", "--help", "--nats", "--machine", "--state-dir", "--signer-file", "--fake-root",
-                       "--claude-cmd", "--claude-arg", "--claude-root", "--claude-exe", "--claude-config-dir"}
+                       "--claude-cmd", "--claude-arg", "--claude-root", "--claude-exe", "--claude-config-dir",
+                       "--nats-user", "--nats-password-file"}
     home = Path(acpx.__file__).parent
     for path in home.glob("*.py"):
         found = re.findall(r".*(?:os\.environ|getenv).*", path.read_text())

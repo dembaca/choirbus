@@ -5,6 +5,9 @@ Subjects (private nats-server only):
   acpx.<machine>.<session>.in     client -> host frames
   acpx.<machine>.<session>.out    host -> client frames (and gap notices)
   acpx.<machine>.<session>.ack    client -> host: {"ack": n} or {"resend": n}
+With `--nats-user host --nats-password-file F` the host logs in as the server's user `host`, which
+may publish `.out` and answer a control request, and nothing else: only the user `client` publishes
+on `.in`, `.ack` and the control subject (`natsconf`, which writes the server's configuration).
 
 A start's request is {"op": "start", "session": <id>, "envelope": <signed acp-start>}; the
 session id has the form `SESSION_RE`, `[A-Za-z0-9_-]{8,64}`, a NATS subject token. The outer
@@ -52,6 +55,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import logging
 import math
@@ -67,7 +71,7 @@ from typing import Any
 
 from choirbus.signedobj import SignedObjectError, unb64u
 
-from . import signed
+from . import natsconf, signed
 from .frames import (CLIENT_TO_HOST_MAX, EPOCH, HOST_TO_CLIENT_MAX, INCOMPLETE_SEC, MIB, PART_MAX,
                      Dedupe, Frame, FrameError, Outgoing, Reassembler)
 from .methods import Gate, error_reply, id_key, log_line
@@ -360,6 +364,21 @@ def agent_env(argv0: str, source: Mapping[str, str] = os.environ) -> dict[str, s
     return env
 
 
+def _open_log(path: Path) -> int | None:
+    """`path` for writing, emptied, mode 0600 also when it existed with another; None when it
+    cannot be opened (a link, a directory, no right), and then the stderr is read and dropped."""
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        return None
+    try:
+        os.fchmod(fd, 0o600)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
 def check_root(path: str, switch: str) -> str:
     """A template's root (`--fake-root`, `--claude-root`): an absolute, normalized path of an
     existing directory that is no link, and neither / nor the home directory nor one above it, since
@@ -418,8 +437,12 @@ _CLAUDE_ONLY = ("claude_root", "claude_arg", "claude_exe", "claude_config_dir")
 
 def templates_from(args: argparse.Namespace) -> tuple[dict[str, Template], dict[str, str]]:
     """(the host's own templates beside `TEMPLATES`, each template's root) from its switches; a
-    TemplateError for any switch it refuses. Without `--claude-cmd` there is no template `claude`."""
-    roots = {"fake": check_root(args.fake_root, "--fake-root")}
+    TemplateError for any switch it refuses. Without `--claude-cmd` there is no template `claude`,
+    without `--fake-root` no root for `fake` (a start of it is refused `template`); a host with neither
+    is refused."""
+    if args.fake_root is None and args.claude_cmd is None:
+        raise TemplateError("no template to run: give --fake-root or --claude-cmd (with --claude-root)")
+    roots = {} if args.fake_root is None else {"fake": check_root(args.fake_root, "--fake-root")}
     if args.claude_cmd is None:
         if any(getattr(args, name) for name in _CLAUDE_ONLY):
             raise TemplateError("--claude-root, --claude-arg, --claude-exe, --claude-config-dir need --claude-cmd")
@@ -539,17 +562,30 @@ class Host:
         line that says it was cut; the rest is read and dropped, so the agent never blocks on it."""
         assert s.proc.stderr is not None
         kept = 0
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "wb") as out:
+        fd = _open_log(path)
+        if fd is None:
+            log.warning("session %s: no stderr log at %s; the agent's stderr is dropped", s.name, path)
+            while await s.proc.stderr.read(PART_MAX):
+                pass
+            return
+        out = os.fdopen(fd, "wb")
+        try:
             while chunk := await s.proc.stderr.read(PART_MAX):
                 if kept >= AGENT_LOG_MAX:
                     continue
                 part = chunk[:AGENT_LOG_MAX - kept]
-                out.write(part)
                 kept += len(part)
-                if kept >= AGENT_LOG_MAX:
-                    out.write(f"\n[acpx: cut at {AGENT_LOG_MAX} bytes]\n".encode())
-                out.flush()
+                try:
+                    out.write(part)
+                    if kept >= AGENT_LOG_MAX:
+                        out.write(f"\n[acpx: cut at {AGENT_LOG_MAX} bytes]\n".encode())
+                    out.flush()
+                except OSError:
+                    log.warning("session %s: the stderr log failed; the rest is dropped", s.name)
+                    kept = AGENT_LOG_MAX
+        finally:
+            with contextlib.suppress(OSError):
+                out.close()
 
     async def stop_session(self, name: str) -> None:
         s = self.sessions.pop(name)
@@ -774,7 +810,8 @@ class Host:
                 log.info("session %s: agent's stdin is closed", s.name)
 
 
-async def _serve(args: argparse.Namespace) -> None:
+async def _serve(args: argparse.Namespace, creds: dict[str, str]) -> None:
+    """`creds`: `natsconf.credentials`, read before anything else starts; never logged."""
     import nats  # from mcp's environment, as choirbus is
 
     signers = signed.load_signers(args.signer_file)   # refused before anything starts
@@ -783,7 +820,7 @@ async def _serve(args: argparse.Namespace) -> None:
     logs = Path(args.state_dir) / "agent-logs"
     logs.mkdir(mode=0o700, exist_ok=True)
     nc = await nats.connect(args.nats, name="acpx-host", max_reconnect_attempts=-1,
-                            reconnect_time_wait=0.2)
+                            reconnect_time_wait=0.2, **creds)
     host = Host(nc, args.machine, nonces, roots, signers, commands=commands, log_dir=logs)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -806,7 +843,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--machine", required=True)
     p.add_argument("--state-dir", required=True, help="the used nonces' directory")
     p.add_argument("--signer-file", required=True)
-    p.add_argument("--fake-root", required=True, help="where a start of `fake` may set its cwd")
+    natsconf.add_switches(p)
+    p.add_argument("--fake-root", help="where a start of `fake` may set its cwd; without it no start of `fake`")
     claude = p.add_argument_group("the template `claude`, which exists only with --claude-cmd")
     claude.add_argument("--claude-cmd", help="absolute path of the ACP adapter's executable (e.g. node)")
     claude.add_argument("--claude-arg", action="append", default=[],
@@ -822,10 +860,11 @@ def main() -> None:
     args = p.parse_args()
     try:
         templates_from(args)                          # refused before anything connects
-    except TemplateError as exc:
+        creds = natsconf.credentials(args.nats_user, args.nats_password_file)
+    except (TemplateError, natsconf.PasswordFileError) as exc:
         p.error(str(exc))
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
-    asyncio.run(_serve(args))
+    asyncio.run(_serve(args, creds))
 
 
 if __name__ == "__main__":

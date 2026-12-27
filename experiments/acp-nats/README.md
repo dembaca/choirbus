@@ -24,7 +24,31 @@ that group id is never signalled again.
 Known and left open: the client's `Acp-Epoch` and `Acp-Seq` are deduplicated before anything is
 verified, so any sender on `.in` can shut a tunnel with a high epoch or take a seq first.
 `test_a_forged_high_epoch_frame_does_not_shut_the_tunnel` shows it (`xfail`, strict); it is an
-open question to ADR-034.
+open question to ADR-034. With the server's users (below) only the user `client` sends on `.in`.
+
+## The nats-server's users
+
+Only start and prompt are signed; a permission answer is not. So the server decides who may send on
+`.in`: it has exactly two users and lets no one in without a password (`src/acpx/natsconf.py`, no
+`no_auth_user`), `<m>` the machine:
+
+| User | Publish | Subscribe |
+|---|---|---|
+| `client` | `acpx.ctl.<m>`, `acpx.<m>.*.in`, `acpx.<m>.*.ack` | `acpx.<m>.*.out`, `_INBOX.>` |
+| `host` | `acpx.<m>.*.out`, and the reply to a request it got (`allow_responses`) | `acpx.ctl.<m>`, `acpx.<m>.*.in`, `acpx.<m>.*.ack` |
+
+That is what the code uses: the host answers a control request with `msg.respond` and publishes
+nothing else under `_INBOX`; the client's `nc.request` waits on an `_INBOX.<id>.*` subscription; a
+flush is a PING. `python -m acpx.natsconf --port P --machine M --client-password-file F
+--host-password-file F --out FILE` writes the server's configuration (127.0.0.1 only, 0600, never
+overwritten; the passwords stand in it in plain text). Host and client log in with
+`--nats-user NAME --nats-password-file FILE` (both or neither; the file 0600 or 0400, not empty, one
+trailing newline stripped); the password is never on the command line, in the URL or in a log.
+
+The known limit: under corral the agent shares the host's sandbox and can read the host's password.
+With it it gets the host's rights only: it can read `.in` (prompts and permission answers), forge
+`.out` towards the client and answer a control request, but never publish on `.in`, `.ack` or the
+control subject, so it can neither answer a permission question nor send a prompt or a start.
 
 ## Templates and the agent's environment
 
@@ -33,7 +57,7 @@ A start names a template; the host alone decides what it runs (`src/acpx/host.py
 
 | Switch | What |
 |---|---|
-| `--fake-root DIR` | the only directory a start of `fake` may set its cwd in |
+| `--fake-root DIR` | optional: the only directory a start of `fake` may set its cwd in; without it a start of `fake` is refused (`template`). A host with neither `--fake-root` nor `--claude-cmd` is refused |
 | `--claude-cmd /abs/exe` | the `claude` template's executable, an absolute path of an executable file; without it there is no template `claude` and a start of it is refused (`template`) |
 | `--claude-arg ARG` | repeatable, after `--claude-cmd` (`--claude-arg=--x` for one with a dash) |
 | `--claude-root DIR` | needed with `--claude-cmd`: the only directory a start of `claude` may set its cwd in |
@@ -61,7 +85,8 @@ and `claude` beside that `CLAUDE_AGENT_ACP_PROTOCOL=v1`, `CLAUDE_CODE_EXECUTABLE
 in the Keychain, which is why `HOME` and `USER` pass.
 
 An agent's stderr goes to `<state-dir>/agent-logs/<session>.stderr.log` (0600, new per start, at most
-1 MiB, then a line says it was cut), never into the frames. A real adapter may log prompt text there.
+1 MiB, then a line says it was cut; an old one is emptied and made 0600 again), never into the frames. A log that
+cannot be opened (a link, a directory) costs the log, never the agent: its stderr is read and dropped. A real adapter may log prompt text there.
 The gate drops notifications the list does not have (the adapter's `_auth/status_update`,
 `auth/status_update`, `quota/status_update`); the host logs each such method once per session.
 
@@ -70,22 +95,31 @@ The gate drops notifications the list does not have (the adapter's `_auth/status
 `python -m acpx.client` (`src/acpx/client.py`) signs a start and each prompt with a test key, runs
 `initialize` (protocol 1, fs and terminal off) and `session/new`, takes one prompt per line, shows text
 chunks as they stream and every other update as one line, and asks `allow? [y/N]` for a permission
-request (yes `allow_once`, no `reject_once`, never `allow_always`). Ctrl-C in a turn sends
+request (yes `allow_once`, no `reject_once`, never `allow_always`), showing each option's kind and name.
+While the question is open, updates are shown and the question asked again; a second permission
+request waits and is asked after the first (not answered `cancelled`). At a terminal only a line typed
+after the question was shown answers it (a line typed ahead stays the next prompt); from a pipe the
+next line does. Ctrl-C in a turn sends
 `session/cancel`; a second Ctrl-C, a Ctrl-C at the prompt or SIGTERM stops the session and exits; end
-of file runs what was typed ahead, then stops. An `Authentication required` answer prints "Claude Code
+of file runs what was typed ahead, then stops. ACP's `Authentication required` answer (code -32000 and that message) prints "Claude Code
 is not logged in on this machine" and stops. The fake agent asks for a permission on a prompt with
-`ASK`; `SLOW` streams for 10 s, to cancel.
+`ASK`, with updates while it waits on `ASKBUSY`, twice at once on `ASK2`; `SLOW` streams for 10 s, to cancel.
 
 On 127.0.0.1, from the repository's root (`$D` an empty directory of your own):
 
     export PYTHONPATH=$PWD/experiments/acp-nats/src
     mkdir -p $D/work
-    nats-server -a 127.0.0.1 -p 14222 &                      # end it afterwards
+    (umask 077; openssl rand -hex 24 > $D/client.pass; openssl rand -hex 24 > $D/host.pass)
+    uv run --directory mcp python -m acpx.natsconf --port 14222 --machine m1 \
+        --client-password-file $D/client.pass --host-password-file $D/host.pass --out $D/nats.conf
+    nats-server -c $D/nats.conf &                            # end it afterwards
     uv run --directory mcp python -m acpx.client keygen --key $D/client.key --pin $D/signers
     uv run --directory mcp python -m acpx.host --nats nats://127.0.0.1:14222 --machine m1 \
+        --nats-user host --nats-password-file $D/host.pass \
         --state-dir $D/state --signer-file $D/signers --fake-root $D/work &
     sleep 61                                                 # a new state dir: the boot fence
     uv run --directory mcp python -m acpx.client run --nats nats://127.0.0.1:14222 --machine m1 \
+        --nats-user client --nats-password-file $D/client.pass \
         --key $D/client.key --template fake --cwd $D/work
 
 A host that finds no nonce file refuses every word signed in its first minute (`boot-fence`, see
@@ -104,6 +138,8 @@ answers -32601.
 `corral/corral.yml.example` is the `.corral.yml` for `<T>/work`: read-only grants for the worktree, uv's Pythons,
 the adapter and the signer file, read-write for the host's state. Host, adapter and Claude Code share that sandbox;
 the `CLAUDE_CONFIG_DIR` keeps the person's own Claude configuration, plugins and hooks out. The step scripts `corral/0-prepare.sh` … `5-check.sh`
-(settings in `corral/env.sh`: `ACP_T`, default `~/acp-test`; `ACP_K`, default `~/acp-client`, the client's key, which
-no grant reaches) hold the long commands. Not yet run under corral: `0-prepare.sh` ends with `corral validate` and
+(settings in `corral/env.sh`: `ACP_T`, default `~/acp-test`; `ACP_K`, default `~/acp-client`, the client's key, the NATS
+user `client`'s password and the server's configuration, which no grant reaches) hold the long commands. `0-prepare.sh`
+makes the passwords (`$K/nats-client.pass`, `$T/nats-host.pass`, 0600) and `$K/nats.conf` once; `2-server.sh` runs the
+server from it; the host (`3-host.sh`, only the template `claude`) logs in as `host`, the client (`4-client.sh`) as `client`. Not yet run under corral: `0-prepare.sh` ends with `corral validate` and
 `--dry-run`.

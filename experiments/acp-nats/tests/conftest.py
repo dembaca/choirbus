@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import secrets
 import shutil
 import signal
 import socket
@@ -32,6 +33,7 @@ import nats  # noqa: E402
 from acpx.frames import (CLIENT_TO_HOST_MAX, EPOCH, HOST_TO_CLIENT_MAX, Frame,  # noqa: E402
                          Outgoing, Reassembler)
 from acpx.host import Host, Options  # noqa: E402
+from acpx.natsconf import server_conf  # noqa: E402
 from acpx.nonces import ENTRY, NonceStore  # noqa: E402
 from acpx.resume import GAP, InOrder, parse_gap  # noqa: E402
 from acpx.signed import load_signers  # noqa: E402
@@ -51,14 +53,16 @@ def _free_port() -> int:
 
 
 class NatsServer:
-    """One nats-server on a fixed loopback port, which a test may stop and start again."""
+    """One nats-server on a fixed loopback port, which a test may stop and start again.
+    `conf`: the configuration for a port (default: no users, anyone may do anything)."""
 
-    def __init__(self, tmp: Path, server_bin: str) -> None:
+    def __init__(self, tmp: Path, server_bin: str, conf: Callable[[int], str] | None = None) -> None:
         self.server_bin = server_bin
         self.port = _free_port()
         self.url = f"nats://127.0.0.1:{self.port}"
         self.conf = tmp / "nats.conf"
-        self.conf.write_text(f"port: {self.port}\nhost: 127.0.0.1\n")
+        self.conf.write_text(conf(self.port) if conf else f"port: {self.port}\nhost: 127.0.0.1\n")
+        self.conf.chmod(0o600)
         self.proc: subprocess.Popen[bytes] | None = None
 
     def start(self) -> None:
@@ -82,14 +86,43 @@ class NatsServer:
                 self.proc.wait()
 
 
-@pytest.fixture
-def nats_server(tmp_path: Path) -> Any:
+def _server_bin() -> str:
     if os.environ.get("CB_TEST_NATS") != "1":
         pytest.skip("CB_TEST_NATS=1 runs the tests against a real nats-server")
     server_bin = os.environ.get("CB_NATS_SERVER") or shutil.which("nats-server")
     if not server_bin or not Path(server_bin).exists():
         pytest.fail("nats-server 2.15.3 not found: set CB_NATS_SERVER=<path> or put it on PATH")
-    server = NatsServer(tmp_path, server_bin)
+    return server_bin
+
+
+@pytest.fixture
+def nats_server(tmp_path: Path) -> Any:
+    server = NatsServer(tmp_path, _server_bin())
+    server.start()
+    try:
+        yield server
+    finally:
+        server.stop()
+
+
+def password_file(path: Path) -> tuple[Path, str]:
+    """A new random password in `path` (0600, with a trailing newline as `openssl rand` writes it)."""
+    password = secrets.token_hex(24)
+    path.write_text(password + "\n")
+    path.chmod(0o600)
+    return path, password
+
+
+@pytest.fixture
+def secured_nats(tmp_path: Path) -> Any:
+    """A nats-server with `natsconf`'s two users for MACHINE; `.files` and `.passwords` by user."""
+    server_bin = _server_bin()
+    files, passwords = {}, {}
+    for user in ("client", "host"):
+        files[user], passwords[user] = password_file(tmp_path / f"nats-{user}.pass")
+    server = NatsServer(tmp_path, server_bin,
+                        lambda port: server_conf(port, MACHINE, passwords["client"], passwords["host"]))
+    server.files, server.passwords = files, passwords  # type: ignore[attr-defined]
     server.start()
     try:
         yield server
@@ -345,10 +378,10 @@ class HostProcess:
     """`python -m acpx.host`, killed with SIGKILL. It stays in the test's process group, so an
     outer timeout that ends the group ends it too; its agents end at end of file on stdin."""
 
-    def __init__(self, url: str, tmp: Path, work: Path, state: Path | None = None,
+    def __init__(self, url: str, tmp: Path, work: Path | None, state: Path | None = None,
                  extra: list[str] | None = None) -> None:
-        """`state`: the used nonces' directory as it is; by default one with an empty store.
-        `extra`: more switches (the `claude` template's)."""
+        """`work`: `--fake-root`, None for none. `state`: the used nonces' directory as it is; by
+        default one with an empty store. `extra`: more switches (the `claude` template's, a NATS user's)."""
         self.url, self.tmp, self.work, self.state = url, tmp, work, state
         self.extra = extra or []
         self.proc: subprocess.Popen[bytes] | None = None
@@ -356,7 +389,7 @@ class HostProcess:
     async def start(self) -> int:
         argv = [sys.executable, "-m", "acpx.host", "--nats", self.url, "--machine", MACHINE,
                 "--state-dir", str(self.state or state_dir(self.tmp)), "--signer-file", str(self.tmp / "signers"),
-                "--fake-root", str(self.work), *self.extra]
+                *(["--fake-root", str(self.work)] if self.work else []), *self.extra]
         with (self.tmp / "host.log").open("ab") as err:
             self.proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=err,
                                          env={**os.environ, "PYTHONPATH": str(ACPX_HOME)})

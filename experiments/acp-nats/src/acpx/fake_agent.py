@@ -9,6 +9,10 @@ session/prompt (streams session/update notifications, then ends the turn), sessi
   ASK   a tool_call update, then session/request_permission (allow_once, allow_always, reject_once,
         as the Claude adapter offers them); the chunk "permission: <optionId>" or "permission:
         cancelled" says the answer; a session/cancel while it waits ends the turn "cancelled"
+  ASKBUSY as ASK, and while the question is open three updates (a tool_call_update, a thought, a
+        plan) come, 0.1 s apart
+  ASK2  two permission requests at once (call-1 and call-2), without waiting for the first answer;
+        the chunk says both answers, "permission: <first>, <second>"
   else  three short chunks echoing the text
 Ends at end of file on stdin.
 """
@@ -74,25 +78,52 @@ def _chunks(text: str) -> tuple[list[str], float]:
     return ["echo: ", text, " (done)"], 0.0
 
 
-def ask_permission(session: str, cancel: threading.Event) -> str:
-    """Asks the client; the chosen optionId, or "cancelled" (also on session/cancel or no answer)."""
+def request_permission(session: str, call: str = "call-1", title: str = "Write notes.txt") -> str:
+    """Sends a tool_call update and a permission request for it; the request's id."""
     rid = f"fake-{uuid.uuid4().hex[:8]}"
-    answered: threading.Event = threading.Event()
-    _pending[rid] = (answered, [])
+    _pending[rid] = (threading.Event(), [])
     send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update": {
-        "sessionUpdate": "tool_call", "toolCallId": "call-1", "title": "Write notes.txt", "kind": "edit",
+        "sessionUpdate": "tool_call", "toolCallId": call, "title": title, "kind": "edit",
         "status": "pending"}}})
     send({"jsonrpc": "2.0", "id": rid, "method": "session/request_permission", "params": {
         "sessionId": session, "options": PERMISSION_OPTIONS,
-        "toolCall": {"toolCallId": "call-1", "title": "Write notes.txt", "kind": "edit"}}})
+        "toolCall": {"toolCallId": call, "title": title, "kind": "edit"}}})
+    return rid
+
+
+def busy_updates(session: str) -> None:
+    """What a real adapter sends while a question is open."""
+    for update_ in ({"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "pending",
+                     "title": "Write notes.txt (waiting)"},
+                    {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "thinking"}},
+                    {"sessionUpdate": "plan", "entries": [{"content": "write notes", "priority": "medium",
+                                                           "status": "pending"}]}):
+        time.sleep(0.1)
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update": update_}})
+
+
+def await_answer(rid: str, cancel: threading.Event) -> str:
+    """The optionId chosen for the request `rid`, or "cancelled" (also on session/cancel or no answer)."""
+    answered, got = _pending[rid]
     deadline = time.monotonic() + ASK_WAIT
     while not answered.wait(0.05) and not cancel.is_set() and time.monotonic() < deadline:
         pass
-    _, got = _pending.pop(rid)
+    _pending.pop(rid)
     outcome = (got[0].get("result") or {}).get("outcome") if got else None
     if isinstance(outcome, dict) and outcome.get("outcome") == "selected":
         return str(outcome.get("optionId"))
     return "cancelled"
+
+
+def ask(session: str, text: str, cancel: threading.Event) -> str:
+    """The chunk for an ASK, ASKBUSY or ASK2 prompt."""
+    if "ASK2" in text:
+        first, second = request_permission(session), request_permission(session, "call-2", "Write more.txt")
+        return f"permission: {await_answer(first, cancel)}, {await_answer(second, cancel)}"
+    rid = request_permission(session)
+    if "ASKBUSY" in text:
+        busy_updates(session)
+    return f"permission: {await_answer(rid, cancel)}"
 
 
 def prompt(rid: Any, params: dict[str, Any]) -> None:
@@ -103,7 +134,7 @@ def prompt(rid: Any, params: dict[str, Any]) -> None:
     cancel.clear()
     chunks, pause = _chunks(text)
     if "ASK" in text:
-        chunks = [f"permission: {ask_permission(session, cancel)}"]
+        chunks = [ask(session, text, cancel)]
     if not chunks:
         cancel.wait(pause)
     for chunk in chunks:

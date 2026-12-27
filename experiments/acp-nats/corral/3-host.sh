@@ -1,8 +1,10 @@
 #!/bin/sh
-# Step 3: the host inside corral; it starts the adapter, which starts Claude Code. Ctrl-C ends it.
+# Step 3: the host inside corral, as the NATS user host; it starts the adapter, which starts Claude
+# Code. Only the template claude (no --fake-root). Ctrl-C ends it.
 set -eu
 . "$(dirname "$0")/env.sh"
 exec corral run claude --project "$T/work" --command "$R/experiments/acp-nats/corral/run-host.sh" -- \
-  --nats "$NATS" --machine "$MACHINE" --state-dir "$T/state" --signer-file "$T/signers" --fake-root "$T/work" \
+  --nats "$NATS" --nats-user host --nats-password-file "$T/nats-host.pass" \
+  --machine "$MACHINE" --state-dir "$T/state" --signer-file "$T/signers" \
   --claude-cmd "$(command -v node)" --claude-arg "$ADAPTER" --claude-root "$T/work" \
   --claude-exe "$(readlink -f "$(command -v claude)")" --claude-config-dir "$T/claude-config"

@@ -7,12 +7,18 @@
 #   <T>/adapter        `npm install` of @agentclientprotocol/claude-agent-acp 0.120.1 (read-only here)
 #   <T>/state          the host's nonces and the agent's stderr log (read-write: the host writes it)
 #   <T>/signers        the pinned client key(s) (read-only)
+#   <T>/nats-host.pass the NATS user host's password (read-only; 0-prepare.sh makes it, 0600)
 #   <REPO>             this worktree: the host's code and mcp/.venv (read-only)
-#   ~/acp-client       the client's key: never granted, so the agent cannot sign its own prompts
+#   ~/acp-client       the client's key, the NATS user client's password and the server's configuration:
+#                      never granted, so the agent can neither sign its own prompts nor log in as client
 #
 # Known limit: host and agent share the sandbox, so Claude Code's own tools could write <T>/state (the used
 # nonces, the stderr log); the signer list is read-only. Every tool call still goes through corral's policy and
 # the client's permission asks. A host outside the agent's sandbox is a point for ADR-034.
+# The nats-server has two users (src/acpx/natsconf.py): only client may publish on .in, .ack and the control
+# subject. The agent shares the sandbox with the host and can read <T>/nats-host.pass, so it can log in as host:
+# it then reads .in (prompts, permission answers), forges .out towards the client and can answer a control
+# request, but never publishes on .in, so it can neither answer a permission question nor send a prompt.
 providers:
   paths:
     ro:
@@ -20,5 +26,6 @@ providers:
       - ~/.local/share/uv/python
       - <T>/adapter
       - <T>/signers
+      - <T>/nats-host.pass
     rw:
       - <T>/state

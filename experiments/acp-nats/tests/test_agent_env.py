@@ -42,9 +42,10 @@ def _dir(tmp: Path, name: str) -> Path:
     return path
 
 
-def _args(*argv: str, fake_root: Path) -> Any:
+def _args(*argv: str, fake_root: Path | None) -> Any:
+    root = ["--fake-root", str(fake_root)] if fake_root else []
     return parser().parse_args(["--nats", "nats://127.0.0.1:1", "--machine", MACHINE, "--state-dir", "s",
-                                "--signer-file", "f", "--fake-root", str(fake_root), *argv])
+                                "--signer-file", "f", *root, *argv])
 
 
 # -- the environment ----------------------------------------------------------------------------
@@ -93,6 +94,23 @@ async def _env_report(client: Client, signer: Signer, start: str, acp: str) -> d
 def test_without_claude_cmd_there_is_no_claude_template(tmp_path: Path) -> None:
     commands, roots = templates_from(_args(fake_root=_dir(tmp_path, "w")))
     assert commands == {} and roots == {"fake": str(tmp_path / "w")}
+
+
+def test_fake_root_is_optional_but_a_host_needs_one_template(tmp_path: Path) -> None:
+    with pytest.raises(TemplateError, match="no template to run"):
+        templates_from(_args(fake_root=None))
+    root = _dir(tmp_path, "r")
+    commands, roots = templates_from(_args("--claude-cmd", str(_stub(tmp_path)), "--claude-root", str(root),
+                                           fake_root=None))
+    assert set(commands) == {"claude"} and roots == {"claude": str(root)}    # a start of fake: `template`
+
+
+def test_a_host_with_no_template_is_refused_at_start(tmp_path: Path) -> None:
+    argv = [sys.executable, "-m", "acpx.host", "--nats", "nats://127.0.0.1:1", "--machine", MACHINE,
+            "--state-dir", str(tmp_path / "s"), "--signer-file", str(tmp_path / "f")]
+    done = subprocess.run(argv, capture_output=True, timeout=30, env={**os.environ, "PYTHONPATH": str(ACPX_HOME)})
+    assert done.returncode == 2 and b"no template to run: give --fake-root or --claude-cmd" in done.stderr
+    assert not (tmp_path / "s").exists()
 
 
 @pytest.mark.parametrize("case", ["relative", "missing", "not-executable", "a-directory"])
@@ -213,6 +231,35 @@ async def test_claude_runs_its_fixed_command_with_its_fixed_env_and_logs_stderr(
     assert data.startswith(b"x" * 1000) and data.endswith(f"[acpx: cut at {AGENT_LOG_MAX} bytes]\n".encode())
     assert len(data) < AGENT_LOG_MAX + 100 and oct(log.stat().st_mode & 0o777) == "0o600"
     assert host.sessions == {}
+
+
+@pytest.mark.parametrize("before", ["an-open-file", "a-directory", "a-link"])
+async def test_a_stderr_log_already_there_is_made_private_or_the_stderr_dropped(
+        make_host: Any, client_for: Any, signer: Signer, tmp_path: Path, before: str) -> None:
+    """An old log keeps no mode of its own (0600 again); one that cannot be opened (a directory, a
+    link) costs the log, never the agent: its 2 MiB of stderr are read and dropped, it still answers."""
+    root, logs = _dir(tmp_path, "claude-root"), _dir(tmp_path, "logs")
+    log = logs / f"{SESSION}.stderr.log"
+    if before == "an-open-file":
+        log.write_text("old")
+        log.chmod(0o644)
+    elif before == "a-directory":
+        log.mkdir()
+    else:
+        log.symlink_to(tmp_path / "elsewhere")
+    commands, roots = templates_from(_args("--claude-cmd", str(_stub(tmp_path)), "--claude-arg=--loud",
+                                           "--claude-root", str(root), fake_root=None))
+    await make_host(roots=roots, commands=commands, log_dir=logs)
+    client = await client_for()
+    envelope, start = signer.start(root, template="claude")
+    assert (await ctl(client.nc, start_req(envelope)))["ok"]
+    report = await _env_report(client, signer, start, await client.open_acp(root))
+    assert report["argv"] == ["--loud"]
+    await ctl(client.nc, {"op": "stop", "session": SESSION})
+    if before == "an-open-file":
+        assert oct(log.stat().st_mode & 0o777) == "0o600" and log.read_bytes().startswith(b"x" * 1000)
+    elif before == "a-link":
+        assert log.is_symlink() and not (tmp_path / "elsewhere").exists()
 
 
 async def test_the_host_process_has_the_claude_template_from_its_switches(
