@@ -3498,7 +3498,8 @@ class NatsBus:
             ready = self.attestation_known(self.name) and self._presence_read
             if (clock := self.server_clock()) > 0:  # RT-6.65 step 3: live by the server's clock, not the host's
                 b.offset = clock - time.time()
-            left = self._backlog_left = [*(self._backlog_left or ()), *b.due(time.time(), ready)]
+            due = [] if self._stood and not self._connected else b.due(time.time(), ready)  # none between two logins
+            left = self._backlog_left = [*(self._backlog_left or ()), *due]
             while left:
                 await self._backlog_hand(left)
                 left.pop(0)
@@ -3672,6 +3673,11 @@ class NatsBus:
             return False  # does not decode: dropped the way it always was
         b.add(d.channel, item, d.ack.pending)
         return True
+
+    def _backlog_waits(self) -> None:
+        """The connection is gone, a renewal's too: no verdict before the next login (RT-6.65 step 4)."""
+        if self.backlog is not None:
+            self.backlog.lost()
 
     def _backlog_bye(self) -> None:
         if self.backlog is not None:
@@ -3920,6 +3926,7 @@ class NatsBus:
         except BaseException:
             await nc.close()
             self._nc = None
+            self._backlog_waits()
             raise
         self._connected = True
         self.login_refused = False
@@ -4254,6 +4261,7 @@ class NatsBus:
 
     async def _close_old(self) -> None:
         old, self._nc, self._connected, self._given_up = self._nc, None, False, False
+        self._backlog_waits()
         if old is not None:
             try:
                 # Bounded: this runs under _send_lock, so a close that never
