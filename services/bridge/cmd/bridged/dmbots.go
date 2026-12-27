@@ -17,15 +17,15 @@ import (
 // through the access that keeps no bot alive and sets none up.
 type readerBots struct{ b *agentbots.Bots }
 
-func (r readerBots) Reader(ctx context.Context, agent string) (persondm.Bot, int, error) {
-	c, n, err := r.b.ReaderCounted(ctx, agent)
+func (r readerBots) Reader(ctx context.Context, agent string) (persondm.Bot, error) {
+	c, _, err := r.b.ReaderCounted(ctx, agent)
 	if errors.Is(err, agentbots.ErrNotEnabled) {
-		return nil, n, persondm.ErrNoBot
+		return nil, persondm.ErrNoBot
 	}
 	if err != nil || c == nil {
-		return nil, n, err
+		return nil, err
 	}
-	return c, n, nil
+	return c, nil
 }
 
 func (r readerBots) Forget(agent string) {
@@ -34,7 +34,10 @@ func (r readerBots) Forget(agent string) {
 	r.b.ForgetReader(ctx, agent)
 }
 
-func (r readerBots) Enabled(ctx context.Context) ([]string, int, error) { return r.b.Enabled(ctx) }
+func (r readerBots) Enabled(ctx context.Context) ([]string, error) {
+	names, _, err := r.b.Enabled(ctx)
+	return names, err
+}
 
 var _ persondm.Bot = (*mm.Client)(nil)
 

@@ -25,6 +25,7 @@ import (
 	"errors"
 	"hash/fnv"
 	"log/slog"
+	"math"
 	"sort"
 	"sync"
 	"time"
@@ -56,6 +57,8 @@ const (
 	RetryFresh = time.Minute
 	// ListEvery is how often the enabled bots are listed (step 1).
 	ListEvery = 10 * time.Minute
+	// RefreshBatch is how many agents' bots a turn of Step reads before a poll.
+	RefreshBatch = 5
 
 	// FreshWindow is how young a presence must be for the agent to count as there.
 	FreshWindow = presence.CrownWindow
@@ -80,12 +83,13 @@ var ErrNoBot = errors.New("persondm: the agent has no enabled bot")
 // Bots gives an agent's enabled bot for reading, without keeping it alive
 // (agentbots.Bots.Reader, RT-6.67 step 1); an error while it has none.
 type Bots interface {
-	// Reader also answers how many Mattermost requests it made: the bound charges those.
-	Reader(ctx context.Context, agent string) (Bot, int, error)
+	// Reader charges each Mattermost request it makes, before it goes, to the
+	// throttle ctx carries (mm.WithThrottle): the request bound.
+	Reader(ctx context.Context, agent string) (Bot, error)
 	// Enabled names the agents whose bot the bridge made and Mattermost holds
-	// enabled, with the requests it made: polled whether or not a presence came
-	// since the start (step 1).
-	Enabled(ctx context.Context) ([]string, int, error)
+	// enabled, its requests charged as Reader's: polled whether or not a presence
+	// came since the start (step 1).
+	Enabled(ctx context.Context) ([]string, error)
 	// Forget drops the bot's client after Mattermost refused its token (401).
 	Forget(agent string)
 }
@@ -177,22 +181,24 @@ type Handler struct {
 	lagged     bool      // a poll this refresh round started a period late
 	filesFull  bool      // a full file index was logged
 
-	mu         sync.Mutex
-	anchors    map[string]cached[string]
-	users      map[string]cached[mm.User]
-	members    map[string]cached[bool]
-	rates      map[string][]time.Time
-	done       map[string]bool // the posts judged, beside their seen keys
-	doneList   []string
-	listed     []string             // the agents with an enabled bot, by the last list
-	listAt     time.Time            // the next list
-	freshAt    map[string]time.Time // when each agent was last fresh at a list
-	skew       time.Duration        // Mattermost's clock less the bridge's
-	skewAt     time.Time            // the next measure
-	start      int64                // ms, the reader's first start (`pdm.s`), 0 until read
-	startDirty bool                 // the first start is not written yet
-	notes      map[string]note      // the in-memory fallback of the notice keys
-	noteList   []string             // their order, oldest first
+	mu          sync.Mutex
+	anchors     map[string]cached[string]
+	users       map[string]cached[mm.User]
+	members     map[string]cached[bool]
+	rates       map[string][]time.Time
+	done        map[string]bool // the posts judged, beside their seen keys
+	doneList    []string
+	queue       []string             // the agents of a list of bots still to read
+	listed      []string             // the agents with an enabled bot, by the last list
+	listAt      time.Time            // the next list
+	freshAt     map[string]time.Time // when each agent was last fresh at a list
+	skew        time.Duration        // Mattermost's clock less the bridge's
+	skewAt      time.Time            // the next measure
+	clockWarned bool                 // logged that Mattermost's clock was not read
+	start       int64                // ms, the reader's first start (`pdm.s`), 0 until read
+	startDirty  bool                 // the first start is not written yet
+	notes       map[string]note      // the in-memory fallback of the notice keys
+	noteList    []string             // their order, oldest first
 }
 
 type cached[T any] struct {
@@ -258,21 +264,27 @@ func (h *Handler) Step(ctx context.Context) {
 		return
 	}
 	now := h.now()
-	if !now.Before(h.refreshAt) {
-		h.refresh(ctx)
+	if !now.Before(h.refreshAt) && len(h.queue) == 0 {
+		h.startRefresh(ctx, now)
 		h.refreshAt = now.Add(RefreshEvery)
 	}
+	h.refreshBatch(ctx)
 	if !now.Before(h.sweepAt) {
 		h.sweepFiles(ctx, now)
 		h.sweepAt = now.Add(SweepEvery)
 	}
 	b := h.due()
-	if b == nil {
-		h.sleep(ctx, h.refreshAt.Sub(now))
-		return
+	wait := time.Duration(math.MaxInt64)
+	if len(h.queue) == 0 {
+		wait = h.refreshAt.Sub(now)
 	}
-	if wait := b.next.Sub(now); wait > 0 {
-		h.sleep(ctx, min(wait, h.refreshAt.Sub(now)))
+	if b != nil {
+		wait = min(wait, b.next.Sub(now))
+	}
+	if b == nil || wait > 0 {
+		if len(h.queue) == 0 { // a refresh under way goes on at once
+			h.sleep(ctx, wait)
+		}
 		return
 	}
 	due := b.next
@@ -343,7 +355,19 @@ func spread(agent string, period time.Duration) time.Duration {
 // refresh reads which agents have an enabled bot (RT-6.67 step 1): every agent with
 // a presence within the keep time, asked through the reader's access, which neither
 // sets a bot up nor keeps it alive; a bot the sweep disabled drops out here.
+// refresh is one whole list of bots at once (startRefresh, then every batch).
 func (h *Handler) refresh(ctx context.Context) {
+	h.startRefresh(ctx, h.now())
+	for len(h.queue) > 0 && ctx.Err() == nil {
+		h.refreshBatch(ctx)
+	}
+}
+
+// startRefresh begins a list of bots: every enabled bot, its agent there, away or
+// gone, until the sweep disables it. The agents go into a queue that Step works
+// off RefreshBatch at a time between polls, so a long list never holds the polls
+// back; a bot no longer named is dropped now.
+func (h *Handler) startRefresh(ctx context.Context, now time.Time) {
 	if h.bots == nil {
 		h.bots = map[string]*botState{}
 	}
@@ -351,19 +375,26 @@ func (h *Handler) refresh(ctx context.Context) {
 		h.stretched = false
 	}
 	h.lagged = false
-	now := h.now()
 	names := h.names(ctx, now)
 	seen := map[string]bool{}
 	for _, name := range names {
-		// every enabled bot, its agent there, away or gone, until the sweep disables it
 		seen[name] = true
-		h.refreshOne(ctx, name, now)
 	}
 	for name := range h.bots {
 		if !seen[name] {
 			delete(h.bots, name)
 		}
 	}
+	h.queue = names
+}
+
+// refreshBatch reads the bots of the next RefreshBatch agents of the queue.
+func (h *Handler) refreshBatch(ctx context.Context) {
+	n := min(RefreshBatch, len(h.queue))
+	for _, name := range h.queue[:n] {
+		h.refreshOne(ctx, name, h.now())
+	}
+	h.queue = h.queue[n:]
 }
 
 // names is every agent to poll: those with a presence and those whose bot
@@ -372,10 +403,7 @@ func (h *Handler) refresh(ctx context.Context) {
 // end for the `away` notice) and Mattermost's clock.
 func (h *Handler) names(ctx context.Context, now time.Time) []string {
 	if !now.Before(h.listAt) {
-		listed, requests, err := h.Bots.Enabled(ctx)
-		for range requests {
-			h.take(ctx)
-		}
+		listed, err := h.Bots.Enabled(mm.WithThrottle(ctx, h.take))
 		if err != nil {
 			h.Log.Warn("persondm: the enabled bots were not listed; polled by presence until the next list", "error", err)
 		} else {
@@ -400,6 +428,11 @@ func (h *Handler) names(ctx context.Context, now time.Time) []string {
 			h.freshAt[n] = now
 		}
 	}
+	for n, at := range h.freshAt {
+		if now.Sub(at) > h.keep() {
+			delete(h.freshAt, n) // the absence is older than the bots' keep time
+		}
+	}
 	h.mu.Unlock()
 	sort.Strings(out)
 	return out
@@ -413,9 +446,17 @@ func (h *Handler) mmNow() time.Time { return h.now().Add(h.skew) }
 func (h *Handler) measure(ctx context.Context, bot Bot, now time.Time) {
 	if !now.Before(h.skewAt) {
 		h.take(ctx)
-		if ms, err := bot.ServerTime(ctx); err == nil {
-			h.skew, h.skewAt = timeOf(ms).Sub(h.now()), now.Add(RefreshEvery)
+		ms, err := bot.ServerTime(ctx)
+		if err != nil {
+			h.pauseOn(err)
+			if !h.clockWarned {
+				h.clockWarned = true
+				h.Log.Warn("persondm: Mattermost's clock was not read; the bridge's own counts until it is", "error", err)
+			}
+			return
 		}
+		h.clockWarned = false
+		h.skew, h.skewAt = timeOf(ms).Sub(h.now()), now.Add(RefreshEvery)
 	}
 }
 
@@ -428,12 +469,10 @@ func (h *Handler) refreshOne(ctx context.Context, name string, now time.Time) {
 	if b.bot == nil && now.Before(b.retryAt) {
 		return
 	}
-	bot, requests, err := h.Bots.Reader(ctx, name)
-	// finding a bot and minting its token are admin reads: the ones made count
-	// toward the bound, a client held or a refusal from the bridge's records none
-	for range requests {
-		h.take(ctx)
-	}
+	// finding a bot and minting its token are admin reads: each one made counts
+	// toward the bound before it goes, a client held or a refusal from the
+	// bridge's records none
+	bot, err := h.Bots.Reader(mm.WithThrottle(ctx, h.take), name)
 	if err != nil || bot == nil {
 		if b.bot != nil {
 			h.Log.Info("persondm: the agent's bot is not enabled; its DMs are not read", "agent", name)
@@ -451,6 +490,7 @@ func (h *Handler) refreshOne(ctx context.Context, name string, now time.Time) {
 		h.measure(ctx, bot, now)
 		return
 	}
+	h.take(ctx)
 	me, err := bot.Me(ctx)
 	if err != nil {
 		b.retryAt = now.Add(RefreshEvery)

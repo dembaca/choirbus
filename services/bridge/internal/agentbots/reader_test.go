@@ -194,20 +194,231 @@ func TestRT667DroppingTheReaderRevokesItsToken(t *testing.T) {
 	}
 }
 
-// RT-6.67 step 1: Enabled lists the bridge's enabled agent bots, and a restart
-// without any presence still gets the reader of a listed bot (its owner on the bot).
+// RT-6.67 step 1: Enabled lists the bridge's enabled agent bots; a restart without
+// any presence gets a listed bot's reader only by the bridge's own last attestation
+// record of the agent, whose owner the bot's owner must be.
 func TestRT667EnabledListsTheBotsWithoutAPresence(t *testing.T) {
 	f, _, _, c, _ := sweepWorld(t)
 	restarted := newBots(t, f, presence.New())
 	restarted.Now = c.now
 	if _, err := restarted.Reader(context.Background(), "agent-a"); err == nil {
-		t.Fatal("a reader without a presence or a list")
+		t.Fatal("a reader without a presence or a record")
 	}
+	att := &presence.Attestations{Now: c.now}
+	att.Observed("agent-a", presence.Attestation{Owner: "alice.x", Exp: t0.Add(time.Minute)}, 1)
+	restarted.Aliases = att // the bridge's own last record binds the agent to alice
 	names, _, err := restarted.Enabled(context.Background())
 	if err != nil || len(names) != 1 || names[0] != "agent-a" {
 		t.Fatalf("enabled %v %v", names, err)
 	}
 	if cl, err := restarted.Reader(context.Background(), "agent-a"); err != nil || cl == nil {
 		t.Fatalf("no reader for a listed bot: %v", err)
+	}
+}
+
+// RT-6.67 step 1: a withdrawn binding ends the reader. The agent's presence is
+// there but its owner's anchor binds no account any more: the held reader goes and
+// its token is revoked, and the owner the list of enabled bots names on the bot
+// does not stand in for it.
+func TestRT667AWithdrawnBindingEndsTheReader(t *testing.T) {
+	f := newFake(t)
+	snap := presence.New()
+	snap.Observed("agent-a", "alice~x", "", presence.Online, t0)
+	o := aliceRecord()
+	b := newBotsOf(t, f, snap, o)
+	c := newClock(t0)
+	b.Now = c.now
+	if b.Bot(context.Background(), "agent-a", "home") == nil {
+		t.Fatal("no bot")
+	}
+	id := botID(f, "bb-agent-a")
+	ctx := context.Background()
+	if _, _, err := b.Enabled(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if cl, err := b.Reader(ctx, "agent-a"); err != nil || cl == nil {
+		t.Fatalf("no reader: %v", err)
+	}
+	delete(o, "alice.x") // the binding withdrawn
+	if cl, err := b.Reader(ctx, "agent-a"); err == nil || cl != nil {
+		t.Fatalf("a reader after the binding was withdrawn: %v", err)
+	}
+	if n := readerTokens(f, id); n != 0 {
+		t.Fatalf("the reader's token stays: %d", n)
+	}
+}
+
+// RT-6.67 step 1: a reader's token is revoked until the revoke succeeds: a revoke
+// that fails is tried again at the next use and at the next list of enabled bots.
+func TestRT667AReadersTokenIsRevokedUntilTheRevokeSucceeds(t *testing.T) {
+	f, b, _, _, id := sweepWorld(t)
+	ctx := context.Background()
+	if _, err := b.Reader(ctx, "agent-a"); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.failRevoke = true
+	f.mu.Unlock()
+	b.ForgetReader(ctx, "agent-a")
+	if n := readerTokens(f, id); n != 1 {
+		t.Fatalf("the failing revoke: %d active", n)
+	}
+	f.mu.Lock()
+	f.failRevoke = false
+	f.mu.Unlock()
+	if _, _, err := b.Enabled(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := readerTokens(f, id); n != 0 {
+		t.Fatalf("not revoked at the next list: %d", n)
+	}
+}
+
+// RT-6.67 step 1: a held reader's owner is asked once a minute per owner, however
+// many bots they own.
+func TestRT667TheOwnerIsAskedOncePerOwner(t *testing.T) {
+	f := newFake(t)
+	snap := presence.New()
+	names := []string{"agent-a", "agent-b", "agent-c"}
+	for _, n := range names {
+		snap.Observed(n, "alice~x", "", presence.Online, t0)
+	}
+	b := newBots(t, f, snap)
+	c := newClock(t0)
+	b.Now = c.now
+	ctx := context.Background()
+	for _, n := range names {
+		if b.Bot(ctx, n, "home") == nil {
+			t.Fatalf("no bot %s", n)
+		}
+		if _, err := b.Reader(ctx, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.add(2 * ReaderRecheck)
+	f.mu.Lock()
+	before := f.userReads["alice"]
+	f.mu.Unlock()
+	for _, n := range names {
+		if _, err := b.Reader(ctx, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.mu.Lock()
+	asked := f.userReads["alice"] - before
+	f.mu.Unlock()
+	if asked != 1 {
+		t.Fatalf("the owner asked %d times for 3 bots", asked)
+	}
+}
+
+// RT-6.67 step 1: without a presence, a bot the bridge's own records do not bind
+// gets no reader, whatever Mattermost names as its owner and its mark.
+func TestRT667NoRecordNoReader(t *testing.T) {
+	f, _, _, c, id := sweepWorld(t)
+	restarted := newBots(t, f, presence.New())
+	restarted.Now = c.now
+	restarted.Aliases = &presence.Attestations{Now: c.now} // no record of agent-a
+	if names, _, _ := restarted.Enabled(context.Background()); len(names) != 1 {
+		t.Fatalf("listed %v", names)
+	}
+	if cl, err := restarted.Reader(context.Background(), "agent-a"); err == nil || cl != nil {
+		t.Fatal("a reader without the bridge's own record")
+	}
+	if n := readerTokens(f, id); n != 0 {
+		t.Fatalf("%d reader tokens minted", n)
+	}
+}
+
+// RT-6.67 step 1: the bot's owner in Mattermost must be the owner the binding
+// names: a bot another account owns gets no reader.
+func TestRT667TheBotsOwnerMustBeTheBindingsOwner(t *testing.T) {
+	f, b, _, c, id := sweepWorld(t)
+	f.mu.Lock()
+	f.bots[id]["owner_id"] = "bob"
+	f.mu.Unlock()
+	c.add(time.Minute)
+	if cl, err := b.Reader(context.Background(), "agent-a"); !errors.Is(err, ErrNotEnabled) || cl != nil {
+		t.Fatalf("a reader for a bot another account owns: %v %v", cl, err)
+	}
+}
+
+// RT-6.67 step 1: a reader token from before a restart is revoked once the agent
+// gets no reader: the owner no active person, or the binding withdrawn.
+func TestRT667AStaleReaderTokenIsRevoked(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cut  func(f *fakeMM, o owners)
+	}{
+		{"owner no active person", func(f *fakeMM, _ owners) { deactivate(f, "alice", true) }},
+		{"binding withdrawn", func(_ *fakeMM, o owners) { delete(o, "alice.x") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			snap := presence.New()
+			snap.Observed("agent-a", "alice~x", "", presence.Online, t0)
+			b := newBots(t, f, snap)
+			if b.Bot(context.Background(), "agent-a", "home") == nil {
+				t.Fatal("no bot")
+			}
+			id := botID(f, "bb-agent-a")
+			if _, err := b.Reader(context.Background(), "agent-a"); err != nil {
+				t.Fatal(err)
+			}
+			o := aliceRecord()
+			restarted := newBotsOf(t, f, snap, o) // the first process died holding it
+			tc.cut(f, o)
+			if cl, _ := restarted.Reader(context.Background(), "agent-a"); cl != nil {
+				t.Fatal("a reader after the cut")
+			}
+			if n := readerTokens(f, id); n != 0 {
+				t.Fatalf("the earlier reader token stays: %d", n)
+			}
+		})
+	}
+}
+
+// RT-6.67 step 1: the owner is asked again within a minute, and a check that fails
+// for a while keeps the reader.
+func TestRT667TheOwnerCheckIsWithinAMinuteAndAFailureKeepsTheReader(t *testing.T) {
+	f, b, _, c, _ := sweepWorld(t)
+	ctx := context.Background()
+	if _, err := b.Reader(ctx, "agent-a"); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	before := f.userReads["alice"]
+	f.mu.Unlock()
+	c.add(time.Minute)
+	if _, err := b.Reader(ctx, "agent-a"); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	asked := f.userReads["alice"] - before
+	f.users["alice"]["fail"] = true
+	f.mu.Unlock()
+	if asked != 1 {
+		t.Fatalf("asked %d times after a minute", asked)
+	}
+	c.add(time.Minute)
+	if cl, err := b.Reader(ctx, "agent-a"); err != nil || cl == nil {
+		t.Fatalf("a failed owner check dropped the reader: %v", err)
+	}
+}
+
+// RT-6.67 step 1: minting a reader revokes the bot's earlier reader tokens, one
+// from before a restart too.
+func TestRT667AMintRevokesTheEarlierReaderTokens(t *testing.T) {
+	f, b, snap, c, id := sweepWorld(t)
+	if _, err := b.Reader(context.Background(), "agent-a"); err != nil {
+		t.Fatal(err)
+	}
+	restarted := newBots(t, f, snap)
+	restarted.Now = c.now
+	if _, err := restarted.Reader(context.Background(), "agent-a"); err != nil {
+		t.Fatal(err)
+	}
+	if n := readerTokens(f, id); n != 1 {
+		t.Fatalf("%d reader tokens after a restart's mint", n)
 	}
 }

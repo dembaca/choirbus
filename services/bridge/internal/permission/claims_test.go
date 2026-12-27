@@ -130,3 +130,22 @@ func TestRT667ALapsedPromptStillClaims(t *testing.T) {
 		t.Fatal("a lapsed prompt's answer is not claimed")
 	}
 }
+
+// RT-6.67 step 7: an answer this handler carried is claimed after the close even
+// when its poll's read position stayed behind (a later failure in that poll).
+func TestRT667ACarriedAnswerIsClaimedAfterTheClose(t *testing.T) {
+	r := opened(t)
+	dm := "dm-" + acct
+	late := mm.Post{ID: "p-late", UserID: acct, ChannelID: dm, CreateAt: 1 << 50, Message: "yes abcde"}
+	r.h.mu.Lock()
+	for _, p := range r.h.open {
+		p.seenPosts[late.ID] = true
+	}
+	r.h.mu.Unlock()
+	if _, err := r.do("coder", note10(rid, "done", true)); err != nil {
+		t.Fatal(err)
+	}
+	if !r.h.Claims(dm, late) {
+		t.Fatal("a carried answer is not claimed after the close")
+	}
+}

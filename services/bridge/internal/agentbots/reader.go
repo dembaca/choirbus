@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/registrar/core"
 )
 
@@ -29,19 +30,23 @@ func (b *Bots) Reader(ctx context.Context, name string) (*mm.Client, error) {
 }
 
 // ReaderCounted is Reader with the number of Mattermost requests it made (0 for a
-// client held, or a refusal from the bridge's own records), so the person-DM
-// reader charges its request bound only for real requests.
+// client held, or a refusal from the bridge's own records). Each request is
+// charged before it goes, to the throttle the context carries (mm.WithThrottle).
+// It holds the entry's reader lock, never the posting paths' one, across its
+// requests.
 func (b *Bots) ReaderCounted(ctx context.Context, name string) (*mm.Client, int, error) {
 	if !b.CanHave(name) {
 		return nil, 0, fmt.Errorf("%q is no Mattermost username: no bot of its own", b.Prefix+name)
 	}
 	e := b.entry(name)
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	owner := b.readerOwnerOf(name)
+	e.rmu.Lock()
+	defer e.rmu.Unlock()
 	n := 0
+	b.settleRevokes(ctx, e, &n)
+	owner := b.readerOwnerOf(name)
 	if owner == "" {
 		b.dropReader(ctx, e, &n)
+		b.revokeStale(ctx, e, name, core.Agent{}, &n) // a token from before a restart
 		return nil, n, b.noOwner(name)
 	}
 	if e.reader != nil && e.readerOwner == owner {
@@ -49,111 +54,231 @@ func (b *Bots) ReaderCounted(ctx context.Context, name string) (*mm.Client, int,
 	}
 	b.dropReader(ctx, e, &n)
 	a, err := b.enabledBot(ctx, name, owner, &n)
+	if errors.Is(err, ErrNotEnabled) {
+		b.revokeStale(ctx, e, name, a, &n)
+	}
 	if err != nil {
 		return nil, n, err
 	}
-	n += 2 // the token list and, mostly, one revocation
+	b.tick(ctx, &n, 2) // the token list and, mostly, one revocation
 	if err := b.Admin.RevokeIssuedAs(ctx, a, ReaderTokenDescription); err != nil {
 		return nil, n, fmt.Errorf("revoke the reader's earlier tokens: %w", err)
 	}
-	n++
+	b.tick(ctx, &n, 1)
 	tok, err := b.Admin.IssueCredentialAs(ctx, a, ReaderTokenDescription)
 	if err != nil {
 		return nil, n, fmt.Errorf("mint the reader's token: %w", err)
 	}
 	e.reader, e.readerOwner, e.readerAgent, e.readerChecked = mm.New(b.URL, tok).As(a.ID), owner, a, b.now()
+	e.cleaned = false
 	return e.reader, n, nil
 }
 
+// tick counts k Mattermost requests and charges each, before it goes, to the
+// throttle the context carries.
+func (b *Bots) tick(ctx context.Context, n *int, k int) {
+	*n += k
+	for range k {
+		mm.Throttle(ctx)
+	}
+}
+
 // ReaderRecheck is how long a held reader's owner counts as an active person
-// before Mattermost is asked again (RT-6.67 step 1).
-const ReaderRecheck = time.Minute
+// before Mattermost is asked again (RT-6.67 step 1): below the person-DM reader's
+// minute between lists, so each list asks again.
+const ReaderRecheck = 50 * time.Second
 
 // heldReader is the reader's held client while its owner is still an active
 // person, asked again after ReaderRecheck; a deactivated owner drops the client
-// and revokes its token. A failed read keeps it, the next call asks again.
+// and revokes its token. A read that fails (a 5xx, the admin token refused) keeps
+// the client, logged once, and the next call asks again.
 func (b *Bots) heldReader(ctx context.Context, e *entry, n *int) (*mm.Client, int, error) {
-	if b.now().Sub(e.readerChecked) < ReaderRecheck {
+	active, err := b.ownerActive(ctx, e.readerOwner, n)
+	if err != nil {
+		if !e.checkFailed {
+			e.checkFailed = true
+			b.Log.Warn("agentbots: the DM reader's owner could not be checked; the reader is kept", "error", err)
+		}
 		return e.reader, *n, nil
 	}
-	*n++
-	human, err := b.Admin.HumanByID(ctx, e.readerOwner)
-	if err != nil {
-		return nil, *n, err
-	}
-	if human == nil {
+	e.checkFailed = false
+	if !active {
 		b.dropReader(ctx, e, n)
 		return nil, *n, ErrNotEnabled
 	}
-	e.readerChecked = b.now()
 	return e.reader, *n, nil
 }
 
-// dropReader drops the reader's client and revokes its token (best effort,
-// logged), on every path that ends a reader: an owner gone or changed, a bot no
-// longer enabled, a refused token, the bridge's end. Under e.mu.
+type ownerCheck struct {
+	at     time.Time
+	active bool
+}
+
+// ownerActive says whether owner is an active person, asked of Mattermost at most
+// once per ReaderRecheck for each owner, whatever number of bots they own; the
+// check is stamped before the request.
+func (b *Bots) ownerActive(ctx context.Context, owner string, n *int) (bool, error) {
+	now := b.now()
+	b.mu.Lock()
+	c, ok := b.ownerChecks[owner]
+	b.mu.Unlock()
+	if ok && now.Sub(c.at) < ReaderRecheck {
+		return c.active, nil
+	}
+	b.tick(ctx, n, 1)
+	human, err := b.Admin.HumanByID(ctx, owner)
+	if err != nil {
+		return false, err
+	}
+	b.mu.Lock()
+	if b.ownerChecks == nil || len(b.ownerChecks) > 4096 {
+		b.ownerChecks = map[string]ownerCheck{}
+	}
+	b.ownerChecks[owner] = ownerCheck{now, human != nil}
+	b.mu.Unlock()
+	return human != nil, nil
+}
+
+// dropReader drops the reader's client and revokes its token, on every path that
+// ends a reader: an owner gone or changed, a bot no longer enabled, a refused
+// token, the bridge's end. A reader's token is revoked until the revoke succeeds
+// (settleRevokes). Under e.rmu.
 func (b *Bots) dropReader(ctx context.Context, e *entry, n *int) {
 	if e.reader == nil {
 		return
 	}
-	*n += 2
-	if err := b.Admin.RevokeIssuedAs(ctx, e.readerAgent, ReaderTokenDescription); err != nil {
-		b.Log.Warn("agentbots: the DM reader's token was not revoked", "bot", e.readerAgent.Username, "error", err)
-	}
+	e.owed = append(e.owed, e.readerAgent)
 	e.reader, e.readerOwner, e.readerAgent, e.readerChecked = nil, "", core.Agent{}, time.Time{}
+	b.settleRevokes(ctx, e, n)
+	e.cleaned = len(e.owed) == 0
+}
+
+// revokeStale revokes the bot's reader tokens once when the agent gets no reader
+// and this process holds none: a token minted before a restart goes too. a is the
+// bot when known, else it is looked up under both names. Done once per such
+// change (cleaned), again after the next mint. Under e.rmu.
+func (b *Bots) revokeStale(ctx context.Context, e *entry, name string, a core.Agent, n *int) {
+	if e.cleaned {
+		return
+	}
+	bots := []core.Agent{a}
+	if a.ID == "" {
+		bots = nil
+		for _, user := range b.bothBotNames(name) {
+			b.tick(ctx, n, 1)
+			found, err := b.Admin.FindAgent(ctx, user)
+			if err != nil {
+				return // tried again at the next call
+			}
+			if found != nil {
+				bots = append(bots, *found)
+			}
+		}
+	}
+	for _, bot := range bots {
+		b.tick(ctx, n, 2)
+		if err := b.Admin.RevokeIssuedAs(ctx, bot, ReaderTokenDescription); err != nil {
+			return
+		}
+	}
+	e.cleaned = true
+}
+
+// settleRevokes revokes the reader tokens still owed: tried at every use of the
+// entry, every list of the enabled bots and the bridge's end, a failure kept for
+// the next. Under e.rmu.
+func (b *Bots) settleRevokes(ctx context.Context, e *entry, n *int) {
+	var left []core.Agent
+	for _, a := range e.owed {
+		b.tick(ctx, n, 2)
+		if err := b.Admin.RevokeIssuedAs(ctx, a, ReaderTokenDescription); err != nil {
+			b.Log.Warn("agentbots: the DM reader's token was not revoked; tried again", "bot", a.Username, "error", err)
+			left = append(left, a)
+		}
+	}
+	e.owed = left
 }
 
 // ForgetReader drops the reader's client after Mattermost refused its token, and
 // revokes it.
 func (b *Bots) ForgetReader(ctx context.Context, name string) {
 	e := b.entry(name)
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	e.rmu.Lock()
+	defer e.rmu.Unlock()
 	n := 0
 	b.dropReader(ctx, e, &n)
 }
 
-// RevokeReaders revokes every reader token this process holds, at the bridge's
-// end (best effort).
+// RevokeReaders revokes every reader token this process holds or still owes, at
+// the bridge's end (best effort).
 func (b *Bots) RevokeReaders(ctx context.Context) {
-	b.mu.Lock()
-	entries := make([]*entry, 0, len(b.by))
-	for _, e := range b.by {
-		entries = append(entries, e)
-	}
-	b.mu.Unlock()
-	for _, e := range entries {
-		e.mu.Lock()
+	for _, e := range b.entries() {
+		e.rmu.Lock()
 		n := 0
 		b.dropReader(ctx, e, &n)
-		e.mu.Unlock()
+		b.settleRevokes(ctx, e, &n)
+		e.rmu.Unlock()
 	}
 }
 
-// readerOwnerOf is the owner a reader checks name's bot against: the account
-// the binding ties to the agent's presence owner, or, with no presence since the
-// start (a gone agent's bot still enabled), the owner Mattermost names on the bot
-// the last Enabled listed, which the posting path had checked when it set the
-// bot up (RT-6.67 step 1).
-func (b *Bots) readerOwnerOf(name string) string {
-	if owner := b.owner(name); owner != "" {
-		return owner
-	}
+func (b *Bots) entries() []*entry {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.listedOwners[name]
+	out := make([]*entry, 0, len(b.by))
+	for _, e := range b.by {
+		out = append(out, e)
+	}
+	return out
+}
+
+// settleAll tries every owed revoke; it answers the requests it made.
+func (b *Bots) settleAll(ctx context.Context) int {
+	n := 0
+	for _, e := range b.entries() {
+		e.rmu.Lock()
+		b.settleRevokes(ctx, e, &n)
+		e.rmu.Unlock()
+	}
+	return n
+}
+
+// lastOwner is what the bridge's own last attestation record of the agent binds
+// it to, its expiry aside (presence.Attestations.Last): the anchor of its owner.
+type lastOwner interface {
+	Last(agent string) (presence.Attestation, bool)
+}
+
+// readerOwnerOf is the owner a reader checks name's bot against: the account the
+// binding ties to the agent's presence owner; with no presence since the start (a
+// gone agent's bot still enabled), the account the binding ties to the owner of
+// the bridge's own last attestation record of the agent. A presence whose owner
+// binds no account gives none: a withdrawn binding ends the reader. Never the
+// owner Mattermost names on a bot.
+func (b *Bots) readerOwnerOf(name string) string {
+	if _, ok := b.Presence.Get(name); ok {
+		return b.owner(name)
+	}
+	last, ok := b.Aliases.(lastOwner)
+	if !ok || b.Owners == nil {
+		return ""
+	}
+	att, ok := last.Last(name)
+	if !ok || att.Owner == "" {
+		return ""
+	}
+	return b.Owners.Owner(att.Owner)
 }
 
 // Enabled names the agents whose bot the bridge made and Mattermost holds
-// enabled (its mark, the agent's own username), with the requests it made, and
-// keeps each bot's owner for readerOwnerOf (RT-6.67 step 1).
+// enabled (its mark, the agent's own username), with the requests it made
+// (RT-6.67 step 1). Whether one gets a reader is Reader's to decide.
 func (b *Bots) Enabled(ctx context.Context) ([]string, int, error) {
+	n := b.settleAll(ctx)
+	b.tick(ctx, &n, 1)
 	bots, err := b.Admin.ListBots(ctx)
-	n := 1 + len(bots)/200
 	if err != nil {
 		return nil, n, err
 	}
-	owners := map[string]string{}
 	var names []string
 	for _, bot := range bots {
 		name, ok := b.markedAgent(ctx, bot)
@@ -161,28 +286,22 @@ func (b *Bots) Enabled(ctx context.Context) ([]string, int, error) {
 			continue
 		}
 		names = append(names, name)
-		owners[name] = bot.OwnerID
 	}
-	b.mu.Lock()
-	b.listedOwners = owners
-	b.mu.Unlock()
 	return names, n, nil
 }
 
 // enabledBot finds name's bot under either of its usernames (#413): enabled,
 // with the bridge's plain mark for name and owned by owner, an active person;
-// ErrNotEnabled otherwise. It changes nothing in Mattermost.
+// ErrNotEnabled otherwise, with the bot found when there is one (its reader
+// tokens are revoked then). It changes nothing in Mattermost.
 func (b *Bots) enabledBot(ctx context.Context, name, owner string, n *int) (core.Agent, error) {
-	*n++
-	human, err := b.Admin.HumanByID(ctx, owner)
+	active, err := b.ownerActive(ctx, owner, n)
 	if err != nil {
 		return core.Agent{}, err
 	}
-	if human == nil {
-		return core.Agent{}, ErrNotEnabled // the owner's account is no active person
-	}
+	var seen core.Agent
 	for _, user := range b.bothBotNames(name) {
-		*n++
+		b.tick(ctx, n, 1)
 		found, err := b.Admin.FindAgent(ctx, user)
 		if err != nil {
 			return core.Agent{}, err
@@ -190,7 +309,11 @@ func (b *Bots) enabledBot(ctx context.Context, name, owner string, n *int) (core
 		if found == nil {
 			continue
 		}
-		*n++
+		seen = *found
+		if !active {
+			continue // the owner's account is no active person
+		}
+		b.tick(ctx, n, 1)
 		bot, err := b.Admin.BotOf(ctx, found.ID) // nil for a disabled bot
 		if err != nil {
 			return core.Agent{}, err
@@ -199,5 +322,5 @@ func (b *Bots) enabledBot(ctx context.Context, name, owner string, n *int) (core
 			return *found, nil
 		}
 	}
-	return core.Agent{}, ErrNotEnabled
+	return seen, ErrNotEnabled
 }

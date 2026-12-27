@@ -191,7 +191,7 @@ func (h *Handler) pollChannel(ctx context.Context, b *botState, ch mm.Channel, s
 			continue // `since` also returns older posts edited since
 		}
 		if err := h.judge(ctx, b, ch.ID, p); err != nil {
-			if h.giveUp(ctx, b, p, err) {
+			if h.giveUp(ctx, b, ch.ID, p, err) {
 				top = max(top, p.CreateAt)
 				continue
 			}
@@ -207,9 +207,14 @@ func (h *Handler) pollChannel(ctx context.Context, b *botState, ch mm.Channel, s
 // than MaxAge (step 3): noted as judged, logged, the watermark past it; a post
 // that would be carried no longer is anyway. A 401 of the bot's token is no such
 // failure: the client is read anew.
-func (h *Handler) giveUp(ctx context.Context, b *botState, p mm.Post, err error) bool {
+func (h *Handler) giveUp(ctx context.Context, b *botState, channel string, p mm.Post, err error) bool {
 	if h.mmNow().Sub(timeOf(p.CreateAt)) <= MaxAge || botUnauthorized(err) {
 		return false
+	}
+	h.pauseOn(err)
+	if nerr := h.notify(ctx, b, channel, p.UserID, reasonAged); nerr != nil {
+		h.pauseOn(nerr)
+		return false // the notice is tried again with the post
 	}
 	h.noteDone(ctx, p.ID, "n")
 	h.Log.Warn("persondm: a DM older than 24 h could not be judged; given up", "agent", b.agent,

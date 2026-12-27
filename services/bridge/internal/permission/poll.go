@@ -254,7 +254,8 @@ func (h *Handler) Claims(dm string, post mm.Post) bool {
 			delete(h.closed, k)
 			continue
 		}
-		if c.p.dm == dm && post.CreateAt <= c.p.readTo && answers(answerRE(k.id), c.p, post) {
+		read := post.CreateAt <= c.p.readTo || c.p.seenPosts[post.ID] // seen: carried, whatever readTo
+		if c.p.dm == dm && read && answers(answerRE(k.id), c.p, post) {
 			return true
 		}
 	}

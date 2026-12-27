@@ -64,6 +64,10 @@ func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.P
 		}
 		return h.handled(ctx, b, channel, p, reasonLimit)
 	}
+	if reason := h.notCarried(b.agent, p); reason != "" {
+		return h.handled(ctx, b, channel, p, reason) // decided without the root
+	}
+	// the root read comes after the limits: they bound the root reads per account
 	if line, err := h.rootLine(ctx, b, p); err != nil || line != "" {
 		if err != nil {
 			return err
@@ -71,6 +75,18 @@ func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.P
 		return h.answerLine(ctx, b, channel, p, line)
 	}
 	return h.carry(ctx, b, channel, p, u, anchor)
+}
+
+// notCarried is the reason a post of one who may write is not carried whatever its
+// root (step 3 and 9): `aged`, `gone`, `nohost`; "" else.
+func (h *Handler) notCarried(agent string, p mm.Post) string {
+	if h.mmNow().Sub(timeOf(p.CreateAt)) > MaxAge {
+		return reasonAged
+	}
+	if state := h.agentState(agent); state == reasonGone || state == reasonNoHost {
+		return state
+	}
+	return ""
 }
 
 // writer is the proven anchor of a person who may write to the agent (steps 5 and
@@ -119,13 +135,6 @@ func (h *Handler) person(ctx context.Context, b *botState, p mm.Post) (mm.User, 
 // carry is the steps for a person who may write: the age, the host, the limits,
 // then the publish, the seen key and the notice's key cleared.
 func (h *Handler) carry(ctx context.Context, b *botState, channel string, p mm.Post, u mm.User, anchor string) error {
-	if h.mmNow().Sub(timeOf(p.CreateAt)) > MaxAge {
-		return h.handled(ctx, b, channel, p, reasonAged)
-	}
-	state := h.agentState(b.agent)
-	if state == reasonGone || state == reasonNoHost {
-		return h.handled(ctx, b, channel, p, state)
-	}
 	var files any = p.FileCount
 	if len(p.FileIDs) > 0 {
 		files = p.FileIDs
@@ -146,9 +155,10 @@ func (h *Handler) carry(ctx context.Context, b *botState, channel string, p mm.P
 		h.markFiles(ctx, b, p, m)
 	}
 	h.Log.Info("persondm: a person's DM was carried", "agent", b.agent, "post", p.ID, "subject", subject)
-	if state == reasonAway {
-		// once per absence: the key stays until a DM reaches the agent fresh
-		h.notify(ctx, b, channel, p.UserID, reasonAway)
+	if h.agentState(b.agent) == reasonAway {
+		// once per absence: the key stays until a DM reaches the agent fresh; the
+		// post is out, so a notice that failed is not tried again
+		_ = h.notify(ctx, b, channel, p.UserID, reasonAway)
 	} else {
 		h.clearNotice(ctx, b.agent, p.UserID)
 	}
@@ -180,7 +190,9 @@ func carriedValue(agent, channel string) string { return "c " + agent + " " + ch
 // handled notes a post that is not carried and sends the person its notice.
 func (h *Handler) handled(ctx context.Context, b *botState, channel string, p mm.Post, reason string) error {
 	h.Log.Info("persondm: a person's DM was not carried", "agent", b.agent, "post", p.ID, "reason", reason)
-	h.notify(ctx, b, channel, p.UserID, reason)
+	if err := h.notify(ctx, b, channel, p.UserID, reason); err != nil {
+		return err // a notice that failed for a while: the post is judged again
+	}
 	h.noteDone(ctx, p.ID, "n")
 	return nil
 }
@@ -349,7 +361,8 @@ func (h *Handler) mayWrite(ctx context.Context, agent, anchor, account string) (
 	}
 	cid, err := h.Homes.ChannelID(ctx, att.Home)
 	if err != nil {
-		return false, err // the home's channel unknown for now: no answer on membership
+		h.pauseOn(err)
+		return false, transientOnly(err) // a home gone or refused is no membership; a failed read retries
 	}
 	h.take(ctx)
 	member, err := h.Members.Member(ctx, cid, account)
