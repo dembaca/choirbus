@@ -140,6 +140,7 @@ RENEW_CHECK_SEC = 2.0
 # `replayed`, as the bridge's replay of the outage marked it; a short drop marks nothing
 PEOPLE_LATE_SEC = 60.0
 BACKLOG_TICK_SEC = 0.5  # how often the backlog's verdict is tried while it waits (RT-6.65 step 3)
+BACKLOG_STUCK_AFTER = 5  # failed ticks in a row at the same front entry until bus_info says so (RT-6.65 step 4)
 # While the own home is not granted (HOME_MISSING), a session renews sooner for a while, to see that
 # the person was let in (RT-6.10 step 8): spread, so sessions started together do not log in together.
 HOME_LOOK_SEC = 120.0
@@ -3005,6 +3006,14 @@ class _Delivery(NamedTuple):
         return int(self.ack.time * 1000)  # ms, as `_last_time` holds server time
 
 
+class _BacklogFails(NamedTuple):
+    """The backlog's ticks that failed in a row at the same front entry (RT-6.65 step 4, #1749)."""
+    front: tuple[str, int]  # `NatsBus._backlog_front`
+    error: str  # the newest failure's type, never its message: that may carry a post's text
+    since: float  # the first of these failures, epoch s
+    times: int
+
+
 def _backlog_item(d: _Delivery) -> backlog.Item | None:
     """The backlog's view of a delivery (RT-6.65): kind, the ask it bears on, the emoji or choice; None for
     one that does not decode."""
@@ -3350,6 +3359,7 @@ class NatsBus:
     # a `stop` this bus ticks no more (the port builds a new one): the durable position stays before the rest, and
     # the next bus or process reads it again
     _backlog_left: list[tuple[str, list[BacklogItem], list[BacklogItem]]] | None = None
+    _backlog_fails: _BacklogFails | None = None  # None: the last tick succeeded, or none ran yet
 
     def _backlog_cuts(self) -> str:
         """The hello's `cuts`: a new id for each login, a reconnect's too, while the backlog waits for its
@@ -3393,8 +3403,33 @@ class NatsBus:
                 if type(e) is not failed:
                     log.warning("backlog: a hand-over tick failed (%s), the next one goes on", type(e).__name__)
                 failed = type(e)
+                self._backlog_failed(failed.__name__)
             else:
-                failed = None
+                failed = self._backlog_fails = None
+
+    def _backlog_front(self) -> tuple[str, int]:
+        """The channel handed on now and the stream sequence of its first entry not handed on yet: 0 with none
+        left, ("", 0) while no verdict waits (a tick that fails before `due` gave one)."""
+        if not self._backlog_left:
+            return "", 0
+        ch, keep, dropped = self._backlog_left[0]
+        return ch, min((i.seq for i in (*keep, *dropped)), default=0)
+
+    def _backlog_failed(self, error: str) -> None:
+        """Counts a failed tick; another front entry than the last failure's starts the count anew."""
+        was, front = self._backlog_fails, self._backlog_front()
+        if was is None or was.front != front:
+            was = _BacklogFails(front, error, time.time(), 0)
+        self._backlog_fails = was._replace(error=error, times=was.times + 1)
+
+    def backlog_stuck(self) -> tuple[str, str, float] | None:
+        """For bus_info (RT-6.65 step 4, #1749): the channel ("" where no entry was reached), the error's type and
+        the time of the first failure, once the same front entry failed BACKLOG_STUCK_AFTER times in a row; None
+        before that and as soon as the entry is handed on, also while the tick that did it still runs."""
+        fails = self._backlog_fails
+        if fails is None or fails.times < BACKLOG_STUCK_AFTER or fails.front != self._backlog_front():
+            return None
+        return fails.front[0], fails.error, fails.since
 
     async def _backlog_tick(self) -> None:
         """Hands on what the evaluation keeps of each channel now due, and moves the cursor past the rest

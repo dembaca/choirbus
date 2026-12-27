@@ -4181,6 +4181,12 @@ class NatsPort:
         b = getattr(self._bus, "backlog", None)
         return b if isinstance(b, backlog.Backlog) else None
 
+    def backlog_stuck(self) -> tuple[str, str, float] | None:
+        """The people's backlog whose front entry fails every time (`NatsBus.backlog_stuck`), for bus_info
+        (lease.backlog_note); None without one, and with no bus."""
+        read = getattr(self._bus, "backlog_stuck", None)  # a stand-in of a test has none
+        return read() if read is not None else None
+
     def _reads(self) -> comeback.Reads:
         """The thread reads of this start (comeback.ROOTS_MAX threads, comeback.READ_SEC in all)."""
         if self._back_reads is None:
