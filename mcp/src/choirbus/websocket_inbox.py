@@ -36,6 +36,7 @@ log = logging.getLogger(__name__)
 OWN_EVENTS = ("stall", askroute.KIND, askroute.POSTED, a2a.CROWN_MOVED, ctxhandover.KIND,
               refusals.KIND,
               a2a.HOME_ACCESS,  # ... the own home, a guest or the lobby came or went (RT-6.10 step 8)
+              a2a.ASK_LAPSED,  # ... an open ask of the agent's lapsed (RT-6.11)
               a2a.SESSION_BACK)  # ... the session is back after a leave (RT-6.59 step 4)
 # Of these, the ones that only inform (RT-6.14 step 8): a stall wakes the 👑, they do not.
 FYI_EVENTS = (askroute.KIND, askroute.POSTED, ctxhandover.KIND, refusals.KIND, a2a.SESSION_BACK)
@@ -1275,6 +1276,10 @@ class WebSocketInbox:
             raw=dict(fields) if fields else None))
         self._queued()
 
+    def foreign_ask_lapsed(self, ask: str) -> None:
+        """The server's own ask for a held foreign request lapsed (asklapse): its owner is asked anew."""
+        self._foreign.ask_lapsed(ask)
+
     def refused(self, post_id: str, text: str) -> None:
         """A refused post's line (RT-6.47 step 13) joins the report that still waits, or
         starts one."""
@@ -1641,6 +1646,8 @@ class WebSocketInbox:
         for e in events:
             if e.kind == "reaction":
                 self._handed_reaction(e)
+            if e.kind == a2a.ASK_LAPSED:
+                asks.lapse_told(self._bot_user_id, (e.raw or {})["ask"])
             if e.lines:
                 refusals.reports.handed(e.lines)
         await self._hand_over(events)

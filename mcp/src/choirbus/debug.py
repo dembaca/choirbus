@@ -296,20 +296,23 @@ async def _sig(client: ChatPort, state: State, item: Mapping[str, Any], author: 
     return tuple(rows)
 
 
-def _counts(item: Mapping[str, Any], answers: bool) -> str:
+def _counts(item: Mapping[str, Any], answers: bool, uid: str) -> str:
     """Whether a reaction on an ask counts, and why (RT-6.11)."""
     if not item.get("from_trusted_human"):
         return "does not count: not by a trusted human"
     if item.get("withdrawn"):
         return "does not count: the person took it back"
     if item.get("expired"):
-        return f"does not count: {_expired_why(item)}"
+        return f"does not count: {_expired_why(item, uid)}"
     return "counts: a trusted human, this ask, within 24 h" if answers else "does not count: no answer emoji"
 
 
-def _expired_why(item: Mapping[str, Any]) -> str:
-    """Why an `expired` answer does not count: the 24 h (RT-6.11), or its signed approval's time (RT-6.56 step 5a)."""
-    return "its signed approval ran out before it was read" if item.get("expired_hint") else "more than 24 h after the ask"
+def _expired_why(item: Mapping[str, Any], uid: str) -> str:
+    """Why an `expired` answer does not count: the 24 h or the ask's lapse (RT-6.11), or its signed approval's time
+    (RT-6.56 step 5a)."""
+    if item.get("expired_hint"):
+        return "its signed approval ran out before it was read"
+    return "the ask lapsed" if asks.lapsed(uid, str(item.get("ask") or "")) else "more than 24 h after the ask"
 
 
 def _asks(item: Mapping[str, Any], uid: str, root: str, now: float) -> str:
@@ -319,7 +322,7 @@ def _asks(item: Mapping[str, Any], uid: str, root: str, now: float) -> str:
     ask = str(item.get("ask") or "")
     if ask:
         answer = item.get("answer") or (f"choice {item['choice']}" if item.get("choice") else "")
-        why = _counts(item, bool(answer))
+        why = _counts(item, bool(answer), uid)
         age = f", {int((now - open_[ask]) // 60)} min old" if ask in open_ else ""
         return f"reaction {answer or item.get('emoji', '')} on ask {ask}{age}: {why}; {tail}"
     if root and root in open_:

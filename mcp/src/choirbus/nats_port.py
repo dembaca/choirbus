@@ -1153,6 +1153,8 @@ class NatsPort:
         # The unsigned answers this host dropped, for the hint record on
         # `<presence>.askhint.<home>.<name>` (#1265, RT-6.11 step 11); None: no record.
         self.hint_source: Callable[[], list[askhint.AskHint]] | None = None
+        # An ask lapsed (RT-6.11): the server tells the agent (asklapse).
+        self.on_ask_lapsed: Callable[[], None] = lambda: None
         # The open asks that need no signature at a level, for the presence (RT-6.52 step 13).
         self.waived_source: Callable[[Any], list[str]] | None = None
         # Plan B piece 6: the server's mention check (text -> text), run with the Mattermost
@@ -1343,7 +1345,8 @@ class NatsPort:
                 self._bus = bus
                 bus.backlog = _backlog_of(key, self._backlog_prior, getattr(bus, "channels", None))  # RT-6.65: the people's backlog of its open asks
                 bus.on_people_off = self._on_people_off  # RT-6.65 step 8: judged before any is handed on
-                bus.bears_on_ask = self._bears_on_ask  # RT-6.65 step 4: one that always fails is not skipped then
+                bus.bears_on_ask = self._bears_on_ask  # RT-6.65 step 4: one that always fails is tried longer then,
+                bus.lapse_ask = self._lapse_ask  # ... and once it is given up its ask lapses (RT-6.11)
                 self._back_reads, self._back_floor = None, None  # a new start: its own thread reads
                 self._earlier(key)  # before this process posts or reads anything: what an earlier one left
                 bus.on_person_gap = self._person_gap
@@ -4205,10 +4208,14 @@ class NatsPort:
         read = getattr(self._bus, "backlog_stuck", None)  # a stand-in of a test has none
         return read() if read is not None else None
 
-    def live_stuck(self) -> tuple[backlog.Stuck, ...]:
-        """The live events on an open ask that fail every time (`NatsBus.live_stuck`), for bus_info."""
-        read = getattr(self._bus, "live_stuck", None)  # a stand-in of a test has none
-        return read() if read is not None else ()
+    def lapsed_asks(self) -> tuple[str, ...]:
+        """This session's open asks that lapsed (RT-6.11), for bus_info; never the server's own for a held foreign
+        request (RT-6.63 step 7)."""
+        key = identity.key_now(self)
+        try:
+            return tuple(sorted(pid for pid in asks.lapsed_asks(key) if not asks.is_foreign(key, pid)))
+        except UnicodeError:  # an asks file that cannot be read names none
+            return ()
 
     def backlog_skipped(self) -> tuple[backlog.Skipped, ...]:
         """What the bus skipped of the people's events (`NatsBus.backlog_skipped`), for bus_info."""
@@ -4222,6 +4229,24 @@ class NatsPort:
             return False
         key = identity.key_now(self)
         return not key or asks.open_on(key, post_id(ch, i.target), time.time())
+
+    def _lapse_ask(self, ch: str, i: backlog.Item, at: float) -> bool:
+        """RT-6.65 step 4: the entry `i` of `ch` was given up `at`, so the asks open then that it bears on lapse
+        (RT-6.11) and the agent is told (`on_ask_lapsed`). False while the asks file does not say so: tried again."""
+        key = identity.key_now(self)
+        if not i.target:
+            return True
+        if not key:
+            return False
+        post = post_id(ch, i.target)
+        if not (self._bears_on_ask(ch, i) or asks.lapsed(key, post)):
+            return True
+        kept = asks.lapse(key, post, at)
+        try:
+            self.on_ask_lapsed()
+        except Exception as exc:  # noqa: BLE001 — told at the next heartbeat (asklapse.tick)
+            log.info("nats: the agent was not told of a lapsed ask yet: %s", type(exc).__name__)
+        return kept
 
     def _reads(self) -> comeback.Reads:
         """The thread reads of this start (comeback.ROOTS_MAX threads, comeback.READ_SEC in all)."""

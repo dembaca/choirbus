@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from . import a2a, channel, crownlog, crownmove, ctxhandover, identity, life, owners, ownpost, release, session_file, stats, tasks, usage
+from . import a2a, asks, channel, crownlog, crownmove, ctxhandover, identity, life, owners, ownpost, release, session_file, stats, tasks, usage
 from . import config
 from .model import ChannelUser, Mark, Post, Refused, RosterEntry, StatusMark
 
@@ -707,15 +707,15 @@ def closed_home_note() -> str:
 
 def backlog_notes() -> list[str]:
     """bus_info's notes on the people's backlog (RT-6.65 step 4, #1749): that the same post or answer cannot be
-    handed on, time after time, and what was skipped, one per channel. Never a text, an author or an error's
-    message."""
+    handed on, time after time, what was skipped, one per channel, and each open ask that lapsed (RT-6.11). Never a
+    text, an author or an error's message."""
     stuck = _of_source("backlog_stuck", None)
-    waits = [*([stuck] if stuck is not None else []), *_of_source("live_stuck", ())]
     out = [f"{s.number} of the posts and answers people wrote in ~{s.channel} while this session was off, or since, "
-           f"could not be handed on since {_rfc3339(int(s.since))} ({s.error}) and were skipped, none of them on an "
-           "open ask of yours; tell your human, who can read them in the chat (RT-6.65)"
+           f"could not be handed on since {_rfc3339(int(s.since))} ({s.error}) and were skipped; "
+           "tell your human, who can read them in the chat (RT-6.65)"
            for s in _of_source("backlog_skipped", ())]
-    return [_stuck_note(s) for s in waits] + out
+    gone = [f"your ask {ask} lapsed: {asks.LAPSED_HINT}" for ask in _of_source("lapsed_asks", ())]
+    return ([_stuck_note(stuck)] if stuck is not None else []) + gone + out
 
 
 def _of_source(name: str, none: Any) -> Any:
@@ -725,12 +725,10 @@ def _of_source(name: str, none: Any) -> Any:
 
 
 def _stuck_note(stuck: Stuck) -> str:
-    where = (f" in ~{stuck.channel}" if stuck.channel else "") + (
-        "" if stuck.live else " while this session was off, and since,")
-    then = ("it is on an open ask of yours and may change the answer, so do not act on an answer to an ask there now; "
-            if stuck.on_ask else "") + "it is tried again by itself; tell your human"
-    return (f"what people wrote{where} waits: handing it on has failed every time since "
-            f"{_rfc3339(int(stuck.since))} ({stuck.error}); nothing of it is lost; {then} (RT-6.65)")
+    where = f" in ~{stuck.channel}" if stuck.channel else ""
+    return (f"what people wrote{where} while this session was off, and since, waits: handing it on has failed every "
+            f"time since {_rfc3339(int(stuck.since))} ({stuck.error}); it is tried again by itself; tell your human "
+            "(RT-6.65)")
 
 
 def nats_notes() -> list[str]:
