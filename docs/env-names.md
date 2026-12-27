@@ -466,14 +466,14 @@ each component's pull request renames its own reads.
 | `MM_PROJECT_CHANNEL_ID` | `CB_MM_PROJECT_CHANNEL_ID` | yes | read by nothing since 0.131.0 (#1130); refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | the home is the first `CB_AGENT_HOMES` entry |
 | `MM_PROPS_PREFIX` | `CB_PROPS_PREFIX` | no | `a2a.py`, `compose.py`, `nats_port.py`, `natsbus.py`, `server.py`; `services/bridge/internal/config/config.go`, `services/bridge/internal/message/message.go`, `services/bridge/internal/mirror/mirror.go`, `services/bridge/internal/reader/reader.go` | one setting of the whole bus: the NATS messages carry the same keys |
 | `MM_REMIND_MAX_SEC` | `CB_REMIND_MAX_SEC` | no | `remind.py`, `stall.py` | |
-| `MM_RESPONSIBLE_HUMAN` | `CB_RESPONSIBLE_HUMAN` | no | `attest.py`, `login.py`, `owners.py`, `profile.py`, `promptrelay.py`, `server.py`; `cli/choirbus-lib.sh` | |
+| `MM_RESPONSIBLE_HUMAN` | `CB_RESPONSIBLE_HUMAN` | no | `attest.py`, `login.py`, `owners.py`, `promptrelay.py`, `server.py`; `cli/choirbus-lib.sh` | |
 | `MM_SESSION_KEEP_SEC` | `CB_SESSION_KEEP_SEC` | no | `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | no Python reads it since 0.121.0: only the sweep, for session files of older releases |
 | `MM_STALL_SEC` | `CB_STALL_SEC` | no | `stall.py` | |
 | `MM_REGISTRAR_KEYS` | `CB_RECORD_SIGNERS` | no | `askroute.py`, `attest.py`, `config.py`, `debug.py`, `hostsettings.py`, `mandate.py`, `owners.py`, `release.py`, `served.py`; `cli/choirbus-lib.sh` | renamed in 0.113.0 (#671), the old name read in 0.113.0 with a notice and refused since 0.114.0 ([Renamed with a grace release](#renamed-with-a-grace-release)); the pinned public keys of the bridge's signed records. The console serves it under the label `MM_REGISTRAR_KEYS` (RT-6.48) |
 | `MM_STATS_CHANNEL` | `CB_MM_STATS_CHANNEL` | yes | `server.py`, `stats.py`; `cli/choirbus-lib.sh`; `services/auth` (`internal/app/callout.go`) | the switch: `off` (also `none`, `0`, `false` or empty) counts nothing; the parts go on NATS under the login service's stats prefix. Since 0.110.0 no host posts to or reads the channel it names (#542): the name only says "off" or not; the login service's STATS import, which read the channel, is gone in 0.118.0 (ADR-032), and the login service still knows the name, so a set value is ignored, never a refusal |
 | `MM_TEAM` | `CB_MM_TEAM` | yes | `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `testrig/src/bus_testrig/bus.py` | |
 | `MM_TRUSTED_HUMAN_USER_IDS` | `CB_MM_TRUSTED_HUMAN_USER_IDS` | yes | `owners.py`, `permission.py`; | Mattermost user ids |
-| `MM_TRUSTED_HUMANS` | `CB_TRUSTED_HUMANS` | no | `attest.py`, `compose.py`, `login.py`, `natsbus.py`, `owners.py`, `permission.py`, `profile.py`, `server.py`; `cli/choirbus-lib.sh`, `services/auth/internal/callout/service.go`, `services/auth/internal/directory/directory.go` | human names; the NATS side reads them too |
+| `MM_TRUSTED_HUMANS` | `CB_TRUSTED_HUMANS` | no | `attest.py`, `compose.py`, `login.py`, `natsbus.py`, `owners.py`, `permission.py`, `server.py`; `cli/choirbus-lib.sh`, `services/auth/internal/callout/service.go`, `services/auth/internal/directory/directory.go` | human names; the NATS side reads them too |
 | `MM_TYPING_SEC` | `CB_MM_TYPING_SEC` | yes | `server.py` | Mattermost's typing indicator |
 | `MM_WORKSPACE` | `CB_WORKSPACE` | no | `hookapi.py`, `session_file.py`; `cli/choirbus-lib.sh` | |
 | `CB_AGENT_PROJECT` | `CB_AGENT_PROJECT` | no | `natsbus.py` | #413 (ADR-018): the hello's project word of the readable name — another word than the workspace's directory name, or empty for none; host-stated, unverified (the agent may write its own session's settings where the sandbox allows), and readable by every reader of the records |
@@ -849,7 +849,7 @@ no code today. The column says where each name still appears in the code (checke
 
 | Old name | Where it appears | Why it goes with the registrar |
 |---|---|---|
-| `MM_REG_SECRET` | read nowhere; named in `profile.py` (a warning text), `buserror.py` and `server.py` (docstrings) | the enrollment secret a bot was registered with |
+| `MM_REG_SECRET` | read nowhere; named in `buserror.py` and `server.py` (docstrings) | the enrollment secret a bot was registered with |
 | `MM_REG_SECRET_GOPASS` | (read nowhere since 0.118.0; `pi/choirbus.ts` read it) | where the secret was read from |
 | `MM_REG_SECRET_CMD` | (read nowhere since 0.118.0; `pi/choirbus.ts` read it) | the same, as a command (pi only) |
 | `MM_REG_SECRET_FD` | read nowhere | handed the secret to a helper on a file descriptor |

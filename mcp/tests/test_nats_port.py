@@ -472,7 +472,7 @@ async def test_a_server_that_is_not_reachable_is_no_end_the_bus_goes_on_trying(
         starting = asyncio.create_task(port.start(FakeLogin(), owner="alice"))
         try:
             await until(lambda: "first connect failed" in caplog.text, 10, "the first connect's failure")
-            assert port.failure is None and not starting.done() and not port.bus_connected
+            assert port.failure is None and not starting.done() and not (port._bus is not None and port._bus.connected)
             with pytest.raises((NatsPortError, natsbus.NatsBusError)):
                 await port.post("x", channel_id=WORK)
         finally:
@@ -510,7 +510,7 @@ async def test_a_name_mismatch_at_start_is_final_and_a_passing_failure_is_tried_
     port, inner, _ = make(bus=False)
     with caplog.at_level(logging.WARNING):
         await port.start(FakeLogin(), owner="alice")
-    assert len(starts) == 2 and port.failure is None and port.bus_connected
+    assert len(starts) == 2 and port.failure is None and port._bus is not None and port._bus.connected
     assert "trying again" in caplog.text
 
     class Wrong(Flaky):
@@ -782,8 +782,6 @@ async def test_sending_a_reaction_needs_a_nats_post() -> None:
     assert fake.sent[-1] == ("react", "home", 10, "eyes")
     with pytest.raises(NatsPortError, match="no NATS home"):
         await port.add_reaction("n1:elsewhere:10", "eyes")
-    await port.remove_reaction("n1:home:10", "eyes")
-    assert fake.sent[-1] == ("unreact", "home", 10, "eyes")
 
 
 async def test_a_post_whose_root_is_in_another_channel_is_dropped_and_logged_without_content(
@@ -1626,18 +1624,20 @@ async def test_two_agents_in_a_nats_home_post_reply_react_and_unreact(rig: Rig) 
         assert [r.user_id for r in await alice.reactions(root.id)] == [rig.names["bob"]]
         # alice reacts with the same emoji too, so her own unreaction has something to take
         # off: waiting for the echo of a removal that changes nothing would already be true
-        # before it arrives, and a removal that dropped everyone's reaction would pass
-        seq = parse_post_id(root.id)[1]
+        # before it arrives, and a removal that dropped everyone's reaction would pass. No tool
+        # takes a reaction off any more: the unreactions go on the bus directly, as an older
+        # host's would arrive.
+        ch, seq = parse_post_id(root.id)  # type: ignore[misc]
         await alice.add_reaction(root.id, "thumbsup")
         await until(lambda: len(alice._reacts.get(seq, {})) == 2,  # type: ignore[index]
                     what="alice's own reaction arrived")
-        await alice.remove_reaction(root.id, "thumbsup")
+        await alice._require().unreact(ch, seq, "thumbsup")
         # a positive signal for her own echo: two reactions became one, and the one left is
         # bob's - her unreaction of the same emoji took nothing of his
         await until(lambda: [who for (_, who) in alice._reacts.get(seq, {})] == [rig.names["bob"]],  # type: ignore[index]
                     what="alice's unreaction took only her own reaction")
         assert [r.user_id for r in await alice.reactions(root.id)] == [rig.names["bob"]]
-        await bob.remove_reaction(root.id, "thumbsup")
+        await bob._require().unreact(ch, seq, "thumbsup")
         # both memories: a port applies a reaction from its own event stream, so bob's own
         # unreaction reaches him on his consumer's schedule, not alice's (#52: this assert
         # once failed with bob's reaction still in his memory)
@@ -2209,8 +2209,7 @@ async def test_unit_a_relayed_dm_on_the_dm_consumer_reaches_the_relay_strictly()
 async def test_only_a_receipt_on_a_known_direct_message_goes_over_the_dm_lane() -> None:
     """#890, RT-6.12 step 7: a 👀 or ⏳ on a DM this session holds from a NATS agent is a reaction
     on the DM lane to that agent (`dm_react`, ref = the DM's sequence); another emoji, an unknown
-    DM and a relayed DM (the sender no NATS name) are refused, nothing goes to Mattermost, and
-    a receipt is not taken off."""
+    DM and a relayed DM (the sender no NATS name) are refused, and nothing goes to Mattermost."""
     port, _, fake = make()
     assert fake is not None
     events = NatsEvents(port)
@@ -2229,8 +2228,6 @@ async def test_only_a_receipt_on_a_known_direct_message_goes_over_the_dm_lane() 
         1_800_000_000.0))
     with pytest.raises(NatsPortError, match="no NATS agent"):
         await port.add_reaction(dm_post_id(42), "eyes")
-    with pytest.raises(NatsPortError, match="not taken off"):
-        await port.remove_reaction(dm_post_id(41), "eyes")
 
 
 async def test_a_receipt_on_the_dm_lane_is_kept_for_the_sender_and_nothing_else() -> None:

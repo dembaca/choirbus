@@ -393,6 +393,8 @@ async def test_an_asks_file_that_takes_no_mark_holds_the_durable_position(heard:
         s.bus._lapses_again()
         _nothing_counts()
         got = [e for e, _i in await s.w.items()]
+        while len(got) < 2 and (more := await s.w.items()):  # the two may come one after the other
+            got += [e for e, _i in more]
         assert sorted(e.kind for e in got) == [KIND, "mention"]
         await s.w.inbox.ack(got)
         assert asks.LAPSED not in asks._path(ME).read_text()
