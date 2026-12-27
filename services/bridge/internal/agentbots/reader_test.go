@@ -843,7 +843,35 @@ func TestRT667AFailedOwnerCheckKeepsItsCause(t *testing.T) {
 	n := 0
 	_, first := b.ownerActive(ctx, "alice", &n)
 	_, again := b.ownerActive(ctx, "alice", &n)
-	if first == nil || again == nil || !strings.Contains(again.Error(), first.Error()) {
+	if first == nil || !errors.Is(again, first) || !errors.Is(again, errUnchecked) {
 		t.Fatalf("first %v, again %v", first, again)
+	}
+}
+
+// RT-6.67 step 1: a 404 counts as revoked or gone only with Mattermost's own error
+// id in its body; any other 404 (a proxy's) keeps the revoke owed.
+func TestRT667A404WithoutMattermostsIDKeepsTheRevokeOwed(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(f *fakeMM, id string)
+	}{
+		{"revoke", func(f *fakeMM, _ string) { f.revokeCode = http.StatusNotFound }},
+		{"token list", func(f *fakeMM, id string) { f.noTokens = map[string]bool{id: true}; delete(f.users, id) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, b, _, _, id := sweepWorld(t)
+			ctx := context.Background()
+			if _, err := b.Reader(ctx, "agent-a"); err != nil {
+				t.Fatal(err)
+			}
+			f.locked(func() { f.bare404 = true; tc.set(f, id) })
+			b.ForgetReader(ctx, "agent-a")
+			e := b.entry("agent-a")
+			e.rmu.Lock()
+			defer e.rmu.Unlock()
+			if len(e.owed) != 1 {
+				t.Fatalf("owed %v after a bare 404", e.owed)
+			}
+		})
 	}
 }

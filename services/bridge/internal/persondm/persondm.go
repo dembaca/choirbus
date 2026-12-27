@@ -61,8 +61,11 @@ const (
 	// RestFor is how long a DM rests from a post whose judging failed: no request
 	// for it, its later posts wait, so their order is kept (step 1).
 	RestFor = time.Minute
-	// MaxAbove bounds the judged posts above the watermark its record lists.
-	MaxAbove = 200
+	// MaxRests bounds the resting DMs a bot's record lists.
+	MaxRests = 200
+	// SeenKeep is how long the seen keys hold (KV_BUS_BRIDGE_SEEN's max age): a
+	// broken watermark record is read from that far back.
+	SeenKeep = time.Hour
 	// BusyTries is how often a 429 on a post past MaxAge is tried before giving up.
 	BusyTries = 3
 	// HomesWaitLog is how long Step waits for the homes before it logs that.
@@ -244,18 +247,17 @@ type cached[T any] struct {
 
 // botState is one bot the reader polls.
 type botState struct {
-	agent      string
-	bot        Bot
-	me         string
-	next       time.Time
-	retryAt    time.Time            // not enabled: asked again then
-	logged     time.Time            // the last failure logged
-	wm         int64                // the watermark this process holds, 0 before the first
-	wmDirty    bool                 // its last write failed: written again at the next round
-	above      map[string]int64     // posts above the mark judged already, by id: their time
-	rest       map[string]time.Time // posts whose judging failed: their DM rests till then
-	warned     bool                 // a failed access was logged
-	aboveDirty bool                 // the judged list changed since the record
+	agent   string
+	bot     Bot
+	me      string
+	next    time.Time
+	retryAt time.Time          // not enabled: asked again then
+	logged  time.Time          // the last failure logged
+	wm      int64              // the watermark this process holds, 0 before the first
+	wmDirty bool               // its last write failed: written again at the next round
+	rests   map[string]*dmRest // the DMs that rest, by channel
+	floors  bounded[int64]     // DMs given up: read again only after this
+	warned  bool               // a failed access was logged
 }
 
 func (h *Handler) now() time.Time {
