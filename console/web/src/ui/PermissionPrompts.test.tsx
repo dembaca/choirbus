@@ -15,7 +15,8 @@ import { placeOfSearch, searchOf } from "../nav"
 import { PasskeyError, sign } from "../trust/passkey"
 import { loads, unb64u, type Json } from "../trust/signedobj"
 import { Drawn, pieces } from "./Drawn"
-import { allowProof, answerPrompt, CHANGED, DOUBT, offerOf, openPrompts, PermissionPrompts, whereOf } from "./PermissionPrompts"
+import { allowProof, answerPrompt, CHANGED, offerOf, openPrompts, PermissionPrompts, whereOf } from "./PermissionPrompts"
+import { DOUBT } from "./PromptCard"
 import { NOTE } from "./promptDraw"
 import { changedSince, LineWatch, LOCK_MS, ordered, ShiftLock, signatureOf, type Shown } from "./promptGuards"
 import { failedOf, GONE, listIsOld, saidOf, shownSaid } from "./promptSaid"
@@ -198,7 +199,9 @@ describe("#1696 a prompt that may already be answered at the terminal", () => {
     const [sure, doubt] = cards(render([row(), row({ id: "abcdf", asked: NOW / 1000 - 60, doubt: true })]))
     expect(sure).not.toContain(DOUBT)
     expect(sure).not.toContain("prompts__allow--back")
-    expect(doubt).toContain(`<p className="prompts__doubt small">${DOUBT}</p>`.replace("className", "class"))
+    const head = doubt!.slice(doubt!.indexOf("prompts__head"), doubt!.indexOf("prompts__answer"))
+    expect(head).toContain(`<span class="prompts__end"><span class="chip prompts__maybe">${DOUBT}</span><span class="prompts__age`)
+    expect(doubt!.split(DOUBT)).toHaveLength(2)   // once, in the head
     expect(doubt).toContain('class="prompts__allow prompts__allow--back"')
     for (const card of [sure!, doubt!]) expect([card.includes(">Allow<"), card.includes(">Deny<")]).toEqual([true, true])
     expect(offerOf(row({ doubt: true }))).toEqual(offerOf(row()))   // what is signed is the same

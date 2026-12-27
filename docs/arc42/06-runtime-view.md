@@ -2508,8 +2508,9 @@ The rule that an operator reads the guest channels of agents that trust them onl
     and no others, `exp` at most 30 minutes after `iat`; it counts as the text messages do. **The bridge does not
     publish it yet**, so no card shows it today. A row is `doubt: true` only where the message names its agent, its
     request id and its `asked` (Claude Code's ids recur), and neither the record nor a text message calls the prompt
-    over, in whatever order they arrived. Such an open card says "answered at the terminal?" and its "Allow" loses
-    its emphasis; "Allow" and "Deny" stay clickable, the buttons locking for a second when the line appears. What
+    over, in whatever order they arrived. Such an open card carries the chip "answered at the terminal?" in its head
+    beside the age, and its "Allow" loses its fill; "Allow" and "Deny" stay clickable, the buttons locking for a
+    second when the chip appears. What
     is signed, the `prompt_ref`, the route and the host's checks are unchanged. A message outside these rules is
     dropped and leaves record and texts standing. A console without this reading refuses the subject, logs and
     counts it, and loses only the hint (the contract: the part `doubts` of `tests/vectors/permission-prompt.json`).

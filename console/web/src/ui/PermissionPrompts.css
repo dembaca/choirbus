@@ -10,6 +10,11 @@
 .prompts__name { font-weight: 600; }
 .prompts__age { margin-left: auto; white-space: nowrap; }
 .prompts__head .prompts__age { position: absolute; top: 2px; right: 0; }   /* on the first line, however long the names are */
+/* a prompt that may already be answered (#1696): the question and the age at the right end of the head, in its flow */
+.prompts__head--maybe { padding-right: 0; }
+.prompts__end { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 2px 10px; margin-left: auto; }
+.prompts__head .prompts__end .prompts__age { position: static; }
+.prompts__head .prompts__maybe { border-style: dashed; border-color: var(--ask-fill); color: var(--ask-text); }
 
 .prompts__text {
   margin: 8px 0 0;
@@ -69,8 +74,6 @@
 .prompts__hidden { color: var(--danger); }
 .asks__item--focus .prompts__far { color: var(--ink); }   /* on that row's ground the other is too pale */
 .prompts__refused { color: var(--danger); }
-.prompts__doubt { color: var(--ask-text); }
-.asks__item--focus .prompts__doubt { color: var(--ink); }
 /* min-height: "Sending…" holds the buttons' place, so the rows below do not move (#1598) */
 .prompts__buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 37px; }
 .prompts__note { font-size: 12px; color: var(--muted); }
@@ -84,7 +87,7 @@
   cursor: pointer;
 }
 .prompts__buttons .prompts__allow { border-color: var(--btn); background: var(--btn); color: var(--on-btn); }
-.prompts__buttons .prompts__allow--back { border-color: var(--line); background: var(--surface); color: var(--muted); }
+.prompts__buttons .prompts__allow--back { background: var(--surface); color: var(--accent); }
 .prompts__buttons button:disabled { opacity: .55; cursor: not-allowed; }
 .prompts__buttons button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .prompts__said { margin: 4px 0; }

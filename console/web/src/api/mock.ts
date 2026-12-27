@@ -625,7 +625,7 @@ function mockPrompts(at: number): PermissionPrompt[] {
                  where: "answer in the DM or the terminal; it may already be answered there" }
   const whole = { ...base, state: "open", cut: false, allow: "signed", answerable: true } as const
   return [
-    { ...whole, id: "abcde", asked: at - 60, tool: "Bash", salt: "AAECAwQFBgcICQoLDA0ODw", text: mockDm("abcde", "Bash", "Push the rebased chart branch", '{"command": "git push --force-with-lease origin feat/helm-chart"}'),
+    { ...whole, id: "abcde", doubt: true, asked: at - 60, tool: "Bash", salt: "AAECAwQFBgcICQoLDA0ODw", text: mockDm("abcde", "Bash", "Push the rebased chart branch", '{"command": "git push --force-with-lease origin feat/helm-chart"}'),
       call: JSON.stringify({ command: "git push --force-with-lease origin feat/helm-chart", timeout: 120000 }),
       description: "Push the rebased chart branch" },
     { ...whole, id: "abcdf", asked: at - 4 * 60, tool: "mcp__jira__add_comment", salt: "EBESExQVFhcYGRobHB0eHw",
