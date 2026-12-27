@@ -24,12 +24,14 @@ waiting: Callable[[], bool] = lambda: False  # noqa: E731
 
 
 def tell(uid: str) -> None:
-    """One event per lapsed ask the agent was not told of (`asks.lapses_untold`)."""
-    box = inbox()
-    if box is None or not uid:
+    """One event per lapsed ask the agent was not told of (`asks.lapses_untold`). The inbox is asked for only then:
+    server.py builds the client and the inbox where there is none yet."""
+    untold = asks.lapses_untold(uid) if uid else []
+    box = inbox() if untold else None
+    if box is None:
         return
     queued = {(e.raw or {}).get("ask") for e in box.unhanded() if e.kind == KIND}
-    for ask, sure in asks.lapses_untold(uid):
+    for ask, sure in untold:
         if _foreign(uid, ask, sure):
             box.foreign_ask_lapsed(ask)
         elif ask not in queued:
