@@ -6,7 +6,7 @@ vi.mock("./passkey", () => ({
 
 import type { Ask } from "../api/types"
 import { approvalObject } from "./approvals"
-import { certHomes, needsProof, proofFor, signedFields, type Signing } from "./approve"
+import { awaitsClass, certHomes, needsProof, proofFor, signedFields, type Signing } from "./approve"
 import { sign } from "./passkey"
 import type { SessionRecord, SessionStore } from "./sessionStore"
 import { loads, unb64u, type Json } from "./signedobj"
@@ -29,6 +29,16 @@ const envelope = (proof: string) => loads(unb64u(proof)) as { object: string; pr
 const object = (proof: string) => loads(unb64u(envelope(proof).object)) as Record<string, Json>
 
 beforeEach(() => { vi.mocked(sign).mockClear() })
+
+describe("#1767 a choice waits for the ask's class", () => {
+  it("every yes waits while the card is not read, the plain no of a go / no-go ask never", () => {
+    const pending = { classPending: true, answers: ["go", "no-go"] }
+    expect(awaitsClass(pending, "go")).toBe(true)
+    expect(awaitsClass(pending, "no")).toBe(false)
+    expect(awaitsClass({ ...pending, answers: ["Merge", "Wait"] }, "no")).toBe(true)
+    expect(awaitsClass({ answers: ["go", "no-go"] }, "go")).toBe(false)
+  })
+})
 
 describe("RT-6.56 the page signs a classed ask's yes (ADR-022 point 2)", () => {
   it("an ask without a class, an approach ask and a refusal take no proof and no gesture", async () => {

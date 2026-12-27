@@ -364,6 +364,7 @@ async def _nats_start() -> None:
         port = compose.nats_port_of(client)
         if port is not None:
             wire_nats(port)
+            port.asks_known = asyncio.Event()  # RT-6.65 step 4: set once this start has the session's name
             _nats_phase = "handshake"  # #527 row 9: bus_info says what the bus waits for
             try:
                 settled = await _settle_session()
@@ -379,13 +380,21 @@ async def _nats_start() -> None:
         # start, since nobody calls session_start for a corral session; session_start does it when
         # it comes first.
         if compose.has_nats_side(client):
-            identity.settle(client)
+            _settle_name(client, port)
         if client is not None and port is not None:
             _arrive(client)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — the session never waits for or dies of NATS
         log.warning("NATS bus not started: %s", type(exc).__name__)
+
+
+def _settle_name(client: Any, port: Any) -> None:
+    """The session has its name, and its kept state is under it (compose.start_nats): from here `_open_asks` reads
+    its asks, so what people sent may be judged (RT-6.65 step 4). Without a name nothing is."""
+    identity.settle(client)
+    if port is not None and stats.bot_id():
+        port.asks_known.set()
 
 
 # The bus came up: the guest lines and the auto-HELLO's wait (RT-6.22 step 9, RT-6.14 step 12),

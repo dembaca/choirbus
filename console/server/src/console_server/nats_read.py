@@ -495,10 +495,11 @@ class View:
         stream's time), `cut` (the record does not carry the whole wording, and no full card of
         the ask was read, #667), `agent_gone`,
         `agent_release` (its release reads no console answer), `choice` (not one the ask
-        offers), `card` (the wording changed since the browser showed it) or `proof` (a proof
+        offers), `card` (the wording changed since the browser showed it), `proof` (a proof
         for an ask that takes none: not a classed ask, card v3, which only a server on 0.125.0
         or later writes, RT-6.56; an older host would drop the whole answer, so the page sends
-        none)."""
+        none) or `class_unknown` (no proof on a yes while the ask's card, which alone states
+        its class, is not read yet, #1767; a refusal needs none)."""
         target = self.fleet.answer_target(self.anchor(), req.ask)
         if target is None:
             return "unknown", None
@@ -520,10 +521,21 @@ class View:
         want = answers.card_sha256(ask, whole)
         if not hmac.compare_digest(want, req.card):
             return "card", None
-        if req.proof and not shown.cls:
-            # a card v3 comes from a server on 0.125.0 or later only, one that takes a proof
-            return "proof", None
+        if refused := self._proof_rule(req, agent, ask, whole):
+            return refused, None
         return "ok", (agent, shown)   # the wording the person saw: `chosen` is told by its answers
+
+    def _proof_rule(self, req: answers.Request, agent: str, ask: natsbus.OpenAsk,
+                    whole: natsbus.OpenAsk | None) -> str:
+        """Why `req`'s proof, or its lack, refuses it: `proof`, `class_unknown` or ""."""
+        shown = ask if whole is None else whole
+        if req.proof:
+            # a card v3 comes from a server on 0.125.0 or later only, one that takes a proof
+            return "" if shown.cls else "proof"
+        if (self.fleet.class_pending(agent, ask, whole)
+                and not answers.refusal(shown.answers, req.choice)):
+            return "class_unknown"
+        return ""
 
     def answer_right(self, now: float | None = None) -> bool:
         """Whether this login's credential still carries its answer right (RT-6.43 step 2,
@@ -1326,7 +1338,7 @@ class PersonReader(_Publisher):
                         self.state = "reading"
                     view.fire()
             if view.fleet.on_delivery(msg.subject, msg.data, msg.reply,
-                                      settings.presence_stream, consumer):
+                                      settings.presence_stream, consumer, self._presence.anew):
                 view.fire()
             view.services.on_delivery(msg.subject, msg.data, msg.reply,
                                       settings.presence_stream, consumer)
@@ -1364,7 +1376,7 @@ class PersonReader(_Publisher):
             # the theft notices of the own anchor (RT-6.34), from the notices bucket
             consumer = self._notices.take(msg.reply, conn)
             if consumer and view.fleet.on_notice(msg.subject, msg.data, msg.headers,
-                                                 msg.reply, consumer):
+                                                 msg.reply, consumer, self._notices.anew):
                 view.fire()
 
         await nc.subscribe(self.deliver_presence, cb=presence)
