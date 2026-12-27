@@ -180,6 +180,24 @@
    "kind": "foreign-requests",
    "bytes": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"h0\",\"level\":\"approved\",\"people\":[\"p00xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p01xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h1\",\"level\":\"approved\",\"people\":[\"p02xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p03xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h2\",\"level\":\"approved\",\"people\":[\"p04xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p05xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h3\",\"level\":\"approved\",\"people\":[\"p06xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p07xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h4\",\"level\":\"approved\",\"people\":[\"p08xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p09xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h5\",\"level\":\"approved\",\"people\":[\"p10xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p11xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h6\",\"level\":\"approved\",\"people\":[\"p12xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p13xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h7\",\"level\":\"approved\",\"people\":[\"p14xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p15xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h8\",\"level\":\"approved\",\"people\":[\"p16xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p17xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h9\",\"level\":\"approved\",\"people\":[\"p18xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p19xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h10\",\"level\":\"approved\",\"people\":[\"p20xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p21xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h11\",\"level\":\"approved\",\"people\":[\"p22xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p23xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h12\",\"level\":\"approved\",\"people\":[\"p24xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p25xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h13\",\"level\":\"approved\",\"people\":[\"p26xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p27xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h14\",\"level\":\"approved\",\"people\":[\"p28xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p29xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h15\",\"level\":\"approved\",\"people\":[\"p30xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p31xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1807776000,\"v\":1}",
    "digest": "123a008d918e0ccc4baed227107357b0d272e5856667634c189ca533397032a6"
+  },
+  {
+   "why": "a valid pattern: ad-hoc without the partner, for 30 days",
+   "kind": "pattern",
+   "bytes": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"ad-hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "digest": "e03d0c134fac6abcd16f9e1c35db2c6aaf7a2277208b5b9a9096489c64a476b2"
+  },
+  {
+   "why": "a valid pattern: coordinator with the partner allowed",
+   "kind": "pattern",
+   "bytes": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"allowed\",\"pattern\":\"coordinator\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "digest": "c4b5ae946c845cbb648dd3477aa3cfab1d355ed8b9c1d13fa4a9a0959167a451"
+  },
+  {
+   "why": "a valid pattern for 90 days exactly",
+   "kind": "pattern",
+   "bytes": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"ad-hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1807776000,\"v\":1}",
+   "digest": "7b6d81b3a9da04f15947a0f0ee5eda4a11b6995d55228d8165f2267c05d703a9"
   }
  ],
  "bad_objects": [
@@ -692,6 +710,71 @@
    "why": "a foreign-requests for a home's name off the directory's rule",
    "rule": "schema",
    "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"Projekt X\",\"level\":\"nobody\",\"people\":[]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a pattern for 90 days and a second",
+   "rule": "term",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"ad-hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1807776001,\"v\":1}"
+  },
+  {
+   "why": "a pattern whose term ends when it is signed",
+   "rule": "term",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"ad-hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1800000000,\"v\":1}"
+  },
+  {
+   "why": "a pattern of a kind this release does not know",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"lobby\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a pattern called off",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"off\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a pattern in upper case",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"Ad-Hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a pattern with partners of another word",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"some\",\"pattern\":\"ad-hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a pattern without partners",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"pattern\":\"ad-hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a pattern without until",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"ad-hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "a pattern without a home",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"ad-hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a pattern for a home in upper case",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"Projekt-X\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"ad-hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a pattern with a field beyond its own",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"ad-hoc\",\"persons\":[],\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a pattern with the pattern as a list",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":[\"ad-hoc\"],\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a pattern valid longer than seven days",
+   "rule": "life",
+   "raw": "{\"exp\":1800604801,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"ad-hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
   }
  ],
  "assertions": [
