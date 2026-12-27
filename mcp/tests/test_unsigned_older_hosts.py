@@ -96,10 +96,11 @@ def test_the_state_of_0_132_0_keeps_its_signed_setting_beside_newer_unsigned_one
 
 @pytest.mark.parametrize("tag", FOLLOWERS)
 def test_the_older_carrier_handler_drops_it_and_reads_on(tag: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    natsbus = _host(tag, ("natsbus",), monkeypatch)["natsbus"]
+    mods = _host(tag, ("signedobj", "pinning", "follow", "natsbus"), monkeypatch)
+    natsbus, follow = mods["natsbus"], mods["follow"]
     bus = SimpleNamespace(name="agent-a", _later_login=False)
     for n, raw in enumerate((*UNSIGNED, w.signed(w.follow_obj())), start=1):
         reply = f"$JS.ACK.TRUST.agent-a_trust.1.{n}.{n}.{w.NOW}000000000.{len(UNSIGNED) + 1 - n}"
         asyncio.run(natsbus.NatsBus._on_trust_msg(
             bus, SimpleNamespace(reply=reply, data=raw, subject=f"trust.{w.HOME}.{w.ALICE}")))
-    assert w.follow.current(w.HOME, w.AT)[0] is not None
+    assert follow.current(w.HOME, w.AT)[0] is not None
