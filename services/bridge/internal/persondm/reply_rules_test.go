@@ -110,9 +110,9 @@ func (b sinceBot) PostsSince(ctx context.Context, ch string, since int64) ([]mm.
 	return b.fakeBot.PostsSince(ctx, ch, since)
 }
 
-// RT-6.67 step 11: the lookups are bounded per agent and minute: past them a reply
+// RT-6.67 step 11: an agent's attempts are bounded per minute: past them a reply
 // asks again and Mattermost is not asked.
-func TestRT667TheLookupsAreBoundedPerAgent(t *testing.T) {
+func TestRT667TheAttemptsBoundTheLookups(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
 	r.carriedDM(t, dmA, alice, "please look")
@@ -123,7 +123,7 @@ func TestRT667TheLookupsAreBoundedPerAgent(t *testing.T) {
 		_, err := r.askID(t, fmt.Sprint("req-many-", i), replyTo("alice", "hi", ""))
 		codes[codeOf(err)]++
 	}
-	if len(since) > LookupsPerMinute || len(r.replies()) != RepliesPerMinute {
+	if len(since) > AttemptsPerMinute || len(r.replies()) != RepliesPerMinute {
 		t.Fatalf("%d lookups, %d posts, %v", len(since), len(r.replies()), codes)
 	}
 }
@@ -204,23 +204,26 @@ func TestRT667ARequestIDStaysWithItsFirstDM(t *testing.T) {
 		},
 		"its post refused": func(r *rig) { r.bot.createErr = &mm.StatusError{Status: http.StatusBadGateway, Err: errors.New("502")} },
 	} {
-		t.Run(name, func(t *testing.T) {
-			r := newRig(t)
-			r.started(t)
-			r.carriedDM(t, dmA, alice, "please look")
-			first(r)
-			if _, err := r.askID(t, "req-first", replyTo("alice", "hi", "")); codeOf(err) != "retry" {
-				t.Fatalf("the first try: %v", err)
-			}
-			r.bots.err = nil
-			r.unpause()
-			raw, _ := json.Marshal(lastDM{Anchor: "alice", Account: carol, Channel: dmC, At: r.c.Now().UnixMilli()})
-			r.kv.m[lastKey(agent, "alice")] = raw
-			r.prover.anchors[carol] = "alice"
-			if _, err := r.askID(t, "req-first", replyTo("alice", "hi", "")); codeOf(err) != "unbound" || len(r.replies()) != 0 {
-				t.Fatalf("after the new binding: %v, %+v", err, r.replies())
-			}
-		})
+		for _, ch := range []string{dmC, dmA} { // another DM, or the same DM's id with another account
+			t.Run(name+" "+ch[:7], func(t *testing.T) {
+				r := newRig(t)
+				r.started(t)
+				r.carriedDM(t, dmA, alice, "please look")
+				first(r)
+				if _, err := r.askID(t, "req-first", replyTo("alice", "hi", "")); codeOf(err) != "retry" {
+					t.Fatalf("the first try: %v", err)
+				}
+				r.bots.err = nil
+				r.unpause()
+				raw, _ := json.Marshal(lastDM{Anchor: "alice", Account: carol, Channel: ch, At: r.c.Now().UnixMilli()})
+				r.kv.m[lastKey(agent, "alice")] = raw
+				r.prover.anchors[carol] = "alice"
+				if _, err := r.askID(t, "req-first", replyTo("alice", "hi", "")); codeOf(err) != "unbound" ||
+					len(r.replies()) != 0 {
+					t.Fatalf("after the new binding: %v, %+v", err, r.replies())
+				}
+			})
+		}
 	}
 }
 
@@ -400,5 +403,171 @@ func TestRT667AReplyThroughTheRequestTableCarriesThePostID(t *testing.T) {
 	}
 	if p := r.bot.byID[res.Post]; p.Props["cb_dm_reply"] != "0123456789abcdef" {
 		t.Fatalf("the answer's post %+v", p)
+	}
+}
+
+// RT-6.67 step 11: every resend of a posted request id gets its post, the third
+// as the second.
+func TestRT667EveryResendOfAPostedIDGetsItsPost(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	first, err := r.askID(t, "req-thrice", replyTo("alice", "hi", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if got, err := r.askID(t, "req-thrice", replyTo("alice", "hi", "")); err != nil || got != first {
+			t.Fatalf("resend %d: %v %q", i+1, err, got)
+		}
+	}
+}
+
+// RT-6.67 step 11: a lookup the bot's token is refused for (401) asks again and
+// drops that client, as any other request of it does.
+func TestRT667ALookupsRefusedTokenDropsTheClient(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	lose := true
+	lb := listingBot{fakeBot: r.bot, lose: &lose}
+	r.bots.bots[agent] = lb
+	if _, err := r.askID(t, "req-401", replyTo("alice", "once", "")); codeOf(err) != "retry" {
+		t.Fatalf("the lost answer: %v", err)
+	}
+	r.bot.mu.Lock()
+	r.bot.sinceErr = map[string]error{dmA: &mm.StatusError{Status: http.StatusUnauthorized, Err: errors.New("401")}}
+	r.bot.mu.Unlock()
+	r.unpause()
+	if _, err := r.askID(t, "req-401", replyTo("alice", "once", "")); codeOf(err) != "retry" {
+		t.Fatalf("the lookup refused: %v", err)
+	}
+	if got := forgotIf(r.bots); len(got) != 1 || got[0] != Bot(lb) {
+		t.Fatalf("dropped %v", got)
+	}
+}
+
+// RT-6.67 step 11: no post starts once the request's time is over.
+func TestRT667NoPostAfterTheRequestsEnd(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	r.h.Deadline = time.Nanosecond
+	for range 20 {
+		r.c.add(11 * time.Second)
+		if _, err := r.ask(t, agent, replyTo("alice", "late", "")); codeOf(err) != "retry" {
+			t.Fatalf("%v", err)
+		}
+	}
+	r.h.WaitPosts()
+	if len(r.replies()) != 0 {
+		t.Fatalf("posted after the end: %+v", r.replies())
+	}
+}
+
+// RT-6.67 step 11: a post's place among the posts in flight is freed when it ends.
+func TestRT667APostsPlaceIsFreed(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	for i := range MaxPostsInFlight + 4 {
+		r.c.add(11 * time.Second) // under six a minute
+		r.carriedDM(t, dmA, alice, fmt.Sprint("again ", i))
+		if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); err != nil {
+			t.Fatalf("post %d: %v", i+1, err)
+		}
+	}
+}
+
+// RT-6.67 step 11: Run ends only once the replies' posts still running ended.
+func TestRT667RunWaitsForThePosts(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	r.h.Deadline = 20 * time.Millisecond
+	hold := make(chan struct{})
+	r.bots.bots[agent] = listingBot{fakeBot: r.bot, hold: hold}
+	if _, err := r.askID(t, "req-run", replyTo("alice", "held", "")); codeOf(err) != "retry" {
+		t.Fatalf("a held post: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ended := make(chan struct{})
+	go func() { r.h.Run(ctx); close(ended) }()
+	select {
+	case <-ended:
+		t.Fatal("Run ended with a post running")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(hold)
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not end with the post")
+	}
+}
+
+// RT-6.67 step 11: the request ids' memory holds at most replyDoneMax: past it the
+// oldest settled entry goes.
+func TestRT667TheRequestIDsMemoryIsBounded(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	now := r.c.Now()
+	r.h.mu.Lock()
+	r.h.replied = map[string]*replyDone{}
+	for i := range replyDoneMax {
+		r.h.replied[fmt.Sprint(agent, "\x00old-", i)] = &replyDone{post: id("p"), at: now.Add(time.Duration(i) * time.Millisecond)}
+	}
+	r.h.mu.Unlock()
+	if _, err := r.askID(t, "req-new", replyTo("alice", "hi", "")); err != nil {
+		t.Fatal(err)
+	}
+	r.h.mu.Lock()
+	defer r.h.mu.Unlock()
+	_, oldest := r.h.replied[fmt.Sprint(agent, "\x00old-", 0)]
+	if len(r.h.replied) != replyDoneMax || oldest {
+		t.Fatalf("%d entries, the oldest kept %v", len(r.h.replied), oldest)
+	}
+}
+
+// RT-6.67 step 11: one request id tried again and again reaches Mattermost at most
+// AttemptsPerMinute times a minute.
+func TestRT667ResendsOfOneIDAreBounded(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	for range 60 {
+		_, _ = r.askID(t, "req-root", replyTo("alice", "hi", id("unknown")))
+	}
+	r.bot.mu.Lock()
+	reads := r.bot.rootReads
+	r.bot.mu.Unlock()
+	if reads == 0 || reads > AttemptsPerMinute {
+		t.Fatalf("%d root reads for 60 tries", reads)
+	}
+}
+
+// RT-6.67 step 11: six replies of three tries each all go through.
+func TestRT667SixRepliesOfThreeTriesGoThrough(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	for i := range RepliesPerMinute {
+		req := fmt.Sprint("req-three-", i)
+		for try := range 3 {
+			if try < 2 {
+				r.bot.mu.Lock()
+				r.bot.createErr = &mm.StatusError{Status: http.StatusBadGateway, Err: errors.New("502")}
+				r.bot.mu.Unlock()
+			}
+			_, err := r.askID(t, req, replyTo("alice", "hi", ""))
+			if (try < 2) != (codeOf(err) == "retry") || (try == 2 && err != nil) {
+				t.Fatalf("reply %d try %d: %v", i, try+1, err)
+			}
+		}
+	}
+	if len(r.replies()) != RepliesPerMinute {
+		t.Fatalf("%d posted", len(r.replies()))
 	}
 }

@@ -234,7 +234,7 @@ type Handler struct {
 	noteList    []string               // their order, oldest first
 	replies     map[string][]stamp     // the agents' replies of the last minute (RT-6.67 step 11)
 	replied     map[string]*replyDone  // the replies' request ids by agent and id
-	lookups     map[string][]time.Time // the agents' lookups of the last minute
+	attempts    map[string][]time.Time // the agents' reply attempts of the last minute
 	inflight    int                    // the replies' posts running
 	restWarned  map[string]bool        // agents whose record had a resting DM's mark that does not read
 	posts       sync.WaitGroup         // those posts, for WaitPosts
@@ -294,11 +294,13 @@ func (h *Handler) keep() time.Duration {
 	return 24 * time.Hour
 }
 
-// Run polls until ctx ends.
+// Run polls until ctx ends, then waits for the replies' posts still running
+// (each bounded by PostFor, RT-6.67 step 11).
 func (h *Handler) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		h.Step(ctx)
 	}
+	h.WaitPosts()
 }
 
 // Step is one turn of Run: the list of bots when it is due, then the poll of the
