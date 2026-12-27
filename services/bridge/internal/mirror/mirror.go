@@ -252,8 +252,8 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 				props[m.Prefix+"nats_root"] = fmt.Sprintf("n1:%s:%d", m.Home, *msg.Root)
 			}
 		}
-		// RT-6.36 step 10: an agent's first answer after a person's post, as a card
-		cards = append(cards, m.answerCard(sender, root, msg, cards)...)
+		// RT-6.36 step 10: an agent's first answer after a person's post, a card or headed
+		text, cards = m.answerForm(sender, root, msg, cards, text)
 		if cards != nil {
 			props["attachments"] = cards
 		}

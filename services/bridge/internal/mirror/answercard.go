@@ -1,21 +1,27 @@
 package mirror
 
 // An agent's answer to a person (#1786, RT-6.36 step 10): the first post of each
-// agent in a thread after a person's last post there gets a violet card above
-// nothing but a title and that post's first line as a quote. The answer stays the
-// post's message, so a push notification, Mattermost's database search (it reads
-// the message column alone) and a client that shows no attachments keep it whole,
-// and no length decides where the answer goes. The quote is one line of at most
-// maxQuote characters: far below the 200 px after which Mattermost folds an
-// attachment's text behind "Show more" (webapp message_attachment.tsx:486 in
-// v12.1.1, :449 in v10.5.0, maxHeight={200}).
+// agent in a thread after a person's last post there names the person and quotes
+// that post's first line. A short answer goes into a violet card with the quote
+// above it, the post's message left empty (the sender line of the bridge bot and a
+// line on files not attached stay there); `fallback` carries it for a push
+// notification, which appends an attachment's fallback to the message
+// (server/channels/app/notification_push.go:952 in v12.1.1). Mattermost folds an
+// attachment's text behind "Show more" past 200 px (webapp message_attachment.tsx:486
+// in v12.1.1, :449 in v10.5.0), which the bridge cannot measure: an answer longer
+// than maxCardAnswer characters or than maxCardLines lines, or with a block of its own
+// (a list, a table, code, a heading, a quote), goes into the message under a heading
+// and the quote instead, and one too long for a post with them stays a plain post.
 //
 // The person's post is what the bridge itself carried onto NATS
 // (`<bus>.hu.<home>.<anchor>`, RT-6.42 step 2: never a bot's), read by the home's
 // reader in stream order before the agent's answer. What the reader did not see
-// (a restart, a thread evicted) gives no card: the post goes as it always does.
+// (a restart, a thread evicted) gives a plain post. The name and the quote are a
+// person's text: Markdown in them is escaped, no mention stays live, links are
+// guarded.
 
 import (
+	"regexp"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -32,14 +38,30 @@ const (
 	// maxAnswerAgents bounds the agents per thread that used their card; past it
 	// the thread is dropped, and its next answers go plain.
 	maxAnswerAgents = 64
-	maxQuote        = 160
+	// The 200 px of an attachment's text are 10 lines of 20 px. In a narrow
+	// column (the thread's side panel, about 55 characters a line) a quote of
+	// maxQuote takes 2 lines and the quote's margin one, the empty line one, and
+	// an answer of maxCardAnswer at most 4 wrapped lines and 2 breaks: 9 in all.
+	maxQuote      = 100
+	maxCardAnswer = 200
+	maxCardLines  = 3
+	maxFallback   = 200
 )
 
-// question is a person's last post in a thread.
+// blockRE finds what makes an answer a block of its own: a list item, a heading or
+// a quote at a line's start, a table's pipe, a fence, an indented code line.
+var blockRE = regexp.MustCompile("(?m)^[ \t]*(?:[-*+][ \t]|[0-9]+[.)][ \t]|#|>)|\\||```|~~~|^(?: {4}|\t)")
+
+// markdown escapes what would make a person's name or line Markdown.
+var markdown = strings.NewReplacer(`\`, `\\`, "*", `\*`, "_", `\_`, "~", `\~`, "`", "\\`",
+	"[", `\[`, "]", `\]`, "(", `\(`, ")", `\)`, "#", `\#`, ">", `\>`, "|", `\|`, "!", `\!`)
+
+// question is a person's last post in a thread: the username as it is and
+// escaped, and the quoted line.
 type question struct {
-	name, line string
-	at         uint64
-	answered   map[string]bool
+	raw, name, line string
+	at              uint64
+	answered        map[string]bool
 }
 
 type answerCards struct {
@@ -68,7 +90,8 @@ func (m *Mirror) PersonPosted(root, post, name, text string) {
 	if _, ok := a.threads[root]; !ok && len(a.threads) >= MaxAnswerThreads {
 		a.evict()
 	}
-	a.threads[root] = &question{name: name, line: quoteLine(text), at: a.tick, answered: map[string]bool{}}
+	a.threads[root] = &question{raw: name, name: markdown.Replace(name), line: quoteLine(text),
+		at: a.tick, answered: map[string]bool{}}
 }
 
 // evict drops the thread whose person's post is the oldest.
@@ -93,20 +116,50 @@ func (a *answerCards) open(sender, root string) *question {
 	return q
 }
 
-// answerCard is the card of an agent's answer in the Mattermost thread root, nil
-// for none: not for a status post, an ask or a reminder, nor beside a card the post
-// has already (a debug card).
-func (m *Mirror) answerCard(sender, root string, msg message.Msg, cards []any) []any {
+// answerForm is an agent's post in the Mattermost thread root as an answer: text is
+// its guarded text, cards its own cards. A short answer moves into a card, a long
+// one gets the heading; none for a status post, an ask or a reminder, nor beside a
+// card the post has already (a debug card).
+func (m *Mirror) answerForm(sender, root string, msg message.Msg, cards []any, text string) (string, []any) {
 	q := m.asked.open(sender, root)
 	if q == nil || cards != nil || m.askKind(msg) != "" || m.statusPost(msg) {
-		return nil
+		return text, cards
 	}
-	title := "Answer to " + q.name
-	card := map[string]any{"color": answerColor, "fallback": title, "title": title}
-	if q.line != "" {
-		card["text"] = "> " + q.line
+	if short(msg.Text) {
+		return "", []any{cardOf(q, text)}
 	}
-	return []any{card}
+	return headed(q, text), nil
+}
+
+// short says an answer fits a card unfolded.
+func short(text string) bool {
+	text = strings.TrimSpace(text)
+	return utf8.RuneCountInString(text) <= maxCardAnswer && strings.Count(text, "\n") < maxCardLines &&
+		!blockRE.MatchString(text)
+}
+
+func cardOf(q *question, text string) map[string]any {
+	body := posted(unmark(text), "")
+	fallback := cutTo(DefuseMentions(strings.Join(strings.Fields(body), " ")), maxFallback)
+	return map[string]any{"color": answerColor, "title": "Answer to " + q.name,
+		"fallback": "Answer to " + q.raw + ": " + fallback, "text": quoted(q) + body}
+}
+
+// headed is a long answer under its heading and quote, or as it is when the two
+// would make it too long for a post.
+func headed(q *question, text string) string {
+	out := "#### 💬 Answer to " + q.name + "\n" + quoted(q) + text
+	if utf8.RuneCountInString(DefuseMentions(out)) > MaxPost {
+		return text
+	}
+	return out
+}
+
+func quoted(q *question) string {
+	if q.line == "" {
+		return "\n"
+	}
+	return "> " + q.line + "\n\n"
 }
 
 // answered uses up sender's card in the thread root once its post is in
@@ -139,8 +192,9 @@ func (m *Mirror) statusPost(msg message.Msg) bool {
 	return false
 }
 
-// quoteLine is a text's first line that is not blank, cut to maxQuote characters,
-// as any mirrored text: the link guard first, then no mention, no sender mark.
+// quoteLine is a text's first line that is not blank, cut to maxQuote characters:
+// the link guard first, then every mention plain (code or not: escaped, nothing is
+// code), no sender mark, its Markdown escaped.
 func quoteLine(text string) string {
 	line := ""
 	for l := range strings.SplitSeq(text, "\n") {
@@ -151,5 +205,5 @@ func quoteLine(text string) string {
 	if utf8.RuneCountInString(line) > maxQuote {
 		line = string([]rune(line)[:maxQuote-1]) + "…"
 	}
-	return DefuseMentions(unmark(linkguard.Guard(line)))
+	return markdown.Replace(defuseAll(unmark(linkguard.Guard(line))))
 }
