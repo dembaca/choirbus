@@ -4028,7 +4028,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
 
 
 async def _post_foreign_ask(client: ChatPort, ask: foreignsweep.Ask) -> str:
-    """RT-6.63 step 6: the server's ask for a held foreign request, from foreigngate's fixed template, to the
+    """RT-6.63 step 6: the server's ask for a held foreign request, from foreignsweep's fixed template, to the
     agent's attested owner (`ask.to`): a question of class approach whose card carries the mark (scope
     foreign_request/1, object the held post). Posted directly, never queued: it counts in no ask_human queue
     (asks.open_to leaves it out). The post's id stands as code, so the bridge never links it with the start of
