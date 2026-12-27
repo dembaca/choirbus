@@ -14,6 +14,7 @@ the presences are read is it evaluated (`Backlog.due`):
   per person and ask only the latest state counts, a withdrawn yes is no answer (`survivors`);
 - not whole (a cut, no `cut` at all from an older login service, another login's id, a start of 0, a first
   delivery past number 1, nothing that caught up within SETTLE_SEC): every answer of it lapses, and the agent asks anew.
+  Where it is certain that events are missing (`Backlog.gap`), the answers the agent had before end too.
 
 The crash rule: after a crash (no clean `bye`) whose last sign of life is under CRASH_SEC old, what came past
 the durable position counts as it would have today, every post and reaction; after a clean `bye`, or
@@ -571,6 +572,9 @@ class _Channel:
     broke: set[int] = field(default_factory=set)  # held as a connection was lost (`_doubtful`)
     first: bool = True    # the next delivery is the first of this login's consumer (`delivered`)
     missed: bool = False  # a consumer's first delivery was not its number 1: its beginning went elsewhere
+    asked: bool = False   # this login's hello named the start: the login service makes the consumer anew there
+    owed: bool = False    # a verdict was given while `missed` was set and no gap was certain: a later login keeps it
+    noted: bool = False   # the gap of this login is dealt with (`late_gaps`)
     judged: bool = False  # its verdict is out: what comes now goes on after the verdict's events (`more`)
     off: dict[int, str] = field(default_factory=dict)  # a kept post the port judges or marks -> how (`Backlog.off`)
     done: bool = False    # handed on: its deliveries go the usual way
@@ -595,6 +599,7 @@ class Backlog:
                        for ch, start in begins.items()}
         self.cuts_id = ""  # the id of the login the record must name; "" once no hello asks any more
         self.cut: tuple[str, frozenset[str]] | None = None  # the record's `cut` as read last
+        self._login_id = ""  # `cuts_id`, kept past the last verdict: a record may come after it (`late_gaps`)
         self.settled = asyncio.Event()
         self.whole = True  # every channel's backlog was whole (`due`)
         self.login_at = 0.0   # the last login that succeeded: SETTLE_SEC runs from it
@@ -634,13 +639,13 @@ class Backlog:
         """The id for the hello of a login begun at `at`: a new one for every login, "" when no backlog waits."""
         self.lost()
         self._attempt = at
-        self.cuts_id = new_cuts_id() if self._open() else ""
+        self.cuts_id = self._login_id = new_cuts_id() if self._open() else ""
         return self.cuts_id
 
     def lost(self) -> None:
         """The connection is gone: no verdict until the next login (`due`), whose consumer reads all of it again.
         The backlog counts as read only once that consumer says so; what is held so far is noted (`_doubtful`)."""
-        self.login_at, self.cuts_id = 0.0, ""
+        self.login_at, self.cuts_id, self._login_id = 0.0, "", ""
         for c in self._chans.values():
             c.whole = False
             c.broke.update(i.seq for i in c.items)
@@ -659,13 +664,18 @@ class Backlog:
         if (c := self._chans.get(ch)) is not None:
             c.items = [i for i in c.items if i.seq != seq]
 
-    def logged_in(self, now: float) -> None:
-        """A login succeeded: SETTLE_SEC runs from now; the first one's begin divides the backlog from live."""
+    def logged_in(self, now: float, asked: Iterable[str] | None = None) -> None:
+        """A login succeeded: SETTLE_SEC runs from now; the first one's begin divides the backlog from live. `asked`:
+        the channels whose start its hello named (None: all that wait), read from there again, so what an earlier
+        login's consumer missed there is no gap any more."""
         self.login_at = now
         self._began = self._began or self._attempt or now
         self.live_from = self.prior.began = self.live_from or self._began
-        for c in self._chans.values():
-            c.first = True  # its hello asked for the start again: the consumer is made anew
+        named = frozenset(self._waiting() if asked is None else asked)
+        for ch, c in self._chans.items():
+            c.first, c.noted = True, False  # its hello asked for the start again: the consumer is made anew
+            c.asked = ch in named and c.start > 0 and not c.judged
+            c.missed = c.missed and (c.owed or not c.asked)
 
     def knows(self, open_asks: Mapping[str, Iterable[int]]) -> None:
         """The session's open asks, read once it has its name: those copied to it only then count too."""
@@ -681,6 +691,23 @@ class Backlog:
             return
         c.first = False
         c.missed = c.missed or consumer_seq != 1
+
+    def gap(self, ch: str) -> bool:
+        """Whether it is certain that people's events of `ch` are missing (RT-6.65 step 4): the record of this very login
+        names the channel, or it answered this login, so the service makes the consumer anew at the start, and that
+        consumer's first delivery was not its number 1. Not known (no record of this login yet, a start of 0) is not
+        certain."""
+        c = self._chans.get(ch)
+        if c is None or not c.asked or self.cut is None or self.cut[0] != self._login_id:
+            return False
+        return c.missed or ch in self.cut[1]
+
+    def late_gaps(self) -> list[str]:
+        """The channels whose gap is certain only now, after their verdict; each once per login."""
+        out = [ch for ch in self._judged() if self.gap(ch) and not self._chans[ch].noted]
+        for ch in out:
+            self._chans[ch].noted, self._chans[ch].owed = True, False
+        return out
 
     def _open(self) -> list[str]:
         return [ch for ch, c in self._chans.items() if not c.done]
@@ -779,7 +806,8 @@ class Backlog:
             c.off.update({i.seq: how for i in keep if (how := _how_off(i, c.asks, today))})
         self._note(ch, whole)
         dropped, c.items = _others(c.items, keep), []
-        c.judged = True
+        c.judged, c.noted = True, self.gap(ch)
+        c.owed = c.missed and not c.noted
         self.whole = self.whole and whole
         return keep, dropped if whole else _unsure(dropped, keep, processed)
 
@@ -912,6 +940,12 @@ class Backlog:
         self.prior = replace(self.prior, seq=_without(self.prior.seq, ch), done=_without(self.prior.done, ch))
         if (c := self._chans.get(ch)) is not None:
             c.handled, c.skip = 0, set()
+
+    def hold(self, ch: str) -> Pin:
+        """The durable position of `ch` stays where it is until this is let go: for what no event of its own stands for."""
+        p = Pin(self, ch, self.marks.seq.get(ch, 0))
+        self._pins.setdefault(ch, []).append(p)
+        return p
 
     def pin(self, ch: str, seq: int) -> Pin:
         """A person's event goes on to the inbox: the durable position stays before it until it is let go. Past
