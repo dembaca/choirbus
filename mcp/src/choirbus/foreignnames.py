@@ -84,7 +84,7 @@ def prefix_waits(me: str) -> bool:
 def by_tail(client: Any, me: str, message: str) -> bool:
     """With no bot prefix read, `@<any legal prefix><name>` counts as addressed for the hold-back alone: the post's
     kind stays, so it wakes nobody. Within the term it waits (`tail`). The one place that says what holds past the
-    term: it stays addressed, so held back; `and prefix_waits(me)` at the end here, and it names nobody then."""
+    term: it stays addressed, so held back."""
     return _no_prefix(client, me) and _ends_in_name(client, message)
 
 

@@ -26,20 +26,20 @@ import (
 // requestDeps is what the request scaffold's wiring takes from run (moved out of run so a test
 // can start it with the lab's settings, #346).
 type requestDeps struct {
-	cfg      config.Config
-	log      *slog.Logger
-	nc       *nats.Conn
-	kv       *store.KV
-	set      *homes.Set
-	client   *mm.Client
-	accounts *inbound.Accounts
-	attests  *presence.Attestations
-	snapshot *presence.Snapshot
-	claims   *presence.Claims
-	copies   *mirror.Copies
-	bots     *agentbots.Bots // nil without the agents' own bots (how the lab runs the bridge)
-	p9       *piece9
-	wg       *sync.WaitGroup
+	cfg         config.Config
+	log         *slog.Logger
+	nc          *nats.Conn
+	kv          *store.KV
+	set         *homes.Set
+	client      *mm.Client
+	accounts    *inbound.Accounts
+	attests     *presence.Attestations
+	snapshot    *presence.Snapshot
+	claims      *presence.Claims
+	copies      *mirror.Copies
+	bots        *agentbots.Bots // nil without the agents' own bots (how the lab runs the bridge)
+	agentStatus *agentStatus
+	wg          *sync.WaitGroup
 }
 
 // requestWiring is what run needs back: the scaffold (nil while CB_BRIDGE_REQ_PREFIX is off) and
@@ -59,7 +59,7 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 	}
 	cfg, log, nc, kv, set, client := d.cfg, d.log, d.nc, d.kv, d.set, d.client
 	accounts, attests, snapshot, claims := d.accounts, d.attests, d.snapshot, d.claims
-	copies, bots, p9, wg := d.copies, d.bots, d.p9, d.wg
+	copies, bots, agentStatus, wg := d.copies, d.bots, d.agentStatus, d.wg
 	// The request scaffold (ADR-014 phase 5): requests on <req>.<kind>.<agent>
 	// get this phase's "not built" answer on deliver.<agent>.req.<request id>
 	// until a piece is wired in; piece 5 answers the history read and piece 8
@@ -68,7 +68,7 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 	// once a minute and only reports why it is not answering, so an image
 	// rolled out before the lab's NATS rights leaves requests unanswered and
 	// never stops the bridge; /healthz names the failure.
-	handlers := p9.handlers()
+	handlers := agentStatus.handlers()
 	// Plan B piece 10 (RT-6.13): a tool permission prompt is DMed to the agent's
 	// responsible human, with the agent's own bot when it has one, else the
 	// bridge bot; the human's reply or reaction there goes back over NATS on

@@ -113,6 +113,7 @@ class Stated:
     def __init__(self, host: Host) -> None:
         self.host = host
         self.said: list[Any] = []
+        self.ids: list[Any] = []   # the send header's id of each presence in `said`
 
     async def listen(self) -> None:
         await self.host.rig.admin.subscribe("presence.*.*", cb=self._keep)
@@ -122,6 +123,7 @@ class Stated:
         body = json.loads(msg.data)
         if msg.subject.split(".")[2] == self.host.name and body["status"] == "online":
             self.said.append(body.get("approvals"))
+            self.ids.append((msg.headers or {}).get(natsbus.SEND_HEADER))
 
     async def soon(self, want: dict[str, Any]) -> None:
         """The next presences, asked for now, state `want`."""
@@ -133,14 +135,31 @@ class Stated:
             await asyncio.sleep(0.05)
 
     async def reconnect(self, planned: bool) -> Any:
-        """What the first presence of a new connection states."""
+        """What the first presence of a new connection states. One of the old connection that arrives
+        late does not count: only a sending made after the new connection was counted (#1741)."""
         bus: Any = self.host.bus
         await asyncio.sleep(0.3)
         self.said.clear()
-        bus._planned = planned
-        bus._wake.set()
-        await until(lambda: bool(self.said), what="the presence of the new connection")
-        return self.said[0]
+        self.ids.clear()
+        opened, sending, new = bus._open_presences, bus._sending, set()
+
+        def marked() -> dict[str, str]:
+            headers = sending()
+            if bus._open_presences > opened:
+                new.add(headers[natsbus.SEND_HEADER])
+            return headers
+
+        def first() -> list[Any]:
+            return [said for sent, said in zip(self.ids, self.said, strict=True) if sent in new][:1]
+
+        bus._sending = marked
+        try:
+            bus._planned = planned
+            bus._wake.set()
+            await until(lambda: bool(first()), what="the presence of the new connection")
+        finally:
+            del bus._sending
+        return first()[0]
 
 
 async def test_the_presence_on_the_bus_follows_the_setting(

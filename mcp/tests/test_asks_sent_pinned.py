@@ -119,7 +119,8 @@ def test_a_file_of_an_older_host_names_no_pin_and_reads_as_before(pin: list[trus
 TEST = "mcp/tests/test_asks_sent_pinned.py"
 TODAY = {"asks": asks}
 READERS = ("open_asks", "waiting", "titles", "is_open")
-PROVEN = {"asks.py open_asks+waiting+titles+is_open": "ce48440ddde14570ef41ad409796e812a781145e0c9d7e78140e3777e527b47b"}
+# RT-6.65 step 1: `waiting` takes the asks from `open_to_people`; the file is the same, the tags pass again
+PROVEN = {"asks.py open_asks+waiting+titles+is_open": "38ed9e75841aa54265e1a3de510dbd098bd2d3f3719a8531db036f82fefd7f7c"}
 
 
 def _digests() -> dict[str, str]:

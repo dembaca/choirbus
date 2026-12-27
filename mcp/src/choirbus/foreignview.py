@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -78,14 +78,16 @@ def _raw_blank(item: Mapping[str, Any], who: str) -> dict[str, Any]:
 async def hidden_to_read(client: Any, posts: Sequence[Post], me: str, *, whole: bool = False) -> dict[str, str]:
     """hidden() for get_thread and list_recent alone: a bridge's copy it cannot name is shown where the bridge's
     record proves it this agent's or one of its owner's (#1612). Reading only: the unread count, the tasks, the
-    stall check and /v1/posts go by hidden(), so such a proof wakes, releases and tasks nothing."""
+    stall check and /v1/posts go by hidden(), so such a proof wakes, releases and tasks nothing. Its files are
+    free on every path (hidden)."""
     got = await hidden(client, posts, me, whole=whole)
-    own = {p.id for p in posts if got.get(p.id) == COPY_WHO and _proven_own(client, p, me)}
-    if not own:
-        return got
-    got = {i: who for i, who in got.items() if i not in own}
-    _hold_files_of(posts, got)
-    return got
+    own = _own_copies(client, posts, got, me)
+    return {i: who for i, who in got.items() if i not in own} if own else got
+
+
+def _own_copies(client: Any, posts: Sequence[Post], got: Mapping[str, str], me: str) -> set[str]:
+    """Of the posts held back, the bridge's copies proven this agent's circle's own (`_proven_own`)."""
+    return {p.id for p in posts if got.get(p.id) == COPY_WHO and _proven_own(client, p, me)}
 
 
 def _proven_own(client: Any, p: Post, me: str) -> bool:
@@ -102,7 +104,9 @@ def _proven_own(client: Any, p: Post, me: str) -> bool:
 
 async def hidden(client: Any, posts: Sequence[Post], me: str, *, whole: bool = False) -> dict[str, str]:
     """Post id -> who, for each post `me` reads only as "held back, from <who>". In doubt (the judgement failed)
-    every addressed post of an author the setting judges is held back."""
+    every addressed post of an author the setting judges is held back. A copy proven the agent's circle's own
+    (`_own_copies`, the proof hidden_to_read shows it by) stays held back here, its files alone are not refused:
+    a pass for the unread count, the tasks or the stall check does not take back a file its reader may fetch."""
     if not me or not posts:
         return {}
     try:
@@ -110,7 +114,7 @@ async def hidden(client: Any, posts: Sequence[Post], me: str, *, whole: bool = F
     except Exception as exc:  # noqa: BLE001 — in doubt held back
         log.info("foreign requests: a read not judged, its strangers' posts held back: %s", _where(exc))
         got = _in_doubt(client, posts, me)
-    _hold_files_of(posts, got)
+    _hold_files_of(posts, got, _own_copies(client, posts, got, me))
     return got
 
 
@@ -170,11 +174,11 @@ def _of(own: str, author: Any) -> bool:
     return bool(own and author is not None and anchor(author.anchor) == own)
 
 
-def _hold_files_of(posts: Sequence[Post], got: Mapping[str, str]) -> None:
+def _hold_files_of(posts: Sequence[Post], got: Mapping[str, str], own: Collection[str] = ()) -> None:
     """The files of the posts held back are refused, those of the posts shown free again (the same post judged
-    by a read that knows its thread, or released)."""
+    by a read that knows its thread, or released), and those of a held copy proven own (`own`)."""
     for p in posts:
-        if p.id in got:
+        if p.id in got and p.id not in own:
             hold_files(p)
         else:
             _free_own(p)
