@@ -9,7 +9,7 @@ import logging
 from collections.abc import Callable, Coroutine
 from typing import Any
 
-from . import (a2a, approvals, asks, background, channel, compose, config, natsbus, permission, promptoffer,
+from . import (a2a, approvals, asks, background, channel, compose, config, handover, natsbus, permission, promptoffer,
                promptorigin, requests, signedobj, stats, trust)
 from .compose import BusClient
 from .model import Mark
@@ -334,6 +334,7 @@ async def _permission_sent(port: Any, rid: str, pending: permission.Pending, beh
     if not _relay.take(rid, pending):
         permission.note("verdict refused", rid, pending.tool, CLOSED_MEANWHILE)
         return
+    handover.told()  # taken: this answer is not tried again, whatever fails from here
     await _pusher.verdict(rid, behavior)
     who = pending.name or "?"
     permission.note("verdict sent", rid, pending.tool,

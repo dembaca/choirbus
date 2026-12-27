@@ -289,8 +289,8 @@ PROVEN = {
         # RT-6.65 step 4 and dev's changes of 0.133.0 together: no reader of an answer changed; the tags pass again
         # RT-6.65 step 4: natsbus tries a live event whose callback fails again (`_hand_live`, handover.py), which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
-        # RT-6.11, RT-6.65: an ask lapses; no wire form moves, the tags pass
-        "4810f767d99d7d7ade0ecc2a9dfcc9f340d2967fb1d7ee66520ea9d1215488bb",
+        # RT-6.11, RT-6.65: an ask lapses, a permission answer is tried again; no wire form moves, the tags pass
+        "c07441a86d3da94e1dd1ffc841427ee3976afea15ad1f411c90b90204a8e21c5",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
