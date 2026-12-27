@@ -793,33 +793,35 @@ def _no_channel(root_id: str | None) -> NoReturn:
 
 def _reply_refused(code: str) -> NoReturn:
     """The bridge's refusal of a reply to a person's direct message, by its code (RT-6.67 step 11), as the agent
-    reads it: what to do next, never the bridge's own words. A code this host does not know, and a refusal
-    without one (an older bridge), gets the general text."""
+    reads it: what to do next, never the bridge's own words. Each of these means that nothing was sent; `retry`
+    alone does not (`NatsPort._ask_person_dm`). A code this host does not know, and a refusal without one (an
+    older bridge), gets the general text."""
     match code:
-        case "no_dm":
-            raise NatsPortRefusal("the bridge carried no direct message of that person to you within 24 h: "
-                                  "nothing sent; write to them with ask_human") from None
+        case "no_dm":  # none was ever carried, not "none within 24 h" (that is `expired`)
+            raise NatsPortRefusal("the bridge never carried a direct message of that person to you: nothing "
+                                  "sent; write to them with ask_human") from None
         case "expired":
             raise NatsPortRefusal("that person's last direct message to you is more than 24 h old: nothing "
                                   "sent; write to them with ask_human") from None
-        case "unbound":
-            raise NatsPortRefusal("the account that wrote that direct message is no longer bound to that "
-                                  "person: nothing sent; ask them with ask_human") from None
-        case "root":
-            raise NatsPortRefusal("the post answered is no post of that person's DM with your bot any more: "
-                                  "nothing sent; write to them with ask_human") from None
+        case "unbound":  # the account is not this person's, or they may not write to this agent; or the bridge
+            # could not read that just now (its reader failed, it only just started): no lasting state is claimed
+            raise NatsPortRefusal("the bridge did not deliver the reply: it does not take that person's account "
+                                  "as allowed to write to you right now; nothing sent") from None
+        case "root":  # neither the person's own post nor a notice or reply of this bot in the same DM
+            raise NatsPortRefusal("the post answered is neither that person's own direct message nor a post of "
+                                  "your bot in the same DM: nothing sent; reply under the person's own direct "
+                                  "message") from None
         case "limit":
             raise NatsPortRefusal("more replies to people than the bridge sends in a minute: nothing sent; "
                                   "wait a minute and send it again") from None
-        case "retry":
-            raise NatsPortRefusal("the bridge cannot post to Mattermost right now: nothing sent; send it "
-                                  "again in a minute") from None
         case "too_long":
-            raise NatsPortRefusal("the reply is too long for a direct message once its links and mentions "
-                                  "are made safe: nothing sent; shorten it") from None
-        case "no_bot":
-            raise NatsPortRefusal("your bot in Mattermost is not enabled: nothing sent; write to the person "
-                                  "with ask_human") from None
+            raise NatsPortRefusal("the reply is longer than the 16,000 characters the bridge puts into a direct "
+                                  "message, counted once its links and mentions are made safe: nothing sent; "
+                                  "shorten it") from None
+        case "no_bot":  # also answered for a passing cause, so no lasting state is claimed
+            raise NatsPortRefusal("the bridge could not post with your bot in Mattermost (it may be disabled, or "
+                                  "the bridge may only just have started): nothing sent; try once more in a "
+                                  "minute, then write to the person with ask_human") from None
         case "text":
             raise NatsPortRefusal("the bridge takes no reply with this text (empty, or not valid text): "
                                   "nothing sent") from None
@@ -6911,8 +6913,17 @@ class NatsPort:
         self._keep_dm_post(seq, post)
         if self._replayed_for_gate(DM_SINCE, seq, ms):
             return  # RT-6.63 step 7: read again for a held post's release, handed to nobody
-        self._tell_dm(PostEvent(post=self.with_links(post), channel_type="D", edited=False, replayed=before,
-                                stale=comeback.AWAY if before else ""))
+        self._tell_dm(PostEvent(post=self.with_links(post), channel_type="D", edited=False,
+                                **self.dm_read_back(post)))
+
+    def dm_read_back(self, post: Post) -> dict[str, Any]:
+        """The rule of RT-6.67 step 10 for every event made of a person's direct message, at its arrival and
+        when a kept one is judged again (the foreign gate, RT-6.63): written before this process was on the bus
+        (`_back_since_ms`), it is `replayed` and `stale` together, however it is delivered. {} for a later one
+        and for any other post."""
+        if not persondm.task_only(post) or post.create_at >= self._back_since_ms():
+            return {}
+        return {"replayed": True, "stale": comeback.AWAY}
 
     def _keep_dm_post(self, seq: int, post: Post) -> None:
         """The direct message in this session's memory (`known_post`), the oldest going first."""
@@ -6953,6 +6964,43 @@ class NatsPort:
         if file_ids:
             raise NatsPortRefusal("a reply to a person's direct message carries no files (RT-6.67): nothing "
                                   "sent; say where they are")
+        bus = await self._person_dm_open(dm)
+        me, now = identity.key_now(self), self._history_now_ms()
+        if persondm.too_late(self._dms.last(dm.anchor), now):
+            raise NatsPortRefusal("that person's last direct message to you is more than 24 h old, so no reply goes "
+                                  "into their DM (RT-6.67): nothing sent; write to them with ask_human")
+        text = for_people(message)
+        result = await self._ask_person_dm(bus, persondm.payload(dm, text), persondm.RETRY_MORE)
+        raw: dict[str, Any] = {"id": persondm.sent_id(result), "channel_id": "", "root_id": root_id,
+                               "user_id": me, "create_at": now, "message": text, "props": {}}
+        return Post(id=raw["id"], channel_id="", root_id=root_id, user_id=me, create_at=now, message=text,
+                    raw=MappingProxyType(raw))
+
+    async def tell_in_dm(self, anchor: str, message: natsbus.PersonMessage, at: float, text: str) -> bool:
+        """The permission relay's line for a person whose verdict-shaped direct message named no open prompt
+        (RT-6.67 step 9), as a reply under their post in the DM: the `persondm` request of the agent's own reply,
+        with its conditions and refusals, sent once (no repeat). At most one per person in
+        persondm.NO_PROMPT_SEC, and none for a post from before this process was on the bus. Whether it was
+        posted; where it cannot be, that is logged and nothing is sent, never raised."""
+        ms = int(at * 1000)
+        dm = persondm.Carried(anchor, message.mm, message.mm_root or "", ms)
+        try:
+            if ms < self._back_since_ms():
+                raise NatsPortRefusal("written before this process was on the bus")
+            bus = await self._person_dm_open(dm)
+            if not self._dms.tell(anchor, self._history_now_ms()):
+                raise NatsPortRefusal("that person got this line within the last ten minutes")
+            await self._ask_person_dm(bus, persondm.payload(dm, for_people(text)), 0)
+        except Exception as exc:  # noqa: BLE001 — a notice: whatever keeps it from the DM ends here
+            log.info("nats: no line into a person's DM that no permission prompt is open: %s",
+                     exc if isinstance(exc, NatsPortRefusal) else type(exc).__name__)
+            return False
+        return True
+
+    async def _person_dm_open(self, dm: persondm.Carried) -> BusLike:
+        """The bus, while a post may go into that person's DM (RT-6.67 step 11): the session is on the bus, a
+        fresh signal of the bridge names piece 15, and no direct message of that sender is held back (RT-6.63).
+        Raises NatsPortError while the session is alone, else NatsPortRefusal: nothing was sent."""
         if why := self.alone():
             raise NatsPortError(f"nothing sent: {why}")
         bus = self._require()
@@ -6961,9 +7009,8 @@ class NatsPort:
                                   "RT-6.67), but no fresh word from the bridge says it sends them (the bridge is "
                                   "down, older, or its switch is not read yet): nothing sent; write to the person "
                                   "with ask_human")
-        me = identity.key_now(self)
         try:
-            held = await asyncio.to_thread(persondm.held, me, dm.anchor)
+            held = await asyncio.to_thread(persondm.held, identity.key_now(self), dm.anchor)
         except Exception as exc:  # noqa: BLE001 — in doubt held: nothing goes to a stranger
             log.info("nats: the held direct messages were not read: %s", type(exc).__name__)
             raise NatsPortRefusal("whether that person's direct message is held back could not be read now "
@@ -6971,24 +7018,46 @@ class NatsPort:
         if held:
             raise NatsPortRefusal("that person's direct message is held back (RT-6.63): do nothing, your human may "
                                   "have been asked; nothing sent")
-        now = self._history_now_ms()
-        if persondm.too_late(self._dms.last(dm.anchor), now):
-            raise NatsPortRefusal("that person's last direct message to you is more than 24 h old, so no reply goes "
-                                  "into their DM (RT-6.67): nothing sent; write to them with ask_human")
-        text = for_people(message)
-        try:
-            result = await bridge_requests.request(bus, persondm.KIND,  # type: ignore[arg-type]
-                                                   persondm.payload(dm, text))
-        except bridge_requests.RequestError as exc:
-            if exc.refused:
-                log.info("nats: the bridge refused a reply to a person's direct message: %s", exc.code or "no code")
-                _reply_refused(exc.code)
-            raise NatsPortError(f"the reply went to the bridge, but its answer did not come ({exc}): it may be "
-                                "in the person's DM; do not send it again unseen") from None
-        raw: dict[str, Any] = {"id": persondm.sent_id(result), "channel_id": "", "root_id": root_id,
-                               "user_id": me, "create_at": now, "message": text, "props": {}}
-        return Post(id=raw["id"], channel_id="", root_id=root_id, user_id=me, create_at=now, message=text,
-                    raw=MappingProxyType(raw))
+        return bus
+
+    async def _ask_person_dm(self, bus: BusLike, payload: Mapping[str, str], more: int) -> Any:
+        """The `persondm` request and the bridge's answer (RT-6.67 step 11). After the bridge's code `retry`
+        (Mattermost paused it, no slot, an error there, or the same request is still being posted) and after an
+        answer that did not come, the post may be in the DM or on its way: a new request could post it twice,
+        so this host sends the same request again, with the same request id, up to `more` times,
+        persondm.RETRY_SEC apart; the bridge answers a repeated id with the first result. Only when the last
+        one ends so too does the caller get a NatsPortError, which never says that nothing was sent. Every
+        other code means nothing was sent and is not repeated (`_reply_refused`); a request that cannot go out
+        at all is a NatsPortRefusal."""
+        rid = bridge_requests.new_id()
+        for left in range(more, -1, -1):
+            try:
+                return await bridge_requests.request(bus, persondm.KIND, payload,  # type: ignore[arg-type]
+                                                     request_id=rid)
+            except ValueError:  # the request's body is over the bus's bound
+                raise NatsPortRefusal("the reply is too long for one request to the bridge: nothing sent; "
+                                      "shorten it") from None
+            except natsbus.PublishRefused:
+                raise NatsPortRefusal("the bus refused the request for a reply to a person's direct message "
+                                      "(this agent's credential may not send it): nothing sent") from None
+            except natsbus.NatsBusError as exc:  # the bridge's refusal, its silence, or a publish in doubt
+                code = exc.code if isinstance(exc, bridge_requests.RequestError) and exc.refused else None
+                if code is not None and code != "retry":
+                    log.info("nats: the bridge refused a post into a person's DM: %s", code or "no code")
+                    _reply_refused(code)
+                if left:
+                    log.info("nats: a post into a person's DM is sent again under its request id: %s",
+                             code or "no answer")
+                    await asyncio.sleep(persondm.RETRY_SEC)
+                    continue
+                if code:
+                    raise NatsPortError("the bridge could not say that it posted the reply (Mattermost paused "
+                                        "it or failed), also when this host sent it again: it may have been "
+                                        "sent; look before you send it again, and not before a minute has "
+                                        "passed") from None
+                raise NatsPortError(f"the reply went to the bridge, but its answer did not come ({exc}): it may "
+                                    "be in the person's DM; do not send it again unseen") from None
+        raise NatsPortError("no request for a reply to a person's direct message was made")  # `more` below 0
 
     async def _on_relay_dm(self, ev: natsbus.RelayEvent) -> None:
         """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):

@@ -13,6 +13,7 @@ in the thread itself, once per thread, without the model. The coordinator is
 never gated. What the gate did lives next to asks-<uid>.env, in gate-<uid>.env:
 
     REPLIED=<root_id> <epoch>   a thread this bot answered "Not woken" in
+    REPLIED=dm:<author> <epoch> a person whose direct message it answered so, once a day (RT-6.67)
     GATED=<post_id> <epoch>     a gated post: the listener does not wake for it
     GATED=<ask>:<user>:<emoji> <epoch>   a gated reaction to an open ask, likewise
     DEPARTED=<root_id>:<name> <epoch>  a thread told that agent is gone (RT-6.21)
@@ -543,10 +544,21 @@ def absent(uid: str) -> set[str]:
     return set(_read(uid)["ABSENT"])
 
 
-def first_reply(uid: str, root_id: str, key: str = "REPLIED") -> bool:
-    """Claim the thread for the one answer: False when it had one already."""
+DM_REPLY_SEC = 86400  # a person gets the gate's answer in their DM once in this time (RT-6.67 step 10)
+
+
+def dm_claim(author: str) -> str:
+    """REPLIED's entry for a person's direct messages (RT-6.67 step 10): a DM has no thread to answer once in,
+    so the one answer is the person's, by their bus id (`hu:<anchor>`), and comes again after DM_REPLY_SEC."""
+    return f"dm:{author}"
+
+
+def first_reply(uid: str, root_id: str, key: str = "REPLIED", *, every: float = 0) -> bool:
+    """Claim the thread for the one answer: False when it had one already; with `every`, when it had one
+    within so many seconds."""
     state = _read(uid)
-    if root_id in state[key]:
+    at = state[key].get(root_id)
+    if at is not None and (not every or time.time() - at < every):
         return False
     state[key][root_id] = time.time()
     _write(uid, state)

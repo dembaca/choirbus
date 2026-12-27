@@ -63,6 +63,14 @@ def _event(**kw: Any) -> Any:
     return ClassifiedEvent(**kw)
 
 
+def _again(client: Any, **kw: Any) -> Any:
+    """An event made anew of a kept post. The rule of RT-6.67 step 10: a person's direct message written before
+    this process was on the bus stays `replayed` and `stale` when it is judged again; the port says which
+    (`dm_read_back`), a client without one says nothing."""
+    back = getattr(client, "dm_read_back", None)
+    return _event(**((back(kw["post"]) if callable(back) else {}) | kw))
+
+
 @dataclass(frozen=True)
 class Ask:
     """The server's ask for `held`: its need and context from the fixed template, to the username `to`; `link` the
@@ -304,7 +312,7 @@ class Gate:
     async def _later_again(self, held: Held, event: Any, post: Any, channel_type: str | None) -> str:
         """A post not judged yet goes the inbox's way again (`arrive`), marked `rejudged`: it acts only while
         its entry still waits, so another path that judged it first delivers it alone."""
-        again = replace(event, rejudged=True) if event is not None else _event(kind=held.kind, post=post,
+        again = replace(event, rejudged=True) if event is not None else _again(self.client, kind=held.kind, post=post,
                                                                                rejudged=True)
         await self.inbox._classified(again, channel_type or _lane_type(held.post))
         kept = foreignhold.held_for(self.me).get(held.post)
@@ -313,7 +321,7 @@ class Gate:
     async def _held_again(self, held: Held, post: Any, start: bool) -> str:
         """A held post judged again: released only by a sure verdict (`_frees`), asked about where it waits for
         a slot (anew at a new process's start), else held quietly: after a "No" no new ask."""
-        event = _event(kind=held.kind, post=post)
+        event = _again(self.client, kind=held.kind, post=post)
         mine = await self.inbox._in_own_thread(post, held.kind, copies_unsure=True)
         unread = foreignask.owner_unread(self.client)  # before the verdict: what comes meanwhile is no gap
         v = await verdict(_Arrival(self, event, mine is not False, _lane_type(held.post)))
@@ -323,7 +331,7 @@ class Gate:
             return LATER
         if not _frees(v):
             return await self._hold_again(held, post, v)
-        event = _event(kind=held.kind, post=post)
+        event = _again(self.client, kind=held.kind, post=post)
         self.fly(held.key, event)  # before the mark, so no sweep hands it on meanwhile
         try:
             if await _off_loop(foreignhold.settle, held.key, later=False):
@@ -336,7 +344,7 @@ class Gate:
     async def _hand_on(self, held: Held, post: Any, event: Any = None) -> None:
         """A post whose entry is marked `out` (`foreignhold.settle`) handed on the inbox's way, judged anew; its
         entry goes once the agent collected it (`collected`)."""
-        event = event or _event(kind=held.kind, post=post)
+        event = event or _again(self.client, kind=held.kind, post=post)
         self.handing(held.post)
         self.fly(held.key, event)
         self.let_go(held.post)  # RT-6.65: marked `out`, the entry brings it back until it is taken
@@ -408,7 +416,7 @@ class Gate:
             return False  # handed over already, or changed
         self.handing(held.post)
         kind = foreignnames.kind_now(self.client, self.me, held.kind, post.message)  # by the names read now
-        await self.inbox._put(_event(kind=kind, post=post, request_ok=True))
+        await self.inbox._put(_again(self.client, kind=kind, post=post, request_ok=True))
         await self.handed(post, held)
         return True
 

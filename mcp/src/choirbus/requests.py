@@ -43,6 +43,7 @@ FILE_BODY = 1 << 20  # the kind "file" alone: a part carries bytes, and the brid
 # stream's MAX_BODY, for the bridge keeps those small (an anchor, never the messages).
 FILE_TOTAL = 8 * 1024 * 1024  # and its parts may add up to an image's base64 (IMAGE_MAX 5 MB)
 _REQUEST_ID = 16
+_ID_FORM = re.compile(r"[0-9a-f]{16}")  # what `_new_id` makes: the only form a caller's own id may have
 _CODE = re.compile(r"[a-z0-9_]{1,64}")  # an answer's code: a short token, never text
 
 
@@ -86,6 +87,12 @@ def _body_max(kind: str) -> int:
 def _new_id() -> str:
     """16 characters of ``[a-z0-9]``: ``hex`` is 4 bits a character, so 8 bytes."""
     return secrets.token_hex(8)
+
+
+def new_id() -> str:
+    """A request id for a caller that sends one request more than once (`request`'s `request_id`): the bridge
+    knows a repeat by it (RT-6.67 step 11)."""
+    return _new_id()
 
 
 def _decode_answer(body: bytes | bytearray, request: str, kind: str) -> dict[str, Any]:
@@ -199,7 +206,8 @@ async def _unsubscribe(sub: Any) -> None:
 
 async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = None, *,
                   timeout: float | None = None, prefix: str | None = None,
-                  most: int | None = None, written: Callable[[], None] = _nothing) -> dict[str, Any]:
+                  most: int | None = None, written: Callable[[], None] = _nothing,
+                  request_id: str | None = None) -> dict[str, Any]:
     """Ask the bridge for one ``kind`` and collect its answer (``default_timeout``:
     ``HISTORY_SEC`` for a history read, ``REQUEST_SEC`` for the other kinds).
 
@@ -212,7 +220,9 @@ async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = N
     bridge that answers with an ``error``. ``most`` is the bytes its parts may add up to
     when a request needs more than its kind's (``default_total``): a document's does.
     ``written`` is called once the request is on the connection: whatever fails before it,
-    the bridge does not have the request.
+    the bridge does not have the request. ``request_id``: the id of a request sent before (``new_id``), for a
+    repeat the bridge must know as one (RT-6.67 step 11); in any other form a ``ValueError``. Without it every
+    call has an id of its own.
 
     Raises ``RequestError`` when the bus is not connected, when nothing answers within
     ``timeout``, when the bridge answers with an error (the scaffold answers "not
@@ -222,7 +232,10 @@ async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = N
         raise ValueError(f"unknown request kind {kind!r}; one of {', '.join(KINDS)}")
     if timeout is None:
         timeout = default_timeout(kind)
-    request_id = _new_id()
+    if request_id is None:
+        request_id = _new_id()
+    elif not _ID_FORM.fullmatch(request_id):
+        raise ValueError("a request id is 16 characters of [0-9a-f]")
     prefix = prefix or bus._s.req  # noqa: SLF001 - the settings the bus was made with
     subject = f"{prefix}.{kind}.{bus.name}"
     answer_subject = f"deliver.{bus.name}.req.{request_id}"

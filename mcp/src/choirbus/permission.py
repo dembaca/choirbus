@@ -752,6 +752,12 @@ class Relay:
         while len(self.closed) > CLOSED_POSTS_MAX:
             del self.closed[next(iter(self.closed))]
 
+    def named(self, request_id: str, prompt: Pending) -> None:
+        """The bridge's answer named `prompt`'s post (RT-6.67 step 9). One that closed before that is
+        remembered now: `_closed` had no post to keep then, and a reply under it is the relay's all the same."""
+        if self.pending.get(request_id) is not prompt:
+            self._closed(prompt)
+
     def knows(self, post_id: str) -> bool:
         """Whether `post_id` is the post of a prompt of this relay, open or closed in this process."""
         return bool(post_id) and (self.for_post(post_id) is not None or post_id in self.closed)

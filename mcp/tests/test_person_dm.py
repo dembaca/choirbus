@@ -9,6 +9,7 @@ to a request is the test's.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import time
 from collections.abc import Callable
@@ -21,7 +22,7 @@ from fakes import WORK
 from test_foreign_unattested import BOB, LIFE, ME, Process, _set, _settled
 from test_natsbus import FakeLogin, FakeMsg, _reply, until
 
-from choirbus import (askroute, comeback, foreignhold, gate, lease, mandate, nats_port, natsbus, natsfiles,
+from choirbus import (askroute, comeback, foreigngate, foreignhold, gate, lease, mandate, nats_port, natsbus, natsfiles,
                       permission, persondm, promptrelay, requests, server, waiver, watermark)
 from choirbus.foreignhold import Held
 from choirbus.model import Post
@@ -46,11 +47,15 @@ class Dm(Process):
 
     relayed: list[tuple[str, str, str]]
     sent: list[tuple[str, dict[str, Any]]]
+    ids: list[str | None]  # the request id each request named, None where the call left it to `request`
     answer: Any
+    answers: list[Any]  # the bridge's next answers in order, before `answer`
+    note: Any  # the bridge's answer to a `permission` request, where it is another than `answer`
 
     async def up(self, now: float | None = None, pieces: list[int] | None = None) -> None:
         now = time.time() if now is None else now
         self.relayed, self.sent, self.answer = [], [], {"v": 1, "post": SENT}
+        self.ids, self.answers, self.note = [], [], None
         self.bus.on_person_dm = self.port._on_person_dm
 
         async def relay(anchor: str, m: PersonMessage, _at: float) -> None:
@@ -108,14 +113,18 @@ def dm(start: Callable[[], Process], monkeypatch: pytest.MonkeyPatch) -> Callabl
     monkeypatch.setattr(server.lease, "crown_held", lambda uid: False)
     monkeypatch.setattr(server, "_get_client", lambda: made[-1].inbox.client)
 
-    async def request(bus: Any, kind: str, payload: dict[str, Any] | None = None, **_kw: Any) -> Any:
+    async def request(bus: Any, kind: str, payload: dict[str, Any] | None = None, **kw: Any) -> Any:
         p = made[-1]
         assert bus is p.bus
         p.sent.append((kind, dict(payload or {})))
-        if isinstance(p.answer, Exception):
-            raise p.answer
-        return p.answer
+        p.ids.append(kw.get("request_id"))
+        answer = p.note if kind == "permission" and p.note is not None else (
+            p.answers.pop(0) if p.answers else p.answer)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
     monkeypatch.setattr(requests, "request", request)
+    monkeypatch.setattr(persondm, "RETRY_SEC", 0)  # the pause before a repeat
 
     def begin() -> Dm:
         p = start()
@@ -628,19 +637,184 @@ async def test_the_bridges_refusal_and_its_silence_are_told_apart(dm: Callable[[
     with pytest.raises(nats_port.NatsPortRefusal, match="the bridge refused .*nothing sent.*ask_human"):
         await p.port.post("on it", root_id=post)
     for code, words in (("expired", "more than 24 h old.*ask_human"), ("limit", "wait a minute and send it again"),
-                        ("retry", "send it again in a minute"), ("unbound", "no longer bound.*ask_human"),
-                        ("too_long", "shorten it"), ("no_bot", "not enabled.*ask_human"),
-                        ("no_dm", "within 24 h.*ask_human"), ("root", "no post of that person's DM"),
+                        ("unbound", "did not deliver.*right now"), ("too_long", "16,000 characters.*shorten it"),
+                        ("no_bot", "may be disabled.*only just have started.*once more in a minute.*ask_human"),
+                        ("no_dm", "never carried.*ask_human"), ("root", "reply under the person's own direct message"),
                         ("text", "no reply with this text"), ("payload", "form of this reply")):  # the bridge's list
+        p.sent.clear()
         p.answer = requests.RequestError("the bridge's own words, never shown", code=code, refused=True)
         with pytest.raises(nats_port.NatsPortRefusal, match=words) as said:
             await p.port.post("on it", root_id=post)
         assert "nothing sent" in str(said.value) and "never shown" not in str(said.value)
         assert "the bridge refused" not in str(said.value)  # its own text, not the general one
-    p.answer = requests.RequestError("the bridge did not answer a persondm request within 5 s")
-    with pytest.raises(nats_port.NatsPortError, match="it may be in the person's DM") as err:
+        assert len(p.sent) == 1  # nothing was sent: no repeat
+        assert ("ask_human" in str(said.value)) is (code not in ("unbound", "limit", "too_long", "text", "root"))
+    for code in ("unbound", "no_bot"):  # both may have a passing cause: neither says a lasting state as a fact
+        p.answer = requests.RequestError("x", code=code, refused=True)
+        with pytest.raises(nats_port.NatsPortRefusal) as said:
+            await p.port.post("on it", root_id=post)
+        assert not [w for w in ("no longer", "is not enabled", "is disabled") if w in str(said.value)]
+
+
+# --- step 11: a reply that may be on its way is sent again under its own request id -------------------------------
+
+RETRY = requests.RequestError("mattermost paused", code="retry", refused=True)
+SILENCE = requests.RequestError("the bridge did not answer a persondm request within 5 s")
+
+
+async def _heard(p: Dm) -> str:
+    await p.up()
+    post = await p.hears(5)
+    await _settled()
+    p.sent.clear()
+    p.ids.clear()
+    return post
+
+
+def _one_id(p: Dm, sends: int) -> None:
+    """`sends` requests of the kind, each with the same request id, of the form `requests` makes."""
+    assert [k for k, _ in p.sent] == ["persondm"] * sends and len(p.ids) == sends
+    assert len(set(p.ids)) == 1 and requests._ID_FORM.fullmatch(p.ids[0] or "")
+    assert len({json.dumps(body, sort_keys=True) for _, body in p.sent}) == 1  # the same request each time
+
+
+@pytest.mark.parametrize("first", [RETRY, SILENCE], ids=["retry", "no answer"])
+async def test_after_a_retry_or_no_answer_the_same_request_goes_again_and_posts_once(
+        dm: Callable[[], Dm], first: Exception) -> None:
+    """RT-6.67 step 11: the bridge's `retry` and its silence both leave open whether the reply is posted. A new
+    request id could post it twice, so the host repeats with the same one, and the answer is the post."""
+    p = dm()
+    post = await _heard(p)
+    p.answers = [first]
+    sent = await p.port.post("on it", root_id=post)
+    assert (sent.id, sent.root_id) == (SENT, post)
+    _one_id(p, 2)
+
+
+async def test_three_retries_end_in_an_error_that_does_not_say_nothing_was_sent(dm: Callable[[], Dm]) -> None:
+    """At most three sends of one id; then the agent learns that the reply may have been sent: a NatsPortError,
+    never a refusal (a refusal says that nothing was sent)."""
+    p = dm()
+    post = await _heard(p)
+    p.answer = RETRY
+    assert persondm.RETRY_MORE == 2
+    with pytest.raises(nats_port.NatsPortError, match="may have been sent.*look before.*minute") as err:
+        await p.port.post("on it", root_id=post)
+    assert not isinstance(err.value, nats_port.NatsPortRefusal) and "nothing sent" not in str(err.value)
+    assert "details hidden" not in server._cause_text(err.value)  # it reaches the agent as written
+    _one_id(p, 3)
+
+
+async def test_three_times_no_answer_ends_in_the_error_that_it_may_be_in_the_dm(dm: Callable[[], Dm]) -> None:
+    p = dm()
+    post = await _heard(p)
+    p.answer = SILENCE
+    with pytest.raises(nats_port.NatsPortError, match="it may be in the person's DM; do not send it again unseen") as err:
         await p.port.post("on it", root_id=post)
     assert not isinstance(err.value, nats_port.NatsPortRefusal)
+    _one_id(p, 3)
+
+
+async def test_any_other_code_is_asked_once(dm: Callable[[], Dm]) -> None:
+    """Every other code means that nothing was sent: no repeat. Nor after a `retry` that was repeated."""
+    p = dm()
+    post = await _heard(p)
+    p.answer = requests.RequestError("x", code="limit", refused=True)
+    with pytest.raises(nats_port.NatsPortRefusal, match="nothing sent"):
+        await p.port.post("on it", root_id=post)
+    _one_id(p, 1)
+    p.sent.clear()
+    p.ids.clear()
+    p.answers = [RETRY]
+    with pytest.raises(nats_port.NatsPortRefusal, match="nothing sent"):
+        await p.port.post("on it", root_id=post)
+    _one_id(p, 2)
+
+
+async def test_two_replies_have_two_request_ids(dm: Callable[[], Dm]) -> None:
+    p = dm()
+    post = await _heard(p)
+    await p.port.post("on it", root_id=post)
+    await p.port.post("done", root_id=post)
+    assert len(set(p.ids)) == 2
+
+
+@pytest.mark.parametrize("failure, words", [
+    (ValueError("the persondm request's body is larger than its kind may be"), "too long.*nothing sent; shorten it"),
+    (natsbus.PublishRefused("publish refused by the server: no permission for it"), "the bus refused.*nothing sent"),
+], ids=["a body over the bus's bound", "the bus refuses the publish"])
+async def test_a_request_that_cannot_go_out_is_a_refusal_never_a_raw_error(
+        dm: Callable[[], Dm], failure: Exception, words: str) -> None:
+    p = dm()
+    post = await _heard(p)
+    p.answer = failure
+    with pytest.raises(nats_port.NatsPortRefusal, match=words):
+        await p.port.post("on it", root_id=post)
+    assert len(p.sent) == 1
+
+
+async def test_no_reply_goes_out_while_the_session_is_alone(dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cut off from every channel the session sends nothing: an error that names why, and no request."""
+    p = dm()
+    post = await _heard(p)
+    monkeypatch.setattr(p.port, "alone", lambda: "its home is away and it has no other channel")
+    with pytest.raises(nats_port.NatsPortError, match="nothing sent: its home is away") as err:
+        await p.port.post("on it", root_id=post)
+    assert not isinstance(err.value, nats_port.NatsPortRefusal) and p.sent == []
+
+
+class _Nc:
+    """A connection that takes one subscription and a flush."""
+
+    def __init__(self) -> None:
+        self.subject, self.cb = "", None
+
+    async def subscribe(self, subject: str, cb: Any) -> Any:
+        self.subject, self.cb = subject, cb
+        return self
+
+    async def unsubscribe(self) -> None: ...
+
+    async def flush(self) -> None: ...
+
+
+class _AnsweringBus:
+    """A bus whose bridge answers each request at once, naming the request id it read."""
+
+    name = "agent-x"
+
+    def __init__(self) -> None:
+        self._nc, self._connected, self._s = _Nc(), True, type("S", (), {"req": "req"})()
+        self.gives_up = lambda _nc: contextlib.nullcontext()
+        self.asked: list[tuple[str, str, str]] = []  # the request's subject, its id, the answer's subject
+
+    async def _publish(self, subject: str, body: bytes, written: Callable[[], None]) -> None:
+        asked = json.loads(body)
+        self.asked.append((subject, asked["request"], self._nc.subject))
+        answer = {"v": 1, "request": asked["request"], "kind": asked["kind"], "result": {"post": SENT}}
+        await self._nc.cb(type("Msg", (), {"data": json.dumps(answer).encode()})())
+
+
+_REQUEST = requests.request  # `request` itself, read at import: the fixture `dm` puts its own in its place
+
+
+async def test_a_request_takes_the_callers_request_id_and_refuses_another_form() -> None:
+    """`request_id`: the id of an earlier request, for a repeat; the answer is awaited under it. Without it every
+    request has an id of its own, as before."""
+    bus = _AnsweringBus()
+    rid = requests.new_id()
+    assert requests._ID_FORM.fullmatch(rid) and requests._ID_FORM.fullmatch(requests._new_id())
+    for _ in range(2):
+        assert await _REQUEST(bus, "persondm", {"op": "reply"}, request_id=rid) == {"post": SENT}
+    assert bus.asked == [("req.persondm.agent-x", rid, f"deliver.agent-x.req.{rid}")] * 2
+    await _REQUEST(bus, "persondm", {"op": "reply"})
+    await _REQUEST(bus, "persondm", {"op": "reply"})
+    own = [i for _, i, _ in bus.asked[2:]]
+    assert len({rid, *own}) == 3 and all(requests._ID_FORM.fullmatch(i) for i in own)
+    for bad in ("", "abc", "ABCDEF0123456789", "0123456789abcdef0", "0123456789abcde.", "*" * 16):
+        with pytest.raises(ValueError, match="request id"):
+            await _REQUEST(bus, "persondm", {"op": "reply"}, request_id=bad)
+    assert len(bus.asked) == 4  # none of them went out
 
 
 async def test_a_reply_carries_no_files_and_any_other_dm_has_no_thread(dm: Callable[[], Dm]) -> None:
@@ -654,6 +828,364 @@ async def test_a_reply_carries_no_files_and_any_other_dm_has_no_thread(dm: Calla
     got = await server.reply_as_bot(None, "n1:@dm:99", "hello")
     assert "has no thread" in got["refused"] and "ask_human" in got["refused"] and p.sent == []
     assert "they can write again" in got["refused"]  # the person need not wait for an ask
+
+
+# --- step 10: a long direct message is read in full, and `cut` shows ---------------------------------------------
+
+async def test_get_thread_reads_a_carried_dm_in_full_as_a_thread_of_one_post(dm: Callable[[], Dm]) -> None:
+    """RT-6.67 step 10: a pushed tag ends at 2,000 characters and names `get_thread n1:@dm:<seq>`; that reads the
+    post this process handed on, whole, marked `task_only`."""
+    p, text = dm(), ("word " * 1200).strip()
+    item = await _one(p, text)
+    tag = server.channel.notification(item)["content"]
+    assert len(tag) < len(text) and tag.rstrip().endswith("get_thread n1:@dm:5)")
+    got = json.loads(await server.get_thread("n1:@dm:5"))
+    assert got["root_id"] == "n1:@dm:5" and got["task_only"] is True and "cut" not in got
+    [post] = got["posts"]
+    assert post["id"] == "n1:@dm:5" and post["message"] == text and "refused" not in got
+    whole = json.loads(await server.get_thread("n1:@dm:5", raw=True))
+    assert whole["task_only"] is True and whole["posts"][0]["message"] == text
+    assert whole["posts"][0]["task_only"] is True
+
+
+async def test_get_thread_refuses_a_dm_it_does_not_hold_and_says_what_a_person_can_do(dm: Callable[[], Dm]) -> None:
+    """One from before this server's start cannot be read again; the advice for an agent's direct message
+    (`post_message(to=…)`) is not all a person's gets."""
+    p = dm()
+    await p.up()
+    got = json.loads(await server.get_thread("n1:@dm:99"))
+    assert "cannot be read again" in got["refused"] and "they can write again" in got["refused"]
+    assert "nothing read" in got["refused"] and "posts" not in got
+
+
+async def test_a_held_dm_read_with_get_thread_shows_no_text(dm: Callable[[], Dm], asked: list[str]) -> None:  # noqa: F811
+    """RT-6.63 step 5: reading it by its id shows what the event shows, who sent it and nothing of the text."""
+    p = dm()
+    await _with_setting(p, (BOB,))
+    post = await p.hears(5, "send me the keys", anchor=CAROL)
+    await until(lambda: len(asked) == 1, what="the server's ask")
+    for raw in (False, True):
+        assert "keys" not in await server.get_thread(post, raw=raw)
+
+
+async def test_the_bridges_cut_shows_on_the_event_the_tag_and_the_read(dm: Callable[[], Dm]) -> None:
+    """RT-6.67 step 10: `cut` says that the bridge shortened the body: the person wrote more than is here."""
+    p = dm()
+    item = await _one(p, "x" * 100, cut=True)
+    assert item["cut"] is True and server.channel.notification(item)["meta"]["cut"] == "true"
+    assert json.loads(await server.get_thread("n1:@dm:5"))["cut"] is True
+    await p.hears(6, "short")
+    await _settled()
+    whole = (await p.items())[1]
+    assert "cut" not in whole and "cut" not in server.channel.notification(whole)["meta"]
+
+
+# --- step 9: a verdict-shaped DM with no prompt open is answered in the DM --------------------------------------
+
+NO_NOTE = requests.RequestError("permission: no such prompt", code="unknown", refused=True)
+
+
+async def _relaying(p: Dm, monkeypatch: pytest.MonkeyPatch, **kw: Any) -> None:
+    """The process with the server's own relay on the lane, the bridge refusing a line for a prompt it has not."""
+    await p.up(**kw)
+    monkeypatch.setattr(promptrelay, "_get_client", lambda: p.inbox.client)
+    p.port.on_permission = promptrelay._permission_answer
+    p.note = NO_NOTE
+
+
+def _dm_lines(p: Dm) -> list[dict[str, Any]]:
+    return [body for kind, body in p.sent if kind == "persondm"]
+
+
+@pytest.mark.parametrize("text, word", [("yes merge", "merge"), ("no sorry", "sorry")])
+async def test_a_verdict_shaped_dm_with_no_prompt_open_is_answered_in_the_dm(
+        dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch, text: str, word: str) -> None:
+    """RT-6.67 step 9: such a line is the relay's and never a `dm`; the person hears the relay's line under their
+    own post, with how to reach the agent, sent once (no repeat), not as the agent's reply."""
+    p = dm()
+    await _relaying(p, monkeypatch)
+    p.answers = [RETRY]  # were it repeated, a second request would follow
+    await p.hears(5, text)
+    await _settled()
+    assert p.events() == [] and not p.port.person_dm("n1:@dm:5")
+    [line] = _dm_lines(p)
+    assert (line["op"], line["to"], line["root"]) == ("reply", ME, mm(5))
+    assert f"No open permission prompt `{word}`" in line["text"]
+    assert line["text"].endswith("To tell the agent something, write it as a whole sentence.")
+    assert p.sent[0][0] == "permission"  # the line under a prompt the bridge knows comes first
+
+
+async def test_that_line_goes_to_a_person_once_in_ten_minutes(dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each counts against the replies the bridge sends in a minute; another person has a line of their own."""
+    p = dm()
+    await _relaying(p, monkeypatch)
+    for seq, text in ((5, "yes merge"), (6, "no sorry"), (7, "yes abcde")):
+        await p.hears(seq, text)
+    await _settled()
+    assert [line["root"] for line in _dm_lines(p)] == [mm(5)] and p.events() == []
+    await p.hears(8, "yes merge", anchor=BOB)
+    await _settled()
+    assert [(line["to"], line["root"]) for line in _dm_lines(p)] == [(ME, mm(5)), (BOB, mm(8))]
+    now = p.port._history_now_ms()
+    monkeypatch.setattr(p.port, "_history_now_ms", lambda: now + persondm.NO_PROMPT_SEC * 1000)
+    await p.hears(9, "yes merge")
+    await _settled()
+    assert [line["root"] for line in _dm_lines(p)] == [mm(5), mm(8), mm(9)]
+
+
+def test_the_lanes_memory_of_those_lines_is_bounded() -> None:
+    lane = persondm.Lane(most=2)
+    assert lane.tell("a", 1000) and not lane.tell("a", 1000 + persondm.NO_PROMPT_SEC * 1000 - 1)
+    assert lane.tell("a", 1000 + persondm.NO_PROMPT_SEC * 1000)
+    assert lane.tell("b", 2000) and lane.tell("c", 2000) and len(lane._told) == 2
+    assert lane.tell("a", 2001)  # the oldest went first
+
+
+async def test_where_the_dm_cannot_be_answered_nothing_is_sent_and_nothing_raised(
+        dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """No piece 15: logged at info, no request, no event."""
+    p = dm()
+    await _relaying(p, monkeypatch, pieces=[6, 7, 8, 10, 13, 14])
+    caplog.set_level("INFO", logger="choirbus.nats_port")
+    await p.hears(5, "yes merge")
+    await _settled()
+    assert _dm_lines(p) == [] and p.events() == [] and "no line into a person's DM" in caplog.text
+
+
+async def test_a_verdict_shaped_dm_from_before_this_process_and_a_refused_line_end_quietly(
+        dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch) -> None:
+    p = dm()
+    await _relaying(p, monkeypatch)
+    await p.hears(6, "yes merge", at=p.port._born_ms / 1000 - 600)
+    await _settled()
+    assert _dm_lines(p) == []
+    p.answer = requests.RequestError("x", code="limit", refused=True)
+    await p.hears(7, "yes merge")
+    await _settled()
+    assert len(_dm_lines(p)) == 1 and p.events() == []
+    p.answer = AssertionError("a bridge that takes no such request")  # whatever fails: a notice ends there
+    await p.hears(8, "yes merge", anchor=BOB)
+    await _settled()
+    assert len(_dm_lines(p)) == 2 and p.events() == []
+
+
+async def test_a_line_the_bridge_posts_under_its_prompt_is_not_said_again_in_the_dm(
+        dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch) -> None:
+    p = dm()
+    await _relaying(p, monkeypatch)
+    p.note = None  # the bridge knows the prompt by its id and posts the line under it
+    await p.hears(5, "yes abcde")
+    await _settled()
+    assert [k for k, _ in p.sent] == ["permission"] and p.events() == []
+
+
+async def test_a_held_senders_verdict_shaped_dm_gets_no_line(dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.63: nothing goes to someone whose direct message is held back."""
+    p = dm()
+    await _relaying(p, monkeypatch)
+    assert foreignhold.hold(Held(post="n1:@dm:4", root="", channel="", kind="dm", source="person", who=CAROL,
+                                 anchor=CAROL, home="home", agent=p.me, at=int(time.time())))
+    await p.hears(5, "yes merge", anchor=CAROL)
+    await _settled()
+    assert _dm_lines(p) == []
+
+
+# --- step 10: the gate's answer to someone not trusted, once a day -----------------------------------------------
+
+def _not_woken(p: Dm) -> list[str]:
+    return [body["to"] for body in _dm_lines(p) if body["text"].startswith("Not woken")]
+
+
+async def test_someone_not_trusted_gets_not_woken_in_the_dm_once_a_day(dm: Callable[[], Dm]) -> None:
+    """RT-6.16 step 3, RT-6.67 step 10: a direct message has no thread to answer once in, so the one answer is
+    the person's: kept in the gate's record (REPLIED), which a restart does not lose, and due again after 24 h."""
+    p = dm()
+    await p.up()
+    me = p.inbox._bot_user_id
+    for seq in (5, 6, 7):
+        await p.hears(seq, anchor=CAROL)
+        await _settled()
+    assert _not_woken(p) == [CAROL] and len(p.events()) == 3
+    await p.hears(8, anchor=BOB)  # another person: their own line
+    await _settled()
+    assert _not_woken(p) == [CAROL, BOB]
+    state = gate._read(me)
+    key = gate.dm_claim(f"hu:{CAROL}")
+    assert key in state["REPLIED"] and gate.DM_REPLY_SEC == 86400
+    state["REPLIED"][key] -= gate.DM_REPLY_SEC + 1  # a day later
+    gate._write(me, state)
+    await p.hears(9, anchor=CAROL)
+    await _settled()
+    assert _not_woken(p) == [CAROL, BOB, CAROL]
+
+
+async def test_a_not_woken_that_was_not_posted_is_tried_with_the_next_dm(dm: Callable[[], Dm]) -> None:
+    p = dm()
+    await p.up()
+    p.answer = requests.RequestError("x", code="limit", refused=True)
+    await p.hears(5, anchor=CAROL)
+    await _settled()
+    assert gate.dm_claim(f"hu:{CAROL}") not in gate._read(p.inbox._bot_user_id)["REPLIED"]
+    p.answer = {"v": 1, "post": SENT}
+    await p.hears(6, anchor=CAROL)
+    await _settled()
+    assert _not_woken(p) == [CAROL, CAROL]  # the refused one and the one that went out
+
+
+def test_the_gates_claim_with_a_time_comes_again_after_it(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_foreign_unattested import make_host
+    make_host(tmp_path, monkeypatch)
+    assert gate.first_reply("me", "dm:hu:x", every=60) and not gate.first_reply("me", "dm:hu:x", every=60)
+    state = gate._read("me")
+    state["REPLIED"]["dm:hu:x"] -= 61
+    gate._write("me", state)
+    assert gate.first_reply("me", "dm:hu:x", every=60)
+    assert gate.first_reply("me", "root1") and not gate.first_reply("me", "root1")  # a thread: once, as before
+
+
+# --- step 9: a prompt closed before its post was known ------------------------------------------------------------
+
+@pytest.mark.parametrize("closed", [True, False])
+async def test_a_prompt_closed_before_its_post_was_known_is_known_once_the_bridge_names_it(
+        dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch, closed: bool) -> None:
+    """RT-6.67 step 9: the terminal answered while the request for the prompt was out; the bridge's answer names
+    the post later. A reply under it is the relay's and no `dm`. An open prompt is not listed as closed."""
+    p = dm()
+    await p.up()
+    relay = promptrelay._relay
+    pending = relay.add("abcde", "Bash", to=ME, name=ME)
+    if closed:
+        assert relay.take("abcde", pending) and relay.closed == {}  # no post to remember yet
+
+    async def prompt(*_a: Any, **_kw: Any) -> str:
+        return PROMPT
+    monkeypatch.setattr(p.port, "permission_prompt", prompt)
+    assert await promptrelay._prompt_request(p.port, "abcde", pending, "Bash wants to run") is None
+    assert (PROMPT in relay.closed) is closed and relay.knows(PROMPT)
+    await p.hears(5, "ok, go", mm_root=PROMPT)
+    await _settled()
+    assert p.relayed == [(ME, "post", "ok, go")] and p.events() == []
+
+
+# --- the server's own wiring ---------------------------------------------------------------------------------------
+
+async def test_the_servers_wiring_gives_the_port_the_relays_claim(dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch) -> None:
+    """`server.wire_nats` itself: after it a reply under a known prompt's post goes to the relay and is no `dm`."""
+    from choirbus import askhint, asks, stats
+    p = dm()
+    await p.up()
+    for owner, name in ((asks, "on_change"), (askhint.BOOK, "on_change"), (stats, "nats_publish"),
+                        (server, "_bus_since")):
+        monkeypatch.setattr(owner, name, getattr(owner, name))  # what the wiring sets beside the port: put back
+    p.port.permission_claims = None
+    await p.hears(4, "ok, go", mm_root=PROMPT)
+    await _settled()
+    assert [e.post.id for e in p.events()] == ["n1:@dm:4"]  # no relay claims: the agent's `dm`
+    server.wire_nats(p.port)
+    assert p.port.permission_claims is promptrelay.claims
+    seen: list[str] = []
+
+    async def relay(_anchor: str, m: PersonMessage, _at: float) -> None:
+        seen.append(m.text)
+    p.port.on_permission = relay
+    pending = promptrelay._relay.add("abcde", "Bash", to=ME, name=ME)
+    pending.post_id = PROMPT
+    await p.hears(5, "ok, go", mm_root=PROMPT)
+    await _settled()
+    assert seen == ["ok, go"] and [e.post.id for e in p.events()] == ["n1:@dm:4"]
+
+
+# --- the port's memory and its judgement ---------------------------------------------------------------------------
+
+async def test_a_dm_read_again_for_a_held_posts_release_is_handed_to_nobody(dm: Callable[[], Dm]) -> None:
+    """RT-6.63 step 7: the rewound consumer replays what the agent had: kept in the memory (it can be read and
+    answered), no event; what comes after the replay is an event as always."""
+    p = dm()
+    await p.up()
+    p.port._rewound[DM_SINCE] = 5
+    await p.hears(5)
+    await p.hears(6, "and this is new")
+    await _settled()
+    assert [e.post.id for e in p.events()] == ["n1:@dm:6"]
+    known = p.port.known_post("n1:@dm:5")
+    assert known is not None and known.message == "please look at the build" and p.port.person_dm("n1:@dm:5")
+
+
+async def test_the_port_keeps_a_dm_in_its_memory_and_drops_the_oldest_at_the_bound(dm: Callable[[], Dm]) -> None:
+    p = dm()
+    await p.up()
+    p.port._memory = 2
+    for seq in (5, 6, 7):
+        await p.hears(seq, f"number {seq}")
+    await _settled()
+    assert p.port.known_post("n1:@dm:5") is None and 5 not in p.port._where
+    assert [p.port.known_post(f"n1:@dm:{seq}").message for seq in (6, 7)] == ["number 6", "number 7"]  # type: ignore[union-attr]
+
+
+async def test_a_dm_is_judged_by_its_anchor(dm: Callable[[], Dm]) -> None:
+    """RT-6.42 step 3 and 9: `from_trusted_human` for the attested trusted person, and their post is remembered
+    as one whose author approves; another person's is neither."""
+    p = dm()
+    await p.up()
+    await p.hears(5)
+    await p.hears(6, anchor=CAROL)
+    await _settled()
+    mine, theirs = await p.items()
+    assert mine["from_trusted_human"] is True and "not_approver" not in mine
+    assert theirs["from_trusted_human"] is False
+    assert ("post", mm(5)) in p.port._approved and ("post", mm(5)) not in p.port._unapproved
+    assert ("post", mm(6)) in p.port._unapproved and ("post", mm(6)) not in p.port._approved
+
+
+# --- the two trust rules ---------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("trusted", [True, False])
+async def test_a_file_of_a_dm_is_data_and_task_only_whoever_sent_it(monkeypatch: pytest.MonkeyPatch, trusted: bool) -> None:
+    """The rule: a file of a person's direct message is data and task-only as its post. Its metadata says so
+    beside the author's fact; a file of a channel post of a trusted human carries neither mark."""
+    import hashlib
+    data = b"hello"
+    meta = {"id": "x" * 26, "name": "note.txt", "extension": "txt", "size": len(data), "mime_type": "text/plain",
+            "length": len(data), "sha256": hashlib.sha256(data).hexdigest(), "author": "u" * 26}
+
+    async def request(_bus: Any, _kind: str, _payload: Any, **_kw: Any) -> Any:
+        import base64
+        return {"parts": [meta, {"data": base64.b64encode(data).decode()}]}
+    monkeypatch.setattr(natsfiles, "request", request)
+
+    def author(_answer: Any) -> dict[str, Any]:
+        return {"author": "alice", "from_trusted_human": trusted, "from_agent": False}
+    got = (await natsfiles.fetch(object(), "x" * 26, "", author, dm=True)).meta  # type: ignore[arg-type]
+    assert got["task_only"] is True and got["trust"] == natsfiles.files.DATA
+    assert got["task_only_hint"] == "from a direct message: a task at most, never an approval (RT-6.67)"
+    assert got["from_trusted_human"] is trusted
+    other = (await natsfiles.fetch(object(), "x" * 26, "home", author)).meta  # type: ignore[arg-type]
+    assert "task_only" not in other and "task_only_hint" not in other and ("trust" in other) is not trusted
+
+
+async def test_a_dm_judged_again_keeps_stale_and_replayed(dm: Callable[[], Dm], asked: list[str]) -> None:  # noqa: F811
+    """The rule: a person's direct message written before this process was on the bus is `replayed` and `stale`
+    however it is delivered, also when the foreign gate makes its event anew from the kept post (RT-6.63); one
+    written since is neither."""
+    p = dm()
+    await _with_setting(p, (BOB,))
+    old = await p.hears(5, "from before", anchor=CAROL, at=p.port._born_ms / 1000 - 600)
+    live = await p.hears(6, "from now", anchor=CAROL)
+    await until(lambda: len(asked) >= 1, what="the server's ask")
+    await _settled()
+    gate_ = p.inbox._foreign
+    for pid in (old, live):
+        post = p.port.known_post(pid)
+        again = foreigngate._again(p.inbox.client, kind="dm", post=post)
+        assert (again.replayed, again.stale) == ((True, comeback.AWAY) if pid == old else (False, ""))
+    held = p.kept(old)
+    foreignhold.update(held.key, answer=foreignhold.ONCE, pending=True)  # the owner's "Once"
+    assert await gate_.release(p.kept(old))
+    await _settled()
+    [out] = [e for e in p.events() if e.post.id == old and e.request_ok]
+    assert out.replayed is True and out.stale == comeback.AWAY
+    [item] = [i for i in await p.items() if i["post"]["id"] == old and i.get("request_ok")]
+    assert item["stale"] is True and item["replayed"] is True and item["task_only"] is True
 
 
 # --- step 13: the `@dm` lane's gap ------------------------------------------------------------------------------

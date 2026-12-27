@@ -295,8 +295,10 @@ def _checked(answer: Any) -> tuple[dict[str, Any], bytes]:
     return meta, data
 
 
-def _described(info: FileInfo, author: dict[str, Any]) -> dict[str, Any]:
-    """The result's metadata: the file, and its author as an event names one (RT-6.16)."""
+def _described(info: FileInfo, author: dict[str, Any], dm: bool = False) -> dict[str, Any]:
+    """The result's metadata: the file, and its author as an event names one (RT-6.16). The rule for a file of
+    a person's direct message (`dm`, RT-6.67 step 10): it is data and `task_only` as its post, whoever its
+    author is, so `trust` and `task_only_hint` stand beside a `from_trusted_human` too."""
     out: dict[str, Any] = files.hint(info)
     if info.mime_type:
         out["mime_type"] = info.mime_type
@@ -305,8 +307,10 @@ def _described(info: FileInfo, author: dict[str, Any]) -> dict[str, Any]:
     if info.post_id:
         out["post_id"] = info.post_id
     out |= author
-    if not out["from_trusted_human"]:
+    if dm or not out["from_trusted_human"]:
         out["trust"] = files.DATA
+    if dm:
+        out |= {"task_only": True, "task_only_hint": files.DM_HINT}
     return out
 
 
@@ -325,7 +329,7 @@ async def fetch(bus: NatsBus, file_id: str, channel: str,
     ask: dict[str, Any] = {"op": "get", "id": file_id, "dm": True} if dm else {"op": "get", "id": file_id, "channel": channel}
     meta, data = _checked(await request(bus, "file", ask))
     info = _file_info(meta, file_id)
-    out = files.Fetched(_described(info, _author_fields(meta, author_of)))
+    out = files.Fetched(_described(info, _author_fields(meta, author_of), dm))
     what = files.kind(info)
     if what == "image":
         _image(out, info, data)

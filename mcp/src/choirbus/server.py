@@ -4515,6 +4515,25 @@ async def goal(action: str = "read", home: str = "", goals: list[dict[str, Any]]
     return _out("goal", {"home": name, "stored": bool(out.get("stored"))})
 
 
+async def _dm_thread(client: ChatPort, post_id: str, raw: bool) -> str:
+    """get_thread for a direct message's id. A person's direct message this process handed on (RT-6.67 step 10)
+    is read from the port's memory in full, as a thread of that one post, marked `task_only`: a pushed tag ends
+    at slim.BODY_MAX and names this tool for the rest. One it no longer holds cannot be read again, and an
+    agent's direct message has no thread (RT-6.36 step 7): refused, nothing read."""
+    port = compose.nats_port_of(client)
+    post = port.known_post(post_id) if port is not None and port.person_dm(post_id) else None
+    if post is None or not persondm.task_only(post):
+        return _refused("get_thread", _DM_NO_THREAD + "; a person's direct message from before this server's "
+                        "start cannot be read again: they can write again; nothing read")
+    uid = await _my_id(client)  # RT-6.63 step 5: a stranger's held direct message shows only who sent it
+    held = await foreignview.hidden_to_read(client, [post], uid, whole=True)
+    mark = {persondm.TASK_ONLY: True} | ({"cut": True} if post.raw.get("cut") else {})
+    if raw:
+        return _out("get_thread", {"root_id": post_id, "posts": foreignview.shown_raw([post.json()], held)} | mark)
+    shown = await slim.posts(client, foreignview.blanked([post], held), judge=_card_judge(client))
+    return _out("get_thread", {"root_id": post_id, "posts": shown} | mark)
+
+
 @tool()
 async def get_thread(post_id: str, raw: bool = False) -> str:
     """post_id's thread, root + replies, oldest first.
@@ -4522,11 +4541,11 @@ async def get_thread(post_id: str, raw: bool = False) -> str:
     Slim posts {id, root_id, channel, author, at, message, files, reactions}; an
     ask adds `ask_card`; shown_as: its bot. raw: all.
     """
+    client = _get_client()
     if dm_seq(post_id):
-        return _refused("get_thread", _DM_NO_THREAD + ", nothing read")
+        return await _dm_thread(client, post_id, raw)
     if bad := _bad_id(post=post_id or "-"):
         return _refused("get_thread", bad)
-    client = _get_client()
     # #1629: the bridge's history for a bus id the memory lacks, for this tool only (RT-6.42 step 11)
     read = getattr(client, "shown_thread", None) or client.thread
     data = await read(post_id)
@@ -5296,6 +5315,8 @@ def _task_only(e: Any, item: dict[str, Any]) -> None:
     if e.kind in OWN_EVENTS or not persondm.task_only(e.post):
         return
     item[persondm.TASK_ONLY] = True
+    if e.post.raw.get("cut"):
+        item["cut"] = True  # the bridge shortened the body at its bound: the person wrote more than is here
     for key in _NEVER_IN_A_DM:
         item.pop(key, None)
 

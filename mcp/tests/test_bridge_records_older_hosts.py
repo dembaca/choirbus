@@ -286,7 +286,9 @@ PROVEN = {
         # on), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # RT-6.67 (#1756): the request kind `persondm` and the presence's `person_dm`, which this walk reaches; no
         # reader of a bridge record changed: the tags pass again
-        "2b4afe78d52dfd9d5f4b1185703c11f5bd3544e7ad2d409efff97b5b0039e218",
+        # RT-6.67 step 11 (#1756): `request` takes a caller's `request_id` for a repeat (`_ID_FORM`), which this
+        # walk reaches; `_decode_answer` and every other reader of a bridge record are unchanged: the tags pass again
+        "f7149e67465b32349e543031f6139ac251afd95591de1c261be4560cecde5d09",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

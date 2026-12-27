@@ -9,9 +9,11 @@ of the post says it too: a task at most, never an approval, whoever wrote it.
 
 The agent answers with `reply_in_thread` on that post: a request to the bridge on `<req>.persondm.<agent>`
 (`payload`), only while the bridge's signal names `PIECE`, never while that sender's direct message is held back
-(RT-6.63, `held`) and never later than `REPLY_SEC` after the person's last carried one. What this process carried
-is kept here in memory only (`Lane`): after a restart a post from before it takes no reply, and the refusal says
-to use `ask_human`.
+(RT-6.63, `held`) and never later than `REPLY_SEC` after the person's last carried one. A request the bridge
+answers with `retry`, or not at all, goes again under the same request id (`RETRY_MORE`, `RETRY_SEC`). What this
+process carried is kept here in memory only (`Lane`): after a restart a post from before it takes no reply and
+cannot be read again, and the refusal says that the person can write again. The relay's line that no prompt is
+open goes into the DM the same way, once per person in `NO_PROMPT_SEC` (`Lane.tell`).
 """
 
 from __future__ import annotations
@@ -33,6 +35,10 @@ MARK_SEC = 14 * 86400  # the BUS stream's history: an older `@dm` mark names a s
 TASK_ONLY = "task_only"  # the key in a post's raw form, and on the event's item
 CARRIED_MAX = 256  # the direct messages, and the people, this process remembers for a reply
 FILES_MAX = 1024
+NO_PROMPT_SEC = 600  # the relay's "no open permission prompt" line goes into a person's DM this often at most
+WHOLE_SENTENCE = "To tell the agent something, write it as a whole sentence."  # what that line adds (step 9)
+RETRY_MORE = 2  # so often the host sends a reply again, under the same request id, after the bridge's `retry`
+RETRY_SEC = 2.0  # or its silence, this far apart (RT-6.67 step 11): three sends of one id at most
 
 MARK_NOTE = ("your read mark for direct messages is older than the bus's 14 days of history: a direct message "
              "sent to you before then while this session was off may be lost, and nothing says which (RT-6.67 "
@@ -51,14 +57,15 @@ class Carried:
 
 
 class Lane:
-    """What this process carried, bounded: the posts by their stream sequence, each person's last one, and the
-    files those posts named."""
+    """What this process carried, bounded: the posts by their stream sequence, each person's last one, the
+    files those posts named, and when each person last got the relay's line that no prompt is open."""
 
     def __init__(self, most: int = CARRIED_MAX) -> None:
         self._most = most
         self._posts: OrderedDict[int, Carried] = OrderedDict()
         self._last: OrderedDict[str, int] = OrderedDict()
         self._files: OrderedDict[str, None] = OrderedDict()
+        self._told: OrderedDict[str, int] = OrderedDict()
 
     def carried(self, seq: int, dm: Carried, files: tuple[str, ...] = ()) -> None:
         self._posts[seq] = dm
@@ -77,6 +84,17 @@ class Lane:
 
     def has_file(self, file_id: str) -> bool:
         return file_id in self._files
+
+    def tell(self, anchor: str, now_ms: int) -> bool:
+        """Claims the relay's "no open permission prompt" line for this person (RT-6.67 step 9): False when
+        they got one within NO_PROMPT_SEC, since each counts against the bridge's replies a minute."""
+        last = self._told.get(anchor)
+        if last is not None and 0 <= now_ms - last < NO_PROMPT_SEC * 1000:
+            return False
+        self._told.pop(anchor, None)
+        self._told[anchor] = now_ms
+        _bound(self._told, self._most)
+        return True
 
 
 def _bound(kept: OrderedDict[Any, Any], most: int) -> None:
