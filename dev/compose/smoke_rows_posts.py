@@ -16,6 +16,15 @@ from smoke_common import (
 )
 
 
+def _says(post: dict, token: str) -> bool:
+    """`token` is in the copy's message or, on an agent's answer to a person, in its answer
+    card's text or fallback (RT-6.36 step 10): a reply in a person's thread may be one."""
+    cards = (post.get("props") or {}).get("attachments") or []
+    texts = [str(post.get("message", ""))]
+    texts += [str(c.get(k, "")) for c in cards if isinstance(c, dict) for k in ("text", "fallback")]
+    return any(token in t for t in texts)
+
+
 def small_pdf(text: str) -> bytes:
     """One page that shows this text."""
     content = f"BT /F1 12 Tf 50 700 Td ({text}) Tj ET".encode()
@@ -211,7 +220,7 @@ async def row8() -> None:
             refused = not isinstance(sent, dict) or "_error" in sent
             copy = None
             for _ in range(10 if refused else 30):
-                copy = next((x for x in mm_posts(ch, since) if token in x.get("message", "")), None)
+                copy = next((x for x in mm_posts(ch, since) if _says(x, token)), None)
                 if copy:
                     break
                 await asyncio.sleep(1)
@@ -219,7 +228,7 @@ async def row8() -> None:
                 # #470: a root the session never saw and no read can place is refused, naming
                 # channel_id (the local stack's history read fails: no account records)
                 check(row, "channel_id" in str(sent), f"~{ch}: an unplaced root is refused naming channel_id", sent)
-                stray = next((x for x in mm_posts(HOME_CH, since) if token in x.get("message", "")), None)
+                stray = next((x for x in mm_posts(HOME_CH, since) if _says(x, token)), None)
                 check(row, copy is None and stray is None, f"~{ch}: and nothing is posted anywhere", stray)
                 continue
             check(row, copy is not None and copy.get("root_id") == root["id"],
@@ -233,7 +242,7 @@ async def row8() -> None:
             await a.call("reply_in_thread", root_id=seen["id"], message=f"row 8 reply by listed id {token}")
             copy = None
             for _ in range(30):
-                copy = next((x for x in mm_posts(ch, since) if token in x.get("message", "")), None)
+                copy = next((x for x in mm_posts(ch, since) if _says(x, token)), None)
                 if copy:
                     break
                 await asyncio.sleep(1)
@@ -255,7 +264,7 @@ async def row8() -> None:
             say(f"   (reply_in_thread: {str(sent)[:200]})")
             copy = None
             for _ in range(30):
-                copy = next((x for x in mm_posts(ch, since) if token in x.get("message", "")), None)
+                copy = next((x for x in mm_posts(ch, since) if _says(x, token)), None)
                 if copy:
                     break
                 await asyncio.sleep(1)

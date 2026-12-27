@@ -1004,8 +1004,7 @@ async def test_server_time_comes_from_any_delivery() -> None:
 async def test_send_checks_the_channel_locally() -> None:
     bus, _ = _unit_bus(guests=("g1",))
     bus._connected = True  # a send must fail before touching the connection
-    for coro in (bus.post("other", "x"), bus.react("other", 1, "x"), bus.unreact("other", 1, "x"),
-                 bus.claim("other")):
+    for coro in (bus.post("other", "x"), bus.react("other", 1, "x"), bus.claim("other")):
         with pytest.raises(natsbus.NatsBusError, match="asked for"):
             await coro
 
@@ -1080,6 +1079,20 @@ async def test_a_held_back_flush_reconnect_is_armed_for_the_gate_s_end(
     assert bus._connected is False and not bus._wake.is_set()
     await asyncio.sleep(0.12)
     assert bus._wake.is_set(), "no deferred reconnect: the home would stay down"
+
+
+async def test_a_connection_given_up_during_a_leave_is_kept_a_moment_for_the_bye(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.59 step 2 (#1723): the supervisor would close it before the leave's stop says bye. When the stop does not
+    come, the reconnect does, after LEAVE_KEEP_SEC."""
+    monkeypatch.setattr(natsbus, "LEAVE_KEEP_SEC", 0.05)
+    bus, _ = _unit_bus()
+    nc: Any = object()
+    bus._nc, bus._connected, bus.left_source = nc, True, lambda: True
+    bus._give_up(nc)
+    assert bus._connected is False and not bus._wake.is_set()
+    await asyncio.sleep(0.12)
+    assert bus._wake.is_set()
 
 
 async def test_a_new_connection_takes_the_armed_flush_reconnect_back(
@@ -1396,6 +1409,15 @@ async def until(pred: Callable[[], bool], timeout: float = 5.0, what: str = "") 
         await asyncio.sleep(0.02)
 
 
+async def older_unreaction(rig: Rig, sender: str, channel: str, ref: int, emoji: str) -> None:
+    """An agent's unreaction as a host before 0.133.0 sent it (`NatsBus.unreact`, gone since: no
+    host sends one any more, a session still reads one): format v1 on the sender's own subject
+    `<bus>.ch.<channel>.<sender>`, published here on the rig's admin connection."""
+    body = {"v": 1, "kind": "unreaction", "text": "", "root": None, "ref": ref, "emoji": emoji, "props": {}}
+    await rig.admin.publish(f"bus.ch.{channel}.{sender}", json.dumps(body, separators=(",", ":")).encode())
+    await rig.admin.flush()
+
+
 async def test_a_ws_redirect_is_refused_and_named_in_the_log(
         caplog: pytest.LogCaptureFixture) -> None:
     """aiohttp follows a 3xx of the WebSocket upgrade, and the CONNECT (with the access token)
@@ -1486,9 +1508,10 @@ async def test_post_reply_reaction_dm(rig: Rig) -> None:
     await until(lambda: len(a_ev) == 3)
     assert (a_ev[2].sender, a_ev[2].message.kind, a_ev[2].message.ref, a_ev[2].message.emoji) == (
         bob.name, "reaction", first.stream_seq, "thumbsup")
-    await bob.unreact("home", first.stream_seq, "thumbsup")
+    await older_unreaction(rig, bob.name, "home", first.stream_seq, "thumbsup")  # an older host's
     await until(lambda: len(a_ev) == 4)
-    assert a_ev[3].message.kind == "unreaction"
+    assert (a_ev[3].sender, a_ev[3].message.kind, a_ev[3].message.ref, a_ev[3].message.emoji) == (
+        bob.name, "unreaction", first.stream_seq, "thumbsup")
     await alice.dm(bob.name, "psst")
     await until(lambda: any(e.where == "@dm" for e in b_ev))
     dm = next(e for e in b_ev if e.where == "@dm")

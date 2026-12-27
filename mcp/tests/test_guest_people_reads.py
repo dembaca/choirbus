@@ -3,7 +3,7 @@ posts in a guest channel and the lobby over NATS exactly as in its home - from t
 history (plan B piece 5) - and a reply whose NATS root is not in its memory (a guest's consumer
 starts at new posts) stays in that root's thread.
 
-Unit tests on the bot-less world of test_planb_piece14c2b.py (every plan B piece on, every
+Unit tests on the bot-less world of test_hook_api_without_bot.py (every plan B piece on, every
 Mattermost call of the adapter failing the test), with the bridge's history request answered
 in place of the bridge."""
 
@@ -16,9 +16,9 @@ from typing import Any
 import pytest
 from test_crown_nats import HOME, NAME_ME
 from test_nats_port import arrive
-from test_planb_piece14c2b import HOME_ID, BotLess
+from botless_rig import HOME_ID, BotLess
 
-import test_planb_piece14c2b as p14c2b
+import botless_rig as p14c2b
 from choirbus import nats_port
 from choirbus.natsbus import Message
 

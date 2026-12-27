@@ -118,7 +118,10 @@ type Bridge struct {
 	FileCopies bool
 	// ThreadByBusID is set while the history read resolves a thread's bus id
 	// to its copy (#1629): the signal names piece 13 then.
-	ThreadByBusID                                  bool
+	ThreadByBusID bool
+	// PersonDMReplies is set while the bridge reads a person's DM to an agent and
+	// posts the agent's reply (RT-6.67 step 11): the signal names piece 15 then.
+	PersonDMReplies                                bool
 	Reach, Margin, SignalEvery, SignalValid, Retry time.Duration
 
 	me     string
@@ -411,7 +414,10 @@ func (b *Bridge) signal(ctx context.Context, h *home) {
 // (ADR-014 phase 5, a switch per channel, RT-6.39 step 5): in the signal it
 // names only the bus-id thread read. Hosts from 0.105.0 to 0.132.0 read 6, 7, 8,
 // 10 and 14 alone and take any number up to 13 (to 15 from 0.108.0), so they
-// pass 13 over (mcp/tests/test_bridge_records_older_hosts.py).
+// pass 13 over (mcp/tests/test_bridge_records_older_hosts.py). 15 (the agent's
+// reply to a person's DM, RT-6.67 step 11) only while PersonDMReplies says the
+// reply piece is wired; hosts from 0.108.0 take it and read it from 0.133.0, and
+// 15 in the signal no longer names the file-id switch (carriesFileIDs).
 func (b *Bridge) pieces() []int {
 	on := []int{6, 7} // asks; replies and reactions to a person's post
 	if b.FileCopies {
@@ -422,6 +428,9 @@ func (b *Bridge) pieces() []int {
 	}
 	if b.PermissionDMs {
 		on = append(on, 10, 14) // a permission prompt's DM; its text for the console
+	}
+	if b.PersonDMReplies {
+		on = append(on, 15) // the agent's reply to a person's DM
 	}
 	slices.Sort(on) // in order: 13 sits between 10 and 14
 	return on

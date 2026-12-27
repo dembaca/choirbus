@@ -1,6 +1,5 @@
 """The owner's answer to the server's ask for a held foreign request (RT-6.63 step 7): who may answer, and the
 answer set once under the store's lock, then acted on by the gate (foreigngate.Gate: release, the next ask)."""
-
 from __future__ import annotations
 
 import logging
@@ -9,10 +8,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, asks, foreignhold
+from . import a2a, asks, foreignarrival, foreignentry, foreignhold, foreignopenask
 from . import foreignrequests as fr
 from .foreignask import owner, requester
-from .foreignhold import Held
+from .foreignentry import Held
 from .foreignmark import Mark, anchor
 from .foreignpost import off_loop, once_note
 from .foreignrecord import Setting
@@ -59,7 +58,7 @@ def unanswerable(held: Held | None) -> str:
     if held is None:
         return "no entry names it"
     if held.answer:
-        return foreignhold.ANSWERED
+        return foreignopenask.ANSWERED
     if held.gone:
         return "its post is gone"
     return "it lapsed" if held.lapsed(time.time()) else ""
@@ -104,7 +103,7 @@ async def _attempt(g: Any, post: str) -> None:
         log.info("foreign requests: the answer to %s waited past its ask: nothing counts", a.held.ask)
         return
     try:
-        claimed = await off_loop(foreignhold.answer_once, a.held.key, a.held.ask, a.got, no=_no(a),
+        claimed = await off_loop(foreignopenask.answer_once, a.held.key, a.held.ask, a.got, no=_no(a),
                                  still=lambda: g.answers.get(post) is a)  # decided under the lock
     except foreignhold.Busy:
         log.info("foreign requests: the answer to %s waits for the store's lock", a.held.ask)
@@ -116,12 +115,12 @@ async def _attempt(g: Any, post: str) -> None:
     if claimed is not None:
         await _acted(g, a, claimed)
     else:
-        _discarded(a.held.ask, foreignhold.uncounted(a.held.key, a.held.ask) if newest else NEWER)
+        _discarded(a.held.ask, foreignopenask.uncounted(a.held.key, a.held.ask) if newest else NEWER)
 
 
 def _no(a: Answer) -> tuple[str, str, int] | None:
-    """A "No": the person, home and the record's number it is kept under (foreignhold.answer_once)."""
-    if a.got != foreignhold.NO:
+    """A "No": the person, home and the record's number it is kept under (foreignopenask.answer_once)."""
+    if a.got != foreignentry.NO:
         return None
     return a.held.anchor, a.held.home, max(a.held.iat, a.in_force.iat, 1)
 
@@ -129,9 +128,10 @@ def _no(a: Answer) -> tuple[str, str, int] | None:
 async def _acted(g: Any, a: Answer, claimed: Held) -> None:
     held = a.held
     asks.resolve(held.agent, held.ask)
+    g.let_go(held.post)  # RT-6.65: answered: a released post is the store's to hand over now
     if a.as_once:
         await once_note(g.client, held)  # the record is the console's to write, never the host's
-    if a.got in foreignhold.RELEASED:
+    if a.got in foreignentry.RELEASED:
         await g.release(claimed)
     await g.ask_waiting()  # a slot is free
     await _close(g.client, held.ask)  # last: a slow ✅ holds up no next ask
@@ -151,16 +151,14 @@ async def answer(g: Any, r: Reaction) -> bool:
     the attested owner's keycap answers it (Yes, and here, Once, No, by position), in the chat or the console; on
     the server's ask only while it is the owner's newest (foreigngate.Gate.newest), also after the wait for the
     setting in force."""
-    from . import foreigngate as fg  # late: it imports this module
-
-    held = foreignhold.entry_of_ask(g.me, r.ask)
+    held = foreignopenask.entry_of_ask(g.me, r.ask)
     if not await counts(g.client, r.user, r.emoji):
         return held is not None
     why = unanswerable(held)
     if held is None or why:
         _discarded(r.ask, why)
         return held is not None
-    a = _answer_of(held, r.emoji, await fg.current())
+    a = _answer_of(held, r.emoji, await foreignarrival.current())
     if a is not None and g.newest(r):
         await apply(g, a)
     else:
@@ -172,4 +170,4 @@ def _answer_of(held: Held, emoji: str, in_force: Setting) -> Answer | None:
     index = (asks.choice_of(emoji) or 0) - 1
     got = fr.answered(index, Mark(held.source, requester(held), held.home, held.post, held.iat), in_force,
                       held.anchor)
-    return Answer(held, got, in_force, as_once=index == 0 and got == foreignhold.ONCE) if got else None
+    return Answer(held, got, in_force, as_once=index == 0 and got == foreignentry.ONCE) if got else None

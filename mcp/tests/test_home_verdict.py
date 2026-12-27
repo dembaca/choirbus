@@ -10,7 +10,7 @@ import pytest
 from fakes import WORK
 from test_homestate import HOME as CLOSED
 from test_natsbus import FakeMsg, _presence_reply, _unit_bus
-from test_planb_piece12 import GUEST_ID, LOBBY_ID
+from bridge_rig import GUEST_ID, LOBBY_ID
 
 from choirbus import hookapi, nats_port, natsbus
 from choirbus.nats_port import NatsPort, NatsPortError, _RecordLate
@@ -77,7 +77,7 @@ async def test_a_home_granted_without_a_chat_id_is_not_there_yet_and_one_in_use_
 async def test_a_later_credential_changes_the_verdict_and_nothing_is_sent_to_a_missing_home() -> None:
     bus, told = _bus()
     await bus._on_presence(_directory(bus, 1, {"guest": GUEST_ID}))
-    for send in (bus.post("home", "x"), bus.react("home", 1, "+1"), bus.unreact("home", 1, "+1"), bus.claim("home")):
+    for send in (bus.post("home", "x"), bus.react("home", 1, "+1"), bus.claim("home")):
         with pytest.raises(NatsBusError, match=WHY):
             await send
     bus._goal["home"] = object()

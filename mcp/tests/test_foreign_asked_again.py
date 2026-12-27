@@ -14,7 +14,7 @@ from test_foreigngate_release import quick  # noqa: F401
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 from test_foreignslot import FIRST, SECOND, Case, _in_another_process, _until, case, fast  # noqa: F401
 
-from choirbus import a2a, asks, foreigngate, foreignhold, tasks
+from choirbus import a2a, asks, foreignentry, foreignhold, foreignopenask, foreignsweep, tasks
 from choirbus.foreignslot import Sent, Slots
 from choirbus.model import Post
 
@@ -29,7 +29,7 @@ def _notes(case: Case) -> list[tuple[str, str]]:
 def _earlier(case: Case) -> None:
     """The post held, its ask FIRST sent by an earlier process and open."""
     case.waiting()
-    foreignhold.update(case.key, ask=FIRST, by="earlier", wants_ask=False, **foreignhold.as_read(case.old))
+    foreignhold.update(case.key, ask=FIRST, by="earlier", wants_ask=False, **foreignentry.as_read(case.old))
     case.sent(FIRST)
     case.asked.append(None)  # the first ask took the first id
     case.write.set()
@@ -82,8 +82,8 @@ def test_an_edited_post_says_so_in_the_first_asks_thread(case: Case) -> None:
 def test_an_ask_whose_slot_is_gone_says_so_where_a_newer_one_is_out(case: Case) -> None:
     """The slot went to another process and back; the newer ask is out before the first one's write ends."""
     def takes_over() -> None:
-        assert foreignhold.clear_ask(case.key, foreignhold.RESERVED, wants_ask=True)
-        foreignhold.unreserve(case.key, case.reserve(case.new))
+        assert foreignopenask.clear_ask(case.key, foreignentry.RESERVED, wants_ask=True)
+        foreignopenask.unreserve(case.key, case.reserve(case.new))
 
     async def run() -> None:
         await case.first_out()
@@ -103,7 +103,7 @@ def test_an_ask_whose_slot_is_gone_says_so_where_a_newer_one_is_out(case: Case) 
 @pytest.mark.parametrize("why", ["no slot is free", "the ask does not go out"])
 def test_the_note_waits_for_the_new_ask(case: Case, why: str) -> None:
     _earlier(case)
-    case.monkeypatch.setattr(foreigngate, "RETRY_SEC", 60.0)  # no timer: each try is made here
+    case.monkeypatch.setattr(foreignsweep, "RETRY_SEC", 60.0)  # no timer: each try is made here
 
     async def down(*_a: Any) -> str:
         raise RuntimeError("no connection")
@@ -111,9 +111,9 @@ def test_the_note_waits_for_the_new_ask(case: Case, why: str) -> None:
     async def run() -> None:
         with case.monkeypatch.context() as m:
             if why == "no slot is free":
-                m.setattr(foreignhold, "ASKS_MAX", 0)
+                m.setattr(foreignopenask, "ASKS_MAX", 0)
             else:
-                m.setattr(foreigngate, "post_ask", down)
+                m.setattr(foreignsweep, "post_ask", down)
             await case.g.connected()
             await _soon(case)
             assert case.client.marked == [(FIRST, "white_check_mark")] and case.held().waits_for_slot
@@ -130,7 +130,7 @@ def test_no_note_names_an_ask_whose_slot_is_gone(case: Case, still_open: bool) -
     _earlier(case)
     if still_open:
         case.sent(SECOND)
-    case.monkeypatch.setattr(foreignhold, "asked", lambda *_a: False)
+    case.monkeypatch.setattr(foreignopenask, "asked", lambda *_a: False)
 
     async def run() -> None:
         await case.g.connected()
@@ -164,7 +164,7 @@ def test_an_ask_answered_or_lapsed_gets_no_note(case: Case, ends: str) -> None:
         if ends == "answered":
             await case.once(FIRST)
         else:
-            foreignhold.update(case.key, at=int(time.time()) - foreignhold.HELD_SEC - 5)
+            foreignhold.update(case.key, at=int(time.time()) - foreignentry.HELD_SEC - 5)
         await case.g.connected()
         await _soon(case)
     asyncio.run(run())

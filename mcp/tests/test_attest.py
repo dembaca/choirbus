@@ -1,6 +1,6 @@
 """RT-6.24 owner attestation: the registrar's signed claim, verified against
-pinned keys, checked for the own session, published on the bot's account and
-used for other agents' owners (ADR-003).
+pinned keys and used for other agents' owners (ADR-003); no session holds one of
+its own (ADR-032), so the HELLO card carries none.
 
 Tokens are never printed: the tests compare hashes, lengths and booleans.
 """
@@ -17,8 +17,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fakes import BOT, FakeChat
 
-from choirbus import a2a, attest, owners, server
-from choirbus.mmjson import post_of
+from choirbus import attest, owners, server
 
 # The interop vector shared with the registrar: a public test seed, no credential.
 SEED = bytes(range(32))
@@ -247,84 +246,7 @@ def test_a_payload_that_is_no_object_or_has_duplicate_keys():
     assert _verify(_sign(b'{"alg":"EdDSA","alg":"EdDSA"}', VECTOR_PAYLOAD, k)) == (None, "malformed")
 
 
-# --- the own session (steps 1-3) --------------------------------------------------
-
-ENV = {"CB_RESPONSIBLE_HUMAN": "alice", "CB_TRUSTED_HUMANS": "alice,bob"}
-
-
-def _own(tok, environ=None, keys=None, **kw):
-    keys = attest.pinned(_x(_key())) if keys is None else keys
-    return attest.check_own(tok, bot_id=VBOT, username=VNAME, keys=keys,
-                            environ=ENV if environ is None else environ, now=NOW, **kw)
-
-
-def test_own_status_words():
-    assert _own("").label == "none"
-    valid = _own(token())
-    assert valid.label == "valid" and valid.warnings == () and valid.publish
-    assert _own(token(), keys={}).label == "unverified (no pinned key)"
-    assert _own(token(), keys={}).publish
-    assert not _own(token(bot_id="z" * 26), keys={}).publish  # not this bot's: kept off its account
-    bad = _own(token(exp=IAT + 1))
-    assert bad.label == "invalid (expired)" and not bad.publish
-    assert "invalid (expired)" in bad.warnings[0]
-
-
-def test_own_with_a_broken_setting_is_invalid_not_unverified(monkeypatch):
-    """RT-6.24 step 2: keys set but none valid verify nothing: `invalid`, not published."""
-    monkeypatch.setenv(attest.KEYS_ENV, "not-a-key")
-    own = attest.check_own(token(), bot_id=VBOT, username=VNAME, environ=ENV, now=NOW)
-    assert own.label == "invalid (no pinned key)" and not own.publish
-
-
-def test_own_mismatch_warns_and_the_env_stays():
-    """Step 2: responsible, trusted and kind against the configuration; only
-    warnings, nothing changes the session's own settings."""
-    env = {"CB_RESPONSIBLE_HUMAN": "carol", "CB_TRUSTED_HUMANS": "carol,alice,dave",
-           "CB_AGENT_KIND": "autonomous"}
-    w = " | ".join(_own(token(), environ=env).warnings)
-    assert "names @alice as responsible, this session @carol" in w
-    assert "trusts @bob, whom this session does not trust" in w
-    assert "lacks 2 of 3 trusted names (carol, dave)" in w
-    assert "says kind session, this session autonomous" in w
-    cut = " | ".join(_own(token(trusted=["alice"], trusted_cut=1)).warnings)
-    assert "(+1 cut): other owners' agents treat @agent-test-abc123 as foreign" in cut
-    secret = " | ".join(_own(token(via="secret")).warnings)
-    assert "registered with the shared secret (attestation via secret)" in secret
-    assert "only where Mattermost's native owner agrees" in secret
-    placeholder = {"CB_TRUSTED_HUMANS": "${MM_TRUSTED_HUMANS}", "CB_RESPONSIBLE_HUMAN": "alice"}
-    assert attest.own_config(placeholder) == ("alice", [], "session")
-
-
 SELF = "u" * 26  # FakeChat's bot
-
-
-def _mine(**over) -> str:
-    return token(**({"bot_id": SELF, "username": "agent-me"} | over))
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-# --- registration, session file, host process (step 1) ----------------------------
-
-
-
-
-
 
 
 # --- bus_info and the HELLO card (steps 2, 4) --------------------------------------
@@ -333,21 +255,22 @@ class _Chat(FakeChat):
     trusted_source = "CB_TRUSTED_HUMANS"
 
 
-async def test_the_hello_card_carries_it_and_the_text_stays(monkeypatch):
+async def test_the_hello_card_carries_no_attestation_whatever_the_environment_holds(monkeypatch):
+    """RT-6.24 step 3: no session holds an attestation of its own (ADR-032), so the card carries
+    none, also where an old MM_BOT_ATTESTATION is left set: no code reads it since 0.133.0."""
     chat = FakeChat(trusted={"a" * 26: "alice"}, post_id="p1")
     monkeypatch.setattr(server, "_get_client", lambda: chat)
     monkeypatch.setattr(server.lease, "crown_held", lambda uid: False)
     await server.announce(project="bus", task="t", model="m")
     plain = chat.posted[0]
     assert "attestation" not in plain["props"]["agent_card"]
-    tok = _mine()
-    monkeypatch.setenv(attest.ENV, tok)
+    monkeypatch.setattr(attest.time, "time", lambda: NOW)
+    monkeypatch.setenv(attest.KEYS_ENV, _x(_key()))
+    monkeypatch.setenv("MM_BOT_ATTESTATION", token(bot_id=SELF, username="agent-me"))
     await server.announce(project="bus", task="t", model="m")
-    signed = chat.posted[1]
-    carried = _digest(signed["props"]["agent_card"]["attestation"])
-    assert carried == _digest(tok)
-    assert signed["message"] == plain["message"]
-    assert "attestation" not in (a2a.card_of(post_of({"message": signed["message"]}), "agent-me") or {})
+    again = chat.posted[1]
+    assert "attestation" not in again["props"]["agent_card"]
+    assert again["message"] == plain["message"]
 
 
 # --- other agents' owners (step 5, ADR-003) ------------------------------------------

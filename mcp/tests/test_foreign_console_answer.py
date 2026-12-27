@@ -14,7 +14,7 @@ from fakes import WORK
 from test_console_answer import ASK_ID, CARD, SEQ, World, _body
 from test_nats_port import ALICE, ME
 from test_natsbus import Rig, _api, _consumer_specs, until
-from test_planb_piece1 import _record
+from record_rig import _record
 
 from choirbus import a2a, asks, foreign_answers, server, slim, stats, tasks
 from choirbus.events import ReactionEvent

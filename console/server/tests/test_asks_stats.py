@@ -324,7 +324,7 @@ def test_a_consumer_made_anew_forgets_the_held_asks() -> None:
     assert sorted(r["id"] for r in f.asks()) == [mm(1), mm(3)]
     # the new consumer starts its count again at 1 and replays only "ops"
     anew = f"$JS.ACK.PRESENCE.console.1.10.1.{int((NOW + 1) * 1e9)}.0"
-    f.on_delivery(f"presence.ask.ops.{B}", rec_b, anew, "PRESENCE", "console")
+    f.on_delivery(f"presence.ask.ops.{B}", rec_b, anew, "PRESENCE", "console", anew=True)
     assert [r["id"] for r in f.asks()] == [mm(3)]
 
 

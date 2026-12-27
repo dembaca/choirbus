@@ -551,3 +551,10 @@ func TestRT647DMIsAScaffoldKind(t *testing.T) {
 		t.Fatal("kindOK")
 	}
 }
+
+// RT-6.67 step 11: "persondm" is a scaffold kind, the agent's reply to a person's DM.
+func TestRT667PersonDMIsAScaffoldKind(t *testing.T) {
+	if !kindOK("persondm") || kindOK("persondms") {
+		t.Fatal("kindOK")
+	}
+}

@@ -229,13 +229,17 @@ class Agent:
         await self.connect()
         return self
 
+    def server_path(self) -> Path:
+        """This checkout's server; row 26's older host names another."""
+        return SERVER
+
     async def connect(self) -> None:
         """Start the server and open the MCP session with it."""
         if self.command:
             params = StdioServerParameters(command=self.command[0], args=self.command[1:], env=dict(os.environ),
                                            cwd=str(HERE))
         else:
-            params = StdioServerParameters(command=str(SERVER), args=[],
+            params = StdioServerParameters(command=str(self.server_path()), args=[],
                                            env=agent_env(self.home, **self.env_extra), cwd=str(self.work))
         read, write = await self._stack.enter_async_context(stdio_client(params, errlog=self._log))
         self.session = await self._stack.enter_async_context(self.client(read, write))
@@ -479,9 +483,14 @@ async def _heard_until(a: Agent, seen: list[dict], pred: Callable[[dict], bool],
     return hit
 
 
+# in each note of `lease.nats_notes` that goes once the bridge is heard (mcp/tests/test_smoke_heard.py)
+BRIDGE_SILENT = "no fresh signal of the bridge"
+
+
 async def _heard(row: str, name: str, kind: type[Agent] = Agent, **env: str) -> Agent | None:
-    """A logged-in session on the bus, its warning gone once the bridge is heard; None, and the
-    session ended, when it does not get on the bus."""
+    """A logged-in session on the bus that hears the bridge, or a line in the log that it does not after 40 s: only
+    that part of bus_info's warning is waited for, others stay as long as their cause. None, and the session ended,
+    when it does not get on the bus."""
     a = await logged_in(name, row, kind, **env)
     if a is None:
         return None
@@ -490,10 +499,12 @@ async def _heard(row: str, name: str, kind: type[Agent] = Agent, **env: str) -> 
         await a.__aexit__()
         return None
     for _ in range(40):
-        if not info.get("warning"):
+        if BRIDGE_SILENT not in str(info.get("warning", "")):
             break
         await asyncio.sleep(1)
         info = await a.on_bus()
+    if BRIDGE_SILENT in (said := str(info.get("warning", ""))):
+        say(f"   (after 40 s {name} still hears no bridge: {said[:300]})")
     return a
 
 

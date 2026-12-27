@@ -16,7 +16,7 @@ import httpx
 import pytest
 from fakes import WORK, FakeEvents, HookClient
 from test_nats_port import ALICE, BOB, ME, make
-from test_planb_gate5_replay import History
+from replay_rig import History
 from test_restart_dms import cursor, dm, handed
 
 from choirbus import a2a, compose, hookapi, identity, joined, lease, ownpost, receipt, server, session_file, stall, watermark

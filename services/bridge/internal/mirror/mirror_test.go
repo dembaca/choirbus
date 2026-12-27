@@ -25,8 +25,9 @@ type fakeSink struct {
 	}
 	reacted   []string
 	unreacted []string
-	err       error  // every call fails with it when set
-	badRoot   string // a Create under this root is refused (400)
+	err       error                                        // every call fails with it when set
+	badRoot   string                                       // a Create under this root is refused (400)
+	refuse    func(text string, props map[string]any) bool // a Create it says yes to is refused (400)
 }
 
 func (f *fakeSink) Create(_ context.Context, _, text, root string, props map[string]any) (string, error) {
@@ -35,6 +36,9 @@ func (f *fakeSink) Create(_ context.Context, _, text, root string, props map[str
 	}
 	if f.err != nil {
 		return "", f.err
+	}
+	if f.refuse != nil && f.refuse(text, props) {
+		return "", &Refused{Status: 400, Err: errors.New("invalid attachments")}
 	}
 	f.posts = append(f.posts, struct {
 		text, root string

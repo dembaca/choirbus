@@ -18,7 +18,7 @@ from test_ownerkeys import _creds, _entry, _rec, host  # noqa: F401  # host: a f
 from test_ownerkeys_installations import INST_A, _at, _write_legacy
 from test_pinning import OWN
 
-from choirbus import asks, foreigngate, foreignrecord, gate, ownerkeys, trust
+from choirbus import asks, foreignrecord, foreignsweep, gate, ownerkeys, trust
 
 
 class Lock:
@@ -85,13 +85,13 @@ async def test_the_first_sweep_is_not_done_while_the_memory_s_lock_is_held(
     await p.dm(7, now + 1)
     await p.inbox.ensure_connected()
     await _settled()
-    assert p.me not in foreigngate._SWEPT and p.kept(post).ask == asked[0] and asks.is_open(p.me, asked[0])
+    assert p.me not in foreignsweep._SWEPT and p.kept(post).ask == asked[0] and asks.is_open(p.me, asked[0])
     lock.release()
     await until(lambda: len(asked) == 2, what="the new ask")
     await _settled()
     await p.inbox._foreign.connected()
     await _settled()
-    assert len(asked) == 2 and p.kept(post).ask == asked[1] and p.me in foreigngate._SWEPT and p.reached() == []
+    assert len(asked) == 2 and p.kept(post).ask == asked[1] and p.me in foreignsweep._SWEPT and p.reached() == []
 
 
 async def test_past_the_wait_for_the_lock_today_s_rule_holds(

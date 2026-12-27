@@ -362,8 +362,9 @@ GUEST = "g" * 26
 
 
 @pytest.mark.asyncio
-async def test_a_channel_that_is_not_the_home_decides_by_its_own_roster(bus):
-    """A guest channel or the lobby: the agents of that channel count, not the home's."""
+async def test_a_channel_that_is_not_the_home_is_checked_against_the_homes_roster(bus):
+    """RT-6.14 step 10: a guest channel or the lobby has no roster of its own here (#1548): the
+    home's agents count, whatever that channel's members are."""
     everyone = await bus.client.channel_users(PROJ)
     only_w = [u for u in everyone if u.username == "agent-w"]
 
@@ -374,7 +375,7 @@ async def test_a_channel_that_is_not_the_home_decides_by_its_own_roster(bus):
     async def member(channel_id, user_id):
         return channel_id != GUEST
     bus.client.is_member = member
-    assert (await departed.unreachable(bus.client, "TASK @agent-w @agent-idle", "agent-me", PROJ))[0] == [
+    assert (await departed.unreachable(bus.client, "TASK @agent-w @agent-idle", "agent-me", GUEST))[0] == [
         "agent-idle (idle, until its human resumes)"]
 
 

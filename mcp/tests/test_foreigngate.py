@@ -13,9 +13,9 @@ import pytest
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import HOME, ME, NOW, _offer, _record, host  # noqa: F401
 
-from choirbus import (a2a, asks, channel, foreignanswer, foreignask, foreigngate, foreignhold, foreignmark, foreignrecord, foreignview, gate, homes,
-                      identity, natsbus, server, tasks, trust)
-from choirbus.foreignhold import Held
+from choirbus import (a2a, asks, channel, foreignanswer, foreignarrival, foreignask, foreigngate, foreignhold, foreignmark, foreignopenask,
+                      foreignrecord, foreignsweep, foreignview, gate, homes, identity, natsbus, server, tasks, trust)
+from choirbus.foreignentry import Held
 from choirbus.model import Me, Post, Thread
 from choirbus.websocket_inbox import ClassifiedEvent
 
@@ -63,7 +63,7 @@ class Client:
 def gatehost(host: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:  # noqa: F811
     """The pinned host of test_foreignrequests_judge, with the gate on and everyone of another circle `other`."""
     plain_gate(host, monkeypatch)
-    monkeypatch.setattr(foreigngate, "current", lambda now=None: foreignrecord.current(NOW + 120))
+    monkeypatch.setattr(foreignarrival, "current", lambda now=None: foreignrecord.current(NOW + 120))
     monkeypatch.setattr(trust, "pinned", lambda: True)
 
     async def nothing(*_a: Any, **_kw: Any) -> dict[str, Any]:
@@ -82,7 +82,7 @@ def plain_gate(host: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None: 
     asked: list[tuple[Held, str, str]] = []
     host.to = []
 
-    async def post_ask(_client: Any, ask: foreigngate.Ask) -> str:
+    async def post_ask(_client: Any, ask: foreignsweep.Ask) -> str:
         asked.append((ask.held, ask.need, ask.context))
         host.to.append(ask.to)
         return f"n1:{HOME}:{800 + len(asked)}"
@@ -96,7 +96,7 @@ def plain_gate(host: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None: 
     async def no_facts(*_a: Any, **_kw: Any) -> None:
         return None
 
-    monkeypatch.setattr(foreigngate, "post_ask", post_ask)
+    monkeypatch.setattr(foreignsweep, "post_ask", post_ask)
     monkeypatch.setattr(gate, "active", active)
     monkeypatch.setattr(gate, "author_classes", classes)
     monkeypatch.setattr(gate, "thread_facts", no_facts)
@@ -140,7 +140,7 @@ class Inbox:
 
 def _arrive(client: Client, event: Any, mine: bool = False) -> str:
     g = foreigngate.Gate(Inbox(client))
-    return asyncio.run(foreigngate.arrive(foreigngate._Arrival(g, event, mine, None)))
+    return asyncio.run(foreigngate.arrive(foreignarrival._Arrival(g, event, mine, None)))
 
 
 def _read(posts: list[Post], *, whole: bool = False, me: str = AGENT, client: Any = None) -> list[str]:
@@ -158,11 +158,11 @@ def _setting(level: str = "approved", people: tuple[str, ...] = ("alice",)) -> N
 def test_without_a_record_or_without_pins_everything_stays_as_today(gatehost: SimpleNamespace) -> None:
     client = Client()
     e = _event()
-    assert _arrive(client, e) == foreigngate.PASS                 # no record: today's rule, no wait (RT-6.63 step 4)
+    assert _arrive(client, e) == foreignarrival.PASS                 # no record: today's rule, no wait (RT-6.63 step 4)
     assert e.post.message == TEXT and not e.gated and not e.request_ok
     _setting()
     gatehost.state = trust.UNPINNED                               # a host without pins checks no signed record
-    assert _arrive(client, _event(n=2)) == foreigngate.PASS
+    assert _arrive(client, _event(n=2)) == foreignarrival.PASS
     assert not client.sent
 
 
@@ -171,7 +171,7 @@ def test_without_a_record_or_without_pins_everything_stays_as_today(gatehost: Si
 def test_an_approved_person_wakes_the_agent_marked_request_ok() -> None:
     _setting()
     e = _event(FRIEND)
-    assert _arrive(Client(), e) == foreigngate.DECIDED
+    assert _arrive(Client(), e) == foreignarrival.DECIDED
     assert e.request_ok and not e.gated and e.post.message == TEXT
     assert server._foreign_marks(e) == {"request_ok": True, "foreign": True}
     item = {"kind": "mention", "post": {"message": TEXT}, **server._foreign_marks(e)}
@@ -183,7 +183,7 @@ def test_a_stranger_s_first_request_is_held_without_its_text_and_the_server_asks
         gatehost: SimpleNamespace) -> None:
     _setting()
     client, e = Client(), _event()
-    assert _arrive(client, e) == foreigngate.DECIDED
+    assert _arrive(client, e) == foreignarrival.DECIDED
     assert e.held_back and e.gated == "held back, from stranger" and e.post.message == "held back, from stranger"
     assert TEXT not in json.dumps(e.post.json())
     item = {"kind": "mention", "post": {"message": e.post.message}, "gated": e.gated, **server._foreign_marks(e)}
@@ -204,7 +204,7 @@ def test_one_ask_per_person_home_and_agent_and_at_most_three(gatehost: SimpleNam
     _setting()
     client = Client()
     for n, uid in enumerate((STRANGER, STRANGER, "hu:b", "hu:c", "hu:d"), start=1):
-        assert _arrive(client, _event(uid, n)) == foreigngate.DECIDED
+        assert _arrive(client, _event(uid, n)) == foreignarrival.DECIDED
     assert [h.anchor for h, _, _ in gatehost.asked] == ["stranger", "b", "c"]    # the 2nd and the 4th: held, no ask
     assert len(foreignhold.held_for(AGENT)) == 5
 
@@ -212,23 +212,23 @@ def test_one_ask_per_person_home_and_agent_and_at_most_three(gatehost: SimpleNam
 def test_fyi_kinds_raise_no_ask_and_from_an_approved_person_wake(gatehost: SimpleNamespace) -> None:
     _setting()
     e = _event(intent="fyi")
-    assert _arrive(Client(), e) == foreigngate.DECIDED and e.held_back
+    assert _arrive(Client(), e) == foreignarrival.DECIDED and e.held_back
     ok = _event(FRIEND, 2, intent="fyi")
-    assert _arrive(Client(), ok) == foreigngate.DECIDED and ok.request_ok
+    assert _arrive(Client(), ok) == foreignarrival.DECIDED and ok.request_ok
     assert not gatehost.asked
 
 
 def test_nobody_holds_back_without_an_ask(gatehost: SimpleNamespace) -> None:
     _setting("nobody")
     e = _event(FRIEND)
-    assert _arrive(Client(), e) == foreigngate.DECIDED and e.held_back
+    assert _arrive(Client(), e) == foreignarrival.DECIDED and e.held_back
     assert not gatehost.asked
 
 
 def test_an_account_bound_to_nobody_is_held_never_asked_about(gatehost: SimpleNamespace) -> None:
     _setting()
     e = _event("hu:-")
-    assert _arrive(Client(), e) == foreigngate.DECIDED and e.held_back
+    assert _arrive(Client(), e) == foreignarrival.DECIDED and e.held_back
     assert not gatehost.asked
 
 
@@ -244,7 +244,7 @@ def test_tasks_first_followed_and_mandated_pass_and_a_follow_not_settled_waits_w
     async def mandated(_c: Any, posts: list[Post], *_a: Any) -> dict[str, Any]:
         return {posts[0].id: ("n1:x:1", "carl")}
     monkeypatch.setattr(mandate, "judge", mandated)
-    assert _arrive(Client(), _event(agent)) == foreigngate.PASS            # a task: passes at every level
+    assert _arrive(Client(), _event(agent)) == foreignarrival.PASS            # a task: passes at every level
     monkeypatch.setattr(mandate, "judge", lambda *_a, **_k: asyncio.sleep(0, {}))
 
     async def pending(_c: Any, posts: list[Post], *_a: Any, unsure: dict[str, Any]) -> dict[str, Any]:
@@ -252,7 +252,7 @@ def test_tasks_first_followed_and_mandated_pass_and_a_follow_not_settled_waits_w
         return {}
     monkeypatch.setattr(follow, "judge", pending)
     e = _event(agent, 2)
-    assert _arrive(Client(), e) == foreigngate.LATER                       # judged again later
+    assert _arrive(Client(), e) == foreignarrival.LATER                       # judged again later
     assert not e.held_back and not gatehost.asked
     assert [h.later for h in foreignhold.held_for(AGENT).values()] == [True]  # kept as not judged yet, no ask
 
@@ -275,10 +275,22 @@ def test_an_answer_to_the_agent_s_own_question_passes(monkeypatch: pytest.Monkey
                        people=("stranger",))
     _own_thread(monkeypatch, facts)
     e = _event(root_id="n1:projekt-x:500", kind="watched_channel")
-    assert _arrive(Client(), e, mine=True) == foreigngate.PASS
+    assert _arrive(Client(), e, mine=True) == foreignarrival.PASS
     facts.last[AGENT] = now - 25 * 3600 * 1000                             # past 24 h: no answer any more
     assert _arrive(Client(), _event(n=3, root_id="n1:projekt-x:500", kind="watched_channel"),
-                   mine=True) == foreigngate.DECIDED
+                   mine=True) == foreignarrival.DECIDED
+
+
+def test_an_answer_to_someone_else_s_question_is_held(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-045 point 6: only a thread this agent started asks for it; one another agent started, where this agent
+    posted a moment ago and whose root names the author, does not."""
+    _setting("nobody")
+    now = int(time.time() * 1000)
+    facts = gate._Root(author="nats-second-agent", by_agent=True, named=(), posters={AGENT, "nats-second-agent"},
+                       last={AGENT: now - 1000}, people=("stranger",))
+    _own_thread(monkeypatch, facts)
+    e = _event(root_id="n1:projekt-x:500", kind="watched_channel")
+    assert _arrive(Client(), e, mine=True) == foreignarrival.DECIDED and e.held_back
 
 
 @pytest.mark.parametrize("kept_no", [False, True])
@@ -297,10 +309,10 @@ def test_a_person_is_never_the_agent_of_the_same_name_the_root_asked(monkeypatch
     assert facts.named == ("stranger",) and facts.people == ()
     _own_thread(monkeypatch, facts)
     e = _event(root_id="n1:projekt-x:500", kind="watched_channel")
-    assert _arrive(Client(), e, mine=True) == foreigngate.DECIDED and e.held_back
+    assert _arrive(Client(), e, mine=True) == foreignarrival.DECIDED and e.held_back
 
 
-@pytest.mark.parametrize(("author", "got"), [(STRANGER, foreigngate.PASS), (FRIEND, foreigngate.DECIDED)])
+@pytest.mark.parametrize(("author", "got"), [(STRANGER, foreignarrival.PASS), (FRIEND, foreignarrival.DECIDED)])
 def test_a_name_no_agent_is_known_by_is_answered_by_that_very_anchor_alone(
         monkeypatch: pytest.MonkeyPatch, author: str, got: str) -> None:
     """RT-6.63 step 3, #1545: a name no agent is known by reads as a person's; its anchor counts, never a name shown."""
@@ -310,7 +322,7 @@ def test_a_name_no_agent_is_known_by_is_answered_by_that_very_anchor_alone(
     _own_thread(monkeypatch, gate._Root(author=AGENT, by_agent=False, named=(), posters={AGENT},
                                         last={AGENT: int(time.time() * 1000) - 1000}, people=people))
     e = _event(author, root_id="n1:projekt-x:500", kind="watched_channel")
-    assert _arrive(Client(), e, mine=True) == got and e.held_back == (got == foreigngate.DECIDED)
+    assert _arrive(Client(), e, mine=True) == got and e.held_back == (got == foreignarrival.DECIDED)
 
 
 # --- the answers ---------------------------------------------------------------------------------------------
@@ -341,7 +353,7 @@ def test_once_releases_exactly_the_post_unchanged() -> None:
     assert foreignhold.held_for(AGENT)[original.id].answer == "once"
     assert _read([original]) == [TEXT]                                       # read as it is from now on
     e = _event()
-    assert _arrive(client, e) == foreigngate.SKIP and not e.held_back      # a backfill: handed over once only
+    assert _arrive(client, e) == foreignarrival.SKIP and not e.held_back      # a backfill: handed over once only
 
 
 def test_yes_and_here_without_a_newer_record_counts_as_once() -> None:
@@ -380,7 +392,7 @@ def test_a_no_is_kept_for_the_person_and_home_never_with_number_zero() -> None:
     foreignhold.refuse("bob", HOME, 0)
     assert foreignhold.refused_iat("bob", HOME) == 1                         # 0 would mean "no No"
     e = _event(n=7)
-    assert _arrive(client, e) == foreigngate.DECIDED and e.held_back         # held as at Nobody, no new ask
+    assert _arrive(client, e) == foreignarrival.DECIDED and e.held_back         # held as at Nobody, no new ask
 
 
 def test_only_the_attested_owner_answers_never_another_trusted_human(gatehost: SimpleNamespace) -> None:
@@ -415,9 +427,9 @@ def test_an_attestation_of_another_owner_keeps_today_s_rule_one_not_read_waits(g
     _setting()
     client = Client()
     client.attestation = SimpleNamespace(owner_anchor="someone-else", owner_name="x", home_public=False)
-    assert _arrive(client, _event()) == foreigngate.PASS and not gatehost.asked
+    assert _arrive(client, _event()) == foreignarrival.PASS and not gatehost.asked
     client.attestation = None
-    assert _arrive(client, _event(n=2)) == foreigngate.LATER and not gatehost.asked
+    assert _arrive(client, _event(n=2)) == foreignarrival.LATER and not gatehost.asked
 
 
 def test_on_a_host_without_pins_the_ask_goes_to_the_attested_owner(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -442,12 +454,12 @@ def test_home_members_only_outside_a_public_home(monkeypatch: pytest.MonkeyPatch
     agent = natsbus.agent_name("carl", "U" + "B" * 55)
     client.members = {agent}
     e = _event(agent)
-    assert _arrive(client, e) == foreigngate.DECIDED and e.request_ok        # an agent of the home
+    assert _arrive(client, e) == foreignarrival.DECIDED and e.request_ok        # an agent of the home
     for att in (SimpleNamespace(owner_anchor=ME, owner_name="dembaca", home_public=True),
                 SimpleNamespace(owner_anchor=ME, owner_name="dembaca")):     # missing: public
         client.attestation = att
         e = _event(agent, 9)
-        assert _arrive(client, e) == foreigngate.DECIDED and e.held_back
+        assert _arrive(client, e) == foreignarrival.DECIDED and e.held_back
         foreignhold.reset()
     assert natsbus._attested_home_public({}) and natsbus._attested_home_public({"home_public": "no"})
     assert not natsbus._attested_home_public({"home_public": False})
@@ -459,12 +471,12 @@ def test_a_dm_back_to_the_agent_s_own_dm_passes_within_24_hours() -> None:
     agent = natsbus.agent_name("carl", "U" + "C" * 55)
     other = natsbus.agent_name("dora", "U" + "D" * 55)
     foreignhold.dm_sent(AGENT, agent)
-    assert _arrive(Client(), _event(agent, kind="dm")) == foreigngate.PASS
+    assert _arrive(Client(), _event(agent, kind="dm")) == foreignarrival.PASS
     e = _event(other, 2, kind="dm")                                         # not the one it was addressed to
-    assert _arrive(Client(), e) == foreigngate.DECIDED and e.held_back
+    assert _arrive(Client(), e) == foreignarrival.DECIDED and e.held_back
     foreignhold.dm_sent(AGENT, agent, now=time.time() - 25 * 3600)
     e = _event(agent, 3, kind="dm")                                         # past 24 h
-    assert _arrive(Client(), e) == foreigngate.DECIDED and e.held_back
+    assert _arrive(Client(), e) == foreignarrival.DECIDED and e.held_back
     src = Path(server.__file__).read_text()
     assert "_note_dm(uid, dm_sent)" in src                                  # post_message notes its DM over NATS
 
@@ -475,7 +487,7 @@ def test_the_ask_lapses_after_24_hours_the_post_stays_held() -> None:
     original, held = _held_with_ask(client)
     later = time.time() + 25 * 3600
     assert held.post in foreignhold.held_for(AGENT, now=later)
-    assert not foreignhold.open_asks(AGENT, now=later) and foreignhold.open_asks(AGENT)
+    assert not foreignopenask.open_asks(AGENT, now=later) and foreignopenask.open_asks(AGENT)
     assert foreignhold.held_for(AGENT, now=later)[held.post].lapsed(later)
 
 

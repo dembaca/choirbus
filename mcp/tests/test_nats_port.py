@@ -18,8 +18,8 @@ from typing import Any
 
 import pytest
 from fakes import BOT, WORK, FakeBus, FakeRegistrar
-from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, until, server_has_subs  # the rig fixture comes from conftest.py
-from test_planb_piece1 import _record
+from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, older_unreaction, until, server_has_subs  # the rig fixture comes from conftest.py
+from record_rig import _record
 
 from choirbus import a2a, compose, files, gate, login, natsbus, owners, server, tasks
 from choirbus import nats_port
@@ -311,10 +311,6 @@ class FakeNats:
         self.sent.append(("react", channel, ref, emoji))
         await self._come_back(channel, Message("reaction", ref=ref, emoji=emoji))
 
-    async def unreact(self, channel: str, ref: int, emoji: str) -> None:
-        self.sent.append(("unreact", channel, ref, emoji))
-        await self._come_back(channel, Message("unreaction", ref=ref, emoji=emoji))
-
     async def post_mm(self, channel: str, text: str, mm_root: str,
                       props: dict[str, natsbus.Prop] | None = None, files: Any = ()) -> None:
         """Plan B piece 7: a reply naming a Mattermost post (RT-6.42 step 13)."""
@@ -322,19 +318,18 @@ class FakeNats:
         await self._come_back(channel, Message("post", text, props=props or {}, mm_root=mm_root,
                                                files=tuple(files)))
 
-    async def react_mm(self, channel: str, mm_ref: str, emoji: str, remove: bool = False) -> None:
-        self.sent.append(("unreact_mm" if remove else "react_mm", channel, mm_ref, emoji))
-        await self._come_back(channel, Message("unreaction" if remove else "reaction",
-                                               emoji=emoji, mm_ref=mm_ref))
+    async def react_mm(self, channel: str, mm_ref: str, emoji: str) -> None:
+        self.sent.append(("react_mm", channel, mm_ref, emoji))
+        await self._come_back(channel, Message("reaction", emoji=emoji, mm_ref=mm_ref))
 
     async def dm(self, recipient: str, text: str, root: int | None = None,
                  props: dict[str, natsbus.Prop] | None = None) -> None:
         """A direct message (plan B piece 3): no own copy comes back, as on the bus."""
         self.sent.append(("dm", recipient, text, root, props))
 
-    async def dm_react(self, recipient: str, ref: int, emoji: str, remove: bool = False) -> None:
+    async def dm_react(self, recipient: str, ref: int, emoji: str) -> None:
         """A reaction on the DM lane (#890): kept, nothing comes back (no own copy of a DM)."""
-        self.sent.append(("dm_unreact" if remove else "dm_react", recipient, ref, emoji))
+        self.sent.append(("dm_react", recipient, ref, emoji))
 
     def dm_of(self, agent: str) -> bool:
         return agent in self.dms and self.presence_of(agent) != "offline"
@@ -472,7 +467,7 @@ async def test_a_server_that_is_not_reachable_is_no_end_the_bus_goes_on_trying(
         starting = asyncio.create_task(port.start(FakeLogin(), owner="alice"))
         try:
             await until(lambda: "first connect failed" in caplog.text, 10, "the first connect's failure")
-            assert port.failure is None and not starting.done() and not port.bus_connected
+            assert port.failure is None and not starting.done() and not (port._bus is not None and port._bus.connected)
             with pytest.raises((NatsPortError, natsbus.NatsBusError)):
                 await port.post("x", channel_id=WORK)
         finally:
@@ -510,7 +505,7 @@ async def test_a_name_mismatch_at_start_is_final_and_a_passing_failure_is_tried_
     port, inner, _ = make(bus=False)
     with caplog.at_level(logging.WARNING):
         await port.start(FakeLogin(), owner="alice")
-    assert len(starts) == 2 and port.failure is None and port.bus_connected
+    assert len(starts) == 2 and port.failure is None and port._bus is not None and port._bus.connected
     assert "trying again" in caplog.text
 
     class Wrong(Flaky):
@@ -782,8 +777,6 @@ async def test_sending_a_reaction_needs_a_nats_post() -> None:
     assert fake.sent[-1] == ("react", "home", 10, "eyes")
     with pytest.raises(NatsPortError, match="no NATS home"):
         await port.add_reaction("n1:elsewhere:10", "eyes")
-    await port.remove_reaction("n1:home:10", "eyes")
-    assert fake.sent[-1] == ("unreact", "home", 10, "eyes")
 
 
 async def test_a_post_whose_root_is_in_another_channel_is_dropped_and_logged_without_content(
@@ -1626,18 +1619,20 @@ async def test_two_agents_in_a_nats_home_post_reply_react_and_unreact(rig: Rig) 
         assert [r.user_id for r in await alice.reactions(root.id)] == [rig.names["bob"]]
         # alice reacts with the same emoji too, so her own unreaction has something to take
         # off: waiting for the echo of a removal that changes nothing would already be true
-        # before it arrives, and a removal that dropped everyone's reaction would pass
-        seq = parse_post_id(root.id)[1]
+        # before it arrives, and a removal that dropped everyone's reaction would pass. No host
+        # sends an unreaction any more (0.133.0): they go on the bus in the wire form a host
+        # before it sent, on each sender's own subject, and the reading side is what is tested.
+        ch, seq = parse_post_id(root.id)  # type: ignore[misc]
         await alice.add_reaction(root.id, "thumbsup")
         await until(lambda: len(alice._reacts.get(seq, {})) == 2,  # type: ignore[index]
                     what="alice's own reaction arrived")
-        await alice.remove_reaction(root.id, "thumbsup")
+        await older_unreaction(rig, rig.names["alice"], ch, seq, "thumbsup")
         # a positive signal for her own echo: two reactions became one, and the one left is
         # bob's - her unreaction of the same emoji took nothing of his
         await until(lambda: [who for (_, who) in alice._reacts.get(seq, {})] == [rig.names["bob"]],  # type: ignore[index]
                     what="alice's unreaction took only her own reaction")
         assert [r.user_id for r in await alice.reactions(root.id)] == [rig.names["bob"]]
-        await bob.remove_reaction(root.id, "thumbsup")
+        await older_unreaction(rig, rig.names["bob"], ch, seq, "thumbsup")
         # both memories: a port applies a reaction from its own event stream, so bob's own
         # unreaction reaches him on his consumer's schedule, not alice's (#52: this assert
         # once failed with bob's reaction still in his memory)
@@ -2189,7 +2184,7 @@ async def test_unit_a_relayed_dm_on_the_dm_consumer_reaches_the_relay_strictly()
     """RT-6.47: `<bus>.relay.dm.<name>.<bot id>` on `<name>_dm`, the bot the subject's last token;
     its `name` and `owner` come from the body; another agent's lane, a repeat and a malformed body
     are dropped, and the cursor passes them."""
-    from test_planb_piece10 import _reply
+    from test_natsbus import _reply
 
     bus, _ = _unit_bus()
     got: list[natsbus.RelayEvent] = []
@@ -2209,8 +2204,7 @@ async def test_unit_a_relayed_dm_on_the_dm_consumer_reaches_the_relay_strictly()
 async def test_only_a_receipt_on_a_known_direct_message_goes_over_the_dm_lane() -> None:
     """#890, RT-6.12 step 7: a 👀 or ⏳ on a DM this session holds from a NATS agent is a reaction
     on the DM lane to that agent (`dm_react`, ref = the DM's sequence); another emoji, an unknown
-    DM and a relayed DM (the sender no NATS name) are refused, nothing goes to Mattermost, and
-    a receipt is not taken off."""
+    DM and a relayed DM (the sender no NATS name) are refused, and nothing goes to Mattermost."""
     port, _, fake = make()
     assert fake is not None
     events = NatsEvents(port)
@@ -2229,8 +2223,6 @@ async def test_only_a_receipt_on_a_known_direct_message_goes_over_the_dm_lane() 
         1_800_000_000.0))
     with pytest.raises(NatsPortError, match="no NATS agent"):
         await port.add_reaction(dm_post_id(42), "eyes")
-    with pytest.raises(NatsPortError, match="not taken off"):
-        await port.remove_reaction(dm_post_id(41), "eyes")
 
 
 async def test_a_receipt_on_the_dm_lane_is_kept_for_the_sender_and_nothing_else() -> None:

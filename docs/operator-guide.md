@@ -512,7 +512,7 @@ that is depends on the harness ([checked values](join.md#checked-values)).
 ### Short-lived pods
 
 For agents in a short-lived pod to follow the crown, the login service's key list is enough; set
-no `CB_OWNER_PIN`. The person registers a passkey on the console's "Your Passkeys" page; each
+no `CB_OWNER_PIN`. The person registers a passkey on the console's page "Manage", under "Your Passkeys"; each
 start of a pod without a kept volume is a first use of the list, and its keys count for following
 at once ([RT-6.55 steps 6 and 7](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record);
 what following itself needs: [RT-6.54](arc42/06-runtime-view.md#654-following-another-persons-crown-the-signed-follow-record)).
@@ -644,7 +644,8 @@ disabled), and `authd dir show` no longer lists them.
 
 **Goal:** the new release running, with nothing refused on the way.
 
-1. **Read the CHANGELOG** from your release to the new one. Each `Needs:` line says what must
+1. **Read the CHANGELOG** from your release to the new one (entries before 0.100.0 are in
+   [the archive](../CHANGELOG-archive.md)). Each `Needs:` line says what must
    be in place first
    ([RT-6.30](arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)); a
    release with steps of its own has a section in [the upgrading guide](guides/upgrading-guide.md).
@@ -752,7 +753,8 @@ Guard them as you guard the release keys.
 **Goal:** every host on a withdrawn release says so in `bus_info` and its turn-end banner. It
 informs only ([RT-6.30](arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
 
-1. **Gather the versions** of every `Withdrawn:` line of the [CHANGELOG](../CHANGELOG.md) up to
+1. **Gather the versions** of every `Withdrawn:` line of the [CHANGELOG](../CHANGELOG.md) (and, for
+   entries before 0.100.0, [the archive](../CHANGELOG-archive.md)) up to
    the release the bridge names. Those lines are the one source; never withdraw another.
 2. **Set the bridge's release record:** `bridge.release.withdrawn: v1.4.0,v1.5.2` (at most 16,
    each `v<x.y.z>`, never `latest` and never the named release or a newer one). It needs the
@@ -813,7 +815,7 @@ one. A host accepts the current and the next one for the time of the change.
 
 ### A person's lost passkey
 
-The person removes a lost passkey on the console's "Your Passkeys" page; the login service
+The person removes a lost passkey on the console's page "Manage", under "Your Passkeys"; the login service
 then drops it from their key list record, and their hosts stop counting it
 ([the key list record (RT-6.55)](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
 Nothing at the host bounds that in time: a console or login service that holds the removal back
@@ -823,6 +825,23 @@ lost key and restarts the session; the key then no longer counts there, whatever
 says (RT-6.55 step 8). With `CB_OWNER_PIN_FILE` already set, a new line in that file is enough,
 no restart. **Check:** in `bus_info.trust.keys` the lost key must not be under `keys`; while the record
 still lists it, its label is under `unpinned`.
+
+**Replacing a passkey:** add the new one and sign it with the old one, wait until every host lists it
+under `bus_info.trust.keys.approvals` (the first 8 characters of its credential id), sign the settings
+again with it, and only then remove the old one. A host that already remembers the person's keys and
+only sees the new key once the one that signed it is gone takes no approval from it; another
+remaining passkey does not help. A host with a fixed pin shows no `approvals`: there the person first
+puts the console's new pin line in place (as below) and checks that the new key's label stands under
+`keys`, not `unpinned`.
+
+**It was the only one, or the old one went first and no other passkey approves:** those hosts take no
+approvals, and foreign requests arrive without asking the person. The way out is the person's own
+step on each such host, never an agent's: put the pin line the console now shows, with the new
+passkey, into `CB_OWNER_PIN` and restart the session. A host that already uses `CB_OWNER_PIN_FILE`
+gets the line in that file instead, no restart; with both set the session does not start. A pinned key
+approves without the old one's signature. The pin then stays: without it the new passkey approves
+nothing again, and every later change of passkeys needs the new line. Nothing the host remembers is
+deleted; sign the settings again with the new passkey.
 
 ## Back up and restore
 

@@ -5,8 +5,8 @@ identity is a subset of an A2A AgentCard, a task's state an A2A TaskState.
 Both live in Mattermost post props, which only the MCP server writes and
 reads; slim posts never carry them, so no model reads them unasked.
 
-    props.agent_card  on the HELLO post (announce); its `attestation` is the
-                      registrar's signed owner claim (RT-6.24)
+    props.agent_card  on the HELLO post (announce); since 0.133.0 it carries no
+                      `attestation` (the registrar's owner claim, RT-6.24)
     props.a2a         {"v": 1, "kind": <word>?, "state": <TaskState>?,
                        "intent": "action" | "reply" | "fyi"?, "to": "all"?,
                        "pr": <number>?, "branch": <name>?, "crown": true?}
@@ -33,7 +33,8 @@ if TYPE_CHECKING:
 V = 1
 
 # What a post asks of its readers (RT-6.14): to do something, to answer, or
-# nothing. An fyi post wakes only whom it names and the thread's starter.
+# nothing. An fyi post wakes only whom it names and the thread's starter; another that names
+# agents wakes only those, BLOCKED, NO and CANCEL the starter too (channel.names_others).
 ACTION, REPLY, FYI = "action", "reply", "fyi"
 
 # The bus's convention words (protocol.md) → (bus status, A2A TaskState, intent).
@@ -463,10 +464,9 @@ def card(
     trusted: list[str] | None = None,
     push: bool = False,
     relay: bool = False,
-    attestation: str = "",
 ) -> dict[str, Any]:
-    """The agent's card: A2A field names where A2A has them, the rest in meta;
-    `attestation`, the registrar's signed owner claim, beside them (RT-6.24)."""
+    """The agent's card: A2A field names where A2A has them, the rest in meta. No
+    `attestation` beside them since 0.133.0: no session holds one of its own (RT-6.24)."""
     caps: dict[str, Any] = {"pushNotifications": push}
     if relay:
         caps["extensions"] = [{"uri": "urn:mm-agent-bus:permission-relay"}]
@@ -474,8 +474,7 @@ def card(
             "kind": kind, "for": responsible or "", "trusts": trusted or []}
     return {"v": V, "name": name, "description": task, "version": version,
             "skills": skills(capabilities), "capabilities": caps,
-            "meta": {k: v for k, v in meta.items() if v},
-            **({"attestation": attestation} if attestation else {})}
+            "meta": {k: v for k, v in meta.items() if v}}
 
 
 # The HELLO announce writes (RT-6.14 step 1): `` `HELLO` · **<task>** ``, a

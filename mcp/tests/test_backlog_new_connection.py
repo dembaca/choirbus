@@ -1,0 +1,362 @@
+"""RT-6.65 step 4: a connection lost before the verdict. The backlog counts as read only once the new connection's
+consumer says so, no verdict falls in between, and in a backlog that is not whole an answer from before the loss does
+not count.
+
+The rule alone (`backlog`), then a real nats-server (CB_TEST_NATS=1) with the stand-ins of test_backlog_after_name.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+from test_backlog_after_name import TICKS, Off, off  # noqa: F401 — the session held before its name, a fixture
+from test_leave_rejoin_live import HOME, Spec, world  # noqa: F401
+from test_lost_posts import _drop, _person
+from test_natsbus import until
+from test_renewal_drain import _renew
+
+from choirbus import asks, backlog, nats_port, natsbus, server
+from choirbus.backlog import ANSWER, OTHER, POST, REACTION, UNREACTION, Backlog, Heard, Item
+
+ASK, START = 40, 1000.0
+YES, NO, ONE, TWO = "+1", "-1", "one", "two"
+LATE = START + 100 + backlog.SETTLE_SEC
+
+
+def _item(seq: int, emoji: str = YES, kind: str = REACTION, target: int = ASK) -> Item:
+    return Item(seq, "dembaca", kind, target, emoji, at=START + seq - ASK)
+
+
+class Bus:
+    """The bus's part around one Backlog: its logins, the record's `cut` and the deliveries."""
+
+    def __init__(self, path: Path, cut: bool = True) -> None:
+        self.b, self.cut = Backlog(path / "m.json", {"home": [ASK]}, now=START), cut
+        self.b.offset, self.number = 0.0, 0
+        self.b.heard = lambda _ch, _i: Heard(rule=backlog.QUESTION)  # a question with three or four answers
+
+    def login(self, at: float, first: int = 1) -> None:
+        cuts = self.b.next_cuts(at)
+        self.b.logged_in(at)
+        if self.cut:
+            self.b.cut = (cuts, frozenset())
+        self.number = first - 1
+
+    def comes(self, item: Item, pending: int = 0) -> None:
+        self.number += 1
+        self.b.delivered("home", self.number)
+        self.b.add("home", item, pending)
+
+    def due(self, at: float) -> list[Item] | None:
+        """What the verdict hands on, None without one."""
+        got = self.b.due(at, ready=True)
+        return got[0][1] if got else None
+
+
+@pytest.fixture
+def bus(tmp_path: Path) -> Bus:
+    b = Bus(tmp_path)
+    b.login(START)
+    return b
+
+
+def _seqs(items: list[Item] | None) -> list[int] | None:
+    return None if items is None else [i.seq for i in items]
+
+
+LAST = pytest.mark.parametrize("last", [_item(42, kind=UNREACTION), _item(42, NO), _item(42, "no", ANSWER)],
+                               ids=["taken back", "no", "a no in the console"])
+
+
+@LAST
+def test_the_new_connections_consumer_says_when_the_backlog_is_read(bus: Bus, last: Item) -> None:
+    bus.comes(_item(41))
+    bus.login(START + 100)
+    assert bus.due(START + 101) is None, "read by the connection before alone"
+    bus.comes(_item(41), pending=1)
+    assert bus.due(START + 102) is None
+    bus.comes(last)
+    assert _seqs(bus.due(START + 103)) == [42]
+
+
+def test_no_verdict_falls_without_a_connection(bus: Bus) -> None:
+    bus.comes(_item(41))
+    bus.b.lost()
+    assert bus.due(START + 1) is None and bus.due(LATE) is None
+    bus.login(START + 100)
+    bus.comes(_item(41))
+    assert _seqs(bus.due(START + 101)) == [41], "read again whole: it counts"
+
+
+@LAST
+@pytest.mark.parametrize("comes", [True, False])
+def test_an_answer_from_before_the_loss_does_not_count_where_the_backlog_is_not_whole(bus: Bus, last: Item,
+                                                                                     comes: bool) -> None:
+    """The new consumer's first delivery was not its number 1."""
+    bus.comes(_item(41))
+    bus.login(START + 100, first=2 if comes else 3)
+    if comes:
+        bus.comes(last, pending=1)
+    bus.comes(_item(43, "", POST, 0))
+    assert bus.due(START + 101) is None
+    assert _seqs(bus.due(LATE)) == ([42, 43] if comes else [43])
+
+
+def test_a_changed_choice_does_not_count_either(bus: Bus) -> None:
+    bus.comes(_item(41, ONE))
+    bus.login(START + 100, first=2)
+    bus.comes(_item(42, TWO))
+    assert _seqs(bus.due(LATE)) == [42]
+
+
+@pytest.mark.parametrize("emoji", [ONE, NO])
+def test_what_replaces_an_answer_the_agent_holds_goes_on(tmp_path: Path, emoji: str) -> None:
+    """The process before handed on the answer at 41, which the one at 42 replaces."""
+    backlog.save_marks(tmp_path / "m.json", backlog.Marks({"home": 41}, START - 5, True))
+    bus = Bus(tmp_path)
+    bus.login(START)
+    bus.comes(Item(41, "dembaca", REACTION, ASK, TWO if emoji == ONE else YES, at=START - 10), pending=1)
+    bus.comes(_item(42, emoji))
+    bus.login(START + 100, first=3)
+    assert _seqs(bus.due(LATE)) == [42]
+
+
+@pytest.mark.parametrize(("heard", "then"), [
+    ([_item(41, TWO), _item(42, TWO, UNREACTION)], []),
+    ([_item(41, TWO), _item(42, NO)], []),
+    ([_item(41, TWO), _item(42, NO), _item(43, NO, UNREACTION)], []),
+    ([_item(41, TWO)], [_item(42, TWO, UNREACTION)]),
+    ([_item(41, TWO)], [_item(42, NO)]),
+], ids=["taken back", "a no", "a no taken back", "taken back since", "a no since"])
+def test_a_choice_lapses_where_the_agent_holds_none_any_more(tmp_path: Path, heard: list[Item],
+                                                             then: list[Item]) -> None:
+    """Only a choice the agent still holds is replaced; what ends it goes on."""
+    backlog.save_marks(tmp_path / "m.json", backlog.Marks({"home": heard[-1].seq}, START - 5, True))
+    bus = Bus(tmp_path)
+    bus.login(START)
+    for i in [*(replace(h, at=START - 10) for h in heard), *then, _item(44, ONE)]:
+        bus.comes(i, pending=44 - i.seq)
+    bus.login(START + 100, first=3)
+    assert _seqs(bus.due(LATE)) == [i.seq for i in then]
+
+
+@pytest.mark.parametrize(("heard", "then", "goes"), [
+    (TWO, [], True), (YES, [], True), ("", [], False),
+    (TWO, [_item(42, TWO, UNREACTION)], False), (TWO, [_item(42, NO)], False), (YES, [_item(42, TWO, UNREACTION)], True),
+], ids=["a choice", "a yes", "none", "taken back since", "a no since", "another taken back"])
+def test_a_choice_replaces_the_answer_on_file(bus: Bus, heard: str, then: list[Item], goes: bool) -> None:
+    """The agent has `heard` from before the start: it comes in no backlog again. A yes is not sure either way."""
+    bus.b.heard = lambda ch, i: Heard(heard if (ch, i.anchor, i.target) == ("home", "dembaca", ASK) else "",
+                                       backlog.QUESTION)
+    for i in [*then, _item(44, ONE)]:
+        bus.comes(i, pending=44 - i.seq)
+    bus.login(START + 100, first=3)
+    assert _seqs(bus.due(LATE)) == [*(i.seq for i in then), *([44] if goes else [])]
+
+
+def test_a_yes_that_is_not_sure_lapses_whatever_the_agent_has(bus: Bus) -> None:
+    bus.b.heard = lambda _ch, _i: Heard(TWO, backlog.QUESTION)
+    bus.comes(_item(44, YES))
+    bus.login(START + 100, first=3)
+    assert _seqs(bus.due(LATE)) == []
+
+
+def test_an_answer_is_doubtful_while_the_consumer_has_more_to_deliver(bus: Bus) -> None:
+    bus.comes(_item(41), pending=1)
+    assert _seqs(bus.due(START + backlog.SETTLE_SEC)) == []
+
+
+def test_an_answer_right_after_a_normal_start_counts_without_a_cut(tmp_path: Path) -> None:
+    """A login service before 0.133.0 sends no `cut`: the backlog is never known to be whole."""
+    bus = Bus(tmp_path, cut=False)
+    bus.login(START)
+    bus.comes(_item(41))
+    assert bus.due(START + 5) is None
+    assert _seqs(bus.due(START + backlog.SETTLE_SEC)) == [41]
+
+
+def test_a_reply_from_before_the_loss_goes_on_as_read_back(bus: Bus) -> None:
+    """Its words are the agent's to judge, in the thread; a post on no thread and a verdict stay live."""
+    bus.comes(_item(41, "", POST))
+    bus.comes(_item(42, "", POST, 0))
+    bus.comes(_item(43, "", OTHER, 0))
+    bus.login(START + 100, first=4)
+    got = bus.due(LATE)
+    assert got is not None and [(i.seq, i.live) for i in got] == [(41, False), (42, True), (43, True)]
+
+
+# --- a real nats-server ------------------------------------------------------------------------------
+
+PAUSE = 2.0  # the stand-in's: the login service's is 10 s
+
+
+def _paused(off: Off, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """The login service makes the people's consumer paused after a loss (pausedIfBound)."""
+    real: Callable[[], list[Spec]] = off.w.auth._specs
+
+    def specs() -> list[Spec]:
+        out, until_ = real(), time.time() + PAUSE
+        out[0][2]["pause_until"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(until_ + 1))
+        return out
+
+    monkeypatch.setattr(off.w.auth, "_specs", specs)
+
+
+def _elsewhere(off: Off, monkeypatch: pytest.MonkeyPatch, count: int) -> None:  # noqa: F811
+    """The new consumer's first `count` deliveries go to a connection the host reads no more."""
+    real: Callable[[int], Awaitable[None]] = off.w.auth.at_login
+    seen: list[Any] = []
+
+    async def gone(msg: Any) -> None:
+        seen.append(msg)
+
+    async def at_login(call: int) -> None:
+        sub = await off.w.rig.admin.subscribe(f"deliver.{off.w.me}.hu.{HOME}", cb=gone)
+        await off.w.rig.admin.flush()
+        await real(call)
+        await until(lambda: len(seen) >= count, what="the deliveries")
+        await sub.unsubscribe()
+        await off.w.rig.admin.flush()
+
+    monkeypatch.setattr(off.w.rig.logins["alice"], "hook", at_login)
+
+
+async def _takes_back(off: Off, how: str) -> None:  # noqa: F811
+    word = {"kind": "unreaction", "emoji": YES} if how == "taken back" else {"kind": "reaction", "emoji": NO}
+    await _person(off.w.rig, HOME, {"mm": "a" * 26, "ref": off.ask} | word)
+
+
+async def _reconnected(off: Off, how: str) -> None:  # noqa: F811
+    """The connection is lost, the person's later word falls into the gap, a new connection is up."""
+    bus = off.w.port._bus
+    assert bus is not None
+    first = bus._nc
+    await _drop(bus)
+    await _takes_back(off, how)
+    await until(lambda: bus._nc not in (None, first) and bus._connected, timeout=10, what="a new connection")
+
+
+async def _said(off: Off, seconds: float) -> list[Any]:  # noqa: F811
+    """The answers the agent gets once the session has its name."""
+    off.named.set()
+    await off.w.up()
+    end, got = time.monotonic() + seconds, []
+    while (left := end - time.monotonic()) > 0:
+        items = json.loads(await server.wait_for_events(timeout_sec=left))
+        got += [i.get("answer") for i in items if i.get("kind") == "reaction" and not i.get("withdrawn")]
+    return got
+
+
+HOW = pytest.mark.parametrize(("how", "hears"), [("taken back", []), ("no", ["no"])])
+
+
+@HOW
+async def test_the_later_word_from_the_gap_is_read_before_the_verdict(off: Off, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+                                                                      how: str, hears: list[str]) -> None:
+    await off.logged_in()
+    await off.says("chat")
+    await asyncio.sleep(0.3)
+    _paused(off, monkeypatch)
+    await _reconnected(off, how)
+    assert await _said(off, PAUSE + 3) == hears
+
+
+async def _breaks_off(bus: Any) -> None:
+    """The connection is lost, and the next login ends after its consumers delivered."""
+    real = bus._sync
+
+    async def sync(*_a: Any, **_k: Any) -> None:
+        bus._sync = real
+        await asyncio.sleep(0.3)
+        raise TimeoutError
+
+    bus._sync = sync
+    await _drop(bus)
+
+
+@pytest.mark.parametrize("goes", [_drop, _renew, _breaks_off], ids=["lost", "renewed", "a login that breaks off"])
+async def test_the_name_brings_no_verdict_while_no_connection_is_up(
+        off: Off, monkeypatch: pytest.MonkeyPatch, goes: Callable[[Any], Awaitable[None] | None]) -> None:  # noqa: F811
+    await off.logged_in()
+    await off.says("chat")
+    await asyncio.sleep(0.3)
+    bus, up = off.w.port._bus, asyncio.Event()
+    assert bus is not None and bus.backlog is not None
+    real, reached = off.w.auth.at_login, asyncio.Event()
+
+    async def at_login(call: int) -> None:
+        if bus._sync is sync:
+            reached.set()
+            await up.wait()
+        await real(call)
+
+    sync = bus._sync
+    monkeypatch.setattr(off.w.rig.logins["alice"], "hook", at_login)
+    if (gone := goes(bus)) is not None:
+        await gone
+    await asyncio.wait_for(reached.wait(), 10)
+    bus.asks_known.set()  # type: ignore[union-attr]
+    await asyncio.sleep(TICKS)
+    assert not bus.backlog.settled.is_set()
+    await _takes_back(off, "taken back")
+    up.set()
+    assert await _said(off, 3) == []
+
+
+async def test_no_verdict_falls_on_a_connection_given_up(off: Off, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """The new connection is made only after a wait (`natsbus.FLUSH_RECONNECT_SEC`)."""
+    await off.logged_in()
+    await off.says("chat")
+    await asyncio.sleep(0.3)
+    bus = off.w.port._bus
+    assert bus is not None and bus.backlog is not None and bus._nc is not None
+    monkeypatch.setattr(natsbus, "FLUSH_RECONNECT_SEC", TICKS + 1)
+    bus._last_flush_reconnect = time.monotonic()
+    bus._give_up(bus._nc)
+    bus.asks_known.set()  # type: ignore[union-attr]
+    await asyncio.sleep(TICKS)
+    assert not bus.backlog.settled.is_set()
+    await _takes_back(off, "taken back")
+    assert await _said(off, 4) == []
+
+
+@pytest.mark.parametrize("how", ["taken back", "no"])
+async def test_a_backlog_whose_beginning_went_elsewhere_hands_on_no_answer_from_before(
+        off: Off, monkeypatch: pytest.MonkeyPatch, how: str) -> None:  # noqa: F811
+    monkeypatch.setattr(backlog, "SETTLE_SEC", 2.0)
+    await off.logged_in()
+    await off.says("chat")
+    await asyncio.sleep(0.3)
+    _elsewhere(off, monkeypatch, 2)
+    await _reconnected(off, how)
+    await _person(off.w.rig, HOME, {"kind": "post", "mm": "p" * 26, "text": f"@{off.w.me} hello"})
+    assert await _said(off, 5) == []
+
+
+async def test_a_choice_that_replaces_one_heard_before_the_start_goes_on(off: Off,  # noqa: F811
+                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    """The process before handed on the third answer; the backlog's beginning went elsewhere."""
+    monkeypatch.setattr(backlog, "SETTLE_SEC", 2.0)
+    me, ask, person = off.w.me, nats_port.post_id(HOME, off.ask), nats_port.person_id("dembaca")
+    asks.add(me, ask, "dembaca", ask, title="Which?", answers=["wait", "stop", "delete it"], kind="question",
+             at=time.time() - 60)
+    asks.handed(me, asks.seen_key(ask, person, "three"), ask, person, asks.word_of("three", int(time.time()) * 1000))
+    await off.logged_in()
+    await _person(off.w.rig, HOME, {"kind": "reaction", "mm": "a" * 26, "emoji": ONE, "ref": off.ask})
+    await asyncio.sleep(0.3)
+    _elsewhere(off, monkeypatch, 1)
+    bus = off.w.port._bus
+    assert bus is not None and bus.backlog is not None
+    first = bus._nc
+    await _drop(bus)
+    await until(lambda: bus._nc not in (None, first) and bus._connected, timeout=10, what="a new connection")
+    await _person(off.w.rig, HOME, {"kind": "post", "mm": "p" * 26, "text": f"@{off.w.me} hello"})
+    assert await _said(off, 5) == [None]
+    assert asks.chosen_answers(me)[ask] == "wait"

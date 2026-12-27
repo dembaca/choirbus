@@ -427,7 +427,7 @@ cb_load_env_file() {
         new="$key" old="MM_${key#CB_MM_}" ;;
       MM_CHAT_URL|MATTERMOST_URL) new=CB_MM_CHAT_URL old=MM_CHAT_URL ;;
       MM_BOT_USERNAME|MM_BOT_USER_ID|MM_TEAM) new="CB_${key}" old="$key" ;;
-      MM_REG_BOT_NAME|MM_AGENT_PREFIX|MM_BOT_ATTESTATION)
+      MM_REG_BOT_NAME|MM_AGENT_PREFIX)
         export "$key=$val"; continue ;;
       *) continue ;;
     esac

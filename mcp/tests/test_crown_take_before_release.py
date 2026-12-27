@@ -1,7 +1,7 @@
 """#588: the taker of a handover holds the crown from the release on (RT-6.6, RT-6.38 step 12).
 
 Three sessions over a real nats-server (CB_TEST_NATS=1, CB_NATS_SERVER), each with its own
-NatsPort and bus, peers by their login records (plan B piece 4, as test_planb_piece4.py's real
+NatsPort and bus, peers by their login records (plan B piece 4, as test_trust_from_records.py's real
 server test): H holds the crown, C claimed after H, B claimed last (C is older in the claim
 order than B). H releases to B: release(to=B), a plain release after a HANDOVER naming B, or a
 plain release with B's take pending. Each session's view comes from its own bus; the lease
@@ -23,9 +23,9 @@ from typing import Any
 
 import pytest
 from fakes import WORK
-import test_planb_gate9_audit as gate9
+import audit_rig as gate9
 from test_natsbus import Rig, _api, _consumer_specs, until, server_has_subs
-from test_planb_piece4 import _agent4, _publish
+from trust_world import _agent4, _publish
 
 from choirbus import identity, lease, natsbus
 from choirbus.nats_port import NatsPort

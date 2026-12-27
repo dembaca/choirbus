@@ -279,9 +279,8 @@ func TestTrailingJSONAfterThePayloadIsRefused(t *testing.T) {
 }
 
 // TestTheSharedVectorWithPython reads the lines and headers the MCP server's
-// lease.bus_line and lease.with_bus_header make (testdata/bus_lines.json, which
-// mcp/tests/test_planb_piece9.py checks against the Python side): every line
-// is one the bridge writes, and the header comes out the same.
+// lease.bus_line and lease.with_bus_header make (testdata/bus_lines.json): every
+// line is one the bridge writes, and the header comes out the same.
 func TestTheSharedVectorWithPython(t *testing.T) {
 	raw, err := os.ReadFile("testdata/bus_lines.json")
 	if err != nil {
@@ -515,7 +514,7 @@ func TestAnOldAndANewLineBecomeOne(t *testing.T) {
 }
 
 // TestTheChoirbusVectorWithPython reads the lines and headers of
-// testdata/choirbus_lines.json, which mcp/tests/test_planb_piece9.py checks
+// testdata/choirbus_lines.json, which mcp/tests/test_status_and_header_over_nats.py checks
 // against lease.bus_line and lease.with_bus_header: every line the MCP server
 // sends is accepted, the bridge writes for it the line the MCP server writes on
 // the direct path for the same facts and console, and headers come out the same.
