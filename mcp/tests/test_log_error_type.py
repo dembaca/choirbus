@@ -15,7 +15,7 @@ from test_withdrawn_marks import _back_body, _comes
 
 from choirbus import departed, gate, lease, nats_port, unread
 from choirbus import requests as bridge_requests
-from choirbus.model import Post
+from choirbus.model import Post, Reaction
 from choirbus.websocket_inbox import ClassifiedEvent
 
 
@@ -55,12 +55,18 @@ async def _reactions_back(h: Heard) -> None:
     await h.w.inbox._backfill()
 
 
+async def _other_reactions(h: Heard) -> None:
+    h.w.inbox.client.reactions = _broken  # type: ignore[method-assign]
+    await h.w.inbox._other_reactions(Reaction(user_id="u", post_id="p" * 26, emoji_name="+1", create_at=1))
+
+
 INBOX: dict[str, tuple[list[tuple[Any, str]], Callable[[Heard], Any]]] = {
     "websocket reader stopped": ([], _reader),
     "the connect and its backfill failed": ([], _connect),
     "could not look for missed messages": ([(unread, "after")], lambda h: h.w.inbox._backfill()),
     "could not read reactions to ask": ([], _reactions_back),
     "the channel of a reaction's post": ([], _reaction_channel),
+    "the reactions on ask": ([], _other_reactions),
     "wake gate open for reaction": ([(lease, "coordinates_in")], lambda h: h.w.inbox._gate_reaction(_event("reaction"))),
     "wake gate open for post": ([(gate, "active"), (gate, "author_classes"), (lease, "coordinates_in")],
                                 lambda h: h.w.inbox._gate(_event(), "O")),

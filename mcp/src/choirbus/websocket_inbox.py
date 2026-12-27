@@ -997,7 +997,7 @@ class WebSocketInbox:
         try:
             found = await self.client.reactions(r.post_id)
         except Exception as exc:  # noqa: BLE001 — unsure: the approval is gone
-            log.info("the reactions on ask %s were not read: %s", r.post_id, exc)
+            log.info("the reactions on ask %s were not read: %s", r.post_id, type(exc).__name__)
             return []
         mine = [x for x in found if x.user_id == r.user_id and x.emoji_name != r.emoji_name]
         return [x for x in mine if not self._read_of_a_notice(x)]
