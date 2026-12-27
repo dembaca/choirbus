@@ -825,13 +825,15 @@ starts.
 The test suites read these; the workflows in `.github/workflows/` set them.
 They need no fallback: the tests and the workflows change in one pull request. One
 exception was `MM_TEST_NATS`, read beside `CB_TEST_NATS` until 0.112.0 (#356); since 0.113.0
-the tests read the `CB_` names alone, `CB_NATS_SERVER` too.
+the tests read the `CB_` names alone, `CB_NATS_SERVER` too. Since 0.133.0 the workflows set the
+`CB_` names alone: the nats-server action no longer exports `MM_NATS_SERVER`, and `keycloak.yml`
+sets `CB_TEST_KEYCLOAK`, which the test reads (#703).
 
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
-| `MM_NATS_SERVER` | `CB_NATS_SERVER` | no | `mcp/tests/test_natsbus.py`, `mcp/tests/test_nats_port.py`, `console/server/tests/test_nats_live.py` | set in `checks.yml` |
+| `MM_NATS_SERVER` | `CB_NATS_SERVER` | no | `mcp/tests/test_natsbus.py`, `mcp/tests/test_nats_port.py`, `console/server/tests/test_nats_live.py` | the new name set by `.github/actions/nats-server`; the old one was read until 0.112.0 and set until 0.132.0 |
 | `MM_TEST_NATS` | `CB_TEST_NATS` | no | the same tests (`live_nats` in `mcp/tests/test_natsbus.py`), `console/server/tests/test_metrics_live.py` | the new name set in `checks.yml`; the old one was read until 0.112.0 |
-| `MM_TEST_KEYCLOAK` | `CB_TEST_KEYCLOAK` | no | `mcp/tests/test_login_keycloak.py`, `services/auth/internal/realm/keycloak_test.go` | set in `keycloak.yml`; the Go test runs by hand (`CB_TEST_KEYCLOAK=1 go test ./internal/realm -run Keycloak`) |
+| `MM_TEST_KEYCLOAK` | `CB_TEST_KEYCLOAK` | no | `mcp/tests/test_login_keycloak.py`, `services/auth/internal/realm/keycloak_test.go` | the new name set in `keycloak.yml`; the old one was read until 0.132.0; the Go test runs by hand (`CB_TEST_KEYCLOAK=1 go test ./internal/realm -run Keycloak`) |
 | `MM_TEST_FD_TOKEN` | `CB_MM_TEST_FD_TOKEN` | yes | `tests/hooks/hook_rig.py` | a test's own hand-off of the bot token |
 | `BUS_TESTRIG_PYTHON` | `CB_TESTRIG_PYTHON` | no | `testrig/src/bus_testrig/bus.py` | |
 | `BUS_TESTRIG_REQUIRE_BUS` | `CB_TESTRIG_REQUIRE_BUS` | no | `testrig/tests/conftest.py`, `testrig/tests/test_bus_process.py` | set in `testrig.yml` |
