@@ -5,8 +5,8 @@ The owner's console login publishes a `pattern` record (signedobj.py) on the fol
 is taken only on its signer's own subject (the subject's anchor is the record's `signer`); one re-sent on another
 person's subject is dropped without a word. This module judges it as the follow judges its record (follow.py), in that order: the signer is this host's pinned
 owner with a live pin, the credential is one of that owner's keys, the assertion verifies, `iat` is not in the
-future (pinning.pattern). Per home the newest `iat` is kept (of two of the same second the held one stays, unless
-it is `ad-hoc` and the new one `coordinator`), in memory and for at most `HOMES_MAX` homes; an older
+future (pinning.pattern). Per home the newest `iat` is kept (of two of the same second the one first by `_newer`'s
+order, whatever came first), in memory and for at most `HOMES_MAX` homes; an older
 record replayed changes nothing. A record this host refuses for a reason of its own (`follow.HOST_SIDE`), on its
 owner's own subject, suspends the home as the follow's `_suspend` does.
 
@@ -17,7 +17,8 @@ signer and to the attestation's `owner_anchor`; never the crown holder's record 
 empty once nobody holds. Anything in doubt is `coordinator`, today's behaviour.
 
 Nothing routes or wakes by it yet: the crown, waking and asks behave as before, and `bus_info.pattern` says so
-(`effect`). `ready` (the bounded wait at each connection's start) is for the crown's claim, which does not ask it yet.
+(`effect`). `ready` (the bounded wait from a connection's trust subscribe, anew only after an interrupted reading or
+an opening whose connection never stood) is for the crown's claim, which does not ask it yet.
 """
 from __future__ import annotations
 
@@ -63,6 +64,7 @@ _noted: dict[tuple[str, ...], None] = {}     # insertion order = age
 _own: Callable[[], Attestation | None] = lambda: None  # noqa: E731 — until NatsBus binds it
 _opened: float | None = None  # monotonic time the wait started: the opening after the last interrupted reading
 _reading: int | None = None   # follow.reading() at that opening: a planned renewal leaves it as it was
+_stood = False  # the connection of the last opening stood (`stood`): only then may the next opening keep the wait
 _ready = False  # the wait is over
 
 
@@ -75,12 +77,12 @@ def bind(own: Callable[[], Attestation | None]) -> None:
 
 def reset() -> None:
     """Forget everything (tests; a server that starts anew reads the carrier again)."""
-    global _own, _opened, _reading, _ready
+    global _own, _opened, _reading, _stood, _ready
     _kept.clear()
     _suspended.clear()
     _noted.clear()
     _own = lambda: None  # noqa: E731
-    _opened, _reading, _ready = None, None, False
+    _opened, _reading, _stood, _ready = None, None, False, False
 
 
 def _note(key: tuple[str, ...], msg: str, *args: object) -> None:
@@ -103,7 +105,10 @@ def _record(c: pinning.Checked, state: trust.State, now: int) -> Record:
 
 def offer(raw: bytes, now: float | None = None, *, sender: str = "") -> bool:
     """An envelope from the carrier. True when it is a pattern record, kept or not; False for anything else.
-    `sender` is the anchor the carrier's subject names, '' when it names none: only a suspension asks for it."""
+    `sender` is the anchor the carrier's subject names, '' when it names none: a record is taken only where it is its
+    `signer`, and a suspension asks for it too. Compared as they are: the login service's directory admits only
+    anchors in the form the subject carries (`anchorRE`, services/auth/internal/directory/directory.go, "Exactly
+    callout's ownerRE"), and only such an anchor can be the session's `owner_anchor` (natsbus._person)."""
     try:
         c = pinning.parse_envelope(raw)
     except SignedObjectError:
@@ -134,12 +139,17 @@ def _keep(c: pinning.Checked, rec: Record) -> None:
     log.info("pattern: a record for ~%s kept (%s, until %d)", rec.home, rec.pattern, rec.until)
 
 
+def _rank(c: pinning.Checked) -> tuple[int, bool, bool]:
+    return int(c.obj["iat"]), c.obj["pattern"] == COORDINATOR, c.obj["partners"] == "none"
+
+
 def _newer(c: pinning.Checked, held: pinning.Checked) -> bool:
-    """By `iat`; of two of the same second the held one stays, unless it is `ad-hoc` and the new one `coordinator`
-    (today's behaviour wins). So two of one second cannot replace each other at every delivery."""
-    if c.obj["iat"] != held.obj["iat"]:
-        return bool(c.obj["iat"] > held.obj["iat"])
-    return bool(c.obj["pattern"] == COORDINATOR and held.obj["pattern"] != COORDINATOR)
+    """A total order, the same on every host whatever the arrival: by `iat`; of the same second `coordinator`
+    before `ad-hoc` (today's behaviour), then `partners` `none` before `allowed` (the safer one), then the lower
+    digest. So two of one second cannot replace each other at every delivery."""
+    if _rank(c) != _rank(held):
+        return _rank(c) > _rank(held)
+    return c.digest < held.digest
 
 
 def _owners(c: pinning.Checked, state: trust.State) -> bool:
@@ -177,34 +187,46 @@ def _suspend(c: pinning.Checked, exc: SignedObjectError, sender: str) -> None:
         log.warning("pattern: ~%s suspended, a newer record could not be judged here: %s", home, exc.rule)
 
 
-# --- the bounded wait at each connection's start ---------------------------------------------------------------
+# --- the bounded wait from a connection's trust subscribe ---------------------------------------------------------------
 
 def opened(now: float | None = None) -> None:
     """A connection subscribed to its trust consumer (NatsBus._open, at every login: the first, each one after a
     loss and each planned renewal). ADR-026 point 3: the wait runs "30 seconds from the moment the connection
-    opened the trust consumer". It starts anew only where the carrier's reading was interrupted since the last
-    opening (`follow.reading`: a lost connection or a denial); a planned renewal interrupts nothing, so a wait
-    that is over stays over and one under way runs on from its own opening, an empty carrier's too.
+    opened the trust consumer". It starts anew where the carrier's reading was interrupted since the last opening
+    (`follow.reading`: a lost connection or a denial), or where that opening's connection never stood (`stood`: a
+    first login that failed calls no `follow.lost`, so the reading looks unbroken though nothing was read); a
+    planned renewal after one that stood interrupts nothing, so a wait that is over stays over and one under way
+    runs on from its own opening, an empty carrier's too.
     After a loss with a replay proved before it, `follow.lost` has set the carrier back, so the new wait lasts
     until the replay's end or `WAIT_SEC`. A loss before any replay was proved (the first one, say) leaves the
     carrier read (`caught_up`): the record held counts on and the new wait is over at once."""
-    global _opened, _reading, _ready
-    at = follow.reading()
-    if _opened is not None and at == _reading:
+    global _opened, _reading, _stood, _ready
+    at, went_on = follow.reading(), _stood
+    _stood = False  # this opening's connection has not stood yet
+    if _opened is not None and went_on and at == _reading:
         return  # a planned renewal: the carrier's reading went on
     _opened, _reading = (time.monotonic() if now is None else now), at
     _ready = False
 
 
+def stood() -> None:
+    """The connection of the last `opened` stood: logged in, subscribed, told whether it may read the carrier
+    (NatsBus._open, beside its own `_stood`). From now its carrier verdict (`follow.carrier`) is its own."""
+    global _stood
+    _stood = True
+
+
 def ready(now: float | None = None) -> bool:
-    """Whether this connection's wait is over: a delivery with pending 0 came, the carrier is refused, or
-    `WAIT_SEC` passed since `opened`. True stays true until an `opened` after an interrupted reading. Nothing
-    asks it yet (the crown's claim will)."""
+    """Whether this connection's wait is over: a delivery with pending 0 came, the carrier is refused to this
+    connection (a refusal counts only once it `stood`: before, `follow.carrier` may still hold the previous
+    connection's verdict), or `WAIT_SEC` passed since `opened`. True stays true until an `opened` that starts the
+    wait anew. Nothing asks it yet (the crown's claim will)."""
     global _ready
     if not _ready:
         seen = follow.carrier_state()
         now = time.monotonic() if now is None else now
-        _ready = seen.caught_up or seen.denied or (_opened is not None and now - _opened >= WAIT_SEC)
+        _ready = (seen.caught_up or (seen.denied and _stood)
+                  or (_opened is not None and now - _opened >= WAIT_SEC))
     return _ready
 
 

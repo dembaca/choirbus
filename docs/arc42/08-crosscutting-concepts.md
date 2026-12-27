@@ -51,6 +51,16 @@ the login service's record, and the agent's posts still count. A post marked
 record that cannot be read. The upgrade order that avoids it is in the
 [0.110.0 entry of the CHANGELOG](../../CHANGELOG.md#01100).
 
+How today's host reads the organisation pattern (ADR-026 point 3): a record counts
+only on its signer's own subject `<trust>.<home>.<anchor>`; on any other it is
+dropped without a word. Of two records of the same second every host keeps the
+same one, whatever came first: `coordinator` before `ad-hoc`, then `partners`
+`none` before `allowed`, then the lower digest. The bounded wait runs 30 seconds
+from the trust subscribe of a connection, or less once the carrier is read to its
+end or refused to that connection; it starts anew after a lost connection, a
+refusal, or an opening whose connection never stood, and a planned renewal
+keeps it.
+
 **The table is not complete.** No row yet for:
 
 - **The other direction:** records an older host writes that a newer bridge or

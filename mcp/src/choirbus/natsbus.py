@@ -3696,7 +3696,7 @@ class NatsBus:
             # The trust objects of this home (ADR-024, RT-6.52 step 10b): the login service makes the
             # consumer only for an agent with a home; an older one makes none and this stays quiet.
             await nc.subscribe(f"{DELIVER}.{name}.trust", cb=self._on_trust_msg)
-            from . import pattern  # ADR-026 point 3: the wait for the carrier, anew after an interrupted reading
+            from . import pattern  # ADR-026 point 3: the wait for the carrier (pattern.opened says when anew)
 
             pattern.opened()
             # The owner's key list record (RT-6.55): the login service's own stream KEYS and this agent's
@@ -3735,6 +3735,7 @@ class NatsBus:
         self.too_large = False
         self._lost = False  # logged in and subscribed: the next hello says lost only after a new loss
         self._stood = True
+        pattern.stood()  # only an opening that stood lets the next one keep the pattern's wait
         self._member_now.set()  # announce the memberships again on this connection
         if nc.is_closed:  # lost while subscribing
             self._connected = False

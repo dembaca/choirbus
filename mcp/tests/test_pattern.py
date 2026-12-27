@@ -16,7 +16,7 @@ import pytest
 from test_pinning import BOB_PC, DAY, NOW, OWN, _pin, _state, _times
 from unsigned_world import ALICE, BOB, HOME, signed
 
-from choirbus import follow, natsbus, pattern, server, trust
+from choirbus import follow, natsbus, pattern, pinning, server, trust
 from choirbus.natsbus import Attestation
 
 AT = NOW + 120
@@ -151,6 +151,31 @@ def test_step4_of_two_in_the_same_second_the_held_one_stays(caplog: pytest.LogCa
         offer(signed(rec("coordinator", partners="allowed")))
     assert pattern._kept[HOME].digest == held and counts() == ("coordinator", "")
     assert len([r for r in caplog.records if "kept" in r.getMessage()]) == 1
+
+
+@pytest.mark.parametrize("first", [0, 1])
+def test_step4_of_the_same_second_and_pattern_partners_none_wins_in_either_order(first: int) -> None:
+    pair = [signed(rec(partners="allowed")), signed(rec(partners="none"))]
+    offer(pair[first])
+    offer(pair[1 - first])
+    assert pattern._kept[HOME].obj["partners"] == "none"
+
+
+@pytest.mark.parametrize("first", [0, 1])
+def test_step4_of_the_same_second_pattern_and_partners_the_lower_digest_wins_in_either_order(
+        first: int, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, "choirbus.pattern")
+    pair = [signed(rec(until=NOW + 20 * DAY)), signed(rec(until=NOW + 21 * DAY))]
+    lowest = min(_digest(raw) for raw in pair)
+    for _ in range(3):  # each delivery again: one line per change, no more
+        offer(pair[first])
+        offer(pair[1 - first])
+    assert pattern._kept[HOME].digest == lowest
+    assert len([r for r in caplog.records if "kept" in r.getMessage()]) <= 2
+
+
+def _digest(raw: bytes) -> str:
+    return pinning.parse_envelope(raw).digest
 
 
 def test_step4_the_owner_s_record_on_a_member_s_subject_is_dropped(caplog: pytest.LogCaptureFixture) -> None:
@@ -307,7 +332,9 @@ def test_step5a_a_planned_renewal_keeps_the_wait_with_an_empty_carrier() -> None
     renewal (NatsBus._before_login calls no follow.lost) neither starts it anew nor ends one that is over."""
     follow.reset()
     pattern.opened(100.0)
+    pattern.stood()  # NatsBus._open: the connection stood
     pattern.opened(110.0)  # a planned renewal while the wait runs: it runs on from 100
+    pattern.stood()
     assert pattern.ready(129.9) is False
     assert pattern.ready(130.0) is True
     pattern.opened(300.0)  # a planned renewal after it
@@ -327,9 +354,37 @@ def test_step5a_a_delivery_with_pending_0_ends_the_wait() -> None:
 def test_step5a_a_refused_carrier_ends_the_wait_at_once() -> None:
     follow.reset()
     pattern.opened(100.0)
-    follow.carrier(False, home=False)
+    follow.carrier(False, home=False)  # NatsBus._tell_carrier, before the connection stands
+    pattern.stood()
     assert pattern.ready(100.0) is True
     assert counts()[0] == "coordinator"
+
+
+def test_step5a_a_first_opening_whose_connection_never_stood_keeps_no_wait() -> None:
+    """The first login subscribes to the trust consumer, then fails (its sync, the level, the presence): it never
+    stood, so NatsBus calls no follow.lost and the reading looks unbroken. The retry waits 30 s from its own opening."""
+    follow.reset()
+    pattern.opened(0.0)  # no pattern.stood(): the connection failed
+    pattern.opened(45.0)
+    assert pattern.ready(45.0) is False  # nothing was delivered
+    assert pattern.ready(74.9) is False
+    assert pattern.ready(75.0) is True
+
+
+def test_step5a_the_previous_connection_s_refusal_does_not_end_the_new_wait() -> None:
+    """Between the trust subscribe (pattern.opened) and NatsBus._tell_carrier, follow still holds the previous
+    connection's verdict: a refusal from then ends nothing; this connection's own does, once it stood."""
+    follow.reset()
+    pattern.opened(100.0)
+    follow.carrier(False, home=False)
+    pattern.stood()
+    assert pattern.ready(100.0) is True
+    pattern.opened(200.0)  # the reading was interrupted by the refusal: the wait starts anew
+    assert pattern.ready(200.0) is False  # the old refusal, before this connection was told
+    follow.carrier(True)
+    pattern.stood()
+    assert pattern.ready(229.9) is False
+    assert pattern.ready(230.0) is True
 
 
 def test_step5a_a_record_after_the_wait_counts_at_the_next_use() -> None:
