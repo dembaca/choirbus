@@ -1,7 +1,7 @@
 """Smoke row 26: a person's DM to an agent's bot reaches the agent, which answers there (#1756, RT-6.67).
 
-Checked against the code of #1760 (bridge), #1761 (the bridge's reply) and #1769 (host), not yet run: the
-reply steps need all three. The agent is alice's, in ~web-app, and trusts alice and carol (its circle); carol and bob
+Checked against the merged code of #1760 (bridge), #1761 (the bridge's reply) and #1769 (host), not yet run.
+The agent is alice's, in ~web-app, and trusts alice and carol (its circle); carol and bob
 are members of the home only while their case runs: bob is first no member, then a member outside the
 circle. The older host is a real one, the MCP server of the tag OLD_HOST, built below secrets/.
 """
@@ -189,12 +189,12 @@ def _not_sent(got: Any) -> bool:
 
 
 async def _reply(a: Agent, root: str, answer: str) -> Any:
-    """reply_in_thread, tried again while refused or in error: it works only once the host read piece 15 in the
-    bridge's signal."""
+    """reply_in_thread, tried again while refused (nothing sent): it works only once the host read piece 15 in the
+    bridge's signal. An error is not tried again, since the reply may be in the DM (RT-6.67 step 11)."""
     end = time.monotonic() + CARRY_SEC
     while True:
         got = await a.call("reply_in_thread", root_id=root, message=answer)
-        if not _not_sent(got) or time.monotonic() >= end:
+        if not (isinstance(got, dict) and got.get("refused")) or time.monotonic() >= end:
             return got
         await asyncio.sleep(3)
 
@@ -245,19 +245,27 @@ async def _not_a_member(a: Agent, dm: _DM) -> None:
 
 async def _outside_circle(a: Agent, dm: _DM) -> None:
     """RT-6.67 step 10 with no foreign-requests record ("as today", RT-6.63, RT-6.16 step 2): carried to the
-    host, which gates it: data for the agent, no task by a trusted human, nothing held back."""
+    host, which gates it: data for the agent, no task by a trusted human, nothing held back. The host answers the
+    person once, "Not woken", under their post in the DM (step 10)."""
     say("   -- a DM from a member of the home outside the owner's circle")
     what = f"{OUTSIDER}'s DM as a member outside the circle"
     info = await a.call("bus_info")
     check(ROW, info.get("crown") is False, f"{a.name} does not hold the crown, which would not be gated",
           info.get("crown"))
     carried, seen = await _carried(a.agent_name), []
-    mark, _pid = dm.says("please do this")
+    dm.mark_now()  # the earlier notice is not this case's
+    mark, pid = dm.says("please do this")
     ev = await _event(a, seen, mark)
     check(ROW, bool(ev.get("gated")) and ev.get("from_trusted_human") is False
           and not any(ev.get(k) for k in ("held_back", "request_ok", "mandated", "followed")),
           f"{what}: {a.name} gets it gated, no task", ev or seen)
     check(ROW, await _carried(a.agent_name) == carried + 1, f"{what}: the bridge carries it, a member's post")
+    await _until(dm.from_bot, CARRY_SEC, step=2)
+    await asyncio.sleep(QUIET_SEC)
+    posts = dm.from_bot()
+    check(ROW, len(posts) == 1 and posts[0]["message"].startswith("Not woken:") and posts[0].get("root_id") == pid
+          and any(k.endswith("dm_reply") for k in posts[0].get("props") or {}),
+          f"{what}: the bot answers once, `Not woken`, under the person's post", posts)
 
 
 async def _agent_away(a: _Lasting, dm: _DM) -> None:
@@ -276,8 +284,8 @@ async def _agent_away(a: _Lasting, dm: _DM) -> None:
     await a.on_bus()
     seen: list[dict] = []
     events = [await _event(a, seen, mark) for mark, _pid in sent]
-    check(ROW, all(_is_task(ev) and (ev.get("stale") or ev.get("replayed")) for ev in events),
-          f"{what}: both are delivered when it returns, marked stale or replayed", events)
+    check(ROW, all(_is_task(ev) and ev.get("stale") and ev.get("replayed") for ev in events),
+          f"{what}: both are delivered when it returns, marked stale and replayed", events)
     if events[-1]:
         await _reply_lands(a, dm, events[-1], sent[-1][1], f"{what}, after its return")
 
