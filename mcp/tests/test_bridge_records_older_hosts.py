@@ -251,7 +251,7 @@ PROVEN = {
         # merged with #1420 (#1489) on #1488 at 466c45eb4, the digest recomputed: the tags pass again
         # merged dev-to-be (#1552 at 22ebda8ad) into #1539 above, the digest recomputed: the tags pass again
         # the prompts chain merged with dev-to-be (1ce999b80) above, the digest recomputed: the tags pass again
-        # #1743 (0.133.0, RT-6.13 step 7): requests.py gained `Unanswered`, PROMPT_SEC and the envelope's
+        # #1743 (0.134.0, RT-6.13 step 7): requests.py gained `Unanswered`, PROMPT_SEC and the envelope's
         # `wait_ms`, which this walk reaches; no reader of a bridge record changed: the tags pass again
         "eb4657b805d045fc964d00dbe0a237a50eff93c89ababcbe769be52709e9e735",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":

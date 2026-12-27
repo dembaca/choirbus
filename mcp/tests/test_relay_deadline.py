@@ -221,3 +221,80 @@ async def test_after_the_bridges_late_the_prompt_is_taken_back(host: Host) -> No
     for how in ({"emoji": "+1"}, {"text": f"no {ID}"}):
         await host.dm(**how)
     assert host.claude == []
+
+
+# --- the answers held while a request is out -------------------------------------------------------
+
+OTHER, ITS_POST = "fghij", "q" * 26  # a second prompt to the same person, and the post the bridge names for it
+
+
+async def test_held_answers_wait_for_no_second_prompt_and_are_held_again_until_it_is_named(
+        host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.13 step 7 (#1743): two prompts to the same person. The first one's request ends while the second
+    one's is still out: of the answers held meanwhile the first's counts at once, those that hang on the
+    second's post are held again without SETTLE_SEC each, and they count once its post is named."""
+    monkeypatch.setattr(permission, "SETTLE_SEC", 0.05)
+    host.pins = trust.UNPINNED
+    go, calls, answered = asyncio.Event(), [], []
+
+    async def before() -> None:
+        calls.append(1)
+        if len(calls) == 1:  # the second prompt's request, out first: the bridge has not answered it yet
+            await go.wait()
+
+    async def after() -> None:  # the first prompt's request, while the second's is out
+        if answered:
+            return
+        answered.append(1)
+        await within(host.dm(emoji="-1"), 1)  # on the first prompt's post
+        for _ in range(3):
+            await within(host.dm(text=f"yes {OTHER}", root=ITS_POST), 1)
+        assert len(promptrelay._relay.held) == 4
+        monkeypatch.setattr(permission, "SETTLE_SEC", 5.0)  # what a wait per held answer would cost now
+
+    host.bridge.before, host.bridge.after = before, after
+    second = asyncio.create_task(promptrelay._permission_request(dict(BASH) | {"request_id": OTHER}))
+    await once(lambda: bool(calls))
+    await within(promptrelay._permission_request(dict(BASH)), 1)
+    assert host.claude == ["deny"] and [(n["id"], n["ok"]) for n in host.bridge.notes] == [(ID, True)]
+    assert len(promptrelay._relay.held) == 3  # the second prompt's, held again
+    host.bridge.answer = {"v": 1, "post": ITS_POST}
+    go.set()
+    await within(second)
+    assert [(p["request_id"], p["behavior"]) for p in host.conn.sent] == [(ID, "deny"), (OTHER, "allow")]
+    assert promptrelay._relay.held == []
+
+
+async def test_the_closing_line_goes_out_again_before_the_held_answers_are_judged(
+        host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.13 step 7 (#1743): the turn ended while the prompt's request was out, and a yes of its own was
+    held. The closing line, which the bridge refused then, closes the DM's prompt once the bridge has it;
+    the held yes's line (no open prompt) comes after it and closes nothing."""
+    monkeypatch.setattr(permission, "SETTLE_SEC", 0.05)
+
+    async def before() -> None:
+        await within(host.dm(text=f"yes {ID}"), 1)  # held: it waits for this very request
+        await host.turn_ends()  # the prompt is closed; the bridge has none yet and refuses the line
+
+    host.bridge.before = before
+    await host.asks()
+    notes = [(n["text"], n["ok"]) for n in host.bridge.notes]
+    closing = notes[0][0]
+    assert notes[:2] == [(closing, False), (closing, True)]
+    assert len(notes) == 3 and notes[2][0].startswith(f"No open permission prompt `{ID}`") and not notes[2][1]
+
+
+async def test_past_held_max_the_oldest_held_answer_is_dropped_and_the_relay_log_says_so(
+        host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.13 steps 6 and 7 (#1743): at most HELD_MAX answers are held; the one pushed out is logged."""
+    monkeypatch.setattr(permission, "SETTLE_SEC", 0.001)
+
+    async def answers() -> None:
+        for _ in range(permission.HELD_MAX + 1):
+            await within(host.dm(text=f"yes {ID}", root=ITS_POST), 1)
+        assert len(promptrelay._relay.held) == permission.HELD_MAX
+
+    host.bridge.after = answers
+    await host.asks()
+    dropped = [line for line in host.log if line[0] == "held answer dropped"]
+    assert dropped == [("held answer dropped", f"more than {permission.HELD_MAX} answers held, the oldest goes")]

@@ -798,12 +798,14 @@ class Relay:
         prompt to `sender`, with this id when the answer names one. The people's other messages wait
         meanwhile, so not at all for a post that is known already. Without a post (a `yes <id>` as a
         message of its own) it waits for the request of the prompt with that id alone. False when
-        `within` seconds ran out first: the caller holds the answer then (`hold`)."""
+        `within` seconds ran out first, at once when it is 0: the caller holds the answer then (`hold`)."""
         deadline = None if within is None else time.monotonic() + within
         for rid, pending in list(self.pending.items()):
             if self.for_post(post_id) is not None:
                 return True
             if request_id in ("", rid) and pending.awaited_by(sender):
+                if within is not None and within <= 0:
+                    return False
                 try:
                     await asyncio.wait_for(pending.asked.wait(),
                                            None if deadline is None else max(0.0, deadline - time.monotonic()))
@@ -817,6 +819,8 @@ class Relay:
         if not any(p.awaited_by(sender) for p in self.pending.values()):
             return False
         self.held.append((sender, answer))
+        if len(self.held) > HELD_MAX:  # RT-6.13 step 6: the relay log says that one is lost
+            note("held answer dropped", "", reason=f"more than {HELD_MAX} answers held, the oldest goes")
         del self.held[:-HELD_MAX]
         return True
 

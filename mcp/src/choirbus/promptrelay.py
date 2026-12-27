@@ -107,27 +107,29 @@ async def _ask_bridge(port: Any, rid: str, pending: permission.Pending, text: st
     """The request for a prompt that is registered already, since an answer may come before the
     bridge's (RT-6.13 step 11). The prompt is taken back only when the bridge surely has none: after a
     lost answer the DM may stand there; after its `late` it posted nothing. Answers held for its post
-    are judged now (RT-6.13 step 7). A closing line that went out meanwhile, and that the bridge may
-    have refused for want of the prompt, goes out once more, unless a new prompt has the id by now.
+    are judged then (RT-6.13 step 7). A closing line that went out meanwhile, and that the bridge may
+    have refused for want of the prompt, goes out once more before them, unless a new prompt has the id
+    by now: a held answer's own line (no open prompt, say) must not be the one that closes the DM's prompt.
     It runs in the prompt's own task (channel.py), so its wait of up to PROMPT_SEC holds up no other
     prompt, no turn end and no next prompt of the person."""
     failed = await _prompt_request(port, rid, pending, text)
     gone = failed is not None and _bridge_has_none(pending, failed)
     if gone:
         _relay.take(rid, pending)
-    await _judge_held(pending.to)
     if not gone and pending.again is not None and rid not in _relay:
         await _permission_line(port, rid, pending.again[0], outcome=pending.again[1])
+    await _judge_held(pending.to)
     if failed is not None:
         raise failed
 
 
 async def _judge_held(anchor: str) -> None:
     """The answers of the person held while the request for a prompt to them was out (`Relay.hold`), in
-    the order they came, by the same rules as any other, with the server's time each came at."""
+    the order they came, by the same rules as any other, with the server's time each came at. None waits:
+    one whose post hangs on another request to the person that is still out is held again (#1743)."""
     for message, at in _relay.take_held(anchor):
         try:
-            await _permission_answer(anchor, message, at)
+            await _permission_answer(anchor, message, at, wait=False)
         except Exception as exc:  # noqa: BLE001 — one answer, never the prompt's request
             log.info("a held answer to a permission prompt failed: %s", type(exc).__name__)
 
@@ -229,15 +231,15 @@ def _meant(emoji: str | None) -> str | None:
     return {"yes": "allow", "no": "deny"}.get(asks.answer_of(emoji or "") or "")
 
 
-async def _post_known(anchor: str, message: natsbus.PersonMessage) -> bool:
+async def _post_known(anchor: str, message: natsbus.PersonMessage, *, wait: bool = True) -> bool:
     """Waits for the bridge's word which prompt a post is, when an answer to a prompt hangs on that post
     and the request for one to this very person is out (RT-6.13 step 11). A `yes <id>` as a message of
     its own waits the same way for the request of the prompt with that id. It does not count then, being
     older than the bridge's answer (step 7); it waits so that the line about it lands under the prompt's
     post. The home's other messages come behind it, so a remark, a no as a message of its own and anyone
     else's wait for nothing, and the wait lasts SETTLE_SEC at most: False then, while the request (up to
-    PROMPT_SEC) is still out (#1743)."""
-    within = permission.SETTLE_SEC
+    PROMPT_SEC) is still out (#1743). Without `wait` (a held answer judged again) it waits not at all."""
+    within = permission.SETTLE_SEC if wait else 0.0
     if message.kind == "reaction":
         return not _meant(message.emoji) or await _relay.settled(message.mm, anchor, within=within)
     named = permission.parse(message.text)
@@ -326,16 +328,16 @@ def _unsigned_yes_counts(port: Any, anchor: str, pending: permission.Pending) ->
     return not pending.pinned and bool(port.permission_approves(anchor))
 
 
-async def _permission_answer(anchor: str, message: natsbus.PersonMessage, at: float) -> None:
+async def _permission_answer(anchor: str, message: natsbus.PersonMessage, at: float, *, wait: bool = True) -> None:
     """A person's direct message the bridge carried (plan B piece 10, RT-6.13 step 7), with the bus
     server's time of it: a verdict only from the very person the prompt went to, one of this session's
     attested trusted anchors who approves (RT-6.42 step 9), within the prompt's 24 h and newer than
     the prompt; on a host that pins keys a refusal alone (step 10). Anything else approves nothing and
-    reaches no agent. Never a Mattermost call."""
+    reaches no agent. Never a Mattermost call. Without `wait` (a held answer) it waits for no post again."""
     port = compose.nats_port_of(_get_client())
     if port is None:
         return
-    if not await _post_known(anchor, message) and _relay.hold(anchor, (message, at)):
+    if not await _post_known(anchor, message, wait=wait) and _relay.hold(anchor, (message, at)):
         permission.note("answer held", "", reason="the bridge's word on a prompt's post is still out")
         return  # judged when that request is over (_judge_held)
     verdict = _verdict_of(message)
