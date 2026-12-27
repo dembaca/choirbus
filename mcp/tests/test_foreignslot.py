@@ -19,7 +19,8 @@ from test_foreigngate_rejudge import _judging
 from test_foreigngate_release import Port, _person_post, quick  # noqa: F401
 from test_foreignrequests_judge import host  # noqa: F401
 
-from choirbus import asks, foreignanswer, foreigngate, foreignhold, foreignpost, foreignsweep, websocket_inbox
+from choirbus import (asks, foreignanswer, foreignarrival, foreignentry, foreigngate, foreignhold, foreignopenask,
+                      foreignpost, foreignslot, foreignsweep, websocket_inbox)
 from choirbus.foreignslot import Sent, Slots
 from choirbus.model import Reaction
 from choirbus.websocket_inbox import WebSocketInbox
@@ -33,9 +34,9 @@ WAIT = 10.0  # no order takes that long: a wait that ends so fails the test
 def fast(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(foreignpost, "BUSY_RETRY_SEC", 0.0)
     monkeypatch.setattr(foreignpost, "BUSY_TRIES", 1)
-    monkeypatch.setattr(foreigngate, "RETRY_SEC", 0.02)
+    monkeypatch.setattr(foreignsweep, "RETRY_SEC", 0.02)
     monkeypatch.setattr(foreignanswer, "ANSWER_RETRY_SEC", 0.02)
-    foreigngate._SWEEPING.clear()
+    foreignsweep._SWEEPING.clear()
 
 
 def _seen(event: threading.Event) -> None:
@@ -64,7 +65,7 @@ class Case:
         self.new = dataclasses.replace(self.old, message=self.old.message + " (edited)",
                                        edit_at=int(time.time() * 1000) + 1000)
         self.client.memory[self.old.id] = self.old
-        self.key = foreignhold.key(AGENT, self.old.id)
+        self.key = foreignentry.key(AGENT, self.old.id)
         self.g = _judging(self.client)
         self.write = threading.Event()   # the first ask's write goes on ...
         self.landed = threading.Event()  # ... and it ended
@@ -72,7 +73,7 @@ class Case:
 
     def _order_asked(self) -> None:
         """The first ask's write waits for `write`; any later ask's comes after it."""
-        real = foreignhold.asked
+        real = foreignopenask.asked
 
         def asked(entry: str, sent: Sent) -> bool:
             _seen(self.write if sent.ask == FIRST else self.landed)
@@ -81,11 +82,11 @@ class Case:
             finally:
                 if sent.ask == FIRST:
                     self.landed.set()
-        self.monkeypatch.setattr(foreignhold, "asked", asked)
+        self.monkeypatch.setattr(foreignopenask, "asked", asked)
 
     def write_after_slot(self, digest: str) -> None:
         """The first ask's write goes on once the slot of an ask that shows `digest` is taken."""
-        real = foreignhold.reserve_ask
+        real = foreignopenask.reserve_ask
 
         def reserve(entry: str, *a: Any, **kw: Any) -> int:
             got = real(entry, *a, **kw)
@@ -93,7 +94,7 @@ class Case:
                 self.write.set()
                 _seen(self.landed)  # it lands before the new ask is even sent
             return got
-        self.monkeypatch.setattr(foreignhold, "reserve_ask", reserve)
+        self.monkeypatch.setattr(foreignopenask, "reserve_ask", reserve)
 
     def edit(self) -> None:
         self.client.memory[self.old.id] = self.new
@@ -108,20 +109,20 @@ class Case:
     async def first_out(self) -> None:
         """The first ask went out, its write still open; then the post is edited."""
         self.judged = asyncio.create_task(self.g.inbox._classified(self.event, None))
-        await _until(lambda: foreignhold.slots.unwritten(self.key) is not None)
+        await _until(lambda: foreignslot.slots.unwritten(self.key) is not None)
         self.sent(FIRST)
         self.edit()
 
     def waiting(self) -> None:
         """The post held and waiting for a slot, nothing asked yet."""
-        foreignhold.hold(foreignhold.Held(post=self.old.id, root="", channel="c", kind="mention", source="person",
-                                          who="s", anchor="s", home=HOME, agent=AGENT, at=int(time.time()),
-                                          wants_ask=True))
+        foreignhold.hold(foreignentry.Held(post=self.old.id, root="", channel="c", kind="mention", source="person",
+                                           who="s", anchor="s", home=HOME, agent=AGENT, at=int(time.time()),
+                                           wants_ask=True))
 
     def reserve(self, post: Any) -> int:
-        return foreignhold.reserve_ask(self.key, read=foreignhold.as_read(post))
+        return foreignopenask.reserve_ask(self.key, read=foreignentry.as_read(post))
 
-    def held(self) -> foreignhold.Held:
+    def held(self) -> foreignentry.Held:
         return foreignhold.held_for(AGENT)[self.old.id]
 
     def delivered(self) -> list[str]:
@@ -137,7 +138,7 @@ def _two_frees(case: Case) -> tuple[threading.Event, threading.Event]:
     """The first try of the ask does not go out and its slot is not freed at once (Busy): the timer of `free_slot`
     and the sweep both free it later. The sweep's write lands; the timer's waits for the first event given back and
     sets the second once it ended."""
-    late, ended, real_free, real_send = threading.Event(), threading.Event(), foreignhold.unreserve, foreigngate.post_ask
+    late, ended, real_free, real_send = threading.Event(), threading.Event(), foreignopenask.unreserve, foreignsweep.post_ask
     calls, tries = [0], [0]
 
     def unreserve(*a: Any) -> None:
@@ -157,8 +158,8 @@ def _two_frees(case: Case) -> tuple[threading.Event, threading.Event]:
             raise RuntimeError("no connection")
         assert real_send is not None
         return await real_send(client, ask)
-    case.monkeypatch.setattr(foreignhold, "unreserve", unreserve)
-    case.monkeypatch.setattr(foreigngate, "post_ask", send)
+    case.monkeypatch.setattr(foreignopenask, "unreserve", unreserve)
+    case.monkeypatch.setattr(foreignsweep, "post_ask", send)
     return late, ended
 
 
@@ -195,7 +196,7 @@ def _second_waits(case: Case) -> asyncio.Event:
     """Two answers to one ask: the second comes in while the first is being written (the event given back), and is
     written after the first ask's own write."""
     second, now, loop = threading.Event(), asyncio.Event(), asyncio.get_running_loop()
-    real, calls = foreignhold.answer_once, [0]
+    real, calls = foreignopenask.answer_once, [0]
 
     def answer_once(*a: Any, still: Any, **kw: Any) -> Any:
         calls[0] += 1
@@ -210,14 +211,14 @@ def _second_waits(case: Case) -> asyncio.Event:
             _seen(second)
             return got
         return real(*a, still=under_the_lock, **kw)
-    case.monkeypatch.setattr(foreignhold, "answer_once", answer_once)
+    case.monkeypatch.setattr(foreignopenask, "answer_once", answer_once)
     return now
 
 
 async def _twice(case: Case, once: Callable[[], Any], again: Callable[[], Any]) -> None:
     """The answer to the first ask by `once`, and by `again` while the first is being written."""
     await case.first_out()
-    case.write_after_slot(foreignhold.digest(case.new))
+    case.write_after_slot(foreignentry.digest(case.new))
     now = _second_waits(case)
     one = asyncio.create_task(once())
     await now.wait()
@@ -252,21 +253,21 @@ def test_a_reaction_read_live_and_by_the_backfill_counts_only_for_its_own_card(c
 def test_an_ask_not_written_yet_is_the_entrys_only_on_its_own_slot(case: Case) -> None:
     """The slot is another ask's by now: an answer to the first one finds no entry and sets none."""
     case.waiting()
-    sent = Sent(FIRST, 0, case.reserve(case.old), **foreignhold.as_read(case.old))
-    foreignhold.slots.went_out(case.key, sent)
+    sent = Sent(FIRST, 0, case.reserve(case.old), **foreignentry.as_read(case.old))
+    foreignslot.slots.went_out(case.key, sent)
     foreignhold.update(case.key, ask="", wants_ask=True)
     assert case.reserve(case.new)
-    assert foreignhold.entry_of_ask(AGENT, FIRST) is None
-    assert foreignhold.answer_once(case.key, FIRST, foreignhold.ONCE) is None
-    assert foreignhold.slots.unwritten(case.key) == sent                         # still owed: closed by the sweep
+    assert foreignopenask.entry_of_ask(AGENT, FIRST) is None
+    assert foreignopenask.answer_once(case.key, FIRST, foreignentry.ONCE) is None
+    assert foreignslot.slots.unwritten(case.key) == sent                         # still owed: closed by the sweep
 
 
 def _in_another_process(case: Case, job: Callable[[], None]) -> None:
     """`job` as another process of the same agent, the store shared."""
     with case.monkeypatch.context() as m:
-        m.setattr(foreignhold, "_process", "other")
-        m.setattr(foreignhold, "_asked_here", set())
-        m.setattr(foreignhold, "slots", Slots())
+        m.setattr(foreignentry, "_process", "other")
+        m.setattr(foreignentry, "_asked_here", set())
+        m.setattr(foreignslot, "slots", Slots())
         foreignhold._forget()
         job()
     foreignhold._forget()
@@ -276,13 +277,13 @@ def test_with_two_processes_a_late_write_lands_only_on_its_own_slot(case: Case) 
     """The slot went to another process and back: this one's newer ask keeps the entry, the first one is closed."""
     def takes_over() -> None:
         assert case.held().reaskable(time.time())
-        assert foreignhold.clear_ask(case.key, foreignhold.RESERVED, wants_ask=True)
-        foreignhold.unreserve(case.key, case.reserve(case.new))
+        assert foreignopenask.clear_ask(case.key, foreignentry.RESERVED, wants_ask=True)
+        foreignopenask.unreserve(case.key, case.reserve(case.new))
 
     async def run() -> None:
         await case.first_out()
         _in_another_process(case, takes_over)
-        case.write_after_slot(foreignhold.digest(case.new))
+        case.write_after_slot(foreignentry.digest(case.new))
         await case.g.ask_waiting()
         await case.judged
         await case.once(FIRST)
@@ -300,7 +301,7 @@ def test_an_answer_counts_only_in_the_process_that_asked(case: Case, emoji: str)
     sweep counts for nothing; the sweep closes that ask and asks anew, and the answer to the new one counts."""
     case.waiting()
     case.edit()
-    foreignhold.update(case.key, ask=FIRST, by="earlier", wants_ask=False, iat=NEWEST, **foreignhold.as_read(case.new))
+    foreignhold.update(case.key, ask=FIRST, by="earlier", wants_ask=False, iat=NEWEST, **foreignentry.as_read(case.new))
     case.sent(FIRST)
     case.asked.append(None)  # the first ask took the first id
     case.landed.set()
@@ -321,25 +322,25 @@ def test_an_answer_counts_only_for_this_processs_own_ask(case: Case) -> None:
     """Two processes alive, the other took the ask over: an answer to its ask counts there alone, also where both
     cards show the same text."""
     case.waiting()
-    sent = Sent(FIRST, 0, case.reserve(case.old), **foreignhold.as_read(case.old))
-    foreignhold.slots.went_out(case.key, sent)
+    sent = Sent(FIRST, 0, case.reserve(case.old), **foreignentry.as_read(case.old))
+    foreignslot.slots.went_out(case.key, sent)
     foreignhold.update(case.key, ask=SECOND, by="other", wants_ask=False)
-    assert foreignhold.answer_once(case.key, SECOND, foreignhold.ONCE) is None
+    assert foreignopenask.answer_once(case.key, SECOND, foreignentry.ONCE) is None
     assert not case.held().answer
-    assert foreignhold.uncounted(case.key, SECOND) == "another process sent it"
+    assert foreignopenask.uncounted(case.key, SECOND) == "another process sent it"
 
 
 @pytest.mark.parametrize("change", [{"digest": "another"}, {"edit_at": 5}])
 def test_an_answer_counts_only_for_the_post_as_the_card_shows_it(case: Case, change: dict[str, Any]) -> None:
     case.waiting()
-    sent = Sent(FIRST, 0, case.reserve(case.old), **foreignhold.as_read(case.old))
-    foreignhold.slots.went_out(case.key, sent)
+    sent = Sent(FIRST, 0, case.reserve(case.old), **foreignentry.as_read(case.old))
+    foreignslot.slots.went_out(case.key, sent)
     case.write.set()
-    assert foreignhold.asked(case.key, sent)
+    assert foreignopenask.asked(case.key, sent)
     foreignhold.update(case.key, **change)
-    assert foreignhold.answer_once(case.key, FIRST, foreignhold.ONCE) is None
-    foreignhold.update(case.key, **foreignhold.as_read(case.old))
-    assert foreignhold.answer_once(case.key, FIRST, foreignhold.ONCE) is not None
+    assert foreignopenask.answer_once(case.key, FIRST, foreignentry.ONCE) is None
+    foreignhold.update(case.key, **foreignentry.as_read(case.old))
+    assert foreignopenask.answer_once(case.key, FIRST, foreignentry.ONCE) is not None
 
 
 # --- each write acts on its own slot ------------------------------------------------------------------------------
@@ -367,7 +368,7 @@ def test_a_free_of_an_earlier_try_leaves_the_newer_asks_slot(case: Case) -> None
 def test_the_sweep_leaves_the_slot_of_an_ask_being_sent(case: Case, lands: str) -> None:
     """Another try for the post, which got no slot, ended meanwhile: the slot stays the ask's that is being sent, and
     the owner's "Once" counts."""
-    real_free, real_send, may_free = foreignhold.unreserve, foreigngate.post_ask, threading.Event()
+    real_free, real_send, may_free = foreignopenask.unreserve, foreignsweep.post_ask, threading.Event()
 
     def unreserve(*a: Any) -> None:
         _seen(may_free)
@@ -381,11 +382,11 @@ def test_the_sweep_leaves_the_slot_of_an_ask_being_sent(case: Case, lands: str) 
             await go.wait()
             assert real_send is not None
             return await real_send(client, ask)
-        case.monkeypatch.setattr(foreignhold, "unreserve", unreserve)
-        case.monkeypatch.setattr(foreigngate, "post_ask", send)
+        case.monkeypatch.setattr(foreignopenask, "unreserve", unreserve)
+        case.monkeypatch.setattr(foreignsweep, "post_ask", send)
         judged = asyncio.create_task(case.g.inbox._classified(case.event, None))
         await sending.wait()
-        assert await foreignsweep.ask(case.g, case.held(), case.old, await foreigngate.current()) == foreigngate.WAITS
+        assert await foreignsweep.ask(case.g, case.held(), case.old, await foreignarrival.current()) == foreignsweep.WAITS
         swept = asyncio.create_task(foreignsweep.make_up(case.g, case.held()))
         if lands == "while the ask is sent":
             may_free.set()
@@ -409,14 +410,15 @@ def test_the_newer_ask_keeps_its_entry(case: Case) -> None:
     stays open, also after the first one's write, and its "Once" releases what its card shows."""
     async def run() -> None:
         await case.first_out()
-        case.write_after_slot(foreignhold.digest(case.new))
+        case.write_after_slot(foreignentry.digest(case.new))
         await case.once(FIRST)
         await case.judged
         await asyncio.sleep(0.1)
         await case.once(FIRST)  # closed for the agent
         assert case.delivered() == []
         assert case.held().ask == SECOND
-        assert case.client.marked == [(FIRST, "white_check_mark")]  # once: closed already as its write ended
+        # twice: the release that asks anew closes it, and the counted answer marks it too (#1614); the write adds none
+        assert case.client.marked == [(FIRST, "white_check_mark")] * 2
         case.sent(SECOND)
         await case.once(SECOND)
         await asyncio.sleep(0.05)
@@ -427,27 +429,27 @@ def test_the_newer_ask_keeps_its_entry(case: Case) -> None:
 def test_a_free_acts_only_on_its_own_slot_and_on_none_whose_ask_went_out(case: Case) -> None:
     case.waiting()
     first = case.reserve(case.old)
-    foreignhold.unreserve(case.key, first)
+    foreignopenask.unreserve(case.key, first)
     second = case.reserve(case.old)
-    foreignhold.unreserve(case.key, first)
-    assert second != first and case.held().ask == foreignhold.RESERVED
-    foreignhold.slots.went_out(case.key, Sent(FIRST, 0, second, **foreignhold.as_read(case.old)))
-    foreignhold.unreserve(case.key, second)
-    assert foreignhold.entry_of_ask(AGENT, FIRST) is not None
+    foreignopenask.unreserve(case.key, first)
+    assert second != first and case.held().ask == foreignentry.RESERVED
+    foreignslot.slots.went_out(case.key, Sent(FIRST, 0, second, **foreignentry.as_read(case.old)))
+    foreignopenask.unreserve(case.key, second)
+    assert foreignopenask.entry_of_ask(AGENT, FIRST) is not None
 
 
 def test_only_the_ask_of_the_newest_slot_is_the_entrys(case: Case) -> None:
     case.waiting()
-    first = Sent(FIRST, 0, case.reserve(case.old), **foreignhold.as_read(case.old))
+    first = Sent(FIRST, 0, case.reserve(case.old), **foreignentry.as_read(case.old))
     foreignhold.update(case.key, ask="", wants_ask=True)
-    second = Sent(SECOND, 0, case.reserve(case.new), **foreignhold.as_read(case.new))
-    foreignhold.slots.went_out(case.key, second)
-    foreignhold.slots.went_out(case.key, first)
-    assert foreignhold.slots.unwritten(case.key) == second
+    second = Sent(SECOND, 0, case.reserve(case.new), **foreignentry.as_read(case.new))
+    foreignslot.slots.went_out(case.key, second)
+    foreignslot.slots.went_out(case.key, first)
+    assert foreignslot.slots.unwritten(case.key) == second
     case.write.set()
-    assert not foreignhold.asked(case.key, first)
-    assert foreignhold.slots.unwritten(case.key) == second                       # its own write is still owed
-    assert foreignhold.asked(case.key, second) and case.held().ask == SECOND
+    assert not foreignopenask.asked(case.key, first)
+    assert foreignslot.slots.unwritten(case.key) == second                       # its own write is still owed
+    assert foreignopenask.asked(case.key, second) and case.held().ask == SECOND
 
 
 def test_the_retries_of_two_asks_of_a_post_do_not_share_a_timer(case: Case) -> None:
@@ -456,9 +458,9 @@ def test_the_retries_of_two_asks_of_a_post_do_not_share_a_timer(case: Case) -> N
         raise foreignhold.Busy("locked")
 
     async def run() -> None:
-        case.monkeypatch.setattr(foreigngate, "RETRY_SEC", 60)
-        case.monkeypatch.setattr(foreignhold, "asked", busy)
-        case.monkeypatch.setattr(foreignhold, "unreserve", busy)
+        case.monkeypatch.setattr(foreignsweep, "RETRY_SEC", 60)
+        case.monkeypatch.setattr(foreignopenask, "asked", busy)
+        case.monkeypatch.setattr(foreignopenask, "unreserve", busy)
         for slot in (1, 2):
             await foreignsweep.write_asked(case.g, case.held(), Sent(f"n1:x:{slot}", 0, slot))
             await foreignsweep.free_slot(case.g, case.held(), slot)
@@ -476,19 +478,19 @@ def _said(caplog: pytest.LogCaptureFixture) -> list[str]:
 def _entry(case: Case, **changes: Any) -> None:
     """The first ask out and written, its entry changed since."""
     case.waiting()
-    sent = Sent(FIRST, 0, case.reserve(case.old), **foreignhold.as_read(case.old))
-    foreignhold.slots.went_out(case.key, sent)
+    sent = Sent(FIRST, 0, case.reserve(case.old), **foreignentry.as_read(case.old))
+    foreignslot.slots.went_out(case.key, sent)
     case.write.set()
-    assert foreignhold.asked(case.key, sent)
+    assert foreignopenask.asked(case.key, sent)
     case.sent(FIRST)
     foreignhold.update(case.key, **changes)
 
 
 @pytest.mark.parametrize(("changes", "why"), [
     ({"ask": SECOND}, "no entry names it"),
-    ({"answer": foreignhold.NO}, "another answer came first"),
+    ({"answer": foreignentry.NO}, "another answer came first"),
     ({"gone": True}, "its post is gone"),
-    ({"at": int(time.time()) - foreignhold.HELD_SEC - 5}, "it lapsed"),
+    ({"at": int(time.time()) - foreignentry.HELD_SEC - 5}, "it lapsed"),
     ({"digest": "another"}, "its card shows the post in another state"),
     ({"by": "earlier", "digest": "another"}, "another process sent it"),
 ])
@@ -511,13 +513,13 @@ def test_an_answer_a_newer_one_replaced_is_in_the_log(case: Case, caplog: pytest
 
     def replaced(*_a: Any, **_kw: Any) -> None:
         case.g.answers[case.old.id] = None
-    case.monkeypatch.setattr(foreignhold, "answer_once", replaced)
+    case.monkeypatch.setattr(foreignopenask, "answer_once", replaced)
     asyncio.run(case.once(FIRST))
     assert _said(caplog) == ["a newer answer took its place"]
     foreignhold.update(case.key, ask=SECOND)
-    assert foreignhold.uncounted(case.key, FIRST) == "it is not the entry's open ask"
+    assert foreignopenask.uncounted(case.key, FIRST) == "it is not the entry's open ask"
     foreignhold.drop(case.key)
-    assert foreignhold.uncounted(case.key, FIRST) == "it is not the entry's open ask"
+    assert foreignopenask.uncounted(case.key, FIRST) == "it is not the entry's open ask"
 
 
 def test_a_yes_and_here_whose_newer_record_leaves_the_requester_out_is_in_the_log(
@@ -532,4 +534,37 @@ def test_the_reason_never_waits_for_the_store(case: Case) -> None:
     def busy(*_a: Any) -> Any:
         raise foreignhold.Busy("not read")
     case.monkeypatch.setattr(foreignhold, "load", busy)
-    assert foreignhold.uncounted(case.key, FIRST) == "the store is not read"
+    assert foreignopenask.uncounted(case.key, FIRST) == "the store is not read"
+
+
+# --- RT-6.65 (#1524): an owner's answer read back from the backlog for the ask of a held foreign request ------------
+
+def test_an_answer_read_back_after_a_restart_releases_nothing_and_the_new_process_asks_again(
+        case: Case) -> None:
+    """RT-6.65 with RT-6.63 step 7 (#1524, the rule of #1707): the owner answered the old ask while no session ran,
+    and a whole backlog holds that answer. The new process did not send that ask, so it closes it and asks anew; the
+    old answer, read back, releases nothing; the answer to the new ask does."""
+    mine = foreigngate.foreignask.owner(case.client)[0]
+    assert mine  # the owner's answer would count, if any answer to that ask did
+
+    async def backlog_answered(ask: str, counts: Callable[[str, str], bool]) -> bool:
+        return counts(mine, "two")  # FIRST, "Once", in the backlog read back whole
+    case.client.backlog_answered = backlog_answered  # type: ignore[attr-defined]  # offered, as #1553 first read it
+    case.waiting()
+    foreignhold.update(case.key, ask=FIRST, by="an earlier process", wants_ask=False, iat=NEWEST,
+                       **foreignentry.as_read(case.old))
+    case.sent(FIRST)
+    case.asked.append(None)  # the old ask took the first id
+    case.landed.set()
+
+    async def run() -> None:
+        await case.g.connected()  # the new process's start: the old ask closed, the post asked about anew
+        assert case.held().ask == SECOND and (FIRST, "white_check_mark") in case.client.marked
+        await case.once(FIRST)  # the old answer, read back
+        await asyncio.sleep(0.05)
+        assert case.delivered() == [] and not case.held().answer
+        case.sent(SECOND)
+        await case.once(SECOND)
+        await asyncio.sleep(0.05)
+    asyncio.run(run())
+    assert case.delivered() == [case.old.message]

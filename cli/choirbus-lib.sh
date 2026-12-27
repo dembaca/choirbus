@@ -846,6 +846,34 @@ cb_read_hook_input() {
   return 0
 }
 
+# cb_bus_can_stop: from now on cb_bus waits for curl as for a background job, so a script's trap
+# runs at once, not after the answer; its EXIT trap then ends curl (kill $(jobs -p)). The
+# answers go through a file without a name, written on fd 8 and read on fd 9 from where the last
+# read ended. Fails without a place for that file ($1, else the temp dir): cb_bus then works as before.
+cb_bus_can_stop() {
+  local f
+  f="$(mktemp "$1/.cb-bus.XXXXXX" 2>/dev/null)" || f="$(mktemp "${TMPDIR:-/tmp}/cb-bus.XXXXXX" 2>/dev/null)" || return 1
+  exec 8>"$f" 9<"$f"
+  rm -f "$f"
+  cb_bus_stops=1
+}
+
+# cb_bus's one request: curl's output into its caller's resp.
+cb_bus_ask() {
+  local key="$1" rc
+  shift
+  if [[ -z "${cb_bus_stops:-}" ]]; then
+    resp="$(cb_curl_auth "$key" "$@" 2>/dev/null)"
+    return
+  fi
+  # One process, curl itself, so that it is the job to end; the key on its stdin (cb_curl_auth).
+  curl -H @- "$@" >&8 2>/dev/null < <(printf 'Authorization: Bearer %s\n' "$key") &
+  wait $!
+  rc=$?
+  resp="$(cat <&9)"
+  return "$rc"
+}
+
 # The MCP server's hook API (RT-6.17, mcp/.../hookapi.py): the turn hooks and
 # the scripts an agent runs (listen, post, poll, status) ask it instead of
 # Mattermost and hold no token.
@@ -910,7 +938,7 @@ cb_bus() {
   elif [[ -n "$payload" ]]; then
     args+=(-H "Content-Type: application/json" --data-raw "$payload")
   fi
-  resp="$(cb_curl_auth "$key" "${args[@]}" "${ep%/}${path}" 2>/dev/null)"
+  cb_bus_ask "$key" "${args[@]}" "${ep%/}${path}"
   local rc=$?
   [[ -z "$body" ]] || rm -f "$body"
   (( rc == 0 )) || return 1

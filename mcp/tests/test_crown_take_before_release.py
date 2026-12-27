@@ -23,9 +23,9 @@ from typing import Any
 
 import pytest
 from fakes import WORK
-import test_planb_gate9_audit as gate9
+import audit_rig as gate9
 from test_natsbus import Rig, _api, _consumer_specs, until, server_has_subs
-from test_planb_piece4 import _agent4, _publish
+from trust_world import _agent4, _publish
 
 from choirbus import identity, lease, natsbus
 from choirbus.nats_port import NatsPort

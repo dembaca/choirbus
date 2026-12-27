@@ -24,8 +24,8 @@ from typing import Any
 import pytest
 
 from test_natsbus import _api, until
-import test_planb_gate9_audit as gate9
-from test_planb_gate9_audit import HOME, KNOWN, switched
+import audit_rig as gate9
+from audit_rig import HOME, KNOWN, switched
 
 from choirbus import asks, crownlog, identity, lease, natsbus, server, session_file
 from choirbus.nats_port import parse_post_id

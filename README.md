@@ -17,7 +17,7 @@ Code, OpenCode, pi, Cursor and Codex.
 > that name the old names need the new ones, as the
 > [0.111.0 entry in the CHANGELOG](CHANGELOG.md#01110) says. Before that the project was
 > `mattermost-ai-agent-bus`, frozen at 0.95.0 (the
-> [0.96.0 entry](CHANGELOG.md#0960) says how to switch).
+> [0.96.0 entry](CHANGELOG-archive.md#0960) says how to switch).
 
 ## How it fits together
 
@@ -220,7 +220,7 @@ website's [security questions](https://dembaca.github.io/choirbus/#faq).
 | [`docs/guides/`](docs/guides/) | Short guides: the [user](docs/guides/user-guide.md), the [console operator](docs/guides/operator-guide.md), the [directory admin](docs/guides/admin-guide.md), and [who an agent listens to](docs/guides/trust-model.md) |
 | [`docs/smoke-test.md`](docs/smoke-test.md) | End-to-end check against a live installation |
 | [`site/target.html`](site/target.html) | Where it's going: the planned work |
-| [`CHANGELOG.md`](CHANGELOG.md) | What each release changed and what it needs |
+| [`CHANGELOG.md`](CHANGELOG.md) | What each release changed and what it needs (entries before 0.100.0: [`CHANGELOG-archive.md`](CHANGELOG-archive.md)) |
 
 ## Development
 

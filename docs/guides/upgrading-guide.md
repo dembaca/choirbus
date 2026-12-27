@@ -8,7 +8,8 @@ From before 0.123.0 the bridge goes before the login service.
 
 ## Every upgrade
 
-1. Read the CHANGELOG from your release to the new one, above all its `Needs:` lines, and the sections below.
+1. Read the CHANGELOG from your release to the new one (entries before 0.100.0 are in
+   [the archive](../../CHANGELOG-archive.md)), above all its `Needs:` lines, and the sections below.
 2. Where a release adds rights, give them first. The bundled NATS's configuration (the chart's) already holds
    them. With a NATS of your own, compare the login service's NATS user with
    [`nats-server.example.conf`](../../services/auth/nats-server.example.conf); every right is listed in

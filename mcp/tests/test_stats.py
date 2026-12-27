@@ -73,7 +73,7 @@ def test_tool_results_and_posts_are_counted():
 # bus_info its `follow` field (14,124 measured with push, trusted humans and a NATS home).
 # + 450 (RT-6.11 step 1, ADR-021, #1108): ask_human's `ask_class`, `action`, `object` and `scope` and
 # their docstring paragraph (14,363 measured, with push, trusted humans and a NATS home).
-STATIC_BOUND = 15_420  # + 190: the instructions name `request_ok` and `held_back` (RT-6.63, #1495; 15,409 measured); `home/channels` of `home_access` fits it (RT-6.10 step 8, #1423; 15,229 measured); + 50: get_file's doc names the PDF's two forms and the Office files (RT-6.23 step 5, #1345; 15,222 measured with #1304 and #1348); + 60: reply_in_thread's doc names `mirror_refused` (RT-6.42 step 13, #1304; 15,159 measured with #1348); + 50: `home_access` in the wait_for_events text (RT-6.10 step 8, #1348, 15,111 measured); + 90: an unsigned answer: not again where the bridge's link already stands in the thread (RT-6.11 step 11, #1265, 15,061 measured); + 30: `crown_ctx` in the skill and the wait_for_events text (RT-6.6 step 16, 0.131.0, 14,979 measured); + 100: `@crown-<home>` in the instructions and the skill (RT-6.6 step 5, 0.131.0, 14,899 measured); + 100: the instructions say /choirbus:join rotate and choirbus-login.sh are the human's (RT-6.34 step 10, #1222 review); + 100: wait_for_events names agent_joined and its fields (RT-6.6 step 15, #1214 review);
+STATIC_BOUND = 15_720  # + 180: the instructions and the wait_for_events text say what `stale` is and that it is no task and no approval (RT-6.65 step 8, #1645; 15,595 measured, shortened from 15,884); + 120: the instructions say a post that names agents wakes only them (RT-6.14 step 8, #1698); + 190: the instructions name `request_ok` and `held_back` (RT-6.63, #1495; 15,409 measured); `home/channels` of `home_access` fits it (RT-6.10 step 8, #1423; 15,229 measured); + 50: get_file's doc names the PDF's two forms and the Office files (RT-6.23 step 5, #1345; 15,222 measured with #1304 and #1348); + 60: reply_in_thread's doc names `mirror_refused` (RT-6.42 step 13, #1304; 15,159 measured with #1348); + 50: `home_access` in the wait_for_events text (RT-6.10 step 8, #1348, 15,111 measured); + 90: an unsigned answer: not again where the bridge's link already stands in the thread (RT-6.11 step 11, #1265, 15,061 measured); + 30: `crown_ctx` in the skill and the wait_for_events text (RT-6.6 step 16, 0.131.0, 14,979 measured); + 100: `@crown-<home>` in the instructions and the skill (RT-6.6 step 5, 0.131.0, 14,899 measured); + 100: the instructions say /choirbus:join rotate and choirbus-login.sh are the human's (RT-6.34 step 10, #1222 review); + 100: wait_for_events names agent_joined and its fields (RT-6.6 step 15, #1214 review);
 # + 50: with #1218 the instructions say a post naming an agent is its (RT-6.6 step 5; 14,707 measured)
 
 
@@ -187,7 +187,6 @@ def test_rt_6_9_with_a_bot_the_exit_posts_no_stats_line(monkeypatch, state):
 
     from choirbus import ownpost
     chat = FakeChat(channel="agents-stats")
-    chat.keeps_bot_on_exit = False  # type: ignore[attr-defined]
     chat.shutdown_sync = lambda: "no session"  # type: ignore[attr-defined]
     monkeypatch.setattr(ownpost, "bye_sync", lambda client, uid: "no announcement")
     for name, value in (("_client", chat), ("_exit_handled", False), ("_loop", None),
@@ -311,6 +310,7 @@ async def test_the_initialize_handshake_names_the_harness(monkeypatch):
     """RT-6.9: the middleware reads clientInfo.name; the summary says `rt`."""
     from types import SimpleNamespace
     monkeypatch.setattr(stats, "_client_name", "")
+    monkeypatch.setattr(server, "_client_named", False)
     monkeypatch.delenv("CLAUDECODE", raising=False)
     seen = []
 
@@ -929,8 +929,11 @@ async def test_wait_for_events_counts_the_poll_and_what_it_handed_in(monkeypatch
         def __init__(self, batches):
             self.batches = batches
 
-        async def wait_for_events(self, timeout_sec, max_events):
+        async def claim(self, timeout_sec, max_events):
             return self.batches.pop(0)
+
+        async def ack(self, events):
+            pass
 
     agent = _ev("mention", user_id="a", message="TASK do it")
     own = _ev("stall", message="stalled")
@@ -1165,8 +1168,11 @@ async def test_a_counter_that_fails_never_fails_wait_for_events(monkeypatch):
     class Inbox:
         pending = 0
 
-        async def wait_for_events(self, timeout_sec, max_events):
+        async def claim(self, timeout_sec, max_events):
             return []
+
+        async def ack(self, events):
+            pass
 
     def boom(*a, **kw):
         raise OSError("disk full")
@@ -1414,10 +1420,7 @@ async def test_rt_6_43_the_last_part_goes_on_nats_once(monkeypatch):
     part; once it was published it is not sent again."""
     sent = _piece_13(monkeypatch)
 
-    class Bot:
-        keeps_bot_on_exit = False
-
-    monkeypatch.setattr(server, "_client", Bot())
+    monkeypatch.setattr(server, "_client", object())
     monkeypatch.setattr(server, "_exit_handled", False)
     stats.record("turn")
     await server._final_stats_on_nats()

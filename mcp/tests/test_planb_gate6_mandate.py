@@ -8,35 +8,19 @@ is the only plan (ADR-032): records only hold in every home, there is no old pat
 
 import pytest
 
-from choirbus import attest, gate, lease, mandate, server
+from choirbus import attest, lease, mandate
 from choirbus.mmjson import post_of
 
 from fakes import BOT, WORK
 from test_ask_mode_signed import _key, _x
 from test_mandate import (HOLDER, HOLDER_NAME, HUB, ME_NAME, MINE, NOW, NOW_MS, OTHER_NAME, REC, _event,
-                          _Homes, _items, _post)
+                          _items, _post)
 from test_mandate_signed import record
+from records_url_rig import _chat
 
 def _nats_post(user: str, seq: int = 7, text: str = "TASK · fix login · @agent-me"):
     return post_of({"id": f"n1:agents:{seq}", "user_id": user, "channel_id": WORK, "root_id": "",
                     "message": text, "create_at": NOW_MS})
-
-
-def _chat(monkeypatch, *, keys: bool = True, own: bool = True) -> _Homes:
-    if keys:
-        monkeypatch.setenv(attest.KEYS_ENV, _x(_key()))
-    else:
-        monkeypatch.delenv(attest.KEYS_ENV, raising=False)
-    c = _Homes()
-    c._agents |= {HOLDER_NAME, OTHER_NAME}
-    c.descriptions |= {HOLDER_NAME: MINE, OTHER_NAME: MINE}
-    c.mandate_records[WORK] = record(home=WORK if own else HUB)
-    monkeypatch.setattr(server, "_get_client", lambda: c)
-    monkeypatch.setattr(gate, "_coord", None)
-    monkeypatch.setattr(lease, "crown_held", lambda uid: False)
-    view = lease.CrownView(me="agent-me-ccccccccccccccccccccccccc", holder=HOLDER_NAME)
-    monkeypatch.setattr(lease, "nats_state", lambda: lease.NatsState("ok", view))
-    return c
 
 
 async def test_records_only_reads_the_signed_record_and_no_pinned_post(monkeypatch):

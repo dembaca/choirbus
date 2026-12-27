@@ -389,7 +389,7 @@ async def test_the_key_list_record_alone_pins_the_host_and_an_unsigned_yes_appro
     list record (and the memory it makes): the host is pinned, so an unsigned 👍 or reply of a trusted
     human to an approval ask approves nothing (server._unsigned_approval) and an unsigned permission
     verdict neither (NatsPort.permission_approves)."""
-    from test_planb_piece4 import _attest, _world
+    from trust_world import _attest, _world
 
     from choirbus import server
 
@@ -417,7 +417,7 @@ async def test_the_key_list_record_alone_pins_the_host_and_an_unsigned_yes_appro
 async def test_a_key_list_record_with_no_key_pins_the_host_closed(host: Path) -> None:
     """RT-6.55: a record whose key list is empty is a record: the host is pinned, nobody is trusted,
     and an unsigned answer approves nothing."""
-    from test_planb_piece4 import _world
+    from trust_world import _world
 
     from choirbus import server
 

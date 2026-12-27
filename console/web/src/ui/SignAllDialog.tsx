@@ -48,13 +48,11 @@ function Row({ row }: { row: SignRow }) {
   return (
     <li className={now ? "sign__row sign__row--now" : "sign__row"} aria-current={now ? "step" : undefined}>
       <span className={`sign__mark sign__mark--${state}`} role="img" aria-label={label}><Icon /></span>
-      <div>
-        <span className="sign__what">{item.what}</span>
-        <ul className="foreign-after">
-          {item.lines.map((l) => <Line key={l.home} line={l} />)}
-        </ul>
-      </div>
+      <span className="sign__what">{item.what}</span>
       <State row={row} />
+      <ul className="foreign-after">
+        {item.lines.map((l) => <Line key={l.home} line={l} />)}
+      </ul>
     </li>
   )
 }

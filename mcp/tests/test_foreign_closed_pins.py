@@ -14,7 +14,7 @@ from test_foreign_unattested import (BOB, LIFE, ME, SIBLING, STRANGER, TEXT, Pro
 from test_natsbus import until
 from test_pinning import DAY, _times
 
-from choirbus import everpinned, foreigngate, foreignrecord, foreignview, natsbus, owners, pinning, trust
+from choirbus import everpinned, foreignarrival, foreignjudge, foreignrecord, foreignview, natsbus, owners, pinning, trust
 from choirbus.foreigngate import _event
 from choirbus.model import Post
 from choirbus.natsbus import encode_presence
@@ -102,8 +102,9 @@ async def _send(p: Process, by: str, sender: str = STRANGER) -> str:
 async def test_nobody_holds_a_stranger_s_request(start: Start, asked: list[str], world: World, by: str) -> None:  # noqa: F811
     p = await world(start, _bare("nobody"))
     post = await _send(p, by)
+    await until(lambda: p.kept(post) is not None, what="the held post's entry")
     await _settled()
-    assert p.reached() == [] and not asked and p.kept(post) is not None
+    assert p.reached() == [] and not asked
 
 
 @pytest.mark.parametrize("by", ["dm", "mention"])
@@ -113,8 +114,9 @@ async def test_people_i_approve_holds_whom_it_does_not_name(start: Start, asked:
     p = await world(start, _bare("approved"))
     await p.attested(time.time(), STRANGER, "carol")
     post = await _send(p, by)
+    await until(lambda: p.kept(post) is not None, what="the held post's entry")
     await _settled()
-    assert p.reached() == [] and p.kept(post) is not None
+    assert p.reached() == []
 
 
 async def test_what_the_host_states_while_the_pins_are_closed(start: Start) -> None:  # noqa: F811
@@ -168,5 +170,5 @@ async def test_the_owner_s_own_message_is_no_request(start: Start, world: World)
                   create_at=int(time.time() * 1000)) for n, who in enumerate((ME, "carol"), 31)]
     assert list(await foreignview.hidden(p.inbox.client, posts, p.me)) == [posts[1].id]
     for post, passes in zip(posts, (True, False), strict=True):
-        a = foreigngate._Arrival(p.inbox._foreign, _event(kind="mention", post=post), False, "O")
-        assert foreigngate._passes(await foreigngate.verdict(a)) is passes
+        a = foreignarrival._Arrival(p.inbox._foreign, _event(kind="mention", post=post), False, "O")
+        assert foreignarrival._passes(await foreignjudge.verdict(a)) is passes

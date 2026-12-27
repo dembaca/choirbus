@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from choirbus.natsbus import (ASK_CARD_MAX_BYTES, OpenAsk, ask_card_bytes_v2, ask_card_bytes_v3,
+from choirbus.natsbus import (ASK_CARD_MAX_BYTES, ASK_MAX, OpenAsk, ask_card_bytes_v2, ask_card_bytes_v3,
                               ask_card_sha256, ask_card_sha256_v2, ask_card_sha256_v3)
 
 from console_server import askcards
@@ -118,15 +118,38 @@ def test_the_decoder_refuses(subj: str, data: bytes, caplog: pytest.LogCaptureFi
     assert "ask card dropped" in caplog.text
 
 
-def test_one_agents_flood_keeps_its_newest_twenty_and_no_other_agents_cards() -> None:
+def test_one_agents_flood_keeps_its_newest_and_no_other_agents_cards() -> None:
     book = CardBook()
     feed = Feed(book)
     assert feed(subject(agent=B, seq=7), ask_card_bytes_v2(card_of(mm="n1:dev:7")))
-    for seq in range(1, 26):
+    most = askcards.PER_AGENT_MAX
+    for seq in range(1, most + 6):
         assert feed(subject(seq=seq), ask_card_bytes_v2(card_of(mm=f"n1:dev:{seq}")))
-    assert [s for s in range(1, 26) if book.card(HOME, A, s)] == list(range(6, 26))
+    assert [s for s in range(1, most + 6) if book.card(HOME, A, s)] == list(range(6, most + 6))
     assert book.card(HOME, B, 7) is not None
-    assert len(book) == 21
+    assert len(book) == most + 1
+
+
+def test_the_open_asks_cards_stay_while_ended_asks_cards_pile_up() -> None:
+    """#1767: a host sends each listed open ask's card again, one a heartbeat. Cards of asks
+    ended since stay in the book; with a limit near the record's ASK_MAX each card sent again
+    would push out the next open ask's."""
+    book = CardBook()
+    feed = Feed(book)
+    live = range(1, ASK_MAX + 1)
+
+    def send(seq: int) -> None:
+        feed(subject(seq=seq), ask_card_bytes_v2(card_of(mm=f"n1:dev:{seq}")))
+
+    for seq in live:
+        send(seq)
+    for seq in range(100, 100 + 5 * ASK_MAX):  # asked and resolved since
+        send(seq)
+    assert all(book.card(HOME, A, s) for s in live)
+    for n, seq in enumerate(list(live) * 3):
+        send(seq)
+        send(500 + n)  # another ask asked and resolved between two heartbeats
+        assert all(book.card(HOME, A, s) for s in live)
 
 
 def test_the_whole_book_is_capped(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -283,3 +306,27 @@ def test_the_choice_is_checked_against_the_cards_answers() -> None:
 def test_a_view_wires_its_book_into_its_fleet() -> None:
     view = View("presence")
     assert view.fleet.card_lookup == view.card_book.card
+
+
+# --- #1692: a code block stands as written in the full card alone ----------------------------------
+
+BLOCK = "Run:\n```py\nif x:\n    y = 'a  b'\n\n\n\n\n\tz()\n```"
+
+
+def test_the_full_card_shows_a_code_block_as_written_and_hashes_it() -> None:
+    whole = long_ask(decision=BLOCK)
+    fleet, _ = setup(record=whole, card=whole)
+    row = row_of(fleet)
+    c = row["card"]
+    assert c["decision"] == BLOCK and c["cut"] is True and c["full"] is True
+    assert c["sha256"] == ask_card_sha256_v2(whole) and c["console_answer"] is True
+    view, _reader = view_of(fleet)
+    state, target = view.answer_check(req(card=c["sha256"]))
+    assert state == "ok" and target is not None and target[1].decision == BLOCK
+
+
+def test_without_the_full_card_the_block_is_collapsed_and_takes_no_answer() -> None:
+    fleet, _ = setup(record=long_ask(decision=BLOCK))
+    c = row_of(fleet)["card"]
+    assert c["decision"] == "Run:\n```py\nif x:\ny = 'a b'\n\nz()\n```"
+    assert c["cut"] is True and c["console_answer"] is False

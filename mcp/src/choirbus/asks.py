@@ -11,6 +11,9 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
                                        while its ask is open; <post_id> is the ask's
                                        whole id, a NATS one `n1:<channel>:<seq>` too,
                                        and a console answer's key ends `@<its seq>`;
+                                       with the notice of a signed approval that ran out
+                                       (RT-6.56 step 5a) also the reaction the reads show
+                                       for that answer, ending `@t<its time in ms>`;
                                        it decides for a remark (an emoji that answers
                                        nothing) and where no time orders two reactions
     LAST=<post_id> <user_id> <ms> <0|1> <0|1> <ms> <answer>  that person's last word on
@@ -18,10 +21,17 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
                                        (a no told behind another answer: that one's + 1 ms),
                                        signed or not, from the console or not, the time
                                        of the person's last other answer (0: none), and
-                                       yes, no or `choice <n>`; what is told after it
-                                       goes by it (is_news); kept while the ask is open;
+                                       yes, no, `choice <n>` or `withdrawn` (the person took
+                                       their answer back); what is told after it
+                                       goes by it (is_news); never the notice of a signed
+                                       approval that ran out (RT-6.56 step 5a), which is no
+                                       answer: SEEN alone; kept while the ask is open;
                                        a host before 0.133.0 skips the line and drops it
                                        when it writes the file
+    COUNTED=<post_id> <user_id> …      the same fields: that person's answer that counted when
+                                       it was handed over (trusted, an approver, signed where
+                                       wanted, within 24 h) and stands: not taken back, no
+                                       other answer of theirs since (RT-6.11 step 3)
     ANSWERED=<post_id>                 a trusted human answered it (RT-6.9): the
                                        wait is counted once, whatever comes next
     CHOSEN=<post_id> <answer>          the answer a trusted human's reaction picked,
@@ -90,6 +100,10 @@ NO_SLACK_MS = 5000
 # Headlines kept, open asks or resolved: an IDLE right after resolve_ask still
 # links `ask <id>` by its headline (RT-6.15 step 2). Not an open ask.
 TITLES = 50
+# A person's last word once they took their answer back (RT-6.11 step 3): equal to no answer.
+WITHDRAWN = "withdrawn"
+# The lines of the answers that counted when they were handed over (takenback.counted).
+COUNTED = "COUNTED"
 # Asks that wait behind an open ask to the same target, per target (RT-6.11).
 QUEUE_MAX = 5
 # Called after every write of the file in this process: the MCP server sets it, so the
@@ -305,7 +319,7 @@ FULL_MARK = "full"
 # process alone, since the agent's shell can read the file (RT-6.63 step 6). Another process, or this session's next,
 # finds the CARD line without FULL_MARK, so it publishes no full card and takes no hash from the shortened one.
 _whole: dict[str, str] = {}
-WHOLE_MAX = 16  # at most three such asks are open per agent (foreignhold.ASKS_MAX)
+WHOLE_MAX = 16  # at most three such asks are open per agent (foreignopenask.ASKS_MAX)
 
 
 def _kept_card(post_id: str, parts: dict[str, str]) -> dict[str, str]:
@@ -350,10 +364,10 @@ def typed_of(blob: str) -> dict[str, str]:
 def go_no_go(uid: str, post_id: str) -> bool:
     """Whether an ask's stored answers are exactly go and no-go, so that its second answer (👎) is a
     plain refusal (ADR-021 point 4); an ask with other alternatives is not."""
-    return _go_no_go(answers_of(uid, post_id))
+    return go_no_go_of(answers_of(uid, post_id))
 
 
-def _go_no_go(answers: list[str]) -> bool:
+def go_no_go_of(answers: list[str]) -> bool:
     return [a.strip().lower() for a in answers] == ["go", "no-go"]
 
 
@@ -379,6 +393,18 @@ def card(uid: str, post_id: str) -> dict[str, str]:
     return card_of(_all_cards(uid).get(post_id, ""))
 
 
+def signed_decision(uid: str, post_id: str) -> str:
+    """The decision of this bot's own ask as its full card carries it, and so as an approval
+    signs it (natsbus.card_block, #1692): what the agent reads and runs, never the post's form.
+    '' when the file does not keep the ask's whole wording."""
+    blob = _all_cards(uid).get(post_id, "")
+    if not (card_full(blob) or post_id in _whole):
+        return ""
+    from . import natsbus  # late: a hook reads this module without the NATS client
+
+    return natsbus.card_block(card_of(blob)["decision"], natsbus._UNBOUNDED) or ""
+
+
 def questions(uid: str) -> dict[str, str]:
     """The questions to the 👑 (RT-6.25), open or not: "<human> <0|1>" each,
     oldest first."""
@@ -396,7 +422,8 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
            queue: list[dict[str, Any]] | None = None, kind: dict[str, str] | None = None,
            chosen: dict[str, str] | None = None, card: dict[str, str] | None = None,
            pinned: str = "", unsigned: dict[str, str] | None = None,
-           last: dict[tuple[str, str], Word] | None = None) -> None:
+           last: dict[tuple[str, str], Word] | None = None,
+           counted: dict[tuple[str, str], Word] | None = None) -> None:
     if whom is None:
         whom = _read_all(uid)[2]
     if done is None:
@@ -416,7 +443,7 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
     picks = chosen_answers(uid)
     for pid, val in (chosen or {}).items():
         picks.pop(pid, None)
-        picks[pid] = val
+        picks[pid] = val  # "": taken back (takenback.reopened); chosen_answers skips it, the next write drops it
     cards = _all_cards(uid)
     for pid, blob in (card or {}).items():
         cards.pop(pid, None)
@@ -431,7 +458,7 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
     lines += [f"SEEN={s}" for s in sorted(seen)]
     lines += [f"ANSWERED={p}" for p in sorted(done) if p in asks]
     lines += _pinned_lines(uid, pinned, asks) + _unsigned_lines(uid, unsigned, asks)
-    lines += _last_lines(uid, last, asks)
+    lines += _word_lines(uid, "LAST", last, asks) + _word_lines(uid, COUNTED, counted, asks)
     lines += [f"TITLE={p} {t}" for p, t in list(heads.items())[-TITLES:]]
     lines += [f"ANSWERS={p} {b}" for p, b in list(ans.items())[-TITLES:]]
     lines += [f"QUESTION={p} {v}" for p, v in list(qs.items())[-TITLES:]]
@@ -461,13 +488,19 @@ def waiting(uid: str) -> list[tuple[str, float, str, str]]:
     when, the human, the thread root ('' for a top-level ask). A permission
     prompt names no human here and is left out, and so is a question to the
     👑 (RT-6.25: its server asks the human after the wait instead)."""
-    asks, _, whom = _read_all(uid)
     done = _read_answered(uid)
+    return [a for a in open_to_people(uid) if a[0] not in done]
+
+
+def open_to_people(uid: str) -> list[tuple[str, float, str, str]]:
+    """The open asks to a human as `waiting` gives them, and those answered already: until the ask is closed
+    the person may still take the answer back or change it (RT-6.11 step 3)."""
+    asks, _, whom = _read_all(uid)
     routed = questions(uid)
     out = []
     for pid, at in asks.items():
         human, _, root = whom.get(pid, "").partition(" ")
-        if human and human != "-" and pid not in done and pid not in routed:
+        if human and human != "-" and pid not in routed:
             out.append((pid, at, human, root))
     return out
 
@@ -619,6 +652,15 @@ def wants_signature(uid: str, post_id: str, *, thread: bool = False) -> bool:
     return trust.pinned() or sent_pinned(uid, post_id, thread=thread)
 
 
+def approval_or_gone(uid: str, post_id: str) -> bool:
+    """approval_open, also for an ask this session holds no longer (#1596): the file keeps the
+    kind and the card (its class) of the newest TITLES asks past resolve. One it says nothing
+    about is taken for an approval."""
+    if not _approval(post_id, kinds(uid), _all_cards(uid)):
+        return False
+    return post_id not in _read_all(uid)[0] or approval_open(uid, post_id)
+
+
 def sent_pinned(uid: str, post_id: str, *, thread: bool = False) -> bool:
     """Whether the open ask `post_id`, or, with thread, one in the thread with that root, went out while
     the host pinned keys (#1397): an unsigned yes to it approves nothing, whatever the host pins now."""
@@ -634,20 +676,35 @@ def held_asks(uid: str) -> dict[str, bool]:
     the chat shows a trusted human's 👍, but an unsigned one approves nothing and is never
     noted as the answer, so the chat alone would close the ask. Post id -> whether a plain 👎
     in the chat still closes it: a refusal needs no signature (ADR-021 point 4) on an ask with
-    no answers of its own or exactly go / no-go. None without a bot id (`uid` "")."""
+    no answers of its own or exactly go / no-go. An ask an answer was taken back on (RT-6.11 step 3,
+    _reopened) is held too, by nothing the chat shows: a reaction that stands there from before is no
+    answer any more, a new one counts once it is handed over. None without a bot id (`uid` "").
+
+    Also every open ask of the server's for a held foreign request (is_foreign): only an answer
+    that counts closes it, with the server's ✅ (RT-6.63 step 7), never the chat alone."""
     if not uid:
         return {}
     asks, _, whom = _read_all(uid)
+    foreign = {pid: False for pid in asks if is_foreign(uid, pid)}
+    back = dict.fromkeys(_reopened(uid, asks), False)
     if not trust.pinned():
         then = _read_pinned(uid)
         asks = {pid: at for pid, at in asks.items() if pid in then}
     done, ks, cards, stored = _read_answered(uid), kinds(uid), _all_cards(uid), _all_answers(uid)
-    return {pid: _plain_no(_decoded(stored.get(pid, ""))) for pid in asks
-            if pid in whom and pid not in done and _approval(pid, ks, cards)}
+    approvals = {pid: _plain_no(_decoded(stored.get(pid, ""))) for pid in asks
+                 if pid in whom and pid not in done and _approval(pid, ks, cards)}
+    return foreign | approvals | back
+
+
+def _reopened(uid: str, asks: Iterable[str]) -> set[str]:
+    """Those of the open `asks` that wait for an answer and on which a person's last word is that they
+    took theirs back (RT-6.11 step 3)."""
+    back = {ask for (ask, _), w in last_words(uid).items() if w.answer == WITHDRAWN}
+    return back.intersection(asks) - _read_answered(uid)
 
 
 def _plain_no(answers: list[str]) -> bool:
-    return not answers or _go_no_go(answers)
+    return not answers or go_no_go_of(answers)
 
 
 def _approval(pid: str, ks: dict[str, str], cards: dict[str, str]) -> bool:
@@ -683,6 +740,14 @@ def seen_key(post_id: str, user_id: str, emoji: str) -> str:
     return f"{post_id}:{user_id}:{emoji}"
 
 
+def read_key(post_id: str, user_id: str, emoji: str, at_ms: int) -> str:
+    """The SEEN key of the reaction the reads show for a console answer whose notice was handed
+    over (RT-6.56 step 5a): the plain key and the reaction's time. With the time, so a later 👍
+    of that person is another reaction and is told; it starts with the ask's id, as every key
+    the file keeps does (_of_open_ask)."""
+    return f"{seen_key(post_id, user_id, emoji)}@t{at_ms}"
+
+
 def _of_open_ask(key: str, asks: Iterable[str]) -> bool:
     """Whether a SEEN key is an open ask's (RT-6.11 step 3): it starts with the ask's id and
     the `:` before the person. The key is never split: a NATS ask's id `n1:<channel>:<seq>`
@@ -711,7 +776,7 @@ def mark_seen(uid: str, key: str) -> None:
 @dataclass(frozen=True)
 class Word:
     """What a person said to an ask with a reaction or a console answer (RT-6.11 step 3):
-    yes, no or `choice <n>`, its time in ms, whether it was a signed approval (RT-6.56) and
+    yes, no, `choice <n>` or WITHDRAWN, its time in ms, whether it was a signed approval (RT-6.56) and
     whether it came from the operator console (step 8). As a person's last word it also keeps
     `since`, the time of their last other answer before it (0: none), see `after`."""
 
@@ -794,6 +859,23 @@ def _signed_behind(last: Word, word: Word, key_seen: bool) -> bool:
     return fits and not key_seen and word.at > last.since
 
 
+def notice_news(last: Word | None, word: Word | None, key_seen: bool) -> bool:
+    """Whether the notice of a signed approval that ran out before it was read (RT-6.56 step 5a) is told after
+    its person's `last` word on that ask. `word` is the expired answer as given, with its time. The notice is no
+    answer of the person and never their last word; it is told once by its SEEN key, and not at all where it
+    would be wrong: the agent has that person's signed answer, the same one (it would say that nothing is
+    approved), or another answer of theirs that is later than it (a 👎 after the go: the go is taken back). An
+    unsigned last word of the same answer, older or later, does not hide it: that one approved nothing and asked
+    for the signature."""
+    if key_seen:
+        return False
+    if last is None or word is None:
+        return True
+    if last.answer == word.answer:
+        return not last.signed
+    return last.at <= word.at
+
+
 def after(last: Word | None, word: Word) -> Word:
     """The person's last word once `word` was told after `last` (RT-6.11 step 3). A later word,
     or one of the same time, stands, with the time of the person's last other answer: `last`'s
@@ -812,10 +894,11 @@ def after(last: Word | None, word: Word) -> Word:
     return dataclasses.replace(word, since=last.since if same else last.at)
 
 
-def last_words(uid: str) -> dict[tuple[str, str], Word]:
-    """(ask, person) -> that person's last word on the ask that reached the agent (LAST)."""
+def last_words(uid: str, line: str = "LAST") -> dict[tuple[str, str], Word]:
+    """(ask, person) -> that person's last word on the ask that reached the agent (LAST); with COUNTED the
+    answer of theirs that counted when it was handed over (takenback.counted)."""
     out: dict[tuple[str, str], Word] = {}
-    for v in _lines(uid, "LAST"):
+    for v in _lines(uid, line):
         parts = v.split(" ", 6)
         if len(parts) == 7 and parts[2].isdigit() and parts[5].isdigit():
             out[(parts[0], parts[1])] = Word(parts[6], int(parts[2]), parts[3] == "1", parts[4] == "1",
@@ -823,24 +906,25 @@ def last_words(uid: str) -> dict[tuple[str, str], Word]:
     return out
 
 
-def _last_lines(uid: str, new: dict[tuple[str, str], Word] | None, asks: Iterable[str]) -> list[str]:
-    """The LAST lines of the open `asks`: the file's, or `new` in their place."""
+def _word_lines(uid: str, line: str, new: dict[tuple[str, str], Word] | None, asks: Iterable[str]) -> list[str]:
+    """The LAST or COUNTED lines of the open `asks`: the file's, or `new` in their place."""
     open_ids = set(asks)
-    words = last_words(uid) if new is None else new
-    return [f"LAST={ask} {who} {w.at} {int(w.signed)} {int(w.via)} {w.since} {w.answer}"
+    words = last_words(uid, line) if new is None else new
+    return [f"{line}={ask} {who} {w.at} {int(w.signed)} {int(w.via)} {w.since} {w.answer}"
             for (ask, who), w in sorted(words.items()) if ask in open_ids]
 
 
-def handed(uid: str, key: str, ask: str, person: str, word: Word | None) -> None:
+def handed(uid: str, key: str, ask: str, person: str, word: Word | None, also: str = "") -> None:
     """A reaction reached the agent (RT-6.11 step 3): its SEEN key, and what its word makes
-    the person's last one on that open ask (after), in one write."""
+    the person's last one on that open ask (after), in one write. A withdrawal has no key (""): its
+    word says it all. `also`: a second SEEN key (a notice's read_key)."""
     asks, seen = _read(uid)
     if ask not in asks:
         return
     words = last_words(uid)
     if word is not None:
         words[(ask, person)] = after(words.get((ask, person)), word)
-    _write(uid, asks, seen | {key}, last=words)
+    _write(uid, asks, seen | {key} | ({also} if also else set()), last=words)
 
 
 def resolve(uid: str, post_id: str) -> bool:

@@ -18,9 +18,9 @@ func TestLoopback(t *testing.T) {
 	}
 }
 
-// TestConsoleOriginSharedWithPython reads the console address vectors the MCP
-// server's served.console_origin is checked against too (RT-6.6 step 7, #541).
-func TestConsoleOriginSharedWithPython(t *testing.T) {
+// TestConsoleOriginVectors reads the console address vectors of the channel
+// header's link (RT-6.6 step 7, #541).
+func TestConsoleOriginVectors(t *testing.T) {
 	raw, err := os.ReadFile("../header/testdata/console_urls.json")
 	if err != nil {
 		t.Fatal(err)

@@ -50,10 +50,8 @@ tool): [joining the bus](../join.md).
    Cursor, Codex, Vibe, a cloud session, and OpenCode or pi without a UI also need
    `CB_RESPONSIBLE_HUMAN='<you>'` ([who needs it](../join.md#the-steps)).
 
-3. Start the agent in your project, type `/choirbus:join` (in OpenCode and pi `/choirbus-join`) and log in as yourself,
-   with your password or, where your operator turned it on, a Keycloak passkey (it only signs you in; it is not one of
-   the console's signing keys). No command in a shell signs in. Where the sign-in dialog's link is cut off in the
-   terminal, copy it in one piece.
+3. Start the agent in your project, type `/choirbus:join` (in OpenCode and pi `/choirbus-join`) and log in as
+   yourself. No command in a shell signs in.
 
 Another project uses another home through its own `CB_JOIN_URL`.
 
@@ -79,10 +77,10 @@ Under corral, a pin file (`CB_OWNER_PIN_FILE`) that the agent could make writabl
 ## Day to day
 
 - Answer asks on the console's **Asks** page, or in the chat where that counts ([asks](trust-model.md#asks)).
-- Register a passkey in the console to sign your approvals ([passkeys](trust-model.md#passkeys)). No passkey yet? You
-  can still set "Accept tasks from" and "Accept foreign requests from" on the Manage page; the console asks you to sign
-  them after your first passkey.
-- An agent that was stopped gets what you wrote to it meanwhile when the same session comes back. It asks you before
-  it acts on it. What is older than 24 hours approves nothing.
+- If the agent rests, its question about a stranger's request may come only when it works next
+  ([foreign requests](../arc42/06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting), step 7).
+- Register a passkey in the console to sign your approvals ([passkeys](trust-model.md#passkeys)).
+- An agent that was off may not get what you wrote to it in the chat in that time
+  ([#1645](https://github.com/dembaca/choirbus/issues/1645)): write to it again when it is back.
 - When an agent does not connect, type `/choirbus:join` again; the causes are listed in
   [when the session has no server](../join.md#when-the-session-has-no-mcp-server).

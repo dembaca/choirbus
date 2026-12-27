@@ -4,7 +4,7 @@ today's host and by the hosts of 0.108.0 and 0.109.0 with their own readers.
 The plain-JSON fixtures in ``testdata/bridge_records/`` are what the Go writers
 emit (each writer's package compares them, ``-update-bridge-records`` rewrites
 them); the signed records ``testdata/bridge-*.jws`` are #151's
-(``services/bridge/internal/commands``). Each row runs one record through one
+(``services/bridge/internal/records``). Each row runs one record through one
 host's reader: today's code, and the tags' own code loaded from git
 (older_hosts.py; without the tags PROVEN stands in, and CI fails once a reader
 or a fixture changed since the last proof). Every record is read by every host,
@@ -215,6 +215,14 @@ PROVEN = {
         # changed: the tags pass again
         # merged with #1482 (fix/1416-crown-since at bdb46a83e) above, the digest recomputed: the tags pass again
         # merged with #1626 (fix/early-presence-twice at 42c9358f8) above, the digest recomputed: the tags pass again
+        # #1692: card_block's former body is card_flat (the record's); card_block, which keeps code blocks, is new
+        # beside it, both reached through natsbus; no reader of a bridge record changed: the tags pass
+        # merged with a00c3a8b9 (#1697, through #1691) above, the digest recomputed: the tags pass again
+        # 0.133.0 (RT-6.13 step 7): NatsBus sends its own presence with the header `Cb-Send`, keeps the stamp
+        # of its echo and says the server's time from it (`server_clock`, `_sending`, `_note_echo`; an echo that took
+        # more than ECHO_MAX_SEC says nothing), which this walk reaches; no body and no reader of a bridge record changed: the tags pass again
+        # merged with #1600 (at 46adfd6c2, dev 30ca3a4a9 in it) above, the digest recomputed: the tags pass again
+        # merged with #1697 (283160c09, through #1691) above, the digest recomputed: the tags pass again
         # merged with #1494 above (#1665 at 5f5d3ab14 into #1546), the digest recomputed: the tags pass again
         # #1674 (0.133.0): ownerkeys dates its reports for `bus_info` and drops one whose key is gone, which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
@@ -241,8 +249,42 @@ PROVEN = {
         # #1419: NatsBus gained `outage` (reached the same way), no reader's behaviour: the tags pass.
         # merged with #1576 (7d3b87dd6) above, the digest recomputed: the tags pass again
         # merged with #1420 (#1489) on #1488 at 466c45eb4, the digest recomputed: the tags pass again
+        # #1524 (0.133.0): natsbus's hello asks for `cuts` and reads the record's `cut`, the people backlog is
+        # held until it is whole; an older reader ignores both, no reader of a bridge record changed: again;
+        # the review of #1553 (the backlog in stream order, live after the login, the mark reset): the same, again;
+        # its second round (`more` asked once, live events on an ask by the latest state, 5 s skew): again;
+        # its third round (the 5 s only past the handled position): again; CodeScene's six findings (no behaviour): again
+        # merged with the crown chain (#1539 at 036069782) and dev (356d8e4e7) into #1553, the rule of #1707 taken
+        # over (no answer read back for a held foreign request's ask; no reader of a bridge record changed), the
+        # digest recomputed: the tags pass again
+        # kg43's review of #1553 (a held post handed on lets the people mark pass; Backlog.answered gone), which
+        # this walk reaches; no reader of a bridge record changed: the tags pass again
+        # its next round (a bye is a clean end only once it is on the wire; foreigngate._anew's docstring), the
+        # same: the tags pass again
         # merged dev-to-be (#1552 at 22ebda8ad) into #1539 above, the digest recomputed: the tags pass again
-        "65830504bb13236fcc29e00ed85825a1d49a5464a12adfc529da5c2803d8f4b0",
+        # the prompts chain merged with dev-to-be (1ce999b80) above, the digest recomputed: the tags pass again
+        # merged with #1673 (bf459cb71: Wecken on Permission Prompts, with dev 1372ab9db) into #1553, the digest recomputed: the tags pass again
+        # #1723: natsbus's stop() says bye over a connection given up too (`_say_bye`, `_give_up`), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        # #1726: a request's first flush gives the connection up too (`NatsBus.gives_up`), which this walk reaches;
+        # no reader of a bridge record changed: the tags pass again
+        # #1653 on that head (61970b488): natsbus's AnswerEvent gained `replayed` and `_on_answer_deliver` passes
+        # it on; no reader of a bridge record changed: the tags pass again
+        # #1645 on #1656's head (98a7c870a): the people's posts from while the session was off (the port's `rejoined`, its
+        # floor, `Backlog.off`), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1660: a withdrawal read back says what no process handed on (`PersonEvent.unheard`, `backlog._undone`), which
+        # this walk reaches; no reader of a bridge record changed: the tags pass again
+        # RT-6.65 step 4: the backlog's hand-over runs in its wait task alone and goes on after a cancel
+        # (`NatsBus._backlog_left`), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # RT-6.65 step 3: what is new goes by the server's clock (`Backlog.offset`), which this walk reaches; no reader
+        # of a bridge record changed: the tags pass again
+        # RT-6.65 step 4: a tick that fails ends no hand-over (`NatsBus._backlog_wait` logs its type once and goes
+        # on), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # a follow counts only from its signer's own subject (0.133.0, RT-6.54 step 3): follow.py, which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        # #1767: natsbus sends an ask's card again (`publish_cards`, `_card_due`), which this walk reaches; the
+        # bus writes it, no host reads it, and no reader of a bridge record changed: the tags pass again
+        "c79b2d60a1964f9de4ebd6f084facc89c071edf2fe5c2407441ee329897c7bbb",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

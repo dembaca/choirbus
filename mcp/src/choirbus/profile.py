@@ -1,11 +1,9 @@
-"""Whom the bot's profile says it trusts, against whom the bus trusts (RT-6.8).
+"""Whom a bot's profile says it trusts and answers to (RT-6.8).
 
 The registrar writes the trusted names a registration carries into the bot's
 description (``trusts @a, @b``), but not necessarily all of them: it caps the
-list and keeps human accounts only. The bus trusts everyone in
-CB_TRUSTED_HUMANS, so the profile can under-report whom the agent trusts. The
-bus assumes nothing about the registrar's cap: it compares what the profile
-actually carries.
+list and keeps human accounts only, so the profile can under-report whom the
+agent trusts.
 
 The same description names the bot's owner (``for @owner``): whose agent it
 is, which ADR-001 compares with whom this session trusts (owners.py). Nothing
@@ -63,32 +61,3 @@ def by_registrar(description: str | None) -> bool:
     """The registrar wrote the description (``via agent-registrar``)."""
     return "via agent-registrar" in (description or "")
 
-
-def unbound_warning(bot: str) -> str:
-    """What to tell when this session's own bot is unbound (RT-6.16 step 1)."""
-    return (f"@{bot} is unbound (registered with the shared secret): no owner split, and "
-            f"other owners' agents treat it as foreign; for a bound bot put an enrollment "
-            f"token (/agent-token create) into MM_REG_SECRET")
-
-
-def owner_warning(bot: str, owner: str, responsible: str) -> str:
-    """What to tell when this session's own bot answers to another human than
-    its responsible one (ADR-003): '' when either is unknown or they agree."""
-    if not owner or not responsible or owner.lower() == responsible.lower():
-        return ""
-    return (f"@{bot} is owned by @{owner}, not by the responsible human @{responsible}: "
-            f"other owners' agents judge it by @{owner}'s trust (ADR-001); check "
-            f"CB_RESPONSIBLE_HUMAN, or register with an enrollment token of @{responsible}")
-
-
-def warning(bot: str, sent: list[str], description: str | None) -> str:
-    """What to tell about the profile of `bot`, '' when it carries every name
-    sent, or when it could not be read (`description` None)."""
-    if description is None:
-        return ""
-    missing = [n for n in sent if n.lower() not in listed(description)]
-    if not missing:
-        return ""
-    return (f"the profile of @{bot} lacks {len(missing)} of {len(sent)} trusted names "
-            f"({', '.join(missing)}), but the bus trusts all of them: the registrar likely "
-            f"writes only part of the list (its maxTrusted), human accounts only")

@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from fakes import WORK
 from test_natsbus import Rig
-from test_planb_piece5b import (
+from bridge_rig import (
     BOT,
     HOME,
     P2,

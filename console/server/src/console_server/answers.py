@@ -58,6 +58,9 @@ _CARD_HASH = re.compile(r"[0-9a-f]{64}")
 _KEYS = {"ask", "choice", "card"}
 _B64U = re.compile(r"[A-Za-z0-9_-]+")
 _LETTERS = ("A", "B", "C", "D")
+# The first release whose MCP server sets a class on an ask and writes it in the card v3 (ADR-021):
+# an older agent's ask has none, so there is nothing to wait for (#1767).
+CLASS_RELEASE = (0, 125, 0)
 
 
 class BadRequest(ValueError):
@@ -176,6 +179,19 @@ def release_full_cards(version: str) -> bool:
     return m is not None and tuple(int(x) for x in m.groups()) >= FULL_CARD_RELEASE
 
 
+def release_classes(version: str) -> bool:
+    """Whether an agent's stated release classes its asks (CLASS_RELEASE or later); False for none
+    or an unreadable one."""
+    m = _VERSION.fullmatch(version or "")
+    return m is not None and tuple(int(x) for x in m.groups()) >= CLASS_RELEASE
+
+
+def refusal(answers: tuple[str, ...], choice: str) -> bool:
+    """Whether `choice` is the plain "no" of a go / no-go ask, which takes no signature in any
+    class (ADR-021 point 4): an ask without answers or with exactly go and no-go."""
+    return choice == "no" and [a.strip().lower() for a in answers] in ([], ["go", "no-go"])
+
+
 def release_verdicts(version: str) -> bool:
     """Whether an agent's stated release takes a signed verdict (VERDICT_RELEASE or later);
     False for none or an unreadable one."""
@@ -232,7 +248,7 @@ def login_fresh(auth_time: float, now: float | None = None) -> bool:
 def login_fresh_sec(auth_time: float, now: float | None = None) -> int:
     """The whole seconds left until the login is no longer fresh enough to send keys
     (login_fresh, the trust right's window, RT-6.52 step 10a), 0 when it is not fresh now.
-    `/v1/me` hands it to the page, whose Your Passkeys page asks for a fresh login once it
+    `/v1/me` hands it to the page, whose box "Your Passkeys" asks for a fresh login once it
     runs out: a hint the browser counts down. Answering an ask needs no fresh login since
     0.127.0 (#1167)."""
     at = time.time() if now is None else now

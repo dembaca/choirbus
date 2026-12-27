@@ -205,7 +205,7 @@ async def test_a_holder_that_never_lets_go_still_yields_an_unkept_part(
 
 
 async def test_the_settle_waits_for_the_roots_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.2 step 9: a roots request still open holds the settle, as _adopt waits for it."""
+    """RT-6.2 step 9: a roots request still open holds the settle."""
     monkeypatch.setattr(server, "_client_named", True)
     monkeypatch.setattr(server, "_handshake_done", True)
     monkeypatch.setattr(server, "_roots_pending", True)

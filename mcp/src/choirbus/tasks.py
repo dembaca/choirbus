@@ -106,6 +106,27 @@ def mentions(message: str) -> list[str]:
     return out
 
 
+def _no_roster() -> tuple[str, Mapping[str, str]] | None:
+    return None
+
+
+# This session's NATS name and every name of an agent awake in its home's roster now -> that
+# agent's NATS name; None without a NATS roster. Set by lease.
+live_roster: Callable[[], tuple[str, Mapping[str, str]] | None] = _no_roster
+
+
+def names_another(message: str, author: str) -> bool:
+    """The text @-mentions an agent that is awake now (live_roster; without one, one the last
+    roster read showed, note_agents), other than its author `author` (an agent's user id), and
+    does not name this agent. A name of an agent's form that no agent has is none."""
+    names = mentions(message)
+    if not names:
+        return False  # most posts: no roster to build
+    me, here = live_roster() or ("", {n: agent_of(n).lower() for n in _known})
+    named = {here[n] for n in names if n in here}
+    return me not in named and bool(named - {author.lower()})
+
+
 def person_mentions(message: str) -> list[str]:
     """The names a post @-mentions that are no agent's (`mentions` has those), each once, lower case: a
     person's username as the chat writes it. ADR-045 point 6 reads by them whom a root addressed."""
@@ -395,17 +416,48 @@ def resolved(reactions: Collection[Reaction], names: Mapping[str, str],
     foreign, and its own resolve_ask kept its ask open in the scan (#730). It
     answers nothing: no approval comes of it, and the reminders (RT-6.19) stop
     only with the asker's own resolve_ask."""
+    return any(a2a.is_done(r.emoji_name) and (r.user_id not in foreign or (bool(asker) and r.user_id == asker))
+               and _bus_agent(r.user_id, names) for r in reactions)
+
+
+def _bus_agent(uid: str, names: Mapping[str, str]) -> bool:
+    """A bus agent by the registrar's prefix, or by its NATS name, which has none since
+    #274 (#651, as gate.py's #599): never a person (`hu:<anchor>` over NATS)."""
     from .natsbus import is_nats_user  # natsbus pulls in the NATS client: only when asked
 
-    prefix = session_file.agent_prefix()
+    return names.get(uid, "").startswith(session_file.agent_prefix()) or is_nats_user(uid)
 
-    def agent(uid: str) -> bool:
-        # A bus agent by the registrar's prefix, or by its NATS name, which has none since
-        # #274 (#651, as gate.py's #599): a person's ✅ (`hu:<anchor>` over NATS) is no close.
-        return names.get(uid, "").startswith(prefix) or is_nats_user(uid)
-    return any(a2a.is_done(r.emoji_name) and (r.user_id not in foreign or (bool(asker) and r.user_id == asker))
-               and agent(r.user_id) for r in reactions)
 
+# Replies a server writes on its own: no sign that anyone dealt with the post above them.
+_SERVER_KINDS = (a2a.REMINDER, a2a.USAGE)
+
+
+def answerers(post_id: str, thread: Sequence[Post]) -> set[str]:
+    """RT-6.6 step 5: who may have dealt with the post: the author of a later reply under the crown
+    in its thread, or of a ✅ on it; never the post's own author. Empty where the thread shows
+    neither; whether one of them is an agent of this owner's, the caller reads (agents_of). A 👀
+    says only that the post arrived. The 👑 in a text is anyone's to type: a hint among this owner's
+    agents, never authority."""
+    post = next((p for p in thread if p.id == post_id), None)
+    if post is None:
+        return set()
+    ticked = {r.user_id for r in post.reactions if a2a.is_done(r.emoji_name)}
+    by = ticked | {q.user_id for q in _live(thread) if _later_reply(q, post)}
+    return by - {post.user_id, ""}
+
+
+def agents_of(uids: Collection[str], names: Mapping[str, str]) -> set[str]:
+    """The bus agents among `uids`: never a person."""
+    return {uid for uid in uids if _bus_agent(uid, names)}
+
+
+def _later_reply(q: Post, post: Post) -> bool:
+    """`q` was written in `post`'s thread after it, under the crown, by its author itself: no
+    bridge's copy and no line a server writes on its own. A member's status or remark has no crown
+    and answers nothing."""
+    if q.thread != post.thread or q.create_at <= post.create_at:
+        return False
+    return q.kind not in _SERVER_KINDS and not mirrored(q) and a2a.head(q.message).crowned
 
 def mirrored(p: Post) -> bool:
     """A Mattermost post that names the NATS post it mirrors (`<props prefix>nats_id`): the

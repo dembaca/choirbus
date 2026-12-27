@@ -541,8 +541,8 @@ async def test_an_early_presence_asked_while_disconnected_goes_out_on_the_reconn
     sent: list[str] = []
 
     class Nc:
-        async def publish(self, subject: str, data: bytes) -> None:
-            sent.append(subject)
+        async def publish(self, subject: str, data: bytes, headers: dict[str, str] | None = None) -> None:
+            sent.append(subject)  # the own presence carries the id of its sending (RT-6.13 step 7)
 
     bus._nc = Nc()  # type: ignore[assignment]
     bus._connected = False
@@ -1080,6 +1080,20 @@ async def test_a_held_back_flush_reconnect_is_armed_for_the_gate_s_end(
     assert bus._connected is False and not bus._wake.is_set()
     await asyncio.sleep(0.12)
     assert bus._wake.is_set(), "no deferred reconnect: the home would stay down"
+
+
+async def test_a_connection_given_up_during_a_leave_is_kept_a_moment_for_the_bye(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.59 step 2 (#1723): the supervisor would close it before the leave's stop says bye. When the stop does not
+    come, the reconnect does, after LEAVE_KEEP_SEC."""
+    monkeypatch.setattr(natsbus, "LEAVE_KEEP_SEC", 0.05)
+    bus, _ = _unit_bus()
+    nc: Any = object()
+    bus._nc, bus._connected, bus.left_source = nc, True, lambda: True
+    bus._give_up(nc)
+    assert bus._connected is False and not bus._wake.is_set()
+    await asyncio.sleep(0.12)
+    assert bus._wake.is_set()
 
 
 async def test_a_new_connection_takes_the_armed_flush_reconnect_back(

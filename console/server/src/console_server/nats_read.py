@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import logging
 import os
@@ -50,7 +51,7 @@ import re
 import ssl
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from typing import Any, NamedTuple, Protocol, TypeVar
 from urllib.parse import urlsplit
 
@@ -494,10 +495,11 @@ class View:
         stream's time), `cut` (the record does not carry the whole wording, and no full card of
         the ask was read, #667), `agent_gone`,
         `agent_release` (its release reads no console answer), `choice` (not one the ask
-        offers), `card` (the wording changed since the browser showed it) or `proof` (a proof
+        offers), `card` (the wording changed since the browser showed it), `proof` (a proof
         for an ask that takes none: not a classed ask, card v3, which only a server on 0.125.0
         or later writes, RT-6.56; an older host would drop the whole answer, so the page sends
-        none)."""
+        none) or `class_unknown` (no proof on a yes while the ask's card, which alone states
+        its class, is not read yet, #1767; a refusal needs none)."""
         target = self.fleet.answer_target(self.anchor(), req.ask)
         if target is None:
             return "unknown", None
@@ -519,10 +521,21 @@ class View:
         want = answers.card_sha256(ask, whole)
         if not hmac.compare_digest(want, req.card):
             return "card", None
-        if req.proof and not shown.cls:
-            # a card v3 comes from a server on 0.125.0 or later only, one that takes a proof
-            return "proof", None
+        if refused := self._proof_rule(req, agent, ask, whole):
+            return refused, None
         return "ok", (agent, shown)   # the wording the person saw: `chosen` is told by its answers
+
+    def _proof_rule(self, req: answers.Request, agent: str, ask: natsbus.OpenAsk,
+                    whole: natsbus.OpenAsk | None) -> str:
+        """Why `req`'s proof, or its lack, refuses it: `proof`, `class_unknown` or ""."""
+        shown = ask if whole is None else whole
+        if req.proof:
+            # a card v3 comes from a server on 0.125.0 or later only, one that takes a proof
+            return "" if shown.cls else "proof"
+        if (self.fleet.class_pending(agent, ask, whole)
+                and not answers.refusal(shown.answers, req.choice)):
+            return "class_unknown"
+        return ""
 
     def answer_right(self, now: float | None = None) -> bool:
         """Whether this login's credential still carries its answer right (RT-6.43 step 2,
@@ -672,7 +685,8 @@ class View:
             self.prompt_book, token=token, now=self.fleet.server_now,
             owner_of=lambda a: token if a in own else "", # the page signs the row's home: the one the answer goes to, where there is one
             home_of=lambda a: self.fleet.verdict_home(a, token) or self.fleet.home_of(a),
-            name_of=self.fleet.shown_name,
+            # to show only; the id stands beside it, and is what is signed
+            name_of=lambda a: self.fleet.alias_of(a) or self.fleet.shown_name(a),
             offers=lambda a: prompt_answer.offers(self.fleet, token, a)),
             "state": self.bus()["state"], "reads": reading.reads(self.reader)}
 
@@ -741,6 +755,8 @@ class _Publisher:
         self._denial_seq = 0
         # one answer at a time: no other answer's refusal is read as this one's
         self._answering = asyncio.Lock()
+        self._nc: Conn | None = None     # the connection in use
+        self._closing: set[asyncio.Task[None]] = set()
 
     # --- the seam: one connection with this login's key -------------------------
 
@@ -825,8 +841,9 @@ class _Publisher:
         ``_answering``."""
         mark = self._denial_seq
         try:
-            await nc.publish(subject, body())
-            left = await self._flush_out(nc)
+            with self._round_trip(nc):
+                await nc.publish(subject, body())
+                left = await self._flush_out(nc)
         except Exception as exc:  # noqa: BLE001 - the connection went; the caller says so
             log.warning("console: %s: %s was not sent (%s)", who, what, connect_reason(exc))
             return "unavailable"
@@ -850,6 +867,35 @@ class _Publisher:
         await nc.flush(timeout=2)
         return nc.pending_data_size > 0
 
+    @contextlib.contextmanager
+    def _round_trip(self, nc: Conn) -> Iterator[None]:
+        """Around the flushes of a send on the connection in use: one that ran out or was cancelled gives `nc` up.
+        nats-py keeps its PONG's cancelled future in the queue, and the late PONG then ends the read loop of a
+        connection that still looks up."""
+        try:
+            yield
+        except (TimeoutError, asyncio.CancelledError):
+            self._give_up(nc)
+            raise
+
+    def _give_up(self, nc: Conn) -> None:
+        """No send uses `nc` again; one that replaced it meanwhile stays."""
+        if self._nc is nc:
+            self._nc = None
+        self._close_soon(nc)
+
+    def _close_soon(self, nc: Conn) -> None:
+        task = asyncio.get_running_loop().create_task(self._close(nc))
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
+
+    @staticmethod
+    async def _close(nc: Conn) -> None:
+        try:
+            await asyncio.wait_for(asyncio.shield(nc.close()), 2)
+        except BaseException:  # noqa: BLE001 - closing is best effort
+            pass
+
 
 class SendOnly(_Publisher):
     """The console's send for a person outside the operators group (RT-6.52 step 10a, ADR-024
@@ -863,11 +909,9 @@ class SendOnly(_Publisher):
 
     def __init__(self, settings: config.Settings) -> None:
         super().__init__(settings)
-        self._nc: Conn | None = None
         self._until = 0.0                # monotonic: no publish on `_nc` from then on
         self._reopened = False           # a refusal has already bought `_nc` or its successor a new connect
         self._timer: asyncio.TimerHandle | None = None
-        self._closing: set[asyncio.Task[None]] = set()
 
     def wipe(self) -> None:
         if self._key is not None:    # first: the erasing never depends on the close
@@ -955,22 +999,13 @@ class SendOnly(_Publisher):
         """Close the kept connection now, without waiting for it. Outside the loop nothing can be
         awaited: it stays for the armed timer, which closes it once the loop runs again."""
         try:
-            loop = asyncio.get_running_loop()
+            asyncio.get_running_loop()
         except RuntimeError:
             return
         self._disarm()
         nc, self._nc = self._nc, None
         if nc is not None:
-            task = loop.create_task(self._close(nc))
-            self._closing.add(task)
-            task.add_done_callback(self._closing.discard)
-
-    @staticmethod
-    async def _close(nc: Conn) -> None:
-        try:
-            await asyncio.wait_for(asyncio.shield(nc.close()), 2)
-        except BaseException:  # noqa: BLE001 - closing is best effort
-            pass
+            self._close_soon(nc)
 
 
 class PersonReader(_Publisher):
@@ -1019,7 +1054,8 @@ class PersonReader(_Publisher):
                                    lambda: view.fleet.answer_homes(self.anchor))
         self.state = "connecting"
         self.connects = 0
-        self._nc: Conn | None = None
+        self._ended: asyncio.Future[None] | None = None   # the end of the connection in `_nc`
+        self._pace = reading.Pace(BACKOFF_MAX_SEC)
         self._task: asyncio.Task[None] | None = None
         self._stopped = False
         self._presence = Dedupe()
@@ -1143,7 +1179,7 @@ class PersonReader(_Publisher):
                 backoff = min(backoff * 2, BACKOFF_MAX_SEC)
                 continue
             access = None
-            old, self._nc = self._nc, nc
+            old, self._nc, self._ended = self._nc, nc, closed
             try:
                 # overlap: the new subscriptions stand before the old
                 # connection closes; repeats are dropped in _presence
@@ -1202,6 +1238,19 @@ class PersonReader(_Publisher):
         if await self.early.hold(closed, rest):
             self.state = "waiting: reconnecting"
             log.info("console: login %.10s…: connection ended; again", self.login)
+            await asyncio.sleep(self._pace.wait())
+
+    def _give_up(self, nc: Conn) -> None:
+        """The connection in use given up is a lost one: ``_hold`` ends and ``_loop`` connects again, at a
+        ``reading.Pace``. Not left to nats-py's callback: its close may hang on a line that takes nothing."""
+        if self._nc is nc:
+            self._end_hold()
+        super()._give_up(nc)
+
+    def _end_hold(self) -> None:
+        if self._ended is not None and not self._ended.done():
+            self._pace.given_up()
+            self._ended.set_result(None)
 
     def _capped(self) -> bool:
         """The last record's credential ends with its answer right and was cut short of a
@@ -1289,7 +1338,7 @@ class PersonReader(_Publisher):
                         self.state = "reading"
                     view.fire()
             if view.fleet.on_delivery(msg.subject, msg.data, msg.reply,
-                                      settings.presence_stream, consumer):
+                                      settings.presence_stream, consumer, self._presence.anew):
                 view.fire()
             view.services.on_delivery(msg.subject, msg.data, msg.reply,
                                       settings.presence_stream, consumer)
@@ -1327,7 +1376,7 @@ class PersonReader(_Publisher):
             # the theft notices of the own anchor (RT-6.34), from the notices bucket
             consumer = self._notices.take(msg.reply, conn)
             if consumer and view.fleet.on_notice(msg.subject, msg.data, msg.headers,
-                                                 msg.reply, consumer):
+                                                 msg.reply, consumer, self._notices.anew):
                 view.fire()
 
         await nc.subscribe(self.deliver_presence, cb=presence)
@@ -1360,8 +1409,9 @@ class PersonReader(_Publisher):
                 or not notices.KEY_RE.fullmatch(key)):
             return False
         try:
-            await nc.publish(subject, json.dumps({"v": 1, "key": key}).encode())
-            await nc.flush(timeout=2)
+            with self._round_trip(nc):
+                await nc.publish(subject, json.dumps({"v": 1, "key": key}).encode())
+                await nc.flush(timeout=2)
         except Exception as exc:  # noqa: BLE001 - the connection went; the caller says so
             log.warning("console: login %.10s…: the confirmation was not sent (%s)",
                         self.login, connect_reason(exc))

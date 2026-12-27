@@ -16,7 +16,7 @@ from fakes import WORK
 from test_foreign_unattested import LIFE, ME, SIBLING, STRANGER, Process, _set, _settled
 from test_natsbus import FakeMsg, _reply
 
-from choirbus import a2a, foreigngate, foreignhold, foreignnames, foreignrecord, foreignview, hookapi, server, session_file, turnend
+from choirbus import a2a, foreignhold, foreignnames, foreignrecord, foreignsweep, foreignview, hookapi, server, session_file, turnend
 from choirbus.natsbus import DM_SINCE, Message, encode, encode_presence
 
 start, asked = unattested.start, unattested.asked  # the fixtures
@@ -193,9 +193,9 @@ ways = pytest.mark.parametrize("at", WAYS, ids=[f"{w}-{h}" for w, h in WAYS])  #
 @pytest.fixture(autouse=True)
 def fresh_term(start: Callable[[], Process], monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     """No retry timer: the sweep these tests call is the one that judges again."""
-    monkeypatch.setattr(foreigngate, "RETRY_SEC", 60.0)
+    monkeypatch.setattr(foreignsweep, "RETRY_SEC", 60.0)
     foreignnames._UNREAD.clear()
-    foreigngate._SWEEPING.clear()
+    foreignsweep._SWEEPING.clear()
 
 
 async def _comes(restarted: Any, at: tuple[str, str], **kw: Any) -> Host:

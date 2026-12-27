@@ -151,8 +151,10 @@ def wakes_holder(post: Post, cls: str, holder_id: str, holder_name: str, home: s
     """The post wakes the holder in its home (RT-6.12 step 3, RT-6.6 step 5): it
     names the holder (a question routed to it is such a mention, RT-6.25), or it
     is a human's plain post naming no agent and not everyone. Never a system
-    post, the holder's own or an agent's quiet line."""
+    post, a bridge's copy (its original is the post), the holder's own or an agent's quiet line."""
     if not post.id or post.channel_id != home or post.type or post.user_id == holder_id:
+        return False
+    if tasks.mirrored(post):
         return False
     if cls in gate.AGENTS and post.kind in a2a.QUIET:
         return False
@@ -285,9 +287,12 @@ async def _names_me(client: ChatPort, post: Post, kind: str) -> bool:
 
 
 async def _thread_wakes(client: ChatPort, post: Post, cls: str, uid: str, crown: bool) -> bool:
-    """A reply in this agent's own thread wakes it, but not an fyi post (RT-6.14) and, where it
-    holds the crown, not a human's reply in another agent's thread."""
+    """A reply in this agent's own thread wakes it, but not an fyi post (RT-6.14), not an agent's
+    post for the agents it names (RT-6.14 step 8) and, where it holds the crown, not a human's
+    reply in another agent's thread."""
     if post.from_webhook or post.intent == a2a.FYI:
+        return False
+    if cls in gate.AGENTS and await gate.left_to_named(client, post, uid):
         return False
     other = crown and post.root_id and cls not in gate.AGENTS
     return not (other and await gate.other_agents_thread(client, post.root_id, uid))
