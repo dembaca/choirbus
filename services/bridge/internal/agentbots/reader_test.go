@@ -3,9 +3,11 @@ package agentbots
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 )
 
@@ -239,6 +241,9 @@ func TestRT667AWithdrawnBindingEndsTheReader(t *testing.T) {
 	if cl, err := b.Reader(ctx, "agent-a"); err != nil || cl == nil {
 		t.Fatalf("no reader: %v", err)
 	}
+	att := &presence.Attestations{Now: c.now}
+	att.Observed("agent-a", presence.Attestation{Owner: "alice.x", Exp: t0.Add(time.Hour)}, 1)
+	b.Aliases = att      // the record would bind it: a presence without a binding must not fall back to it
 	delete(o, "alice.x") // the binding withdrawn
 	if cl, err := b.Reader(ctx, "agent-a"); err == nil || cl != nil {
 		t.Fatalf("a reader after the binding was withdrawn: %v", err)
@@ -420,5 +425,222 @@ func TestRT667AMintRevokesTheEarlierReaderTokens(t *testing.T) {
 	}
 	if n := readerTokens(f, id); n != 1 {
 		t.Fatalf("%d reader tokens after a restart's mint", n)
+	}
+}
+
+func (f *fakeMM) served() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
+func (f *fakeMM) locked(fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn()
+}
+
+// RT-6.67 step 1: each request of the reader's access is charged before it goes.
+func TestRT667EachRequestIsChargedBeforeItGoes(t *testing.T) {
+	f, b, _, _, _ := sweepWorld(t)
+	var charged atomic.Int64
+	var at []int64 // the charges made when each request arrived
+	f.locked(func() { f.onCall = func() { at = append(at, charged.Load()) } })
+	ctx := mm.WithThrottle(context.Background(), func(context.Context) { charged.Add(1) })
+	if _, err := b.Reader(ctx, "agent-a"); err != nil {
+		t.Fatal(err)
+	}
+	f.locked(func() { f.onCall = nil })
+	if len(at) == 0 {
+		t.Fatal("no request")
+	}
+	for i, c := range at {
+		if c < int64(i+1) {
+			t.Fatalf("request %d went with %d charges: charged late (%v)", i+1, c, at)
+		}
+	}
+}
+
+// RT-6.67 step 1: an owed revoke never touches a token issued after it: no mint
+// while a revoke is owed, and the token minted after it went is kept by the next
+// list.
+func TestRT667AnOwedRevokeNeverTouchesANewerToken(t *testing.T) {
+	f, b, _, _, id := sweepWorld(t)
+	ctx := context.Background()
+	if _, err := b.Reader(ctx, "agent-a"); err != nil {
+		t.Fatal(err)
+	}
+	f.locked(func() { f.failRevokes = 2 }) // the revoke at the drop and the one after it
+	b.ForgetReader(ctx, "agent-a")
+	if cl, err := b.Reader(ctx, "agent-a"); err == nil || cl != nil {
+		t.Fatal("a mint while a revoke is owed")
+	}
+	cl, err := b.Reader(ctx, "agent-a")
+	if err != nil || cl == nil {
+		t.Fatalf("no reader once the revoke went: %v", err)
+	}
+	if _, _, err := b.Enabled(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := readerTokens(f, id); n != 1 {
+		t.Fatalf("the newer token was touched: %d active", n)
+	}
+}
+
+// RT-6.67 step 1: a token whose issue may have happened is revoked: a mint whose
+// answer is lost leaves a token, revoked once the agent gets no reader.
+func TestRT667ATokenWhoseIssueMayHaveHappenedIsRevoked(t *testing.T) {
+	f, b, _, c, id := sweepWorld(t)
+	ctx := context.Background()
+	deactivate(f, "alice", true)
+	if cl, _ := b.Reader(ctx, "agent-a"); cl != nil {
+		t.Fatal("a reader for an inactive owner")
+	}
+	deactivate(f, "alice", false)
+	c.add(time.Minute)
+	f.locked(func() { f.loseIssue = true })
+	if cl, _ := b.Reader(ctx, "agent-a"); cl != nil {
+		t.Fatal("a reader from a lost answer")
+	}
+	f.locked(func() { f.loseIssue = false })
+	if n := readerTokens(f, id); n != 1 {
+		t.Fatalf("the lost mint left %d tokens", n)
+	}
+	deactivate(f, "alice", true)
+	c.add(time.Minute)
+	if cl, _ := b.Reader(ctx, "agent-a"); cl != nil {
+		t.Fatal("a reader for an inactive owner")
+	}
+	if n := readerTokens(f, id); n != 0 {
+		t.Fatalf("the token of the lost answer stays: %d", n)
+	}
+}
+
+// RT-6.67 step 1: once its stale tokens are revoked, an agent without a reader
+// costs no further revoke.
+func TestRT667StaleTokensAreRevokedOnce(t *testing.T) {
+	f, b, _, _, _ := sweepWorld(t)
+	ctx := context.Background()
+	deactivate(f, "alice", true)
+	if cl, _ := b.Reader(ctx, "agent-a"); cl != nil {
+		t.Fatal("a reader for an inactive owner")
+	}
+	f.mu.Lock()
+	base := f.tokenCalls
+	f.mu.Unlock()
+	if cl, _ := b.Reader(ctx, "agent-a"); cl != nil {
+		t.Fatal("a reader for an inactive owner")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if n := f.tokenCalls - base; n != 0 {
+		t.Fatalf("the second refusal made %d token requests", n)
+	}
+}
+
+// RT-6.67 step 1: the sweep takes the reader's lock before it revokes; a reader at
+// work leaves the bot, its tokens untouched, to the next pass.
+func TestRT667TheSweepWaitsForTheReader(t *testing.T) {
+	f, b, snap, c, id := sweepWorld(t)
+	if _, err := b.Reader(context.Background(), "agent-a"); err != nil {
+		t.Fatal(err)
+	}
+	s := &Sweeper{Bots: b, Keep: 24 * time.Hour, Start: t0}
+	c.at(25 * time.Hour)
+	e := b.entry("agent-a")
+	e.rmu.Lock()
+	done := make(chan int, 1)
+	go func() { done <- pass(s, snap, c) }()
+	select {
+	case n := <-done:
+		e.rmu.Unlock()
+		if n != 0 || f.disabled(id) || readerTokens(f, id) != 1 {
+			t.Fatalf("swept while the reader was at work: %d, reader tokens %d", n, readerTokens(f, id))
+		}
+	case <-time.After(5 * time.Second):
+		touched := readerTokens(f, id) != 1
+		e.rmu.Unlock()
+		<-done
+		t.Fatalf("the sweep waits on the reader's lock (tokens revoked first: %v)", touched)
+	}
+	if n := pass(s, snap, c); n != 1 || !f.disabled(id) {
+		t.Fatalf("not swept at the next pass: %d", n)
+	}
+}
+
+// RT-6.67 step 1: a sweep that revoked every token leaves no revoke owed and the
+// agent cleaned: the next refusal costs no request.
+func TestRT667TheSweepSettlesTheReadersRevokes(t *testing.T) {
+	f, b, snap, c, _ := sweepWorld(t)
+	ctx := context.Background()
+	if _, err := b.Reader(ctx, "agent-a"); err != nil {
+		t.Fatal(err)
+	}
+	f.locked(func() { f.failRevoke = true })
+	b.ForgetReader(ctx, "agent-a")
+	f.locked(func() { f.failRevoke = false })
+	e := b.entry("agent-a")
+	e.rmu.Lock()
+	e.cleaned = false
+	e.rmu.Unlock()
+	s := &Sweeper{Bots: b, Keep: 24 * time.Hour, Start: t0}
+	c.at(25 * time.Hour)
+	if n := pass(s, snap, c); n != 1 {
+		t.Fatalf("swept %d", n)
+	}
+	e.rmu.Lock()
+	defer e.rmu.Unlock()
+	if len(e.owed) != 0 || !e.cleaned {
+		t.Fatalf("after the sweep: owed %v, cleaned %v", e.owed, e.cleaned)
+	}
+}
+
+// RT-6.67 step 1: the reader holds its own lock, never the posting paths' one: a
+// post at work does not hold it up.
+func TestRT667TheReaderTakesNotThePostingLock(t *testing.T) {
+	_, b, _, _, _ := sweepWorld(t)
+	e := b.entry("agent-a")
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { _, err := b.Reader(context.Background(), "agent-a"); done <- err }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reader waits on the posting lock")
+	}
+}
+
+// RT-6.67 step 1: a reader whose owner cannot be confirmed for 10 min ends, and a
+// failing check is not asked again at every use.
+func TestRT667AReaderWhoseOwnerCannotBeConfirmedEnds(t *testing.T) {
+	f, b, _, c, id := sweepWorld(t)
+	ctx := context.Background()
+	if cl, err := b.Reader(ctx, "agent-a"); err != nil || cl == nil {
+		t.Fatalf("no reader: %v", err)
+	}
+	f.locked(func() { f.users["alice"]["fail"] = true })
+	f.locked(func() { f.userReads = map[string]int{} })
+	for i := 0; i < 9*60; i++ { // a use a second for 9 minutes
+		c.add(time.Second)
+		if cl, _ := b.Reader(ctx, "agent-a"); cl == nil {
+			t.Fatalf("the reader ended after %d s", i+1)
+		}
+	}
+	f.mu.Lock()
+	asked := f.userReads["alice"]
+	f.mu.Unlock()
+	if asked > 9*60/int(ReaderRecheck/time.Second)+2 {
+		t.Fatalf("the failing check was asked %d times", asked)
+	}
+	c.add(2 * time.Minute)
+	if cl, _ := b.Reader(ctx, "agent-a"); cl != nil {
+		t.Fatal("a reader whose owner was not confirmed for 11 minutes")
+	}
+	if n := readerTokens(f, id); n != 0 {
+		t.Fatalf("its token stays: %d", n)
 	}
 }

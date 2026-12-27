@@ -47,6 +47,11 @@ type fakeMM struct {
 	private     map[string]bool // channels whose type is P
 	noChannel   map[string]bool // channels the team does not have (a 404 join)
 	failRevoke  bool            // token revocations answer 500
+	loseIssue   bool            // a token is minted, its answer a 500
+	calls       int             // requests served
+	tokenCalls  int             // token lists and revocations
+	failRevokes int             // the next revocations that answer 500
+	onCall      func()          // run at each request, under mu
 	userReads   map[string]int  // GET users/<id> by id
 }
 
@@ -77,6 +82,10 @@ func patch(bot, body map[string]any) {
 func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls++
+	if f.onCall != nil {
+		f.onCall()
+	}
 	caller := f.byToken[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]
 	if caller == "" {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -196,6 +205,10 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "POST" && len(p) == 4 && p[0] == "bots" && p[2] == "assign":
 		f.bots[p[1]]["owner_id"] = p[3]
 		out(f.bots[p[1]])
+	case (key == "POST users/tokens/revoke" || len(p) == 3 && p[0] == "users" && p[2] == "tokens" && r.Method == "GET") && f.count():
+	case key == "POST users/tokens/revoke" && f.failRevokes > 0:
+		f.failRevokes--
+		w.WriteHeader(http.StatusInternalServerError)
 	case key == "POST users/tokens/revoke" && f.failRevoke:
 		w.WriteHeader(http.StatusInternalServerError)
 	case key == "POST users/tokens/revoke":
@@ -228,6 +241,10 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 			"description": body["description"], "is_active": true}
 		f.tokens[p[1]] = append(f.tokens[p[1]], tok)
 		f.byToken[tok["token"].(string)] = p[1]
+		if f.loseIssue {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		out(tok)
 	case key == "GET teams/name/team":
 		out(map[string]any{"id": "tid"})
@@ -270,6 +287,9 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotImplemented)
 	}
 }
+
+// count counts a token request; never true, so the request is served on.
+func (f *fakeMM) count() bool { f.tokenCalls++; return false }
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 

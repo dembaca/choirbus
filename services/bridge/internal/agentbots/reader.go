@@ -53,6 +53,10 @@ func (b *Bots) ReaderCounted(ctx context.Context, name string) (*mm.Client, int,
 		return b.heldReader(ctx, e, &n)
 	}
 	b.dropReader(ctx, e, &n)
+	if len(e.owed) > 0 {
+		// an owed revoke never touches a token issued after it: no mint until it went
+		return nil, n, errors.New("agentbots: a revoke of the DM reader's token is still owed")
+	}
 	a, err := b.enabledBot(ctx, name, owner, &n)
 	if errors.Is(err, ErrNotEnabled) {
 		b.revokeStale(ctx, e, name, a, &n)
@@ -64,6 +68,9 @@ func (b *Bots) ReaderCounted(ctx context.Context, name string) (*mm.Client, int,
 	if err := b.Admin.RevokeIssuedAs(ctx, a, ReaderTokenDescription); err != nil {
 		return nil, n, fmt.Errorf("revoke the reader's earlier tokens: %w", err)
 	}
+	// a token whose issue may have happened is revoked: from here a lost answer
+	// leaves the agent uncleaned, so its next "no reader" revokes the token
+	e.cleaned = false
 	b.tick(ctx, &n, 1)
 	tok, err := b.Admin.IssueCredentialAs(ctx, a, ReaderTokenDescription)
 	if err != nil {
@@ -95,6 +102,12 @@ const ReaderRecheck = 50 * time.Second
 func (b *Bots) heldReader(ctx context.Context, e *entry, n *int) (*mm.Client, int, error) {
 	active, err := b.ownerActive(ctx, e.readerOwner, n)
 	if err != nil {
+		if b.now().Sub(b.confirmedAt(e.readerOwner)) > OwnerUnconfirmed {
+			// a reader whose owner cannot be confirmed for 10 min ends
+			b.Log.Warn("agentbots: the DM reader's owner was not confirmed for too long; the reader ends", "error", err)
+			b.dropReader(ctx, e, n)
+			return nil, *n, ErrNotEnabled
+		}
 		if !e.checkFailed {
 			e.checkFailed = true
 			b.Log.Warn("agentbots: the DM reader's owner could not be checked; the reader is kept", "error", err)
@@ -109,9 +122,27 @@ func (b *Bots) heldReader(ctx context.Context, e *entry, n *int) (*mm.Client, in
 	return e.reader, *n, nil
 }
 
+// OwnerUnconfirmed is how long a held reader lives on while its owner's check
+// fails: then it ends.
+const OwnerUnconfirmed = 10 * time.Minute
+
+// errUnchecked is a failed owner check not asked again yet.
+var errUnchecked = errors.New("agentbots: the owner's check failed lately")
+
 type ownerCheck struct {
-	at     time.Time
+	at     time.Time // the last check that answered
 	active bool
+	failed time.Time // the last check that failed, if after at
+}
+
+// confirmedAt is when owner was last found an active person (zero: never).
+func (b *Bots) confirmedAt(owner string) time.Time {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if c, ok := b.ownerChecks[owner]; ok && c.active {
+		return c.at
+	}
+	return time.Time{}
 }
 
 // ownerActive says whether owner is an active person, asked of Mattermost at most
@@ -125,17 +156,22 @@ func (b *Bots) ownerActive(ctx context.Context, owner string, n *int) (bool, err
 	if ok && now.Sub(c.at) < ReaderRecheck {
 		return c.active, nil
 	}
+	if ok && c.failed.After(c.at) && now.Sub(c.failed) < ReaderRecheck {
+		return false, errUnchecked // a failing check is not asked again at once
+	}
 	b.tick(ctx, n, 1)
 	human, err := b.Admin.HumanByID(ctx, owner)
-	if err != nil {
-		return false, err
-	}
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.ownerChecks == nil || len(b.ownerChecks) > 4096 {
 		b.ownerChecks = map[string]ownerCheck{}
 	}
-	b.ownerChecks[owner] = ownerCheck{now, human != nil}
-	b.mu.Unlock()
+	if err != nil {
+		c.failed = now
+		b.ownerChecks[owner] = c
+		return false, err
+	}
+	b.ownerChecks[owner] = ownerCheck{at: now, active: human != nil}
 	return human != nil, nil
 }
 

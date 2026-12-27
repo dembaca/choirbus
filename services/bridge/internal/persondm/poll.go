@@ -212,9 +212,13 @@ func (h *Handler) giveUp(ctx context.Context, b *botState, channel string, p mm.
 		return false
 	}
 	h.pauseOn(err)
-	if nerr := h.notify(ctx, b, channel, p.UserID, reasonAged); nerr != nil {
-		h.pauseOn(nerr)
-		return false // the notice is tried again with the post
+	// a notice that names a reason goes only to who may write: `aged` only once
+	// writer said yes for this post, else nothing but the log line; the give-up
+	// never waits on the notice
+	if h.mayWriteSaid(p.ID) {
+		if nerr := h.notify(ctx, b, channel, p.UserID, reasonAged); nerr != nil {
+			h.pauseOn(nerr)
+		}
 	}
 	h.noteDone(ctx, p.ID, "n")
 	h.Log.Warn("persondm: a DM older than 24 h could not be judged; given up", "agent", b.agent,
