@@ -90,6 +90,7 @@ func (h *Handler) Poll(ctx context.Context) {
 			err := readErr
 			if err == nil {
 				err = h.pollOne(ctx, d.k, d.p, posts)
+				h.markRead(d.p, posts, err)
 			}
 			if err != nil && ctx.Err() == nil {
 				h.warn("poll "+d.k.agent+"/"+d.k.id, "permission: a prompt's DM was not carried; retrying",
@@ -194,12 +195,28 @@ func answers(re *regexp.Regexp, p *prompt, post mm.Post) bool {
 
 // ClosedClaims is how long a closed prompt still claims the answers written before
 // its close (RT-6.67 step 7): the person-DM reader may read such a post after the
-// prompt closed, and it is the prompt's, carried or not, never a DM.
+// prompt closed, and it is the prompt's, carried or not, never a DM. "Before its
+// close" is Mattermost's time: the newest post this handler's poll read in the DM
+// while the prompt was open (its readTo), so the bridge's clock never meets a
+// post's create_at.
 const ClosedClaims = 5 * time.Minute
 
 type closedPrompt struct {
 	p  *prompt
 	at time.Time
+}
+
+// markRead notes the newest create_at of posts, read and judged without an error,
+// as the prompt's readTo (Mattermost's time; Claims after its close).
+func (h *Handler) markRead(p *prompt, posts []mm.Post, err error) {
+	if err != nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, post := range posts {
+		p.readTo = max(p.readTo, post.CreateAt)
+	}
 }
 
 // closedLocked remembers a prompt that closed (h.mu held).
@@ -210,7 +227,13 @@ func (h *Handler) closedLocked(k key, p *prompt) {
 	if h.closed == nil {
 		h.closed = map[key]closedPrompt{}
 	}
-	h.closed[k] = closedPrompt{p, h.now()}
+	now := h.now()
+	for old, c := range h.closed { // pruned at every close, not only by Claims
+		if now.Sub(c.at) > ClosedClaims {
+			delete(h.closed, old)
+		}
+	}
+	h.closed[k] = closedPrompt{p, now}
 }
 
 // Claims says whether a prompt in the DM dm claims post as its answer, so the
@@ -231,7 +254,7 @@ func (h *Handler) Claims(dm string, post mm.Post) bool {
 			delete(h.closed, k)
 			continue
 		}
-		if c.p.dm == dm && post.CreateAt <= c.at.UnixMilli() && answers(answerRE(k.id), c.p, post) {
+		if c.p.dm == dm && post.CreateAt <= c.p.readTo && answers(answerRE(k.id), c.p, post) {
 			return true
 		}
 	}

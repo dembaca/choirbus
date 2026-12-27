@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/agentbots"
 	"github.com/dembaca/choirbus/services/bridge/internal/dmrelay"
@@ -16,18 +17,24 @@ import (
 // through the access that keeps no bot alive and sets none up.
 type readerBots struct{ b *agentbots.Bots }
 
-func (r readerBots) Reader(ctx context.Context, agent string) (persondm.Bot, error) {
-	c, err := r.b.Reader(ctx, agent)
+func (r readerBots) Reader(ctx context.Context, agent string) (persondm.Bot, int, error) {
+	c, n, err := r.b.ReaderCounted(ctx, agent)
 	if errors.Is(err, agentbots.ErrNotEnabled) {
-		return nil, persondm.ErrNoBot
+		return nil, n, persondm.ErrNoBot
 	}
 	if err != nil || c == nil {
-		return nil, err
+		return nil, n, err
 	}
-	return c, nil
+	return c, n, nil
 }
 
-func (r readerBots) Forget(agent string) { r.b.ForgetReader(agent) }
+func (r readerBots) Forget(agent string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	r.b.ForgetReader(ctx, agent)
+}
+
+func (r readerBots) Enabled(ctx context.Context) ([]string, int, error) { return r.b.Enabled(ctx) }
 
 var _ persondm.Bot = (*mm.Client)(nil)
 

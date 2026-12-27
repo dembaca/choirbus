@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/nats-io/nats.go"
 
@@ -186,6 +187,10 @@ func wirePersonDM(ctx context.Context, d requestDeps, perm *permission.Handler) 
 	go func() {
 		defer d.wg.Done()
 		pdm.Run(ctx)
+		// the bridge's end: its reader tokens go with it (best effort, RT-6.67 step 1)
+		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		d.bots.RevokeReaders(end)
 	}()
 	return true
 }

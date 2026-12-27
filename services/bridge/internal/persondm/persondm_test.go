@@ -72,8 +72,9 @@ type fakeBot struct {
 	created  []created
 	requests []time.Time // MyChannels and PostsSince
 	listErr  error
-	onSince  func(ch string) // run once at a PostsSince, then cleared
-	skew     time.Duration   // Mattermost's clock less the bridge's
+	onSince  func(ch string)  // run once at a PostsSince, then cleared
+	skew     time.Duration    // Mattermost's clock less the bridge's
+	sinceErr map[string]error // PostsSince's answer per channel
 }
 
 func newBot(c *clock) *fakeBot {
@@ -110,6 +111,9 @@ func (b *fakeBot) PostsSince(_ context.Context, ch string, since int64) ([]mm.Po
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.requests = append(b.requests, b.c.Now())
+	if err := b.sinceErr[ch]; err != nil {
+		return nil, err
+	}
 	var out []mm.Post
 	for _, p := range b.posts[ch] {
 		if p.CreateAt > since || p.UpdateAt > since {
@@ -190,43 +194,68 @@ func (b *fakeBot) texts() []string {
 }
 
 type fakeBots struct {
-	mu     sync.Mutex
-	bots   map[string]Bot
-	err    error
-	asks   int
-	forgot []string
+	mu      sync.Mutex
+	bots    map[string]Bot
+	err     error
+	asks    int
+	forgot  []string
+	given   map[string]Bot
+	enabled []string // what Enabled lists
+}
+
+func (f *fakeBots) Enabled(context.Context) ([]string, int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.enabled...), 1, nil
 }
 
 func (f *fakeBots) Forget(a string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.forgot = append(f.forgot, a)
+	delete(f.given, a)
 }
 
-func (f *fakeBots) Reader(_ context.Context, a string) (Bot, error) {
+// fakeReaderRequests is what the fake's Reader reports for a bot it finds or fails
+// to: an agent it holds no bot for costs no request (as a refusal from the
+// bridge's own records).
+const fakeReaderRequests = 4
+
+func (f *fakeBots) Reader(_ context.Context, a string) (Bot, int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asks++
 	if f.err != nil {
-		return nil, f.err
+		return nil, fakeReaderRequests, f.err
 	}
 	b, ok := f.bots[a]
 	if !ok {
-		return nil, ErrNoBot
+		return nil, 0, ErrNoBot
 	}
-	return b, nil
+	if f.given == nil {
+		f.given = map[string]Bot{}
+	}
+	if f.given[a] == b {
+		return b, 0, nil // a client held: no request
+	}
+	f.given[a] = b
+	return b, fakeReaderRequests, nil
 }
 
 type fakeProver struct {
 	anchors map[string]string
 	calls   int
 	cached  []bool
-	err     error // answered once
+	err     error            // answered once
+	always  map[string]error // answered for this account, every time
 }
 
 func (p *fakeProver) AnchorOf(_ context.Context, account string, cached bool) (string, error) {
 	if err := p.err; err != nil {
 		p.err = nil
+		return "", err
+	}
+	if err := p.always[account]; err != nil {
 		return "", err
 	}
 	p.calls++
@@ -288,9 +317,12 @@ func (m *fakeMembers) Member(_ context.Context, ch, u string) (bool, error) {
 	return m.in[ch+"/"+u], m.err
 }
 
-type fakeHomes struct{}
+type fakeHomes struct{ err error }
 
-func (fakeHomes) ChannelID(_ context.Context, name string) (string, error) {
+func (f *fakeHomes) ChannelID(_ context.Context, name string) (string, error) {
+	if f.err != nil {
+		return "", f.err
+	}
 	return "chan-" + name, nil
 }
 
@@ -430,6 +462,7 @@ type rig struct {
 	kv      *fakeKV
 	seen    *fakeSeen
 	claims  fakeClaims
+	homes   *fakeHomes
 	logs    *logs
 	h       *Handler
 }
@@ -442,7 +475,7 @@ func newRig(t *testing.T) *rig {
 		att:     &fakeAttest{by: map[string]presence.Attestation{agent: {Owner: "alice", Home: "home", HasHome: true}}},
 		members: &fakeMembers{in: map[string]bool{"chan-home/" + carol: true}},
 		pub:     &fakePub{}, kv: &fakeKV{m: map[string][]byte{}}, seen: &fakeSeen{m: map[string]string{}},
-		claims: fakeClaims{}, logs: &logs{}}
+		claims: fakeClaims{}, homes: &fakeHomes{}, logs: &logs{}}
 	r.bots = &fakeBots{bots: map[string]Bot{agent: r.bot}}
 	r.fresh(agent)
 	r.h = r.handler()
@@ -452,7 +485,7 @@ func newRig(t *testing.T) *rig {
 // handler is a new reader over the rig's world: a restart keeps the buckets.
 func (r *rig) handler() *Handler {
 	return &Handler{Log: slog.New(slog.NewTextHandler(r.logs, nil)), Bots: r.bots, Prover: r.prover, Claims: r.claims,
-		Presence: r.pres, Attest: r.att, Members: r.members, Homes: fakeHomes{}, Publisher: r.pub,
+		Presence: r.pres, Attest: r.att, Members: r.members, Homes: r.homes, Publisher: r.pub,
 		State: r.kv, Seen: r.seen, BusPrefix: "bus", PropsPrefix: "cb_", Keep: 24 * time.Hour,
 		Now: r.c.Now, Sleep: r.c.Sleep}
 }
@@ -690,15 +723,24 @@ func TestRT667APromptRootsReplyIsNeverCarried(t *testing.T) {
 }
 
 // RT-6.67 step 7: a post an open prompt claims is left to the permission handler,
-// which carries it once: the reader publishes nothing, notes nothing, posts nothing.
+// which carries it once: the reader publishes nothing and posts nothing, and notes
+// it as judged, so a later read (the overlap, after the prompt's close passed its
+// ClosedClaims) leaves it too.
 func TestRT667AClaimedPostIsLeftToThePrompt(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
 	p := r.bot.write(dmA, alice, "yes abcde", r.c.Now())
 	r.claims[p.ID] = true
 	r.run(3 * FreshEvery)
-	if r.pub.n() != 0 || len(r.bot.texts()) != 0 || r.seen.m[p.ID] != "" {
+	if r.pub.n() != 0 || len(r.bot.texts()) != 0 || r.seen.m[p.ID] != "n" {
 		t.Fatalf("published %d, notices %v, seen %q", r.pub.n(), r.bot.texts(), r.seen.m[p.ID])
+	}
+	delete(r.claims, p.ID) // the prompt closed more than ClosedClaims ago
+	r.kv.m[watermarkKey(agent)] = []byte(fmt.Sprint(p.CreateAt - 1))
+	r.h.bots[agent].wm = p.CreateAt - 1
+	r.run(3 * FreshEvery)
+	if r.pub.n() != 0 || len(r.bot.texts()) != 0 {
+		t.Fatalf("a claimed answer read again: published %d, notices %v", r.pub.n(), r.bot.texts())
 	}
 }
 
@@ -1075,7 +1117,8 @@ func TestRT667TheWatermarkStaysBelowWhatTheListNamed(t *testing.T) {
 	r.bot.write(dmA, alice, "first", r.c.Now())
 	r.bot.onSince = func(string) {
 		r.bot.write(dmC, carol, "written after the list", r.c.Now().Add(time.Millisecond))
-		r.bot.write(dmA, alice, "a newer one", r.c.Now().Add(2*time.Millisecond))
+		// stored at once, ten seconds newer: past the overlap from B's time
+		r.bot.write(dmA, alice, "a newer one", r.c.Now().Add(10*time.Second))
 	}
 	r.run(3 * FreshEvery)
 	got := map[string]bool{}
@@ -1429,6 +1472,182 @@ func TestRT667NoOverlapForAnOldMark(t *testing.T) {
 	r.c.add(time.Hour)
 	r.run(2 * FreshEvery)
 	if got := r.carried(); got["once"] != 1 {
+		t.Fatalf("carried %v", got)
+	}
+}
+
+// RT-6.67 step 1: a 401 of the bot's token in the middle of a round ends the round
+// (no call on the dropped client); the next list mints it anew and carries both DMs.
+func TestRT667A401MidRoundEndsTheRound(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.bot.write(dmA, alice, "one", r.c.Now())
+	r.bot.write(dmC, carol, "two", r.c.Now().Add(time.Millisecond))
+	r.bot.sinceErr = map[string]error{dmA: &mm.StatusError{Status: http.StatusUnauthorized, Err: errors.New("401")}}
+	r.run(FreshEvery)
+	if len(r.bots.forgot) != 1 {
+		t.Fatalf("forgot %v", r.bots.forgot)
+	}
+	r.bot.sinceErr = nil
+	r.run(RefreshEvery + 2*FreshEvery)
+	if got := r.carried(); got["one"] != 1 || got["two"] != 1 {
+		t.Fatalf("carried %v", got)
+	}
+}
+
+// RT-6.67 step 6: a 401 of the admin token (the account proof) keeps the bot's
+// client: nothing is forgotten, the post is judged again at the next round.
+func TestRT667AnAdmin401KeepsTheBot(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.prover.err = &mm.StatusError{Status: http.StatusUnauthorized, Err: errors.New("401")}
+	r.bot.write(dmA, alice, "x", r.c.Now())
+	r.run(3 * FreshEvery)
+	if len(r.bots.forgot) != 0 || r.pub.n() != 1 {
+		t.Fatalf("forgot %v, published %d", r.bots.forgot, r.pub.n())
+	}
+}
+
+// RT-6.67 step 3: a post whose judging keeps failing is given up once older than
+// MaxAge: the watermark moves past it.
+func TestRT667AFailingPostIsGivenUpAfterMaxAge(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.prover.always = map[string]error{carol: errors.New("the proof keeps failing")}
+	p := r.bot.write(dmC, carol, "stuck", r.c.Now())
+	r.run(2 * FreshEvery)
+	r.c.add(MaxAge + time.Minute)
+	r.fresh(agent)
+	r.run(2 * FreshEvery)
+	if wm, _ := strconv.ParseInt(string(r.kv.m[watermarkKey(agent)]), 10, 64); wm < p.CreateAt {
+		t.Fatalf("the mark %d stays before the stuck post %d", wm, p.CreateAt)
+	}
+	if r.logs.count("given up") != 1 {
+		t.Fatal("not logged")
+	}
+}
+
+// RT-6.67 step 1: agents without a bot cost the request bound only the requests
+// made: 80 of them (refused from the bridge's records) leave a bot's 10 s cadence.
+func TestRT667BotlessAgentsCostNoSlots(t *testing.T) {
+	r := newRig(t)
+	for i := range 80 {
+		r.fresh(fmt.Sprintf("agent-n%02d", i))
+	}
+	r.bot.requests = nil
+	for range 6 { // three minutes, the presences kept fresh
+		r.fresh(agent)
+		for i := range 80 {
+			r.fresh(fmt.Sprintf("agent-n%02d", i))
+		}
+		r.run(30 * time.Second)
+	}
+	reqs := r.bot.requests
+	for i := 1; i < len(reqs); i++ {
+		if gap := reqs[i].Sub(reqs[i-1]); gap > 2*FreshEvery {
+			t.Fatalf("a gap of %s between polls: %v", gap, reqs)
+		}
+	}
+	if len(reqs) < 15 {
+		t.Fatalf("%d polls in 3 minutes", len(reqs))
+	}
+}
+
+// RT-6.67 step 5: a home channel that cannot be found for now is no "not a member":
+// no notice, the next round carries the member's DM.
+func TestRT667AnUnknownHomeChannelRetries(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.homes.err = errors.New("homes not read yet")
+	r.bot.write(dmC, carol, "from a member", r.c.Now())
+	r.run(2 * FreshEvery)
+	if r.pub.n() != 0 || len(r.bot.texts()) != 0 {
+		t.Fatalf("published %d, notices %v", r.pub.n(), r.bot.texts())
+	}
+	r.homes.err = nil
+	r.run(2 * FreshEvery)
+	if r.pub.n() != 1 || len(r.bot.texts()) != 0 {
+		t.Fatalf("published %d, notices %v", r.pub.n(), r.bot.texts())
+	}
+}
+
+// RT-6.67 steps 1 and 12: after a restart an enabled bot whose agent sent no
+// heartbeat since is polled from the list of enabled bots: its owner gets `gone`,
+// a stranger `other`, never silence.
+func TestRT667ARestartPollsTheEnabledBots(t *testing.T) {
+	r := newRig(t)
+	r.pres.mu.Lock()
+	delete(r.pres.by, agent) // no heartbeat since the start
+	r.pres.mu.Unlock()
+	r.bots.enabled = []string{agent}
+	r.run(AwayEvery + FreshEvery)
+	r.bot.write(dmE, eve, "hello?", r.c.Now())
+	r.bot.write(dmA, alice, "are you there", r.c.Now().Add(time.Millisecond))
+	r.run(3 * AwayEvery)
+	byChannel := map[string]string{}
+	for _, c := range r.bot.created {
+		byChannel[c.channel] = c.text
+	}
+	if r.pub.n() != 0 || byChannel[dmE] != TextOther || byChannel[dmA] != TextGone {
+		t.Fatalf("published %d, notices %+v", r.pub.n(), r.bot.created)
+	}
+}
+
+// RT-6.67 step 8: the limits count only what is carried or answered: 20 DMs to a
+// gone agent (one notice `gone`) leave the owner's 12 a minute once it is back.
+func TestRT667TheLimitsCountOnlyCarriedPosts(t *testing.T) {
+	r := newRig(t)
+	r.h.Keep = 2 * time.Hour
+	r.started(t)
+	r.pres.set(agent, presence.Info{Owner: "alice", Status: presence.Bye, At: r.c.Now().Add(-3 * time.Hour), PersonDM: true})
+	for i := range 20 {
+		r.bot.write(dmA, alice, fmt.Sprintf("gone %d", i), r.c.Now().Add(time.Duration(i)*time.Millisecond))
+	}
+	r.run(2 * AwayEvery)
+	r.fresh(agent)
+	for i := range PerAccount {
+		r.bot.write(dmA, alice, fmt.Sprintf("back %d", i), r.c.Now().Add(time.Duration(i)*time.Millisecond))
+	}
+	r.run(2 * FreshEvery)
+	if r.pub.n() != PerAccount {
+		t.Fatalf("published %d of %d after the agent came back", r.pub.n(), PerAccount)
+	}
+}
+
+// RT-6.67 step 12: an absence ends when the agent is fresh again, a DM or not: the
+// next absence tells `away` again, within the 24 h.
+func TestRT667AwayAgainAfterTheAgentWasBack(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	away := func() {
+		r.pres.set(agent, presence.Info{Owner: "alice", Status: presence.Away, At: r.c.Now().Add(-time.Hour), PersonDM: true})
+	}
+	away()
+	r.bot.write(dmA, alice, "one", r.c.Now())
+	r.run(2 * AwayEvery)
+	r.fresh(agent) // back, no DM meanwhile
+	r.run(RefreshEvery + time.Second)
+	away()
+	r.bot.write(dmA, alice, "two", r.c.Now())
+	r.run(2 * AwayEvery)
+	if texts := r.bot.texts(); len(texts) != 2 || texts[1] != TextAway {
+		t.Fatalf("notices %v", texts)
+	}
+}
+
+// RT-6.67 step 1: the overlap goes by Mattermost's clock: with Mattermost 20 min
+// behind the bridge, a post of the mark's millisecond in another DM is still read.
+func TestRT667TheOverlapGoesByMattermostsClock(t *testing.T) {
+	r := newRig(t)
+	r.bot.skew = -20 * time.Minute
+	r.started(t)
+	r.run(RefreshEvery) // a list of bots: the clock measured
+	at := r.c.Now().Add(r.bot.skew)
+	r.bot.write(dmA, alice, "first", at)
+	r.run(2 * FreshEvery)
+	r.bot.write(dmC, carol, "same millisecond", at)
+	r.run(2 * FreshEvery)
+	if got := r.carried(); got["first"] != 1 || got["same millisecond"] != 1 {
 		t.Fatalf("carried %v", got)
 	}
 }

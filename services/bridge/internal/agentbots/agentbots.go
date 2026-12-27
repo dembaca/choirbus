@@ -152,12 +152,13 @@ type Bots struct {
 	// NATS carries the bot record (record.go); nil publishes none
 	NATS Publisher
 
-	adminID     string
-	adminBot    bool        // the admin account is a bot: it creates no bots (Check)
-	adminPerson atomic.Bool // logged once that an account record binds the admin account
-	mu          sync.Mutex
-	pub         sync.Mutex // one record is published at a time
-	by          map[string]*entry
+	adminID      string
+	adminBot     bool        // the admin account is a bot: it creates no bots (Check)
+	adminPerson  atomic.Bool // logged once that an account record binds the admin account
+	mu           sync.Mutex
+	pub          sync.Mutex // one record is published at a time
+	by           map[string]*entry
+	listedOwners map[string]string // name -> the owner on its bot, by the last Enabled (RT-6.67)
 }
 
 type entry struct {
@@ -176,8 +177,10 @@ type entry struct {
 	off        bool   // logged once that an admin disabled the bot
 	// reader is the DM reader's own client of the bot (RT-6.67, Reader), with a
 	// token of its own (ReaderTokenDescription), for readerOwner; never e.client
-	reader      *mm.Client
-	readerOwner string
+	reader        *mm.Client
+	readerOwner   string
+	readerAgent   core.Agent // the bot whose reader token reader holds
+	readerChecked time.Time  // the owner last found an active person
 	// posted is the time of the agent's latest message (Bot), Unix
 	// nanoseconds: a sign for the sweep beside the presence (RT-6.44 step 8)
 	posted atomic.Int64

@@ -56,11 +56,12 @@ func (h *Handler) notify(ctx context.Context, b *botState, channel, account, rea
 	key := noticeKey(b.agent, account)
 	last, ok := h.lastNotice(ctx, key)
 	now := h.now()
-	if ok && last.Reason == reason && now.Sub(timeOf(last.At)) < NoticeAgain {
+	if ok && last.Reason == reason && now.Sub(timeOf(last.At)) < NoticeAgain && !h.backSince(b.agent, reason, last) {
 		return
 	}
 	h.take(ctx)
 	if _, err := b.bot.CreateQuiet(ctx, channel, texts[reason], "", h.noticeProps()); err != nil {
+		err = ofBot(err)
 		h.warn(b, "persondm: a notice to a person was not posted", err)
 		return
 	}
@@ -69,6 +70,17 @@ func (h *Handler) notify(ctx context.Context, b *botState, channel, account, rea
 	if err := h.State.SetPDM(ctx, key, raw); err != nil {
 		h.remember(key, n)
 	}
+}
+
+// backSince says whether an `away` notice's absence ended: the agent was fresh
+// after it went (seen at a list of bots), so the next absence tells again.
+func (h *Handler) backSince(agent, reason string, last note) bool {
+	if reason != reasonAway {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.freshAt[agent].After(timeOf(last.At))
 }
 
 // lastNotice is the notice last sent for key, from the bucket, else from memory.

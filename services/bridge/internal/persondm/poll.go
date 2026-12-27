@@ -12,6 +12,22 @@ import (
 
 func asStatus(err error, st **mm.StatusError) bool { return errors.As(err, st) }
 
+// botError is an error of a call with the bot's own token, as against the admin
+// token's (the account proof, the membership): only a 401 of the bot's token drops
+// the bot's client.
+type botError struct{ err error }
+
+func (e botError) Error() string { return e.err.Error() }
+func (e botError) Unwrap() error { return e.err }
+
+// ofBot marks err as one of the bot's own token.
+func ofBot(err error) error {
+	if err == nil {
+		return nil
+	}
+	return botError{err}
+}
+
 func watermarkKey(agent string) string { return "pdm.w." + agent }
 
 // watermark is the bot's watermark (ms), and whether one was kept.
@@ -57,7 +73,7 @@ func (h *Handler) startMark(ctx context.Context, b *botState) (int64, error) {
 		if !ok || perr != nil {
 			h.take(ctx)
 			if n, err = b.bot.ServerTime(ctx); err != nil {
-				return 0, err
+				return 0, ofBot(err)
 			}
 			h.startDirty = true
 		}
@@ -73,7 +89,7 @@ func (h *Handler) startMark(ctx context.Context, b *botState) (int64, error) {
 	h.take(ctx)
 	u, err := b.bot.GetUser(ctx, b.me)
 	if err != nil {
-		return 0, err
+		return 0, ofBot(err)
 	}
 	return max(h.start, u.CreateAt), nil
 }
@@ -126,11 +142,11 @@ func (h *Handler) poll(ctx context.Context, b *botState) {
 	h.take(ctx)
 	channels, err := b.bot.MyChannels(ctx)
 	if err != nil {
-		h.failed(b, "persondm: the bot's channels were not read", err)
+		h.failed(b, "persondm: the bot's channels were not read", ofBot(err))
 		return
 	}
 	since := wm + 1 // an old mark: only what came after it
-	if h.now().UnixMilli()-wm < OverlapFor.Milliseconds() {
+	if h.mmNow().UnixMilli()-wm < OverlapFor.Milliseconds() {
 		since = wm - Overlap.Milliseconds()
 	}
 	next, limit := wm, wm
@@ -144,6 +160,9 @@ func (h *Handler) poll(ctx context.Context, b *botState) {
 			continue
 		}
 		top, failAt := h.pollChannel(ctx, b, ch, since)
+		if b.bot == nil {
+			return // the bot's token was refused: the round ends, the mark stays
+		}
 		next = max(next, top)
 		if failAt > 0 {
 			limit = min(limit, failAt-1)
@@ -163,7 +182,7 @@ func (h *Handler) pollChannel(ctx context.Context, b *botState, ch mm.Channel, s
 	h.take(ctx)
 	posts, err := b.bot.PostsSince(ctx, ch.ID, since-1) // Mattermost's since is strictly after
 	if err != nil {
-		h.failed(b, "persondm: a DM's posts were not read", err)
+		h.failed(b, "persondm: a DM's posts were not read", ofBot(err))
 		return since, since + 1
 	}
 	top := since
@@ -172,6 +191,10 @@ func (h *Handler) pollChannel(ctx context.Context, b *botState, ch mm.Channel, s
 			continue // `since` also returns older posts edited since
 		}
 		if err := h.judge(ctx, b, ch.ID, p); err != nil {
+			if h.giveUp(ctx, b, p, err) {
+				top = max(top, p.CreateAt)
+				continue
+			}
 			h.failed(b, "persondm: a DM was not judged; tried again at the next poll", err)
 			return top, p.CreateAt
 		}
@@ -180,12 +203,33 @@ func (h *Handler) pollChannel(ctx context.Context, b *botState, ch mm.Channel, s
 	return top, 0
 }
 
-// failed is a bot's failure: a 429 pauses every poll, a 401 (a revoked token)
-// drops the bot's client so the next list reads it anew, and the rest is logged.
+// giveUp ends the tries for a post whose judging keeps failing once it is older
+// than MaxAge (step 3): noted as judged, logged, the watermark past it; a post
+// that would be carried no longer is anyway. A 401 of the bot's token is no such
+// failure: the client is read anew.
+func (h *Handler) giveUp(ctx context.Context, b *botState, p mm.Post, err error) bool {
+	if h.mmNow().Sub(timeOf(p.CreateAt)) <= MaxAge || botUnauthorized(err) {
+		return false
+	}
+	h.noteDone(ctx, p.ID, "n")
+	h.Log.Warn("persondm: a DM older than 24 h could not be judged; given up", "agent", b.agent,
+		"post", p.ID, "error", err)
+	return true
+}
+
+// botUnauthorized says whether Mattermost refused the bot's own token (a 401).
+func botUnauthorized(err error) bool {
+	var be botError
+	var st *mm.StatusError
+	return errors.As(err, &be) && errors.As(err, &st) && st.Status == http.StatusUnauthorized
+}
+
+// failed is a bot's failure: a 429 pauses every poll, a 401 of the bot's own token
+// (a revoked token) drops the bot's client so the next list reads it anew, and the
+// rest (a 401 of the admin token among them) is logged.
 func (h *Handler) failed(b *botState, msg string, err error) {
 	h.pauseOn(err)
-	var st *mm.StatusError
-	if errors.As(err, &st) && st.Status == http.StatusUnauthorized && b.bot != nil {
+	if botUnauthorized(err) && b.bot != nil {
 		h.Bots.Forget(b.agent)
 		b.bot, b.retryAt = nil, time.Time{}
 		h.Log.Warn("persondm: Mattermost refused the bot's token; its client is read anew", "agent", b.agent)

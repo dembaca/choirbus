@@ -54,9 +54,9 @@ const (
 	MemoryDone   = 4096             // judged posts kept in memory beside their seen keys
 	// RetryFresh is how soon an agent with a fresh presence and no enabled bot is asked again.
 	RetryFresh = time.Minute
-	// readerRequests is what a bot's first read through Bots.Reader may cost: finding
-	// it under both names, its bot record, revoking and minting its token.
-	readerRequests = 4
+	// ListEvery is how often the enabled bots are listed (step 1).
+	ListEvery = 10 * time.Minute
+
 	// FreshWindow is how young a presence must be for the agent to count as there.
 	FreshWindow = presence.CrownWindow
 )
@@ -80,7 +80,12 @@ var ErrNoBot = errors.New("persondm: the agent has no enabled bot")
 // Bots gives an agent's enabled bot for reading, without keeping it alive
 // (agentbots.Bots.Reader, RT-6.67 step 1); an error while it has none.
 type Bots interface {
-	Reader(ctx context.Context, agent string) (Bot, error)
+	// Reader also answers how many Mattermost requests it made: the bound charges those.
+	Reader(ctx context.Context, agent string) (Bot, int, error)
+	// Enabled names the agents whose bot the bridge made and Mattermost holds
+	// enabled, with the requests it made: polled whether or not a presence came
+	// since the start (step 1).
+	Enabled(ctx context.Context) ([]string, int, error)
 	// Forget drops the bot's client after Mattermost refused its token (401).
 	Forget(agent string)
 }
@@ -179,10 +184,15 @@ type Handler struct {
 	rates      map[string][]time.Time
 	done       map[string]bool // the posts judged, beside their seen keys
 	doneList   []string
-	start      int64           // ms, the reader's first start (`pdm.s`), 0 until read
-	startDirty bool            // the first start is not written yet
-	notes      map[string]note // the in-memory fallback of the notice keys
-	noteList   []string        // their order, oldest first
+	listed     []string             // the agents with an enabled bot, by the last list
+	listAt     time.Time            // the next list
+	freshAt    map[string]time.Time // when each agent was last fresh at a list
+	skew       time.Duration        // Mattermost's clock less the bridge's
+	skewAt     time.Time            // the next measure
+	start      int64                // ms, the reader's first start (`pdm.s`), 0 until read
+	startDirty bool                 // the first start is not written yet
+	notes      map[string]note      // the in-memory fallback of the notice keys
+	noteList   []string             // their order, oldest first
 }
 
 type cached[T any] struct {
@@ -342,8 +352,7 @@ func (h *Handler) refresh(ctx context.Context) {
 	}
 	h.lagged = false
 	now := h.now()
-	names := h.Presence.Names()
-	sort.Strings(names)
+	names := h.names(ctx, now)
 	seen := map[string]bool{}
 	for _, name := range names {
 		// every enabled bot, its agent there, away or gone, until the sweep disables it
@@ -357,6 +366,59 @@ func (h *Handler) refresh(ctx context.Context) {
 	}
 }
 
+// names is every agent to poll: those with a presence and those whose bot
+// Mattermost holds enabled (read every ListEvery, so a gone agent's bot is polled
+// after a restart too), sorted. It also notes the agents fresh now (an absence's
+// end for the `away` notice) and Mattermost's clock.
+func (h *Handler) names(ctx context.Context, now time.Time) []string {
+	if !now.Before(h.listAt) {
+		listed, requests, err := h.Bots.Enabled(ctx)
+		for range requests {
+			h.take(ctx)
+		}
+		if err != nil {
+			h.Log.Warn("persondm: the enabled bots were not listed; polled by presence until the next list", "error", err)
+		} else {
+			h.listed, h.listAt = listed, now.Add(ListEvery)
+		}
+	}
+	set := map[string]bool{}
+	for _, n := range h.Presence.Names() {
+		set[n] = true
+	}
+	for _, n := range h.listed {
+		set[n] = true
+	}
+	out := make([]string, 0, len(set))
+	h.mu.Lock()
+	if h.freshAt == nil {
+		h.freshAt = map[string]time.Time{}
+	}
+	for n := range set {
+		out = append(out, n)
+		if h.period(n) == FreshEvery {
+			h.freshAt[n] = now
+		}
+	}
+	h.mu.Unlock()
+	sort.Strings(out)
+	return out
+}
+
+// mmNow is Mattermost's clock as the bridge last measured it (ServerTime at a
+// list of bots): posts' times are compared with it, never with the bridge's.
+func (h *Handler) mmNow() time.Time { return h.now().Add(h.skew) }
+
+// measure reads Mattermost's clock through bot, once a list of bots.
+func (h *Handler) measure(ctx context.Context, bot Bot, now time.Time) {
+	if !now.Before(h.skewAt) {
+		h.take(ctx)
+		if ms, err := bot.ServerTime(ctx); err == nil {
+			h.skew, h.skewAt = timeOf(ms).Sub(h.now()), now.Add(RefreshEvery)
+		}
+	}
+}
+
 func (h *Handler) refreshOne(ctx context.Context, name string, now time.Time) {
 	b := h.bots[name]
 	if b == nil {
@@ -366,13 +428,12 @@ func (h *Handler) refreshOne(ctx context.Context, name string, now time.Time) {
 	if b.bot == nil && now.Before(b.retryAt) {
 		return
 	}
-	if b.bot == nil {
-		// finding a bot and minting its token are admin reads: they count toward the bound
-		for range readerRequests {
-			h.take(ctx)
-		}
+	bot, requests, err := h.Bots.Reader(ctx, name)
+	// finding a bot and minting its token are admin reads: the ones made count
+	// toward the bound, a client held or a refusal from the bridge's records none
+	for range requests {
+		h.take(ctx)
 	}
-	bot, err := h.Bots.Reader(ctx, name)
 	if err != nil || bot == nil {
 		if b.bot != nil {
 			h.Log.Info("persondm: the agent's bot is not enabled; its DMs are not read", "agent", name)
@@ -387,6 +448,7 @@ func (h *Handler) refreshOne(ctx context.Context, name string, now time.Time) {
 		return
 	}
 	if b.bot == bot {
+		h.measure(ctx, bot, now)
 		return
 	}
 	me, err := bot.Me(ctx)
@@ -396,6 +458,7 @@ func (h *Handler) refreshOne(ctx context.Context, name string, now time.Time) {
 	}
 	first := b.bot == nil
 	b.bot, b.me = bot, me
+	h.measure(ctx, bot, now)
 	if first {
 		period := h.period(name)
 		b.next = now.Add(spread(name, period))
