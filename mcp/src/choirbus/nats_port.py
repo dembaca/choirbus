@@ -582,9 +582,10 @@ class BusLike(Protocol):
 
 
 def _open_ask_seqs(uid: str, now: float) -> dict[str, list[int]]:
-    """Channel -> the stream sequences of the session's open asks to a person under 24 h (RT-6.65 step 1)."""
+    """Channel -> the stream sequences of the session's open asks to a person under 24 h (RT-6.65 step 1), answered
+    or not: what the person said since then on an answered one may end that answer."""
     out: dict[str, list[int]] = {}
-    for pid, at, _human, _root in asks.waiting(uid):
+    for pid, at, _human, _root in asks.open_to_people(uid):
         got = parse_post_id(pid)
         if got and now - at < backlog.WINDOW_SEC:
             out.setdefault(got[0], []).append(got[1])
