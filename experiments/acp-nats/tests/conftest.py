@@ -362,13 +362,14 @@ class HostProcess:
     """`python -m acpx.host`, killed with SIGKILL. It stays in the test's process group, so an
     outer timeout that ends the group ends it too; its agents end at end of file on stdin."""
 
-    def __init__(self, url: str, tmp: Path, work: Path) -> None:
-        self.url, self.tmp, self.work = url, tmp, work
+    def __init__(self, url: str, tmp: Path, work: Path, state: Path | None = None) -> None:
+        """`state`: the used nonces' directory as it is; by default one with an empty store."""
+        self.url, self.tmp, self.work, self.state = url, tmp, work, state
         self.proc: subprocess.Popen[bytes] | None = None
 
     async def start(self) -> int:
         argv = [sys.executable, "-m", "acpx.host", "--nats", self.url, "--machine", MACHINE,
-                "--state-dir", str(state_dir(self.tmp)), "--signer-file", str(self.tmp / "signers"),
+                "--state-dir", str(self.state or state_dir(self.tmp)), "--signer-file", str(self.tmp / "signers"),
                 "--fake-root", str(self.work)]
         with (self.tmp / "host.log").open("ab") as err:
             self.proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=err,
@@ -391,8 +392,8 @@ class HostProcess:
 def host_process(nats_server: NatsServer, tmp_path: Path, signer: Signer, work: Path) -> Any:
     procs: list[HostProcess] = []
 
-    def make() -> HostProcess:
-        procs.append(HostProcess(nats_server.url, tmp_path, work))
+    def make(state: Path | None = None) -> HostProcess:
+        procs.append(HostProcess(nats_server.url, tmp_path, work, state))
         return procs[-1]
 
     try:

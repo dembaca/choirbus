@@ -7,7 +7,9 @@ Subjects (private nats-server only):
   acpx.<machine>.<session>.ack    client -> host: {"ack": n} or {"resend": n}
 
 A start's request is {"op": "start", "session": <id>, "envelope": <signed acp-start>}; the
-session id has the form `SESSION_RE`, `[A-Za-z0-9_-]{8,64}`, a NATS subject token.
+session id has the form `SESSION_RE`, `[A-Za-z0-9_-]{8,64}`, a NATS subject token. The outer
+`session` only routes: it must equal the `session` signed in the envelope (else
+`session-mismatch`, nothing spent, nothing started), and only the signed value is used.
 
 Per client message: dedupe by (epoch, seq), reassemble, `Gate.allowed`, for a prompt
 `signed.verify_prompt` (which spends its nonce `open`), then `Gate.rewrite` last, then the
@@ -36,6 +38,8 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from choirbus.signedobj import SignedObjectError, unb64u
 
 from . import signed
 from .frames import (CLIENT_TO_HOST_MAX, EPOCH, HOST_TO_CLIENT_MAX, INCOMPLETE_SEC, PART_MAX,
@@ -92,6 +96,17 @@ async def _lines(stream: asyncio.StreamReader, limit: int) -> AsyncIterator[byte
             yield line
         if len(buf) > limit:
             raise FrameError("message-too-large")
+
+
+def _signed_session(envelope: Any) -> str | None:
+    """The `session` the envelope's object names, read before it is verified (verify_start then
+    binds it), or None when the envelope does not decode that far."""
+    try:
+        obj = json.loads(unb64u(json.loads(envelope)["object"]))
+    except (TypeError, ValueError, KeyError, SignedObjectError):
+        return None
+    session = obj.get("session") if isinstance(obj, dict) else None
+    return session if isinstance(session, str) else None
 
 
 async def end_process(proc: asyncio.subprocess.Process, grace: float = 2.0) -> None:
@@ -166,7 +181,11 @@ class Host:
         return {"ok": True}
 
     async def _start(self, req: dict[str, Any]) -> dict[str, Any]:
-        name = req.get("session")
+        outer, name = req.get("session"), _signed_session(req.get("envelope"))
+        if name is not None and name != outer:
+            log.info("start refused: session-mismatch")
+            return {"ok": False, "error": "refused", "rule": "session-mismatch"}
+        name = outer if name is None else name   # undecodable: verify_start refuses it
         if not isinstance(name, str) or not signed.SESSION_RE.fullmatch(name):
             return {"ok": False, "error": "refused", "rule": "bad-session"}
         if name in self.sessions and self.sessions[name].state != "ended":
@@ -346,15 +365,22 @@ async def _serve(args: argparse.Namespace) -> None:
         await nc.drain()
 
 
-def main() -> None:
+def parser() -> argparse.ArgumentParser:
+    """The host's only switches. None of them, and no environment variable, lifts the nonce
+    store's boot fence: only an `acp_nonces` file in --state-dir does."""
     p = argparse.ArgumentParser(description="ACP over NATS host (experiment #1473)")
     p.add_argument("--nats", required=True)
     p.add_argument("--machine", required=True)
     p.add_argument("--state-dir", required=True, help="the used nonces' directory")
     p.add_argument("--signer-file", required=True)
     p.add_argument("--fake-root", required=True, help="where a start of `fake` may set its cwd")
+    return p
+
+
+def main() -> None:
+    args = parser().parse_args()
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
-    asyncio.run(_serve(p.parse_args()))
+    asyncio.run(_serve(args))
 
 
 if __name__ == "__main__":

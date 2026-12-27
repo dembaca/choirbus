@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import acpx
+import pytest
 from acpx.fake_agent import big_text
 from acpx.frames import CLIENT_TO_HOST_MAX, PART_MAX
-from acpx.host import Host, Options
-from choirbus.signedobj import unb64u
+from acpx.host import Host, Options, parser
+from acpx.nonces import NonceStore
+from choirbus.signedobj import SignedObjectError, unb64u
 from conftest import (SESSION, Client, Signer, ctl, group_gone, start_req, texts,
                       wait_group_gone)
 
@@ -225,14 +230,63 @@ async def test_a_refused_start_starts_no_process(make_host: Any, client_for: Any
     client = await client_for(attach=False)
     outside, _ = signer.start(tmp_path)                       # not under the template's root
     assert (await ctl(client.nc, start_req(outside)))["rule"] == "cwd"
-    other, _ = signer.start(work, "sess-0002")                # signed for another session
-    assert (await ctl(client.nc, start_req(other)))["rule"] == "session"
-    assert (await ctl(client.nc, start_req(other, "bad.id")))["rule"] == "bad-session"
+    assert (await ctl(client.nc, start_req("{}", "bad.id")))["rule"] == "bad-session"
     envelope, _ = signer.start(work)
     assert (await ctl(client.nc, start_req(envelope)))["ok"]
     assert (await ctl(client.nc, start_req(envelope)))["rule"] == "session-running"
     assert list(host.sessions) == [SESSION]
     assert (await ctl(client.nc, {"op": "ping"}))["sessions"] == {SESSION: "running"}
+
+
+async def test_the_outer_session_must_be_the_signed_one(make_host: Any, client_for: Any, signer: Signer,
+                                                      work: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[tuple[Any, ...]] = []
+    spawn = asyncio.create_subprocess_exec
+
+    async def counted(*argv: Any, **kw: Any) -> Any:
+        started.append(argv)
+        return await spawn(*argv, **kw)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", counted)
+    host = await make_host()
+    client = await client_for(attach=False)
+    envelope, _ = signer.start(work, "sess-000b")             # signed for B
+    reply = await ctl(client.nc, start_req(envelope, "sess-000a"))   # asked for A
+    assert reply == {"ok": False, "error": "refused", "rule": "session-mismatch"}
+    assert started == [] and host.sessions == {}
+    # nothing was spent: the same word under its own session starts B, by its signed name
+    reply = await ctl(client.nc, start_req(envelope, "sess-000b"))
+    assert reply["ok"] and reply["session"] == "sess-000b" and len(started) == 1
+    assert list(host.sessions) == ["sess-000b"] and host.sessions["sess-000b"].ctx.session == "sess-000b"
+
+
+async def test_without_a_nonce_file_a_fresh_start_is_refused(host_process: Any, client_for: Any,
+                                                             signer: Signer, work: Path,
+                                                             tmp_path: Path) -> None:
+    host = host_process(state=tmp_path / "bare")               # no acp_nonces in it
+    await host.start()
+    client = await client_for(attach=False)
+    envelope, _ = signer.start(work)
+    reply = await ctl(client.nc, start_req(envelope))
+    assert reply == {"ok": False, "error": "refused", "rule": "boot-fence"}
+    assert (await ctl(client.nc, {"op": "ping"}))["sessions"] == {}
+
+
+def test_the_boot_fence_lasts_660_s_and_only_the_file_lifts_it(tmp_path: Path) -> None:
+    boot = int(time.time())
+    fenced = NonceStore(tmp_path / "bare", boot=boot)
+    with pytest.raises(SignedObjectError) as e:
+        fenced.spend("bm9uY2Utbm9uY2UtMDE", iat=boot, exp=boot + 300, now=boot)
+    assert e.value.rule == "boot-fence"
+    fenced.spend("bm9uY2Utbm9uY2UtMDI", iat=boot, exp=boot + 900, now=boot + 660)   # the fence is over
+    # no switch of the host lifts it: its options are these, and nothing reads the environment
+    options = {o for action in parser()._actions for o in action.option_strings}
+    assert options == {"-h", "--help", "--nats", "--machine", "--state-dir", "--signer-file", "--fake-root"}
+    home = Path(acpx.__file__).parent
+    for path in home.glob("*.py"):
+        assert not re.search(r"os\.environ|getenv", path.read_text()), path.name
+    # and the host opens its store without a `boot` of its own
+    assert re.findall(r"NonceStore\(([^)]*)\)", (home / "host.py").read_text()) == ["args.state_dir"]
 
 
 async def test_host_sigkill_new_epoch_unfinished_nonce_and_session_load(
@@ -280,7 +334,8 @@ async def test_host_sigkill_new_epoch_unfinished_nonce_and_session_load(
         await fresh.send(resent)
         error = (await fresh.until(_answer(resent["id"])))[-1]["error"]
         assert (error["code"], error["data"]["rule"]) == (code, rule)
-    nxt = fresh.prompt_msg(signer, "after", start2, acp)
+    # signed again with a new nonce under the new start, the unfinished prompt runs
+    nxt = fresh.prompt_msg(signer, "HOLD", start2, acp)
     await fresh.send(nxt)
     assert (await fresh.until(_answer(nxt["id"])))[-1]["result"]["stopReason"] == "end_turn"
     again.kill()
