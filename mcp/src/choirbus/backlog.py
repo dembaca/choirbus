@@ -55,7 +55,7 @@ import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import a2a, session_file
 
@@ -208,6 +208,24 @@ class Item:
     def answer(self) -> bool:
         """An answer: a console answer, or a reaction (or its withdrawal) with an answer's emoji."""
         return self.kind == ANSWER or (self.kind in (REACTION, UNREACTION) and _answer_emoji(self.emoji))
+
+
+class Stuck(NamedTuple):
+    """For bus_info (RT-6.65 step 4, #1749): the entry at the front failed at every tick."""
+
+    channel: str  # "" where no entry was reached
+    error: str    # the newest failure's type
+    since: float  # the first failure, epoch s
+    on_ask: bool  # it bears on an open ask, so it is never skipped
+
+
+class Skipped(NamedTuple):
+    """For bus_info (RT-6.65 step 4): the entries of a channel whose hand-over failed at every try."""
+
+    channel: str
+    number: int
+    error: str    # the newest one's type
+    since: float  # the first one's first failure, epoch s
 
 
 def _answer_emoji(emoji: str) -> bool:

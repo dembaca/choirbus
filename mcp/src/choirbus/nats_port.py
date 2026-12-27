@@ -145,6 +145,7 @@ from . import (
     comeback,
     files,
     foreign_answers,
+    handover,
     hostsettings,
     outage,
     identity,
@@ -713,6 +714,7 @@ class _Keys:
         if key in self._at:
             return False
         self._at[key] = now
+        handover.undo(partial(self.drop, key))
         return True
 
     def drop(self, key: tuple[str, ...]) -> None:
@@ -727,9 +729,15 @@ class _Keys:
     def take_reaction(self, kind: str, mm: str, emoji: str, sender: str) -> bool:
         """A reaction's or unreaction's key; the opposite kind's is cleared, so a reaction
         taken back and given again counts again."""
-        other = "unreaction" if kind == "reaction" else "reaction"
-        self._at.pop((other, mm, emoji, sender), None)
+        other = ("unreaction" if kind == "reaction" else "reaction", mm, emoji, sender)
+        if (at := self._at.pop(other, None)) is not None:
+            handover.undo(partial(self._back, other, at))
         return self.take((kind, mm, emoji, sender))
+
+    def _back(self, key: tuple[str, ...], at: float) -> None:
+        """A key cleared for nothing, held again since `at`: among the oldest, so it is not kept past its time."""
+        self._at[key] = at
+        self._at.move_to_end(key, last=False)
 
 
 def _scalar(v: object) -> bool:
@@ -1122,6 +1130,8 @@ class NatsPort:
         # they came, for the reads (`unapproved`): key -> monotonic time, kept as long as an ask
         self._unapproved: OrderedDict[tuple[str, ...], float] = OrderedDict()
         self._nonces = approvals.NonceStore()  # RT-6.56: one signed approval approves one ask once
+        # RT-6.65 step 4: the nonce a console answer spent and that answer, when its hand-over failed after it
+        self._claimed: tuple[str, approvals.Binding | None] | None = None
         # ... and those judged with one: plan B piece 4 judges every other event of a bound
         # Mattermost account at the read, by that account's record then (`unapproved`)
         self._approved: OrderedDict[tuple[str, ...], float] = OrderedDict()
@@ -1330,6 +1340,7 @@ class NatsPort:
                 self._bus = bus
                 bus.backlog = _backlog_of(key, self._backlog_prior, getattr(bus, "channels", None))  # RT-6.65: the people's backlog of its open asks
                 bus.on_people_off = self._on_people_off  # RT-6.65 step 8: judged before any is handed on
+                bus.bears_on_ask = self._bears_on_ask  # RT-6.65 step 4: one that always fails is not skipped then
                 self._back_reads, self._back_floor = None, None  # a new start: its own thread reads
                 self._earlier(key)  # before this process posts or reads anything: what an earlier one left
                 bus.on_person_gap = self._person_gap
@@ -3898,6 +3909,8 @@ class NatsPort:
 
     def _replay_saw(self, key: tuple[str, ...]) -> None:
         """A person's event delivered (live or replayed): remembered by count for the replay."""
+        if key not in self._replay_seen:
+            handover.undo(partial(self._replay_seen.pop, key, None))
         self._replay_seen[key] = None
         self._replay_seen.move_to_end(key)
         while len(self._replay_seen) > REPLAY_SEEN_MAX:
@@ -4168,6 +4181,7 @@ class NatsPort:
                 # Plan B piece 6 (RT-6.11): a reply in the thread of an agent's NATS post (an ask's)
                 # is read with that thread (`thread`, the reminders' answer check).
                 self._person_replies[post.id] = post
+                handover.undo(partial(self._person_replies.pop, post.id, None))
                 while len(self._person_replies) > self._memory:
                     self._person_replies.popitem(last=False)
             self._tell_person(PostEvent(post=post, channel_type=None, edited=False, replayed=ev.replayed,
@@ -4181,11 +4195,24 @@ class NatsPort:
         b = getattr(self._bus, "backlog", None)
         return b if isinstance(b, backlog.Backlog) else None
 
-    def backlog_stuck(self) -> tuple[str, str, float] | None:
+    def backlog_stuck(self) -> backlog.Stuck | None:
         """The people's backlog whose front entry fails every time (`NatsBus.backlog_stuck`), for bus_info
-        (lease.backlog_note); None without one, and with no bus."""
+        (lease.backlog_notes); None without one, and with no bus."""
         read = getattr(self._bus, "backlog_stuck", None)  # a stand-in of a test has none
         return read() if read is not None else None
+
+    def backlog_skipped(self) -> tuple[backlog.Skipped, ...]:
+        """What the bus skipped of the people's backlog (`NatsBus.backlog_skipped`), for bus_info."""
+        read = getattr(self._bus, "backlog_skipped", None)  # a stand-in of a test has none
+        return read() if read is not None else ()
+
+    def _bears_on_ask(self, ch: str, i: backlog.Item) -> bool:
+        """RT-6.65 step 4: whether the entry `i` of `ch` is on an ask of this session that is open and under 24 h now
+        (a reaction or its withdrawal, a console answer, a reply); in doubt it is."""
+        if not i.target:
+            return False
+        key = identity.key_now(self)
+        return not key or asks.open_on(key, post_id(ch, i.target), time.time())
 
     def _reads(self) -> comeback.Reads:
         """The thread reads of this start (comeback.ROOTS_MAX threads, comeback.READ_SEC in all)."""
@@ -4333,7 +4360,7 @@ class NatsPort:
         counts as today after a crash) as `_on_people_off` judged it, or judged now where the bus did not ask
         ahead: `stale` where it comes. Where it cannot be judged it comes all the same, `stale`
         (comeback.UNJUDGED), as `read_back`'s:
-        `_on_person` took its key already, so a hand-over tried again would drop it. Never raises."""
+        what cannot be judged once is asked about, not tried again. Never raises."""
         if not ev.off:
             return comeback.Verdict(True)
         got = self._back.pop((ev.where, ev.stream_seq), None)
@@ -4444,7 +4471,11 @@ class NatsPort:
     def _pin(self, ch: str, seq: int) -> backlog.Pin | None:
         """RT-6.65: the durable people position of `ch` stays before `seq` until the inbox lets the event go."""
         b = getattr(self._bus, "backlog", None)
-        return b.pin(ch, seq) if isinstance(b, backlog.Backlog) else None
+        if not isinstance(b, backlog.Backlog):
+            return None
+        mark = b.pin(ch, seq)
+        handover.undo(mark.settle)
+        return mark
 
     def _on_person_reaction(self, ev: natsbus.PersonEvent, cid: str) -> None:
         """_on_person's reaction or its removal (_on_taken_back): judged, kept for the reads and told, unless
@@ -4458,7 +4489,10 @@ class NatsPort:
         if m.kind == "reaction":
             self._replay_saw(("reaction", m.mm, m.emoji, ev.anchor))
         else:  # taken back: given again it counts again, also for the replay
-            self._replay_seen.pop(("reaction", m.mm, m.emoji, ev.anchor), None)
+            given = ("reaction", m.mm, m.emoji, ev.anchor)
+            if given in self._replay_seen:
+                handover.undo(partial(self._replay_saw, given))
+            self._replay_seen.pop(given, None)
         self._people_at[ch] = max(self._people_at.get(ch, 0), ms)
         seq = m.ref if m.ref is not None and self._on_nats(ch, m.ref) else None
         if m.kind == "unreaction":
@@ -4624,6 +4658,8 @@ class NatsPort:
         if a2a.answer_of(emoji) is None and a2a.choice_of(emoji) is None:
             return True  # a remark, no answer
         ask = self._ask_of(post_id(ch, seq))
+        if ask is not None:
+            handover.undo(partial(self._forget_answer, ask, anchor, self._held_answer(ask, anchor)))
         if ask is None or self._new_answer(ask, anchor, emoji, CHAT, self._person_approves(anchor)):
             return True
         self._answer_drops.warn(REPEAT, ch, "nats: dropped a reaction on an ask in ~%s: %s", ch, REPEAT,
@@ -4743,6 +4779,7 @@ class NatsPort:
         mark = (anchor.lower(), _answer_key(emoji))
         if mark in told:
             return False
+        handover.undo(partial(told.discard, mark))
         if len(told) < MAX_REACTIONS:
             told.add(mark)
         return True
@@ -4812,13 +4849,19 @@ class NatsPort:
         ask, the person, the answer's stream sequence and server time). When the process ends after
         the claim and before the inbox hands the answer over, the next one gets it again (RT-6.65)
         and the claim lets exactly it pass once more; the inbox drops one that was handed over (its
-        key is in the asks file's SEEN)."""
+        key is in the asks file's SEEN). Within one process the claim passes once: a hand-over of the backlog that
+        failed after it leaves the answer's nonce as spent for it (`_claimed`), for its next try alone."""
         before = self._held_answer(ask, anchor)
+        handover.undo(partial(self._forget_answer, ask, anchor, before))
         if not self._new_answer(ask, anchor, emoji, CONSOLE, self._person_approves(anchor), nonce is not None):
             return REPEAT
         if nonce is None:
             return ""
-        if await asyncio.to_thread(partial(self._nonces.claim, nonce[0], nonce[1], int(time.time()), binding=bound)):
+        if again := self._claimed == (nonce[0], bound):
+            self._claimed = None
+        if again or await asyncio.to_thread(partial(self._nonces.claim, nonce[0], nonce[1], int(time.time()),
+                                                    binding=bound)):
+            handover.undo(partial(setattr, self, "_claimed", (nonce[0], bound)))
             return ""
         self._forget_answer(ask, anchor, before)
         _remember(self._spent_before, (ask.mm, anchor))  # #1596: signed once, not to be checked again
