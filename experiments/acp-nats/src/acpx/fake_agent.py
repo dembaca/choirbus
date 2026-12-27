@@ -6,6 +6,9 @@ session/prompt (streams session/update notifications, then ends the turn), sessi
   BIG   one chunk of BIG_SIZE bytes        MANY  200 chunks of 1000 bytes
   FLOOD 2000 chunks of 1000 bytes at once SLOW  a chunk every 50 ms for 10 s
   HOLD  no output for 3 s, then the answer
+  ASK   a tool_call update, then session/request_permission (allow_once, allow_always, reject_once,
+        as the Claude adapter offers them); the chunk "permission: <optionId>" or "permission:
+        cancelled" says the answer; a session/cancel while it waits ends the turn "cancelled"
   else  three short chunks echoing the text
 Ends at end of file on stdin.
 """
@@ -24,6 +27,12 @@ from typing import Any
 BIG_SIZE = 3 * 1024 * 1024
 _out = threading.Lock()
 _cancel: dict[str, threading.Event] = {}
+#: the agent's own open requests: id -> (answered, the response once it is)
+_pending: dict[str, tuple[threading.Event, list[dict[str, Any]]]] = {}
+PERMISSION_OPTIONS = [{"optionId": "allow-once", "name": "Allow", "kind": "allow_once"},
+                      {"optionId": "allow-always", "name": "Always allow", "kind": "allow_always"},
+                      {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"}]
+ASK_WAIT = 60.0
 
 
 def big_text() -> str:
@@ -65,6 +74,27 @@ def _chunks(text: str) -> tuple[list[str], float]:
     return ["echo: ", text, " (done)"], 0.0
 
 
+def ask_permission(session: str, cancel: threading.Event) -> str:
+    """Asks the client; the chosen optionId, or "cancelled" (also on session/cancel or no answer)."""
+    rid = f"fake-{uuid.uuid4().hex[:8]}"
+    answered: threading.Event = threading.Event()
+    _pending[rid] = (answered, [])
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update": {
+        "sessionUpdate": "tool_call", "toolCallId": "call-1", "title": "Write notes.txt", "kind": "edit",
+        "status": "pending"}}})
+    send({"jsonrpc": "2.0", "id": rid, "method": "session/request_permission", "params": {
+        "sessionId": session, "options": PERMISSION_OPTIONS,
+        "toolCall": {"toolCallId": "call-1", "title": "Write notes.txt", "kind": "edit"}}})
+    deadline = time.monotonic() + ASK_WAIT
+    while not answered.wait(0.05) and not cancel.is_set() and time.monotonic() < deadline:
+        pass
+    _, got = _pending.pop(rid)
+    outcome = (got[0].get("result") or {}).get("outcome") if got else None
+    if isinstance(outcome, dict) and outcome.get("outcome") == "selected":
+        return str(outcome.get("optionId"))
+    return "cancelled"
+
+
 def prompt(rid: Any, params: dict[str, Any]) -> None:
     session = params["sessionId"]
     text = "".join(p.get("text", "") for p in params.get("prompt", []) if isinstance(p, dict))
@@ -72,6 +102,8 @@ def prompt(rid: Any, params: dict[str, Any]) -> None:
     cancel = _cancel.setdefault(session, threading.Event())
     cancel.clear()
     chunks, pause = _chunks(text)
+    if "ASK" in text:
+        chunks = [f"permission: {ask_permission(session, cancel)}"]
     if not chunks:
         cancel.wait(pause)
     for chunk in chunks:
@@ -106,7 +138,11 @@ def load_session(rid: Any, params: dict[str, Any]) -> None:
 
 def handle(msg: dict[str, Any]) -> None:
     method, rid, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
-    if method == "initialize":
+    if method is None and isinstance(rid, str) and rid in _pending:   # an answer to our request
+        answered, got = _pending[rid]
+        got.append(msg)
+        answered.set()
+    elif method == "initialize":
         send({"jsonrpc": "2.0", "id": rid, "result": {
             "protocolVersion": 1, "agentCapabilities": {"loadSession": True}, "authMethods": []}})
     elif method == "session/new":

@@ -34,13 +34,9 @@ from acpx.frames import (CLIENT_TO_HOST_MAX, EPOCH, HOST_TO_CLIENT_MAX, Frame,  
 from acpx.host import Host, Options  # noqa: E402
 from acpx.nonces import ENTRY, NonceStore  # noqa: E402
 from acpx.resume import GAP, InOrder, parse_gap  # noqa: E402
-from acpx.signed import load_signers, prompt_digest  # noqa: E402
+from acpx.signed import load_signers  # noqa: E402
+from acpx.signer import Signer as KeySigner  # noqa: E402
 from bus_testrig import natsproc  # noqa: E402
-from choirbus.approvals import key_id  # noqa: E402
-from choirbus.signedobj import b64u, canonical  # noqa: E402
-from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
-from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
-from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature  # noqa: E402
 
 #: where this run imported acpx from, for the host process to import the same
 ACPX_HOME = Path(acpx.__file__).parent.parent
@@ -109,44 +105,31 @@ async def connect(url: str, on_reconnect: Callable[[], Awaitable[None]] | None =
 # -- signed words -----------------------------------------------------------------------------
 
 class Signer:
-    """A P-256 test key, made at runtime; its public half goes into a 0600 signer file."""
+    """A P-256 test key, made at runtime (`acpx.signer.Signer`, which the client uses too); its
+    public half goes into a 0600 signer file. Words are signed for MACHINE."""
 
     def __init__(self, anchor: str = "owner") -> None:
         self.anchor = anchor
-        self.priv = ec.generate_private_key(ec.SECP256R1())
-        self.spki = self.priv.public_key().public_bytes(
-            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        self.key = KeySigner(anchor)
+        self.spki = self.key.spki
 
     def write(self, path: Path) -> Path:
-        path.write_text(f"{self.anchor} {b64u(self.spki)}\n")
+        path.write_text(self.key.pin_line())
         path.chmod(0o600)
         return path
 
     def envelope(self, obj: dict[str, Any]) -> str:
-        raw = canonical(obj)
-        r, s = decode_dss_signature(self.priv.sign(raw, ec.ECDSA(hashes.SHA256())))
-        sig = r.to_bytes(32, "big") + s.to_bytes(32, "big")
-        return canonical({"v": 1, "kind": "envelope", "object": b64u(raw),
-                          "proofs": {"signature": b64u(sig)}}).decode()
+        return self.key.envelope(obj)
 
-    def _common(self, session: str, nonce: str | None) -> dict[str, Any]:
-        now = int(time.time())
-        return {"v": 1, "host": MACHINE, "session": session, "signer": self.anchor,
-                "key": key_id(self.spki), "iat": now, "exp": now + 300,
-                "nonce": nonce or b64u(os.urandom(16))}
-
-    def start(self, cwd: Path, session: str = SESSION, nonce: str | None = None) -> tuple[str, str]:
-        """(envelope, its nonce) of a start of the template `fake` in `cwd`."""
-        obj = {**self._common(session, nonce), "kind": "acp-start", "template": "fake",
-               "use": "prompt", "cwd": str(cwd)}
-        return self.envelope(obj), obj["nonce"]
+    def start(self, cwd: Path, session: str = SESSION, nonce: str | None = None,
+              template: str = "fake") -> tuple[str, str]:
+        """(envelope, its nonce) of a start of `template` in `cwd`."""
+        return self.key.start(MACHINE, session, template, str(cwd), nonce)
 
     def prompt(self, params: dict[str, Any], start: str, seq: int, session: str = SESSION,
                nonce: str | None = None) -> dict[str, Any]:
         """`params` with the signed acp-prompt in `_meta`."""
-        obj = {**self._common(session, nonce), "kind": "acp-prompt", "start": start, "seq": seq,
-               "acp_session": params["sessionId"], "digest": prompt_digest(params)}
-        return {**params, "_meta": {"choirbus/signed": self.envelope(obj)}}
+        return self.key.prompt(params, MACHINE, session, start, seq, nonce)
 
 
 def state_dir(tmp: Path) -> Path:
@@ -314,10 +297,11 @@ async def make_host(nats_server: NatsServer, tmp_path: Path, signer: Signer,
     """Hosts in this process, each on its own connection; closed (agents ended) at the end."""
     made: list[tuple[Host, Any]] = []
 
-    async def make(opts: Options | None = None) -> Host:
+    async def make(opts: Options | None = None, roots: dict[str, str] | None = None, **kw: Any) -> Host:
+        """`roots` (default: `fake` in `work`) and `kw` (`commands`, `log_dir`) go to the Host."""
         nc = await connect(nats_server.url)
-        host = Host(nc, MACHINE, NonceStore(state_dir(tmp_path)), {"fake": str(work)},
-                    load_signers(tmp_path / "signers"), opts)
+        host = Host(nc, MACHINE, NonceStore(state_dir(tmp_path)), roots or {"fake": str(work)},
+                    load_signers(tmp_path / "signers"), opts, **kw)
         await host.start()
         made.append((host, nc))
         return host
@@ -361,15 +345,18 @@ class HostProcess:
     """`python -m acpx.host`, killed with SIGKILL. It stays in the test's process group, so an
     outer timeout that ends the group ends it too; its agents end at end of file on stdin."""
 
-    def __init__(self, url: str, tmp: Path, work: Path, state: Path | None = None) -> None:
-        """`state`: the used nonces' directory as it is; by default one with an empty store."""
+    def __init__(self, url: str, tmp: Path, work: Path, state: Path | None = None,
+                 extra: list[str] | None = None) -> None:
+        """`state`: the used nonces' directory as it is; by default one with an empty store.
+        `extra`: more switches (the `claude` template's)."""
         self.url, self.tmp, self.work, self.state = url, tmp, work, state
+        self.extra = extra or []
         self.proc: subprocess.Popen[bytes] | None = None
 
     async def start(self) -> int:
         argv = [sys.executable, "-m", "acpx.host", "--nats", self.url, "--machine", MACHINE,
                 "--state-dir", str(self.state or state_dir(self.tmp)), "--signer-file", str(self.tmp / "signers"),
-                "--fake-root", str(self.work)]
+                "--fake-root", str(self.work), *self.extra]
         with (self.tmp / "host.log").open("ab") as err:
             self.proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=err,
                                          env={**os.environ, "PYTHONPATH": str(ACPX_HOME)})
@@ -391,8 +378,8 @@ class HostProcess:
 def host_process(nats_server: NatsServer, tmp_path: Path, signer: Signer, work: Path) -> Any:
     procs: list[HostProcess] = []
 
-    def make(state: Path | None = None) -> HostProcess:
-        procs.append(HostProcess(nats_server.url, tmp_path, work, state))
+    def make(state: Path | None = None, extra: list[str] | None = None) -> HostProcess:
+        procs.append(HostProcess(nats_server.url, tmp_path, work, state, extra))
         return procs[-1]
 
     try:

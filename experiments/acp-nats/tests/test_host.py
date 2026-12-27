@@ -285,11 +285,15 @@ def test_the_boot_fence_lasts_660_s_and_only_the_clock_ends_it(tmp_path: Path) -
     assert e.value.rule == "boot-fence"
     fenced.spend("bm9uY2Utbm9uY2UtMDI", iat=boot, exp=boot + 900, now=boot + 660)   # the fence is over
     # no switch of the host lifts it: its options are these, and nothing reads the environment
+    # but `agent_env`, which hands an agent only AGENT_ENV_PASS (test_agent_env.py)
     options = {o for action in parser()._actions for o in action.option_strings}
-    assert options == {"-h", "--help", "--nats", "--machine", "--state-dir", "--signer-file", "--fake-root"}
+    assert options == {"-h", "--help", "--nats", "--machine", "--state-dir", "--signer-file", "--fake-root",
+                       "--claude-cmd", "--claude-arg", "--claude-root", "--claude-exe", "--claude-config-dir"}
     home = Path(acpx.__file__).parent
     for path in home.glob("*.py"):
-        assert not re.search(r"os\.environ|getenv", path.read_text()), path.name
+        found = re.findall(r".*(?:os\.environ|getenv).*", path.read_text())
+        allowed = ["def agent_env(argv0: str, source: Mapping[str, str] = os.environ) -> dict[str, str]:"]
+        assert found == (allowed if path.name == "host.py" else []), path.name
     # and the host opens its store without a `boot` of its own
     assert re.findall(r"NonceStore\(([^)]*)\)", (home / "host.py").read_text()) == ["args.state_dir"]
     # nor writes the tests' unfenced store

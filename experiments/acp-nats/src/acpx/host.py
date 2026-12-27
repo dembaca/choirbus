@@ -36,9 +36,12 @@ Two writers per session, and nothing else writes:
 The `.in` callback awaits neither buffer space nor `drain()` and never raises: a session whose
 client does not acknowledge, or whose agent does not read, holds up no other session.
 
-The agent runs from a fixed template in its own process group, which the host ends on stop,
-on its own exit and on error, by the group id recorded at spawn even when the group's leader has
-exited already; the agent itself ends at end of file on stdin, so also when the host is killed.
+The agent runs from a fixed template (`TEMPLATES`: `fake`; `claude` only with `--claude-cmd`, see
+`claude_template`) in its own process group, with an environment of `AGENT_ENV_PASS` and a PATH the
+host builds (`agent_env`), never the host's own environment; its stderr goes to a log file of at most
+`AGENT_LOG_MAX` bytes per session (`<log dir>/<session>.stderr.log`), never into the frames. The
+host ends that group on stop, on its own exit and on error, by the group id recorded at spawn even
+when the group's leader has exited already; the agent itself ends at end of file on stdin, so also when the host is killed.
 The group is ended once (`Host._end_group`): when the agent exits by itself, at once (SIGTERM, a
 grace, SIGKILL); at the end of its output the session is closed (`ended`, its tasks cancelled).
 Then `Session.pgid` is None, and no later stop, close or start signals that id, which the system
@@ -67,15 +70,24 @@ from choirbus.signedobj import SignedObjectError, unb64u
 from . import signed
 from .frames import (CLIENT_TO_HOST_MAX, EPOCH, HOST_TO_CLIENT_MAX, INCOMPLETE_SEC, MIB, PART_MAX,
                      Dedupe, Frame, FrameError, Outgoing, Reassembler)
-from .methods import Gate, error_reply, id_key
+from .methods import Gate, error_reply, id_key, log_line
 from .nonces import NonceStore
 from .resume import BUFFER_MAX, GAP, STALL_SEC, OutBuffer, gap_header
 
 log = logging.getLogger("acpx.host")
 
+#: the templates every host has; `claude` is added per host, only from its switches (`claude_template`)
 TEMPLATES: dict[str, list[str]] = {
     "fake": [sys.executable, "-I", str(Path(__file__).with_name("fake_agent.py"))],
 }
+#: The only variables an agent gets from the host's environment, each only when the host has it.
+#: Never the whole environment: no ANTHROPIC_*, CLAUDE_*, no token, key, proxy or cloud credential,
+#: no PYTHON*/NODE_* and no PATH. How a real agent logs in is the owner's question, still open.
+AGENT_ENV_PASS = ("HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "TMPDIR", "SHELL")
+#: The agent's PATH, after the directory of its own executable: fixed here, never inherited.
+AGENT_PATH = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
+#: How much of an agent's stderr the host keeps per session; the rest is read and dropped.
+AGENT_LOG_MAX = 1 * 1024 * 1024
 MACHINE_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 #: how much of the agent's output the pipe reader takes ahead (it pauses at twice this)
 READ_AHEAD = 64 * 1024
@@ -96,6 +108,27 @@ class Options:
     incomplete_sec: float = INCOMPLETE_SEC
     clock: Callable[[], float] = time.monotonic
     wall: Callable[[], float] = time.time
+
+
+class OnceLog:
+    """A session's refusal lines: each refused agent notification once per (method, rule), so an
+    adapter that sends `_auth/status_update`, `auth/status_update` or `quota/status_update` again
+    and again is logged once; a refused request, which gets an answer, every time. The gate's log."""
+
+    def __init__(self, write: Callable[[dict[str, Any]], None] = log_line) -> None:
+        self.write = write
+        self.seen: set[tuple[str, str]] = set()
+
+    def first(self, method: Any, rule: str) -> bool:
+        key = (str(method)[:64], rule)
+        if key in self.seen:
+            return False
+        self.seen.add(key)
+        return True
+
+    def __call__(self, record: dict[str, Any]) -> None:
+        if record.get("dir") != "agent" or record.get("id") or self.first(record.get("method"), record.get("rule", "")):
+            self.write(record)
 
 
 @dataclass
@@ -123,6 +156,10 @@ class Session:
     agent_bytes: int = 0
     #: the one ending of the process group (`Host._end_group`), which every later caller awaits
     ending: asyncio.Future[None] | None = None
+    #: the gate's refusal log, once per refused agent notification method
+    once: OnceLog = field(default_factory=OnceLog)
+    #: the copy of the agent's stderr into its log file, when the host keeps one
+    log_task: asyncio.Task[None] | None = None
 
 
 # -- strict JSON ------------------------------------------------------------------------------
@@ -308,16 +345,106 @@ async def end_process(proc: asyncio.subprocess.Process, grace: float = 2.0,
     log.warning("process group %d: still there after SIGKILL", group)
 
 
+# -- templates --------------------------------------------------------------------------------
+
+class TemplateError(ValueError):
+    """A template switch the host refuses before it starts."""
+
+
+def agent_env(argv0: str, source: Mapping[str, str] = os.environ) -> dict[str, str]:
+    """An agent's whole environment: the names of `AGENT_ENV_PASS` that `source` has, and PATH, the
+    directory of the agent's executable `argv0` first, then `AGENT_PATH`. Nothing else of `source`."""
+    env = {name: source[name] for name in AGENT_ENV_PASS if name in source}
+    own = [os.path.dirname(argv0)] if os.path.isabs(argv0) else []
+    env["PATH"] = ":".join(dict.fromkeys([*own, *AGENT_PATH]))
+    return env
+
+
+def check_root(path: str, switch: str) -> str:
+    """A template's root (`--fake-root`, `--claude-root`): an absolute, normalized path of an
+    existing directory that is no link, and neither / nor the home directory nor one above it, since
+    the agent may work anywhere under it. Not asked: that it is empty, since a restarted host finds in
+    it what its agent wrote before (and `session/load` needs that)."""
+    if not os.path.isabs(path) or os.path.normpath(path) != path:
+        raise TemplateError(f"{switch}: an absolute, normalized path is needed")
+    if os.path.islink(path) or not os.path.isdir(path):
+        raise TemplateError(f"{switch}: no directory there (a link does not count)")
+    real, home = os.path.realpath(path), os.path.realpath(Path.home())
+    if real == "/" or real == home or home.startswith(real + "/"):
+        raise TemplateError(f"{switch}: / or the home directory or a directory above it")
+    return path
+
+
+@dataclass(frozen=True)
+class Template:
+    """A host's own template: its fixed command and the variables the host sets for it beside
+    `agent_env` (fixed values or the host's switches, never the host's environment)."""
+    argv: tuple[str, ...]
+    env: Mapping[str, str] = field(default_factory=dict)
+
+
+def _abs_existing(path: str, switch: str, want: Callable[[str], bool], what: str) -> str:
+    if not os.path.isabs(path):
+        raise TemplateError(f"{switch}: an absolute path is needed")
+    if not want(path):
+        raise TemplateError(f"{switch}: no {what} there")
+    return path
+
+
+def _executable(path: str) -> bool:
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def claude_template(args: argparse.Namespace) -> Template:
+    """The `claude` template (an ACP adapter, `@agentclientprotocol/claude-agent-acp` in sight, a Node
+    script: `--claude-cmd /abs/node --claude-arg /abs/dist/index.js`). Its command: `--claude-cmd`,
+    the absolute path of an existing executable file, then each `--claude-arg`; its env beside
+    `agent_env`: `CLAUDE_AGENT_ACP_PROTOCOL=v1`, `CLAUDE_CODE_EXECUTABLE` only with `--claude-exe` (an
+    absolute path of an executable file), `CLAUDE_CONFIG_DIR` only with `--claude-config-dir` (an
+    absolute path of a directory). The client never names any part of it."""
+    cmd = _abs_existing(args.claude_cmd, "--claude-cmd", _executable, "executable file")
+    env = {"CLAUDE_AGENT_ACP_PROTOCOL": "v1"}
+    if args.claude_exe is not None:
+        env["CLAUDE_CODE_EXECUTABLE"] = _abs_existing(args.claude_exe, "--claude-exe", _executable,
+                                                      "executable file")
+    if args.claude_config_dir is not None:
+        env["CLAUDE_CONFIG_DIR"] = _abs_existing(args.claude_config_dir, "--claude-config-dir",
+                                                 os.path.isdir, "directory")
+    return Template((cmd, *(args.claude_arg or [])), env)
+
+
+_CLAUDE_ONLY = ("claude_root", "claude_arg", "claude_exe", "claude_config_dir")
+
+
+def templates_from(args: argparse.Namespace) -> tuple[dict[str, Template], dict[str, str]]:
+    """(the host's own templates beside `TEMPLATES`, each template's root) from its switches; a
+    TemplateError for any switch it refuses. Without `--claude-cmd` there is no template `claude`."""
+    roots = {"fake": check_root(args.fake_root, "--fake-root")}
+    if args.claude_cmd is None:
+        if any(getattr(args, name) for name in _CLAUDE_ONLY):
+            raise TemplateError("--claude-root, --claude-arg, --claude-exe, --claude-config-dir need --claude-cmd")
+        return {}, roots
+    if args.claude_root is None:
+        raise TemplateError("--claude-cmd needs --claude-root")
+    roots["claude"] = check_root(args.claude_root, "--claude-root")
+    return {"claude": claude_template(args)}, roots
+
+
 class Host:
     """`roots`: template -> the directory a start's cwd must lie in; `signers`: the pins of
-    `--signer-file` (`signed.load_signers`)."""
+    `--signer-file` (`signed.load_signers`); `commands`: this host's templates beside `TEMPLATES`
+    (`templates_from`); `log_dir`: where each agent's stderr goes (`AGENT_LOG_MAX`), else nowhere.
+    A root without a template is dropped, so a start of it is refused (`template`)."""
 
     def __init__(self, nc: Any, machine: str, nonces: NonceStore, roots: Mapping[str, str],
-                 signers: Mapping[str, tuple[bytes, ...]], opts: Options | None = None) -> None:
+                 signers: Mapping[str, tuple[bytes, ...]], opts: Options | None = None,
+                 commands: Mapping[str, Template] | None = None, log_dir: Path | None = None) -> None:
         if not MACHINE_RE.fullmatch(machine):
             raise ValueError("machine name")
         self.nc, self.machine, self.nonces = nc, machine, nonces
-        self.roots = {t: r for t, r in roots.items() if t in TEMPLATES}
+        self.commands = dict(commands or {})
+        self.roots = {t: r for t, r in roots.items() if t in TEMPLATES or t in self.commands}
+        self.log_dir = log_dir
         self.signers = signers
         self.opts = opts or Options()
         self.epoch = time.time_ns()
@@ -378,22 +505,51 @@ class Host:
         if not reply.get("ok"):
             log.info("start refused: %s", reply.get("rule"))
             return reply
+        argv, env = self.command(str(ctx.template))
         try:
             proc = await asyncio.create_subprocess_exec(
-                *TEMPLATES[str(ctx.template)], stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-                cwd=ctx.cwd, start_new_session=True, limit=READ_AHEAD)
+                *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE if self.log_dir else asyncio.subprocess.DEVNULL,
+                cwd=ctx.cwd, env=env, start_new_session=True, limit=READ_AHEAD)
         except OSError:
             log.warning("start: the agent did not start")
             return {"ok": False, "error": "refused", "rule": "spawn-failed"}
         o = self.opts
-        s = Session(name, ctx, Gate(ctx), proc, proc.pid, Outgoing(self.epoch),
+        once = OnceLog()
+        s = Session(name, ctx, Gate(ctx, log=once), proc, proc.pid, Outgoing(self.epoch),
                     OutBuffer(o.buffer_limit, o.stall_after, o.clock),
-                    Reassembler(CLIENT_TO_HOST_MAX, 1, o.incomplete_sec, o.clock))
+                    Reassembler(CLIENT_TO_HOST_MAX, 1, o.incomplete_sec, o.clock), once=once)
         self.sessions[name] = s
         s.tasks = [asyncio.create_task(c) for c in (self._read_agent(s), self._await_exit(s), self._watch(s),
                                                     self._write_out(s), self._write_agent(s))]
+        if self.log_dir:
+            s.log_task = asyncio.create_task(self._log_stderr(s, self.log_dir / f"{name}.stderr.log"))
+            s.tasks.append(s.log_task)
         return {**reply, "session": name, "epoch": self.epoch, "pid": proc.pid}
+
+    def command(self, template: str) -> tuple[list[str], dict[str, str]]:
+        """(argv, the whole environment) of `template`: fixed by the host's switches or `TEMPLATES`,
+        the environment `agent_env` and the template's own variables, nothing else."""
+        own = self.commands.get(template)
+        argv = list(own.argv) if own else list(TEMPLATES[template])
+        return argv, {**agent_env(argv[0]), **(own.env if own else {})}
+
+    async def _log_stderr(self, s: Session, path: Path) -> None:
+        """The agent's stderr into `path` (0600, new per start), at most `AGENT_LOG_MAX` bytes and a
+        line that says it was cut; the rest is read and dropped, so the agent never blocks on it."""
+        assert s.proc.stderr is not None
+        kept = 0
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as out:
+            while chunk := await s.proc.stderr.read(PART_MAX):
+                if kept >= AGENT_LOG_MAX:
+                    continue
+                part = chunk[:AGENT_LOG_MAX - kept]
+                out.write(part)
+                kept += len(part)
+                if kept >= AGENT_LOG_MAX:
+                    out.write(f"\n[acpx: cut at {AGENT_LOG_MAX} bytes]\n".encode())
+                out.flush()
 
     async def stop_session(self, name: str) -> None:
         s = self.sessions.pop(name)
@@ -437,6 +593,8 @@ class Host:
             log.warning("session %s: agent output refused: %s; ending it", s.name, e.rule)
         s.state = "ended"
         await self._end_group(s)
+        if s.log_task is not None:          # the agent's last words reach its log
+            await asyncio.wait({s.log_task}, timeout=1.0)
         for task in s.tasks:
             if task is not asyncio.current_task():
                 task.cancel()
@@ -449,7 +607,8 @@ class Host:
             return
         verdict = s.gate.allowed("agent", msg)
         if not verdict.ok:
-            log.info("session %s: agent message refused: %s", s.name, verdict.rule)
+            if verdict.reply or s.once.first(msg.get("method") if isinstance(msg, dict) else "", verdict.rule):
+                log.info("session %s: agent message refused: %s", s.name, verdict.rule)
             if verdict.reply:
                 self._to_agent(s, verdict.reply)
             return
@@ -619,9 +778,13 @@ async def _serve(args: argparse.Namespace) -> None:
     import nats  # from mcp's environment, as choirbus is
 
     signers = signed.load_signers(args.signer_file)   # refused before anything starts
+    commands, roots = templates_from(args)            # so is a template switch
+    nonces = NonceStore(args.state_dir)               # it makes --state-dir as it wants it
+    logs = Path(args.state_dir) / "agent-logs"
+    logs.mkdir(mode=0o700, exist_ok=True)
     nc = await nats.connect(args.nats, name="acpx-host", max_reconnect_attempts=-1,
                             reconnect_time_wait=0.2)
-    host = Host(nc, args.machine, NonceStore(args.state_dir), {"fake": args.fake_root}, signers)
+    host = Host(nc, args.machine, nonces, roots, signers, commands=commands, log_dir=logs)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -644,11 +807,23 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--state-dir", required=True, help="the used nonces' directory")
     p.add_argument("--signer-file", required=True)
     p.add_argument("--fake-root", required=True, help="where a start of `fake` may set its cwd")
+    claude = p.add_argument_group("the template `claude`, which exists only with --claude-cmd")
+    claude.add_argument("--claude-cmd", help="absolute path of the ACP adapter's executable (e.g. node)")
+    claude.add_argument("--claude-arg", action="append", default=[],
+                        help="an argument after --claude-cmd, repeatable; --claude-arg=-x for one with a dash")
+    claude.add_argument("--claude-root", help="an existing directory, the only one a start of `claude` may set its cwd in")
+    claude.add_argument("--claude-exe", help="absolute path of Claude Code, as CLAUDE_CODE_EXECUTABLE")
+    claude.add_argument("--claude-config-dir", help="an absolute directory, as CLAUDE_CONFIG_DIR (default: none set)")
     return p
 
 
 def main() -> None:
-    args = parser().parse_args()
+    p = parser()
+    args = p.parse_args()
+    try:
+        templates_from(args)                          # refused before anything connects
+    except TemplateError as exc:
+        p.error(str(exc))
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
     asyncio.run(_serve(args))
 
