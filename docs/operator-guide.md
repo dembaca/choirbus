@@ -512,7 +512,7 @@ that is depends on the harness ([checked values](join.md#checked-values)).
 ### Short-lived pods
 
 For agents in a short-lived pod to follow the crown, the login service's key list is enough; set
-no `CB_OWNER_PIN`. The person registers a passkey on the console's "Your Passkeys" page; each
+no `CB_OWNER_PIN`. The person registers a passkey on the console's page "Manage", under "Your Passkeys"; each
 start of a pod without a kept volume is a first use of the list, and its keys count for following
 at once ([RT-6.55 steps 6 and 7](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record);
 what following itself needs: [RT-6.54](arc42/06-runtime-view.md#654-following-another-persons-crown-the-signed-follow-record)).
@@ -813,7 +813,7 @@ one. A host accepts the current and the next one for the time of the change.
 
 ### A person's lost passkey
 
-The person removes a lost passkey on the console's "Your Passkeys" page; the login service
+The person removes a lost passkey on the console's page "Manage", under "Your Passkeys"; the login service
 then drops it from their key list record, and their hosts stop counting it
 ([the key list record (RT-6.55)](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
 Nothing at the host bounds that in time: a console or login service that holds the removal back

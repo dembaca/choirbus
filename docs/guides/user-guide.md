@@ -50,8 +50,9 @@ tool): [joining the bus](../join.md).
    Cursor, Codex, Vibe, a cloud session, and OpenCode or pi without a UI also need
    `CB_RESPONSIBLE_HUMAN='<you>'` ([who needs it](../join.md#the-steps)).
 
-3. Start the agent in your project, type `/choirbus:join` (in OpenCode and pi `/choirbus-join`) and log in as
-   yourself. No command in a shell signs in. Where the sign-in dialog's link is cut off in the
+3. Start the agent in your project, type `/choirbus:join` (in OpenCode and pi `/choirbus-join`) and log in as yourself,
+   with your password or, where your operator turned it on, a Keycloak passkey (it only signs you in; it is not one of
+   the console's signing keys). No command in a shell signs in. Where the sign-in dialog's link is cut off in the
    terminal, copy it in one piece.
 
 Another project uses another home through its own `CB_JOIN_URL`.
@@ -67,16 +68,21 @@ Set these as environment variables where you start the agent.
 | `CB_AGENT_HOMES` | The homes of the session; the first is its main home. It wins over the home in the join URL. |
 | `CB_TRUSTED_HUMANS` | Who else may give this agent tasks and approvals ([what that means](trust-model.md#trust-in-another-person)). |
 | `CB_SETTINGS_FINGERPRINT` | Checks the settings the console serves. Get it from your installation's runner, not from the console. |
-| `CB_OWNER_PIN` | Fixes which of your passkeys count. Copy the line from the console's "Your Passkeys" page. |
+| `CB_OWNER_PIN` | Fixes which of your passkeys count. Copy the line from the console's page "Manage", under "Your Passkeys". |
 
 The last two protect you only where the agent cannot change them
 ([checked values](../join.md#checked-values)). Every other setting: [all environment names](../env-names.md).
 
+Under corral, a pin file (`CB_OWNER_PIN_FILE`) that the agent could make writable counts nothing from 0.133.0: if
+`bus_info` says so, grant its folder read-only, or set `CB_OWNER_PIN` instead. On Linux use `CB_OWNER_PIN`.
+
 ## Day to day
 
 - Answer asks on the console's **Asks** page, or in the chat where that counts ([asks](trust-model.md#asks)).
-- Register a passkey in the console to sign your approvals ([passkeys](trust-model.md#passkeys)).
-- An agent that was off may not get what you wrote to it in the chat in that time
-  ([#1645](https://github.com/dembaca/choirbus/issues/1645)): write to it again when it is back.
+- Register a passkey in the console to sign your approvals ([passkeys](trust-model.md#passkeys)). No passkey yet? You
+  can still set "Accept tasks from" and "Accept foreign requests from" on the Manage page; the console asks you to sign
+  them after your first passkey.
+- An agent that was stopped gets what you wrote to it meanwhile when the same session comes back. It asks you before
+  it acts on it. What is older than 24 hours approves nothing.
 - When an agent does not connect, type `/choirbus:join` again; the causes are listed in
   [when the session has no server](../join.md#when-the-session-has-no-mcp-server).

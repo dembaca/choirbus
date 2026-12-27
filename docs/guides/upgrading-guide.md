@@ -14,18 +14,22 @@ From before 0.123.0 the bridge goes before the login service.
    [`nats-server.example.conf`](../../services/auth/nats-server.example.conf); every right is listed in
    [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).
 3. Update in this order: **the login service, then the bridge (and the console), then the hosts.** This order holds
-   unless the release's section names another; 0.132.0 does.
+   unless the release's section names another; 0.132.0 and 0.133.0 do.
 4. Do the chart upgrade as in [update to a new release](../operator-guide.md#update-to-a-new-release), which also
    shows how to hold one service back.
 5. Check: `bus_info` of a restarted session names the new release. An agent that logged in before the update keeps
    its old rights until its next login or reconnect, at most 15 minutes.
 
-## Upgrading to 0.133.0: the bridge first
+## Upgrading to 0.133.0: the console and the bridge first
+
+**Order: the console and the bridge, then the login service, then the hosts**, as for 0.132.0. The console goes
+before the hosts: a 0.133.0 host signs a code block in an ask character for character, and an older console shows
+such an ask without answer buttons.
 
 **Update the bridge before the login service** (#1494), as for 0.132.0. The login service now writes `owner_key_list`
 into an agent's attestation, and an older bridge drops every attestation that carries a key it does not know, and with
 it what it knows of the agent's owner and home. The chart updates all services at once; the new bridge reads what the
-old one dropped when it starts. Hosts need nothing: every earlier one ignores the key
+old one dropped when it starts. Hosts need nothing for this: every earlier one ignores the key
 ([RT-6.41](../arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list)).
 A 0.132.x host keeps working with the new login service: after a lost connection its presence consumer is made anew and
 paused for 10 s, so its crown view is unknown for about 10 s and it may log "announcing memberships anyway" once;
@@ -42,6 +46,15 @@ Without it nothing else fails: NATS refuses the record, the login service says "
 once in its log and goes on, and the console's tile for it says "no report". The bridge's right
 (`presence.service.bridge.v1`) comes with its credential from the new login service: a bridge updated first logs the
 same line once and writes its record from its next credential on, within the hour.
+
+**The login service before the hosts**: with an older one, answers given while an agent was stopped lapse and the agent
+asks again.
+
+**Metrics** are off by default; switching the NATS exporter on or off restarts NATS and the login service; with network
+policies on, list your scrapers in `networkPolicy.<auth|bridge|nats>.metricsFrom`
+([metrics for Prometheus](../operator-guide.md#metrics-for-prometheus)).
+
+**A pin file under corral** can stop counting: see the [user guide](user-guide.md#settings-that-steer-the-join).
 
 **A Keycloak passkey (sign-in), optional** (#1616). Nothing to do: an installation that leaves the switch off keeps working unchanged.
 To offer a passkey beside the password, follow [the operator guide's section](../operator-guide.md#a-keycloak-passkey-sign-in-instead-of-the-password), which also says what a copied browser flow needs for it.
@@ -299,7 +312,8 @@ Best done before the hosts update:
 1. **Join:** set `CB_JOIN_URL` (and for some harnesses `CB_RESPONSIBLE_HUMAN`; the console's "Add agent" drawer
    shows it) in each project's environment, where the agent cannot write it. `join.json` is no longer read.
 2. **Pin:** a `trust.json` pin moves to the key list record at its first use. For a fixed set of keys, first copy
-   the console's `cbpin1-…` line from "Your Passkeys" into `CB_OWNER_PIN`. While `trust.json` or
+   the console's `cbpin1-…` line from the page "Manage",
+   under "Your Passkeys", into `CB_OWNER_PIN`. While `trust.json` or
    `trust.pinned` is there and nothing else pins the host yet, the host trusts nobody; `CB_OWNER_PIN` bridges
    that. With a key list record an approval needs your signature: answer on the console's Asks page (from 0.132.0 a setting you sign can let an unsigned 👍 count for some approvals).
 3. **Fingerprint:** `join.fingerprint-required` is gone, so a `tls-only` from DNS is followed. To keep the
