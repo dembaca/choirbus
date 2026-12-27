@@ -368,22 +368,44 @@ def _others(items: list[Item], keep: list[Item]) -> list[Item]:
     return [i for i in items if i.seq not in seqs]
 
 
-def _doubtful(c: _Channel, i: Item, processed: int) -> bool:
+# Which keycaps that are not sure (lapse, go on) whatever the agent has, by the ask; another goes on where it replaces
+# an answer the agent has (`_held_before`).
+THUMBS = (frozenset({1, 3, 4}), frozenset({2}))   # go / no-go, no answers, or not known: as the thumb of its place
+APPROVAL = (frozenset({1}), frozenset[int]())     # an approval with three or four answers: the first is the go
+QUESTION = (frozenset[int](), frozenset[int]())   # a question with three or four
+RELEASE = (frozenset({1, 2, 4}), frozenset({3}))  # the server's for a held request: here, once, no (RT-6.63)
+
+
+@dataclass(frozen=True)
+class Heard:
+    """What the asks file says of an item's ask (`Backlog.heard`): the reaction of the last answer of the item's person
+    the agent has ("" none), and the rule of its keycaps."""
+
+    emoji: str = ""
+    rule: tuple[frozenset[int], frozenset[int]] = THUMBS
+
+
+def _doubtful(c: _Channel, i: Item, processed: int, heard: Heard) -> bool:
     """An answer of a backlog that is not whole which is not sure to be its person's last word: the connection was
     lost since it came, or its consumer has more to deliver. Never a no nor a withdrawal, nor a choice where the
-    agent still holds an earlier answer of that person (`_held_before`), which it replaces."""
+    agent still holds an earlier answer of that person (`_held_before`), which it replaces, and as the
+    ask's rule for its keycaps says (`Heard.rule`)."""
     if not i.answer or _ends(i):
         return False
     if c.whole and i.seq not in c.broke:
         return False
-    return a2a.choice_of(i.emoji) is None or not _held_before(c, i, processed)
+    choice = a2a.choice_of(i.emoji)
+    lapses, goes = heard.rule
+    if choice is None or choice in lapses:
+        return True
+    return choice not in goes and not _held_before(c, i, processed, heard.emoji)
 
 
-def _held_before(c: _Channel, i: Item, processed: int) -> bool:
-    """Whether the agent still holds an answer of that person on that ask as `i` comes: one handed on, with no no
-    and no withdrawal of it since. One before it does not count again (RT-6.11 step 3)."""
+def _held_before(c: _Channel, i: Item, processed: int, heard: str) -> bool:
+    """Whether the agent still holds an answer of that person on that ask as `i` comes: one handed on (`heard`, which
+    may lie before the start), with no no and no withdrawal of it since. One before it does not count again (RT-6.11 step 3)."""
     same = [g for g in c.items if g.answer and (g.anchor, g.target) == (i.anchor, i.target) and g.seq < i.seq]
-    held: Item | None = None
+    held = Item(0, i.anchor, REACTION, i.target, heard) if heard else None
     for g in sorted(same, key=lambda g: g.seq):
         if _reaches(g, processed):
             held = _held_after(held, g)
@@ -536,6 +558,7 @@ class Backlog:
         self._chans = {ch: _Channel(start, asks.get(ch, frozenset()), skip=set(self.prior.done.get(ch, ())),
                                     handled=self.prior.seq.get(ch, 0))
                        for ch, start in starts(asks, self.prior, self.now).items()}
+        self.heard: Callable[[str, Item], Heard] = lambda _ch, _i: Heard()  # an answer's, by the asks file (step 4)
         self.cuts_id = ""  # the id of the login the record must name; "" once no hello asks any more
         self.cut: tuple[str, frozenset[str]] | None = None  # the record's `cut` as read last
         self.settled = asyncio.Event()
@@ -690,7 +713,7 @@ class Backlog:
         c = self._chans[ch]
         self._relive(ch, c)
         processed, today = self._processed(ch)
-        keep = survivors(c.items, c.asks, processed, today) if whole else self._lapsed(c, processed, today)
+        keep = survivors(c.items, c.asks, processed, today) if whole else self._lapsed(ch, processed, today)
         if whole:
             c.off.update({i.seq: how for i in keep if (how := _how_off(i, c.asks, today))})
         self._note(ch, whole)
@@ -712,18 +735,19 @@ class Backlog:
         """What came for a judged channel while its verdict was handed on: live goes on, the rest as a lapse."""
         c = self._chans[ch]
         self._relive(ch, c)
-        keep = self._lapsed(c, *self._processed(ch))
+        keep = self._lapsed(ch, *self._processed(ch))
         dropped = _others(c.items, keep)
         c.items = []
         return keep, dropped
 
-    def _lapsed(self, c: _Channel, processed: int, today: int) -> list[Item]:
+    def _lapsed(self, ch: str, processed: int, today: int) -> list[Item]:
         """`lapsed`, and in stream order with it the posts on no open ask from while no process ran (`_while_off`):
         marked CUT, of which the port keeps a mention alone (#1645); nothing on an open ask, as before. A live
         answer that is not sure lapses too (`_doubtful`), and a reply of which that holds goes on as
         read back (`replayed`)."""
+        c = self._chans[ch]
         keep = [replace(i, live=False) if i.kind == POST and i.target and i.seq in c.broke else i
-                for i in lapsed(c.items, today) if not _doubtful(c, i, processed)]
+                for i in lapsed(c.items, today) if not _doubtful(c, i, processed, self.heard(ch, i) if i.answer else Heard())]
         cut = [i for i in _others(c.items, keep) if _while_off(i, processed) and i.target not in c.asks]
         c.off.update({i.seq: CUT for i in cut})
         return sorted([*keep, *cut], key=lambda i: i.seq)
