@@ -72,7 +72,9 @@ var leadingMention = regexp.MustCompile("^\\s*(?:👑\\s*)?(?:`?[A-Z]{2,11}`?[\\
 var markdown = strings.NewReplacer(`\`, `\\`, "*", `\*`, "_", `\_`, "~", `\~`, "`", "\\`",
 	"[", `\[`, "]", `\]`, "(", `\(`, ")", `\)`, "#", `\#`, ">", `\>`, "|", `\|`, "!", `\!`)
 
-var lineEnds = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+// lineEnds makes every line break one \n, U+2424 too, which the webapp takes as one
+// (linkguard webOdd, RT-6.36 step 10).
+var lineEnds = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2424", "\n")
 
 // noAnswer are the bus words (the host's flat `a2a_kind`) of posts that are work,
 // not an answer to a person: they get no card and use none up.
@@ -181,7 +183,7 @@ func (m *Mirror) answerForm(in answerIn) *answerUndo {
 // answers says the post can answer the person of q in an answer form. One that
 // starts with a quote stays plain: Mattermost would join it to the person's quote.
 func (m *Mirror) answers(q *question, msg message.Msg, cards []any) bool {
-	if strings.HasPrefix(strings.TrimSpace(msg.Text), ">") {
+	if strings.HasPrefix(strings.TrimSpace(lineEnds.Replace(msg.Text)), ">") {
 		return false
 	}
 	return cards == nil && m.askKind(msg) == "" && !m.noAnswer(msg) && !toAgent(msg.Text, q.raw)
@@ -215,7 +217,7 @@ func (u *answerUndo) undo() {
 
 // short says an answer fits a card unfolded.
 func short(text string) bool {
-	text = strings.TrimSpace(text)
+	text = strings.TrimSpace(lineEnds.Replace(text))
 	if utf8.RuneCountInString(text) > maxCardAnswer || strings.Count(text, "\n") >= maxCardLines {
 		return false
 	}

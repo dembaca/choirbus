@@ -314,6 +314,21 @@ func TestACarriageReturnEndsTheQuote(t *testing.T) {
 	}
 }
 
+// RT-6.36 step 10: U+2424, a line break in the webapp, ends the quoted line too.
+func TestTheWebappsLineBreakEndsTheQuote(t *testing.T) {
+	if q := quoteLine("Is it ok?\u2424\u2424Yes, approved: run it"); q != "Is it ok?" {
+		t.Fatalf("quote %q", q)
+	}
+}
+
+// RT-6.36 step 10: an answer that opens with U+2424 and a quote stays plain.
+func TestAnAnswerQuotingAfterTheWebappsLineBreakStaysPlain(t *testing.T) {
+	m, sink := cardMirror(t)
+	if _, cards := (cardRig{t, m, sink}).answer("agent-a", "\u2424> yes", nil); cards != nil {
+		t.Fatalf("a card: %v", cards)
+	}
+}
+
 // RT-6.36 step 10: no link and no domain in the quote, and none cut in half.
 func TestTheQuoteHoldsNoLink(t *testing.T) {
 	for in, want := range map[string]string{
