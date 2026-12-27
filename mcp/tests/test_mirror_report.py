@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 from test_natsbus import _reply, _unit_bus
-from test_planb_piece7 import PERSON_POST, _world
-from test_planb_piece8 import Script
+from reply_world import PERSON_POST, _world
+from files_world import Script
 
 from choirbus import a2a, channel, natsbus, natsfiles, refusals, server
 from choirbus.model import Post

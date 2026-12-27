@@ -19,6 +19,7 @@ from test_natsbus import Rig, _login_service
 from choirbus import natsbus
 from choirbus.nats_port import NatsPort, NatsPortError
 from choirbus.natsbus import MessageError, NatsSettings, decode_channel_record
+from record_rig import _record
 
 DIRECTORY_ID = "d" * 26  # what the directory binds the home to; never the fake chat's WORK id
 
@@ -64,14 +65,6 @@ def _port(rig: Rig, inner: FakeBus) -> NatsPort:
     inner.work_channel_name = "home"
     return NatsPort(NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
                     bus_options={"heartbeat_sec": 0.2})
-
-
-async def _record(rig: Rig, who: str, channels: dict[str, str]) -> None:
-    """What the login service writes with a credential: the record, as the admin user here."""
-    name = rig.names[who]
-    body = json.dumps({"v": 1, "agent": name, "channels": channels, "iat": 1, "exp": 2 ** 40}).encode()
-    await rig.admin.publish(f"presence.directory.{name}.v1", body)
-    await rig.admin.flush()
 
 
 async def test_resolve_takes_the_ids_from_the_directory_and_reads_nothing_in_mattermost(

@@ -16,8 +16,8 @@ from test_home_access import World
 from test_home_verdict import SmallBus, _directory
 from test_homestate import HOME as CLOSED
 from test_natsbus import Rig, _login_service, _unit_bus, until
-from test_planb_piece12 import GUEST_ID, IDS, LOBBY_ID, _history, rig  # noqa: F401 — the live fixture
-from test_planb_piece5b import Bridge, _post
+from bridge_rig import GUEST_ID, IDS, LOBBY_ID, _history, rig  # noqa: F401 — the live fixture
+from bridge_rig import Bridge, _post
 
 from choirbus import arrival, channel, homeaccess, identity, lease, natsbus, nats_port, server, startstage, unread, watermark
 from choirbus.nats_port import NatsPort

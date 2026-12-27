@@ -11,7 +11,7 @@ from_trusted_human and gives no answer right of their own (may_approve is false)
 from __future__ import annotations
 
 import pytest
-from test_planb_piece4 import HUMAN, VISITOR, _no_mattermost_trust, _world
+from trust_world import HUMAN, VISITOR, _no_mattermost_trust, _world
 
 from choirbus import gate, server
 from choirbus.model import Post

@@ -24,9 +24,9 @@ from fakes import WORK
 from test_nats_port import ME
 from test_natsbus import (FakeLogin, FakeMsg, Rig, _api, _consumer_specs, _presence_reply, _reply, _unit_bus, until,
                           server_has_subs)
-from test_planb_piece1 import _record
-from test_planb_piece6 import _att
-from test_planb_piece7 import Carrier, _world
+from record_rig import _record
+from ask_world import _att
+from reply_world import Carrier, _world
 
 from choirbus import (
     background,
@@ -958,7 +958,7 @@ async def test_against_a_real_server_the_prompt_goes_out_and_the_answer_comes_ba
         if cname.endswith("_presence"):  # the bridge's signal and the attestation, as manager.go adds them
             cfg = cfg | {"filter_subjects": [*cfg["filter_subjects"], "presence.bridge.home.v1"]}
         await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.{stream}.{cname}", {"stream_name": stream, "config": cfg})
-    from test_planb_piece6 import Recording
+    from ask_world import Recording
     from fakes import FakeRegistrar
     inner = Recording(FakeRegistrar())
     inner.registrar.session = inner.registrar.info

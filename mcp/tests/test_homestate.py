@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from test_natsbus import FakeMsg, _presence_reply, _unit_bus
-from test_planb_piece14 import Bus, _port  # noqa: F401 — _clean is autouse there; imported below
+from start_rig import Bus, _port  # noqa: F401 — _clean is autouse there; imported below
 
 from choirbus import lease
 from choirbus.natsbus import (
@@ -22,7 +22,7 @@ from choirbus.natsbus import (
     closed_text,
     decode_home_state,
 )
-from test_planb_piece14 import _clean  # noqa: F401
+from start_rig import _clean  # noqa: F401
 
 HOME = {"channel": "dev", "state": "halted", "by": "owner", "why": "maintenance", "at": 1765300000}
 

@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from fakes import WORK, FakeBus, NatsStub
 from test_nats_port import ME, make
-from test_planb_piece11 import _reads, _settle
+from replay_rig import _reads, _settle
 
 from choirbus import a2a, departed, gate, lease, links, natsbus, owners, server
 from choirbus.nats_port import ask_wire, for_people, person_id
@@ -231,7 +231,7 @@ async def test_a_permission_prompt_and_its_note_go_out_guarded(monkeypatch: pyte
 
 async def test_a_post_with_files_over_nats_goes_out_guarded(monkeypatch: pytest.MonkeyPatch) -> None:
     """Plan B piece 8 (RT-6.33 step 5): the bridge's copy with the files carries the text as sent."""
-    from test_planb_piece8 import FILE_ID, Script, _copied, _world8
+    from files_world import FILE_ID, Script, _copied, _world8
 
     from choirbus import natsfiles
     port, _inner, fake = _world8(monkeypatch)
@@ -244,7 +244,7 @@ async def test_a_post_with_files_over_nats_goes_out_guarded(monkeypatch: pytest.
 
 async def test_a_reply_to_a_persons_post_over_nats_goes_out_guarded(monkeypatch: pytest.MonkeyPatch) -> None:
     """Plan B piece 7 (RT-6.42 step 13): the bridge posts the reply in the person's thread."""
-    from test_planb_piece7 import PERSON_POST, _world
+    from reply_world import PERSON_POST, _world
 
     port, _inner, fake = _world(monkeypatch)
     await port.post(f"on it {EVIL}", root_id=PERSON_POST, props=a2a.props(kind="ACK"))

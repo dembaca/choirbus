@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 from fakes import BOT, WORK, FakeBus, FakeRegistrar
 from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, until, server_has_subs  # the rig fixture comes from conftest.py
-from test_planb_piece1 import _record
+from record_rig import _record
 
 from choirbus import a2a, compose, files, gate, login, natsbus, owners, server, tasks
 from choirbus import nats_port
@@ -2189,7 +2189,7 @@ async def test_unit_a_relayed_dm_on_the_dm_consumer_reaches_the_relay_strictly()
     """RT-6.47: `<bus>.relay.dm.<name>.<bot id>` on `<name>_dm`, the bot the subject's last token;
     its `name` and `owner` come from the body; another agent's lane, a repeat and a malformed body
     are dropped, and the cursor passes them."""
-    from test_planb_piece10 import _reply
+    from test_natsbus import _reply
 
     bus, _ = _unit_bus()
     got: list[natsbus.RelayEvent] = []
