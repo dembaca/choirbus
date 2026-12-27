@@ -6169,8 +6169,9 @@ class NatsPort:
             raise NatsPortError("no fresh word from the bridge says it relays permission prompts "
                                 f"in ~{self._s.home} (plan B piece 10): the prompt stays in the terminal")
         payload = self.permission_body(request_id, anchor, name, text) | (offer.keys() if offer is not None else {})
+        # its own wait, stated to the bridge, which posts nothing after it (RT-6.13 step 7)
         result = await requests.request(self._require(), "permission", payload,  # type: ignore[arg-type]
-                                        written=written)
+                                        written=written, timeout=requests.PROMPT_SEC, tell_wait=True)
         post = result.get("post") if isinstance(result, dict) else None
         if not isinstance(post, str) or not _ID.fullmatch(post):
             raise NatsPortRefusal("the bridge's answer to a permission prompt names no Mattermost post")

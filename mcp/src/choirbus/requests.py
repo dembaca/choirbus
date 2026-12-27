@@ -8,8 +8,10 @@ bridge answers on ``deliver.<agent>.req.<request id>``, which only the agent's o
 subscription right covers. No stream carries either subject, so nothing is kept: a
 lost message fails the request and the caller gets an error, never a silent success.
 
-The body is JSON, ``{"v": 1, "request": "<id>", "kind": "<kind>", "payload": ...}``,
-the answer ``{"v": 1, "request": "<id>", "kind": "<kind>", "error": "...", "code": "..."}``
+The body is JSON, ``{"v": 1, "request": "<id>", "kind": "<kind>", "payload": ...}``, with
+``"wait_ms"``, the host's wait for the answer in ms, beside them where the caller states it (a
+permission prompt, RT-6.13 step 7): the bridge posts nothing once that wait has passed and answers the
+code ``late``; an older bridge ignores the field. The answer is ``{"v": 1, "request": "<id>", "kind": "<kind>", "error": "...", "code": "..."}``
 or the same with a result the kind defines; ``code`` is the error's machine-readable
 case when the bridge has one, left out otherwise. An answer may come in parts: each
 carries ``part`` (from 1) and ``last``, and the call reads until a part says ``last``.
@@ -33,6 +35,11 @@ from .natsbus import MAX_BODY, NatsBus, NatsBusError, _nothing
 
 REQUEST_SEC = 5.0  # how long a request waits for the bridge's answer, in all
 HISTORY_SEC = 35.0  # a history read may take the bridge up to 30 s: give it headroom
+# A permission prompt's own wait (op prompt, RT-6.13 step 7): the bridge opens the person's DM, posts
+# and reads the post back, three Mattermost calls of up to 20 s each; what it posts after 5 s is still
+# a live prompt, so the host waits as long as for a history read. Its notes keep REQUEST_SEC.
+PROMPT_SEC = HISTORY_SEC
+LATE = "late"  # the bridge's code when the host's wait passed before it posted: it posted nothing
 KINDS = ("history", "file", "header", "permission", "goal", "dm")  # permission: plan B piece 10, RT-6.13;
 # goal: a home's goal record (RT-6.46); dm: a DM through the bridge for a session with no
 # Mattermost path of its own (RT-6.47)
@@ -65,6 +72,11 @@ class RequestError(NatsBusError):
         super().__init__(message)
         self.code = code
         self.refused = refused
+
+
+class Unanswered(RequestError):
+    """No part of the answer came within the wait, after the request was on the connection: the
+    bridge may have done what was asked, or may still do it."""
 
 
 def default_timeout(kind: str) -> float:
@@ -126,9 +138,9 @@ async def _next_body(answers: asyncio.Queue[Any], asked: _Asked, deadline: float
     try:
         msg = await asyncio.wait_for(answers.get(), deadline - time.monotonic())
     except asyncio.TimeoutError:
-        raise RequestError(
-            f"the bridge's {asked.kind} answer stopped after part {got}" if got else
-            f"the bridge did not answer a {asked.kind} request within {asked.timeout:.0f} s") from None
+        if got:
+            raise RequestError(f"the bridge's {asked.kind} answer stopped after part {got}") from None
+        raise Unanswered(f"the bridge did not answer a {asked.kind} request within {asked.timeout:.0f} s") from None
     data = getattr(msg, "data", b"")
     return data if isinstance(data, (bytes, bytearray)) else b""
 
@@ -163,21 +175,25 @@ def _utf8(text: str) -> bytes:
         return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace").encode("utf-8")
 
 
-def _encoded(request_id: str, kind: str, payload: Mapping[str, Any] | None) -> bytes:
+def _encoded(request_id: str, kind: str, payload: Mapping[str, Any] | None, wait_ms: int | None = None) -> bytes:
     """The request's bytes: JSON in UTF-8, characters outside ASCII as they are. As escapes they took up to
-    three times the room, and a long permission prompt passed the bridge's bound."""
-    return _utf8(json.dumps({"v": 1, "request": request_id, "kind": kind, "payload": dict(payload or {})},
-                            separators=(",", ":"), ensure_ascii=False))
+    three times the room, and a long permission prompt passed the bridge's bound. `wait_ms`: the host's
+    wait, in the envelope, never in the payload, which the bridge reads strictly."""
+    envelope: dict[str, Any] = {"v": 1, "request": request_id, "kind": kind, "payload": dict(payload or {})}
+    if wait_ms is not None:
+        envelope["wait_ms"] = wait_ms
+    return _utf8(json.dumps(envelope, separators=(",", ":"), ensure_ascii=False))
 
 
 def fits(kind: str, payload: Mapping[str, Any] | None) -> bool:
-    """Whether a request with this payload is within the bytes its kind may have."""
-    return len(_encoded("0" * _REQUEST_ID, kind, payload)) <= _body_max(kind)
+    """Whether a request with this payload is within the bytes its kind may have, with room for the wait
+    a prompt states."""
+    return len(_encoded("0" * _REQUEST_ID, kind, payload, int(PROMPT_SEC * 1000))) <= _body_max(kind)
 
 
-def _body(request_id: str, kind: str, payload: Mapping[str, Any] | None) -> bytes:
+def _body(request_id: str, kind: str, payload: Mapping[str, Any] | None, wait_ms: int | None = None) -> bytes:
     """The request as it goes out; ``ValueError`` when it is larger than its kind may be."""
-    body = _encoded(request_id, kind, payload)
+    body = _encoded(request_id, kind, payload, wait_ms)
     if len(body) > _body_max(kind):
         raise ValueError(f"the {kind} request's body is larger than its kind may be")
     return body
@@ -199,7 +215,8 @@ async def _unsubscribe(sub: Any) -> None:
 
 async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = None, *,
                   timeout: float | None = None, prefix: str | None = None,
-                  most: int | None = None, written: Callable[[], None] = _nothing) -> dict[str, Any]:
+                  most: int | None = None, written: Callable[[], None] = _nothing,
+                  tell_wait: bool = False) -> dict[str, Any]:
     """Ask the bridge for one ``kind`` and collect its answer (``default_timeout``:
     ``HISTORY_SEC`` for a history read, ``REQUEST_SEC`` for the other kinds).
 
@@ -212,10 +229,11 @@ async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = N
     bridge that answers with an ``error``. ``most`` is the bytes its parts may add up to
     when a request needs more than its kind's (``default_total``): a document's does.
     ``written`` is called once the request is on the connection: whatever fails before it,
-    the bridge does not have the request.
+    the bridge does not have the request. ``tell_wait`` puts ``timeout`` into the envelope as
+    ``wait_ms``, so the bridge posts nothing after it (RT-6.13 step 7).
 
     Raises ``RequestError`` when the bus is not connected, when nothing answers within
-    ``timeout``, when the bridge answers with an error (the scaffold answers "not
+    ``timeout`` (``Unanswered`` when no part came), when the bridge answers with an error (the scaffold answers "not
     built" for every kind), or when an answer does not hold together.
     """
     if kind not in KINDS:
@@ -226,7 +244,7 @@ async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = N
     prefix = prefix or bus._s.req  # noqa: SLF001 - the settings the bus was made with
     subject = f"{prefix}.{kind}.{bus.name}"
     answer_subject = f"deliver.{bus.name}.req.{request_id}"
-    body = _body(request_id, kind, payload)
+    body = _body(request_id, kind, payload, round(timeout * 1000) if tell_wait else None)
     nc = _connection(bus)
     answers: asyncio.Queue[Any] = asyncio.Queue()
 

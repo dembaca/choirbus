@@ -277,7 +277,8 @@ func (h *Handler) relay(ctx context.Context, agent, to, body string,
 	if err != nil {
 		return "", "", err
 	}
-	// one open at a time per bot and person, and one retry after a 403 (RT-6.47, as RT-6.13 step 7, #1740)
+	// one open at a time per bot and recipient (another agent's bot), and one retry after a 403
+	// (RT-6.47, as RT-6.13 step 7, #1740)
 	dm, err = directdm.Open(ctx, poster, u.ID)
 	if err != nil {
 		return "", "", fmt.Errorf("the direct channel: %w", err)

@@ -84,6 +84,11 @@ MAX_AGE_SEC = float(asks.APPROVAL_SEC)
 # Prompts that may still wait, a subagent's or one in doubt, stay open past a turn: the newest ones only.
 # Those answered at the terminal look open too, and the bridge takes no 17th of an agent (RT-6.13 step 5).
 MAYBE_WAITING_MAX = 4
+# A person's answer that hangs on a post the host does not know yet holds up their other messages this long at
+# most while the request for a prompt is out (the 5 s that request took at most before it waited PROMPT_SEC);
+# then it is held for that prompt and judged once the request is over (RT-6.13 step 7, #1743).
+SETTLE_SEC = 5.0
+HELD_MAX = 16  # answers held at once; past it the oldest is dropped
 # A post holds 16383 characters; Claude Code caps each field at 3,500.
 PREVIEW_CHARS = 12000
 CUT = " ⋯ cut"
@@ -647,6 +652,13 @@ def untimed_yes(rid: str) -> str:
             f"Allow it at the terminal, or deny it by sending `no {rid}` as a new message.")
 
 
+def unposted_answer(rid: str) -> str:
+    """The line under a prompt whose post the host never learned, for a yes or no reaction it could not
+    match to any prompt (RT-6.13 step 7): it may have been on this one."""
+    return (f"A reaction here does not count: the bridge's answer about `{rid}` did not reach this host. "
+            f"Allow it at the terminal, or deny it by sending `no {rid}` as a new message.")
+
+
 def unposted_yes(rid: str) -> str:
     """The line under a prompt whose post the host never learned, for a `yes <id>` as a message of its
     own (RT-6.13 step 7)."""
@@ -738,6 +750,8 @@ class Relay:
     def __init__(self) -> None:
         self.pending: dict[str, Pending] = {}
         self.lapsed: set[str] = set()  # the ids that ran out after MAX_AGE_SEC in this turn
+        # answers (sender, the answer as it came) that hang on a post a request still out may name
+        self.held: list[tuple[str, Any]] = []
 
     def _expire(self) -> None:
         now = time.time()
@@ -779,16 +793,45 @@ class Relay:
         """Claude Code asks under this id anew: an answer to the prompt before it must not reach this one."""
         self.pending.pop(request_id, None)
 
-    async def settled(self, post_id: str, sender: str, request_id: str = "") -> None:
+    async def settled(self, post_id: str, sender: str, request_id: str = "", *, within: float | None = None) -> bool:
         """Waits until a prompt of this post is known or no request is out that could name it: one for a
         prompt to `sender`, with this id when the answer names one. The people's other messages wait
         meanwhile, so not at all for a post that is known already. Without a post (a `yes <id>` as a
-        message of its own) it waits for the request of the prompt with that id alone."""
+        message of its own) it waits for the request of the prompt with that id alone. False when
+        `within` seconds ran out first: the caller holds the answer then (`hold`)."""
+        deadline = None if within is None else time.monotonic() + within
         for rid, pending in list(self.pending.items()):
             if self.for_post(post_id) is not None:
-                return
+                return True
             if request_id in ("", rid) and pending.awaited_by(sender):
-                await pending.asked.wait()
+                try:
+                    await asyncio.wait_for(pending.asked.wait(),
+                                           None if deadline is None else max(0.0, deadline - time.monotonic()))
+                except asyncio.TimeoutError:
+                    return False
+        return True
+
+    def hold(self, sender: str, answer: Any) -> bool:
+        """Keeps an answer of `sender` that `settled` gave up on, until a request for a prompt to them is
+        over (`take_held`); False, and nothing kept, when none is out any more: judge it now."""
+        if not any(p.awaited_by(sender) for p in self.pending.values()):
+            return False
+        self.held.append((sender, answer))
+        del self.held[:-HELD_MAX]
+        return True
+
+    def take_held(self, sender: str) -> list[Any]:
+        """The answers of `sender` held so far, in the order they came, now no longer held."""
+        mine = [a for s, a in self.held if s == sender]
+        self.held = [(s, a) for s, a in self.held if s != sender]
+        return mine
+
+    def unposted(self, sender: str) -> list[tuple[str, Pending]]:
+        """The open prompts to `sender` whose request is over and may have made a DM the host never
+        learned the post of: an answer on a post in that DM is matched to none of them."""
+        self._expire()
+        return [(r, p) for r, p in self.pending.items()
+                if p.to == sender and p.out and p.asked.is_set() and not p.post_id]
 
     def take_left(self, before: float = math.inf) -> dict[str, Pending]:
         """The prompts of the main conversation asked before the person's new prompt, or all of its own at

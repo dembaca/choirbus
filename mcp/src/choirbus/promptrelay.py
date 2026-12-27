@@ -106,15 +106,30 @@ async def _console_offer(port: Any, params: dict[str, Any], anchor: str) -> prom
 async def _ask_bridge(port: Any, rid: str, pending: permission.Pending, text: str) -> None:
     """The request for a prompt that is registered already, since an answer may come before the
     bridge's (RT-6.13 step 11). The prompt is taken back only when the bridge surely has none: after a
-    lost answer the DM may stand there. A closing line that went out meanwhile, and that the bridge may
-    have refused for want of the prompt, goes out once more, unless a new prompt has the id by now."""
+    lost answer the DM may stand there; after its `late` it posted nothing. Answers held for its post
+    are judged now (RT-6.13 step 7). A closing line that went out meanwhile, and that the bridge may
+    have refused for want of the prompt, goes out once more, unless a new prompt has the id by now.
+    It runs in the prompt's own task (channel.py), so its wait of up to PROMPT_SEC holds up no other
+    prompt, no turn end and no next prompt of the person."""
     failed = await _prompt_request(port, rid, pending, text)
-    if failed is not None and _bridge_has_none(pending, failed):
+    gone = failed is not None and _bridge_has_none(pending, failed)
+    if gone:
         _relay.take(rid, pending)
-    elif pending.again is not None and rid not in _relay:
+    await _judge_held(pending.to)
+    if not gone and pending.again is not None and rid not in _relay:
         await _permission_line(port, rid, pending.again[0], outcome=pending.again[1])
     if failed is not None:
         raise failed
+
+
+async def _judge_held(anchor: str) -> None:
+    """The answers of the person held while the request for a prompt to them was out (`Relay.hold`), in
+    the order they came, by the same rules as any other, with the server's time each came at."""
+    for message, at in _relay.take_held(anchor):
+        try:
+            await _permission_answer(anchor, message, at)
+        except Exception as exc:  # noqa: BLE001 — one answer, never the prompt's request
+            log.info("a held answer to a permission prompt failed: %s", type(exc).__name__)
 
 
 async def _prompt_request(port: Any, rid: str, pending: permission.Pending, text: str) -> Exception | None:
@@ -197,29 +212,42 @@ async def _tell_refused_yes(port: Any, rid: str, pending: permission.Pending, re
             pending.said.discard(refused)
 
 
+async def _tell_unposted(port: Any, anchor: str) -> None:
+    """A yes or no reaction on a post that is no open prompt's, while prompts to this person are open whose
+    post the host never learned (the bridge's answer came after PROMPT_SEC, or never): it may have been on
+    one of them, so each says once that a reaction there does not count (RT-6.13 step 7, #1743)."""
+    for rid, pending in _relay.unposted(anchor):
+        if UNPOSTED_PROMPT in pending.said:
+            continue
+        pending.said.add(UNPOSTED_PROMPT)
+        if not await _permission_line(port, rid, permission.unposted_answer(rid), close=False):
+            pending.said.discard(UNPOSTED_PROMPT)
+
+
 def _meant(emoji: str | None) -> str | None:
     """What a reaction says of a prompt; None for another emoji, a remark."""
     return {"yes": "allow", "no": "deny"}.get(asks.answer_of(emoji or "") or "")
 
 
-async def _post_known(anchor: str, message: natsbus.PersonMessage) -> None:
+async def _post_known(anchor: str, message: natsbus.PersonMessage) -> bool:
     """Waits for the bridge's word which prompt a post is, when an answer to a prompt hangs on that post
     and the request for one to this very person is out (RT-6.13 step 11). A `yes <id>` as a message of
     its own waits the same way for the request of the prompt with that id. It does not count then, being
     older than the bridge's answer (step 7); it waits so that the line about it lands under the prompt's
     post. The home's other messages come behind it, so a remark, a no as a message of its own and anyone
-    else's wait for nothing."""
+    else's wait for nothing, and the wait lasts SETTLE_SEC at most: False then, while the request (up to
+    PROMPT_SEC) is still out (#1743)."""
+    within = permission.SETTLE_SEC
     if message.kind == "reaction":
-        if _meant(message.emoji):
-            await _relay.settled(message.mm, anchor)
-        return
+        return not _meant(message.emoji) or await _relay.settled(message.mm, anchor, within=within)
     named = permission.parse(message.text)
     if named is None:
-        return
+        return True
     if message.mm_root is not None:
-        await _relay.settled(message.mm_root, anchor, named[1])
-    elif named[0] == "allow":
-        await _relay.settled("", anchor, named[1])
+        return await _relay.settled(message.mm_root, anchor, named[1], within=within)
+    if named[0] == "allow":
+        return await _relay.settled("", anchor, named[1], within=within)
+    return True
 
 
 def _verdict_of(message: natsbus.PersonMessage) -> tuple[str, str] | None:
@@ -250,7 +278,8 @@ def _verdict_refused(port: Any, anchor: str, answer: tuple[natsbus.PersonMessage
     if anchor != pending.to:
         return "not the responsible human"
     if _elsewhere(message, behavior, pending):
-        return "not under the prompt"
+        # a yes under some post while the prompt's is not known: the person is told (#1743)
+        return UNPOSTED_PROMPT if not pending.post_id and pending.asked.is_set() else "not under the prompt"
     if not port.permission_refuses(anchor):
         return "not a trusted approver"
     if not_for_it := _not_for_this_prompt(answer, behavior, pending):
@@ -306,9 +335,13 @@ async def _permission_answer(anchor: str, message: natsbus.PersonMessage, at: fl
     port = compose.nats_port_of(_get_client())
     if port is None:
         return
-    await _post_known(anchor, message)
+    if not await _post_known(anchor, message) and _relay.hold(anchor, (message, at)):
+        permission.note("answer held", "", reason="the bridge's word on a prompt's post is still out")
+        return  # judged when that request is over (_judge_held)
     verdict = _verdict_of(message)
     if verdict is None:
+        if message.kind == "reaction" and _meant(message.emoji):
+            await _tell_unposted(port, anchor)
         return
     behavior, rid = verdict
     pending = _relay.get(rid)

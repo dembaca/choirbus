@@ -244,7 +244,7 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 		if r.hasClose {
 			return nil, errors.New("a prompt has no close")
 		}
-		return h.prompt(ctx, agent, r, att)
+		return h.prompt(ctx, agent, r, att, func() error { return req.Late(h.now()) })
 	}
 	if p.To != nil || p.Name != nil {
 		return nil, errors.New("a note has no to or name")
@@ -292,7 +292,11 @@ func result(v any) ([]requests.Reply, error) {
 	return []requests.Reply{{Result: out}}, nil
 }
 
-func (h *Handler) prompt(ctx context.Context, agent string, r request, att presence.Attestation) ([]requests.Reply, error) {
+// prompt posts the prompt's DM. late says whether the host stopped waiting (requests.Request.Late): asked
+// before the direct channel is opened and before the post is made, it posts nothing then and forgets the
+// prompt (RT-6.13 step 7).
+func (h *Handler) prompt(ctx context.Context, agent string, r request, att presence.Attestation,
+	late func() error) ([]requests.Reply, error) {
 	p, o := r.payload, r.offer
 	body, err := text(p.Text, MaxPromptText)
 	if err != nil {
@@ -338,7 +342,7 @@ func (h *Handler) prompt(ctx context.Context, agent string, r request, att prese
 		body = "From agent `" + agent + "`:\n\n" + body
 	}
 	body += h.answerLine(agent, r, to == att.Owner)
-	post, createAt, dm, err := h.send(ctx, poster, account, body)
+	post, createAt, dm, err := h.send(ctx, poster, account, body, late)
 	if err != nil {
 		h.forget(k, pr)
 		// ids only: neither the prompt's text nor the person (RT-6.13 step 7)
@@ -372,14 +376,26 @@ func (h *Handler) poster(ctx context.Context, agent, home string) (poster Poster
 	return h.Bridge, false
 }
 
-func (h *Handler) send(ctx context.Context, poster Poster, account, body string) (post string, createAt int64, dm string, err error) {
+func (h *Handler) send(ctx context.Context, poster Poster, account, body string,
+	late func() error) (post string, createAt int64, dm string, err error) {
+	if err := late(); err != nil { // the host stopped waiting: nothing is posted (RT-6.13 step 7)
+		return "", 0, "", err
+	}
 	// one open at a time per bot and person, and one retry after a 403: two prompts
 	// to a person without a DM do not race over its creation (RT-6.13 step 7, #1740)
 	dm, err = directdm.Open(ctx, poster, account)
 	if err != nil {
 		return "", 0, "", fmt.Errorf("the direct channel: %w", err)
 	}
-	post, err = directdm.PostOpened(ctx, func() (string, error) { return poster.Create(ctx, dm, body, "", nil) })
+	post, err = directdm.PostOpened(ctx, func() (string, error) {
+		if err := late(); err != nil { // asked again before each post, the retry's too
+			return "", err
+		}
+		return poster.Create(ctx, dm, body, "", nil)
+	})
+	if errors.Is(err, requests.ErrLate) {
+		return "", 0, "", err
+	}
 	if err != nil {
 		return "", 0, "", fmt.Errorf("the post: %w", err)
 	}
