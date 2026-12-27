@@ -18,7 +18,7 @@ from test_foreigngate import AGENT, FRIEND, HOME, TEXT, Client, Inbox, _arrive, 
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 from test_pinning import NOW
 
-from choirbus import foreigngate, foreignhold, foreignrecord, foreignrequests as fr, keystore, natsbus
+from choirbus import foreignarrival, foreignentry, foreignform, foreigngate, foreignhold, foreignrecord, foreignrequests as fr, keystore, natsbus
 
 HELD = "held back, from alice"
 
@@ -50,7 +50,7 @@ def test_a_store_that_cannot_be_read_is_busy_and_a_post_waits(monkeypatch: pytes
         foreignhold.load()
     e = _event()
     g = foreigngate.Gate(Inbox(Client()))
-    assert asyncio.run(g._foreign(e, None)) == foreigngate.LATER      # held, judged again: never passed
+    assert asyncio.run(g._foreign(e, None)) == foreignarrival.LATER      # held, judged again: never passed
     assert not gatehost.asked and not e.request_ok
 
 
@@ -60,7 +60,7 @@ def test_an_undecodable_store_is_set_aside_on_a_read_and_the_agent_works_on(gate
     assert foreignhold.nos_lost() > 0                           # read, set aside, started anew: never Busy for ever
     assert keystore.HostFile(keystore.store_directory()).load(foreignhold._name() + "_broken")
     e = _event()
-    assert _arrive(Client(), e) == foreigngate.DECIDED and e.held_back and len(gatehost.asked) == 1
+    assert _arrive(Client(), e) == foreignarrival.DECIDED and e.held_back and len(gatehost.asked) == 1
 
 
 @pytest.mark.parametrize("level,people", [("nobody", ()), ("approved", ("bob",))])
@@ -68,9 +68,9 @@ def test_a_post_held_before_stays_hidden_on_the_read_paths_once_the_store_is_set
         level: str, people: tuple[str, ...]) -> None:
     """list_recent and get_thread judge by the record, not by what the store knew: the old text stays hidden."""
     _setting(level, people=people)
-    foreignhold.hold(foreignhold.Held(post="mm0001" + "q" * 20, root="", channel="c", kind="mention",
-                                      source="person", who="stranger", anchor="stranger", home=HOME, agent=AGENT,
-                                      at=int(time.time())))
+    foreignhold.hold(foreignentry.Held(post="mm0001" + "q" * 20, root="", channel="c", kind="mention",
+                                       source="person", who="stranger", anchor="stranger", home=HOME, agent=AGENT,
+                                       at=int(time.time())))
     old = dataclasses.replace(_event(n=1).post, message=f"@{AGENT} {TEXT}")
     _broken()
     assert foreignhold.nos_lost() > 0 and not foreignhold.held_for(AGENT)
@@ -92,13 +92,13 @@ def test_a_lost_no_leads_to_an_ask_never_to_a_release(monkeypatch: pytest.Monkey
         author = FRIEND
     _set_aside_at(monkeypatch, NOW + 60)                       # after the record in force (signed at NOW)
     e = _event(author)
-    assert _arrive(client, e) == foreigngate.DECIDED and e.held_back and not e.request_ok
+    assert _arrive(client, e) == foreignarrival.DECIDED and e.held_back and not e.request_ok
     assert len(gatehost.asked) == 1                             # held and asked about, never held quietly
     info = asyncio.run(foreignrecord.info(NOW + 120))
     assert "earlier \"No\" answers are forgotten" in info["warning"] and "Manage page" in info["warning"]
     _offer(_record("members" if member else "approved", at=100, people=() if member else ("alice",)))
     e = _event(author, 2)
-    assert _arrive(client, e) == foreigngate.DECIDED and e.request_ok  # a record signed since: as before
+    assert _arrive(client, e) == foreignarrival.DECIDED and e.request_ok  # a record signed since: as before
     assert "warning" not in asyncio.run(foreignrecord.info(NOW + 120))
 
 
@@ -116,15 +116,15 @@ def test_the_mark_holds_in_this_session_where_the_new_store_cannot_be_written(
         real(self, *a, **k)
     monkeypatch.setattr(type(store), "save", full)
     _set_aside_at(monkeypatch, NOW + 60, broken=False)
-    assert foreignhold._local.nos.get(foreignhold.LOST)            # in this session's own entries
+    assert foreignhold._local.nos.get(foreignform.LOST)            # in this session's own entries
     foreignhold._forget()
     assert foreignhold.nos_lost() == NOW + 60                    # read again: still lost, never forgotten
     e = _event(FRIEND)
-    assert _arrive(Client(), e) == foreigngate.LATER and not e.request_ok  # nothing written: held, judged again
+    assert _arrive(Client(), e) == foreignarrival.LATER and not e.request_ok  # nothing written: held, judged again
     disk["full"] = False                                         # the disk has room again: asked about
     assert foreignhold.nos_lost() == NOW + 60
     e = _event(FRIEND, 2)
-    assert _arrive(Client(), e) == foreigngate.DECIDED and not e.request_ok and len(gatehost.asked) == 1
+    assert _arrive(Client(), e) == foreignarrival.DECIDED and not e.request_ok and len(gatehost.asked) == 1
 
 
 def test_the_rules_ask_while_nos_are_lost() -> None:
@@ -193,7 +193,7 @@ def test_a_write_first_marks_the_nos_lost(gatehost: SimpleNamespace) -> None:
     _save("{ broken")
     foreignhold.dm_sent(AGENT, "hu:someone")
     assert foreignhold.nos_lost() > 0
-    assert foreignhold.LOST in _doc()["nos"]                                      # written with the new entry
+    assert foreignform.LOST in _doc()["nos"]                                      # written with the new entry
 
 
 @pytest.mark.parametrize("nos", [[["mallory home", 1, 5]], "x", {"mallory home": "x"}, {"mallory home": [1]}])
@@ -205,12 +205,12 @@ def test_a_no_that_cannot_be_read_marks_the_nos_lost(gatehost: SimpleNamespace, 
     _save(json.dumps(doc))
     assert foreignhold.nos_lost() > 0
     assert foreignhold.held_for(AGENT) == {} and foreignhold.load().dms   # what reads well stays
-    assert foreignhold.LOST in _doc()["nos"]                                      # written anew, marked
+    assert foreignform.LOST in _doc()["nos"]                                      # written anew, marked
 
 
 def test_the_later_mark_counts(gatehost: SimpleNamespace) -> None:
     """An older mark in this session's own entries never hides a newer one of the store."""
-    foreignhold._local.nos[foreignhold.LOST] = (int(time.time()) - 1000,) * 2
+    foreignhold._local.nos[foreignform.LOST] = (int(time.time()) - 1000,) * 2
     _save("{ broken")
     assert foreignhold.nos_lost() >= time.time() - 5
 
@@ -243,8 +243,8 @@ def test_bus_info_names_a_store_that_cannot_be_read(monkeypatch: pytest.MonkeyPa
 
 def test_an_entry_cut_to_its_size_limit_keeps_the_lost_mark(monkeypatch: pytest.MonkeyPatch) -> None:
     """#1545: the "No"s go by age, the mark that earlier ones were lost never does."""
-    monkeypatch.setattr(foreignhold, "BYTES_MAX", 300)
-    mark = foreignhold.LOST
-    state = foreignhold._State({}, {mark: (1, 1)} | {f"stranger{n} {HOME}": (2 + n, 1) for n in range(20)})
-    foreignhold._fit(state, time.time())
-    assert mark in state.nos and len(state.nos) < 21 and len(foreignhold._encode(state)) <= 300
+    monkeypatch.setattr(foreignform, "BYTES_MAX", 300)
+    mark = foreignform.LOST
+    state = foreignform._State({}, {mark: (1, 1)} | {f"stranger{n} {HOME}": (2 + n, 1) for n in range(20)})
+    foreignform._fit(state, time.time())
+    assert mark in state.nos and len(state.nos) < 21 and len(foreignform._encode(state)) <= 300

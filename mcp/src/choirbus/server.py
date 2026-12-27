@@ -34,7 +34,7 @@ from pydantic import ValidationError
 
 from . import config
 from . import (
-    __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, comeback, crownmove, ctxhandover, debug, departed, documents, files, foreigngate, foreignhold, foreignmark, foreignview, foreignrecord, gate,
+    __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, comeback, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission, promptrelay, rebind,
@@ -4027,8 +4027,8 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
     return out
 
 
-async def _post_foreign_ask(client: ChatPort, ask: foreigngate.Ask) -> str:
-    """RT-6.63 step 6: the server's ask for a held foreign request, from foreigngate's fixed template, to the
+async def _post_foreign_ask(client: ChatPort, ask: foreignsweep.Ask) -> str:
+    """RT-6.63 step 6: the server's ask for a held foreign request, from foreignsweep's fixed template, to the
     agent's attested owner (`ask.to`): a question of class approach whose card carries the mark (scope
     foreign_request/1, object the held post). Posted directly, never queued: it counts in no ask_human queue
     (asks.open_to leaves it out). The post's id stands as code, so the bridge never links it with the start of
@@ -4042,7 +4042,7 @@ async def _post_foreign_ask(client: ChatPort, ask: foreigngate.Ask) -> str:
     return str(out["ask"])
 
 
-foreigngate.post_ask = _post_foreign_ask
+foreignsweep.post_ask = _post_foreign_ask
 
 
 async def _forwarded_card(client: ChatPort, uid: str, question: str, title: str,
@@ -4256,7 +4256,7 @@ async def _resolve_note(client: ChatPort, uid: str, post_id: str, note: str) -> 
 def _held_ask(uid: str, post_id: str) -> bool:
     """`post_id` is the server's ask for a held foreign request; a store that cannot be read counts as one."""
     try:
-        return foreignhold.entry_of_ask(uid, post_id) is not None
+        return foreignopenask.entry_of_ask(uid, post_id) is not None
     except foreignhold.Busy:
         return True
 

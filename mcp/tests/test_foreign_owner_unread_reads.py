@@ -16,7 +16,7 @@ from test_foreign_unattested import BOB, ME, SIBLING, STRANGER, TEXT, Process, _
 from test_natsbus import until
 from test_people_over_nats import _hu_reply
 
-from choirbus import a2a, foreignask, foreigngate, foreignhold, foreignview, ownerkeys, unread
+from choirbus import a2a, foreignarrival, foreignask, foreignentry, foreignhold, foreignrecord, foreignview, ownerkeys, unread
 from choirbus.model import Post
 from choirbus.natsbus import DM_SINCE
 from choirbus.websocket_inbox import ClassifiedEvent
@@ -133,9 +133,9 @@ async def test_another_person_s_message_waits(
         start: Callable[[], Process], asked: list[str], monkeypatch: pytest.MonkeyPatch, case: tuple[str, str, str]) -> None:
     who, login, how = case
     p = await _unread(start, monkeypatch)
-    assert (await foreigngate.in_force()).wait
+    assert (await foreignarrival.in_force()).wait
     monkeypatch.setattr(ownerkeys, "own_login", lambda: login)
-    monkeypatch.setattr(foreigngate.foreignrecord, "_known", lambda *_a: True)  # the note was found by the login
+    monkeypatch.setattr(foreignrecord, "_known", lambda *_a: True)  # the note was found by the login
     post = await _says(p, 2, who, how)
     await _settled()
     assert p.reached() == [] and not asked
@@ -157,7 +157,7 @@ async def test_the_dotted_and_the_token_spelling_of_the_own_login_are_one(
         start: Callable[[], Process], monkeypatch: pytest.MonkeyPatch) -> None:
     p = await _unread(start, monkeypatch)
     monkeypatch.setattr(ownerkeys, "own_login", lambda: "a.lice")
-    monkeypatch.setattr(foreigngate.foreignrecord, "_known", lambda *_a: True)
+    monkeypatch.setattr(foreignrecord, "_known", lambda *_a: True)
     assert await _hidden(p, [_post(3, "hu:a~lice", f"@{p.me} {TEXT}"), _post(4, "hu:a.lice", f"@{p.me} {TEXT}")]) == []
 
 
@@ -166,11 +166,11 @@ async def test_a_held_post_of_the_own_login_is_not_freed_by_it(
     """An entry kept before (held, with its ask) stays: that the own login wrote it frees nothing."""
     p = await _unread(start, monkeypatch)
     post = _post(5, f"hu:{ME}", f"@{p.me} {TEXT}", id=f"{MM}005")
-    held = foreignhold.Held(post=post.id, root="", channel=WORK, kind="mention", source="person", who=ME, anchor=ME,
-                            home="home", agent=p.me, at=int(time.time()), post_at=post.create_at, ask="n1:home:800",
-                            **foreignhold.as_read(post))
+    held = foreignentry.Held(post=post.id, root="", channel=WORK, kind="mention", source="person", who=ME, anchor=ME,
+                             home="home", agent=p.me, at=int(time.time()), post_at=post.create_at, ask="n1:home:800",
+                             **foreignentry.as_read(post))
     assert foreignhold.hold(held)
-    assert await p.inbox._foreign._held_again(held, post, False) == foreigngate.LATER
+    assert await p.inbox._foreign._held_again(held, post, False) == foreignarrival.LATER
     kept = foreignhold.held_for(p.me)[post.id]
     assert not kept.released and kept.ask == "n1:home:800" and p.reached() == [] and not asked
     assert await _hidden(p, [post]) == [post.id]

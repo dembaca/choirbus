@@ -18,7 +18,8 @@ from test_foreigngate_release import Port, _gate, _held
 from test_foreigngate_second_write import Lock
 from test_foreignrequests_judge import host  # noqa: F401
 
-from choirbus import asks, foreignanswer, foreigngate, foreignhold, foreignpost
+from choirbus import (asks, foreignanswer, foreignarrival, foreignentry, foreigngate, foreignhold, foreignopenask,
+                      foreignpost, foreignslot, foreignsweep)
 from choirbus.foreignslot import Sent
 
 RETRY = 0.1  # longer than an answer meeting the lock: no retry runs while the next answer comes in
@@ -30,28 +31,28 @@ def fast(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(foreignhold, "LOCK_SEC", 0.01)
     monkeypatch.setattr(foreignpost, "BUSY_RETRY_SEC", 0.0)
     monkeypatch.setattr(foreignpost, "BUSY_TRIES", 1)  # an answer meets the lock at once
-    monkeypatch.setattr(foreigngate, "RETRY_SEC", 0.05)
+    monkeypatch.setattr(foreignsweep, "RETRY_SEC", 0.05)
     monkeypatch.setattr(foreignanswer, "ANSWER_RETRY_SEC", RETRY)
-    foreigngate._SWEEPING.clear()
+    foreignsweep._SWEEPING.clear()
 
 
 def _released(g: foreigngate.Gate) -> list[str]:
     return [ev.post.id for ev in g.inbox.queued if not ev.held_back]
 
 
-def _asked(held: foreignhold.Held, ask: str = "") -> str:
+def _asked(held: foreignentry.Held, ask: str = "") -> str:
     ask = ask or held.ask
     asks.add(AGENT, ask, "dembaca", kind="question",  # as the host records the server's ask
              typed={"class": "approach", "object": held.post, "scope": asks.FOREIGN_SCOPE})
     return ask
 
 
-def _asked_anew(held: foreignhold.Held, ask: str) -> None:
+def _asked_anew(held: foreignentry.Held, ask: str) -> None:
     """This process's new ask for the post is out and written."""
     foreignhold.update(held.key, ask="", wants_ask=True)
-    sent = Sent(ask, 0, foreignhold.reserve_ask(held.key), held.digest, held.edit_at)
-    foreignhold.slots.went_out(held.key, sent)
-    assert foreignhold.asked(held.key, sent)
+    sent = Sent(ask, 0, foreignopenask.reserve_ask(held.key), held.digest, held.edit_at)
+    foreignslot.slots.went_out(held.key, sent)
+    assert foreignopenask.asked(held.key, sent)
 
 
 async def _held_then_free(lock: Lock, sec: float) -> None:
@@ -60,7 +61,7 @@ async def _held_then_free(lock: Lock, sec: float) -> None:
     await asyncio.sleep(RETRY * 5)  # the waiting answer lands
 
 
-@pytest.mark.parametrize(("emoji", "got"), [("two", foreignhold.ONCE), ("three", foreignhold.NO)])
+@pytest.mark.parametrize(("emoji", "got"), [("two", foreignentry.ONCE), ("three", foreignentry.NO)])
 def test_an_answer_waits_for_a_lock_held_past_five_tries(emoji: str, got: str,
                                                          gatehost: SimpleNamespace) -> None:
     """The lock is held past dozens of retries: the answer lands once it is free, "Once" releasing the post."""
@@ -74,7 +75,7 @@ def test_an_answer_waits_for_a_lock_held_past_five_tries(emoji: str, got: str,
         await _held_then_free(lock, LONGER)
     asyncio.run(run())
     assert foreignhold.held_for(AGENT)[original.id].answer == got
-    assert _released(g) == ([original.id] if got == foreignhold.ONCE else [])
+    assert _released(g) == ([original.id] if got == foreignentry.ONCE else [])
     assert not asks.is_open(AGENT, held.ask)
 
 
@@ -97,7 +98,7 @@ def test_once_on_the_old_ask_then_on_the_new_one_counts_the_new(gatehost: Simple
         await _held_then_free(lock, RETRY * 3)
     asyncio.run(run())
     now = foreignhold.held_for(AGENT)[original.id]
-    assert (now.ask, now.answer) == (new, foreignhold.ONCE)
+    assert (now.ask, now.answer) == (new, foreignentry.ONCE)
     assert _released(g) == [original.id]
 
 
@@ -113,7 +114,7 @@ def test_a_no_after_a_once_before_the_write_counts(gatehost: SimpleNamespace) ->
         await g.for_model(held.ask, OWNER_ID, "three")
         await _held_then_free(lock, RETRY * 3)
     asyncio.run(run())
-    assert foreignhold.held_for(AGENT)[original.id].answer == foreignhold.NO
+    assert foreignhold.held_for(AGENT)[original.id].answer == foreignentry.NO
     assert _released(g) == []
     assert foreignhold.refused_iat(held.anchor, held.home) > 0
 
@@ -124,7 +125,7 @@ def test_an_answer_whose_ask_lapses_while_it_waits_releases_nothing(monkeypatch:
     client, lock = Port(), Lock()
     original, held = _held(client)
     g = _gate(client)
-    monkeypatch.setattr(foreignhold, "HELD_SEC", time.time() - held.at + RETRY * 2)  # it lapses in 2 retries
+    monkeypatch.setattr(foreignentry, "HELD_SEC", time.time() - held.at + RETRY * 2)  # it lapses in 2 retries
 
     async def run() -> None:
         lock.take()
@@ -139,13 +140,13 @@ def test_an_answer_whose_ask_lapses_while_it_waits_releases_nothing(monkeypatch:
 
 def _unreadable(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     """The store cannot be read (entry_of_ask raises Busy) while the flag is set."""
-    real, busy = foreignhold.entry_of_ask, [True]
+    real, busy = foreignopenask.entry_of_ask, [True]
 
     def entry(*a: Any) -> Any:
         if busy[0]:
             raise foreignhold.Busy("not read")
         return real(*a)
-    monkeypatch.setattr(foreignhold, "entry_of_ask", entry)
+    monkeypatch.setattr(foreignopenask, "entry_of_ask", entry)
     return busy
 
 
@@ -169,7 +170,7 @@ def _all_unread(monkeypatch: pytest.MonkeyPatch, reactions: list[tuple[str, str]
             await _react(g, ask, user, emoji)
             await asyncio.sleep(0.01)
         busy[0] = False
-        await asyncio.sleep(foreigngate.RETRY_SEC * 6)
+        await asyncio.sleep(foreignsweep.RETRY_SEC * 6)
     asyncio.run(run())
     return foreignhold.held_for(AGENT)[original.id].answer, _released(g)
 
@@ -177,7 +178,7 @@ def _all_unread(monkeypatch: pytest.MonkeyPatch, reactions: list[tuple[str, str]
 def test_a_no_after_a_once_both_unread_counts_the_no(monkeypatch: pytest.MonkeyPatch,
                                                      gatehost: SimpleNamespace) -> None:
     """Both reactions meet a store that cannot be read: taken anew, the newer "No" counts, not the older "Once"."""
-    assert _all_unread(monkeypatch, [(OWNER_ID, "two"), (OWNER_ID, "three")]) == (foreignhold.NO, [])
+    assert _all_unread(monkeypatch, [(OWNER_ID, "two"), (OWNER_ID, "three")]) == (foreignentry.NO, [])
 
 
 def test_an_unread_once_taken_anew_never_replaces_a_newer_no(monkeypatch: pytest.MonkeyPatch,
@@ -195,9 +196,9 @@ def test_an_unread_once_taken_anew_never_replaces_a_newer_no(monkeypatch: pytest
         busy[0] = False
         lock.take()
         await _react(g, ask, OWNER_ID, "three")
-        await _held_then_free(lock, foreigngate.RETRY_SEC * 3)  # the "Once" is due meanwhile
+        await _held_then_free(lock, foreignsweep.RETRY_SEC * 3)  # the "Once" is due meanwhile
     asyncio.run(run())
-    assert foreignhold.held_for(AGENT)[original.id].answer == foreignhold.NO
+    assert foreignhold.held_for(AGENT)[original.id].answer == foreignentry.NO
     assert _released(g) == []
 
 
@@ -205,7 +206,7 @@ def test_another_person_or_another_emoji_displaces_no_once(monkeypatch: pytest.M
                                                            gatehost: SimpleNamespace) -> None:
     """The owner's "Once", then a "No" by someone else and the owner's thumbs-up, all unread: the "Once" counts."""
     got, released = _all_unread(monkeypatch, [(OWNER_ID, "two"), (OTHER_TRUSTED, "three"), (OWNER_ID, "+1")])
-    assert got == foreignhold.ONCE and len(released) == 1
+    assert got == foreignentry.ONCE and len(released) == 1
 
 
 # --- a newer answer while an older one's attempt is under way: decided under the lock -------------------------------
@@ -241,7 +242,7 @@ def test_a_no_while_the_once_s_attempt_waits_for_the_lock_counts(free_after: flo
             await asyncio.sleep(0.02)
         await asyncio.sleep(0.1)  # a release, if any, is handed over
     asyncio.run(run())
-    assert foreignhold.held_for(AGENT)[original.id].answer == foreignhold.NO
+    assert foreignhold.held_for(AGENT)[original.id].answer == foreignentry.NO
     assert _released(g) == []
 
 
@@ -253,11 +254,11 @@ def test_an_older_once_whose_write_is_under_way_writes_nothing(monkeypatch: pyte
     original, held = _held(client)
     g = _gate(client)
     ask = _asked(held)
-    real = foreignhold.answer_once
+    real = foreignopenask.answer_once
     in_flight, go, once_done, no_in = (threading.Event() for _ in range(4))
 
     def ordered(*a: Any, **k: Any) -> Any:
-        if a[2] == foreignhold.ONCE:
+        if a[2] == foreignentry.ONCE:
             in_flight.set()
             go.wait(5)
             try:
@@ -267,7 +268,7 @@ def test_an_older_once_whose_write_is_under_way_writes_nothing(monkeypatch: pyte
         no_in.set()
         once_done.wait(5)
         return real(*a, **k)
-    monkeypatch.setattr(foreignhold, "answer_once", ordered)
+    monkeypatch.setattr(foreignopenask, "answer_once", ordered)
 
     async def run() -> None:
         once = asyncio.create_task(g.for_model(ask, OWNER_ID, "two"))
@@ -277,7 +278,7 @@ def test_an_older_once_whose_write_is_under_way_writes_nothing(monkeypatch: pyte
         go.set()
         await asyncio.gather(once, no)
     asyncio.run(run())
-    assert foreignhold.held_for(AGENT)[original.id].answer == foreignhold.NO
+    assert foreignhold.held_for(AGENT)[original.id].answer == foreignentry.NO
     assert _released(g) == []
 
 
@@ -290,7 +291,7 @@ def test_an_older_once_waiting_for_the_setting_replaces_no_newer_no(monkeypatch:
     original, held = _held(client)
     g = _gate(client)
     ask = _asked(held)
-    real = foreigngate.current
+    real = foreignarrival.current
     in_current, go = asyncio.Event(), asyncio.Event()
 
     async def held_up() -> Any:
@@ -298,7 +299,7 @@ def test_an_older_once_waiting_for_the_setting_replaces_no_newer_no(monkeypatch:
             in_current.set()
             await go.wait()
         return await real()
-    monkeypatch.setattr(foreigngate, "current", held_up)
+    monkeypatch.setattr(foreignarrival, "current", held_up)
 
     async def run() -> None:
         once = asyncio.create_task(g.for_model(ask, OWNER_ID, "two"))
@@ -310,5 +311,5 @@ def test_an_older_once_waiting_for_the_setting_replaces_no_newer_no(monkeypatch:
         lock.free()
         await foreignanswer._attempt(g, held.post)
     asyncio.run(run())
-    assert foreignhold.held_for(AGENT)[original.id].answer == foreignhold.NO
+    assert foreignhold.held_for(AGENT)[original.id].answer == foreignentry.NO
     assert _released(g) == []
