@@ -127,6 +127,7 @@ import json
 import logging
 import re
 import secrets
+import threading
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
@@ -1133,6 +1134,7 @@ class NatsPort:
         self._nonces = approvals.NonceStore()  # RT-6.56: one signed approval approves one ask once
         # RT-6.65 step 4: the nonce a console answer spent and that answer, when its hand-over failed after it
         self._claimed: tuple[str, approvals.Binding | None] | None = None
+        self._claim_lock = threading.Lock()  # `_spend`: a cancelled claim ends before the next one looks
         # ... and those judged with one: plan B piece 4 judges every other event of a bound
         # Mattermost account at the read, by that account's record then (`unapproved`)
         self._approved: OrderedDict[tuple[str, ...], float] = OrderedDict()
@@ -1991,6 +1993,7 @@ class NatsPort:
             self._unheard_people.append(event)
             del self._unheard_people[:-MAX_UNHEARD_PEOPLE]
         self._tell(event)
+        handover.told()
 
     def _tell_dm(self, event: PostEvent) -> None:
         """A direct message (RT-6.36 step 7): to the subscribers, or kept for the next one while none listens.
@@ -4202,8 +4205,13 @@ class NatsPort:
         read = getattr(self._bus, "backlog_stuck", None)  # a stand-in of a test has none
         return read() if read is not None else None
 
+    def live_stuck(self) -> tuple[backlog.Stuck, ...]:
+        """The live events on an open ask that fail every time (`NatsBus.live_stuck`), for bus_info."""
+        read = getattr(self._bus, "live_stuck", None)  # a stand-in of a test has none
+        return read() if read is not None else ()
+
     def backlog_skipped(self) -> tuple[backlog.Skipped, ...]:
-        """What the bus skipped of the people's backlog (`NatsBus.backlog_skipped`), for bus_info."""
+        """What the bus skipped of the people's events (`NatsBus.backlog_skipped`), for bus_info."""
         read = getattr(self._bus, "backlog_skipped", None)  # a stand-in of a test has none
         return read() if read is not None else ()
 
@@ -4850,23 +4858,31 @@ class NatsPort:
         ask, the person, the answer's stream sequence and server time). When the process ends after
         the claim and before the inbox hands the answer over, the next one gets it again (RT-6.65)
         and the claim lets exactly it pass once more; the inbox drops one that was handed over (its
-        key is in the asks file's SEEN). Within one process the claim passes once: a hand-over of the backlog that
-        failed after it leaves the answer's nonce as spent for it (`_claimed`), for its next try alone."""
+        key is in the asks file's SEEN). Within one process the claim passes once: a hand-over that failed or
+        was cancelled after it leaves the answer's nonce as spent for it (`_claimed`), for its next try alone."""
         before = self._held_answer(ask, anchor)
         handover.undo(partial(self._forget_answer, ask, anchor, before))
         if not self._new_answer(ask, anchor, emoji, CONSOLE, self._person_approves(anchor), nonce is not None):
             return REPEAT
         if nonce is None:
             return ""
-        if again := self._claimed == (nonce[0], bound):
+        claim = (nonce[0], bound)
+        if await asyncio.to_thread(self._spend, claim, nonce[1]):
             self._claimed = None
-        if again or await asyncio.to_thread(partial(self._nonces.claim, nonce[0], nonce[1], int(time.time()),
-                                                    binding=bound)):
-            handover.undo(partial(setattr, self, "_claimed", (nonce[0], bound)))
+            handover.undo(partial(setattr, self, "_claimed", claim))
             return ""
         self._forget_answer(ask, anchor, before)
         _remember(self._spent_before, (ask.mm, anchor))  # #1596: signed once, not to be checked again
         return "the signed approval was used before"
+
+    def _spend(self, claim: tuple[str, approvals.Binding | None], exp: int) -> bool:
+        """Off the loop: whether the nonce passes for this answer, spent now or by a try of the same answer before.
+        `_claimed` is noted here, in the thread: a hand-over cancelled meanwhile never hears the result."""
+        with self._claim_lock:
+            if self._claimed != claim and not self._nonces.claim(claim[0], exp, int(time.time()), binding=claim[1]):
+                return False
+            self._claimed = claim
+            return True
 
     def _verify_proof(self, ask: natsbus.OpenAsk, got: natsbus.ConsoleAnswer, anchor: str,
                       card: str, bound: approvals.Binding | None = None) -> tuple[str, tuple[str, int] | None]:
