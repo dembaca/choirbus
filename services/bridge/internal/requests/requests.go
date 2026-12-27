@@ -24,11 +24,11 @@ import (
 
 // kindOK says whether kind is one of the scaffold's: the history read, file
 // parts, the header line, a tool permission prompt's DM (ADR-014 phase 5,
-// plan B piece 10, RT-6.13), the goal record (RT-6.46) and the DM relay
-// (#460, RT-6.47).
+// plan B piece 10, RT-6.13), the goal record (RT-6.46), the DM relay
+// (#460, RT-6.47) and the agent's reply to a person's DM (RT-6.67 step 11).
 func kindOK(kind string) bool {
 	return kind == "history" || kind == "file" || kind == "header" || kind == "permission" ||
-		kind == "goal" || kind == "dm"
+		kind == "goal" || kind == "dm" || kind == "persondm"
 }
 
 // agentRE is an agent name as the bus writes it: the subject's last token, the

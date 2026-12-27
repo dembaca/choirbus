@@ -115,6 +115,7 @@ func run(log *slog.Logger) error {
 	permissionDMs := false // set once the permission handler is wired
 	fileCopies := false    // set once the file handler is wired
 	threadByBusID := false // set once the history resolves bus ids (#1629)
+	personDMs := false     // set once a person's DM is read and the agent may reply (RT-6.67)
 	// The files' copies (RT-6.33, #411): the copies of the posts with files, written
 	// by the homes' mirrors and read by the file request's copy op.
 	copies := &mirror.Copies{}
@@ -142,6 +143,7 @@ func run(log *slog.Logger) error {
 		bots: bots, agentStatus: agentStatus, wg: &wg})
 	h.useRequests(rw.rq)
 	permissionDMs, fileCopies, threadByBusID = rw.permissionDMs, rw.fileCopies, rw.threadByBusID
+	personDMs = rw.personDMs
 	pr := &presence.Reader{Log: log, Deliver: cfg.Deliver + ".presence", Into: snapshot}
 	pr.Shown = agentStatus.shownStore()
 	hr := &presence.RecordReader{Log: log, What: "homes", Name: homes.Consumer, Filter: homes.Filter,
@@ -242,6 +244,7 @@ func run(log *slog.Logger) error {
 	in.PermissionDMs = permissionDMs
 	in.FileCopies = fileCopies
 	in.ThreadByBusID = threadByBusID // the signal names piece 13 then (#1629)
+	in.PersonDMReplies = personDMs   // the signal names piece 15 then (RT-6.67 step 11)
 	if bots != nil {
 		in.BotPrefix = cfg.BotPrefix
 	}

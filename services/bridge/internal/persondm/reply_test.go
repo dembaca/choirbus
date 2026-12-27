@@ -1,0 +1,307 @@
+package persondm
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dembaca/choirbus/services/bridge/internal/linkguard"
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
+	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/requests"
+)
+
+var nreq int
+
+// ask sends the agent's reply request as the request scaffold hands it over: the
+// agent is the subject's last token.
+func (r *rig) ask(t *testing.T, from string, payload map[string]any) (string, error) {
+	t.Helper()
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nreq++
+	out, err := r.h.Reply(context.Background(), from, requests.Request{V: 1, Request: fmt.Sprintf("r%d", nreq),
+		Kind: "persondm", Payload: raw})
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		V    int    `json:"v"`
+		Post string `json:"post"`
+	}
+	if len(out) != 1 || json.Unmarshal(out[0].Result, &res) != nil || res.V != 1 || res.Post == "" {
+		t.Fatalf("the answer: %+v", out)
+	}
+	return res.Post, nil
+}
+
+func replyTo(to, text, root string) map[string]any {
+	return map[string]any{"op": "reply", "to": to, "text": text, "root": root}
+}
+
+// carried is the rig after alice's DM was carried to the agent: that post.
+func (r *rig) carried(t *testing.T, ch, who, text string) mm.Post {
+	t.Helper()
+	n := r.pub.n()
+	p := r.bot.write(ch, who, text, r.c.Now())
+	r.run(3 * FreshEvery)
+	if r.pub.n() != n+1 {
+		t.Fatalf("not carried: %d", r.pub.n())
+	}
+	return p
+}
+
+func (r *rig) replies() []created {
+	r.bot.mu.Lock()
+	defer r.bot.mu.Unlock()
+	var out []created
+	for _, c := range r.bot.created {
+		if _, ok := c.props["cb_dm_reply"]; ok {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// RT-6.67 step 11: no reply to a person who has no DM to this agent carried; a DM
+// carried to the agent opens it, in that DM, under the person's post.
+func TestRT667AReplyNeedsACarriedDM(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	if _, err := r.ask(t, agent, replyTo("alice", "hello", "")); !errors.Is(err, errNoDM) {
+		t.Fatalf("without a DM: %v", err)
+	}
+	p := r.carried(t, dmA, alice, "please look")
+	if _, err := r.ask(t, agent, replyTo("carol", "hello", "")); !errors.Is(err, errNoDM) {
+		t.Fatalf("to a member who did not write: %v", err)
+	}
+	if _, err := r.ask(t, agent, replyTo("alice", "looking", p.ID)); err != nil {
+		t.Fatal(err)
+	}
+	got := r.replies()
+	if len(got) != 1 || got[0].channel != dmA || got[0].root != p.ID || got[0].text != "looking" {
+		t.Fatalf("the reply: %+v", got)
+	}
+	if !strings.Contains(errNoDM.Error(), "ask_human") {
+		t.Fatal("the refusal names no way to the person")
+	}
+}
+
+// RT-6.67 step 11: 24 h after the person's last carried DM the reply is refused,
+// and the refusal names ask_human; the stale key is gone.
+func TestRT667AReplyAfter24hNamesAskHuman(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carried(t, dmA, alice, "please look")
+	r.c.add(23 * time.Hour)
+	if _, err := r.ask(t, agent, replyTo("alice", "still here", "")); err != nil {
+		t.Fatalf("within 24 h: %v", err)
+	}
+	r.c.add(time.Hour + time.Minute)
+	_, err := r.ask(t, agent, replyTo("alice", "late", ""))
+	if !errors.Is(err, errAged) || !strings.Contains(err.Error(), "ask_human") {
+		t.Fatalf("after 24 h: %v", err)
+	}
+	if _, ok := r.kv.m[lastKey(agent, "alice")]; ok {
+		t.Fatal("the stale reply key stayed")
+	}
+	if len(r.replies()) != 1 {
+		t.Fatalf("replies %+v", r.replies())
+	}
+}
+
+// RT-6.67 step 11: the account must still bind the anchor, read uncached and held
+// 10 s as for a carry.
+func TestRT667AReplyNeedsTheBindingStill(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carried(t, dmA, alice, "please look")
+	r.prover.anchors[alice] = "mallory"
+	r.c.add(CacheFor + time.Second)
+	calls := r.prover.calls
+	if _, err := r.ask(t, agent, replyTo("alice", "hello", "")); !errors.Is(err, errBind) {
+		t.Fatalf("a rebound account: %v", err)
+	}
+	if r.prover.calls != calls+1 || r.prover.cached[len(r.prover.cached)-1] {
+		t.Fatalf("the proof was not read fresh: calls %d, cached %v", r.prover.calls-calls, r.prover.cached)
+	}
+	if len(r.replies()) != 0 {
+		t.Fatalf("posted %+v", r.replies())
+	}
+}
+
+// RT-6.67 step 11: `to` names the person the reply goes to; a root of another DM,
+// another person's post, a notice or an unknown post is refused.
+func TestRT667AReplyGoesOnlyToThatPerson(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carried(t, dmA, alice, "please look")
+	pc := r.carried(t, dmC, carol, "me too")
+	pe := r.bot.write(dmE, eve, "a stranger", r.c.Now())
+	notice := mm.Post{ID: id("anotice"), UserID: botMe, ChannelID: dmA, Props: map[string]any{"cb_dm_notice": true}}
+	r.bot.add(notice)
+	under := mm.Post{ID: id("underc"), UserID: carol, ChannelID: dmC, RootID: pc.ID}
+	r.bot.add(under)
+	// alice's own post outside her DM, and the agent's reply in carol's DM
+	inHome := mm.Post{ID: id("alicehome"), UserID: alice, ChannelID: "chan-home"}
+	r.bot.add(inHome)
+	toCarol := mm.Post{ID: id("tocarol"), UserID: botMe, ChannelID: dmC, Props: map[string]any{"cb_dm_reply": true}}
+	r.bot.add(toCarol)
+	for name, root := range map[string]string{"carol's post": pc.ID, "a reply in carol's DM": under.ID,
+		"eve's post": pe.ID, "a notice": notice.ID, "no post": id("nosuchpost"),
+		"alice's post in the home": inHome.ID, "the agent's reply to carol": toCarol.ID} {
+		r.c.add(time.Minute) // every request counts against the minute's six
+		if _, err := r.ask(t, agent, replyTo("alice", "hi", root)); !errors.Is(err, errRoot) {
+			t.Fatalf("root %s: %v", name, err)
+		}
+	}
+	if _, err := r.ask(t, agent, replyTo("eve", "hi", "")); !errors.Is(err, errNoDM) {
+		t.Fatalf("to a stranger: %v", err)
+	}
+	if _, err := r.ask(t, agent, replyTo("carol", "hi", under.ID)); err != nil {
+		t.Fatalf("carol under her own thread: %v", err)
+	}
+	got := r.replies()
+	if len(got) != 1 || got[0].channel != dmC || got[0].root != pc.ID {
+		t.Fatalf("replies %+v", got)
+	}
+}
+
+// RT-6.67 step 11: at most 6 replies a minute per agent.
+func TestRT667AtMostSixRepliesAMinute(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carried(t, dmA, alice, "please look")
+	for i := range RepliesPerMinute {
+		if _, err := r.ask(t, agent, replyTo("alice", fmt.Sprint("reply ", i), "")); err != nil {
+			t.Fatalf("reply %d: %v", i, err)
+		}
+	}
+	if _, err := r.ask(t, agent, replyTo("alice", "one more", "")); !errors.Is(err, errRate) {
+		t.Fatalf("the seventh: %v", err)
+	}
+	r.c.add(time.Minute)
+	if _, err := r.ask(t, agent, replyTo("alice", "a minute later", "")); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.replies()) != RepliesPerMinute+1 {
+		t.Fatalf("replies %d", len(r.replies()))
+	}
+}
+
+// RT-6.67 step 11: the reply is posted by the agent's own bot through the reader's
+// access or not at all; the handler has no bridge bot to fall back to.
+func TestRT667AReplyIsNeverPostedByTheBridgeBot(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carried(t, dmA, alice, "please look")
+	r.bots.err = errors.New("no enabled bot")
+	if _, err := r.ask(t, agent, replyTo("alice", "hello", "")); !errors.Is(err, errBot) {
+		t.Fatalf("without the agent's bot: %v", err)
+	}
+	if len(r.replies()) != 0 {
+		t.Fatalf("posted %+v", r.replies())
+	}
+	r.bots.err = nil
+	if _, err := r.ask(t, agent, replyTo("alice", "hello", "")); err != nil || len(r.replies()) != 1 {
+		t.Fatalf("with it: %v %+v", err, r.replies())
+	}
+}
+
+// RT-6.67 step 11: the text is protected as every text for people: links guarded,
+// mentions defused (mm.Client's post adds linkguard.Finished); over 16,000
+// characters it is refused.
+func TestRT667AReplysLinksAreGuardedAndMentionsDefused(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carried(t, dmA, alice, "please look")
+	raw := "@channel see [the log](https://evil.example/x) and @alice"
+	want := mirror.DefuseMentions(linkguard.Guard(raw))
+	if want == raw {
+		t.Fatal("the protection changes nothing here")
+	}
+	if _, err := r.ask(t, agent, replyTo("alice", raw, "")); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.replies(); len(got) != 1 || got[0].text != want {
+		t.Fatalf("posted %q, want %q", got, want)
+	}
+	if _, err := r.ask(t, agent, replyTo("alice", strings.Repeat("x", MaxReplyText+1), "")); err == nil {
+		t.Fatal("a text over 16,000 characters was taken")
+	}
+}
+
+// RT-6.67 steps 7 and 11: the reply goes with set_online=false (the Bot's only post
+// is CreateQuiet; mm's TestRT667CreateQuietPassesSetOnlineFalse pins its query) and its
+// mark `<prefix>dm_reply`, so the person's reply under it is carried.
+func TestRT667AReplyIsQuietAndMarkedAndAnswerable(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carried(t, dmA, alice, "please look")
+	post, err := r.ask(t, agent, replyTo("alice", "done, see the build", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := r.replies()
+	if len(got) != 1 || got[0].props["cb_dm_reply"] != true || got[0].root != "" {
+		t.Fatalf("the reply: %+v", got)
+	}
+	n := r.pub.n()
+	r.bot.add(mm.Post{ID: id("underreplyp"), UserID: alice, ChannelID: dmA, RootID: post, Message: "thanks",
+		CreateAt: r.c.Now().UnixMilli() + 1})
+	r.run(3 * FreshEvery)
+	if r.pub.n() != n+1 || r.pub.got[n].body["mm_root"] != post {
+		t.Fatalf("the person's reply under it: %d %+v", r.pub.n()-n, r.pub.got[n:])
+	}
+	// and the agent may answer in that thread: the person's reply is its root's thread
+	if _, err := r.ask(t, agent, replyTo("alice", "you're welcome", id("underreplyp"))); err != nil {
+		t.Fatal(err)
+	}
+	if last := r.replies()[1]; last.root != post {
+		t.Fatalf("under %q, want %q", last.root, post)
+	}
+}
+
+// RT-6.67 step 11: the sender is the subject's agent, never a body field: another
+// agent cannot reply to a DM carried to this one, and a body naming an agent is
+// refused.
+func TestRT667AReplysSenderIsTheSubject(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carried(t, dmA, alice, "please look")
+	r.bots.bots["agent-b"] = r.bot
+	if _, err := r.ask(t, "agent-b", replyTo("alice", "hi", "")); !errors.Is(err, errNoDM) {
+		t.Fatalf("another agent: %v", err)
+	}
+	body := replyTo("alice", "hi", "")
+	body["agent"] = agent
+	if _, err := r.ask(t, "agent-b", body); err == nil || errors.Is(err, errNoDM) {
+		t.Fatalf("a body naming the agent: %v", err)
+	}
+	if len(r.replies()) != 0 {
+		t.Fatalf("posted %+v", r.replies())
+	}
+}
+
+// RT-6.67 step 11: a resent request posts its reply once.
+func TestRT667AResentReplyIsPostedOnce(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carried(t, dmA, alice, "please look")
+	raw, _ := json.Marshal(replyTo("alice", "once", ""))
+	req := requests.Request{V: 1, Request: "same", Kind: "persondm", Payload: raw}
+	a, err := r.h.Reply(context.Background(), agent, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := r.h.Reply(context.Background(), agent, req)
+	if err != nil || string(a[0].Result) != string(b[0].Result) || len(r.replies()) != 1 {
+		t.Fatalf("resent: %v %s %s %d", err, a[0].Result, b[0].Result, len(r.replies()))
+	}
+}

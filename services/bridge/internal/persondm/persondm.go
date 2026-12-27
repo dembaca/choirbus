@@ -1,5 +1,6 @@
 // Package persondm carries a person's DM to an agent's own bot onto NATS (RT-6.67,
-// steps 1 to 9 and 12; ADR-014 piece 10's amendment of 2026-12-27): the bridge polls
+// steps 1 to 9 and 12) and posts the agent's reply there (step 11, reply.go;
+// ADR-014 piece 10's amendment of 2026-12-27): the bridge polls
 // the DMs of every enabled agent bot with that bot's own token, judges each new post
 // once, and publishes what a person who may write to the agent wrote on
 // <bus>.hu.dm.<agent>.<anchor> with inbound.EncodePost's body. Whatever it does not
@@ -160,8 +161,14 @@ type Handler struct {
 	users    map[string]cached[mm.User]
 	members  map[string]cached[bool]
 	rates    map[string][]time.Time
-	notes    map[string]note // the in-memory fallback of the notice keys
-	noteList []string        // their order, oldest first
+	notes    map[string]note        // the in-memory fallback of the notice keys
+	noteList []string               // their order, oldest first
+	replies  map[string][]time.Time // the agents' replies of the last minute (RT-6.67 step 11)
+	done     map[string]*replyDone  // the replies' answers by agent and request id
+
+	// slot guards nextSlot and pausedTill: the replies (RT-6.67 step 11) take the
+	// request bound from the request workers, the polls from Run.
+	slot sync.Mutex
 }
 
 type cached[T any] struct {
@@ -373,9 +380,11 @@ func (h *Handler) refreshOne(ctx context.Context, name string, now time.Time) {
 // take waits for the request bound's next slot (5 a second over all bots) and for a
 // 429's pause.
 func (h *Handler) take(ctx context.Context) {
+	h.slot.Lock()
 	now := h.now()
 	at := latest(now, h.nextSlot, h.pausedTill)
 	h.nextSlot = at.Add(time.Second / PerSecond)
+	h.slot.Unlock()
 	h.sleep(ctx, at.Sub(now))
 }
 
@@ -390,6 +399,8 @@ func (h *Handler) pauseOn(err error) {
 		wait = DefaultPause
 	}
 	until := h.now().Add(wait)
+	h.slot.Lock()
+	defer h.slot.Unlock()
 	if until.After(h.pausedTill) {
 		h.pausedTill = until
 		h.Log.Warn("persondm: Mattermost limits the requests; every poll waits", "wait", wait.String())

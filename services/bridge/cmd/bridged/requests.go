@@ -51,6 +51,7 @@ type requestWiring struct {
 	permissionDMs bool // set once the permission handler is wired
 	fileCopies    bool // set once the file handler is wired
 	threadByBusID bool // set once the history reads a thread by its bus id (#1629)
+	personDMs     bool // set once a person's DM is read and the agent's reply answered (RT-6.67)
 }
 
 // wireRequests wires the request scaffold when cfg.ReqPrefix is set.
@@ -94,7 +95,13 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 		defer wg.Done()
 		perm.Run(ctx)
 	}()
-	fhDMs := wirePersonDM(ctx, d, perm)
+	pdm := wirePersonDM(ctx, d, perm)
+	fhDMs := pdm != nil
+	if fhDMs {
+		// the agent's reply to a person's DM (RT-6.67 step 11): the signal names piece 15
+		handlers["persondm"] = pdm.Reply
+		out.personDMs = true
+	}
 	hist := &history.Handler{Log: log, Team: cfg.MMTeam, Homes: set, Presence: snapshot,
 		People: accounts}
 	if bots != nil {
@@ -170,13 +177,14 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 
 // wirePersonDM starts the person-DM reader (RT-6.67) when the bridge has the agents'
 // own bots, the admin token (the account proof) and both buckets; it shares the
-// prompts' account proof and their claim on an answer (perm). It says whether the
-// reader runs, so the file handler serves the files of its carried posts.
-func wirePersonDM(ctx context.Context, d requestDeps, perm *permission.Handler) bool {
+// prompts' account proof and their claim on an answer (perm). It returns the reader
+// when it runs (nil while not), so the file handler serves the files of its carried
+// posts and the request kind "persondm" posts the agent's reply.
+func wirePersonDM(ctx context.Context, d requestDeps, perm *permission.Handler) *persondm.Handler {
 	if d.bots == nil || d.cfg.AdminToken == "" || d.kv == nil || d.seen == nil {
 		d.log.Info("bridge: a person's DM to an agent is not read: it needs the agents' own bots, " +
 			"the admin token and both buckets")
-		return false
+		return nil
 	}
 	pdm := &persondm.Handler{Log: d.log, Bots: readerBots{d.bots}, Prover: perm, Claims: perm,
 		Presence: d.snapshot, Attest: d.attests, Members: mm.New(d.cfg.MMURL, d.cfg.AdminToken), Homes: d.set,
@@ -187,5 +195,5 @@ func wirePersonDM(ctx context.Context, d requestDeps, perm *permission.Handler) 
 		defer d.wg.Done()
 		pdm.Run(ctx)
 	}()
-	return true
+	return pdm
 }

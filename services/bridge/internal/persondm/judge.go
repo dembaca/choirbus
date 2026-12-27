@@ -122,6 +122,7 @@ func (h *Handler) carry(ctx context.Context, b *botState, channel string, p mm.P
 				"agent", b.agent, "post", p.ID, "error", err)
 		}
 	}
+	h.noteCarried(ctx, b.agent, anchor, p, channel) // the agent may reply for 24 h (step 11)
 	h.clearNotice(ctx, b.agent, p.UserID)
 	h.Log.Info("persondm: a person's DM was carried", "agent", b.agent, "post", p.ID, "subject", subject)
 	if state == reasonAway {
