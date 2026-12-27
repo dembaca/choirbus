@@ -4392,10 +4392,14 @@ class NatsPort:
                                 mm_root=m.mm_root or "", plain=ev.off == backlog.TODAY)
 
     def _heard(self, ch: str, i: backlog.Item) -> backlog.Heard:
-        """`Backlog.heard` from the session's asks file. The server's ask for a held request has three (RT-6.63)."""
+        """`Backlog.heard` from the session's asks file; an ask whose kind it does not name is an approval."""
         me, ask = identity.key_now(self), post_id(ch, i.target)
-        return backlog.Heard(asks.heard_answer(me, ask, person_id(i.anchor)),
-                             len(asks.answers_of(me, ask)) > 2 or asks.is_foreign(me, ask))
+        rule = backlog.THUMBS
+        if asks.is_foreign(me, ask):
+            rule = backlog.RELEASE
+        elif len(asks.answers_of(me, ask)) > 2:
+            rule = backlog.QUESTION if asks.kinds(me).get(ask) == "question" else backlog.APPROVAL
+        return backlog.Heard(asks.heard_answer(me, ask, person_id(i.anchor)), rule)
 
     async def _on_people_off(self, events: list[natsbus.PersonEvent]) -> None:
         """The bus's posts from while no process ran, all of a channel's verdict before any is handed on

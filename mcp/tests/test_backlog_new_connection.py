@@ -40,7 +40,7 @@ class Bus:
     def __init__(self, path: Path, cut: bool = True) -> None:
         self.b, self.cut = Backlog(path / "m.json", {"home": [ASK]}, now=START), cut
         self.b.offset, self.number = 0.0, 0
-        self.b.heard = lambda _ch, _i: Heard(choices=True)  # a question with three or four answers
+        self.b.heard = lambda _ch, _i: Heard(rule=backlog.QUESTION)  # a question with three or four answers
 
     def login(self, at: float, first: int = 1) -> None:
         cuts = self.b.next_cuts(at)
@@ -153,7 +153,8 @@ def test_a_choice_lapses_where_the_agent_holds_none_any_more(tmp_path: Path, hea
 ], ids=["a choice", "a yes", "none", "taken back since", "a no since", "another taken back"])
 def test_a_choice_replaces_the_answer_on_file(bus: Bus, heard: str, then: list[Item], goes: bool) -> None:
     """The agent has `heard` from before the start: it comes in no backlog again. A yes is not sure either way."""
-    bus.b.heard = lambda ch, i: Heard(heard if (ch, i.anchor, i.target) == ("home", "dembaca", ASK) else "", True)
+    bus.b.heard = lambda ch, i: Heard(heard if (ch, i.anchor, i.target) == ("home", "dembaca", ASK) else "",
+                                       backlog.QUESTION)
     for i in [*then, _item(44, ONE)]:
         bus.comes(i, pending=44 - i.seq)
     bus.login(START + 100, first=3)
@@ -161,7 +162,7 @@ def test_a_choice_replaces_the_answer_on_file(bus: Bus, heard: str, then: list[I
 
 
 def test_a_yes_that_is_not_sure_lapses_whatever_the_agent_has(bus: Bus) -> None:
-    bus.b.heard = lambda _ch, _i: Heard(TWO, True)
+    bus.b.heard = lambda _ch, _i: Heard(TWO, backlog.QUESTION)
     bus.comes(_item(44, YES))
     bus.login(START + 100, first=3)
     assert _seqs(bus.due(LATE)) == []
@@ -344,7 +345,8 @@ async def test_a_choice_that_replaces_one_heard_before_the_start_goes_on(off: Of
     """The process before handed on the third answer; the backlog's beginning went elsewhere."""
     monkeypatch.setattr(backlog, "SETTLE_SEC", 2.0)
     me, ask, person = off.w.me, nats_port.post_id(HOME, off.ask), nats_port.person_id("dembaca")
-    asks.add(me, ask, "dembaca", ask, title="Which?", answers=["wait", "stop", "delete it"], at=time.time() - 60)
+    asks.add(me, ask, "dembaca", ask, title="Which?", answers=["wait", "stop", "delete it"], kind="question",
+             at=time.time() - 60)
     asks.handed(me, asks.seen_key(ask, person, "three"), ask, person, asks.word_of("three", int(time.time()) * 1000))
     await off.logged_in()
     await _person(off.w.rig, HOME, {"kind": "reaction", "mm": "a" * 26, "emoji": ONE, "ref": off.ask})

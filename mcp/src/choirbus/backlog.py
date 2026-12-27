@@ -368,28 +368,37 @@ def _others(items: list[Item], keep: list[Item]) -> list[Item]:
     return [i for i in items if i.seq not in seqs]
 
 
+# Which keycaps that are not sure (lapse, go on) whatever the agent has, by the ask; another goes on where it replaces
+# an answer the agent has (`_held_before`).
+THUMBS = (frozenset({1, 3, 4}), frozenset({2}))   # go / no-go, no answers, or not known: as the thumb of its place
+APPROVAL = (frozenset({1}), frozenset[int]())     # an approval with three or four answers: the first is the go
+QUESTION = (frozenset[int](), frozenset[int]())   # a question with three or four
+RELEASE = (frozenset({1, 2, 4}), frozenset({3}))  # the server's for a held request: here, once, no (RT-6.63)
+
+
 @dataclass(frozen=True)
 class Heard:
     """What the asks file says of an item's ask (`Backlog.heard`): the reaction of the last answer of the item's person
-    the agent has ("" none), and whether the ask is known to offer three or four answers."""
+    the agent has ("" none), and the rule of its keycaps."""
 
     emoji: str = ""
-    choices: bool = False
+    rule: tuple[frozenset[int], frozenset[int]] = THUMBS
 
 
 def _doubtful(c: _Channel, i: Item, processed: int, heard: Heard) -> bool:
     """An answer of a backlog that is not whole which is not sure to be its person's last word: the connection was
     lost since it came, or its consumer has more to deliver. Never a no nor a withdrawal, nor a choice where the
-    agent still holds an earlier answer of that person (`_held_before`), which it replaces. Where the ask is
-    not known to offer three or four answers a keycap is judged as the thumb of its place: the second is a no."""
+    agent still holds an earlier answer of that person (`_held_before`), which it replaces, and as the
+    ask's rule for its keycaps says (`Heard.rule`)."""
     if not i.answer or _ends(i):
         return False
     if c.whole and i.seq not in c.broke:
         return False
     choice = a2a.choice_of(i.emoji)
-    if choice is None or not heard.choices:
-        return choice != 2
-    return not _held_before(c, i, processed, heard.emoji)
+    lapses, goes = heard.rule
+    if choice is None or choice in lapses:
+        return True
+    return choice not in goes and not _held_before(c, i, processed, heard.emoji)
 
 
 def _held_before(c: _Channel, i: Item, processed: int, heard: str) -> bool:

@@ -54,7 +54,7 @@ async def _comes(bus: NatsBus, seq: int, body: bytes, at: float, pending: int = 
 async def after(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> AsyncIterator[Next]:
     path, now = tmp_path / "m.json", time.time()
     w, bus, _ = _wired(monkeypatch, path)
-    asks.add(ME, ASK_ID, "dembaca", ASK_ID, title="Which?", answers=ANSWERS, at=now - 900)
+    asks.add(ME, ASK_ID, "dembaca", ASK_ID, title="Which?", answers=ANSWERS, kind="question", at=now - 900)
     await w.inbox.ensure_connected()
     await _comes(bus, 60, _reaction_body(SEQ, "three"), now - 600)
     events = await w.inbox.take(timeout_sec=1)
@@ -101,6 +101,7 @@ async def test_the_choice_goes_on_nowhere_where_the_file_cannot_be_read(after: N
 
 GO = ["go", "no-go"]
 YES_THEN_NO = ["+1", "-1"]
+MERGE = ["merge now", "wait", "close"]  # an approval: its file names no kind
 
 
 @pytest.mark.parametrize("last", [True, False], ids=["last word", "seen before 0.133.0"])
@@ -110,15 +111,18 @@ YES_THEN_NO = ["+1", "-1"]
     (GO, ["+1"], "two", ["no-go"]), (GO, [], "two", ["no-go"]), (GO, ["+1"], "-1", ["no-go"]),
     ([], ["+1"], "one", []), ([], ["two"], "one", []), ([], ["+1"], "two", [None]),
     (ANSWERS, [], "one", []), (ANSWERS, [], "two", []), (ANSWERS, ["three"], "+1", []),
-    (ANSWERS, ["three"], "two", ["stop"]),
+    (ANSWERS, ["three"], "two", ["stop"]), (ANSWERS, ["three"], "one", ["wait"]),
+    *((MERGE, before, "one", []) for before in ([], ["two"], ["three"], ["+1"])),
+    (MERGE, ["one"], "three", ["close"]), (MERGE, ["one"], "two", ["wait"]), (MERGE, [], "two", []),
 ])
 async def test_what_goes_on_of_an_answer_that_is_not_sure(  # noqa: PLR0913
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, last: bool, answers: list[str], before: list[str],
         emoji: str, told: list[str | None]) -> None:
-    """On an ask not known to offer three or four answers a keycap is judged as the thumb of its place."""
+    """By the ask: go / no-go (a keycap is the thumb of its place), an approval and a question with three answers."""
     now, person = time.time(), "hu:dembaca"
     w, bus, _ = _wired(monkeypatch, tmp_path / "m.json")
-    asks.add(ME, ASK_ID, "dembaca", ASK_ID, title="Merge?", answers=answers, at=now - 900)
+    asks.add(ME, ASK_ID, "dembaca", ASK_ID, title="Merge?", answers=answers, at=now - 900,
+             kind="question" if answers is ANSWERS else "approval")
     for n, was in enumerate(before):
         asks.handed(ME, asks.seen_key(ASK_ID, person, was), ASK_ID, person,
                     asks.word_of(was, int(now - 600 + n) * 1000) if last else None)
@@ -137,12 +141,21 @@ async def test_what_goes_on_of_an_answer_that_is_not_sure(  # noqa: PLR0913
         await w.inbox.close()
 
 
-def test_the_servers_ask_for_a_held_request_offers_three(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Also where the file does not say so: no answer to it goes on for its place."""
-    w, _, b = _wired(monkeypatch, tmp_path / "m.json", ask=False)
+@pytest.mark.parametrize("heard", ["", "one", "three"])
+@pytest.mark.parametrize(("emoji", "goes"), [("one", False), ("two", False), ("three", True), ("+1", False)])
+def test_only_the_no_to_a_held_request_goes_on(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, emoji: str,
+                                               goes: bool, heard: str) -> None:
+    """The server's ask, whose answers its file does not name."""
+    w, _, b = _wired(monkeypatch, tmp_path / "m.json", {"home": [SEQ]}, ask=False)
     asks.add(ME, ASK_ID, "dembaca", ASK_ID, kind="question",
              typed={"class": "approach", "object": "n1:home:1", "scope": asks.FOREIGN_SCOPE})
-    assert w.port._heard("home", backlog.Item(61, "dembaca", backlog.REACTION, SEQ, "two")) == backlog.Heard("", True)
+    if heard:
+        asks.handed(ME, "", ASK_ID, "hu:dembaca", asks.word_of(heard, 1000))
+    b.offset, b.heard = 0.0, w.port._heard
+    b.logged_in(time.time() - backlog.SETTLE_SEC - 5)
+    b.add("home", backlog.Item(61, "dembaca", backlog.REACTION, SEQ, emoji, at=time.time()), pending=1)
+    ((_, keep, _),) = b.due(time.time(), ready=False)
+    assert [i.seq for i in keep] == ([61] if goes else [])
 
 
 @pytest.mark.parametrize(("said", "heard"), [
