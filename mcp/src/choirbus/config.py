@@ -20,7 +20,8 @@ since 0.114.0, ``CB_MM_PROJECT_CHANNEL`` and ``CB_MM_CHANNEL`` became ``CB_AGENT
 ``CB_AGENT_LOBBY`` in 0.118.0 (#815) and are refused since 0.122.0 (REMOVED_SINCE), like
 every other old name. The registrar's
 other names (``MM_REG_*``, ``MM_REGISTER_URL``, ``MM_AGENT_PREFIX``,
-``MM_BOT_ATTESTATION``) are not renamed and read as they are.
+``MM_BOT_ATTESTATION``) are not renamed: where one is still read, it is read as it is
+(``MM_BOT_ATTESTATION`` is read nowhere since 0.133.0).
 """
 
 from __future__ import annotations

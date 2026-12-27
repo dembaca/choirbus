@@ -297,7 +297,11 @@ PROVEN = {
         # RT-6.65 step 4: a person's live event waits for the session's name and keeps its place; the tags pass
         # RT-6.65 step 4: a lost connection before the verdict (`Backlog.lost`, `backlog._doubtful`), which this walk
         # reaches; no reader of a bridge record changed: the tags pass again
-        "b332dbac45e854ee22aacd95408799f82d235988ae195b17e9e8583313e71f79",
+        # #1548 PR 3 (0.133.0): natsbus lost the outgoing `unreact` and `remove=` (no caller since
+        # #1775), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # the digest is drawn on the tree that merges #1548 PR 3 with dev (#1767, #1777) and #1782: the tags pass
+        # RT-6.11, RT-6.65: the ask that lapses and dev together; no wire form moves, the tags pass
+        "a555e929359c8be521baa42831f9b674bdd919a05468f4e1bc009d26f9d0f13a",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
