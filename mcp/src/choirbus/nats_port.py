@@ -422,6 +422,12 @@ class _HistoryError(Exception):
     """The bridge's history answer does not hold together: the read stays empty."""
 
 
+def _why(exc: Exception) -> str:
+    """For the log, why a history read failed: a refusal's own words, of anything else the type alone, since its text
+    may hold a post's words."""
+    return str(exc)[:200] if isinstance(exc, (_HistoryError, bridge_requests.RequestError)) else type(exc).__name__
+
+
 def held_in_records(posts: Sequence[Post], states: Mapping[str, list[askstate.AskState]],
                     asker: Callable[[Post], str]) -> dict[str, bool]:
     """ChatPort.held_by_askers over these ask state records: an ask post whose own agent's
@@ -3427,7 +3433,7 @@ class NatsPort:
                         if not (isinstance(exc, bridge_requests.RequestError)
                                 and self._thread_not_in(exc)):
                             log.info("nats: where the post %s is was not read in ~%s (%s)", post_id,
-                                     ch, str(exc)[:200])
+                                     ch, _why(exc))
                         continue
                     # #481: found by the bridge's read in a channel that takes no piece-7 reply:
                     # the home would drop it (the same fallback the seen case refuses).
@@ -5421,7 +5427,7 @@ class NatsPort:
                      if post is not None]
         except Exception as exc:  # noqa: BLE001 — a malformed answer maps to nothing
             log.warning("nats: the history read of ~%s did not map (%s): nothing read",
-                        channel, str(exc)[:200])
+                        channel, _why(exc))
             return []
         if since_ms is not None and since_ms > 0:
             posts = [post for post in posts if post.create_at >= since_ms]  # since, as Mattermost's
@@ -5498,7 +5504,7 @@ class NatsPort:
                      if post is not None]
         except Exception as exc:  # noqa: BLE001 — a malformed answer maps to nothing
             log.warning("nats: the history read of ~%s did not map (%s): nothing read",
-                        channel, str(exc)[:200])
+                        channel, _why(exc))
             if strict:
                 raise
             return [], False
@@ -5548,7 +5554,7 @@ class NatsPort:
             return await self._history_thread_at(channel, post_id)
         except Exception as exc:  # noqa: BLE001 — nothing read, never Mattermost
             log.warning("nats: the history read of thread %s in ~%s failed (%s): nothing read",
-                        post_id, channel, str(exc)[:200])
+                        post_id, channel, _why(exc))
             return Thread(post_id)
 
     async def _history_thread_at(self, channel: str, post_id: str) -> Thread:
