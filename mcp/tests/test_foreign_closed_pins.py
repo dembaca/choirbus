@@ -102,8 +102,9 @@ async def _send(p: Process, by: str, sender: str = STRANGER) -> str:
 async def test_nobody_holds_a_stranger_s_request(start: Start, asked: list[str], world: World, by: str) -> None:  # noqa: F811
     p = await world(start, _bare("nobody"))
     post = await _send(p, by)
+    await until(lambda: p.kept(post) is not None, what="the held post's entry")
     await _settled()
-    assert p.reached() == [] and not asked and p.kept(post) is not None
+    assert p.reached() == [] and not asked
 
 
 @pytest.mark.parametrize("by", ["dm", "mention"])
@@ -113,8 +114,9 @@ async def test_people_i_approve_holds_whom_it_does_not_name(start: Start, asked:
     p = await world(start, _bare("approved"))
     await p.attested(time.time(), STRANGER, "carol")
     post = await _send(p, by)
+    await until(lambda: p.kept(post) is not None, what="the held post's entry")
     await _settled()
-    assert p.reached() == [] and p.kept(post) is not None
+    assert p.reached() == []
 
 
 async def test_what_the_host_states_while_the_pins_are_closed(start: Start) -> None:  # noqa: F811
