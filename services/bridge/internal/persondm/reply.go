@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/linkguard"
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
@@ -408,8 +409,11 @@ func (h *Handler) mayReply(ctx context.Context, agent, anchor, account string) e
 		return errBind
 	}
 	ok, err := h.mayWrite(ctx, agent, anchor, account)
+	if errors.Is(err, homes.ErrOpenChannel) {
+		return errBind // the home is not carried into its open channel: no membership
+	}
 	if err != nil {
-		return err
+		return err // any other failure of the membership read asks again
 	}
 	if !ok {
 		return errBind

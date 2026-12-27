@@ -815,10 +815,9 @@ func TestRT667AnAdminTokens401AtTheMembershipAsksAgain(t *testing.T) {
 	}
 }
 
-// RT-6.67 step 11: the membership re-read follows the carry's rule: only a home
-// the bridge does not carry or knows no channel of, or a 404, once the homes are
-// read to their end, is final (`unbound`); before that, and any other failure,
-// asks again.
+// RT-6.67 step 11: the membership re-read is final (`unbound`) for a home the
+// bridge does not carry or knows no channel of, or a 404, once the homes are read
+// to their end, and for the open-channel refusal; any other failure asks again.
 func TestRT667AReplysHomeIsFinalOnlyByTheCarrysRule(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -831,7 +830,9 @@ func TestRT667AReplysHomeIsFinalOnlyByTheCarrysRule(t *testing.T) {
 		{"a 404, read to the end", &mm.StatusError{Status: http.StatusNotFound, Err: errors.New("404")}, true, "unbound"},
 		{"no home, not read to the end", fmt.Errorf("%w %q", homes.ErrNoHome, "home"), false, "retry"},
 		{"a 403, read to the end", &mm.StatusError{Status: http.StatusForbidden, Err: errors.New("403")}, true, "retry"},
-		{"another error", errors.New("open channel refused"), true, "retry"},
+		{"the open-channel refusal", fmt.Errorf("%w: home", homes.ErrOpenChannel), true, "unbound"},
+		{"the open-channel refusal, not read to the end", fmt.Errorf("%w: home", homes.ErrOpenChannel), false, "unbound"},
+		{"another error", errors.New("refused"), true, "retry"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)
