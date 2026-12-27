@@ -3178,6 +3178,7 @@ class NatsBus:
         # at the start (#213), and this process's own hand-overs since (a reconnect)
         self._last_seq: dict[str, int] = {}
         self._lapses: list[tuple[str, BacklogItem, float, Pin | None]] = []  # the lapses the asks file does not hold yet
+        self._gap_asks: dict[str, list[int] | None] = {}  # `answered_asks` at a channel's verdict (`_late_gaps`)
         self._lanes: dict[str, asyncio.Lock] = {}  # `hu.<channel>` -> held while one of its live events is handed on
         self._live_tries: dict[str, _LiveTry] = {}  # `hu.<channel>` -> its live event not handed on yet
         # channel (or `@dm`) -> the server time of the message whose sequence is in
@@ -3407,6 +3408,9 @@ class NatsBus:
     # RT-6.65 step 4: an event was given up at that time (epoch s): the asks open then that it bears on lapse; False
     # while the asks file does not say so
     lapse_ask: Callable[[str, BacklogItem, float], bool] | None = None
+    # RT-6.65 step 4: the open asks of the session in a channel, by stream sequence, that the agent holds an answer to;
+    # None while nobody can tell
+    answered_asks: Callable[[str], list[int] | None] | None = None
 
     def _backlog_cuts(self) -> str:
         """The hello's `cuts`: a new id for each login, a reconnect's too, while the backlog waits for its
@@ -3522,6 +3526,8 @@ class NatsBus:
             if (clock := self.server_clock()) > 0:  # RT-6.65 step 3: live by the server's clock, not the host's
                 b.offset = clock - time.time()
             due = [] if self._stood and not self._connected else b.due(time.time(), ready)  # none between two logins
+            for ch, _keep, _dropped in due:
+                self._gap_at_verdict(b, ch)  # before anything of it is handed on
             left = self._backlog_left = [*(self._backlog_left or ()), *due]
             while left:
                 await self._backlog_hand(b, left)
@@ -3619,17 +3625,56 @@ class NatsBus:
     def _lapses_now(self, ch: str, i: BacklogItem) -> None:
         """The ask `i` bears on lapses (RT-6.11); while the asks file does not say so it is tried again (`_lapses_again`)."""
         at = time.time()
-        if any((where, was.seq) == (ch, i.seq) for where, was, _at, _pin in self._lapses):
+        if any((where, was.seq, was.target) == (ch, i.seq, i.target) for where, was, _at, _pin in self._lapses):
             return  # waits already: its hand-over is tried again
         if self.lapse_ask is not None and not self.lapse_ask(ch, i, at):
-            self._lapses.append((ch, i, at, self.backlog.pin(ch, i.seq) if self.backlog is not None else None))
+            self._lapse_waits(ch, i, at)
+
+    def _lapse_waits(self, ch: str, i: BacklogItem, at: float) -> None:
+        """The durable position stays before `i` meanwhile, or where it is for one of no event (`_gap_lapses`)."""
+        b = self.backlog
+        self._lapses.append((ch, i, at, None if b is None else b.pin(ch, i.seq) if i.seq else b.hold(ch)))
+
+    def _gap_at_verdict(self, b: Backlog, ch: str) -> None:
+        """RT-6.65 step 4: where it is certain that people's events of `ch` are missing (`Backlog.gap`), a no or a
+        withdrawal may be among them: the asks the agent holds an answer to lapse. Else they are noted, for a gap that
+        is certain only later (`_late_gaps`)."""
+        held = self.answered_asks(ch) if self.answered_asks is not None else []
+        if b.gap(ch):
+            self._gap_lapses(ch, held)
+        else:
+            self._gap_asks[ch] = held
+
+    def _late_gaps(self) -> None:
+        """The gaps that are certain only after the verdict: the asks lapse whose answers the agent held at it and holds
+        still."""
+        for ch in self.backlog.late_gaps() if self.backlog is not None else ():
+            then, now = self._gap_asks.pop(ch, None), self.answered_asks(ch) if self.answered_asks is not None else []
+            self._gap_lapses(ch, now if then is None or now is None else [a for a in now if a in then])
+
+    def _gap_lapses(self, ch: str, held: list[int] | None) -> None:
+        """The asks `held` lapse; while nobody can tell which they are (None) they are looked for again (`_lapses_again`)."""
+        if held is None:
+            return self._lapse_waits(ch, BacklogItem(0, "", backlog.OTHER), time.time())
+        if held:
+            log.info("backlog: events of people in ~%s are missing: the asks answered there lapse", ch)
+        for ask in held:
+            self._lapses_now(ch, BacklogItem(0, "", backlog.POST, ask))
+
+    def _gap_again(self, ch: str) -> bool:
+        """Whether it is known now which asks lapse by a gap in `ch`; then they do."""
+        held = self.answered_asks(ch) if self.answered_asks is not None else []
+        if held is None:
+            return False
+        self._gap_lapses(ch, held)
+        return True
 
     def _lapses_again(self) -> None:
         """The lapses the asks file does not hold yet, tried again; once it does, the durable position may pass the
         event: until then the next process reads it again."""
         for entry in list(self._lapses):
             ch, i, at, pin = entry
-            if self.lapse_ask is not None and self.lapse_ask(ch, i, at):
+            if self._gap_again(ch) if not i.target else self.lapse_ask is not None and self.lapse_ask(ch, i, at):
                 self._lapses.remove(entry)
                 backlog.let_go(pin)
 
@@ -3922,6 +3967,7 @@ class NatsBus:
         token = await self._login.access_token()
         key = self._login.nkey()
         cuts = self._backlog_cuts()
+        asked = [key.removeprefix(HU_SINCE) for key in self._backlog_since()]
         hello = build_hello(token, self._s.home, self._s.guests, self._s.lobby, self._hello_since(),
                             fresh_presence=not self._presence_read, trusted=self._s.trusted,
                             trusted_cut=self._s.trusted_cut, session=self._session,
@@ -3935,7 +3981,7 @@ class NatsBus:
         del hello
         self._nc = nc
         if self.backlog is not None:
-            self.backlog.logged_in(time.time())  # RT-6.65: its 30 s run from here
+            self.backlog.logged_in(time.time(), asked)  # RT-6.65: its 30 s run from here
         self._opened_at = time.monotonic()  # not before: the login may have waited for its approval
         self._watch_read_loop(nc)
         self._note_address(nc.client_ip)
@@ -4596,6 +4642,7 @@ class NatsBus:
                 self._chan_record = (ack.stream_seq, ack.time, chans)
                 if self.backlog is not None:
                     self.backlog.cut = decode_channel_cut(data)  # RT-6.65 step 2
+                    self._late_gaps()
                 self._forget_cursors()
                 self._chan_event.set()
 
@@ -5958,6 +6005,7 @@ class NatsBus:
         gap = self._gaps.observe(key, ack.consumer_seq)
         if self.backlog is not None:  # before a repeat or a message without a sender is dropped: it is its number 1 too
             self.backlog.delivered(channel, ack.consumer_seq)
+            self._late_gaps()
         sender = self._person_sender(channel, subject)
         if sender is None:
             return

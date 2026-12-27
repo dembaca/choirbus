@@ -52,6 +52,7 @@ class Session:
         self.w.port.on_ask_lapsed = lambda: asklapse.tell(ME)
         bus, port = self.bus, self.w.port
         bus.agent_has, bus.lapse_ask, bus.bears_on_ask = port._agent_has, port._lapse_ask, port._bears_on_ask
+        bus.answered_asks = port._answered_asks
         bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
         bus._presence_read = True
         b.offset = 0.0

@@ -1065,6 +1065,8 @@ class NatsPort:
         self._mm_post_channel: OrderedDict[str, str] = OrderedDict()  # Mattermost post id -> channel name
         # Plan B piece 6: people's replies in the thread of a NATS post (an ask's), by Mattermost id
         self._person_replies: OrderedDict[str, Post] = OrderedDict()
+        # Those on their way to the agent, trusted as ever (not `stale`), by id: the root and the person (`told`)
+        self._replies_out: OrderedDict[str, tuple[str, str]] = OrderedDict()
         # Plan B piece 7: the channel of a Mattermost post the session saw (a person's post over
         # NATS, or any post from Mattermost), "" for a channel not over NATS; and per channel the
         # NATS senders of reactions on Mattermost posts, whose own bots' copies are the bridge's
@@ -1354,6 +1356,7 @@ class NatsPort:
                 bus.asks_known = self.asks_known  # RT-6.65 step 4
                 bus.open_asks = self._asks_by_channel
                 bus.agent_has = self._agent_has
+                bus.answered_asks = self._answered_asks
                 bus.left_source = lambda: self.left  # RT-6.59 step 2: a leave stops this bus next (#1723)
                 bus.hint_source = self.hint_source
                 bus.waived_source = self.waived_source
@@ -1910,6 +1913,7 @@ class NatsPort:
         named `done` or `told`, and the replay's own memory (`_replay_seen`) stays."""
         self._backlog_prior = {}
         self._keys = _Keys()
+        self._replies_out.clear()  # they went with the inbox's queue
 
     def _keep_floor(self) -> None:
         """The history's floor of this process, kept at its first leave: a new agent's rejoin reads marks of its
@@ -4144,10 +4148,19 @@ class NatsPort:
                 handover.undo(partial(self._person_replies.pop, post.id, None))
                 while len(self._person_replies) > self._memory:
                     self._person_replies.popitem(last=False)
+                if not back.stale:
+                    self._reply_goes_out(post)
             self._tell_person(PostEvent(post=post, channel_type=None, edited=False, replayed=ev.replayed,
                                         stale=back.stale, mark=self._pin(ch, ev.stream_seq)))
             return
         self._on_person_reaction(ev, cid)
+
+    def _reply_goes_out(self, post: Post) -> None:
+        """A person's reply is on its way to the agent, where it may answer an ask (`_reply_waits`), until `told`."""
+        self._replies_out[post.id] = (post.root_id, post.user_id)
+        handover.undo(partial(self._replies_out.pop, post.id, None))
+        while len(self._replies_out) > self._memory:
+            self._replies_out.popitem(last=False)
 
     # --- a person's post from while the session was off (RT-6.65 step 8, #1645) -------------------
 
@@ -4185,20 +4198,44 @@ class NatsPort:
             return True
         if i.kind == backlog.POST:
             return self._holds_any(key, target)
-        ended = {_answer_key(i.emoji)} if i.kind != backlog.UNREACTION else set()
-        if ended and asks.refuses(key, target):
-            ended.add("no")
+        said = {_answer_key(i.emoji)} if i.kind != backlog.UNREACTION else set()
+        return self._holds_other(key, target, i.anchor, said, ends=ends)
+
+    def _holds_other(self, key: str, target: str, anchor: str, said: set[str], *, ends: bool) -> bool:
+        """Whether the agent holds an answer of `anchor` to its ask `target` that is none of `said`."""
+        ended = said | {"no"} if said and asks.refuses(key, target) else said
         ask = self._ask_of(target)
-        told = self._held_answer(ask, i.anchor) if ask is not None else None
+        told = self._held_answer(ask, anchor) if ask is not None else None
         if told is not None:
             return told[0] not in ended
-        return asks.holds(key, target, person_id(i.anchor), ended, ends=ends)
+        return asks.holds(key, target, person_id(anchor), ended, ends=ends)
+
+    def _answered_asks(self, ch: str) -> list[int] | None:
+        """RT-6.65 step 4: the session's open asks in `ch` that the agent holds an answer to (`_holds_any`), by stream
+        sequence; None while the asks cannot be read. Never raises."""
+        key = identity.key_now(self)
+        try:
+            if not key:
+                return None
+            asks.must_read(key)
+            return [s for s in _open_ask_seqs(key, time.time()).get(ch, ()) if self._holds_any(key, post_id(ch, s))]
+        except Exception as exc:  # noqa: BLE001 — not known: asked again (NatsBus._lapses_again)
+            log.info("nats: the answered asks were not read: %s", type(exc).__name__)
+            return None
+
+    def _reply_waits(self, key: str, target: str) -> bool:
+        """Whether a reply of somebody who may approve, in the thread of the ask `target`, is on its way to the agent."""
+        return any(target in asks.in_thread(key, root) and self._may_count(who.removeprefix(PERSON))
+                   for root, who in self._replies_out.values())
 
     def _holds_any(self, key: str, target: str) -> bool:
         """Whether the agent holds an answer to its ask `target` that counted or whose person may approve, no refusal
-        and not taken back (`asks.held_by`). Never to the server's own ask for a held foreign request."""
+        and not taken back (`asks.held_by`), or a reply there is on its way to it (`_reply_waits`). Never to the
+        server's own ask for a held foreign request."""
         if asks.is_foreign(key, target):
             return False
+        if self._reply_waits(key, target):
+            return True
         ask = self._ask_of(target)
         said = self._answered.get((ask.mm, int(ask.asked)), {}) if ask is not None else {}
         held = asks.held_by(key, target, {person_id(a): got[0] for a, got in said.items()})
@@ -4513,6 +4550,7 @@ class NatsPort:
         over by neither path again (`backlog.Backlog.told`, RT-6.65 step 8)."""
         if not post.id or not is_person(post.user_id):
             return
+        self._replies_out.pop(post.id, None)
         b = self._backlog()
         if b is not None:
             b.told(post.id)
