@@ -598,16 +598,19 @@ def _open_ask_seqs(uid: str, now: float) -> dict[str, list[int]]:
 
 
 def _backlog_of(key: str, priors: dict[str, backlog.Marks],
-                channels: Iterable[str] | None = None) -> backlog.Backlog | None:
+                channels: Iterable[str] | None = None,
+                heard: Callable[[str, backlog.Item], str] | None = None) -> backlog.Backlog | None:
     """The people's backlog of the session's state key (RT-6.65); None without a key or when it cannot be read.
     `priors` keeps the marks the process's first start found, so a start tried again reads no crash of its own;
-    `channels` the ones the settings name: the positions of others are deleted (`Backlog.serves`)."""
+    `channels` the ones the settings name: the positions of others are deleted (`Backlog.serves`);
+    `heard` what the agent has of a person's answers (`Backlog.heard`)."""
     if not key:
         return None
     try:
         now = time.time()
         kept = backlog.Kept(backlog.marks_path(session_file.state_key(key)), priors.get(key))
         b = backlog.Backlog(kept, _open_ask_seqs(key, now), now)
+        b.heard = heard or b.heard
         if channels is not None:
             b.serves(channels)
     except Exception as exc:  # noqa: BLE001 — no backlog: the answers lapse as before
@@ -1448,7 +1451,8 @@ class NatsPort:
                               on_person=self._on_person, on_notice=self._on_notice,
                               session=self._session, since=since, **self._bus_options)
                 self._bus = bus
-                bus.backlog = _backlog_of(key, self._backlog_prior, getattr(bus, "channels", None))  # RT-6.65: the people's backlog of its open asks
+                bus.backlog = _backlog_of(key, self._backlog_prior, getattr(bus, "channels", None),
+                                          self._heard)  # RT-6.65: the people's backlog of its open asks
                 bus.on_people_off = self._on_people_off  # RT-6.65 step 8: judged before any is handed on
                 self._back_reads, self._back_floor = None, None  # a new start: its own thread reads
                 self._earlier(key)  # before this process posts or reads anything: what an earlier one left
@@ -4386,6 +4390,10 @@ class NatsPort:
         return self._back_entry(post, ev.where, names, cut=ev.off == backlog.CUT,
                                 nats_root=post_id(ev.where, m.root) if m.root is not None else "",
                                 mm_root=m.mm_root or "", plain=ev.off == backlog.TODAY)
+
+    def _heard(self, ch: str, i: backlog.Item) -> str:
+        """`Backlog.heard` from the session's asks file."""
+        return asks.heard_answer(identity.key_now(self), post_id(ch, i.target), person_id(i.anchor))
 
     async def _on_people_off(self, events: list[natsbus.PersonEvent]) -> None:
         """The bus's posts from while no process ran, all of a channel's verdict before any is handed on

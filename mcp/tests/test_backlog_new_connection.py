@@ -22,7 +22,7 @@ from test_lost_posts import _drop, _person
 from test_natsbus import until
 from test_renewal_drain import _renew
 
-from choirbus import backlog, natsbus, server
+from choirbus import asks, backlog, nats_port, natsbus, server
 from choirbus.backlog import ANSWER, OTHER, POST, REACTION, UNREACTION, Backlog, Item
 
 ASK, START = 40, 1000.0
@@ -144,6 +144,26 @@ def test_a_choice_lapses_where_the_agent_holds_none_any_more(tmp_path: Path, hea
         bus.comes(i, pending=44 - i.seq)
     bus.login(START + 100, first=3)
     assert _seqs(bus.due(LATE)) == [i.seq for i in then]
+
+
+@pytest.mark.parametrize(("heard", "then", "goes"), [
+    (TWO, [], True), (YES, [], True), ("", [], False),
+    (TWO, [_item(42, TWO, UNREACTION)], False), (TWO, [_item(42, NO)], False), (YES, [_item(42, TWO, UNREACTION)], True),
+], ids=["a choice", "a yes", "none", "taken back since", "a no since", "another taken back"])
+def test_a_choice_replaces_the_answer_on_file(bus: Bus, heard: str, then: list[Item], goes: bool) -> None:
+    """The agent has `heard` from before the start: it comes in no backlog again. A yes is not sure either way."""
+    bus.b.heard = lambda ch, i: heard if (ch, i.anchor, i.target) == ("home", "dembaca", ASK) else ""
+    for i in [*then, _item(44, ONE)]:
+        bus.comes(i, pending=44 - i.seq)
+    bus.login(START + 100, first=3)
+    assert _seqs(bus.due(LATE)) == [*(i.seq for i in then), *([44] if goes else [])]
+
+
+def test_a_yes_that_is_not_sure_lapses_whatever_the_agent_has(bus: Bus) -> None:
+    bus.b.heard = lambda _ch, _i: TWO
+    bus.comes(_item(44, YES))
+    bus.login(START + 100, first=3)
+    assert _seqs(bus.due(LATE)) == []
 
 
 def test_an_answer_is_doubtful_while_the_consumer_has_more_to_deliver(bus: Bus) -> None:
@@ -316,3 +336,24 @@ async def test_a_backlog_whose_beginning_went_elsewhere_hands_on_no_answer_from_
     await _reconnected(off, how)
     await _person(off.w.rig, HOME, {"kind": "post", "mm": "p" * 26, "text": f"@{off.w.me} hello"})
     assert await _said(off, 5) == []
+
+
+async def test_a_choice_that_replaces_one_heard_before_the_start_goes_on(off: Off,  # noqa: F811
+                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    """The process before handed on the third answer; the backlog's beginning went elsewhere."""
+    monkeypatch.setattr(backlog, "SETTLE_SEC", 2.0)
+    me, ask, person = off.w.me, nats_port.post_id(HOME, off.ask), nats_port.person_id("dembaca")
+    asks.add(me, ask, "dembaca", ask, title="Which?", answers=["wait", "stop", "delete it"], at=time.time() - 60)
+    asks.handed(me, asks.seen_key(ask, person, "three"), ask, person, asks.word_of("three", int(time.time()) * 1000))
+    await off.logged_in()
+    await _person(off.w.rig, HOME, {"kind": "reaction", "mm": "a" * 26, "emoji": ONE, "ref": off.ask})
+    await asyncio.sleep(0.3)
+    _elsewhere(off, monkeypatch, 1)
+    bus = off.w.port._bus
+    assert bus is not None and bus.backlog is not None
+    first = bus._nc
+    await _drop(bus)
+    await until(lambda: bus._nc not in (None, first) and bus._connected, timeout=10, what="a new connection")
+    await _person(off.w.rig, HOME, {"kind": "post", "mm": "p" * 26, "text": f"@{off.w.me} hello"})
+    assert await _said(off, 5) == [None]
+    assert asks.chosen_answers(me)[ask] == "wait"

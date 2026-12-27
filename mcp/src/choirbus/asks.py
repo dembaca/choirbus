@@ -762,6 +762,18 @@ def _of_open_asks(seen: set[str], asks: Iterable[str]) -> set[str]:
     return {s for s in seen if _of_open_ask(s, open_ids)}
 
 
+def heard_answer(uid: str, ask: str, person: str) -> str:
+    """The reaction of the person's last answer on an open ask that reached the agent (RT-6.65 step 4); "" for none, a
+    no, one taken back, and a file that cannot be read. Without a last word, as on an ask open since before 0.133.0,
+    an answer of theirs that was seen."""
+    if (last := last_words(uid).get((ask, person))) is not None:
+        choice = "go" if last.answer == "yes" else "ABCD"[int(last.answer[-1]) - 1] if last.answer[-1].isdigit() else ""
+        return a2a.console_reaction(choice) if choice else ""
+    mine = seen_key(ask, person, "")
+    said = sorted(k.removeprefix(mine) for k in _read(uid)[1] if k.startswith(mine))
+    return next((e for e in said if answer_of(e) == "yes" or choice_of(e) is not None), "")
+
+
 def was_seen(uid: str, key: str) -> bool:
     return key in _read(uid)[1]
 
