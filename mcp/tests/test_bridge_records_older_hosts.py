@@ -286,6 +286,8 @@ PROVEN = {
         # bus writes it, no host reads it, and no reader of a bridge record changed: the tags pass again
         # RT-6.65 step 4: the backlog is handed on only once the session knows its own asks (`NatsBus._knows_asks`),
         # which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # RT-6.65 step 4: a lost connection before the verdict (`Backlog.lost`, `backlog._doubtful`), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
         # #1548 PR 3 (0.133.0): natsbus lost the outgoing `unreact` and `remove=` (no caller since
         # #1775), which this walk reaches; no reader of a bridge record changed: the tags pass again
         "1b3e8df189a6725f71010d64db7eb9d26b6fde50a5224118a0c4e7cb703bd288",
