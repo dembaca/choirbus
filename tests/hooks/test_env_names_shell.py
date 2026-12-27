@@ -303,22 +303,25 @@ def test_a_file_the_bus_wrote_is_read_last_line_first(tmp_path):
 # --- lists of names -------------------------------------------------------------------
 
 
-# --- the session file keeps the attestation (RT-6.24) -----------------------------
+# --- the session file carries no attestation any more (RT-6.24) ----------------------
 
 SHAPED = "aGVhZA.cGF5bG9hZA.c2ln"  # a compact JWS's shape, nothing signed
 
 
-def test_the_session_file_loader_takes_its_attestation(tmp_path):
-    """`cb_load_env_file` brings `MM_BOT_ATTESTATION` into a script's environment
-    (cli/choirbus-lib.sh): the shell never mints one, it only carries it."""
+def test_the_session_file_loader_leaves_an_old_attestation_out(tmp_path):
+    """`cb_load_env_file` no longer brings `MM_BOT_ATTESTATION` into a script's environment
+    (cli/choirbus-lib.sh): no code reads it since 0.133.0 (RT-6.24 step 1); the bot's other
+    keys still load."""
     f = tmp_path / "s.env"
     f.write_text(f"MM_BOT_USER_ID={'m' * 26}\nMM_BOT_ATTESTATION={SHAPED}\nMM_OTHER=x\n")
     out = subprocess.run(["bash", "-c", 'source "$1"; cb_load_env_file "$2"; '
-                          'printf "%s" "${MM_BOT_ATTESTATION:-}"',
+                          'printf "%s|%s" "${MM_BOT_ATTESTATION-unset}" "${CB_MM_BOT_USER_ID:-}"',
                           "_", str(ROOT / "cli" / "choirbus-lib.sh"), str(f)],
                          capture_output=True, text=True, timeout=30,
-                         env={k: v for k, v in os.environ.items() if k != "MM_REGISTRAR_KEYS"})  # refused since 0.114.0
-    assert out.stdout == SHAPED
+                         # MM_REGISTRAR_KEYS is refused since 0.114.0; the shell's own attestation is not inherited
+                         env={k: v for k, v in os.environ.items()
+                              if k not in ("MM_REGISTRAR_KEYS", "MM_BOT_ATTESTATION")})
+    assert out.stdout == f"unset|{'m' * 26}"
 
 
 # --- #671: CB_RECORD_SIGNERS, its old name MM_REGISTRAR_KEYS refused since 0.114.0 -------------

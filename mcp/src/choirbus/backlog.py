@@ -21,7 +21,8 @@ later, only answers to open asks count, and a post on no open ask goes on marked
 (`Backlog.off`, #1645): the port keeps of those what is for the agent (comeback), each `stale`: the agent asks
 the person first. A post that counts as today is marked too (TODAY): it goes on whatever its kind, but the port
 judges it as the others, so it is no instruction after the process's crash either. What the server stored after the process's first login began (up to
-SKEW_SEC before it only past the handled position) is live and goes on whatever the verdict, on an open ask by the latest state per person; SETTLE_SEC runs from the last login that succeeded. What is held is never
+SKEW_SEC before it only past the handled position) is live and goes on whatever the verdict, on an open ask by the latest state per person, but an answer
+that is not sure to be the last word (`_doubtful`); SETTLE_SEC runs from the last login that succeeded. What is held is never
 handed out before the verdict, and a verdict goes on in stream order; the server judges each released event as
 every other, the 24 h by its delivery too (RT-6.11).
 
@@ -58,6 +59,7 @@ from pathlib import Path
 from typing import Any
 
 from . import a2a, session_file
+from .model import Answer
 
 log = logging.getLogger(__name__)
 
@@ -366,6 +368,48 @@ def _others(items: list[Item], keep: list[Item]) -> list[Item]:
     return [i for i in items if i.seq not in seqs]
 
 
+def _doubtful(c: _Channel, i: Item, processed: int) -> bool:
+    """An answer of a backlog that is not whole which is not sure to be its person's last word: the connection was
+    lost since it came, or its consumer has more to deliver. Never a no nor a withdrawal, nor a choice where the
+    agent still holds an earlier answer of that person (`_held_before`), which it replaces."""
+    if not i.answer or _ends(i):
+        return False
+    if c.whole and i.seq not in c.broke:
+        return False
+    return a2a.choice_of(i.emoji) is None or not _held_before(c, i, processed)
+
+
+def _held_before(c: _Channel, i: Item, processed: int) -> bool:
+    """Whether the agent still holds an answer of that person on that ask as `i` comes: one handed on, with no no
+    and no withdrawal of it since. One before it does not count again (RT-6.11 step 3)."""
+    same = [g for g in c.items if g.answer and (g.anchor, g.target) == (i.anchor, i.target) and g.seq < i.seq]
+    held: Item | None = None
+    for g in sorted(same, key=lambda g: g.seq):
+        if _reaches(g, processed):
+            held = _held_after(held, g)
+    return held is not None
+
+
+def _reaches(g: Item, processed: int) -> bool:
+    """Whether the agent has `g`: handed on by the process before, or a live no or withdrawal, which always goes on."""
+    if g.done or g.seq <= processed:
+        return True
+    return g.live and _ends(g)
+
+
+def _ends(g: Item) -> bool:
+    """A withdrawal or a no: neither is ever `_doubtful`."""
+    return g.kind == UNREACTION or a2a.answer_of(g.emoji) == Answer.NO
+
+
+def _held_after(held: Item | None, g: Item) -> Item | None:
+    if not _ends(g):
+        return g
+    if g.kind != UNREACTION or held is None:
+        return None
+    return None if (held.kind, held.emoji) == (REACTION, g.emoji) else held
+
+
 @dataclass(frozen=True)
 class Kept:
     """The marks file, and the marks the process's first backlog found there (`Backlog.prior`)."""
@@ -468,7 +512,8 @@ class _Channel:
     seen: set[int] = field(default_factory=set)
     skip: set[int] = field(default_factory=set)  # handed over or dropped by the previous process: skipped
     handled: int = 0      # the previous process's handled position: SKEW_SEC applies only past it
-    whole: bool = False   # a delivery said nothing more was pending
+    whole: bool = False   # a delivery of this connection said nothing more was pending
+    broke: set[int] = field(default_factory=set)  # held as a connection was lost (`_doubtful`)
     first: bool = True    # the next delivery is the first of this login's consumer (`delivered`)
     missed: bool = False  # a consumer's first delivery was not its number 1: its beginning went elsewhere
     judged: bool = False  # its verdict is out: what comes now goes on after the verdict's events (`more`)
@@ -524,9 +569,18 @@ class Backlog:
 
     def next_cuts(self, at: float) -> str:
         """The id for the hello of a login begun at `at`: a new one for every login, "" when no backlog waits."""
+        self.lost()
         self._attempt = at
         self.cuts_id = new_cuts_id() if self._open() else ""
         return self.cuts_id
+
+    def lost(self) -> None:
+        """The connection is gone: no verdict until the next login (`due`), whose consumer reads all of it again.
+        The backlog counts as read only once that consumer says so; what is held so far is noted (`_doubtful`)."""
+        self.login_at, self.cuts_id = 0.0, ""
+        for c in self._chans.values():
+            c.whole = False
+            c.broke.update(i.seq for i in c.items)
 
     def logged_in(self, now: float) -> None:
         """A login succeeded: SETTLE_SEC runs from now; the first one's begin divides the backlog from live."""
@@ -665,8 +719,11 @@ class Backlog:
 
     def _lapsed(self, c: _Channel, processed: int, today: int) -> list[Item]:
         """`lapsed`, and in stream order with it the posts on no open ask from while no process ran (`_while_off`):
-        marked CUT, of which the port keeps a mention alone (#1645); nothing on an open ask, as before."""
-        keep = lapsed(c.items, today)
+        marked CUT, of which the port keeps a mention alone (#1645); nothing on an open ask, as before. A live
+        answer that is not sure lapses too (`_doubtful`), and a reply of which that holds goes on as
+        read back (`replayed`)."""
+        keep = [replace(i, live=False) if i.kind == POST and i.target and i.seq in c.broke else i
+                for i in lapsed(c.items, today) if not _doubtful(c, i, processed)]
         cut = [i for i in _others(c.items, keep) if _while_off(i, processed) and i.target not in c.asks]
         c.off.update({i.seq: CUT for i in cut})
         return sorted([*keep, *cut], key=lambda i: i.seq)

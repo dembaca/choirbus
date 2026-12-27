@@ -96,15 +96,16 @@ def homes(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_tasks_across_home_guest_and_lobby(homes):
-    """RT-6.14 step 9: per channel its crown, tasks and asks; the guest's 👑
-    is its crown; an untrusted TASK root there is no task (RT-6.16 step 5);
+    """RT-6.14 step 9: per channel its crown, tasks and asks; a guest channel has no roster
+    here (only the home's comes from NATS, #1548), so its crown is none, also where an agent
+    there wears its 👑; an untrusted TASK root there is no task (RT-6.16 step 5);
     the unreadable channel is an error row and the others still come back."""
     out = json.loads(await server.coordinator("tasks", scope="all"))
     rows = {r["channel"]: r for r in out["channels"]}
     assert [r["channel"] for r in out["channels"]] == ["agents", "proj-b", "shut", "lobby"]
     assert rows["agents"]["crown"] is None and rows["agents"]["role"] == "home"
     assert [t["task"] for t in rows["agents"]["tasks"]] == ["t" * 26]
-    assert rows["proj-b"]["crown"] == "agent-b" and rows["proj-b"]["role"] == "guest"
+    assert rows["proj-b"]["crown"] is None and rows["proj-b"]["role"] == "guest"
     assert [(t["task"], t["agent"]) for t in rows["proj-b"]["tasks"]] == [("u" * 26, "agent-b")]
     assert [a["ask"] for a in rows["proj-b"]["asks"]] == ["k" * 26]
     assert rows["shut"] == {"channel": "shut", "role": "guest", "error": "403 Forbidden"}
@@ -126,13 +127,12 @@ async def test_asks_by_human_oldest_first_across_channels(homes):
 @pytest.mark.asyncio
 async def test_roster_across_homes(homes):
     """RT-6.14 step 9: per channel the agents whose home it is, coordinator first;
-    a guest from another home is not in that channel's roster."""
+    a guest from another home is not in that channel's roster, and a guest channel's roster
+    is empty: only the home's comes from NATS (#1548)."""
     out = json.loads(await server.coordinator("roster", scope="all"))
     rows = {r["channel"]: r for r in out["channels"]}
     assert [a["agent"] for a in rows["agents"]["roster"]] == ["agent-me"]
-    assert rows["proj-b"]["crown"] == "agent-b"
-    assert rows["proj-b"]["roster"] == [{"agent": "agent-b", "status": "working",
-                                         "coordinator": True}]
+    assert rows["proj-b"]["crown"] is None and rows["proj-b"]["roster"] == []
     assert rows["shut"]["error"] == "403 Forbidden" and rows["lobby"]["roster"] == []
     assert "asks_by_human" not in out
     # Names looked up once across the channels, never twice.

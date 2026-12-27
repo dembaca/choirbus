@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 from fakes import BOT, WORK, FakeBus, FakeRegistrar
-from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, until, server_has_subs  # the rig fixture comes from conftest.py
+from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, older_unreaction, until, server_has_subs  # the rig fixture comes from conftest.py
 from record_rig import _record
 
 from choirbus import a2a, compose, files, gate, login, natsbus, owners, server, tasks
@@ -311,10 +311,6 @@ class FakeNats:
         self.sent.append(("react", channel, ref, emoji))
         await self._come_back(channel, Message("reaction", ref=ref, emoji=emoji))
 
-    async def unreact(self, channel: str, ref: int, emoji: str) -> None:
-        self.sent.append(("unreact", channel, ref, emoji))
-        await self._come_back(channel, Message("unreaction", ref=ref, emoji=emoji))
-
     async def post_mm(self, channel: str, text: str, mm_root: str,
                       props: dict[str, natsbus.Prop] | None = None, files: Any = ()) -> None:
         """Plan B piece 7: a reply naming a Mattermost post (RT-6.42 step 13)."""
@@ -322,19 +318,18 @@ class FakeNats:
         await self._come_back(channel, Message("post", text, props=props or {}, mm_root=mm_root,
                                                files=tuple(files)))
 
-    async def react_mm(self, channel: str, mm_ref: str, emoji: str, remove: bool = False) -> None:
-        self.sent.append(("unreact_mm" if remove else "react_mm", channel, mm_ref, emoji))
-        await self._come_back(channel, Message("unreaction" if remove else "reaction",
-                                               emoji=emoji, mm_ref=mm_ref))
+    async def react_mm(self, channel: str, mm_ref: str, emoji: str) -> None:
+        self.sent.append(("react_mm", channel, mm_ref, emoji))
+        await self._come_back(channel, Message("reaction", emoji=emoji, mm_ref=mm_ref))
 
     async def dm(self, recipient: str, text: str, root: int | None = None,
                  props: dict[str, natsbus.Prop] | None = None) -> None:
         """A direct message (plan B piece 3): no own copy comes back, as on the bus."""
         self.sent.append(("dm", recipient, text, root, props))
 
-    async def dm_react(self, recipient: str, ref: int, emoji: str, remove: bool = False) -> None:
+    async def dm_react(self, recipient: str, ref: int, emoji: str) -> None:
         """A reaction on the DM lane (#890): kept, nothing comes back (no own copy of a DM)."""
-        self.sent.append(("dm_unreact" if remove else "dm_react", recipient, ref, emoji))
+        self.sent.append(("dm_react", recipient, ref, emoji))
 
     def dm_of(self, agent: str) -> bool:
         return agent in self.dms and self.presence_of(agent) != "offline"
@@ -1624,20 +1619,20 @@ async def test_two_agents_in_a_nats_home_post_reply_react_and_unreact(rig: Rig) 
         assert [r.user_id for r in await alice.reactions(root.id)] == [rig.names["bob"]]
         # alice reacts with the same emoji too, so her own unreaction has something to take
         # off: waiting for the echo of a removal that changes nothing would already be true
-        # before it arrives, and a removal that dropped everyone's reaction would pass. No tool
-        # takes a reaction off any more: the unreactions go on the bus directly, as an older
-        # host's would arrive.
+        # before it arrives, and a removal that dropped everyone's reaction would pass. No host
+        # sends an unreaction any more (0.133.0): they go on the bus in the wire form a host
+        # before it sent, on each sender's own subject, and the reading side is what is tested.
         ch, seq = parse_post_id(root.id)  # type: ignore[misc]
         await alice.add_reaction(root.id, "thumbsup")
         await until(lambda: len(alice._reacts.get(seq, {})) == 2,  # type: ignore[index]
                     what="alice's own reaction arrived")
-        await alice._require().unreact(ch, seq, "thumbsup")
+        await older_unreaction(rig, rig.names["alice"], ch, seq, "thumbsup")
         # a positive signal for her own echo: two reactions became one, and the one left is
         # bob's - her unreaction of the same emoji took nothing of his
         await until(lambda: [who for (_, who) in alice._reacts.get(seq, {})] == [rig.names["bob"]],  # type: ignore[index]
                     what="alice's unreaction took only her own reaction")
         assert [r.user_id for r in await alice.reactions(root.id)] == [rig.names["bob"]]
-        await bob._require().unreact(ch, seq, "thumbsup")
+        await older_unreaction(rig, rig.names["bob"], ch, seq, "thumbsup")
         # both memories: a port applies a reaction from its own event stream, so bob's own
         # unreaction reaches him on his consumer's schedule, not alice's (#52: this assert
         # once failed with bob's reaction still in his memory)

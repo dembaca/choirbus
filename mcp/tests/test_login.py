@@ -845,7 +845,7 @@ async def test_at_the_deadline_no_token_is_asked_for_and_no_cooldown_written(mon
 
 
 async def _quiet_services(monkeypatch):
-    from choirbus import attest, hookapi, lease, release
+    from choirbus import hookapi, lease, release
 
     async def forever(*a, **kw):
         await asyncio.Event().wait()
@@ -864,12 +864,11 @@ async def _quiet_services(monkeypatch):
 
     monkeypatch.setattr(hookapi, "HookAPI", API)
     monkeypatch.setattr(lease, "heartbeat", forever)
-    monkeypatch.setattr(attest, "start", forever)
     monkeypatch.setattr(release, "check_loop", forever)
 
 
 async def test_the_server_lifespan_starts_the_login_without_waiting_and_stops_it(monkeypatch, tmp_path):
-    from choirbus import attest, lease, release, server
+    from choirbus import server
     _login_env(monkeypatch, tmp_path)
     await _quiet_services(monkeypatch)
 
@@ -877,8 +876,6 @@ async def test_the_server_lifespan_starts_the_login_without_waiting_and_stops_it
         return None
 
     monkeypatch.setattr(server, "_start_hook_api", no_api)
-    monkeypatch.setattr(server, "_attest_start", lease.heartbeat)
-    assert attest and release
     spy = _Spy(monkeypatch)
     async with server._lifespan(None):
         await asyncio.wait_for(spy.started.wait(), 2)
@@ -890,7 +887,7 @@ async def test_the_server_lifespan_starts_the_login_without_waiting_and_stops_it
 
 
 async def test_without_login_settings_the_lifespan_starts_no_login(monkeypatch, tmp_path):
-    from choirbus import lease, server
+    from choirbus import server
     for name in ("CB_LOGIN_ISSUER", "MM_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "MM_LOGIN_CLIENT_ID"):
         monkeypatch.delenv(name, raising=False)
     await _quiet_services(monkeypatch)
@@ -899,7 +896,6 @@ async def test_without_login_settings_the_lifespan_starts_no_login(monkeypatch, 
         return None
 
     monkeypatch.setattr(server, "_start_hook_api", no_api)
-    monkeypatch.setattr(server, "_attest_start", lease.heartbeat)
     spy = _Spy(monkeypatch)
     async with server._lifespan(None):
         await asyncio.sleep(0)

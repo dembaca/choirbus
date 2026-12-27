@@ -26,6 +26,15 @@ from choirbus.nats_port import NatsPort
 TICKS = 4 * natsbus.BACKLOG_TICK_SEC  # in which a verdict that waits for nothing has been given
 
 
+async def stored(w: World, after: int, count: int = 1) -> int:
+    """The stream's last place once it holds `count` messages past `after`: a publish returns before it is stored."""
+    end = time.monotonic() + 5
+    while (last := await w.auth._last()) < after + count:
+        assert time.monotonic() < end, f"the stream holds {last}, not {after + count}"
+        await asyncio.sleep(0.01)
+    return last
+
+
 class Off:
     """alice's session is off with one open ask; its next start is held before it has its name."""
 
@@ -40,16 +49,18 @@ class Off:
         monkeypatch.setattr(NatsPort, "resolve", resolve)
 
     async def asks(self) -> None:
+        before = await self.w.auth._last()
         for _ in range(2):  # a start of 0, before the stream's first message, is never whole
             await self.w.rig.admin.publish(f"bus.ch.{HOME}.{self.w.me}", b"{}")
         await self.w.rig.admin.flush()
-        self.ask = await self.w.auth._last()
+        self.ask = await stored(self.w, before, 2)
         pid = nats_port.post_id(HOME, self.ask)
         asks.add(self.w.me, pid, "dembaca", pid, title="Merge?", answers=["yes", "no"], kind="approval",
                  at=time.time() - 60)
 
     async def says(self, how: str) -> int:
         """A person answers the ask `how`: the answer's place in the stream."""
+        before = await self.w.auth._last()
         if how == "console":
             (ask,) = _asks_of(self.w.me)
             body = {"v": 1, "kind": "answer", "ask": self.ask, "choice": "go",
@@ -58,7 +69,7 @@ class Off:
             await self.w.rig.admin.flush()
         else:
             await _person(self.w.rig, HOME, {"kind": "reaction", "mm": "a" * 26, "emoji": "+1", "ref": self.ask})
-        return await self.w.auth._last()
+        return await stored(self.w, before)
 
     async def logged_in(self) -> None:
         """The start as far as it goes without the name, and longer than a verdict takes."""

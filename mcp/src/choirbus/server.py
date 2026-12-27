@@ -81,75 +81,14 @@ def _is_our_plugin_key(key: Any) -> bool:
     """Whether an installed_plugins.json key names this plugin: the keys are
     "<plugin>@<marketplace>", so the name is what decides, never the install
     path. `choirbus` alone since 0.113.0 (#356): the names before it, `ai-agent-bus`
-    and `mattermost-ai-agent-bus`, were read until 0.112.0. For the update notice
-    (RT-6.2) and the stale-copy guard (RT-6.10) alike."""
+    and `mattermost-ai-agent-bus`, were read until 0.112.0. For the stale-copy
+    guard (RT-6.10); the hooks' update notice (RT-6.2) matches the same name in
+    `cb_newest_plugin_version`."""
     return isinstance(key, str) and re.fullmatch(r"choirbus(@.*)?", key) is not None
-
-
-def _versions_under(node: Any) -> list[str]:
-    """Every version found by a plugin.json under an installPath inside node."""
-    found: list[str] = []
-    if isinstance(node, dict):
-        path = node.get("installPath")
-        if isinstance(path, str):
-            try:
-                found.append(json.loads(
-                    (Path(path) / ".claude-plugin" / "plugin.json").read_text())["version"])
-            except (OSError, ValueError, KeyError):
-                pass
-        for v in node.values():
-            found.extend(_versions_under(v))
-    elif isinstance(node, list):
-        for v in node:
-            found.extend(_versions_under(v))
-    return found
-
-
-def _installed_versions() -> list[str]:
-    """The versions of this plugin that installed_plugins.json names, each read
-    from its install path's plugin.json (RT-6.2); [] when it cannot be read."""
-    reg = Path.home() / ".claude" / "plugins" / "installed_plugins.json"
-    try:
-        data = json.loads(reg.read_text())
-    except (OSError, ValueError):
-        return []
-    plugins = data.get("plugins") if isinstance(data, dict) else None
-    if not isinstance(plugins, dict):
-        return []
-    found: list[str] = []
-    for key, entries in plugins.items():
-        if _is_our_plugin_key(key):
-            found.extend(_versions_under(entries))
-    return found
 
 
 def _version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v)[:3]) or (0,)
-
-
-def _restart_how() -> str:
-    """How to restart onto the installed plugin (RT-6.2 step 8): by `--resume`
-    with this session's id, since `--continue` takes the newest session of a
-    directory several sessions share and may start another one's transcript."""
-    sid = session_file.session_id()
-    if not sid:
-        return "quit, then claude --resume and pick this session (not --continue)"
-    return (f"quit, then claude --resume {sid} (corral: corral run -- --resume {sid}); "
-            "not --continue: it takes the newest session of the directory")
-
-
-def _newer_installed() -> str | None:
-    """A newer plugin version installed than this server runs, if any (RT-6.2).
-
-    A running session keeps the plugin it started with; an update (also an
-    automatic one) applies after a restart: quit, then `claude --resume <session-id>`
-    (not `--continue`: it takes the newest session of the directory).
-    """
-    found = _installed_versions()
-    newest = max(found, key=_version_key, default=None)
-    if newest and VERSION != "unknown" and _version_key(newest) > _version_key(VERSION):
-        return newest
-    return None
 
 
 def _registered_trees() -> list[tuple[Path, str]]:
@@ -247,8 +186,6 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
     # The session's heartbeat: renews its status lease and the crown (RT-6.6),
     # reminds of open asks and, with the crown, looks for a stall (RT-6.19).
     task = asyncio.create_task(lease.heartbeat(_bus_client, stall.watch))
-    # A bot handed in by the host: check and log its attestation (RT-6.24).
-    attested = asyncio.create_task(_attest_start())
     # The bridge's signed release record, when CB_RECORDS_URL is set (RT-6.30).
     checking = asyncio.create_task(release.check_loop())
     # The Keycloak login, when CB_LOGIN_* is set; the session never waits
@@ -272,7 +209,6 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
         await _final_stats_on_nats()
         await compose.stop_nats(_client)
         task.cancel()
-        attested.cancel()
         checking.cancel()
         if logging_in is not None:
             logging_in.cancel()
@@ -638,14 +574,6 @@ def _last_post_sec(me: str, home: str) -> int | None:
     except ValueError:
         return None
     return at // 1000 if at > 0 else None
-
-
-async def _attest_start() -> None:
-    """RT-6.24 steps 1–2 for a bot this server was handed (a token in its
-    environment); session_start does it for one it registers. Never raises."""
-    client = await _bus_client()
-    if client is not None and client.token:
-        await attest.start(client)
 
 
 _hook_api: hookapi.HookAPI | None = None
@@ -2996,16 +2924,14 @@ async def _announce(client: ChatPort, project: str, task: str, model: str, capab
         f"{_code(_one_line(project))} · {_code(_one_line(branch))} · {_one_line(model) or '–'} · {role}",
         f"for {who} · trusts {', '.join(trusted) or '–'} · can: {_one_line(capabilities) or '–'}",
     ]
-    # The same as a card in the post's props, for the server's roster (RT-6.14),
-    # with the registrar's attestation for whoever reads the card (RT-6.24).
-    signed = os.environ.get(attest.ENV, "")
-    own = attest.check_own(signed, bot_id=me.id, username=me.username)
+    # The same as a card in the post's props, for the server's roster (RT-6.14); no session has
+    # an attestation of its own to put on it (RT-6.24 step 3).
     card = a2a.card(
         name=me.username, task=_one_line(task), version=VERSION,
         capabilities=_one_line(capabilities), project=_one_line(project),
         branch=_one_line(branch), model=_one_line(model), role=role,
         kind="autonomous" if autonomous else "session", responsible=responsible,
-        trusted=trusted, push=PUSH, relay=RELAY, attestation=signed if own.publish else "",
+        trusted=trusted, push=PUSH, relay=RELAY,
     )
     _done_typing()
     stats.set_user(me.id)
