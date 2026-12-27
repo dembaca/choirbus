@@ -762,7 +762,7 @@ func (h *Handler) shape(ctx context.Context, bot *mm.Client, post mm.Post, ids b
 	anchor, rec, isBot := h.person(ctx, bot, post.UserID)
 	out := answerPost{
 		ID: post.ID, UserID: post.UserID, ChannelID: post.ChannelID, RootID: post.RootID,
-		Type: post.Type, Message: post.Message, Props: post.Props, FileCount: post.FileCount,
+		Type: post.Type, Message: shownMessage(post, h.PropsPrefix, isBot), Props: post.Props, FileCount: post.FileCount,
 		FileIDs:  fileIDs(post.FileIDs, ids),
 		CreateAt: post.CreateAt, UpdateAt: post.UpdateAt, EditAt: post.EditAt, DeleteAt: post.DeleteAt,
 		Anchor: anchor, Account: rec, Bot: isBot,
@@ -781,6 +781,22 @@ func (h *Handler) shape(ctx context.Context, bot *mm.Client, post mm.Post, ids b
 		}
 	}
 	return out
+}
+
+// shownMessage is a post's message as a read shows it: for a bot's copy whose answer
+// the mirror put into its card (RT-6.36 step 10) the message and that answer,
+// without the card's quote.
+func shownMessage(post mm.Post, prefix string, isBot bool) string {
+	if _, ok := post.Props[prefix+mirror.AnswerCardProp]; !ok || !isBot || prefix == "" {
+		return post.Message
+	}
+	cards, _ := post.Props["attachments"].([]any)
+	if len(cards) == 0 {
+		return post.Message
+	}
+	card, _ := cards[0].(map[string]any)
+	text, _ := card["text"].(string)
+	return post.Message + mirror.CardAnswer(text)
 }
 
 // person is a Mattermost account as the answer names it: its anchor and record

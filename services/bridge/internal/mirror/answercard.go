@@ -12,15 +12,17 @@ package mirror
 // than maxCardAnswer characters or than maxCardLines lines, or with a block of its own
 // (a list, a table, code, a heading, a quote), goes into the message under a heading
 // and the quote instead, and one too long for a post with them stays a plain post.
+// A post Mattermost refuses in either form goes once more as a plain post.
 //
 // The person's post is what the bridge itself carried onto NATS
 // (`<bus>.hu.<home>.<anchor>`, RT-6.42 step 2: never a bot's), read by the home's
 // reader in stream order before the agent's answer. What the reader did not see
 // (a restart, a thread evicted) gives a plain post. The name and the quote are a
-// person's text: Markdown in them is escaped, no mention stays live, links are
-// guarded.
+// person's text: links and domains become the word "link", Markdown is escaped,
+// no @-mention takes effect.
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 	"sync"
@@ -32,6 +34,9 @@ import (
 
 const (
 	answerColor = "#7c4dff" // violet, apart from the asks' amber and red
+	// AnswerCardProp (after the props prefix) marks the copy whose answer is in
+	// its card, for the history read (internal/history); no sender may set it.
+	AnswerCardProp = "answer_card"
 	// MaxAnswerThreads bounds the threads the mirror keeps a person's last post
 	// of; a new one past it drops the thread a person wrote in longest ago.
 	MaxAnswerThreads = 1000
@@ -52,9 +57,26 @@ const (
 // a quote at a line's start, a table's pipe, a fence, an indented code line.
 var blockRE = regexp.MustCompile("(?m)^[ \t]*(?:[-*+][ \t]|[0-9]+[.)][ \t]|#|>)|\\||```|~~~|^(?: {4}|\t)")
 
+// linkRE is what Mattermost may make a link of in a quoted line: a URL, a bare
+// domain (each label of letters, digits, `_` or `-`, the last of letters), with
+// its path. It is the word "link" in the quote.
+var linkRE = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*:\S+|(?:[a-z0-9_-]+\.)+[a-z]{2,}\b\S*`)
+
+// leadingMention is a post that starts, after a 👑 and its bus word, with an
+// @-mention: work between agents, unless it names the person who asked.
+var leadingMention = regexp.MustCompile("^\\s*(?:👑\\s*)?(?:`?[A-Z]{2,11}`?[\\s:·—–-]*)?@([A-Za-z0-9][A-Za-z0-9._-]*)")
+
 // markdown escapes what would make a person's name or line Markdown.
 var markdown = strings.NewReplacer(`\`, `\\`, "*", `\*`, "_", `\_`, "~", `\~`, "`", "\\`",
 	"[", `\[`, "]", `\]`, "(", `\(`, ")", `\)`, "#", `\#`, ">", `\>`, "|", `\|`, "!", `\!`)
+
+var lineEnds = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+// noAnswer are the bus words (the host's flat `a2a_kind`) of posts that are work,
+// not an answer to a person: they get no card and use none up.
+var noAnswer = map[string]bool{"ACK": true, "PROGRESS": true, "WAITING": true, "HELLO": true,
+	"IDLE": true, "BYE": true, "TASK": true, "DELEGATE": true, "HANDOVER": true,
+	"ASSIGNMENTS": true, "CANCEL": true}
 
 // question is a person's last post in a thread: the username as it is and
 // escaped, and the quoted line.
@@ -116,26 +138,90 @@ func (a *answerCards) open(sender, root string) *question {
 	return q
 }
 
-// answerForm is an agent's post in the Mattermost thread root as an answer: text is
-// its guarded text, cards its own cards. A short answer moves into a card, a long
-// one gets the heading; none for a status post, an ask or a reminder, nor beside a
-// card the post has already (a debug card).
-func (m *Mirror) answerForm(sender, root string, msg message.Msg, cards []any, text string) (string, []any) {
-	q := m.asked.open(sender, root)
-	if q == nil || cards != nil || m.askKind(msg) != "" || m.statusPost(msg) {
-		return text, cards
+// answerIn is an agent's post as Handle has it before its create: its guarded text,
+// its own cards and its props, which answerForm changes in place.
+type answerIn struct {
+	sender, root string
+	msg          message.Msg
+	text         *string
+	cards        *[]any
+	props        map[string]any
+}
+
+// answerUndo takes the answer form back for a plain post.
+type answerUndo struct {
+	in    answerIn
+	plain string
+	on    bool
+	key   string
+}
+
+// answerForm makes an agent's post in a thread an answer: a short answer moves into
+// a card, a long one gets the heading; none for a post that answers nobody, nor
+// beside a card the post has already (a debug card).
+func (m *Mirror) answerForm(in answerIn) *answerUndo {
+	u := &answerUndo{in: in, plain: *in.text, key: m.Prefix + AnswerCardProp}
+	q := m.asked.open(in.sender, in.root)
+	if q == nil || !m.answers(q, in.msg, *in.cards) {
+		return u
 	}
-	if short(msg.Text) {
-		return "", []any{cardOf(q, text)}
+	u.on = true
+	if short(in.msg.Text) {
+		*in.cards = []any{cardOf(q, *in.text)}
+		in.props[u.key] = "1"
+		*in.text = ""
+		return u
 	}
-	return headed(q, text), nil
+	*in.text = headed(q, *in.text)
+	return u
+}
+
+// answers says the post can answer the person of q.
+func (m *Mirror) answers(q *question, msg message.Msg, cards []any) bool {
+	return cards == nil && m.askKind(msg) == "" && !m.noAnswer(msg) && !toAgent(msg.Text, q.raw)
+}
+
+// orPlain is create that posts the plain form: at top level (the thread's root is
+// gone, RT-6.36 step 4) at once, and after Mattermost refused the answer form once,
+// unless the refusal names the root, which its own fallback takes.
+func (u *answerUndo) orPlain(create func(string) (string, error)) func(string) (string, error) {
+	return func(root string) (string, error) {
+		if root == "" {
+			u.undo()
+		}
+		pid, err := create(root)
+		var refused *Refused
+		if !u.on || !errors.As(err, &refused) || strings.Contains(strings.ToLower(refused.Error()), "root") {
+			return pid, err
+		}
+		u.undo()
+		return create(root)
+	}
+}
+
+func (u *answerUndo) undo() {
+	if u.on {
+		*u.in.text, *u.in.cards, u.on = u.plain, nil, false
+		delete(u.in.props, "attachments")
+		delete(u.in.props, u.key)
+	}
 }
 
 // short says an answer fits a card unfolded.
 func short(text string) bool {
 	text = strings.TrimSpace(text)
-	return utf8.RuneCountInString(text) <= maxCardAnswer && strings.Count(text, "\n") < maxCardLines &&
-		!blockRE.MatchString(text)
+	if utf8.RuneCountInString(text) > maxCardAnswer || strings.Count(text, "\n") >= maxCardLines {
+		return false
+	}
+	return !blockRE.MatchString(text)
+}
+
+// toAgent says a post starts with an @-mention of someone other than the person
+// who asked. The mirror cannot tell an agent's name from a person's cheaply, so any
+// other name counts as an agent's.
+func toAgent(text, person string) bool {
+	m := leadingMention.FindStringSubmatch(text)
+	return m != nil && !strings.EqualFold(m[1], person)
 }
 
 func cardOf(q *question, text string) map[string]any {
@@ -155,6 +241,7 @@ func headed(q *question, text string) string {
 	return out
 }
 
+// quoted is the quote and the empty line that parts it from the answer.
 func quoted(q *question) string {
 	if q.line == "" {
 		return "\n"
@@ -162,17 +249,27 @@ func quoted(q *question) string {
 	return "> " + q.line + "\n\n"
 }
 
+// CardAnswer is the answer in a card's text: the text after the quote and its empty
+// line (the history read's message, internal/history).
+func CardAnswer(text string) string {
+	if !strings.HasPrefix(text, "> ") {
+		return strings.TrimPrefix(text, "\n")
+	}
+	_, after, _ := strings.Cut(text, "\n\n")
+	return after
+}
+
 // answered uses up sender's card in the thread root once its post is in
-// Mattermost, card or not; a status post uses none.
+// Mattermost, card or not; a post that answers nobody uses none.
 func (m *Mirror) answered(sender, root string, msg message.Msg) {
-	if m.statusPost(msg) {
+	if m.noAnswer(msg) {
 		return
 	}
 	a := &m.asked
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	q := a.threads[root]
-	if q == nil {
+	if q == nil || toAgent(msg.Text, q.raw) {
 		return
 	}
 	q.answered[sender] = true
@@ -181,27 +278,24 @@ func (m *Mirror) answered(sender, root string, msg message.Msg) {
 	}
 }
 
-// statusPost says the post's bus word (the host's flat `a2a_kind`, taken from its
-// first word) is ACK, PROGRESS or WAITING: a sign of work, no answer.
-func (m *Mirror) statusPost(msg message.Msg) bool {
+// noAnswer says the post's bus word marks work, not an answer.
+func (m *Mirror) noAnswer(msg message.Msg) bool {
 	k, _ := msg.Props[m.Prefix+askKind].(string)
-	switch strings.ToUpper(k) {
-	case "ACK", "PROGRESS", "WAITING":
-		return true
-	}
-	return false
+	return noAnswer[strings.ToUpper(k)]
 }
 
-// quoteLine is a text's first line that is not blank, cut to maxQuote characters:
-// the link guard first, then every mention plain (code or not: escaped, nothing is
-// code), no sender mark, its Markdown escaped.
+// quoteLine is a text's first line that is not blank (any line end counts, a lone
+// \r too), its links and domains the word "link", cut to maxQuote characters: the
+// link guard, then every mention plain (code or not: escaped, nothing is code), no
+// sender mark, its Markdown escaped.
 func quoteLine(text string) string {
 	line := ""
-	for l := range strings.SplitSeq(text, "\n") {
+	for l := range strings.SplitSeq(linkguard.Spaced(lineEnds.Replace(text)), "\n") {
 		if line = strings.TrimSpace(l); line != "" {
 			break
 		}
 	}
+	line = linkRE.ReplaceAllString(line, "link")
 	if utf8.RuneCountInString(line) > maxQuote {
 		line = string([]rune(line)[:maxQuote-1]) + "…"
 	}

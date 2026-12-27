@@ -1527,3 +1527,25 @@ func TestABusIDReadsBoundsAreRefused(t *testing.T) {
 		t.Fatalf("without the id map: %v", err)
 	}
 }
+
+// RT-6.36 step 10: a read shows the answer of the bridge's answer card as the message,
+// without the quote; the same shape from a person, or without the mark, stays as it is.
+func TestTheAnswerCardsAnswerIsTheMessage(t *testing.T) {
+	r := newRig(t)
+	r.h.PropsPrefix = "cb_"
+	ctx := context.Background()
+	card := map[string]any{"title": "Answer to alice", "text": "> the question\n\nall green"}
+	props := map[string]any{"cb_" + mirror.AnswerCardProp: "1", "attachments": []any{card}}
+	got := r.h.shape(ctx, r.mm.client(), mm.Post{ID: "p1", UserID: "u-bot", ChannelID: cid, Props: props}, false)
+	if got.Message != "all green" {
+		t.Fatalf("message %q", got.Message)
+	}
+	for name, p := range map[string]mm.Post{
+		"a person's": {ID: "p2", UserID: "u-alice", Message: "m", Props: props},
+		"unmarked":   {ID: "p3", UserID: "u-bot", Message: "m", Props: map[string]any{"attachments": []any{card}}},
+	} {
+		if got := r.h.shape(ctx, r.mm.client(), p, false); got.Message != "m" {
+			t.Fatalf("%s: message %q", name, got.Message)
+		}
+	}
+}

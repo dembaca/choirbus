@@ -24,7 +24,15 @@ var cardSeq uint64 = 100
 
 // reply mirrors a post of sender in the person's thread and returns its copy's
 // text and its cards.
-func answer(t *testing.T, m *Mirror, sink *fakeSink, sender, text string, props map[string]any) (string, []any) {
+// cardRig is a mirror and its sink for one test.
+type cardRig struct {
+	t    *testing.T
+	m    *Mirror
+	sink *fakeSink
+}
+
+func (r cardRig) answer(sender, text string, props map[string]any) (string, []any) {
+	t, m, sink := r.t, r.m, r.sink
 	t.Helper()
 	cardSeq++
 	root := uint64(1)
@@ -56,23 +64,23 @@ func answerCardOf(t *testing.T, cards []any) map[string]any {
 func TestAStatusPostIsPlainAndKeepsTheCard(t *testing.T) {
 	m, sink := cardMirror(t)
 	for _, k := range []string{"ack", "PROGRESS", "waiting"} {
-		if _, cards := answer(t, m, sink, "agent-a", k+" on it", map[string]any{"a2a.a2a_kind": k}); cards != nil {
+		if _, cards := (cardRig{t, m, sink}).answer("agent-a", k+" on it", map[string]any{"a2a.a2a_kind": k}); cards != nil {
 			t.Fatalf("%s got a card: %v", k, cards)
 		}
 	}
-	_, cards := answer(t, m, sink, "agent-a", "here it is", nil)
+	_, cards := (cardRig{t, m, sink}).answer("agent-a", "here it is", nil)
 	answerCardOf(t, cards)
 }
 
 // RT-6.36 step 10: each agent has its own card, and a person's new post opens them again.
 func TestEachAgentAndEachNewPostOfThePersonGetsACard(t *testing.T) {
 	m, sink := cardMirror(t)
-	_, a := answer(t, m, sink, "agent-a", "one", nil)
-	_, b := answer(t, m, sink, "agent-b", "two", nil)
+	_, a := (cardRig{t, m, sink}).answer("agent-a", "one", nil)
+	_, b := (cardRig{t, m, sink}).answer("agent-b", "two", nil)
 	answerCardOf(t, a)
 	answerCardOf(t, b)
 	m.PersonPosted(askedPost, "w1w2e3r4t5y6u7i8o9p0a1s2d3", "alice", "and now?")
-	_, again := answer(t, m, sink, "agent-a", "three", nil)
+	_, again := (cardRig{t, m, sink}).answer("agent-a", "three", nil)
 	if c := answerCardOf(t, again); c["text"] != "> and now?\n\nthree" {
 		t.Fatalf("the quote is the person's last post: %v", c)
 	}
@@ -82,15 +90,15 @@ func TestEachAgentAndEachNewPostOfThePersonGetsACard(t *testing.T) {
 func TestAnUnknownQuestionGivesAPlainPost(t *testing.T) {
 	m, sink, st := newMirror(t)
 	st.posts[1] = Post{ID: askedPost}
-	if _, cards := answer(t, m, sink, "agent-a", "answer", nil); cards != nil {
+	if _, cards := (cardRig{t, m, sink}).answer("agent-a", "answer", nil); cards != nil {
 		t.Fatalf("no question known, yet a card: %v", cards)
 	}
 	m.PersonPosted("", "e1w2e3r4t5y6u7i8o9p0a1s2d3", "alice", "elsewhere")
-	if _, cards := answer(t, m, sink, "agent-a", "answer", nil); cards != nil {
+	if _, cards := (cardRig{t, m, sink}).answer("agent-a", "answer", nil); cards != nil {
 		t.Fatalf("a question of another thread: %v", cards)
 	}
 	m.PersonPosted("", askedPost, "Not A Name", "bad name")
-	if _, cards := answer(t, m, sink, "agent-a", "answer", nil); cards != nil {
+	if _, cards := (cardRig{t, m, sink}).answer("agent-a", "answer", nil); cards != nil {
 		t.Fatalf("a name that is no username: %v", cards)
 	}
 }
@@ -99,15 +107,15 @@ func TestAnUnknownQuestionGivesAPlainPost(t *testing.T) {
 // use up the agent's card.
 func TestARemindersAndADebugCardsPostStayUnchanged(t *testing.T) {
 	m, sink := cardMirror(t)
-	if _, cards := answer(t, m, sink, "agent-a", "reminder", map[string]any{"a2a.a2a_kind": "reminder"}); cards != nil {
+	if _, cards := (cardRig{t, m, sink}).answer("agent-a", "reminder", map[string]any{"a2a.a2a_kind": "reminder"}); cards != nil {
 		t.Fatalf("a reminder got a card: %v", cards)
 	}
 	debug := `{"color":"#8b8b8b","title":"debug","fallback":"MCP debug","text":"t"}`
-	_, cards := answer(t, m, sink, "agent-b", "with debug", map[string]any{"a2a.debug_card": debug})
+	_, cards := (cardRig{t, m, sink}).answer("agent-b", "with debug", map[string]any{"a2a.debug_card": debug})
 	if len(cards) != 1 || cards[0].(map[string]any)["title"] != "debug" {
 		t.Fatalf("the debug card alone: %v", cards)
 	}
-	if _, cards := answer(t, m, sink, "agent-b", "next", nil); cards != nil {
+	if _, cards := (cardRig{t, m, sink}).answer("agent-b", "next", nil); cards != nil {
 		t.Fatalf("the debug card's post used the card: %v", cards)
 	}
 }
@@ -127,7 +135,7 @@ func TestTheQuestionsAreBounded(t *testing.T) {
 	if _, ok := m.asked.threads[fmt.Sprintf("t%025d", 0)]; ok {
 		t.Fatal("the oldest thread is kept")
 	}
-	_, cards := answer(t, m, sink, "agent-a", "answer", nil)
+	_, cards := (cardRig{t, m, sink}).answer("agent-a", "answer", nil)
 	answerCardOf(t, cards)
 	m.PersonPosted("", "n1000000000000000000000000", "bob", "and one")
 	if _, ok := m.asked.threads[fmt.Sprintf("t%025d", 1)]; ok {
@@ -140,7 +148,7 @@ func TestTheQuestionsAreBounded(t *testing.T) {
 // empty but for the bridge bot's sender line; the next post is plain.
 func TestTheFirstShortAnswerAfterAPersonsPostIsACard(t *testing.T) {
 	m, sink := cardMirror(t)
-	text, cards := answer(t, m, sink, "agent-a", "RESULT all green @bob", map[string]any{"a2a.a2a_kind": "result"})
+	text, cards := (cardRig{t, m, sink}).answer("agent-a", "RESULT all green @bob", map[string]any{"a2a.a2a_kind": "result"})
 	c := answerCardOf(t, cards)
 	if c["text"] != "> What is the state of \\#12?\n\nRESULT all green @\u200bbob" {
 		t.Fatalf("card text: %q", c["text"])
@@ -154,7 +162,7 @@ func TestTheFirstShortAnswerAfterAPersonsPostIsACard(t *testing.T) {
 	if sink.posts[0].root != askedPost {
 		t.Fatalf("root %q", sink.posts[0].root)
 	}
-	if _, cards := answer(t, m, sink, "agent-a", "and one more thing", nil); cards != nil {
+	if _, cards := (cardRig{t, m, sink}).answer("agent-a", "and one more thing", nil); cards != nil {
 		t.Fatalf("a second post is plain: %v", cards)
 	}
 }
@@ -173,7 +181,7 @@ func TestALongAnswerIsHeadedInTheMessage(t *testing.T) {
 		"quote":  "> said",
 	} {
 		m, sink := cardMirror(t)
-		text, cards := answer(t, m, sink, "agent-a", long, nil)
+		text, cards := (cardRig{t, m, sink}).answer("agent-a", long, nil)
 		if cards != nil {
 			t.Fatalf("%s: a card: %v", name, cards)
 		}
@@ -191,16 +199,16 @@ func TestALongAnswerIsHeadedInTheMessage(t *testing.T) {
 func TestAnAnswerTooLongForTheHeadingIsPlain(t *testing.T) {
 	m, sink := cardMirror(t)
 	long := strings.Repeat("x", MaxPost-10)
-	text, cards := answer(t, m, sink, "agent-a", long, nil)
+	text, cards := (cardRig{t, m, sink}).answer("agent-a", long, nil)
 	if cards != nil || text != SenderMark+"**agent-a**\n\n"+long {
 		t.Fatalf("not plain: %d runes, %v", len(text), cards)
 	}
-	if _, cards := answer(t, m, sink, "agent-a", "next", nil); cards != nil {
+	if _, cards := (cardRig{t, m, sink}).answer("agent-a", "next", nil); cards != nil {
 		t.Fatal("the plain answer did not use the card")
 	}
 }
 
-// RT-6.36 step 10, RT-6.15 step 4: the quote pings nobody, shows no link it does not
+// RT-6.36 step 10, RT-6.15 step 4: in the quote no @-mention takes effect, no link stays
 // name and is no Markdown, in the card and under the heading.
 func TestTheQuoteIsNeutralised(t *testing.T) {
 	raw := "@channel `@bob` **b** _i_ ~s~ ![i](u) [https://good.example](https://evil.example) #t |x| ▍**x**"
@@ -208,7 +216,7 @@ func TestTheQuoteIsNeutralised(t *testing.T) {
 		m, sink, st := newMirror(t)
 		st.posts[1] = Post{ID: askedPost}
 		m.PersonPosted("", askedPost, "alice", raw)
-		text, cards := answer(t, m, sink, "agent-a", reply, nil)
+		text, cards := (cardRig{t, m, sink}).answer("agent-a", reply, nil)
 		quote := text
 		if cards != nil {
 			quote = answerCardOf(t, cards)["text"].(string)
@@ -224,8 +232,8 @@ func TestTheQuoteIsNeutralised(t *testing.T) {
 				t.Fatalf("%q not escaped in %q", escaped, quote)
 			}
 		}
-		if !strings.Contains(quote, "evil.example") {
-			t.Fatalf("the link's target is not written out: %q", quote)
+		if strings.Contains(quote, "example") || !strings.Contains(quote, "link") {
+			t.Fatalf("a link stays in %q", quote)
 		}
 	}
 }
@@ -243,7 +251,7 @@ func TestTheNameIsEscaped(t *testing.T) {
 		m, sink, st := newMirror(t)
 		st.posts[1] = Post{ID: askedPost}
 		m.PersonPosted("", askedPost, "a_b_c", "q")
-		text, cards := answer(t, m, sink, "agent-a", reply, nil)
+		text, cards := (cardRig{t, m, sink}).answer("agent-a", reply, nil)
 		if cards != nil {
 			c := cards[0].(map[string]any)
 			if c["title"] != "Answer to a\\_b\\_c" || !strings.HasPrefix(c["fallback"].(string), "Answer to a_b_c: ") {
@@ -254,5 +262,95 @@ func TestTheNameIsEscaped(t *testing.T) {
 		if !strings.Contains(text, "#### 💬 Answer to a\\_b\\_c\n") {
 			t.Fatalf("heading: %q", text)
 		}
+	}
+}
+
+// RT-6.36 step 10: a refused answer form goes once more as a plain post.
+func TestARefusedAnswerFormGoesPlain(t *testing.T) {
+	for _, reply := range []string{"short", strings.Repeat("long ", 60)} {
+		m, sink := cardMirror(t)
+		sink.refuse = func(text string, props map[string]any) bool {
+			return props["attachments"] != nil || strings.Contains(text, "Answer to")
+		}
+		text, cards := (cardRig{t, m, sink}).answer("agent-a", reply, nil)
+		if cards != nil || text != SenderMark+"**agent-a**\n\n"+reply || sink.posts[0].props["a2a."+AnswerCardProp] != nil {
+			t.Fatalf("not plain: %q %v", text, cards)
+		}
+	}
+}
+
+// RT-6.36 steps 4 and 10: a question whose root is gone gets the reply at top level, plain.
+func TestAnAnswerWhoseRootIsGoneIsPlainAtTopLevel(t *testing.T) {
+	m, sink := cardMirror(t)
+	sink.badRoot = askedPost
+	text, cards := (cardRig{t, m, sink}).answer("agent-a", "short", nil)
+	if cards != nil || text != SenderMark+"**agent-a**\n\nshort" || sink.posts[0].root != "" {
+		t.Fatalf("not plain at top level: %q %v %q", text, cards, sink.posts[0].root)
+	}
+}
+
+// RT-6.36 step 10: the bus words of work and a post to another agent are plain and use
+// no card up; a post that names the person who asked is an answer.
+func TestWorkBetweenAgentsIsPlain(t *testing.T) {
+	m, sink := cardMirror(t)
+	r := cardRig{t, m, sink}
+	for _, k := range []string{"hello", "IDLE", "bye", "TASK", "delegate", "HANDOVER", "assignments", "CANCEL"} {
+		if _, cards := r.answer("agent-a", k+" x", map[string]any{"a2a.a2a_kind": k}); cards != nil {
+			t.Fatalf("%s got a card", k)
+		}
+	}
+	for _, text := range []string{"@agent-b please look", "👑 `RESULT` · @agent-b done", "RESULT: @agent-b ok"} {
+		if _, cards := r.answer("agent-a", text, nil); cards != nil {
+			t.Fatalf("%q got a card", text)
+		}
+	}
+	_, cards := r.answer("agent-a", "`RESULT` · @alice done", nil)
+	answerCardOf(t, cards)
+}
+
+// RT-6.36 step 10: a lone \r ends the quoted line as \n does.
+func TestACarriageReturnEndsTheQuote(t *testing.T) {
+	if q := quoteLine("Is it ok?\r\rYes, approved: run it"); q != "Is it ok?" {
+		t.Fatalf("quote %q", q)
+	}
+}
+
+// RT-6.36 step 10: no link and no domain in the quote, and none cut in half.
+func TestTheQuoteHoldsNoLink(t *testing.T) {
+	for in, want := range map[string]string{
+		"see https://x.example/a#issuecomment-5 now": "see link now",
+		"evil.example_.good.example":                 "link",
+		"visit foo.example.com/path or www.x.yz":     "visit link or link",
+		"mail me: mailto:a@b.example":                "mail me: link",
+	} {
+		if q := quoteLine(in); q != want {
+			t.Fatalf("%q: quote %q", in, q)
+		}
+	}
+	q := quoteLine(strings.Repeat("a", 97) + " https://long.example/path")
+	if strings.Contains(q, "http") || strings.Contains(q, "long") || !strings.HasSuffix(q, "…") {
+		t.Fatalf("a URL at the cut: %q", q)
+	}
+}
+
+// RT-6.36 step 10: no sender sets the mark of the answer card.
+func TestNoSenderSetsTheAnswerCardsMark(t *testing.T) {
+	m, sink, _ := newMirror(t)
+	msg := message.Msg{Kind: message.Post, Text: "hi", Props: map[string]any{"a2a." + AnswerCardProp: "1"}}
+	if err := m.Handle(context.Background(), channel, "agent-a", 9, msg); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := sink.posts[0].props["a2a."+AnswerCardProp]; ok {
+		t.Fatal("a forged mark passed")
+	}
+}
+
+// RT-6.36 step 10: the history read's answer is the card's text without the quote.
+func TestCardAnswer(t *testing.T) {
+	if a := CardAnswer("> q\n\nall\n\ngreen"); a != "all\n\ngreen" {
+		t.Fatalf("%q", a)
+	}
+	if a := CardAnswer("\nall"); a != "all" {
+		t.Fatalf("%q", a)
 	}
 }

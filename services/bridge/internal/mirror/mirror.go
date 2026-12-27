@@ -252,8 +252,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 				props[m.Prefix+"nats_root"] = fmt.Sprintf("n1:%s:%d", m.Home, *msg.Root)
 			}
 		}
-		// RT-6.36 step 10: an agent's first answer after a person's post, a card or headed
-		text, cards = m.answerForm(sender, root, msg, cards, text)
+		undo := m.answerForm(answerIn{sender, root, msg, &text, &cards, props}) // RT-6.36 step 10
 		if cards != nil {
 			props["attachments"] = cards
 		}
@@ -278,6 +277,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 			refusedFiles = refuseAll(msg.Files, WhyNoBot)
 			return m.Sink.Create(ctx, cid, attribution(shown, text, keep)+notAttached(refusedFiles), root, props)
 		}
+		create = undo.orPlain(create)
 		pid, err := create(root)
 		var refused *Refused
 		if err != nil && root != "" && msg.Root != nil && errors.As(err, &refused) &&
@@ -523,7 +523,7 @@ func (m *Mirror) senderProps(in map[string]any) map[string]any {
 			continue
 		}
 		switch strings.TrimPrefix(k, m.Prefix) {
-		case "system", "nats_id", "shown_as", "nats_root", debugCard:
+		case "system", "nats_id", "shown_as", "nats_root", debugCard, AnswerCardProp:
 			continue
 		}
 		out[k] = v
