@@ -250,7 +250,7 @@ async def test_the_stub_carries_the_custom_status_as_mattermost_does():
     nothing, `lease.live` was False, and no crown existed — while a test of the
     stub's own shape stayed green. The reader itself lives in `mcp/`, which this
     package deliberately does not depend on; the removed `probe_status_shape.py` ran
-    the real `channel_user_of` over this answer instead (review of #60).
+    the MCP server's reader of a user's JSON (since removed) over this answer instead (review of #60).
     """
     async with MattermostStub() as stub:
         stub.identify(SENDER_TOKEN, SENDER_ID, "agent-sender")

@@ -21,7 +21,7 @@ P = a2a.DEFAULT_PREFIX
 ALL_PIECES = frozenset(n for n in range(1, 16) if n != 14)  # every plan B piece (ADR-032)
 
 # What an ask could call on Mattermost: none of it may run with the switch on.
-TRAPPED = ("post", "add_reaction", "remove_reaction", "reactions", "thread", "humans_among",
+TRAPPED = ("post", "add_reaction", "reactions", "thread", "humans_among",
            "post_sync", "dm")
 
 

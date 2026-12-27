@@ -57,7 +57,7 @@ POST_KEYS_ALLOWED = {
     "slim.py": "its own output: the slim posts in wait_for_events items",
     "channel.py": "wait_for_events items, whose posts are slim (slim.py)",
     "overhead.py": "Claude Code transcript entries, no posts",
-    "mmjson.py": "Mattermost's post, reaction and channel JSON read into bus types (post_of and its siblings)",
+    "mmjson.py": "Mattermost's post and reaction JSON read into bus types (post_of and its siblings)",
     "turnend.py": "the hook API's post items (hookapi._slim, GET /v1/posts), bus output",
     "attest.py": "the claims of the registrar's signed ask-mode record (RT-6.25 step 8), no post",
 }
@@ -261,7 +261,7 @@ def test_the_fake_is_a_typed_subset_of_the_port():
     members = {n for n in vars(FakeChat) if not n.startswith("_")}
     # What B2b-4 stage 2 took out of the port (no session has a bot to read or DM with): the fake
     # keeps it for the adapter's own tests until stage 3 deletes both.
-    leftover = {"account_created", "human_id", "dm_partner", "direct_channel_with", "view_channel",
+    leftover = {"account_created", "human_id", "direct_channel_with", "view_channel",
                 "file_info", "file_bytes"}
     assert members - port - leftover == set()
     for name in sorted(members - leftover):

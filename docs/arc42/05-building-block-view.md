@@ -97,8 +97,7 @@ the home, else the home) and of the project channel (`channel_name`,
 people (`usernames`, `username`, `agents`, `bots_named`, `trusted_humans` and
 where they came from (`trusted_source`), `human_id`, `humans_among`, `bot_description`,
 `agent_owner`, `attested_circle`, `own_anchors`, `agent_attestation`, `attestation_record`); direct messages (`direct_channel_with`,
-`direct_channel_with_bot`, which refuses a person, and `dm_partner`, the other
-account of a DM by the chat's own rule); membership, status and
+`direct_channel_with_bot`, which refuses a person); membership, status and
 presence (`member_channels`, `view_channel`, `channel_users`, `is_member`, `presences`, `set_presence`,
 `set_custom_status`, `clear_custom_status`); a home's signed records (`ask_mode_record`, `mandate_record`, `debug_record`; from the bridge's address with `CB_RECORDS_URL` set, plan B gate 6, else the registrar's, never with a token; `crown_record`, another home's crown, only from the bridge, RT-6.26 step 10); posting (`post`, `post_sync`,
 `post_by_name_sync`, `upload_file`); reading (`thread`, `channel_posts`, newest first as stored,

@@ -1,5 +1,5 @@
 {
- "about": "The console address rule of the channel header's link (RT-6.6 step 7, #541): served.console_origin (MCP server) and netloc.ConsoleOrigin (bridge) both give `want` for `in`; null is refused.",
+ "about": "The console address rule of the channel header's link (RT-6.6 step 7, #541): netloc.ConsoleOrigin (bridge) gives `want` for `in`; null is refused.",
  "cases": [
   {
    "in": "https://console.example.com",

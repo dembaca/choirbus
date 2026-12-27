@@ -18,7 +18,7 @@ HOME_ID = "h" * 26
 # What the Mattermost adapter would read or write: none of it for a session without a bot.
 MATTERMOST = ("get_me", "account_created", "member_channels", "set_presence", "set_custom_status",
               "clear_custom_status", "channel_users", "presences", "direct_channel_with_bot",
-              "dm_partner", "get_channel", "channel_posts", "list_recent", "post", "post_sync",
+              "get_channel", "channel_posts", "list_recent", "post", "post_sync",
               "get_channel_id", "work_channel_id", "guest_channel_ids", "lobby_channel_id",
               "reactions", "upload_file", "post_channel_id", "channel_header", "set_channel_header",
               "get_thread", "add_reaction", "view_channel")

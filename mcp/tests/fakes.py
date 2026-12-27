@@ -23,7 +23,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 from choirbus import attest, owners, profile
-from choirbus.mmjson import dm_partner, post_of, reaction_of, read_links, with_links
+from choirbus.mmjson import post_of, reaction_of, read_links, with_links
 from choirbus.events import ChatEvent, MembershipEvent, PostEvent, ReactionEvent
 from choirbus.foreign_answers import ForeignAnswer
 from choirbus.ids import mm_name
@@ -284,10 +284,6 @@ class FakeChat:
     async def humans_among(self, names: set[str]) -> set[str]:
         people = self._people()
         return {n for n in names if n.lower() in people}
-
-    def dm_partner(self, channel: Channel, me: str) -> str:
-        """Mattermost's rule: a DM is named `<id>__<id>`."""
-        return dm_partner(channel, me)
 
     async def direct_channel_with(self, user_id: str) -> str:
         """A DM id made from the user id, added to `dms`."""
