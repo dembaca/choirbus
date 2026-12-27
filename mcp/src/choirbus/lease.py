@@ -65,28 +65,18 @@ TAKE_MARK_SEC = 60
 _TAKE_SKEW_SEC = 15  # the clocks of two hosts may differ a little
 _TAKE_PENDING = re.compile(rf"(?:^| · ){TAKE_PENDING} until (\d\d):(\d\d):(\d\d)Z(?: · |$)")
 _NO_TAKE_WORDS = re.compile(r"take\W*pending|handed\W*to", re.IGNORECASE)
-# A segment of a releasing holder's status text in a Mattermost home (ADR-007 amendment 2 point
-# 3): `handed to <username> until HH:MM:SSZ`, the agent its release hands the crown back to (the
-# one it held before the move). Only the server writes it, for one heartbeat and a crown beat
-# (_hand_mark_sec), and that agent's server takes it on it only from the agent its own record says
-# the crown moved to; that server ticks every crown beat while it waits for a hand-back
-# (_hand_back_watch), so it takes within one. Its peers leave a free crown to that agent only for
-# the mark's first crown beat (from its start, until − _hand_mark_sec, _handed_fresh), and only
-# when the mark's writer is the holder their own view saw last (fcae45's read of 8fef8d30): a
-# named agent that does not take holds a free crown back no longer than that.
-_HANDED = re.compile(r"(?:^| · )handed to ([\w.-]+) until (\d\d):(\d\d):(\d\d)Z(?: · |$)")
 
 
 def _take_mark(now: float) -> str:
     return f"{TAKE_PENDING} until {time.strftime('%H:%M:%SZ', time.gmtime(now + TAKE_MARK_SEC))}"
 
 
-def _mark_at(m: re.Match[str] | None, now: float, *, first: int = 1) -> float:
-    """The epoch of a mark's `HH:MM:SSZ` (groups first..first+2) nearest to now; 0 without one."""
+def _mark_at(m: re.Match[str] | None, now: float) -> float:
+    """The epoch of a mark's `HH:MM:SSZ` (groups 1 to 3) nearest to now; 0 without one."""
     if not m:
         return 0.0
     day = now - now % 86400
-    at = day + int(m[first]) * 3600 + int(m[first + 1]) * 60 + int(m[first + 2])
+    at = day + int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])
     if at - now > 43200:
         at -= 86400  # written before midnight, read after it
     elif now - at > 43200:
@@ -99,29 +89,6 @@ def _take_at(text: str, now: float) -> float:
     its time has run out or lies far ahead. Marks renewed alike: the earlier, the earlier take."""
     at = _mark_at(_TAKE_PENDING.search(text), now)
     return at if 0 < at - now <= TAKE_MARK_SEC + _TAKE_SKEW_SEC else 0.0
-
-
-def _handed_shown(text: str, now: float) -> str:
-    """The username a releasing holder's status hands the crown back to (`handed to <name>
-    until HH:MM:SSZ`, ADR-007 amendment 2 point 3) while its time runs; '' none."""
-    m = _HANDED.search(text)
-    at = _mark_at(m, now, first=2)
-    return m[1].lower() if m and 0 < at - now <= _hand_mark_sec() + _TAKE_SKEW_SEC else ""
-
-
-def _handed_fresh(text: str, now: float) -> str:
-    """_handed_shown, but only within the mark's first crown beat (and the clocks' skew): what a
-    peer leaves a free crown to (the crown's review of 8fef8d30, finding 5)."""
-    name = _handed_shown(text, now)
-    start = _mark_at(_HANDED.search(text), now, first=2) - _hand_mark_sec()
-    return name if name and now <= start + crown_beat_sec() + _TAKE_SKEW_SEC else ""
-
-
-def _hand_mark_sec() -> float:
-    """How long a releasing holder's `handed to` mark runs: one tick of the agent named and a crown
-    beat, so a named agent that does not take (restarted, its record gone) holds a free crown back
-    no longer than that (fcae45's read of 8fef8d30)."""
-    return heartbeat_sec() + crown_beat_sec()
 
 
 ACTIONS = ("who", "take", "release", "tick")
@@ -2262,9 +2229,6 @@ async def note_handover(client: ChatPort, names: Sequence[str], channel_id: str)
 # The moves this server's view showed since the last flush: (post the line, to_me, old, new, why).
 # Told after the lease lock (_tell_moves): a line in the home and the agent's event.
 _to_tell: list[tuple[bool, bool, crownmove.Agent, crownmove.Agent, str]] = []
-# The agent a release in a Mattermost home hands the crown back to (username, until epoch s): its
-# status shows `handed to <username> until …` while it runs (_waiting_marks).
-_hand: tuple[str, int] | None = None
 # What a hand-back's answer says of the agent it names, by how it was picked.
 _TAIL_HANDOVER = "it holds the crown once its take is marked, otherwise the claim order decides"
 _TAIL_TAKE = "its take is pending, so the crown passes to it"
@@ -2272,16 +2236,13 @@ _TAIL_BACK = "it held the crown before it moved to you and takes it back"
 
 
 def _waiting_marks(text: str, reachable: bool, uid: str, now: int) -> str:
-    """The marks a status without the crown carries: a waiting take (RT-6.6 step 4, #64: the
+    """The mark a status without the crown carries: a waiting take (RT-6.6 step 4, #64: the
     take waits in this server's file only; the status says so, and no peer of this home claims
-    a free crown while it shows, _taker_waits) and a release's hand-back (ADR-007 amendment 2
-    point 3)."""
+    a free crown while it shows, _taker_waits)."""
     if not (text and reachable):
         return text
     if take_pending(uid):
         text = f"{text} · {_take_mark(now)}"
-    if _hand is not None and _hand[1] > now:
-        text = f"{text} · handed to {_hand[0]} until {time.strftime('%H:%M:%SZ', time.gmtime(_hand[1]))}"
     return text
 
 
@@ -2551,28 +2512,16 @@ async def _nats_hand_back(source: NatsSource, name: str, view: CrownView) -> Non
 # settings). It names no holder, so a crown change leaves it alone.
 HEADER_WORDS = "Choirbus enabled Channel"
 ASK_MODES = ("direct", "coordinator")
-# The form before #541, still recognised and, to a bridge before it, still sent for one
-# release (the next release drops it): the mark, the rule how to address the agents,
-# then the rare facts (old_bus_line).
-OLD_HEADER_MARK = f"{a2a.symbol(Mark.HEADER)} agent bus"
-OLD_HEADER_RULE = (f"plain post → {a2a.symbol(Mark.CROWN)} routes it · @agent → that agent · "
-                   f"{a2a.symbol(Mark.ASK)} = a question for you")
-OLD_BUS_HEADER = f"{OLD_HEADER_MARK} · {OLD_HEADER_RULE}"
-_MARKS = (a2a.custom_symbol(Mark.HEADER), a2a.symbol(Mark.HEADER))
-# The facts of a line bus_line wrote without a link, for the old form (old_line_of).
-_NEW_LINE = re.compile(
-    rf"(?:{'|'.join(map(re.escape, _MARKS))}) {re.escape(HEADER_WORDS)}\. Ask mode: ({'|'.join(ASK_MODES)}), "
-    rf"Delegation: (?:none|{re.escape(a2a.symbol(Mark.CROWN))} of ~([^ ]+)(?: until (.+)Z)?)")
 _header_logged = False
 # home -> the bus line this process last put there or found there, or was
 # refused (403): the header is read again only when the line would change, or
 # the crown passes to this agent. Any other failure leaves it, so the next
 # heartbeat tries again.
 _header_line: dict[str, str] = {}
-_old_bridge_logged = False
-# home -> when the bridge last took this line in the new form (piece 9): the line goes to it
-# again at most every BRIDGE_RESEND_SEC though unchanged, so the bridge's own mark (its
-# emoji check) and link show without a change of the line. Not for a bridge before #541.
+_old_bridge_logged = False  # a bridge before 0.110.0 (#541) refused the line's form: logged once
+# home -> when the bridge last took this line (piece 9): the line goes to it again at most
+# every BRIDGE_RESEND_SEC though unchanged, so the bridge's own mark (its emoji check) and
+# link show without a change of the line. Not to a bridge that refused its form.
 _bridge_took: dict[str, float] = {}
 BRIDGE_RESEND_SEC = 3600
 
@@ -2593,35 +2542,6 @@ def bus_line(coordinator: bool = False, mandate: tuple[str, int] | None = None) 
         home, end_ms = mandate
         delegation = f"{a2a.symbol(Mark.CROWN)} of ~{home}" + (f" until {_mandate_end(end_ms)}" if end_ms else "")
     return f"{mark} {words}. Ask mode: {ASK_MODES[coordinator]}, Delegation: {delegation}"
-
-
-def old_bus_line(asks_first: bool = False, mandate: tuple[str, int] | None = None) -> str:
-    """The bus part as releases before #541 wrote it, for a bridge that knows no other
-    (one release only): OLD_BUS_HEADER, the ask mode when it is not `direct`, the mandate."""
-    crown = a2a.symbol(Mark.CROWN)
-    parts = [OLD_BUS_HEADER]
-    if asks_first:
-        parts.append(f"asks → {crown} first")
-    if mandate is not None:
-        home, end_ms = mandate
-        ends = f" ends {_mandate_end(end_ms)}" if end_ms else ""
-        parts.append(f"tasks here from {crown} of ~{home}{ends}")
-    return " · ".join(parts)
-
-
-def old_line_of(line: str) -> str | None:
-    """The old form of a line bus_line wrote without a link, for the same facts; None for
-    any other line."""
-    m = _NEW_LINE.fullmatch(line)
-    if m is None:
-        return None
-    asks_first = m.group(1) == "coordinator"
-    if m.group(2) is None:
-        return old_bus_line(asks_first)
-    crown = a2a.symbol(Mark.CROWN)
-    ends = f" ends {m.group(3)}Z" if m.group(3) else ""
-    return " · ".join([OLD_BUS_HEADER] + ([f"asks → {crown} first"] if asks_first else [])
-                      + [f"tasks here from {crown} of ~{m.group(2)}{ends}"])
 
 
 def _over_bridge(client: ChatPort) -> bool:
@@ -2646,33 +2566,27 @@ async def _bus_line(client: ChatPort, uid: str, now: float | None = None) -> str
 
 
 def _not_a_bus_line(exc: Exception) -> bool:
-    """The bridge refused the line's form (a bridge before #541 knows only the old one)."""
+    """The bridge refused the line's form (a bridge before 0.110.0, #541, knows only the form
+    before it, which no host sends since 0.133.0)."""
     return getattr(exc, "code", "") == "not_a_bus_line" or "not a bus line" in str(exc)
 
 
 async def _to_bridge(home: str, line: str) -> bool:
-    """Plan B piece 9: the line to the bridge; True when it took the new form. A bridge
-    before #541 refuses the new form as "not a bus line": then the old form for the same
-    facts, once per change of line (the caller records the line either way); refused too,
-    it is logged once and left until the line changes. Any other refusal raises: tried
-    again at the next heartbeat."""
+    """Plan B piece 9: the line to the bridge; True when it took it. A bridge before 0.110.0
+    (#541) refuses it as "not a bus line": logged once, and left until the line changes (the
+    caller records the line either way); the form before #541 is no longer sent. Any other
+    refusal raises: tried again at the next heartbeat."""
     global _old_bridge_logged
     assert _nats_source is not None
     try:
         await _nats_source.header_line(home, line)
         return True
     except Exception as exc:  # noqa: BLE001 — sorted below
-        old = old_line_of(line)
-        if not _not_a_bus_line(exc) or old is None:
-            raise
-    try:
-        await _nats_source.header_line(home, old)
-    except Exception as exc:  # noqa: BLE001 — sorted below
         if not _not_a_bus_line(exc):
             raise
-        if not _old_bridge_logged:
-            _old_bridge_logged = True
-            log.warning("the bridge refuses both forms of the header line; left until the line changes")
+    if not _old_bridge_logged:
+        _old_bridge_logged = True
+        log.warning("the bridge refuses the header line's form (a bridge before 0.110.0); left until the line changes")
     return False
 
 
@@ -2970,7 +2884,7 @@ async def heartbeat(get_client: Callable[[], Awaitable[ChatPort | None]],
                         # /reload-plugins) keeps it: the Stop hook ends it.
                         life.turn(True)
                 if (time.time() >= next_tick
-                        or _tick_due(uid)
+                        or _nats_arm_due(uid)
                         # A take that came after this tick was planned: its mark (#64) lasts
                         # TAKE_MARK_SEC, so the checks must come every PENDING_POLL_SEC now.
                         or (take_pending(uid) and next_tick > time.time() + PENDING_POLL_SEC)):
@@ -3006,28 +2920,6 @@ async def heartbeat(get_client: Callable[[], Awaitable[ChatPort | None]],
         except Exception as exc:  # noqa: BLE001
             log.debug("lease heartbeat skipped: %s", exc)
         await _pause(max(0.0, min(delay, crown_beat_sec())))
-
-
-# When the heartbeat last ticked to look for a hand-back (_hand_back_watch; time.monotonic).
-_hand_watched = 0.0
-
-
-def _tick_due(uid: str) -> bool:
-    """The heartbeat ticks now, not at the next tick: _nats_arm_due, or _hand_back_watch."""
-    return _nats_arm_due(uid) or _hand_back_watch()
-
-
-def _hand_back_watch() -> bool:
-    """In a Mattermost home, for HANDOVER_KEEP_SEC after the crown moved from this agent (its own
-    record, crownmove.went_to), a tick at every crown beat: a `handed to` mark naming this agent
-    is taken within the crown beat its peers wait for it (ADR-007 amendment 2 point 3)."""
-    global _hand_watched
-    if _nats_home or crownmove.went_age() > HANDOVER_KEEP_SEC:
-        return False
-    if time.monotonic() - _hand_watched < crown_beat_sec():
-        return False
-    _hand_watched = time.monotonic()
-    return True
 
 
 def _nats_arm_due(uid: str) -> bool:
