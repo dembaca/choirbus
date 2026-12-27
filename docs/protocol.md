@@ -463,7 +463,7 @@ answers `{"state": …}`:
 | 403 | `cross_site` | Not the page's own fetch |
 | 403 | `login_stale` | The login is older than 10 minutes, the credential's answer right ended (`answer_until`), or NATS refused the publish (#628); `login` names `/login?fresh=1` |
 | 404 | `unknown` | No open ask over NATS the person may answer |
-| 409 | `ambiguous`, `cut`, `agent_gone`, `agent_release`, `choice`, `card` | The ask cannot take this answer from the console (`ambiguous`: another agent's record lists the same id) |
+| 409 | `ambiguous`, `cut`, `agent_gone`, `agent_release`, `choice`, `card`, `proof`, `class_unknown` | The ask cannot take this answer from the console (`ambiguous`: another agent's record lists the same id; `proof`: a signed approval for an ask that takes none; `class_unknown`: an answer without one, but a go / no-go ask's "no", while the console has not read the ask's full card, which alone states its class, RT-6.43 step 14) |
 | 410 | `expired` | Older than 24 h |
 | 413, 415 | `body`, `media_type` | Over 512 bytes, not JSON |
 | 429 | `rate` | Over a bound |

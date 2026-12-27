@@ -1,9 +1,10 @@
 """#1767: a login's consumer made anew at a renewal, against a real nats-server (``CB_TEST_NATS=1``):
-the old connection reads the new consumer's replay after the new connection joined, and the ask cards
+the old connection reads the new consumer's replay after the new connection joined, or after it read, and the ask cards
 published after the old one closed are still read (RT-6.43 step 4)."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import socket
@@ -69,7 +70,26 @@ class Held:
         return getattr(self.nc, name)
 
 
-async def test_cards_still_arrive_after_a_renewal_that_made_the_consumer_anew(server: str) -> None:
+class Gated:
+    """The old connection, whose callbacks wait while `open` is unset: it reads late."""
+
+    def __init__(self, nc: Any) -> None:
+        self.nc, self.open = nc, asyncio.Event()
+        self.open.set()
+
+    async def subscribe(self, subject: str, cb: Any) -> Any:
+        async def late(msg: Any) -> None:
+            await self.open.wait()
+            await cb(msg)
+        return await self.nc.subscribe(subject, cb=late)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.nc, name)
+
+
+@pytest.mark.parametrize("new_reads_first", [False, True])
+async def test_cards_still_arrive_after_a_renewal_that_made_the_consumer_anew(
+        server: str, new_reads_first: bool) -> None:
     admin = await nats.connect(server, allow_reconnect=False)
     js = admin.jetstream()
     await js.add_stream(name=STREAM, subjects=["askcards.>"], no_ack=True, max_msgs_per_subject=1)
@@ -94,19 +114,26 @@ async def test_cards_still_arrive_after_a_renewal_that_made_the_consumer_anew(se
     new = await nats.connect(server, allow_reconnect=False)
     try:
         await consumer()
-        await reader._subscribe(old)
+        gated = Gated(old)
+        await reader._subscribe(gated)
         await publish(1)
         await publish(2)
         await read(1, 2)
         await js.delete_consumer(STREAM, CONSUMER)    # a home retired (SweepChannel)
         await publish(3)
 
-        async def made_anew() -> None:                # the old connection reads the replay first
+        async def made_anew() -> None:                # the replay goes to the old connection
+            if new_reads_first:
+                gated.open.clear()                    # which reads it late
             await consumer()
-            await publish(4)
-            await read(3, 4)
+            if not new_reads_first:
+                await read(3)
 
         await reader._subscribe(Held(new, made_anew))
+        await publish(4)
+        await read(4)                                 # read on the new one while the old one waits
+        gated.open.set()
+        await read(1, 2, 3)
         await publish(5)
         await read(5)
         await old.close()

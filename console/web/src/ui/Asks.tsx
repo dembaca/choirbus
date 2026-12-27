@@ -647,21 +647,30 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, th
         : login.stale ? <LoginAgain href={login.href} />
         : <AnswerHere api={api} ask={ask} answers={answers} onAnswered={onAnswered} who={who}
             onLoginStale={onLoginStale} />)}
-      <DisabledWhy ask={ask} expired={expired} here={here} waited={waited && !login.stale} />
+      <DisabledWhy ask={ask} expired={expired} here={here} waited={waited && !login.stale ? answers : null} />
     </div>
   )
 }
 
 /** The line under disabled buttons: an expired ask, one the console cannot answer, and one whose class has
- * not come for long (#1767), which reads like a cut ask: the console lacks its full card. */
-function DisabledWhy({ ask, expired, here, waited }: { ask: Ask; expired: boolean; here: boolean; waited: boolean }) {
-  if (!expired && here && !waited) return null
+ * not come for long (#1767; `waited`: its answers). */
+function DisabledWhy({ ask, expired, here, waited }: {
+  ask: Ask; expired: boolean; here: boolean; waited: readonly string[] | null
+}) {
+  if (!expired && here && waited === null) return null
   return (
     <p className="muted small asks__why">
       {expired ? "Expired: older than 24 hours, an answer approves nothing."
-        : `Disabled: ${here ? NOT_WHOLE : whyNotHere(ask)}.`}
+        : here && waited !== null ? classNeverCame(ask, waited) : `Disabled: ${whyNotHere(ask)}.`}
     </p>
   )
+}
+
+/** Why the class is missing the console cannot know, so the line says only what is disabled (the "no" of a
+ * go / no-go ask still goes) and where an answer counts on every host: the agent's terminal. */
+function classNeverCame(ask: Ask, answers: readonly string[]): string {
+  const noGoes = answers.length === 2 && !awaitsClass(ask, "no")
+  return `${noGoes ? `“${answers[0]}” is disabled` : "Disabled"}: answer at the agent's terminal.`
 }
 
 /** The heading above an approval's decision: an expired ask approves nothing (#311 point 8),
@@ -723,14 +732,12 @@ export function canAnswer(ask: Ask): boolean {
     && (ask.forMe === true || ask.mayAnswer === true)
 }
 
-const NOT_WHOLE = "the console does not hold this ask's whole wording: answer it in Mattermost"
-
 /** Why an ask's buttons are disabled, and where to answer instead. */
 export function whyNotHere(ask: Ask): string {
   if (!isNatsPostId(ask.id)) return "an ask in Mattermost is answered in the chat"
   if (ask.consoleAnswer === undefined) return answerDisabled(ask)   // a server before console answers
   if (ask.outsideHome) return "asked outside the agent's home (the lobby or a guest channel), where the console cannot answer: answer in the chat"
-  if (ask.cut && ask.full !== true) return NOT_WHOLE
+  if (ask.cut && ask.full !== true) return "the console does not hold this ask's whole wording: answer it in Mattermost"
   if (ask.agentGone) return "the asking agent is gone, so an answer would be lost: answer in Mattermost"
   return "the asking agent's release does not take answers from the console: answer in Mattermost"
 }

@@ -628,10 +628,21 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
       expect(pending()).not.toContain("asks__why")
       vi.advanceTimersByTime(1)   // the row folded and unfolded again counts on
       const late = pending()
-      expect(late).toContain("Disabled: the console does not hold this ask&#x27;s whole wording: answer it in Mattermost.")
+      expect(late).toContain("“go” is disabled: answer at the agent&#x27;s terminal.")   // the no still goes
+      expect(renderToStaticMarkup(<Unfolded api={api} ask={{ ...ask, id: "n1:dev:9", classPending: true,
+        answers: ["Merge", "Wait"] }} fresh={0} onThread={noop} />)).not.toContain("asks__why")     // another ask: its own 30 s
       expect(late).toMatch(/<button[^>]*disabled=""[^>]*aria-pressed/)
       expect(renderToStaticMarkup(<Unfolded api={api} ask={ask} fresh={0} onThread={noop} />)).not.toContain("asks__why")
     } finally { vi.useRealTimers() }
+  })
+
+  it("#1767: \"Yes, and accept tasks …\" waits for the class too", () => {
+    const offer = { owner: "bob", home: "dev", go: noop }
+    const followButton = (held: boolean) => renderToStaticMarkup(<AnswerView answers={["go", "no-go"]}
+      state={ANSWER_START} follow={{ offer, picked: false }} held={held ? (at) => at === 0 : undefined}
+      onPick={noop} onSend={noop} onCancel={noop} />).match(/<button[^>]*><span>Yes, and accept/)?.[0]
+    expect(followButton(true)).toContain('disabled=""')
+    expect(followButton(false)).not.toContain("disabled")
   })
 
   it("#1767: a sent line stays when the row is unfolded again, while the card is the same, and one can answer again", async () => {
