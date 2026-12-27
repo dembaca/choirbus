@@ -317,7 +317,6 @@ async def switched(
         ("_client", None),
         ("_inbox", None),
         ("_client_named", True),
-        ("_adopt_tried", False),
         ("_roots_pending", False),
         ("_exit_handled", False),
     ):
@@ -391,7 +390,7 @@ async def switched(
     rec_port = rec_server.sockets[0].getsockname()[1]
 
     # The wire guards: every httpx request to the chat (the adapter's own client, the sync
-    # clients of adopt_sync and the stale-session reap, a shell client that ran in-process)
+    # clients of the stale-session reap, a shell client that ran in-process)
     # and the WebSocket dial are recorded and refused, whatever path built them.
     refused_urls = (CHAT, f"http://127.0.0.1:{rec_port}")
     sync_send, asend_send = httpx.Client.send, httpx.AsyncClient.send

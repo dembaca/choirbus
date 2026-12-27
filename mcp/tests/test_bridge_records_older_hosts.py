@@ -282,6 +282,10 @@ PROVEN = {
         # on), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # a follow counts only from its signer's own subject (0.133.0, RT-6.54 step 3): follow.py, which this walk
         # reaches; no reader of a bridge record changed: the tags pass again
+        # #1767: natsbus sends an ask's card again (`publish_cards`, `_card_due`), which this walk reaches; the
+        # bus writes it, no host reads it, and no reader of a bridge record changed: the tags pass again
+        # RT-6.65 step 4: the backlog is handed on only once the session knows its own asks (`NatsBus._knows_asks`),
+        # which this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1749 (RT-6.65 step 4): natsbus counts the failed ticks at one backlog entry for bus_info
         # (`NatsBus._backlog_fails`), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # RT-6.65 step 4: natsbus tries a backlog entry whose callback fails again, then skips it (`_backlog_skip`,
@@ -290,7 +294,7 @@ PROVEN = {
         # RT-6.65 step 4: natsbus tries a live event whose callback fails again (`_hand_live`, handover.py), which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
         # RT-6.11, RT-6.65: an ask lapses, a permission answer is tried again; no wire form moves, the tags pass
-        "c07441a86d3da94e1dd1ffc841427ee3976afea15ad1f411c90b90204a8e21c5",
+        "ed90e3b17e69225fc426d4e758b368af6397d0c26ab00e248672b12d27dd7a42",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

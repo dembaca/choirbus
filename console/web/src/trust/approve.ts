@@ -29,9 +29,20 @@ export interface Signing {
 export function needsProof(ask: Pick<Ask, "typed" | "answers">, choice: AnswerChoice): boolean {
   const cls = ask.typed?.class
   if (cls !== "effect" && cls !== "host") return false
-  const answers = (ask.answers ?? []).map((a) => a.trim().toLowerCase())
+  return !isRefusal(ask.answers, choice)
+}
+
+/** The plain "no" of a go / no-go ask, which is signed in no class (ADR-022 point 2). */
+function isRefusal(given: readonly string[] | undefined, choice: AnswerChoice): boolean {
+  const answers = (given ?? []).map((a) => a.trim().toLowerCase())
   const goNoGo = answers.length === 0 || (answers.length === 2 && answers[0] === "go" && answers[1] === "no-go")
-  return !(choice === "no" && goNoGo)
+  return choice === "no" && goNoGo
+}
+
+/** Whether `choice` waits for the ask's class (#1767): the server has not read the ask's card yet, so
+ * it may be one a yes is signed for. The refusal never is, so it does not wait. */
+export function awaitsClass(ask: Pick<Ask, "classPending" | "answers">, choice: AnswerChoice): boolean {
+  return ask.classPending === true && !isRefusal(ask.answers, choice)
 }
 
 /** What a yes signs, as the person sees it beside the buttons (ADR-021: the console shows them;

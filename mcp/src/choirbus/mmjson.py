@@ -1,20 +1,19 @@
-"""Mattermost's JSON shapes as the bus's model (arc42 §5.1): a post, a file, a reaction, a channel,
-a user as the bridge's people events and the history reads carry them, read into the `model`
-types, and the bus's permalinks and links read into them (RT-6.15). Pure functions: no request,
-no state. They were the first half of the Mattermost adapter (`client.py`), which went with the
-bot in 0.118.0 (ADR-032); the port's one mapping of Mattermost's JSON is `NatsPort.with_links`."""
+"""Mattermost's JSON shapes as the bus's model (arc42 §5.1): a post, a file and a reaction as the
+bridge's people events and the history reads carry them, read into the `model` types, and the
+bus's permalinks and links read into them (RT-6.15). Pure functions: no request, no state. They
+were the first half of the Mattermost adapter (`client.py`), which went with the bot in 0.118.0
+(ADR-032); the port's one mapping of Mattermost's JSON is `NatsPort.with_links`."""
 
 from __future__ import annotations
 
 import dataclasses
-import json
 import re
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
-from typing import Any, NamedTuple
+from typing import Any
 
 from . import a2a, links
-from .model import Channel, ChannelUser, FileInfo, Me, Post, Reaction
+from .model import FileInfo, Post, Reaction
 
 
 def from_webhook(post: Mapping[str, Any]) -> bool:
@@ -97,39 +96,6 @@ def reaction_of(raw: Mapping[str, Any]) -> Reaction:
                     emoji_name=str(raw.get("emoji_name") or ""), create_at=_int(raw.get("create_at")))
 
 
-def me_of(raw: Mapping[str, Any]) -> Me:
-    """The bus's Me from users/me."""
-    return Me(id=str(raw.get("id") or ""), username=str(raw.get("username") or ""),
-              raw=MappingProxyType(dict(raw)))
-
-
-def channel_of(raw: Mapping[str, Any]) -> Channel:
-    """The bus's Channel from Mattermost's channel JSON."""
-    return Channel(id=str(raw.get("id") or ""), name=str(raw.get("name") or ""),
-                   type=str(raw.get("type") or ""), raw=MappingProxyType(dict(raw)))
-
-
-def _custom_status(user: Mapping[str, Any]) -> dict[str, Any]:
-    """The custom status a user JSON carries in its props, {} without one."""
-    props = user.get("props")
-    raw = props.get("customStatus") if isinstance(props, Mapping) else None
-    if not isinstance(raw, str) or not raw:
-        return {}
-    try:
-        value = json.loads(raw)
-    except ValueError:
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
-def channel_user_of(raw: Mapping[str, Any]) -> ChannelUser:
-    """The bus's ChannelUser from Mattermost's user JSON. Deleted unless
-    delete_at is 0, as the roster has always read it."""
-    return ChannelUser(id=str(raw.get("id") or ""), username=str(raw.get("username") or ""),
-                       create_at=_int(raw.get("create_at")), deleted=raw.get("delete_at") != 0,
-                       custom_status=MappingProxyType(_custom_status(raw)))
-
-
 def with_links(post: Post, post_url: str) -> Post:
     """The post with the bus's permalinks as bare ids and odd links written
     out (RT-6.15), as the client's read calls give it.
@@ -158,13 +124,7 @@ def read_links(post: dict[str, Any], post_url: str) -> dict[str, Any]:
     return post
 
 
-# RT-6.15 step 2: another agent's ask is read for its headline, at most
-# ASK_READS requests per post; a definite answer is remembered for the
-# process (the newest ASK_HEADS), an error that may pass is not.
-ASK_READS = 5
-ASK_HEADS = 500
 _BOLD = re.compile(r"\*\*(.+?)\*\*", re.S)
-_AT = re.compile(r"@(?=[a-z0-9])", re.I)
 
 
 def ask_title(post: Mapping[str, Any]) -> str:
@@ -180,19 +140,6 @@ def ask_title(post: Mapping[str, Any]) -> str:
     return " ".join(bold[1].split()) if bold else ""
 
 
-def ask_headline(post: Mapping[str, Any]) -> str:
-    """An ask post's headline, its question (ask_title); '' for a post that is
-    no ask: props a2a kind `ask`, or `🙋 @` at the start after an optional 👑
-    (RT-6.15 step 2). Its @ dropped (`@dembaca` → `dembaca`, `@channel` →
-    `channel`): it comes from someone else's post and goes into ours after its
-    mentions were checked (RT-6.11 step 1)."""
-    props = post.get("props")
-    note = props.get("a2a") if isinstance(props, Mapping) else None
-    asked = (isinstance(note, Mapping) and note.get("kind") == a2a.ASK) \
-        or a2a.head(str(post.get("message") or "")).ask_at
-    return _AT.sub("", ask_title(post)).strip() if asked else ""
-
-
 def attachment_texts(props: Mapping[str, Any], edit: Callable[[str], str]) -> dict[str, Any]:
     """props with `edit` applied to what a human reads in its message
     attachments: title (an ask's question, since 0.71.27), pretext, text and
@@ -205,25 +152,3 @@ def attachment_texts(props: Mapping[str, Any], edit: Callable[[str], str]) -> di
     out["attachments"] = links.card_texts(cards, edit)
     return out
 
-
-class Account(NamedTuple):
-    """What the client keeps of an account: its name, whether it is a bot and
-    whether it was deleted (`delete_at`). Kept apart: a deleted bot is still no
-    human owner (`_native_owner`), but no live agent either (`agents`)."""
-    username: str
-    bot: bool
-    deleted: bool
-
-
-def _account_of(user: Mapping[str, Any]) -> Account:
-    return Account(str(user.get("username") or ""), user.get("is_bot") is True,
-                   bool(user.get("delete_at")))
-
-
-def dm_partner(channel: Channel, me: str) -> str:
-    """The other account of a DM (Mattermost names it `<id>__<id>`), '' for
-    any other channel or a DM with oneself."""
-    if channel.type != "D":
-        return ""
-    a, sep, b = channel.name.partition("__")
-    return (b if a == me else a if b == me else "") if sep and a != b else ""
