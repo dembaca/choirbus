@@ -301,7 +301,9 @@ PROVEN = {
         # #1775), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # the digest is drawn on the tree that merges #1548 PR 3 with dev (#1767, #1777) and #1782: the tags pass
         # RT-6.11, RT-6.65: the ask that lapses and dev together; no wire form moves, the tags pass
-        "a555e929359c8be521baa42831f9b674bdd919a05468f4e1bc009d26f9d0f13a",
+        # RT-6.65 step 4 (0.134.0): what NatsBus does with a verdict of the backlog as the connection is lost, which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        "75073e7898f38594596811f3f25ee76d10b4898109ef882838677603714d5622",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

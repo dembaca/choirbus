@@ -117,16 +117,22 @@ def test_a_changed_choice_does_not_count_either(bus: Bus) -> None:
     assert _seqs(bus.due(LATE)) == [42]
 
 
+def _unsure(items: list[Item]) -> list[int]:
+    """The dropped answers which lapse their ask where the agent holds an earlier one (test_answer_unsure)."""
+    return [i.seq for i in items if i.unsure]
+
+
 @pytest.mark.parametrize("emoji", [ONE, NO])
-def test_what_replaces_an_answer_the_agent_holds_goes_on(tmp_path: Path, emoji: str) -> None:
-    """The process before handed on the answer at 41, which the one at 42 replaces."""
+def test_a_no_that_ends_an_answer_goes_on_and_a_choice_that_replaces_it_does_not(tmp_path: Path, emoji: str) -> None:
+    """The process before handed on the answer at 41, the one at 42 comes after it."""
     backlog.save_marks(tmp_path / "m.json", backlog.Marks({"home": 41}, START - 5, True))
     bus = Bus(tmp_path)
     bus.login(START)
     bus.comes(Item(41, "dembaca", REACTION, ASK, TWO if emoji == ONE else YES, at=START - 10), pending=1)
     bus.comes(_item(42, emoji))
     bus.login(START + 100, first=3)
-    assert _seqs(bus.due(LATE)) == [42]
+    [(_ch, keep, dropped)] = bus.b.due(LATE, ready=True)
+    assert (_seqs(keep), _unsure(dropped)) == (([], [42]) if emoji == ONE else ([42], []))
 
 
 @pytest.mark.parametrize(("heard", "then"), [
@@ -138,7 +144,7 @@ def test_what_replaces_an_answer_the_agent_holds_goes_on(tmp_path: Path, emoji: 
 ], ids=["taken back", "a no", "a no taken back", "taken back since", "a no since"])
 def test_a_choice_lapses_where_the_agent_holds_none_any_more(tmp_path: Path, heard: list[Item],
                                                              then: list[Item]) -> None:
-    """Only a choice the agent still holds is replaced; what ends it goes on."""
+    """What ends a choice goes on, the one after it does not."""
     backlog.save_marks(tmp_path / "m.json", backlog.Marks({"home": heard[-1].seq}, START - 5, True))
     bus = Bus(tmp_path)
     bus.login(START)
@@ -149,8 +155,8 @@ def test_a_choice_lapses_where_the_agent_holds_none_any_more(tmp_path: Path, hea
 
 
 @pytest.mark.parametrize(("handed", "then", "keeps"), [
-    ([_item(41, ONE)], [_item(42, TWO)], [42]),
-    ([_item(41, YES)], [_item(42, TWO)], [42]),
+    ([_item(41, ONE)], [_item(42, TWO)], []),
+    ([_item(41, YES)], [_item(42, TWO)], []),
     ([_item(41, ONE)], [_item(42, YES)], []),
     ([_item(41, ONE)], [_item(42, NO), _item(43, TWO)], [42]),
     ([_item(41, ONE)], [_item(42, ONE, UNREACTION), _item(43, TWO)], [42]),
@@ -159,8 +165,8 @@ def test_a_choice_lapses_where_the_agent_holds_none_any_more(tmp_path: Path, hea
     ([_item(41, "eyes")], [_item(42, TWO)], []),
 ], ids=["a choice", "a yes", "a yes after it", "a no since", "taken back since", "a no", "taken back", "a remark"])
 @pytest.mark.parametrize("whole", [True, False])
-def test_what_the_verdict_handed_on_counts_as_held(tmp_path: Path, whole: bool, handed: list[Item],
-                                                   then: list[Item], keeps: list[int]) -> None:
+def test_no_answer_that_comes_after_the_verdict_and_is_not_sure_goes_on(tmp_path: Path, whole: bool, handed: list[Item],
+                                                                        then: list[Item], keeps: list[int]) -> None:
     """The connection is lost while the channel's verdict is handed on; what comes then (`more`) is not sure."""
     bus = Bus(tmp_path, cut=whole)
     bus.login(START)
@@ -170,33 +176,45 @@ def test_what_the_verdict_handed_on_counts_as_held(tmp_path: Path, whole: bool, 
     bus.login(START + 100)
     for i in then:
         bus.comes(i, pending=1)
-    keep, _dropped = bus.b.more("home")
-    assert _seqs(keep) == keeps
+    keep, dropped = bus.b.more("home")
+    assert _seqs(keep) == keeps and _unsure(dropped) == [then[-1].seq]
 
 
-def test_what_came_while_it_was_handed_on_counts_as_held_too(bus: Bus) -> None:
+def test_nor_does_one_after_what_came_while_it_was_handed_on(bus: Bus) -> None:
     bus.comes(_item(41, "", POST))
     assert _seqs(bus.due(START + 5)) == [41]
     bus.comes(_item(42, ONE))
     assert _seqs(bus.b.more("home")[0]) == [42]
     bus.b.lost()
     bus.comes(_item(43, TWO), pending=1)
-    assert _seqs(bus.b.more("home")[0]) == [43]
+    keep, dropped = bus.b.more("home")
+    assert _seqs(keep) == [] and _unsure(dropped) == [43]
 
 
-@pytest.mark.parametrize(("since", "keeps"), [([], [43]), ([_item(42, NO)], []), ([_item(42, ONE, UNREACTION)], [])],
+@pytest.mark.parametrize("since", [[], [_item(42, NO)], [_item(42, ONE, UNREACTION)]],
                          ids=["held", "a no since", "taken back since"])
-def test_what_the_process_before_handed_on_counts_after_the_verdict_too(tmp_path: Path, since: list[Item],
-                                                                        keeps: list[int]) -> None:
-    """The verdict hands none of it on again, and what ended it while no process ran is known."""
+def test_what_the_process_before_handed_on_is_not_handed_on_again(tmp_path: Path, since: list[Item]) -> None:
+    """Nor does it lapse its ask: only what comes after it is not sure."""
     backlog.save_marks(tmp_path / "m.json", backlog.Marks({"home": 41}, START - 5, True))
     bus = Bus(tmp_path)
     bus.login(START)
     for i in [_item(41, ONE), *since]:
         bus.comes(replace(i, at=START - 10), pending=1)
-    assert _seqs(bus.due(START + backlog.SETTLE_SEC)) == []
+    [(_ch, keep, dropped)] = bus.b.due(START + backlog.SETTLE_SEC, ready=True)
+    assert keep == [] and _unsure(dropped) == []
     bus.comes(_item(43, TWO), pending=1)
-    assert _seqs(bus.b.more("home")[0]) == keeps
+    keep, dropped = bus.b.more("home")
+    assert keep == [] and _unsure(dropped) == [43]
+
+
+def test_an_answer_before_one_that_is_sure_does_not_lapse_its_ask(bus: Bus) -> None:
+    """Of one person: their last word goes on. Another's is their own."""
+    bus.comes(_item(41, ONE))
+    bus.comes(replace(_item(42, ONE), anchor="bob"))
+    bus.login(START + 100, first=3)
+    bus.comes(_item(43, TWO))
+    [(_ch, keep, dropped)] = bus.b.due(LATE, ready=True)
+    assert _seqs(keep) == [43] and _unsure(dropped) == [42]
 
 
 def test_an_answer_that_lapsed_with_the_verdict_is_not_held(bus: Bus) -> None:

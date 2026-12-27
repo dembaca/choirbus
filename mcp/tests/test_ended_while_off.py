@@ -109,6 +109,8 @@ async def test_which_last_word_a_no_or_a_withdrawal_may_end(monkeypatch: pytest.
     try:
         [who] = asks.last_words(ME)
         monkeypatch.setattr(asks, "last_words", lambda _uid: {who: asks.Word(last, 1)})
+        if last == asks.WITHDRAWN:  # the ask is open again (takenback.reopened)
+            monkeypatch.setattr(asks, "_read_answered", lambda _uid: set())
         assert w.port._agent_has("home", backlog.Item(70, "dembaca", kind, SEQ, "-1")) is holds
     finally:
         await w.inbox.close()
