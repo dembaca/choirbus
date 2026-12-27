@@ -416,7 +416,8 @@ def test_the_newer_ask_keeps_its_entry(case: Case) -> None:
         await case.once(FIRST)  # closed for the agent
         assert case.delivered() == []
         assert case.held().ask == SECOND
-        assert case.client.marked == [(FIRST, "white_check_mark")]  # once: closed already as its write ended
+        # twice: the release that asks anew closes it, and the counted answer marks it too (#1614); the write adds none
+        assert case.client.marked == [(FIRST, "white_check_mark")] * 2
         case.sent(SECOND)
         await case.once(SECOND)
         await asyncio.sleep(0.05)

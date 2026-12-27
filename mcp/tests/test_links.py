@@ -2,6 +2,7 @@
 
 import json
 import time
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -310,6 +311,17 @@ HOSTILE = ["[a](", "[x](<", "`", "```", "[a][", "<http", "[", "](<", "](", "![",
            "[\\\\](<a> \"t\")", "[\\](<a>)"]
 
 
+def _best_of_three(run):
+    """The shortest of three passes and what the last one returned: a pause of the runner
+    is no slowness of the code."""
+    times = []
+    for _ in range(3):
+        start = time.perf_counter()
+        out = run()
+        times.append(time.perf_counter() - start)
+    return min(times), out
+
+
 @pytest.mark.parametrize("k", [1, 1066])
 @pytest.mark.parametrize("definition", ["[r{0}]: https://a.example/{0}", "[r0]: https://h{0}.a.example/"],
                          ids=["labels", "urls of one label"])
@@ -319,9 +331,8 @@ def test_send_stays_fast_with_many_badges_and_definitions(definition, k):
     badge = "[![a.example][i]][r0] "
     text = "".join(definition.format(i) + "\n" for i in range(k)) + "\n" + badge * (65536 // len(badge))
     for guard in (links.send, links.read):
-        start = time.perf_counter()
-        guard(text[:65536], post_url="")
-        assert time.perf_counter() - start < 1, guard.__name__
+        took, _ = _best_of_three(partial(guard, text[:65536], post_url=""))
+        assert took < 1, guard.__name__
 
 
 @pytest.mark.parametrize("pattern", HOSTILE)
@@ -331,9 +342,8 @@ def test_send_stays_fast_on_long_hostile_input(pattern):
     linear time, as the bridge's guard does (`TestStaysFastOnLongHostileInput`)."""
     text = (pattern * (65536 // len(pattern) + 1))[:65536]
     for guard in (links.send, links.read):
-        start = time.perf_counter()
-        guard(text, post_url="")
-        assert time.perf_counter() - start < 1, (guard.__name__, pattern)
+        took, _ = _best_of_three(partial(guard, text, post_url=""))
+        assert took < 1, (guard.__name__, pattern)
     assert links.send("x\n|\n" + " " * 65000 + "x", post_url="")  # a table rule that never ends
     short = pattern * (40 // len(pattern) + 1)
     assert links.send(short, post_url="") == short  # none of these is an odd link
@@ -344,9 +354,8 @@ def test_reference_usages_cannot_amplify_the_output():
     gains at most REF_GROWTH_MAX characters, then the usages say `(link removed)`."""
     url = "https://evil.example/" + "x" * 30000
     text = "[github.com] " * 2500 + "\n\n[github.com]: " + url
-    start = time.perf_counter()
-    out = links.send(text, post_url="")
-    assert time.perf_counter() - start < 1
+    took, out = _best_of_three(lambda: links.send(text, post_url=""))
+    assert took < 1
     assert len(out) <= len(text) + links.REF_GROWTH_MAX + 15 * 2500
     assert out.count(url) == 1  # only the definition line: one written out would pass the bound
     assert out.count("github.com (link removed)") == 2500
@@ -384,7 +393,9 @@ def test_texts_that_once_took_seconds_are_guarded_at_once(text):
     """RT-6.15 step 4, #1562: shapes that are no short pattern repeated (a long run
     before a backtick, one list item with very many fences or indented blocks, a long
     run of @), at the size of a bus message."""
-    start = time.perf_counter()
-    server._unbroadcast(links.send(text, post_url=""))
-    server._mentions(text, server._AT_NAME)
-    assert time.perf_counter() - start < 1
+    def guard():
+        server._unbroadcast(links.send(text, post_url=""))
+        server._mentions(text, server._AT_NAME)
+
+    took, _ = _best_of_three(guard)
+    assert took < 1

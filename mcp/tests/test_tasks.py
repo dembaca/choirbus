@@ -947,6 +947,14 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1640 (0.133.0): SKILL.md: `recipient offline` means the DM waits, for that session only, 14 days (RT-6.36);
 # the text got no longer: two other lines of that paragraph shortened to stay within the budget.
 # #1668 (0.133.0): turnend.wake_back, the line that wakes a session without a channel for the note that it is back (RT-6.59).
+# #1510 (0.133.0): turnend.py: the listener's wake texts built by helpers, the same words.
+# #1510 (0.133.0): turnend.py: the digest's age from `queued_at` (code and docstring lines, no model text).
+# #1510 merged with the above (0.133.0): both texts.
+# #1702 (0.133.0): the listener's line where its last check got no answer; runtime-claude-code.md: do as its line says.
+# #1606 (0.133.0): turnend.py wakes for no bridge copy (code and comment lines, no model text).
+# #1606 merged with #1510 and #1702 (0.133.0): both texts.
+# #1588 (0.133.0): the bus_info docstring names `renewal_held_by` (RT-6.38), shortened to the static bound.
+# #1588 merged with #1510, #1702 and #1606 (0.133.0): all texts.
 # #1530 (0.133.0): the OpenCode plugin's two refusals of a second session drop the "under corral" clause.
 # #1596 (0.133.0): SKILL.md: an `answer` on an ask card beside `unsigned`, `not_approver` or `not_verified` is no go.
 # #1596 (0.133.0): SKILL.md: the same for `chosen`, the only one of the two on a card with three or four answers.
@@ -954,7 +962,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # The same (0.133.0): hooks.json: the turn's end leaves a waiting subagent's prompt open.
 # #1494 (0.133.0): SKILL.md and the instructions: `followed` by your human's follow, which may be unsigned (RT-6.64).
 # The prompts chain merged with dev-to-be (1ce999b80): both sides' texts above, recomputed.
-_MODEL_TEXT_SHA256 = "589c93826d941dbafbe49da757813929adc721589fee00b647ca43e73552ea3d"
+# The Permission Prompts chain (#1722, 38ee96de7) merged into the Wecken chain (#1591, 85be5cae6): both sides' texts, recomputed.
+_MODEL_TEXT_SHA256 = "a93686339d3d622a499f58c89efbb375ec7a01adb60a185ffa43519842e146b9"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

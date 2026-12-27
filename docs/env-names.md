@@ -525,7 +525,7 @@ piece 14d step 4a).
 | `MM_BUS_DEADLINE` | `CB_BUS_DEADLINE` | no | `cli/choirbus-lib.sh`, `hooks/after-compact.sh`, `hooks/stop-inbox-check.sh`, `hooks/turn-status.sh` | internal; set by `hooks/stop-inbox-check.sh`, `hooks/after-compact.sh` |
 | `MM_BUS_HOOK_DISPATCH` | `CB_BUS_HOOK_DISPATCH` | no |  | |
 | `MM_BUS_HOST_DIR` | `CB_BUS_HOST_DIR` | no | `cli/choirbus-lib.sh` | |
-| `MM_BUS_MAX_TIME` | `CB_BUS_MAX_TIME` | no | `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh`, `cli/choirbus-statusline.sh`, `hooks/stop-inbox-check.sh` | |
+| `MM_BUS_MAX_TIME` | `CB_BUS_MAX_TIME` | no | `cli/choirbus-lib.sh`, `cli/choirbus-listen.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh`, `cli/choirbus-statusline.sh`, `hooks/stop-inbox-check.sh` | |
 | `MM_BUS_UPLOAD` | `CB_BUS_UPLOAD` | no | `cli/choirbus-lib.sh`, `cli/choirbus-post.sh` | internal; set by `cli/choirbus-post.sh` |
 | `MM_LISTEN_POLL_SEC` | `CB_LISTEN_POLL_SEC` | no | `cli/choirbus-listen.sh` | |
 | `MM_RELEASE_SIGNERS` | `CB_RELEASE_SIGNERS` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | |
