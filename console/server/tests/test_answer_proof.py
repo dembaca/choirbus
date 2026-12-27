@@ -18,7 +18,7 @@ from choirbus.natsbus import OpenAsk, ask_card_bytes_v2, ask_card_bytes_v3, ask_
 
 from console_server import answers, askcards
 from console_server.answers import BadRequest, decode_request
-from test_answers import A, GO_ASK, go_ask, view_of
+from test_answers import A, GO_ASK, console, go_ask, post, view_of  # noqa: F401 - console: the fixture
 from test_askcards import Feed, row_of, setup, subject
 
 VECTORS = json.loads((Path(__file__).resolve().parents[3] / "tests" / "vectors" / "ask-card-v3.json").read_text())
@@ -212,6 +212,19 @@ def test_with_only_the_short_record_no_unsigned_yes_goes_and_the_card_ends_the_w
     assert "class_pending" not in c and c["class"] == "effect"
     assert view.answer_check(plain())[0] == "card"   # the page reads the ask again, then signs
     assert view.answer_check(req_of())[0] == "ok"
+
+
+async def test_the_route_answers_class_unknown_with_409(console: Any, monkeypatch: Any) -> None:  # noqa: F811
+    """The route's refusal is counted by its reason like every other; the plain no goes out."""
+    fleet, _ = setup(release="v0.125.0", record=go_ask())
+    view, reader = view_of(fleet)
+    monkeypatch.setattr(console, "_view", lambda token: view)
+    monkeypatch.setattr(answers, "CONFIRM_WAIT_SEC", 0.05)
+    body = {"ask": GO_ASK, "choice": "go", "card": natsbus.ask_card_sha256(go_ask())}
+    assert await post(console, body) == (409, {"state": "class_unknown"})
+    assert reader.sent == []
+    assert 'answers_refused_total{reason="class_unknown"} 1' in "\n".join(console.telemetry.render())
+    assert (await post(console, {**body, "choice": "no"}))[0] == 202 and len(reader.sent) == 1
 
 
 @pytest.mark.parametrize("release", ["v0.124.0", "v0.112.0"])

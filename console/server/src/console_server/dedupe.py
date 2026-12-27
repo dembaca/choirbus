@@ -26,10 +26,12 @@ class Dedupe:
     sequence only rises, so a step back there is the new consumer's start. A
     run counts the consumers seen; the memory of what was read is the
     current run's, and what a connection still gets from an older run (its
-    old consumer's tail) is dropped. A connection that joined and has read
-    nothing yet has no old consumer to trail: when a new run starts, it is in
-    it (#1767: the consumer made anew at a renewal's connect delivers to the old
-    connection, which may read it only after the new one joined)."""
+    old consumer's tail) is dropped. When a connection finds a consumer made
+    anew, every connection that joined after it is in the new run too, whatever
+    it has read (#1767: the consumer made anew at a renewal's connect delivers
+    to the old connection, which may read it only after the new one joined or
+    read the new consumer itself; the newest connection is the one that stays,
+    so it is never taken for the older one's tail)."""
 
     def __init__(self) -> None:
         self.consumer = ""
@@ -38,17 +40,13 @@ class Dedupe:
         self._last_cseq = 0
         self._run = 0
         self._on: dict[int, tuple[int, int]] = {}   # per connection: its run and last consumer sequence
-        self._unread: set[int] = set()              # the connections nothing was read on yet
 
     def join(self, conn: int) -> None:
         """A connection is about to subscribe: what it gets follows what was read."""
         self._on.pop(conn, None)
         self._on[conn] = (self._run, self._last_cseq)
-        self._unread.add(conn)
         if len(self._on) > 8:                       # the oldest connections are long closed
-            oldest = next(iter(self._on))
-            del self._on[oldest]
-            self._unread.discard(oldest)
+            del self._on[next(iter(self._on))]
 
     def _run_of(self, conn: int, cseq: int) -> int:
         """The run a delivery on `conn` belongs to: a step back there starts the next."""
@@ -56,7 +54,6 @@ class Dedupe:
         if cseq <= last:
             run += 1
         self._on[conn] = (run, cseq)
-        self._unread.discard(conn)
         return run
 
     def take(self, reply: str | None, conn: int = 0) -> str:
@@ -73,18 +70,19 @@ class Dedupe:
         if run < self._run:
             return ""                               # the tail of an older consumer
         if run > self._run:
-            self._start(run)
+            self._start(run, conn)
         key = (ack.consumer_seq, ack.stream_seq)
         if key in self._seen_set:
             return ""                               # the other connection's copy
         self._remember(key)
         return consumer
 
-    def _start(self, run: int) -> None:
+    def _start(self, run: int, found_on: int) -> None:
         """A consumer made anew: what was read is forgotten."""
         self._run = run
-        for conn in self._unread:
-            self._on[conn] = (run, 0)
+        order = list(self._on)                      # as they joined, the oldest first
+        for newer in order[order.index(found_on) + 1:] if found_on in order else []:
+            self._on[newer] = (run, 0)
         self._seen.clear()
         self._seen_set.clear()
 

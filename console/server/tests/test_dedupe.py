@@ -81,3 +81,17 @@ def test_a_connection_that_joined_before_the_new_consumer_was_read_is_not_left_b
     assert taken(d, 2, (14, 5)) == [(14, 5)]                        # its first delivery, after the replay
     assert taken(d, 1, (14, 5)) == []
     assert taken(d, 2, (15, 6)) == [(15, 6)]
+
+
+def test_a_new_connection_that_read_before_the_old_one_read_the_new_consumer_is_not_left_behind() -> None:
+    """#1767: the new connection reads a delivery of the consumer made anew before the old one reads the
+    first of its replay."""
+    d = Dedupe()
+    d.join(1)
+    assert taken(d, 1, (10, 1), (11, 2)) == [(10, 1), (11, 2)]
+    d.join(2)
+    assert taken(d, 2, (13, 4)) == [(13, 4)]                        # after the replay, above what was read
+    assert taken(d, 1, (10, 1), (11, 2), (12, 3)) == [(10, 1), (11, 2), (12, 3)]
+    assert taken(d, 2, (14, 5)) == [(14, 5)]
+    assert taken(d, 1, (14, 5)) == []
+
