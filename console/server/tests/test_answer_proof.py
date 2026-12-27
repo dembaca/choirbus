@@ -187,3 +187,62 @@ def test_a_body_without_a_proof_keeps_its_512_bytes() -> None:
     with pytest.raises(BadRequest, match="512"):
         decode_request(json.dumps({"ask": GO_ASK, "choice": "go", "card": "0" * 64}).encode()
                        + b" " * 600)
+
+
+# --- the class is not known until the card is read (#1767, RT-6.56) ---------------------------
+
+def plain(choice: str = "go", card: str | None = None) -> answers.Request:
+    """A yes (or no) without a proof, over the record's hash unless another is given."""
+    return req_of(proof=None, choice=choice, card=card or natsbus.ask_card_sha256(go_ask()))
+
+
+def test_with_only_the_short_record_no_unsigned_yes_goes_and_the_card_ends_the_wait() -> None:
+    """Just after posting, and after a new login whose card store starts empty: the record is there,
+    the card is not. The row says so, a yes without a proof is refused, a "no" goes; once the card is
+    there, the class is known."""
+    fleet, book = setup(release="v0.125.0", record=go_ask())
+    view, _ = view_of(fleet)
+    c = row_of(fleet)["card"]
+    assert c["class_pending"] is True and "class" not in c and c["console_answer"] is True
+    assert view.answer_check(plain())[0] == "class_unknown"
+    assert view.answer_check(plain("no"))[0] == "ok"
+
+    assert Feed(book)(subject(), ask_card_bytes_v3(classed()))
+    c = row_of(fleet)["card"]
+    assert "class_pending" not in c and c["class"] == "effect"
+    assert view.answer_check(plain())[0] == "card"   # the page reads the ask again, then signs
+    assert view.answer_check(req_of())[0] == "ok"
+
+
+@pytest.mark.parametrize("release", ["v0.124.0", "v0.112.0"])
+def test_an_older_host_has_no_class_to_wait_for_even_without_cards(release: str) -> None:
+    """0.124.0 classes no ask; 0.112.0 publishes no card at all: neither waits."""
+    fleet, _ = setup(release=release, record=go_ask())
+    view, _ = view_of(fleet)
+    assert "class_pending" not in row_of(fleet)["card"]
+    assert view.answer_check(plain())[0] == "ok"
+
+
+def test_a_card_without_a_class_ends_the_wait() -> None:
+    fleet, _ = setup(release="v0.125.0", record=go_ask(), card=go_ask())
+    view, _ = view_of(fleet)
+    assert "class_pending" not in row_of(fleet)["card"]
+    assert view.answer_check(plain(card=natsbus.ask_card_sha256_v2(go_ask())))[0] == "ok"
+
+
+def test_a_question_waits_for_no_class() -> None:
+    ask = go_ask(kind="question")
+    fleet, _ = setup(release="v0.125.0", record=ask)
+    view, _ = view_of(fleet)
+    assert "class_pending" not in row_of(fleet)["card"]
+    assert view.answer_check(plain(card=natsbus.ask_card_sha256(ask)))[0] == "ok"
+
+
+@pytest.mark.parametrize(("given", "choice", "want"), [
+    ((), "no", True), (("Go", " no-go"), "no", True), (("go", "no-go"), "go", False),
+    (("Merge", "Wait"), "no", False), (("a", "b", "c"), "A", False),
+])
+def test_only_the_plain_no_of_a_go_no_go_ask_is_a_refusal(
+        given: tuple[str, ...], choice: str, want: bool) -> None:
+    assert answers.refusal(given, choice) is want
+

@@ -16,6 +16,7 @@ import { DEFAULT_PREFS, type AskState, type Prefs } from "../prefs"
 import { GOAL_BY_LABEL } from "./Progress"
 import { FollowOffersContext, useFollowOffer, useFollowOffers, type FollowOffer } from "./AskFollow"
 import { AskSigns, SignerContext, useAnswerSign, useSigner, type Sign } from "./AskSign"
+import { awaitsClass } from "../trust/approve"
 import { useWaived, WAIVED_MARK, type Waived } from "./waived"
 import { shortDay } from "./term"
 import { searchOf } from "../nav"
@@ -744,6 +745,7 @@ export const REFUSED: Record<string, string> = {
   cross_site: "Refused as a request from another site: nothing was sent.",
   body: "The console refused the request's form: reload the page and answer again.",
   media_type: "The console refused the request's form: reload the page and answer again.",
+  class_unknown: "Nothing was sent: try again in a moment.",
 }
 
 export type Outcome =
@@ -884,6 +886,7 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
     <AskSigns ask={ask} pick={pick} />
     <AnswerView answers={answers} state={state} buttons={buttons} sendButton={sendButton} status={status} who={who}
       follow={offer ? { offer, picked: andFollow } : undefined}
+      held={(at) => awaitsClass(ask, choiceOf(answers, at))}
       onPick={(at, follow = false) => { last.current = at; setAndFollow(follow); dispatch({ type: "pick", at, card }) }}
       onSend={(at) => { void send(at, state.card) }}
       onCancel={() => { setAndFollow(false); dispatch({ type: "cancel" }) }} />
@@ -891,8 +894,10 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
 }
 
 /** What the answer buttons show for a state (AnswerHere keeps the state). */
-export function AnswerView({ answers, state, buttons, sendButton, status, who = null, follow, onPick, onSend, onCancel }: {
+export function AnswerView({ answers, state, buttons, sendButton, status, who = null, follow, held, onPick, onSend, onCancel }: {
   answers: readonly string[]
+  /** The answers that wait for the ask's class (#1767): their buttons are disabled. */
+  held?: (at: number) => boolean
   /** "Yes, and accept tasks from <owner> here" (RT-6.54 step 9): the offer, and whether it is what was picked. */
   follow?: { offer: FollowOffer; picked: boolean }
   state: AnswerState
@@ -910,7 +915,7 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
   return (
     <>
       {!busy && <AnswerChoices answers={answers} state={state} buttons={buttons} sendButton={sendButton}
-        follow={follow} onPick={onPick} onSend={onSend} onCancel={onCancel} />}
+        follow={follow} held={held} onPick={onPick} onSend={onSend} onCancel={onCancel} />}
       {/* One live region, there from the start, so its new text is announced; focus goes here
           while a send runs (#1598) and after it, since the buttons are gone or disabled then. */}
       <div role="status" tabIndex={-1} ref={(el) => { if (status) status.current = el }}>
@@ -926,7 +931,7 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
 }
 
 /** The answer buttons, the follow offer and the second step that sends; gone while a send runs (#1598). */
-function AnswerChoices({ answers, state, buttons, sendButton, follow, onPick, onSend, onCancel }:
+function AnswerChoices({ answers, state, buttons, sendButton, follow, held = () => false, onPick, onSend, onCancel }:
   Omit<Parameters<typeof AnswerView>[0], "status" | "who">) {
   const { picked } = state
   const following = follow?.picked === true && picked === 0
@@ -935,7 +940,7 @@ function AnswerChoices({ answers, state, buttons, sendButton, follow, onPick, on
     <>
       <div className={`asks__answers asks__answers--${answers.length === 2 ? "side" : "stack"}`}>
         {answers.map((a, i) => (
-          <button key={i} type="button" disabled={sent} aria-pressed={picked === i && !(following && i === 0)}
+          <button key={i} type="button" disabled={sent || held(i)} aria-pressed={picked === i && !(following && i === 0)}
             ref={(el) => { if (buttons) buttons.current[i] = el }}
             onClick={() => onPick(i)}>
             {answers.length > 2 && <kbd className="asks__key">{KEYS[i]}</kbd>}<span>{a}</span>
@@ -944,7 +949,7 @@ function AnswerChoices({ answers, state, buttons, sendButton, follow, onPick, on
       </div>
       {follow && (
         <div className="asks__answers asks__answers--stack">
-          <button type="button" disabled={sent} aria-pressed={following} onClick={() => onPick(0, true)}>
+          <button type="button" disabled={sent || held(0)} aria-pressed={following} onClick={() => onPick(0, true)}>
             <span>Yes, and accept tasks from {follow.offer.owner} here</span>
           </button>
         </div>

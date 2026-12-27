@@ -537,6 +537,9 @@ export interface Ask {
   /** Asked outside the asking agent's attested home (the lobby, a guest channel): a person's
    * answer right covers only that home, so the console does not answer it (RT-6.43 step 14). */
   outsideHome?: boolean
+  /** The server has not read the ask's full card yet, which alone states its class: no yes goes out
+   * until it has (#1767). */
+  classPending?: boolean
   /** A classed ask's typed action (card v3, ADR-021), what a signed approval binds, and the asking
    * session's NATS name (RT-6.56 step 1); absent for an ask without a class. */
   typed?: AskTyped

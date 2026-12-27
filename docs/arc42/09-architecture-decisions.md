@@ -4275,6 +4275,14 @@ close, and closing allows nothing: which answer counts stays as above. One risk 
 lost and the main conversation has, within 10 s, one report more than requests for the same tool, the subagent's prompt
 closes on the bus too early; the terminal's dialog stays.
 
+**Amendment 2026-12-27 (built; [#1767](https://github.com/dembaca/choirbus/issues/1767)): the console offers no yes
+before it knows the class.** An ask's class stands only in its full card. Where the console held the record alone it
+offered the ask as unclassed, the yes went out unsigned and the host rightly did not count it. Now the console waits for
+the card of an ask of an agent that classes (0.125.0 or later), and refuses an unsigned yes meanwhile
+([RT-6.43 step 14](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)). There is no timeout: an ask whose
+card never comes is answered in the chat or at the terminal, and no wait ends in an unsigned yes. Carrying the class in
+the ask record would have needed a change of the hosts and of the record's strict readers.
+
 ## ADR-023: A person's own homes, and what an administrator may do to a home
 
 **Status:** Accepted 2026-12-08 (bus ask n1:ai-agent-bus-dev:12288); built 0.114.0 to 0.116.0

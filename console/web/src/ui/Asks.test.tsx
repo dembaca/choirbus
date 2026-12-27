@@ -602,6 +602,20 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
       onPick={noop} onSend={noop} onCancel={noop} />)).not.toContain(">Send<")
   })
 
+  it("#1767: while the ask's class is not known its yes is disabled, without a word; its no is not", () => {
+    const buttons = (a: Ask) => renderToStaticMarkup(<Unfolded api={mockApi()} ask={a} fresh={0} onThread={noop} />)
+      .match(/<button[^>]*aria-pressed[^>]*>.*?<\/button>/g) ?? []
+    const [yes, no] = buttons({ ...ask, classPending: true })
+    expect(yes).toContain('disabled=""')
+    expect(no).not.toContain("disabled")
+    for (const b of buttons(ask)) expect(b).not.toContain("disabled")   // the card read: both are offered
+    const all = buttons({ ...ask, classPending: true, answers: ["Merge", "Wait"] })
+    expect(all).toHaveLength(2)
+    for (const b of all) expect(b).toContain('disabled=""')
+    expect(renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...ask, classPending: true }} fresh={0} onThread={noop} />))
+      .not.toContain("asks__why")
+  })
+
   it("a send under way shows Sending… in place of the buttons and ignores a pick or a Cancel", () => {
     const busy = answerStep(answerStep(ANSWER_START, { type: "pick", at: 0 }), { type: "sending" })
     expect(busy.busy).toBe(true)

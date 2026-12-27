@@ -984,11 +984,7 @@ class Fleet:
                 else _card(foreign.shown(whole), chosen=ask.chosen))
         card["sha256"] = answers.card_sha256(ask, whole)
         card["cut"] = ask.cut
-        if whole is not None and whole.cls:
-            # a classed ask (card v3, ADR-021): what a signed approval binds (RT-6.56 step 1), the
-            # asking session's NATS name included; no keys otherwise
-            card.update({"class": whole.cls, "action": whole.action, "object": whole.object,
-                         "scope": whole.scope, "agent": agent})
+        card.update(self._class_keys(agent, ask, whole))
         if whole is not None:
             card["full"] = True    # no key otherwise: the record's own wording, as before
             # the title too: the v2 hash covers the whole one, so the row shows the whole one
@@ -1016,6 +1012,25 @@ class Fleet:
         if got is None or (got.mm, got.kind, got.asked) != (ask.mm, ask.kind, ask.asked):
             return None
         return got
+
+    def _class_keys(self, agent: str, ask: natsbus.OpenAsk,
+                    whole: natsbus.OpenAsk | None) -> dict[str, Any]:
+        """What a card says of the ask's class: of a classed ask (card v3, ADR-021) what a signed
+        approval binds (RT-6.56 step 1), the asking session's NATS name included; `class_pending`
+        while the class is not known (the page holds its yes back, #1767); else no key."""
+        if whole is not None and whole.cls:
+            return {"class": whole.cls, "action": whole.action, "object": whole.object,
+                    "scope": whole.scope, "agent": agent}
+        return {"class_pending": True} if self.class_pending(agent, ask, whole) else {}
+
+    def class_pending(self, agent: str, ask: natsbus.OpenAsk,
+                      whole: natsbus.OpenAsk | None) -> bool:
+        """Whether `ask` may have a class the console does not know yet (#1767): no full card of it
+        (`whole`) is read, and its agent's release classes its asks. The record carries no class,
+        so only the card tells; a question is never of class `effect` or `host`. No time limit: an
+        ask whose card never comes keeps its yes back until it ends."""
+        return (whole is None and ask.kind != "question"
+                and answers.release_classes(self.release_of(agent)))
 
     def answers_in(self, agent: str, home: str) -> bool:
         """Whether a console answer can reach `agent`'s ask filed in `home`: only in the home its
