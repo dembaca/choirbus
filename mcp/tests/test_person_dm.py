@@ -25,7 +25,7 @@ from test_natsbus import FakeLogin, FakeMsg, _reply, until
 from choirbus import (askroute, comeback, foreignentry, foreigngate, foreignhold, gate, lease, mandate, nats_port, natsbus, natsfiles,
                       permission, persondm, promptrelay, requests, server, waiver, watermark)
 from choirbus.foreignhold import Held
-from choirbus.model import Post
+from choirbus.model import FileInfo, Post
 from choirbus.natsbus import DM_SINCE, PersonEvent, PersonMessage, encode_presence
 from choirbus.websocket_inbox import ClassifiedEvent
 
@@ -787,6 +787,34 @@ async def test_an_unsent_send_then_an_answer_posts_once(dm: Callable[[], Dm]) ->
     _one_id(p, 2)
 
 
+@pytest.mark.parametrize("on_connection", [False, True], ids=["not written", "written"])
+async def test_a_publish_that_fails_as_a_plain_bus_error_is_unsent_or_a_doubt_by_what_was_written(
+        dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch, on_connection: bool) -> None:
+    """RT-6.67 step 11, through `requests.request` itself: its publish fails with the bus's own error, neither a
+    RequestError nor a refused publish. Not written to the connection, the send is tried the three times and
+    ends in the refusal, nothing sent; written, it is a doubt. Never the raw error."""
+    p = dm()
+    post = await _heard(p)
+    monkeypatch.setattr(requests, "request", _REQUEST)
+    p.bus._nc = _Nc()
+    sends: list[str] = []
+
+    async def publish(_subject: str, body: bytes, written: Callable[[], None]) -> None:
+        sends.append(json.loads(body)["request"])
+        if on_connection:
+            written()
+        raise natsbus.NatsBusError("the publish did not go through")
+    monkeypatch.setattr(p.bus, "_publish", publish)
+    if on_connection:
+        with pytest.raises(nats_port.NatsPortDoubt, match="it may be in the person's DM") as err:
+            await p.port.post("on it", root_id=post)
+        assert "nothing sent" not in str(err.value) and err.value.maybe_sent is True
+    else:
+        with pytest.raises(nats_port.NatsPortRefusal, match="did not get onto the bus.*nothing sent"):
+            await p.port.post("on it", root_id=post)
+    assert len(sends) == 3 and len(set(sends)) == 1  # the same request id each time
+
+
 @pytest.mark.parametrize("ends, pauses", [([RETRY], 1), ([RETRY, SILENCE, RETRY], 2), ([], 0)])
 async def test_the_host_waits_before_each_repeat(
         dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch, ends: list[Exception], pauses: int) -> None:
@@ -1073,6 +1101,14 @@ def test_the_lanes_memory_of_those_lines_is_bounded() -> None:
     assert lane.tell("a", 1000 + persondm.NO_PROMPT_SEC * 1000)
     assert lane.tell("b", 2000) and lane.tell("c", 2000) and len(lane._told) == 2
     assert lane.tell("a", 2001)  # the oldest went first
+
+
+def test_the_lanes_memory_of_what_went_to_the_relay_is_bounded() -> None:
+    lane = persondm.Lane(most=2)
+    for seq in (5, 6, 7):
+        lane.relayed(mm(seq), seq)
+    assert lane.relayed_seq(mm(5)) is None and len(lane._relayed) == 2  # the oldest went first
+    assert [lane.relayed_seq(mm(seq)) for seq in (6, 7)] == [6, 7]
 
 
 async def test_where_the_dm_cannot_be_answered_nothing_is_sent_and_nothing_raised(
@@ -1379,6 +1415,26 @@ async def test_a_dm_is_judged_by_its_anchor(dm: Callable[[], Dm]) -> None:
     assert ("post", mm(6)) in p.port._unapproved and ("post", mm(6)) not in p.port._approved
 
 
+@pytest.mark.parametrize("approves", [False, True], ids=["no approver", "an approver"])
+async def test_a_dm_read_again_is_marked_not_approver_as_its_event_is(
+        dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch, approves: bool) -> None:
+    """The rule: `from_trusted_human` never stands on a read without a fresh proof. A person on the trusted list
+    whose anchor does not approve: the event says `not_approver`, and so does the post read by its id on this bus
+    (`unapproved`, `get_thread`). One who approves carries no such mark on either."""
+    p = dm()
+    await p.up()
+    monkeypatch.setattr(p.port, "_piece4", lambda: False)  # so the approver's record decides, not the trusted list
+    monkeypatch.setattr(p.bus, "approver", lambda _anchor: approves)
+    post_id = await p.hears(5)
+    await _settled()
+    item = await p.only()
+    assert item["from_trusted_human"] is True and item.get("not_approver", False) is (not approves)
+    post = p.port.known_post(post_id)
+    assert post is not None and (("post", post_id) in await p.port.unapproved([post])) is (not approves)
+    got = json.loads(await server.get_thread(post_id))
+    assert got["task_only"] is True and got["posts"][0].get("not_approver", False) is (not approves)
+
+
 # --- the two trust rules ---------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("trusted", [True, False])
@@ -1454,6 +1510,75 @@ async def test_a_held_dm_read_again_for_the_gate_keeps_its_files_refused(
     assert [foreignview.file_held(i) for i in ids.values()] == [True, False, False]
     [refused] = await server.get_file(ids[5])
     assert "held back" in refused and p.sent == []  # no request for it went to the bridge
+
+
+def _held_dm(p: Dm, seq: int) -> Held:
+    return Held(post=f"n1:@dm:{seq}", root="", channel="", kind="dm", source="person", who=CAROL, anchor=CAROL,
+                home="home", agent=p.me, at=int(time.time()), answer="")
+
+
+async def _replayed_with_a_file(p: Dm, seq: int, file_id: str) -> None:
+    """A new process reads the held direct message `seq` again for the gate (RT-6.63 step 7)."""
+    p.port._rewound[DM_SINCE] = seq
+    await p.hears(seq, anchor=CAROL, files=[file_id])
+    await _settled()
+
+
+async def test_a_release_while_a_replayed_dm_is_read_leaves_its_files_free(
+        dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rule: the files are held before the store is read, so a release of the gate at any moment leaves them
+    free. Here it lands right after the store was read as "held"."""
+    from choirbus import foreignview
+    p, file_id = dm(), "h" * 26
+    await p.up()
+    entry = _held_dm(p, 5)
+    assert foreignhold.hold(entry)
+    foreignview.reset()
+    read = foreignhold.held_for
+
+    def read_then_released(agent: str, now: float | None = None) -> dict[str, Held]:
+        got = read(agent, now)
+        foreignhold.update(entry.key, answer=foreignentry.ONCE)  # the owner's "Once", and the gate's hand-over
+        foreignview.free_files(p.port.known_post(entry.post))  # (`Gate.handed`) frees the post's files
+        return got
+    monkeypatch.setattr(foreignhold, "held_for", read_then_released)
+    await _replayed_with_a_file(p, 5, file_id)
+    assert not foreignview.file_held(file_id)
+
+
+async def test_a_replayed_dm_that_is_held_stays_held_and_another_posts_file_stays_that_posts(
+        dm: Callable[[], Dm]) -> None:
+    """Held in the store: held after the read too. A replayed post that is not held frees only what it held
+    itself: a file another held post named before stays refused."""
+    from choirbus import foreignview
+    p, mine, other = dm(), "h" * 26, "o" * 26
+    await p.up()
+    assert foreignhold.hold(_held_dm(p, 5))
+    foreignview.reset()
+    foreignview.hold_files(Post(id="n1:home:3", files=(FileInfo(id=other),)))
+    p.port._rewound[DM_SINCE] = 6
+    await p.hears(5, anchor=CAROL, files=[mine])
+    await p.hears(6, anchor=CAROL, files=[other, "f" * 26])  # no entry in the store: not held
+    await _settled()
+    assert [foreignview.file_held(i) for i in (mine, other, "f" * 26)] == [True, True, False]
+    assert foreignview._held_files[other] == "n1:home:3"
+
+
+async def test_a_replayed_dm_whose_store_cannot_be_read_keeps_its_files_held(
+        dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch) -> None:
+    """In doubt held: the store not readable, the files stay refused until a read judges the post."""
+    from choirbus import foreignview
+    p, file_id = dm(), "h" * 26
+    await p.up()
+    foreignview.reset()
+
+    def busy(*_a: Any) -> dict[str, Held]:
+        raise foreignhold.Busy("the store is locked")
+    monkeypatch.setattr(foreignhold, "held_for", busy)
+    await _replayed_with_a_file(p, 5, file_id)
+    assert foreignview.file_held(file_id)
+    [refused] = await server.get_file(file_id)
+    assert "held back" in refused and p.sent == []
 
 
 async def _held_old_dm(p: Dm, asked: list[str]) -> tuple[Any, Any, Any]:

@@ -6904,6 +6904,10 @@ class NatsPort:
         if not self._keys.take(("post", m.mm)):
             return
         self._judge(("post", m.mm), ev.anchor, lift=not ev.replayed)
+        # The rule: `from_trusted_human` never stands on a read without a fresh proof. A read looks the post up
+        # by its id on this bus (`unapproved`: `n1:@dm:<seq>`), so the judgement is kept under that id too, and
+        # `get_thread` marks it `not_approver` as its event is.
+        self._judge(("post", dm_post_id(seq)), ev.anchor, lift=not ev.replayed)
         uid = person_id(ev.anchor)
         self._person_names[uid] = m.name
         before = ms < self._back_since_ms()
@@ -6924,20 +6928,23 @@ class NatsPort:
     async def _hold_replayed(self, post: Post) -> None:
         """The rule of RT-6.63 step 5 for a direct message read again for the gate: the files of a post that is
         held back are refused to `get_file` from the moment this process holds the post, as the files of one
-        held as it arrives are (`foreignview.hold_files`). The store not readable: held, until a read judges
-        the post."""
+        held as it arrives are (`foreignview.hold_files`). Held first, then the store is read: a post it does
+        not hold (no entry, or a released one) gets its files free again (`foreignview.free_files`, as the gate's
+        hand-over does), so a release at any moment leaves them free. A file another post holds already stays
+        that post's. The store not readable: held, until a read judges the post."""
         if not post.files:
             return
         from . import foreignhold, foreignview  # late: they read this module's clients
 
+        mine = dataclasses.replace(post, files=tuple(f for f in post.files if not foreignview.file_held(f.id)))
+        foreignview.hold_files(mine)
         try:
             kept = (await asyncio.to_thread(foreignhold.held_for, identity.key_now(self))).get(post.id)
         except Exception as exc:  # noqa: BLE001 — in doubt held
             log.info("nats: the held direct messages were not read: %s", type(exc).__name__)
-            foreignview.hold_files(post)
             return
-        if kept is not None and not kept.released:
-            foreignview.hold_files(post)
+        if kept is None or kept.released:
+            foreignview.free_files(mine)
 
     def dm_read_back(self, post: Post) -> dict[str, Any]:
         """The rule of RT-6.67 step 10 for every event made of a person's direct message, at its arrival and
