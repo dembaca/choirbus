@@ -130,3 +130,15 @@ func TestRT667ALapsedPromptStillClaims(t *testing.T) {
 		t.Fatal("a lapsed prompt's answer is not claimed")
 	}
 }
+
+// RT-6.67 step 11: OpenIDs names the agent's open prompts, and no other agent's:
+// an agent's reply to a person's DM may not name one.
+func TestRT667OpenIDsNameTheAgentsOpenPrompts(t *testing.T) {
+	r := opened(t)
+	if got := fmt.Sprint(r.h.OpenIDs("coder")); got != "[abcde]" {
+		t.Fatalf("open %s", got)
+	}
+	if got := r.h.OpenIDs("someone-else"); len(got) != 0 {
+		t.Fatalf("another agent's: %v", got)
+	}
+}

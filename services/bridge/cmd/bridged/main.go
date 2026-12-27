@@ -112,10 +112,6 @@ func run(log *slog.Logger) error {
 		defer wg.Done()
 		renewOnHomes(ctx, nc, renew, homesChanged, woke)
 	}()
-	permissionDMs := false // set once the permission handler is wired
-	fileCopies := false    // set once the file handler is wired
-	threadByBusID := false // set once the history resolves bus ids (#1629)
-	personDMs := false     // set once a person's DM is read and the agent may reply (RT-6.67)
 	// The files' copies (RT-6.33, #411): the copies of the posts with files, written
 	// by the homes' mirrors and read by the file request's copy op.
 	copies := &mirror.Copies{}
@@ -142,8 +138,6 @@ func run(log *slog.Logger) error {
 		accounts: accounts, attests: attests, snapshot: snapshot, claims: claims, copies: copies,
 		bots: bots, agentStatus: agentStatus, wg: &wg})
 	h.useRequests(rw.rq)
-	permissionDMs, fileCopies, threadByBusID = rw.permissionDMs, rw.fileCopies, rw.threadByBusID
-	personDMs = rw.personDMs
 	pr := &presence.Reader{Log: log, Deliver: cfg.Deliver + ".presence", Into: snapshot}
 	pr.Shown = agentStatus.shownStore()
 	hr := &presence.RecordReader{Log: log, What: "homes", Name: homes.Consumer, Filter: homes.Filter,
@@ -239,12 +233,8 @@ func run(log *slog.Logger) error {
 	if cfg.AdminToken != "" {
 		in.Users = mm.New(cfg.MMURL, cfg.AdminToken)
 	}
-	// The signal names pieces 10 and 14 (RT-6.13) once the
-	// permission handler above is wired.
-	in.PermissionDMs = permissionDMs
-	in.FileCopies = fileCopies
-	in.ThreadByBusID = threadByBusID // the signal names piece 13 then (#1629)
-	in.PersonDMReplies = personDMs   // the signal names piece 15 then (RT-6.67 step 11)
+	// The signal names the pieces the request wiring above runs (10 and 14, 8, 13, 15).
+	rw.signalPieces(in)
 	if bots != nil {
 		in.BotPrefix = cfg.BotPrefix
 	}

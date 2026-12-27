@@ -34,6 +34,18 @@ func (r readerBots) Forget(agent string) {
 	r.b.ForgetReader(ctx, agent)
 }
 
+// ForgetIf drops and revokes the agent's reader only while bot is the client held
+// (RT-6.67 step 11): a late refusal of an older client leaves a fresh one alone.
+// The revoke runs off the request worker, bounded by 10 s.
+func (r readerBots) ForgetIf(agent string, bot persondm.Bot) {
+	c, _ := bot.(*mm.Client)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		r.b.ForgetReaderIf(ctx, agent, c)
+	}()
+}
+
 func (r readerBots) Enabled(ctx context.Context) ([]string, int, error) { return r.b.Enabled(ctx) }
 
 var _ persondm.Bot = (*mm.Client)(nil)

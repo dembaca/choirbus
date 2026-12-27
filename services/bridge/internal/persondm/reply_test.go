@@ -10,10 +10,12 @@ import (
 	"time"
 
 	"net/http"
+	"sync"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/linkguard"
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
 
@@ -209,14 +211,23 @@ func TestRT667AtMostSixRepliesAMinute(t *testing.T) {
 }
 
 // RT-6.67 step 11: the reply is posted by the agent's own bot through the reader's
-// access or not at all; the handler has no bridge bot to fall back to.
+// access or not at all (the handler holds no other poster): without an enabled
+// bot it is `no_bot`; a reader that fails at Mattermost (a 429, a 5xx) is no
+// missing bot and asks again; nothing is posted either way.
 func TestRT667AReplyIsNeverPostedByTheBridgeBot(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
 	r.carriedDM(t, dmA, alice, "please look")
-	r.bots.err = errors.New("no enabled bot")
-	if _, err := r.ask(t, agent, replyTo("alice", "hello", "")); !errors.Is(err, errBot) {
+	r.bots.err = ErrNoBot
+	if _, err := r.ask(t, agent, replyTo("alice", "hello", "")); codeOf(err) != "no_bot" {
 		t.Fatalf("without the agent's bot: %v", err)
+	}
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		r.bots.err = &mm.StatusError{Status: status, Err: errors.New("busy")}
+		if _, err := r.ask(t, agent, replyTo("alice", "hello", "")); codeOf(err) != "retry" {
+			t.Fatalf("a reader failing with %d: %v", status, err)
+		}
+		r.unpause()
 	}
 	if len(r.replies()) != 0 {
 		t.Fatalf("posted %+v", r.replies())
@@ -262,7 +273,7 @@ func TestRT667AReplyIsQuietAndMarkedAndAnswerable(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := r.replies()
-	if len(got) != 1 || got[0].props["cb_dm_reply"] != true || got[0].root != "" {
+	if len(got) != 1 || got[0].props["cb_dm_reply"] != fmt.Sprintf("r%d", nreq) || got[0].root != "" {
 		t.Fatalf("the reply: %+v", got)
 	}
 	n := r.pub.n()
@@ -367,16 +378,20 @@ func TestRT667ARefusalCarriesItsCode(t *testing.T) {
 }
 
 // RT-6.67 step 11: a reply never waits in a request worker through a 429's pause
-// nor for a slot past ReplyWait: it answers `retry` at once.
+// nor for a slot past ReplyWait, and makes no request in a pause (the reader's
+// access included): it answers `retry` at once.
 func TestRT667AReplyNeverWaitsThroughAPause(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
 	r.carriedDM(t, dmA, alice, "please look")
 	r.h.pauseOn(&mm.StatusError{Status: http.StatusTooManyRequests, RetryAfter: 10 * time.Minute,
 		Err: errors.New("429")})
-	at := r.c.Now()
+	at, asks := r.c.Now(), r.bots.asks
 	if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); codeOf(err) != "retry" {
 		t.Fatalf("during a pause: %v", err)
+	}
+	if r.bots.asks != asks {
+		t.Fatal("the reader's access was asked during a pause: its requests would fall into it")
 	}
 	r.h.slot.Lock()
 	r.h.pausedTill, r.h.nextSlot = time.Time{}, r.c.Now().Add(10*time.Second)
@@ -392,18 +407,29 @@ func TestRT667AReplyNeverWaitsThroughAPause(t *testing.T) {
 	}
 }
 
-// RT-6.67 step 11: a 401 or 403 when posting is the bot no longer enabled
-// (`no_bot`, its client forgotten); a 429 pauses and asks again.
+// RT-6.67 step 11: a 401 of the bot's token when posting is `no_bot`, and only the
+// client that failed is dropped (ForgetIf with that client, never Forget); a 403
+// when posting is `no_bot` with the client kept; a 400 is the text (`text`); a 429
+// pauses and asks again.
 func TestRT667ARefusedTokenIsNoBot(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
 	r.carriedDM(t, dmA, alice, "please look")
-	r.bots.bots[agent] = wrapBot{r.bot, &mm.StatusError{Status: http.StatusUnauthorized, Err: errors.New("401")}}
+	failing := wrapBot{r.bot, &mm.StatusError{Status: http.StatusUnauthorized, Err: errors.New("401")}}
+	r.bots.bots[agent] = failing
 	if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); codeOf(err) != "no_bot" {
 		t.Fatalf("401: %v", err)
 	}
-	if len(r.bots.forgot) != 1 || r.bots.forgot[0] != agent {
-		t.Fatalf("forgot %v", r.bots.forgot)
+	if got := forgotIf(r.bots); len(got) != 1 || got[0] != Bot(failing) || len(r.bots.forgot) != 0 {
+		t.Fatalf("forgot %v, forgot if %v", r.bots.forgot, got)
+	}
+	r.bots.bots[agent] = wrapBot{r.bot, &mm.StatusError{Status: http.StatusForbidden, Err: errors.New("403")}}
+	if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); codeOf(err) != "no_bot" || len(forgotIf(r.bots)) != 1 {
+		t.Fatalf("403: %v, forgot if %v", err, forgotIf(r.bots))
+	}
+	r.bots.bots[agent] = wrapBot{r.bot, &mm.StatusError{Status: http.StatusBadRequest, Err: errors.New("400")}}
+	if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); codeOf(err) != "text" {
+		t.Fatalf("400: %v", err)
 	}
 	r.bots.bots[agent] = wrapBot{r.bot, &mm.StatusError{Status: http.StatusTooManyRequests, Err: errors.New("429")}}
 	if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); codeOf(err) != "retry" || !r.h.pausedTill.After(r.c.Now()) {
@@ -442,26 +468,6 @@ func TestRT667AReplyRereadsTheMembership(t *testing.T) {
 	r.c.add(CacheFor + time.Second)
 	if _, err := r.ask(t, agent, replyTo("carol", "hi", "")); codeOf(err) != "unbound" {
 		t.Fatalf("a member who left: %v", err)
-	}
-}
-
-// RT-6.67 step 11: the reply key is written only for a carried DM: not for a post
-// answered with a notice, not for one a prompt claims.
-func TestRT667TheReplyKeyIsWrittenOnlyOnACarry(t *testing.T) {
-	r := newRig(t)
-	r.started(t)
-	r.bot.write(dmE, eve, "hello", r.c.Now()) // a stranger: the notice `other`
-	claimed := r.bot.write(dmA, alice, "yes", r.c.Now())
-	r.claims[claimed.ID] = true // a prompt's answer
-	r.run(3 * FreshEvery)
-	for _, a := range []string{"eve", "alice"} {
-		if _, ok := r.kv.m[lastKey(agent, a)]; ok {
-			t.Fatalf("a key for %s without a carried DM", a)
-		}
-	}
-	r.carriedDM(t, dmA, alice, "please look")
-	if _, ok := r.kv.m[lastKey(agent, "alice")]; !ok {
-		t.Fatal("no key after a carried DM")
 	}
 }
 
@@ -554,4 +560,431 @@ func TestRT667AnAdminTokens401KeepsTheBot(t *testing.T) {
 	if len(r.bots.forgot) != 0 {
 		t.Fatalf("forgot %v", r.bots.forgot)
 	}
+}
+
+var (
+	forgetMu sync.Mutex
+	forgets  = map[*fakeBots][]Bot{}
+)
+
+// ForgetIf records the client the reply asks to drop (BotForgetter).
+func (f *fakeBots) ForgetIf(_ string, bot Bot) {
+	forgetMu.Lock()
+	defer forgetMu.Unlock()
+	forgets[f] = append(forgets[f], bot)
+}
+
+func forgotIf(f *fakeBots) []Bot {
+	forgetMu.Lock()
+	defer forgetMu.Unlock()
+	return append([]Bot(nil), forgets[f]...)
+}
+
+func (r *rig) unpause() {
+	r.h.slot.Lock()
+	r.h.pausedTill, r.h.nextSlot = time.Time{}, time.Time{}
+	r.h.slot.Unlock()
+}
+
+// askID is ask with the request id given.
+func (r *rig) askID(t *testing.T, request string, payload map[string]any) (string, error) {
+	t.Helper()
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.h.Reply(context.Background(), agent, requests.Request{V: 1, Request: request, Kind: "persondm",
+		Payload: raw})
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		Post string `json:"post"`
+	}
+	if len(out) != 1 || json.Unmarshal(out[0].Result, &res) != nil || res.Post == "" {
+		t.Fatalf("the answer: %+v", out)
+	}
+	return res.Post, nil
+}
+
+// listingBot is the rig's bot whose posts show in the DM's posts (PostsSince), as
+// Mattermost's do; lose makes the next post's answer fail after it was stored;
+// hold, when set, keeps each post from being stored until it is closed, and a post
+// whose context ends first returns at once while Mattermost stores it later.
+type listingBot struct {
+	*fakeBot
+	lose *bool
+	hold chan struct{}
+}
+
+func (l listingBot) CreateQuiet(ctx context.Context, ch, text, root string, props map[string]any) (string, error) {
+	if l.hold != nil {
+		select {
+		case <-l.hold:
+		case <-ctx.Done():
+			go func() {
+				<-l.hold
+				_, _ = l.store(ctx, ch, text, root, props)
+			}()
+			return "", ctx.Err()
+		}
+	}
+	return l.store(ctx, ch, text, root, props)
+}
+
+func (l listingBot) store(ctx context.Context, ch, text, root string, props map[string]any) (string, error) {
+	pid, err := l.fakeBot.CreateQuiet(ctx, ch, text, root, props)
+	l.fakeBot.mu.Lock()
+	l.fakeBot.posts[ch] = append(l.fakeBot.posts[ch], l.fakeBot.byID[pid])
+	lose := l.lose != nil && *l.lose
+	if lose {
+		*l.lose = false
+	}
+	l.fakeBot.mu.Unlock()
+	if lose {
+		return "", &mm.StatusError{Status: http.StatusBadGateway, Err: errors.New("502")}
+	}
+	return pid, err
+}
+
+// RT-6.67 step 11: a request id posts once, also when Mattermost stored the post
+// but its answer was lost, and after a restart: the post carries the id in its
+// `<prefix>dm_reply`, and a resend finds it there.
+func TestRT667ARequestIDPostsOnceWhateverHappened(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	lose := true
+	r.bots.bots[agent] = listingBot{fakeBot: r.bot, lose: &lose}
+	if _, err := r.askID(t, "req-lost", replyTo("alice", "once", "")); codeOf(err) != "retry" {
+		t.Fatalf("the lost answer: %v", err)
+	}
+	post, err := r.askID(t, "req-lost", replyTo("alice", "once", ""))
+	if err != nil || len(r.replies()) != 1 || r.replies()[0].props["cb_dm_reply"] != "req-lost" {
+		t.Fatalf("the resend: %v %+v", err, r.replies())
+	}
+	r.h = r.handler() // a restart: nothing of the request is in memory
+	r.run(RefreshEvery + FreshEvery)
+	again, err := r.askID(t, "req-lost", replyTo("alice", "once", ""))
+	if err != nil || again != post || len(r.replies()) != 1 {
+		t.Fatalf("after a restart: %v %q (first %q), %d posts", err, again, post, len(r.replies()))
+	}
+}
+
+// RT-6.67 step 11: the post is never cut by the request's deadline: Mattermost
+// stores it after the deadline passed, the request id is "being posted" until
+// then (a resend asks again), and once stored a resend gets its id; one post.
+func TestRT667APostOutlivesTheRequestsDeadline(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	r.h.Deadline = 20 * time.Millisecond
+	hold := make(chan struct{})
+	r.bots.bots[agent] = listingBot{fakeBot: r.bot, hold: hold}
+	if _, err := r.askID(t, "req-slow", replyTo("alice", "slow", "")); codeOf(err) != "retry" {
+		t.Fatalf("past the deadline: %v", err)
+	}
+	if _, err := r.askID(t, "req-slow", replyTo("alice", "slow", "")); codeOf(err) != "retry" {
+		t.Fatalf("a resend while the post runs: %v", err)
+	}
+	close(hold)
+	var post string
+	waitFor(t, func() bool {
+		p, err := r.askID(t, "req-slow", replyTo("alice", "slow", ""))
+		post = p
+		return err == nil
+	})
+	time.Sleep(20 * time.Millisecond) // a post Mattermost stores late would show now
+	if got := r.replies(); len(got) != 1 || got[0].props["cb_dm_reply"] != "req-slow" || post == "" {
+		t.Fatalf("posts %+v, answer %q", got, post)
+	}
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatal("timed out")
+}
+
+// RT-6.67 step 11: a request id counts once against the minute's six, however
+// often it is resent after a `retry`.
+func TestRT667AResentRequestCountsOnce(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	r.h.pauseOn(&mm.StatusError{Status: http.StatusTooManyRequests, RetryAfter: 30 * time.Second, Err: errors.New("429")})
+	for i := range 4 {
+		if _, err := r.askID(t, "req-a", replyTo("alice", "hi", "")); codeOf(err) != "retry" {
+			t.Fatalf("resend %d during the pause: %v", i, err)
+		}
+	}
+	for i := range RepliesPerMinute - 1 {
+		if _, err := r.askID(t, fmt.Sprint("req-", i), replyTo("alice", "hi", "")); codeOf(err) != "retry" {
+			t.Fatalf("request %d: %v", i, err)
+		}
+	}
+	r.c.add(31 * time.Second)
+	if _, err := r.askID(t, "req-a", replyTo("alice", "hi", "")); err != nil {
+		t.Fatalf("the resent request after the pause: %v", err)
+	}
+	if _, err := r.askID(t, "req-new", replyTo("alice", "hi", "")); codeOf(err) != "limit" {
+		t.Fatalf("a seventh request id: %v", err)
+	}
+}
+
+// RT-6.67 step 11: a request id still being posted asks again.
+func TestRT667ARequestBeingPostedAsksAgain(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	if _, err := r.h.reserveReply(agent + "\x00req-x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.askID(t, "req-x", replyTo("alice", "hi", "")); codeOf(err) != "retry" {
+		t.Fatalf("a request being posted: %v", err)
+	}
+	if len(r.replies()) != 0 {
+		t.Fatalf("posted %+v", r.replies())
+	}
+}
+
+// RT-6.67 step 11: until the reader has read the presences, the attestations and
+// Mattermost's clock after a start a reply asks again (never `unbound`); an
+// anchor read empty is never held, so the next request reads it again.
+func TestRT667AReplyBeforeTheFirstReadAsksAgain(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	r.att.unread = true
+	if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); codeOf(err) != "retry" {
+		t.Fatalf("before the attestations are read: %v", err)
+	}
+	r.att.unread = false
+	r.c.add(CacheFor + time.Second)
+	r.prover.anchors[alice] = ""
+	if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); codeOf(err) != "unbound" {
+		t.Fatalf("an account bound to nobody: %v", err)
+	}
+	r.prover.anchors[alice] = "alice"
+	if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); err != nil {
+		t.Fatalf("the empty anchor was held: %v", err)
+	}
+}
+
+// RT-6.67 step 11: the 24 h wait for Mattermost's clock: after a restart, before
+// the reader measured it, a reply asks again; once measured, a DM 25 h old on
+// Mattermost's clock is `expired` though the bridge's says 23 h.
+func TestRT667TheWindowWaitsForMattermostsClock(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	r.bot.skew = 2 * time.Hour
+	r.c.add(23 * time.Hour)
+	r.fresh(agent)
+	r.h = r.handler() // a restart: no list yet
+	if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); codeOf(err) != "retry" {
+		t.Fatalf("before the clock is measured: %v", err)
+	}
+	r.run(RefreshEvery + FreshEvery)
+	if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); codeOf(err) != "expired" {
+		t.Fatalf("once measured: %v", err)
+	}
+}
+
+// RT-6.67 step 11: the admin token's 401 at the membership read is no answer on
+// membership: the reply asks again, never `unbound`.
+func TestRT667AnAdminTokens401AtTheMembershipAsksAgain(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmC, carol, "me too")
+	r.c.add(CacheFor + time.Second)
+	r.members.err = &mm.StatusError{Status: http.StatusUnauthorized, Err: errors.New("401")}
+	if _, err := r.ask(t, agent, replyTo("carol", "hi", "")); codeOf(err) != "retry" {
+		t.Fatalf("an admin 401 at the membership: %v", err)
+	}
+}
+
+// goneProver answers that the person's account is gone (404).
+type goneProver struct{}
+
+func (goneProver) AnchorOf(context.Context, string, bool) (string, error) {
+	return "", fmt.Errorf("mattermost: user: %w", &mm.StatusError{Status: http.StatusNotFound, Err: errors.New("404")})
+}
+
+// RT-6.67 step 11: a person's account that is gone is `unbound`, never `retry`.
+func TestRT667AGoneAccountIsUnbound(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	r.c.add(CacheFor + time.Second)
+	r.h.Prover = goneProver{}
+	if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); codeOf(err) != "unbound" {
+		t.Fatalf("a gone account: %v", err)
+	}
+}
+
+// failingRoots is the rig's bot whose post reads answer a 403 (a channel the bot
+// is not in).
+type failingRoots struct{ *fakeBot }
+
+func (failingRoots) PostByID(context.Context, string) (mm.Post, error) {
+	return mm.Post{}, &mm.StatusError{Status: http.StatusForbidden, Err: errors.New("403")}
+}
+
+// RT-6.67 step 11: a root the bot cannot read is refused as root, and the bot's
+// client stays.
+func TestRT667ARootTheBotCannotReadIsRefusedAsRoot(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	r.bots.bots[agent] = failingRoots{r.bot}
+	if _, err := r.ask(t, agent, replyTo("alice", "hi", id("elsewhere"))); codeOf(err) != "root" {
+		t.Fatalf("a 403 on the root: %v", err)
+	}
+	if len(forgotIf(r.bots)) != 0 || len(r.bots.forgot) != 0 {
+		t.Fatal("a root's 403 dropped the bot's client")
+	}
+}
+
+type openPrompts []string
+
+func (o openPrompts) OpenIDs(a string) []string {
+	if a != agent {
+		return nil
+	}
+	return o
+}
+
+// RT-6.67 step 11: a reply does not name an open prompt's id (`text`); an id no
+// prompt of the agent has open is posted.
+func TestRT667AReplyDoesNotNameAnOpenPromptsID(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	r.h.Prompts = openPrompts{"abcde"}
+	for _, text := range []string{"yes abcde", "no ABCDE", "the prompt abcde."} {
+		if _, err := r.ask(t, agent, replyTo("alice", text, "")); codeOf(err) != "text" {
+			t.Fatalf("%q: %v", text, err)
+		}
+	}
+	r.c.add(time.Minute)
+	if _, err := r.ask(t, agent, replyTo("alice", "yes fghij, and abcdef", "")); err != nil {
+		t.Fatalf("no open prompt's id: %v", err)
+	}
+}
+
+// countingBots is the rig's bots whose reader reports n Mattermost requests.
+type countingBots struct {
+	*fakeBots
+	n int
+}
+
+func (c countingBots) Reader(ctx context.Context, a string) (Bot, int, error) {
+	b, _, err := c.fakeBots.Reader(ctx, a)
+	return b, c.n, err
+}
+
+// RT-6.67 step 11: the requests the reader's access made count toward the bound:
+// more than its 2 s hold asks again.
+func TestRT667TheReadersRequestsAreCharged(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	r.h.Bots = countingBots{r.bots, 30} // 6 s of slots
+	if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); codeOf(err) != "retry" {
+		t.Fatalf("30 requests of the reader: %v", err)
+	}
+	r.unpause()
+	r.h.Bots = countingBots{r.bots, 1}
+	if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// RT-6.67 step 11: the reply key is written only for a carried DM, after every
+// check of the carry: not for a post answered with a notice (a stranger, `aged`,
+// `nohost`, `gone`, `limit`), not for a line under a prompt, not for one a prompt
+// claims; and its time is the post's, on Mattermost's clock.
+func TestRT667TheReplyKeyIsWrittenOnlyOnACarry(t *testing.T) {
+	cases := map[string]func(r *rig){
+		"a stranger": func(r *rig) { r.bot.write(dmE, eve, "hello", r.c.Now()) },
+		"aged": func(r *rig) {
+			r.kv.m[watermarkKey(agent)] = []byte(fmt.Sprint(r.c.Now().Add(-72 * time.Hour).UnixMilli()))
+			r.h = r.handler() // a restart reads the old watermark
+			r.bot.write(dmA, alice, "old", r.c.Now().Add(-MaxAge-time.Hour))
+		},
+		"nohost": func(r *rig) {
+			r.pres.set(agent, presence.Info{Owner: "alice", Status: presence.Online, At: r.c.Now()})
+			r.bot.write(dmA, alice, "hello", r.c.Now())
+		},
+		"gone": func(r *rig) {
+			r.pres.set(agent, presence.Info{Owner: "alice", Status: presence.Online, At: r.c.Now().Add(-25 * time.Hour),
+				PersonDM: true})
+			r.bot.write(dmA, alice, "hello", r.c.Now())
+		},
+		"a line under a prompt": func(r *rig) {
+			pr := mm.Post{ID: id("aprompt"), UserID: botMe, ChannelID: dmA, CreateAt: r.c.Now().UnixMilli()}
+			r.bot.add(pr)
+			r.bot.add(mm.Post{ID: id("underprompt"), UserID: alice, ChannelID: dmA, RootID: pr.ID, Message: "ok",
+				CreateAt: r.c.Now().UnixMilli() + 1})
+		},
+		"claimed": func(r *rig) {
+			p := r.bot.write(dmA, alice, "yes abcde", r.c.Now())
+			r.claims[p.ID] = true
+		},
+		"over the limit": func(r *rig) {
+			r.h.mu.Lock()
+			r.h.rates = map[string][]time.Time{"p " + agent + " " + alice: make([]time.Time, 0)}
+			for range PerAccount {
+				r.h.rates["p "+agent+" "+alice] = append(r.h.rates["p "+agent+" "+alice], r.c.Now())
+			}
+			r.h.mu.Unlock()
+			r.bot.write(dmA, alice, "hello", r.c.Now())
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.started(t)
+			setup(r)
+			r.run(3 * FreshEvery)
+			if !r.judgedAll() {
+				t.Fatal("the post was not judged: the case proves nothing")
+			}
+			for _, a := range []string{"eve", "alice"} {
+				if _, ok := r.kv.m[lastKey(agent, a)]; ok {
+					t.Fatalf("a key for %s without a carried DM", a)
+				}
+			}
+		})
+	}
+	r := newRig(t)
+	r.started(t)
+	r.c.add(time.Minute)
+	p := r.bot.write(dmA, alice, "a while ago", r.c.Now().Add(-20*time.Second)) // after the watermark
+	r.run(3 * FreshEvery)
+	var l lastDM
+	if raw, ok := r.kv.m[lastKey(agent, "alice")]; !ok || json.Unmarshal(raw, &l) != nil || l.At != p.CreateAt {
+		t.Fatalf("the key after a carried DM: %+v (post at %d)", l, p.CreateAt)
+	}
+}
+
+// judgedAll says whether every person's post in the rig's DMs has its seen key.
+func (r *rig) judgedAll() bool {
+	r.bot.mu.Lock()
+	defer r.bot.mu.Unlock()
+	for _, ps := range r.bot.posts {
+		for _, p := range ps {
+			if p.UserID == alice || p.UserID == eve {
+				if _, ok := r.seen.m[p.ID]; !ok {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }

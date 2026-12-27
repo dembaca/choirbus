@@ -113,6 +113,19 @@ func (b *Bots) ForgetReader(ctx context.Context, name string) {
 	b.dropReader(ctx, e, &n)
 }
 
+// ForgetReaderIf is ForgetReader only while c is the reader held: a refusal that
+// an older client got drops and revokes nothing (RT-6.67 step 11).
+func (b *Bots) ForgetReaderIf(ctx context.Context, name string, c *mm.Client) {
+	e := b.entry(name)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if c == nil || e.reader != c {
+		return
+	}
+	n := 0
+	b.dropReader(ctx, e, &n)
+}
+
 // RevokeReaders revokes every reader token this process holds, at the bridge's
 // end (best effort).
 func (b *Bots) RevokeReaders(ctx context.Context) {

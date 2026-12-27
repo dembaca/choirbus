@@ -49,10 +49,20 @@ type requestDeps struct {
 // which pieces were wired.
 type requestWiring struct {
 	rq            *requests.Handler
-	permissionDMs bool // set once the permission handler is wired
-	fileCopies    bool // set once the file handler is wired
-	threadByBusID bool // set once the history reads a thread by its bus id (#1629)
-	personDMs     bool // set once a person's DM is read and the agent's reply answered (RT-6.67)
+	permissionDMs bool              // set once the permission handler is wired
+	fileCopies    bool              // set once the file handler is wired
+	threadByBusID bool              // set once the history reads a thread by its bus id (#1629)
+	personDMs     bool              // set once a person's DM is read and the agent's reply answered (RT-6.67)
+	personDM      *persondm.Handler // that reader, nil while it does not run
+}
+
+// signalPieces names in the bridge's signal the pieces this wiring runs: 10 and 14
+// (RT-6.13) once the permission handler is wired, 8 with the file handler, 13 once
+// the history resolves bus ids (#1629), 15 once a person's DM is read and the
+// agent's reply answered (RT-6.67 step 11).
+func (rw requestWiring) signalPieces(in *inbound.Bridge) {
+	in.PermissionDMs, in.FileCopies, in.ThreadByBusID = rw.permissionDMs, rw.fileCopies, rw.threadByBusID
+	in.PersonDMReplies = rw.personDMs
 }
 
 // wireRequests wires the request scaffold when cfg.ReqPrefix is set.
@@ -101,7 +111,7 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 	if fhDMs {
 		// the agent's reply to a person's DM (RT-6.67 step 11): the signal names piece 15
 		handlers["persondm"] = pdm.Reply
-		out.personDMs = true
+		out.personDMs, out.personDM = true, pdm
 	}
 	hist := &history.Handler{Log: log, Team: cfg.MMTeam, Homes: set, Presence: snapshot,
 		People: accounts}
@@ -187,7 +197,7 @@ func wirePersonDM(ctx context.Context, d requestDeps, perm *permission.Handler) 
 			"the admin token and both buckets")
 		return nil
 	}
-	pdm := &persondm.Handler{Log: d.log, Bots: readerBots{d.bots}, Prover: perm, Claims: perm,
+	pdm := &persondm.Handler{Log: d.log, Bots: readerBots{d.bots}, Prover: perm, Claims: perm, Prompts: perm,
 		Presence: d.snapshot, Attest: d.attests, Members: mm.New(d.cfg.MMURL, d.cfg.AdminToken), Homes: d.set,
 		Publisher: inbound.Confirmed{NC: d.nc}, State: d.kv, Seen: d.seen, BusPrefix: d.cfg.BusPrefix,
 		PropsPrefix: d.cfg.Prefix, Keep: d.cfg.BotKeep}

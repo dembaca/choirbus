@@ -211,3 +211,27 @@ func TestRT667EnabledListsTheBotsWithoutAPresence(t *testing.T) {
 		t.Fatalf("no reader for a listed bot: %v", err)
 	}
 }
+
+// RT-6.67 step 11: only the failed reader is dropped: a client the bridge no
+// longer holds drops and revokes nothing, the one it holds is dropped.
+func TestRT667OnlyTheFailedReaderIsDropped(t *testing.T) {
+	f, b, _, _, id := sweepWorld(t)
+	ctx := context.Background()
+	old, err := b.Reader(ctx, "agent-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.ForgetReader(ctx, "agent-a")
+	held, err := b.Reader(ctx, "agent-a")
+	if err != nil || held == old {
+		t.Fatalf("a new reader: %v", err)
+	}
+	b.ForgetReaderIf(ctx, "agent-a", old)
+	if n := readerTokens(f, id); n != 1 {
+		t.Fatalf("an old client's refusal revoked the held token: %d active", n)
+	}
+	b.ForgetReaderIf(ctx, "agent-a", held)
+	if n := readerTokens(f, id); n != 0 {
+		t.Fatalf("the held reader's refusal: %d active", n)
+	}
+}

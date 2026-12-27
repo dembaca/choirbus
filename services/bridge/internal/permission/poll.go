@@ -236,6 +236,20 @@ func (h *Handler) closedLocked(k key, p *prompt) {
 	h.closed[k] = closedPrompt{p, now}
 }
 
+// OpenIDs are the ids of the agent's open prompts (posted, not yet answered or
+// closed): an agent's reply to a person's DM may not name one (RT-6.67 step 11).
+func (h *Handler) OpenIDs(agent string) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []string
+	for k, p := range h.open {
+		if k.agent == agent && !p.pending {
+			out = append(out, k.id)
+		}
+	}
+	return out
+}
+
 // Claims says whether a prompt in the DM dm claims post as its answer, so the
 // person-DM reader leaves it to this handler, which carries it once (RT-6.67
 // step 7): an open prompt, or one closed within ClosedClaims for a post written

@@ -312,8 +312,8 @@ func (h *Handler) anchor(ctx context.Context, account string) (string, error) {
 		return "", err
 	}
 	a, err := h.Prover.AnchorOf(ctx, account, false)
-	if err != nil {
-		return "", err
+	if err != nil || a == "" {
+		return "", err // an empty anchor is read again next time, never held
 	}
 	h.mu.Lock()
 	h.anchors = put(h.anchors, account, cached[string]{a, h.now()})
@@ -368,12 +368,14 @@ func (h *Handler) mayWrite(ctx context.Context, agent, anchor, account string) (
 	return member, nil
 }
 
-// transientOnly is err when it is one that passes (a 429, a 5xx, the network),
+// transientOnly is err when it is one that passes (a 429, a 5xx, the network,
+// the admin token's 401),
 // nil for a clear answer: that one reads as no membership.
 func transientOnly(err error) error {
 	var st *mm.StatusError
 	if errors.As(err, &st) {
-		if st.Status == http.StatusTooManyRequests || st.Status >= 500 {
+		// a 401 is the admin token refused, no answer on membership
+		if st.Status == http.StatusTooManyRequests || st.Status >= 500 || st.Status == http.StatusUnauthorized {
 			return err
 		}
 		return nil

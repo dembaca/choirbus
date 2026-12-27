@@ -91,6 +91,12 @@ type Bots interface {
 	Forget(agent string)
 }
 
+// OpenPrompts names an agent's open permission prompts (permission.Handler.OpenIDs,
+// RT-6.67 step 11).
+type OpenPrompts interface {
+	OpenIDs(agent string) []string
+}
+
 // Prover is the account proof the prompts use (permission.Handler.AnchorOf,
 // RT-6.67 step 6): "" when the account binds nobody or no admin token checks it.
 type Prover interface {
@@ -153,12 +159,13 @@ type Seen interface {
 type Handler struct {
 	Log         *slog.Logger
 	Bots        Bots
-	Prover      Prover   // nil: nobody is proven, nothing is carried
-	Claims      Claimer  // nil: no prompt claims a post
-	Presence    Presence // required
-	Attest      Attest   // required
-	Members     Members  // nil: only the owner may write
-	Homes       HomeIDs  // nil: only the owner may write
+	Prover      Prover      // nil: nobody is proven, nothing is carried
+	Claims      Claimer     // nil: no prompt claims a post
+	Prompts     OpenPrompts // nil: no reply names an open prompt (RT-6.67 step 11)
+	Presence    Presence    // required
+	Attest      Attest      // required
+	Members     Members     // nil: only the owner may write
+	Homes       HomeIDs     // nil: only the owner may write
 	Publisher   Publisher
 	State       State
 	Seen        Seen
@@ -166,6 +173,8 @@ type Handler struct {
 	PropsPrefix string        // the bus's props prefix: `<prefix>dm_reply`, `<prefix>dm_notice`
 	Keep        time.Duration // CB_BRIDGE_MM_BOT_KEEP: no presence within it is `gone`
 	Now         func() time.Time
+	// Deadline bounds a reply in its request worker (0: ReplyDeadline, RT-6.67 step 11).
+	Deadline time.Duration
 	// Sleep waits d or until ctx ends; the tests give a fake clock's.
 	Sleep func(ctx context.Context, d time.Duration)
 
@@ -185,17 +194,18 @@ type Handler struct {
 	rates      map[string][]time.Time
 	done       map[string]bool // the posts judged, beside their seen keys
 	doneList   []string
-	listed     []string               // the agents with an enabled bot, by the last list
-	listAt     time.Time              // the next list
-	freshAt    map[string]time.Time   // when each agent was last fresh at a list
-	skew       time.Duration          // Mattermost's clock less the bridge's
-	skewAt     time.Time              // the next measure
-	start      int64                  // ms, the reader's first start (`pdm.s`), 0 until read
-	startDirty bool                   // the first start is not written yet
-	notes      map[string]note        // the in-memory fallback of the notice keys
-	noteList   []string               // their order, oldest first
-	replies    map[string][]time.Time // the agents' replies of the last minute (RT-6.67 step 11)
-	replied    map[string]*replyDone  // the replies' answers by agent and request id
+	listed     []string              // the agents with an enabled bot, by the last list
+	listAt     time.Time             // the next list
+	freshAt    map[string]time.Time  // when each agent was last fresh at a list
+	skew       time.Duration         // Mattermost's clock less the bridge's
+	skewSet    bool                  // skew was measured once (a reply waits for it)
+	skewAt     time.Time             // the next measure
+	start      int64                 // ms, the reader's first start (`pdm.s`), 0 until read
+	startDirty bool                  // the first start is not written yet
+	notes      map[string]note       // the in-memory fallback of the notice keys
+	noteList   []string              // their order, oldest first
+	replies    map[string][]stamp    // the agents' replies of the last minute (RT-6.67 step 11)
+	replied    map[string]*replyDone // the replies' answers by agent and request id
 
 	// slot guards nextSlot, pausedTill and skew: the replies (RT-6.67 step 11) take the
 	// request bound from the request workers, the polls from Run.
@@ -420,13 +430,21 @@ func (h *Handler) mmNow() time.Time {
 	return h.now().Add(h.skew)
 }
 
+// clockMeasured says whether Mattermost's clock was measured since the start: a
+// reply before that asks again (RT-6.67 step 11).
+func (h *Handler) clockMeasured() bool {
+	h.slot.Lock()
+	defer h.slot.Unlock()
+	return h.skewSet
+}
+
 // measure reads Mattermost's clock through bot, once a list of bots.
 func (h *Handler) measure(ctx context.Context, bot Bot, now time.Time) {
 	if !now.Before(h.skewAt) {
 		h.take(ctx)
 		if ms, err := bot.ServerTime(ctx); err == nil {
 			h.slot.Lock()
-			h.skew = timeOf(ms).Sub(h.now())
+			h.skew, h.skewSet = timeOf(ms).Sub(h.now()), true
 			h.slot.Unlock()
 			h.skewAt = now.Add(RefreshEvery)
 		}
