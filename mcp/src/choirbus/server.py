@@ -37,7 +37,7 @@ from . import (
     __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, comeback, crownmove, ctxhandover, debug, departed, documents, files, foreigngate, foreignhold, foreignmark, foreignview, foreignrecord, gate,
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
-    owners, ownpost, permission, promptrelay, rebind,
+    owners, ownpost, pattern, permission, promptrelay, rebind,
     identity, joined, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, takenback, tasks, threadread, trust,
     unanswered, unread, usage, waiver, workspace_project,
     natsfiles,
@@ -1972,7 +1972,8 @@ async def _home_records(client: BusClient, uid: str) -> dict[str, Any]:
     reads = (("ask_mode", lambda: askroute.info(client, uid)), ("mandate", lambda: mandate.info(client)),
              ("follow", lambda: follow.info(client)), ("debug", lambda: debug.info(client)),
              ("signed_approvals", approvallevel.info),  # RT-6.52 step 12: None on a host without pins
-             ("foreign_requests", foreignrecord.info))  # RT-6.52 step 1d, RT-6.63
+             ("foreign_requests", foreignrecord.info),  # RT-6.52 step 1d, RT-6.63
+             ("pattern", pattern.info))  # ADR-026 point 3: read and shown, no effect yet
     for key, read in reads:
         try:
             if (got := await read()) is not None:

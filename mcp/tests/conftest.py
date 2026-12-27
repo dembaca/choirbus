@@ -368,13 +368,15 @@ TEST_INSTALLATION = ("https://kc.example.test/realms/bus", "agent-bus")
 @pytest.fixture(autouse=True)
 def _signed_approvals_forgotten() -> Iterator[None]:
     """The signed approvals records and the bound home of one test never reach the next (RT-6.52 step 12)."""
-    from choirbus import approvallevel, foreignrecord
+    from choirbus import approvallevel, foreignrecord, pattern
 
     approvallevel.reset()
     foreignrecord.reset()
+    pattern.reset()  # the pattern records, the bound attestation and the start's wait (ADR-026 point 3)
     yield
     approvallevel.reset()
     foreignrecord.reset()
+    pattern.reset()
 
 
 @pytest.fixture(autouse=True)

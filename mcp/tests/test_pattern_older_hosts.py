@@ -1,7 +1,7 @@
 """The signed kind `pattern` (ADR-026 point 3, #807) against older hosts, with their own readers from git
 (older_hosts.py): a host of 0.131.0, of 0.132.0 and of the state before it (0.133.0, `dev`'s commit this kind was
 added on) refuses the unknown kind, drops the record on the trust carrier and keeps its signed follow, with nothing
-suspended. Today's host knows the kind and reads it nowhere yet: its readers drop it as well. Without the tags (CI's
+suspended. Today's host takes it in `pattern.offer` and keeps its follow, with nothing suspended. Without the tags (CI's
 shallow checkout) the older rows are skipped: no reader of today changed for them, so there is nothing a digest
 could prove."""
 from __future__ import annotations
@@ -19,7 +19,7 @@ from older_hosts import load, tag_source
 from test_pinning import _pin, _state
 
 import choirbus
-from choirbus import natsbus, pinning, trust
+from choirbus import pattern, pinning, trust
 from choirbus.signedobj import SignedObjectError
 
 STATE_0133 = "4ab11ad59a6f9800801d8407396dc7b90563a431"  # the commit the kind was added on, before 0.133.0's tag
@@ -110,13 +110,13 @@ def test_the_older_carrier_handler_drops_it_and_reads_on(tag: str, monkeypatch: 
     assert w.follow._suspended == {}
 
 
-def test_today_s_host_reads_a_pattern_nowhere_yet() -> None:
-    """The format only (#807): no reader of today's carrier takes the record, the follow stays and nothing is
-    suspended."""
+def test_today_s_host_takes_it_in_pattern_offer_and_keeps_its_follow() -> None:
+    """Today's host takes the record in `pattern.offer` (ADR-026 point 3, no effect yet): the follow stays and
+    nothing is suspended, neither the follow nor the pattern."""
     _today_takes_them()
-    assert w.send(w.signed(w.follow_obj()), *PATTERNS) == [True] + [False] * len(PATTERNS)
-    assert natsbus._take_trust_object(PATTERNS[0], w.ALICE) is False
+    assert w.send(w.signed(w.follow_obj()), *PATTERNS) == [True] * (1 + len(PATTERNS))
+    assert set(pattern._kept) == {w.HOME}
     w.follow.delivered(0)
     rec, why = w.follow.current(w.HOME, w.AT)
     assert rec is not None and rec.iat == w.NOW, why
-    assert w.follow._suspended == {}
+    assert w.follow._suspended == {} and pattern._suspended == {}

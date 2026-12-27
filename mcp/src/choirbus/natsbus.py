@@ -254,9 +254,10 @@ _HOME_FEEDS = {"goals": "goal record", "trust": "trust object"}
 
 def _take_trust_object(data: bytes, sender: str) -> bool:
     """A record of the trust carrier to the module of its kind; False when neither takes it."""
-    from . import approvallevel, follow, foreignrecord, unsigned  # as in NatsBus._on_trust_msg
+    from . import approvallevel, follow, foreignrecord, pattern, unsigned  # as in NatsBus._on_trust_msg
 
-    return (follow.offer(data, sender=sender) or approvallevel.offer(data, sender=sender)
+    return (follow.offer(data, sender=sender) or pattern.offer(data, sender=sender)
+            or approvallevel.offer(data, sender=sender)
             or foreignrecord.offer(data, sender=sender) or unsigned.offer(data, sender=sender))
 
 
@@ -3195,6 +3196,9 @@ class NatsBus:
         from . import approvallevel  # RT-6.52 step 12: the home whose level of signed approvals holds
 
         approvallevel.bind(self._level_home)
+        from . import pattern  # ADR-026 point 3: the session's own attestation, by which a pattern record counts
+
+        pattern.bind(self._pattern_attestation)
         # Plan B piece 9: the status the bridge shows for this agent, stated in every presence
         # (`shown`); None or a failing source states none, and the bridge shows nothing of it.
         self.shown_source: Callable[[], Mapping[str, Any] | None] | None = None
@@ -3692,6 +3696,9 @@ class NatsBus:
             # The trust objects of this home (ADR-024, RT-6.52 step 10b): the login service makes the
             # consumer only for an agent with a home; an older one makes none and this stays quiet.
             await nc.subscribe(f"{DELIVER}.{name}.trust", cb=self._on_trust_msg)
+            from . import pattern  # ADR-026 point 3: the start's wait for the carrier runs from here
+
+            pattern.opened()
             # The owner's key list record (RT-6.55): the login service's own stream KEYS and this agent's
             # consumer `<name>_keys`; one that is not made (an older login service) leaves this quiet.
             await nc.subscribe(f"{DELIVER}.{name}.keys", cb=self._on_keys_msg)
@@ -4892,6 +4899,13 @@ class NatsBus:
         (approvallevel, RT-6.52 step 12); "" for none, and while the connection is lost: an attestation
         is only as fresh as the last message, and a withdrawal would not arrive."""
         return "" if self._lost else self.home_of(self.name) or ""
+
+    def _pattern_attestation(self) -> Attestation | None:
+        """This session's own attestation, by which a pattern record counts (pattern.py, ADR-026 point 3); None
+        while the connection is lost, as in _level_home, or while it backs no home word (home_of)."""
+        if self._lost or self.home_of(self.name) is None:
+            return None
+        return self.attestation_of(self.name)
 
     def _tell_carrier(self) -> None:
         """Whether this connection gets the trust objects: without them the end of a follow would

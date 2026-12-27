@@ -282,7 +282,9 @@ PROVEN = {
         # on), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # #807 (0.134.0, ADR-026 point 3): signedobj gained the kind `pattern` and pinning its proofs, which this walk
         # reaches; no reader of a bridge record changed: the tags pass again
-        "914f3ae08cd05a5b3381ff0bf1af243fc3678094ceec88bd6d5d1ca967f1a932",
+        # #807 (0.134.0, ADR-026 point 3): the trust handler hands a pattern record to pattern.py, which this walk
+        # reaches through natsbus; no reader of a bridge record changed: the tags pass again
+        "c5f782185af8353100b43a9c8fdb1501d775b6a7eb98b4b8fd62daf2a8381ab5",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
