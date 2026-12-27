@@ -276,6 +276,7 @@ TODAY = Setting()
     (AT["approved"], Sender("person", "alice"), ME, False, fr.REQUEST_OK),
     (AT["approved"], Sender("agent", "alice"), ME, False, fr.REQUEST_OK),       # an approved person's agent
     (AT["approved"], Sender("person", "carl"), ME, False, fr.HOLD_ASK),
+    (AT["approved"], Sender("agent", "carl", member=True), ME, False, fr.HOLD_ASK),  # an agent of the home: asked too
     (AT["approved"], Sender("person", "carl", fyi=True), ME, False, fr.HOLD),
     (AT["approved"], Sender("person", "alice", refused_iat=NOW), ME, False, fr.HOLD),  # no newer record than at the No
     (AT["members"], Sender("agent", "carl", member=True), ME, False, fr.REQUEST_OK),

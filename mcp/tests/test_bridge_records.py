@@ -2,7 +2,7 @@
 bytes its Go test signs with a fixed seed and clock must pass the MCP checker
 against the bridge key a host pins.
 
-The fixtures are the contract: ``services/bridge/internal/commands`` compares
+The fixtures are the contract: ``services/bridge/internal/records`` compares
 the exact strings against these files, and this test verifies them here.
 """
 

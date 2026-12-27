@@ -180,6 +180,9 @@ func hostileShapes(n int) []string {
 		strings.Repeat("[github.com](https://github.com/", n/33) + strings.Repeat(")", n/33),
 		strings.Repeat("![a](x[", n/8) + strings.Repeat(")", n/8),
 		"[a](x \"" + strings.Repeat("[a](x \"", n/8),
+		strings.Repeat("[a](x ", n/7) + strings.Repeat(")", n/7),
+		"[a]" + strings.Repeat(" \n> ", n/4) + "[r]\n\n[r]: https://a.example/",
+		"*a " + strings.Repeat("`b` ", n/4),
 	}
 }
 
@@ -189,6 +192,30 @@ func hostileShapes(n int) []string {
 func TestStaysFastOnTextsThatOnceTookSeconds(t *testing.T) {
 	for i, text := range hostileShapes(message.MaxBody) {
 		linear(t, fmt.Sprintf("%.40q", text), func(size int) string { return hostileShapes(size)[i] })
+	}
+}
+
+// TestADestinationIsJudgedOnce: one long definition and many distinct usage texts: the
+// destination is judged once per reference pass, each usage checks its label only
+// (RT-6.15 step 4).
+func TestADestinationIsJudgedOnce(t *testing.T) {
+	url := "https://example.com/" + strings.Repeat("x", 32000)
+	var b strings.Builder
+	for i := range 3000 {
+		fmt.Fprintf(&b, "[t%d][r] ", i)
+	}
+	text := b.String() + "\n\n[r]: " + url
+	read, judged := judgeURL, 0
+	defer func() { judgeURL = read }()
+	judgeURL = func(u string) urlFacts {
+		judged++
+		return read(u)
+	}
+	if got := Guard(text); got != text {
+		t.Error("the text changed")
+	}
+	if judged != 1 {
+		t.Errorf("the destination was judged %d times", judged)
 	}
 }
 

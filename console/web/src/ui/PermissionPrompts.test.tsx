@@ -58,7 +58,10 @@ const unescape = (t: string): string => t.replace(/&lt;/g, "<").replace(/&gt;/g,
 /** The text a drawn <bdo> stands for: its text nodes, a numbered box as its character, a count as its spaces. */
 function readBack(inner: string): string {
   let out = ""
-  for (const [, tag, attrs, body, plain] of inner.replace(/<!-- -->/g, "").matchAll(/<(span) ([^>]*)>([^<]*)<\/span>|([^<]+)/g)) {
+  // wrap.tsx's marks say nothing: a line's start is empty, a word's box holds its pieces
+  const flat = inner.replace(/<!-- -->/g, "").replace(/<span class="wrap-start[^"]*"><\/span>/g, "")
+    .replace(/<span class="wrap-word">((?:<span [^>]*>[^<]*<\/span>|[^<])*)<\/span>/g, "$1")
+  for (const [, tag, attrs, body, plain] of flat.matchAll(/<(span) ([^>]*)>([^<]*)<\/span>|([^<]+)/g)) {
     if (tag === undefined) out += unescape(plain)
     else if (attrs.includes("drawn__code")) out += String.fromCodePoint(parseInt(/data-cp="([0-9A-F]+)"/.exec(attrs)![1], 16))
     else if (attrs.includes("drawn__spaces")) out += " ".repeat(Number(/data-spaces="(\d+)"/.exec(attrs)![1]))
@@ -413,7 +416,7 @@ describe("RT-6.43 a click lands on what was read", () => {
     const record = render([row({ tool: null, call: null, description: null, salt: null, allow: null, answerable: false,
       text: "**Permission** @\u200bann\nBash: ls" })])
     expect(record).not.toContain("data-cp")
-    expect(record).toContain('</bdo>\n<bdo dir="ltr" class="drawn">Bash: ls')
+    expect(record).toContain('</bdo>\n<bdo dir="ltr" class="drawn"><span class="wrap-start wrap-start--marked"></span><span class="wrap-word">Bash:</span> ls')
     expect(render([row({ call: '{"command":"a\\nb\u200b"}' })])).toContain('data-cp="000A"')
   })
 

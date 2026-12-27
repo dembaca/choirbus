@@ -48,6 +48,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/directdm"
 	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
 	"github.com/dembaca/choirbus/services/bridge/internal/linkguard"
@@ -340,6 +341,8 @@ func (h *Handler) prompt(ctx context.Context, agent string, r request, att prese
 	post, createAt, dm, err := h.send(ctx, poster, account, body)
 	if err != nil {
 		h.forget(k, pr)
+		// ids only: neither the prompt's text nor the person (RT-6.13 step 7)
+		h.warn("relay "+agent, "permission: a prompt was not relayed", "agent", agent, "prompt", p.ID, "error", err)
 		return nil, err
 	}
 	h.mu.Lock()
@@ -370,11 +373,13 @@ func (h *Handler) poster(ctx context.Context, agent, home string) (poster Poster
 }
 
 func (h *Handler) send(ctx context.Context, poster Poster, account, body string) (post string, createAt int64, dm string, err error) {
-	dm, err = poster.DirectChannel(ctx, account)
+	// one open at a time per bot and person, and one retry after a 403: two prompts
+	// to a person without a DM do not race over its creation (RT-6.13 step 7, #1740)
+	dm, err = directdm.Open(ctx, poster, account)
 	if err != nil {
 		return "", 0, "", fmt.Errorf("the direct channel: %w", err)
 	}
-	post, err = poster.Create(ctx, dm, body, "", nil)
+	post, err = directdm.PostOpened(ctx, func() (string, error) { return poster.Create(ctx, dm, body, "", nil) })
 	if err != nil {
 		return "", 0, "", fmt.Errorf("the post: %w", err)
 	}

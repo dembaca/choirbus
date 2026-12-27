@@ -204,5 +204,8 @@
   {"why": "a mailto: URL takes the backtick (#1562)", "in": "mailto:ab`x @channel`", "out": "mailto:ab`x @\u200bchannel`"},
   {"why": "a domain with a path takes the backtick (#1562)", "in": "example.org/`x @channel`", "out": "example.org/`x @\u200bchannel`"},
   {"why": "an ftp: URL takes the backtick (#1562)", "in": "ftp:/a`x @channel`", "out": "ftp:/a`x @\u200bchannel`"},
-  {"why": "a second @ right after a word is a mention (#1562)", "in": "a@@all", "out": "a@@\u200ball"}
+  {"why": "a second @ right after a word is a mention (#1562)", "in": "a@@all", "out": "a@@\u200ball"},
+  {"why": "strong emphasis that closes inside a code span takes its backtick (#1562)", "in": "**a`** @channel`", "out": "**a`** @\u200bchannel`"},
+  {"why": "strikethrough that closes inside a code span takes its backtick (#1562)", "in": "~~a`~~ @channel`", "out": "~~a`~~ @\u200bchannel`"},
+  {"why": "emphasis closed before a code span leaves it code (#1562)", "in": "*see* `a* @channel`", "out": "*see* `a* @channel`"}
 ]

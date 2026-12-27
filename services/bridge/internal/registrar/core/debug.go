@@ -8,7 +8,7 @@ import (
 
 // The debug record's claims and signatures (ADR-010): which categories of its
 // own decisions each agent's MCP server shows in the home, and until when. The
-// bridge's records package (services/bridge/internal/commands) signs it from
+// bridge's records package (services/bridge/internal/records) signs it from
 // the agent settings a home's owner sets in the console (ADR-029). The bus
 // trusts the record, never the endpoint that serves it, and counts it only
 // when set_by_id is one of its own trusted humans.
