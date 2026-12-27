@@ -230,7 +230,8 @@ def offer(raw: bytes, now: float | None = None, *, sender: str = "") -> bool:
     by `iat` than the one held for its home; a record signed before its key was pinned here
     counts only after this server's next start. `sender` is the anchor the carrier's subject
     names (`<trust>.<home>.<anchor>`, the NATS server's word on who published, RT-6.52 step
-    10a), '' when it names none: only a suspension asks for it (_suspend, #1066)."""
+    10a), '' when it names none: a record counts only from its signer's own subject, and only
+    from there does it suspend (_suspend, #1066)."""
     try:
         c = pinning.parse_envelope(raw)
     except SignedObjectError:
@@ -244,6 +245,10 @@ def offer(raw: bytes, now: float | None = None, *, sender: str = "") -> bool:
     except SignedObjectError as exc:
         _note(("refused", c.digest), "follow: a record for ~%s refused: %s", home, exc)
         _suspend(c, exc, sender)
+        return True
+    if sender != rec.signer:
+        _note(("not-signer", c.digest), "follow: a record for ~%s not kept: it did not come on its signer's "
+              "own subject (from %s)", home, sender or "nobody")
         return True
     held = _kept.get(home)
     if held is not None and not _newer(c, held):
