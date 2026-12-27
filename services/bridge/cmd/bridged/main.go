@@ -112,9 +112,6 @@ func run(log *slog.Logger) error {
 		defer wg.Done()
 		renewOnHomes(ctx, nc, renew, homesChanged, woke)
 	}()
-	permissionDMs := false // set once the permission handler is wired
-	fileCopies := false    // set once the file handler is wired
-	threadByBusID := false // set once the history resolves bus ids (#1629)
 	// The files' copies (RT-6.33, #411): the copies of the posts with files, written
 	// by the homes' mirrors and read by the file request's copy op.
 	copies := &mirror.Copies{}
@@ -137,11 +134,10 @@ func run(log *slog.Logger) error {
 		}()
 	}
 	// The request scaffold (ADR-014 phase 5, requests.go): wired only with CB_BRIDGE_REQ_PREFIX.
-	rw := wireRequests(ctx, requestDeps{cfg: cfg, log: log, nc: nc, kv: kv, set: set, client: client,
+	rw := wireRequests(ctx, requestDeps{cfg: cfg, log: log, nc: nc, kv: kv, seen: seen, set: set, client: client,
 		accounts: accounts, attests: attests, snapshot: snapshot, claims: claims, copies: copies,
 		bots: bots, agentStatus: agentStatus, wg: &wg})
 	h.useRequests(rw.rq)
-	permissionDMs, fileCopies, threadByBusID = rw.permissionDMs, rw.fileCopies, rw.threadByBusID
 	pr := &presence.Reader{Log: log, Deliver: cfg.Deliver + ".presence", Into: snapshot}
 	pr.Shown = agentStatus.shownStore()
 	hr := &presence.RecordReader{Log: log, What: "homes", Name: homes.Consumer, Filter: homes.Filter,
@@ -237,11 +233,8 @@ func run(log *slog.Logger) error {
 	if cfg.AdminToken != "" {
 		in.Users = mm.New(cfg.MMURL, cfg.AdminToken)
 	}
-	// The signal names pieces 10 and 14 (RT-6.13) once the
-	// permission handler above is wired.
-	in.PermissionDMs = permissionDMs
-	in.FileCopies = fileCopies
-	in.ThreadByBusID = threadByBusID // the signal names piece 13 then (#1629)
+	// The signal names the pieces the request wiring above runs (10 and 14, 8, 13, 15).
+	rw.signalPieces(in)
 	if bots != nil {
 		in.BotPrefix = cfg.BotPrefix
 	}

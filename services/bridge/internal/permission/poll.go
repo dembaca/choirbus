@@ -90,6 +90,7 @@ func (h *Handler) Poll(ctx context.Context) {
 			err := readErr
 			if err == nil {
 				err = h.pollOne(ctx, d.k, d.p, posts)
+				h.markRead(d.p, posts, err)
 			}
 			if err != nil && ctx.Err() == nil {
 				h.warn("poll "+d.k.agent+"/"+d.k.id, "permission: a prompt's DM was not carried; retrying",
@@ -155,7 +156,7 @@ func (h *Handler) pollOne(ctx context.Context, k key, p *prompt, posts []mm.Post
 		case post.UserID != p.account || post.CreateAt <= p.createAt || post.DeleteAt != 0 || post.Type != "" ||
 			isWebhook(post) || h.isSeen(p, false, post.ID):
 			continue
-		case post.RootID == p.post || (post.RootID == "" && re.MatchString(post.Message)):
+		case answers(re, p, post):
 		default:
 			h.Log.Debug("permission: a post in the DM is no answer; left in Mattermost", "agent", k.agent)
 			continue
@@ -180,6 +181,100 @@ func (h *Handler) pollOne(ctx context.Context, k key, p *prompt, posts []mm.Post
 		}
 	}
 	return firstErr
+}
+
+// answers is the predicate of a prompt's answer, shared by the poll and Claims
+// (RT-6.13 step 7, RT-6.67 step 7): the prompt's person's post after the prompt,
+// in its thread or a top-level "yes <id>" / "no <id>".
+func answers(re *regexp.Regexp, p *prompt, post mm.Post) bool {
+	if post.UserID != p.account || post.CreateAt <= p.createAt {
+		return false
+	}
+	return post.RootID == p.post || (post.RootID == "" && re.MatchString(post.Message))
+}
+
+// ClosedClaims is how long a closed prompt still claims the answers written before
+// its close (RT-6.67 step 7): the person-DM reader may read such a post after the
+// prompt closed, and it is the prompt's, carried or not, never a DM. "Before its
+// close" is Mattermost's time: the newest post this handler's poll read in the DM
+// while the prompt was open (its readTo), so the bridge's clock never meets a
+// post's create_at.
+const ClosedClaims = 5 * time.Minute
+
+type closedPrompt struct {
+	p  *prompt
+	at time.Time
+}
+
+// markRead notes the newest create_at of posts, read and judged without an error,
+// as the prompt's readTo (Mattermost's time; Claims after its close).
+func (h *Handler) markRead(p *prompt, posts []mm.Post, err error) {
+	if err != nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, post := range posts {
+		p.readTo = max(p.readTo, post.CreateAt)
+	}
+}
+
+// closedLocked remembers a prompt that closed (h.mu held).
+func (h *Handler) closedLocked(k key, p *prompt) {
+	if p.pending {
+		return
+	}
+	if h.closed == nil {
+		h.closed = map[key]closedPrompt{}
+	}
+	now := h.now()
+	for old, c := range h.closed { // pruned at every close, not only by Claims
+		if now.Sub(c.at) > ClosedClaims {
+			delete(h.closed, old)
+		}
+	}
+	h.closed[k] = closedPrompt{p, now}
+}
+
+// OpenIDs are the ids of the agent's open prompts (being posted or posted, not yet
+// answered or closed): an agent's reply to a person's DM may not name one (RT-6.67
+// step 11).
+func (h *Handler) OpenIDs(agent string) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []string
+	for k := range h.open {
+		if k.agent == agent { // one still being posted too
+			out = append(out, k.id)
+		}
+	}
+	return out
+}
+
+// Claims says whether a prompt in the DM dm claims post as its answer, so the
+// person-DM reader leaves it to this handler, which carries it once (RT-6.67
+// step 7): an open prompt, or one closed within ClosedClaims for a post written
+// before its close. A prompt still being posted claims nothing yet.
+func (h *Handler) Claims(dm string, post mm.Post) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for k, p := range h.open {
+		if !p.pending && p.dm == dm && answers(answerRE(k.id), p, post) {
+			return true
+		}
+	}
+	now := h.now()
+	for k, c := range h.closed {
+		if now.Sub(c.at) > ClosedClaims {
+			delete(h.closed, k)
+			continue
+		}
+		read := post.CreateAt <= c.p.readTo || c.p.seenPosts[post.ID] // seen: carried, whatever readTo
+		if c.p.dm == dm && read && answers(answerRE(k.id), c.p, post) {
+			return true
+		}
+	}
+	return false
 }
 
 func isWebhook(p mm.Post) bool {

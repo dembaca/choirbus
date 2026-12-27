@@ -17,7 +17,7 @@ from dataclasses import InitVar, dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
 
-from . import (a2a, askroute, asks, backlog, comeback, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost,
+from . import (a2a, askroute, asks, backlog, comeback, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost, persondm,
                receipt, remind, stats, takenback, unread, watermark, refusals)
 from .buserror import BusRuntimeError
 from .channel import broadcast, names_others
@@ -110,6 +110,40 @@ class ClassifiedEvent:
 # the edit made it a mention or DM to it, once per post, and only within a
 # day of the post.
 ADDRESSED = ("mention", "dm")
+PERSON_DM = "dm"  # RT-6.67 step 10: the kind of a person's direct message, whatever its text names
+
+
+def _dm_kind(post: Post, kind: str) -> str:
+    """RT-6.67 step 10: a person's direct message (persondm.task_only) is a `dm` also where it names the agent,
+    and never an `ask-mode` or mandate post (RT-6.25, RT-6.26: those are a trusted human's in the home)."""
+    return PERSON_DM if persondm.task_only(post) else kind
+
+
+def _reply_key(post: Post, root: str) -> str:
+    """What the gate's one answer is claimed by (RT-6.16 step 3): the thread; for a person's direct message,
+    which has none, the person (RT-6.67 step 10)."""
+    return gate.dm_claim(post.user_id) if persondm.task_only(post) else root
+
+
+def _first_reply(me: str, event: ClassifiedEvent, root: str) -> bool:
+    """Claims the gate's answer: once per thread, and in a person's DM once per person in gate.DM_REPLY_SEC,
+    since each such line counts against the replies the bridge sends into DMs in a minute (RT-6.67 step 10).
+    False for a person's direct message from before this process was on the bus (`stale`): it is read back late,
+    and an answer now would be to a message of another time."""
+    post = event.post
+    if not persondm.task_only(post):
+        return gate.first_reply(me, root)
+    if event.stale:
+        return False
+    return gate.first_reply(me, _reply_key(post, root), every=gate.DM_REPLY_SEC)
+
+
+def _forgets(exc: Exception) -> bool:
+    """Whether a failed answer of the gate gives its claim back (RT-6.16 step 3): not where the send ended in
+    doubt (`maybe_sent`, RT-6.67 step 11), since the line may stand there and the next post would bring a second."""
+    return not getattr(exc, "maybe_sent", False)
+
+
 # A call joins a connect under way for at least this long (RT-6.2 step 1): a one-second check on a
 # reconnect gets through a short backfill instead of always answering "catching up".
 CONNECT_JOIN_MIN_SEC = 5.0
@@ -377,8 +411,9 @@ class WebSocketInbox:
         """RT-6.25 step 2: a trusted human's `ask-mode …` post in the home is
         the server's (kept, and acknowledged by the 👑's), for no agent's
         model: handled here. Anyone else's is a post like any other, and so is
-        one read back `stale` (RT-6.65 step 8): it switches and mandates nothing."""
-        if stale:
+        one read back `stale` (RT-6.65 step 8): it switches and mandates nothing. Nor does a person's direct
+        message (RT-6.67 step 10), which is never handed to those readers."""
+        if stale or persondm.task_only(post):
             return False
         if not (await askroute.observe(self.client, post, self._bot_user_id)
                 or await mandate.observe(self.client, post, self._bot_user_id)):
@@ -764,6 +799,7 @@ class WebSocketInbox:
         )
         if not kind or await self._drop(post, kind):
             return
+        kind = _dm_kind(post, kind)
         pid = post.id
         if not edited and await self._ask_mode(post, event.stale):
             return
@@ -1184,7 +1220,7 @@ class WebSocketInbox:
             answer = why != "broadcast" and not (
                 not dm and await gate.names_coordinator(self.client, post, guest)
             ) and not await gate.mentioned_agent_trusts(
-                self.client, post, who, me) and gate.first_reply(me, root)
+                self.client, post, who, me) and _first_reply(me, event, root)
         except Exception as exc:  # noqa: BLE001 — fail open
             log.info("wake gate open for post %s: %s", post.id or None, exc)
             return
@@ -1210,8 +1246,9 @@ class WebSocketInbox:
                     text, channel_id=cid or None, root_id=root, props={a2a.system_key(): True}))
             except Exception as exc:  # noqa: BLE001 — the post is gated all the same
                 log.info("no answer to the gated post in thread %s: %s", root, exc)
-                with contextlib.suppress(OSError):
-                    gate.forget_reply(self._bot_user_id, root)
+                if _forgets(exc):
+                    with contextlib.suppress(OSError):
+                        gate.forget_reply(self._bot_user_id, _reply_key(event.post, root))
         if event.kind != "reaction":  # a reaction is no post: it moves no mark
             self.handled(event.post)
 

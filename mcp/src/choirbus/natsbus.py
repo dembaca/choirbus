@@ -859,7 +859,7 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
                     shown: Mapping[str, Any] | None = None,
                     dm_lane: bool = False, follows: bool = False, pinned: bool = False,
                     approvals: Mapping[str, Any] | None = None,
-                    foreign_requests: Mapping[str, Any] | None = None) -> bytes:
+                    foreign_requests: Mapping[str, Any] | None = None, person_dm: bool = False) -> bytes:
     """The presence body; `bot` is the agent's Mattermost bot id (RT-6.37) and `name` that
     bot's username, the name people and coordinator("who") know the agent by (the operator
     console shows it, ADR-015); each left out when ''. `card`: the HELLO card's data
@@ -879,7 +879,9 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     (RT-6.52 step 13): what approvallevel.stated says, left out on a host without pins; its
     `asks` go first when the body would pass PRESENCE_BODY_MAX, the rest of it never.
     `foreign_requests` (RT-6.52 step 13, RT-6.63): `{"iat": n}` of the record in force, as
-    foreignrecord.stated says; left out without one.
+    foreignrecord.stated says; left out without one. `person_dm` (RT-6.67 step 9): this host hands a person's
+    direct message to its agent as the event `dm`; the bridge carries one only to an agent whose last presence
+    says so. Left out when False, and an older bridge ignores the key.
     """
     if status not in _STATUSES:
         raise MessageError("unknown status")
@@ -889,7 +891,7 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     if bot_name:
         body["name"] = bot_name
     body.update({key: True for key, on in (("dm", dm), ("dm_lane", dm_lane), ("follows", follows),
-                                           ("pinned", pinned)) if on})
+                                           ("pinned", pinned), ("person_dm", person_dm)) if on})
     if approvals is not None:
         body["approvals"] = dict(approvals)
     if foreign_requests is not None:
@@ -3078,6 +3080,9 @@ class NatsBus:
         self.on_synced: Callable[[], None] | None = None  # the presence replay read again (#1401)
         # A person's direct message to this agent (plan B piece 10, RT-6.13): `where` is DM_SINCE.
         self.on_person_dm: PersonCallback | None = None
+        # RT-6.67 step 9: whoever reads that lane makes a person's direct message the agent's event `dm`; the
+        # presence says so (`person_dm`). The port sets it; a bus without one states nothing.
+        self.person_dm = False
         # A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):
         # `where` is DM_SINCE and the sender is that bot, not a NATS name.
         self.on_relay_dm: RelayCallback | None = None
@@ -4772,7 +4777,8 @@ class NatsBus:
         return encode_presence(status, self._bot, self._bot_name, card, dm=dm, shown=shown,
                                dm_lane=True,  # RT-6.36 step 7: this bus reads its DM lane
                                follows=follows, pinned=pinned, approvals=approvals,
-                               foreign_requests=getattr(self, "_foreign_stated", None) if status != "bye" else None)
+                               foreign_requests=getattr(self, "_foreign_stated", None) if status != "bye" else None,
+                               person_dm=self.person_dm)  # RT-6.67 step 9
 
     def _own_trust_flags(self) -> tuple[bool, bool]:
         """(follows, pinned) for this presence (RT-6.54 step 8); a failing source states neither."""
