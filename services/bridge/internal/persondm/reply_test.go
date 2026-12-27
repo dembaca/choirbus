@@ -412,18 +412,21 @@ func TestRT667ARefusedTokenIsNoBot(t *testing.T) {
 }
 
 // RT-6.67 step 11: the 24 h are on Mattermost's clock, the post's time against
-// Mattermost's now; the bridge's clock plays no part.
+// Mattermost's now as the reader measures it (the carry's one clock); the bridge's
+// clock plays no part.
 func TestRT667TheReplysWindowIsOnMattermostsClock(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
 	r.carriedDM(t, dmA, alice, "please look")
-	r.bot.skew = 25 * time.Hour // Mattermost is a day ahead of the bridge
+	r.bot.skew = 25 * time.Hour      // Mattermost is a day ahead of the bridge
+	r.run(RefreshEvery + FreshEvery) // the reader measures Mattermost's clock at its list
 	if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); codeOf(err) != "expired" {
 		t.Fatalf("a day later on Mattermost's clock: %v", err)
 	}
 	r.bot.skew = -2 * time.Hour
 	r.c.add(25 * time.Hour) // the bridge's clock a day on, Mattermost's an hour less
 	r.fresh(agent)
+	r.run(RefreshEvery + FreshEvery)
 	if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); err != nil {
 		t.Fatalf("23 h on Mattermost's clock: %v", err)
 	}
@@ -527,5 +530,28 @@ func TestRT667AReplyMayGoUnderTheBotsNoticeInThatDM(t *testing.T) {
 	}
 	if got := r.replies(); len(got) != 1 || got[0].root != notice.ID || got[0].channel != dmA {
 		t.Fatalf("replies %+v", got)
+	}
+}
+
+// failingProver is an account proof the admin token's 401 refuses.
+type failingProver struct{}
+
+func (failingProver) AnchorOf(context.Context, string, bool) (string, error) {
+	return "", &mm.StatusError{Status: http.StatusUnauthorized, Err: errors.New("401")}
+}
+
+// RT-6.67 step 11: a 401 of the admin token (the account proof) is no refusal of
+// the bot's token: the reader's client stays, and the agent asks again.
+func TestRT667AnAdminTokens401KeepsTheBot(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	r.c.add(CacheFor + time.Second)
+	r.h.Prover = failingProver{}
+	if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); codeOf(err) != "retry" {
+		t.Fatalf("an admin 401: %v", err)
+	}
+	if len(r.bots.forgot) != 0 {
+		t.Fatalf("forgot %v", r.bots.forgot)
 	}
 }

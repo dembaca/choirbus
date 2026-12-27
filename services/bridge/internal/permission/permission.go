@@ -173,6 +173,7 @@ type prompt struct {
 	owner                                 string // the owner's anchor by the agent's attestation
 	poster                                Poster
 	createAt                              int64 // ms, the prompt post's
+	readTo                                int64 // ms, Mattermost's: the newest post the poll judged in the DM
 	opened, next                          time.Time
 	pending                               bool // reserved, not posted yet
 	seenPosts, seenReactions              map[string]bool

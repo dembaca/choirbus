@@ -202,12 +202,15 @@ func (h *Handler) reply(ctx context.Context, agent string, p replyRequest, body 
 	if err != nil {
 		return "", err
 	}
-	bot, err := h.Bots.Reader(ctx, agent)
+	bot, requests, err := h.Bots.Reader(ctx, agent)
+	if err := h.charge(ctx, requests); err != nil {
+		return "", err
+	}
 	if err != nil || bot == nil {
 		return "", errBot
 	}
-	if err := h.within(ctx, bot, last); err != nil {
-		return "", h.mmErr(agent, err)
+	if h.mmNow().Sub(timeOf(last.At)) > ReplyWindow { // Mattermost's clock, as the carry's
+		return "", errAged
 	}
 	if err := h.mayReply(ctx, agent, p.To, last.Account); err != nil {
 		return "", h.mmErr(agent, err)
@@ -217,7 +220,7 @@ func (h *Handler) reply(ctx context.Context, agent string, p replyRequest, body 
 	}
 	me, err := bot.Me(ctx)
 	if err != nil {
-		return "", h.mmErr(agent, err)
+		return "", h.mmErr(agent, ofBot(err))
 	}
 	root, err := h.replyRoot(ctx, bot, me, last, p.Root)
 	if err != nil {
@@ -228,7 +231,7 @@ func (h *Handler) reply(ctx context.Context, agent string, p replyRequest, body 
 	}
 	post, err := bot.CreateQuiet(ctx, last.Channel, body, root, map[string]any{h.PropsPrefix + "dm_reply": true})
 	if err != nil {
-		return "", h.mmErr(agent, err)
+		return "", h.mmErr(agent, ofBot(err))
 	}
 	return post, nil
 }
@@ -249,18 +252,13 @@ func (h *Handler) lastDM(ctx context.Context, agent, anchor string) (lastDM, err
 	return l, nil
 }
 
-// within checks the 24 h on Mattermost's clock: the post's time against
-// Mattermost's now, read with the agent's bot, so the bridge's clock plays no part.
-func (h *Handler) within(ctx context.Context, bot Bot, last lastDM) error {
-	if err := h.wait(ctx); err != nil {
-		return err
-	}
-	now, err := bot.ServerTime(ctx)
-	if err != nil {
-		return err
-	}
-	if timeOf(now).Sub(timeOf(last.At)) > ReplyWindow {
-		return errAged
+// charge counts the Mattermost requests the reader's access made (finding the
+// bot, minting its token) against the bound, as the reader's list does.
+func (h *Handler) charge(ctx context.Context, n int) error {
+	for range n {
+		if err := h.wait(ctx); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -287,8 +285,9 @@ func (h *Handler) mayReply(ctx context.Context, agent, anchor, account string) e
 }
 
 // mmErr maps a failure on the way to a refusal with its code: a refusal stays
-// itself; a 401 or 403 is the bot no longer enabled (its client forgotten, so the
-// next use reads it anew); a 429 pauses every poll and, as any other failure of
+// itself; a 401 or 403 of the bot's own token (ofBot) is the bot no longer enabled
+// (its client forgotten and its token revoked, so the next use reads it anew), one
+// of the admin token is not; a 429 pauses every poll and, as any other failure of
 // Mattermost or the network, asks again.
 func (h *Handler) mmErr(agent string, err error) error {
 	var r refusal
@@ -296,7 +295,9 @@ func (h *Handler) mmErr(agent string, err error) error {
 		return r
 	}
 	var st *mm.StatusError
-	if errors.As(err, &st) && (st.Status == http.StatusUnauthorized || st.Status == http.StatusForbidden) {
+	var be botError
+	if errors.As(err, &be) && errors.As(err, &st) &&
+		(st.Status == http.StatusUnauthorized || st.Status == http.StatusForbidden) {
 		h.Bots.Forget(agent)
 		return errBot
 	}
@@ -353,7 +354,7 @@ func (h *Handler) postOf(ctx context.Context, bot Bot, id string) (mm.Post, erro
 	if gone(err) {
 		return p, errRoot
 	}
-	return p, err
+	return p, ofBot(err)
 }
 
 // allowReply takes one reply of the agent's minute.

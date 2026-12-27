@@ -104,11 +104,110 @@ func TestRT667TheReaderHoldsItsOwnClient(t *testing.T) {
 	if n := f.activeTokens(id); n != 2 {
 		t.Fatalf("a posting mint revoked the reader's token: %d active", n)
 	}
-	restarted.ForgetReader("agent-a")
+	restarted.ForgetReader(context.Background(), "agent-a")
 	if _, err := restarted.Reader(context.Background(), "agent-a"); err != nil {
 		t.Fatal(err)
 	}
 	if n := f.activeTokens(id); n != 2 {
 		t.Fatalf("a reader mint revoked the posting token: %d active", n)
+	}
+}
+
+// readerTokens counts the bot's active tokens the DM reader minted.
+func readerTokens(f *fakeMM, id string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, t := range f.tokens[id] {
+		if t["is_active"] == true && t["description"] == ReaderTokenDescription {
+			n++
+		}
+	}
+	return n
+}
+
+func deactivate(f *fakeMM, user string, off bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if off {
+		f.users[user]["delete_at"] = float64(1)
+	} else {
+		delete(f.users[user], "delete_at")
+	}
+}
+
+// RT-6.67 step 1 (rights): an owner who is no active person gets no reader: after
+// a restart nothing is minted for the bot.
+func TestRT667AnInactiveOwnerGetsNoReader(t *testing.T) {
+	f, _, snap, c, id := sweepWorld(t)
+	deactivate(f, "alice", true)
+	restarted := newBots(t, f, snap)
+	restarted.Now = c.now
+	if cl, err := restarted.Reader(context.Background(), "agent-a"); !errors.Is(err, ErrNotEnabled) || cl != nil {
+		t.Fatalf("a deactivated owner's bot was read: %v %v", cl, err)
+	}
+	if n := readerTokens(f, id); n != 0 {
+		t.Fatalf("%d reader tokens minted", n)
+	}
+}
+
+// RT-6.67 step 1 (rights): a held reader's owner is asked again after
+// ReaderRecheck; once the owner is deactivated the client goes and its token is
+// revoked.
+func TestRT667TheReaderChecksTheOwnerOnUse(t *testing.T) {
+	f, b, _, c, id := sweepWorld(t)
+	if cl, err := b.Reader(context.Background(), "agent-a"); err != nil || cl == nil {
+		t.Fatalf("no reader: %v", err)
+	}
+	deactivate(f, "alice", true)
+	c.add(ReaderRecheck / 2)
+	if cl, _ := b.Reader(context.Background(), "agent-a"); cl == nil {
+		t.Fatal("asked again within ReaderRecheck")
+	}
+	c.add(ReaderRecheck)
+	if cl, err := b.Reader(context.Background(), "agent-a"); !errors.Is(err, ErrNotEnabled) || cl != nil {
+		t.Fatalf("a deactivated owner's reader: %v %v", cl, err)
+	}
+	if n := readerTokens(f, id); n != 0 {
+		t.Fatalf("the reader's token stays: %d", n)
+	}
+}
+
+// RT-6.67 step 1 (rights): a refused token (ForgetReader) and the bridge's end
+// (RevokeReaders) revoke the reader's token.
+func TestRT667DroppingTheReaderRevokesItsToken(t *testing.T) {
+	f, b, _, _, id := sweepWorld(t)
+	ctx := context.Background()
+	if _, err := b.Reader(ctx, "agent-a"); err != nil {
+		t.Fatal(err)
+	}
+	b.ForgetReader(ctx, "agent-a")
+	if n := readerTokens(f, id); n != 0 {
+		t.Fatalf("after ForgetReader: %d", n)
+	}
+	if _, err := b.Reader(ctx, "agent-a"); err != nil {
+		t.Fatal(err)
+	}
+	b.RevokeReaders(ctx)
+	if n := readerTokens(f, id); n != 0 {
+		t.Fatalf("after RevokeReaders: %d", n)
+	}
+}
+
+// RT-6.67 step 1: Enabled lists the bridge's enabled agent bots, and a restart
+// without any presence still gets the reader of a listed bot (its owner on the bot).
+func TestRT667EnabledListsTheBotsWithoutAPresence(t *testing.T) {
+	f, _, _, c, _ := sweepWorld(t)
+	restarted := newBots(t, f, presence.New())
+	restarted.Now = c.now
+	if _, err := restarted.Reader(context.Background(), "agent-a"); err == nil {
+		t.Fatal("a reader without a presence or a list")
+	}
+	names, _, err := restarted.Enabled(context.Background())
+	if err != nil || len(names) != 1 || names[0] != "agent-a" {
+		t.Fatalf("enabled %v %v", names, err)
+	}
+	if cl, err := restarted.Reader(context.Background(), "agent-a"); err != nil || cl == nil {
+		t.Fatalf("no reader for a listed bot: %v", err)
 	}
 }

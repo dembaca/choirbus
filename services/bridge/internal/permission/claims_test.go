@@ -1,6 +1,7 @@
 package permission
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -58,6 +59,8 @@ func TestRT667AClosedPromptClaimsItsEarlierAnswers(t *testing.T) {
 	r := opened(t)
 	dm := "dm-" + acct
 	before := mm.Post{ID: "p-yes", UserID: acct, ChannelID: dm, CreateAt: 1001, Message: "yes abcde"}
+	r.bridge.posts = []mm.Post{before}
+	r.poll()
 	if _, err := r.do("coder", note10(rid, "done", true)); err != nil {
 		t.Fatal(err)
 	}
@@ -72,5 +75,58 @@ func TestRT667AClosedPromptClaimsItsEarlierAnswers(t *testing.T) {
 	r.now = r.now.Add(ClosedClaims + time.Second)
 	if r.h.Claims(dm, before) {
 		t.Fatal("claimed after ClosedClaims")
+	}
+}
+
+// RT-6.67 step 7: the closed prompts are pruned at every close, not only by Claims.
+func TestRT667ClosedPromptsArePrunedOnClose(t *testing.T) {
+	r := newRig(t)
+	r.h.mu.Lock()
+	for i := range 100 {
+		r.h.closedLocked(key{"coder", fmt.Sprint(i)}, &prompt{})
+	}
+	r.now = r.now.Add(ClosedClaims + time.Second)
+	r.h.closedLocked(key{"coder", "last"}, &prompt{})
+	n := len(r.h.closed)
+	r.h.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("%d closed prompts kept", n)
+	}
+}
+
+// RT-6.67 step 7: "before the close" is Mattermost's time: with the bridge's clock
+// an hour behind, an answer the poll read is still claimed after the close; one
+// written after the poll's last read is not.
+func TestRT667ClaimsComparesMattermostTimes(t *testing.T) {
+	r := opened(t)
+	dm := "dm-" + acct
+	ahead := r.now.Add(time.Hour).UnixMilli()
+	read := mm.Post{ID: "p-read", UserID: acct, ChannelID: dm, CreateAt: ahead, Message: "yes abcde"}
+	r.bridge.posts = []mm.Post{read}
+	r.poll()
+	if _, err := r.do("coder", note10(rid, "done", true)); err != nil {
+		t.Fatal(err)
+	}
+	if !r.h.Claims(dm, read) {
+		t.Fatal("an answer read before the close is not claimed: the bridge's clock behind")
+	}
+	unread := mm.Post{ID: "p-unread", UserID: acct, ChannelID: dm, CreateAt: ahead + 1, RootID: promptPost, Message: "ok"}
+	if r.h.Claims(dm, unread) {
+		t.Fatal("a post the poll never read is claimed")
+	}
+}
+
+// RT-6.67 step 7: a prompt that lapses (its 24 h) claims, as one closed, the
+// answers its poll read.
+func TestRT667ALapsedPromptStillClaims(t *testing.T) {
+	r := opened(t)
+	dm := "dm-" + acct
+	answer := mm.Post{ID: "p-yes", UserID: acct, ChannelID: dm, CreateAt: 1001, Message: "yes abcde"}
+	r.bridge.posts = []mm.Post{answer}
+	r.poll()
+	r.now = r.now.Add(Lifetime)
+	r.poll() // expires it
+	if !r.h.Claims(dm, answer) {
+		t.Fatal("a lapsed prompt's answer is not claimed")
 	}
 }

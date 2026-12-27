@@ -48,13 +48,16 @@ func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.P
 		return err
 	}
 	if h.Claims != nil && h.Claims.Claims(channel, p) {
-		return nil // a prompt's answer: the permission handler carries it once (step 7)
+		// a prompt's answer: the permission handler carries it once (step 7); noted,
+		// so a later read (the overlap, a prompt's close passed) leaves it too
+		h.noteDone(ctx, p.ID, "n")
+		return nil
 	}
 	anchor, ok, err := h.writer(ctx, b, channel, p)
 	if err != nil || !ok {
 		return err
 	}
-	if !h.allow(b.agent, p.UserID) { // step 8, also for the lines under the bot's posts
+	if !h.within(b.agent, p.UserID) { // step 8, also for the lines under the bot's posts
 		if p.RootID != "" {
 			h.noteDone(ctx, p.ID, "n") // over the limit, a reply gets no line
 			return nil
@@ -116,7 +119,7 @@ func (h *Handler) person(ctx context.Context, b *botState, p mm.Post) (mm.User, 
 // carry is the steps for a person who may write: the age, the host, the limits,
 // then the publish, the seen key and the notice's key cleared.
 func (h *Handler) carry(ctx context.Context, b *botState, channel string, p mm.Post, u mm.User, anchor string) error {
-	if h.now().Sub(timeOf(p.CreateAt)) > MaxAge {
+	if h.mmNow().Sub(timeOf(p.CreateAt)) > MaxAge {
 		return h.handled(ctx, b, channel, p, reasonAged)
 	}
 	state := h.agentState(b.agent)
@@ -137,6 +140,7 @@ func (h *Handler) carry(ctx context.Context, b *botState, channel string, p mm.P
 		return err
 	}
 	h.noteDone(ctx, p.ID, carriedValue(b.agent, channel))
+	h.count(b.agent, p.UserID)
 	if p.FileCount > 0 || len(p.FileIDs) > 0 {
 		m := store.DMFileMark{Agent: b.agent, Channel: channel, At: h.now()}
 		h.markFiles(ctx, b, p, m)
@@ -215,33 +219,40 @@ func (h *Handler) isDone(post string) bool {
 func (h *Handler) answerLine(ctx context.Context, b *botState, channel string, p mm.Post, line string) error {
 	h.take(ctx)
 	if _, err := b.bot.CreateQuiet(ctx, channel, line, p.RootID, h.noticeProps()); err != nil {
+		err = ofBot(err)
 		return err
 	}
 	h.noteDone(ctx, p.ID, "n")
+	h.count(b.agent, p.UserID)
 	return nil
 }
 
 // rootLine reads a reply's root from Mattermost (step 7), so the decision holds
-// after a restart: "" when the reply is carried (its root is the person's own post,
-// or the agent's reply through `persondm`, prop `<prefix>dm_reply`); else the line the
-// person gets: under one of the bridge's notices to write a new message, under any
-// other post of the bot (a prompt, open or closed, a note) that no prompt is open.
+// after a restart: "" when the reply is carried, its thread kept: its root is not
+// the bot's (the person's own post), or it is the bot's in this same DM and either
+// one of the bridge's notices (prop `<prefix>dm_notice`) or an agent's reply (prop
+// `<prefix>dm_reply`). Else the line the person gets: under a notice of another DM
+// to write a new message, under any other post of the bot (a prompt, open or
+// closed, a note) that no prompt is open.
 func (h *Handler) rootLine(ctx context.Context, b *botState, p mm.Post) (string, error) {
 	if p.RootID == "" {
 		return "", nil
 	}
 	h.take(ctx)
 	root, err := b.bot.PostByID(ctx, p.RootID)
+	err = ofBot(err)
 	if err != nil {
 		return "", err
 	}
 	if root.UserID != b.me {
 		return "", nil
 	}
-	if _, ok := root.Props[h.PropsPrefix+"dm_reply"]; ok {
+	_, reply := root.Props[h.PropsPrefix+"dm_reply"]
+	_, notice := root.Props[h.PropsPrefix+"dm_notice"]
+	switch {
+	case (reply || notice) && root.ChannelID == p.ChannelID:
 		return "", nil
-	}
-	if _, ok := root.Props[h.PropsPrefix+"dm_notice"]; ok {
+	case notice:
 		return TextReplyToNotice, nil
 	}
 	return TextNoPrompt, nil
@@ -274,6 +285,7 @@ func (h *Handler) user(ctx context.Context, b *botState, account string) (mm.Use
 	}
 	h.take(ctx)
 	u, err := b.bot.GetUser(ctx, account)
+	err = ofBot(err)
 	if err != nil {
 		return u, err
 	}
@@ -340,7 +352,7 @@ func (h *Handler) mayWrite(ctx context.Context, agent, anchor, account string) (
 	}
 	cid, err := h.Homes.ChannelID(ctx, att.Home)
 	if err != nil {
-		return false, transientOnly(err)
+		return false, err // the home's channel unknown for now: no answer on membership
 	}
 	if err := h.wait(ctx); err != nil { // a reply's bound (RT-6.67 step 11)
 		return false, err
@@ -384,7 +396,7 @@ func put[T any](m map[string]cached[T], k string, v cached[T]) map[string]cached
 
 // allow counts one carry against the limits (step 8): PerAccount a minute per agent
 // and account, PerAgent a minute per agent.
-func (h *Handler) allow(agent, account string) bool {
+func (h *Handler) within(agent, account string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.now()
@@ -393,12 +405,21 @@ func (h *Handler) allow(agent, account string) bool {
 	}
 	ka, kp := "a "+agent, "p "+agent+" "+account
 	a, p := recent(h.rates[ka], now), recent(h.rates[kp], now)
-	if len(a) >= PerAgent || len(p) >= PerAccount {
-		h.rates[ka], h.rates[kp] = a, p
-		return false
+	h.rates[ka], h.rates[kp] = a, p
+	return len(a) < PerAgent && len(p) < PerAccount
+}
+
+// count counts one post toward the limits: only one carried or answered with a
+// line, once (a repeat, a notice `aged` or `gone` counts nothing).
+func (h *Handler) count(agent, account string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.rates == nil {
+		h.rates = map[string][]time.Time{}
 	}
-	h.rates[ka], h.rates[kp] = append(a, now), append(p, now)
-	return true
+	now := h.now()
+	ka, kp := "a "+agent, "p "+agent+" "+account
+	h.rates[ka], h.rates[kp] = append(h.rates[ka], now), append(h.rates[kp], now)
 }
 
 func recent(list []time.Time, now time.Time) []time.Time {

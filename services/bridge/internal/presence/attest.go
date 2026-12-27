@@ -170,8 +170,9 @@ type Attestations struct {
 }
 
 type attestEntry struct {
-	a   Attestation
-	seq uint64
+	a     Attestation
+	seq   uint64
+	doubt bool // a later record did not decode (Unreadable)
 }
 
 // Alias is the agent's readable name as its newest unexpired attestation
@@ -224,7 +225,24 @@ func (s *Attestations) Observed(agent string, a Attestation, seq uint64) {
 	if old, ok := s.m[agent]; ok && old.seq >= seq {
 		return
 	}
-	s.m[agent] = attestEntry{a, seq}
+	s.m[agent] = attestEntry{a: a, seq: seq}
+}
+
+// Unreadable notes that the agent's record of stream sequence seq did not decode:
+// the newest record is in doubt, so Last gives none until a readable later one
+// comes (RT-6.67 step 5). Get keeps the older record until its expiry, as before.
+func (s *Attestations) Unreadable(agent string, seq uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.m == nil {
+		s.m = map[string]attestEntry{}
+	}
+	old, ok := s.m[agent]
+	if ok && old.seq >= seq {
+		return
+	}
+	old.seq, old.doubt = seq, true
+	s.m[agent] = old
 }
 
 // Seen says whether a valid attestation was observed in this process: the
@@ -272,7 +290,10 @@ func (s *Attestations) Last(agent string) (Attestation, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	e, ok := s.m[agent]
-	return e.a, ok
+	if !ok || e.doubt {
+		return Attestation{}, false
+	}
+	return e.a, true
 }
 
 // Get is the agent's attestation, false when there is none or it expired
