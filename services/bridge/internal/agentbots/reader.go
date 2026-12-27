@@ -39,7 +39,9 @@ func (b *Bots) ReaderCounted(ctx context.Context, name string) (*mm.Client, int,
 		return nil, 0, fmt.Errorf("%q is no Mattermost username: no bot of its own", b.Prefix+name)
 	}
 	e := b.entry(name)
-	e.rmu.Lock()
+	if err := e.rmu.LockCtx(ctx); err != nil {
+		return nil, 0, fmt.Errorf("agentbots: the reader's lock: %w", err) // a request's wait ends with it
+	}
 	defer e.rmu.Unlock()
 	n := 0
 	b.settleRevokes(ctx, e, &n)
@@ -178,6 +180,9 @@ func (b *Bots) ownerActive(ctx context.Context, owner string, n *int) (bool, err
 		}
 	}
 	if err != nil {
+		if ctx.Err() != nil {
+			return false, err // the caller's own end (a reply's bound): no failed check
+		}
 		c.failed, c.err = now, err
 		b.ownerChecks[owner] = c
 		return false, err

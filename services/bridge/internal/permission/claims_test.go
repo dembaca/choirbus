@@ -143,6 +143,19 @@ func TestRT667OpenIDsNameTheAgentsOpenPrompts(t *testing.T) {
 	}
 }
 
+// RT-6.67 step 11: a prompt still being posted is open too: its id is named.
+func TestRT667OpenIDsNameAPromptBeingPosted(t *testing.T) {
+	r := opened(t)
+	r.h.mu.Lock()
+	for _, p := range r.h.open {
+		p.pending = true
+	}
+	r.h.mu.Unlock()
+	if got := fmt.Sprint(r.h.OpenIDs("coder")); got != "[abcde]" {
+		t.Fatalf("open %s", got)
+	}
+}
+
 // RT-6.67 step 7: an answer this handler carried is claimed after the close even
 // when its poll's read position stayed behind (a later failure in that poll).
 func TestRT667ACarriedAnswerIsClaimedAfterTheClose(t *testing.T) {

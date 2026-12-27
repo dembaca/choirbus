@@ -177,7 +177,7 @@ type entry struct {
 	off        bool   // logged once that an admin disabled the bot
 	// reader is the DM reader's own client of the bot (RT-6.67, Reader), with a
 	// token of its own (ReaderTokenDescription), for readerOwner; never e.client
-	rmu           sync.Mutex // the reader's fields: held across its requests, never e.mu
+	rmu           ctxMutex // the reader's fields: held across its requests, never e.mu
 	reader        *mm.Client
 	readerOwner   string
 	readerAgent   core.Agent   // the bot whose reader token reader holds

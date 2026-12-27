@@ -236,14 +236,15 @@ func (h *Handler) closedLocked(k key, p *prompt) {
 	h.closed[k] = closedPrompt{p, now}
 }
 
-// OpenIDs are the ids of the agent's open prompts (posted, not yet answered or
-// closed): an agent's reply to a person's DM may not name one (RT-6.67 step 11).
+// OpenIDs are the ids of the agent's open prompts (being posted or posted, not yet
+// answered or closed): an agent's reply to a person's DM may not name one (RT-6.67
+// step 11).
 func (h *Handler) OpenIDs(agent string) []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var out []string
-	for k, p := range h.open {
-		if k.agent == agent && !p.pending {
+	for k := range h.open {
+		if k.agent == agent { // one still being posted too
 			out = append(out, k.id)
 		}
 	}

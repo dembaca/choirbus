@@ -221,19 +221,22 @@ type Handler struct {
 	busyTries   bounded[int]  // a 429 on a post past MaxAge, per post
 	homesWait   time.Time     // since when Step waits for the homes
 	homesLogged bool
-	listed      []string              // the agents with an enabled bot, by the last list
-	listAt      time.Time             // the next list
-	freshAt     map[string]time.Time  // when each agent was last fresh at a list
-	skew        time.Duration         // Mattermost's clock less the bridge's
-	skewSet     bool                  // skew was measured once (a reply waits for it)
-	skewAt      time.Time             // the next measure
-	clockWarned bool                  // logged that Mattermost's clock was not read
-	start       int64                 // ms, the reader's first start (`pdm.s`), 0 until read
-	startDirty  bool                  // the first start is not written yet
-	notes       map[string]note       // the in-memory fallback of the notice keys
-	noteList    []string              // their order, oldest first
-	replies     map[string][]stamp    // the agents' replies of the last minute (RT-6.67 step 11)
-	replied     map[string]*replyDone // the replies' answers by agent and request id
+	listed      []string               // the agents with an enabled bot, by the last list
+	listAt      time.Time              // the next list
+	freshAt     map[string]time.Time   // when each agent was last fresh at a list
+	skew        time.Duration          // Mattermost's clock less the bridge's
+	skewSet     bool                   // skew was measured once (a reply waits for it)
+	skewAt      time.Time              // the next measure
+	clockWarned bool                   // logged that Mattermost's clock was not read
+	start       int64                  // ms, the reader's first start (`pdm.s`), 0 until read
+	startDirty  bool                   // the first start is not written yet
+	notes       map[string]note        // the in-memory fallback of the notice keys
+	noteList    []string               // their order, oldest first
+	replies     map[string][]stamp     // the agents' replies of the last minute (RT-6.67 step 11)
+	replied     map[string]*replyDone  // the replies' request ids by agent and id
+	lookups     map[string][]time.Time // the agents' lookups of the last minute
+	inflight    int                    // the replies' posts running
+	posts       sync.WaitGroup         // those posts, for WaitPosts
 
 	// slot guards nextSlot, pausedTill and skew: the replies (RT-6.67 step 11) take the
 	// request bound from the request workers, the polls from Run.
@@ -530,7 +533,7 @@ func (h *Handler) refreshOne(ctx context.Context, name string, now time.Time) {
 	// toward the bound before it goes, a client held or a refusal from the
 	// bridge's records none
 	// a pause is waited out before the access, so its lock is never held across it
-	h.sleep(ctx, h.pausedTill.Sub(h.now()))
+	h.sleep(ctx, h.pauseLeft())
 	bot, err := h.Bots.Reader(mm.WithThrottle(ctx, h.take), name)
 	if err != nil || bot == nil {
 		h.noAccess(b, name, now, err)
@@ -578,6 +581,13 @@ func (h *Handler) wait(ctx context.Context) error {
 	h.slot.Unlock()
 	h.sleep(ctx, at.Sub(now))
 	return nil
+}
+
+// pauseLeft is what is left of a 429's pause, read under slot.
+func (h *Handler) pauseLeft() time.Duration {
+	h.slot.Lock()
+	defer h.slot.Unlock()
+	return h.pausedTill.Sub(h.now())
 }
 
 // paused says whether a 429's pause holds now: a reply makes no request then
