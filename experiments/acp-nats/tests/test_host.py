@@ -272,7 +272,7 @@ async def test_without_a_nonce_file_a_fresh_start_is_refused(host_process: Any, 
     assert (await ctl(client.nc, {"op": "ping"}))["sessions"] == {}
 
 
-def test_the_boot_fence_lasts_660_s_and_only_the_file_lifts_it(tmp_path: Path) -> None:
+def test_the_boot_fence_lasts_660_s_and_only_the_clock_ends_it(tmp_path: Path) -> None:
     boot = int(time.time())
     fenced = NonceStore(tmp_path / "bare", boot=boot)
     with pytest.raises(SignedObjectError) as e:
@@ -287,6 +287,8 @@ def test_the_boot_fence_lasts_660_s_and_only_the_file_lifts_it(tmp_path: Path) -
         assert not re.search(r"os\.environ|getenv", path.read_text()), path.name
     # and the host opens its store without a `boot` of its own
     assert re.findall(r"NonceStore\(([^)]*)\)", (home / "host.py").read_text()) == ["args.state_dir"]
+    # nor writes the tests' unfenced store
+    assert "create_empty" not in (home / "host.py").read_text()
 
 
 async def test_host_sigkill_new_epoch_unfinished_nonce_and_session_load(

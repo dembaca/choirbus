@@ -8,6 +8,10 @@ frame came from: "client" (client -> agent) or "agent" (agent -> client).
 - A refused **request** gets `Verdict.reply`, the host's own JSON-RPC answer (-32601 "Method not
   found", `data.rule`), sent back on the side it came from, so the sender never waits forever.
 - A refused **notification**, **response** or malformed frame is dropped with no answer.
+- The client's answer to `session/request_permission` is checked before its id is taken: only
+  `{"outcome": {"outcome": "cancelled"}}` or `{"outcome": {"outcome": "selected", "optionId": <one the
+  host forwarded>}}`. The choice of an option the host held back (`allow_always`) becomes `cancelled`;
+  any other answer is refused `bad-permission-answer` and the id stays open for a correct one.
 - Each refusal writes one JSON line to stderr: the direction, the method (ASCII, at most 64
   characters), whether the frame had an id, and the rule. Never `params`: that is content.
 """
@@ -102,6 +106,13 @@ def _params(msg: dict[str, Any]) -> dict[str, Any]:
     return p if isinstance(p, dict) else {}
 
 
+def _option_ids(options: Any) -> set[str]:
+    """The string `optionId`s of a permission request's `options`."""
+    if not isinstance(options, list):
+        return set()
+    return {o["optionId"] for o in options if isinstance(o, dict) and isinstance(o.get("optionId"), str)}
+
+
 def _pick(params: dict[str, Any], *names: str) -> dict[str, Any]:
     return {k: params[k] for k in names if k in params}
 
@@ -129,7 +140,8 @@ class Gate:
         self.load_session = False  # the agent named `loadSession` in its answer to `initialize`
         self._open: dict[str, dict[str, str]] = {CLIENT: {}, AGENT: {}}  # requester -> id -> method
         self._loading: dict[str, str] = {}  # id of a forwarded session/load -> its sessionId
-        self._options: dict[str, set[str]] = {}  # id of a forwarded permission request -> option ids offered
+        # id of a forwarded permission request -> (option ids forwarded, option ids held back)
+        self._options: dict[str, tuple[set[str], set[str]]] = {}
         self._log = log
 
     # --- allowed ---------------------------------------------------------------------------
@@ -147,8 +159,7 @@ class Gate:
         if form == "bad":
             return Verdict(False, rule)
         if form == "response":
-            key = id_key(msg["id"])
-            return PASS if key in self._open[_other(direction)] else Verdict(False, "stray-response")
+            return self._response_verdict(direction, msg)
         rule = self._method_rule(direction, msg["method"], form) or self._id_rule(direction, msg, form)
         if not rule:
             return PASS
@@ -166,6 +177,32 @@ class Gate:
         if direction == CLIENT and form == "request" and self.ctx.start_nonce is None:
             return "no-start"  # ADR-034 point 6: they count only inside a session whose start was signed
         return ""
+
+    def _response_verdict(self, direction: str, msg: dict[str, Any]) -> Verdict:
+        key = id_key(msg["id"])
+        method = self._open[_other(direction)].get(key) if key is not None else None
+        if method is None:
+            return Verdict(False, "stray-response")
+        if direction == CLIENT and method == "session/request_permission" \
+                and not self._permission_choice(key, msg):
+            return Verdict(False, "bad-permission-answer")
+        return PASS
+
+    def _permission_choice(self, key: str, msg: dict[str, Any]) -> str:
+        """`cancelled`, `selected` (an option the host forwarded), `held` (one it held back), or "" for
+        any other answer. Only these shapes, nothing beside them: `{"outcome": {"outcome": "cancelled"}}`,
+        `{"outcome": {"outcome": "selected", "optionId": <str>}}`."""
+        result = msg.get("result")
+        outcome = result.get("outcome") if isinstance(result, dict) and set(result) == {"outcome"} else None
+        if outcome == {"outcome": "cancelled"}:
+            return "cancelled"
+        if not (isinstance(outcome, dict) and set(outcome) == {"outcome", "optionId"}
+                and outcome["outcome"] == "selected" and isinstance(outcome["optionId"], str)):
+            return ""
+        forwarded, held = self._options.get(key, (set(), set()))
+        if outcome["optionId"] in forwarded:
+            return "selected"
+        return "held" if outcome["optionId"] in held else ""
 
     def _id_rule(self, direction: str, msg: dict[str, Any], form: str) -> str:
         if form != "request":
@@ -201,9 +238,8 @@ class Gate:
         if msg["method"] == "session/load" and isinstance(sid, str):
             self._loading[key] = sid
         if msg["method"] == "session/request_permission":
-            options = _params(out).get("options")
-            self._options[key] = {o["optionId"] for o in options if isinstance(o, dict)
-                                  and isinstance(o.get("optionId"), str)} if isinstance(options, list) else set()
+            forwarded = _option_ids(_params(out).get("options"))
+            self._options[key] = (forwarded, _option_ids(_params(msg).get("options")) - forwarded)
 
     def _response(self, direction: str, msg: dict[str, Any]) -> dict[str, Any]:
         key = id_key(msg["id"])
@@ -233,14 +269,12 @@ class Gate:
             self.ctx.acp_sessions.add(loading)
 
     def _permission_answer(self, key: str, msg: dict[str, Any]) -> dict[str, Any]:
-        """A choice of an option the host did not offer (an `allow_always` among them) becomes `cancelled`."""
-        offered = self._options.pop(key, set())
-        result = msg.get("result")
-        outcome = result.get("outcome") if isinstance(result, dict) else None
-        if isinstance(outcome, dict) and outcome.get("outcome") == "selected" \
-                and outcome.get("optionId") not in offered:
-            return {**msg, "result": {"outcome": {"outcome": "cancelled"}}}
-        return msg
+        """The answer `_judge` passed, rebuilt from its checked parts; the choice of an option the host held
+        back (an `allow_always`) becomes `cancelled`."""
+        choice = self._permission_choice(key, msg)
+        self._options.pop(key, None)
+        outcome = {"outcome": "cancelled"} if choice in ("cancelled", "held") else msg["result"]["outcome"]
+        return {"jsonrpc": "2.0", "id": msg["id"], "result": {"outcome": dict(outcome)}}
 
     def _cwd(self) -> str:
         if self.ctx.cwd is None:

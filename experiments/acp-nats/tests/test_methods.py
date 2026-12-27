@@ -173,6 +173,69 @@ def test_permission_drops_allow_always(gate: Gate) -> None:
     assert chosen["result"]["outcome"]["optionId"] == "a"
 
 
+PERMISSION_OPTIONS = [{"optionId": "a", "kind": "allow_once", "name": "Yes"},
+                      {"optionId": "b", "kind": "allow_always", "name": "Always"},
+                      {"optionId": "c", "kind": "reject_once", "name": "No"}]
+
+
+def _asked(gate: Gate, msg_id: str) -> None:
+    gate.rewrite(AGENT, req("session/request_permission", msg_id, sessionId=ACP_SESSION,
+                            toolCall={"toolCallId": "t"}, options=PERMISSION_OPTIONS))
+
+
+def _refused_then_open(gate: Gate, msg_id: str, result: Any) -> None:
+    """`result` is refused `bad-permission-answer` without an exception, and the id stays open: a
+    correct answer still passes, exactly once."""
+    v = gate.allowed(CLIENT, resp(msg_id, result))
+    assert (v.ok, v.rule, v.reply) == (False, "bad-permission-answer", None)
+    good = resp(msg_id, {"outcome": {"outcome": "selected", "optionId": "c"}})
+    assert gate.allowed(CLIENT, good).ok
+    assert gate.rewrite(CLIENT, good) == good
+    assert gate.allowed(CLIENT, good).rule == "stray-response"
+
+
+def test_permission_answer_with_a_list_option_id_is_refused_and_the_id_stays_open(gate: Gate) -> None:
+    """Review finding 2: `optionId: []` made `rewrite` raise TypeError after the id was taken."""
+    _asked(gate, "p1")
+    _refused_then_open(gate, "p1", {"outcome": {"outcome": "selected", "optionId": []}})
+
+
+def test_permission_answer_in_the_flat_form_is_refused(gate: Gate) -> None:
+    _asked(gate, "p1")
+    _refused_then_open(gate, "p1", {"outcome": "selected", "optionId": "a"})
+    _asked(gate, "p2")
+    _refused_then_open(gate, "p2", {"outcome": "selected", "optionId": "b"})  # flat allow_always: passed as is
+
+
+def test_permission_answer_of_allow_always_becomes_cancelled(gate: Gate) -> None:
+    """The option the host held back becomes `cancelled`, in the nested form; the flat form of it is
+    refused (it passed unchanged before), and nothing but the checked parts reaches the agent."""
+    _asked(gate, "p1")
+    flat = resp("p1", {"outcome": "selected", "optionId": "b"})
+    assert gate.allowed(CLIENT, flat).rule == "bad-permission-answer"
+    nested = {**resp("p1", {"outcome": {"outcome": "selected", "optionId": "b"}}), "extra": 1}
+    assert gate.allowed(CLIENT, nested).ok
+    assert gate.rewrite(CLIENT, nested) == resp("p1", {"outcome": {"outcome": "cancelled"}})
+    assert gate.allowed(CLIENT, nested).rule == "stray-response"
+
+
+def test_permission_answer_of_an_unknown_option_or_shape_is_refused(gate: Gate) -> None:
+    _asked(gate, "p1")
+    for result in ({"outcome": {"outcome": "selected", "optionId": "zzz"}},     # never offered
+                   {"outcome": {"outcome": "selected", "optionId": 1}},
+                   {"outcome": {"outcome": "selected"}},
+                   {"outcome": {"outcome": "selected", "optionId": "a", "kind": "allow_always"}},
+                   {"outcome": {"outcome": "cancelled", "optionId": "a"}},
+                   {"outcome": {"outcome": "allowed"}}, {"outcome": "cancelled"},
+                   {"outcome": {"outcome": "cancelled"}, "_meta": {}}, {}, []):
+        v = gate.allowed(CLIENT, resp("p1", result))
+        assert (v.ok, v.rule) == (False, "bad-permission-answer"), result
+    error = {"jsonrpc": "2.0", "id": "p1", "error": {"code": -1, "message": "no"}}
+    assert gate.allowed(CLIENT, error).rule == "bad-permission-answer"
+    cancelled = resp("p1", {"outcome": {"outcome": "cancelled"}})
+    assert gate.rewrite(CLIENT, cancelled) == cancelled
+
+
 def test_prompt_rewrite_strips_signed_and_marks_answered(gate: Gate, signer: Signer) -> None:
     ctx = gate.ctx
     params = {**prompt_params(), "_meta": {"other": 1}, "extra": "signed, yet not passed on"}

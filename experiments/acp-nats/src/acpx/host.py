@@ -368,7 +368,7 @@ async def _serve(args: argparse.Namespace) -> None:
 
 def parser() -> argparse.ArgumentParser:
     """The host's only switches. None of them, and no environment variable, lifts the nonce
-    store's boot fence: only an `acp_nonces` file in --state-dir does."""
+    store's boot fence: only the clock, past the end the `acp_nonces` file in --state-dir records."""
     p = argparse.ArgumentParser(description="ACP over NATS host (experiment #1473)")
     p.add_argument("--nats", required=True)
     p.add_argument("--machine", required=True)

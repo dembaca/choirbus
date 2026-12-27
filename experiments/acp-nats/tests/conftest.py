@@ -37,7 +37,6 @@ from acpx.resume import GAP, InOrder, parse_gap  # noqa: E402
 from acpx.signed import load_signers, prompt_digest  # noqa: E402
 from bus_testrig import natsproc  # noqa: E402
 from choirbus.approvals import key_id  # noqa: E402
-from choirbus.keystore import HostFile  # noqa: E402
 from choirbus.signedobj import b64u, canonical  # noqa: E402
 from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
@@ -151,11 +150,11 @@ class Signer:
 
 
 def state_dir(tmp: Path) -> Path:
-    """The used nonces' directory with an empty store in it: a host that finds none keeps its
-    boot fence for 660 s and refuses every word signed now (3syn's nonces.py)."""
+    """The used nonces' directory with an empty, unfenced store in it: a host that finds none fences
+    itself for 660 s and refuses every word signed now (3syn's nonces.py)."""
     state = tmp / "state"
     if not (state / ENTRY).exists():
-        HostFile(state).save(ENTRY, "{}")
+        NonceStore.create_empty(state)
     return state
 
 

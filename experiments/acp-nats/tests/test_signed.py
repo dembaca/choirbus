@@ -25,7 +25,7 @@ from acpkit import (
 from acpx.nonces import NONCES_MAX, NonceStore
 from acpx.signed import SignerFileError, load_signers, verify_prompt, verify_start
 from choirbus.keystore import HostFile
-from choirbus.signedobj import b64u, canonical, unb64u
+from choirbus.signedobj import SignedObjectError, b64u, canonical, unb64u
 
 
 @pytest.fixture
@@ -325,7 +325,7 @@ def test_unreadable_store_fails_closed(tmp_path, signer) -> None:
 def test_lost_store_boot_fence(tmp_path, signer) -> None:
     clock = Clock(NOW + 5)
     ctx = make_ctx(tmp_path / "state", signer, clock=clock, boot=NOW)
-    assert ctx.nonces.fenced
+    assert ctx.nonces.fenced(NOW + 5)
     assert start_rule(ctx, signer, iat=NOW - 10, exp=NOW + 300) == "boot-fence"
     assert start_rule(ctx, signer, iat=NOW + 59, exp=NOW + 300) == "boot-fence"
     clock.now = NOW + 61
@@ -334,8 +334,8 @@ def test_lost_store_boot_fence(tmp_path, signer) -> None:
     assert start_rule(ctx, signer, iat=NOW + 100, exp=NOW + 700) == "ok"
     assert start_rule(ctx, signer, iat=NOW + 120, exp=NOW + 700) == "ok"
     clock.now = NOW + 661
-    ctx2 = make_ctx(tmp_path / "state", signer, clock=clock, boot=NOW + 600)  # a file exists now: no fence
-    assert not ctx2.nonces.fenced
+    ctx2 = make_ctx(tmp_path / "state", signer, clock=clock, boot=NOW + 600)  # the file's fence is over
+    assert not ctx2.nonces.fenced(NOW + 661) and ctx2.nonces.fence_until == NOW + 660
     assert start_rule(ctx2, signer, iat=NOW + 200, exp=NOW + 700) == "ok"
 
 
@@ -344,7 +344,7 @@ def test_full_store_refuses(tmp_path, signer) -> None:
     _state_file(state)
     entries = {b64u(i.to_bytes(16, "big")): [NOW + 300, "answered"] for i in range(NONCES_MAX)}
     entries[b64u(b"\xff" * 16)] = [NOW - 61, "answered"]  # past exp + 60: not counted
-    HostFile(state).save("acp_nonces", json.dumps(entries))
+    HostFile(state).save("acp_nonces", json.dumps({"v": 1, "fence_until": 0, "nonces": entries}))
     ctx = make_ctx(state, signer)
     assert start_rule(ctx, signer) == "nonce-full"
     assert len(unb64u(next(iter(entries)))) == 16
@@ -363,6 +363,94 @@ def test_spend_store_level(tmp_path) -> None:
     with pytest.raises(Exception, match="nonce-spent"):
         store.spend("n1", iat=NOW, exp=NOW + 10, now=NOW)
     store.spend("n1", iat=NOW + 100, exp=NOW + 110, now=NOW + 71)  # forgotten after exp + 60
+
+
+def _rule(store: NonceStore, nonce: str, *, iat: int, exp: int, now: int) -> str:
+    try:
+        store.spend(nonce, iat=iat, exp=exp, now=now)
+    except SignedObjectError as exc:
+        return exc.rule
+    return "ok"
+
+
+def test_fence_survives_a_restart_inside_its_window(tmp_path) -> None:
+    """Review finding 1: the first spend wrote the file, and a host restarted at T+70 was no longer
+    fenced, so a word signed at T-100 (valid until T+500) passed."""
+    state, t = tmp_path / "state", NOW
+    a = NonceStore(state, boot=t)                                            # store lost: A fences itself
+    assert _rule(a, "old-0", iat=t - 100, exp=t + 500, now=t) == "boot-fence"
+    assert _rule(a, "fresh-1", iat=t + 61, exp=t + 300, now=t + 61) == "ok"  # signed after boot + 60
+    b = NonceStore(state, boot=t + 70)                                       # restarted: the file exists
+    assert _rule(b, "old-0", iat=t - 100, exp=t + 500, now=t + 70) == "boot-fence"
+    assert b.fence_until == t + 660 and b.fenced(t + 70)
+    assert _rule(b, "fresh-1", iat=t + 61, exp=t + 300, now=t + 70) == "nonce-unfinished"  # A kept it
+    assert _rule(b, "edge-2", iat=t + 59, exp=t + 900, now=t + 659) == "boot-fence"
+    c = NonceStore(state, boot=t + 660)                                      # the window is over
+    assert not c.fenced(t + 660)
+    assert _rule(c, "edge-2", iat=t + 59, exp=t + 900, now=t + 660) == "ok"
+    assert json.loads((state / "acp_nonces").read_text())["fence_until"] == t + 660  # never moved
+    # the fence's end is on disk before the first word: a crash before any spend keeps it too
+    NonceStore(tmp_path / "other", boot=t)
+    assert json.loads((tmp_path / "other" / "acp_nonces").read_text()) == {"v": 1, "fence_until": t + 660,
+                                                                          "nonces": {}}
+
+
+def _store_with(state, text: str) -> NonceStore:
+    path = state / "acp_nonces"
+    path.write_text(text)
+    os.chmod(path, 0o600)
+    return NonceStore(state, boot=NOW)
+
+
+@pytest.mark.parametrize("text", [
+    "",                                    # empty: was read as lost, and the first spend lifted the fence
+    "{}",                                  # a bare object: lifted the fence at once
+    json.dumps({"n": [NOW, "answered"]}),  # the old flat form
+])
+def test_empty_bare_or_flat_store_is_corrupt(tmp_path, signer, text) -> None:
+    state = tmp_path / "state"
+    _state_file(state)
+    path = state / "acp_nonces"
+    path.write_text(text)
+    os.chmod(path, 0o600)
+    ctx = make_ctx(state, signer, boot=NOW)
+    assert ctx.nonces.broken
+    assert start_rule(ctx, signer) == "nonce-store"
+    assert path.read_text() == text                          # left for a person to remove
+
+
+def test_store_is_exactly_the_v1_form(tmp_path) -> None:
+    state = tmp_path / "state"
+    _state_file(state)
+    assert not _store_with(state, json.dumps({"v": 1, "fence_until": 0, "nonces": {}})).broken
+    for data in ({"v": 1, "nonces": {}}, {"v": 1, "fence_until": 0}, {"fence_until": 0, "nonces": {}},
+                 {"v": 2, "fence_until": 0, "nonces": {}}, {"v": True, "fence_until": 0, "nonces": {}},
+                 {"v": 1, "fence_until": 1.5, "nonces": {}}, {"v": 1, "fence_until": "0", "nonces": {}},
+                 {"v": 1, "fence_until": 0, "nonces": []}, {"v": 1, "fence_until": 0, "nonces": {}, "x": 1},
+                 {"v": 1, "fence_until": 0, "nonces": {"n": [NOW, "maybe"]}}, [1]):
+        assert _store_with(state, json.dumps(data)).broken, data
+
+
+def test_store_file_v1_round_trips(tmp_path) -> None:
+    state = tmp_path / "state"
+    _state_file(state)
+    a = _store_with(state, json.dumps(
+        {"v": 1, "fence_until": NOW + 30, "nonces": {"n-old": [NOW + 100, "answered"]}}))
+    assert not a.broken and a.fence_until == NOW + 30 and a.fenced(NOW)
+    a.spend("n-open", iat=NOW + 60, exp=NOW + 300, now=NOW + 30)
+    a.spend("n-done", iat=NOW + 60, exp=NOW + 300, now=NOW + 30, wait=False)
+    assert json.loads((state / "acp_nonces").read_text()) == {
+        "v": 1, "fence_until": NOW + 30, "nonces": {"n-old": [NOW + 100, "answered"],
+                                                    "n-done": [NOW + 300, "answered"], "n-open": [NOW + 300, "open"]}}
+    b = NonceStore(state, boot=NOW + 31)
+    assert not b.broken and b.fence_until == NOW + 30 and b.unfinished(NOW + 31) == ["n-open"]
+    assert _rule(b, "n-done", iat=NOW + 60, exp=NOW + 300, now=NOW + 31) == "nonce-spent"
+    # the tests' helper: a fresh store with no fence, never over one that exists
+    NonceStore.create_empty(tmp_path / "fresh")
+    assert json.loads((tmp_path / "fresh" / "acp_nonces").read_text()) == {"v": 1, "fence_until": 0, "nonces": {}}
+    assert NonceStore(tmp_path / "fresh", boot=NOW).fence_until == 0
+    with pytest.raises(FileExistsError):
+        NonceStore.create_empty(state)
 
 
 # --- logs --------------------------------------------------------------------------------------
