@@ -76,6 +76,8 @@ export interface WireAskCard {
   /** Asked outside the asking agent's attested home (the lobby, a guest channel): no console
    * answer reaches it there, so it is answered in the chat. Absent otherwise. */
   outside_home?: boolean
+  /** The ask's class is not known yet: its full card is not read (#1767). Absent otherwise. */
+  class_pending?: boolean
   /** A classed ask (card v3, RT-6.56 step 1): its typed action and the asking agent's NATS name. */
   class?: "approach" | "effect" | "host"
   action?: string
@@ -264,6 +266,14 @@ function sometimesOf(row: WireAsk): Pick<Ask, "unsignedReaction" | "foreign"> {
   }
 }
 
+/** What a card says of the ask's class: the typed action of a classed ask, or that it is not known yet (#1767). */
+function classOf(card: NonNullable<WireAsk["card"]>): Pick<Ask, "typed" | "classPending"> {
+  if (card.class_pending === true) return { classPending: true }
+  return card.class === undefined ? {} : { typed: {
+    class: card.class, action: card.action ?? "", object: card.object ?? "",
+    scope: card.scope ?? "", agent: card.agent ?? "" } }
+}
+
 function askOf(row: WireAsk): Ask {
   return {
     id: row.id,
@@ -295,9 +305,7 @@ function askOf(row: WireAsk): Ask {
       ...(row.card.full === undefined ? {} : { full: row.card.full }),
       ...(row.card.console_answer === undefined ? {} : { consoleAnswer: row.card.console_answer }),
       ...(row.card.outside_home === true ? { outsideHome: true } : {}),
-      ...(row.card.class === undefined ? {} : { typed: {
-        class: row.card.class, action: row.card.action ?? "", object: row.card.object ?? "",
-        scope: row.card.scope ?? "", agent: row.card.agent ?? "" } }),
+      ...classOf(row.card),
     }),
   }
 }

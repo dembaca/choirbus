@@ -158,11 +158,9 @@ class Fleet:
     _attests: dict[str, tuple[int, float, Attestation]] = field(default_factory=dict)
     # notice key -> (the owner's anchor key of its subject, the open record) (RT-6.34)
     _notices: dict[str, tuple[str, notices.NoticeRecord]] = field(default_factory=dict)
-    _notice_cseq: int = 0
     count: Callable[[], None] | None = None   # the process-wide counter (#158, telemetry)
     # (home, agent, ask seq) -> the full card read from ASKCARDS (#667), None without a book
     card_lookup: Callable[[str, str, int], natsbus.OpenAsk | None] | None = None
-    _presence_cseq: int = 0
     _server_now: float = 0.0
     # the clocks beside each server stamp: (server time, monotonic time)
     # — the floor's elapsed time is monotonic, so a jump of the host's
@@ -196,7 +194,7 @@ class Fleet:
         return max(self._server_now, at + (time.monotonic() - mono))
 
     def on_delivery(self, subject: str, data: bytes, reply: str | None,
-                    stream: str, consumer: str) -> bool:
+                    stream: str, consumer: str, anew: bool = False) -> bool:
         """One delivery of the presence consumer: ``True`` when something in
         the fleet changed. Anything without this consumer's JetStream
         metadata is dropped, as NatsBus drops it."""
@@ -205,7 +203,7 @@ class Fleet:
             return False
         self.last_delivery_at = time.monotonic()
         self._see(ack.time)
-        if ack.consumer_seq <= self._presence_cseq:
+        if anew:   # the caller's Dedupe says so; a step back in the sequence alone does not (#1767)
             # The consumer was made anew (here: the console reconnected):
             # remembered claims may not be in the replay. Forget them; the asks
             # too: the new consumer may no longer cover a channel the person
@@ -216,7 +214,6 @@ class Fleet:
             self._asks.clear()
             self._hints.clear()
             self.synced = False
-        self._presence_cseq = ack.consumer_seq
         if ack.pending == 0:
             self.synced = True
             self.last_sync_at = time.monotonic()
@@ -745,7 +742,7 @@ class Fleet:
         return out
 
     def on_notice(self, subject: str, data: bytes, headers: dict[str, str] | None,
-                  reply: str | None, consumer: str) -> bool:
+                  reply: str | None, consumer: str, anew: bool = False) -> bool:
         """One delivery of the login's notices consumer (RT-6.34): ``True`` when the open
         notices changed. ``$KV.BUS_NOTICES.<anchor key>.<key>``, read strictly
         (``notices.decode_record``); an open record is kept until its exp, a confirmed one,
@@ -757,10 +754,9 @@ class Fleet:
             return False
         self.last_delivery_at = time.monotonic()
         self._see(ack.time)
-        if ack.consumer_seq <= self._notice_cseq:
+        if anew:
             # the consumer made anew (a reconnect): it delivers every record again
             self._notices.clear()
-        self._notice_cseq = ack.consumer_seq
         t = subject.split(".")
         op = (headers or {}).get("KV-Operation", "")
         try:
@@ -984,11 +980,7 @@ class Fleet:
                 else _card(foreign.shown(whole), chosen=ask.chosen))
         card["sha256"] = answers.card_sha256(ask, whole)
         card["cut"] = ask.cut
-        if whole is not None and whole.cls:
-            # a classed ask (card v3, ADR-021): what a signed approval binds (RT-6.56 step 1), the
-            # asking session's NATS name included; no keys otherwise
-            card.update({"class": whole.cls, "action": whole.action, "object": whole.object,
-                         "scope": whole.scope, "agent": agent})
+        card.update(self._class_keys(agent, ask, whole))
         if whole is not None:
             card["full"] = True    # no key otherwise: the record's own wording, as before
             # the title too: the v2 hash covers the whole one, so the row shows the whole one
@@ -1016,6 +1008,25 @@ class Fleet:
         if got is None or (got.mm, got.kind, got.asked) != (ask.mm, ask.kind, ask.asked):
             return None
         return got
+
+    def _class_keys(self, agent: str, ask: natsbus.OpenAsk,
+                    whole: natsbus.OpenAsk | None) -> dict[str, Any]:
+        """What a card says of the ask's class: of a classed ask (card v3, ADR-021) what a signed
+        approval binds (RT-6.56 step 1), the asking session's NATS name included; `class_pending`
+        while the class is not known (the page holds its yes back, #1767); else no key."""
+        if whole is not None and whole.cls:
+            return {"class": whole.cls, "action": whole.action, "object": whole.object,
+                    "scope": whole.scope, "agent": agent}
+        return {"class_pending": True} if self.class_pending(agent, ask, whole) else {}
+
+    def class_pending(self, agent: str, ask: natsbus.OpenAsk,
+                      whole: natsbus.OpenAsk | None) -> bool:
+        """Whether `ask` may have a class the console does not know yet (#1767): no full card of it
+        (`whole`) is read, and its agent's release classes its asks. The record carries no class,
+        so only the card tells; a question is never of class `effect` or `host`. No time limit: an
+        ask whose card never comes keeps its yes back until it ends."""
+        return (whole is None and ask.kind != "question"
+                and answers.release_classes(self.release_of(agent)))
 
     def answers_in(self, agent: str, home: str) -> bool:
         """Whether a console answer can reach `agent`'s ask filed in `home`: only in the home its
