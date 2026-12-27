@@ -269,10 +269,8 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
 
     monkeypatch.setattr(_lease, "_over_bridge", over_bridge)
     monkeypatch.setattr(_lease, "_to_bridge", to_bridge)
-    # What the attestation code remembers per process (RT-6.24).
-    from choirbus import askroute, attest, debug, lease, life, mandate, owners, receipt, usage
+    from choirbus import askroute, debug, lease, life, mandate, owners, receipt, usage
 
-    attest._started.clear()
     debug.reset()  # the debug record read and the events seen (RT-6.31)
     usage.reset()  # the last usage report of the session (ADR-008)
     life.reset()  # the agent's last sign (ADR-007 amendment step 1)

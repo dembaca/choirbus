@@ -186,8 +186,6 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
     # The session's heartbeat: renews its status lease and the crown (RT-6.6),
     # reminds of open asks and, with the crown, looks for a stall (RT-6.19).
     task = asyncio.create_task(lease.heartbeat(_bus_client, stall.watch))
-    # A bot handed in by the host: check and log its attestation (RT-6.24).
-    attested = asyncio.create_task(_attest_start())
     # The bridge's signed release record, when CB_RECORDS_URL is set (RT-6.30).
     checking = asyncio.create_task(release.check_loop())
     # The Keycloak login, when CB_LOGIN_* is set; the session never waits
@@ -211,7 +209,6 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
         await _final_stats_on_nats()
         await compose.stop_nats(_client)
         task.cancel()
-        attested.cancel()
         checking.cancel()
         if logging_in is not None:
             logging_in.cancel()
@@ -568,14 +565,6 @@ def _last_post_sec(me: str, home: str) -> int | None:
     except ValueError:
         return None
     return at // 1000 if at > 0 else None
-
-
-async def _attest_start() -> None:
-    """RT-6.24 steps 1–2 for a bot this server was handed (a token in its
-    environment); session_start does it for one it registers. Never raises."""
-    client = await _bus_client()
-    if client is not None and client.token:
-        await attest.start(client)
 
 
 _hook_api: hookapi.HookAPI | None = None
@@ -2926,16 +2915,14 @@ async def _announce(client: ChatPort, project: str, task: str, model: str, capab
         f"{_code(_one_line(project))} · {_code(_one_line(branch))} · {_one_line(model) or '–'} · {role}",
         f"for {who} · trusts {', '.join(trusted) or '–'} · can: {_one_line(capabilities) or '–'}",
     ]
-    # The same as a card in the post's props, for the server's roster (RT-6.14),
-    # with the registrar's attestation for whoever reads the card (RT-6.24).
-    signed = os.environ.get(attest.ENV, "")
-    own = attest.check_own(signed, bot_id=me.id, username=me.username)
+    # The same as a card in the post's props, for the server's roster (RT-6.14); no session has
+    # an attestation of its own to put on it (RT-6.24 step 3).
     card = a2a.card(
         name=me.username, task=_one_line(task), version=VERSION,
         capabilities=_one_line(capabilities), project=_one_line(project),
         branch=_one_line(branch), model=_one_line(model), role=role,
         kind="autonomous" if autonomous else "session", responsible=responsible,
-        trusted=trusted, push=PUSH, relay=RELAY, attestation=signed if own.publish else "",
+        trusted=trusted, push=PUSH, relay=RELAY,
     )
     _done_typing()
     stats.set_user(me.id)
