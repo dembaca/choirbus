@@ -470,8 +470,10 @@ func (m *Adapter) tokens(ctx context.Context, a core.Agent) ([]AccessToken, erro
 
 func (m *Adapter) revoke(ctx context.Context, a core.Agent, all bool, description string) error {
 	tokens, err := m.tokens(ctx, a)
-	if isNotFound(err) {
-		return nil // the bot is gone, and its tokens with it
+	if isNotFound(err) && m.userGone(ctx, a.ID) {
+		// a 404 on the list may also be an id that is wrong: done only once the
+		// account itself answers 404, gone and its tokens with it
+		return nil
 	}
 	if err != nil {
 		return err
@@ -538,6 +540,11 @@ type httpError struct {
 }
 
 func (e *httpError) Error() string { return fmt.Sprintf("mm api %d: %s", e.status, e.body) }
+
+// userGone says whether Mattermost answers 404 for the account.
+func (m *Adapter) userGone(ctx context.Context, id string) bool {
+	return isNotFound(m.do(ctx, http.MethodGet, "/api/v4/users/"+url.PathEscape(id), nil, m.Cfg.Token, nil))
+}
 
 func isNotFound(err error) bool {
 	var he *httpError

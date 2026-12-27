@@ -295,14 +295,14 @@ type fakeProver struct {
 	anchors map[string]string
 	calls   int
 	cached  []bool
-	err     error            // answered once
-	always  map[string]error // answered for this account, every time
-	onCall  func()           // run at each call
+	err     error                // answered once
+	always  map[string]error     // answered for this account, every time
+	onCall  func(account string) // run at each call
 }
 
 func (p *fakeProver) AnchorOf(_ context.Context, account string, cached bool) (string, error) {
 	if p.onCall != nil {
-		p.onCall()
+		p.onCall(account)
 	}
 	if err := p.err; err != nil {
 		p.err = nil
@@ -700,7 +700,7 @@ func TestRT667AHomeMemberMayWrite(t *testing.T) {
 	r.members.err = nil
 	for range 4 { // asked again after the pause, the agent kept fresh
 		r.fresh(agent)
-		r.run(UnreadPause / 3)
+		r.run(RestFor / 3)
 	}
 	if r.carried()["again"] != 1 {
 		t.Fatalf("not carried once the membership reads: %v", r.carried())
@@ -1316,7 +1316,7 @@ func TestRT667ATransientMembershipErrorRetries(t *testing.T) {
 		t.Fatalf("on a 503: published %d, notices %v", r.pub.n(), r.bot.texts())
 	}
 	r.members.err = nil
-	r.run(UnreadPause + 2*FreshEvery)
+	r.run(RestFor + 2*FreshEvery)
 	if r.pub.n() != 1 || len(r.bot.texts()) != 0 {
 		t.Fatalf("after the 503: published %d, notices %v", r.pub.n(), r.bot.texts())
 	}
@@ -1449,7 +1449,7 @@ func TestRT667AFailedMarkWriteKeepsTheMark(t *testing.T) {
 	}
 	r.kv.failPrefix = ""
 	r.run(2 * FreshEvery)
-	if v, _ := strconv.ParseInt(string(r.kv.m[watermarkKey(agent)]), 10, 64); v != once.CreateAt {
+	if v, _ := r.markAt(); v != once.CreateAt {
 		t.Fatalf("the mark was not written again: %q", r.kv.m[watermarkKey(agent)])
 	}
 }
@@ -1532,7 +1532,7 @@ func TestRT667A429FromTheProofPauses(t *testing.T) {
 	r.prover.err = &mm.StatusError{Status: http.StatusTooManyRequests, RetryAfter: 40 * time.Second, Err: errors.New("429")}
 	r.bot.write(dmA, alice, "x", r.c.Now())
 	r.bot.requests = nil
-	r.run(time.Minute)
+	r.run(RestFor + 2*FreshEvery) // the pause, then the DM's rest
 	if len(r.bot.requests) < 3 || r.bot.requests[2].Sub(r.bot.requests[1]) < 40*time.Second {
 		t.Fatalf("requests %v", r.bot.requests)
 	}
@@ -1618,7 +1618,7 @@ func TestRT667AnAdmin401KeepsTheBot(t *testing.T) {
 	r.started(t)
 	r.prover.err = &mm.StatusError{Status: http.StatusUnauthorized, Err: errors.New("401")}
 	r.bot.write(dmA, alice, "x", r.c.Now())
-	r.run(3 * FreshEvery)
+	r.run(RestFor + 3*FreshEvery)
 	if len(r.bots.forgot) != 0 || r.pub.n() != 1 {
 		t.Fatalf("forgot %v, published %d", r.bots.forgot, r.pub.n())
 	}
@@ -1635,7 +1635,7 @@ func TestRT667AFailingPostIsGivenUpAfterMaxAge(t *testing.T) {
 	r.c.add(MaxAge + time.Minute)
 	r.fresh(agent)
 	r.run(2 * FreshEvery)
-	if wm, _ := strconv.ParseInt(string(r.kv.m[watermarkKey(agent)]), 10, 64); wm < p.CreateAt {
+	if wm, _ := r.markAt(); wm < p.CreateAt {
 		t.Fatalf("the mark %d stays before the stuck post %d", wm, p.CreateAt)
 	}
 	if r.logs.count("given up") != 1 {
@@ -1681,7 +1681,7 @@ func TestRT667AnUnknownHomeChannelRetries(t *testing.T) {
 		t.Fatalf("published %d, notices %v", r.pub.n(), r.bot.texts())
 	}
 	r.homes.err = nil
-	r.run(UnreadPause + 2*FreshEvery)
+	r.run(RestFor + 2*FreshEvery)
 	if r.pub.n() != 1 || len(r.bot.texts()) != 0 {
 		t.Fatalf("published %d, notices %v", r.pub.n(), r.bot.texts())
 	}
@@ -1786,7 +1786,7 @@ func TestRT667AGoneHomeChannelIsOther(t *testing.T) {
 		if r.pub.n() != 0 || len(r.bot.texts()) != 1 || r.bot.texts()[0] != TextOther {
 			t.Fatalf("%v: published %d, notices %v", err, r.pub.n(), r.bot.texts())
 		}
-		if wm, _ := strconv.ParseInt(string(r.kv.m[watermarkKey(agent)]), 10, 64); wm < p.CreateAt {
+		if wm, _ := r.markAt(); wm < p.CreateAt {
 			t.Fatalf("%v: the mark %d stays before the post %d", err, wm, p.CreateAt)
 		}
 	}
@@ -1861,7 +1861,7 @@ func TestRT667AFailedNoticeIsTriedAgain(t *testing.T) {
 	r.started(t)
 	r.bot.createErr = &mm.StatusError{Status: http.StatusTooManyRequests, RetryAfter: time.Second, Err: errors.New("429")}
 	r.bot.write(dmE, eve, "hello", r.c.Now())
-	r.run(3 * FreshEvery)
+	r.run(RestFor + 3*FreshEvery)
 	if texts := r.bot.texts(); len(texts) != 1 || texts[0] != TextOther {
 		t.Fatalf("notices %v", texts)
 	}
@@ -1915,7 +1915,7 @@ func TestRT667ANoticeThatNamesAReasonGoesOnlyToWhoMayWrite(t *testing.T) {
 	if texts := r.bot.texts(); len(texts) != 0 {
 		t.Fatalf("notices %v", texts)
 	}
-	if wm, _ := strconv.ParseInt(string(r.kv.m[watermarkKey(agent)]), 10, 64); wm < p.CreateAt {
+	if wm, _ := r.markAt(); wm < p.CreateAt {
 		t.Fatalf("the mark %d stays before the post %d", wm, p.CreateAt)
 	}
 }
@@ -1934,7 +1934,7 @@ func TestRT667AGiveUpNeverWaitsOnTheNotice(t *testing.T) {
 	r.c.add(MaxAge + time.Minute)
 	r.fresh(agent)
 	r.run(3 * FreshEvery)
-	if wm, _ := strconv.ParseInt(string(r.kv.m[watermarkKey(agent)]), 10, 64); wm < p.CreateAt {
+	if wm, _ := r.markAt(); wm < p.CreateAt {
 		t.Fatalf("the mark %d stays before the post %d", wm, p.CreateAt)
 	}
 }
@@ -1950,7 +1950,7 @@ func TestRT667ANoticeIsTriedAFewTimes(t *testing.T) {
 	if r.bot.createTries != NoticeTries {
 		t.Fatalf("tried %d times", r.bot.createTries)
 	}
-	if wm, _ := strconv.ParseInt(string(r.kv.m[watermarkKey(agent)]), 10, 64); wm < p.CreateAt {
+	if wm, _ := r.markAt(); wm < p.CreateAt {
 		t.Fatalf("the mark %d stays before the post %d", wm, p.CreateAt)
 	}
 }
@@ -2005,7 +2005,7 @@ func TestRT667OnlyAMissingHomeIsNoMembership(t *testing.T) {
 			}
 			r.homes.err = nil
 			r.h.members = nil
-			r.run(UnreadPause + 3*FreshEvery)
+			r.run(RestFor + 3*FreshEvery)
 			if r.carried()["from a member"] != 1 || len(r.bot.texts()) != 0 {
 				t.Fatalf("carried %v, notices %v", r.carried(), r.bot.texts())
 			}
@@ -2080,51 +2080,6 @@ func TestRT667FreshTimesArePruned(t *testing.T) {
 	}
 }
 
-// RT-6.67 step 5: a membership that cannot be read for 30 minutes gets the neutral
-// notice `other` and a log line, so the post holds the watermark no longer.
-func TestRT667AnUnreadMembershipEndsInOtherAfterHalfAnHour(t *testing.T) {
-	r := newRig(t)
-	r.started(t)
-	r.members.err = &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}
-	p := r.bot.write(dmC, carol, "from a member", r.c.Now())
-	for r.c.Now().Before(t0.Add(UnreadFor - time.Minute)) {
-		r.fresh(agent)
-		r.run(time.Minute)
-	}
-	if len(r.bot.texts()) != 0 {
-		t.Fatalf("a notice before the half hour: %v", r.bot.texts())
-	}
-	for range 3 {
-		r.fresh(agent)
-		r.run(time.Minute)
-	}
-	if texts := r.bot.texts(); len(texts) != 1 || texts[0] != TextOther || r.pub.n() != 0 {
-		t.Fatalf("notices %v, published %d", texts, r.pub.n())
-	}
-	if wm, _ := strconv.ParseInt(string(r.kv.m[watermarkKey(agent)]), 10, 64); wm < p.CreateAt {
-		t.Fatalf("the mark %d stays before the post %d", wm, p.CreateAt)
-	}
-	if r.logs.count("the membership could not be read for too long") != 1 {
-		t.Fatal("no log line")
-	}
-}
-
-// RT-6.67 step 5: a failed membership read stands a minute for its home and
-// account: a waiting DM does not ask again at every round.
-func TestRT667AFailedMembershipIsAskedOnceAMinute(t *testing.T) {
-	r := newRig(t)
-	r.started(t)
-	r.members.err = &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}
-	r.bot.write(dmC, carol, "from a member", r.c.Now())
-	for range 10 {
-		r.fresh(agent)
-		r.run(time.Minute)
-	}
-	if r.members.calls > 11 {
-		t.Fatalf("asked %d times in 10 minutes", r.members.calls)
-	}
-}
-
 // RT-6.67 steps 2 and 5: a membership that cannot be read never makes the owner's
 // DMs go out twice: the seen keys live an hour, the waiting post at most half of it.
 func TestRT667AnUnreadMembershipNeverRepeatsTheOwnersDMs(t *testing.T) {
@@ -2183,7 +2138,7 @@ func TestRT667TheGiveUpTellsAgedAndPausesOnA429(t *testing.T) {
 	r.fresh(agent)
 	r.prover.always = map[string]error{alice: &mm.StatusError{Status: http.StatusTooManyRequests, RetryAfter: 3 * time.Minute, Err: errors.New("429")}}
 	var last time.Time // the proof's last 429
-	r.prover.onCall = func() { last = r.c.Now() }
+	r.prover.onCall = func(string) { last = r.c.Now() }
 	for r.logs.count("given up") == 0 {
 		r.fresh(agent)
 		r.h.Step(context.Background())
@@ -2204,5 +2159,198 @@ func TestRT667ALongWaitForTheHomesIsLogged(t *testing.T) {
 	r.run(3 * time.Minute)
 	if n := r.logs.count("the homes are not read yet"); n != 1 {
 		t.Fatalf("logged %d times", n)
+	}
+}
+
+// markAt is the watermark the record holds.
+func (r *rig) markAt() (int64, error) {
+	f := strings.Fields(string(r.kv.m[watermarkKey(agent)]))
+	if len(f) == 0 {
+		return 0, errors.New("no watermark")
+	}
+	return strconv.ParseInt(f[0], 10, 64)
+}
+
+// RT-6.67 steps 1 and 5: a failed post rests its DM a minute, the proof not asked
+// meanwhile; the DM's order is kept, and another DM of the bot goes on.
+func TestRT667AFailedPostRestsItsDMInOrder(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	asked := 0
+	r.prover.onCall = func(a string) {
+		if a == carol {
+			asked++
+		}
+	}
+	r.prover.always = map[string]error{carol: &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}}
+	r.bot.write(dmC, carol, "delete X", r.c.Now())
+	r.bot.write(dmC, carol, "never mind", r.c.Now().Add(time.Second))
+	r.run(time.Second)
+	r.bot.write(dmA, alice, "meanwhile", r.c.Now())
+	r.run(RestFor - 5*time.Second)
+	if asked != 1 {
+		t.Fatalf("the proof asked %d times during the rest", asked)
+	}
+	if got := r.carried(); got["meanwhile"] != 1 || got["delete X"] != 0 || got["never mind"] != 0 {
+		t.Fatalf("carried %v", got)
+	}
+	delete(r.prover.always, carol)
+	r.run(RestFor)
+	var order []string
+	for _, p := range r.pub.got {
+		order = append(order, p.body["text"].(string))
+	}
+	if strings.Join(order, "|") != "meanwhile|delete X|never mind" {
+		t.Fatalf("order %v", order)
+	}
+}
+
+// RT-6.67 steps 1 and 5: five posts waiting in one DM, a proof that keeps failing,
+// a restart every 25 minutes: each owner DM goes once, nothing is lost, and the
+// waiting DM is carried in order once its proof reads.
+func TestRT667WaitingPostsAndRestartsLoseOrRepeatNothing(t *testing.T) {
+	r := newRig(t)
+	r.seen.c, r.seen.ttl = r.c, time.Hour
+	r.started(t)
+	r.prover.always = map[string]error{carol: &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}}
+	for i := range 5 {
+		r.bot.write(dmC, carol, fmt.Sprintf("carol %d", i), r.c.Now().Add(time.Duration(i)*time.Second))
+	}
+	owner := 0
+	for step := range 30 { // 150 minutes
+		r.fresh(agent)
+		r.bot.write(dmA, alice, fmt.Sprintf("owner %d", owner), r.c.Now())
+		owner++
+		r.run(5 * time.Minute)
+		if step%5 == 4 {
+			r.h = r.handler() // a restart every 25 minutes
+		}
+	}
+	delete(r.prover.always, carol)
+	r.fresh(agent)
+	r.run(RestFor + 3*FreshEvery)
+	got := r.carried()
+	for i := range owner {
+		if n := got[fmt.Sprintf("owner %d", i)]; n != 1 {
+			t.Fatalf("owner %d carried %d times", i, n)
+		}
+	}
+	var carols []string
+	for _, p := range r.pub.got {
+		if text := p.body["text"].(string); strings.HasPrefix(text, "carol") {
+			carols = append(carols, text)
+		}
+	}
+	if strings.Join(carols, "|") != "carol 0|carol 1|carol 2|carol 3|carol 4" {
+		t.Fatalf("carol's DMs %v", carols)
+	}
+	if f := strings.Fields(string(r.kv.m[watermarkKey(agent)])); len(f)-1 > MaxAbove {
+		t.Fatalf("%d ids in the record", len(f)-1)
+	}
+}
+
+// RT-6.67 step 1: the record lists at most MaxAbove judged posts: past them the
+// oldest resting post is given up (logged) and the mark moves on.
+func TestRT667TheJudgedListIsBounded(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.h.Keep = 48 * time.Hour
+	r.prover.always = map[string]error{carol: &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}}
+	p := r.bot.write(dmC, carol, "waiting", r.c.Now())
+	r.run(time.Second)
+	for i := range MaxAbove + 1 {
+		r.bot.write(dmA, alice, fmt.Sprintf("owner %d", i), r.c.Now().Add(time.Duration(i)*time.Millisecond))
+	}
+	r.c.add(time.Second)
+	r.run(3 * FreshEvery)
+	if r.logs.count("too many DMs judged above a waiting one") != 1 {
+		t.Fatal("no give-up logged")
+	}
+	wm, _ := r.markAt()
+	if f := strings.Fields(string(r.kv.m[watermarkKey(agent)])); wm < p.CreateAt || len(f)-1 > MaxAbove {
+		t.Fatalf("the mark %d, the post %d, %d ids", wm, p.CreateAt, len(f)-1)
+	}
+}
+
+// RT-6.67 step 3: a 5xx on a post past 24 h is tried again as a 429 is.
+func TestRT667A5xxPastADayIsTriedAgain(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.pub.fail = errors.New("nats: timeout")
+	r.bot.write(dmA, alice, "stuck", r.c.Now())
+	r.run(2 * FreshEvery)
+	r.c.add(MaxAge + time.Minute)
+	r.fresh(agent)
+	r.h = r.handler()
+	r.prover.err = &mm.StatusError{Status: http.StatusBadGateway, Err: errors.New("502")}
+	for range 4 {
+		r.fresh(agent)
+		r.run(time.Minute)
+	}
+	if texts := r.bot.texts(); len(texts) != 1 || texts[0] != TextAged {
+		t.Fatalf("notices %v", texts)
+	}
+}
+
+// RT-6.67 step 1: a failed access to the bot is logged once per agent.
+func TestRT667AFailedAccessIsLoggedOnce(t *testing.T) {
+	r := newRig(t)
+	r.bots.err = errors.New("admin: 500")
+	r.run(5 * RefreshEvery)
+	if n := r.logs.count("the agent's bot could not be read"); n != 1 {
+		t.Fatalf("logged %d times", n)
+	}
+}
+
+// RT-6.67 step 1: a post held by a failing membership read or a proof refused
+// with a 401, restarts at 20 and 45 minutes, the seen keys gone after the hour:
+// the owner's first DM goes out exactly once.
+func TestRT667AHeldMarkOverTheHourRepeatsNoDM(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(r *rig)
+	}{
+		{"membership", func(r *rig) {
+			r.members.err = &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}
+		}},
+		{"proof 401", func(r *rig) {
+			r.prover.always = map[string]error{carol: &mm.StatusError{Status: http.StatusUnauthorized, Err: errors.New("401")}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.seen.c, r.seen.ttl = r.c, time.Hour
+			r.started(t)
+			tc.set(r)
+			r.bot.write(dmC, carol, "held", r.c.Now())
+			r.run(time.Minute)
+			r.bot.write(dmA, alice, "first", r.c.Now())
+			for _, restartAt := range []time.Duration{20 * time.Minute, 45 * time.Minute, 70 * time.Minute} {
+				for r.c.Now().Before(t0.Add(restartAt)) {
+					r.fresh(agent)
+					r.run(time.Minute)
+				}
+				r.h = r.handler()
+			}
+			r.fresh(agent)
+			r.run(3 * FreshEvery)
+			if n := r.carried()["first"]; n != 1 {
+				t.Fatalf("the owner's first DM carried %d times", n)
+			}
+		})
+	}
+}
+
+// RT-6.67 step 12: a memory past its bound drops its oldest entry, never all.
+func TestRT667AFullMemoryDropsOnlyItsOldest(t *testing.T) {
+	var b bounded[int]
+	for i := range MemoryDone + 1 {
+		b.set(fmt.Sprint(i), i)
+	}
+	if _, ok := b.get("0"); ok {
+		t.Fatal("the oldest is kept")
+	}
+	if v, ok := b.get("1"); !ok || v != 1 {
+		t.Fatal("more than the oldest went")
 	}
 }

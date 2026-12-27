@@ -134,6 +134,7 @@ type ownerCheck struct {
 	at     time.Time // the last check that answered
 	active bool
 	failed time.Time // the last check that failed, if after at
+	err    error     // its error
 }
 
 // confirmedAt is when owner was last found an active person (zero: never).
@@ -158,19 +159,26 @@ func (b *Bots) ownerActive(ctx context.Context, owner string, n *int) (bool, err
 		return c.active, nil
 	}
 	if ok && c.failed.After(c.at) && now.Sub(c.failed) < ReaderRecheck {
-		return false, errUnchecked // a failing check is not asked again at once
+		return false, fmt.Errorf("%w: %w", errUnchecked, c.err) // a failing check is not asked again at once
 	}
 	b.tick(ctx, n, 1)
 	human, err := b.Admin.HumanByID(ctx, owner)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.ownerChecks == nil || len(b.ownerChecks) > 4096 {
-		// past 4,096 owners the list starts over: a reader whose owner's check
-		// fails right then ends at once, not 10 minutes after its last confirmation
+	if b.ownerChecks == nil {
 		b.ownerChecks = map[string]ownerCheck{}
 	}
+	if len(b.ownerChecks) > 4096 {
+		// past 4,096 owners only the checks older than OwnerUnconfirmed go: none
+		// of them can keep a reader any more
+		for o, oc := range b.ownerChecks {
+			if now.Sub(oc.at) > OwnerUnconfirmed && now.Sub(oc.failed) > OwnerUnconfirmed {
+				delete(b.ownerChecks, o)
+			}
+		}
+	}
 	if err != nil {
-		c.failed = now
+		c.failed, c.err = now, err
 		b.ownerChecks[owner] = c
 		return false, err
 	}

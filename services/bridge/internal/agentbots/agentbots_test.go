@@ -55,6 +55,7 @@ type fakeMM struct {
 	revokeCode  int             // every revocation's answer, when set
 	onKey       func(string)    // run at each request with its method and path, under mu
 	failTokens  map[string]bool // users whose token list answers 500
+	noTokens    map[string]bool // users whose token list answers 404
 	userReads   map[string]int  // GET users/<id> by id
 }
 
@@ -214,6 +215,8 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 	case (key == "POST users/tokens/revoke" || len(p) == 3 && p[0] == "users" && p[2] == "tokens" && r.Method == "GET") && f.count():
 	case key == "POST users/tokens/revoke" && f.revokeCode != 0:
 		w.WriteHeader(f.revokeCode)
+	case len(p) == 3 && p[0] == "users" && p[2] == "tokens" && r.Method == "GET" && f.noTokens[p[1]]:
+		w.WriteHeader(http.StatusNotFound)
 	case len(p) == 3 && p[0] == "users" && p[2] == "tokens" && r.Method == "GET" && f.failTokens[p[1]]:
 		w.WriteHeader(http.StatusInternalServerError)
 	case key == "POST users/tokens/revoke" && f.failRevokes > 0:

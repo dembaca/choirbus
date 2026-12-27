@@ -3,8 +3,11 @@ package persondm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
@@ -30,21 +33,44 @@ func ofBot(err error) error {
 
 func watermarkKey(agent string) string { return "pdm.w." + agent }
 
-// watermark is the bot's watermark (ms), and whether one was kept.
-func (h *Handler) watermark(ctx context.Context, agent string) (int64, bool, error) {
+// watermark is the bot's watermark (ms), the posts above it judged already (id:
+// time), and whether one was kept. The record is the mark, then `<id>@<ms>` for
+// each such post, by spaces (step 1).
+func (h *Handler) watermark(ctx context.Context, agent string) (int64, map[string]int64, bool, error) {
 	raw, ok, err := h.State.PDM(ctx, watermarkKey(agent))
 	if err != nil || !ok {
-		return 0, false, err
+		return 0, nil, false, err
 	}
-	n, err := strconv.ParseInt(string(raw), 10, 64)
+	fields := strings.Fields(string(raw))
+	if len(fields) == 0 {
+		return 0, nil, false, errors.New("persondm: an empty watermark")
+	}
+	n, err := strconv.ParseInt(fields[0], 10, 64)
 	if err != nil {
-		return 0, false, err
+		return 0, nil, false, err
 	}
-	return n, true, nil
+	above := map[string]int64{}
+	for _, f := range fields[1:] {
+		id, at, _ := strings.Cut(f, "@")
+		if ms, err := strconv.ParseInt(at, 10, 64); err == nil && id != "" {
+			above[id] = ms
+		}
+	}
+	return n, above, true, nil
 }
 
-func (h *Handler) setWatermark(ctx context.Context, agent string, ms int64) error {
-	return h.State.SetPDM(ctx, watermarkKey(agent), []byte(strconv.FormatInt(ms, 10)))
+func (h *Handler) setWatermark(ctx context.Context, agent string, ms int64, above map[string]int64) error {
+	ids := make([]string, 0, len(above))
+	for id := range above {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return above[ids[i]] < above[ids[j]] })
+	var sb strings.Builder
+	sb.WriteString(strconv.FormatInt(ms, 10))
+	for _, id := range ids {
+		fmt.Fprintf(&sb, " %s@%d", id, above[id])
+	}
+	return h.State.SetPDM(ctx, watermarkKey(agent), []byte(sb.String()))
 }
 
 // startKey is the reader's first start (ms, Mattermost's clock), written once.
@@ -104,10 +130,11 @@ func (h *Handler) mark(ctx context.Context, b *botState) (int64, error) {
 		}
 		return b.wm, nil
 	}
-	wm, ok, err := h.watermark(ctx, b.agent)
+	wm, above, ok, err := h.watermark(ctx, b.agent)
 	if err != nil {
 		return 0, err
 	}
+	b.above = above // after a restart they count as judged, whatever their seen keys
 	if !ok {
 		if wm, err = h.startMark(ctx, b); err != nil {
 			return 0, err
@@ -120,7 +147,7 @@ func (h *Handler) mark(ctx context.Context, b *botState) (int64, error) {
 }
 
 func (h *Handler) writeMark(ctx context.Context, b *botState) {
-	if err := h.setWatermark(ctx, b.agent, b.wm); err != nil {
+	if err := h.setWatermark(ctx, b.agent, b.wm, b.above); err != nil {
 		b.wmDirty = true
 		h.warn(b, "persondm: the bot's watermark was not written; kept in memory", err)
 		return
@@ -155,52 +182,149 @@ func (h *Handler) poll(ctx context.Context, b *botState) {
 			limit = max(limit, ch.LastPostAt)
 		}
 	}
+	var holds []hold
 	for _, ch := range channels {
 		if ch.Type != "D" || ch.LastPostAt < since || ctx.Err() != nil {
 			continue
 		}
-		top, failAt := h.pollChannel(ctx, b, ch, since)
+		top, held := h.pollChannel(ctx, b, ch, since)
 		if b.bot == nil {
 			return // the bot's token was refused: the round ends, the mark stays
 		}
 		next = max(next, top)
-		if failAt > 0 {
-			limit = min(limit, failAt-1)
+		if held.at > 0 {
+			holds = append(holds, held)
 		}
 	}
-	if next = min(next, limit); next <= wm {
-		return
+	h.moveMark(ctx, b, h.settleMark(ctx, b, next, limit, holds))
+}
+
+// hold is what keeps a DM's posts above the watermark: a post resting (step 1),
+// or at a DM whose posts were not read, the time below which all was judged.
+type hold struct {
+	at   int64
+	post mm.Post // empty for a DM not read
+}
+
+// settleMark is the new watermark: the newest post judged, below every hold and
+// the channel list's newest; while the posts judged above it are more than
+// MaxAbove, the oldest resting post is given up (logged) and its DM's hold moves
+// past it.
+func (h *Handler) settleMark(ctx context.Context, b *botState, next, limit int64, holds []hold) int64 {
+	for {
+		m := next
+		for _, hd := range holds {
+			m = min(m, hd.at-1)
+		}
+		m = min(m, limit)
+		if countAbove(b.above, m) <= MaxAbove {
+			return m
+		}
+		oldest := -1
+		for i, hd := range holds {
+			if hd.post.ID != "" && (oldest < 0 || hd.at < holds[oldest].at) {
+				oldest = i
+			}
+		}
+		if oldest < 0 {
+			return m
+		}
+		p := holds[oldest].post
+		h.noteDone(ctx, p.ID, "n")
+		delete(b.rest, p.ID)
+		h.Log.Warn("persondm: too many DMs judged above a waiting one; it is given up", "agent", b.agent, "post", p.ID)
+		holds[oldest] = hold{at: p.CreateAt + 1} // its DM's later posts stay above the mark
 	}
-	b.wm = next
-	h.writeMark(ctx, b)
+}
+
+func countAbove(above map[string]int64, mark int64) int {
+	n := 0
+	for _, at := range above {
+		if at > mark {
+			n++
+		}
+	}
+	return n
+}
+
+// moveMark sets the watermark to next when higher, drops what it passed from the
+// judged list and the rests, and writes the record when either changed.
+func (h *Handler) moveMark(ctx context.Context, b *botState, next int64) {
+	changed := false
+	if next > b.wm {
+		b.wm, changed = next, true
+	}
+	for id, at := range b.above {
+		if at <= b.wm {
+			delete(b.above, id)
+			changed = true
+		}
+	}
+	if len(b.rest) > MemoryDone {
+		now := h.now()
+		for id, until := range b.rest {
+			if now.After(until) {
+				delete(b.rest, id) // a rest that ended: judged again at once anyway
+			}
+		}
+	}
+	if changed || b.aboveDirty {
+		b.aboveDirty = false
+		h.writeMark(ctx, b)
+	}
+}
+
+// judged notes a post judged in this round: above the mark it joins the list.
+func (b *botState) judged(p mm.Post) {
+	delete(b.rest, p.ID)
+	if p.CreateAt > b.wm {
+		if b.above == nil {
+			b.above = map[string]int64{}
+		}
+		b.above[p.ID] = p.CreateAt
+		b.aboveDirty = true
+	}
 }
 
 // pollChannel judges one DM's posts since wm. It answers the newest create_at
 // judged, and the create_at the watermark must stay below (0 for none): the read
 // failed, or a post's judging did.
-func (h *Handler) pollChannel(ctx context.Context, b *botState, ch mm.Channel, since int64) (int64, int64) {
+func (h *Handler) pollChannel(ctx context.Context, b *botState, ch mm.Channel, since int64) (int64, hold) {
 	h.take(ctx)
 	posts, err := b.bot.PostsSince(ctx, ch.ID, since-1) // Mattermost's since is strictly after
 	if err != nil {
 		h.failed(b, "persondm: a DM's posts were not read", ofBot(err))
-		return since, since + 1
+		return since, hold{at: since + 1}
 	}
 	top := since
 	for _, p := range posts {
 		if p.CreateAt < since {
 			continue // `since` also returns older posts edited since
 		}
+		if _, ok := b.above[p.ID]; ok {
+			top = max(top, p.CreateAt) // judged before, a restart between
+			continue
+		}
+		if until, ok := b.rest[p.ID]; ok && h.now().Before(until) {
+			return top, hold{at: p.CreateAt, post: p} // the DM rests from this post: no request, order kept
+		}
 		if err := h.judge(ctx, b, ch.ID, p); err != nil {
 			if h.giveUp(ctx, b, ch.ID, p, err) {
+				b.judged(p)
 				top = max(top, p.CreateAt)
 				continue
 			}
-			h.failed(b, "persondm: a DM was not judged; tried again at the next poll", err)
-			return top, p.CreateAt
+			h.failed(b, "persondm: a DM was not judged; it rests, then is tried again", err)
+			if b.rest == nil {
+				b.rest = map[string]time.Time{}
+			}
+			b.rest[p.ID] = h.now().Add(RestFor)
+			return top, hold{at: p.CreateAt, post: p}
 		}
+		b.judged(p)
 		top = max(top, p.CreateAt)
 	}
-	return top, 0
+	return top, hold{}
 }
 
 // giveUp ends the tries for a post whose judging keeps failing once it is older
@@ -232,16 +356,14 @@ func (h *Handler) giveUp(ctx context.Context, b *botState, channel string, p mm.
 // busyAgain says whether a 429 on the post is tried again (BusyTries in all).
 func (h *Handler) busyAgain(post string, err error) bool {
 	var st *mm.StatusError
-	if !asStatus(err, &st) || st.Status != http.StatusTooManyRequests {
-		return false
+	if !asStatus(err, &st) || (st.Status != http.StatusTooManyRequests && st.Status < 500) {
+		return false // a 429 or a 5xx is tried again a few times
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.busyTries == nil || len(h.busyTries) > MemoryDone {
-		h.busyTries = map[string]int{}
-	}
-	h.busyTries[post]++
-	return h.busyTries[post] < BusyTries
+	n, _ := h.busyTries.get(post)
+	h.busyTries.set(post, n+1)
+	return n+1 < BusyTries
 }
 
 // botUnauthorized says whether Mattermost refused the bot's own token (a 401).
