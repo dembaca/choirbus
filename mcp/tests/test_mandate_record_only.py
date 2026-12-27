@@ -3,7 +3,7 @@ where records only hold - plan B pieces 4 and 5 on - only the signed mandate rec
 no pinned post is read (no `pinned_posts` call), without pinned keys there is no mandate,
 and the holder is the NATS name that holds the home's own crown: its posts over NATS are
 marked `mandated`, a post by another name is not. A mandate for another home's crown has
-no holder here without CB_RECORDS_URL (the bridge's crown record: test_planb_gate6_crown.py). Plan B
+no holder here without CB_RECORDS_URL (the bridge's crown record: test_crown_record_holder.py). Plan B
 is the only plan (ADR-032): records only hold in every home, there is no old path left."""
 
 import pytest
@@ -71,7 +71,7 @@ async def test_records_only_a_foreign_nats_holder_is_never_mandated(monkeypatch)
 
 async def test_records_only_another_homes_crown_resolves_no_holder(monkeypatch):
     """RT-6.26 step 10: without CB_RECORDS_URL a mandate for ~hub's crown names no holder
-    (only the bridge's crown record would, gate 6 PR 2c: test_planb_gate6_crown.py), so it
+    (only the bridge's crown record would, gate 6 PR 2c: test_crown_record_holder.py), so it
     mandates nothing - and no channel is read for the home's name."""
     c = _chat(monkeypatch, own=False)
     m, _ = await mandate.current(c, NOW)

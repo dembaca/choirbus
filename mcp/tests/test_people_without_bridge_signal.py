@@ -43,7 +43,7 @@ ASK = "a" * 26
 
 
 def _on(monkeypatch: pytest.MonkeyPatch, on: bool = True) -> None:
-    """No-op: every piece is on (ADR-032). Kept only while test_planb_gate5_replay imports it."""
+    """No-op: every piece is on (ADR-032). Kept only while test_replay_after_outage imports it."""
 
 
 def _make() -> tuple[NatsPort, FakeBus, Any]:
