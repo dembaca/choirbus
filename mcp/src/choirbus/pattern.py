@@ -1,10 +1,12 @@
 """A home's organisation pattern, as its owner signed it (ADR-026 point 3, #807): read and shown, no effect yet.
 
 The owner's console login publishes a `pattern` record (signedobj.py) on the follow's trust carrier
-(`<trust>.<home>.<owner anchor>`, RT-6.54 step 2): `coordinator`, today's crown, or `ad-hoc`, no crown. This
-module judges it as the follow judges its record (follow.py), in that order: the signer is this host's pinned
+(`<trust>.<home>.<owner anchor>`, RT-6.54 step 2): `coordinator`, today's crown, or `ad-hoc`, no crown. A record
+is taken only on its signer's own subject (the subject's anchor is the record's `signer`); one re-sent on another
+person's subject is dropped without a word. This module judges it as the follow judges its record (follow.py), in that order: the signer is this host's pinned
 owner with a live pin, the credential is one of that owner's keys, the assertion verifies, `iat` is not in the
-future (pinning.pattern). Per home the newest `iat` is kept, in memory and for at most `HOMES_MAX` homes; an older
+future (pinning.pattern). Per home the newest `iat` is kept (of two of the same second the held one stays, unless
+it is `ad-hoc` and the new one `coordinator`), in memory and for at most `HOMES_MAX` homes; an older
 record replayed changes nothing. A record this host refuses for a reason of its own (`follow.HOST_SIDE`), on its
 owner's own subject, suspends the home as the follow's `_suspend` does.
 
@@ -59,8 +61,9 @@ _kept: dict[str, pinning.Checked] = {}       # home -> the newest envelope that 
 _suspended: dict[str, tuple[int, str]] = {}  # home -> (iat, why) of a newer record this host could not judge
 _noted: dict[tuple[str, ...], None] = {}     # insertion order = age
 _own: Callable[[], Attestation | None] = lambda: None  # noqa: E731 — until NatsBus binds it
-_opened: float | None = None  # monotonic time this connection opened the trust consumer
-_ready = False  # this connection's wait is over
+_opened: float | None = None  # monotonic time the wait started: the opening after the last interrupted reading
+_reading: int | None = None   # follow.reading() at that opening: a planned renewal leaves it as it was
+_ready = False  # the wait is over
 
 
 def bind(own: Callable[[], Attestation | None]) -> None:
@@ -72,12 +75,12 @@ def bind(own: Callable[[], Attestation | None]) -> None:
 
 def reset() -> None:
     """Forget everything (tests; a server that starts anew reads the carrier again)."""
-    global _own, _opened, _ready
+    global _own, _opened, _reading, _ready
     _kept.clear()
     _suspended.clear()
     _noted.clear()
     _own = lambda: None  # noqa: E731
-    _opened, _ready = None, False
+    _opened, _reading, _ready = None, None, False
 
 
 def _note(key: tuple[str, ...], msg: str, *args: object) -> None:
@@ -107,6 +110,8 @@ def offer(raw: bytes, now: float | None = None, *, sender: str = "") -> bool:
         return False
     if c.kind != "pattern":
         return False
+    if not sender or sender != c.obj["signer"]:
+        return True  # not on its signer's own subject: dropped without a word, as another signer's record
     state = trust.load()
     try:
         rec = _record(c, state, int(time.time() if now is None else now))
@@ -130,10 +135,11 @@ def _keep(c: pinning.Checked, rec: Record) -> None:
 
 
 def _newer(c: pinning.Checked, held: pinning.Checked) -> bool:
-    """By `iat`; of two of the same second, `coordinator` wins, today's behaviour."""
+    """By `iat`; of two of the same second the held one stays, unless it is `ad-hoc` and the new one `coordinator`
+    (today's behaviour wins). So two of one second cannot replace each other at every delivery."""
     if c.obj["iat"] != held.obj["iat"]:
         return bool(c.obj["iat"] > held.obj["iat"])
-    return c.obj["pattern"] == COORDINATOR and c.digest != held.digest
+    return bool(c.obj["pattern"] == COORDINATOR and held.obj["pattern"] != COORDINATOR)
 
 
 def _owners(c: pinning.Checked, state: trust.State) -> bool:
@@ -176,18 +182,24 @@ def _suspend(c: pinning.Checked, exc: SignedObjectError, sender: str) -> None:
 def opened(now: float | None = None) -> None:
     """A connection subscribed to its trust consumer (NatsBus._open, at every login: the first, each one after a
     loss and each planned renewal). ADR-026 point 3: the wait runs "30 seconds from the moment the connection
-    opened the trust consumer", so each new connection starts it anew. After a loss with a replay proved,
-    `follow.lost` has set the carrier back, so the wait lasts until the replay's end or `WAIT_SEC`; after a loss
-    without one, and at a planned renewal, the carrier stays read (`caught_up`) and the wait is over at once."""
-    global _opened, _ready
-    _opened = time.monotonic() if now is None else now
+    opened the trust consumer". It starts anew only where the carrier's reading was interrupted since the last
+    opening (`follow.reading`: a lost connection or a denial); a planned renewal interrupts nothing, so a wait
+    that is over stays over and one under way runs on from its own opening, an empty carrier's too.
+    After a loss with a replay proved before it, `follow.lost` has set the carrier back, so the new wait lasts
+    until the replay's end or `WAIT_SEC`. A loss before any replay was proved (the first one, say) leaves the
+    carrier read (`caught_up`): the record held counts on and the new wait is over at once."""
+    global _opened, _reading, _ready
+    at = follow.reading()
+    if _opened is not None and at == _reading:
+        return  # a planned renewal: the carrier's reading went on
+    _opened, _reading = (time.monotonic() if now is None else now), at
     _ready = False
 
 
 def ready(now: float | None = None) -> bool:
     """Whether this connection's wait is over: a delivery with pending 0 came, the carrier is refused, or
-    `WAIT_SEC` passed since `opened`. True stays true until the next `opened`. Nothing asks it yet (the crown's
-    claim will)."""
+    `WAIT_SEC` passed since `opened`. True stays true until an `opened` after an interrupted reading. Nothing
+    asks it yet (the crown's claim will)."""
     global _ready
     if not _ready:
         seen = follow.carrier_state()
@@ -209,7 +221,9 @@ def _carrier_gap() -> str:
 
 def _home_gap(own: Attestation | None) -> tuple[str, str]:
     """The session's home by its own attestation, and why no record can count there, "" when one can."""
-    if own is None or not own.home:
+    if own is None:
+        return "", "this session has no login record of its own now (the connection is lost, or it backs no home)"
+    if not own.home:
         return "", "this session's own login record names no home now"
     if not own.home_owner:
         return own.home, f"the login service names no owner of ~{own.home}"

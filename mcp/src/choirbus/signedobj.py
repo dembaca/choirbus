@@ -18,7 +18,7 @@ console's twin of the encoding (`console/web/src/trust/`; #817). It holds
   `approvallevel.py`, by which an unsigned approval of an ask counts (`waiver.py`), and
   `foreign-requests`, whose requests the person's agents answer without an ask (ADR-045, #1495),
   judged by `foreignrecord.py`; and `pattern`, a home owner's organisation pattern for that home (ADR-026
-  point 3, #807), its format only: no host reads it yet;
+  point 3, #807), judged and kept by `pattern.py` and shown in `bus_info.pattern`, with no effect yet;
 - the **checks of a signature** (ADR-022 point 5): a passkey's WebAuthn assertion (ES256,
   EdDSA, RS256) against a public key the host pinned, the owner-key's MAC, the time window by
   the host's own clock.

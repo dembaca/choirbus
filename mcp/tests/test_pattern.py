@@ -131,11 +131,36 @@ def test_step4_an_older_record_replayed_changes_nothing() -> None:
     assert offer(newer) is True and set(pattern._kept) == {HOME}
 
 
-def test_step4_of_two_in_the_same_second_coordinator_wins() -> None:
+def test_step4_of_two_in_the_same_second_coordinator_replaces_ad_hoc_once(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, "choirbus.pattern")
     offer(signed(rec()))
-    offer(signed(rec("coordinator")))
-    offer(signed(rec(partners="allowed")))
+    for _ in range(3):  # each delivery again: the pair settles on coordinator, with one line for the change
+        offer(signed(rec("coordinator")))
+        offer(signed(rec(partners="allowed")))
     assert counts() == ("coordinator", "")
+    assert len([r for r in caplog.records if "kept" in r.getMessage()]) == 2
+
+
+def test_step4_of_two_in_the_same_second_the_held_one_stays(caplog: pytest.LogCaptureFixture) -> None:
+    """Held `coordinator`: neither an `ad-hoc` nor another `coordinator` of the same second replaces it."""
+    caplog.set_level(logging.INFO, "choirbus.pattern")
+    offer(signed(rec("coordinator")))
+    held = pattern._kept[HOME].digest
+    for _ in range(3):
+        offer(signed(rec()))
+        offer(signed(rec("coordinator", partners="allowed")))
+    assert pattern._kept[HOME].digest == held and counts() == ("coordinator", "")
+    assert len([r for r in caplog.records if "kept" in r.getMessage()]) == 1
+
+
+def test_step4_the_owner_s_record_on_a_member_s_subject_is_dropped(caplog: pytest.LogCaptureFixture) -> None:
+    """A pattern counts only on its signer's own subject: Alice's validly signed record re-sent on Bob's is dropped
+    without a word, also when nothing is held yet."""
+    caplog.set_level(logging.INFO, "choirbus.pattern")
+    assert offer(signed(rec()), sender=BOB) is True
+    assert offer(signed(rec()), sender="") is True  # a subject that names no anchor
+    assert pattern._kept == {} and pattern._suspended == {} and caplog.records == []
+    assert counts() == ("coordinator", f"no pattern record of this host's owner for ~{HOME}")
 
 
 def test_step4_a_host_of_another_owner_drops_it_silently(monkeypatch: pytest.MonkeyPatch,
@@ -172,7 +197,7 @@ def test_step4_the_homes_kept_are_bounded(monkeypatch: pytest.MonkeyPatch) -> No
     (replace(OWN_ATT, home="other-home"), "no pattern record of this host's owner for ~other-home"),
     (replace(OWN_ATT, home_owner=""), f"the login service names no owner of ~{HOME}"),
     (replace(OWN_ATT, home=None), "this session's own login record names no home now"),
-    (None, "this session's own login record names no home now"),
+    (None, "this session has no login record of its own now (the connection is lost, or it backs no home)"),
     (replace(OWN_ATT, home_owner=BOB), f"its signer is not the owner of ~{HOME} by this session's login record"),
     (replace(OWN_ATT, owner_anchor=BOB), f"its signer is not the owner of ~{HOME} by this session's login record"),
 ], ids=["another-home", "no-home-owner", "no-home-word", "no-attestation", "owner-handed-over", "another-owner"])
@@ -225,44 +250,69 @@ def test_step5a_the_wait_ends_30_seconds_after_the_opening() -> None:
     assert pattern.ready(130.5) is True  # over stays over on this connection
 
 
-def test_step5a_a_drop_with_a_replay_waits_anew_until_the_replay_ends() -> None:
-    """ADR-026 point 3: the 30 s run from the moment *the connection* opened the trust consumer, each new one."""
-    follow.reset()
-    follow.replayed()  # this process saw the login service replay the carrier
+def _a_replay_proved() -> None:
+    """The order operation produces: the first login reads the carrier, a loss, and the next login's consumer made
+    anew delivers its sequence 1 (NatsBus._on_trust_msg calls follow.replayed) through to pending 0."""
     pattern.opened(100.0)
     follow.delivered(0, first=True)
-    assert pattern.ready(101.0) is True
-    follow.lost()  # NatsBus._before_login after a loss: the carrier is set back
-    pattern.opened(200.0)  # the new connection's trust subscribe
-    assert pattern.ready(201.0) is False
+    follow.lost()  # NatsBus._before_login after a loss: no replay proved yet, the carrier stays read
+    pattern.opened(200.0)
+    follow.replayed()
+    follow.delivered(1, first=True)
+    follow.delivered(0)
+    assert pattern.ready(200.0) is True
+
+
+def test_step5a_a_drop_after_a_replay_proved_waits_anew_until_the_replay_ends() -> None:
+    """ADR-026 point 3: the 30 s run from the moment *the connection* opened the trust consumer, anew once a loss
+    interrupted the reading and a replay is sure to come."""
+    follow.reset()
+    _a_replay_proved()
+    follow.lost()  # now the carrier is set back
+    pattern.opened(300.0)  # the new connection's trust subscribe
+    assert pattern.ready(301.0) is False
     follow.delivered(3, first=True)
-    assert pattern.ready(202.0) is False
-    follow.delivered(0)  # the replay's end
-    assert pattern.ready(202.0) is True
+    assert pattern.ready(302.0) is False
+    follow.delivered(0)  # the replay's end on the new connection
+    assert pattern.ready(302.0) is True
 
 
 def test_step5a_the_wait_after_a_drop_expires_30_seconds_after_the_new_opening() -> None:
     follow.reset()
-    follow.replayed()
-    pattern.opened(100.0)
-    assert pattern.ready(130.0) is True  # the first connection's wait expired
+    _a_replay_proved()
     follow.lost()
     pattern.opened(500.0)
     assert pattern.ready(529.9) is False  # not 30 s from the first opening: from this one
     assert pattern.ready(530.0) is True
 
 
-def test_step5a_a_drop_without_a_replay_and_a_planned_renewal_are_ready_at_once() -> None:
+def test_step5a_a_first_drop_before_any_replay_proved_leaves_the_record_counting() -> None:
+    """A drop restarts the wait only once a replay was proved: before that the carrier stays read, the record
+    held counts on, and `ready` and `current` agree; the replay that then comes changes neither."""
     follow.reset()
     pattern.opened(100.0)
+    offer(signed(rec()))
     follow.delivered(0, first=True)
-    assert pattern.ready(100.0) is True
-    follow.lost()  # no replay proved: the carrier stays read
+    assert pattern.ready(100.0) is True and counts() == ("ad-hoc", "")
+    follow.lost()
     pattern.opened(200.0)
-    assert pattern.ready(200.0) is True
-    pattern.opened(300.0)  # a planned renewal: NatsBus._before_login calls no follow.lost
+    assert pattern.ready(200.0) is True and counts() == ("ad-hoc", "")
+    follow.replayed()  # the new connection's consumer delivers sequence 1
+    follow.delivered(1, first=True)
+    assert pattern.ready(200.0) is True and counts() == ("ad-hoc", "")
+
+
+def test_step5a_a_planned_renewal_keeps_the_wait_with_an_empty_carrier() -> None:
+    """Nobody signed anything: no delivery comes. The wait ends 30 s after the first opening, and a planned
+    renewal (NatsBus._before_login calls no follow.lost) neither starts it anew nor ends one that is over."""
+    follow.reset()
+    pattern.opened(100.0)
+    pattern.opened(110.0)  # a planned renewal while the wait runs: it runs on from 100
+    assert pattern.ready(129.9) is False
+    assert pattern.ready(130.0) is True
+    pattern.opened(300.0)  # a planned renewal after it
     assert pattern.ready(300.0) is True
-    assert pattern._opened == 300.0  # the wait ran from this connection's opening
+    assert pattern._opened == 100.0
 
 
 def test_step5a_a_delivery_with_pending_0_ends_the_wait() -> None:

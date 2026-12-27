@@ -3696,7 +3696,7 @@ class NatsBus:
             # The trust objects of this home (ADR-024, RT-6.52 step 10b): the login service makes the
             # consumer only for an agent with a home; an older one makes none and this stays quiet.
             await nc.subscribe(f"{DELIVER}.{name}.trust", cb=self._on_trust_msg)
-            from . import pattern  # ADR-026 point 3: each connection's wait for the carrier runs from here
+            from . import pattern  # ADR-026 point 3: the wait for the carrier, anew after an interrupted reading
 
             pattern.opened()
             # The owner's key list record (RT-6.55): the login service's own stream KEYS and this agent's
@@ -4922,7 +4922,8 @@ class NatsBus:
         whichever connection it arrives, a record seen twice changes nothing (#1350). Any other kind (an `owner-key`, `key-added`, `key-removed` an older console
         sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038).
         A `chat-approvals` is judged and remembered (approvallevel.offer, RT-6.52 step 12), a
-        `foreign-requests` kept (foreignrecord.offer, RT-6.52 step 1d), an unsigned record of the two kinds
+        `foreign-requests` kept (foreignrecord.offer, RT-6.52 step 1d), a `pattern` judged and kept with
+        no effect yet (pattern.offer, ADR-026 point 3), an unsigned record of the two kinds
         that may be one apart from them (unsigned.offer, RT-6.64).
         A message that is not the TRUST consumer's is dropped."""
         from . import follow  # it imports the crown's view (lease), which this module must not

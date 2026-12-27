@@ -3,7 +3,7 @@ RT-6.55): the envelope, the signatures, the order. Three kinds are judged in ful
 brings (RT-6.54), a `pattern` judged alike (ADR-026 point 3), and a `key-added` in the login service's key list record (`ownerkeys`, RT-6.55).
 From 0.130.0 (ADR-038) no command at the host pins a key, so an `owner-key` or a `key-removed` still
 parses but nothing acts on it. Who signed a `chat-approvals` (RT-6.52 step 12, #1379) or a
-`foreign-requests` (ADR-045 point 2, #1495) is checked for `approvallevel`, nothing else of them.
+`foreign-requests` (ADR-045 point 2, #1495) is checked for `approvallevel` and `foreignrecord`, nothing else of them.
 Inviting other persons is gone since 0.123.0 (ADR-024's amendment of 2026-12-15): an invitation, an
 acceptance, a renewal, a removal or a withdrawal is of no known kind and refused where it is parsed.
 

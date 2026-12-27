@@ -286,7 +286,10 @@ PROVEN = {
         # reaches through natsbus; no reader of a bridge record changed: the tags pass again
         # #807 review: pattern.py's wait restarts at each connection's trust subscribe (`opened`), which this walk
         # reaches through natsbus; no reader of a bridge record changed: the tags pass again
-        "f9a2c61f24cb46da3f372ffdbdf0dd0f0a1c7292d8f162a1201295f62e66cd2c",
+        # #807 second review: the wait starts anew only after an interrupted reading, a pattern counts only on its
+        # signer's subject, a tie of one second keeps the held record; no reader of a bridge record changed: the
+        # tags pass again
+        "9730fd017ed4674aba59c7c1f103a4b41547895d31421b71007cb4591b2b020f",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
