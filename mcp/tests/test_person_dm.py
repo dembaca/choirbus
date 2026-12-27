@@ -25,7 +25,7 @@ from test_natsbus import FakeLogin, FakeMsg, _reply, until
 from choirbus import (askroute, comeback, foreignentry, foreigngate, foreignhold, gate, lease, mandate, nats_port, natsbus, natsfiles,
                       permission, persondm, promptrelay, requests, server, waiver, watermark)
 from choirbus.foreignhold import Held
-from choirbus.model import FileInfo, Post
+from choirbus.model import FileInfo, Post, Thread
 from choirbus.natsbus import DM_SINCE, PersonEvent, PersonMessage, encode_presence
 from choirbus.websocket_inbox import ClassifiedEvent
 
@@ -631,6 +631,23 @@ async def test_while_a_dm_of_that_sender_is_held_back_no_reply_goes_out(dm: Call
     foreignhold.update(held.key, answer=foreignentry.ONCE)
     await p.port.post("here you are", root_id=post)
     assert len(p.sent) == 1
+
+
+@pytest.mark.parametrize("word", ["ACK", "PROGRESS", "RESULT"])
+async def test_a_reply_to_a_dm_looks_for_no_task(dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch, word: str) -> None:
+    """RT-6.14 step 3: a direct message has no thread, so no task there is anyone's; nothing is read for it."""
+    p = dm()
+    await p.up()
+    post = await p.hears(5)
+    await _settled()
+    read: list[str] = []
+
+    async def thread(post_id: str) -> Any:
+        read.append(post_id)
+        return Thread(post_id)
+    monkeypatch.setattr(p.port, "thread", thread)
+    assert "taken_by" not in await server.reply_as_bot(None, post, f"{word} on it")
+    assert len(p.sent) == 1 and read == []
 
 
 async def test_a_store_that_cannot_be_read_sends_nothing(dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch) -> None:
