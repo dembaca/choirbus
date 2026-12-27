@@ -1172,24 +1172,22 @@ def _queue_lock(uid: str) -> Any:
             os.close(fd)
 
 
-@_whole_read
 def enqueue(uid: str, target: str, fields: dict[str, Any]) -> tuple[int, str]:
     """Queue an ask to `target` behind its open one: its place in that queue
     and its id (`q-…`, what resolve_ask takes to withdraw it). The caller
     checks QUEUE_MAX."""
     entry = {**fields, "target": target.lower(), "at": time.time(), "id": f"q-{uuid.uuid4().hex[:8]}"}
-    with _queue_lock(uid):
+    with _queue_lock(uid), one_read(uid):  # read under the lock, never before it
         everything = queued(uid) + [entry]
         asks, seen = _read(uid)
         _write(uid, asks, seen, queue=everything)
     return len([e for e in everything if e["target"] == entry["target"]]), entry["id"]
 
 
-@_whole_read
 def claim(uid: str, qid: str) -> dict[str, Any] | None:
     """Take the entry `qid` out of the queue (it is posted, or withdrawn): the
     entry, or None when it is gone, so only one caller gets it."""
-    with _queue_lock(uid):
+    with _queue_lock(uid), one_read(uid):  # read under the lock, never before it
         everything = queued(uid)
         hit = next((e for e in everything if e.get("id") == qid), None)
         if hit is not None:
