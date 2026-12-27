@@ -199,15 +199,18 @@ func replyResult(post string) ([]requests.Reply, error) {
 	return []requests.Reply{{Result: out}}, nil
 }
 
-// reply checks the rules and posts. A request id counts once against the
-// minute's limit, whatever its resends, refused ones too. Until the reader has
-// read the presences and the attestations after a start it answers `retry`. Then:
-// a DM of that person carried to this agent (the key), the agent's own bot, the
+// reply checks the rules and posts. Until the reader has read the presences, the
+// attestations and Mattermost's clock after a start it answers `retry`. Then it
+// needs a DM of that person carried to this agent (the key) and the agent's own
+// bot, and looks first for a post this request id already made in that DM: one
+// found is the answer, before any other check, so a reply already posted is never
+// answered with a refusal. Then: the minute's limit (a request id counts once,
+// whatever its resends, refused ones too: counted at the start, refused only
+// here), no open prompt's id in the text, the
 // 24 h on Mattermost's clock, the account still binding the anchor and still
-// allowed to write to the agent (owner or home member, read as for a carry), no
-// open prompt's id in the text, the root in that DM. It waits at most ReplyWait
-// for the request bound (a request worker serves every agent's requests) and
-// never through a 429's pause.
+// allowed to write to the agent (owner or home member, read as for a carry), the
+// root in that DM. It waits at most ReplyWait for the request bound (a request
+// worker serves every agent's requests) and never through a 429's pause.
 func (h *Handler) reply(ctx context.Context, agent, request string, p replyRequest, body, key string,
 	d *replyDone) (post string, err error) {
 	posting := false
@@ -219,12 +222,7 @@ func (h *Handler) reply(ctx context.Context, agent, request string, p replyReque
 	if !h.Presence.PresencesRead() || !h.Attest.Read() || !h.clockMeasured() {
 		return "", errRetry
 	}
-	if !h.allowReply(agent, request) {
-		return "", errRate
-	}
-	if h.namesOpenPrompt(agent, body) {
-		return "", errPromptID
-	}
+	allowed := h.allowReply(agent, request) // counted here, refused only after the lookup
 	ctx, cancel := context.WithTimeout(ctx, h.deadline())
 	defer cancel()
 	ctx = h.withBound(ctx, ReplyWait)
@@ -236,18 +234,36 @@ func (h *Handler) reply(ctx context.Context, agent, request string, p replyReque
 	if err != nil {
 		return "", err
 	}
-	if h.mmNow().Sub(timeOf(last.At)) > ReplyWindow { // Mattermost's clock, as the carry's
-		return "", errAged
+	me, done, err := h.existing(ctx, agent, request, bot, last)
+	if err != nil || done != "" {
+		return done, err // a post of this request id is the answer, before every check
 	}
-	if err := h.mayReply(ctx, agent, p.To, last.Account); err != nil {
+	if err := h.mayPost(ctx, agent, allowed, body, p.To, bot, last); err != nil {
+		return "", err
+	}
+	root, err := h.replyRoot(ctx, bot, me, last, p.Root)
+	if err != nil {
 		return "", h.mmErr(agent, bot, err)
 	}
-	root, err := h.thread(ctx, agent, request, bot, last, p.Root)
-	if err != nil || root.done != "" {
-		return root.done, err
-	}
 	posting = true
-	return h.postAndWait(ctx, agent, bot, last, root.id, body, request, key, d)
+	return h.postAndWait(ctx, agent, bot, last, root, body, request, key, d)
+}
+
+// mayPost is the checks of a reply that is not posted yet: the minute's limit,
+// no open prompt's id in the text, the 24 h on Mattermost's clock (as the carry's),
+// the binding and the person still allowed to write.
+func (h *Handler) mayPost(ctx context.Context, agent string, allowed bool, body, anchor string, bot Bot,
+	last lastDM) error {
+	if !allowed {
+		return errRate
+	}
+	if h.namesOpenPrompt(agent, body) {
+		return errPromptID
+	}
+	if h.mmNow().Sub(timeOf(last.At)) > ReplyWindow {
+		return errAged
+	}
+	return h.mmErr(agent, bot, h.mayReply(ctx, agent, anchor, last.Account))
 }
 
 // deadline is the request worker's bound on a reply (ReplyDeadline; the tests shorten it).
@@ -258,21 +274,15 @@ func (h *Handler) deadline() time.Duration {
 	return ReplyDeadline
 }
 
-// threadTo is where the reply goes: the root, or the post this request already made.
-type threadTo struct{ id, done string }
-
-// thread reads the root and looks for a post of this request already in the DM.
-func (h *Handler) thread(ctx context.Context, agent, request string, bot Bot, last lastDM, rootID string) (threadTo, error) {
-	me, err := bot.Me(ctx) // the reader's client holds its id: no request, no slot
+// existing is the bot's id and the post of this request already in the DM, "" if
+// none.
+func (h *Handler) existing(ctx context.Context, agent, request string, bot Bot, last lastDM) (me, done string, err error) {
+	me, err = bot.Me(ctx) // the reader's client holds its id: no request, no slot
 	if err != nil {
-		return threadTo{}, h.mmErr(agent, bot, ofBot(err))
+		return "", "", h.mmErr(agent, bot, ofBot(err))
 	}
-	root, err := h.replyRoot(ctx, bot, me, last, rootID)
-	if err != nil {
-		return threadTo{}, h.mmErr(agent, bot, err)
-	}
-	done, err := h.postedBefore(ctx, bot, me, last, request)
-	return threadTo{root, done}, h.mmErr(agent, bot, err)
+	done, err = h.postedBefore(ctx, bot, me, last, request)
+	return me, done, h.mmErr(agent, bot, err)
 }
 
 // postAndWait posts in a goroutine of its own, bounded by PostFor and never by the

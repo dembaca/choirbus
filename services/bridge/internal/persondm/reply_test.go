@@ -678,6 +678,56 @@ func TestRT667ARequestIDPostsOnceWhateverHappened(t *testing.T) {
 	}
 }
 
+// postOf is the id of the agent's post in alice's DM made for request, "" if none.
+func (r *rig) postOf(request string) string {
+	r.bot.mu.Lock()
+	defer r.bot.mu.Unlock()
+	for _, p := range r.bot.posts[dmA] {
+		if p.Props["cb_dm_reply"] == request {
+			return p.ID
+		}
+	}
+	return ""
+}
+
+// RT-6.67 step 11: a request id whose post is in the DM gets that post's id before
+// any check: a resend after a lost answer is never answered `limit` or `unbound`,
+// which say nothing was sent.
+func TestRT667APostedReplyIsFoundBeforeEveryCheck(t *testing.T) {
+	for name, cut := range map[string]func(r *rig){
+		"the limit full": func(r *rig) {
+			r.c.add(time.Minute + time.Second) // the lost request's count has passed
+			for i := range RepliesPerMinute {
+				if _, err := r.askID(t, fmt.Sprint("req-other-", i), replyTo("alice", "more", "")); err != nil {
+					t.Fatal(err)
+				}
+			}
+		},
+		"the binding gone": func(r *rig) {
+			r.c.add(CacheFor + time.Second)
+			r.h.Prover = goneProver{}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.started(t)
+			r.carriedDM(t, dmA, alice, "please look")
+			lose := true
+			r.bots.bots[agent] = listingBot{fakeBot: r.bot, lose: &lose}
+			if _, err := r.askID(t, "req-lost", replyTo("alice", "once", "")); codeOf(err) != "retry" {
+				t.Fatalf("the lost answer: %v", err)
+			}
+			stored := r.postOf("req-lost")
+			cut(r)
+			n := len(r.replies())
+			got, err := r.askID(t, "req-lost", replyTo("alice", "once", ""))
+			if err != nil || got != stored || len(r.replies()) != n {
+				t.Fatalf("the resend: %v %q (stored %q), %d posts (before %d)", err, got, stored, len(r.replies()), n)
+			}
+		})
+	}
+}
+
 // RT-6.67 step 11: the post is never cut by the request's deadline: Mattermost
 // stores it after the deadline passed, the request id is "being posted" until
 // then (a resend asks again), and once stored a resend gets its id; one post.
