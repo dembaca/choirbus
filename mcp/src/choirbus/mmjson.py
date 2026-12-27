@@ -1,7 +1,8 @@
 """Mattermost's JSON shapes as the bus's model (arc42 §5.1): a post, a file and a reaction as the
-bridge's people events and the history reads carry them, read into the `model` types, and the bus's permalinks and links read into them (RT-6.15). Pure functions: no request,
-no state. They were the first half of the Mattermost adapter (`client.py`), which went with the
-bot in 0.118.0 (ADR-032); the port's one mapping of Mattermost's JSON is `NatsPort.with_links`."""
+bridge's people events and the history reads carry them, read into the `model` types, and the
+bus's permalinks and links read into them (RT-6.15). Pure functions: no request, no state. They
+were the first half of the Mattermost adapter (`client.py`), which went with the bot in 0.118.0
+(ADR-032); the port's one mapping of Mattermost's JSON is `NatsPort.with_links`."""
 
 from __future__ import annotations
 
