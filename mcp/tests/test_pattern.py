@@ -216,15 +216,53 @@ def test_step5_a_suspended_home() -> None:
 
 # --- step 5a: the bounded wait --------------------------------------------------------------------------------
 
-def test_step5a_the_wait_ends_30_seconds_after_the_opening_and_stays_over() -> None:
+def test_step5a_the_wait_ends_30_seconds_after_the_opening() -> None:
     follow.reset()
     assert pattern.ready(100.0) is False  # not opened yet
     pattern.opened(100.0)
-    pattern.opened(120.0)  # a later connection: the wait runs from the first
     assert pattern.ready(129.9) is False
     assert pattern.ready(130.0) is True
+    assert pattern.ready(130.5) is True  # over stays over on this connection
+
+
+def test_step5a_a_drop_with_a_replay_waits_anew_until_the_replay_ends() -> None:
+    """ADR-026 point 3: the 30 s run from the moment *the connection* opened the trust consumer, each new one."""
+    follow.reset()
+    follow.replayed()  # this process saw the login service replay the carrier
+    pattern.opened(100.0)
+    follow.delivered(0, first=True)
+    assert pattern.ready(101.0) is True
+    follow.lost()  # NatsBus._before_login after a loss: the carrier is set back
+    pattern.opened(200.0)  # the new connection's trust subscribe
+    assert pattern.ready(201.0) is False
+    follow.delivered(3, first=True)
+    assert pattern.ready(202.0) is False
+    follow.delivered(0)  # the replay's end
+    assert pattern.ready(202.0) is True
+
+
+def test_step5a_the_wait_after_a_drop_expires_30_seconds_after_the_new_opening() -> None:
+    follow.reset()
+    follow.replayed()
+    pattern.opened(100.0)
+    assert pattern.ready(130.0) is True  # the first connection's wait expired
     follow.lost()
-    assert pattern.ready(0.0) is True
+    pattern.opened(500.0)
+    assert pattern.ready(529.9) is False  # not 30 s from the first opening: from this one
+    assert pattern.ready(530.0) is True
+
+
+def test_step5a_a_drop_without_a_replay_and_a_planned_renewal_are_ready_at_once() -> None:
+    follow.reset()
+    pattern.opened(100.0)
+    follow.delivered(0, first=True)
+    assert pattern.ready(100.0) is True
+    follow.lost()  # no replay proved: the carrier stays read
+    pattern.opened(200.0)
+    assert pattern.ready(200.0) is True
+    pattern.opened(300.0)  # a planned renewal: NatsBus._before_login calls no follow.lost
+    assert pattern.ready(300.0) is True
+    assert pattern._opened == 300.0  # the wait ran from this connection's opening
 
 
 def test_step5a_a_delivery_with_pending_0_ends_the_wait() -> None:

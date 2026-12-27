@@ -15,7 +15,7 @@ signer and to the attestation's `owner_anchor`; never the crown holder's record 
 empty once nobody holds. Anything in doubt is `coordinator`, today's behaviour.
 
 Nothing routes or wakes by it yet: the crown, waking and asks behave as before, and `bus_info.pattern` says so
-(`effect`). `ready` (the bounded wait at the start) is for the crown's claim, which does not ask it yet.
+(`effect`). `ready` (the bounded wait at each connection's start) is for the crown's claim, which does not ask it yet.
 """
 from __future__ import annotations
 
@@ -59,8 +59,8 @@ _kept: dict[str, pinning.Checked] = {}       # home -> the newest envelope that 
 _suspended: dict[str, tuple[int, str]] = {}  # home -> (iat, why) of a newer record this host could not judge
 _noted: dict[tuple[str, ...], None] = {}     # insertion order = age
 _own: Callable[[], Attestation | None] = lambda: None  # noqa: E731 — until NatsBus binds it
-_opened: float | None = None  # monotonic time the trust consumer was first opened
-_ready = False
+_opened: float | None = None  # monotonic time this connection opened the trust consumer
+_ready = False  # this connection's wait is over
 
 
 def bind(own: Callable[[], Attestation | None]) -> None:
@@ -171,18 +171,23 @@ def _suspend(c: pinning.Checked, exc: SignedObjectError, sender: str) -> None:
         log.warning("pattern: ~%s suspended, a newer record could not be judged here: %s", home, exc.rule)
 
 
-# --- the bounded wait at the start ----------------------------------------------------------------------------
+# --- the bounded wait at each connection's start ---------------------------------------------------------------
 
 def opened(now: float | None = None) -> None:
-    """The connection subscribed to its trust consumer (NatsBus._open): the wait runs from the first time."""
-    global _opened
-    if _opened is None:
-        _opened = time.monotonic() if now is None else now
+    """A connection subscribed to its trust consumer (NatsBus._open, at every login: the first, each one after a
+    loss and each planned renewal). ADR-026 point 3: the wait runs "30 seconds from the moment the connection
+    opened the trust consumer", so each new connection starts it anew. After a loss with a replay proved,
+    `follow.lost` has set the carrier back, so the wait lasts until the replay's end or `WAIT_SEC`; after a loss
+    without one, and at a planned renewal, the carrier stays read (`caught_up`) and the wait is over at once."""
+    global _opened, _ready
+    _opened = time.monotonic() if now is None else now
+    _ready = False
 
 
 def ready(now: float | None = None) -> bool:
-    """Whether the start's wait is over: a delivery with pending 0 came, the carrier is refused, or `WAIT_SEC`
-    passed since `opened`. Once true it stays true. Nothing asks it yet (the crown's claim will)."""
+    """Whether this connection's wait is over: a delivery with pending 0 came, the carrier is refused, or
+    `WAIT_SEC` passed since `opened`. True stays true until the next `opened`. Nothing asks it yet (the crown's
+    claim will)."""
     global _ready
     if not _ready:
         seen = follow.carrier_state()

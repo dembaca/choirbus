@@ -3696,7 +3696,7 @@ class NatsBus:
             # The trust objects of this home (ADR-024, RT-6.52 step 10b): the login service makes the
             # consumer only for an agent with a home; an older one makes none and this stays quiet.
             await nc.subscribe(f"{DELIVER}.{name}.trust", cb=self._on_trust_msg)
-            from . import pattern  # ADR-026 point 3: the start's wait for the carrier runs from here
+            from . import pattern  # ADR-026 point 3: each connection's wait for the carrier runs from here
 
             pattern.opened()
             # The owner's key list record (RT-6.55): the login service's own stream KEYS and this agent's
