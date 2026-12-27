@@ -5432,8 +5432,8 @@ paper differs from this record.
      host (ADR-038). Whether the owner is reminded before the term ends is open
      (point 8).
    - **Visible:**
-     - a terminal line and an `fyi` in the home when a host starts or stops
-       counting a record;
+     - a terminal line and an `fyi` when a host starts or stops counting a
+       record; the `fyi` is a reply in the agent's HELLO thread;
      - `bus_info.pattern`: the pattern, who signed it, `until`, whether it counts,
        and otherwise why;
      - `pattern` in each agent's presence, stated only as the literal `"ad-hoc"`
@@ -5630,15 +5630,16 @@ paper differs from this record.
 **What the build takes from this** (the plan of 2026-12-23 in #807, one pull request each):
 
 1. This update and RT-6.62.
-2. Read and show the record: kind `pattern` with its vectors, the host's check,
-   `bus_info.pattern`, the presence's `pattern` and the console's row. Nothing
-   changes for a home yet.
+2. Read the record: kind `pattern` with its vectors, the host's check and
+   `bus_info.pattern`. Nothing changes for a home yet.
 3. Withdrawn claims, read alike by host, bridge and console, shipped early so
    that more hosts know them when the switch comes.
 4. No crown and the open call: the routing switch (crown claim, `for_crown`, ask
    mode fallback, the inert mandate and follow), the open call, its counted `ACK`
    and `taken_by`, the `ad-hoc` answer to untrusted posts, the holder's
-   `HANDOVER` to nobody, and `skills/choirbus/ad-hoc.md`.
+   `HANDOVER` to nobody, and `skills/choirbus/ad-hoc.md`. With the behaviour come
+   what shows it: the presence's `pattern`, the console's row, the terminal line
+   and the `fyi`.
 5. The switch on the console's Manage page, which signs the record.
 6. The watch, with its own order and its reminders. It belongs to the switch.
 
