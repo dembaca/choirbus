@@ -559,7 +559,7 @@ class WebSocketInbox:
             try:
                 found = await self.client.reactions(pid)
             except Exception as exc:  # noqa: BLE001
-                log.warning("could not read reactions to ask %s: %s", pid, exc)
+                log.warning("could not read reactions to ask %s: %s", pid, type(exc).__name__)
                 continue
             for reaction in found:
                 await self._on_reaction(ReactionEvent(reaction, ""))
@@ -919,7 +919,7 @@ class WebSocketInbox:
         try:
             return await self.client.post_channel_id(pid)
         except Exception as exc:  # noqa: BLE001 — unknown: the post stays without one
-            log.info("the channel of a reaction's post %s was not read: %s", pid, exc)
+            log.info("the channel of a reaction's post %s was not read: %s", pid, type(exc).__name__)
             return ""
 
     @contextlib.contextmanager
