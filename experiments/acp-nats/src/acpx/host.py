@@ -147,6 +147,7 @@ class Host:
         self.subs = [await self.nc.subscribe(f"acpx.ctl.{self.machine}", cb=self._on_ctl),
                      await self.nc.subscribe(f"{base}.*.in", cb=self._on_in),
                      await self.nc.subscribe(f"{base}.*.ack", cb=self._on_ack)]
+        await self.nc.flush()        # the server knows the subscriptions before "ready" goes out
 
     async def close(self) -> None:
         for name in list(self.sessions):
