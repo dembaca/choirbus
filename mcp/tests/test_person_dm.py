@@ -623,7 +623,20 @@ async def test_the_bridges_refusal_and_its_silence_are_told_apart(dm: Callable[[
     await _settled()
     p.answer = requests.RequestError("persondm: not carried within 24 h", code="too_late", refused=True)
     with pytest.raises(nats_port.NatsPortRefusal, match="the bridge refused .*nothing sent.*ask_human"):
+        await p.port.post("on it", root_id=post)  # a code this host does not know: the general text
+    p.answer = requests.RequestError("no code at all", refused=True)
+    with pytest.raises(nats_port.NatsPortRefusal, match="the bridge refused .*nothing sent.*ask_human"):
         await p.port.post("on it", root_id=post)
+    for code, words in (("expired", "more than 24 h old.*ask_human"), ("limit", "wait a minute and send it again"),
+                        ("retry", "send it again in a minute"), ("unbound", "no longer bound.*ask_human"),
+                        ("too_long", "shorten it"), ("no_bot", "not enabled.*ask_human"),
+                        ("no_dm", "within 24 h.*ask_human"), ("root", "no post of that person's DM"),
+                        ("text", "no reply with this text"), ("payload", "form of this reply")):  # the bridge's list
+        p.answer = requests.RequestError("the bridge's own words, never shown", code=code, refused=True)
+        with pytest.raises(nats_port.NatsPortRefusal, match=words) as said:
+            await p.port.post("on it", root_id=post)
+        assert "nothing sent" in str(said.value) and "never shown" not in str(said.value)
+        assert "the bridge refused" not in str(said.value)  # its own text, not the general one
     p.answer = requests.RequestError("the bridge did not answer a persondm request within 5 s")
     with pytest.raises(nats_port.NatsPortError, match="it may be in the person's DM") as err:
         await p.port.post("on it", root_id=post)

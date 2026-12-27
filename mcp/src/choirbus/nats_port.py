@@ -791,6 +791,45 @@ def _no_channel(root_id: str | None) -> NoReturn:
                           "session without a Mattermost bot posts nowhere else: nothing sent")
 
 
+def _reply_refused(code: str) -> NoReturn:
+    """The bridge's refusal of a reply to a person's direct message, by its code (RT-6.67 step 11), as the agent
+    reads it: what to do next, never the bridge's own words. A code this host does not know, and a refusal
+    without one (an older bridge), gets the general text."""
+    match code:
+        case "no_dm":
+            raise NatsPortRefusal("the bridge carried no direct message of that person to you within 24 h: "
+                                  "nothing sent; write to them with ask_human") from None
+        case "expired":
+            raise NatsPortRefusal("that person's last direct message to you is more than 24 h old: nothing "
+                                  "sent; write to them with ask_human") from None
+        case "unbound":
+            raise NatsPortRefusal("the account that wrote that direct message is no longer bound to that "
+                                  "person: nothing sent; ask them with ask_human") from None
+        case "root":
+            raise NatsPortRefusal("the post answered is no post of that person's DM with your bot any more: "
+                                  "nothing sent; write to them with ask_human") from None
+        case "limit":
+            raise NatsPortRefusal("more replies to people than the bridge sends in a minute: nothing sent; "
+                                  "wait a minute and send it again") from None
+        case "retry":
+            raise NatsPortRefusal("the bridge cannot post to Mattermost right now: nothing sent; send it "
+                                  "again in a minute") from None
+        case "too_long":
+            raise NatsPortRefusal("the reply is too long for a direct message once its links and mentions "
+                                  "are made safe: nothing sent; shorten it") from None
+        case "no_bot":
+            raise NatsPortRefusal("your bot in Mattermost is not enabled: nothing sent; write to the person "
+                                  "with ask_human") from None
+        case "text":
+            raise NatsPortRefusal("the bridge takes no reply with this text (empty, or not valid text): "
+                                  "nothing sent") from None
+        case "payload":
+            raise NatsPortRefusal("the bridge did not take the form of this reply (it may be older or newer "
+                                  "than this host): nothing sent; write to the person with ask_human") from None
+    raise NatsPortRefusal("the bridge refused the reply to that direct message: nothing sent; write to the "
+                          "person with ask_human") from None
+
+
 def _person_dm_post(ev: natsbus.PersonEvent, post_id: str, user_id: str) -> Post:
     """The carried direct message as the agent reads it: no channel and no thread (a direct message has none on
     the bus), the files the body names by their Mattermost ids (else their count), `cut` where the bridge cut the
@@ -6943,9 +6982,7 @@ class NatsPort:
         except bridge_requests.RequestError as exc:
             if exc.refused:
                 log.info("nats: the bridge refused a reply to a person's direct message: %s", exc.code or "no code")
-                raise NatsPortRefusal("the bridge refused the reply to that direct message (not this person's "
-                                      "DM, its 24 h, or its limit): nothing sent; write to the person with "
-                                      "ask_human") from None
+                _reply_refused(exc.code)
             raise NatsPortError(f"the reply went to the bridge, but its answer did not come ({exc}): it may be "
                                 "in the person's DM; do not send it again unseen") from None
         raw: dict[str, Any] = {"id": persondm.sent_id(result), "channel_id": "", "root_id": root_id,
