@@ -2244,31 +2244,141 @@ func TestRT667WaitingPostsAndRestartsLoseOrRepeatNothing(t *testing.T) {
 	if strings.Join(carols, "|") != "carol 0|carol 1|carol 2|carol 3|carol 4" {
 		t.Fatalf("carol's DMs %v", carols)
 	}
-	if f := strings.Fields(string(r.kv.m[watermarkKey(agent)])); len(f)-1 > MaxAbove {
-		t.Fatalf("%d ids in the record", len(f)-1)
+	if f := strings.Fields(string(r.kv.m[watermarkKey(agent)])); len(f) != 1 {
+		t.Fatalf("resting DMs left in the record: %v", f)
 	}
 }
 
-// RT-6.67 step 1: the record lists at most MaxAbove judged posts: past them the
-// oldest resting post is given up (logged) and the mark moves on.
-func TestRT667TheJudgedListIsBounded(t *testing.T) {
+// RT-6.67 step 1: at most MaxRests DMs rest: past them the oldest is given up
+// (logged), and the bot's own mark is held back by none.
+func TestRT667TheRestingDMsAreBounded(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
-	r.h.Keep = 48 * time.Hour
 	r.prover.always = map[string]error{carol: &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}}
-	p := r.bot.write(dmC, carol, "waiting", r.c.Now())
-	r.run(time.Second)
-	for i := range MaxAbove + 1 {
-		r.bot.write(dmA, alice, fmt.Sprintf("owner %d", i), r.c.Now().Add(time.Duration(i)*time.Millisecond))
+	for i := range MaxRests + 1 {
+		r.bot.write(id(fmt.Sprintf("dm%03dx", i)), carol, "waiting", r.c.Now().Add(time.Duration(i)*time.Millisecond))
 	}
 	r.c.add(time.Second)
-	r.run(3 * FreshEvery)
-	if r.logs.count("too many DMs judged above a waiting one") != 1 {
-		t.Fatal("no give-up logged")
+	p := r.bot.write(dmA, alice, "the owner", r.c.Now())
+	r.run(2 * time.Minute) // 202 DMs at 5 requests a second
+	if r.logs.count("too many DMs rest") != 1 {
+		t.Fatalf("no give-up logged: %d rests, %q", len(r.h.bots[agent].rests), r.kv.m[watermarkKey(agent)][:40])
 	}
 	wm, _ := r.markAt()
-	if f := strings.Fields(string(r.kv.m[watermarkKey(agent)])); wm < p.CreateAt || len(f)-1 > MaxAbove {
-		t.Fatalf("the mark %d, the post %d, %d ids", wm, p.CreateAt, len(f)-1)
+	if f := strings.Fields(string(r.kv.m[watermarkKey(agent)])); wm < p.CreateAt || len(f)-1 != MaxRests || r.carried()["the owner"] != 1 {
+		t.Fatalf("the mark %d, the owner's post %d, %d rests, carried %v", wm, p.CreateAt, len(f)-1, r.carried())
+	}
+}
+
+// RT-6.67 step 1: 201 posts of a stranger push out no member's waiting DM.
+func TestRT667StrangersPostsPushOutNoWaitingDM(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.prover.always = map[string]error{carol: &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}}
+	r.bot.write(dmC, carol, "from a member", r.c.Now())
+	r.run(time.Second)
+	for i := range 201 {
+		r.bot.write(dmE, eve, fmt.Sprintf("eve %d", i), r.c.Now().Add(time.Duration(i)*time.Millisecond))
+	}
+	r.c.add(time.Second)
+	for range 5 {
+		r.fresh(agent)
+		r.run(time.Minute)
+	}
+	delete(r.prover.always, carol)
+	r.fresh(agent)
+	r.run(RestFor + 2*FreshEvery)
+	if r.carried()["from a member"] != 1 {
+		t.Fatalf("the member's DM: %v", r.carried())
+	}
+}
+
+// RT-6.67 step 1: a DM that cannot be read rests at its mark, which stays: the
+// record grows by nothing, and no post is lost once it reads again.
+func TestRT667AnUnreadableDMLosesNothing(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	p := r.bot.write(dmC, carol, "behind a broken read", r.c.Now())
+	r.bot.sinceErr = map[string]error{dmC: &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}}
+	r.run(FreshEvery)
+	before := string(r.kv.m[watermarkKey(agent)])
+	for range 20 {
+		r.fresh(agent)
+		r.bot.write(dmA, alice, "owner", r.c.Now())
+		r.run(time.Minute)
+	}
+	f := strings.Fields(string(r.kv.m[watermarkKey(agent)]))
+	if len(f) != 2 || !strings.HasSuffix(before, f[1]) {
+		t.Fatalf("the record %v, before %q", f, before)
+	}
+	if ms, _ := strconv.ParseInt(strings.SplitN(f[1], "@", 2)[1], 10, 64); ms >= p.CreateAt {
+		t.Fatalf("the DM's mark %d is past its post %d", ms, p.CreateAt)
+	}
+	r.bot.mu.Lock()
+	r.bot.sinceErr = nil
+	r.bot.mu.Unlock()
+	r.fresh(agent)
+	r.run(RestFor + 2*FreshEvery)
+	if r.carried()["behind a broken read"] != 1 {
+		t.Fatalf("lost: %v", r.carried())
+	}
+}
+
+// RT-6.67 step 1: 60 resting DMs make no request while they rest, so the other
+// bots keep their polls.
+func TestRT667RestingDMsTakeNoPolls(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.prover.always = map[string]error{carol: &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}}
+	for i := range 60 {
+		r.bot.write(id(fmt.Sprintf("dm%03dx", i)), carol, "waiting", r.c.Now())
+	}
+	r.run(2 * FreshEvery) // each read once, then resting
+	r.bot.mu.Lock()
+	r.bot.requests = nil
+	r.bot.mu.Unlock()
+	r.fresh(agent)
+	r.run(RestFor - 3*FreshEvery)
+	r.bot.mu.Lock()
+	defer r.bot.mu.Unlock()
+	if n := len(r.bot.requests); n > 6 { // one list a round, no DM read
+		t.Fatalf("%d requests while the DMs rest", n)
+	}
+}
+
+// RT-6.67 step 1: a broken watermark record reads from the seen keys' hour back,
+// logged once; the bot is not stopped.
+func TestRT667ABrokenRecordReadsFromAnHourBack(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.kv.m[watermarkKey(agent)] = []byte("not a mark")
+	r.h = r.handler()
+	r.bot.write(dmA, alice, "after it", r.c.Now())
+	r.run(3 * FreshEvery)
+	if r.carried()["after it"] != 1 || r.logs.count("does not read") != 1 {
+		t.Fatalf("carried %v, logged %d", r.carried(), r.logs.count("does not read"))
+	}
+	if wm, err := r.markAt(); err != nil || wm < r.c.Now().Add(-SeenKeep-time.Minute).UnixMilli() {
+		t.Fatalf("the mark %d, %v", wm, err)
+	}
+}
+
+// RT-6.67 step 7: a prompt answer waiting behind a resting post is noted judged at
+// once, not carried later as a DM.
+func TestRT667AnAnswerBehindARestingPostIsNoDM(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.prover.always = map[string]error{carol: &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}}
+	r.bot.write(dmC, carol, "first", r.c.Now())
+	ans := r.bot.write(dmC, carol, "yes", r.c.Now().Add(time.Second))
+	r.claims[ans.ID] = true
+	r.run(FreshEvery)
+	delete(r.claims, ans.ID) // the prompt's claim lapsed meanwhile
+	delete(r.prover.always, carol)
+	r.fresh(agent)
+	r.run(RestFor + 2*FreshEvery)
+	if got := r.carried(); got["first"] != 1 || got["yes"] != 0 {
+		t.Fatalf("carried %v", got)
 	}
 }
 

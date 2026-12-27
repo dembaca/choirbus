@@ -482,7 +482,7 @@ func (m *Adapter) revoke(ctx context.Context, a core.Agent, all bool, descriptio
 	for _, t := range tokens {
 		if t.IsActive && (all || t.Description == description) {
 			err := m.do(ctx, http.MethodPost, "/api/v4/users/tokens/revoke", map[string]string{"token_id": t.ID}, m.Cfg.Token, nil)
-			if !isNotFound(err) { // a token gone already is revoked
+			if !mmNotFound(err, mmMissingToken) { // a token Mattermost says is gone is revoked
 				errs = append(errs, err)
 			}
 		}
@@ -541,9 +541,34 @@ type httpError struct {
 
 func (e *httpError) Error() string { return fmt.Sprintf("mm api %d: %s", e.status, e.body) }
 
-// userGone says whether Mattermost answers 404 for the account.
+// userGone says whether Mattermost itself answers that the account is gone: a
+// 404 carrying its own error id, not any 404 (a proxy's, say).
 func (m *Adapter) userGone(ctx context.Context, id string) bool {
-	return isNotFound(m.do(ctx, http.MethodGet, "/api/v4/users/"+url.PathEscape(id), nil, m.Cfg.Token, nil))
+	return mmNotFound(m.do(ctx, http.MethodGet, "/api/v4/users/"+url.PathEscape(id), nil, m.Cfg.Token, nil), mmMissingAccount)
+}
+
+// Mattermost's own error ids for the two 404s the revokes count as done, as its
+// source has them (mattermost/mattermost at 9af3ac39243b):
+//   - GET /api/v4/users/{id} of an account gone: server/channels/app/user.go:601
+//     (GetUser) with MissingAccountError, server/channels/app/constants.go:7;
+//   - POST /api/v4/users/tokens/revoke of a token gone:
+//     server/channels/app/session.go:1013 (GetUserAccessToken, which
+//     revokeUserAccessToken in server/channels/api4/user.go calls first).
+const (
+	mmMissingAccount = "app.user.missing_account.const"
+	mmMissingToken   = "app.user_access_token.get_by_user.app_error"
+)
+
+// mmNotFound says whether err is a 404 whose body is Mattermost's error id.
+func mmNotFound(err error, id string) bool {
+	var he *httpError
+	if !errors.As(err, &he) || he.status != http.StatusNotFound {
+		return false
+	}
+	var body struct {
+		ID string `json:"id"`
+	}
+	return json.Unmarshal([]byte(he.body), &body) == nil && body.ID == id
 }
 
 func isNotFound(err error) bool {

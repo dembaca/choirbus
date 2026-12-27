@@ -56,6 +56,7 @@ type fakeMM struct {
 	onKey       func(string)    // run at each request with its method and path, under mu
 	failTokens  map[string]bool // users whose token list answers 500
 	noTokens    map[string]bool // users whose token list answers 404
+	bare404     bool            // a 404 without Mattermost's error id (a proxy's)
 	userReads   map[string]int  // GET users/<id> by id
 }
 
@@ -120,6 +121,9 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
+		if !f.bare404 {
+			out(map[string]any{"id": "app.user.missing_account.const", "status_code": 404})
+		}
 	case key == "POST reactions":
 		f.reactions[caller+"/"+body["post_id"].(string)+"/"+body["emoji_name"].(string)] = true
 		out(map[string]any{})
@@ -215,6 +219,9 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 	case (key == "POST users/tokens/revoke" || len(p) == 3 && p[0] == "users" && p[2] == "tokens" && r.Method == "GET") && f.count():
 	case key == "POST users/tokens/revoke" && f.revokeCode != 0:
 		w.WriteHeader(f.revokeCode)
+		if f.revokeCode == http.StatusNotFound && !f.bare404 {
+			out(map[string]any{"id": "app.user_access_token.get_by_user.app_error", "status_code": 404})
+		}
 	case len(p) == 3 && p[0] == "users" && p[2] == "tokens" && r.Method == "GET" && f.noTokens[p[1]]:
 		w.WriteHeader(http.StatusNotFound)
 	case len(p) == 3 && p[0] == "users" && p[2] == "tokens" && r.Method == "GET" && f.failTokens[p[1]]:
