@@ -672,10 +672,14 @@ def closed_home_note() -> str:
             "(RT-6.50 step 8)")
 
 
+ASKS_UNREAD_NOTE = ("the file that keeps your open asks cannot be read now: ask_human is refused and no answer approves "
+                    "anything until it can be; tell your human (RT-6.11)")
+
+
 def backlog_notes() -> list[str]:
     """bus_info's notes on the people's backlog (RT-6.65 step 4, #1749): that the same post or answer cannot be
-    handed on, time after time, what was skipped, one per channel, and each open ask that lapsed (RT-6.11). Never a
-    text, an author or an error's message."""
+    handed on, time after time, what was skipped, one per channel, each open ask that lapsed, and that the asks file
+    cannot be read (RT-6.11). Never a text, an author or an error's message."""
     stuck = _of_source("backlog_stuck", None)
     out = [f"{s.number} of the posts and answers people wrote in ~{s.channel} while this session was off, or since, "
            f"could not be handed on since {_rfc3339(int(s.since))} ({s.error}) and were skipped; "
@@ -685,7 +689,8 @@ def backlog_notes() -> list[str]:
     late = _of_source("name_late", 0.0)
     waits = [f"what people write to this session is not handed on since {_rfc3339(int(late))}: it has no name yet; "
              "it arrives once the session has one, tell your human (RT-6.65)"] if late else []
-    return waits + ([_stuck_note(stuck)] if stuck is not None else []) + gone + out
+    unread = [ASKS_UNREAD_NOTE] if _of_source("asks_unread", False) else []
+    return waits + unread + ([_stuck_note(stuck)] if stuck is not None else []) + gone + out
 
 
 def _of_source(name: str, none: Any) -> Any:

@@ -4222,6 +4222,11 @@ class NatsPort:
         except UnicodeError:  # an asks file that cannot be read names none
             return ()
 
+    def asks_unread(self) -> bool:
+        """Whether the session's asks file cannot be read now (RT-6.11), for bus_info."""
+        key = identity.key_now(self)
+        return bool(key) and not asks.readable(key)
+
     def backlog_skipped(self) -> tuple[backlog.Skipped, ...]:
         """What the bus skipped of the people's events (`NatsBus.backlog_skipped`), for bus_info."""
         read = getattr(self._bus, "backlog_skipped", None)  # a stand-in of a test has none
