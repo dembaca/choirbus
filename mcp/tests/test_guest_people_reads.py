@@ -16,9 +16,9 @@ from typing import Any
 import pytest
 from test_crown_nats import HOME, NAME_ME
 from test_nats_port import arrive
-from test_planb_piece14c2b import HOME_ID, BotLess
+from botless_rig import HOME_ID, BotLess
 
-import test_planb_piece14c2b as p14c2b
+import botless_rig as p14c2b
 from choirbus import nats_port
 from choirbus.natsbus import Message
 

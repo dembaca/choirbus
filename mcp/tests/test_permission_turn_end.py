@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from prompt_host import BASH, ID, KEY, OTHER_KEY, deny, pinned_state, signed
 from prompt_turns import Turns, session
-from test_planb_piece7 import ALL_PIECES
+from ask_world import ALL_PIECES
 
 from choirbus import background, permission
 

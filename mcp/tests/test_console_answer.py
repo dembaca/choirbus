@@ -23,7 +23,7 @@ from fakes import WORK, FakeBus, FakeRegistrar
 from test_nats_port import ME, FakeNats, _settings
 from test_natsbus import Rig, _api, _consumer_specs, _unit_bus, until
 from test_people_over_nats import all_on
-from test_planb_piece1 import _record
+from record_rig import _record
 
 from choirbus import asks, channel, compose, natsbus, server, stats
 from choirbus.events import ReactionEvent

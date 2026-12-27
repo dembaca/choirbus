@@ -13,182 +13,34 @@ login service's rights for a home (the rig of test_natsbus.py).
 """
 
 import asyncio
-import inspect
-import json
 import logging
 import time
-from collections.abc import Callable
 from typing import Any
 
 import pytest
-from fakes import WORK, FakeBus, FakeRegistrar
-from test_natsbus import Rig, _login_service
+from fakes import WORK
+from test_natsbus import Rig
 
 from choirbus import a2a
 from choirbus.events import PostEvent, ReactionEvent
-from choirbus.model import ChannelUser, Post, Reaction
+from choirbus.model import Post, Reaction
 from choirbus.nats_port import NatsPort
-from choirbus.natsbus import NatsBus, NatsSettings, OpenAsk
+from choirbus.natsbus import OpenAsk
 from choirbus.requests import RequestError
+from bridge_rig import ALICE, BOT, Bridge, HOME, P2, Refused, UNBOUND, _account, _now, _own_bot, _post, _result, _setup
 
-HOME = "home"
 P1 = "p" * 26  # people's posts keep their Mattermost ids
-P2 = "q" * 26
 P3 = "r" * 26
 P4 = "s" * 26
 P5 = "t" * 26
 ASK = "b" * 26  # the agent's bot, an ask's author
-BOT = "u" * 26  # the bridge's bot, a copy's author
-ALICE = "a" * 26  # a Mattermost account bound to alice-anchor
 BOB = "c" * 26  # ... and one bound to bob-anchor
 CAROL = "e" * 26  # ... and one whose record is stale
-UNBOUND = "d" * 26  # an account no record binds
-TRACKED = ("channel_posts", "list_recent", "posts_after", "thread", "reactions")
-
-
-class Watched(FakeBus):
-    """The chat, logging every read the port could have made on Mattermost."""
-
-    def __init__(self, *a: Any, **kw: Any) -> None:
-        super().__init__(*a, **kw)
-        self.log: list[str] = []
-        for name in TRACKED:
-            orig = getattr(self, name)
-
-            async def wrapped(*args: Any, _n: str = name, _o: Any = orig, **kwargs: Any) -> Any:
-                self.log.append(_n)
-                return await _o(*args, **kwargs)
-
-            setattr(self, name, wrapped)
-
-
-def _now() -> int:
-    return int(time.time())
-
-
-def _account(anchor: str, account: str = ALICE, *, approver: bool = True,
-             name: str = "", iat: int | None = None, exp: int | None = None) -> dict[str, Any]:
-    iat = _now() if iat is None else iat
-    exp = iat + 600 if exp is None else exp
-    return {"v": 1, "account": account, "anchor": anchor, "name": name or anchor,
-            "approver": approver, "token_iat": iat, "iat": iat, "exp": exp}
-
-
-def _post(pid: str, *, message: str = "hello", anchor: str = "", account: dict[str, Any] | None = None,
-          bot: bool = False, create_at: int = 0, root: str = "", props: dict[str, Any] | None = None,
-          reactions: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    row: dict[str, Any] = {
-        "id": pid, "user_id": account["account"] if account else (BOT if bot else UNBOUND),
-        "channel_id": WORK, "root_id": root, "type": "", "message": message,
-        "props": dict(props or {}), "create_at": create_at, "update_at": create_at, "edit_at": 0,
-        "anchor": anchor, "bot": bot,
-    }
-    if account is not None:
-        row["account"] = account
-    if reactions:
-        row["metadata"] = {"reactions": reactions}
-    return row
 
 
 def _reaction(account: dict[str, Any], *, emoji: str = "✅", create_at: int = 0) -> dict[str, Any]:
     return {"user_id": account["account"], "emoji_name": emoji, "create_at": create_at,
             "anchor": account["anchor"], "account": account}
-
-
-def _result(posts: list[dict[str, Any]], *, thread: str = "", more: bool = False,
-            next_ms: int = 0) -> dict[str, Any]:
-    out: dict[str, Any] = {"v": 1, "channel": HOME, "channel_id": WORK, "posts": posts}
-    if thread:
-        out["thread"] = thread
-    if more:
-        out["more"] = True
-        out["next"] = next_ms
-    return out
-
-
-class Refused:
-    """The bridge's error answer: its words, and the code naming the case when it has one
-    (requests.py's `RequestError.code`, RT-6.42 step 11)."""
-
-    def __init__(self, text: str, code: str = "") -> None:
-        self.text, self.code = text, code
-
-
-class Bridge:
-    """The bridge's side of the history request, on the rig's admin connection."""
-
-    def __init__(self, rig: Rig, handler: Callable[[dict[str, Any]], Any]) -> None:
-        self.rig, self.handler = rig, handler
-        self.asked: list[dict[str, Any]] = []
-        self.sub: Any = None
-
-    async def __aenter__(self) -> "Bridge":
-        async def answer(msg: Any) -> None:
-            body = json.loads(msg.data)
-            self.asked.append(body["payload"])
-            out = self.handler(body["payload"])
-            if inspect.isawaitable(out):
-                out = await out
-            envelope: dict[str, Any] = {"v": 1, "request": body["request"], "kind": "history"}
-            if isinstance(out, Refused):  # an error with its code, in the bridge's words
-                envelope["error"] = out.text
-                if out.code:
-                    envelope["code"] = out.code
-            elif isinstance(out, str):  # an error, in the bridge's words
-                envelope["error"] = out
-            else:
-                envelope["result"] = out
-            await self.rig.admin.publish(f"deliver.{self.rig.names['alice']}.req.{body['request']}",
-                                         json.dumps(envelope).encode())
-
-        self.sub = await self.rig.admin.subscribe("req.history.>", cb=answer)
-        # The port asks on another connection: a request that gets to the server before this
-        # subscription is lost (a 35 s wait in CI). One flush does not rule that out, its PING
-        # goes ahead of the pending SUB; `_sync`'s second PING follows it (#1699).
-        await NatsBus._sync(self.rig.admin)
-        return self
-
-    async def __aexit__(self, *exc: Any) -> None:
-        if self.sub is not None:
-            await self.sub.unsubscribe()
-
-
-async def _setup(rig: Rig, monkeypatch: pytest.MonkeyPatch, *,
-                 bridge_bot: str = "") -> tuple[NatsPort, Watched]:
-    name = rig.names["alice"]
-    await rig.admin.publish(f"presence.directory.{name}.v1", json.dumps(
-        {"v": 1, "agent": name, "channels": {HOME: WORK}, "iat": 1, "exp": 2 ** 40}).encode())
-    await rig.admin.flush()
-    await _login_service(rig.admin, name, [HOME], {})
-    inner = Watched(FakeRegistrar())
-    inner.registrar.session = inner.registrar.info
-    inner.work_channel_name = HOME
-    if bridge_bot:
-        inner.bots[bridge_bot] = ChannelUser(id=BOT, username=bridge_bot)
-    port = NatsPort(NatsSettings(servers=(rig.url,), home=HOME), (HOME,),
-                    bridge_bot=bridge_bot,
-                    bus_options={"heartbeat_sec": 0.2})  # type: ignore[arg-type]
-    await asyncio.wait_for(port.start(rig.logins["alice"], owner="alice"), 15)
-    return port, inner
-
-
-async def _own_bot(rig: Rig, port: NatsPort, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The bridge's bot of this session (RT-6.44 step 3): the bridge's record
-    `<presence>.bot.<agent>.v1` names BOT under the prefix of the bridge's signal (RT-6.36 step
-    4), and the bridge copies the session's NATS posts under it. No session holds a bot of its own
-    or reads one on Mattermost (ADR-032): this record is how a copy is told."""
-    name = rig.names["alice"]
-    now = _now()
-    await rig.admin.publish(f"presence.bot.{name}.v1", json.dumps(
-        {"v": 1, "agent": name, "bot": BOT, "username": "bb-" + name, "owner_account": ALICE,
-         "iat": now, "exp": now + 600}).encode())
-    await rig.admin.flush()
-    monkeypatch.setattr(port, "_bot_prefix", lambda _home: "bb-")
-    loop = asyncio.get_running_loop()
-    end = loop.time() + 10
-    while port._bus is None or port._bus.recorded_agent(BOT) is None:
-        assert loop.time() < end, "the bridge's bot record did not arrive"
-        await asyncio.sleep(0.05)
 
 
 def _no_wait(port: NatsPort, monkeypatch: pytest.MonkeyPatch) -> None:

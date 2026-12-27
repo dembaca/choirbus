@@ -23,15 +23,16 @@ from fakes import WORK, FakeBus, FakeRegistrar
 from test_nats_port import make
 from test_natsbus import Rig, _api, _consumer_specs, until
 from test_people_over_nats import all_on
-from test_planb_piece1 import _record
+from record_rig import _record
 
 from choirbus import compose, lease, server
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.model import Post, Reaction
 from choirbus.nats_port import NatsEvents, NatsPort, person_id
-from choirbus.natsbus import NatsSettings, PersonEvent, PersonMessage
+from choirbus.natsbus import NatsSettings, PersonMessage
 
 from test_debug import chat, pinned  # noqa: F401 — fixtures
+from replay_rig import _events, _person, _queued, _reads, _settle
 
 HUMAN = "h" * 26  # a person's Mattermost account
 OTHER_BOT = "b" * 26  # another agent's registrar bot, on Mattermost
@@ -56,37 +57,9 @@ def _mm(pid: str, user: str, message: str, at: int) -> dict[str, Any]:
     return {"id": pid, "channel_id": WORK, "user_id": user, "message": message, "create_at": at}
 
 
-def _person(seq: int, message: PersonMessage, t: float | None = None) -> PersonEvent:
-    return PersonEvent("home", "dembaca", seq, time.time() if t is None else t, message)
-
-
 def _post(pid: str, user: str = HUMAN, **kw: Any) -> PostEvent:
     return PostEvent(post=Post(id=pid, channel_id=WORK, user_id=user, message="hi", **kw),
                      channel_type=None, edited=False)
-
-
-async def _events(port: NatsPort) -> NatsEvents:
-    ev = NatsEvents(port)
-    await ev.open()
-    return ev
-
-
-def _queued(ev: NatsEvents) -> list[Any]:
-    q = ev._queue
-    assert q is not None
-    out = []
-    while not q.empty():
-        out.append(q.get_nowait())
-    return out
-
-
-def _reads(inner: FakeBus) -> list[tuple[str, int | None, int | None]]:
-    return [c for c in inner.calls if c[0] == "posts"]
-
-
-async def _settle(port: NatsPort) -> None:
-    for task in list(port._catching_up):
-        await task
 
 
 # --- on: no Mattermost read for people ----------------------------------------------------------

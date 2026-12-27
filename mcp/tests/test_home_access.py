@@ -15,8 +15,8 @@ import pytest
 from fakes import WORK, FakeBus, FakeRegistrar
 from test_homestate import HOME as CLOSED
 from test_natsbus import Rig, _api, _login_service, until
-from test_planb_piece5b import Bridge
-from test_planb_piece12 import GUEST_ID, IDS, LOBBY_ID, _history, rig  # noqa: F401 — the rig with a guest and the lobby
+from bridge_rig import Bridge
+from bridge_rig import GUEST_ID, IDS, LOBBY_ID, _history, rig  # noqa: F401 — the rig with a guest and the lobby
 
 from choirbus import (asks, channel, compose, homeaccess, homes, hookapi, identity, lease,
                       nats_port, natsbus, ownpost, remind, server, session_file, startstage, stats)
