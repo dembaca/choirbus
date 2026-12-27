@@ -3,6 +3,7 @@ package persondm
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"regexp"
 	"time"
@@ -39,6 +40,8 @@ func gone(err error) bool {
 
 // judge decides one post of a bot's DM (RT-6.67 steps 4 to 9 and 12) and carries it
 // or tells the person why not. An error is a failure to retry at the next poll.
+// Only what a prompt claims comes before who may write: everyone else gets
+// `other`, wherever they write.
 func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.Post) error {
 	u, ok, err := h.person(ctx, b, p)
 	if err != nil || !ok {
@@ -47,17 +50,16 @@ func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.P
 	if h.Claims != nil && h.Claims.Claims(channel, p) {
 		return nil // a prompt's answer: the permission handler carries it once (step 7)
 	}
-	anchor, err := h.anchor(ctx, p.UserID)
-	if err != nil {
+	anchor, ok, err := h.writer(ctx, b, channel, p)
+	if err != nil || !ok {
 		return err
 	}
-	if anchor == "" {
-		// bound to nobody, a guest, or no admin token: never carried as "-" (step 6)
-		return h.handled(ctx, b, channel, p, reasonOther)
-	}
-	if !h.mayWrite(ctx, b.agent, anchor, p.UserID) {
-		// everyone else gets `other` wherever they write, under a prompt or a notice too
-		return h.handled(ctx, b, channel, p, reasonOther)
+	if !h.allow(b.agent, p.UserID) { // step 8, also for the lines under the bot's posts
+		if p.RootID != "" {
+			h.noteDone(ctx, p.ID, "n") // over the limit, a reply gets no line
+			return nil
+		}
+		return h.handled(ctx, b, channel, p, reasonLimit)
 	}
 	if line, err := h.rootLine(ctx, b, p); err != nil || line != "" {
 		if err != nil {
@@ -68,11 +70,37 @@ func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.P
 	return h.carry(ctx, b, channel, p, u, anchor)
 }
 
+// writer is the proven anchor of a person who may write to the agent (steps 5 and
+// 6); false after the notice `other` for anyone else. A membership read that failed
+// for a while (429, 5xx, the network) is an error: no notice, the next poll judges
+// the post again.
+func (h *Handler) writer(ctx context.Context, b *botState, channel string, p mm.Post) (string, bool, error) {
+	anchor, err := h.anchor(ctx, p.UserID)
+	if err != nil {
+		return "", false, err
+	}
+	if anchor == "" {
+		// bound to nobody, a guest, or no admin token: never carried as "-" (step 6)
+		return "", false, h.handled(ctx, b, channel, p, reasonOther)
+	}
+	may, err := h.mayWrite(ctx, b.agent, anchor, p.UserID)
+	if err != nil {
+		return "", false, err
+	}
+	if !may {
+		return "", false, h.handled(ctx, b, channel, p, reasonOther)
+	}
+	return anchor, true, nil
+}
+
 // person is the post's author when the post is a person's new one to judge: not
 // dropped (step 4), not seen yet, by an account that is no bot (the agents' DM
 // relay, RT-6.47, stays apart) and still there.
 func (h *Handler) person(ctx context.Context, b *botState, p mm.Post) (mm.User, bool, error) {
 	if dropped(p, b.me) {
+		return mm.User{}, false, nil
+	}
+	if h.isDone(p.ID) {
 		return mm.User{}, false, nil
 	}
 	if _, seen, err := h.Seen.DMPost(ctx, p.ID); err != nil || seen {
@@ -95,9 +123,6 @@ func (h *Handler) carry(ctx context.Context, b *botState, channel string, p mm.P
 	if state == reasonGone || state == reasonNoHost {
 		return h.handled(ctx, b, channel, p, state)
 	}
-	if !h.allow(b.agent, p.UserID) {
-		return h.handled(ctx, b, channel, p, reasonLimit)
-	}
 	var files any = p.FileCount
 	if len(p.FileIDs) > 0 {
 		files = p.FileIDs
@@ -111,24 +136,39 @@ func (h *Handler) carry(ctx context.Context, b *botState, channel string, p mm.P
 	if err := h.Publisher.Publish(subject, data); err != nil {
 		return err
 	}
-	if err := h.Seen.MarkDMPost(ctx, p.ID, carriedValue(b.agent, channel)); err != nil {
-		h.Log.Warn("persondm: a carried DM's seen key was not written; the host drops a repeat", "agent", b.agent,
-			"error", err)
-	}
+	h.noteDone(ctx, p.ID, carriedValue(b.agent, channel))
 	if p.FileCount > 0 || len(p.FileIDs) > 0 {
 		m := store.DMFileMark{Agent: b.agent, Channel: channel, At: h.now()}
-		if err := h.State.MarkDMFile(ctx, p.ID, m); err != nil {
-			h.Log.Warn("persondm: a carried DM's file mark was not written; its files will be refused",
-				"agent", b.agent, "post", p.ID, "error", err)
-		}
+		h.markFiles(ctx, b, p, m)
 	}
 	h.noteCarried(ctx, b.agent, anchor, p, channel) // the agent may reply for 24 h (step 11)
-	h.clearNotice(ctx, b.agent, p.UserID)
 	h.Log.Info("persondm: a person's DM was carried", "agent", b.agent, "post", p.ID, "subject", subject)
 	if state == reasonAway {
+		// once per absence: the key stays until a DM reaches the agent fresh
 		h.notify(ctx, b, channel, p.UserID, reasonAway)
+	} else {
+		h.clearNotice(ctx, b.agent, p.UserID)
 	}
 	return nil
+}
+
+// markFiles writes a carried DM's file mark (step 10). A full index refuses it,
+// logged once while it stays full; the text is out, its files are refused.
+func (h *Handler) markFiles(ctx context.Context, b *botState, p mm.Post, m store.DMFileMark) {
+	err := h.State.MarkDMFile(ctx, p.ID, m)
+	full := errors.Is(err, store.ErrDMFilesFull)
+	switch {
+	case err == nil:
+		h.filesFull = false
+	case full && h.filesFull:
+	case full:
+		h.filesFull = true
+		h.Log.Warn("persondm: the index of the DM file marks is full; the files of new DMs are refused until "+
+			"older marks pass their 14 days", "agent", b.agent)
+	default:
+		h.Log.Warn("persondm: a carried DM's file mark was not written; its files will be refused",
+			"agent", b.agent, "post", p.ID, "error", err)
+	}
 }
 
 // carriedValue is a carried post's seen value, which the file rule reads.
@@ -138,7 +178,36 @@ func carriedValue(agent, channel string) string { return "c " + agent + " " + ch
 func (h *Handler) handled(ctx context.Context, b *botState, channel string, p mm.Post, reason string) error {
 	h.Log.Info("persondm: a person's DM was not carried", "agent", b.agent, "post", p.ID, "reason", reason)
 	h.notify(ctx, b, channel, p.UserID, reason)
-	return h.Seen.MarkDMPost(ctx, p.ID, "n")
+	h.noteDone(ctx, p.ID, "n")
+	return nil
+}
+
+// noteDone notes a judged post: in memory first, so a seen key that cannot be
+// written repeats no line or notice while the bridge runs, then in the seen bucket
+// (`c <agent> <channel>` carried, `n` only answered), which holds over a restart.
+func (h *Handler) noteDone(ctx context.Context, post, value string) {
+	h.mu.Lock()
+	if h.done == nil {
+		h.done = map[string]bool{}
+	}
+	if !h.done[post] {
+		h.done[post] = true
+		h.doneList = append(h.doneList, post)
+		for len(h.doneList) > MemoryDone {
+			delete(h.done, h.doneList[0])
+			h.doneList = h.doneList[1:]
+		}
+	}
+	h.mu.Unlock()
+	if err := h.Seen.MarkDMPost(ctx, post, value); err != nil {
+		h.Log.Warn("persondm: a DM's seen key was not written; kept in memory", "post", post, "error", err)
+	}
+}
+
+func (h *Handler) isDone(post string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.done[post]
 }
 
 // answerLine posts the line for a reply under a post of the agent's bot that is no
@@ -148,7 +217,8 @@ func (h *Handler) answerLine(ctx context.Context, b *botState, channel string, p
 	if _, err := b.bot.CreateQuiet(ctx, channel, line, p.RootID, h.noticeProps()); err != nil {
 		return err
 	}
-	return h.Seen.MarkDMPost(ctx, p.ID, "n")
+	h.noteDone(ctx, p.ID, "n")
+	return nil
 }
 
 // rootLine reads a reply's root from Mattermost (step 7), so the decision holds
@@ -239,38 +309,64 @@ func (h *Handler) anchor(ctx context.Context, account string) (string, error) {
 
 // mayWrite says whether the person could mention the agent (step 5): its attested
 // owner, or a member of its attested home's Mattermost channel, read fresh (kept
-// CacheFor). A membership that cannot be read is no membership.
-func (h *Handler) mayWrite(ctx context.Context, agent, anchor, account string) bool {
+// CacheFor). The attestation is the newest kept, its expiry aside: an agent away
+// longer than the record's 15 minutes still has its owner, and one gone with its
+// bot still enabled tells its owner `gone`, everyone else `other`. A clear "no member" is false; a read that failed
+// for a while is an error.
+func (h *Handler) mayWrite(ctx context.Context, agent, anchor, account string) (bool, error) {
 	att, ok := h.Attest.Get(agent)
 	if !ok {
-		return false
+		// an agent away longer than its record's 15 minutes, or gone with its bot
+		// still enabled: the last record kept names its owner and home
+		att, ok = h.Attest.Last(agent)
+	}
+	if !ok {
+		return false, nil
 	}
 	if anchor == att.Owner {
-		return true
+		return true, nil
 	}
 	if h.Members == nil || h.Homes == nil || !att.HasHome || att.Home == "" {
-		return false
+		return false, nil
 	}
 	key := agent + "/" + att.Home + "/" + account
 	h.mu.Lock()
 	c, ok := h.members[key]
 	h.mu.Unlock()
 	if ok && h.now().Sub(c.at) < CacheFor {
-		return c.v
+		return c.v, nil
 	}
 	cid, err := h.Homes.ChannelID(ctx, att.Home)
 	if err != nil {
-		return false
+		return false, transientOnly(err)
 	}
 	h.take(ctx)
 	member, err := h.Members.Member(ctx, cid, account)
 	if err != nil {
-		return false
+		h.pauseOn(err)
+		return false, transientOnly(err)
 	}
 	h.mu.Lock()
 	h.members = put(h.members, key, cached[bool]{member, h.now()})
 	h.mu.Unlock()
-	return member
+	return member, nil
+}
+
+// transientOnly is err when it is one that passes (a 429, a 5xx, the network),
+// nil for a clear answer: that one reads as no membership.
+func transientOnly(err error) error {
+	var st *mm.StatusError
+	if errors.As(err, &st) {
+		if st.Status == http.StatusTooManyRequests || st.Status >= 500 {
+			return err
+		}
+		return nil
+	}
+	var ne net.Error
+	if errors.As(err, &ne) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return nil
 }
 
 // put sets one cache entry; a cache past 1,024 entries starts over.

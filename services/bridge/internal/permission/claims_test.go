@@ -2,6 +2,7 @@ package permission
 
 import (
 	"testing"
+	"time"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 )
@@ -47,12 +48,29 @@ func TestRT667ClaimsIsThePollsPredicate(t *testing.T) {
 			t.Fatalf("%s carried %d times", id, carried[id])
 		}
 	}
-	// closed, the prompt claims nothing: a late "ok" under it is the reader's, which
-	// reads its root and answers the no-prompt line (persondm's tests)
+}
+
+// RT-6.67 step 7: a prompt that closed still claims, for ClosedClaims, the answers
+// written before its close: the reader that sees "yes abcde" after the close leaves
+// it (no second carry, no no-prompt line). A post after the close, or one read
+// after ClosedClaims, is the reader's.
+func TestRT667AClosedPromptClaimsItsEarlierAnswers(t *testing.T) {
+	r := opened(t)
+	dm := "dm-" + acct
+	before := mm.Post{ID: "p-yes", UserID: acct, ChannelID: dm, CreateAt: 1001, Message: "yes abcde"}
 	if _, err := r.do("coder", note10(rid, "done", true)); err != nil {
 		t.Fatal(err)
 	}
-	if r.h.Claims(dm, mm.Post{ID: "late", UserID: acct, CreateAt: 1010, RootID: promptPost}) {
-		t.Fatal("a closed prompt claims a reply")
+	if !r.h.Claims(dm, before) {
+		t.Fatal("an answer written before the close is not claimed after it")
+	}
+	after := mm.Post{ID: "p-late", UserID: acct, ChannelID: dm, CreateAt: r.now.Add(time.Second).UnixMilli(),
+		RootID: promptPost, Message: "ok"}
+	if r.h.Claims(dm, after) {
+		t.Fatal("a reply after the close is claimed")
+	}
+	r.now = r.now.Add(ClosedClaims + time.Second)
+	if r.h.Claims(dm, before) {
+		t.Fatal("claimed after ClosedClaims")
 	}
 }

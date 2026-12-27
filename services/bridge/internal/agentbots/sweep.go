@@ -179,6 +179,7 @@ func (s *Sweeper) sweep(ctx context.Context, name string, a core.Agent, keep tim
 	}
 	// the tokens are gone: so is the client, whatever follows
 	e.agent, e.client, e.joined = a, nil, map[string]bool{}
+	e.reader, e.readerOwner = nil, ""
 	// an enabled bot with the swept mark already is one whose earlier sweep
 	// was cut off between two calls: it keeps the mark
 	if cur.Description == mark {

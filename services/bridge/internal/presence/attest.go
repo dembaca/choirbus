@@ -263,6 +263,18 @@ func (s *Attestations) Read() bool {
 	return s.read
 }
 
+// Last is the agent's newest attestation kept, its expiry aside (RT-6.67 step 5):
+// the person-DM reader judges an agent away longer than the record's 15 minutes
+// by it while the agent's presence is within the bots' keep time. A restart
+// keeps it, as the reader's replay brings the stream's last record back. Every
+// other path reads Get.
+func (s *Attestations) Last(agent string) (Attestation, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	e, ok := s.m[agent]
+	return e.a, ok
+}
+
 // Get is the agent's attestation, false when there is none or it expired
 // by the server's time now (at its exp it is expired).
 func (s *Attestations) Get(agent string) (Attestation, bool) {

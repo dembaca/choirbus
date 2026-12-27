@@ -286,22 +286,22 @@ func (h *Handler) reserveReply(key string) (*replyDone, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.now()
-	for k, d := range h.done {
+	for k, d := range h.replied {
 		if !d.pending && now.Sub(d.at) >= replyDoneKeep {
-			delete(h.done, k)
+			delete(h.replied, k)
 		}
 	}
-	if h.done == nil {
-		h.done = map[string]*replyDone{}
+	if h.replied == nil {
+		h.replied = map[string]*replyDone{}
 	}
-	if d, ok := h.done[key]; ok {
+	if d, ok := h.replied[key]; ok {
 		if d.pending {
 			return nil, errors.New("this reply is still being posted; ask again")
 		}
 		return d, nil
 	}
 	d := &replyDone{pending: true, at: now}
-	h.done[key] = d
+	h.replied[key] = d
 	return d, nil
 }
 
@@ -310,11 +310,11 @@ func (h *Handler) reserveReply(key string) (*replyDone, error) {
 func (h *Handler) settleReply(key string, d *replyDone, post string, err error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.done[key] != d {
+	if h.replied[key] != d {
 		return
 	}
 	if err != nil {
-		delete(h.done, key)
+		delete(h.replied, key)
 		return
 	}
 	d.post, d.pending, d.at = post, false, h.now()

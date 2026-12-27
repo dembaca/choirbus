@@ -55,10 +55,60 @@ func TestRT667ReaderSetsNoBotUp(t *testing.T) {
 	id := botID(f, "bb-agent-a")
 	restarted := newBots(t, f, snap)
 	cl, err := restarted.Reader(context.Background(), "agent-a")
-	if err != nil || cl == nil || f.created != 1 || f.activeTokens(id) != 1 {
+	// the posting path's token and the reader's own: neither revokes the other
+	if err != nil || cl == nil || f.created != 1 || f.activeTokens(id) != 2 {
 		t.Fatalf("after a restart: %v %v, created %d, tokens %d", cl, err, f.created, f.activeTokens(id))
 	}
 	if n := restarted.entry("agent-a").posted.Load(); n != 0 {
 		t.Fatal("the reader marked the agent as posting")
+	}
+}
+
+// RT-6.67 step 1 (rights): the reader holds a client of its own and never fills the
+// posting paths' one. After a restart the reader reaches the bot first; when the
+// owner's account is then deactivated, the posting path still refuses the bot
+// (its setUp runs, as without the reader). And the two tokens never revoke each
+// other: a new posting token leaves the reader's, a new reader token the posting one.
+func TestRT667TheReaderHoldsItsOwnClient(t *testing.T) {
+	f := newFake(t)
+	snap := presence.New()
+	snap.Observed("agent-a", "alice~x", "", presence.Online, t0)
+	b := newBots(t, f, snap)
+	if b.Bot(context.Background(), "agent-a", "home") == nil {
+		t.Fatal("no bot")
+	}
+	id := botID(f, "bb-agent-a")
+	restarted := newBots(t, f, snap)
+	c := newClock(t0)
+	restarted.Now = c.now
+	reader, err := restarted.Reader(context.Background(), "agent-a")
+	if err != nil || reader == nil {
+		t.Fatalf("no reader: %v", err)
+	}
+	if e := restarted.entry("agent-a"); e.client != nil {
+		t.Fatal("the reader filled the posting paths' client")
+	}
+	f.mu.Lock()
+	f.users["alice"]["delete_at"] = float64(1)
+	f.mu.Unlock()
+	if c, err := restarted.Client(context.Background(), "agent-a", "home"); err == nil || c != nil {
+		t.Fatalf("the posting path handed out the bot of a deactivated owner: %v", err)
+	}
+	f.mu.Lock()
+	delete(f.users["alice"], "delete_at")
+	f.mu.Unlock()
+	c.add(24 * time.Hour) // past the refusal's backoff
+	if restarted.Bot(context.Background(), "agent-a", "home") == nil {
+		t.Fatal("no posting bot")
+	}
+	if n := f.activeTokens(id); n != 2 {
+		t.Fatalf("a posting mint revoked the reader's token: %d active", n)
+	}
+	restarted.ForgetReader("agent-a")
+	if _, err := restarted.Reader(context.Background(), "agent-a"); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.activeTokens(id); n != 2 {
+		t.Fatalf("a reader mint revoked the posting token: %d active", n)
 	}
 }

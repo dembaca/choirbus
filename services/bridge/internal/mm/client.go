@@ -196,6 +196,9 @@ type User struct {
 	// token; for another both are empty, and no account is bound.
 	Deactivated, Guest    bool
 	AuthService, AuthData string
+	// CreateAt is the account's creation (ms), set by GetUser: a new agent bot's
+	// first DMs are read from it (RT-6.67 step 3).
+	CreateAt int64
 	// Set by UserByName only: a bot's description, which the registrar binds
 	// (ADR-003); "" for a person or a bot without one.
 	Description string
@@ -243,6 +246,7 @@ func (c *Client) GetUser(ctx context.Context, userID string) (User, error) {
 		Roles       string `json:"roles"`
 		AuthService string `json:"auth_service"`
 		AuthData    string `json:"auth_data"`
+		CreateAt    int64  `json:"create_at"`
 	}
 	path := "/api/v4/users/" + url.PathEscape(userID)
 	if err := c.do(ctx, "GET", path, nil, &raw); err != nil {
@@ -253,7 +257,7 @@ func (c *Client) GetUser(ctx context.Context, userID string) (User, error) {
 	}
 	return User{ID: raw.ID, Username: raw.Username, IsBot: raw.IsBot, Deactivated: raw.DeleteAt != 0,
 		Guest: slices.Contains(strings.Fields(raw.Roles), "system_guest"), AuthService: raw.AuthService,
-		AuthData: raw.AuthData}, nil
+		AuthData: raw.AuthData, CreateAt: raw.CreateAt}, nil
 }
 
 // ListUsers reads one page (from 0) of the active accounts, perPage at a time,

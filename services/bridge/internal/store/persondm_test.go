@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -94,5 +95,31 @@ func TestRT667DMFileMarksAndTheirSweep(t *testing.T) {
 	}
 	if n, _ := kv.SweepDMFiles(ctx, t0.Add(DMFileKeep+time.Hour).Add(-DMFileKeep)); n != 0 {
 		t.Fatalf("swept again: %d", n)
+	}
+}
+
+// RT-6.67 step 10: a full index refuses a new mark and drops none before its time.
+func TestRT667AFullDMFileIndexRefuses(t *testing.T) {
+	kv, _ := open(t)
+	ctx := context.Background()
+	old := maxDMFileMarks
+	maxDMFileMarks = 2
+	t.Cleanup(func() { maxDMFileMarks = old })
+	t0 := time.Unix(1_700_000_000, 0)
+	for i, p := range []string{"post0000000000000000000001", "post0000000000000000000002"} {
+		if err := kv.MarkDMFile(ctx, p, DMFileMark{Agent: "a", Channel: "dm", At: t0.Add(time.Duration(i) * time.Second)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := kv.MarkDMFile(ctx, "post0000000000000000000003", DMFileMark{Agent: "a", Channel: "dm", At: t0}); !errors.Is(err, ErrDMFilesFull) {
+		t.Fatalf("a third mark: %v", err)
+	}
+	for _, p := range []string{"post0000000000000000000001", "post0000000000000000000002"} {
+		if _, ok, _ := kv.DMFile(ctx, p); !ok {
+			t.Fatalf("%s was dropped", p)
+		}
+	}
+	if _, ok, _ := kv.DMFile(ctx, "post0000000000000000000003"); ok {
+		t.Fatal("the refused mark was written")
 	}
 }

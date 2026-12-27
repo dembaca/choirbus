@@ -156,6 +156,9 @@ type Handler struct {
 	rates   map[string][]time.Time
 	recs    map[string]*agentRecord
 	closing map[key]*closing // closed prompts whose text messages are to be overwritten
+	// closed is the prompts closed within ClosedClaims, whose answers written before
+	// the close Claims still takes (RT-6.67 step 7)
+	closed map[key]closedPrompt
 }
 
 type key struct{ agent, id string }
@@ -470,6 +473,7 @@ func (h *Handler) expireLocked() {
 	for k, p := range h.open {
 		if now.Sub(p.opened) >= Lifetime {
 			delete(h.open, k)
+			h.closedLocked(k, p)
 			h.archiveLocked(k, p, stateOnLeaving(p, "expired"), "lapsed")
 		}
 	}

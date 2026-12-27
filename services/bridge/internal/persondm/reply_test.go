@@ -45,8 +45,8 @@ func replyTo(to, text, root string) map[string]any {
 	return map[string]any{"op": "reply", "to": to, "text": text, "root": root}
 }
 
-// carried is the rig after alice's DM was carried to the agent: that post.
-func (r *rig) carried(t *testing.T, ch, who, text string) mm.Post {
+// carriedDM is the rig after alice's DM was carried to the agent: that post.
+func (r *rig) carriedDM(t *testing.T, ch, who, text string) mm.Post {
 	t.Helper()
 	n := r.pub.n()
 	p := r.bot.write(ch, who, text, r.c.Now())
@@ -77,7 +77,7 @@ func TestRT667AReplyNeedsACarriedDM(t *testing.T) {
 	if _, err := r.ask(t, agent, replyTo("alice", "hello", "")); !errors.Is(err, errNoDM) {
 		t.Fatalf("without a DM: %v", err)
 	}
-	p := r.carried(t, dmA, alice, "please look")
+	p := r.carriedDM(t, dmA, alice, "please look")
 	if _, err := r.ask(t, agent, replyTo("carol", "hello", "")); !errors.Is(err, errNoDM) {
 		t.Fatalf("to a member who did not write: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestRT667AReplyNeedsACarriedDM(t *testing.T) {
 func TestRT667AReplyAfter24hNamesAskHuman(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
-	r.carried(t, dmA, alice, "please look")
+	r.carriedDM(t, dmA, alice, "please look")
 	r.c.add(23 * time.Hour)
 	if _, err := r.ask(t, agent, replyTo("alice", "still here", "")); err != nil {
 		t.Fatalf("within 24 h: %v", err)
@@ -121,7 +121,7 @@ func TestRT667AReplyAfter24hNamesAskHuman(t *testing.T) {
 func TestRT667AReplyNeedsTheBindingStill(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
-	r.carried(t, dmA, alice, "please look")
+	r.carriedDM(t, dmA, alice, "please look")
 	r.prover.anchors[alice] = "mallory"
 	r.c.add(CacheFor + time.Second)
 	calls := r.prover.calls
@@ -141,8 +141,8 @@ func TestRT667AReplyNeedsTheBindingStill(t *testing.T) {
 func TestRT667AReplyGoesOnlyToThatPerson(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
-	r.carried(t, dmA, alice, "please look")
-	pc := r.carried(t, dmC, carol, "me too")
+	r.carriedDM(t, dmA, alice, "please look")
+	pc := r.carriedDM(t, dmC, carol, "me too")
 	pe := r.bot.write(dmE, eve, "a stranger", r.c.Now())
 	notice := mm.Post{ID: id("anotice"), UserID: botMe, ChannelID: dmA, Props: map[string]any{"cb_dm_notice": true}}
 	r.bot.add(notice)
@@ -177,7 +177,7 @@ func TestRT667AReplyGoesOnlyToThatPerson(t *testing.T) {
 func TestRT667AtMostSixRepliesAMinute(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
-	r.carried(t, dmA, alice, "please look")
+	r.carriedDM(t, dmA, alice, "please look")
 	for i := range RepliesPerMinute {
 		if _, err := r.ask(t, agent, replyTo("alice", fmt.Sprint("reply ", i), "")); err != nil {
 			t.Fatalf("reply %d: %v", i, err)
@@ -200,7 +200,7 @@ func TestRT667AtMostSixRepliesAMinute(t *testing.T) {
 func TestRT667AReplyIsNeverPostedByTheBridgeBot(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
-	r.carried(t, dmA, alice, "please look")
+	r.carriedDM(t, dmA, alice, "please look")
 	r.bots.err = errors.New("no enabled bot")
 	if _, err := r.ask(t, agent, replyTo("alice", "hello", "")); !errors.Is(err, errBot) {
 		t.Fatalf("without the agent's bot: %v", err)
@@ -220,7 +220,7 @@ func TestRT667AReplyIsNeverPostedByTheBridgeBot(t *testing.T) {
 func TestRT667AReplysLinksAreGuardedAndMentionsDefused(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
-	r.carried(t, dmA, alice, "please look")
+	r.carriedDM(t, dmA, alice, "please look")
 	raw := "@channel see [the log](https://evil.example/x) and @alice"
 	want := mirror.DefuseMentions(linkguard.Guard(raw))
 	if want == raw {
@@ -243,7 +243,7 @@ func TestRT667AReplysLinksAreGuardedAndMentionsDefused(t *testing.T) {
 func TestRT667AReplyIsQuietAndMarkedAndAnswerable(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
-	r.carried(t, dmA, alice, "please look")
+	r.carriedDM(t, dmA, alice, "please look")
 	post, err := r.ask(t, agent, replyTo("alice", "done, see the build", ""))
 	if err != nil {
 		t.Fatal(err)
@@ -274,7 +274,7 @@ func TestRT667AReplyIsQuietAndMarkedAndAnswerable(t *testing.T) {
 func TestRT667AReplysSenderIsTheSubject(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
-	r.carried(t, dmA, alice, "please look")
+	r.carriedDM(t, dmA, alice, "please look")
 	r.bots.bots["agent-b"] = r.bot
 	if _, err := r.ask(t, "agent-b", replyTo("alice", "hi", "")); !errors.Is(err, errNoDM) {
 		t.Fatalf("another agent: %v", err)
@@ -293,7 +293,7 @@ func TestRT667AReplysSenderIsTheSubject(t *testing.T) {
 func TestRT667AResentReplyIsPostedOnce(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
-	r.carried(t, dmA, alice, "please look")
+	r.carriedDM(t, dmA, alice, "please look")
 	raw, _ := json.Marshal(replyTo("alice", "once", ""))
 	req := requests.Request{V: 1, Request: "same", Kind: "persondm", Payload: raw}
 	a, err := r.h.Reply(context.Background(), agent, req)

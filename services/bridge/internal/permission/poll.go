@@ -192,14 +192,46 @@ func answers(re *regexp.Regexp, p *prompt, post mm.Post) bool {
 	return post.RootID == p.post || (post.RootID == "" && re.MatchString(post.Message))
 }
 
-// Claims says whether an open prompt in the DM dm claims post as its answer, so
-// the person-DM reader leaves it to this handler, which carries it once
-// (RT-6.67 step 7). A prompt still being posted claims nothing yet.
+// ClosedClaims is how long a closed prompt still claims the answers written before
+// its close (RT-6.67 step 7): the person-DM reader may read such a post after the
+// prompt closed, and it is the prompt's, carried or not, never a DM.
+const ClosedClaims = 5 * time.Minute
+
+type closedPrompt struct {
+	p  *prompt
+	at time.Time
+}
+
+// closedLocked remembers a prompt that closed (h.mu held).
+func (h *Handler) closedLocked(k key, p *prompt) {
+	if p.pending {
+		return
+	}
+	if h.closed == nil {
+		h.closed = map[key]closedPrompt{}
+	}
+	h.closed[k] = closedPrompt{p, h.now()}
+}
+
+// Claims says whether a prompt in the DM dm claims post as its answer, so the
+// person-DM reader leaves it to this handler, which carries it once (RT-6.67
+// step 7): an open prompt, or one closed within ClosedClaims for a post written
+// before its close. A prompt still being posted claims nothing yet.
 func (h *Handler) Claims(dm string, post mm.Post) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for k, p := range h.open {
 		if !p.pending && p.dm == dm && answers(answerRE(k.id), p, post) {
+			return true
+		}
+	}
+	now := h.now()
+	for k, c := range h.closed {
+		if now.Sub(c.at) > ClosedClaims {
+			delete(h.closed, k)
+			continue
+		}
+		if c.p.dm == dm && post.CreateAt <= c.at.UnixMilli() && answers(answerRE(k.id), c.p, post) {
 			return true
 		}
 	}
