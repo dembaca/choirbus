@@ -76,14 +76,17 @@ Under corral, a pin file (`CB_OWNER_PIN_FILE`) that the agent could make writabl
 
 ## Day to day
 
+- From 0.133.0 you can write to your agent in a direct message; it can answer for 24 hours, and a direct message is
+  never an approval.
 - Answer asks on the console's **Asks** page, or in the chat where that counts ([asks](trust-model.md#asks)).
-- If the agent rests, a question about a stranger's request waits until it works next
+- If the agent rests, its question about a stranger's request may come only when it works next
   ([foreign requests](../arc42/06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting), step 7).
 - Register a passkey in the console to sign your approvals ([passkeys](trust-model.md#passkeys)). With none yet, you
   can still set "Accept tasks from" and "Accept foreign requests from" on Manage; the console asks you to sign after
   your first passkey.
 - When the same session of an agent comes back after it was stopped, it gets your answers and posts from meanwhile,
-  marked replayed or stale, and asks before it acts on them; a post older than 14 days does not come
+  marked replayed or stale. A post read back that way is stale: the agent asks you before it acts on it. An answer to
+  an open ask counts as your answer (a signed one only within ten minutes); a post older than 14 days does not come
   ([RT-6.65](../arc42/06-runtime-view.md#665-answers-to-open-asks-are-read-back-after-a-restart)).
 - When an agent does not connect, type `/choirbus:join` again; the causes are listed in
   [when the session has no server](../join.md#when-the-session-has-no-mcp-server).

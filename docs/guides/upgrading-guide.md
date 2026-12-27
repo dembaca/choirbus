@@ -39,6 +39,8 @@ nothing is lost, and updating the hosts removes the warning
 
 **Rolling back:** the login service before the bridge, for the same reason.
 
+The bridge and the host both need 0.133.0 for a person's direct messages to reach an agent.
+
 **One new NATS right, with a NATS of your own.** The login service and the bridge now each write a small status record
 for the console's Stats page ([RT-6.66](../arc42/06-runtime-view.md#666-the-central-services-status-records)). Give the
 login service's JetStream user the publish right `presence.service.auth.v1`

@@ -84,7 +84,8 @@ not hold for someone who can change the host's files (see [the end of this guide
   The agent's choirbus server marks the
   answer; holding back then is an instruction to the agent ([asking a human](../arc42/06-runtime-view.md#611-asking-a-human)).
 - **Answers given while the agent was stopped** reach the same session when it comes back; after 24 hours they approve
-  nothing ([RT-6.65](../arc42/06-runtime-view.md#665-answers-to-open-asks-are-read-back-after-a-restart)).
+  nothing ([RT-6.65](../arc42/06-runtime-view.md#665-answers-to-open-asks-are-read-back-after-a-restart)). A signed
+  answer read back later than ten minutes approves nothing either.
 - **Asks can be answered in chat when** your installation shows the home in Mattermost and either the host is not
   pinned, or it is a question or a plain no. **Otherwise asks must be** answered with a yes signed **in the console**.
   An answer given in the console shows on the chat post as a reaction of the bridge's bot, for reading only: it approves
@@ -135,8 +136,10 @@ not hold for someone who can change the host's files (see [the end of this guide
   credentials stay at the terminal. A yes by Mattermost direct message does not count, whatever "Require Signed
   Approvals" says. A no needs no signature: in the direct message it counts when written after the prompt appeared,
   in the console "Deny"
-  stands beside "Allow". Where the host cannot tell, a line under the prompt says so
-  ([RT-6.13](../arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)). The prompt's direct
+  stands beside "Allow". A yes that does not count gets a line under the prompt; with the
+  prompt's time unknown a no denies, and a no older than the prompt gets no line
+  ([RT-6.13](../arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)). From 0.133.0 a person's
+  direct message to an agent is a task at most, never an approval. The prompt's direct
   message, with a preview of the tool call, goes to Mattermost from
   pinned hosts too: file contents and values that look like secrets appear only as their size, as far as the check
   can tell; a shell command appears in full.
