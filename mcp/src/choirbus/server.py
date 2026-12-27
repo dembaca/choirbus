@@ -3876,7 +3876,9 @@ def _asks_known(uid: str) -> None:
         with asks.one_read(uid):
             pass
     except asks.Unread as exc:
-        raise BusRuntimeError(f"{exc}: the ask was not posted, try again later or tell your human") from None
+        log.warning("an ask is not posted: %s", exc)
+        raise BusRuntimeError("your asks file cannot be read now, so the ask was not posted: try again later, or tell "
+                              "your human") from None
 
 
 @contextlib.asynccontextmanager
@@ -3887,8 +3889,9 @@ async def _recording(client: ChatPort, ask: str) -> AsyncIterator[None]:
     except OSError as exc:
         with contextlib.suppress(Exception):
             await client.add_reaction(ask, a2a.done_reaction())
-        raise BusRuntimeError(f"the ask {ask} was posted but could not be noted ({type(exc).__name__}): no answer to it "
-                              "reaches you, it is marked done; ask again") from None
+        log.warning("the ask %s was posted but not noted (%s)", ask, type(exc).__name__)
+        raise BusRuntimeError("the ask was posted but could not be noted in your asks file: no answer to it reaches you, "
+                              "it is marked done; ask again") from None
 
 
 async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
