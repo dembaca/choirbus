@@ -17,15 +17,15 @@ import (
 // through the access that keeps no bot alive and sets none up.
 type readerBots struct{ b *agentbots.Bots }
 
-func (r readerBots) Reader(ctx context.Context, agent string) (persondm.Bot, int, error) {
-	c, n, err := r.b.ReaderCounted(ctx, agent)
+func (r readerBots) Reader(ctx context.Context, agent string) (persondm.Bot, error) {
+	c, _, err := r.b.ReaderCounted(ctx, agent)
 	if errors.Is(err, agentbots.ErrNotEnabled) {
-		return nil, n, persondm.ErrNoBot
+		return nil, persondm.ErrNoBot
 	}
 	if err != nil || c == nil {
-		return nil, n, err
+		return nil, err
 	}
-	return c, n, nil
+	return c, nil
 }
 
 func (r readerBots) Forget(agent string) {
@@ -36,7 +36,8 @@ func (r readerBots) Forget(agent string) {
 
 // ForgetIf drops and revokes the agent's reader only while bot is the client held
 // (RT-6.67 step 11): a late refusal of an older client leaves a fresh one alone.
-// The revoke runs off the request worker, bounded by 10 s.
+// The revoke runs off the request worker, bounded by 10 s; one that fails stays
+// owed and is tried again (agentbots' pending revokes).
 func (r readerBots) ForgetIf(agent string, bot persondm.Bot) {
 	c, _ := bot.(*mm.Client)
 	go func() {
@@ -46,7 +47,10 @@ func (r readerBots) ForgetIf(agent string, bot persondm.Bot) {
 	}()
 }
 
-func (r readerBots) Enabled(ctx context.Context) ([]string, int, error) { return r.b.Enabled(ctx) }
+func (r readerBots) Enabled(ctx context.Context) ([]string, error) {
+	names, _, err := r.b.Enabled(ctx)
+	return names, err
+}
 
 var _ persondm.Bot = (*mm.Client)(nil)
 

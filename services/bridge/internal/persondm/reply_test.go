@@ -877,15 +877,22 @@ func TestRT667AReplyDoesNotNameAnOpenPromptsID(t *testing.T) {
 	}
 }
 
-// countingBots is the rig's bots whose reader reports n Mattermost requests.
+// countingBots is the rig's bots whose reader makes n Mattermost requests more,
+// each throttled before it goes; sent counts those the throttle let go.
 type countingBots struct {
 	*fakeBots
-	n int
+	n    int
+	sent *int
 }
 
-func (c countingBots) Reader(ctx context.Context, a string) (Bot, int, error) {
-	b, _, err := c.fakeBots.Reader(ctx, a)
-	return b, c.n, err
+func (c countingBots) Reader(ctx context.Context, a string) (Bot, error) {
+	for range c.n {
+		mm.Throttle(ctx)
+		if ctx.Err() == nil {
+			*c.sent++
+		}
+	}
+	return c.fakeBots.Reader(ctx, a)
 }
 
 // RT-6.67 step 11: the requests the reader's access made count toward the bound:
@@ -894,12 +901,16 @@ func TestRT667TheReadersRequestsAreCharged(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
 	r.carriedDM(t, dmA, alice, "please look")
-	r.h.Bots = countingBots{r.bots, 30} // 6 s of slots
+	sent := 0
+	r.h.Bots = countingBots{r.bots, 30, &sent} // 6 s of slots
 	if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); codeOf(err) != "retry" {
 		t.Fatalf("30 requests of the reader: %v", err)
 	}
+	if sent == 0 || sent >= 30 {
+		t.Fatalf("%d of 30 requests went: those past the 2 s hold are not sent", sent)
+	}
 	r.unpause()
-	r.h.Bots = countingBots{r.bots, 1}
+	r.h.Bots = countingBots{r.bots, 1, &sent}
 	if _, err := r.ask(t, agent, replyTo("alice", "hi", "")); err != nil {
 		t.Fatal(err)
 	}

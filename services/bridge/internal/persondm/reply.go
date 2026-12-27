@@ -326,16 +326,28 @@ func (h *Handler) postedBefore(ctx context.Context, bot Bot, me string, last las
 	return "", nil
 }
 
-// replyBot is the agent's bot through the reader's access, its requests charged
-// against the bound: `no_bot` only when the agent has none enabled; a failure of
-// Mattermost on the way asks again.
+// replyBot is the agent's bot through the reader's access: `no_bot` only when the
+// agent has none enabled; a failure of Mattermost on the way asks again. During a
+// pause it makes no request; each request the access makes (finding the bot,
+// minting its token) takes a slot of the bound before it goes (mm.WithThrottle),
+// and one whose slot is past the reply's bound or falls in a pause is not sent:
+// the reply asks again.
 func (h *Handler) replyBot(ctx context.Context, agent string) (Bot, error) {
-	if err := h.wait(ctx); err != nil { // a pause or a late slot before the reader's first request
-		return nil, err
+	if h.paused() {
+		return nil, errRetry
 	}
-	bot, requests, err := h.Bots.Reader(ctx, agent)
-	if err := h.charge(ctx, requests-1); err != nil { // the rest it made, the first one taken
-		return nil, err
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	refused := false // the access calls the throttle on this goroutine
+	throttle := func(c context.Context) {
+		if !refused && h.wait(c) != nil {
+			refused = true
+			cancel() // the access's request and those after it fail unsent
+		}
+	}
+	bot, err := h.Bots.Reader(mm.WithThrottle(ctx, throttle), agent)
+	if refused {
+		return nil, errRetry
 	}
 	switch {
 	case errors.Is(err, ErrNoBot) || (err == nil && bot == nil):
@@ -379,17 +391,6 @@ func (h *Handler) lastDM(ctx context.Context, agent, anchor string) (lastDM, err
 		return lastDM{}, errNoDM
 	}
 	return l, nil
-}
-
-// charge counts the Mattermost requests the reader's access made (finding the
-// bot, minting its token) against the bound, as the reader's list does.
-func (h *Handler) charge(ctx context.Context, n int) error {
-	for range n {
-		if err := h.wait(ctx); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // mayReply checks the account still binds the anchor and the person may still

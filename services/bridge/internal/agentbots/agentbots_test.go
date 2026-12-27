@@ -46,6 +46,8 @@ type fakeMM struct {
 	failPatch   string          // a bot id whose description cannot be changed
 	private     map[string]bool // channels whose type is P
 	noChannel   map[string]bool // channels the team does not have (a 404 join)
+	failRevoke  bool            // token revocations answer 500
+	userReads   map[string]int  // GET users/<id> by id
 }
 
 func newFake(t *testing.T) *fakeMM {
@@ -89,6 +91,14 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 	case key == "GET users/me":
 		out(f.users[caller])
 	case r.Method == "GET" && len(p) == 2 && p[0] == "users":
+		if f.userReads == nil {
+			f.userReads = map[string]int{}
+		}
+		f.userReads[p[1]]++
+		if u, ok := f.users[p[1]]; ok && u["fail"] == true {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		if u, ok := f.users[p[1]]; ok {
 			out(u)
 			return
@@ -186,6 +196,8 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "POST" && len(p) == 4 && p[0] == "bots" && p[2] == "assign":
 		f.bots[p[1]]["owner_id"] = p[3]
 		out(f.bots[p[1]])
+	case key == "POST users/tokens/revoke" && f.failRevoke:
+		w.WriteHeader(http.StatusInternalServerError)
 	case key == "POST users/tokens/revoke":
 		id := body["token_id"].(string)
 		f.revoked = append(f.revoked, id)

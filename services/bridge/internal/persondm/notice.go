@@ -52,24 +52,27 @@ func (h *Handler) noticeProps() map[string]any {
 // when the reason changed or after NoticeAgain. The key is in the bridge's bucket,
 // so it holds over a restart; a bucket that refuses keeps it in memory. A notice
 // goes with set_online=false, so it leaves the bot's status as the bridge set it.
-func (h *Handler) notify(ctx context.Context, b *botState, channel, account, reason string) {
+func (h *Handler) notify(ctx context.Context, b *botState, channel, account, reason string) error {
 	key := noticeKey(b.agent, account)
 	last, ok := h.lastNotice(ctx, key)
 	now := h.now()
 	if ok && last.Reason == reason && now.Sub(timeOf(last.At)) < NoticeAgain && !h.backSince(b.agent, reason, last) {
-		return
+		return nil
 	}
 	h.take(ctx)
 	if _, err := b.bot.CreateQuiet(ctx, channel, texts[reason], "", h.noticeProps()); err != nil {
-		err = ofBot(err)
+		if t := transientOnly(err); t != nil || botUnauthorized(ofBot(err)) {
+			return ofBot(err) // a 429, a 5xx, the network, a refused token: tried again
+		}
 		h.warn(b, "persondm: a notice to a person was not posted", err)
-		return
+		return nil
 	}
 	n := note{Reason: reason, At: now.UnixMilli()}
 	raw, _ := json.Marshal(n)
 	if err := h.State.SetPDM(ctx, key, raw); err != nil {
 		h.remember(key, n)
 	}
+	return nil
 }
 
 // backSince says whether an `away` notice's absence ended: the agent was fresh
