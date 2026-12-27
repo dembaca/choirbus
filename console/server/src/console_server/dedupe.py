@@ -61,7 +61,8 @@ class Dedupe:
         there starts the next, unless a moved connection's lands on what was read already."""
         cseq = key[0]
         run, last = self._on.get(conn, (self._run, 0))
-        if cseq <= last and not (conn in self._moved and key in self._seen_set):
+        repeat = conn in self._moved and key in self._seen_set   # a moved one catching up
+        if cseq <= last and not repeat:
             run += 1
         self._on[conn] = (run, cseq)
         return run
