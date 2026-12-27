@@ -47,8 +47,8 @@ def subject(owner: str = ALICE, key: str = KEY) -> str:
 
 
 def deliver(f: Fleet, seq: int, body: bytes, owner: str = ALICE, key: str = KEY,
-            at: float = NOW, headers: dict[str, str] | None = None) -> bool:
-    return f.on_notice(subject(owner, key), body, headers, ack(seq, at), "console")
+            at: float = NOW, headers: dict[str, str] | None = None, anew: bool = False) -> bool:
+    return f.on_notice(subject(owner, key), body, headers, ack(seq, at), "console", anew)
 
 
 def tick(f: Fleet, seq: int, at: float) -> None:
@@ -144,7 +144,7 @@ def test_a_delete_and_a_replay_are_read() -> None:
     assert f.notices("alice~example") == []
     # a consumer made anew replays: what it does not deliver again is gone
     deliver(f, 3, record("c000000000000004"), key="c000000000000004")
-    deliver(f, 1, record("c000000000000005"), key="c000000000000005")
+    deliver(f, 1, record("c000000000000005"), key="c000000000000005", anew=True)
     assert [r["id"] for r in f.notices("alice~example")] == ["c000000000000005"]
 
 

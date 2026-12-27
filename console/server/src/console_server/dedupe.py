@@ -31,10 +31,17 @@ class Dedupe:
     it has read (#1767: the consumer made anew at a renewal's connect delivers
     to the old connection, which may read it only after the new one joined or
     read the new consumer itself; the newest connection is the one that stays,
-    so it is never taken for the older one's tail)."""
+    so it is never taken for the older one's tail). A moved connection may still
+    hold a late delivery of the old consumer, with a higher sequence: its step
+    back onto what another connection already read is no consumer made anew.
+
+    ``anew`` says whether the delivery just taken is the first of a consumer made
+    anew: the readers forget on that word alone."""
 
     def __init__(self) -> None:
         self.consumer = ""
+        self.anew = False                           # the delivery just taken started a new consumer
+        self._moved: set[int] = set()               # moved to a run it did not find, nothing shared yet
         self._seen: deque[tuple[int, int]] = deque(maxlen=SEEN_MAX)
         self._seen_set: set[tuple[int, int]] = set()
         self._last_cseq = 0
@@ -44,14 +51,17 @@ class Dedupe:
     def join(self, conn: int) -> None:
         """A connection is about to subscribe: what it gets follows what was read."""
         self._on.pop(conn, None)
+        self._moved.clear()                         # a renewal later, no late delivery is left
         self._on[conn] = (self._run, self._last_cseq)
         if len(self._on) > 8:                       # the oldest connections are long closed
             del self._on[next(iter(self._on))]
 
-    def _run_of(self, conn: int, cseq: int) -> int:
-        """The run a delivery on `conn` belongs to: a step back there starts the next."""
+    def _run_of(self, conn: int, key: tuple[int, int]) -> int:
+        """The run a delivery on `conn` belongs to (`key`: consumer and stream sequence): a step back
+        there starts the next, unless a moved connection's lands on what was read already."""
+        cseq = key[0]
         run, last = self._on.get(conn, (self._run, 0))
-        if cseq <= last:
+        if cseq <= last and not (conn in self._moved and key in self._seen_set):
             run += 1
         self._on[conn] = (run, cseq)
         return run
@@ -59,6 +69,7 @@ class Dedupe:
     def take(self, reply: str | None, conn: int = 0) -> str:
         """The consumer's name for a delivery to read, '' to drop it. `conn`
         names the connection it came on (any int that differs per connection)."""
+        self.anew = False
         consumer = consumer_of(reply)
         ack = parse_ack(reply)
         if not consumer or ack is None:
@@ -66,29 +77,33 @@ class Dedupe:
         self.consumer = self.consumer or consumer
         if consumer != self.consumer:
             return ""
-        run = self._run_of(conn, ack.consumer_seq)
+        key = (ack.consumer_seq, ack.stream_seq)
+        run = self._run_of(conn, key)
         if run < self._run:
             return ""                               # the tail of an older consumer
         if run > self._run:
             self._start(run, conn)
-        key = (ack.consumer_seq, ack.stream_seq)
         if key in self._seen_set:
+            self._moved.discard(conn)               # it reads what another did: the same consumer
             return ""                               # the other connection's copy
-        self._remember(key)
+        self._remember(key, conn)
         return consumer
 
     def _start(self, run: int, found_on: int) -> None:
         """A consumer made anew: what was read is forgotten."""
-        self._run = run
+        self._run, self.anew = run, True
+        self._moved.clear()
         order = list(self._on)                      # as they joined, the oldest first
         for newer in order[order.index(found_on) + 1:] if found_on in order else []:
             self._on[newer] = (run, 0)
+            self._moved.add(newer)
         self._seen.clear()
         self._seen_set.clear()
 
-    def _remember(self, key: tuple[int, int]) -> None:
+    def _remember(self, key: tuple[int, int], conn: int) -> None:
         if len(self._seen) == self._seen.maxlen:
             self._seen_set.discard(self._seen[0])
         self._seen.append(key)
         self._seen_set.add(key)
-        self._last_cseq = key[0]
+        if conn not in self._moved:                 # a moved one's may be the old consumer's
+            self._last_cseq = key[0]

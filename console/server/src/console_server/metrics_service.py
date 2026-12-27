@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from nats.aio.client import Client as NatsClient
 
+from .dedupe import Dedupe
 from .nats_read import View
 from .nats_read import tls_options  # noqa: PLC0415  the same TLS as every reading
 from . import config  # noqa: F401  the type of the settings (a seam for tests)
@@ -62,6 +63,7 @@ class MetricsService:
         self._stopped = asyncio.Event()
         self.subscribed = asyncio.Event()   # set once the subjects are live
         self.last_delivery: float = 0.0   # monotonic, for the page's liveness
+        self._presence = Dedupe()         # says when the consumer was made anew (#1767)
 
     def start(self) -> None:
         """The reading runs beside the HTTP side until the console stops."""
@@ -169,11 +171,13 @@ class MetricsService:
         (the event: set by the disconnected callback, awaited here)."""
         done = lost
 
+        self._presence.join(id(nc))   # a consumer made anew is told by its step back (dedupe.py)
+
         async def presence(msg: Any) -> None:
             self.last_delivery = time.monotonic()
-            if self.view.fleet.on_delivery(msg.subject, msg.data, msg.reply,
-                                            self.settings.presence_stream,
-                                            METRICS_PRESENCE_CONSUMER):
+            if self._presence.take(msg.reply, id(nc)) and self.view.fleet.on_delivery(
+                    msg.subject, msg.data, msg.reply, self.settings.presence_stream,
+                    METRICS_PRESENCE_CONSUMER, self._presence.anew):
                 self.view.fire()
 
         async def stats(msg: Any) -> None:

@@ -158,11 +158,9 @@ class Fleet:
     _attests: dict[str, tuple[int, float, Attestation]] = field(default_factory=dict)
     # notice key -> (the owner's anchor key of its subject, the open record) (RT-6.34)
     _notices: dict[str, tuple[str, notices.NoticeRecord]] = field(default_factory=dict)
-    _notice_cseq: int = 0
     count: Callable[[], None] | None = None   # the process-wide counter (#158, telemetry)
     # (home, agent, ask seq) -> the full card read from ASKCARDS (#667), None without a book
     card_lookup: Callable[[str, str, int], natsbus.OpenAsk | None] | None = None
-    _presence_cseq: int = 0
     _server_now: float = 0.0
     # the clocks beside each server stamp: (server time, monotonic time)
     # — the floor's elapsed time is monotonic, so a jump of the host's
@@ -196,7 +194,7 @@ class Fleet:
         return max(self._server_now, at + (time.monotonic() - mono))
 
     def on_delivery(self, subject: str, data: bytes, reply: str | None,
-                    stream: str, consumer: str) -> bool:
+                    stream: str, consumer: str, anew: bool = False) -> bool:
         """One delivery of the presence consumer: ``True`` when something in
         the fleet changed. Anything without this consumer's JetStream
         metadata is dropped, as NatsBus drops it."""
@@ -205,7 +203,7 @@ class Fleet:
             return False
         self.last_delivery_at = time.monotonic()
         self._see(ack.time)
-        if ack.consumer_seq <= self._presence_cseq:
+        if anew:   # the caller's Dedupe says so; a step back in the sequence alone does not (#1767)
             # The consumer was made anew (here: the console reconnected):
             # remembered claims may not be in the replay. Forget them; the asks
             # too: the new consumer may no longer cover a channel the person
@@ -216,7 +214,6 @@ class Fleet:
             self._asks.clear()
             self._hints.clear()
             self.synced = False
-        self._presence_cseq = ack.consumer_seq
         if ack.pending == 0:
             self.synced = True
             self.last_sync_at = time.monotonic()
@@ -745,7 +742,7 @@ class Fleet:
         return out
 
     def on_notice(self, subject: str, data: bytes, headers: dict[str, str] | None,
-                  reply: str | None, consumer: str) -> bool:
+                  reply: str | None, consumer: str, anew: bool = False) -> bool:
         """One delivery of the login's notices consumer (RT-6.34): ``True`` when the open
         notices changed. ``$KV.BUS_NOTICES.<anchor key>.<key>``, read strictly
         (``notices.decode_record``); an open record is kept until its exp, a confirmed one,
@@ -757,10 +754,9 @@ class Fleet:
             return False
         self.last_delivery_at = time.monotonic()
         self._see(ack.time)
-        if ack.consumer_seq <= self._notice_cseq:
+        if anew:
             # the consumer made anew (a reconnect): it delivers every record again
             self._notices.clear()
-        self._notice_cseq = ack.consumer_seq
         t = subject.split(".")
         op = (headers or {}).get("KV-Operation", "")
         try:
