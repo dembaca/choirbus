@@ -4189,8 +4189,11 @@ class NatsPort:
         a withdrawal) or, an answer itself, replaces: the last one this process told, which may still wait in the
         inbox, else what reached the agent (`asks.holds`, a reply too). Not one that says the same, nor a plain no
         for an answer. In doubt it does; but the answer of somebody who may not approve replaces none. For a reply:
-        whether it holds anybody's answer to that ask (`_holds_any`)."""
+        whether it holds anybody's answer to that ask (`_holds_any`); for a withdrawal of what never arrived
+        (`unsure`): `_ended_unheard`."""
         key, target = identity.key_now(self), post_id(ch, i.target)
+        if i.kind == backlog.UNREACTION and i.unsure:
+            return self._ended_unheard(key, target, i)
         ends = i.kind == backlog.UNREACTION or "no" == _answer_key(i.emoji)
         if not (ends or self._may_count(i.anchor)):
             return False
@@ -4209,6 +4212,18 @@ class NatsPort:
         if told is not None:
             return told[0] not in ended
         return asks.holds(key, target, person_id(anchor), ended, ends=ends)
+
+    def _ended_unheard(self, key: str, target: str, i: backlog.Item) -> bool:
+        """RT-6.65 step 4: the person took back an answer that is not in the backlog. Whether it may have ended one the agent
+        holds without the agent hearing it: another one of theirs, unless the one taken back reached the agent (its SEEN
+        key). Never by somebody who may not approve."""
+        if not self._may_count(i.anchor):
+            return False
+        if not key or not asks.readable(key):
+            return True
+        if asks.was_seen(key, asks.seen_key(target, person_id(i.anchor), i.emoji)):
+            return False
+        return self._holds_other(key, target, i.anchor, {_answer_key(i.emoji)}, ends=True)
 
     def _answered_asks(self, ch: str) -> list[int] | None:
         """RT-6.65 step 4: the session's open asks in `ch` that the agent holds an answer to (`_holds_any`), by stream

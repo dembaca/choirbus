@@ -229,8 +229,8 @@ class Item:
     at: float = 0.0
     signed: bool = False
     done: bool = False
-    # Dropped, though it may be its person's last word (`_unsure`), or a reply that goes on (`_reply_in_doubt`): where the
-    # agent holds an earlier answer, the ask lapses.
+    # Dropped, though it may be its person's last word (`_unsure`), or a reply that goes on (`_reply_in_doubt`), or a
+    # withdrawal of an answer that is missing (`_takes_nothing`): where the agent holds an earlier answer, the ask lapses.
     unsure: bool = False
     # Of a withdrawal (_undone): when the unheard answer it takes back was given, and the person's latest unheard
     # one that said something else (0: none).
@@ -356,6 +356,19 @@ def _taken_back(i: Item, group: list[Item]) -> list[Item]:
     same = [g for g in group if g.emoji == i.emoji and g.seq < i.seq and g.kind in (REACTION, UNREACTION)]
     since = max((g.seq for g in same if g.kind == UNREACTION), default=0)
     return [g for g in same if g.seq > since]
+
+
+def _takes_nothing(i: Item, items: list[Item], processed: int) -> bool:
+    """A withdrawal of an answer that is not among the `items` of a backlog that is not whole: the answer may never have
+    arrived, and would have ended the one before it (`NatsPort._ended_unheard`)."""
+    if i.kind != UNREACTION or not i.answer or i.seq <= processed:
+        return False
+    return not _taken_back(i, [g for g in items if (g.anchor, g.target) == (i.anchor, i.target)])
+
+
+def _backs_marked(keep: list[Item], items: list[Item], processed: int) -> list[Item]:
+    """`keep`, each withdrawal marked `unsure` that finds nothing to take back."""
+    return [replace(i, unsure=True) if _takes_nothing(i, items, processed) else i for i in keep]
 
 
 def _settled(group: list[Item], processed: int) -> list[Item]:
@@ -840,7 +853,7 @@ class Backlog:
         """`lapsed`, and in stream order with it the posts on no open ask from while no process ran (`_while_off`):
         marked CUT, of which the port keeps a mention alone (#1645). A live
         answer that is not sure lapses too (`_doubtful`), with its ask where the agent holds an earlier one of that
-        person (`_unsure`). A reply on an open ask of which that holds, or read back, goes on marked REPLY, and its
+        person (`_unsure`), and so does the ask of a withdrawal that finds nothing to take back (`_takes_nothing`). A reply on an open ask of which that holds, or read back, goes on marked REPLY, and its
         ask lapses where the agent holds an answer (`_reply_in_doubt`). A no or a withdrawal
         read back goes on where the agent holds what it ends."""
         c, has = self._chans[ch], self.agent_has
@@ -850,7 +863,7 @@ class Backlog:
         keep += [i for i in _ending(c.items, processed) if has is not None and has(ch, i)]
         cut = [i for i in _others(c.items, keep) if _while_off(i, processed) and i.target not in c.asks]
         c.off.update({i.seq: CUT for i in cut} | {i.seq: REPLY for i in replies})
-        return sorted([*keep, *cut], key=lambda i: i.seq)
+        return sorted([*_backs_marked(keep, c.items, processed), *cut], key=lambda i: i.seq)
 
     def off(self, ch: str, seq: int) -> str:
         """How a kept event of `ch` goes on where it is a person's post that is not live, on no open ask (#1645),
