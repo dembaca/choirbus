@@ -10,7 +10,7 @@ import pytest
 from fakes import WORK, FakeBus, FakeRegistrar
 from test_nats_port import ALICE, ME, FakeNats, _settings, arrive
 from test_people_over_nats import _att, all_on
-from test_planb_gate5_replay import HOUR_MS, MM1, MM2, MM3, History, _now, _raw
+from replay_rig import HOUR_MS, MM1, MM2, MM3, History, _now, _raw
 
 from choirbus import compose, hookapi, server, watermark
 from choirbus.natsbus import DM_SINCE, Message

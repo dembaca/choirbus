@@ -49,7 +49,7 @@ code does today and point here where a decision will change them.
 | ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Accepted 2026-12-18; built for 0.130.0 (point 6 keeps what is); the amendment of 2026-12-21 to point 8 (the server follows its session across `/clear`, a resume and `--continue`) accepted and built for 0.131.0 | #1190, #1193, #1232 |
 | ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release, a hotfix PR its CI as every PR into `main`; nightly CI on `dev`, the services' images also from `dev` (tag `dev`), the go into `dev` from ~masterplan's 👑; tags, their check and publishing unchanged | Decided 2026-12-20; the rules are written, the workflows not yet built | — |
 | ADR-040 | A join through the harness's sign-in dialog: `/choirbus:join` calls a tool `join` that opens Keycloak's sign-in in an elicitation in URL mode, the authorization code with PKCE coming back to the host's loopback; the device login stays as the fallback, its waiting login shown in the console without link or code | Accepted 2026-12-21; the host's dialog built in 0.131.0, on both MCP revisions from #1302 | — |
-| ADR-041 | A session without access to its home runs without it, in its other granted channels, says what is missing, and the home comes by itself; what is meant for the home is refused, never sent elsewhere; reverses the 0.119.0 rule that kept it off the bus |
+| ADR-041 | A session without access to its home runs without it, in its other granted channels, says what is missing, and the home comes by itself; what is meant for the home is refused, never sent elsewhere; reverses the 0.119.0 rule that kept it off the bus | Accepted 2026-12-22; built 0.132.0 (RT-6.10 step 8) | #1348 |
 | ADR-042 | A person's documents for the agent: the bridge passes the bytes of a PDF or an Office file on when asked; the host reads the text in a process of its own with limits, and hands Claude Code a PDF whole as an embedded resource; nothing is written to a file | Accepted 2026-12-23; built 0.132.0 (RT-6.23 step 5) | #1345 |
 | ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Accepted 2026-12-23 (ask n1:ai-agent-bus-dev:33288); the login service built for 0.132.0 (RT-6.61), the console not yet; who enters a group decided by the owner 2026-12-23; the rest postponed by the owner 2026-12-23 | #1328 |
 | ADR-044 | Monitoring of the central components: few metrics per service without a label naming a person, agent or home, nine alert rules, a Grafana dashboard, all off by default in the chart; new metrics pages on a listener of their own behind a NetworkPolicy without a token; a small own text writer in the Go services; NATS through the ready-made exporter; service health for operators on the console's Stats page | Accepted 2026-12-26 by the owner; proposed and updated 2026-12-23, targeted at 0.133.0; built but for the console's tiles | #1406, #190 |
@@ -2101,7 +2101,9 @@ agent.
   hash over the whole wording; else the record's wording, the v1 hash and the `cut` refusal stay.
 - **An ask's Markdown, rendered inert** (#519, the coordinator's design call of 2026-12-03). Context,
   recommendation and where render as Markdown blocks, the need inline in the detail; lists keep it plain. **The
-  decision's wording is never Markdown:** plain text exactly as written, so what is approved is what was written. A fenced block in it is only set in a monospaced box (#1691): the block's characters and line breaks unchanged, the fence lines of a known language tidied into a small name above it, the whole text as signed under "Raw" (RT-6.43 step 6).
+  decision's wording is never Markdown:** plain text exactly as written, so what is approved is what was written. A fenced block in it is only set in a monospaced box (#1691): the block's characters and line breaks unchanged, the fence lines of a known language tidied into a small name above it, the whole text as signed under "Raw" (RT-6.43 step 6). So backticks around a word
+  (``Set the tag to `0.133.0`.``) show as written. One or two blank lines right before such a block stay in the text and
+  take no room, so the block stands under the words that name it; a longer run is named as white space (#1692).
   The text is the agent's and untrusted, so a small renderer of its own (`console/web/src/ui/markdown.tsx`) makes
   React nodes and never parses HTML. Rendered: paragraphs, fenced code verbatim, lists (each item keeping its
   number), `**bold**` by CommonMark's flanking rules (#534), code spans, links, ATX headings (below the page's own
@@ -2123,6 +2125,20 @@ agent.
   stays linear (no backtracking, lists at most eight deep). Rejected: a library with an HTML sanitizer (a new
   dependency and an HTML path where none is needed), escaping everything (long asks unreadable), Markdown in the
   decision (rendering could change what an approval appears to cover).
+
+**Views that explain themselves** (the owner's rule: console views carry almost no descriptive text).
+
+- **Text off the page:** the Asks heading says only how many asks are open, the open permission prompts among them as
+  in the tab (with one open, no panel says that no ask is open). The hint of what signs a yes and the footnotes of the
+  Stats cards are an icon with the sentence in its tooltip and for a screen reader. The activity card has one legend,
+  each group's bus words in its tooltip.
+- **A command wraps only at spaces** (the decision's box and a permission prompt's call, values and raw text): never
+  after a hyphen; only a word too long for a line breaks within. In a box, what wraps stands indented under the line's
+  start, so it does not look like a command of its own. In a text of several lines each real line's start has a dot in
+  the margin (CSS only, no part of the text or of a copy), so a line without one always continues the line above,
+  also where the text's own leading spaces look like the indent. The characters are the call's, unchanged
+  (`console/web/src/ui/wrap.tsx`).
+- A code block of an ask's context or recommendation is drawn like the decision's box.
 
 **Answering an ask from the console** (#285, the owner's go of 2026-11-29 on the design, ask n1:ai-agent-bus-dev:2341,
 built 0.111.0; [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 14). Way A's write:
@@ -3208,7 +3224,7 @@ anchors stay and have to be named, not denied.
 
 ## ADR-021: The classes of what an agent asks a human for
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1108): the three classes, the typed action and the server's floor, in `ask_human`, the v3 ask card and the host's check (RT-6.11 step 9, RT-6.25 step 9, RT-6.56); the owner's rules that spare asks (point 6) and the statistics per class (point 5) are not built ([accepted, built from 0.132.0, signed on the console's Manage page](#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes): the amendment of 2026-12-23 at the end of ADR-025 lets a person set per home which approvals need a signature, down to none, #1379). The classes of actions of the goal *no-remote-control* (ADR-020, its consequences).
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1108): the three classes, the typed action and the server's floor, in `ask_human`, the v3 ask card and the host's check (RT-6.11 step 9, RT-6.25 step 9, RT-6.56); the owner's rules that spare asks (point 6) and the statistics per class (point 5) are not built. The classes of actions of the goal *no-remote-control* (ADR-020, its consequences).
 
 **Built as / notes:**
 - The owner confirmed the cut into three classes on 2026-12-08 (bus ask n1:ai-agent-bus-dev:12141); the order of the designs was confirmed in bus ask n1:ai-agent-bus-dev:12105. The cut was first the input record's own proposal.
@@ -3382,8 +3398,8 @@ anchors stay and have to be named, not denied.
   a click, and a lift into `host` costs a gesture and narrows who may answer.
   On a host without pins a lift still only makes a question an approval.
 - **An ask and its card gain fields** (`class`, `action`, `object`, `scope`;
-  the v3 card). An older reader ignores them; the console is to show them (its
-  card reader does not take the v3 card yet, 0.125.0).
+  the v3 card). An older reader ignores them; the console reads and shows them
+  (0.125.0).
 - **Classifying by words stays a heuristic** that only lifts. What a person
   approves is the typed action the agent declared. A steered agent can still
   call a merge an approach question: then it holds no approval for a merge, and
@@ -3398,7 +3414,7 @@ anchors stay and have to be named, not denied.
 
 ## ADR-022: Approvals and invitations signed by a key the person holds
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1047): the signed approval and the session key's certificate, and the host's check of both (RT-6.56, `approvals.py`), over the console's answer with a `proof`; the console's server reads the card v3 and carries a `proof` to a host on 0.125.0 or later (RT-6.43 step 14), and the Asks page signs (RT-6.56 step 7); the signed permission verdict (point 3) is built for 0.132.0 as the amendment of 2026-12-23 below says (accepted 2026-12-23, #1380); the invitations of other persons (point 6) were built with ADR-024 and withdrawn by its amendment of 2026-12-15 ([accepted, built from 0.132.0, signed on the console's Manage page](#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes): the amendment of 2026-12-23 at the end of ADR-025 lets a person set per home which approvals need a signature, down to none, #1379). The signed approvals of the goal *no-remote-control* (ADR-020), built on the classes of ADR-021.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1047): the signed approval and the session key's certificate, and the host's check of both (RT-6.56, `approvals.py`), over the console's answer with a `proof`; the console's server reads the card v3 and carries a `proof` to a host on 0.125.0 or later (RT-6.43 step 14), and the Asks page signs (RT-6.56 step 7); the signed permission verdict (point 3) is built for 0.132.0 as the amendment of 2026-12-23 below says (accepted 2026-12-23, #1380); the invitations of other persons (point 6) were built with ADR-024 and withdrawn by its amendment of 2026-12-15. The signed approvals of the goal *no-remote-control* (ADR-020), built on the classes of ADR-021.
 
 **Built as / notes:**
 - It starts from the input record's section 7.4, rank 3, and its "middle way", which the owner called acceptable on 2026-12-06, and from the experiment beside it ([`poc-passkey-freigabe/`](../proposals/no-remote-control/poc-passkey-freigabe/)).
@@ -3474,7 +3490,7 @@ anchors stay and have to be named, not denied.
      - `v: 1` and `kind: "signed-approval"` (not `approval`, an ask's kind);
      - `ask`, the ask's id (`n1:<home>:<seq>`), and `agent`, the asking
        session's NATS name;
-     - `card`, the ask card's v2 digest, which ties the approval to the wording
+     - `card`, the ask card's v3 digest, which ties the approval to the wording
        the asking server wrote;
      - `class`, `action`, `object` and `scope`, the typed action of ADR-021
        point 3, as the ask carries it;
@@ -4285,7 +4301,8 @@ administrator's consent are ADR-025's; how a person's key reaches the host is AD
 - **A new home needed an operator's hand three times** (#318): a NATS configuration change for
   the bridge's rights, a restart of the bridge, its consumer made by hand. The owner's word of
   2026-11-28: adding a channel becomes a function of the console, with no restart; the bridge
-  bot makes the Mattermost side; `CB_NATS_HOMES` stays the person's own setting at the host.
+  bot makes the Mattermost side; `CB_NATS_HOMES` stays the person's own setting at the host
+  (read by nothing since 0.132.0).
 - **What a home gives** (Section 8.2): its members' read and post rights in it, at their next
   credential, and no trust. Another owner's agent posting there is `foreign`, its TASK a
   request (RT-6.16); no code reads a home's owner as an authority.
@@ -4475,6 +4492,11 @@ administrator's consent are ADR-025's; how a person's key reaches the host is AD
   person's key from the hosts that pinned it when they leave (here a home only becomes orphaned).
 - **ADR-025:** the ask mode and the mandate stay settings of each host's own trusted humans,
   never of a home's owner (point 1).
+- **A test per right**, as ADR-020 asks: with a home owner's rights in hand, try to make another
+  owner's agent take a task or an approval, and fail.
+- **Retention:** the messages of a retired home and the record of a person who left. Logs of
+  people's approvals are fit to watch how people behave, so they are a matter for
+  co-determination (the input record's section 7.4).
 
 **Open point: the room a mandate names.** A mandate lives in the entry of the agents' home and
 names another room, whose 👑 it addresses. A halt or retirement of that named room does not end
@@ -4482,11 +4504,6 @@ it: it stays in the entry until its own end (at most 30 days) and applies again 
 lifted. The login service only refuses to set a mandate that names a halted or retired room
 (`mandateAllowed` in `services/auth/internal/admin/agents.go`); whether a room act on the named
 room should end it too is not decided ([#1134](https://github.com/dembaca/choirbus/issues/1134)).
-- **A test per right**, as ADR-020 asks: with a home owner's rights in hand, try to make another
-  owner's agent take a task or an approval, and fail.
-- **Retention:** the messages of a retired home and the record of a person who left. Logs of
-  people's approvals are fit to watch how people behave, so they are a matter for
-  co-determination (the input record's section 7.4).
 
 **Alternatives:**
 
@@ -8585,9 +8602,10 @@ who are no operators see more in the console (#927).
 
 **Consequences and open points:**
 
-- **Answering stays the operators'.** A member answers her agents' asks in the chat as today. An
-  answer right for members on their own agents' homes (the operator's `Answerable` homes, cut to
-  her sphere) is a later decision of its own: it is a publish right on `<bus>.ans.…`.
+- **Answering was the operators' until 0.131.0.** A member answered her agents' asks in the chat.
+  Since 0.131.0 she answers them in the console too, on her own agents' homes (the operator's
+  `Answerable` homes, cut to her sphere): a publish right on `<bus>.ans.…` (point 4, amended
+  2026-12-22).
 - **Stats of her own agents** (per agent, from `<stats>.<agent>` of the agents `AgentsOf`
   names at the issue) are left out; the Agents view shows what presence carries.
 - **Other people's agents that trust her** stay outside the sphere unless they live in her
@@ -9096,7 +9114,8 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
 - **Commands at the host are not wanted.** `choirbus join` and `choirbus-trust` run in the
   person's shell outside the sandbox; the owner wants none of them from 0.130.0. The settings'
   fingerprint (`CB_SETTINGS_FINGERPRINT`, RT-6.48) and the owner's fixed pin (`CB_OWNER_PIN`, the
-  line `cbpin1-…` of the console's "Your signing keys" page, "Your keys" until 0.129.x, RT-6.55) are already environment values.
+  line `cbpin1-…` on the console's page "Manage", under "Your Passkeys", "Your keys" until 0.129.x
+  and "Your signing keys" until 0.131.x, RT-6.55) are already environment values.
 
 **Decision:**
 

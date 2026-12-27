@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from test_crown_nats import HOME
-from test_planb_piece14c2b import HOME_ID, BotLess, _clean, serve  # noqa: F401 — fixtures
+from botless_rig import HOME_ID, BotLess, _clean, serve  # noqa: F401 — fixtures
 
 from choirbus import homes
 from choirbus.model import NotFound

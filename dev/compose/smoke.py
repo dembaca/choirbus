@@ -29,12 +29,13 @@ from smoke_rows_console import row10, row15, row16, row17
 from smoke_rows_quickstart import row13, row14, row21
 from smoke_rows_signed import row19, row22, row23
 from smoke_rows_foreign import row24
+from smoke_rows_wake import row25
 
 ROWS: dict[str, Callable[[], Awaitable[None]]] = {
     "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9,
     "10": row10, "11": row11, "12": row12, "13": row13, "14": row14, "15": row15, "16": row16, "17": row17,
     "18": row18, "19": row19, "20": row20, "21": row21, "22": row22, "23": row23,
-    "24": row24}
+    "24": row24, "25": row25}
 
 
 # The bridge waits up to 35 s after each start for the consumers of its earlier start to go

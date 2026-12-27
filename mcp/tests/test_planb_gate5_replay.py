@@ -16,89 +16,25 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Mapping
 from typing import Any
 
 import pytest
 from fakes import WORK, FakeBus, FakeRegistrar
-from test_nats_port import ME, FakeNats, _settings, make
+from test_nats_port import ME, FakeNats, _settings
 from test_people_over_nats import _att, all_on
-from test_planb_piece11 import _events, _person, _queued, _reads, _settle
+from replay_rig import _events, _person, _queued, _reads, _settle
 
 from choirbus import asks, channel, compose, nats_port, server
 from choirbus.events import PostEvent
 from choirbus.nats_port import NatsEvents, NatsPort, person_id
 from choirbus.natsbus import PersonMessage
 from choirbus.websocket_inbox import WebSocketInbox
+from replay_rig import HOUR_MS, History, MM1, MM2, MM3, _ids, _now, _raw, _reaction, _setup
 
-ALICE = "c" * 26  # dembaca's Mattermost account
 MALLORY = "m" * 26  # another person's account, no approver
 HUMAN = "h" * 26
-MM1 = "q1w2e3r4t5y6u7i8o9p0a1s2d3"
-MM2 = "z9x8c7v6b5n4m3l2k1j0h9g8f7"
-MM3 = "p" * 26
 ASK = "k" * 26
 AGENT_POST = "b" * 26
-HOUR_MS = 3_600_000
-
-
-def _now() -> int:
-    return int(time.time() * 1000)
-
-
-def _record(anchor: str, account: str, approver: bool) -> dict[str, Any]:
-    now = time.time()
-    return {"v": 1, "account": account, "anchor": anchor, "name": anchor, "approver": approver,
-            "iat": now, "exp": now + 600}
-
-
-def _reaction(at: int, emoji: str = "white_check_mark", approver: bool = True) -> dict[str, Any]:
-    return {"user_id": ALICE, "emoji_name": emoji, "create_at": at, "anchor": "dembaca",
-            "account": _record("dembaca", ALICE, approver)}
-
-
-def _raw(pid: str, at: int, *, anchor: str = "dembaca", account: str = ALICE, approver: bool = True,
-         message: str = "stop", root: str = "", reactions: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    raw: dict[str, Any] = {"id": pid, "channel_id": WORK, "user_id": account, "create_at": at,
-                           "message": message, "anchor": anchor, "root_id": root,
-                           "account": _record(anchor, account, approver)}
-    if reactions:
-        raw["metadata"] = {"reactions": reactions}
-    return raw
-
-
-class History:
-    """The bridge's side: the oldest `limit` posts from `since` on, `more` and `next` past them."""
-
-    def __init__(self, posts: list[dict[str, Any]], fail: int = 0) -> None:
-        self.posts, self.fail = posts, fail
-        self.asked: list[dict[str, Any]] = []
-        self.hold: asyncio.Event | None = None
-
-    async def __call__(self, channel: str, *, since: int | None = None, thread: str = "",
-                       limit: int = nats_port.HISTORY_LIMIT) -> tuple[Mapping[str, Any], list[Any]]:
-        self.asked.append({"channel": channel, "since": since, "thread": thread, "limit": limit})
-        if self.hold is not None:
-            await self.hold.wait()
-        if self.fail:
-            self.fail -= 1
-            raise nats_port._HistoryError("busy")
-        after = sorted((p for p in self.posts if p["create_at"] >= (since or 0)), key=lambda p: p["create_at"])
-        got = after[:limit]
-        out: dict[str, Any] = {"v": 1, "channel": channel, "posts": got}
-        if len(after) > limit:
-            out |= {"more": True, "next": got[-1]["create_at"] + 1}
-        return out, got
-
-
-def _setup(monkeypatch: pytest.MonkeyPatch, history: History) -> tuple[NatsPort, Any, Any]:
-    port, inner, fake = make()
-    assert fake is not None
-    all_on(fake)
-    port._history = history  # type: ignore[method-assign]
-    port._born_ms = _now() - 3 * HOUR_MS  # a session started long before the outage
-    fake.approvers.add("dembaca")
-    return port, inner, fake
 
 
 async def _outage(port: NatsPort, fake: Any, minutes: float, *, back: bool = True) -> int:
@@ -116,11 +52,6 @@ async def _outage(port: NatsPort, fake: Any, minutes: float, *, back: bool = Tru
         await port.check_people()
         await _settle(port)
     return int(t * 1000)
-
-
-def _ids(got: list[Any]) -> list[str]:
-    return [e.post.id if isinstance(e, PostEvent) else f"r:{e.reaction.post_id}:{e.reaction.emoji_name}"
-            for e in got]
 
 
 async def test_a_gap_over_ten_minutes_is_replayed_once(monkeypatch: pytest.MonkeyPatch) -> None:

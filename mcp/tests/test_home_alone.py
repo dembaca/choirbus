@@ -13,8 +13,8 @@ import pytest
 from test_home_access import World
 from test_home_verdict import SmallBus
 from test_natsbus import Rig, until
-from test_planb_piece12 import GUEST_ID, IDS, _history, rig  # noqa: F401 — the live fixture
-from test_planb_piece5b import Bridge
+from bridge_rig import GUEST_ID, IDS, _history, rig  # noqa: F401 — the live fixture
+from bridge_rig import Bridge
 
 from choirbus import compose, hookapi, identity, lease, login, natsbus, nats_port, server, startstage
 from choirbus.nats_port import NatsPort, NatsPortError

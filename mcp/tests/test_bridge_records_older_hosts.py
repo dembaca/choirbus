@@ -4,7 +4,7 @@ today's host and by the hosts of 0.108.0 and 0.109.0 with their own readers.
 The plain-JSON fixtures in ``testdata/bridge_records/`` are what the Go writers
 emit (each writer's package compares them, ``-update-bridge-records`` rewrites
 them); the signed records ``testdata/bridge-*.jws`` are #151's
-(``services/bridge/internal/commands``). Each row runs one record through one
+(``services/bridge/internal/records``). Each row runs one record through one
 host's reader: today's code, and the tags' own code loaded from git
 (older_hosts.py; without the tags PROVEN stands in, and CI fails once a reader
 or a fixture changed since the last proof). Every record is read by every host,
@@ -280,11 +280,14 @@ PROVEN = {
         # of a bridge record changed: the tags pass again
         # RT-6.65 step 4: a tick that fails ends no hand-over (`NatsBus._backlog_wait` logs its type once and goes
         # on), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # a follow counts only from its signer's own subject (0.133.0, RT-6.54 step 3): follow.py, which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
         # #1749 (RT-6.65 step 4): natsbus counts the failed ticks at one backlog entry for bus_info
         # (`NatsBus._backlog_fails`), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # RT-6.65 step 4: natsbus tries a backlog entry whose callback fails again, then skips it (`_backlog_skip`,
         # handover.py), which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "37097ba98a798158bc5aefc881ded010008a05d7c5a40f498ed3d5dbe7cfd690",
+        # RT-6.65 step 4 and dev's changes of 0.133.0 together: no reader of an answer changed; the tags pass again
+        "f4520686a0aa307c45612bf4c0037d816ebf03da3188f1c6dc3ed9cadbb1507e",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

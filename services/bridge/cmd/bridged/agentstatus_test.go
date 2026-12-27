@@ -15,24 +15,24 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 )
 
-func TestPiece9NeedsTheAgentsOwnBots(t *testing.T) {
-	p := newPiece9(config.Config{}, homes.Fixed("home"), slog.New(slog.NewTextHandler(io.Discard, nil)),
+func TestAgentStatusNeedsTheAgentsOwnBots(t *testing.T) {
+	p := newAgentStatus(config.Config{}, homes.Fixed("home"), slog.New(slog.NewTextHandler(io.Discard, nil)),
 		mm.New("http://127.0.0.1:1", "x"), nil, presence.New(), &presence.Claims{}, nil)
 	if p != nil || len(p.handlers()) != 0 || p.shownStore() != nil {
-		t.Fatal("piece 9 runs without the agents' own bots")
+		t.Fatal("the agent status runs without the agents' own bots")
 	}
 	p.run(context.Background(), &sync.WaitGroup{}) // nothing to run
 	if p.on() {
-		t.Fatal("piece 9 on without the agents' own bots")
+		t.Fatal("the agent status on without the agents' own bots")
 	}
 }
 
 // Without the agents' own bots (how the lab runs the bridge) the request
-// wiring in run adds the permission, history and file pieces to what piece 9
+// wiring in run adds the permission, history and file pieces to what the agent status
 // returns; that map must accept them (plan B request scaffold, ADR-014 phase 5;
 // seen as "assignment to entry in nil map" on 0.105.0).
-func TestPiece9HandlersAcceptOtherPiecesWithoutBots(t *testing.T) {
-	h := (*piece9)(nil).handlers()
+func TestAgentStatusHandlersAcceptOtherPiecesWithoutBots(t *testing.T) {
+	h := (*agentStatus)(nil).handlers()
 	if h == nil {
 		t.Fatal("handlers is nil without the agents' own bots")
 	}
@@ -51,10 +51,10 @@ func TestPiece9HandlersAcceptOtherPiecesWithoutBots(t *testing.T) {
 // it ends with its context (RT-6.38 step 1).
 func TestTheClaimsReaderWaitsForAServedHome(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	p := newPiece9(config.Config{Deliver: "deliver.bridge"}, homes.Fixed(),
+	p := newAgentStatus(config.Config{Deliver: "deliver.bridge"}, homes.Fixed(),
 		log, mm.New("http://127.0.0.1:1", "x"), &agentbots.Bots{}, presence.New(), &presence.Claims{}, nil)
 	if p == nil || p.handlers()["header"] == nil || p.shownStore() == nil {
-		t.Fatal("piece 9 is not wired with the agents' own bots")
+		t.Fatal("the agent status is not wired with the agents' own bots")
 	}
 	if p.on() {
 		t.Fatal("on without a served home")
@@ -72,10 +72,10 @@ func TestTheClaimsReaderWaitsForAServedHome(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("run did not end with its context")
 	}
-	p = newPiece9(config.Config{Deliver: "deliver.bridge"}, homes.Fixed("home", "other"),
+	p = newAgentStatus(config.Config{Deliver: "deliver.bridge"}, homes.Fixed("home", "other"),
 		log, mm.New("http://127.0.0.1:1", "x"), &agentbots.Bots{}, presence.New(), &presence.Claims{}, nil)
 	if !p.on() {
-		t.Fatal("piece 9 off in a served home")
+		t.Fatal("the agent status off in a served home")
 	}
 }
 
@@ -102,7 +102,7 @@ func TestTheCrownsMembershipIsWired(t *testing.T) {
 	claims.Observed("home", "b", 2, now.Add(-time.Hour))
 	claims.Seed(now)
 	claims.Commit()
-	p := newPiece9(cfg, set, slog.New(slog.NewTextHandler(io.Discard, nil)), mm.New("http://127.0.0.1:1", "x"),
+	p := newAgentStatus(cfg, set, slog.New(slog.NewTextHandler(io.Discard, nil)), mm.New("http://127.0.0.1:1", "x"),
 		&agentbots.Bots{}, snap, claims, nil)
 	gw := goalWriter(set, cfg, claims, snap, nil, nil)
 	for what, read := range map[string]func() bool{

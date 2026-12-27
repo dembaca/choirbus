@@ -1,7 +1,7 @@
 """What the agent reads of a stranger's request (RT-6.63 step 5): every read path, judged as the inbox judges.
 
 While a record is in force, a post addressed to the agent by someone outside its circle shows only when it was
-released or the setting passes it (foreigngate.verdicts, the inbox's own judgement): a task by mandate or follow,
+released or the setting passes it (foreignjudge.verdicts, the inbox's own judgement): a task by mandate or follow,
 an answer to the agent's own question, a request the setting accepts. Else it reads "held back, from <who>", also
 an older post from before the first record and one the store dropped or never kept. Without a record only the
 held entries the store keeps are blanked, as before. The read paths: get_thread and list_recent (`raw` too), the
@@ -10,20 +10,20 @@ stall._look); get_file refuses a held post's files. The digest and wait_for_even
 the inbox blanked itself.
 
 Cost: one look-up of the record in force per read, one batched author check over the page's candidates, and what
-the setting reads of an author once per author (foreigngate.Judging). A read that is not a whole thread
+the setting reads of an author once per author (foreignjudge.Judging). A read that is not a whole thread
 (`whole` False) reads no thread: a stranger's reply counts as addressed, and the thread's facts come from what
 the session already read (gate.thread_facts with no reads left), so a reply in an unknown thread is held back.
 """
-
 from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import a2a, foreignask, foreigngate, foreignnames, foreignrequests as fr, foreignhold, gate, homes, identity, ids, tasks, unread
+from . import (a2a, foreignarrival, foreignask, foreignentry, foreignhold, foreignjudge, foreignnames, foreignrequests as fr, gate, homes,
+               identity, ids, tasks, unread)
 from .foreignrecord import AS_TODAY
 from .model import Post
 
@@ -63,7 +63,7 @@ async def shown(client: Any, posts: Sequence[Post], me: str, *, whole: bool = Fa
 
 def blanked(posts: Sequence[Post], got: Mapping[str, str]) -> list[Post]:
     """`posts` with each that hidden() judged held blanked."""
-    return [foreignhold.blank(p, got[p.id]) if p.id in got else p for p in posts]
+    return [foreignentry.blank(p, got[p.id]) if p.id in got else p for p in posts]
 
 
 def shown_raw(items: Sequence[Mapping[str, Any]], got: Mapping[str, str]) -> list[dict[str, Any]]:
@@ -72,20 +72,22 @@ def shown_raw(items: Sequence[Mapping[str, Any]], got: Mapping[str, str]) -> lis
 
 
 def _raw_blank(item: Mapping[str, Any], who: str) -> dict[str, Any]:
-    return foreignhold.blank_raw(item, foreignhold.held_text(who, foreignhold.status_word(a2a.kind_of(item), who)))
+    return foreignentry.blank_raw(item, foreignentry.held_text(who, foreignentry.status_word(a2a.kind_of(item), who)))
 
 
 async def hidden_to_read(client: Any, posts: Sequence[Post], me: str, *, whole: bool = False) -> dict[str, str]:
     """hidden() for get_thread and list_recent alone: a bridge's copy it cannot name is shown where the bridge's
     record proves it this agent's or one of its owner's (#1612). Reading only: the unread count, the tasks, the
-    stall check and /v1/posts go by hidden(), so such a proof wakes, releases and tasks nothing."""
+    stall check and /v1/posts go by hidden(), so such a proof wakes, releases and tasks nothing. Its files are
+    free on every path (hidden)."""
     got = await hidden(client, posts, me, whole=whole)
-    own = {p.id for p in posts if got.get(p.id) == COPY_WHO and _proven_own(client, p, me)}
-    if not own:
-        return got
-    got = {i: who for i, who in got.items() if i not in own}
-    _hold_files_of(posts, got)
-    return got
+    own = _own_copies(client, posts, got, me)
+    return {i: who for i, who in got.items() if i not in own} if own else got
+
+
+def _own_copies(client: Any, posts: Sequence[Post], got: Mapping[str, str], me: str) -> set[str]:
+    """Of the posts held back, the bridge's copies proven this agent's circle's own (`_proven_own`)."""
+    return {p.id for p in posts if got.get(p.id) == COPY_WHO and _proven_own(client, p, me)}
 
 
 def _proven_own(client: Any, p: Post, me: str) -> bool:
@@ -97,12 +99,14 @@ def _proven_own(client: Any, p: Post, me: str) -> bool:
     agent = str(named(p.user_id)) if callable(named) and p.user_id else ""
     if not agent:
         return False
-    return agent == me or _of(_circle(client), foreigngate.author_of(client, replace(p, user_id=agent)))
+    return agent == me or _of(_circle(client), foreignarrival.author_of(client, replace(p, user_id=agent)))
 
 
 async def hidden(client: Any, posts: Sequence[Post], me: str, *, whole: bool = False) -> dict[str, str]:
     """Post id -> who, for each post `me` reads only as "held back, from <who>". In doubt (the judgement failed)
-    every addressed post of an author the setting judges is held back."""
+    every addressed post of an author the setting judges is held back. A copy proven the agent's circle's own
+    (`_own_copies`, the proof hidden_to_read shows it by) stays held back here, its files alone are not refused:
+    a pass for the unread count, the tasks or the stall check does not take back a file its reader may fetch."""
     if not me or not posts:
         return {}
     try:
@@ -110,7 +114,7 @@ async def hidden(client: Any, posts: Sequence[Post], me: str, *, whole: bool = F
     except Exception as exc:  # noqa: BLE001 — in doubt held back
         log.info("foreign requests: a read not judged, its strangers' posts held back: %s", _where(exc))
         got = _in_doubt(client, posts, me)
-    _hold_files_of(posts, got)
+    _hold_files_of(posts, got, _own_copies(client, posts, got, me))
     return got
 
 
@@ -135,7 +139,7 @@ def _in_doubt(client: Any, posts: Sequence[Post], me: str) -> dict[str, str]:
     copies = {p.id: n for p in posts if (n := mirrored(client, p))}
     own, names = _circle(client), _names(client)
     for p in (p for p in posts if _judged_here(client, p, me, copies) and _may_address(client, p, me, names)):
-        author = foreigngate.author_of(client, p)
+        author = foreignarrival.author_of(client, p)
         if not _of(own, author):
             out[p.id] = _who(author) if author is not None else COPY_WHO
     return out
@@ -170,11 +174,11 @@ def _of(own: str, author: Any) -> bool:
     return bool(own and author is not None and anchor(author.anchor) == own)
 
 
-def _hold_files_of(posts: Sequence[Post], got: Mapping[str, str]) -> None:
+def _hold_files_of(posts: Sequence[Post], got: Mapping[str, str], own: Collection[str] = ()) -> None:
     """The files of the posts held back are refused, those of the posts shown free again (the same post judged
-    by a read that knows its thread, or released)."""
+    by a read that knows its thread, or released), and those of a held copy proven own (`own`)."""
     for p in posts:
-        if p.id in got:
+        if p.id in got and p.id not in own:
             hold_files(p)
         else:
             _free_own(p)
@@ -201,10 +205,10 @@ class _Read:
 
 def mirrored(client: Any, post: Any) -> str:
     """The NATS post (`n1:<home>:<seq>`) a bridge's copy names in `<prefix>nats_id`, for a copy by an account the
-    setting cannot map to an agent or a person (foreigngate.author_of None); "" for any other post. Such a copy is
+    setting cannot map to an agent or a person (foreignarrival.author_of None); "" for any other post. Such a copy is
     judged as its NATS post: readable where that was released, else held back while a record is in force (the
     review of #1521, row 24's finding 3)."""
-    if foreigngate.author_of(client, post) is not None:
+    if foreignarrival.author_of(client, post) is not None:
         return ""
     try:
         key = f"{a2a.user_prefix()}{ids.MIRROR_PROP}"
@@ -225,15 +229,15 @@ def _by_store(client: Any, posts: Sequence[Post], me: str) -> tuple[dict[str, st
 
 
 def _shows(client: Any, h: Any, p: Post, page: Sequence[Post]) -> bool:
-    """Released, and the post unchanged since it was held (foreignhold.changed): a changed one is held again. A
+    """Released, and the post unchanged since it was held (foreignentry.changed): a changed one is held again. A
     bridge's copy, under whichever id, carries no digest of its own: by its NATS post where the session knows it;
     else only while the bridge never edited it: the chat's times alone, never against the host's clock."""
     if not h.released:
         return False
     if p.id == h.post and not mirrored(client, p):
-        return not foreignhold.changed(h, p)
+        return not foreignentry.changed(h, p)
     if (got := original(client, p, page)) is not None:
-        return not foreignhold.changed(h, got)
+        return not foreignentry.changed(h, got)
     return not p.edit_at
 
 
@@ -244,13 +248,13 @@ def _entries(posts: Sequence[Post], copies: Mapping[str, str], kept: Mapping[str
 
 def _judged_here(client: Any, p: Post, me: str, copies: Mapping[str, str]) -> bool:
     """Someone else's post the setting judges: by an agent or a person, or a bridge's copy."""
-    return p.user_id != me and (p.id in copies or foreigngate.author_of(client, p) is not None)
+    return p.user_id != me and (p.id in copies or foreignarrival.author_of(client, p) is not None)
 
 
 async def _in_force(client: Any) -> Any:
     """The setting in force for the read paths, None where nothing beyond the store holds: no record (and no
     wait), the gate off."""
-    setting = await foreigngate.in_force()
+    setting = await foreignarrival.in_force()
     if setting.level == AS_TODAY and not setting.wait:
         return None
     return setting if await gate.active(client) else None
@@ -268,7 +272,7 @@ async def _hidden(client: Any, posts: Sequence[Post], me: str, whole: bool) -> d
     out |= await _copies_hidden(r, [p for p in mirrors if p.id not in known])
     out |= await _system_hidden(client, own)
     originals = list({o.id: o for o in known.values()}.values())
-    j = foreigngate.judging(client, me, setting)
+    j = foreignjudge.judging(client, me, setting)
     judged = _words_kept(await _judged(j, await _items(r, own + originals)), r.unsure)
     judged |= dict.fromkeys(r.unnamed, COPY_WHO)
     out |= judged | {cid: judged[o.id] for cid, o in known.items() if o.id in judged}
@@ -291,14 +295,14 @@ async def _copies_hidden(r: _Read, copies: list[Post]) -> dict[str, str]:
     return {p.id: COPY_WHO for p in copies if await _addressed(r, _as_original(r, p))}
 
 
-async def _own_threads_hidden(r: _Read, j: foreigngate.Judging, copies: list[Post],
+async def _own_threads_hidden(r: _Read, j: foreignjudge.Judging, copies: list[Post],
                               known: Mapping[str, Post]) -> dict[str, str]:
     """Replies in a thread with copies this agent wrote in, or may have: after a restart its posts there are copies
     too, by a bot's account. Each is judged as its NATS post (`known`) is in that thread; one whose NATS post is not known is
     shown only for an agent of the owner's."""
     page, own = [replace(p, user_id=_writer(r, p)) for p in r.page], _circle(r.client)
     mine = await _maybe_mine(r, page, {p.id for p in copies if p.root_id})
-    out = {p.id: COPY_WHO for p in mine if p.id not in known and not _of(own, foreigngate.author_of(r.client, p))}
+    out = {p.id: COPY_WHO for p in mine if p.id not in known and not _of(own, foreignarrival.author_of(r.client, p))}
     return out | await _judged_there(j, page, mine, known)
 
 
@@ -308,10 +312,10 @@ def _under_copies(r: _Read, own: list[Post]) -> list[Post]:
     return [p for p in own if p.root_id in threads and not a2a.system(p)]
 
 
-async def _judged_there(j: foreigngate.Judging, page: list[Post], copies: list[Post],
+async def _judged_there(j: foreignjudge.Judging, page: list[Post], copies: list[Post],
                         known: Mapping[str, Post]) -> dict[str, str]:
-    there = [(p, o, foreigngate.author_of(j.client, o)) for p in copies if (o := known.get(p.id)) is not None]
-    items = {p.id: foreigngate.Item(o, author, False, _whole(page, p)) for p, o, author in there if author is not None}
+    there = [(p, o, foreignarrival.author_of(j.client, o)) for p in copies if (o := known.get(p.id)) is not None]
+    items = {p.id: foreignjudge.Item(o, author, False, _whole(page, p)) for p, o, author in there if author is not None}
     judged = await _judged(j, list(items.values()))
     unnamed = {p.id: COPY_WHO for p, _o, author in there if author is None}
     return unnamed | {cid: judged[i.post.id] for cid, i in items.items() if i.post.id in judged}
@@ -370,7 +374,7 @@ def original(client: Any, post: Post, page: Sequence[Post] = ()) -> Post | None:
 
 def _words_kept(got: dict[str, str], unsure: set[str]) -> dict[str, str]:
     """A reply counted as addressed without knowing its thread keeps its fyi status word (WordKept)."""
-    return {i: foreignhold.WordKept(who) if i in unsure else who for i, who in got.items()}
+    return {i: foreignentry.WordKept(who) if i in unsure else who for i, who in got.items()}
 
 
 async def _system_hidden(client: Any, posts: list[Post]) -> dict[str, str]:
@@ -380,20 +384,20 @@ async def _system_hidden(client: Any, posts: list[Post]) -> dict[str, str]:
     if not posts:
         return {}
     strange = await foreignask.strangers(client, posts)
-    return {p.id: _who(foreigngate.author_of(client, p)) for p, s in zip(posts, strange, strict=True) if s}
+    return {p.id: _who(foreignarrival.author_of(client, p)) for p, s in zip(posts, strange, strict=True) if s}
 
 
 COPY_WHO = "an author this host cannot name"  # a bridge's copy of a post not released (mirrored)
 
 
-async def _judged(j: foreigngate.Judging, items: list[foreigngate.Item]) -> dict[str, str]:
+async def _judged(j: foreignjudge.Judging, items: list[foreignjudge.Item]) -> dict[str, str]:
     """Post id -> who for the items by someone of another circle that the judgement holds back."""
     if not items:
         return {}
     strange = await foreignask.strangers(j.client, [i.post for i in items])
     items = [i for i, s in zip(items, strange, strict=True) if s]
-    got = await foreigngate.verdicts(j, items)
-    return {i.post.id: _who(i.author) for i in items if got[i.post.id] not in foreigngate.SHOWN}
+    got = await foreignjudge.verdicts(j, items)
+    return {i.post.id: _who(i.author) for i in items if got[i.post.id] not in foreignarrival.SHOWN}
 
 
 async def _read(client: Any, posts: Sequence[Post], me: str, whole: bool) -> _Read:
@@ -414,8 +418,8 @@ def _who(author: Any) -> str:
     return author.who if author.source == fr.AGENT else anchor(author.who) or author.who
 
 
-async def _items(r: _Read, rest: Sequence[Post]) -> list[foreigngate.Item]:
-    """The posts the setting judges, as the inbox picks them (foreigngate.judged_here, _in_scope): in the home,
+async def _items(r: _Read, rest: Sequence[Post]) -> list[foreignjudge.Item]:
+    """The posts the setting judges, as the inbox picks them (foreignarrival.judged_here, _in_scope): in the home,
     no system reply, addressed to the agent (a mention, a DM, a reply in its own thread). One whose author the host
     cannot name is not judged, it is held back alone (`unnamed`)."""
     out = []
@@ -423,11 +427,11 @@ async def _items(r: _Read, rest: Sequence[Post]) -> list[foreigngate.Item]:
         dm = ids.dm_seq(p.id) is not None
         facts = await _facts(r, p) if p.root_id and not dm else None
         if await _addressed(r, p, facts):
-            author = foreigngate.author_of(r.client, p)
+            author = foreignarrival.author_of(r.client, p)
             if author is None:
                 r.unnamed.add(p.id)
             else:
-                out.append(foreigngate.Item(p, author, dm=dm, facts=facts))
+                out.append(foreignjudge.Item(p, author, dm=dm, facts=facts))
     return out
 
 

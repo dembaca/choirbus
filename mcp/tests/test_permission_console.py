@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from prompt_host import BASH, HOME, ID, KEY, OTHER_KEY, OWNER, POST, WRITE, Host, deny, pinned_state, ref_of, signed
 from test_permission_prompt_vectors import CHAINS, VECTORS, ids, raw_of
-from test_planb_piece7 import ALL_PIECES
+from ask_world import ALL_PIECES
 
 from choirbus import (
     approvallevel,

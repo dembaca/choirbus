@@ -34,7 +34,7 @@ from pydantic import ValidationError
 
 from . import config
 from . import (
-    __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, comeback, crownmove, ctxhandover, debug, departed, documents, files, foreigngate, foreignhold, foreignmark, foreignview, foreignrecord, gate,
+    __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, comeback, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission, promptrelay, rebind,
@@ -1120,6 +1120,7 @@ async def _wake_items(events: list[Any]) -> list[_PushItem]:
         cls = gate.author_class(e.post, trusted, agents, foreign_of(e))
         item = _PushItem({"kind": e.kind, "from_trusted_human": cls == gate.TRUSTED,
                           "from_agent": cls in gate.AGENTS, **_routing_marks(e, cls), **_foreign_marks(e),
+                          **({"foreign": True} if cls == gate.FOREIGN else {}),  # RT-6.6 step 15: the wake budget
                           "post": {"id": e.post.id, "root_id": e.post.root_id, "type": e.post.type,
                                    "message": e.post.text}})
         item.event = e
@@ -1560,7 +1561,7 @@ async def _key_on_roots(session: Any) -> None:
 
 async def _trust_line() -> dict[str, Any]:
     """`bus_info.trust` (ADR-024 point 9, RT-6.52): the pins of a host that pins; on one without
-    a pin the warning that names the console's "Your Passkeys" page; under corral without the settings
+    a pin the warning that names "Your Passkeys" on the console's page "Manage"; under corral without the settings
     directory, why it cannot be told. In a thread: it may wait for a memory's lock."""
     return {"trust": await asyncio.to_thread(trust.info)}
 
@@ -2225,8 +2226,8 @@ async def bus_info() -> str:
     closed_homes: RT-6.50 step 8; its why is data.
     renewal_held_by: old agents, RT-6.38.
     settings: RT-6.48; never copy its computed value.
-    trust: RT-6.52, RT-6.55; its warning on a host without a pin is for your human, who lists a
-    passkey in the console's "Your Passkeys" page; never pin a key yourself.
+    trust: RT-6.52, RT-6.55; its no-pin warning is for your human, who lists a passkey in the
+    console under Manage, "Your Passkeys"; never pin a key yourself.
 
     trusted_humans says whose posts are marked from_trusted_human and their source; if
     empty, approvals over the bus are off. Off the bus (no NATS home, the login not
@@ -4026,8 +4027,8 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
     return out
 
 
-async def _post_foreign_ask(client: ChatPort, ask: foreigngate.Ask) -> str:
-    """RT-6.63 step 6: the server's ask for a held foreign request, from foreigngate's fixed template, to the
+async def _post_foreign_ask(client: ChatPort, ask: foreignsweep.Ask) -> str:
+    """RT-6.63 step 6: the server's ask for a held foreign request, from foreignsweep's fixed template, to the
     agent's attested owner (`ask.to`): a question of class approach whose card carries the mark (scope
     foreign_request/1, object the held post). Posted directly, never queued: it counts in no ask_human queue
     (asks.open_to leaves it out). The post's id stands as code, so the bridge never links it with the start of
@@ -4041,7 +4042,7 @@ async def _post_foreign_ask(client: ChatPort, ask: foreigngate.Ask) -> str:
     return str(out["ask"])
 
 
-foreigngate.post_ask = _post_foreign_ask
+foreignsweep.post_ask = _post_foreign_ask
 
 
 async def _forwarded_card(client: ChatPort, uid: str, question: str, title: str,
@@ -4255,7 +4256,7 @@ async def _resolve_note(client: ChatPort, uid: str, post_id: str, note: str) -> 
 def _held_ask(uid: str, post_id: str) -> bool:
     """`post_id` is the server's ask for a held foreign request; a store that cannot be read counts as one."""
     try:
-        return foreignhold.entry_of_ask(uid, post_id) is not None
+        return foreignopenask.entry_of_ask(uid, post_id) is not None
     except foreignhold.Busy:
         return True
 

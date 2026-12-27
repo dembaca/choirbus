@@ -24,7 +24,7 @@ from test_natsbus import FakeMsg, _reply
 from test_people_over_nats import _hu_reply
 
 from choirbus import a2a, asks, follow, foreignhold, foreignview, gate, hookapi, lease, ownpost, receipt, server, session_file, turnend, watermark
-from choirbus.foreignhold import Held
+from choirbus.foreignentry import Held
 from choirbus.model import Post
 from choirbus.events import PostEvent
 from choirbus.natsbus import Message, encode

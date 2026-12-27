@@ -47,7 +47,8 @@ export function readText(bdo: El): string {
 }
 
 function readPiece(el: El): string {
-  if (el.tag === "br") return ""
+  if (el.tag === "br" || has(el, "wrap-start")) return ""
+  if (has(el, "wrap-word")) return el.children.map((c) => (typeof c === "string" ? c : readPiece(c))).join("")
   const shown = textOf(el)
   if (has(el, "drawn__code")) return String.fromCodePoint(parseInt(/^U\+([0-9A-F]{4,6})$/.exec(shown)![1], 16))
   if (has(el, "drawn__spaces")) return " ".repeat(Number(/^(\d+) spaces?$/.exec(shown)![1]))

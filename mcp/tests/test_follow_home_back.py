@@ -90,7 +90,7 @@ class Home:
         await until(lambda: self.login.calls > calls and self.bus._connected, timeout=10, what="the renewal")
 
     async def record(self, **kw: Any) -> None:
-        await self.rig.admin.publish("trust.home.hu~x", _raw(_obj(home="home", **kw)))
+        await self.rig.admin.publish("trust.home.hu~owner", _raw(_obj(home="home", **kw)))
 
 
 @pytest.fixture

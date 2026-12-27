@@ -173,7 +173,7 @@ function BothValues({ me, entry }: { me: Operator; entry: JoinEntry }) {
       <Copyable label="Copy the environment settings" text={cloudBlock(entry, me.username)} />
       {note(BOTH_TEXT)}
       {note("To have it checked, add CB_SETTINGS_FINGERPRINT (from your operator) and CB_OWNER_PIN "
-        + "(the cbpin1-… line of the page \"Your Passkeys\").")}
+        + "(the cbpin1-… line on the Manage page, under \"Your Passkeys\").")}
     </>
   )
 }

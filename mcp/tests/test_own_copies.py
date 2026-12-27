@@ -17,7 +17,8 @@ from test_copy_after_restart import (ALIAS, BOB, BRIDGE_BOT, HELD_COPY, MY_BOT, 
 from test_foreign_unattested import _settled
 from test_mandate import chat  # noqa: F401 — the fixture `chat`
 
-from choirbus import foreigngate, foreignhold, foreignnames, foreignrecord, server
+from choirbus import foreignarrival, foreignentry, foreignhold, foreignnames, foreignopenask, foreignrecord, foreignsweep, foreignview, server, tasks
+from choirbus.model import Refused
 from choirbus.websocket_inbox import ClassifiedEvent
 
 FOREIGN_BOT = "f" * 26  # a Mattermost bot in no record: no agent's, not the bridge's
@@ -85,6 +86,67 @@ async def test_own_copies_in_an_own_thread_are_read_back(restarted: Any) -> None
     assert await h.thread(mm(1)) == TASK == await h.thread(mm(2), mm(1))
 
 
+FILE = "f" * 26  # the copy's file
+
+
+@pytest.fixture
+def fetched(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """get_file's fetches: a file not held is asked of the bridge, which is not there."""
+    asked_for: list[str] = []
+
+    async def fetch(_client: Any, file_id: str, **_kw: Any) -> Any:
+        asked_for.append(file_id)
+        raise Refused("no bridge here")
+    monkeypatch.setattr(server.files, "fetch", fetch)
+    return asked_for
+
+
+async def file_refused(h: Host) -> bool:
+    """get_file refuses the copy's file as a held post's (RT-6.63 step 5)."""
+    return "held back from you" in str((await server.get_file(FILE))[0])
+
+
+async def other_passes(h: Host) -> None:
+    """The passes that go by hidden(): the unread count (/v1/wake), coordinator("tasks"), and shown() as the
+    stall check and /v1/posts call it; the copy is none of theirs."""
+    client = h.p.inbox.client
+    assert await h.wake() == (False, "") and mm(7) not in str(await h.tasks())
+    page = await foreignview.shown(client, await client.posts_after(tasks.since_ms()), h.p.me)
+    assert [p.message for p in page if p.id == mm(7)] == [HELD_COPY]
+
+
+@pytest.mark.parametrize("bot", [MY_BOT, SIBLINGS_BOT], ids=["the agent's own", "another of its owner's"])
+async def test_an_own_copy_s_file_stays_free_after_the_other_passes(restarted: Any, fetched: list[str], bot: str) -> None:
+    """RT-6.63 step 5 (#1612): read back, its file can be fetched; a pass for the unread count, the tasks or the
+    stall check keeps the post hidden there and does not take the file back."""
+    h = await restarted(copy(7, user=bot, file_ids=[FILE]), record=())
+    assert await read(h, mm(7)) == TASK and not await file_refused(h)
+    await other_passes(h)
+    assert not await file_refused(h) and fetched == [FILE, FILE]
+    assert await read(h, mm(7)) == TASK and not await file_refused(h)
+
+
+@pytest.mark.parametrize("bot", [STRANGERS_BOT, BRIDGE_BOT, FOREIGN_BOT], ids=["a stranger's", "the bridge's", "an unknown bot"])
+async def test_a_copy_s_file_not_proven_own_is_refused_on_every_pass(restarted: Any, fetched: list[str], bot: str) -> None:
+    """RT-6.63 step 5: the same order for a copy not proven own; its file is refused throughout."""
+    h = await restarted(copy(7, user=bot, file_ids=[FILE]), record=())
+    assert await read(h, mm(7)) == HELD_COPY and await file_refused(h)
+    await other_passes(h)
+    assert await file_refused(h)
+    assert await read(h, mm(7)) == HELD_COPY and await file_refused(h) and fetched == []
+
+
+async def test_an_own_copy_s_file_is_free_before_it_is_read_and_held_once_edited(restarted: Any, fetched: list[str]) -> None:
+    """RT-6.63 step 5: the other passes alone do not refuse a proven own copy's file; the proof gone (the copy
+    edited), every pass refuses it again."""
+    h = await restarted(copy(7, user=MY_BOT, file_ids=[FILE]), record=())
+    await other_passes(h)
+    assert not await file_refused(h)
+    h.history[0]["edit_at"] = 5
+    await other_passes(h)
+    assert await file_refused(h) and await read(h, mm(7)) == HELD_COPY and await file_refused(h)
+
+
 # --- #1610: named by the bridge's bot name, no bot record -----------------------------------------------------------
 
 async def says(h: Host, text: str) -> tuple[dict[str, Any], str]:
@@ -121,6 +183,7 @@ def no_prefix_term() -> None:
     """Each test starts with no term running for a prefix not read (foreignnames keeps it per process)."""
     foreignnames._NO_PREFIX.clear()
     foreignnames._HELD_BY_TAIL.clear()
+    foreignview.reset()
 
 
 async def no_prefix(restarted: Any, record: tuple[str, ...] | None = (), *, past_the_term: bool = False,
@@ -249,9 +312,9 @@ async def test_a_verdict_as_today_does_not_wait_for_the_prefix(restarted: Any) -
     post = SimpleNamespace(id="n1:home:9", message=f"@zz-{ALIAS} {SECRET}")
     arrival: Any = SimpleNamespace(client=h.p.inbox.client, me=h.p.me, mine=False, gate=h.p.inbox._foreign,
                                    event=SimpleNamespace(kind="watched_channel", post=post))
-    today, held = foreigngate._Verdict(foreignrecord.AS_TODAY), foreigngate._Verdict("hold")
+    today, held = foreignarrival._Verdict(foreignrecord.AS_TODAY), foreignarrival._Verdict("hold")
     assert foreignnames.tail(arrival, today) is today
-    assert foreignnames.tail(arrival, held).got == foreigngate.LATER
+    assert foreignnames.tail(arrival, held).got == foreignarrival.LATER
 
 
 @pytest.mark.parametrize("named", ["its prefix", "another prefix"])
@@ -274,7 +337,7 @@ async def test_a_tail_held_past_the_term_is_judged_by_a_prefix_read_later(
         return
     assert await handed_on() == [] and SECRET not in await h.recent(post) and len(asked) == 1
     held = foreignhold.held_for(h.p.me)[post]
-    claimed = foreignhold.answer_once(held.key, held.ask, foreignhold.ONCE)
+    claimed = foreignopenask.answer_once(held.key, held.ask, foreignentry.ONCE)
     assert claimed is not None and await h.p.inbox._foreign.release(claimed)
     [handed] = await handed_on()
     assert handed["kind"] == "mention" and handed["request_ok"] and await server._push_addressed(handed)
@@ -319,7 +382,7 @@ async def test_a_forged_copy_of_an_own_question_lets_no_answer_through(
 def test_the_posts_watched_for_a_prefix_have_an_upper_bound(monkeypatch):
     """RT-6.63 step 4 (#1610): at most UNKEPT_MAX posts per agent are watched for a prefix read later; past it
     the oldest falls out first, and one noted again counts as the newest."""
-    from choirbus import foreigngate, foreignnames
+    from choirbus import foreignnames
 
     class _Gate:
         me = "agent-bound"
@@ -327,7 +390,7 @@ def test_the_posts_watched_for_a_prefix_have_an_upper_bound(monkeypatch):
         def once_in(self, *_a, **_k):
             pass
 
-    monkeypatch.setattr(foreigngate, "UNKEPT_MAX", 3)
+    monkeypatch.setattr(foreignsweep, "UNKEPT_MAX", 3)
     g = _Gate()
     for post in ("p1", "p2", "p3"):
         foreignnames._watch(g, post)

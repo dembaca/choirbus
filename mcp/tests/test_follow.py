@@ -95,7 +95,7 @@ def test_only_the_pinned_owners_live_key_signs_a_follow_record() -> None:
 # --- what the server keeps -------------------------------------------------------------------
 
 def test_a_record_counts_only_once_the_carrier_has_caught_up() -> None:
-    assert follow.offer(_raw(_obj()), NOW + 60) is True
+    assert follow.offer(_raw(_obj()), NOW + 60, sender=OWNER) is True
     follow.delivered(3)                                      # three more to come
     rec, why = _now()
     assert rec is None and "not been read to its end" in why
@@ -485,7 +485,7 @@ def test_bus_info_says_what_the_record_names_and_why_it_does_not_count(world: Si
 _REPLY = "$JS.ACK.TRUST.agent-a_trust.1.{seq}.{seq}." + str(NOW * 10**9) + ".{pending}"
 
 
-def _deliver(raw: bytes, seq: int, pending: int = 0, subject: str = "trust.projekt-x.hu~x") -> None:
+def _deliver(raw: bytes, seq: int, pending: int = 0, subject: str = "trust.projekt-x.hu~owner") -> None:
     bus = SimpleNamespace(name="agent-a", _later_login=False)
     asyncio.run(natsbus.NatsBus._on_trust_msg(  # type: ignore[arg-type]
         bus, SimpleNamespace(reply=_REPLY.format(seq=seq, pending=pending), data=raw, subject=subject)))
@@ -560,7 +560,7 @@ def test_a_task_is_judged_again_while_nothing_could_be_said(world: SimpleNamespa
     """The read of #1063: at a start the backlog's TASKs arrive before the carrier is read to its
     end; a "no" for that passing reason must not be kept (RT-6.54 step 5 keeps a verdict only)."""
     task = _post(1)
-    follow.offer(_raw(_obj()), NOW + 60)
+    follow.offer(_raw(_obj()), NOW + 60, sender=OWNER)
     follow.delivered(3)                                      # three more to come: not caught up
     assert _judge([task]) == {} and task.id not in follow._judged
     follow.delivered(0)
@@ -696,7 +696,7 @@ def test_only_sequence_one_at_a_later_login_proves_a_replay() -> None:
     def at(later: bool, seq: int) -> None:
         bus = SimpleNamespace(name="agent-a", _later_login=later)
         asyncio.run(natsbus.NatsBus._on_trust_msg(  # type: ignore[arg-type]
-            bus, SimpleNamespace(reply=_REPLY.format(seq=seq, pending=0), data=raw, subject="trust.projekt-x.hu~x")))
+            bus, SimpleNamespace(reply=_REPLY.format(seq=seq, pending=0), data=raw, subject="trust.projekt-x.hu~owner")))
 
     at(False, 1)
     at(True, 2)
@@ -713,7 +713,7 @@ def test_a_task_that_cannot_be_judged_yet_is_reported_pending_and_judged_again(
     such mark."""
     from choirbus import mandate, server
 
-    follow.offer(_raw(_obj()), NOW + 60)
+    follow.offer(_raw(_obj()), NOW + 60, sender=OWNER)
     follow.delivered(3)                                      # the replay under way: not caught up
     task, stranger = _post(1), _post(2, "b" * 25)
     monkeypatch.setattr(gate, "author_class", lambda post, *_a: gate.FOREIGN)
@@ -743,7 +743,7 @@ def test_a_task_that_cannot_be_judged_yet_is_reported_pending_and_judged_again(
 def test_the_pending_mark_tells_the_agent_what_to_do() -> None:
     """#1350 review (RT-6.54 step 4a): `follow_pending` says it is a request for now, that the
     agent asks no human, and that it comes again as a task if it counts, by when."""
-    follow.offer(_raw(_obj()), NOW + 60)
+    follow.offer(_raw(_obj()), NOW + 60, sender=OWNER)
     follow.delivered(3)
     task = _post(1)
     until = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW + 400 + follow.PENDING_SEC))
