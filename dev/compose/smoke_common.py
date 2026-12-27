@@ -229,13 +229,17 @@ class Agent:
         await self.connect()
         return self
 
+    def server_path(self) -> Path:
+        """This checkout's server; row 26's older host names another."""
+        return SERVER
+
     async def connect(self) -> None:
         """Start the server and open the MCP session with it."""
         if self.command:
             params = StdioServerParameters(command=self.command[0], args=self.command[1:], env=dict(os.environ),
                                            cwd=str(HERE))
         else:
-            params = StdioServerParameters(command=str(SERVER), args=[],
+            params = StdioServerParameters(command=str(self.server_path()), args=[],
                                            env=agent_env(self.home, **self.env_extra), cwd=str(self.work))
         read, write = await self._stack.enter_async_context(stdio_client(params, errlog=self._log))
         self.session = await self._stack.enter_async_context(self.client(read, write))
