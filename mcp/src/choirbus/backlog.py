@@ -547,6 +547,7 @@ class Backlog:
         self.offset: float | None = None
         self._cursor: dict[str, int] = {}  # the bus's cursor per channel (`handled`)
         self._pins: dict[str, list[Pin]] = {}
+        self._begun: dict[str, int] = {}  # the positions `begin` gave: they may go back (`_back`)
         if not self._chans:
             self.settled.set()
         save_marks(self.path, self.marks)
@@ -777,9 +778,15 @@ class Backlog:
         position the file holds stays: never back, never forward by this."""
         if seq <= 0 or self._placed(ch):
             return
-        self.marks.seq[ch] = seq
+        self.marks.seq[ch] = self._begun[ch] = seq
         self.marks.stamp[ch] = max(at, self.marks.stamp.get(ch, 0.0))
         self.alive()
+
+    def _back(self, ch: str, seq: int) -> None:
+        """A person's event that arrives after an agent's later post of the channel (two consumers): the position that
+        post gave goes back before it. Never one the file held or the people's events moved."""
+        if 1 < seq <= self.marks.seq.get(ch, 0) == self._begun.get(ch):
+            self.marks.seq[ch] = self._begun[ch] = seq - 1
 
     def _placed(self, ch: str) -> bool:
         """`ch` has its position, or gets it from the people's events of this process: a backlog still held, an
@@ -805,6 +812,7 @@ class Backlog:
     def pin(self, ch: str, seq: int) -> Pin:
         """A person's event goes on to the inbox: the durable position stays before it until it is let go. Past
         the backlog every event is live (`_got_live`)."""
+        self._back(ch, seq)
         p = Pin(self, ch, seq)
         self._pins.setdefault(ch, []).append(p)
         if not self.holds(ch):
@@ -860,6 +868,7 @@ class Backlog:
         """`BUS` was made anew: the positions of `ch` are another stream's."""
         self._cursor.pop(ch, None)
         self._pins.pop(ch, None)
+        self._begun.pop(ch, None)
         for kept in (self.marks.today, self.marks.done, self.marks.stamp):
             kept.pop(ch, None)
         if self.marks.seq.pop(ch, None) is not None:
