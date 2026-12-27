@@ -5,7 +5,7 @@ import json
 import pytest
 
 from choirbus import server, slim
-from choirbus.mmjson import ask_headline, post_of
+from choirbus.mmjson import post_of
 
 from fakes import FakeChat
 
@@ -68,13 +68,6 @@ def test_post_of_reads_an_asks_title_from_its_card_or_its_old_text():
     assert post_of(NEW_ASK).title == "Merge #4?"
     assert post_of(OLD_ASK).title == "Merge #4?"
     assert post_of(POST).title == ""
-
-
-def test_ask_headline_reads_the_card_title():
-    """RT-6.15 step 2: a linked ask's headline is its card's title."""
-    assert ask_headline(NEW_ASK) == "Merge #4?"
-    assert ask_headline(OLD_ASK) == "Merge #4?"
-    assert ask_headline(POST) == ""
 
 
 @pytest.mark.asyncio

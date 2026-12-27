@@ -14,7 +14,7 @@ from test_foreigngate import gatehost  # noqa: F401 — the fixture
 from test_foreigngate_handover import NOW, _no_home, _setting
 from test_foreignrequests_judge import host  # noqa: F401
 
-from choirbus import foreigngate, foreignrecord, foreignunsigned
+from choirbus import foreignjudge, foreignrecord, foreignsweep, foreignunsigned
 
 WAIT, STEP = foreignrecord.WAIT_SEC, 30.0
 
@@ -57,7 +57,7 @@ def _owner(monkeypatch: pytest.MonkeyPatch) -> Any:
     """The gate's own clock: the owner not read while the setting itself is judged."""
     setting = foreignrecord.Setting("approved", iat=NOW)
     client = SimpleNamespace(own_attestation=lambda: None)
-    return lambda: foreigngate._owner_waits(client, "agent-a", setting)
+    return lambda: foreignjudge._owner_waits(client, "agent-a", setting)
 
 
 def _unsigned() -> bool:
@@ -70,7 +70,7 @@ def waits(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, clock
     """A look at each of the clocks, its doubt begun by none yet."""
     _setting()
     assert not _look()
-    foreigngate._OWNER_UNREAD.clear()
+    foreignjudge._OWNER_UNREAD.clear()
     foreignunsigned._doubt.clear()
     if request.param == "unsigned":
         return _unsigned
@@ -148,4 +148,4 @@ def test_what_is_only_shown_starts_and_keeps_no_wait(clock: Clock, monkeypatch: 
 
 def test_the_gap_is_three_rounds_of_the_retry_timer() -> None:
     from choirbus import foreignterm
-    assert foreignterm.GAP_SEC == 3 * foreigngate.RETRY_SEC
+    assert foreignterm.GAP_SEC == 3 * foreignsweep.RETRY_SEC

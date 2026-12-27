@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from choirbus import a2a, foreignmark
+from choirbus.foreignask import ASKED_AGAIN_TEXT
 from smoke_common import (
     Agent, NATS_URL, SECRETS, WALK_PERSON, _find, _heard_until, _mm_copy, _until, bad, channel_id, check, console_fetch,
     mm, mm_posts, person_token, say, upload,
@@ -454,13 +455,17 @@ class _Foreign(_Signed):
                 [p for p in self.copies(r) if p["id"] not in old_copies])
 
     async def all_closed(self, r: _Request, before: list[tuple[dict, dict]], what: str) -> None:
-        """None of the asks `before` is open in the console, and in Mattermost each is marked as done."""
+        """None of the asks `before` is open in the console, and in Mattermost each is marked as done and its thread
+        names the new one: the server writes that only where asking anew closed the ask, a ✅ also on an answer."""
         old, old_copies = _row24_ids(before)
         check(self.row, not [x for x in self.rows(r) if x["id"] in old and x.get("end") == "open"],
               f"{what}: no ask from before is open in the console", self.rows(r))
         marks = await _until(lambda: all("white_check_mark" in _row24_reactions(i) for i in old_copies), 20)
         check(self.row, bool(marks), f"{what}: every ask from before has its ✅ in Mattermost",
               {i: _row24_reactions(i) for i in old_copies})
+        told = await _until(lambda: all(_row24_told_again(i) for i in old_copies), 20)
+        check(self.row, bool(told), f"{what}: the thread of every ask from before says it was asked again",
+              {i: _row24_told_again(i) for i in old_copies})
 
     async def waited(self, r: _Request, what: str) -> None:
         """`r` was held while another ask about its person was open: once that is answered, `r` gets its own ask, and
@@ -489,6 +494,13 @@ class _Foreign(_Signed):
 def _row24_ids(asks: list[tuple[dict, dict]]) -> tuple[set, set]:
     """The ids of these asks: in the console, and of their copies in Mattermost."""
     return {ask.get("id") for ask, _copy in asks}, {copy.get("id") for _ask, copy in asks}
+
+
+def _row24_told_again(post: str) -> list[str]:
+    """The server's lines in the thread of this ask that name the ask that took its place."""
+    said = ASKED_AGAIN_TEXT.partition("{ask}")[0]
+    thread = mm("GET", f"/posts/{post}/thread")["posts"].values()
+    return [p["message"] for p in thread if p["id"] != post and p["message"].startswith(said)]
 
 
 def _row24_reactions(post: str) -> list[str]:

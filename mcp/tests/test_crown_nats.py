@@ -45,7 +45,8 @@ def _until(sec: int = 600) -> str:
 
 def bot(inner: FakeBus, uid: str, name: str, created: int, *, crown: bool = False, tag: str = "",
         marked: bool = False, state: str = "working", home: str = HOME, expires: int = 600) -> None:
-    """A bot of the home with its status, as lease._rows reads it."""
+    """A bot of the home with its status as a member of the chat fake (no roster reads it: the
+    roster comes from NATS alone, #1548)."""
     head = "coordinator · " if crown else ""
     text = (f"{head}{state}" + (f" · {lease.RECEIPT_MARK}" if marked else "")
             + (f" · ⇄{tag}" if tag else "") + f" · ~{home}")
@@ -903,7 +904,8 @@ async def test_who_takes_the_bridges_bot_record_on_its_word(w: World) -> None:
 
 async def test_a_nats_home_without_a_nats_side_has_no_crown_and_no_election(
         caplog: pytest.LogCaptureFixture) -> None:
-    """RT-6.38 step 6: named in MM_NATS_HOMES, but no port: no crown, no election; loud."""
+    """RT-6.38 step 6: named in MM_NATS_HOMES, but no port: no crown, no election, and no roster
+    (it comes from NATS alone, #1548); loud."""
     inner = make(bus=False)[1]
     bot(inner, BOT, "agent-me", 1000)
     with caplog.at_level(logging.WARNING):
@@ -919,8 +921,7 @@ async def test_a_nats_home_without_a_nats_side_has_no_crown_and_no_election(
     assert lease.crown_hint(HOME) == "crown over NATS not reachable"
     assert lease.crown_hint("elsewhere") == ""
     assert "MM_NATS_URL is not set" in lease.nats_notes()[0]
-    rows = await lease.roster(inner)  # type: ignore[arg-type]
-    assert [r.username for r in rows] == ["agent-me"] and not rows[0].crown and not rows[0].coordinator
+    assert await lease.roster(inner) == []  # type: ignore[arg-type]
 
 
 async def test_a_fatal_port_is_the_same_as_none(w: World, caplog: pytest.LogCaptureFixture) -> None:
@@ -971,7 +972,6 @@ async def test_bus_info_says_so_when_the_crown_is_not_reachable(
     monkeypatch.setattr(server, "_get_client", lambda: inner)
     monkeypatch.setattr(server, "_guest_names", none)
     monkeypatch.setattr(server, "_own_channels", none)
-    monkeypatch.setattr(server, "_newer_installed", lambda: None)
     inner.trusted_source = "x"
     out = json.loads(await server.bus_info())
     assert "runs its crown over NATS" in out["warning"] and "no Mattermost election" in out["warning"]
@@ -987,20 +987,15 @@ def natsbus_tag(name: str) -> str:
 # --- the bare minimum that must not change ---------------------------------------------------------------------
 
 async def test_a_roster_outside_the_own_nats_home_names_no_coordinator_without_a_crown(w: World) -> None:
-    """#902: the Mattermost election is gone. A roster read outside this session's NATS home (a
-    guest home: `coordinator` across the own channels, the stall check) marks a coordinator only
-    by a live 👑, never the oldest reachable agent in its place."""
-    lease.use_nats("", None)  # the channel is no NATS home of this session
-    w.inner.trusted = {HUMAN: "alice"}  # peers of one circle: the old election would name agent-me
-    w.inner.descriptions = {BOT: "for @alice · trusts @alice", BOT_A: "for @alice · trusts @alice"}
-    bot(w.inner, BOT, "agent-me", 1000)
-    bot(w.inner, BOT_A, "agent-a", 2000)
-    rows = await lease.roster_in(w.inner, WORK, HOME)  # type: ignore[arg-type]
-    assert [r.username for r in rows] == ["agent-me", "agent-a"]
-    assert not any(r.coordinator or r.crown for r in rows) and lease.crown_in(rows) == ""
-    bot(w.inner, BOT_A, "agent-a", 2000, crown=True)  # a live 👑 still counts
-    rows = await lease.roster_in(w.inner, WORK, HOME)  # type: ignore[arg-type]
-    assert [(r.username, r.coordinator) for r in rows] == [("agent-a", True), ("agent-me", False)]
+    """#902: the Mattermost election is gone, and #1548: so is the Mattermost roster. A roster read
+    outside this session's NATS home (a guest home: `coordinator` across the own channels, the
+    stall check) has no rows, so it names no coordinator, not the oldest reachable agent and not
+    an agent whose status there shows a 👑; the home's own roster still comes from NATS."""
+    await _roster_world(w)
+    bot(w.inner, BOT_C, "agent-c", 3000, crown=True, home="guest-x")
+    assert await lease.roster_in(w.port, WORK, "guest-x") == []  # type: ignore[arg-type]
+    assert await lease.coordinator_of(w.port, WORK) == PREFIX + NAME_A  # type: ignore[arg-type]
+    assert await lease.roster_in(w.port, WORK, HOME)  # type: ignore[arg-type]
 
 
 async def test_a_nats_sender_is_shown_by_its_proven_bot_but_stays_the_author(
@@ -1801,7 +1796,7 @@ async def test_a_renewal_that_keeps_its_place_goes_out_only_to_a_fleet_that_read
 
 
 async def test_an_older_agent_whose_presence_lapsed_still_holds_the_renewal_back(w: World) -> None:
-    """RT-6.38 step 1: the check reads every claim and membership the stream still keeps (24 h),
+    """RT-6.38 step 1: the check reads every claim the stream still keeps (24 h),
     not only the fresh presences: an agent on 0.130.0 that hung for a minute reads a renewal as
     a plain claim when it is back, and would hold the crown in its own view."""
     await _two(w, me_first=True)
@@ -1826,6 +1821,7 @@ async def test_who_holds_the_renewal_back_is_named_in_the_log_and_in_bus_info(
     w.fake.cards[NAME_ME] = w.fake.cards[NAME_A] = natsbus.PresenceCard(release="v0.131.0 plugin")
     assert lease.renewal_held() == {}
     w.fake.members.add((HOME, NAME_B))
+    w.fake.claims[HOME][NAME_B] = (7, w.fake.server_now)
     w.fake.cards[NAME_A] = natsbus.PresenceCard(release="v0.130.0 plugin")
     w.fake.cards[NAME_B] = natsbus.PresenceCard()  # a card without a version
     held = {"renewal_held_by": [{"agent": a, "version": v} for a, v in sorted(
@@ -1838,7 +1834,6 @@ async def test_who_holds_the_renewal_back_is_named_in_the_log_and_in_bus_info(
     monkeypatch.setattr(server, "_get_client", lambda: w.inner)
     monkeypatch.setattr(server, "_guest_names", none)
     monkeypatch.setattr(server, "_own_channels", none)
-    monkeypatch.setattr(server, "_newer_installed", lambda: None)
     w.inner.trusted_source = "x"
     assert json.loads(await server.bus_info())["renewal_held_by"] == held["renewal_held_by"]
     w.fake.presence[NAME_ME] = w.fake.presence[NAME_A] = "online"

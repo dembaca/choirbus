@@ -8,7 +8,7 @@ from collections.abc import Collection, Sequence
 from typing import Any
 
 from . import approvallevel, foreignrequests as fr, gate, ownerkeys, trust
-from .foreignhold import Held
+from .foreignentry import Held
 from .foreignmark import ANSWERS, Mark, anchor, mark_line, with_text
 from .foreignrecord import Setting
 from .ids import dm_seq

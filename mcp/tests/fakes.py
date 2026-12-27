@@ -9,9 +9,8 @@ the port's signature; what is no port member (the adapter's own attributes)
 goes into a subclass in the test. FakeRegistrar does the same for the
 registration port, FakeEvents for the inbox's event source (events.py);
 frames() reads Mattermost WebSocket messages into events for it, and
-read_frames() hands them to an inbox as its reader does. FakeBus is what
-compose.client_from_env returns in the test of the whole server
-(test_server_on_fakes): FakeChat and a FakeRegistrar on one object.
+read_frames() hands them to an inbox as its reader does. FakeBus is a
+compose.BusClient: FakeChat and a FakeRegistrar on one object.
 """
 
 from __future__ import annotations
@@ -23,8 +22,8 @@ import time
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
-from choirbus import attest, owners, profile
-from choirbus.mmjson import dm_partner, post_of, reaction_of, read_links, with_links
+from choirbus import attest, owners, profile, session_file
+from choirbus.mmjson import post_of, reaction_of, read_links, with_links
 from choirbus.events import ChatEvent, MembershipEvent, PostEvent, ReactionEvent
 from choirbus.foreign_answers import ForeignAnswer
 from choirbus.ids import mm_name
@@ -110,6 +109,73 @@ def _reaction(msg: dict[str, Any]) -> ReactionEvent | None:
 
 # The chat the status of the running test is shown on (see conftest: _show_by_bridge).
 ACTIVE: FakeChat | None = None
+
+
+async def member_rows(client: ChatPort, name: str) -> list[dict[str, Any]]:
+    """A test double for the NATS roster of the home (NatsPort.roster_rows), for tests with only
+    the chat fake: conftest and hook_rig swap lease._rows for it while no NATS home is registered.
+    The server reads no Mattermost roster (#1548); this builds the home's rows from the fake's
+    members and their statuses, as the bridge shows each agent's presence, with the keys lease
+    reads; not all of roster_rows' (no nats, names, guest or status), the crown by the 👑 emoji and
+    not the view's holder, oldest first. Only the home has one, whichever channel is asked about,
+    as over NATS; a member counts by the registrar's prefix, the fake's way to tell its agents from
+    its people. It is to shrink (#1550): tests that pin the emoji crown or the order pin it."""
+    from choirbus import session_file
+    from datetime import datetime, timezone
+
+    if not _is_home(client, name):
+        return []
+    prefix = session_file.agent_prefix()
+    users = sorted((u for u in await client.channel_users(await client.work_channel_id())
+                    if u.username.startswith(prefix) and not u.deleted), key=lambda u: u.create_at)
+    if not users:
+        return []
+    status = await client.presences([u.id for u in users])
+    now = datetime.now(timezone.utc)
+    return [_member_row(u, status.get(u.id) or "offline", now) for u in users]
+
+
+def _is_home(client: ChatPort, name: str) -> bool:
+    """Whether `name` is the client's home, with or without its `~`, in any case."""
+    home = str(client.work_channel_name or "").lstrip("~").lower()
+    return bool(name) and name.lstrip("~").lower() == home
+
+
+def _member_row(u: Any, presence: str, now: Any) -> dict[str, Any]:
+    """One member's roster row for member_rows, from its custom status and presence."""
+    from choirbus import a2a, lease
+    from choirbus.model import StatusMark
+
+    custom = u.custom_status
+    emoji = str(custom.get("emoji") or "")
+    on = lease.live(custom, now)
+    reachable = presence != "offline" and on and emoji != a2a.status_emoji(StatusMark.IDLE)
+    until = lease._at(custom.get("expires_at")) if custom.get("duration") else None
+    text = str(custom.get("text") or "")
+    return {"id": u.id, "username": u.username, "create_at": u.create_at, "presence": presence,
+            "emoji": emoji, "text": text, "home": lease.home_of(text), "live": on,
+            "until_ms": int(until.timestamp() * 1000) if until else 0, "reachable": reachable,
+            "crown": reachable and emoji == a2a.status_emoji(StatusMark.COORDINATOR)}
+
+
+def rows_without_nats_home(real: Any, *, needs_active: bool = False) -> Any:
+    """lease._rows for a test or the hook rig: member_rows while no NATS home is registered (and,
+    with needs_active, a chat fake is shown on), else the real one. The roster is NATS's alone
+    (#1548); without a NATS home the chat fake's members stand for it."""
+    from choirbus import lease
+
+    def chat_only() -> bool:
+        if needs_active and ACTIVE is None:
+            return False
+        return lease._nats_source is None and not lease._nats_home
+
+    async def rows(client: ChatPort, channel_id: str, name: str = "") -> list[dict[str, Any]]:
+        if chat_only():
+            return await member_rows(client, name)
+        got: list[dict[str, Any]] = await real(client, channel_id, name)
+        return got
+
+    return rows
 # lease.status_mirrored as it is (conftest swaps it for tests that have only the chat fake).
 REAL_MIRRORED: Any = None
 
@@ -285,10 +351,6 @@ class FakeChat:
     async def humans_among(self, names: set[str]) -> set[str]:
         people = self._people()
         return {n for n in names if n.lower() in people}
-
-    def dm_partner(self, channel: Channel, me: str) -> str:
-        """Mattermost's rule: a DM is named `<id>__<id>`."""
-        return dm_partner(channel, me)
 
     async def direct_channel_with(self, user_id: str) -> str:
         """A DM id made from the user id, added to `dms`."""
@@ -521,22 +583,17 @@ class HookClient(FakeChat):
 class FakeRegistrar:
     """A RegistrationPort for tests: the registrar session without a registrar.
 
-    info: the bot session_start registers; kept: the bot of an ended server
-    that adopt_sync takes over (None: none); keeps: whether the bot outlives
-    the server (keeps_bot_on_exit); setup: what finish_session_setup
+    info: the bot session_start registers; setup: what finish_session_setup
     reports. calls: what was asked of it, in order.
     Its public methods are the port's, each with the port's signature.
-    Unlike the adapter, keeps is a free flag (the adapter derives it from the
-    session and its file) and session_end never raises (the adapter does
-    without a name and a bot).
+    Unlike the adapter, session_end never raises (the adapter does without a
+    name and a bot).
     """
 
-    def __init__(self, *, info: SessionInfo | None = None, kept: SessionInfo | None = None,
-                 keeps: bool = False, setup: Mapping[str, Any] | None = None) -> None:
+    def __init__(self, *, info: SessionInfo | None = None,
+                 setup: Mapping[str, Any] | None = None) -> None:
         self.info = info or SessionInfo(url="https://mm.example", name="agent-x",
                                         username="agent-agent-x", user_id=BOT)
-        self.kept = kept
-        self.keeps_bot_on_exit = keeps
         self.setup = dict(setup or {})
         self.session: SessionInfo | None = None
         self.reused = False
@@ -567,20 +624,12 @@ class FakeRegistrar:
         self.calls.append(f"session_end {name or ''}".rstrip())
         self.session = None
 
-    def adopt_sync(self) -> SessionInfo | None:
-        """Takes `kept` over, once."""
-        self.calls.append("adopt_sync")
-        if self.session is not None or self.kept is None:
-            return None
-        self.session, self.kept = self.kept, None
-        return self.session
-
     def shutdown_sync(self) -> str:
         self.calls.append("shutdown_sync")
         if self.session is None:
             return "no session"
         name, self.session = self.session.name, None
-        return f"kept {name} for claude --continue" if self.keeps_bot_on_exit else f"unregistered {name}"
+        return f"unregistered {name}"
 
 
 class FakeBus(FakeChat):
@@ -616,10 +665,6 @@ class FakeBus(FakeChat):
         return self.registrar.bot_id
 
     @property
-    def keeps_bot_on_exit(self) -> bool:
-        return self.registrar.keeps_bot_on_exit
-
-    @property
     def reused(self) -> bool:
         return self.registrar.reused
 
@@ -644,9 +689,6 @@ class FakeBus(FakeChat):
 
     async def session_end(self, name: str | None = None) -> None:
         await self.registrar.session_end(name)
-
-    def adopt_sync(self) -> SessionInfo | None:
-        return self.registrar.adopt_sync()
 
     def shutdown_sync(self) -> str:
         return self.registrar.shutdown_sync()
@@ -841,3 +883,16 @@ def decide(native: str | None, description: str | None, user_id: str = "",
     if not claimed and profile.by_registrar(description):
         return ""  # the registrar's account owns it
     return native
+
+
+def older_host_seen(uid: str, key: str) -> None:
+    """The asks file's line `SEEN=<key>` as a host before 0.133.0 wrote it (`asks.mark_seen`, gone
+    since; this host writes its SEEN keys with the person's last word, `asks.handed`), added to the
+    file as it stands: `asks.was_seen` reads it at once, and the next write of the file
+    (`asks._write`) keeps it while its ask is open and drops it otherwise (RT-6.11 step 3)."""
+    path = session_file.state_dir() / f"asks-{session_file.state_key(uid)}.env"
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        text = ""
+    path.write_text(f"{text}SEEN={key}\n")

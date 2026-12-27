@@ -319,7 +319,7 @@ FULL_MARK = "full"
 # process alone, since the agent's shell can read the file (RT-6.63 step 6). Another process, or this session's next,
 # finds the CARD line without FULL_MARK, so it publishes no full card and takes no hash from the shortened one.
 _whole: dict[str, str] = {}
-WHOLE_MAX = 16  # at most three such asks are open per agent (foreignhold.ASKS_MAX)
+WHOLE_MAX = 16  # at most three such asks are open per agent (foreignopenask.ASKS_MAX)
 
 
 def _kept_card(post_id: str, parts: dict[str, str]) -> dict[str, str]:
@@ -764,13 +764,6 @@ def _of_open_asks(seen: set[str], asks: Iterable[str]) -> set[str]:
 
 def was_seen(uid: str, key: str) -> bool:
     return key in _read(uid)[1]
-
-
-def mark_seen(uid: str, key: str) -> None:
-    asks, seen = _read(uid)
-    if _of_open_ask(key, asks):
-        seen.add(key)
-        _write(uid, asks, seen)
 
 
 @dataclass(frozen=True)

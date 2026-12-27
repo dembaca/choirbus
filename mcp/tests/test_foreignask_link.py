@@ -19,7 +19,7 @@ from test_foreigngate_release import MM_POST, Port, _gate, quick  # noqa: F401
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import host  # noqa: F401
 
-from choirbus import a2a, foreigngate, foreignhold, foreignrecord, nats_port, server
+from choirbus import a2a, foreignarrival, foreignentry, foreigngate, foreignrecord, foreignsweep, nats_port, server
 from choirbus.foreignask import ask_texts
 from choirbus.model import Post
 
@@ -32,12 +32,12 @@ def _wire(sent: dict[str, Any]) -> dict[str, Any]:
     return nats_port.wire_props(sent["props"], "x_") | nats_port.ask_wire(sent["props"], sent["message"], "x_")
 
 
-def _private(over: dict[str, str]) -> foreigngate._Arrival:
+def _private(over: dict[str, str]) -> foreignarrival._Arrival:
     e = _request(id=over.get("post", MM_POST), channel_id=over.get("channel", "c"), user_id=STRANGER)
     e.kind = over["kind"]
     client = Port()
     client.memory[e.post.id] = e.post
-    return foreigngate._Arrival(_gate(client), e, True, None)
+    return foreignarrival._Arrival(_gate(client), e, True, None)
 
 
 def test_the_ask_names_the_held_post_for_the_bridge_and_nothing_of_its_text(chat: _Bus) -> None:
@@ -52,7 +52,7 @@ def test_the_ask_names_the_held_post_for_the_bridge_and_nothing_of_its_text(chat
 ], ids=["dm", "nats dm", "nats dm with a mention", "group", "no channel"])
 def test_a_private_posts_ask_names_none(chat: _Bus, over: dict[str, str]) -> None:
     _setting()
-    assert asyncio.run(foreigngate.arrive(_private(over))) == foreigngate.DECIDED
+    assert asyncio.run(foreigngate.arrive(_private(over))) == foreignarrival.DECIDED
     assert len(chat.posted) == 1 and "x_ask_request" not in _wire(chat.posted[-1])
 
 
@@ -73,12 +73,12 @@ def test_an_agent_that_reads_the_ask_gets_neither_the_prop_nor_the_text(chat: _B
 
 def _ask_of(chat: _Bus, post: str, source: str) -> dict[str, Any]:
     """The host's ask about `post`, as it goes over NATS: the vector's entry."""
-    held = foreignhold.Held(post=post, root="", channel="c", kind="mention", source=source, who="agent-x",
-                            anchor="stranger", home=HOME, agent=AGENT,
-                            at=int(time.time()))
+    held = foreignentry.Held(post=post, root="", channel="c", kind="mention", source=source, who="agent-x",
+                             anchor="stranger", home=HOME, agent=AGENT,
+                             at=int(time.time()))
     setting = foreignrecord.Setting()
     need, context = ask_texts(held, setting, Post(id=post, channel_id="c", message="the text", user_id=STRANGER))
-    asyncio.run(server._post_foreign_ask(chat, foreigngate.Ask(held, need, context, to="dembaca", link=post)))
+    asyncio.run(server._post_foreign_ask(chat, foreignsweep.Ask(held, need, context, to="dembaca", link=post)))
     wire = _wire(chat.posted[-1])
     return {"request": wire["x_ask_request"], "card": wire["x_ask_card"]}
 

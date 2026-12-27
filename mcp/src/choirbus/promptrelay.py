@@ -9,7 +9,7 @@ import logging
 from collections.abc import Callable, Coroutine
 from typing import Any
 
-from . import (a2a, approvals, asks, background, channel, compose, config, natsbus, permission, promptoffer,
+from . import (a2a, approvals, asks, background, channel, compose, config, natsbus, permission, persondm, promptoffer,
                promptorigin, requests, signedobj, stats, trust)
 from .compose import BusClient
 from .model import Mark
@@ -123,6 +123,7 @@ async def _prompt_request(port: Any, rid: str, pending: permission.Pending, text
         pending.post_id = await port.permission_prompt(rid, pending.to, pending.name, text, pending.offer,
                                                        written=pending.went_out)
         pending.named = port.permission_now()  # RT-6.13 step 7: no message of its own before this is an answer
+        _relay.named(rid, pending)  # RT-6.67 step 9: closed before its post was known: known as closed now
     except Exception as exc:  # noqa: BLE001 — the caller raises it again
         return exc
     finally:
@@ -222,6 +223,15 @@ async def _post_known(anchor: str, message: natsbus.PersonMessage) -> None:
         await _relay.settled("", anchor, named[1])
 
 
+async def claims(anchor: str, message: natsbus.PersonMessage) -> bool:
+    """Whether a person's reply in a thread of the DM lane is the relay's (RT-6.67 step 9): its root is the post
+    of a prompt of this relay, open or closed in this process. It waits for nothing (a remark under a post is
+    behind no request, RT-6.13 step 7): a reply that overtakes the bridge's word on its prompt is the agent's
+    `dm`, which approves nothing. The bridge decides first, by the root post itself; this is the host's second
+    line."""
+    return _relay.knows(message.mm_root or "")
+
+
 def _verdict_of(message: natsbus.PersonMessage) -> tuple[str, str] | None:
     """What a person's direct message says of a prompt, (behavior, request id): a reaction on an
     open prompt's post, or `yes <id>` / `no <id>`. None for anything else."""
@@ -297,6 +307,20 @@ def _unsigned_yes_counts(port: Any, anchor: str, pending: permission.Pending) ->
     return not pending.pinned and bool(port.permission_approves(anchor))
 
 
+async def _no_open_prompt(port: Any, rid: str, anchor: str, answer: tuple[natsbus.PersonMessage, float]) -> None:
+    """Tells the person that no prompt `rid` is open (RT-6.13 step 7): as a line under the prompt the bridge
+    knows by that id, else, for a message the person wrote (RT-6.67 step 9: "yes merge", "no sorry" are a
+    verdict by their form, and never the agent's `dm`), as a reply to it in their DM, which adds how to reach
+    the agent. The port sends that one at most once per person in ten minutes and logs where it cannot."""
+    line = f"No open permission prompt `{rid}`: it was answered or closed, or is more than 24 h old."
+    if await _permission_line(port, rid, line, outcome=permission.LAPSED if rid in _relay.lapsed else ""):
+        return
+    message, at = answer
+    tell = getattr(port, "tell_in_dm", None)
+    if message.kind == "post" and tell is not None:
+        await tell(anchor, message, at, f"{line} {persondm.WHOLE_SENTENCE}")
+
+
 async def _permission_answer(anchor: str, message: natsbus.PersonMessage, at: float) -> None:
     """A person's direct message the bridge carried (plan B piece 10, RT-6.13 step 7), with the bus
     server's time of it: a verdict only from the very person the prompt went to, one of this session's
@@ -314,9 +338,7 @@ async def _permission_answer(anchor: str, message: natsbus.PersonMessage, at: fl
     pending = _relay.get(rid)
     if pending is None or not pending.to:
         permission.note("unknown id", rid, reason=f"{behavior} for an id that is not open")
-        await _permission_line(port, rid, f"No open permission prompt `{rid}`: it was answered or closed, "
-                                          "or is more than 24 h old.",
-                               outcome=permission.LAPSED if rid in _relay.lapsed else "")
+        await _no_open_prompt(port, rid, anchor, (message, at))
         return
     refused = _verdict_refused(port, anchor, (message, at), behavior, pending)
     if refused:

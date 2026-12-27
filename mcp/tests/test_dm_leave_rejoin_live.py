@@ -12,7 +12,7 @@ from test_dm_signed_off_live import _posts
 from test_natsbus import Rig, _api, _login_service, until
 from test_nats_port import _agent
 from fakes import WORK
-from test_planb_piece1 import _record
+from record_rig import _record
 
 from choirbus import identity
 from choirbus.events import PostEvent

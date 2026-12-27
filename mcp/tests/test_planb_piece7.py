@@ -22,55 +22,21 @@ from choirbus.model import Post
 
 import pytest
 from fakes import WORK, FakeRegistrar
-from test_nats_port import ME, _settings
+from test_nats_port import ME
 from test_natsbus import Rig, _api, _consumer_specs, until
-from test_planb_piece1 import _record
-from test_planb_piece6 import ALL_PIECES, Recording, Records, _att
+from record_rig import _record
+from ask_world import Recording
 
 from choirbus import a2a, asks, natsbus, server
 from choirbus import requests as bridge_requests
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.nats_port import NatsEvents, NatsPort, NatsPortError, NatsPortRefusal, parse_post_id
 from choirbus.natsbus import Event, Message, MessageError, NatsSettings, decode, encode
+from reply_world import Carrier, HUMAN, PERSON_POST, _sent, _world
 
-HUMAN = "h" * 26  # dembaca's Mattermost account
-PERSON_POST = "q" * 26  # a person's post in the home
 OLD_ASK = "o" * 26  # an ask asked on Mattermost before the switch
 P = a2a.DEFAULT_PREFIX
 OTHER = "b" * 25  # another agent of the home
-
-
-class Carrier(Records):
-    """The fake bus whose bridge signal names the pieces in `pieces`."""
-
-    pieces: frozenset[int] = ALL_PIECES
-
-    def bridge_pieces(self, channel: str) -> frozenset[int]:
-        return self.pieces if channel in self.carries else frozenset()
-
-
-def _world(monkeypatch: pytest.MonkeyPatch,
-           homes: tuple[str, ...] = ("home",)) -> tuple[NatsPort, Recording, Carrier]:
-    inner = Recording(FakeRegistrar(), trusted={HUMAN: "dembaca"}, names={HUMAN: "dembaca"})
-    inner.registrar.session = inner.registrar.info
-    inner.work_channel_name = "home"
-    port = NatsPort(_settings(), homes, echo_wait=0.5)  # type: ignore[arg-type]
-    fake = Carrier(port)
-    fake.carries = {"home"}
-    port.use_bus(fake)
-    port.unmention = server._unmention_text
-    port._ids = {"home": WORK}
-    fake.attestations[ME] = _att()
-    fake.accounts[HUMAN] = "dembaca"
-    fake.approvers.add("dembaca")
-    fake.switched.add("home")
-    monkeypatch.setattr(server, "_get_client", lambda: port)
-    monkeypatch.setattr(server.lease, "crown_held", lambda uid: False)
-    return port, inner, fake
-
-
-def _sent(fake: Carrier, kind: str) -> list[tuple[Any, ...]]:
-    return [s for s in fake.sent if s[0] == kind]
 
 
 def test_the_wire_without_the_piece_is_byte_identical() -> None:
@@ -112,11 +78,10 @@ async def test_on_a_reply_to_a_persons_post_goes_over_nats_naming_it(monkeypatch
     assert inner.mm_calls == []
 
 
-async def test_on_a_reaction_and_its_removal_go_over_nats(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_on_a_reaction_goes_over_nats(monkeypatch: pytest.MonkeyPatch) -> None:
     port, inner, fake = _world(monkeypatch)
     await port.add_reaction(PERSON_POST, "eyes")
-    await port.remove_reaction(PERSON_POST, "eyes")
-    assert fake.sent == [("react_mm", "home", PERSON_POST, "eyes"), ("unreact_mm", "home", PERSON_POST, "eyes")]
+    assert fake.sent == [("react_mm", "home", PERSON_POST, "eyes")]
     assert inner.mm_calls == []
 
 
@@ -474,15 +439,13 @@ async def test_on_a_reaction_on_a_persons_post_seen_in_a_guest_names_it_there(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """#470, the reactions: as the reply, a reaction on a post the session saw in the guest channel
     names that channel, where the bridge puts it on (RT-6.42 step 13); a post seen in the home stays
-    there; its removal the same."""
+    there."""
     port, inner, fake = _guest(monkeypatch)
     port._saw_mm(GUEST_POST, "guest")
     port._saw_mm(PERSON_POST, "home")
     await port.add_reaction(GUEST_POST, "eyes")
     await port.add_reaction(PERSON_POST, "eyes")
-    await port.remove_reaction(GUEST_POST, "eyes")
-    assert fake.sent == [("react_mm", "guest", GUEST_POST, "eyes"), ("react_mm", "home", PERSON_POST, "eyes"),
-                         ("unreact_mm", "guest", GUEST_POST, "eyes")]
+    assert fake.sent == [("react_mm", "guest", GUEST_POST, "eyes"), ("react_mm", "home", PERSON_POST, "eyes")]
     assert inner.mm_calls == []
 
 
@@ -506,10 +469,9 @@ async def test_on_a_reaction_no_read_places_is_refused_never_the_home(monkeypatc
     refused, saying nothing was sent; with one channel over NATS it is the home, as before; the own
     ask is in the home; a post seen in a channel not over NATS is refused."""
     port, inner, fake = _guest(monkeypatch)
-    for call in (port.add_reaction, port.remove_reaction):
-        with pytest.raises(NatsPortError, match="nothing sent") as refused:
-            await call(GUEST_POST, "eyes")
-        assert "not known here" in server._cause_text(refused.value)
+    with pytest.raises(NatsPortError, match="nothing sent") as refused:
+        await port.add_reaction(GUEST_POST, "eyes")
+    assert "not known here" in server._cause_text(refused.value)
     assert fake.sent == [] and inner.mm_calls == []
     own = "a" * 26
 

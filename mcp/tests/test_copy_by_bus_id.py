@@ -14,8 +14,8 @@ import test_copy_after_restart as rows
 from test_copy_after_restart import BRIDGE_BOT, HELD_COPY, MY_BOT, SECRET, SIBLINGS_BOT, STRANGERS_BOT, TASK, asked, copy, mm, restarted, start  # noqa: F401
 from test_foreign_unattested import BOB, STRANGER
 
-from choirbus import foreigngate, foreignhold, foreignview, nats_port, server
-from choirbus.foreignhold import Held
+from choirbus import foreignentry, foreignhold, foreignjudge, foreignview, nats_port, server
+from choirbus.foreignentry import Held
 from choirbus.model import Post
 
 PLAIN = "nothing for anybody"
@@ -103,7 +103,7 @@ async def test_the_rest_of_the_page_is_judged(restarted: Any, monkeypatch: pytes
     reads_by_bus_id(h, monkeypatch)
     entry = foreignhold.held_for(h.p.me)[mm(11)]  # its person said "Once" to the reply as it came over the bus
     came = Post(id=mm(11), root_id=bus(7), user_id=f"hu:{BOB}", message=TASK)
-    foreignhold.update(entry.key, answer=foreignhold.ONCE, **foreignhold.as_read(came))
+    foreignhold.update(entry.key, answer=foreignentry.ONCE, **foreignentry.as_read(came))
     got = await thread(bus(7))
     assert got == [PLAIN, HELD_COPY, PLAIN, PLAIN, TASK, HELD_COPY, f"held back, from {BOB}"]
     assert "not judged" not in caplog.text
@@ -117,13 +117,13 @@ async def test_an_author_the_host_cannot_name_holds_that_post_alone(
     caplog.set_level(logging.INFO)
     h = await restarted(*own_thread(root, TASK), record=(BOB,))
     reads_by_bus_id(h, monkeypatch)
-    items: list[foreigngate.Item] = []
-    verdicts = foreigngate.verdicts
+    items: list[foreignjudge.Item] = []
+    verdicts = foreignjudge.verdicts
 
-    async def seen(j: Any, got: list[foreigngate.Item]) -> dict[str, str]:
+    async def seen(j: Any, got: list[foreignjudge.Item]) -> dict[str, str]:
         items.extend(got)
         return await verdicts(j, got)
-    monkeypatch.setattr(foreigngate, "verdicts", seen)
+    monkeypatch.setattr(foreignjudge, "verdicts", seen)
     monkeypatch.setattr(foreignview, "original", lambda _client, post, _page=(): post)
     got = await thread(bus(7))
     assert got[held] == HELD_COPY and got[4] == TASK
@@ -146,7 +146,7 @@ async def test_reading_by_a_bus_id_changes_no_other_read(restarted: Any, monkeyp
     assert await others() == before
 
 
-@pytest.mark.parametrize("answer,edited", [(foreignhold.ONCE, 0), (foreignhold.ONCE, 1), (foreignhold.NO, 0)],
+@pytest.mark.parametrize("answer,edited", [(foreignentry.ONCE, 0), (foreignentry.ONCE, 1), (foreignentry.NO, 0)],
                          ids=["released", "released and edited", "refused"])
 @pytest.mark.parametrize("written,text", [(SECRET, SECRET), (TASK.replace("\u200b", ""), TASK)],
                          ids=["names nobody", "names the agent"])
@@ -159,8 +159,8 @@ async def test_a_kept_entry_decides_alike_by_either_id(
     reads_by_bus_id(h, monkeypatch)
     post = Post(id=bus(8), root_id=bus(7), user_id=STRANGER, message=written)
     foreignhold.hold(Held(post=bus(8), root=bus(7), channel=rows.WORK, kind="mention", source="agent", who=STRANGER, anchor=BOB,
-                          home="home", agent=h.p.me, at=at // 1000, answer=answer, **foreignhold.as_read(post)))
-    shown = text if answer == foreignhold.ONCE and not edited else f"held back, from {STRANGER}"
+                          home="home", agent=h.p.me, at=at // 1000, answer=answer, **foreignentry.as_read(post)))
+    shown = text if answer == foreignentry.ONCE and not edited else f"held back, from {STRANGER}"
     assert (await thread(mm(7)))[1] == shown
     assert (await thread(bus(7)))[1] == shown
 
@@ -182,7 +182,7 @@ async def test_the_log_names_where_a_judgement_failed_and_no_content(
 
     async def fails(*_a: Any) -> Any:
         raise ValueError(SECRET)
-    monkeypatch.setattr(foreigngate, "verdicts", fails)
+    monkeypatch.setattr(foreignjudge, "verdicts", fails)
     assert (await thread(bus(7)))[1] == HELD_COPY
     [line, *_] = [r.getMessage() for r in caplog.records if "not judged" in r.getMessage()]
     assert "ValueError at test_copy_by_bus_id.py:" in line and SECRET not in line

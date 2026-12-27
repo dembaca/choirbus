@@ -75,6 +75,7 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
+	"github.com/dembaca/choirbus/services/bridge/internal/store"
 )
 
 const (
@@ -168,6 +169,18 @@ type People interface {
 	CaughtUp() bool
 }
 
+// DMFiles is the person-DM reader's marks of the carried DMs with files
+// (store.KV.DMFile, `pdm.c.<post>`, RT-6.67 step 10).
+type DMFiles interface {
+	DMFile(ctx context.Context, post string) (store.DMFileMark, bool, error)
+}
+
+// DMBots is an agent's enabled bot for a read that keeps it no longer alive
+// (agentbots.Bots.Reader).
+type DMBots interface {
+	Reader(ctx context.Context, name string) (*mm.Client, error)
+}
+
 // Handler answers one file request. Every field is set once at start.
 type Handler struct {
 	Log      *slog.Logger
@@ -188,6 +201,11 @@ type Handler struct {
 	CopyWait  time.Duration
 	// BriefWait overrides copyBriefWait in tests.
 	BriefWait time.Duration
+	// DMs and DMBots serve a file of a person's DM to the agent's own bot (RT-6.67
+	// step 10): the reader's marks of its carried posts with files (store.KV) and the bot's
+	// reading access (agentbots.Bots.Reader); nil refuses every such get.
+	DMs    DMFiles
+	DMBots DMBots
 
 	mu    sync.Mutex
 	open  map[string]*transfer // the open uploads, by agent
@@ -511,6 +529,9 @@ func (h *Handler) get(ctx context.Context, agent string, p payload) ([]requests.
 	// The sweep of the open transfers runs on both ops' entries, so no
 	// ticker is needed.
 	h.dropStale()
+	if p.DM {
+		return h.getDM(ctx, agent, p)
+	}
 	if err := h.mayGet(agent, p.Channel); err != nil {
 		return nil, err
 	}
@@ -524,16 +545,63 @@ func (h *Handler) get(ctx context.Context, agent string, p payload) ([]requests.
 	if err != nil {
 		return nil, err
 	}
+	return h.serve(ctx, bot, info, post, p.Channel, p.Document)
+}
+
+// getDM is a get of a file in a DM of the agent's own bot (RT-6.67 step 10): only
+// for a file on a post the person-DM reader carried for this agent from that very
+// DM within store.DMFileKeep (its mark `pdm.c.<post>`), read with the bot's reading access, which keeps no bot alive;
+// any other file there is refused.
+func (h *Handler) getDM(ctx context.Context, agent string, p payload) ([]requests.Reply, error) {
+	if h.DMs == nil || h.DMBots == nil {
+		return nil, errNotDM
+	}
+	if h.People == nil || !h.People.CaughtUp() {
+		return nil, errors.New("the bridge's account records are not read yet; ask again")
+	}
+	ctx, cancel := context.WithTimeout(ctx, h.getDeadline(p.Document))
+	defer cancel()
+	bot, err := h.DMBots.Reader(ctx, agent)
+	if err != nil || bot == nil {
+		return nil, errNotDM
+	}
+	info, err := bot.FileInfo(ctx, p.ID)
+	if err != nil {
+		return nil, fmt.Errorf("the file %s: %w", p.ID, err)
+	}
+	if info.PostID == "" {
+		return nil, errNotDM
+	}
+	post, err := bot.PostByID(ctx, info.PostID)
+	if err != nil {
+		return nil, fmt.Errorf("the file's post: %w", err)
+	}
+	mark, ok, err := h.DMs.DMFile(ctx, info.PostID)
+	if err != nil {
+		return nil, fmt.Errorf("the file's post: %w", err)
+	}
+	if !ok || mark.Agent != agent || mark.Channel != post.ChannelID || h.now().Sub(mark.At) >= store.DMFileKeep {
+		return nil, errNotDM
+	}
+	return h.serve(ctx, bot, info, post, "", p.Document)
+}
+
+// errNotDM refuses a DM file that is not on a post carried to this agent.
+var errNotDM = errors.New("the file is on no direct message carried to this agent")
+
+// serve answers a file whose checks passed: its metadata, then its bytes.
+func (h *Handler) serve(ctx context.Context, bot *mm.Client, info mm.FileInfo, post mm.Post, channel string,
+	document bool) ([]requests.Reply, error) {
 	username, anchor, rec, isBot := h.person(ctx, bot, info.UserID)
 	kind := kindOf(info)
-	data, err := h.bytesOf(ctx, bot, info, p.Document)
+	data, err := h.bytesOf(ctx, bot, info, document)
 	if err != nil {
 		return nil, fmt.Errorf("the file's bytes: %w", err)
 	}
 	sum := sha256.Sum256(data)
 	meta := metadata{V: 1, ID: info.ID, Name: info.Name, Extension: strings.ToLower(info.Extension),
 		Size: info.Size, MimeType: info.MimeType, Width: info.Width, Height: info.Height,
-		PostID: info.PostID, Channel: p.Channel, ChannelID: post.ChannelID,
+		PostID: info.PostID, Channel: channel, ChannelID: post.ChannelID,
 		Author: info.UserID, AuthorName: username, Anchor: anchor, Account: rec,
 		Bot: isBot, Kind: kind, Length: len(data),
 		SHA256: hex.EncodeToString(sum[:]), Preview: info.HasPreviewImage}
@@ -744,6 +812,9 @@ type payload struct {
 	// Document asks a get for the bytes of a PDF or an Office file (documents.go);
 	// without it such a file answers its metadata alone, as before 0.132.0.
 	Document bool `json:"document"`
+	// DM asks for a file of a person's DM to the agent's own bot (RT-6.67 step 10),
+	// with no channel.
+	DM bool `json:"dm"`
 }
 
 // decode reads the payload strictly, as the history read does: one object,
@@ -773,8 +844,8 @@ func (p payload) check(size int) error {
 	if !ok {
 		return fmt.Errorf("the file request's op %q is not put, get or copy", p.Op)
 	}
-	if !channelRE.MatchString(p.Channel) {
-		return fmt.Errorf("channel %q is no channel token", p.Channel)
+	if err := p.checkChannel(); err != nil {
+		return err
 	}
 	if err := rule(); err != nil {
 		return err
@@ -787,6 +858,21 @@ func (p payload) check(size int) error {
 	}
 	if p.Op != "get" && p.Document {
 		return errors.New("a document goes with the get op only")
+	}
+	return nil
+}
+
+// checkChannel is the channel rule: a channel token, or none with `dm` on a get
+// (RT-6.67 step 10).
+func (p payload) checkChannel() error {
+	if p.DM {
+		if p.Op != "get" || p.Channel != "" {
+			return errors.New("dm goes with a get that names no channel")
+		}
+		return nil
+	}
+	if !channelRE.MatchString(p.Channel) {
+		return fmt.Errorf("channel %q is no channel token", p.Channel)
 	}
 	return nil
 }

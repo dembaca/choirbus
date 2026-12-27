@@ -25,7 +25,7 @@ from test_crown_nats import CROWN, HOME, NAME_A, NAME_ME, World, claimant
 from test_natsbus import FakeLogin, Rig, server_has_subs
 from test_natsbus import until as wait_until
 
-from choirbus import a2a, lease, natsbus, served
+from choirbus import a2a, lease, natsbus
 from choirbus.model import StatusMark
 from choirbus.nats_port import NatsPort
 from choirbus.natsbus import NatsBus, NatsSettings
@@ -175,24 +175,7 @@ async def test_the_header_line_goes_to_the_bridge_and_mattermost_is_not_read(
     assert calls == [] and world.inner.emoji_asked == []
 
 
-NOT_A_BUS_LINE = "not a bus line of the header (RT-6.6 step 7)"  # a bridge before #541
-
-
-async def test_a_bridge_before_541_gets_the_old_form_once_per_change(
-        world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.6 step 7, one release: a bridge that refuses the new line as no bus line
-    gets the old form for the same facts, once per change of the line."""
-    _no_mattermost_status(world.inner)
-    header = Header(refuse=lambda line: None if line.startswith(lease.OLD_BUS_HEADER) else NOT_A_BUS_LINE)
-    world.port.header_line = header  # type: ignore[method-assign]
-    monkeypatch.setattr(lease, "crown_held", lambda uid: True)
-    await lease.header_tick(world.port, NAME_ME)  # type: ignore[arg-type]
-    await lease.header_tick(world.port, NAME_ME)  # type: ignore[arg-type]
-    assert header.sent == [(HOME, NEW), (HOME, lease.OLD_BUS_HEADER)] and lease._header_line[WORK] == NEW
-    coord = lease.bus_line(True)
-    await lease._header(world.port, WORK, NAME_ME, coord)  # type: ignore[arg-type]
-    assert header.sent[2:] == [(HOME, coord), (HOME, lease.old_bus_line(True))]
-    assert lease._header_line[WORK] == coord
+NOT_A_BUS_LINE = "not a bus line of the header (RT-6.6 step 7)"  # a bridge before 0.110.0 (#541)
 
 
 async def test_an_unchanged_line_goes_to_the_bridge_again_at_most_hourly(
@@ -200,7 +183,7 @@ async def test_an_unchanged_line_goes_to_the_bridge_again_at_most_hourly(
     """RT-6.6 step 7: over the bridge the line is the same whatever the emoji, so the
     holder's server sends it again at most hourly though unchanged; the bridge puts in
     its own mark and link and writes only when the header changes. Not to a bridge
-    before #541 (it took only the old form)."""
+    before 0.110.0 (#541), which refuses the line's form."""
     _no_mattermost_status(world.inner)
     header = Header()
     world.port.header_line = header  # type: ignore[method-assign]
@@ -212,18 +195,19 @@ async def test_an_unchanged_line_goes_to_the_bridge_again_at_most_hourly(
     await lease.header_tick(world.port, NAME_ME, now=t + 3600)  # type: ignore[arg-type]
     await lease.header_tick(world.port, NAME_ME, now=t + 4000)  # type: ignore[arg-type]
     assert header.sent == [(HOME, NEW)] * 2
-    header.refuse = lambda line: None if line.startswith(lease.OLD_BUS_HEADER) else NOT_A_BUS_LINE
+    header.refuse = lambda line: NOT_A_BUS_LINE
     await lease.header_tick(world.port, NAME_ME, now=t + 7200)  # type: ignore[arg-type]
-    assert header.sent[2:] == [(HOME, NEW), (HOME, lease.OLD_BUS_HEADER)]
+    assert header.sent[2:] == [(HOME, NEW)]  # no other form follows (0.133.0)
     for at in (t + 10_800, t + 20_000):
         await lease.header_tick(world.port, NAME_ME, now=at)  # type: ignore[arg-type]
-    assert len(header.sent) == 4  # an old bridge: no hourly resend
+    assert len(header.sent) == 3  # an old bridge: no hourly resend
 
 
-async def test_a_bridge_that_refuses_both_forms_is_logged_once_and_left(
+async def test_a_bridge_before_0110_is_logged_once_and_left(
         world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """RT-6.6 step 7: both forms refused as no bus line: logged once, nothing more is
-    sent until the line changes."""
+    """RT-6.6 step 7: a bridge before 0.110.0 (#541) refuses the line as no bus line: no
+    other form is sent since 0.133.0; logged once, nothing more is sent until the line
+    changes."""
     _no_mattermost_status(world.inner)
     header = Header(refuse=lambda line: NOT_A_BUS_LINE)
     world.port.header_line = header  # type: ignore[method-assign]
@@ -232,8 +216,9 @@ async def test_a_bridge_that_refuses_both_forms_is_logged_once_and_left(
         for _ in range(3):
             await lease.header_tick(world.port, NAME_ME)  # type: ignore[arg-type]
         await lease._header(world.port, WORK, NAME_ME, lease.bus_line(True))  # type: ignore[arg-type]
-    assert len(header.sent) == 4 and lease._header_line[WORK] == lease.bus_line(True)
-    assert len([r for r in caplog.records if "both forms" in r.getMessage()]) == 1
+    assert header.sent == [(HOME, NEW), (HOME, lease.bus_line(True))]
+    assert lease._header_line[WORK] == lease.bus_line(True)
+    assert len([r for r in caplog.records if "before 0.110.0" in r.getMessage()]) == 1
 
 
 async def test_a_refused_header_line_is_tried_again(
@@ -244,7 +229,7 @@ async def test_a_refused_header_line_is_tried_again(
     header = Header(RequestError("not the crown holder of ~home by the claims"))
     world.port.header_line = header  # type: ignore[method-assign]
     await lease._header(world.port, WORK, NAME_ME)  # type: ignore[arg-type]
-    assert WORK not in lease._header_line and len(header.sent) == 1  # no old form for this refusal
+    assert WORK not in lease._header_line and len(header.sent) == 1
     header.answer = False  # the header had the line already
     await lease._header(world.port, WORK, NAME_ME)  # type: ignore[arg-type]
     assert len(header.sent) == 2 and lease._header_line[WORK] == NEW
@@ -252,22 +237,8 @@ async def test_a_refused_header_line_is_tried_again(
 
 # The lines and headers the bridge's header writer is checked against too (its Go test reads
 # the same file): the two sides of the bus line cannot drift apart.
-BUS_LINES = (Path(__file__).resolve().parents[2] / "services" / "bridge" / "internal" / "header"
-             / "testdata" / "bus_lines.json")
-
-
-def test_the_bus_lines_the_bridge_checks_are_the_ones_this_server_writes() -> None:
-    vector = json.loads(BUS_LINES.read_text(encoding="utf-8"))
-    assert vector["bus_header"] == lease.OLD_BUS_HEADER
-    assert lease.OLD_BUS_HEADER == ("\U0001f68c agent bus · plain post → \U0001f451 routes it · @agent → that agent"
-                                " · \U0001f64b = a question for you")
-    for case in vector["lines"]:
-        mandate = tuple(case["mandate"]) if case["mandate"] else None
-        assert lease.old_bus_line(case["asks_first"], mandate) == case["line"]
-
-
-CHOIRBUS_LINES = BUS_LINES.with_name("choirbus_lines.json")
-CONSOLE_URLS = BUS_LINES.with_name("console_urls.json")
+CHOIRBUS_LINES = (Path(__file__).resolve().parents[2] / "services" / "bridge" / "internal" / "header"
+                  / "testdata" / "choirbus_lines.json")
 
 
 def _mandate_of(case: dict[str, Any]) -> tuple[str, int] | None:
@@ -286,15 +257,6 @@ def test_the_lines_since_541_are_the_ones_the_bridge_writes() -> None:
             assert lease.bus_line(case["coordinator"], _mandate_of(case)) == case["line"]
 
 
-def test_the_console_address_rule_is_the_bridges() -> None:
-    """RT-6.6 step 7 (#541): served.console_origin and the bridge's netloc.ConsoleOrigin
-    give the same origin, or refuse, for every address of the shared file."""
-    cases = json.loads(CONSOLE_URLS.read_text(encoding="utf-8"))["cases"]
-    assert len(cases) >= 40
-    for case in cases:
-        assert served.console_origin(case["in"]) == case["want"], case["why"]
-
-
 # --- the writers of 0.108.0 and 0.109.0 beside the line since #541 (RT-6.6 step 7) ----------------
 
 # Their bus part as they find it, the same in both tags (lease.py's HEADER_MARK, HEADER_RULE and
@@ -304,7 +266,9 @@ OLDER_SOURCE = (
     'HEADER_RULE = (f"plain post → {a2a.symbol(Mark.CROWN)} routes it · @agent → that agent · "\n'
     '_BUS_PART = re.compile(rf"\\n*{re.escape(HEADER_MARK)}[^\\n]*(?:\\n{re.escape(HEADER_RULE[:12])}[^\\n]*)?")\n'
 )
-OLDER_PART = re.compile(rf"\n*{re.escape(lease.OLD_HEADER_MARK)}[^\n]*(?:\n{re.escape(lease.OLD_HEADER_RULE[:12])}[^\n]*)?")
+OLDER_MARK = "\U0001f68c agent bus"  # their HEADER_MARK; HEADER_RULE begins with OLDER_RULE
+OLDER_RULE = "plain post → \U0001f451 routes it · @agent → that agent · "
+OLDER_PART = re.compile(rf"\n*{re.escape(OLDER_MARK)}[^\n]*(?:\n{re.escape(OLDER_RULE[:12])}[^\n]*)?")
 
 
 @pytest.mark.parametrize("tag", ["v0.108.0", "v0.109.0"])
@@ -318,7 +282,7 @@ def test_the_pinned_older_bus_part_is_the_tags(tag: str) -> None:
     lines = [ln + "\n" for ln in got.stdout.splitlines()
              if ln.startswith(("HEADER_MARK = ", "HEADER_RULE = ", "_BUS_PART = "))]
     assert "".join(lines) == OLDER_SOURCE
-    assert re.escape(lease.OLD_HEADER_MARK) in OLDER_PART.pattern
+    assert re.escape(OLDER_MARK) in OLDER_PART.pattern
 
 
 # --- the presence body (RT-6.37 step 6) ------------------------------------------------------------

@@ -15,7 +15,7 @@ import pytest
 from test_console_answer import SEQ, World
 from test_natsbus import FakeLogin, _unit_bus
 
-from choirbus import backlog, foreigngate, foreignhold, natsbus
+from choirbus import backlog, foreignarrival, foreignentry, natsbus
 from choirbus.backlog import POST, REACTION, Backlog, Item
 from choirbus.natsbus import NatsBus, NatsSettings
 
@@ -60,7 +60,7 @@ async def test_the_durable_mark_never_passes_an_event_still_waiting_when_a_later
     gate = w.inbox._foreign
     if held_by == "foreign gate":
         async def later(event: Any, channel_type: str | None) -> str:
-            return foreigngate.LATER
+            return foreignarrival.LATER
         monkeypatch.setattr(gate, "_foreign", later)
     try:
         await w.inbox.ensure_connected()
@@ -92,7 +92,7 @@ async def test_a_held_post_handed_on_by_a_changed_setting_lets_the_durable_mark_
     gate = w.inbox._foreign
 
     async def later(event: Any, channel_type: str | None) -> str:
-        return foreigngate.LATER
+        return foreignarrival.LATER
     monkeypatch.setattr(gate, "_foreign", later)
     handed: list[str] = []
 
@@ -103,9 +103,9 @@ async def test_a_held_post_handed_on_by_a_changed_setting_lets_the_durable_mark_
         await bus._on_person_deliver("home", "bus.hu.home.dembaca", _hu(bus, 30, 1), _post_body("p" * 26))
         await asyncio.sleep(0.05)
         assert bus._last_seq["hu.home"] == 30 and backlog.load_marks(path).seq.get("home", 0) < 30
-        held = foreignhold.Held(post="p" * 26, root="", channel="home", kind="mention", source="person",
-                                who="dembaca", anchor="dembaca", home="home", agent=gate.me or "bot1",
-                                at=int(time.time()), out=True)
+        held = foreignentry.Held(post="p" * 26, root="", channel="home", kind="mention", source="person",
+                                 who="dembaca", anchor="dembaca", home="home", agent=gate.me or "bot1",
+                                 at=int(time.time()), out=True)
         monkeypatch.setattr(w.inbox, "_classified", classified)
         await gate._hand_on(held, SimpleNamespace(id="p" * 26, channel_id="home"))
         assert handed == ["p" * 26] and backlog.load_marks(path).seq == {"home": 30}
@@ -167,7 +167,7 @@ async def test_a_death_between_hand_over_and_file_hands_on_twice_but_approves_on
                                                                                    tmp_path: Path) -> None:
     """RT-6.65 step 5: process 1 hands the yes 60 to the agent and dies before the file says so, and dies with the post
     61 still queued: process 2 (a fresh crash) reads both back. The post comes again, marked replayed: rather twice
-    than lost. The yes comes to no second approval: its seen mark (asks.mark_seen) is kept at the hand-over."""
+    than lost. The yes comes to no second approval: its seen mark (asks.handed) is kept at the hand-over."""
     path = tmp_path / "m.json"
     w, bus, _b = _wired(monkeypatch, path)
     try:

@@ -17,7 +17,7 @@ import httpx
 import pytest
 from test_homestate import ClosedHome
 from test_nats_port import ME, make
-from test_planb_piece14 import Bus, _clean, _port  # noqa: F401 — _clean is autouse there
+from start_rig import Bus, _clean, _port  # noqa: F401 — _clean is autouse there
 
 from choirbus import config, dnsfp, entry, hostsettings, hookapi, keystore, login, pins, session_file, startstage
 

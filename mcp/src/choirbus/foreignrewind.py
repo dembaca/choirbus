@@ -5,10 +5,9 @@ from __future__ import annotations
 
 import time
 
-from . import foreignhold
-from .foreignhold import Held
+from . import foreignhandover, foreignhold
+from .foreignentry import Held
 from .ids import NATS_POST
-
 
 def rewind(since: dict[str, tuple[int, int]], agent: str, home: str) -> tuple[dict[str, tuple[int, int]],
                                                                                 dict[str, int]]:
@@ -16,7 +15,7 @@ def rewind(since: dict[str, tuple[int, int]], agent: str, home: str) -> tuple[di
     able to come through (`Held.releasable`), when the read mark (`since`) lies past it; returns the cursors and, per channel rewound, the sequence up to which the replay is handed to nobody (the
     read mark's, 0 without one: what came before the process). People's messages are never read again."""
     try:
-        entries = [*foreignhold.held_for(agent).values(), *foreignhold.out_for(agent)]  # handed on, not collected
+        entries = [*foreignhold.held_for(agent).values(), *foreignhandover.out_for(agent)]  # handed on, not collected
     except foreignhold.Busy:
         return since, {}  # the store not read: no rewind; the sweep reads its held posts again once it is
     seqs = [(seq, h.post_at) for h in entries if (seq := _open_in(h, home))]

@@ -22,37 +22,7 @@ from choirbus import compose, identity, lease, session_file, stats, websocket_in
 from choirbus.model import Me, Post
 from choirbus.nats_port import NatsEvents, NatsPort
 from choirbus.natsbus import BotRecord, NatsSettings
-
-NAME = "a2c4e6g7" * 3 + "h"  # 25 base32 characters, as natsbus.agent_name makes them
-HOME = "home"
-HOME_ID = "h" * 26
-PREFIX = "nats-"
-
-
-class Bus:
-    """What identity and the port read of a natsbus.NatsBus: its own name, the bridge's bot
-    record of a name and what owned_link checks it against, the channel directory."""
-
-    def __init__(self, record: BotRecord | None = None) -> None:
-        self.name = NAME
-        self.record = record
-        self.connected = True
-        self.synced = True
-
-    def bot_record(self, name: str) -> BotRecord | None:
-        return self.record if name == NAME else None
-
-    def bridge_prefix(self, home: str) -> str:
-        return PREFIX
-
-    def anchor_of(self, name: str) -> str:
-        return "anchor"
-
-    def accounts_of(self, anchor: str) -> list[str]:
-        return ["acct"]
-
-    async def wait_channel_ids(self, timeout: float) -> dict[str, str]:
-        return {HOME: HOME_ID}
+from identity_rig import Bus, HOME, HOME_ID, NAME, PREFIX
 
 
 @pytest.fixture(autouse=True)
@@ -224,7 +194,6 @@ SRC = Path(identity.__file__).parent
 
 # (module, function) -> why it still reads Mattermost's users/me.
 ALLOWED: dict[tuple[str, str], str] = {
-    ("attest.py", "start"): "the registrar's attestation of the bot (needs its token)",
     ("login_notice.py", "*"): "the login approval's DM and ask: piece 14c-3",
 }
 

@@ -732,17 +732,40 @@ class Pending:
         return self.out and self.to == sender and not self.asked.is_set()
 
 
+CLOSED_POSTS_MAX = 256  # the posts of closed prompts a relay remembers (RT-6.67 step 9)
+
+
 class Relay:
     """Open prompts of this session, by request id and by prompt post."""
 
     def __init__(self) -> None:
         self.pending: dict[str, Pending] = {}
         self.lapsed: set[str] = set()  # the ids that ran out after MAX_AGE_SEC in this turn
+        # RT-6.67 step 9: the posts of prompts that are open no more, the newest CLOSED_POSTS_MAX: a reply under
+        # one is still the relay's, never the agent's `dm`
+        self.closed: dict[str, None] = {}
+
+    def _closed(self, prompt: Pending | None) -> None:
+        if prompt is None or not prompt.post_id:
+            return
+        self.closed[prompt.post_id] = None
+        while len(self.closed) > CLOSED_POSTS_MAX:
+            del self.closed[next(iter(self.closed))]
+
+    def named(self, request_id: str, prompt: Pending) -> None:
+        """The bridge's answer named `prompt`'s post (RT-6.67 step 9). One that closed before that is
+        remembered now: `_closed` had no post to keep then, and a reply under it is the relay's all the same."""
+        if self.pending.get(request_id) is not prompt:
+            self._closed(prompt)
+
+    def knows(self, post_id: str) -> bool:
+        """Whether `post_id` is the post of a prompt of this relay, open or closed in this process."""
+        return bool(post_id) and (self.for_post(post_id) is not None or post_id in self.closed)
 
     def _expire(self) -> None:
         now = time.time()
         for rid in [r for r, p in self.pending.items() if now - p.at > MAX_AGE_SEC]:
-            del self.pending[rid]
+            self._closed(self.pending.pop(rid))
             self.lapsed.add(rid)
 
     def add(self, request_id: str, tool: str, *, to: str = "", name: str = "", pinned: bool = False,
@@ -772,12 +795,12 @@ class Relay:
         id by now, since Claude Code's five letters can come again."""
         if self.get(request_id) is not prompt:
             return False
-        del self.pending[request_id]
+        self._closed(self.pending.pop(request_id))
         return True
 
     def drop(self, request_id: str) -> None:
         """Claude Code asks under this id anew: an answer to the prompt before it must not reach this one."""
-        self.pending.pop(request_id, None)
+        self._closed(self.pending.pop(request_id, None))
 
     async def settled(self, post_id: str, sender: str, request_id: str = "") -> None:
         """Waits until a prompt of this post is known or no request is out that could name it: one for a
@@ -801,12 +824,14 @@ class Relay:
             old[rid].crowded_out = True
         taken = {r: p for r, p in old.items() if r not in maybe[-MAYBE_WAITING_MAX:]}
         for rid in taken:
-            del self.pending[rid]
+            self._closed(self.pending.pop(rid))
         return taken
 
     def take_all(self) -> dict[str, Pending]:
         """Every open prompt, now closed: the turn ended and no subagent runs (RT-6.13 step 5)."""
         self._expire()
         taken, self.pending = self.pending, {}
+        for prompt in taken.values():
+            self._closed(prompt)
         self.lapsed.clear()
         return taken

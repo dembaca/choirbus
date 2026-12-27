@@ -24,8 +24,8 @@ import pytest
 from fakes import WORK
 from test_lost_posts import _people, _person
 from test_natsbus import Rig, _api, _consumer_specs, until
-from test_planb_gate5_replay import _raw
-from test_planb_piece5b import Bridge
+from replay_rig import _raw
+from bridge_rig import Bridge
 
 from choirbus import backlog, channel, compose, hookapi, identity, lease, login, server, unanswered
 from choirbus.nats_port import NatsPort
@@ -81,13 +81,21 @@ class AuthService:
             return  # the token read for the owner's name (nats_port._owner_of): no login yet
         if bus.backlog is not None:  # the hello, and with it `cuts`, is made after the token this hook is part of
             self._answers.add(asyncio.ensure_future(self._cuts_answered(bus.backlog, bus.backlog.cuts_id)))
-        since = {k: v[0] for k, v in bus._hello_since().items()}
+        since = self._since(bus)
         for stream, name, cfg, key in self._specs():
             if key:
                 after = since.get(key) or await self._delivered(stream, name) or await self._last()
                 cfg |= {"deliver_policy": "by_start_sequence", "opt_start_seq": after + 1}
             await self._delete(stream, name)
             await _api(self.admin, f"$JS.API.CONSUMER.CREATE.{stream}.{name}", {"stream_name": stream, "config": cfg})
+
+    @staticmethod
+    def _since(bus: Any) -> dict[str, int]:
+        """The starts the hello asks for; the backlog's are in it once it has its `cuts`."""
+        since = {k: v[0] for k, v in bus._hello_since().items()}
+        if bus.backlog is not None and not bus.backlog.settled.is_set():
+            since |= {HU_SINCE + ch: start for ch, start in bus.backlog.starts().items()}
+        return since
 
     async def _cuts_answered(self, held: backlog.Backlog, before: str) -> None:
         with contextlib.suppress(AssertionError):  # no new id: this hello asks nothing
@@ -203,7 +211,7 @@ def _session(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
         monkeypatch.setenv(name, value)
     for name in ("_client", "_inbox", "_nats_task", "_arrival_task", "_confirmed"):
         monkeypatch.setattr(server, name, None)
-    for name in ("_adopt_tried", "_client_named", "_handshake_done"):
+    for name in ("_client_named", "_handshake_done"):
         monkeypatch.setattr(server, name, True)
     monkeypatch.setattr(server, "_return_untold", False)
     monkeypatch.setattr(server, "_pusher", channel.Pusher(digest_sec=3600.0))

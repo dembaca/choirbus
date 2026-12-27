@@ -22,8 +22,9 @@ from fakes import WORK
 from test_ask_mode_signed import _key, _sign
 from test_mandate import HUB, MINE, NOW_MS, _event, _items
 from test_mandate_signed import record
-from test_planb_gate6 import _adapter, bridge  # noqa: F401 — the fixture
-from test_planb_gate6_mandate import HOLDER_NAME, OTHER_NAME, _chat
+from records_url_rig import _adapter, bridge  # noqa: F401 — the fixture
+from test_mandate import HOLDER_NAME, OTHER_NAME
+from records_url_rig import _chat
 
 HUB_NAME = "agent-hubco-ddddddddddddddddddddddddd"  # the NATS name holding ~hub's crown
 KID = "Vkdap1RjR0wChd9d"
