@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
+import signal
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,12 +16,14 @@ from typing import Any
 import acpx
 import pytest
 from acpx.fake_agent import big_text
-from acpx.frames import CLIENT_TO_HOST_MAX, PART_MAX
-from acpx.host import Host, Options, parser
+from acpx.frames import CLIENT_TO_HOST_MAX, PART_MAX, Frame
+from acpx.host import TEMPLATES, Host, Options, end_process, parser
 from acpx.nonces import NonceStore
 from choirbus.signedobj import SignedObjectError, unb64u
 from conftest import (SESSION, Client, Signer, ctl, group_gone, start_req, texts,
                       wait_group_gone)
+
+HERE = Path(__file__).resolve().parent
 
 
 def _answer(rid: Any) -> Any:
@@ -342,3 +347,192 @@ async def test_host_sigkill_new_epoch_unfinished_nonce_and_session_load(
     assert (await fresh.until(_answer(nxt["id"])))[-1]["result"]["stopReason"] == "end_turn"
     again.kill()
     assert await wait_group_gone(second["pid"])
+
+
+# -- review 42aq: one writer per direction, no session holds up another, process group, strict JSON --
+
+async def _open(client_for: Any, signer: Signer, work: Path, session: str,
+                auto_ack: bool = True) -> tuple[Client, str, str]:
+    """A second session on the running host: (client, its start's nonce, the agent's session)."""
+    client = await client_for(session=session, auto_ack=auto_ack)
+    envelope, start = signer.start(work, session)
+    assert (await ctl(client.nc, start_req(envelope, session)))["ok"]
+    return client, start, await client.open_acp(work)
+
+
+async def _eventually(cond: Any, timeout: float = 10) -> None:
+    deadline = time.monotonic() + timeout
+    while not cond():
+        assert time.monotonic() < deadline, "condition not reached"
+        await asyncio.sleep(0.02)
+
+
+async def _send_raw(client: Client, payload: bytes) -> None:
+    for frame in client.out.split(payload, CLIENT_TO_HOST_MAX):
+        await client.publish(frame)
+
+
+async def test_a_reply_waits_behind_a_message_whose_parts_wait(make_host: Any, client_for: Any,
+                                                               signer: Signer, work: Path) -> None:
+    """Finding 1: a refusal got the seq after a 13-part message whose part 2 waited at the full
+    buffer, but a small frame still fitted: the buffer held [.., k, k+13], `since(k+1)` gave k+13
+    and no gap. One writer numbers whole messages: the reply waits behind the message."""
+    opts = Options(buffer_limit=PART_MAX + 32 * 1024, stall_after=60)
+    run = await _started(make_host, client_for, signer, work, opts, auto_ack=False)
+    s = run.session
+    await run.client.send(run.prompt("BIG"))
+    await _eventually(lambda: s.buf.size >= PART_MAX)      # part 1 is in, part 2 waits for room
+    await asyncio.sleep(0.3)
+    refused = run.client.request_msg("session/close", {})
+    await run.client.send(refused)
+    await asyncio.sleep(0.5)
+    seqs = list(s.buf.frames)
+    assert seqs == list(range(seqs[0], seqs[0] + len(seqs))) and s.buf.last_seq == seqs[-1]
+    assert [f.seq for f in s.buf.since(seqs[-1])[1]] == [seqs[-1]]
+    # acknowledged, everything comes in order: the whole chunk, then the refusal
+    run.client.auto_ack = True
+    await run.client.nc.publish(f"{run.client.subject}.ack",
+                                json.dumps({"ack": run.client.order.next - 1}).encode())
+    got = await run.client.until(_answer(refused["id"]), timeout=30)
+    assert texts(got) == [big_text()] and got[-1]["error"]["data"] == {"rule": "not-allowed"}
+    assert run.client.order.gaps == []
+
+
+async def test_a_session_whose_agent_does_not_read_holds_up_no_other(
+        make_host: Any, client_for: Any, signer: Signer, work: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Finding 2: the one `.in` callback waited in `drain()` for an agent that did not read, and
+    every session's frames waited behind it."""
+    monkeypatch.setitem(TEMPLATES, "fake", [sys.executable, "-I", str(HERE / "deaf_agent.py")])
+    run = await _started(make_host, client_for, signer, work)
+    other, start, acp = await _open(client_for, signer, work, "sess-000b")
+    deaf = run.prompt("DEAF")
+    await run.client.send(deaf)
+    await run.client.until(_answer(deaf["id"]))
+    await asyncio.sleep(0.2)                     # A's agent reads its stdin no more
+    for _ in range(3):                           # far more than the pipe and the writer's buffer hold
+        await run.client.send(run.client.request_msg(
+            "initialize", {"protocolVersion": 1, "clientInfo": {"name": "x" * 300_000}}))
+    await asyncio.sleep(0.5)
+    msg = other.prompt_msg(signer, "hello", start, acp)
+    began = time.monotonic()
+    await other.send(msg)
+    got = await other.until(_answer(msg["id"]), timeout=2, poke=False)
+    assert got[-1]["result"] == {"stopReason": "end_turn"} and time.monotonic() - began < 2
+
+
+async def test_a_session_whose_buffer_is_full_holds_up_no_other(make_host: Any, client_for: Any,
+                                                                signer: Signer, work: Path) -> None:
+    """Finding 2: a refusal waited for room in a full `.out` buffer inside the one `.in` callback."""
+    opts = Options(buffer_limit=64 * 1024, stall_after=60)
+    run = await _started(make_host, client_for, signer, work, opts, auto_ack=False)
+    other, start, acp = await _open(client_for, signer, work, "sess-000b")
+    await run.client.send(run.prompt("FLOOD"))
+    await asyncio.sleep(1.0)                     # A's buffer is full, its agent waits on its pipe
+    for _ in range(20):                          # refusals: the first may still fit, then none does
+        await run.client.send(run.client.request_msg("session/close", {}))
+    await asyncio.sleep(0.5)
+    msg = other.prompt_msg(signer, "hello", start, acp)
+    began = time.monotonic()
+    await other.send(msg)
+    got = await other.until(_answer(msg["id"]), timeout=2, poke=False)
+    assert got[-1]["result"] == {"stopReason": "end_turn"} and time.monotonic() - began < 2
+    assert run.session.state == "running"
+
+
+@pytest.mark.xfail(strict=True, reason="known: client epoch/seq not bound to anything signed; "
+                                       "open question to ADR-034")
+async def test_a_forged_high_epoch_frame_does_not_shut_the_tunnel(make_host: Any, client_for: Any,
+                                                                  signer: Signer, work: Path) -> None:
+    """Finding 3, shown, not fixed: dedupe runs before anything is verified, so any sender on `.in`
+    sets the epoch. 10**19, since a client's epoch is its time_ns() (about 1.8e18): 10**18 would be
+    below it and dropped."""
+    run = await _started(make_host, client_for, signer, work)
+    await run.client.publish(Frame(10**19, 1, 1, 1, 1, b"{}"))
+    msg = run.prompt("hello")
+    await run.client.send(msg)
+    got = await run.client.until(_answer(msg["id"]), timeout=3)
+    assert got[-1]["result"] == {"stopReason": "end_turn"}
+
+
+async def test_end_process_ends_a_child_the_leader_left_behind() -> None:
+    """Finding 4: with the leader gone, `end_process` signalled no one and the child lived on."""
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-I", str(HERE / "forking_agent.py"), stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE, start_new_session=True)
+    pgid = proc.pid
+    try:
+        assert proc.stdout is not None
+        int(await asyncio.wait_for(proc.stdout.readline(), 10))
+        await asyncio.wait_for(proc.wait(), 10)          # the leader has exited
+        assert not group_gone(pgid)                      # its child is still in the group
+        await end_process(proc, grace=0.5)               # the child ignores SIGTERM: SIGKILL
+        assert await wait_group_gone(pgid, timeout=5)
+    finally:
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+@pytest.mark.parametrize("depth", [5000, 300_000])
+async def test_a_message_nested_too_deep_gets_an_error_and_the_host_serves_on(
+        make_host: Any, client_for: Any, signer: Signer, work: Path, depth: int) -> None:
+    """Finding 5: deep nesting was parsed as it came. On Python 3.14 5000 levels still parse (the
+    old host then judged the prompt: -32010 `unsigned`); 300 000 (600 KB) raise RecursionError out
+    of the callback, and the request got no answer at all. Both are refused before parsing now."""
+    run = await _started(make_host, client_for, signer, work)
+    deep = b'{"jsonrpc":"2.0","id":77,"method":"session/prompt","params":{"sessionId":"%s","prompt":%s%s}}' % (
+        run.acp.encode(), b"[" * depth, b"]" * depth)
+    await _send_raw(run.client, deep)
+    error = (await run.client.until(_answer(77), timeout=5))[-1].get("error")
+    assert error == {"code": -32600, "message": "Invalid Request", "data": {"rule": "too-deep"}}
+    msg = run.prompt("still here")
+    await run.client.send(msg)
+    assert (await run.client.until(_answer(msg["id"])))[-1]["result"] == {"stopReason": "end_turn"}
+
+
+def _spy_stdin(run: Run) -> list[bytes]:
+    """What the host writes to the agent's stdin from now on."""
+    stdin, seen = run.session.proc.stdin, []
+    write = stdin.write
+
+    def spy(data: bytes) -> None:
+        seen.append(bytes(data))
+        write(data)
+
+    stdin.write = spy
+    return seen
+
+
+def _strict(line: bytes) -> Any:
+    def refuse(name: str) -> Any:
+        raise ValueError(name)
+    return json.loads(line, parse_constant=refuse)
+
+
+async def test_nan_in_a_notification_never_reaches_the_agent(make_host: Any, client_for: Any,
+                                                             signer: Signer, work: Path) -> None:
+    """Finding 5: `session/cancel` with NaN went to the agent as `NaN`, which is no JSON."""
+    run = await _started(make_host, client_for, signer, work)
+    seen = _spy_stdin(run)
+    await _send_raw(run.client, b'{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":NaN}}')
+    msg = run.prompt("after")                    # sent later, so written to the agent later
+    await run.client.send(msg)
+    await run.client.until(_answer(msg["id"]))
+    lines = b"".join(seen).splitlines()
+    assert lines and [_strict(line).get("method") for line in lines] == ["session/prompt"]
+
+
+async def test_nan_or_infinity_in_a_request_gets_a_parse_error(make_host: Any, client_for: Any,
+                                                               signer: Signer, work: Path) -> None:
+    """Finding 5: NaN, Infinity, -Infinity, and 1e400 (a float that overflows to inf) passed the
+    gate and reached the agent; now the request gets -32700 and the agent sees nothing of it."""
+    run = await _started(make_host, client_for, signer, work)
+    seen = _spy_stdin(run)
+    for rid, value in enumerate((b"NaN", b"Infinity", b"-Infinity", b"1e400"), start=900):
+        await _send_raw(run.client, b'{"jsonrpc":"2.0","id":%d,"method":"initialize","params":'
+                                    b'{"protocolVersion":1,"clientInfo":{"name":%s}}}' % (rid, value))
+        error = (await run.client.until(_answer(rid), timeout=5))[-1].get("error")
+        assert error == {"code": -32700, "message": "Parse error", "data": {"rule": "parse-error"}}, value
+    assert seen == []

@@ -10,3 +10,13 @@ Run the tests (nats-server 2.15.3 listens on 127.0.0.1 only, started through `bu
     CB_TEST_NATS=1 CB_NATS_SERVER=<nats-server> uv run --directory mcp pytest -q ../experiments/acp-nats/tests
 
 Without `CB_TEST_NATS=1` only the frame and resume tests run; the host tests are skipped.
+
+Per session the host has one writer to `.out` and one to the agent's stdin; the `.in` callback
+waits on neither, so a session whose client does not acknowledge or whose agent does not read
+holds up no other. Client messages are parsed strictly (at most 64 levels deep, no NaN or
+Infinity); the host's docstring (`src/acpx/host.py`) says what each refusal answers.
+
+Known and left open: the client's `Acp-Epoch` and `Acp-Seq` are deduplicated before anything is
+verified, so any sender on `.in` can shut a tunnel with a high epoch or take a seq first.
+`test_a_forged_high_epoch_frame_does_not_shut_the_tunnel` shows it (`xfail`, strict); it is an
+open question to ADR-034.

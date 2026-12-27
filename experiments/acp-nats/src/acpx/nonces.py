@@ -13,7 +13,9 @@ prompt is unknown. A retry of such a word is refused `nonce-unfinished`; any oth
 `nonce-spent`. Entries are kept until `exp + 60`, at most 4096; a full store refuses (`nonce-full`),
 one that cannot be written refuses (`nonce-store`). A store that cannot be read or is not exactly
 that form (an empty file and `{}` included) refuses every word (`nonce-store`) until the file is
-removed by hand and the host restarted.
+removed by hand and the host restarted. So does a file that disappears while the host runs: the store
+has read or written it at open, so its absence is not a lost store but a corrupt one, and the store
+never writes it again (it would hold none of the earlier runs' nonces).
 
 A host that finds no file writes one at once with `fence_until = boot + 660`: until then it refuses
 any word signed before `fence_until - 600` (= `boot + 60`) (`boot-fence`), so a lost store lets no
@@ -71,7 +73,7 @@ def _encode(fence_until: int, entries: Entries) -> str:
 
 
 def _merge(on_disk: Entries, mine: Entries) -> Entries:
-    """Both, an `answered` winning over an `open`: a file removed while the host runs loses nothing."""
+    """Both, an `answered` winning over an `open`: what another process wrote and what this one spent."""
     out = dict(on_disk)
     for nonce, (exp, state) in mine.items():
         if nonce not in out or state == ANSWERED:
@@ -155,14 +157,18 @@ class NonceStore:
         self._unfinished = {n for n, (_, state) in self._mem.items() if state == OPEN}
 
     def _current(self, now: int) -> Entries:
-        """The live entries, from the file and this process, and the later fence end of both; a file that
-        cannot be read or decoded makes the store broken."""
+        """The live entries, from the file and this process, and the later fence end of both. A file that
+        cannot be read or decoded makes the store broken, and so does a missing one: the store read or
+        wrote it at open, so it was removed while the host ran, and rewriting it would drop the nonces
+        of earlier runs."""
         try:
             found = _read(self._file, self.directory)
+            if found is None:
+                raise ValueError("acp_nonces disappeared while the host ran")
         except (OSError, ValueError, KeyStoreError):
             self.broken = True
             raise SignedObjectError("nonce-store", "the used nonces are unreadable or corrupt") from None
-        fence_until, on_disk = found if found is not None else (self.fence_until, {})
+        fence_until, on_disk = found
         self.fence_until = max(self.fence_until, fence_until)
         merged = _merge(on_disk, self._mem)
         return {n: v for n, v in merged.items() if v[0] + KEEP_SEC > now}

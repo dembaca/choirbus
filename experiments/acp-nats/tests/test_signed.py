@@ -313,6 +313,19 @@ def test_corrupt_store_fails_closed(tmp_path, signer) -> None:
     assert start_rule(ctx, signer) == "nonce-store"  # until the host restarts after the removal
 
 
+def test_a_store_file_removed_while_the_host_runs_is_corrupt(tmp_path) -> None:
+    """Review finding 6: `_current` read a missing file as empty and the next spend rewrote it without
+    the nonces of earlier runs, so a still-valid word from an earlier run would pass."""
+    state = tmp_path / "state"
+    store = NonceStore(state, boot=NOW - 10_000)
+    store.spend("n1", iat=NOW, exp=NOW + 300, now=NOW)
+    (state / "acp_nonces").unlink()
+    assert _rule(store, "n2", iat=NOW, exp=NOW + 300, now=NOW) == "nonce-store"
+    assert store.broken and not (state / "acp_nonces").exists()   # not written again
+    assert store.answered("n1", NOW) is False and not (state / "acp_nonces").exists()
+    assert _rule(store, "n3", iat=NOW, exp=NOW + 300, now=NOW) == "nonce-store"
+
+
 def test_unreadable_store_fails_closed(tmp_path, signer) -> None:
     state = tmp_path / "state"
     _state_file(state)
