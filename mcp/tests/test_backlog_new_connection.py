@@ -267,6 +267,7 @@ async def _nothing() -> None:
 # --- a real nats-server ------------------------------------------------------------------------------
 
 PAUSE = 2.0  # the stand-in's: the login service's is 10 s
+LATE_SEC = 15.0  # how much longer a test waits for an answer that must come
 
 
 def _paused(off: Off, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
@@ -315,12 +316,13 @@ async def _reconnected(off: Off, how: str) -> None:  # noqa: F811
     await until(lambda: bus._nc not in (None, first) and bus._connected, timeout=10, what="a new connection")
 
 
-async def _said(off: Off, seconds: float) -> list[Any]:  # noqa: F811
-    """The answers the agent gets once the session has its name."""
+async def _said(off: Off, seconds: float, hears: int = 0) -> list[Any]:  # noqa: F811
+    """The answers the agent gets once the session has its name, within `seconds`; `hears` of them are waited for longer,
+    so a slow machine is no lost answer."""
     off.named.set()
     await off.w.up()
     end, got = time.monotonic() + seconds, []
-    while (left := end - time.monotonic()) > 0:
+    while (left := end + (LATE_SEC if len(got) < hears else 0) - time.monotonic()) > 0:
         items = json.loads(await server.wait_for_events(timeout_sec=left))
         got += [i.get("answer") for i in items if i.get("kind") == "reaction" and not i.get("withdrawn")]
     return got
@@ -337,7 +339,7 @@ async def test_the_later_word_from_the_gap_is_read_before_the_verdict(off: Off, 
     await asyncio.sleep(0.3)
     _paused(off, monkeypatch)
     await _reconnected(off, how)
-    assert await _said(off, PAUSE + 3) == hears
+    assert await _said(off, PAUSE + 3, len(hears)) == hears
 
 
 async def _breaks_off(bus: Any) -> None:
