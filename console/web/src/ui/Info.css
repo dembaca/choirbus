@@ -1,0 +1,2 @@
+/* Info.tsx */
+.info { display: inline-flex; align-self: flex-start; padding: 2px; color: var(--muted); cursor: help; vertical-align: middle; }

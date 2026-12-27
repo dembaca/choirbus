@@ -1,3 +1,4 @@
+import { Info } from "./Info"
 import { Fragment, useEffect, useState } from "react"
 import type { Activity, ConsoleApi, RangeKey, Report, ReportStack, ServicesAnswer, TokenCategory } from "../api/types"
 import { Services } from "./Services"
@@ -155,9 +156,7 @@ export function ShareCard({ report }: { report: Report }) {
       </div>
       {rows.length === 0 && !report.unavailable && <p className="stats-card__note" role="status">n/a: no version sent token counts</p>}
       <Facts items={[{ label: "Lines", text: count(value(report, "lines")) }, age(report)]} />
-      <p className="stats-card__note">
-        The bar's full width is 20%. Sessions that sent no token counts are left out, not counted as zero.
-      </p>
+      <Info text="The bar's full width is 20%. Sessions that sent no token counts are left out, not counted as zero." />
     </section>
   )
 }
@@ -201,7 +200,7 @@ export function AsksCard({ now, before }: { now: Report; before?: Report }) {
       </table>
       </div>
       <WaitHistogram now={now} before={before} />
-      <p className="stats-card__note">An ask that expired without an answer counts as asked, not as answered.</p>
+      <Info text="An ask that expired without an answer counts as asked, not as answered." />
     </section>
   )
 }
@@ -248,7 +247,7 @@ export function TrafficCard({ report }: { report: Report }) {
         { label: "Lines", text: count(value(report, "lines")) },
         age(report),
       ]} />
-      <p className="stats-card__note">Counted from the STATS lines every session publishes.</p>
+      <Info text="Counted from the STATS lines every session publishes." />
     </section>
   )
 }
@@ -263,7 +262,7 @@ function FigureCard({ report }: { report: Report }) {
         label: cap(f.label),
         text: f.unit === "s" ? wait(f.value) : f.unit === "%" ? percent(f.value) : count(f.value),
       }))} />
-      {report.note && <p className="stats-card__note">{report.note}</p>}
+      {report.note && <Info text={report.note} />}
     </section>
   )
 }
@@ -297,7 +296,9 @@ export function ActivityChart({ activity }: { activity: Activity }) {
     <div className="stats-activity">
       <span className="stats-activity__legend">
         {groups.map((g) => (
-          <span key={g.id} className={`stats-activity__key stats-activity__seg--${g.id}`}>{g.label}</span>
+          <span key={g.id} className={`stats-activity__key stats-activity__seg--${g.id}`} title={GROUP_WORDS[g.id]}>
+            {g.label}<span className="sr-only"> ({GROUP_WORDS[g.id] ?? ""})</span>
+          </span>
         ))}
       </span>
       {activity.unavailable ? (
@@ -330,22 +331,13 @@ export function ActivityChart({ activity }: { activity: Activity }) {
           </div>
         </div>
       )}
-      <ul className="stats-activity__words">
-        {groups.map((g) => (
-          <li key={g.id}><span className={`stats-activity__key stats-activity__seg--${g.id}`}>{g.label}</span>
-            {" "}({GROUP_WORDS[g.id] ?? ""})</li>
-        ))}
-      </ul>
       {activity.hours && (
         <p className="stats-card__note stats-activity__hours" role="status">
           Hours from {activity.hours.lines} of {activity.hours.of} lines. Running sessions are still to come:
           their hours arrive only with their next daily part.
         </p>
       )}
-      <p className="stats-card__note">
-        Every post of an agent starts with a bus word. A bar counts the agents' own posts by that word;
-        people's posts are not in it.
-      </p>
+      <Info text="Every post of an agent starts with a bus word. A bar counts the agents' own posts by that word; people's posts are not in it." />
     </div>
   )
 }
@@ -410,9 +402,7 @@ export function TokensCard({ report }: { report: Report }) {
         { label: "Requests driven by coordination", text: count(value(report, "requests driven by coordination")) },
         age(report),
       ]} />
-      <p className="stats-card__note">
-        A request's tokens are split by what its context and output hold, not by what started the turn.
-      </p>
+      <Info text="A request's tokens are split by what its context and output hold, not by what started the turn." />
     </section>
   )
 }

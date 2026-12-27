@@ -1,4 +1,4 @@
-// Package commands serves the bridge's signed records on its main listener: a
+// Package records serves the bridge's signed records on its main listener: a
 // home's ask mode, mandate and debug setting, signed from the agent settings
 // the login service writes into the home's record (ADR-029; RT-6.25, RT-6.26,
 // RT-6.31), and the crown records (RT-6.26, RT-6.38). The slash commands that
@@ -7,7 +7,7 @@
 //
 // The HTTP behavior of the reads is the registrar's: the same routes, the same
 // bodies, 120 reads a minute per read route and client.
-package commands
+package records
 
 import (
 	"context"
@@ -74,7 +74,7 @@ type Server struct {
 // can be signed.
 func New(cfg Config) (*Server, error) {
 	if cfg.Attestor == nil {
-		return nil, errors.New("commands: no signing key")
+		return nil, errors.New("records: no signing key")
 	}
 	log := cfg.Log
 	if log == nil {
@@ -252,7 +252,7 @@ func (s *Server) clientIP(r *http.Request) string {
 
 // ReadLimit wraps a public read route in a bucket of its own (120 a minute),
 // keyed like the records' reads. It is for the release record, which the
-// bridge serves beside the commands but does not own.
+// bridge serves beside these records but does not own.
 func ReadLimit(h http.Handler, proxies []string) (http.Handler, error) {
 	p, err := parseProxies(proxies)
 	if err != nil {
@@ -324,7 +324,7 @@ func parseProxies(list []string) ([]netip.Prefix, error) {
 		}
 		p, err := netip.ParsePrefix(raw)
 		if err != nil {
-			return nil, fmt.Errorf("commands: %q is no IP or CIDR of a trusted proxy", raw)
+			return nil, fmt.Errorf("records: %q is no IP or CIDR of a trusted proxy", raw)
 		}
 		out = append(out, p.Masked())
 	}

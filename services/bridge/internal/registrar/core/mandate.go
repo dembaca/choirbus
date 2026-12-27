@@ -8,7 +8,7 @@ import (
 
 // The mandate record's claims and signatures: the coordinator of one home
 // gives tasks and priorities for the agents of another. The bridge's records
-// package (services/bridge/internal/commands) signs it from the agent
+// package (services/bridge/internal/records) signs it from the agent
 // settings a home's owner sets in the console (ADR-029). The bus trusts the
 // record, never the endpoint that serves it.
 const (

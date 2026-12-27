@@ -80,14 +80,19 @@ func (p parts) hostname() string {
 	info := p.netloc[strings.LastIndexByte(p.netloc, '@')+1:]
 	if _, rest, ok := strings.Cut(info, "["); ok {
 		host, _, _ := strings.Cut(rest, "]")
-		return strings.ToLower(host)
+		return lower(host)
 	}
 	host, _, _ := strings.Cut(info, ":")
-	return strings.ToLower(host)
+	return lower(host)
 }
+
+// lower is Python's str.lower for a host: U+0130 becomes `i` and a combining dot, never a
+// plain ASCII `i`.
+func lower(s string) string { return strings.ToLower(strings.ReplaceAll(s, "\u0130", "i\u0307")) }
 
 // host is the host of a URL or of a bare `host/path`, without a leading www.
 func host(url string) string {
+	url = slashed(url)
 	if !strings.Contains(url, "//") {
 		url = "//" + url
 	}
@@ -120,6 +125,7 @@ const safe = "/?#[]@!$&'()*+,;=:%~"
 // ascii is the URL as it really goes: punycode host, hidden and foreign
 // characters %-encoded.
 func ascii(url string) string {
+	url = slashed(url)
 	p, err := split(url)
 	if err != nil {
 		return quote(url, safe)
@@ -133,7 +139,7 @@ func ascii(url string) string {
 	if i := strings.IndexByte(hostport, ':'); i >= 0 {
 		h, colon, port = hostport[:i], ":", hostport[i+1:]
 	}
-	if enc, ok := toIDNA(h); ok {
+	if enc, ok := toIDNA(h); ok && !strings.ContainsFunc(enc, isSpace) {
 		h = enc
 	} else {
 		h = quote(h, "")

@@ -1,0 +1,25 @@
+/* wrap.tsx. A word is a box of its own, as wide as the line at most: nothing breaks it while it fits. The box
+   keeps the order of its characters itself: the override around it does not reach into a box. */
+.wrap-word {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+  text-indent: 0;
+  direction: ltr;
+  unicode-bidi: isolate-override;
+}
+/* the hanging indent: a box is padded by two characters more, and a line's start steps back out of them */
+.prompts__command { padding-left: 2ch; }
+div.asks__cmd, pre.prompts__text { padding-left: calc(10px + 2ch); }
+:is(.asks__cmd, .prompts__command, .prompts__text) .wrap-start { margin-left: -2ch; }
+/* a dot left of each line of a text with several: drawn, never part of the text or of a copy of it; a border, so
+   that forced colors keep it */
+.wrap-start--marked { position: relative; }
+.wrap-start--marked::before {
+  content: "";
+  position: absolute;
+  top: .5em;
+  left: -7px;
+  border: 2px solid var(--muted);
+  border-radius: 50%;
+}

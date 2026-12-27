@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -25,9 +27,9 @@ from test_natsbus import Rig, _api, _consumer_specs, until
 from test_planb_gate5_replay import _raw
 from test_planb_piece5b import Bridge
 
-from choirbus import channel, compose, hookapi, identity, lease, login, server, unanswered
+from choirbus import backlog, channel, compose, hookapi, identity, lease, login, server, unanswered
 from choirbus.nats_port import NatsPort
-from choirbus.natsbus import HU_SINCE, NatsBus
+from choirbus.natsbus import HU_SINCE, NatsBus, NatsBusError
 
 HOME = "home"
 RETRY = 0.5  # the pusher's retry_sec here; server.py runs it with the default, 5 s
@@ -38,11 +40,13 @@ Spec = tuple[str, str, dict[str, Any], str]  # stream, consumer, its configurati
 class AuthService:
     """The login service's consumers of one agent, as consumers/manager.go keeps them: a bye removes them
     (WatchByes), a login makes each anew after the hello's `since`, else after what a kept one had delivered
-    (restartOf), else after the stream's last message (startOf); the presence one from the start."""
+    (restartOf), else after the stream's last message (startOf); the presence one from the start. A login whose hello
+    asks with `cuts` gets its channel record with the answer (chanrecord.go, RT-6.65 step 1): nothing was cut."""
 
     def __init__(self, rig: Rig, name: str, bus: Callable[[], NatsBus | None]) -> None:
         self.admin, self.name, self.bus = rig.admin, name, bus
         self.byes = 0
+        self._answers: set[asyncio.Task[None]] = set()
 
     async def watch(self) -> None:
         await self.admin.subscribe(f"presence.*.{self.name}", cb=self._presence)
@@ -75,6 +79,8 @@ class AuthService:
         bus = self.bus()
         if bus is None:
             return  # the token read for the owner's name (nats_port._owner_of): no login yet
+        if bus.backlog is not None:  # the hello, and with it `cuts`, is made after the token this hook is part of
+            self._answers.add(asyncio.ensure_future(self._cuts_answered(bus.backlog, bus.backlog.cuts_id)))
         since = {k: v[0] for k, v in bus._hello_since().items()}
         for stream, name, cfg, key in self._specs():
             if key:
@@ -82,6 +88,12 @@ class AuthService:
                 cfg |= {"deliver_policy": "by_start_sequence", "opt_start_seq": after + 1}
             await self._delete(stream, name)
             await _api(self.admin, f"$JS.API.CONSUMER.CREATE.{stream}.{name}", {"stream_name": stream, "config": cfg})
+
+    async def _cuts_answered(self, held: backlog.Backlog, before: str) -> None:
+        with contextlib.suppress(AssertionError):  # no new id: this hello asks nothing
+            await until(lambda: held.cuts_id != before, timeout=3, what="the hello's cuts")
+            if held.cuts_id:
+                await _channel_record(self.admin, self.name, {"for": held.cuts_id, "channels": []})
 
     async def _last(self) -> int:
         return int((await _api(self.admin, "$JS.API.STREAM.INFO.BUS"))["state"]["last_seq"])
@@ -219,11 +231,15 @@ async def _records(rig: Rig) -> None:
     bodies: dict[str, dict[str, Any]] = {
         f"attest.{rig.names[who]}": {"agent": rig.names[who], "home": HOME, "owner": {"anchor": who, "name": who},
                                      "iat": now, "exp": now + 900, **circle} for who in ("alice", "bob")}
-    alice = rig.names["alice"]
-    bodies[f"directory.{alice}"] = {"agent": alice, "channels": {HOME: WORK}, "iat": 1, "exp": 2 ** 40}
     for subject, body in bodies.items():
         await rig.admin.publish(f"presence.{subject}.v1", json.dumps({"v": 1, **body}).encode())
-    await rig.admin.flush()
+    await _channel_record(rig.admin, rig.names["alice"])
+
+
+async def _channel_record(admin: Any, agent: str, cut: dict[str, Any] | None = None) -> None:
+    body = {"v": 1, "agent": agent, "channels": {HOME: WORK}, "iat": 1, "exp": 2 ** 40} | ({"cut": cut} if cut else {})
+    await admin.publish(f"presence.directory.{agent}.v1", json.dumps(body).encode())
+    await admin.flush()
 
 
 @pytest.fixture
@@ -461,3 +477,129 @@ async def test_a_leave_cancelled_while_the_bus_stops_still_ends_and_a_join_bring
     await world.mention("after-mention")
     await world.read(1.0)
     assert world.times("after-mention") == 1
+
+
+async def _asked_unacknowledged(w: World, monkeypatch: pytest.MonkeyPatch, pong: asyncio.Event | None) -> None:
+    """alice's inbox reads the history in its backfill, and that request's publish is not acknowledged yet (#1723):
+    its `_sync` waits 2 s before its first flush, or in it for a PONG that comes with `pong`. Later reads are quick."""
+    real, sync, slow = NatsBus._publish_locked, NatsBus._sync, [True]
+
+    async def late(nc: Any, timeout: int = 5) -> None:
+        if pong is None:
+            await asyncio.sleep(2)
+        else:
+            answer = nc._process_pong
+
+            async def held() -> None:
+                await pong.wait()
+                await answer()
+
+            nc._process_pong = held
+        await sync(nc, timeout)
+
+    async def locked(bus: NatsBus, nc: Any, subject: str, *rest: Any) -> None:
+        with monkeypatch.context() as m:
+            if ".history." in subject and slow:
+                slow.clear()
+                m.setattr(NatsBus, "_sync", staticmethod(late))
+            await real(bus, nc, subject, *rest)
+
+    await w.start()
+    await w.person("before-person")
+    await until(lambda: bool(w.port._unheard_people), what="the person's post")
+    monkeypatch.setattr(NatsBus, "_publish_locked", locked)
+    w.push()
+    await until(lambda: bool(w.bridge.asked), what="the backfill reads the history")
+
+
+@pytest.mark.parametrize("flushing", [False, True])
+async def test_a_leave_that_cancels_a_request_in_flight_says_bye_and_that_is_no_clean_end(
+        world: World, monkeypatch: pytest.MonkeyPatch, flushing: bool) -> None:
+    """RT-6.59 step 2 (#1723): the request cancelled with the inbox gives its connection up; the empty ask records and
+    the bye still go out over it, also when the PONG of its cancelled flush ended the read loop before (`flushing`).
+    No flush proves that bye, so it is no clean end (RT-6.65 step 7). The join brings the bus back."""
+    pong = asyncio.Event() if flushing else None
+    await _asked_unacknowledged(world, monkeypatch, pong)
+    bus: Any = world.port._bus
+    nc, last = bus._nc, []
+
+    async def heard(msg: Any) -> None:
+        last.append(msg.subject)
+
+    subjects = [bus._ask_subject, bus._state_subject, bus._presence_subject]
+    for subject in subjects:
+        await world.rig.admin.subscribe(subject, cb=heard)
+    await world.rig.admin.flush()
+
+    async def guests_left() -> None:  # between the inbox's close and the bus's stop
+        assert bus._nc is nc and not bus._connected
+        if pong is not None:
+            pong.set()
+            await until(nc._reading_task.done, what="the PONG to end the read loop")
+        last.clear()
+
+    monkeypatch.setattr(server, "_guests_left", guests_left)
+    await world.leave()
+    assert last == subjects and nc.is_closed
+    assert not backlog.load_marks(bus.backlog.path).clean
+    await world.back()
+    await world.mention("new-mention")
+    await world.arrived("new-mention")
+
+
+@pytest.mark.parametrize("jammed", [False, True])
+async def test_a_connection_that_stopped_answering_does_not_hold_the_stop_back(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, jammed: bool) -> None:
+    """RT-6.59 step 2 (#1723): a line that takes nothing any more, given up by a send's flush that ran out and kept
+    for the leave's bye. The stop writes the bye and ends within its bounds (0.3 s, 0.5 s), also when the bytes before
+    it never left this host (`jammed`: the close then waits for them), and it is no clean end."""
+    silent, over = asyncio.Event(), asyncio.Event()
+    host, port = rig.url.removeprefix("nats://").split(":")
+    writers: list[asyncio.StreamWriter] = []
+
+    async def pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        while not silent.is_set() and (data := await reader.read(65536)):
+            if silent.is_set():
+                break
+            writer.write(data)
+        await over.wait()
+
+    async def line(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        far_reader, far_writer = await asyncio.open_connection(host, int(port))
+        writers.extend((writer, far_writer))
+        await asyncio.gather(pipe(reader, far_writer), pipe(far_reader, writer))
+
+    async def sync(nc: Any, timeout: int = 5) -> None:
+        await nc.flush(timeout=0.2)
+
+    relay = await asyncio.start_server(line, "127.0.0.1", 0)
+    try:
+        bus, _ = await rig.agent("alice", url=f"nats://127.0.0.1:{relay.sockets[0].getsockname()[1]}")
+        bus.backlog = backlog.Backlog(tmp_path / "people.json", {})
+        bus.left_source = lambda: True
+        monkeypatch.setattr(NatsBus, "_sync", staticmethod(sync))
+        silent.set()
+        with pytest.raises(NatsBusError, match="stopped answering"):
+            await bus.post(HOME, "x")
+        nc: Any = bus._nc
+        assert nc is not None and not bus._connected
+        if jammed:
+            nc._transport.write(b"\r\n" * 8_000_000)  # more than the sockets on the way take
+        said: list[str] = []
+        publish = nc.publish
+
+        async def published(subject: str, body: bytes = b"") -> None:
+            said.append(subject)
+            await publish(subject, body)
+
+        nc.publish = published
+        began = time.monotonic()
+        await asyncio.wait_for(bus.stop(), 20)
+        assert time.monotonic() - began < 3
+        assert said[-1] == bus._presence_subject and said.count(bus._presence_subject) == 1
+        assert not backlog.load_marks(tmp_path / "people.json").clean
+    finally:
+        over.set()
+        for writer in writers:
+            writer.transport.abort()
+        relay.close()

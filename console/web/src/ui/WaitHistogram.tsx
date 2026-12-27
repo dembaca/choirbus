@@ -1,3 +1,4 @@
+import { Info } from "./Info"
 import { Fragment } from "react"
 import type { Report } from "../api/types"
 import "./Stats.css"
@@ -45,7 +46,9 @@ export function WaitHistogram({ now, before }: { now: Report; before?: Report })
   )
   return (
     <>
-      <h3 className="stats-card__sub">How long people took to answer</h3>
+      <h3 className="stats-card__sub">
+        How long people took to answer{!none && beforeBars && <> <Info text="The muted bar is the range before." /></>}
+      </h3>
       {none
         ? <p className="stats-card__note" role="status">n/a: the agents&apos; lines in this range carry no wait times yet</p>
         : <div className="stats-bars stats-bars--traffic" role="group" aria-label="Answered asks by wait time">
@@ -54,7 +57,6 @@ export function WaitHistogram({ now, before }: { now: Report; before?: Report })
           </div>}
       {!none && partial && <p className="stats-card__note">
         {count(held)} of {count(answered)} answered asks carry a wait time: lines from older hosts have none.</p>}
-      {!none && beforeBars && <p className="stats-card__note">The muted bar is the range before.</p>}
     </>
   )
 }
