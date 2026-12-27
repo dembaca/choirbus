@@ -419,7 +419,7 @@ func (h *Handler) mayReply(ctx context.Context, agent, anchor, account string) e
 	}
 	ok, err := h.mayWrite(ctx, agent, anchor, account)
 	if err != nil {
-		return err // a failed membership read, or one held from lately, asks again at once
+		return err // a failed membership read asks again
 	}
 	if !ok {
 		return errBind

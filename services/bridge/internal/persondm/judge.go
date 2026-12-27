@@ -3,7 +3,6 @@ package persondm
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"regexp"
@@ -80,58 +79,18 @@ func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.P
 	return h.carry(ctx, b, channel, p, u, anchor)
 }
 
-// unreadTooLong notes a failed membership read for the post and says whether the
-// first one is more than UnreadFor ago.
-func (h *Handler) unreadTooLong(post string) bool {
-	now := h.now()
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.unread == nil || len(h.unread) > MemoryDone {
-		h.unread = map[string]time.Time{}
-	}
-	first, ok := h.unread[post]
-	if !ok {
-		h.unread[post] = now
-		return false
-	}
-	return now.Sub(first) > UnreadFor
-}
-
-// errUnread is a membership read that failed within UnreadPause, not asked again.
-var errUnread = errors.New("persondm: the membership read failed lately")
-
-// unreadPair is the failure kept for the home and account, if within UnreadPause.
-func (h *Handler) unreadPair(key string) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if c, ok := h.unreadPairs[key]; ok && h.now().Sub(c.at) < UnreadPause {
-		return fmt.Errorf("%w: %s", errUnread, c.v.Error())
-	}
-	return nil
-}
-
-// failedPair keeps a failed membership read for the home and account.
-func (h *Handler) failedPair(key string, err error) error {
-	h.mu.Lock()
-	h.unreadPairs = put(h.unreadPairs, key, cached[error]{err, h.now()})
-	h.mu.Unlock()
-	return err
-}
-
 // wroteYes notes that writer said yes for the post (giveUp's `aged`).
 func (h *Handler) wroteYes(post string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.writers == nil || len(h.writers) > MemoryDone {
-		h.writers = map[string]bool{}
-	}
-	h.writers[post] = true
+	h.writers.set(post, true)
 }
 
 func (h *Handler) mayWriteSaid(post string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.writers[post]
+	v, _ := h.writers.get(post)
+	return v
 }
 
 // notCarried is the reason a post of one who may write is not carried whatever its
@@ -161,13 +120,7 @@ func (h *Handler) writer(ctx context.Context, b *botState, channel string, p mm.
 	}
 	may, err := h.mayWrite(ctx, b.agent, anchor, p.UserID)
 	if err != nil {
-		if !h.unreadTooLong(p.ID) {
-			return "", false, err
-		}
-		// a membership that cannot be read for UnreadFor: the neutral notice
-		h.Log.Warn("persondm: the membership could not be read for too long; answered `other`",
-			"agent", b.agent, "post", p.ID, "error", err)
-		return "", false, h.handled(ctx, b, channel, p, reasonOther)
+		return "", false, err // tried again after the DM's rest, up to 24 h
 	}
 	if !may {
 		return "", false, h.handled(ctx, b, channel, p, reasonOther)
@@ -271,11 +224,35 @@ func (h *Handler) handled(ctx context.Context, b *botState, channel string, p mm
 func (h *Handler) noticeTried(post string) int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.tries == nil || len(h.tries) > MemoryDone {
-		h.tries = map[string]int{}
+	n, _ := h.tries.get(post)
+	h.tries.set(post, n+1)
+	return n + 1
+}
+
+// bounded is a map that drops its oldest entry past MemoryDone, never all of
+// them at once.
+type bounded[V any] struct {
+	m     map[string]V
+	order []string
+}
+
+func (b *bounded[V]) get(k string) (V, bool) {
+	v, ok := b.m[k]
+	return v, ok
+}
+
+func (b *bounded[V]) set(k string, v V) {
+	if b.m == nil {
+		b.m = map[string]V{}
 	}
-	h.tries[post]++
-	return h.tries[post]
+	if _, ok := b.m[k]; !ok {
+		b.order = append(b.order, k)
+		for len(b.order) > MemoryDone {
+			delete(b.m, b.order[0])
+			b.order = b.order[1:]
+		}
+	}
+	b.m[k] = v
 }
 
 // noteDone notes a judged post: in memory first, so a seen key that cannot be
@@ -442,17 +419,13 @@ func (h *Handler) mayWrite(ctx context.Context, agent, anchor, account string) (
 	if ok && h.now().Sub(c.at) < CacheFor {
 		return c.v, nil
 	}
-	pair := att.Home + "/" + account
-	if err := h.unreadPair(pair); err != nil {
-		return false, err // asked again after UnreadPause, not at every round
-	}
 	cid, err := h.Homes.ChannelID(ctx, att.Home)
 	if err != nil {
 		h.pauseOn(err)
 		if h.homeGone(err) {
 			return false, nil // no membership
 		}
-		return false, h.failedPair(pair, err) // a refused token, a 5xx, a timeout, a cancel: tried again
+		return false, err // a refused token, a 5xx, a timeout, a cancel: tried again
 	}
 	if err := h.wait(ctx); err != nil { // a reply's bound (RT-6.67 step 11)
 		return false, err
@@ -460,7 +433,7 @@ func (h *Handler) mayWrite(ctx context.Context, agent, anchor, account string) (
 	member, err := h.Members.Member(ctx, cid, account)
 	if err != nil {
 		h.pauseOn(err)
-		return false, h.failedPair(pair, err) // a refused token, a 5xx, a timeout, a cancel: tried again
+		return false, err // a refused token, a 5xx, a timeout, a cancel: tried again
 	}
 	h.mu.Lock()
 	h.members = put(h.members, key, cached[bool]{member, h.now()})

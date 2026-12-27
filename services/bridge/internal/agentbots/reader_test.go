@@ -807,3 +807,43 @@ func TestRT667APresenceWithoutABindingNeverFallsBackToTheRecord(t *testing.T) {
 		t.Fatalf("a reader by the record: %v", err)
 	}
 }
+
+// RT-6.67 step 1: a 404 on the token list counts as revoked only once the account
+// itself answers 404: an id that is wrong keeps the revoke owed.
+func TestRT667AListsNotFoundIsDoneOnlyForAnAccountGone(t *testing.T) {
+	for _, gone := range []bool{false, true} {
+		f, b, _, _, id := sweepWorld(t)
+		ctx := context.Background()
+		if _, err := b.Reader(ctx, "agent-a"); err != nil {
+			t.Fatal(err)
+		}
+		f.locked(func() {
+			f.noTokens = map[string]bool{id: true}
+			if gone {
+				delete(f.users, id)
+			}
+		})
+		b.ForgetReader(ctx, "agent-a")
+		e := b.entry("agent-a")
+		e.rmu.Lock()
+		owed := len(e.owed)
+		e.rmu.Unlock()
+		if gone && owed != 0 || !gone && owed != 1 {
+			t.Fatalf("account gone %v: owed %d", gone, owed)
+		}
+	}
+}
+
+// RT-6.67 step 1: a failing owner check, asked again within ReaderRecheck, keeps
+// its cause: the error is still Mattermost's status.
+func TestRT667AFailedOwnerCheckKeepsItsCause(t *testing.T) {
+	f, b, _, _, _ := sweepWorld(t)
+	f.locked(func() { f.users["alice"]["fail"] = true })
+	ctx := context.Background()
+	n := 0
+	_, first := b.ownerActive(ctx, "alice", &n)
+	_, again := b.ownerActive(ctx, "alice", &n)
+	if first == nil || again == nil || !strings.Contains(again.Error(), first.Error()) {
+		t.Fatalf("first %v, again %v", first, again)
+	}
+}

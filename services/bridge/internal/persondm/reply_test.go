@@ -898,10 +898,9 @@ func TestRT667AReplysHomeIsFinalOnlyByTheCarrysRule(t *testing.T) {
 	}
 }
 
-// RT-6.67 step 11: a membership read that failed within the last minute for that
-// home and account is not asked again: the reply answers `retry` at once, and
-// asks Mattermost again only after UnreadPause.
-func TestRT667AHeldMembershipFailureAsksAgainAtOnce(t *testing.T) {
+// RT-6.67 step 11: a membership read that fails answers `retry`, and the next
+// reply reads the membership again: a reply keeps no memory of the failure.
+func TestRT667AMembershipFailureAsksAgain(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
 	r.carriedDM(t, dmC, carol, "me too")
@@ -911,13 +910,9 @@ func TestRT667AHeldMembershipFailureAsksAgainAtOnce(t *testing.T) {
 		t.Fatalf("a failed membership read: %v", err)
 	}
 	r.members.err = nil
-	calls := r.members.calls
-	if _, err := r.ask(t, agent, replyTo("carol", "hi", "")); codeOf(err) != "retry" || r.members.calls != calls {
-		t.Fatalf("the held failure: %v, %d reads", err, r.members.calls-calls)
-	}
-	r.c.add(UnreadPause)
+	r.unpause()
 	if _, err := r.ask(t, agent, replyTo("carol", "hi", "")); err != nil {
-		t.Fatalf("after the pause: %v", err)
+		t.Fatalf("the next reply: %v", err)
 	}
 }
 

@@ -58,12 +58,11 @@ const (
 	RetryFresh = time.Minute
 	// NoticeTries is how often a post's notice is tried before the post is left.
 	NoticeTries = 3
-	// UnreadFor is how long a post whose membership read keeps failing waits: then
-	// it gets `other`, so it holds the watermark below the seen keys' hour.
-	UnreadFor = 30 * time.Minute
-	// UnreadPause is how long a failed membership read stands for its home and
-	// account before it is asked again.
-	UnreadPause = time.Minute
+	// RestFor is how long a DM rests from a post whose judging failed: no request
+	// for it, its later posts wait, so their order is kept (step 1).
+	RestFor = time.Minute
+	// MaxAbove bounds the judged posts above the watermark its record lists.
+	MaxAbove = 200
 	// BusyTries is how often a 429 on a post past MaxAge is tried before giving up.
 	BusyTries = 3
 	// HomesWaitLog is how long Step waits for the homes before it logs that.
@@ -213,13 +212,11 @@ type Handler struct {
 	rates       map[string][]time.Time
 	done        map[string]bool // the posts judged, beside their seen keys
 	doneList    []string
-	queue       []string             // the agents of a list of bots still to read
-	writers     map[string]bool      // posts writer said yes for
-	tries       map[string]int       // failed notices per post
-	unread      map[string]time.Time // posts by their first failed membership read
-	unreadPairs map[string]cached[error]
-	busyTries   map[string]int // a 429 on a post past MaxAge, per post
-	homesWait   time.Time      // since when Step waits for the homes
+	queue       []string      // the agents of a list of bots still to read
+	writers     bounded[bool] // posts writer said yes for
+	tries       bounded[int]  // failed notices per post
+	busyTries   bounded[int]  // a 429 on a post past MaxAge, per post
+	homesWait   time.Time     // since when Step waits for the homes
 	homesLogged bool
 	listed      []string              // the agents with an enabled bot, by the last list
 	listAt      time.Time             // the next list
@@ -247,14 +244,18 @@ type cached[T any] struct {
 
 // botState is one bot the reader polls.
 type botState struct {
-	agent   string
-	bot     Bot
-	me      string
-	next    time.Time
-	retryAt time.Time // not enabled: asked again then
-	logged  time.Time // the last failure logged
-	wm      int64     // the watermark this process holds, 0 before the first
-	wmDirty bool      // its last write failed: written again at the next round
+	agent      string
+	bot        Bot
+	me         string
+	next       time.Time
+	retryAt    time.Time            // not enabled: asked again then
+	logged     time.Time            // the last failure logged
+	wm         int64                // the watermark this process holds, 0 before the first
+	wmDirty    bool                 // its last write failed: written again at the next round
+	above      map[string]int64     // posts above the mark judged already, by id: their time
+	rest       map[string]time.Time // posts whose judging failed: their DM rests till then
+	warned     bool                 // a failed access was logged
+	aboveDirty bool                 // the judged list changed since the record
 }
 
 func (h *Handler) now() time.Time {
@@ -530,22 +531,14 @@ func (h *Handler) refreshOne(ctx context.Context, name string, now time.Time) {
 	h.sleep(ctx, h.pausedTill.Sub(h.now()))
 	bot, err := h.Bots.Reader(mm.WithThrottle(ctx, h.take), name)
 	if err != nil || bot == nil {
-		if b.bot != nil {
-			h.Log.Info("persondm: the agent's bot is not enabled; its DMs are not read", "agent", name)
-		}
-		b.bot, b.retryAt = nil, now // any other failure: at the next list
-		if errors.Is(err, ErrNoBot) || err == nil {
-			b.retryAt = now.Add(NotEnabledRetry)
-			if h.period(name) == FreshEvery {
-				b.retryAt = now.Add(RetryFresh) // a new agent's bot may come any moment
-			}
-		}
+		h.noAccess(b, name, now, err)
 		return
 	}
 	if b.bot == bot {
 		h.measure(ctx, bot, now)
 		return
 	}
+	b.warned = false
 	me, err := bot.Me(ctx) // the client's cached id: no request, no slot
 	if err != nil {
 		b.retryAt = now.Add(RefreshEvery)
@@ -633,6 +626,25 @@ func latest(ts ...time.Time) time.Time {
 		}
 	}
 	return out
+}
+
+// noAccess is a bot without an access: not enabled (asked again later), or a
+// failure (at the next list, logged once per agent until an access goes).
+func (h *Handler) noAccess(b *botState, name string, now time.Time, err error) {
+	if err != nil && !errors.Is(err, ErrNoBot) && !b.warned {
+		b.warned = true
+		h.Log.Warn("persondm: the agent's bot could not be read; tried again", "agent", name, "error", err)
+	}
+	if b.bot != nil {
+		h.Log.Info("persondm: the agent's bot is not enabled; its DMs are not read", "agent", name)
+	}
+	b.bot, b.retryAt = nil, now // any other failure: at the next list
+	if errors.Is(err, ErrNoBot) || err == nil {
+		b.retryAt = now.Add(NotEnabledRetry)
+		if h.period(name) == FreshEvery {
+			b.retryAt = now.Add(RetryFresh) // a new agent's bot may come any moment
+		}
+	}
 }
 
 // homesRead says the homes were read to their end; a wait longer than
