@@ -1338,7 +1338,7 @@ class PersonReader(_Publisher):
                         self.state = "reading"
                     view.fire()
             if view.fleet.on_delivery(msg.subject, msg.data, msg.reply,
-                                      settings.presence_stream, consumer):
+                                      settings.presence_stream, consumer, self._presence.anew):
                 view.fire()
             view.services.on_delivery(msg.subject, msg.data, msg.reply,
                                       settings.presence_stream, consumer)
@@ -1376,7 +1376,7 @@ class PersonReader(_Publisher):
             # the theft notices of the own anchor (RT-6.34), from the notices bucket
             consumer = self._notices.take(msg.reply, conn)
             if consumer and view.fleet.on_notice(msg.subject, msg.data, msg.headers,
-                                                 msg.reply, consumer):
+                                                 msg.reply, consumer, self._notices.anew):
                 view.fire()
 
         await nc.subscribe(self.deliver_presence, cb=presence)
