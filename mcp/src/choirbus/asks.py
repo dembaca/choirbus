@@ -86,7 +86,7 @@ import os
 import threading
 import time
 import uuid
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 import dataclasses
 from dataclasses import dataclass
 from pathlib import Path
@@ -810,6 +810,19 @@ def holds(uid: str, ask: str, person: str, ended: Collection[str], *, ends: bool
     if last is None and _heard(uid, ask, person) - set(ended):
         return True
     return ask in _read_answered(uid) and (ends or ask not in {pid for pid, _ in last_words(uid, COUNTED)})
+
+
+def held_by(uid: str, ask: str, told: Mapping[str, str]) -> dict[str, bool]:
+    """RT-6.65 step 4: the people whose answer to the open ask the agent holds, no refusal and not taken back, each with
+    whether it counted: by the last word this process `told` of them, else as `holds` knows it. "" for one given as a
+    reply, which names nobody."""
+    none, start = {WITHDRAWN} | ({"no"} if refuses(uid, ask) else set()), f"{ask}:"
+    said = {who: {w.answer} for (pid, who), w in last_words(uid).items() if pid == ask}
+    seen = {s.removeprefix(start).rpartition(":")[0] for s in _read(uid)[1] if s.startswith(start)}
+    said |= {who: _heard(uid, ask, who) for who in seen - said.keys()} | {who: {a} for who, a in told.items()}
+    counted = {who for pid, who in last_words(uid, COUNTED) if pid == ask}
+    out = {who: who in counted for who, answers in said.items() if answers - none}
+    return out | ({"": True} if ask in _read_answered(uid) and not counted else {})
 
 
 def _heard(uid: str, ask: str, person: str) -> set[str]:
