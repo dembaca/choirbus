@@ -9,7 +9,7 @@ ask record of the same agent) lists too (``Fleet.asks``): it is the wording, nev
 
 The body must re-encode to exactly the bytes received, so the console hashes what the agent
 hashed. Kept: the newest delivery of each (home, agent, seq); at most ``PER_AGENT_MAX`` cards
-per agent and ``CARDS_MAX`` overall, the lowest stream sequence dropped first.
+per agent and ``CARDS_MAX`` overall (the memory bound), the lowest stream sequence dropped first.
 """
 from __future__ import annotations
 
@@ -25,7 +25,10 @@ log = logging.getLogger("console.askcards")
 
 ASKCARDS_STREAM = "ASKCARDS"
 ASKCARDS_PREFIX = "askcards"     # the login service's default; the console reads no other
-PER_AGENT_MAX = 20
+# Far above the asks an agent's record lists (natsbus.ASK_MAX, the only ones a host sends cards for,
+# #1767): the cards of ended asks stay here too, and a host before the resend sends an open ask's card
+# once, so a low limit would push an open ask's card out. An agent's cards hold at most 4 MB.
+PER_AGENT_MAX = 200
 CARDS_MAX = 2000
 _KEYS = frozenset({"v", "mm", "kind", "title", "asked", "context", "recommendation",
                    "decision", "where", "answers"})

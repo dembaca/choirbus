@@ -231,7 +231,7 @@ async def test_a_session_started_during_a_halt_starts_without_the_home(
         await asyncio.wait_for(port.start(FakeLogin(), owner="alice"), 5)
     try:
         assert starts == ["start"] and "did not start" not in caplog.text  # started once, not again
-        assert port.failure is None and port.bus_connected
+        assert port.failure is None and port._bus is not None and port._bus.connected
         assert "home" not in await port.resolve()  # no id read for the closed home, not cached either
         assert port.closed_homes() == [{"channel": "~home", "state": "halted", "by": "bob",
                                         "why": "walk: halted on purpose", "since": "2025-12-09T17:06:40Z"}]

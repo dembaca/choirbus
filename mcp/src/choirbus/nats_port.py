@@ -246,7 +246,6 @@ SIGNED_PROMPT_PIECE = 14  # and of prompts the console shows whole and answers (
 # before 0.133.0 pass it over.
 BUS_THREAD_PIECE = 13
 _NOT_HELD = "the post or its thread's root is not in this session's NATS memory"
-PEOPLE_PIECE = 11  # plan B's piece of people's events where no bridge signal is fresh (RT-6.42 step 12)
 # People's history through the bridge (plan B piece 5b, RT-6.42 step 11): the bridge answers
 # the oldest `limit` posts from `since` on, so a read of the newest posts asks for a full page
 # and walks forward with `next` while `more`.
@@ -1348,15 +1347,8 @@ class NatsPort:
         """No Mattermost read: no session has a bot to read it with (#479)."""
         return {}
 
-    # The registration port's few members a server still drives (RT-6.10): no session registers or
-    # holds a bot (ADR-032), so there is nothing to keep, take over or remove at the exit.
-    @property
-    def keeps_bot_on_exit(self) -> bool:
-        return False
-
-    def adopt_sync(self) -> None:
-        return None
-
+    # The registration port's one member a server still drives (RT-6.10): no session registers or
+    # holds a bot (ADR-032), so there is nothing to remove at the exit.
     def shutdown_sync(self) -> str:
         return "no bot: nothing to remove"
 
@@ -1374,14 +1366,6 @@ class NatsPort:
     @property
     def homes(self) -> tuple[str, ...]:
         return self._homes
-
-    @property
-    def bus_attached(self) -> bool:
-        return self._bus is not None and self._fatal is None
-
-    @property
-    def bus_connected(self) -> bool:
-        return self._bus is not None and self._fatal is None and self._bus.connected
 
     @property
     def failure(self) -> NatsPortError | None:
@@ -1569,11 +1553,6 @@ class NatsPort:
     async def _bot_id(self) -> str:
         """The Mattermost user id of the bot: none, no session holds one (ADR-032)."""
         return ""
-
-    def _session_channels(self) -> list[str]:
-        """The session's channels by name, lower case: the home, the guests, the lobby."""
-        names = (self.work_channel_name, *self.guest_channel_names, self.channel_name)
-        return list(dict.fromkeys(n.strip().lstrip("~").lower() for n in names if n and n.strip()))
 
     @property
     def started(self) -> bool:
@@ -2281,17 +2260,6 @@ class NatsPort:
     def forget_guests(self) -> None:
         """The guests are read from the directory's ids at every call: nothing is kept."""
 
-    async def _people_read(self, name: str | None,
-                           read: Callable[[], Awaitable[list[Post]]]) -> list[Post]:
-        """Mattermost's read of a channel, merged with its NATS posts in a home (people's
-        posts, until plan B piece 5). A guest or the lobby over NATS (piece 12) is never read on
-        Mattermost: with piece 5 on there its people come from the bridge's history as in a home
-        (`_piece5`, RT-6.22 step 7, RT-6.42 step 11) and this read is not reached; with piece 5
-        off there its reads hold the NATS posts alone."""
-        if name is not None and name not in self._homes:
-            return []
-        return await read()
-
     def _piece2(self) -> bool:
         """Whether any home takes its roster, links and account names from NATS (plan B piece 2,
         RT-6.37 step 6)."""
@@ -2621,14 +2589,6 @@ class NatsPort:
                          "background": _background_words(card),
                          "stated": _stated(card), **_silence(card)})
         return rows
-
-    def home_named(self, channel_id: str) -> str:
-        """The name of the NATS home whose Mattermost id is `channel_id`, '' for any other or
-        before the ids were read (no Mattermost call)."""
-        for name, cid in (self._ids or {}).items():
-            if cid == channel_id and name in self._homes:
-                return name
-        return ""
 
     async def _directory_id(self, name: str) -> str:
         """The Mattermost id of channel `name` from the channel record of this credential
@@ -3609,28 +3569,12 @@ class NatsPort:
         while len(self._mm_where) > MM_WHERE_MAX:
             self._mm_where.popitem(last=False)
 
-    async def _react_mm(self, ch: str, post_id: str, emoji: str, remove: bool = False) -> None:
+    async def _react_mm(self, ch: str, post_id: str, emoji: str) -> None:
         if not _ID.fullmatch(post_id):
             raise NatsPortRefusal("a reaction's post is neither a NATS post nor a Mattermost post id: nothing sent")
         bus = self._require()
         self._carries_replies(bus, ch)
-        await bus.react_mm(ch, post_id, emoji, remove=remove)
-
-    async def remove_reaction(self, post_id: str, emoji: str) -> None:
-        """Take the bot's reaction off a NATS post (an unreaction: only its own); with plan B
-        piece 7 on, also off a Mattermost post (RT-6.42 step 13)."""
-        got = parse_post_id(post_id)
-        if got is None:
-            if parse_dm_id(post_id) is not None:
-                raise NatsPortRefusal("a receipt on a direct message is not taken off over NATS: "
-                                    "there is none to take off; nothing sent")
-            ch = await self._mm_react_channel(post_id)
-            if self._piece7(ch):
-                await self._react_mm(ch, post_id, emoji, remove=True)
-                return
-            raise NatsPortRefusal("only a NATS post id (n1:<channel>:<n>) has a NATS reaction to remove")
-        self._home(got[0])
-        await self._require().unreact(got[0], got[1], emoji)
+        await bus.react_mm(ch, post_id, emoji)
 
     def _home(self, channel: str) -> None:
         if channel not in self._channels():

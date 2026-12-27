@@ -78,11 +78,10 @@ async def test_on_a_reply_to_a_persons_post_goes_over_nats_naming_it(monkeypatch
     assert inner.mm_calls == []
 
 
-async def test_on_a_reaction_and_its_removal_go_over_nats(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_on_a_reaction_goes_over_nats(monkeypatch: pytest.MonkeyPatch) -> None:
     port, inner, fake = _world(monkeypatch)
     await port.add_reaction(PERSON_POST, "eyes")
-    await port.remove_reaction(PERSON_POST, "eyes")
-    assert fake.sent == [("react_mm", "home", PERSON_POST, "eyes"), ("unreact_mm", "home", PERSON_POST, "eyes")]
+    assert fake.sent == [("react_mm", "home", PERSON_POST, "eyes")]
     assert inner.mm_calls == []
 
 
@@ -440,15 +439,13 @@ async def test_on_a_reaction_on_a_persons_post_seen_in_a_guest_names_it_there(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """#470, the reactions: as the reply, a reaction on a post the session saw in the guest channel
     names that channel, where the bridge puts it on (RT-6.42 step 13); a post seen in the home stays
-    there; its removal the same."""
+    there."""
     port, inner, fake = _guest(monkeypatch)
     port._saw_mm(GUEST_POST, "guest")
     port._saw_mm(PERSON_POST, "home")
     await port.add_reaction(GUEST_POST, "eyes")
     await port.add_reaction(PERSON_POST, "eyes")
-    await port.remove_reaction(GUEST_POST, "eyes")
-    assert fake.sent == [("react_mm", "guest", GUEST_POST, "eyes"), ("react_mm", "home", PERSON_POST, "eyes"),
-                         ("unreact_mm", "guest", GUEST_POST, "eyes")]
+    assert fake.sent == [("react_mm", "guest", GUEST_POST, "eyes"), ("react_mm", "home", PERSON_POST, "eyes")]
     assert inner.mm_calls == []
 
 
@@ -472,10 +469,9 @@ async def test_on_a_reaction_no_read_places_is_refused_never_the_home(monkeypatc
     refused, saying nothing was sent; with one channel over NATS it is the home, as before; the own
     ask is in the home; a post seen in a channel not over NATS is refused."""
     port, inner, fake = _guest(monkeypatch)
-    for call in (port.add_reaction, port.remove_reaction):
-        with pytest.raises(NatsPortError, match="nothing sent") as refused:
-            await call(GUEST_POST, "eyes")
-        assert "not known here" in server._cause_text(refused.value)
+    with pytest.raises(NatsPortError, match="nothing sent") as refused:
+        await port.add_reaction(GUEST_POST, "eyes")
+    assert "not known here" in server._cause_text(refused.value)
     assert fake.sent == [] and inner.mm_calls == []
     own = "a" * 26
 

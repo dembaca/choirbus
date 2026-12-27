@@ -293,7 +293,9 @@ PROVEN = {
         # RT-6.67 step 11 (#1756): `request` says "not sent" when the connection closes at its subscription or
         # flush (`_subscribed`, `_flushed`) and draws its id in `_id_for`, which this walk reaches; `_decode_answer`
         # and every other reader of a bridge record are unchanged: the tags pass again
-        "2dc9c85c02e892b22962d4a716358435d111664da215559fda1ef30ca0cc574e",
+        # #1767: natsbus sends an ask's card again (`publish_cards`, `_card_due`), which this walk reaches; the
+        # bus writes it, no host reads it, and no reader of a bridge record changed: the tags pass again
+        "987c054185fe5b9b56c708f43b9c7e0ae48ddcb6e27987d08558e40115ad83b0",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

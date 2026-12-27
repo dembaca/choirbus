@@ -16,6 +16,8 @@ import { DEFAULT_PREFS, type AskState, type Prefs } from "../prefs"
 import { GOAL_BY_LABEL } from "./Progress"
 import { FollowOffersContext, useFollowOffer, useFollowOffers, type FollowOffer } from "./AskFollow"
 import { AskSigns, SignerContext, useAnswerSign, useSigner, type Sign } from "./AskSign"
+import { awaitsClass } from "../trust/approve"
+import { rememberSent, sentBefore, useClassWaitedLong, type Sent } from "./askMemory"
 import { useWaived, WAIVED_MARK, type Waived } from "./waived"
 import { shortDay } from "./term"
 import { searchOf } from "../nav"
@@ -628,6 +630,7 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, th
   const expired = ask.end === "expired"
   const decision = ask.decision?.trim() ?? ""
   const here = canAnswer(ask)
+  const waited = useClassWaitedLong(api, ask)
   return (
     <div className="asks__box" aria-label="Answer">
       {ask.kind === "approval" && (decision
@@ -644,12 +647,30 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, th
         : login.stale ? <LoginAgain href={login.href} />
         : <AnswerHere api={api} ask={ask} answers={answers} onAnswered={onAnswered} who={who}
             onLoginStale={onLoginStale} />)}
-      {(expired || !here) && <p className="muted small asks__why">
-        {expired ? "Expired: older than 24 hours, an answer approves nothing."
-          : `Disabled: ${whyNotHere(ask)}.`}
-      </p>}
+      <DisabledWhy ask={ask} expired={expired} here={here} waited={waited && !login.stale ? answers : null} />
     </div>
   )
+}
+
+/** The line under disabled buttons: an expired ask, one the console cannot answer, and one whose class has
+ * not come for long (#1767; `waited`: its answers). */
+function DisabledWhy({ ask, expired, here, waited }: {
+  ask: Ask; expired: boolean; here: boolean; waited: readonly string[] | null
+}) {
+  if (!expired && here && waited === null) return null
+  return (
+    <p className="muted small asks__why">
+      {expired ? "Expired: older than 24 hours, an answer approves nothing."
+        : here && waited !== null ? classNeverCame(ask, waited) : `Disabled: ${whyNotHere(ask)}.`}
+    </p>
+  )
+}
+
+/** Why the class is missing the console cannot know, so the line says only what is disabled (the "no" of a
+ * go / no-go ask still goes) and where an answer counts on every host: the agent's terminal. */
+function classNeverCame(ask: Ask, answers: readonly string[]): string {
+  const noGoes = answers.length === 2 && !awaitsClass(ask, "no")
+  return `${noGoes ? `“${answers[0]}” is disabled` : "Disabled"}: answer at the agent's terminal.`
 }
 
 /** The heading above an approval's decision: an expired ask approves nothing (#311 point 8),
@@ -744,6 +765,7 @@ export const REFUSED: Record<string, string> = {
   cross_site: "Refused as a request from another site: nothing was sent.",
   body: "The console refused the request's form: reload the page and answer again.",
   media_type: "The console refused the request's form: reload the page and answer again.",
+  class_unknown: "Nothing was sent: try again in a moment.",
 }
 
 export type Outcome =
@@ -807,7 +829,9 @@ export async function sendAnswer(api: ConsoleApi, ask: Ask, answers: readonly st
   if (signed.kind !== "signed") return signed
   const { proof } = signed
   try {
-    return { kind: await api.answerAsk(shown, choice, proof) }
+    const kind = await api.answerAsk(shown, choice, proof)
+    rememberSent(api, shown, kind)
+    return { kind }
   } catch (err) {
     if (err instanceof AnswerRefused) {
       return err.state === "login_stale"
@@ -884,15 +908,29 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
     <AskSigns ask={ask} pick={pick} />
     <AnswerView answers={answers} state={state} buttons={buttons} sendButton={sendButton} status={status} who={who}
       follow={offer ? { offer, picked: andFollow } : undefined}
+      held={(at) => awaitsClass(ask, choiceOf(answers, at))}
+      earlier={sentBefore(api, ask)}
       onPick={(at, follow = false) => { last.current = at; setAndFollow(follow); dispatch({ type: "pick", at, card }) }}
       onSend={(at) => { void send(at, state.card) }}
       onCancel={() => { setAndFollow(false); dispatch({ type: "cancel" }) }} />
   </>)
 }
 
+/** The "Sent" line to show: of the answer just sent, else of one sent before on this card (#1767), none while
+ * a send runs. */
+function wentOf({ busy, outcome }: AnswerState, earlier: Sent | undefined): Sent | undefined {
+  if (outcome?.kind === "sent" || outcome?.kind === "confirmed") return outcome.kind
+  return busy ? undefined : earlier
+}
+
 /** What the answer buttons show for a state (AnswerHere keeps the state). */
-export function AnswerView({ answers, state, buttons, sendButton, status, who = null, follow, onPick, onSend, onCancel }: {
+export function AnswerView({ answers, state, buttons, sendButton, status, who = null, follow, held, earlier, onPick, onSend, onCancel }: {
   answers: readonly string[]
+  /** The answers that wait for the ask's class (#1767): their buttons are disabled. */
+  held?: (at: number) => boolean
+  /** An answer that went out on this card before the box was drawn anew: its line stays, the buttons answer
+   * again. */
+  earlier?: Sent
   /** "Yes, and accept tasks from <owner> here" (RT-6.54 step 9): the offer, and whether it is what was picked. */
   follow?: { offer: FollowOffer; picked: boolean }
   state: AnswerState
@@ -907,16 +945,17 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
 }) {
   const { busy, outcome } = state
   const as = who ? `as ${who}` : "under your name"
+  const went = wentOf(state, earlier)
   return (
     <>
       {!busy && <AnswerChoices answers={answers} state={state} buttons={buttons} sendButton={sendButton}
-        follow={follow} onPick={onPick} onSend={onSend} onCancel={onCancel} />}
+        follow={follow} held={held} onPick={onPick} onSend={onSend} onCancel={onCancel} />}
       {/* One live region, there from the start, so its new text is announced; focus goes here
           while a send runs (#1598) and after it, since the buttons are gone or disabled then. */}
       <div role="status" tabIndex={-1} ref={(el) => { if (status) status.current = el }}>
         {busy && <p className="small muted">Sending…</p>}
-        {outcome?.kind === "confirmed" && <p className="small asks__why">Answered: the agent took it.</p>}
-        {outcome?.kind === "sent" && <p className="small asks__why">
+        {went === "confirmed" && <p className="small asks__why">Answered: the agent took it.</p>}
+        {went === "sent" && <p className="small asks__why">
           Sent {as}. The agent has not shown it yet; its server decides whether it counts.</p>}
         {outcome?.kind === "unsure" && <p className="small asks__why">{outcome.text}</p>}
       </div>
@@ -926,7 +965,7 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
 }
 
 /** The answer buttons, the follow offer and the second step that sends; gone while a send runs (#1598). */
-function AnswerChoices({ answers, state, buttons, sendButton, follow, onPick, onSend, onCancel }:
+function AnswerChoices({ answers, state, buttons, sendButton, follow, held = () => false, onPick, onSend, onCancel }:
   Omit<Parameters<typeof AnswerView>[0], "status" | "who">) {
   const { picked } = state
   const following = follow?.picked === true && picked === 0
@@ -935,20 +974,14 @@ function AnswerChoices({ answers, state, buttons, sendButton, follow, onPick, on
     <>
       <div className={`asks__answers asks__answers--${answers.length === 2 ? "side" : "stack"}`}>
         {answers.map((a, i) => (
-          <button key={i} type="button" disabled={sent} aria-pressed={picked === i && !(following && i === 0)}
+          <button key={i} type="button" disabled={sent || held(i)} aria-pressed={picked === i && !(following && i === 0)}
             ref={(el) => { if (buttons) buttons.current[i] = el }}
             onClick={() => onPick(i)}>
             {answers.length > 2 && <kbd className="asks__key">{KEYS[i]}</kbd>}<span>{a}</span>
           </button>
         ))}
       </div>
-      {follow && (
-        <div className="asks__answers asks__answers--stack">
-          <button type="button" disabled={sent} aria-pressed={following} onClick={() => onPick(0, true)}>
-            <span>Yes, and accept tasks from {follow.offer.owner} here</span>
-          </button>
-        </div>
-      )}
+      <FollowButton follow={follow} sent={sent} held={held(0)} pressed={following} onPick={onPick} />
       {picked !== null && !sent && (
         <div className="asks__confirm" role="group" aria-label="Send the answer">
           <p className="small">
@@ -963,6 +996,21 @@ function AnswerChoices({ answers, state, buttons, sendButton, follow, onPick, on
         </div>
       )}
     </>
+  )
+}
+
+/** "Yes, and accept tasks from <owner> here" (RT-6.54 step 9), where it is offered. */
+function FollowButton({ follow, sent, held, pressed, onPick }: {
+  follow: { offer: FollowOffer } | undefined; sent: boolean; held: boolean; pressed: boolean
+  onPick: (at: number, follow: boolean) => void
+}) {
+  if (!follow) return null
+  return (
+    <div className="asks__answers asks__answers--stack">
+      <button type="button" disabled={sent || held} aria-pressed={pressed} onClick={() => onPick(0, true)}>
+        <span>Yes, and accept tasks from {follow.offer.owner} here</span>
+      </button>
+    </div>
   )
 }
 

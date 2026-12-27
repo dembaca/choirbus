@@ -25,7 +25,7 @@ from test_crown_nats import CROWN, HOME, NAME_A, NAME_ME, World, claimant
 from test_natsbus import FakeLogin, Rig, server_has_subs
 from test_natsbus import until as wait_until
 
-from choirbus import a2a, lease, natsbus, served
+from choirbus import a2a, lease, natsbus
 from choirbus.model import StatusMark
 from choirbus.nats_port import NatsPort
 from choirbus.natsbus import NatsBus, NatsSettings
@@ -267,7 +267,6 @@ def test_the_bus_lines_the_bridge_checks_are_the_ones_this_server_writes() -> No
 
 
 CHOIRBUS_LINES = BUS_LINES.with_name("choirbus_lines.json")
-CONSOLE_URLS = BUS_LINES.with_name("console_urls.json")
 
 
 def _mandate_of(case: dict[str, Any]) -> tuple[str, int] | None:
@@ -284,15 +283,6 @@ def test_the_lines_since_541_are_the_ones_the_bridge_writes() -> None:
     for case in vector["lines"]:
         if case["custom"]:  # this server sends the custom mark and no link; the bridge's test reads the rest
             assert lease.bus_line(case["coordinator"], _mandate_of(case)) == case["line"]
-
-
-def test_the_console_address_rule_is_the_bridges() -> None:
-    """RT-6.6 step 7 (#541): served.console_origin and the bridge's netloc.ConsoleOrigin
-    give the same origin, or refuse, for every address of the shared file."""
-    cases = json.loads(CONSOLE_URLS.read_text(encoding="utf-8"))["cases"]
-    assert len(cases) >= 40
-    for case in cases:
-        assert served.console_origin(case["in"]) == case["want"], case["why"]
 
 
 # --- the writers of 0.108.0 and 0.109.0 beside the line since #541 (RT-6.6 step 7) ----------------

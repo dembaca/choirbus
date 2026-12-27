@@ -187,7 +187,6 @@ def test_rt_6_9_with_a_bot_the_exit_posts_no_stats_line(monkeypatch, state):
 
     from choirbus import ownpost
     chat = FakeChat(channel="agents-stats")
-    chat.keeps_bot_on_exit = False  # type: ignore[attr-defined]
     chat.shutdown_sync = lambda: "no session"  # type: ignore[attr-defined]
     monkeypatch.setattr(ownpost, "bye_sync", lambda client, uid: "no announcement")
     for name, value in (("_client", chat), ("_exit_handled", False), ("_loop", None),
@@ -311,7 +310,7 @@ async def test_the_initialize_handshake_names_the_harness(monkeypatch):
     """RT-6.9: the middleware reads clientInfo.name; the summary says `rt`."""
     from types import SimpleNamespace
     monkeypatch.setattr(stats, "_client_name", "")
-    monkeypatch.setattr(server, "_client_named", False)  # restored after, or test_stall's later _adopt sees a named client
+    monkeypatch.setattr(server, "_client_named", False)
     monkeypatch.delenv("CLAUDECODE", raising=False)
     seen = []
 
@@ -1421,10 +1420,7 @@ async def test_rt_6_43_the_last_part_goes_on_nats_once(monkeypatch):
     part; once it was published it is not sent again."""
     sent = _piece_13(monkeypatch)
 
-    class Bot:
-        keeps_bot_on_exit = False
-
-    monkeypatch.setattr(server, "_client", Bot())
+    monkeypatch.setattr(server, "_client", object())
     monkeypatch.setattr(server, "_exit_handled", False)
     stats.record("turn")
     await server._final_stats_on_nats()
