@@ -235,16 +235,9 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
         return real_mirrored(name) if _lease._nats_source is not None else fakes.ACTIVE is not None
 
     monkeypatch.setattr(_lease, "status_mirrored", mirrored)
-    real_rows = _lease._rows
-
-    async def rows(client, channel_id, name=""):
-        # The roster is NATS's alone (#1548): a test with only the chat fake and no NATS home
-        # has its home's roster from the fake's members, as the bridge shows their presence.
-        if _lease._nats_source is None and not _lease._nats_home and fakes.ACTIVE is not None:
-            return await fakes.member_rows(client, name)
-        return await real_rows(client, channel_id, name)
-
-    monkeypatch.setattr(_lease, "_rows", rows)
+    # The roster is NATS's alone (#1548): a test with only the chat fake and no NATS home has its
+    # home's roster from the fake's members, as the bridge shows their presence.
+    monkeypatch.setattr(_lease, "_rows", fakes.rows_without_nats_home(_lease._rows, needs_active=True))
     real_show = _lease._show_by_bridge
 
     def show(shown):
