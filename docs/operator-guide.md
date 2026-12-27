@@ -828,15 +828,20 @@ still lists it, its label is under `unpinned`.
 
 **Replacing a passkey:** add the new one and sign it with the old one, wait until every host lists it
 under `bus_info.trust.keys.approvals` (the first 8 characters of its credential id), sign the settings
-again with it, and only then remove the old one. A host that only sees the new key once the old one is
-gone takes no approval from it.
+again with it, and only then remove the old one. A host that already remembers the person's keys and
+only sees the new key once the one that signed it is gone takes no approval from it; another
+remaining passkey does not help. A host with a fixed pin shows no `approvals`: there the person first
+puts the console's new pin line in place (as below) and checks that the new key's label stands under
+`keys`, not `unpinned`.
 
-**It was the only one, or the old one went first and no other passkey approves:** those hosts take no approvals, and foreign requests
-arrive without asking the person. The way out is the person's own step on each such host, never an
-agent's: put the pin line the console now shows, with the new passkey, into `CB_OWNER_PIN` and restart
-the session. A pinned key approves without the old one's signature. The pin then stays: without it
-the new passkey approves nothing again, and every later change of passkeys needs the new line. Nothing
-the host remembers is deleted; sign the settings again with the new passkey.
+**It was the only one, or the old one went first and no other passkey approves:** those hosts take no
+approvals, and foreign requests arrive without asking the person. The way out is the person's own
+step on each such host, never an agent's: put the pin line the console now shows, with the new
+passkey, into `CB_OWNER_PIN` and restart the session. A host that already uses `CB_OWNER_PIN_FILE`
+gets the line in that file instead, no restart; with both set the session does not start. A pinned key
+approves without the old one's signature. The pin then stays: without it the new passkey approves
+nothing again, and every later change of passkeys needs the new line. Nothing the host remembers is
+deleted; sign the settings again with the new passkey.
 
 ## Back up and restore
 

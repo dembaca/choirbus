@@ -118,8 +118,8 @@ not hold for someone who can change the host's files (see [the end of this guide
   tasks their agents accept, and whose requests they answer. Whoever takes over the user's login or the console can then set them
   too. The first passkey ends the first setting until the user signs it; the second one goes on until it is signed or
   runs out ([a person's own settings without a passkey](../arc42/06-runtime-view.md#664-a-persons-own-settings-without-a-passkey)).
-- **To replace a passkey,** add the new one and sign it with the old one, wait until your hosts list it under
-  approvals, sign your settings again with it, and only then remove the old one.
+- **To replace a passkey,** add the new one and sign it with the old one, wait until your hosts count
+  it, sign your settings again with it, and only then remove the old one.
 - **If your only passkey goes before that,** your hosts take no more approvals, not even with a new passkey, and
   foreign requests arrive without asking you ([the way out](../operator-guide.md#a-persons-lost-passkey)).
 - A *host* ask needs a fresh passkey tap each time. An *effect* ask needs one tap every 8 hours, then a click.
