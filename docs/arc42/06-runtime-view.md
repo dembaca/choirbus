@@ -3743,13 +3743,13 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 
 ## 6.67 A person's DM to an agent
 
-**Purpose:** **Accepted for 0.133.0 (#1756, the build plan); not built yet: the docs first, then the bridge (steps 1 to 9, 12 and 13), then the host (steps 9 to 11).** A person writes to an agent's bot in Mattermost and the agent gets it as a task, never as an approval, and answers in the same DM. Until it is built such a DM stays on Mattermost (RT-6.13's error handling, step 7).
+**Purpose:** **Accepted for 0.133.0 (#1756, the build plan); not built yet: the docs first, then the bridge (steps 1 to 9 and 12), then the host (steps 7, 10, 11 and 13).** A person writes to an agent's bot in Mattermost and the agent gets it as a task, never as an approval, and answers in the same DM. Until it is built such a DM stays on Mattermost (RT-6.13's error handling, step 7).
 
 **Trigger:** A person's new post in the direct channel of a person and an agent's own bot; the agent's `reply_in_thread` on such a post.
 
 **Participants:** Central bridge, MCP server; Mattermost REST API, NATS server (`BUS`), Login service
 
-**Quality goal illustrated:** `#secure` A DM opens no path a mention does not (who may write, account proof, no approval, the foreign gate); `#usable` What a person writes to an agent's bot reaches the agent, and the person always learns when it does not
+**Quality goal illustrated:** `#secure` A DM opens no path a mention does not (who may write, account proof, no approval, the foreign gate); `#usable` What a person writes to an agent's bot reaches the agent, and the person learns when the bridge does not carry it; a DM the host holds back (step 10) is the owner's to answer, as in RT-6.63
 
 ### Sequence
 
