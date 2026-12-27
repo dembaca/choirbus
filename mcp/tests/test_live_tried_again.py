@@ -1,7 +1,7 @@
 """RT-6.65 step 4: a person's live event or console answer whose callback fails is tried again in place, as an entry of
 the backlog is: what came later in the channel waits, the event arrives once and as live as it came. After 5 failures
-in a row it is skipped and `bus_info` says so, but for one on an ask of the session's that is open and under 24 h. A
-connection's close cancels the hand-over: the next connection brings the event again, and it arrives then."""
+in a row it is skipped and `bus_info` says so; one on an ask of the session's that is open and under 24 h is tried for
+30 s (test_ask_lapses). A connection's close cancels the hand-over: the next connection brings the event again, and it arrives then."""
 
 from __future__ import annotations
 
@@ -69,7 +69,6 @@ class Live:
         self.w, self.bus, self.path, self.lane = w, bus, path, Lane(bus)
         bus.bears_on_ask = w.port._bears_on_ask
         w.fake.backlog_skipped = bus.backlog_skipped
-        w.fake.live_stuck = lambda: bus.live_stuck()
         lease.use_nats("home", w.port)
 
     async def passed(self, seq: int) -> None:
@@ -219,7 +218,7 @@ async def test_a_retried_event_holds_the_durable_position_until_it_is_handed_ove
     assert len(await live.told()) == 1 and backlog.load_marks(live.path).seq == {"home": 60}
 
 
-# --- skipped, or in front ------------------------------------------------------------------------
+# --- skipped, or tried longer ------------------------------------------------------------------------
 
 async def test_a_live_event_whose_callback_always_fails_is_skipped_and_named(live: Live,
                                                                              caplog: pytest.LogCaptureFixture) -> None:
@@ -238,9 +237,9 @@ async def test_a_live_event_whose_callback_always_fails_is_skipped_and_named(liv
 
 @pytest.mark.parametrize("ends", ["goes through", "closed"])
 @pytest.mark.parametrize("entry", [*THEN, "console"])
-async def test_a_live_event_on_an_open_ask_is_never_skipped_and_named(live: Live, entry: str, ends: str) -> None:
-    """It may end the answer the agent holds: it stays in front, what came later waits, and bus_info says to act on no
-    answer there. It arrives once its hand-over goes through; once the ask is closed it is skipped."""
+async def test_a_live_event_on_an_open_ask_is_tried_beyond_five_times(live: Live, entry: str, ends: str) -> None:
+    """It may end the answer the agent holds: it stays in front, and what came later waits. It arrives once its
+    hand-over goes through; once the ask is closed it is skipped."""
     bus, lane = live.bus, live.lane
     lane.comes(59, _reaction_body(SEQ))
     await live.passed(59)
@@ -249,12 +248,8 @@ async def test_a_live_event_on_an_open_ask_is_never_skipped_and_named(live: Live
     _breaks(bus, 60)
     lane.comes(60, _go(live.w) if entry == "console" else THEN[entry], kind="ans" if entry == "console" else "hu")
     lane.comes(61, _post(mm="s"))
-    await until(lambda: bool(notes()), what="the line")
-    (line,) = notes()
-    assert "on an open ask of yours" in line and "do not act on an answer" in line and "~home" in line, line
-    assert "(KeyError)" in line and SKIPPED not in line and "while this session was off" not in line, line
     await until(lambda: tried(bus) > 12)
-    assert await live.told() == [] and bus._last_seq["hu.home"] == 59
+    assert notes() == [] and await live.told() == [] and bus._last_seq["hu.home"] == 59
     if ends == "closed":
         assert asks.resolve(ME, ASK_ID)
     else:
@@ -294,7 +289,8 @@ async def test_channels_that_fail_at_once_count_apart_and_from_the_backlog(tmp_p
             lanes[ch].comes(60, _post(mm="f"))
             lanes[ch].comes(61, _post(mm="s"))
         await until(lambda: left["guest"] <= 2)
-        assert not await _tick(bus) and bus._backlog_tries == (("third", SEQ + 1), 2)
+        assert not await _tick(bus) and bus._backlog_tries is not None
+        assert bus._backlog_tries[:2] == (("third", SEQ + 1), 2)
         for ch in ("home", "guest"):
             await until(lambda ch=ch: bus._last_seq.get(f"hu.{ch}") == 61)  # type: ignore[misc]
         assert await _tick(bus)
@@ -337,7 +333,7 @@ async def test_a_close_while_it_waits_for_the_next_try_loses_nothing_and_the_cou
     await until(lambda: tried(live.bus) > 5)
     since = live.bus._live_tries["hu.home"].since
     await live.reconnects()
-    assert live.bus._last_seq.get("hu.home", 0) < 60 and len(notes()) == 1
+    assert live.bus._last_seq.get("hu.home", 0) < 60 and notes() == []
     live.lane.comes(60, _reaction_body(SEQ), at_ns=now)
     live.lane.comes(61, _post(mm="s"), at_ns=now)
     await until(lambda: tried(live.bus) > 8)

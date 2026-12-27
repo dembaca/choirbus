@@ -61,6 +61,8 @@ def unanswerable(held: Held | None) -> str:
         return foreignopenask.ANSWERED
     if held.gone:
         return "its post is gone"
+    if asks.lapsed(held.agent, held.ask):
+        return "its ask lapsed"  # RT-6.11: the owner is asked anew (foreigngate.Gate.ask_lapsed)
     return "it lapsed" if held.lapsed(time.time()) else ""
 
 
@@ -104,7 +106,7 @@ async def _attempt(g: Any, post: str) -> None:
         return
     try:
         claimed = await off_loop(foreignopenask.answer_once, a.held.key, a.held.ask, a.got, no=_no(a),
-                                 still=lambda: g.answers.get(post) is a)  # decided under the lock
+                                 still=lambda: g.answers.get(post) is a and _still_open(a.held))  # decided under the lock
     except foreignhold.Busy:
         log.info("foreign requests: the answer to %s waits for the store's lock", a.held.ask)
         g.once_in(" answer " + post, ANSWER_RETRY_SEC, lambda: _attempt(g, post))

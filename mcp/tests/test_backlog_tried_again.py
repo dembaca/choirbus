@@ -1,7 +1,7 @@
 """RT-6.65 step 4: an entry of the people's backlog whose hand-over fails is tried again at the next tick, whole: what
 the failed try had remembered (a key taken, a nonce spent) is no repeat for the next one. After 5 failures in a row it
-is skipped and `bus_info` says so, but for one on an ask of the session's that is open and under 24 h: it may change
-an answer, so it stays in front and `bus_info` says to act on none there. A live event: test_live_tried_again."""
+is skipped and `bus_info` says so; one on an ask of the session's that is open and under 24 h may change an answer, so it
+is tried for 30 s (test_ask_lapses). A live event: test_live_tried_again."""
 
 from __future__ import annotations
 
@@ -238,10 +238,10 @@ THEN = {"back": _back_body(SEQ), "-1": _reaction_body(SEQ, "-1"), "reply": _post
 
 
 @pytest.mark.parametrize("entry", [*THEN, "console"])
-async def test_an_entry_on_an_open_ask_is_never_skipped_and_named(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+async def test_an_entry_on_an_open_ask_is_tried_beyond_five_times(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
                                                                   entry: str) -> None:
-    """The ask is answered and open: the entry may end that answer, so it stays in front, what is behind it waits, and
-    bus_info says to act on no answer there. It arrives once its hand-over goes through."""
+    """The ask is answered and open: the entry may end that answer, so it stays in front, and what is behind it waits.
+    It arrives once its hand-over goes through."""
     path = tmp_path / "m.json"
     w, bus = await _heard(monkeypatch, path, ["+1"])
     person, answer = bus._on_person, bus.on_answer
@@ -257,7 +257,7 @@ async def test_an_entry_on_an_open_ask_is_never_skipped_and_named(monkeypatch: p
         assert [await _tick(bus) for _ in range(4)] == [False] * 4 and lease.backlog_notes() == []
         assert [await _tick(bus) for _ in range(8)] == [False] * 8
         (line,) = lease.backlog_notes()
-        assert "on an open ask of yours" in line and "do not act on an answer" in line and "~home" in line, line
+        assert "~home" in line and "tell your human" in line, line
         assert "(KeyError)" in line and MESSAGE not in line and SKIPPED not in line, line
         assert await w.items(timeout=0.2) == [] and backlog.load_marks(path).seq == {"home": 60}
         bus._on_person, bus.on_answer = person, answer

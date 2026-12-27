@@ -34,7 +34,7 @@ from pydantic import ValidationError
 
 from . import config
 from . import (
-    __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, comeback, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
+    __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, asklapse, askroute, asks, attach, attest, background, channel, compose, comeback, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission, promptrelay, rebind,
@@ -536,6 +536,7 @@ def wire_nats(port: Any) -> None:
     port.unmention = _unmention_text  # plan B piece 6: a post that goes on to Mattermost (RT-6.11)
     port.on_home = _home_access  # RT-6.10 step 8
     port.on_others = _others_access
+    port.on_ask_lapsed = lambda: asklapse.tell(stats.bot_id())  # RT-6.11
     port.on_permission = promptrelay._permission_answer  # plan B piece 10: the verdict over NATS (RT-6.13)
     port.on_permission_verdict = promptrelay._permission_verdict  # and from the console (RT-6.13 step 11)
     asks.on_change = port.asks_changed
@@ -558,7 +559,8 @@ def _open_asks() -> list[natsbus.OpenAsk]:
     me = stats.bot_id()
     if not me:
         return []
-    return [natsbus.OpenAsk(mm=pid, kind=kind, human=human, title=title, asked=at, answered=done,
+    gone = asks.lapsed_asks(me)
+    return [natsbus.OpenAsk(mm=pid, kind=kind, human=human, title=title, asked=at, answered=done, lapsed=pid in gone,
                             context=card["context"], recommendation=card["recommendation"],
                             decision=card["decision"], where=card["where"],
                             answers=tuple(card["answers"]), chosen=card["chosen"],
@@ -1029,6 +1031,18 @@ def _home_access_waits() -> bool:
 
 
 homeaccess.waiting = _home_access_waits
+
+
+def _own_inbox() -> WebSocketInbox | None:
+    """The session's inbox, None without a bus."""
+    try:
+        return _get_inbox()
+    except RuntimeError:
+        return None
+
+
+asklapse.inbox = _own_inbox
+asklapse.waiting = lambda: _inbox is not None and _inbox.waits(asklapse.KIND)
 
 
 async def _home_access(here: bool, why: str) -> None:
@@ -3789,7 +3803,7 @@ async def ask_human(
         # the 👑 too (RT-6.25 step 3): a further ask waits its turn.
         if asks.expired(me.id, pending[0]):
             return _out("ask_human", {"posted": False, "open_ask": pending[0], "hint": (
-                f"your ask {pending[0]} to {target} is more than 24 h old, a yes to it "
+                f"your ask {pending[0]} to {target} {asks.over(me.id, pending[0])}, a yes to it "
                 "approves nothing: resolve_ask it, then ask again")})
         behind = (asks.blocking(me.id, target) or pending)[0]
         waiting = asks.queued(me.id, target)
@@ -4800,6 +4814,8 @@ async def _note_withdrawn(uid: str, event: Any, item: dict[str, Any], trusted: M
     else it changes nothing."""
     ask, person = event.post.root_id, event.post.user_id
     item["withdrawn_hint"] = WITHDRAWN_OTHER_HINT
+    if asks.lapsed(uid, ask):
+        return  # RT-6.11: it waits for no answer any more
     had, others = takenback.standing(uid, ask, person)
     if not had and not _may_approve(uid, ask, gate.TRUSTED if item["from_trusted_human"] else "", item):
         return

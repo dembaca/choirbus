@@ -216,8 +216,6 @@ class Stuck(NamedTuple):
     channel: str  # "" where no entry was reached
     error: str    # the newest failure's type
     since: float  # the first failure, epoch s
-    on_ask: bool  # it bears on an open ask, so it is never skipped
-    live: bool = False  # it came live, not from while the session was off
 
 
 class Skipped(NamedTuple):

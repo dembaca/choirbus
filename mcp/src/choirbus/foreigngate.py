@@ -436,6 +436,21 @@ class Gate:
         await foreignsweep.close_to_ask_anew(self, held)
         await self.ask_waiting()
 
+    def ask_lapsed(self, ask: str) -> None:
+        """The server's ask lapsed (RT-6.11): no answer to it counts, and the owner is asked anew. Called again at each
+        heartbeat (asklapse.tick) until the ask is closed."""
+        self.shielded(self._ask_lapsed(ask))
+
+    async def _ask_lapsed(self, ask: str) -> None:
+        try:
+            held = foreignopenask.entry_of_ask(self.me, ask)
+            if held is None or held.answer:  # nothing waits for it
+                asks.resolve(self.me, ask)
+                return
+            await self.ask_anew(held)
+        except Exception as exc:  # noqa: BLE001 — at the next heartbeat
+            log.info("foreign requests: the lapsed ask %s is not asked anew yet: %s", ask, type(exc).__name__)
+
     ask_waiting = foreignsweep.ask_waiting  # the posts that wait for a slot asked about
     sweep = foreignsweep.sweep  # the one pass over this agent's open entries (RT-6.63 step 7)
     keep_sweeping = foreignsweep.keep_sweeping  # the next sweep while an entry is open

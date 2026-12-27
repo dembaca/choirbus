@@ -56,6 +56,9 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
     PINNED=<post_id>                   the host pinned keys when the ask went out: an
                                        unsigned yes never approves it, also after the
                                        pin is gone (#1397); kept while the ask is open
+    SEEN=<post_id>:lapsed              the ask lapsed (RT-6.11): no answer to it counts, an earlier or a later one;
+                                       a SEEN line, so a host that knows no such mark keeps it;
+                                       `<post_id>:lapse-told` once the agent was told
     UNSIGNED=<post_id> <class> <level> <iat>  the ask went out needing no signature: its approval class,
                                        the level and the number of the signed setting that said so
                                        (waiver.py, RT-6.11 step 12); without the line an unsigned yes
@@ -104,6 +107,16 @@ TITLES = 50
 WITHDRAWN = "withdrawn"
 # The lines of the answers that counted when they were handed over (takenback.counted).
 COUNTED = "COUNTED"
+# The SEEN marks of an ask that lapsed (RT-6.11), and that its agent was told so. Neither can be a reaction's key:
+# that one goes on with the person and the emoji.
+LAPSED, LAPSE_TOLD = "lapsed", "lapse-told"
+LAPSED_HINT = ("no earlier answer to this ask holds for sure any more, and no later one counts: close it with "
+               "resolve_ask, then ask again; if you already acted on an earlier yes, undo nothing, but base nothing "
+               "further on it (RT-6.11)")
+# The posts `lapse` was called for in this process, by asks file, with the time: what holds while the file cannot
+# say it, and what every write of this process puts back; and those the agent was told of.
+_lapsing: dict[tuple[Path, str], float] = {}
+_lapse_told: set[tuple[Path, str]] = set()
 # Asks that wait behind an open ask to the same target, per target (RT-6.11).
 QUEUE_MAX = 5
 # Called after every write of the file in this process: the MCP server sets it, so the
@@ -211,7 +224,82 @@ def _lines(uid: str, key: str) -> list[str]:
 
 
 def _read_answered(uid: str) -> set[str]:
-    return set(_lines(uid, "ANSWERED"))
+    return set(_lines(uid, "ANSWERED")) - lapsed_asks(uid)
+
+
+def lapsed_asks(uid: str) -> set[str]:
+    """The open asks that lapsed (RT-6.11)."""
+    asks, seen, whom = _read_all(uid)
+    return _lapsed_of(uid, asks, seen, whom)
+
+
+def _lapsed_of(uid: str, asks: dict[str, float], seen: set[str], whom: dict[str, str]) -> set[str]:
+    """Those of `asks` that lapsed: by their mark in `seen`, or by this process's word (_lapsing) on the ask itself or
+    on the thread it was posted in before."""
+    path = _path(uid)
+    return {pid for pid, at in asks.items()
+            if f"{pid}:{LAPSED}" in seen or (path, pid) in _lapsing
+            or at <= _lapsing.get((path, whom.get(pid, "").partition(" ")[2]), -1.0)}
+
+
+def _lapse_marks(gone: set[str]) -> set[str]:
+    return {f"{pid}:{LAPSED}" for pid in gone}
+
+
+def lapsed(uid: str, post_id: str) -> bool:
+    """Whether that ask lapsed; in the process that said so also once it is closed."""
+    return (_path(uid), post_id) in _lapsing or post_id in lapsed_asks(uid)
+
+
+def over(uid: str, post_id: str) -> str:
+    """Why no yes to an ask counts that is `expired`."""
+    return LAPSED if lapsed(uid, post_id) else "is more than 24 h old"
+
+
+def _readable(uid: str) -> bool:
+    """Whether the asks file can be read; one that is not there holds no ask."""
+    try:
+        _path(uid).read_text()
+    except FileNotFoundError:
+        return True
+    except (OSError, UnicodeError):
+        return False
+    return True
+
+
+def lapse(uid: str, post_id: str, now: float) -> bool:
+    """The asks open at `now` that are the post `post_id`, or in its thread, lapse (RT-6.11, RT-6.65 step 4): from now
+    on in this process, whatever the file says. Whether the file says so too; else the caller tries again."""
+    _lapsing[(_path(uid), post_id)] = max(now, _lapsing.get((_path(uid), post_id), 0.0))
+    if not _readable(uid):
+        return False
+    asks, seen, whom = _read_all(uid)
+    marks = _lapse_marks(_lapsed_of(uid, asks, seen, whom))
+    if marks <= seen:
+        return True
+    try:
+        _write(uid, asks, seen, whom)
+    except OSError:
+        return False
+    return marks <= _read(uid)[1]
+
+
+def lapses_untold(uid: str) -> list[tuple[str, bool]]:
+    """The lapsed asks the agent was not told of, oldest first, each with True; while the file cannot be read, the
+    posts `lapse` was called for, each with False: nobody knows whether an ask is open there."""
+    path = _path(uid)
+    if not _readable(uid):
+        return [(pid, False) for (where, pid) in _lapsing if where == path and (path, pid) not in _lapse_told]
+    asks, seen, whom = _read_all(uid)
+    return [(pid, True) for pid in sorted(_lapsed_of(uid, asks, seen, whom), key=lambda p: asks[p])
+            if f"{pid}:{LAPSE_TOLD}" not in seen and (path, pid) not in _lapse_told]
+
+
+def lapse_told(uid: str, post_id: str) -> None:
+    """The agent was told that the ask lapsed: once per ask, also after a restart."""
+    _lapse_told.add((_path(uid), post_id))
+    with contextlib.suppress(OSError, UnicodeError):  # this process knows it all the same
+        mark_seen(uid, f"{post_id}:{LAPSE_TOLD}")
 
 
 def _read_pinned(uid: str) -> set[str]:
@@ -286,11 +374,12 @@ def kinds(uid: str) -> dict[str, str]:
 
 
 def chosen_answers(uid: str) -> dict[str, str]:
-    """The answer a trusted human's reaction picked, per ask (the record on NATS)."""
+    """The answer a trusted human's reaction picked, per ask (the record on NATS); none of a lapsed one."""
     out: dict[str, str] = {}
+    gone = lapsed_asks(uid)
     for v in _lines(uid, "CHOSEN"):
         pid, _, word = v.partition(" ")
-        if word.strip():
+        if word.strip() and pid not in gone:
             out.pop(pid, None)
             out[pid] = word.strip()
     return out
@@ -452,7 +541,7 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
     for pid, val in (question or {}).items():
         qs.pop(pid, None)
         qs[pid] = val
-    seen = _of_open_asks(seen, asks)
+    seen = _of_open_asks(seen, asks) | _lapse_marks(_lapsed_of(uid, asks, seen, whom))  # RT-6.11: in every write
     lines = [f"ASK={pid} {int(at)} {whom[pid]}".rstrip() if pid in whom
              else f"ASK={pid} {int(at)}" for pid, at in asks.items()]
     lines += [f"SEEN={s}" for s in sorted(seen)]
@@ -494,9 +583,9 @@ def waiting(uid: str) -> list[tuple[str, float, str, str]]:
 
 def open_to_people(uid: str) -> list[tuple[str, float, str, str]]:
     """The open asks to a human as `waiting` gives them, and those answered already: until the ask is closed
-    the person may still take the answer back or change it (RT-6.11 step 3)."""
-    asks, _, whom = _read_all(uid)
-    routed = questions(uid)
+    the person may still take the answer back or change it (RT-6.11 step 3). A lapsed one waits for no answer."""
+    asks, seen, whom = _read_all(uid)
+    routed = questions(uid).keys() | _lapsed_of(uid, asks, seen, whom)
     out = []
     for pid, at in asks.items():
         human, _, root = whom.get(pid, "").partition(" ")
@@ -580,13 +669,14 @@ def records(uid: str) -> list[tuple[str, int, str, str, str, bool, dict[str, Any
 
 
 def questions_open(uid: str) -> list[tuple[str, float, str, str]]:
-    """Open questions to the 👑 not yet settled (RT-6.25 step 6): post id,
+    """Open questions to the 👑 not yet settled nor lapsed (RT-6.25 step 6): post id,
     when, the 👑, the human to ask if it does not answer."""
-    asks, _, whom = _read_all(uid)
+    asks, seen, whom = _read_all(uid)
+    waits = asks.keys() - _lapsed_of(uid, asks, seen, whom)
     out = []
     for pid, val in questions(uid).items():
         human = val.split(" ")[0] if val else "-"
-        if pid in asks and human != "-":
+        if pid in waits and human != "-":
             out.append((pid, asks[pid], whom.get(pid, "").split(" ")[0], human))
     return out
 
@@ -620,12 +710,15 @@ def open_to(uid: str, human: str) -> list[str]:
 
 def expired(uid: str, post_id: str, at: float = 0, *, thread: bool = False) -> bool:
     """An answer given at `at` (default now) to that open ask — with thread, to
-    the asks in the thread with that root — comes too late to approve (RT-6.11)."""
-    asks, _, whom = _read_all(uid)
+    the asks in the thread with that root — comes too late to approve (RT-6.11): 24 h after it, or it lapsed."""
+    if (_path(uid), post_id) in _lapsing and not _readable(uid):
+        return True
+    asks, seen, whom = _read_all(uid)
     when = at or time.time()
-    hits = [t for pid, t in asks.items()
+    gone = _lapsed_of(uid, asks, seen, whom)
+    hits = [pid in gone or when - t >= APPROVAL_SEC for pid, t in asks.items()
             if pid == post_id or (thread and whom.get(pid, "").split(" ")[1:] == [post_id])]
-    return bool(hits) and all(when - t >= APPROVAL_SEC for t in hits)
+    return bool(hits) and all(hits)
 
 
 def approval_open(uid: str, post_id: str, *, thread: bool = False) -> bool:
@@ -647,16 +740,13 @@ def in_thread(uid: str, root: str) -> list[str]:
 
 
 def open_on(uid: str, post_id: str, now: float) -> bool:
-    """Whether an ask that is open and under 24 h (APPROVAL_SEC) at `now` is the post `post_id` or in its thread; so
-    it is said, too, where the file cannot be read."""
-    try:
-        _path(uid).read_text()
-    except FileNotFoundError:
-        return False
-    except (OSError, UnicodeError):
-        return True
-    asks, _, whom = _read_all(uid)
-    return any(now - at < APPROVAL_SEC and post_id in (pid, *whom.get(pid, "").split(" ")[1:])
+    """Whether an ask that is open, under 24 h (APPROVAL_SEC) at `now` and not lapsed is the post `post_id` or in its
+    thread; so it is said, too, where the file cannot be read, until `lapse` was called for the post."""
+    if not _readable(uid):
+        return (_path(uid), post_id) not in _lapsing
+    asks, seen, whom = _read_all(uid)
+    gone = _lapsed_of(uid, asks, seen, whom)
+    return any(now - at < APPROVAL_SEC and pid not in gone and post_id in (pid, *whom.get(pid, "").split(" ")[1:])
                for pid, at in asks.items())
 
 
@@ -695,12 +785,13 @@ def held_asks(uid: str) -> dict[str, bool]:
     answer any more, a new one counts once it is handed over. None without a bot id (`uid` "").
 
     Also every open ask of the server's for a held foreign request (is_foreign): only an answer
-    that counts closes it, with the server's ✅ (RT-6.63 step 7), never the chat alone."""
+    that counts closes it, with the server's ✅ (RT-6.63 step 7), never the chat alone. And every lapsed one: no
+    answer closes it."""
     if not uid:
         return {}
     asks, _, whom = _read_all(uid)
     foreign = {pid: False for pid in asks if is_foreign(uid, pid)}
-    back = dict.fromkeys(_reopened(uid, asks), False)
+    back = dict.fromkeys(_reopened(uid, asks) | lapsed_asks(uid), False)
     if not trust.pinned():
         then = _read_pinned(uid)
         asks = {pid: at for pid, at in asks.items() if pid in then}
@@ -732,11 +823,11 @@ def answered(uid: str, post_id: str, at: float = 0, *, thread: bool = False,
     thread, to the asks in the thread with that root. Returns the ask and how
     many seconds it waited, once per ask (RT-6.9); None for a later answer, and
     for a post that is no ask of an agent to a human (a permission prompt, RT-6.13).
-    chosen: the answer a reaction picked, kept for the record on NATS."""
+    chosen: the answer a reaction picked, kept for the record on NATS. A lapsed ask is answered by nothing."""
     asks, seen, whom = _read_all(uid)
     done = _read_answered(uid)
     word = {} if not chosen.strip() else {"": " ".join(chosen.split())}
-    every = sorted((t, pid) for pid, t in asks.items()
+    every = sorted((asks[pid], pid) for pid in asks.keys() - _lapsed_of(uid, asks, seen, whom)
                    if pid in whom
                    and (pid == post_id or (thread and whom[pid].split(" ")[1:] == [post_id])))
     hits = [h for h in every if h[1] not in done]
@@ -910,11 +1001,12 @@ def after(last: Word | None, word: Word) -> Word:
 
 def last_words(uid: str, line: str = "LAST") -> dict[tuple[str, str], Word]:
     """(ask, person) -> that person's last word on the ask that reached the agent (LAST); with COUNTED the
-    answer of theirs that counted when it was handed over (takenback.counted)."""
+    answer of theirs that counted when it was handed over (takenback.counted), none on a lapsed ask."""
     out: dict[tuple[str, str], Word] = {}
+    gone = lapsed_asks(uid) if line == COUNTED else set()
     for v in _lines(uid, line):
         parts = v.split(" ", 6)
-        if len(parts) == 7 and parts[2].isdigit() and parts[5].isdigit():
+        if len(parts) == 7 and parts[0] not in gone and parts[2].isdigit() and parts[5].isdigit():
             out[(parts[0], parts[1])] = Word(parts[6], int(parts[2]), parts[3] == "1", parts[4] == "1",
                                              int(parts[5]))
     return out

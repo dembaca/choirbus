@@ -143,6 +143,7 @@ BACKLOG_TICK_SEC = 0.5  # how often the backlog's verdict is tried while it wait
 # RT-6.65 step 4: failed ticks in a row at the same front entry until bus_info says so, and tries of an entry whose
 # callback fails until it is skipped
 BACKLOG_STUCK_AFTER = 5
+ASK_LAPSES_SEC = 30.0  # how long an event on an open ask is tried, before the ask lapses and the event is skipped
 # While the own home is not granted (HOME_MISSING), a session renews sooner for a while, to see that
 # the person was let in (RT-6.10 step 8): spread, so sessions started together do not log in together.
 HOME_LOOK_SEC = 120.0
@@ -1355,6 +1356,7 @@ class OpenAsk:
     action: str = ""
     object: str = ""
     scope: str = ""
+    lapsed: bool = False  # RT-6.11: no answer to it counts, so the ask record leaves it out; never in a record
 
 
 @dataclass(frozen=True)
@@ -3008,6 +3010,13 @@ class _Delivery(NamedTuple):
         return int(self.ack.time * 1000)  # ms, as `_last_time` holds server time
 
 
+class _Tries(NamedTuple):
+    """The hand-overs of one event of the backlog that failed in a row (RT-6.65 step 4)."""
+    front: tuple[str, int]  # its channel and stream sequence
+    times: int
+    started: float  # the first failure, monotonic
+
+
 class _BacklogFails(NamedTuple):
     """The backlog's ticks that failed in a row at the same front entry (RT-6.65 step 4, #1749)."""
     front: tuple[str, int]  # `NatsBus._backlog_front`
@@ -3025,7 +3034,7 @@ class _LiveTry:
     times: int = 0  # failures in a row
     error: str = ""  # the newest failure's type
     since: float = 0.0  # the first failure, epoch s
-    on_ask: bool = False  # its tries are used up, and it bears on an open ask
+    started: float = 0.0  # the same, monotonic
     pin: Pin | None = None  # from the first failure on: no position of the channel's passes it
 
 
@@ -3162,6 +3171,7 @@ class NatsBus:
         # channel (or "@dm") -> last stream sequence handed to the agent: the host's read mark
         # at the start (#213), and this process's own hand-overs since (a reconnect)
         self._last_seq: dict[str, int] = {}
+        self._lapses: list[tuple[str, BacklogItem, float, Pin | None]] = []  # the lapses the asks file does not hold yet
         self._live_tries: dict[str, _LiveTry] = {}  # `hu.<channel>` -> its live event not handed on yet
         # channel (or `@dm`) -> the server time of the message whose sequence is in
         # `_last_seq`, in integer milliseconds (as the read mark and a post's create_at hold
@@ -3376,11 +3386,13 @@ class NatsBus:
     # the next bus or process reads it again
     _backlog_left: list[tuple[str, list[BacklogItem], list[BacklogItem]]] | None = None
     _backlog_fails: _BacklogFails | None = None  # None: the last tick succeeded, or none ran yet
-    _backlog_tries: tuple[tuple[str, int], int] = (("", 0), 0)  # the entry whose callback failed last, how often in a row
-    _backlog_on_ask: tuple[str, int] | None = None  # that entry once its tries are used up, where it bears on an ask
+    _backlog_tries: _Tries | None = None  # the entry whose callback failed last
     _backlog_skips: tuple[Skipped, ...] = ()  # one per channel, for as long as this bus lives
     # RT-6.65 step 4: whether an event bears on an open ask of the session's now, asked of the port at each such try
     bears_on_ask: Callable[[str, BacklogItem], bool] | None = None
+    # RT-6.65 step 4: an event was given up at that time (epoch s): the asks open then that it bears on lapse; False
+    # while the asks file does not say so
+    lapse_ask: Callable[[str, BacklogItem, float], bool] | None = None
 
     def _backlog_cuts(self) -> str:
         """The hello's `cuts`: a new id for each login, a reconnect's too, while the backlog waits for its
@@ -3449,7 +3461,7 @@ class NatsBus:
         fails = self._backlog_fails
         if fails is None or fails.times < BACKLOG_STUCK_AFTER or fails.front != self._backlog_front():
             return None
-        return Stuck(fails.front[0], fails.error, fails.since, self._backlog_on_ask == fails.front)
+        return Stuck(fails.front[0], fails.error, fails.since)
 
     def backlog_skipped(self) -> tuple[Skipped, ...]:
         """For bus_info (RT-6.65 step 4): what this bus skipped, live events too, per channel."""
@@ -3506,28 +3518,49 @@ class NatsBus:
                 dropped.remove(i)
 
     def _backlog_skip(self, ch: str, i: BacklogItem, error: Exception) -> None:
-        """The callback failed at `i`: raises its `error`, so the next tick tries `i` again, until it failed
-        BACKLOG_STUCK_AFTER times in a row. Then `i` is skipped and the cursor passes it, but for one that bears on
-        an open ask: it may end or change an answer, so it stays in front as long as the ask is open and under 24 h
-        (`bears_on_ask`, asked anew at each try; RT-6.65 step 4)."""
+        """The callback failed at `i`: raises its `error`, so the next tick tries `i` again, until it is given up
+        (`_tried_enough`): then `i` is skipped and the cursor passes it (RT-6.65 step 4)."""
         front, was = (ch, i.seq), self._backlog_tries
-        times = was[1] + 1 if was[0] == front else 1
-        self._backlog_tries = (front, times)
-        if times < BACKLOG_STUCK_AFTER:
-            raise error
-        if self.bears_on_ask is None or self.bears_on_ask(ch, i):
-            self._backlog_on_ask = front
+        if was is None or was.front != front:
+            was = _Tries(front, 0, time.monotonic())
+        self._backlog_tries = now = was._replace(times=was.times + 1)
+        if not self._tried_enough(ch, i, now.times, now.started):
             raise error
         fails = self._backlog_fails
         since = fails.since if fails is not None and fails.front == self._backlog_front() else time.time()
-        self._skip(i.payload, type(error).__name__, since)
+        self._skip(i.payload, type(error).__name__, since, now.times)
 
-    def _skip(self, d: _Delivery, error: str, since: float) -> None:
+    def _tried_enough(self, ch: str, i: BacklogItem | None, times: int, started: float) -> bool:
+        """Whether the event `i` of `ch`, which failed `times` times in a row since `started`, is tried no more: after
+        BACKLOG_STUCK_AFTER, but one that bears on an open ask (`bears_on_ask`, asked anew at each try) only once
+        ASK_LAPSES_SEC are over: it may end or change an answer, so its ask lapses (RT-6.11) before it is skipped."""
+        if times < BACKLOG_STUCK_AFTER:
+            return False
+        if i is None:
+            return True
+        on_ask = self.bears_on_ask is not None and self.bears_on_ask(ch, i)
+        if on_ask and time.monotonic() - started < ASK_LAPSES_SEC:
+            return False
+        at = time.time()
+        if self.lapse_ask is not None and not self.lapse_ask(ch, i, at):
+            self._lapses.append((ch, i, at, self.backlog.pin(ch, i.seq) if self.backlog is not None else None))
+        return True
+
+    def _lapses_again(self) -> None:
+        """The lapses the asks file does not hold yet, tried again; once it does, the durable position may pass the
+        event: until then the next process reads it again."""
+        for entry in list(self._lapses):
+            ch, i, at, pin = entry
+            if self.lapse_ask is not None and self.lapse_ask(ch, i, at):
+                self._lapses.remove(entry)
+                backlog.let_go(pin)
+
+    def _skip(self, d: _Delivery, error: str, since: float, times: int) -> None:
         """The cursor passes an event whose hand-over failed at every try; counted for bus_info."""
         ch = d.channel
         self._handed(d.key, d.ack.stream_seq, d.at)
         log.warning("nats bus: a person's event of ~%s is skipped, its hand-over failed %d times (%s)", ch,
-                    BACKLOG_STUCK_AFTER, error)
+                    times, error)
         was = next((s for s in self._backlog_skips if s.channel == ch), Skipped(ch, 0, error, since))
         now = was._replace(number=was.number + 1, error=error)
         self._backlog_skips = (*(s for s in self._backlog_skips if s.channel != ch), now)
@@ -3562,26 +3595,18 @@ class NatsBus:
             t.pin.settle()
 
     def _live_failed(self, t: _LiveTry, error: str) -> bool:
-        """Counts a failed try; whether the event is skipped now: after BACKLOG_STUCK_AFTER in a row, but for one on
-        an open ask (`bears_on_ask`, asked anew at each try)."""
-        ch, item = t.d.channel, _backlog_item(t.d)
+        """Counts a failed try; whether the event is skipped now (`_tried_enough`)."""
+        ch = t.d.channel
         if error != t.error:
             log.warning("nats bus: person callback failed: %s", error)
         if t.times == 0:
-            t.since = time.time()
+            t.since, t.started = time.time(), time.monotonic()
             t.pin = self.backlog.pin(ch, t.d.ack.stream_seq) if self.backlog is not None else None
         t.times, t.error = t.times + 1, error
-        if t.times < BACKLOG_STUCK_AFTER:
+        if not self._tried_enough(ch, _backlog_item(t.d), t.times, t.started):
             return False
-        t.on_ask = item is None or self.bears_on_ask is None or self.bears_on_ask(ch, item)
-        if not t.on_ask:
-            self._skip(t.d, error, t.since)
-        return not t.on_ask
-
-    def live_stuck(self) -> tuple[Stuck, ...]:
-        """For bus_info (RT-6.65 step 4): the live events on an open ask that failed BACKLOG_STUCK_AFTER times in a
-        row, one per channel at most."""
-        return tuple(Stuck(t.d.channel, t.error, t.since, True, True) for t in self._live_tries.values() if t.on_ask)
+        self._skip(t.d, error, t.since, t.times)
+        return True
 
     # RT-6.65 step 8 (#1645): the port judges the posts from while no process ran before any is handed on
     on_people_off: Callable[[list[PersonEvent]], Awaitable[None]] | None = None
@@ -4723,6 +4748,7 @@ class NatsBus:
             except asyncio.TimeoutError:
                 pass
             self._ask_now.clear()
+            self._lapses_again()
             if self._stopping or not self.connected or self.ask_source is None:
                 continue
             if self._home_away():
@@ -4763,7 +4789,7 @@ class NatsBus:
             return False
         if self._ask_failed is not None and self._ask_failed[0] == asks and now < self._ask_failed[1]:
             return False
-        body = encode_ask_record(asks, self._iat(), home=self._channel(self._s.home))
+        body = encode_ask_record([a for a in asks if not a.lapsed], self._iat(), home=self._channel(self._s.home))
         try:
             await self._publish(self._ask_subject, body)
         except NatsBusError:
@@ -4790,7 +4816,8 @@ class NatsBus:
         logged and tried again at the next publish, as the ask record."""
         if time.monotonic() < self._states_refused_until:
             return
-        states = [askstate.AskState(a.mm, a.kind, a.answered, not a.full, askstate.plain_no(a.answers))
+        states = [askstate.AskState(a.mm, a.kind, a.answered, not a.full,
+                                    not a.lapsed and askstate.plain_no(a.answers))
                   for a in asks if ask_id_ok(a.mm, self._channel(self._s.home))]
         try:
             await self._publish(self._state_subject, askstate.encode(states, self._iat()))
