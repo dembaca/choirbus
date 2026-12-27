@@ -821,6 +821,9 @@ class Backlog:
         dropped, c.items = _others(c.items, keep), []
         c.judged, c.noted = True, self.gap(ch)
         c.owed = c.missed and not c.noted
+        if c.owed:
+            log.info("backlog: the first people event of %s after the login was not its consumer's first, and no record of "
+                     "this login says that any is missing: the asks answered there stay", ch)
         self.whole = self.whole and whole
         return keep, dropped if whole else _unsure(dropped, keep, processed)
 
