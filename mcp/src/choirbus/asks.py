@@ -256,7 +256,7 @@ def over(uid: str, post_id: str) -> str:
     return LAPSED if lapsed(uid, post_id) else "is more than 24 h old"
 
 
-def _readable(uid: str) -> bool:
+def readable(uid: str) -> bool:
     """Whether the asks file can be read; one that is not there holds no ask."""
     try:
         _path(uid).read_text()
@@ -271,7 +271,7 @@ def lapse(uid: str, post_id: str, now: float) -> bool:
     """The asks open at `now` that are the post `post_id`, or in its thread, lapse (RT-6.11, RT-6.65 step 4): from now
     on in this process, whatever the file says. Whether the file says so too; else the caller tries again."""
     _lapsing[(_path(uid), post_id)] = max(now, _lapsing.get((_path(uid), post_id), 0.0))
-    if not _readable(uid):
+    if not readable(uid):
         return False
     asks, seen, whom = _read_all(uid)
     marks = _lapse_marks(_lapsed_of(uid, asks, seen, whom))
@@ -288,7 +288,7 @@ def lapses_untold(uid: str) -> list[tuple[str, bool]]:
     """The lapsed asks the agent was not told of, oldest first, each with True; while the file cannot be read, the
     posts `lapse` was called for, each with False: nobody knows whether an ask is open there."""
     path = _path(uid)
-    if not _readable(uid):
+    if not readable(uid):
         return [(pid, False) for (where, pid) in _lapsing if where == path and (path, pid) not in _lapse_told]
     asks, seen, whom = _read_all(uid)
     return [(pid, True) for pid in sorted(_lapsed_of(uid, asks, seen, whom), key=lambda p: asks[p])
@@ -711,7 +711,7 @@ def open_to(uid: str, human: str) -> list[str]:
 def expired(uid: str, post_id: str, at: float = 0, *, thread: bool = False) -> bool:
     """An answer given at `at` (default now) to that open ask — with thread, to
     the asks in the thread with that root — comes too late to approve (RT-6.11): 24 h after it, or it lapsed."""
-    if (_path(uid), post_id) in _lapsing and not _readable(uid):
+    if (_path(uid), post_id) in _lapsing and not readable(uid):
         return True
     asks, seen, whom = _read_all(uid)
     when = at or time.time()
@@ -742,7 +742,7 @@ def in_thread(uid: str, root: str) -> list[str]:
 def open_on(uid: str, post_id: str, now: float) -> bool:
     """Whether an ask that is open, under 24 h (APPROVAL_SEC) at `now` and not lapsed is the post `post_id` or in its
     thread; so it is said, too, where the file cannot be read, until `lapse` was called for the post."""
-    if not _readable(uid):
+    if not readable(uid):
         return (_path(uid), post_id) not in _lapsing
     asks, seen, whom = _read_all(uid)
     gone = _lapsed_of(uid, asks, seen, whom)

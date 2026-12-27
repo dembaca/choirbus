@@ -1349,6 +1349,7 @@ class NatsPort:
                 bus.ask_source = self._asks
                 bus.asks_known = self.asks_known  # RT-6.65 step 4
                 bus.open_asks = self._asks_by_channel
+                bus.agent_has = self._agent_has
                 bus.left_source = lambda: self.left  # RT-6.59 step 2: a leave stops this bus next (#1723)
                 bus.hint_source = self.hint_source
                 bus.waived_source = self.waived_source
@@ -4167,6 +4168,16 @@ class NatsPort:
         except (OSError, UnicodeError) as exc:
             log.info("nats: the open asks were not read: %s", type(exc).__name__)
             return {}
+
+    def _agent_has(self, ch: str, i: backlog.Item) -> bool:
+        """RT-6.65 step 4: whether the agent holds an answer of the person of `i`, a no or a withdrawal on `ch`, on its
+        ask: their last word that reached it, but not one taken back, nor for a no a no; in doubt it does."""
+        key = identity.key_now(self)
+        if not key or not asks.readable(key):
+            return True
+        last = asks.last_words(key).get((post_id(ch, i.target), person_id(i.anchor)))
+        ended = {asks.WITHDRAWN} | ({"no"} if i.kind != backlog.UNREACTION else set())
+        return last is not None and last.answer not in ended
 
     def lapsed_asks(self) -> tuple[str, ...]:
         """This session's open asks that lapsed (RT-6.11), for bus_info; never the server's own for a held foreign

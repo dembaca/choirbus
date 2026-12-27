@@ -258,21 +258,34 @@ def _answer_emoji(emoji: str) -> bool:
     return a2a.answer_of(emoji) is not None or a2a.choice_of(emoji) is not None
 
 
-def survivors(items: Iterable[Item], asks: frozenset[int], processed: int, today: int) -> list[Item]:
+def survivors(items: list[Item], asks: frozenset[int], processed: int, today: int) -> list[Item]:
     """What a whole backlog hands on, in stream order: per person and ask its latest state (`_settled`), a
     `live` event on an open ask included, what else came at `today` or later (a fresh crash; NEVER: none) but a
     verdict or other event of no answer (`OTHER`), every other `live` one, and a post on no open ask from while
     no process ran (`_while_off`, #1645: the port keeps of them what is for the agent)."""
-    groups: dict[tuple[str, int], list[Item]] = {}
-    out: list[Item] = []
-    for i in items:
-        if i.target in asks and i.kind != OTHER:
-            groups.setdefault((i.anchor, i.target), []).append(i)
-        elif _goes_on(i, today) or _while_off(i, processed):
-            out.append(i)
-    for group in groups.values():
+    on_ask = [i for i in items if i.target in asks and i.kind != OTHER]
+    out = [i for i in _others(items, on_ask) if _goes_on(i, today) or _while_off(i, processed)]
+    for group in _groups(on_ask):
         out.extend(_settled(group, processed))
     return sorted(out, key=lambda i: i.seq)
+
+
+def _groups(items: Iterable[Item]) -> list[list[Item]]:
+    """`items` by person and ask."""
+    groups: dict[tuple[str, int], list[Item]] = {}
+    for i in items:
+        groups.setdefault((i.anchor, i.target), []).append(i)
+    return list(groups.values())
+
+
+def _ending(items: list[Item], processed: int) -> list[Item]:
+    """Of a backlog that is not whole the noes and the withdrawals read back (a live one goes on anyway), each a
+    withdrawal as in one that is whole (`_told_back`, `_undone`): either may end an answer the agent holds."""
+    out: list[Item] = []
+    for group in _groups(i for i in items if i.answer):
+        out += [i for i in group if _told_back(i, group, processed) or (i.kind != UNREACTION and _ends(i))]
+        out += _undone(group, processed)
+    return [i for i in out if i.seq > processed and not (i.live or i.done)]
 
 
 def _goes_on(i: Item, today: int) -> bool:
@@ -433,10 +446,9 @@ def _held_before(c: _Channel, i: Item, processed: int) -> bool:
 
 
 def _reaches(g: Item, processed: int) -> bool:
-    """Whether the agent has `g`: handed on by the process before, or a live no or withdrawal, which always goes on."""
-    if g.done or g.seq <= processed:
-        return True
-    return g.live and _ends(g)
+    """Whether the agent has `g`: handed on by the process before, or a no or a withdrawal, which goes on where it
+    ends an answer (live, or `_ending`)."""
+    return g.done or g.seq <= processed or _ends(g)
 
 
 def _ends(g: Item) -> bool:
@@ -591,6 +603,8 @@ class Backlog:
         # the server's clock minus the host's (`NatsBus.server_clock`), None while unknown: `live_from` and
         # `_attempt` are the host's, an item's `at` the server's (RT-6.65 step 3)
         self.offset: float | None = None
+        # whether the agent holds an answer of its person on its ask which this no or withdrawal of a channel may end
+        self.agent_has: Callable[[str, Item], bool] | None = None
         self._cursor: dict[str, int] = {}  # the bus's cursor per channel (`handled`)
         self._pins: dict[str, list[Pin]] = {}
         self._begun: dict[str, int] = {}  # the positions `begin` gave: they may go back (`_back`)
@@ -742,7 +756,7 @@ class Backlog:
         c = self._chans[ch]
         self._relive(ch, c)
         processed, today = self._processed(ch)
-        keep = survivors(c.items, c.asks, processed, today) if whole else self._lapsed(c, processed, today)
+        keep = survivors(c.items, c.asks, processed, today) if whole else self._lapsed(ch, processed, today)
         if whole:
             c.off.update({i.seq: how for i in keep if (how := _how_off(i, c.asks, today))})
         self._note(ch, whole)
@@ -764,7 +778,7 @@ class Backlog:
         """What came for a judged channel while its verdict was handed on: live goes on, the rest as a lapse."""
         c = self._chans[ch]
         self._relive(ch, c)
-        keep = self._lapsed(c, *self._processed(ch))
+        keep = self._lapsed(ch, *self._processed(ch))
         dropped = _others(c.items, keep)
         c.items = []
         return keep, dropped
@@ -776,14 +790,16 @@ class Backlog:
             return False
         return self.offset is None or i.at < self._began + self.offset
 
-    def _lapsed(self, c: _Channel, processed: int, today: int) -> list[Item]:
+    def _lapsed(self, ch: str, processed: int, today: int) -> list[Item]:
         """`lapsed`, and in stream order with it the posts on no open ask from while no process ran (`_while_off`):
         marked CUT, of which the port keeps a mention alone (#1645); nothing on an open ask, as before. A live
         answer that is not sure lapses too (`_doubtful`), and a reply of which that holds goes on as
-        read back (`replayed`)."""
+        read back (`replayed`). A no or a withdrawal read back goes on where the agent holds what it ends."""
+        c, has = self._chans[ch], self.agent_has
         c.broke.update(i.seq for i in c.items if self._from_before(i))
         keep = [replace(i, live=False) if i.kind == POST and i.target and i.seq in c.broke else i
                 for i in lapsed(c.items, today) if not _doubtful(c, i, processed)]
+        keep += [i for i in _ending(c.items, processed) if has is not None and has(ch, i)]
         cut = [i for i in _others(c.items, keep) if _while_off(i, processed) and i.target not in c.asks]
         c.off.update({i.seq: CUT for i in cut})
         return sorted([*keep, *cut], key=lambda i: i.seq)
