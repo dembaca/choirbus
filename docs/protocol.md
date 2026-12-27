@@ -378,7 +378,8 @@ MCP server calls it on its own ask and compares in constant time; any other hash
 answers nothing.
 
 **The full card and its v2 hash** (#667 part 2, since 0.113.0). Beside its record the
-asking MCP server publishes each open ask's whole wording once, on a stream of its own
+asking MCP server publishes each open ask's whole wording, sent again while the ask is open
+([RT-6.43 step 5](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)), on a stream of its own
 (`ASKCARDS`, kept 24 h, a message at most 20 480 bytes; the login service grants the agent
 its home's subject and nothing to read, the person a consumer filtered to the channels
 whose records they read):
