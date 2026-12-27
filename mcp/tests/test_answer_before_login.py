@@ -105,6 +105,17 @@ def test_a_start_tried_again_marks_a_reply_as_read_back_and_an_answer_since_coun
     assert [(i.seq, i.live) for i in keep] == [(60, False), (61, True), (62, True)]
 
 
+def test_in_a_first_start_what_came_after_the_consumer_caught_up_stays_live(tmp_path: Path) -> None:
+    """Whether the server's clock is known or not."""
+    b = backlog.Backlog(tmp_path / "m.json", {"home": [SEQ]}, now=1000.0)
+    b.next_cuts(1000.0)
+    b.logged_in(1000.0)
+    b.add("home", backlog.Item(59, "dembaca", backlog.POST, at=900.0), pending=0)
+    b.add("home", backlog.Item(60, "dembaca", backlog.POST, SEQ, at=1001.0), pending=0)
+    [(_ch, keep, _dropped)] = b.due(1000.0 + backlog.SETTLE_SEC, ready=True)
+    assert [i.live for i in keep if i.seq == 60] == [True]
+
+
 @pytest.mark.parametrize("offset", [0.0, None])
 def test_a_yes_from_before_a_start_tried_again_lapses_and_its_withdrawal_goes_on(tmp_path: Path,
                                                                                 offset: float | None) -> None:

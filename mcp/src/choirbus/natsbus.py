@@ -3384,6 +3384,7 @@ class NatsBus:
     backlog: Backlog | None = None  # RT-6.65: set by the port before `start`
     # RT-6.65 step 4: set once the session knows its own asks; None (no server behind the port): nothing to wait for
     asks_known: asyncio.Event | None = None
+    agent_has: Callable[[str, BacklogItem], bool] | None = None  # RT-6.65 step 4: `Backlog.agent_has`
     open_asks: Callable[[], dict[str, list[int]]] | None = None  # channel -> the sequences of its open asks, from then on
     _backlog_task: asyncio.Future[None] | None = None
     _backlog_busy = False  # a tick hands a verdict on: another one waits for it, a delivery is held meanwhile
@@ -3496,6 +3497,7 @@ class NatsBus:
         self._backlog_busy = True
         try:
             ready = self.attestation_known(self.name) and self._presence_read
+            b.agent_has = self.agent_has
             if (clock := self.server_clock()) > 0:  # RT-6.65 step 3: live by the server's clock, not the host's
                 b.offset = clock - time.time()
             due = [] if self._stood and not self._connected else b.due(time.time(), ready)  # none between two logins
