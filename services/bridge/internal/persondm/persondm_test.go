@@ -679,8 +679,8 @@ func TestRT667TheProofIsReadUncachedAndHeldTenSeconds(t *testing.T) {
 // RT-6.67 step 7: a reply under a post of the agent's bot that is no DM reply (a
 // prompt, open or closed) is never carried, also after a restart, since the root
 // is read from Mattermost; the person gets the no-prompt line in that thread. A
-// reply under a notice gets "write a new message"; under the person's own post or
-// the agent's DM reply it is carried.
+// reply under a notice or the agent's DM reply in this DM, or under the person's
+// own post, is carried with its thread.
 func TestRT667APromptRootsReplyIsNeverCarried(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
@@ -709,16 +709,50 @@ func TestRT667APromptRootsReplyIsNeverCarried(t *testing.T) {
 	r.bot.add(mm.Post{ID: id("underreply"), UserID: alice, ChannelID: dmA, RootID: reply.ID, Message: "y", CreateAt: now + 1})
 	r.bot.add(mm.Post{ID: id("undermine"), UserID: alice, ChannelID: dmA, RootID: mine.ID, Message: "z", CreateAt: now + 2})
 	r.run(3 * FreshEvery)
-	if r.pub.n() != 3 { // mine, under the reply, under mine
+	if r.pub.n() != 4 { // mine, under the notice, under the reply, under mine
 		t.Fatalf("published %d: %+v", r.pub.n(), r.pub.got)
 	}
+	roots := map[any]any{}
 	for _, p := range r.pub.got {
-		if p.body["mm"] == id("undernotice") {
-			t.Fatal("a reply under a notice was carried")
-		}
+		roots[p.body["mm"]] = p.body["mm_root"]
 	}
-	if last := r.bot.created[len(r.bot.created)-1]; last.text != TextReplyToNotice || last.root != notice.ID {
-		t.Fatalf("under a notice: %+v", last)
+	if roots[id("undernotice")] != notice.ID || roots[id("underreply")] != reply.ID || roots[id("undermine")] != mine.ID {
+		t.Fatalf("threads not kept: %v", roots)
+	}
+	if len(r.bot.created) != 1 {
+		t.Fatalf("lines %+v", r.bot.created)
+	}
+}
+
+// RT-6.67 step 7: the props carry a reply only on a root of this DM's own bot in
+// this DM: a notice or a DM reply of the bot in another DM gets its line, a root
+// with the props by the person is the person's own post (carried, as before).
+func TestRT667TheRootsPropsCountOnlyForThisBotInThisDM(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	now := r.c.Now().UnixMilli()
+	elsewhere := mm.Post{ID: id("elsenotice"), UserID: botMe, ChannelID: dmC, CreateAt: now,
+		Props: map[string]any{"cb_dm_notice": true}}
+	elsereply := mm.Post{ID: id("elsereply"), UserID: botMe, ChannelID: dmC, CreateAt: now,
+		Props: map[string]any{"cb_dm_reply": true}}
+	byPerson := mm.Post{ID: id("byperson"), UserID: alice, ChannelID: dmA, CreateAt: now, Message: "mine",
+		Props: map[string]any{"cb_dm_notice": true, "cb_dm_reply": true}}
+	r.bot.byID[elsewhere.ID], r.bot.byID[elsereply.ID] = elsewhere, elsereply
+	r.bot.add(byPerson)
+	r.bot.add(mm.Post{ID: id("u1"), UserID: alice, ChannelID: dmA, RootID: elsewhere.ID, Message: "a", CreateAt: now + 1})
+	r.bot.add(mm.Post{ID: id("u2"), UserID: alice, ChannelID: dmA, RootID: elsereply.ID, Message: "b", CreateAt: now + 2})
+	r.bot.add(mm.Post{ID: id("u3"), UserID: alice, ChannelID: dmA, RootID: byPerson.ID, Message: "c", CreateAt: now + 3})
+	r.run(3 * FreshEvery)
+	got := r.carried()
+	if got["a"] != 0 || got["b"] != 0 || got["c"] != 1 || got["mine"] != 1 {
+		t.Fatalf("carried %v", got)
+	}
+	lines := map[string]string{}
+	for _, c := range r.bot.created {
+		lines[c.root] = c.text
+	}
+	if lines[elsewhere.ID] != TextReplyToNotice || lines[elsereply.ID] != TextNoPrompt {
+		t.Fatalf("lines %+v", r.bot.created)
 	}
 }
 

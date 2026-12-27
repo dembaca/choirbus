@@ -227,10 +227,12 @@ func (h *Handler) answerLine(ctx context.Context, b *botState, channel string, p
 }
 
 // rootLine reads a reply's root from Mattermost (step 7), so the decision holds
-// after a restart: "" when the reply is carried (its root is the person's own post,
-// or the agent's reply through `persondm`, prop `<prefix>dm_reply`); else the line the
-// person gets: under one of the bridge's notices to write a new message, under any
-// other post of the bot (a prompt, open or closed, a note) that no prompt is open.
+// after a restart: "" when the reply is carried, its thread kept: its root is not
+// the bot's (the person's own post), or it is the bot's in this same DM and either
+// one of the bridge's notices (prop `<prefix>dm_notice`) or an agent's reply (prop
+// `<prefix>dm_reply`). Else the line the person gets: under a notice of another DM
+// to write a new message, under any other post of the bot (a prompt, open or
+// closed, a note) that no prompt is open.
 func (h *Handler) rootLine(ctx context.Context, b *botState, p mm.Post) (string, error) {
 	if p.RootID == "" {
 		return "", nil
@@ -244,10 +246,12 @@ func (h *Handler) rootLine(ctx context.Context, b *botState, p mm.Post) (string,
 	if root.UserID != b.me {
 		return "", nil
 	}
-	if _, ok := root.Props[h.PropsPrefix+"dm_reply"]; ok {
+	_, reply := root.Props[h.PropsPrefix+"dm_reply"]
+	_, notice := root.Props[h.PropsPrefix+"dm_notice"]
+	switch {
+	case (reply || notice) && root.ChannelID == p.ChannelID:
 		return "", nil
-	}
-	if _, ok := root.Props[h.PropsPrefix+"dm_notice"]; ok {
+	case notice:
 		return TextReplyToNotice, nil
 	}
 	return TextNoPrompt, nil
