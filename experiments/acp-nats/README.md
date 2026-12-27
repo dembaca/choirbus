@@ -48,7 +48,10 @@ trailing newline stripped); the password is never on the command line, in the UR
 The known limit: under corral the agent shares the host's sandbox and can read the host's password.
 With it it gets the host's rights only: it can read `.in` (prompts and permission answers), forge
 `.out` towards the client and answer a control request, but never publish on `.in`, `.ack` or the
-control subject, so it can neither answer a permission question nor send a prompt or a start.
+control subject, so it can neither send a permission answer of its own nor a prompt or a start. But its forged
+`.out` can show a permission question with harmless text and the id of a real pending request (the client's
+`resume.InOrder` takes a newer epoch): the person's yes then approves something other than what they read. The
+permission questions protect against accidents, not against an agent that attacks the tunnel (ADR-034).
 
 ## Templates and the agent's environment
 

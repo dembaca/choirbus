@@ -17,7 +17,9 @@ comes to a `_INBOX.<id>.*` subscription of its own. A flush is a PING, no subjec
 So only the client publishes on `.in`, `.ack` and the control subject. An agent that shares the
 host's sandbox and reads the host's password gets the host's rights only: it can read `.in` (the
 prompts and the client's answers), forge `.out` towards the client and answer a control request,
-but never publish a permission answer, a prompt or a start.
+but never publish a permission answer, a prompt or a start. Its forged `.out` can still show a
+permission question with harmless text and the id of a real pending request (`resume.InOrder` takes a
+newer epoch), so the person's yes approves something other than what they read: a point for ADR-034.
 
   python -m acpx.natsconf --port P --machine M --client-password-file F --host-password-file F --out FILE
 
