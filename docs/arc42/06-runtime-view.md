@@ -2416,7 +2416,11 @@ The rule that an operator reads the guest channels of agents that trust them onl
     0.125.0 classes no ask, so nothing waits there, card or no card. There is no time limit: the
     console cannot tell a card that is late from one that never comes (refused by NATS, or over
     its byte bound), so such an ask keeps its yes back until it ends, and is answered in the chat
-    or at the terminal; its
+    or at the terminal. The page says nothing for the first 30 s it sees the class missing, then the
+    line of an ask the console lacks the whole wording of ("answer it in Mattermost"); no time enables
+    a yes (`ui/askMemory.ts`). The page also remembers, while it is open, that an answer went out on
+    a card: the "Sent" line is there again when the row is unfolded again, and the buttons answer
+    again; its
     agent reachable and on a release that reads console answers (0.111.0 or later, as
     its presence states it); the choice one the ask offers (go and no for no answers
     or two, A to D by position for three or four); the card's SHA-256
@@ -3354,7 +3358,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 | 5 | The signing key left the person's pinned keys before the answer comes again | Dropped, rule `signer` or `certificate`'s |
 | 6 | An ask of a session before 0.125.0 (no class) or an `approach` ask, on a host that pins keys, with a proof | Dropped: such an ask takes no signed approval |
 | 6 | A proof on a host that pins no key | Ignored: the answer goes on unsigned, as before 0.125.0 |
-| 7 | The ask's card is not read yet, so its class is not known | The yes buttons are disabled; the server refuses an answer without a proof (409 `class_unknown`), but for the plain no of a go / no-go ask (#1767) |
+| 7 | The ask's card is not read yet, so its class is not known | The yes buttons are disabled; the server refuses an answer without a proof (409 `class_unknown`), but for the plain no of a go / no-go ask; after 30 s the page says where to answer (#1767) |
 | 7 | The person cancels the passkey's dialog, the browser holds none of the listed keys, or no key is listed | Nothing is sent; the page says the answer was not signed (no key: add one on "Your Passkeys") |
 | 5 | Two sessions of the host spend one nonce at once | The store is under a file lock (`approval_nonces.lock`, tried for 2 s); one wins, the other is dropped; a lock that cannot be had drops too |
 

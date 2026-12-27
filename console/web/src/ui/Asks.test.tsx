@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
 import type { Ask } from "../api/types"
+import { CLASS_WAIT_MS } from "./askMemory"
 import { ANSWER_START, answeredText, answersOf, answerStep, AnswerView, askFoldKey, askGroup, askGroupFolded, askKey, Asks, inState,
   canAnswer, choiceOf, unsignedMark, UNSIGNED_NOTE, groupAsks, holdKeyRepeat, NewBadge, REFUSED, sendAnswer, toggled, Unfolded, WaivedNote, whyNotHere } from "./Asks"
 import { DEFAULT_PREFS } from "../prefs"
@@ -614,6 +615,33 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
     for (const b of all) expect(b).toContain('disabled=""')
     expect(renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...ask, classPending: true }} fresh={0} onThread={noop} />))
       .not.toContain("asks__why")
+  })
+
+  it("#1767: a class that does not come says where to answer after 30 s, not before, and enables nothing", () => {
+    vi.useFakeTimers()
+    try {
+      const api = mockApi()
+      const pending = () => renderToStaticMarkup(<Unfolded api={api} ask={{ ...ask, classPending: true }} fresh={0}
+        onThread={noop} />)
+      expect(pending()).not.toContain("asks__why")
+      vi.advanceTimersByTime(CLASS_WAIT_MS - 1)
+      expect(pending()).not.toContain("asks__why")
+      vi.advanceTimersByTime(1)   // the row folded and unfolded again counts on
+      const late = pending()
+      expect(late).toContain("Disabled: the console does not hold this ask&#x27;s whole wording: answer it in Mattermost.")
+      expect(late).toMatch(/<button[^>]*disabled=""[^>]*aria-pressed/)
+      expect(renderToStaticMarkup(<Unfolded api={api} ask={ask} fresh={0} onThread={noop} />)).not.toContain("asks__why")
+    } finally { vi.useRealTimers() }
+  })
+
+  it("#1767: a sent line stays when the row is unfolded again, while the card is the same, and one can answer again", async () => {
+    const { api } = spyApi(async () => "sent")
+    await sendAnswer(api, ask, ["go", "no-go"], 0, card)
+    const unfolded = (a: Ask) => renderToStaticMarkup(<Unfolded api={api} ask={a} fresh={0} onThread={noop} />)
+    expect(unfolded(ask)).toContain("The agent has not shown it yet")
+    expect(unfolded(ask)).not.toContain('disabled=""')
+    expect(unfolded({ ...ask, cardSha256: "d".repeat(64) })).not.toContain("The agent has not shown it yet")
+    expect(unfolded({ ...ask, id: "n1:dev:2106" })).not.toContain("The agent has not shown it yet")
   })
 
   it("a send under way shows Sending… in place of the buttons and ignores a pick or a Cancel", () => {
