@@ -53,7 +53,8 @@ from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 from nats.errors import Error as NatsError
 
-from . import a2a, askhint, askstate, foreignmark, ids, outage, refusals, secret_scan
+from . import a2a, askhint, askstate, backlog, foreignmark, ids, outage, refusals, secret_scan
+from .backlog import Backlog, Item as BacklogItem
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -116,6 +117,9 @@ FLUSH_RECONNECT_SEC = 30.0
 # which may take 1.4 s of it (RT-6.37)
 STOP_SEND_WAIT_SEC = 0.3
 STOP_BYE_FLUSH_SEC = 0.5
+# How long a connection given up during a leave is kept for the bye of the stop that comes next (RT-6.59 step 2,
+# #1723): longer than what the leave does before it (GUEST_LEFT_SEC in server.py); then the reconnect comes after all.
+LEAVE_KEEP_SEC = 5.0
 RENEW_SINCE_MAX_SEC = 7 * 86400.0  # how long a claim may keep its place by renewals: one rotation a week (RT-6.38 step 1)
 RENEW_MIN_AGE_SEC = 22 * 3600.0  # an honest renewal is older than this (23 h less a slack): a younger one is plain
 MAX_AGE_SEC = 86400.0  # the PRESENCE stream's max_age: older claims and presence are gone
@@ -135,6 +139,7 @@ RENEW_CHECK_SEC = 2.0
 # connection's setup (by the wall clock, which runs on through a sleep) is a late one: marked
 # `replayed`, as the bridge's replay of the outage marked it; a short drop marks nothing
 PEOPLE_LATE_SEC = 60.0
+BACKLOG_TICK_SEC = 0.5  # how often the backlog's verdict is tried while it waits (RT-6.65 step 3)
 # While the own home is not granted (HOME_MISSING), a session renews sooner for a while, to see that
 # the person was let in (RT-6.10 step 8): spread, so sessions started together do not log in together.
 HOME_LOOK_SEC = 120.0
@@ -342,6 +347,12 @@ def reconnect_waits(jitter: Callable[[], float] | None = None, *,
 
 class NatsBusError(Exception):
     """A bus operation failed. The text never holds a token or a seed."""
+
+
+def _reads(nc: NatsClient) -> bool:
+    """Whether nats-py's read loop of `nc` still runs: a PONG that finds its flush cancelled ends it."""
+    task = getattr(nc, "_reading_task", None)
+    return task is None or not task.done()
 
 
 def _nothing() -> None:
@@ -2144,9 +2155,10 @@ def decode_channel_record_full(data: bytes, agent: str) -> tuple[dict[str, str],
     credential grants, `<presence>.directory.<agent>.v1`; returns channel name -> the chat's
     own (Mattermost) id, "" for a channel the directory holds no id for, and the record's `exp`."""
     obj = _obj(data)
-    _exact(obj, _CHANNEL_RECORD_KEYS)
+    _exact(obj, _CHANNEL_RECORD_KEYS, ("cut",))
     if obj["v"] != 1 or obj["agent"] != agent:
         raise MessageError("channel record of another agent or version")
+    _cut_in(obj)
     _int(obj, "iat")
     exp = float(_int(obj, "exp"))
     chans = obj["channels"]
@@ -2160,6 +2172,40 @@ def decode_channel_record_full(data: bytes, agent: str) -> tuple[dict[str, str],
             cid = _mm_id(cid, "channel id")
         out[name] = cid
     return out, exp
+
+
+_CUT_KEYS = {"for", "channels"}
+CUTS_ID_RE = re.compile(r"[a-z0-9]{16,64}")  # the hello's `cuts`, a login's own id (RT-6.65 step 1)
+
+
+def _cut_of(value: object) -> tuple[str, frozenset[str]]:
+    """The record's `cut` (RT-6.65 step 2), strict: the login's id and the people channels whose start the
+    stream no longer held."""
+    if not isinstance(value, dict):
+        raise MessageError("cut is no object")
+    _exact(value, _CUT_KEYS)
+    of = value["for"]
+    if not isinstance(of, str) or not CUTS_ID_RE.fullmatch(of):
+        raise MessageError("cut names no login id")
+    return of, _cut_channels(value["channels"])
+
+
+def _cut_channels(chans: object) -> frozenset[str]:
+    if not isinstance(chans, list) or len(chans) > MAX_CHANNEL_RECORD:
+        raise MessageError("the cut channels are no small list")
+    if not all(isinstance(c, str) and CHANNEL_RE.fullmatch(c) for c in chans):
+        raise MessageError("a cut channel that is no token of the bus")
+    return frozenset(chans)
+
+
+def _cut_in(obj: dict[str, Any]) -> tuple[str, frozenset[str]] | None:
+    return _cut_of(obj["cut"]) if "cut" in obj else None
+
+
+def decode_channel_cut(data: bytes) -> tuple[str, frozenset[str]] | None:
+    """The `cut` of a channel record `decode_channel_record_full` took; None for a record without one (a
+    hello without `cuts`, or a login service before 0.133.0)."""
+    return _cut_in(_obj(data))
 
 
 _HOME_STATE_KEYS = {"v", "agent", "homes", "iat", "exp"}
@@ -2467,14 +2513,17 @@ def crown_holder(claims: Mapping[str, int], presence: Mapping[str, tuple[float, 
 def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
                 since: Mapping[str, int | tuple[int, int]], *, fresh_presence: bool = False,
                 trusted: tuple[str, ...] = (), trusted_cut: bool = False,
-                session: str = "", lobby_name: str = "", project: str = "", lost: bool = False) -> str:
+                session: str = "", lobby_name: str = "", project: str = "", lost: bool = False,
+                cuts: str = "") -> str:
     """The CONNECT `auth_token` the login service reads (callout.Hello). It holds the
     access token: never log it. A `since` value is a sequence, or the bus's
     (sequence, server time) pair (#213): the hello carries the sequence only. `lost` says the
     previous connection of this process was lost, not renewed (#1363, RT-6.35 step 3a): the
     login service then makes the consumers it restarts paused until this connection has
-    subscribed. An older login service ignores the field."""
-    hello: dict[str, Any] = {"token": token}
+    subscribed. An older login service ignores the field. `cuts`, this login's own id, asks the
+    channel record to name the people channels whose `@hu.` start the stream no longer holds
+    (RT-6.65 step 1)."""
+    hello: dict[str, Any] = {"token": token, **_cuts_field(cuts)}
     if home:
         hello["home"] = home
     if guests:
@@ -2498,6 +2547,10 @@ def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
     if known := _since_known(since, fresh_presence):
         hello["since"] = known
     return json.dumps(hello, separators=(",", ":"))
+
+
+def _cuts_field(cuts: str) -> dict[str, str]:
+    return {"cuts": cuts} if cuts else {}
 
 
 def _since_known(since: Mapping[str, int | tuple[int, int]], fresh_presence: bool) -> dict[str, int]:
@@ -2831,6 +2884,12 @@ class PersonEvent:
     message: PersonMessage
     # #1363: older than the connection's setup by PEOPLE_LATE_SEC: a replay after an outage
     replayed: bool = False
+    # RT-6.65 step 8 (#1645): a post of the backlog that is not live, on no open ask: backlog.OFF or backlog.CUT
+    # (from while no process ran) or backlog.TODAY (it counts as today after a crash), as `Backlog.off` says: the
+    # port judges each by its thread and hands it over `stale`; "" for every other event
+    off: str = ""
+    # RT-6.65 step 4: of a withdrawal read back, what no process handed on (backlog.Item.unheard)
+    unheard: tuple[float, float] = (0.0, 0.0)
 
 
 @dataclass(frozen=True)
@@ -2842,6 +2901,8 @@ class AnswerEvent:
     stream_seq: int
     time: float  # the server's timestamp, seconds since the epoch: the answer's time
     answer: ConsoleAnswer
+    # as PersonEvent's: read back after a restart (RT-6.65 step 5) or late after an outage (#1363)
+    replayed: bool = False
 
 
 @dataclass(frozen=True)
@@ -2927,6 +2988,53 @@ def _drop_subscriptions(nc: Any) -> None:
         if isinstance(task, asyncio.Task) and not task.done():
             task.cancel()
     subs.clear()
+
+
+class _Delivery(NamedTuple):
+    """A delivery of a channel's people consumer past its subject, gap and repeat checks."""
+
+    channel: str
+    key: str  # `hu.<channel>`: its cursor
+    anchor: str
+    ack: Ack
+    data: bytes
+    answer: bool  # a console answer (`<bus>.ans`), not a person's event
+
+    @property
+    def at(self) -> int:
+        return int(self.ack.time * 1000)  # ms, as `_last_time` holds server time
+
+
+def _backlog_item(d: _Delivery) -> backlog.Item | None:
+    """The backlog's view of a delivery (RT-6.65): kind, the ask it bears on, the emoji or choice; None for
+    one that does not decode."""
+    seq = d.ack.stream_seq
+    try:
+        if d.answer:
+            return _answer_item(d)
+        m = decode_person(d.data)
+    except MessageError:
+        return None
+    target = m.root if m.kind == "post" else m.ref
+    return backlog.Item(seq, d.anchor, m.kind, target or 0, m.emoji or "", payload=d, at=d.ack.time)
+
+
+def _off_event(d: _Delivery, off: str) -> PersonEvent | None:
+    """A held post from while no process ran as the port is handed it (RT-6.65 step 8); None for one that does
+    not decode, which the hand-over drops."""
+    try:
+        return PersonEvent(d.channel, d.anchor, d.ack.stream_seq, d.ack.time, decode_person(d.data), True, off)
+    except MessageError:
+        return None
+
+
+def _answer_item(d: _Delivery) -> backlog.Item:
+    """A console answer's item: its choice as the reaction it stands for (RT-6.11 step 8)."""
+    if _is_verdict(d.data):
+        return backlog.Item(d.ack.stream_seq, d.anchor, backlog.OTHER, payload=d, at=d.ack.time)
+    got = decode_console_answer(d.data)
+    return backlog.Item(d.ack.stream_seq, d.anchor, backlog.ANSWER, got.ask, a2a.console_reaction(got.choice),
+                        payload=d, at=d.ack.time, signed=bool(got.proof))
 
 
 class NatsBus:
@@ -3020,6 +3128,9 @@ class NatsBus:
         self._last_presence_gap = -1e18  # the last reconnect for a presence gap (PRESENCE_GAP_SEC)
         self._last_flush_reconnect = -1e18  # storm control for flush-triggered reconnects
         self._flush_task: asyncio.Task[None] | None = None
+        self._given_up = False  # `_nc` was given up by _give_up: open, maybe, but its flushes prove nothing
+        # RT-6.59 step 2: whether the session is leaving, so that stop() comes next; None: never known
+        self.left_source: Callable[[], bool] | None = None
         self._last_echo_reconnect = -1e18
         self._echo_backoff = 0.0  # the wait after an echo reconnect that brought no echo back; 0: none yet
         self._feeds_denied: set[str] = set()  # of _HOME_FEEDS, what this connection's credential denies
@@ -3230,6 +3341,147 @@ class NatsBus:
                 out[ch] = (self._last_seq[ch], self._last_time.get(ch, 0))
         return out
 
+    backlog: Backlog | None = None  # RT-6.65: set by the port before `start`
+    _backlog_task: asyncio.Future[None] | None = None
+    _backlog_busy = False  # a tick hands a verdict on: another one waits for it, a delivery is held meanwhile
+    _backlog_kick: asyncio.Event | None = None  # a held delivery wakes `_backlog_wait` (RT-6.65 step 4)
+    # RT-6.65 step 4: the verdicts `due` gave and not yet handed on, the current channel's rest first; a tick that
+    # broke off with an error leaves them here, and the next tick goes on with them before it asks `due` again. After
+    # a `stop` this bus ticks no more (the port builds a new one): the durable position stays before the rest, and
+    # the next bus or process reads it again
+    _backlog_left: list[tuple[str, list[BacklogItem], list[BacklogItem]]] | None = None
+
+    def _backlog_cuts(self) -> str:
+        """The hello's `cuts`: a new id for each login, a reconnect's too, while the backlog waits for its
+        verdict (RT-6.65 step 1): a record of an earlier login never matches again."""
+        b = self.backlog
+        if b is None:
+            return ""
+        b.alive()
+        cuts = b.next_cuts(getattr(self, "_open_wall", 0.0) or time.time())
+        if cuts and self._backlog_task is None:
+            self._backlog_kick = asyncio.Event()
+            self._backlog_task = asyncio.ensure_future(self._backlog_wait())
+            self._tasks.append(self._backlog_task)
+        return cuts
+
+    def _backlog_since(self) -> dict[str, tuple[int, int]]:
+        """The backlog's people starts, in each hello while it waits for its verdict (RT-6.65 step 1)."""
+        b = self.backlog
+        if b is None or not b.cuts_id:
+            return {}
+        return {HU_SINCE + ch: (seq, 0) for ch, seq in b.starts().items() if b.holds(ch) and ch in self.channels}
+
+    async def _backlog_wait(self) -> None:
+        """Evaluates the backlog as soon as it can be, at the latest at backlog.SETTLE_SEC: every BACKLOG_TICK_SEC
+        and at once for a held delivery (`_backlog_kick`). Only this task hands a verdict on, never the
+        subscription's callback, which nats-py cancels at a connection's close (RT-6.65 step 4). An unexpected
+        error in a tick ends no hand-over: it is logged by its type only, once until a tick succeeds, and the next
+        tick goes on; a cancellation (`stop`) is no `Exception` and ends the task."""
+        b, kick = self.backlog, self._backlog_kick
+        failed: type[Exception] | None = None
+        while b is not None and not b.settled.is_set():
+            if kick is None:
+                await asyncio.sleep(BACKLOG_TICK_SEC)
+            else:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(kick.wait(), BACKLOG_TICK_SEC)
+                kick.clear()
+            try:
+                await self._backlog_tick()
+            except Exception as e:  # the type only: a message may carry a post's text
+                if type(e) is not failed:
+                    log.warning("backlog: a hand-over tick failed (%s), the next one goes on", type(e).__name__)
+                failed = type(e)
+            else:
+                failed = None
+
+    async def _backlog_tick(self) -> None:
+        """Hands on what the evaluation keeps of each channel now due, and moves the cursor past the rest
+        (RT-6.65 step 3): only once the record, the attestation and the presences are read."""
+        b = self.backlog
+        if b is None or b.settled.is_set():
+            return
+        if self._backlog_busy:
+            return  # a running tick hands on what a delivery adds meanwhile (`_backlog_hand`)
+        self._backlog_busy = True
+        try:
+            ready = self.attestation_known(self.name) and self._presence_read
+            if (clock := self.server_clock()) > 0:  # RT-6.65 step 3: live by the server's clock, not the host's
+                b.offset = clock - time.time()
+            left = self._backlog_left = [*(self._backlog_left or ()), *b.due(time.time(), ready)]
+            while left:
+                await self._backlog_hand(left)
+                left.pop(0)
+            b.finish()
+        finally:
+            self._backlog_busy = False
+
+    async def _backlog_hand(self, left: list[tuple[str, list[BacklogItem], list[BacklogItem]]]) -> None:
+        """The first channel's verdict in stream order, then what came meanwhile, until nothing more (`more` asked
+        at least once, an empty verdict too): no new event overtakes the backlog, and the cursor never goes back.
+        What is not handed on yet stays in `left[0]` (RT-6.65 step 4): a cancelled hand-over loses none of it."""
+        b = self.backlog
+        while b is not None:
+            ch, keep, dropped = left[0]
+            await self._backlog_in_order(keep, dropped)
+            left[0] = (ch, *b.more(ch))
+            if not (left[0][1] or left[0][2]):
+                b.close(ch)
+                return
+
+    async def _backlog_in_order(self, keep: list[BacklogItem], dropped: list[BacklogItem]) -> None:
+        """Hands on `keep` and drops `dropped` in stream order, each taken out of its list once it is done."""
+        kept = {id(i) for i in keep}
+        off = await self._backlog_off(keep)
+        for i in sorted([*keep, *dropped], key=lambda i: i.seq):
+            if id(i) in kept:
+                await self._hand_person(i.payload, replayed=not i.live, off=off.get(i.seq, ""), unheard=i.unheard)
+                keep.remove(i)
+            else:
+                self._handed(i.payload.key, i.payload.ack.stream_seq, i.payload.at)
+                dropped.remove(i)
+
+    # RT-6.65 step 8 (#1645): the port judges the posts from while no process ran before any is handed on
+    on_people_off: Callable[[list[PersonEvent]], Awaitable[None]] | None = None
+
+    async def _backlog_off(self, keep: list[BacklogItem]) -> dict[int, str]:
+        """Stream sequence -> backlog.OFF, backlog.CUT or backlog.TODAY for the kept posts the port judges before
+        they go on (`Backlog.off`). The port gets them all at once first (`on_people_off`), so it reads the
+        threads of the newest replies first (comeback.judge); a failure there leaves each to its own hand-over."""
+        b = self.backlog
+        if b is None:
+            return {}
+        off = {i.seq: how for i in keep if (how := b.off(i.payload.channel, i.seq))}
+        events = [ev for i in keep if i.seq in off and (ev := _off_event(i.payload, off[i.seq])) is not None]
+        if events and self.on_people_off is not None:
+            try:
+                await self.on_people_off(events)
+            except Exception as exc:  # noqa: BLE001 — judged one by one at the hand-over instead
+                log.info("nats bus: the posts from while no process ran were not judged ahead: %s",
+                         type(exc).__name__)
+        return off
+
+    def _backlog_holds(self, d: _Delivery) -> bool:
+        """Whether the delivery is held for the backlog of its channel (RT-6.65)."""
+        b = self.backlog
+        if b is None:
+            return False
+        b.renewed(d.channel, d.ack.stream_seq, d.at / 1000)  # a BUS made anew while no process ran (RT-6.65 step 1);
+        # whole ms, as `stamp` holds them (`_handed`): the last handed event again is no newer stream
+        if not b.holds(d.channel):
+            return False
+        b.delivered(d.channel, d.ack.consumer_seq)  # a consumer begun past number 1 is no whole backlog
+        item = _backlog_item(d)
+        if item is None:
+            return False  # does not decode: dropped the way it always was
+        b.add(d.channel, item, d.ack.pending)
+        return True
+
+    def _backlog_bye(self) -> None:
+        if self.backlog is not None:
+            self.backlog.bye()
+
     def _hello_since(self) -> dict[str, tuple[int, int]]:
         """The hello's `since` (RT-6.35 step 3): `since()` and the people's cursors of this
         process under HU_SINCE + channel (#1363; never from a read mark, so a new session starts
@@ -3260,16 +3512,22 @@ class NatsBus:
                 out.setdefault(key, (self._bus_handed, 0))
         if self._presence_read and any(key not in out for key in lanes):
             out[UNHANDLED_KEY] = (1, 0)
+        out.update(self._backlog_since())
         return out
 
     def _handed(self, where: str, stream_seq: int, at: int) -> None:
         """The message at `stream_seq` (server time `at`, ms) was handed over: the cursor
         follows it (#213). Called only once the delivered event's callback returned, so a
         message still in the callback, a failed one, or a cancelled one leaves the cursor
-        before it: a reconnect or the host's read mark brings it again."""
+        before it: a reconnect or the host's read mark brings it again. It never goes back
+        (RT-6.65: a dropped backlog event before a kept one); only a stream made anew resets it."""
+        if stream_seq < self._last_seq.get(where, 0):
+            return
         self._last_seq[where] = stream_seq
         self._last_time[where] = at
         self._bus_handed = max(self._bus_handed, stream_seq)
+        if where.startswith("hu.") and self.backlog is not None:
+            self.backlog.handled(where[3:], stream_seq, at / 1000)  # RT-6.65: the durable mark, up to what is still pinned
 
     def _stream_reset(self, where: str, consumer_seq: int, stream_seq: int, at: int) -> None:
         """A BUS stream made anew restarts its sequences, as a presence consumer made anew does
@@ -3279,8 +3537,14 @@ class NatsBus:
         the cursor then, so the new stream's low sequences are not dropped."""
         if (consumer_seq == 1 and stream_seq <= self._last_seq.get(where, 0)
                 and at > self._last_time.get(where, 0)):
-            self._last_seq.pop(where, None)
-            self._last_time.pop(where, None)
+            self._forget_cursor(where)
+
+    def _forget_cursor(self, where: str) -> None:
+        """The cursor of `where` is another stream's (`BUS` made anew), and so the people's mark (RT-6.65)."""
+        self._last_seq.pop(where, None)
+        self._last_time.pop(where, None)
+        if where.startswith("hu.") and self.backlog is not None:
+            self.backlog.reset(where[3:])
 
     # --- lifecycle ---------------------------------------------------------------
     async def start(self) -> None:
@@ -3303,8 +3567,8 @@ class NatsBus:
             log.warning("nats bus: first connect failed, retrying: %s", connect_reason(exc))
             retry = True
         self._loop = asyncio.get_running_loop()
-        self._tasks = [asyncio.create_task(self._supervise()), asyncio.create_task(self._heartbeat()),
-                       asyncio.create_task(self._announce_asks())]
+        self._tasks += [asyncio.create_task(self._supervise()), asyncio.create_task(self._heartbeat()),
+                        asyncio.create_task(self._announce_asks())]  # beside `_open`'s backlog task
         if self._memberships:
             self._start_member_task()
         if retry:
@@ -3326,33 +3590,42 @@ class NatsBus:
         await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks = []
         nc = self._nc
-        if nc is not None and self._connected:
-            if self.ask_source is not None and not self._home_away():
-                try:  # at the bye an empty list once: the console drops the asks at once (RT-6.43 step 5)
-                    await nc.publish(self._ask_subject, encode_ask_record((), self._iat()))
-                except Exception as exc:  # noqa: BLE001 — the record runs out by its exp anyway
-                    log.info("nats bus: stop: the empty ask record: %s", type(exc).__name__)
-                try:  # and its state record (#1295): the other sessions stop holding its asks at once
-                    if time.monotonic() >= self._states_refused_until:
-                        await nc.publish(self._state_subject, askstate.encode([], self._iat()))
-                except Exception as exc:  # noqa: BLE001 — the record runs out by its exp anyway
-                    log.info("nats bus: stop: the empty ask state record: %s", type(exc).__name__)
-            try:
-                await nc.publish(self._presence_subject, self._presence_body("bye"))
-                # no drain: it waits for PONGs that a send cancelled in its flush leaves unanswered, 5 s and
-                # more. A send that did not end: no flush either (its PONG cannot come before the missing one),
-                # close() writes the pending bye; otherwise a bounded flush puts it on the wire
-                if send_ended:
-                    await asyncio.wait_for(nc.flush(), STOP_BYE_FLUSH_SEC)
-            except Exception as exc:  # the bus is going away anyway
-                log.warning("nats bus: stop: %s", type(exc).__name__)
         if nc is not None:
-            try:
-                await nc.close()
+            if self._connected or (self._given_up and not nc.is_closed):
+                await self._say_bye(nc, send_ended and not self._given_up)
+            try:  # a connection given up may not answer: its close is bounded as the flush after a bye is (#1723)
+                await asyncio.wait_for(nc.close(), STOP_BYE_FLUSH_SEC if self._given_up else None)
             except Exception:
                 pass
         self._connected = False
         self._nc = None
+        if self.backlog is not None:
+            self.backlog.alive()  # RT-6.65: the durable people positions written at every end, a bye or not
+
+    async def _say_bye(self, nc: NatsClient, flush: bool) -> None:
+        """The last words on `nc`: the empty ask record and ask state record, then the presence's bye. `flush`: the
+        connection still matches its PONGs, so a bounded flush may prove the bye a clean end."""
+        if self.ask_source is not None and not self._home_away():
+            try:  # at the bye an empty list once: the console drops the asks at once (RT-6.43 step 5)
+                await nc.publish(self._ask_subject, encode_ask_record((), self._iat()))
+            except Exception as exc:  # noqa: BLE001 — the record runs out by its exp anyway
+                log.info("nats bus: stop: the empty ask record: %s", type(exc).__name__)
+            try:  # and its state record (#1295): the other sessions stop holding its asks at once
+                if time.monotonic() >= self._states_refused_until:
+                    await nc.publish(self._state_subject, askstate.encode([], self._iat()))
+            except Exception as exc:  # noqa: BLE001 — the record runs out by its exp anyway
+                log.info("nats bus: stop: the empty ask state record: %s", type(exc).__name__)
+        try:
+            await nc.publish(self._presence_subject, self._presence_body("bye"))
+            # no drain: it waits for PONGs that a send cancelled in its flush leaves unanswered, 5 s and
+            # more. A send that did not end, or a connection given up: no flush either (its PONG cannot come
+            # before the missing one), close() writes the pending bye; otherwise a bounded flush puts it on the wire
+            if flush:
+                await asyncio.wait_for(nc.flush(), STOP_BYE_FLUSH_SEC)
+                if _reads(nc):  # without its read loop nats-py's flush returns with no round trip (#1723)
+                    self._backlog_bye()  # RT-6.65: a clean end only once the bye is on the wire
+        except Exception as exc:  # the bus is going away anyway
+            log.warning("nats bus: stop: %s", type(exc).__name__)
 
     async def _let_the_send_end(self) -> bool:
         """A send in flight ends on its own, if it does so in STOP_SEND_WAIT_SEC: cancelled in its flush it leaves a
@@ -3383,11 +3656,12 @@ class NatsBus:
         self._before_login()
         token = await self._login.access_token()
         key = self._login.nkey()
+        cuts = self._backlog_cuts()
         hello = build_hello(token, self._s.home, self._s.guests, self._s.lobby, self._hello_since(),
                             fresh_presence=not self._presence_read, trusted=self._s.trusted,
                             trusted_cut=self._s.trusted_cut, session=self._session,
                             lobby_name=self._s.lobby_channel if self._s.lobby else "",
-                            project=project_word(), lost=self._lost & self._stood)
+                            project=project_word(), lost=self._lost & self._stood, cuts=cuts)
         del token
         refused: list[str] = []
         self._feeds_denied.clear()
@@ -3395,6 +3669,8 @@ class NatsBus:
         nc = await connect_in_order(self._s, lambda servers, window: self._dial(servers, window, hooks))
         del hello
         self._nc = nc
+        if self.backlog is not None:
+            self.backlog.logged_in(time.time())  # RT-6.65: its 30 s run from here
         self._opened_at = time.monotonic()  # not before: the login may have waited for its approval
         self._watch_read_loop(nc)
         self._note_address(nc.client_ip)
@@ -3779,7 +4055,7 @@ class NatsBus:
         return list(left)
 
     async def _close_old(self) -> None:
-        old, self._nc, self._connected = self._nc, None, False
+        old, self._nc, self._connected, self._given_up = self._nc, None, False, False
         if old is not None:
             try:
                 # Bounded: this runs under _send_lock, so a close that never
@@ -3948,17 +4224,32 @@ class NatsBus:
                               written: Callable[[], None] = _nothing) -> None:
         self._denied = [d for d in self._denied if d != subject]
         try:
-            await nc.publish(subject, body)  # never a Nats-Msg-Id header
-            written()
-            await self._sync(nc)
+            with self.gives_up(nc):
+                await nc.publish(subject, body)  # never a Nats-Msg-Id header
+                written()
+                await self._sync(nc)
+        except TimeoutError:
+            # The publish was written before the PONG went missing: it may have arrived.
+            raise NatsBusError("the connection stopped answering; the post may have arrived") from None
+        except Exception as exc:
+            raise NatsBusError(f"publish failed: {type(exc).__name__}") from None
+        if subject in self._denied:
+            self._denied = [d for d in self._denied if d != subject]
+            raise PublishRefused("publish refused by the server: no permission for it")
+
+    @contextlib.contextmanager
+    def gives_up(self, nc: NatsClient) -> Iterator[None]:
+        """Around every flush on a connection that stays in use, a send's and a request's (#1726): one that runs
+        out or is cancelled gives `nc` up, then raises on."""
+        try:
+            yield
         except TimeoutError:
             # The line stopped answering: nats-py matches PONGs to flushes in order, so a
             # timed-out flush would misfit every later one. Give the connection up and
             # let the supervisor make a new one (RT-6.36 step 2) - at most once per
             # interval, so a server that answers everybody slowly is not stampeded.
-            # The publish was written before the PONG went missing: it may have arrived.
             self._give_up(nc)
-            raise NatsBusError("the connection stopped answering; the post may have arrived") from None
+            raise
         except asyncio.CancelledError:
             # #667 part 2 (the session that went deaf): a cancel from outside during the flush
             # leaves its PONG future cancelled in nats-py's queue, and the PONG's arrival then
@@ -3966,17 +4257,14 @@ class NatsBus:
             # up. Give it up as a timed-out flush, then let the cancel through.
             self._give_up(nc)
             raise
-        except Exception as exc:
-            raise NatsBusError(f"publish failed: {type(exc).__name__}") from None
-        if subject in self._denied:
-            self._denied = [d for d in self._denied if d != subject]
-            raise PublishRefused("publish refused by the server: no permission for it")
 
     def _give_up(self, nc: NatsClient) -> None:
         """A flush that cannot be matched any more (timed out or cancelled): the connection is
-        given up and the supervisor makes a new one, at most once per FLUSH_RECONNECT_SEC."""
+        given up and the supervisor makes a new one, at most once per FLUSH_RECONNECT_SEC. During a
+        leave that waits LEAVE_KEEP_SEC at least: the stop comes first and says bye over it (#1723)."""
         if self._nc is not nc:
             return
+        self._given_up = True
         if self._stopping:
             # a cancel of the bus's own stop: no new connection (review of #667 part 2), and `_connected`
             # stays as it was: stop() reads it next to decide whether the bye goes out (RT-6.37)
@@ -3984,6 +4272,8 @@ class NatsBus:
         self._connected = False
         now = time.monotonic()
         wait = FLUSH_RECONNECT_SEC - (now - self._last_flush_reconnect)
+        if self.left_source is not None and self.left_source():
+            wait = max(wait, LEAVE_KEEP_SEC)
         if wait <= 0:
             self._last_flush_reconnect = now
             self._wake.set()
@@ -4037,6 +4327,8 @@ class NatsBus:
             else:
                 self._keep_ids(chans)
                 self._chan_record = (ack.stream_seq, ack.time, chans)
+                if self.backlog is not None:
+                    self.backlog.cut = decode_channel_cut(data)  # RT-6.65 step 2
                 self._forget_cursors()
                 self._chan_event.set()
 
@@ -5370,32 +5662,42 @@ class NatsBus:
             # (RT-6.42 step 9). A repeat of a replay that also reached another connection of
             # this process is dropped here, by stream sequence.
             if ack.consumer_seq == 1 and at > self._last_time.get(key, 0):
-                self._last_seq.pop(key, None)
-                self._last_time.pop(key, None)
+                self._forget_cursor(key)
             else:
                 return  # a repeat
-        if answer:
-            await self._on_answer_deliver(channel, key, anchor, ack, at, data)
+        d = _Delivery(channel, key, anchor, ack, data, answer)
+        if self._backlog_holds(d):
+            if self._backlog_kick is not None:  # RT-6.65 step 4: handed on by `_backlog_wait`, never in this
+                self._backlog_kick.set()  # callback, which nats-py cancels at the connection's close
+            return
+        await self._hand_person(d, replayed=self._late(ack.time))
+
+    async def _hand_person(self, d: _Delivery, *, replayed: bool, off: str = "",
+                           unheard: tuple[float, float] = (0.0, 0.0)) -> None:
+        """A person's event or console answer past the checks of _on_person_deliver, handed on (`unheard`:
+        backlog.Item)."""
+        if d.answer:
+            await self._on_answer_deliver(d.channel, d.key, d.anchor, d.ack, d.at, d.data, replayed)
             return
         try:
-            message = decode_person(data)
+            message = decode_person(d.data)
         except MessageError as exc:
             log.warning("nats bus: dropped a malformed person's message on %s (seq %d): %s",
-                        channel, ack.stream_seq, exc)
-            self._handed(key, ack.stream_seq, at)  # never readable: no replay on every reconnect
+                        d.channel, d.ack.stream_seq, exc)
+            self._handed(d.key, d.ack.stream_seq, d.at)  # never readable: no replay on every reconnect
             return
         if self._on_person is None:
-            self._handed(key, ack.stream_seq, at)
+            self._handed(d.key, d.ack.stream_seq, d.at)
             return
         try:
-            res = self._on_person(PersonEvent(channel, anchor, ack.stream_seq, ack.time, message,
-                                              self._late(ack.time)))
+            res = self._on_person(PersonEvent(d.channel, d.anchor, d.ack.stream_seq, d.ack.time, message,
+                                              replayed, off, unheard))
             if inspect.isawaitable(res):
                 await res
         except Exception as exc:
             log.warning("nats bus: person callback failed: %s", type(exc).__name__)
             return  # not handed: a repeat is handed again
-        self._handed(key, ack.stream_seq, at)
+        self._handed(d.key, d.ack.stream_seq, d.at)
 
     def _late(self, server_time: float) -> bool:
         """Whether a person's event of `server_time` is a late one (PEOPLE_LATE_SEC, #1363)."""
@@ -5419,10 +5721,11 @@ class NatsBus:
         return anchor, answer
 
     async def _on_answer_deliver(self, channel: str, key: str, anchor: str, ack: Any, at: int,
-                                 data: bytes) -> None:
+                                 data: bytes, replayed: bool = False) -> None:
         """A person's answer from the console (RT-6.11 step 8), past the subject, gap and repeat
         checks of _on_person_deliver: decoded strictly and handed to `on_answer` with the
-        stream's own time; a body that does not decode is dropped with its reason and the home,
+        stream's own time and `replayed` as a person's event has it (RT-6.65 step 5, #1653: an answer
+        read back says so to the agent); a body that does not decode is dropped with its reason and the home,
         never its content, once a minute (DropLog). A verdict on a permission prompt goes to
         `on_verdict` alone, never on as an ask's answer (RT-6.13 step 11)."""
         try:
@@ -5439,7 +5742,7 @@ class NatsBus:
         callback = self.on_answer
         if callback is not None:
             try:
-                res = callback(AnswerEvent(channel, anchor, ack.stream_seq, ack.time, got))
+                res = callback(AnswerEvent(channel, anchor, ack.stream_seq, ack.time, got, replayed))
                 if inspect.isawaitable(res):
                     await res
             except Exception as exc:

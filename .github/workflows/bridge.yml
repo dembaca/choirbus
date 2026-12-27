@@ -1,18 +1,23 @@
 name: bridge service
 
-# Only services/bridge/ and this file. The rest of the repository is covered by
-# checks.yml; a change outside services/bridge/ does not build this module and a
-# change inside it does not build the plugin.
+# services/bridge/, this file, and the files outside services/bridge/ that the
+# bridge's Go tests read (the shared vectors and MCP fixtures, the login service's
+# rights for the bridge, the env-name list, natsbus.py's reserved names; #1676).
+# tests/hooks/test_bridge_workflow_paths.py keeps the two lists equal and
+# complete. The rest of the repository is covered by checks.yml; a change
+# elsewhere does not build this module and a change inside it does not build
+# the plugin.
 on:
   push:
     branches: [main]
     paths:
       - 'services/bridge/**'
-      - 'tests/vectors/links.json'
-      - 'tests/vectors/permission-prompt.json'
-      - 'tests/vectors/console-answer.json'
-      - 'tests/vectors/crown-handover.json'
-      - 'tests/vectors/mentions.json'
+      - 'tests/vectors/**'
+      - 'mcp/tests/testdata/**'
+      - 'mcp/src/choirbus/natsbus.py'
+      - 'services/auth/internal/callout/testdata/bridge_rights.json'
+      - 'services/auth/nats-server.example.conf'
+      - 'docs/env-names.md'
       - '.github/workflows/bridge.yml'
   pull_request:
     # A pull request into `dev` runs only while it carries
@@ -21,11 +26,12 @@ on:
     # so the label takes effect at the PR's next push.
     paths:
       - 'services/bridge/**'
-      - 'tests/vectors/links.json'
-      - 'tests/vectors/permission-prompt.json'
-      - 'tests/vectors/console-answer.json'
-      - 'tests/vectors/crown-handover.json'
-      - 'tests/vectors/mentions.json'
+      - 'tests/vectors/**'
+      - 'mcp/tests/testdata/**'
+      - 'mcp/src/choirbus/natsbus.py'
+      - 'services/auth/internal/callout/testdata/bridge_rights.json'
+      - 'services/auth/nats-server.example.conf'
+      - 'docs/env-names.md'
       - '.github/workflows/bridge.yml'
   # By hand, to publish the image of main again; the publish job below still
   # refuses any other branch.
