@@ -3422,7 +3422,7 @@ def _thread_root_bad(client: ChatPort, root_id: str) -> str:
             return ""  # RT-6.67 step 11: a person's direct message is answered with a reply
         # A NATS direct message has no thread: its answer is a DM to its sender (RT-6.36 step 7); a person's
         # that this server no longer knows (a restart) takes none either.
-        return _DM_NO_THREAD + "; a person's from before this server's start: ask_human; nothing sent"
+        return _DM_NO_THREAD + "; a person's direct message from before this server's start takes no reply: they can write again, or ask them with ask_human; nothing sent"
     return _bad_id(post=root_id or "-")
 
 

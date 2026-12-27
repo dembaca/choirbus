@@ -640,6 +640,7 @@ async def test_a_reply_carries_no_files_and_any_other_dm_has_no_thread(dm: Calla
         await p.port.post("see", root_id=post, file_ids=["f" * 26])
     got = await server.reply_as_bot(None, "n1:@dm:99", "hello")
     assert "has no thread" in got["refused"] and "ask_human" in got["refused"] and p.sent == []
+    assert "they can write again" in got["refused"]  # the person need not wait for an ask
 
 
 # --- step 13: the `@dm` lane's gap ------------------------------------------------------------------------------
