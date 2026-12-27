@@ -11,6 +11,7 @@ import asyncio
 import json
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,7 @@ from test_lost_posts import _drop, _person
 from test_natsbus import until
 from test_renewal_drain import _renew
 
-from choirbus import backlog, server
+from choirbus import backlog, natsbus, server
 from choirbus.backlog import ANSWER, OTHER, POST, REACTION, UNREACTION, Backlog, Item
 
 ASK, START = 40, 1000.0
@@ -124,6 +125,25 @@ def test_what_replaces_an_answer_the_agent_holds_goes_on(tmp_path: Path, emoji: 
     bus.comes(_item(42, emoji))
     bus.login(START + 100, first=3)
     assert _seqs(bus.due(LATE)) == [42]
+
+
+@pytest.mark.parametrize(("heard", "then"), [
+    ([_item(41, TWO), _item(42, TWO, UNREACTION)], []),
+    ([_item(41, TWO), _item(42, NO)], []),
+    ([_item(41, TWO), _item(42, NO), _item(43, NO, UNREACTION)], []),
+    ([_item(41, TWO)], [_item(42, TWO, UNREACTION)]),
+    ([_item(41, TWO)], [_item(42, NO)]),
+], ids=["taken back", "a no", "a no taken back", "taken back since", "a no since"])
+def test_a_choice_lapses_where_the_agent_holds_none_any_more(tmp_path: Path, heard: list[Item],
+                                                             then: list[Item]) -> None:
+    """Only a choice the agent still holds is replaced; what ends it goes on."""
+    backlog.save_marks(tmp_path / "m.json", backlog.Marks({"home": heard[-1].seq}, START - 5, True))
+    bus = Bus(tmp_path)
+    bus.login(START)
+    for i in [*(replace(h, at=START - 10) for h in heard), *then, _item(44, ONE)]:
+        bus.comes(i, pending=44 - i.seq)
+    bus.login(START + 100, first=3)
+    assert _seqs(bus.due(LATE)) == [i.seq for i in then]
 
 
 def test_an_answer_is_doubtful_while_the_consumer_has_more_to_deliver(bus: Bus) -> None:
@@ -266,6 +286,23 @@ async def test_the_name_brings_no_verdict_while_no_connection_is_up(
     await _takes_back(off, "taken back")
     up.set()
     assert await _said(off, 3) == []
+
+
+async def test_no_verdict_falls_on_a_connection_given_up(off: Off, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """The new connection is made only after a wait (`natsbus.FLUSH_RECONNECT_SEC`)."""
+    await off.logged_in()
+    await off.says("chat")
+    await asyncio.sleep(0.3)
+    bus = off.w.port._bus
+    assert bus is not None and bus.backlog is not None and bus._nc is not None
+    monkeypatch.setattr(natsbus, "FLUSH_RECONNECT_SEC", TICKS + 1)
+    bus._last_flush_reconnect = time.monotonic()
+    bus._give_up(bus._nc)
+    bus.asks_known.set()  # type: ignore[union-attr]
+    await asyncio.sleep(TICKS)
+    assert not bus.backlog.settled.is_set()
+    await _takes_back(off, "taken back")
+    assert await _said(off, 4) == []
 
 
 @pytest.mark.parametrize("how", ["taken back", "no"])

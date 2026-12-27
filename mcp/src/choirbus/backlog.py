@@ -371,13 +371,36 @@ def _others(items: list[Item], keep: list[Item]) -> list[Item]:
 def _doubtful(c: _Channel, i: Item, processed: int) -> bool:
     """An answer of a backlog that is not whole which is not sure to be its person's last word: the connection was
     lost since it came, or its consumer has more to deliver. Never a no nor a withdrawal, nor a choice where the
-    agent holds an earlier one of that person, which it replaces."""
-    if not i.answer or i.kind == UNREACTION or a2a.answer_of(i.emoji) == Answer.NO:
+    agent still holds an earlier answer of that person (`_held_before`), which it replaces."""
+    if not i.answer or _ends(i):
         return False
     if c.whole and i.seq not in c.broke:
         return False
-    return a2a.choice_of(i.emoji) is None or not any(
-        g.answer and (g.done or g.seq <= processed) for g in c.items if (g.anchor, g.target) == (i.anchor, i.target))
+    return a2a.choice_of(i.emoji) is None or not _held_before(c, i, processed)
+
+
+def _held_before(c: _Channel, i: Item, processed: int) -> bool:
+    """Whether the agent still holds an answer of that person on that ask as `i` comes: one handed on, with no no
+    and no withdrawal of it since. One before it does not count again (RT-6.11 step 3)."""
+    same = [g for g in c.items if g.answer and (g.anchor, g.target) == (i.anchor, i.target) and g.seq < i.seq]
+    held: Item | None = None
+    for g in sorted(same, key=lambda g: g.seq):
+        if g.done or g.seq <= processed or (g.live and _ends(g)):
+            held = _held_after(held, g)
+    return held is not None
+
+
+def _ends(g: Item) -> bool:
+    """A withdrawal or a no: neither is ever `_doubtful`."""
+    return g.kind == UNREACTION or a2a.answer_of(g.emoji) == Answer.NO
+
+
+def _held_after(held: Item | None, g: Item) -> Item | None:
+    if not _ends(g):
+        return g
+    if g.kind != UNREACTION or held is None:
+        return None
+    return None if (held.kind, held.emoji) == (REACTION, g.emoji) else held
 
 
 @dataclass(frozen=True)

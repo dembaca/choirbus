@@ -3423,7 +3423,8 @@ class NatsBus:
             ready = self.attestation_known(self.name) and self._presence_read
             if (clock := self.server_clock()) > 0:  # RT-6.65 step 3: live by the server's clock, not the host's
                 b.offset = clock - time.time()
-            left = self._backlog_left = [*(self._backlog_left or ()), *b.due(time.time(), ready)]
+            due = [] if self._stood and not self._connected else b.due(time.time(), ready)  # none between two logins
+            left = self._backlog_left = [*(self._backlog_left or ()), *due]
             while left:
                 await self._backlog_hand(left)
                 left.pop(0)
