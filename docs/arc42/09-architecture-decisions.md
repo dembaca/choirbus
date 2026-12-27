@@ -2101,7 +2101,9 @@ agent.
   hash over the whole wording; else the record's wording, the v1 hash and the `cut` refusal stay.
 - **An ask's Markdown, rendered inert** (#519, the coordinator's design call of 2026-12-03). Context,
   recommendation and where render as Markdown blocks, the need inline in the detail; lists keep it plain. **The
-  decision's wording is never Markdown:** plain text exactly as written, so what is approved is what was written. A fenced block in it is only set in a monospaced box (#1691): the block's characters and line breaks unchanged, the fence lines of a known language tidied into a small name above it, the whole text as signed under "Raw" (RT-6.43 step 6).
+  decision's wording is never Markdown:** plain text exactly as written, so what is approved is what was written. A fenced block in it is only set in a monospaced box (#1691): the block's characters and line breaks unchanged, the fence lines of a known language tidied into a small name above it, the whole text as signed under "Raw" (RT-6.43 step 6). So backticks around a word
+  (``Set the tag to `0.133.0`.``) show as written. One or two blank lines right before such a block stay in the text and
+  take no room, so the block stands under the words that name it; a longer run is named as white space (#1692).
   The text is the agent's and untrusted, so a small renderer of its own (`console/web/src/ui/markdown.tsx`) makes
   React nodes and never parses HTML. Rendered: paragraphs, fenced code verbatim, lists (each item keeping its
   number), `**bold**` by CommonMark's flanking rules (#534), code spans, links, ATX headings (below the page's own
@@ -2123,6 +2125,20 @@ agent.
   stays linear (no backtracking, lists at most eight deep). Rejected: a library with an HTML sanitizer (a new
   dependency and an HTML path where none is needed), escaping everything (long asks unreadable), Markdown in the
   decision (rendering could change what an approval appears to cover).
+
+**Views that explain themselves** (the owner's rule: console views carry almost no descriptive text).
+
+- **Text off the page:** the Asks heading says only how many asks are open, the open permission prompts among them as
+  in the tab (with one open, no panel says that no ask is open). The hint of what signs a yes and the footnotes of the
+  Stats cards are an icon with the sentence in its tooltip and for a screen reader. The activity card has one legend,
+  each group's bus words in its tooltip.
+- **A command wraps only at spaces** (the decision's box and a permission prompt's call, values and raw text): never
+  after a hyphen; only a word too long for a line breaks within. In a box, what wraps stands indented under the line's
+  start, so it does not look like a command of its own. In a text of several lines each real line's start has a dot in
+  the margin (CSS only, no part of the text or of a copy), so a line without one always continues the line above,
+  also where the text's own leading spaces look like the indent. The characters are the call's, unchanged
+  (`console/web/src/ui/wrap.tsx`).
+- A code block of an ask's context or recommendation is drawn like the decision's box.
 
 **Answering an ask from the console** (#285, the owner's go of 2026-11-29 on the design, ask n1:ai-agent-bus-dev:2341,
 built 0.111.0; [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 14). Way A's write:
@@ -9090,7 +9106,8 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
 - **Commands at the host are not wanted.** `choirbus join` and `choirbus-trust` run in the
   person's shell outside the sandbox; the owner wants none of them from 0.130.0. The settings'
   fingerprint (`CB_SETTINGS_FINGERPRINT`, RT-6.48) and the owner's fixed pin (`CB_OWNER_PIN`, the
-  line `cbpin1-…` of the console's "Your signing keys" page, "Your keys" until 0.129.x, RT-6.55) are already environment values.
+  line `cbpin1-…` on the console's page "Manage", under "Your Passkeys", "Your keys" until 0.129.x
+  and "Your signing keys" until 0.131.x, RT-6.55) are already environment values.
 
 **Decision:**
 

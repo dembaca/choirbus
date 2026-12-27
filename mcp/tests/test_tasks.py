@@ -963,7 +963,11 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1494 (0.133.0): SKILL.md and the instructions: `followed` by your human's follow, which may be unsigned (RT-6.64).
 # The prompts chain merged with dev-to-be (1ce999b80): both sides' texts above, recomputed.
 # The Permission Prompts chain (#1722, 38ee96de7) merged into the Wecken chain (#1591, 85be5cae6): both sides' texts, recomputed.
-_MODEL_TEXT_SHA256 = "a93686339d3d622a499f58c89efbb375ec7a01adb60a185ffa43519842e146b9"
+# #1695 (0.133.0): bus_info's docstring: "Your Passkeys" is a box on the console's page "Manage", no page of its own.
+# #1695 merged with dev 6f92710e1: both sides recomputed.
+# #1734 merged into the Wecken chain with fix/1612-own-copy-files (cb0f99a05): both sides' texts, recomputed.
+# The merged chain (0.133.0): bus_info's `trust` sentence shortened to fit the static bound, the same rules.
+_MODEL_TEXT_SHA256 = "5fbcf101f6fa1beb34a1144308baa8ab6a323f39fcd17e52dcf0992a1faa622f"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
