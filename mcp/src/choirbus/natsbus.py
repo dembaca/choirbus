@@ -5742,16 +5742,33 @@ class NatsBus:
             return
         callback = self.on_person_dm
         if callback is not None:
-            try:
-                res = callback(PersonEvent(DM_SINCE, anchor, ack.stream_seq, ack.time, message))
-                if inspect.isawaitable(res):
-                    await res
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                log.warning("nats bus: person's direct message callback failed: %s", type(exc).__name__)
-                return  # not handed: the cursor stays before it
+            await self._hand_person_dm(callback, PersonEvent(DM_SINCE, anchor, ack.stream_seq, ack.time, message))
         self._handed(DM_SINCE, ack.stream_seq, at)
+
+    async def _hand_person_dm(self, callback: PersonCallback, ev: PersonEvent) -> None:
+        """The message handed to the permission relay, tried again in place up to BACKLOG_STUCK_AFTER times in all; then
+        it is logged and the lane goes on: the prompt stays open. Once the relay took the prompt (`handover.told`)
+        a failure is no reason to try again: no verdict goes out twice (RT-6.13 step 7)."""
+        for left in reversed(range(BACKLOG_STUCK_AFTER)):
+            try:
+                with handover.trying():
+                    await self._one_person_dm(callback, ev)
+                return
+            except handover.Failed as exc:
+                if not left:
+                    log.warning("nats bus: a person's direct message is skipped, its callback failed %d times (%s)",
+                                BACKLOG_STUCK_AFTER, exc)
+                    return
+            await asyncio.sleep(BACKLOG_TICK_SEC)
+
+    async def _one_person_dm(self, callback: PersonCallback, ev: PersonEvent) -> None:
+        try:
+            res = callback(ev)
+            if inspect.isawaitable(res):
+                await res
+        except Exception as exc:
+            handover.failed(exc)
+            log.warning("nats bus: person's direct message callback failed after the hand-over: %s", type(exc).__name__)
 
     def _person_handler(self, channel: str) -> Callable[[Any], Awaitable[None]]:
         async def handle(msg: Any) -> None:
@@ -5922,12 +5939,14 @@ class NatsBus:
         self._handed(key, ack.stream_seq, at)
 
     def _on_verdict_deliver(self, ev: VerdictEvent) -> None:
-        """Handed on once; a callback that fails is logged, and the terminal answers."""
+        """Handed to the permission relay. A callback that fails is tried again as any event of the lane (RT-6.65 step 4),
+        and the relay takes a prompt once; without an answer the terminal has it."""
         if self.on_verdict is None:
             return
         try:
             self.on_verdict(ev)
-        except Exception as exc:  # noqa: BLE001 — one answer; the people's messages go on
+        except Exception as exc:
+            handover.failed(exc)
             log.warning("nats bus: permission verdict callback failed: %s", type(exc).__name__)
 
     async def _on_notice_msg(self, anchor: str, verdict: str, msg: Any, ack: Any) -> None:
