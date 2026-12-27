@@ -8,8 +8,8 @@ import json
 from types import MappingProxyType
 
 import pytest
-from test_planb_piece7 import PERSON_POST, _world
-from test_planb_piece8 import FILE_ID, Script
+from reply_world import PERSON_POST, _world
+from files_world import FILE_ID, Script
 
 from choirbus import a2a, natsfiles, server
 from choirbus.model import Post

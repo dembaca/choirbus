@@ -69,7 +69,7 @@ def test_another_owner_than_the_hosts_own_login_counts_nothing(host: Path, bob_h
 
 async def test_an_unsigned_yes_does_not_approve_when_the_attestation_names_another_owner(host: Path) -> None:
     """#1397's run: pinned for alice, bob attested with alice still in the trusted list."""
-    from test_planb_piece4 import _attest, _world
+    from trust_world import _attest, _world
 
     port, _inner, fake = _world()
     _keys(ALICE, OWN)
@@ -147,7 +147,7 @@ def test_an_attestation_that_runs_out_or_is_withheld_opens_nothing(host: Path) -
 
 
 async def test_a_false_trusted_list_beside_the_right_anchor_adds_nobody(host: Path) -> None:
-    from test_planb_piece4 import _attest, _world
+    from trust_world import _attest, _world
 
     port, _inner, fake = _world()
     _keys(ALICE, OWN)

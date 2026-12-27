@@ -18,7 +18,7 @@ from test_natsbus import FakeMsg, _reply
 from test_nats_port import FakeNats
 from test_ownerkeys import _entry, _pin_line, _rec, make_host
 from test_pinning import OWN
-from test_planb_piece4 import NAME_A, PEERBOT, VISITOR, _attest, _linked_bot, _world
+from trust_world import NAME_A, PEERBOT, VISITOR, _attest, _linked_bot, _world
 
 from choirbus import gate, lease, ownerkeys, owners, trust
 from choirbus.model import Post

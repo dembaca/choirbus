@@ -31,8 +31,8 @@ from prompt_host import (
 )
 from test_natsbus import Rig, _api, _consumer_specs, until, server_has_subs
 from test_permission_prompt_vectors import VECTORS, ids
-from test_planb_piece1 import _record
-from test_planb_piece6 import Recording
+from record_rig import _record
+from ask_world import Recording
 
 from choirbus import (
     approvals,
