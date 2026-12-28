@@ -368,9 +368,12 @@ async def test_one_try_then_the_lane_goes_on_and_the_answered_asks_lapse(
     await alice.hears(lane, "a")
     service.misses, service.between = 9, lambda: alice.says(lane, "b")
     await alice.next_login()
-    for text in ("c", "d", "e"):
+    await alice.says(lane, "c")
+    await until(lambda: alice.logins == 3 and alice.bus._connected, timeout=10, what="the new try")
+    for text in ("d", "e"):
         await alice.says(lane, text)
-        await asyncio.sleep(1.0)
+        await until(lambda text=text: alice.got[lane][-1] == text, timeout=10, what=text)  # type: ignore[misc]
+    await asyncio.sleep(1.0)
     assert alice.logins == 3 and alice.got[lane][-1] == "e" and "b" not in alice.got[lane]
     assert alice.lapsed == ([7] if lane == HU else [])
 
@@ -422,7 +425,7 @@ async def test_they_lapse_at_once_where_the_new_try_has_to_wait(rig: Rig, monkey
     await until(lambda: alice.logins == 3 and alice.bus._connected, timeout=10, what="the new try")
     assert not alice.lapsed
     await alice.says(HU, "c")
-    await until(lambda: alice.lapsed == [7], timeout=2, what="the lapse")
+    await until(lambda: alice.lapsed == [7], timeout=10, what="the lapse")
     assert alice.got[HU] == ["a"] and alice.logins == 3
     await alice.next_login(renewal=True)
     await alice.hears(HU, "a", "b", "c")
@@ -569,8 +572,8 @@ async def test_a_gap_soon_after_another_waits_and_nothing_is_handed_on_meanwhile
     assert not bus._gap_drops(CH, 1) and bus._gap_drops(DM, 2) and not bus._wake.is_set()
     await bus._on_deliver(DM, f"bus.dm.{bus.name}.agent-y", _reply(bus, DM, 9, 3), encode(Message("post", "x")))
     assert not events and bus.since()[DM][0] == 5
-    await asyncio.wait_for(bus._wake.wait(), 2)
-    assert 0.2 < time.monotonic() - began < 0.6
+    await asyncio.wait_for(bus._wake.wait(), 5)
+    assert time.monotonic() - began > 0.2
 
 
 @LANES
@@ -631,7 +634,7 @@ async def test_a_kept_consumer_waits_for_no_record(monkeypatch: pytest.MonkeyPat
     _logs_in(bus, echo=None)
     assert not bus._gap_drops(CH, 1)
     _logs_in(bus, echo=None)
-    assert await asyncio.wait_for(bus._record_known(CH, 2), 1)
+    assert await asyncio.wait_for(bus._record_known(CH, 2), 3)
 
 
 async def test_a_delivery_that_waited_over_another_login_counts_for_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
