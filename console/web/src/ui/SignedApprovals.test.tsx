@@ -17,6 +17,7 @@ vi.mock("../trust/passkey", async (orig) => ({
   ...(await orig<typeof import("../trust/passkey")>()),
   sign: vi.fn(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" })),
 }))
+import { ownFound } from "./ownInTest"
 import { sign } from "../trust/passkey"
 
 const NOW = 1_800_000_000
@@ -42,8 +43,8 @@ afterEach(() => { vi.unstubAllGlobals() })
 function Page({ now, mine, who = me, show }: {
   now: number; mine: readonly MyAgent[] | null | undefined; who?: Operator; show?: (a: Approvals) => ReactNode
 }) {
-  const a = useApprovals({ api: mockApi(), me: who, data, mine, now: now * 1000 })
-  const f = useForeign({ api: mockApi(), me: who, data, mine, view: a.view, now: now * 1000 })
+  const a = useApprovals({ own: ownFound, api: mockApi(), me: who, data, mine, now: now * 1000 })
+  const f = useForeign({ own: ownFound, api: mockApi(), me: who, data, mine, view: a.view, now: now * 1000 })
   const s = useSettingsSigning(a, f)
   return <>{show ? show(a) : <SignedApprovals a={a} f={f} s={s} api={mockApi()} me={who} data={data} />}</>
 }
@@ -66,7 +67,7 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     expect(html).not.toContain(">Sign<")
   })
 
-  it("shows what this browser signed, its end and Renew; after the end All holds again", () => {
+  it("shows what this browser signed, its end and Renew; after the end no level is pressed, and Renew takes it", () => {
     storage()
     saveApprovals("ann", saved({ until: NOW + 20 * 86400, exp: NOW + 20 * 86400 }))
     const html = box()
@@ -75,8 +76,14 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     expect(html).toContain("until ")
     expect(html).toContain('aria-label="Renew"')
     const late = box(NOW + 20 * 86400)
-    expect(late).toMatch(/aria-pressed="true">All</)
-    expect(late).not.toContain("Renew")
+    expect(late).not.toContain('aria-pressed="true"')
+    expect(late).toMatch(/term-soon">.*ended /)
+    expect(late).toContain('aria-label="Renew"')
+    expect(late.match(/data-signed="true"/g)).toHaveLength(3) // "All" holds again
+    // "All" ends in nothing else: it stays pressed
+    saveApprovals("ann", saved({ iat: NOW + 1, default: "all" }))
+    expect(box(NOW + 100)).toMatch(/aria-pressed="true">All</)
+    expect(box(NOW + 100)).not.toContain("ended ")
   })
 
   it("marks its end and Renew amber in the last 7 days, and nothing where All holds (#1493)", () => {
@@ -146,7 +153,7 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     expect(show(me)).toContain("<select")
   })
 
-  it("shows All and no Renew once an agent states a newer number than this browser signed", () => {
+  it("locks the setting, with Start over, once an agent states a newer number than this browser signed", () => {
     storage()
     saveApprovals("ann", saved({ homes: [{ home: "shop", level: "none" }], failed: ["shop"] }))
     const same = [agent("shop", { level: "most", until: NOW + 100, iat: NOW })]
@@ -156,7 +163,10 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     expect(newerElsewhere(saved(), [agent("shop"), { ...agent("acme"), approvals: { level: "all" } }])).toBe(false)
     expect(box(NOW, same)).toContain('aria-label="Renew"')
     const html = box(NOW, later)
-    expect(html).toMatch(/aria-pressed="true">All</)
+    expect(html).toMatch(/<fieldset class="approvals-levels" aria-label="Require Signed Approvals" disabled="">/)
+    expect(html).not.toMatch(/aria-pressed="true">(All|Host only|Off)/)
+    expect(html).toContain("Changed elsewhere")
+    expect(html).toContain('aria-label="Start over: Require Signed Approvals"')
     expect(html).not.toContain("Renew")
     expect(html).not.toContain("Send again")
     expect(html).not.toContain("until ")
@@ -240,7 +250,7 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     // another browser with a fast clock signed: the withdrawal must still be the newest
     const got = await run(api(), { level: "all", stated: statedNumber([at(NOW + 90)], NOW) })
     expect(got.saved?.iat).toBe(NOW + 91)
-    expect(newerElsewhere(got.saved, [at(NOW + 90)])).toBe(false)
+    expect(newerElsewhere(got.saved ?? { iat: 0 }, [at(NOW + 90)])).toBe(false)
   })
 
   it("numbers a record after the one signed last, even with a clock that went back", async () => {

@@ -1,7 +1,8 @@
 // Test helper: React's hooks without a page, for the tests of a hook's states (#1494). `render` runs a hook once
 // more, as React would after a state change, then the effects whose dependencies changed. Nothing in the app
 // imports it; a test file mocks "react" with `hooksOver`.
-const slots: unknown[] = []
+// one array a page: what a closed page still sets reaches no later one
+let slots: unknown[] = []
 const effects: (() => void)[] = []
 let at = 0
 
@@ -18,7 +19,8 @@ export const hooksOver = (react: object): object => ({
   ...react,
   useState: (first: unknown) => {
     const i = slot(() => typeof first === "function" ? (first as () => unknown)() : first)
-    return [slots[i], (next: unknown) => { slots[i] = typeof next === "function" ? (next as (was: unknown) => unknown)(slots[i]) : next }]
+    const own = slots
+    return [own[i], (next: unknown) => { own[i] = typeof next === "function" ? (next as (was: unknown) => unknown)(own[i]) : next }]
   },
   useRef: (first: unknown) => slots[slot(() => ({ current: first }))],
   useCallback: (f: unknown) => f,
@@ -30,7 +32,7 @@ export const hooksOver = (react: object): object => ({
 })
 
 /** A page opened anew. */
-export const forget = (): void => { slots.length = 0; effects.length = 0 }
+export const forget = (): void => { slots = []; effects.length = 0 }
 
 export function render<T>(hook: () => T): T {
   at = 0

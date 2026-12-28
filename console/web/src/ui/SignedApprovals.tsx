@@ -14,6 +14,7 @@ import type { Foreign } from "./useForeign"
 import { earliestEnd } from "./foreignState"
 import type { SettingsSigning } from "./useSettingsSigning"
 import { NotSigned } from "./NotSigned"
+import { SettingState } from "./SettingState"
 import { SignAllDialog } from "./SignAllDialog"
 import type { SignAll } from "./useSignAll"
 
@@ -67,7 +68,7 @@ function Due({ all }: { all: SignAll | undefined }) {
  * waits for a signature. */
 function Quiet({ a, f, s, all }: { a: Approvals; f: Foreign; s: SettingsSigning; all: SignAll | undefined }) {
   const ends = earliestEnd(a.held, f.saved, a.now)
-  const soon = endsSoon(ends, a.now)
+  const soon = endsSoon(ends, a.now) || a.ended !== null || f.ended !== null
   const due = (all?.due ?? 0) > 0
   return (
     <>
@@ -99,27 +100,35 @@ function Setting({ a }: { a: Approvals }) {
     <div className="approvals-body">
       <div className="approvals-row">
         <span className="home-row__label">{DEFAULT_LABEL}</span>
-        <fieldset className="approvals-levels" aria-label={DEFAULT_LABEL} disabled={a.busy}>
+        <fieldset className="approvals-levels" aria-label={DEFAULT_LABEL} disabled={a.busy || a.locked}>
           {APPROVAL_LEVELS.map((l) => (
-            <button key={l} type="button" aria-pressed={a.draft.def === l} onClick={() => { a.pick(l) }}>{LEVEL_NAMES[l]}</button>
+            <button key={l} type="button" aria-pressed={a.pressed === l} onClick={() => { a.pick(l) }}>{LEVEL_NAMES[l]}</button>
           ))}
         </fieldset>
         {a.pending && a.draft.def !== a.base.def && <span className="approvals-moves">{LEVEL_NAMES[a.base.def]} → {LEVEL_NAMES[a.draft.def]}</span>}
+        <SettingState s={a} label={DEFAULT_LABEL} />
       </div>
-      <div className="approvals-row">
-        <span className="home-row__label">Approval classes</span>
-        <ul className="approvals-classes" aria-live="polite">
-          {CLASSES.map((c) => {
-            const signed = c.signed.includes(a.draft.def)
-            return (
-              <li key={c.name} aria-label={`${c.name}: ${signed ? "signature needed" : "no signature"}`} data-signed={signed}>
-                <span className="approvals-mark" aria-hidden="true"><SignIcon signed={signed} /></span>
-                <span><span className="approvals-class">{c.name}:</span> <span className="approvals-example">e.g. {c.example}</span></span>
-              </li>
-            )
-          })}
-        </ul>
-      </div>
+      {!a.locked && <Classes level={a.draft.def} />}
+    </div>
+  )
+}
+
+/** Which approvals need a signature at `level`; after a setting's end that is "All". */
+function Classes({ level }: { level: ApprovalLevel }) {
+  return (
+    <div className="approvals-row">
+      <span className="home-row__label">Approval classes</span>
+      <ul className="approvals-classes" aria-live="polite">
+        {CLASSES.map((c) => {
+          const signed = c.signed.includes(level)
+          return (
+            <li key={c.name} aria-label={`${c.name}: ${signed ? "signature needed" : "no signature"}`} data-signed={signed}>
+              <span className="approvals-mark" aria-hidden="true"><SignIcon signed={signed} /></span>
+              <span><span className="approvals-class">{c.name}:</span> <span className="approvals-example">e.g. {c.example}</span></span>
+            </li>
+          )
+        })}
+      </ul>
     </div>
   )
 }

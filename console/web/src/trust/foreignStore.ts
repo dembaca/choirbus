@@ -1,8 +1,8 @@
 import { FOREIGN_LEVELS, normalAnchor, type ForeignLevel } from "./signedobj"
 
-/** What this browser signed last as `foreign-requests` (ADR-045 point 2, #1495), kept per anchor. The next
- * record is built from this and from what the person picks, so nobody approved earlier is dropped unsaid. The
- * page cannot read the record on the trust carrier: a browser that signed nothing knows nothing. */
+/** The newest `foreign-requests` this browser knows (ADR-045 point 2, #1495), kept per anchor: signed here, or from
+ * 0.134.0 read back from the bus and verified (ui/ownRead.ts, RT-6.52 step 1f). The next record is built from this
+ * and from what the person picks, so nobody approved earlier is dropped unsaid. */
 export interface SavedForeign {
   default: ForeignLevel
   /** The record's entries as signed; `people` in the dot form of an anchor. */

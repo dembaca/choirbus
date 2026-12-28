@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
 import { TrustRefused, type AgentCard, type Ask, type ForeignInfo, type HomesAnswer, type KeysView, type Operator } from "../api/types"
 import { foreignRequestsEnvelope } from "../trust/build"
-import { requester } from "../trust/foreign"
+import { heldRecord, requester } from "../trust/foreign"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { b64u, parse, unb64u, loads, type Bytes } from "../trust/signedobj"
 import { softPasskey } from "../trust/softPasskey"
@@ -14,6 +14,7 @@ import { UNSIGNED } from "../trust/unsigned"
 import { Asks } from "./Asks"
 import { deliverRecord, foreignTitle, prepare, preview, revealed, signRecord, WHY, type ForeignData, type Plan } from "./ForeignAsk"
 import { MarkedPeople } from "./ForeignRequests"
+import { readOwn } from "./ownRead"
 
 const ORIGIN = "https://console.example"
 const NOW = 1_800_000_000
@@ -105,9 +106,24 @@ describe("RT-6.63 what Yes, and here would sign", () => {
       .replace(env.object, b64u(new TextEncoder().encode(new TextDecoder().decode(unb64u(env.object))
         .replace("erin.x", "evil.x")) as Bytes))) as Bytes)
     expect(await why(info({ record: forged }))).toBe(WHY.record)
+    // signed by a key the list names as removed: no longer the person's word, also beside another key of theirs
+    const gone = { ...keys, removed: [{ credential_id: keys.keys[0].credential_id, at: NOW + 1 }] }
+    expect(await why(info(), { homes, keys: gone })).toBe(WHY.record)
+    expect(await heldRecord(info(), "alex", keys, NOW)).not.toBeNull()
+    expect(await heldRecord(info(), "alex", gone, NOW)).toBeNull()
     expect(await why(info({ known: NOW + 1 }))).toBe(WHY.newer)
     saveForeign("alex", saved({ iat: NOW + 5 }))
     expect(await why(info())).toBe(WHY.newer)
+  })
+  it("signs nothing over a card whose record is older than the one read back (RT-6.52 step 1f)", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW * 1000)
+    const newer = b64u(await foreignRequestsEnvelope({
+      signer: "alex", signerKey: keys.keys[0].credential_id, rp: "console.example", now: NOW + 5, until: NOW + 30 * 86400, default: "nobody", homes: [] }))
+    const api = { ...mockApi(), keysList: async () => keys, trustOwn: async () => ({ state: "complete" as const, records: [{ home: "web-shop", envelope: newer }] }) }
+    expect(typeof await prepare(info(), alex(), data(), NOW)).toBe("object")
+    await readOwn(api, "alex")
+    expect(await prepare(info(), alex(), data(), NOW)).toBe(WHY.newer)
+    vi.mocked(Date.now).mockRestore()
   })
   describe("on a setting that went out without a signature (RT-6.64)", () => {
     const people = [{ home: "data-lab", level: "approved", people: ["erin.x"] }, { home: "other", level: "nobody", people: [] }]

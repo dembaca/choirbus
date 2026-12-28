@@ -9,6 +9,7 @@ import { saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { GestureDialog } from "./GestureDialog"
 import { useApprovals, type Approvals } from "./useApprovals"
 import { useForeign, type Foreign } from "./useForeign"
+import { ownFound } from "./ownInTest"
 import { useSettingsSigning, type Flow } from "./useSettingsSigning"
 
 const NOW = 1_800_000_000
@@ -41,14 +42,15 @@ const agent = (iat: number): MyAgent => ({ name: "a", home: "shop", last_login: 
  * empty unless said. */
 function dialog(
   at: number, pick?: (a: Approvals, f: Foreign) => void, wanted: Flow["wanted"] = "picked",
-  { mine }: { mine: readonly MyAgent[] | null | undefined } = { mine: [] },
+  { mine, over = false }: { mine: readonly MyAgent[] | null | undefined; over?: boolean } = { mine: [] },
 ): string {
   let picked = false
+  let started = !over
   function Page() {
-    const a = useApprovals({ api: mockApi(), me, data, mine, now: NOW * 1000 })
-    const f = useForeign({ api: mockApi(), me, data, mine, view: null, now: NOW * 1000 })
+    const a = useApprovals({ own: ownFound, api: mockApi(), me, data, mine, now: NOW * 1000 })
+    const f = useForeign({ own: ownFound, api: mockApi(), me, data, mine, view: null, now: NOW * 1000 })
     const s = useSettingsSigning(a, f)
-    if (!picked && pick) { picked = true; pick(a, f) }
+    if (!started) { started = true; a.startOver() } else if (!picked && pick) { picked = true; pick(a, f) }
     return <GestureDialog a={a} f={f} s={{ ...s, flow: { steps: ["approvals", "foreign"], at, wanted, seen: 0 } }} data={data} />
   }
   return renderToStaticMarkup(<Page />)
@@ -85,14 +87,15 @@ describe("the dialog before a signature names what is signed (RT-6.52 step 1b, R
 
   it("shows no old approvals where no record is kept here and an agent states one", () => {
     const pick = (a: Approvals): void => { a.pickHome("shop", "host") }
-    expect(said(dialog(0, pick, "picked", { mine: [agent(NOW)] })))
+    expect(said(dialog(0, pick, "picked", { mine: [agent(NOW)], over: true })))
       .toEqual(["Signed approvals", "shop: — → Host only", "Other homes: — → All"])
   })
 
   it("shows no old approvals while the agents' list is not read", () => {
+    saveApprovals("ann", approvals())
     const pick = (a: Approvals): void => { a.pickHome("shop", "host") }
     expect(said(dialog(0, pick, "picked", { mine: undefined })))
-      .toEqual(["Signed approvals", "shop: — → Host only", "Other homes: — → All"])
+      .toEqual(["Signed approvals", "shop: — → Host only", "Other homes: — → All but routine"])
   })
 
   it("keeps the approved persons, at the gesture that signs them", () => {

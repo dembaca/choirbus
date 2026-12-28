@@ -5547,6 +5547,10 @@ the host tells them apart.
    **What gets signed never comes from the agents:** a steered one can state anything about itself. It comes from what this browser
    signed last, or "All" for every home where it signed nothing or an agent states a newer number. A row whose level would change
    shows both, old and new, before the gesture. "Renew" is there only in a browser that knows the last signed setting.
+   *From 0.134.0 (#1595; awaits the owner's acceptance):* a browser also knows a newer setting signed in another one: it reads the
+   person's records back over their own login and checks the signature itself (RT-6.52 steps 1f, 10a and 10d). That needs one new
+   read right on the person's own trust subjects and no right to write. Where a newer one exists that it cannot show, the setting is
+   locked until "Start over".
    Every agent on the bus can read a presence, so where an unsigned approval is enough and until when (not the other homes
    listed): a hint which chat account is worth taking, at "Off" a strong one, but no approval.
 
@@ -8566,7 +8570,8 @@ who are no operators see more in the console (#927).
   is a post in the home).
 - **A captured console server** holds members' readers beside the operators'. Each reads less
   than an operator's, and nothing a member's reader reads is outside an operator's reading, so
-  capture gains nothing new to read. A captured server could name the kind `person-read` or the
+  capture gains nothing new to read, but from 0.134.0 the signed settings of each person logged in
+  (RT-6.52 step 10d, RISK-12): their own reader alone gets them. A captured server could name the kind `person-read` or the
   send-only kind for a member; both are her own rights already. **Since 0.131.0 (point 4 as
   amended) a captured server can answer as a logged-in member**, unsigned, in the homes where
   her credential may answer, for as long as it can renew her credential, as it can as an
@@ -10438,7 +10443,8 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      has signed again after that time, and until then "as today" holds. "Renew" on the Manage page is
      enough for that. So a carrier that holds the newest record back can make no older, looser one count
      on a new host.
-   - No new subject, stream or right, and no new record beside this kind ([the rights matrix, section
+   - No new subject, stream or right for the record (from 0.134.0 one read right, for the person's own
+     login, below), and no new record beside this kind ([the rights matrix, section
      8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights)).
    - **A yes to one person lives in the record:** "Yes, and here" signs a new record with the person
      added to that home's `people`. **Revoked** by a new record without them: the Manage page lists the
@@ -10451,13 +10457,14 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      console server hand to that person's own agents' rows from 0.132.0; RT-6.52 step 13); where the
      browser or any agent knows a higher `iat` than the card's record, the page signs nothing and offers
      only "Once" and "No". The Manage page in a
-     second browser cannot read that record: it says that someone signed elsewhere, shows no level and
+     second browser could not read that record up to 0.133.0 (from 0.134.0 it does, next point). Where it
+     does not have the newest one it says "Changed elsewhere", shows no level and
      signs nothing, until the person explicitly chooses "Start over". They then pick anew, the page says
      before the gesture that the other browser's approvals are dropped, and the new record's `iat` is above
      the highest one an agent states (as for signed approvals).
-   - **Reading the own records back** (#1595, from 0.134.0; the login service's consumer, the browser's
-     check and the console server's route (RT-6.52 step 10d) are built, the Manage page follows, and until
-     then the line above holds). Each console login that reads gets its own person's records from the trust carrier
+   - **Reading the own records back** (#1595, from 0.134.0; built: the login service's consumer, the
+     console server's route and the browser's check, RT-6.52 steps 10a, 10d and 1f; this addition awaits
+     the owner's acceptance). Each console login that reads gets its own person's records from the trust carrier
      ([RT-6.52 step 10a](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)), and
      the browser judges them itself, by the hosts' rules and against the person's own key list, so the
      console's server can hold a record back but make none up (`trust/ownSettings.ts`,

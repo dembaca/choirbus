@@ -21,6 +21,7 @@ import { RATE_WAIT_MS } from "./rateWait"
 import { footOf } from "./signRun"
 import { dueItems, type SignAllIn } from "./signAllRows"
 import { useForeign } from "./useForeign"
+import { ownFound } from "./ownInTest"
 import { useSignAll } from "./useSignAll"
 
 const NOW = Math.floor(Date.now() / 1000)
@@ -193,7 +194,7 @@ function open(who: Operator, { blocked = false, after = me, real = false }: { bl
   const follows = loadFollows("ann") // the page's own state: it does not hear of another tab
   const now = () => renderHook(() => {
     const i = input({ api, follows, onMe: (read) => { at.patch = { ...at.patch, me: read } }, ...at.patch })
-    const own = useForeign({ ...i, mine: null })
+    const own = useForeign({ ...i, mine: null, own: ownFound })
     return useSignAll(real ? { ...i, foreign: own } : i)
   })
   now().open()

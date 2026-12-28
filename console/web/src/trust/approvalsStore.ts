@@ -1,8 +1,8 @@
 import { APPROVAL_HOMES_MAX, APPROVAL_LEVELS, type ApprovalLevel } from "./signedobj"
 
-/** What this browser signed last as `chat-approvals` (ADR-025's amendment of 2026-12-23, point 11, #1379),
- * kept per anchor. The next record is built from this and from what the person picks, never from what
- * agents state; a browser that signed nothing knows nothing and shows "All". */
+/** The newest `chat-approvals` this browser knows (ADR-025's amendment of 2026-12-23, point 11, #1379), kept per
+ * anchor: signed here, or from 0.134.0 read back from the bus and verified (ui/ownRead.ts, RT-6.52 step 1f). The next
+ * record is built from this and from what the person picks, never from what agents state. */
 export interface SavedApprovals {
   default: ApprovalLevel
   homes: { home: string; level: ApprovalLevel }[]

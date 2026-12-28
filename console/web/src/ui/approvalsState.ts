@@ -9,12 +9,14 @@ export function holding(saved: SavedApprovals | null, now: number): SavedApprova
   return saved !== null && now < saved.until ? saved : null
 }
 
-/** Whether an agent states a higher number than this browser signed last: a newer record was signed elsewhere,
- * so this browser knows nothing about what holds (point 11). Only ever stricter: the agents' word puts "All"
- * on the page and takes "Renew" away, never anything into what is signed. */
-export function newerElsewhere(saved: SavedApprovals | null, mine: readonly MyAgent[] | null | undefined): boolean {
-  return saved !== null && (mine ?? []).some((a) => (a.approvals?.iat ?? 0) > saved.iat)
-}
+/** The highest number any agent states, 0 for none. One above the record kept here: a newer one was signed
+ * elsewhere (point 11). The agents' word only ever locks the setting, it never puts anything into what is signed. */
+export const highestApprovals = (mine: readonly MyAgent[] | null | undefined): number =>
+  Math.max(0, ...(mine ?? []).map((a) => a.approvals?.iat ?? 0))
+
+/** Whether `iat` is lower than a number an agent states. */
+export const newerElsewhere = (saved: { iat: number }, mine: readonly MyAgent[] | null | undefined): boolean =>
+  highestApprovals(mine) > saved.iat
 
 /** What a home's row is drawn from. */
 export interface RowFacts {
@@ -85,7 +87,7 @@ export interface Setting { def: ApprovalLevel; homes: Record<string, ApprovalLev
 
 export const levelIn = (s: Setting, home: string): ApprovalLevel => s.homes[home] ?? s.def
 
-function settingOf(held: SavedApprovals | null): Setting {
+export function settingOf(held: Pick<SavedApprovals, "default" | "homes"> | null): Setting {
   return { def: held?.default ?? "all", homes: Object.fromEntries((held?.homes ?? []).map((h) => [h.home, h.level])) }
 }
 
@@ -101,14 +103,20 @@ const changedHomes = (a: Setting, b: Setting): string[] =>
 
 /** Whether a home, or the default, newly gets "Off". The homes of both settings count: one that loses its own
  * level to "Default" turns off where the default is "Off". */
-function turnsOff(from: Setting, to: Setting): boolean {
+export function turnsOff(from: Setting, to: Setting): boolean {
   const newly = (a: ApprovalLevel, b: ApprovalLevel): boolean => b === "none" && a !== "none"
   return newly(from.def, to.def)
     || Object.keys({ ...from.homes, ...to.homes }).some((h) => newly(levelIn(from, h), levelIn(to, h)))
 }
 
+/** The record kept here once its end has passed, where it said anything that ended ("All" holds without one). */
+export function endedOf(saved: SavedApprovals | null, now: number): SavedApprovals | null {
+  if (saved === null || now < saved.until) return null
+  return [saved.default, ...saved.homes.map((h) => h.level)].some((l) => l !== "all") ? saved : null
+}
+
 /** What the page shows: what holds, the setting picked, whether it waits for a signature and whether signing
- * it asks first. `newer`: a record signed elsewhere, so nothing this browser signed counts as known. Where
+ * it asks first. `newer`: a record signed elsewhere or not known yet, so nothing this browser signed counts as known. Where
  * nothing holds here, picking what is shown is a change too: it withdraws what another browser signed. */
 export function boxState(saved: SavedApprovals | null, picks: Picks, now: number, newer: boolean) {
   const held = newer ? null : holding(saved, now)
@@ -132,7 +140,8 @@ export function pairHome(s: ReturnType<typeof boxState>, open: readonly (string 
  * word never drives the next number further than that. */
 export const NUMBER_AHEAD_SEC = 300
 
-/** The highest number (`iat`) the agents state that is not further ahead than that, 0 for none. */
-export function statedNumber(mine: readonly MyAgent[] | null | undefined, now: number): number {
-  return Math.max(0, ...(mine ?? []).map((a) => a.approvals?.iat ?? 0).filter((iat) => iat <= now + NUMBER_AHEAD_SEC))
+/** The highest number (`iat`) the agents state, or that was read back (`above`), that is not further ahead than
+ * that, 0 for none. */
+export function statedNumber(mine: readonly MyAgent[] | null | undefined, now: number, above = 0): number {
+  return Math.max(0, ...[above, ...(mine ?? []).map((a) => a.approvals?.iat ?? 0)].filter((iat) => iat <= now + NUMBER_AHEAD_SEC))
 }

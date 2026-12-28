@@ -38,7 +38,8 @@ const approvalsWanted = (a: Approvals, wanted: Flow["wanted"]): "renew" | "off" 
  * gesture and shows who will be approved; a gesture that fails leaves the ones before it signed. */
 export function useSettingsSigning(a: Approvals, f: Foreign, quiet?: (wanted: Flow["wanted"]) => boolean) {
   const [flow, setFlow] = useState<Flow | null>(null)
-  const [asksOff, setAsksOff] = useState(false)
+  // what goes on after "Turn signing off?"
+  const [asksOff, setAsksOff] = useState<Flow["wanted"] | null>(null)
   const open = (wanted: Flow["wanted"], steps: Step[]): void => {
     // the foreign record alone, with nobody to show and nothing to lose: the click is the gesture (#1594)
     if (signsAtClick(steps, wanted, quiet)) { void f.sign(wanted); return }
@@ -46,6 +47,11 @@ export function useSettingsSigning(a: Approvals, f: Foreign, quiet?: (wanted: Fl
     setFlow({ steps, at: 0, wanted, seen: loadForeign(f.anchor)?.iat ?? 0 })
   }
   const picked = (): void => { open("picked", pickedSteps(a, f)) }
+  /** Signed approvals alone go without a question while they still run: nothing changes then. */
+  const renewed = (): void => {
+    if (!f.renewable && a.ended === null) { a.renew(); return }
+    open("renew", stepsOf(a.renewable, f.renewable))
+  }
   const next = (was: Flow): void => { setFlow(was.at + 1 < was.steps.length ? { ...was, at: was.at + 1 } : null) }
   /** The click that starts one gesture: nothing is awaited before it. */
   const gesture = (): void => {
@@ -58,7 +64,7 @@ export function useSettingsSigning(a: Approvals, f: Foreign, quiet?: (wanted: Fl
   }
   const pending = a.pending || f.pending
   return {
-    pending, flow, asksOff, gesture,
+    pending, flow, asksOff: asksOff !== null, gesture,
     busy: a.busy || f.busy,
     unsigned: f.unsigned && f.pending,
     renewable: !pending && (a.renewable || f.renewable),
@@ -66,16 +72,13 @@ export function useSettingsSigning(a: Approvals, f: Foreign, quiet?: (wanted: Fl
     sign: (): void => {
       if (!f.pending) { a.sign(); return }
       const asks = a.asks && pickedSteps(a, f).includes("approvals")
-      if (asks) setAsksOff(true)
+      if (asks) setAsksOff("picked")
       else picked()
     },
-    renew: (): void => {
-      if (!f.renewable) { a.renew(); return }
-      open("renew", stepsOf(a.renewable, true))
-    },
+    renew: (): void => { if (a.renewable && a.renewsOff) setAsksOff("renew"); else renewed() },
     discard: (): void => { a.discard(); f.discard() },
-    cancel: (): void => { setFlow(null); setAsksOff(false) },
-    confirmOff: (): void => { setAsksOff(false); picked() },
+    cancel: (): void => { setFlow(null); setAsksOff(null) },
+    confirmOff: (): void => { setAsksOff(null); if (asksOff === "renew") renewed(); else picked() },
   }
 }
 

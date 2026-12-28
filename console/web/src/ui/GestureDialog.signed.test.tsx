@@ -17,6 +17,7 @@ import { GestureDialog } from "./GestureDialog"
 import { forget, pageGlobals, render } from "./hookTestHelper"
 import { useApprovals } from "./useApprovals"
 import { useForeign } from "./useForeign"
+import { ownFound } from "./ownInTest"
 import { useSettingsSigning, type Step } from "./useSettingsSigning"
 
 const NOW = Math.floor(Date.now() / 1000)
@@ -38,8 +39,8 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
 
 const page = () => render(() => {
-  const a = useApprovals({ api, me, data, mine: [] })
-  const f = useForeign({ api, me, data, mine: [], view: VIEW })
+  const a = useApprovals({ own: ownFound, api, me, data, mine: [] })
+  const f = useForeign({ own: ownFound, api, me, data, mine: [], view: VIEW })
   return { a, f, s: useSettingsSigning(a, f) }
 })
 

@@ -11,8 +11,8 @@ export interface FollowChoice {
   hosts: string
 }
 
-/** What this browser last sent for a home, kept per anchor: the page cannot read a host, so the row says
- * what was set here and until when, never what a host holds. `owner` is the anchor the record named. */
+/** The newest follow this browser knows for a home, kept per anchor: sent here, or from 0.134.0 read back from the
+ * bus and verified (ui/ownRead.ts, RT-6.52 step 1f). The page reads no host, so the row never says what one holds. `owner` is the anchor the record named. */
 export interface SavedFollow extends FollowChoice {
   until: number; owner: string
   /** The owner anchor for which the person said "Leave it" to the notice that the follow ended. */

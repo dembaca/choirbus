@@ -8,6 +8,7 @@ import { foreignRequestsEnvelope } from "../trust/build"
 import {
   heldRecord, namesByAnchor, requester, unsignedRecord, type HeldRecord, type Requester,
 } from "../trust/foreign"
+import { readOwn } from "./ownRead"
 import { approveHere, RENEW_SEC, yesHereOffered, type Approved } from "../trust/foreignRequests"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { LIFE, normalAnchor, type ForeignLevel, type ForeignRequests } from "../trust/signedobj"
@@ -25,17 +26,20 @@ import type { Outcome } from "./Asks"
 export interface ForeignData { homes: HomesAnswer | null; keys: KeysView | null }
 
 /** Reads the homes and the person's keys while such an ask is on the page, anew when the asks or their
- * records change. Null until read. */
-export function useForeignData(api: ConsoleApi, asks: readonly Ask[]): ForeignData | null {
+ * records change. Null until read. The person's own record is read back too: where it is newer than the card's, this
+ * browser then knows its number (`signedHere`). */
+export function useForeignData(api: ConsoleApi, asks: readonly Ask[], me: Operator | null): ForeignData | null {
+  const anchor = me?.anchor ?? ""
   const [data, setData] = useState<ForeignData | null>(null)
   const wanted = asks.flatMap((a) => a.foreign ? [`${a.id} ${a.foreign.iat}`] : []).sort().join(",")
   useEffect(() => {
     if (wanted === "") return
     let gone = false
+    if (anchor !== "") void readOwn(api, anchor)
     void Promise.all([api.homes().catch(() => null), api.keysList().catch(() => null)])
       .then(([homes, keys]) => { if (!gone) setData({ homes, keys }) })
     return () => { gone = true }
-  }, [api, wanted])
+  }, [api, wanted, anchor])
   return data
 }
 
