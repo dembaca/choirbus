@@ -1,0 +1,578 @@
+"""A scripted agent: a real `choirbus` MCP server driven over MCP stdio without a model (#1810).
+
+The building block "process 1 -> end -> process 2" of the automated lab run. `ScriptedAgent`
+holds what makes a session the *same* session across processes, as `claude --resume` gives it:
+its identity (the NATS name follows from the nkey and the owner) and its state directory
+(`XDG_STATE_HOME`: the read marks, `@first.<channel>`, the people file, the asks). Each
+`start` runs a new MCP server process on that identity and directory; `end` closes its stdin
+(the protocol's way out, so the server says `bye`), `kill` SIGKILLs its process group (no
+`bye`, no exit handler); a `start` after either is the resumed session.
+
+The agent does not know how NATS and the login are provided: it gets a `spawn` callable that
+makes the (unstarted) `BusProcess` for a state directory. `LocalLab` is one provider: a
+nats-server on 127.0.0.1 started through `natsproc.popen`, the login service's part as a
+stand-in on the admin connection (`LabLogin`: consumers from the hello's `since`, the people
+consumer from `@hu.<channel>`, the channel record with the backlog's `cut`, the attestation at
+each login), the Mattermost stub, and the bridge's part (`BridgeStandIn`: its records, the
+people's posts and reactions on `<bus>.hu`, a person's DM on `<bus>.hu.dm`, and the history
+read with its Mattermost copies of the home's NATS posts under each agent's bridge bot). A
+`dev/compose` provider would hand the agent a `spawn` for its own login and NATS instead.
+
+What the stand-ins are copied from, and what they leave out, is in testrig/README.md
+(*Scripted agents*). Nothing under `mcp/src` imports this module.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import os
+import shutil
+import tempfile
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from .bus import BusProcess, McpError
+from .natsrig import (
+    HOME,
+    HOUR_NS,
+    OWNER,
+    SINCE_DM,
+    SINCE_PRESENCE,
+    Admin,
+    Identity,
+    NatsServer,
+    consumer_specs,
+    get_me_named,
+    identity,
+    nats_session,
+)
+from .proxy import ByteProxy, ReconcileFailure
+
+#: the key of a people consumer's start in the hello's `since` (natsbus.HU_SINCE)
+SINCE_HU = "@hu."
+#: the bridge's bot prefix (`presence.bridge.<home>.v1` `bot_prefix`, RT-6.36 step 4)
+BOT_PREFIX = "agent-"
+#: the props prefix of a copy's `nats_id` (CB_PROPS_PREFIX's default, a2a.DEFAULT_PREFIX)
+PROPS_PREFIX = "x_"
+#: the plan B pieces the stand-in bridge's signal names: 5 the history read, 6 asks, 7 replies
+#: to people's posts, 15 a person's DM (nats_port ASK_PIECE, REPLY_PIECE; persondm)
+BRIDGE_PIECES = (5, 6, 7, 15)
+#: how long the stand-in login service's attestation holds: the login service's `Lifetime`
+#: (callout/service.go, 15 min); a row may shorten it (`LocalLab(attest_sec=...)`)
+ATTEST_SEC = 900
+#: how often the stand-in bridge writes its records again (a bot record counts 180 s)
+RECORDS_SEC = 60.0
+#: the channel of the message that takes BUS's sequence 1 (`LocalLab._up`): no session has it
+SEED_CHANNEL = "lab-seed"
+#: JetStream's error codes for a consumer that is not there, or there with another config
+NO_CONSUMER, CONSUMER_EXISTS = 10014, 10148
+
+
+# --- the scripted agent -------------------------------------------------------------------
+
+
+@dataclass
+class Arrival:
+    """One event a `wait_for_events` handed over, and the process (1, 2, ...) that got it."""
+
+    process: int
+    item: dict[str, Any]
+
+    @property
+    def post(self) -> dict[str, Any]:
+        post = self.item.get("post")
+        return post if isinstance(post, dict) else {}
+
+    @property
+    def post_id(self) -> str:
+        return str(self.post.get("id") or "")
+
+    @property
+    def text(self) -> str:
+        return str(self.post.get("message") or "")
+
+    def flag(self, name: str) -> bool:
+        return self.item.get(name) is True
+
+
+class ScriptedAgent:
+    """One session, its processes one after the other. Every pid it started is kept
+    (`pids`), so a test can show that none outlives its run."""
+
+    def __init__(self, label: str, spawn: Callable[[str], BusProcess], state_dir: str) -> None:
+        self.label = label
+        self.state_dir = state_dir
+        self._spawn = spawn
+        self.proc: BusProcess | None = None
+        #: how many processes this session has had; the current one's number while it runs
+        self.processes = 0
+        self.pids: list[int] = []
+        self.arrivals: list[Arrival] = []
+        self.name = ""
+
+    async def start(self) -> None:
+        """A new process of this session: the same identity and state directory. Returns once
+        the session has its NATS name (its bus is up)."""
+        if self.proc is not None:
+            raise RuntimeError(f"{self.label}: process {self.processes} still runs")
+        proc = self._spawn(self.state_dir)
+        await proc.start()
+        self.proc = proc
+        self.processes += 1
+        if proc.pid is not None:
+            self.pids.append(proc.pid)
+        me = await get_me_named(proc)
+        self.name = str(me.get("id") or "") if isinstance(me, dict) else ""
+
+    resume = start  # a start after an end or a kill is the resumed session
+
+    async def end(self) -> None:
+        """The graceful end: stdin closed, the server says `bye` and exits."""
+        proc, self.proc = self.proc, None
+        if proc is not None:
+            await proc.stop()
+
+    async def kill(self) -> None:
+        """The hard end: SIGKILL of the process group, no `bye`."""
+        proc, self.proc = self.proc, None
+        if proc is not None and proc.pid is not None:
+            await proc.hard_stop()
+        elif proc is not None:
+            await proc.stop()
+
+    async def call(self, tool: str, **args: Any) -> Any:
+        if self.proc is None:
+            raise RuntimeError(f"{self.label}: no process runs")
+        return await self.proc.call(tool, **args)
+
+    async def drain(self, *, quiet_sec: float = 4.0, most_sec: float = 60.0,
+                    until: Callable[[list[Arrival]], bool] | None = None) -> list[Arrival]:
+        """`wait_for_events` until nothing came for `quiet_sec` (and `until`, when given, holds for
+        what came), at most `most_sec`. Returns what this drain got; `arrivals` keeps all."""
+        got: list[Arrival] = []
+        deadline = time.monotonic() + most_sec
+        last = time.monotonic()
+        while time.monotonic() < deadline:
+            events = await self.call("wait_for_events", timeout_sec=1.0, max_events=50)
+            items = [e for e in events if isinstance(e, dict)] if isinstance(events, list) else []
+            for item in items:
+                got.append(Arrival(self.processes, item))
+            if items:
+                last = time.monotonic()
+                continue
+            if time.monotonic() - last >= quiet_sec and (until is None or until(got)):
+                break
+        self.arrivals.extend(got)
+        return got
+
+    def errors(self) -> list[str]:
+        return self.proc.errors if self.proc is not None else []
+
+
+def alive(pid: int) -> bool:
+    """Whether `pid` still names a process (signal 0 checks without sending one)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+# --- the login service's part -------------------------------------------------------------
+
+
+def people_consumer(agent: str, ch: str, start: int = 0) -> dict[str, Any]:
+    """`<agent>_hu_<ch>` as consumers/manager.go makes it (a copy of mcp/tests/test_lost_posts.py
+    `_people`, without the pause): a person's posts, the console's answers and remarks, from the
+    hello's `@hu.<ch>` + 1 when it names one."""
+    cfg: dict[str, Any] = {"durable_name": f"{agent}_hu_{ch}", "deliver_subject": f"deliver.{agent}.hu.{ch}",
+                           "ack_policy": "none", "deliver_policy": "new", "inactive_threshold": HOUR_NS,
+                           "filter_subjects": [f"bus.hu.{ch}.*", f"bus.ans.{ch}.*", f"bus.remark.{ch}.*"],
+                           "metadata": {"agent": agent}}
+    if start:
+        cfg["deliver_policy"], cfg["opt_start_seq"] = "by_start_sequence", start + 1
+    return cfg
+
+
+class LabLogin(Admin):
+    """`Admin` with the parts of the login service a resumed session reads: the people consumer
+    made anew from the hello's `@hu.<channel>` (RT-6.35 step 3), the channel record with `cut`
+    for the hello's `cuts` (RT-6.65 step 2: nothing moved, so `[]`), and the session's
+    attestation written at each login with `attest_sec` validity (callout/attest.go; the login
+    service writes it with the credential's `Lifetime`)."""
+
+    def __init__(self, server: NatsServer, agents: list[Identity], attest_sec: int = ATTEST_SEC) -> None:
+        super().__init__(server, agents)
+        self.attest_sec = attest_sec
+        self.hellos: list[dict[str, Any]] = []
+
+    async def _recreate(self, stream: str, name: str, cfg: dict[str, Any], fresh: bool) -> None:
+        if fresh:
+            r = await self.nc.request(f"$JS.API.CONSUMER.DELETE.{stream}.{name}", b"", timeout=5)
+            code = json.loads(r.data).get("error", {}).get("err_code")
+            if code not in (None, NO_CONSUMER):
+                raise RuntimeError(f"consumer {name} not deleted: {code}")
+        r = await self.nc.request(f"$JS.API.CONSUMER.CREATE.{stream}.{name}",
+                                  json.dumps({"stream_name": stream, "config": cfg}).encode(), timeout=5)
+        code = json.loads(r.data).get("error", {}).get("err_code")
+        if code not in (None, CONSUMER_EXISTS):  # one kept with another start goes on from there
+            raise RuntimeError(f"consumer {name} not made: {code}")
+
+    async def consumers(self, agent: str, channels: list[str] | None = None,
+                        since: dict[str, int] | None = None) -> None:
+        since = since or {}
+        for stream, name, cfg in consumer_specs(agent, channels or [HOME], since):
+            if "_hu_" in name:
+                ch = name.split("_hu_", 1)[1]
+                start = since.get(SINCE_HU + ch, 0)
+                await self._recreate(stream, name, people_consumer(agent, ch, start), bool(start))
+                continue
+            fresh = (stream == "BUS" and "_ch_" in name and bool(since.get(name.split("_ch_", 1)[1]))) \
+                or (name == f"{agent}_dm" and bool(since.get(SINCE_DM))) \
+                or (stream == "PRESENCE" and bool(since.get(SINCE_PRESENCE)))
+            await self._recreate(stream, name, cfg, fresh)
+
+    async def on_connect(self, connect: bytes) -> str | None:
+        try:
+            fields = json.loads(connect)
+            hello = json.loads(fields.get("auth_token") or "{}")
+        except (ValueError, TypeError):
+            return None
+        agent = self.names.get(str(fields.get("nkey") or ""))
+        if agent is None or not isinstance(hello, dict):
+            return None
+        self.hellos.append({k: v for k, v in hello.items() if k != "token"} | {"agent": agent})
+        since = {str(k): int(v) for k, v in (hello.get("since") or {}).items() if isinstance(v, int)}
+        home = str(hello.get("home") or HOME)
+        self.logins += 1
+        try:
+            await self.consumers(agent, [home], since)
+            await self.records(agent, home, str(hello.get("cuts") or ""))
+        except Exception as exc:  # noqa: BLE001 — the proxy aborts this connection
+            raise ReconcileFailure(agent, f"{type(exc).__name__}: {exc}") from exc
+        return agent
+
+    async def records(self, agent: str, home: str, cuts: str) -> None:
+        """What the callout publishes before it answers a login: the channel record (with the
+        backlog's `cut` when the hello asked) and the attestation."""
+        from .stub import CHANNEL
+
+        now = int(time.time())
+        record: dict[str, Any] = {"v": 1, "agent": agent, "channels": {home: CHANNEL}, "iat": 1, "exp": 2**40}
+        if cuts:
+            record["cut"] = {"for": cuts, "channels": []}
+        attest = {"v": 1, "agent": agent, "home": home, "home_owner": OWNER,
+                  "owner": {"anchor": OWNER, "name": OWNER}, "trusted": [{"anchor": OWNER, "name": OWNER}],
+                  "cut": False, "iat": now, "exp": now + self.attest_sec}
+        await self.nc.publish(f"presence.directory.{agent}.v1", json.dumps(record).encode())
+        await self.nc.publish(f"presence.attest.{agent}.v1", json.dumps(attest).encode())
+        await self.nc.flush(timeout=5)
+
+
+# --- the bridge's part --------------------------------------------------------------------
+
+
+def mm_id(letter: str, n: int) -> str:
+    """A well-formed Mattermost id (26 of [a-z0-9]) that names `n` under `letter`."""
+    return f"{letter}{n:025d}"
+
+
+@dataclass
+class PersonPost:
+    """A person's post as the bridge carried it, for the history read too."""
+
+    mm: str
+    seq: int
+    text: str
+    at_ms: int
+    root_mm: str = ""
+
+
+@dataclass
+class BridgeStandIn:
+    """The central bridge's side, on the admin connection: its records, what it carries from
+    people onto NATS, and its history read with the Mattermost copies of the home's NATS posts
+    (RT-6.36 step 4: each under the agent's own bridge bot `<prefix><NATS name>`, with
+    `<prefix>nats_id`), so that a restarted session meets the copies of posts it already had,
+    which is how #1807 showed. `copies` False answers the history without them."""
+
+    admin: Admin
+    agents: list[Identity]
+    home: str = HOME
+    anchor: str = OWNER
+    copies: bool = True
+    people: list[PersonPost] = field(default_factory=list)
+    #: what each history request asked, and the Mattermost ids of the copies it answered
+    asked: list[dict[str, Any]] = field(default_factory=list)
+    answered_copies: set[str] = field(default_factory=set)
+    _next: int = 0
+    _account: str = "b" * 26
+
+    @property
+    def nc(self) -> Any:
+        return self.admin.nc
+
+    async def start(self) -> asyncio.Task[None]:
+        await self.write_records()
+        await self.nc.subscribe("req.>", cb=self._on_request)
+        await self.nc.flush(timeout=5)
+        return asyncio.create_task(self._refresh())
+
+    async def _refresh(self) -> None:
+        while True:
+            await asyncio.sleep(RECORDS_SEC)
+            with contextlib.suppress(Exception):
+                await self.write_records()
+
+    async def write_records(self) -> None:
+        """The bridge's signal with its bot prefix and pieces, the owner's anchor record and
+        account record (the login service's), and a bot record per agent (RT-6.44 steps 2, 3)."""
+        now = int(time.time())
+        records = [(f"presence.bridge.{self.home}.v1",
+                    {"v": 1, "home": self.home, "people": True, "iat": now, "exp": now + 180,
+                     "bot_prefix": BOT_PREFIX, "pieces": list(BRIDGE_PIECES)}),
+                   (f"presence.anchor.{self.anchor}.v1",
+                    {"v": 1, "anchor": self.anchor, "approver": True, "token_iat": now, "iat": now,
+                     "exp": now + 900})]
+        records += [(f"presence.bot.{a.name}.v1",
+                     {"v": 1, "agent": a.name, "bot": a.uid, "username": BOT_PREFIX + a.name,
+                      "owner_account": self._account, "iat": now, "exp": now + 600}) for a in self.agents]
+        for subject, body in records:
+            await self.nc.publish(subject, json.dumps(body).encode())
+        await self.nc.flush(timeout=5)
+
+    # -- what people do, carried onto NATS (RT-6.42 steps 2, 9; RT-6.67 step 9) --
+
+    async def _last_seq(self) -> int:
+        info = await self.admin.api("$JS.API.STREAM.INFO.BUS")
+        return int(info.get("state", {}).get("last_seq") or 0)
+
+    async def _publish(self, subject: str, body: dict[str, Any], timeout: float = 5.0) -> int:
+        """Published and stored: its stream sequence (BUS takes no acks, so the stream's last
+        number is waited for, as mcp/tests/test_answers_while_away.py `_seq_of`)."""
+        before = await self._last_seq()
+        await self.nc.publish(subject, json.dumps(body).encode())
+        await self.nc.flush(timeout=5)
+        end = time.monotonic() + timeout
+        while (last := await self._last_seq()) <= before:
+            if time.monotonic() > end:
+                raise RuntimeError(f"BUS stored nothing of {subject} within {timeout} s")
+            await asyncio.sleep(0.02)
+        return last
+
+    def _mm(self) -> str:
+        self._next += 1
+        return mm_id("h", self._next)
+
+    async def person_post(self, text: str, *, root_seq: int | None = None) -> PersonPost:
+        """The person's post in the home; `root_seq` a reply under that NATS post (its copy's
+        thread in Mattermost)."""
+        mm = self._mm()
+        body: dict[str, Any] = {"v": 1, "kind": "post", "mm": mm, "name": self.anchor, "text": text}
+        root_mm = ""
+        if root_seq is not None:
+            root_mm = mm_id("k", root_seq)
+            body["mm_root"], body["root"] = root_mm, root_seq
+        seq = await self._publish(f"bus.hu.{self.home}.{self.anchor}", body)
+        post = PersonPost(mm, seq, text, int(time.time() * 1000), root_mm)
+        self.people.append(post)
+        return post
+
+    async def react(self, seq: int, emoji: str, *, undo: bool = False) -> int:
+        """The person's reaction on the NATS post `seq` (its copy in Mattermost), or its removal."""
+        body = {"v": 1, "kind": "unreaction" if undo else "reaction", "mm": mm_id("k", seq),
+                "name": self.anchor, "emoji": emoji, "ref": seq}
+        return await self._publish(f"bus.hu.{self.home}.{self.anchor}", body)
+
+    async def person_dm(self, agent: str, text: str) -> PersonPost:
+        """The person's DM to the agent's bot (RT-6.67 step 9)."""
+        mm = self._mm()
+        body = {"v": 1, "kind": "post", "mm": mm, "name": self.anchor, "text": text}
+        seq = await self._publish(f"bus.hu.dm.{agent}.{self.anchor}", body)
+        return PersonPost(mm, seq, text, int(time.time() * 1000))
+
+    # -- the requests (RT-6.36: req.<kind>.<agent>) --
+
+    async def _on_request(self, msg: Any) -> None:
+        with contextlib.suppress(Exception):
+            req = json.loads(msg.data)
+            agent = msg.subject.rsplit(".", 1)[-1]
+            envelope: dict[str, Any] = {"v": 1, "request": req["request"], "kind": req["kind"]}
+            if req["kind"] == "history":
+                envelope["result"] = await self.history(req.get("payload") or {})
+            else:
+                envelope["error"] = "the testrig plays no bridge for this request"
+            await self.nc.publish(f"deliver.{agent}.req.{req['request']}", json.dumps(envelope).encode())
+
+    async def _home_posts(self) -> list[tuple[int, str, dict[str, Any], int]]:
+        """The home's NATS posts in BUS: (sequence, sender, body, server time in ms)."""
+        out: list[tuple[int, str, dict[str, Any], int]] = []
+        for seq in range(1, await self._last_seq() + 1):
+            with contextlib.suppress(Exception):
+                got = (await self.admin.api("$JS.API.STREAM.MSG.GET.BUS", {"seq": seq}))["message"]
+                parts = str(got["subject"]).split(".")
+                if parts[:3] != ["bus", "ch", self.home] or len(parts) != 4:
+                    continue
+                body = json.loads(_b64(got["data"]))
+                if body.get("kind") == "post":
+                    out.append((seq, parts[3], body, _ms(got["time"])))
+        return out
+
+    def _copy(self, seq: int, sender: str, body: dict[str, Any], at: int) -> dict[str, Any] | None:
+        from .stub import CHANNEL
+
+        bot = next((a.uid for a in self.agents if a.name == sender), "")
+        if not bot:
+            return None
+        root = body.get("root")
+        return {"id": mm_id("k", seq), "user_id": bot, "channel_id": CHANNEL,
+                "root_id": mm_id("k", root) if isinstance(root, int) else "", "type": "",
+                "message": str(body.get("text") or ""),
+                "props": {f"{PROPS_PREFIX}nats_id": f"n1:{self.home}:{seq}"},
+                "create_at": at, "update_at": at, "edit_at": 0, "anchor": "", "bot": True}
+
+    def _person_row(self, p: PersonPost) -> dict[str, Any]:
+        from .stub import CHANNEL
+
+        now = int(time.time())
+        account = {"v": 1, "account": self._account, "anchor": self.anchor, "name": self.anchor,
+                   "approver": True, "token_iat": now, "iat": now, "exp": now + 600}
+        return {"id": p.mm, "user_id": self._account, "channel_id": CHANNEL, "root_id": p.root_mm,
+                "type": "", "message": p.text, "props": {}, "create_at": p.at_ms, "update_at": p.at_ms,
+                "edit_at": 0, "anchor": self.anchor, "bot": False, "account": account}
+
+    async def history(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """The bridge's history read (RT-6.42 step 11): the copies and the people's posts from
+        `since` on, oldest first, `limit` of them; a `thread` read gives the root and its replies."""
+        from .stub import CHANNEL
+
+        self.asked.append(dict(payload))
+        rows = [self._person_row(p) for p in self.people]
+        if self.copies:
+            rows += [c for c in (self._copy(*p) for p in await self._home_posts()) if c is not None]
+        thread = str(payload.get("thread") or "")
+        if thread:
+            rows = [r for r in rows if thread in (r["id"], r["root_id"])]
+        else:
+            rows = [r for r in rows if r["create_at"] >= int(payload.get("since") or 0)]
+        rows.sort(key=lambda r: r["create_at"])
+        limit = int(payload.get("limit") or 200)
+        more = len(rows) > limit
+        rows = rows[:limit]
+        self.answered_copies.update(r["id"] for r in rows if r["bot"])
+        out: dict[str, Any] = {"v": 1, "channel": self.home, "channel_id": CHANNEL, "posts": rows}
+        if thread:
+            out["thread"] = thread
+        if more:
+            out["more"], out["next"] = True, rows[-1]["create_at"] + 1
+        return out
+
+
+def _b64(data: str) -> bytes:
+    import base64
+
+    return base64.b64decode(data)
+
+
+def _ms(stamp: str) -> int:
+    """A JetStream time (RFC 3339 with nanoseconds, UTC) in milliseconds."""
+    from datetime import datetime
+
+    head, _, frac = stamp.rstrip("Z").partition(".")
+    whole = datetime.fromisoformat(head + "+00:00").timestamp()
+    return int(whole * 1000) + int((frac + "000")[:3] or 0)
+
+
+# --- the local provider -------------------------------------------------------------------
+
+
+class LocalLab:
+    """NATS, login and bridge for scripted agents, without Docker: everything on 127.0.0.1, ended
+    with the lab (an async context manager). `labels` names the agents of the run."""
+
+    def __init__(self, labels: list[str], *, attest_sec: int = ATTEST_SEC, copies: bool = True,
+                 session_env: dict[str, str] | None = None) -> None:
+        self.ids = {label: identity(label) for label in labels}
+        #: added to each session process's environment (a row's switch, a test's hook)
+        self.session_env = dict(session_env or {})
+        self.attest_sec = attest_sec
+        self.copies = copies
+        self.agents: dict[str, ScriptedAgent] = {}
+        self._stack = contextlib.AsyncExitStack()
+        self.server: NatsServer | None = None
+        self.login: LabLogin | None = None
+        self.bridge: BridgeStandIn | None = None
+        self.stub: Any = None
+        self.relay: ByteProxy | None = None
+
+    async def __aenter__(self) -> LocalLab:
+        try:
+            await self._up()
+        except BaseException:
+            await self._stack.aclose()
+            raise
+        return self
+
+    async def __aexit__(self, *_exc: Any) -> None:
+        await self._stack.aclose()
+
+    async def _up(self) -> None:
+        from .stub import MattermostStub
+
+        st, ids = self._stack, list(self.ids.values())
+        self.server = server = NatsServer(ids)
+        st.push_async_callback(server.stop)
+        await server.start()
+        self.login = login = LabLogin(server, ids, self.attest_sec)
+        st.push_async_callback(login.close)
+        await login.connect()
+        await login.streams()
+        # BUS starts at sequence 1 here, where a real one holds weeks of posts: an ask at 1 has no
+        # position before it (RT-6.36 step 4: no mark names sequence 0), so the backlog of a session
+        # whose first post was its ask would start at 0 and lapse (RT-6.65 step 4). One message in
+        # a channel no session has takes sequence 1.
+        await login.nc.publish(f"bus.ch.{SEED_CHANNEL}.{OWNER}", b"{}")
+        await login.nc.flush(timeout=5)
+        for who in ids:  # what a session reads before its first login (play_planb's records)
+            await login.records(who.name, HOME, "")
+        self.bridge = BridgeStandIn(login, ids, copies=self.copies)
+        refresh = await self.bridge.start()
+        st.push_async_callback(_cancel, refresh)
+        self.stub = await st.enter_async_context(MattermostStub())
+        self.relay = await st.enter_async_context(
+            ByteProxy("127.0.0.1", server.port, on_connect=login.on_connect))
+
+    def agent(self, label: str) -> ScriptedAgent:
+        """The scripted agent of `label`, with a state directory of its own that the lab removes;
+        its processes are ended with the lab."""
+        if label in self.agents:
+            return self.agents[label]
+        who = self.ids[label]
+        state = tempfile.mkdtemp(prefix=f"bus-testrig-scripted-{label}-")
+        self._stack.callback(shutil.rmtree, state, True)
+        stub, relay = self.stub, self.relay
+        assert stub is not None and relay is not None
+
+        def spawn(state_dir: str) -> BusProcess:
+            return nats_session(stub.url, who, relay.url, state_dir=state_dir, extra=self.session_env,
+                                bot=False)
+
+        agent = ScriptedAgent(label, spawn, state)
+        self._stack.push_async_callback(agent.end)
+        self.agents[label] = agent
+        return agent
+
+
+async def _cancel(task: asyncio.Task[None]) -> None:
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError, Exception):
+        await task
+
+
+__all__ = ["Arrival", "BridgeStandIn", "LabLogin", "LocalLab", "McpError", "ScriptedAgent", "alive"]
