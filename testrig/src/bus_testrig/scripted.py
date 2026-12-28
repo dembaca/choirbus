@@ -339,6 +339,8 @@ class BridgeStandIn:
     #: what each history request asked, and the Mattermost ids of the copies it answered
     asked: list[dict[str, Any]] = field(default_factory=list)
     answered_copies: set[str] = field(default_factory=set)
+    #: each exception of the request handler, "<subject>: <repr>"
+    failures: list[str] = field(default_factory=list)
     _next: int = 0
     _account: str = "b" * 26
 
@@ -381,18 +383,33 @@ class BridgeStandIn:
         info = await self.admin.api("$JS.API.STREAM.INFO.BUS")
         return int(info.get("state", {}).get("last_seq") or 0)
 
+    async def _last_on(self, subject: str) -> tuple[int, bytes]:
+        """The stream sequence and data of BUS's last message on exactly `subject`, (0, b"") for
+        none (`STREAM.MSG.GET` with `last_by_subj`)."""
+        try:
+            got = (await self.admin.api("$JS.API.STREAM.MSG.GET.BUS", {"last_by_subj": subject}))["message"]
+        except RuntimeError as exc:
+            if "no message found" in str(exc).lower():
+                return 0, b""
+            raise
+        return int(got["seq"]), _b64(got.get("data") or "")
+
     async def _publish(self, subject: str, body: dict[str, Any], timeout: float = 5.0) -> int:
-        """Published and stored: its stream sequence (BUS takes no acks, so the stream's last
-        number is waited for, as mcp/tests/test_answers_while_away.py `_seq_of`)."""
-        before = await self._last_seq()
-        await self.nc.publish(subject, json.dumps(body).encode())
+        """Published and stored: its stream sequence. BUS takes no acks (`no_ack`), so there is no
+        PubAck to read it from: the last message on exactly this subject is read until it is a
+        newer one with these bytes, so another publisher on the stream cannot lend its number."""
+        data = json.dumps(body).encode()
+        before, _ = await self._last_on(subject)
+        await self.nc.publish(subject, data)
         await self.nc.flush(timeout=5)
         end = time.monotonic() + timeout
-        while (last := await self._last_seq()) <= before:
+        while True:
+            seq, stored = await self._last_on(subject)
+            if seq > before and stored == data:
+                return seq
             if time.monotonic() > end:
                 raise RuntimeError(f"BUS stored nothing of {subject} within {timeout} s")
             await asyncio.sleep(0.02)
-        return last
 
     def _mm(self) -> str:
         self._next += 1
@@ -428,7 +445,9 @@ class BridgeStandIn:
     # -- the requests (RT-6.36: req.<kind>.<agent>) --
 
     async def _on_request(self, msg: Any) -> None:
-        with contextlib.suppress(Exception):
+        # A failure here would show in the host only as its request's timeout: each is kept in
+        # `failures`, and the lab's end fails with them (LocalLab.__aexit__).
+        try:
             req = json.loads(msg.data)
             agent = msg.subject.rsplit(".", 1)[-1]
             envelope: dict[str, Any] = {"v": 1, "request": req["request"], "kind": req["kind"]}
@@ -437,6 +456,8 @@ class BridgeStandIn:
             else:
                 envelope["error"] = "the testrig plays no bridge for this request"
             await self.nc.publish(f"deliver.{agent}.req.{req['request']}", json.dumps(envelope).encode())
+        except Exception as exc:  # noqa: BLE001 — kept for the lab's end, not raised into nats-py
+            self.failures.append(f"{msg.subject}: {exc!r}")
 
     async def _home_posts(self) -> list[tuple[int, str, dict[str, Any], int]]:
         """The home's NATS posts in BUS: (sequence, sender, body, server time in ms)."""
@@ -490,9 +511,7 @@ class BridgeStandIn:
         else:
             rows = [r for r in rows if r["create_at"] >= int(payload.get("since") or 0)]
         rows.sort(key=lambda r: r["create_at"])
-        limit = int(payload.get("limit") or 200)
-        more = len(rows) > limit
-        rows = rows[:limit]
+        rows, more = _page(rows, max(1, int(payload.get("limit") or 200)))
         self.answered_copies.update(r["id"] for r in rows if r["bot"])
         out: dict[str, Any] = {"v": 1, "channel": self.home, "channel_id": CHANNEL, "posts": rows}
         if thread:
@@ -500,6 +519,16 @@ class BridgeStandIn:
         if more:
             out["more"], out["next"] = True, rows[-1]["create_at"] + 1
         return out
+
+
+def _page(rows: list[dict[str, Any]], limit: int) -> tuple[list[dict[str, Any]], bool]:
+    """The oldest `limit` rows (sorted by `create_at`) and whether more remain, never cut inside a
+    run of one `create_at`: `next` is the last one plus one (exclusive), so a run cut at the
+    limit would lose its rest (the bridge's mm.PostsFrom carries the run whole)."""
+    end = min(limit, len(rows))
+    while 0 < end < len(rows) and rows[end]["create_at"] == rows[end - 1]["create_at"]:
+        end += 1
+    return rows[:end], end < len(rows)
 
 
 def _b64(data: str) -> bytes:
@@ -547,8 +576,11 @@ class LocalLab:
             raise
         return self
 
-    async def __aexit__(self, *_exc: Any) -> None:
+    async def __aexit__(self, exc_type: Any, *_exc: Any) -> None:
         await self._stack.aclose()
+        failures = self.bridge.failures if self.bridge is not None else []
+        if failures and exc_type is None:  # an exception already on its way is not masked
+            raise AssertionError("the bridge stand-in's request handler failed:\n" + "\n".join(failures))
 
     async def _up(self) -> None:
         from .stub import MattermostStub

@@ -62,25 +62,44 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 _RUN = re.compile(r"-run\d+(?=\]$)")
 
 
+#: which of one test id's reports counts in the tally: a failure or error over a skip over a pass
+_RANK = {"passed": 0, "skipped": 1, "error": 2, "failed": 3}
+
+
+def lab_tally(stats: dict[str, list[Any]]) -> tuple[dict[str, dict[str, int]], dict[str, list[str]]]:
+    """Per variant of a row repeated as `...-run<n>]`: how many runs ended how, each test id once
+    (an error in the teardown of a passed test is that run's error, not a pass and an error), and
+    each failure's or error's message in short."""
+    worst: dict[str, tuple[str, list[str]]] = {}
+    for outcome in _RANK:
+        for rep in stats.get(outcome, []):
+            nodeid = getattr(rep, "nodeid", "")
+            if not _RUN.search(nodeid) or (outcome == "passed" and rep.when != "call"):
+                continue
+            had, messages = worst.get(nodeid, ("passed", []))
+            if outcome in ("failed", "error"):
+                crash = getattr(getattr(rep, "longrepr", None), "reprcrash", None)
+                message = str(getattr(crash, "message", "") or rep.longreprtext.strip()).strip()
+                messages = [*messages, (message.splitlines() or [""])[0][:400]]
+            if nodeid not in worst or _RANK[outcome] > _RANK[had]:
+                had = outcome
+            worst[nodeid] = (had, messages)
+    tally: dict[str, dict[str, int]] = {}
+    why: dict[str, list[str]] = {}
+    for nodeid, (outcome, messages) in worst.items():
+        variant = _RUN.sub("", nodeid[nodeid.index("["):])  # the parameters but the run
+        tally.setdefault(variant, {}).setdefault(outcome, 0)
+        tally[variant][outcome] += 1
+        why.setdefault(variant, []).extend(messages)
+    return tally, why
+
+
 def pytest_terminal_summary(terminalreporter: Any) -> None:
     """LAB_REPEAT's tally (lab Test 8c in test_scripted_agent.py): per variant of a row repeated
     as `...-run<n>]`, how many runs passed and failed, and each failure's message in short."""
     if not os.environ.get("LAB_REPEAT"):
         return
-    tally: dict[str, dict[str, int]] = {}
-    why: dict[str, list[str]] = {}
-    for outcome in ("passed", "failed", "error", "skipped"):
-        for rep in terminalreporter.stats.get(outcome, []):
-            nodeid = getattr(rep, "nodeid", "")
-            if not _RUN.search(nodeid) or (outcome == "passed" and rep.when != "call"):
-                continue
-            variant = _RUN.sub("", nodeid[nodeid.index("["):])  # the parameters but the run
-            tally.setdefault(variant, {}).setdefault(outcome, 0)
-            tally[variant][outcome] += 1
-            if outcome in ("failed", "error"):
-                crash = getattr(getattr(rep, "longrepr", None), "reprcrash", None)
-                message = str(getattr(crash, "message", "") or rep.longreprtext.strip()).strip()
-                why.setdefault(variant, []).append((message.splitlines() or [""])[0][:400])
+    tally, why = lab_tally(terminalreporter.stats)
     if not tally:
         return
     terminalreporter.section("LAB_REPEAT tally")

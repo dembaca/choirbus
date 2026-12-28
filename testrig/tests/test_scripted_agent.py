@@ -86,6 +86,42 @@ def test_alive_tells_a_reaped_child():
     assert scripted.alive(os.getpid()) and not scripted.alive(child.pid)
 
 
+async def test_the_history_pages_a_millisecond_s_posts_whole():
+    """Rows of one `create_at` at a page's end are never split: `next` is exclusive, so the rest of
+    a split run would never be answered. Walked as the host walks (since=next), every row comes."""
+    bridge = scripted.BridgeStandIn(admin=None, agents=[], copies=False)  # type: ignore[arg-type]
+    bridge.people = [scripted.PersonPost(scripted.mm_id("h", n), n, f"p{n}", at)
+                     for n, at in enumerate([10, 20, 20, 20, 30, 40], 1)]
+    seen, since, pages = [], 0, 0
+    while True:
+        out = await bridge.history({"channel": natsrig.HOME, "since": since, "limit": 2})
+        seen += [r["message"] for r in out["posts"]]
+        pages += 1
+        if not out.get("more"):
+            break
+        assert out["next"] > since
+        since = out["next"]
+    assert seen == ["p1", "p2", "p3", "p4", "p5", "p6"] and pages == 2  # the first page carries the run of 20 whole: four rows
+
+
+def test_the_lab_repeat_tally_counts_each_run_once():
+    """A passed call with an error in its teardown is one run with an error, not a pass and one."""
+    from types import SimpleNamespace
+
+    import conftest
+
+    def rep(run: int, when: str, message: str = "") -> SimpleNamespace:
+        crash = SimpleNamespace(message=message)
+        return SimpleNamespace(nodeid=f"t.py::row[a-run{run}]", when=when,
+                               longrepr=SimpleNamespace(reprcrash=crash), longreprtext=message)
+
+    stats = {"passed": [rep(1, "call"), rep(2, "call"), rep(2, "setup")],
+             "error": [rep(1, "teardown", "AssertionError: the stand-in failed")]}
+    tally, why = conftest.lab_tally(stats)
+    assert tally == {"[a]": {"error": 1, "passed": 1}}
+    assert why == {"[a]": ["AssertionError: the stand-in failed"]}
+
+
 # --- lab Test 8 ----------------------------------------------------------------------------
 
 
