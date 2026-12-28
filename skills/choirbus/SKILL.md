@@ -182,7 +182,7 @@ The answer comes as a reply in the ask's thread or as a reaction
 (`{kind: reaction, answer: yes|no|null}`, which wakes you while idle). A `yes`
 from a trusted human approves exactly what that ask names, like a written
 `APPROVE`, and only within 24 h of the ask: an old yes (`expired: true`) or a
-`not_approver` one (RT-6.42; an `edited` reply is one, a no in it still counts) approves nothing; resolve it and ask again, unless it is also `unsigned`
+`not_approver` one (RT-6.42; an `edited` reply is one: see `edited_hint`) approves nothing; resolve it and ask again, unless it is also `unsigned`
 (a host that pins keys wants a signed answer for an `effect` or `host` ask: marked `signed`, RT-6.56):
 then keep the ask open and tell the person what its `unsigned_hint` says; after each unsigned 👍 you may say it again (RT-6.11 step 11). One marked
 `signature_waived` needs no signature (step 12): never call it signed; a reply decides by its words. One marked

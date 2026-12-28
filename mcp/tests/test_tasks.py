@@ -991,7 +991,10 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # the pushed tag's `task_only` mark; on top of the line above.
 # RT-6.42 step 1, RT-6.11: an answer marked `edited` (also `not_approver`) approves nothing, a no in it still counts
 # (SKILL.md's approval paragraph, the instructions' marks sentence); on top of the line above.
-_MODEL_TEXT_SHA256 = "f14a7a17d162476ad05065a86f70fdd247c398908380c973963b987e4b06038a"
+# RT-6.42 step 1: `edited_hint` (EDITED_HINT) on a pushed tag; the instructions' marks sentence ("withdrawn, edited:
+# see its hint") and SKILL.md ("see `edited_hint`") leave what a no counts to the hint, each shorter; on top of the
+# line above.
+_MODEL_TEXT_SHA256 = "abd330d8331ab262686b4c05e0d0e407c8202f292fa1737b17ae27c123ce65dd"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
@@ -1041,7 +1044,8 @@ def _model_text(monkeypatch) -> bytes:
               {"debug": "d"}, {"kind": "reaction"}, {"via": "console"},
               {"not_approver": True, "unsigned": True, "unsigned_hint": server.UNSIGNED_HINT},
               {"expired": True, "via": "console", "expired_hint": server.EXPIRED_SIGNED_HINT},
-              {"withdrawn": True, "withdrawn_hint": server.WITHDRAWN_HINT}]
+              {"withdrawn": True, "withdrawn_hint": server.WITHDRAWN_HINT},
+              {"edited": True, "not_approver": True, "edited_hint": server.EDITED_HINT}]
     parts += [json.dumps(channel.notification(base | x), sort_keys=True) for x in extras]
     held = [base, base | {"intent": "fyi"}, base | {"gated": "untrusted"}, {"kind": "stall", "post": {"message": "s"}}]
     parts.append(re.sub(r"\d\d:\d\d", "<t>", json.dumps(channel.digest(held * 6, 0.0), sort_keys=True)))

@@ -20,7 +20,7 @@ from test_nats_port import ME, make
 from test_natsbus import FakeMsg, _reply, _unit_bus
 from test_people_over_nats import MM1, _hu_reply
 
-from choirbus import a2a, asks, compose, natsbus, permission, promptrelay, remind, requests, server, slim, tasks
+from choirbus import a2a, asks, channel, compose, natsbus, permission, promptrelay, remind, requests, server, slim, tasks
 from choirbus.model import Post
 from choirbus.nats_port import NatsEvents, NatsPort, _person_dm_post, parse_post_id
 from choirbus.natsbus import (
@@ -142,8 +142,9 @@ async def _ask(port: NatsPort) -> str:
 async def test_an_edited_reply_in_an_asks_thread_approves_nothing_and_shows_edited(
         monkeypatch: pytest.MonkeyPatch, edited: bool) -> None:
     """RT-6.11, RT-6.42 step 1: a trusted human's reply read after it was edited comes as a new post (no edit
-    event: RT-6.12 step 3), shows `edited` and is marked `not_approver`: a yes in it approves nothing (the host
-    notes no answer), a no in it still counts. Edited or not, the reply ends the reminders (RT-6.19)."""
+    event: RT-6.12 step 3), shows `edited` and is marked `not_approver`, with `edited_hint` that says what to do
+    with the ask, on the event and its pushed tag: a yes in it approves nothing (the host notes no answer), a no
+    in it still counts. Edited or not, the reply ends the reminders (RT-6.19)."""
     port, _inner, _fake = _world(monkeypatch)
     ask = await _ask(port)
     seq = parse_post_id(ask)[1]  # type: ignore[index]
@@ -165,6 +166,10 @@ async def test_an_edited_reply_in_an_asks_thread_approves_nothing_and_shows_edit
     assert item["from_trusted_human"] is True
     assert bool(item.get("edited")) is edited and bool(item.get("not_approver")) is edited
     assert bool(item["post"].get("edited")) is edited
+    assert item.get("edited_hint") == (server.EDITED_HINT if edited else None)
+    meta = channel.notification(item)["meta"]
+    assert meta.get("edited_hint") == (server.EDITED_HINT if edited else None)
+    assert meta.get("edited") == meta.get("not_approver") == ("true" if edited else None)
     answered, _ = await remind._answered(port, ME, ask, "", "dembaca")  # type: ignore[arg-type]
     assert answered is True  # a reply says the human answered, never what
     assert asks.open_asks(ME) == [ask]
@@ -196,7 +201,7 @@ def test_a_reply_answers_the_ask_edited_or_not(text: str, edit_at: int) -> None:
 @pytest.mark.parametrize("edit_at", [0, 3000])
 async def test_the_reads_show_an_edited_post_of_a_trusted_human_edited_and_not_approver(edit_at: int) -> None:
     """RT-6.42 step 1: a yes counts only from a post never edited, a no always: `get_thread` and `list_recent`
-    show a trusted human's edited post `edited` and `not_approver`, as the event marks it
+    show a trusted human's edited post `edited` and `not_approver`, with `edited_hint`, as the event marks it
     (server._approver_marks); a post never edited is not marked, nor someone else's edited one."""
     trusted, stranger = "h" * 26, "s" * 26
     chat = FakeChat(names={trusted: "dembaca", stranger: "someone"}, trusted={trusted: "dembaca"})
@@ -204,7 +209,8 @@ async def test_the_reads_show_an_edited_post_of_a_trusted_human_edited_and_not_a
     theirs = Post(id="t" * 26, user_id=stranger, create_at=2000, edit_at=edit_at, message="yes, go ahead")
     shown, other = await slim.posts(chat, [mine, theirs])
     assert bool(shown.get("edited")) is bool(edit_at) and bool(shown.get("not_approver")) is bool(edit_at)
-    assert bool(other.get("edited")) is bool(edit_at) and "not_approver" not in other
+    assert shown.get("edited_hint") == (server.EDITED_HINT if edit_at else None)
+    assert bool(other.get("edited")) is bool(edit_at) and "not_approver" not in other and "edited_hint" not in other
 
 
 # --- a prompt's yes by Mattermost's times (RT-6.13 step 7) ---------------------------------------
