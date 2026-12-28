@@ -3075,6 +3075,8 @@ class NatsBus:
         self._notice_seen: dict[tuple[str, str, str, float], float] = {}
         self.on_person_gap: Callable[[str], None] | None = None  # a gap on a person's consumer (RT-6.42)
         self.on_synced: Callable[[], None] | None = None  # the presence replay read again (#1401)
+        # A presence or claim message was read: the crown view may have changed (#1806).
+        self.on_presence_read: Callable[[], None] = _nothing
         # A person's direct message to this agent (plan B piece 10, RT-6.13): `where` is DM_SINCE.
         self.on_person_dm: PersonCallback | None = None
         # RT-6.67 step 9: whoever reads that lane makes a person's direct message the agent's event `dm`; the
@@ -6277,6 +6279,7 @@ class NatsBus:
                 log.warning("nats bus: dropped a presence message with an unexpected subject")
         except MessageError as exc:
             log.warning("nats bus: dropped a malformed presence message (seq %d): %s", ack.stream_seq, exc)
+        self.on_presence_read()
 
 
 # The per-channel records of an agent, `<presence>.<kind>.<channel>.<agent>`, by kind: the crown
