@@ -2,6 +2,7 @@
 // fake pi ExtensionAPI. Runs with node (type stripping, Node 22.18+):
 //   node --test pi/test/extension.test.ts
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
@@ -15,7 +16,7 @@ import { busFile as ocBusFile } from "../../opencode/plugin/choirbus.ts"
 import mattermostAgentBus, { busFile, busRoot, create, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, keyless, MCP_TIMEOUT_SEC, mcpConfig, SERVER, SKILL,
   chars, timing, venvDir, waitSec, wakeBackoffMs, contextSegments, COORDINATION, Meter, OVERHEAD, requestSplit, Segments,
   TASK, toolCategory, waitResult, busTool, pyJson, BUILD_INFO, BUILD_PINS_FILE, busPackage, packageCommand, PINS_FILE,
-  finder, readPackage, START_FILE, UV_KEPT, UV_LEAST, loginLines, LOGIN_ALIAS, LOGIN_COMMAND, LOGIN_NO_SERVER, LOGIN_USAGE } from "../choirbus.ts"
+  finder, readPackage, START_FILE, UV_KEPT, UV_LEAST, loginLines, LOGIN_ALIAS, LOGIN_COMMAND, LOGIN_NO_SERVER, LOGIN_USAGE, consoleId, consoleRefusal, ownConsole } from "../choirbus.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = dirname(dirname(HERE))
@@ -1193,4 +1194,83 @@ test("#788: pi tells the server from the session's start whether its UI shows th
     await f.emit("session_shutdown", { reason: "quit" })
   }
   answers["/v1/client/ui"] = { login_shown: true }
+})
+
+// A second hook API on 127.0.0.1, of the installation at console B: every request to it is counted.
+async function otherInstallation() {
+  const seen: string[] = []
+  const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
+    seen.push(`${req.method} ${req.url}`)
+    req.resume()
+    res.writeHead(200, { "Content-Type": "application/json" }).end("{}")
+  })
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r))
+  const url = `http://127.0.0.1:${(srv.address() as any).port}`
+  return { seen, url, close: () => new Promise<void>((r) => { srv.closeAllConnections(); srv.close(() => r()) }) }
+}
+
+const CONSOLE_A = "https://console-a.example.org"
+const CONSOLE_B = "https://console-b.example.org"
+
+for (const [how, join_] of [["this environment names another console", CONSOLE_A],
+                            ["this environment names none, beside a second server's clash file", ""]] as const) {
+  test(`RT-6.17: nothing is sent to another installation's server: ${how}`, async () => {
+    const other = await otherInstallation()
+    const state = join(tmp, "own-state", "choirbus")
+    mkdirSync(state, { recursive: true, mode: 0o700 })
+    writeFileSync(join(state, `endpoint-${sha16(ws)}.env`),
+                  `CB_BUS_ENDPOINT=${other.url}\nCB_BUS_KEY=other-key\nCB_BUS_PID=${process.pid}\nCB_BUS_CONSOLE=${CONSOLE_B}:443\n`)
+    // the own installation's server, which found the file taken
+    writeFileSync(join(state, `endpoint-${sha16(ws)}.${process.pid}.clash`),
+                  `CB_BUS_ENDPOINT=${endpoint}\nCB_BUS_KEY=${KEY}\nCB_BUS_PID=${process.pid}\nCB_BUS_CONSOLE=${CONSOLE_A}:443\n`)
+    try {
+      const f = fakePi({ XDG_STATE_HOME: join(tmp, "own-state"), ...(join_ ? { CB_JOIN_URL: `${join_}/join` } : {}) })
+      await f.emit("session_start", { reason: "startup" })
+      await settle(100)
+      await f.emit("before_agent_start", { messageType: "user", prompt: "hi", systemPromptOptions: { sections: {} } })
+      await f.emit("agent_start")
+      await f.emit("agent_settled")
+      await f.commands[LOGIN_COMMAND].handler("", f.ctx)
+      await settle(200)
+      assert.deepEqual(other.seen, [])
+      const told = f.box.notes.filter((n) => n.startsWith("choirbus: refused: "))
+      assert.equal(told.length, 1, "the reason, once")
+      assert.match(told[0], /endpoint file names follows the console https:\/\/console-b\.example\.org:443, but /)
+    } finally {
+      rmSync(join(tmp, "own-state"), { recursive: true, force: true })
+      await other.close()
+    }
+  })
+}
+
+test("RT-6.17: a console is read and an endpoint file judged as the shell and the server do (shared cases)", async () => {
+  const cases = JSON.parse(readFileSync(join(REPO, "tests", "vectors", "console-check.json"), "utf8"))
+  for (const [url, id] of cases.ids) assert.equal(consoleId(url), id, url)
+  for (const [env, id] of cases.own) assert.equal(ownConsole(env), id, JSON.stringify(env))
+  const dir = mkdtempSync(join(tmp, "verdict-"))
+  const file = join(dir, "endpoint-0123456789abcdef.env")
+  const clash = join(dir, `endpoint-0123456789abcdef.${process.pid}.clash`)
+  answers["/v1/me"] = { username: "u" }
+  for (const c of cases.verdicts) {
+    rmSync(clash, { force: true })
+    if (c.clash !== null)
+      writeFileSync(clash, `CB_BUS_ENDPOINT=${endpoint}\nCB_BUS_KEY=${KEY}\nCB_BUS_PID=${process.pid}\nCB_BUS_CONSOLE=${c.clash}\n`)
+    assert.equal(await consoleRefusal(c.env, file, `CB_BUS_CONSOLE=${c.file}\n`),
+                 c.refused && c.refused + cases.tail, c.name)
+  }
+})
+
+test("RT-6.17: a clash file whose server does not answer, or whose pid runs no more, refuses nobody", async () => {
+  const dir = mkdtempSync(join(tmp, "left-"))
+  const file = join(dir, "endpoint-0123456789abcdef.env")
+  const gone = execFileSync("sh", ["-c", "echo $$"]).toString().trim()
+  answers["/v1/me"] = { username: "u" }
+  const left = (n: number, url: string, key: string, pid: string | number) =>
+    writeFileSync(join(dir, `endpoint-0123456789abcdef.${n}.clash`),
+                  `CB_BUS_ENDPOINT=${url}\nCB_BUS_KEY=${key}\nCB_BUS_PID=${pid}\n`)
+  left(1, endpoint, KEY, gone)
+  left(2, endpoint, "another-key", process.pid)
+  left(3, "http://127.0.0.1:1", KEY, process.pid)
+  left(4, "http://console-a.example.org:80", KEY, process.pid)
+  assert.equal(await consoleRefusal({}, file, ""), null)
 })

@@ -51,7 +51,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -332,24 +332,100 @@ export async function loginCommand(bus: (method: "GET" | "POST", path: string, b
   return loginLines(r)?.join("\n") ?? "The MCP server gave no login state."
 }
 
-// Where this session's server answers (#610, RT-6.17): the file it writes first, since it names
-// the server that runs now; the environment's CB_BUS_ENDPOINT/CB_BUS_KEY only without one, or
-// with one that names neither. Since the plan B cutover only an old corral host hook sets those,
-// and they name a dead endpoint. Endpoint and key always come from one place. null: no server
-// (missing() is called when there is no file either), or a conflict in the environment's names.
-export function busTarget(env: Env, directory: string,
-                          missing: () => void = () => {}): { endpoint: string; key: string } | null {
-  const f = busFile(env, directory)
-  if (f) {
+// The console check of the workspace's endpoint file (RT-6.17 step 2): a plugin speaks only to the
+// server of its own installation. Rules and text are cli/choirbus-lib.sh's (cb_console_id,
+// cb_own_console, cb_console_clash, cb_console_refusal); tests/vectors/console-check.json holds the
+// cases the shell, Python and both plugins share.
+const CONSOLE_URL = /^([Hh][Tt][Tt][Pp][Ss]?):\/\/([^/?#]*@)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:[0-9]{0,5})?([/?#][\s\S]*)?$/
+const BLANKS = /^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g
+const CLASH_PROBE_MS = 1000
+
+// `scheme://host:port` in lower case, the scheme's default port where none is given; "" for
+// anything that is no http(s) URL with a host.
+export function consoleId(url: string): string {
+  const found = CONSOLE_URL.exec(url.replace(BLANKS, ""))
+  if (!found) return ""
+  const scheme = found[1].toLowerCase()
+  const port = Number((found[4] ?? "").slice(1) || (scheme === "https" ? 443 : 80))
+  return `${scheme}://${found[3].toLowerCase()}:${port}`
+}
+
+// The console the environment names: CB_JOIN_URL, else CB_SETTINGS_URL; "" for none. An empty
+// value and an unexpanded ${VAR} count as unset.
+export function ownConsole(env: Env): string {
+  for (const name of ["CB_JOIN_URL", "CB_SETTINGS_URL"]) {
+    const value = (env[name] ?? "").replace(BLANKS, "")
+    if (value && !(value.startsWith("${") && value.endsWith("}"))) return consoleId(value)
+  }
+  return ""
+}
+
+// Only a pid that certainly runs no more: no number, or no such process.
+function pidGone(pid: string): boolean {
+  if (!/^[0-9]+$/.test(pid)) return true
+  try {
+    process.kill(Number(pid), 0)
+    return false
+  } catch (e) {
+    return (e as { code?: string }).code === "ESRCH"
+  }
+}
+
+// The console of a server of another installation running beside the endpoint file `file` ("" for
+// one that names none), null without one. Its clash file endpoint-<key>.<pid>.clash counts only
+// while its pid may live and its own endpoint answers its own key.
+async function consoleClash(file: string): Promise<string | null> {
+  const dir = dirname(file)
+  const stem = `${basename(file).replace(/\.env$/, "")}.`
+  for (const name of readdirSync(dir).sort()) {
+    if (!name.startsWith(stem) || !name.endsWith(".clash")) continue
+    let text: string
     try {
-      const text = readFileSync(f, "utf8")
-      const found = { endpoint: fileFirst(text, ["CB_BUS_ENDPOINT", "MM_BUS_ENDPOINT"]),
-                      key: fileFirst(text, ["CB_BUS_KEY", "MM_BUS_KEY"]) }
-      if (found.endpoint && found.key) return found
+      const path = join(dir, name)
+      const st = lstatSync(path)
+      if (!st.isFile() || (typeof process.geteuid === "function" && st.uid !== process.geteuid())) continue
+      text = readFileSync(path, "utf8")
     } catch {
-      return null
+      continue
+    }
+    const endpoint = fileFirst(text, ["CB_BUS_ENDPOINT"])
+    if (pidGone(fileFirst(text, ["CB_BUS_PID"])) || !/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(endpoint)) continue
+    try {
+      // x-bus-probe: a look, which binds no session to that server.
+      const res = await fetch(`${endpoint}/v1/me`, {
+        headers: { Authorization: `Bearer ${fileFirst(text, ["CB_BUS_KEY"])}`, "x-bus-probe": "1" },
+        redirect: "manual", signal: AbortSignal.timeout(CLASH_PROBE_MS),
+      })
+      await res.body?.cancel()
+      if ([200, 403, 503].includes(res.status)) return fileFirst(text, ["CB_BUS_CONSOLE"])
+    } catch {
+      // no answer: left behind
     }
   }
+  return null
+}
+
+// Why the endpoint file `file` (its text) is not this environment's to use, else null. Refused:
+// the environment names another console than the file's; or the two cannot be matched while
+// another installation's server runs beside the file. The text is for the person.
+export async function consoleRefusal(env: Env, file: string, text: string): Promise<string | null> {
+  const mine = ownConsole(env)
+  const theirs = fileFirst(text, ["CB_BUS_CONSOLE"])
+  let why: string
+  if (mine && theirs) {
+    if (mine === theirs) return null
+    why = `this shell names the console ${mine}`
+  } else {
+    const other = await consoleClash(file)
+    if (other === null) return null
+    why = `a server of another installation (console ${other || "set by hand"}) runs in this folder too, and this shell cannot be matched to either`
+  }
+  return `the MCP server this folder's endpoint file names follows the console ${theirs || "set by hand"}, but ${why}. Tell your human: run each installation's harness in its own folder or git worktree, or set CB_JOIN_URL in this shell's environment to the console meant (your human sets it, do not set it yourself)`
+}
+
+// The environment's relay variables as a server: undefined without both, null (reported) for a
+// conflict in their names.
+function relayTarget(env: Env): { endpoint: string; key: string } | null | undefined {
   try {
     const found = { endpoint: relayEnv(env, ["CB_BUS_ENDPOINT", "MM_BUS_ENDPOINT"]),
                     key: relayEnv(env, ["CB_BUS_KEY", "MM_BUS_KEY"]) }
@@ -359,15 +435,50 @@ export function busTarget(env: Env, directory: string,
     reportConflict(e)
     return null
   }
-  if (!f) missing()
+  return undefined
+}
+
+// Where this session's server answers (#610, RT-6.17): the file it writes first, since it names
+// the server that runs now; the environment's CB_BUS_ENDPOINT/CB_BUS_KEY only without one, or
+// with one that names neither. Since the plan B cutover only an old corral host hook sets those,
+// and they name a dead endpoint. Endpoint and key always come from one place. null: no server
+// (missing() is called when there is no file either), or a conflict in the environment's names.
+// A file of another installation counts as none (consoleRefusal with consoleEnv, the environment
+// the plugin's server gets); refused() then gets the reason, when nothing else answers.
+export async function busTarget(env: Env, directory: string, missing: () => void = () => {},
+                                refused: (reason: string) => void = () => {},
+                                consoleEnv: Env = env): Promise<{ endpoint: string; key: string } | null> {
+  let f = busFile(env, directory)
+  let why: string | null = null
+  if (f) {
+    let text: string | null = null
+    try {
+      text = readFileSync(f, "utf8")
+    } catch {
+      // judged below; an unreadable file of ours ends the lookup
+    }
+    why = await consoleRefusal(consoleEnv, f, text ?? "")
+    if (why) f = null
+    else if (text === null) return null
+    else {
+      const found = { endpoint: fileFirst(text, ["CB_BUS_ENDPOINT", "MM_BUS_ENDPOINT"]),
+                      key: fileFirst(text, ["CB_BUS_KEY", "MM_BUS_KEY"]) }
+      if (found.endpoint && found.key) return found
+    }
+  }
+  const relay = relayTarget(env)
+  if (relay !== undefined) return relay
+  if (why) refused(`${SERVER}: refused: ${why} (RT-6.17)`)
+  else if (!f) missing()
   return null
 }
 
 export function hookApi(env: Env, directory: string, missing: () => void = () => {},
-                        client: { session?: () => string; forbidden?: () => void } = {}) {
+                        client: { session?: () => string; forbidden?: () => void;
+                                  refused?: (reason: string) => void; consoleEnv?: () => Env } = {}) {
   // signal: ends the call when it aborts (an unload, a shutdown), as the timeout does.
   return async (method: "GET" | "POST", path: string, body?: Json, ms = QUICK_MS, signal?: AbortSignal): Promise<Json | null> => {
-    const target = busTarget(env, directory, missing)
+    const target = await busTarget(env, directory, missing, client.refused, client.consoleEnv?.() ?? env)
     if (!target) return null
     const { endpoint, key } = target
     const session = client.session?.() || ""
@@ -1087,6 +1198,15 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     }
   }
 
+  // Why this folder's server is not spoken to (RT-6.17 step 2): to the person, once.
+  let refusalShown = false
+  const showRefusal = (reason: string) => {
+    if (refusalShown) return
+    refusalShown = true
+    if (ctx?.hasUI) notify(reason)
+    else console.warn(reason)
+  }
+
   // The NATS login approval waiting now, as one line in the TUI (#198): link and code
   // only, never a token; marked shown so a later turn's notice does not repeat it.
   // The waiting login line reaches the UI once, and is marked shown only after it did
@@ -1308,7 +1428,7 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     ctx = c
     const dir = real(c.cwd) || c.cwd
     label = basename(dir).slice(0, 64) // the presence label's limit (RT-6.17)
-    bus = hookApi(env, dir)
+    bus = hookApi(env, dir, undefined, { refused: showRefusal })
     uiReported = false
     void loginLine() // a grant that is already waiting reaches the terminal (#198)
     // A new session reads the served text again: a reload may meet another mode (RT-6.12),
