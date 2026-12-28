@@ -249,3 +249,35 @@ def test_prompt_rewrite_strips_signed_and_marks_answered(gate: Gate, signer: Sig
     gate.rewrite(AGENT, resp(11, {"stopReason": "end_turn"}))
     assert ctx.nonces._mem[obj["nonce"]][1] == "answered"
     assert ctx.nonces.unfinished() == []
+
+
+@pytest.mark.parametrize("modes", [{"currentModeId": "auto"}, {"currentModeId": "acceptEdits"}, None, "default"])
+def test_a_claude_session_outside_mode_default_is_refused_and_ended(gate: Gate, modes: Any) -> None:
+    gate.ctx.template = "claude"
+    gate.rewrite(CLIENT, req("session/new", 1, cwd="/", mcpServers=[]))
+    result: dict[str, Any] = {"sessionId": "s-auto"} if modes is None else {"sessionId": "s-auto", "modes": modes}
+    out = gate.rewrite(AGENT, resp(1, result))
+    assert out == {"jsonrpc": "2.0", "id": 1, "error": {
+        "code": methods.MODE_REFUSED, "message": "Agent not in its permission mode", "data": {"rule": "agent-mode"}}}
+    assert gate.ended == "agent-mode" and "s-auto" not in gate.ctx.acp_sessions
+
+
+def test_a_claude_session_in_mode_default_runs_until_it_leaves_it(gate: Gate) -> None:
+    gate.ctx.template = "claude"
+    gate.rewrite(CLIENT, req("session/new", 1, cwd="/", mcpServers=[]))
+    out = gate.rewrite(AGENT, resp(1, {"sessionId": "s1", "modes": {"currentModeId": "default", "availableModes": []}}))
+    assert out["result"]["sessionId"] == "s1" and not gate.ended and "s1" in gate.ctx.acp_sessions
+    gate.rewrite(AGENT, note("session/update", sessionId="s1",
+                             update={"sessionUpdate": "current_mode_update", "currentModeId": "default"}))
+    assert not gate.ended
+    gate.rewrite(AGENT, note("session/update", sessionId="s1",
+                             update={"sessionUpdate": "current_mode_update", "currentModeId": "bypassPermissions"}))
+    assert gate.ended == "agent-mode"
+
+
+def test_fake_has_no_required_mode(gate: Gate) -> None:
+    gate.rewrite(CLIENT, req("session/new", 1, cwd="/", mcpServers=[]))
+    gate.rewrite(AGENT, resp(1, {"sessionId": "s-fake"}))
+    gate.rewrite(AGENT, note("session/update", sessionId="s-fake",
+                             update={"sessionUpdate": "current_mode_update", "currentModeId": "auto"}))
+    assert not gate.ended and "s-fake" in gate.ctx.acp_sessions

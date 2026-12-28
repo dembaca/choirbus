@@ -4,6 +4,7 @@ fixed command and environment, its stderr log, and the once-per-method log of dr
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
@@ -256,6 +257,44 @@ async def test_claude_runs_its_fixed_command_with_its_fixed_env_and_logs_stderr(
     assert data.startswith(b"x" * 1000) and data.endswith(f"[acpx: cut at {AGENT_LOG_MAX} bytes]\n".encode())
     assert len(data) < AGENT_LOG_MAX + 100 and oct(log.stat().st_mode & 0o777) == "0o600"
     assert host.sessions == {}
+
+
+async def _claude_host(make_host: Any, tmp_path: Path, work: Path, *extra: str) -> tuple[Any, Path]:
+    root = _dir(tmp_path, "claude-root")
+    commands, roots = templates_from(_args("--claude-cmd", str(_stub(tmp_path)), *extra, "--claude-root", str(root),
+                                           fake_root=work))
+    return await make_host(roots=roots, commands=commands), root
+
+
+async def test_a_claude_session_outside_mode_default_is_refused_and_its_agent_ended(
+        make_host: Any, client_for: Any, signer: Signer, work: Path, tmp_path: Path) -> None:
+    host, root = await _claude_host(make_host, tmp_path, work, "--claude-arg=--mode", "--claude-arg", "auto")
+    client = await client_for()
+    envelope, _ = signer.start(root, template="claude")
+    assert (await ctl(client.nc, start_req(envelope)))["ok"]
+    await client.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+    got = await client.call("session/new", {"cwd": str(root), "mcpServers": []})
+    assert got[-1]["error"]["data"]["rule"] == "agent-mode" and "result" not in got[-1]
+    for _ in range(100):
+        if SESSION not in host.sessions or host.sessions[SESSION].state == "ended":
+            break
+        await asyncio.sleep(0.05)
+    assert SESSION not in host.sessions or host.sessions[SESSION].state == "ended"
+
+
+async def test_a_claude_session_that_leaves_mode_default_is_ended(
+        make_host: Any, client_for: Any, signer: Signer, work: Path, tmp_path: Path) -> None:
+    host, root = await _claude_host(make_host, tmp_path, work)
+    client = await client_for()
+    envelope, start = signer.start(root, template="claude")
+    assert (await ctl(client.nc, start_req(envelope)))["ok"]
+    acp = await client.open_acp(root)                             # answered in mode default: runs
+    await client.send(client.prompt_msg(signer, "MODE", start, acp))
+    for _ in range(100):
+        if SESSION not in host.sessions or host.sessions[SESSION].state == "ended":
+            break
+        await asyncio.sleep(0.05)
+    assert SESSION not in host.sessions or host.sessions[SESSION].state == "ended"
 
 
 @pytest.mark.parametrize("before", ["an-open-file", "a-directory", "a-link"])

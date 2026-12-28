@@ -685,6 +685,8 @@ class Host:
         done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         s.outq.put_nowait((payload, done))
         await done
+        if s.gate.ended:                    # forwarded first, so the client sees why; then the agent ends
+            raise FrameError(s.gate.ended)
 
     def _reply(self, s: Session, msg: dict[str, Any]) -> None:
         """The host's own answer to the client, queued for the `.out` writer; never waits."""

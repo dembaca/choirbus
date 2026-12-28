@@ -38,6 +38,13 @@ NOTIFICATIONS = frozenset({"session/cancel", "session/update"})  # the rest of b
 NOT_FOUND = -32601   # JSON-RPC 2.0's "Method not found"
 REFUSED = -32010     # a signed word refused (ours, in JSON-RPC's server range)
 UNFINISHED = -32011  # a prompt whose nonce a crashed host spent and never saw answered
+MODE_REFUSED = -32013  # a session the agent opened in another permission mode than its template's
+
+#: The permission mode an agent's session must be in, by template: the client's permission questions
+#: count only there (ADR-034 point 7). `claude`'s adapter starts in `auto` without a setting, and there
+#: Claude Code decides alone what it does unasked. A session/new or session/load answered in another
+#: mode, or without one, is refused and the session ended; so is a later current_mode_update away from it.
+REQUIRED_MODE = {"claude": "default"}
 
 # What the host tells the agent the client can do: nothing (no fs, no terminal, no auth.terminal,
 # no elicitation).
@@ -143,6 +150,7 @@ class Gate:
         # id of a forwarded permission request -> (option ids forwarded, option ids held back)
         self._options: dict[str, tuple[set[str], set[str]]] = {}
         self._log = log
+        self.ended = ""  # a rule when the host must end the session (the agent left its permission mode)
 
     # --- allowed ---------------------------------------------------------------------------
 
@@ -222,6 +230,8 @@ class Gate:
         form, _ = classify(msg)
         if form == "response":
             return self._response(direction, msg)
+        if direction == AGENT and msg["method"] == "session/update":
+            self._watch_mode(msg)
         out = dict(msg)
         fix = _REWRITES.get((direction, msg["method"]))
         if fix is not None:
@@ -247,6 +257,8 @@ class Gate:
         method = self._open[_other(direction)].pop(key)
         if direction == AGENT:
             self._agent_answered(key, method, msg)
+            if self.ended and method in ("session/new", "session/load") and "result" in msg:
+                return error_reply(msg["id"], MODE_REFUSED, "Agent not in its permission mode", self.ended)
             return msg
         if method == "session/request_permission":
             return self._permission_answer(key, msg)
@@ -263,10 +275,32 @@ class Gate:
         elif method == "initialize":
             caps = result.get("agentCapabilities")
             self.load_session = isinstance(caps, dict) and caps.get("loadSession") is True
+        elif method in ("session/new", "session/load") and "result" in msg and not self._mode_ok(method, result):
+            self.ended = "agent-mode"
         elif method == "session/new" and isinstance(result.get("sessionId"), str):
             self.ctx.acp_sessions.add(result["sessionId"])
         elif method == "session/load" and "result" in msg and isinstance(loading, str):
             self.ctx.acp_sessions.add(loading)
+
+    def _mode_ok(self, method: str, result: dict[str, Any]) -> bool:
+        """Whether the answer to `method` names the template's `REQUIRED_MODE` (true for a template without one)."""
+        want = REQUIRED_MODE.get(self.ctx.template or "")
+        if want is None:
+            return True
+        modes = result.get("modes")
+        current = modes.get("currentModeId") if isinstance(modes, dict) else None
+        self._log({"dir": AGENT, "method": method, "mode": _ascii(current) if isinstance(current, str) else ""})
+        return current == want
+
+    def _watch_mode(self, msg: dict[str, Any]) -> None:
+        """An agent's `session/update` that moves its mode away from the template's `REQUIRED_MODE` ends it."""
+        want = REQUIRED_MODE.get(self.ctx.template or "")
+        update = _params(msg).get("update")
+        if want is None or not isinstance(update, dict) or update.get("sessionUpdate") != "current_mode_update":
+            return
+        if update.get("currentModeId") != want:
+            self._log({"dir": AGENT, "method": "session/update", "mode": _ascii(str(update.get("currentModeId")))})
+            self.ended = "agent-mode"
 
     def _permission_answer(self, key: str, msg: dict[str, Any]) -> dict[str, Any]:
         """The answer `_judge` passed, rebuilt from its checked parts; the choice of an option the host held

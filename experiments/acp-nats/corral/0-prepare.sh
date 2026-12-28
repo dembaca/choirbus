@@ -27,5 +27,17 @@ done
   --out "$K/nats.conf"
 sed "s|<T>|$T|g; s|<REPO>|$R|g" "$R/experiments/acp-nats/corral/corral.yml.example" > "$T/work/.corral.yml"
 corral sync
+# the permission mode Claude Code starts in: default (it asks), never auto, beside corral's hooks; the host
+# checks the mode of each session anyway (methods.REQUIRED_MODE), since the agent can write this file
+python3 - "$CLAUDE_CONFIG_DIR/settings.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+with open(path) as f:
+    settings = json.load(f)
+settings.setdefault("permissions", {}).update({"defaultMode": "default", "disableAutoMode": "disable"})
+with open(path, "w") as f:
+    json.dump(settings, f, indent=2)
+    f.write("\n")
+PY
 cd "$T/work" && corral validate
 corral run claude --project "$T/work" --command "$R/experiments/acp-nats/corral/run-host.sh" --dry-run

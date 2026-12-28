@@ -28,6 +28,8 @@ open question to ADR-034. With the server's users (below) only the user `client`
 
 ## The nats-server's users
 
+A session of `claude` counts only in the permission mode `default`, where Claude Code asks before it writes or runs anything not read-only (`methods.REQUIRED_MODE`): the adapter starts in `auto` without a setting, and there Claude Code decides alone. The host refuses a `session/new` or `session/load` the agent answers in another mode, or without one (`agent-mode`, -32013), and ends a session whose agent reports `current_mode_update` away from it. `corral/0-prepare.sh` also sets `permissions.defaultMode` in the test's `claude-config`, but the agent can write that file, so the host's check is the guard.
+
 Only start and prompt are signed; a permission answer is not. So the server decides who may send on
 `.in`: it has exactly two users and lets no one in without a password (`src/acpx/natsconf.py`, no
 `no_auth_user`), `<m>` the machine:
@@ -66,6 +68,7 @@ A start names a template; the host alone decides what it runs (`src/acpx/host.py
 | `--claude-root DIR` | needed with `--claude-cmd`: the only directory a start of `claude` may set its cwd in |
 | `--claude-exe /abs/claude` | optional: `CLAUDE_CODE_EXECUTABLE` for the adapter, an absolute path of an executable file |
 | `--claude-config-dir DIR` | optional, off by default: `CLAUDE_CONFIG_DIR`, an absolute directory. Without it the adapter reads the person's `~/.claude/settings.json`, which brings their plugins and hooks (the bus plugin included) and `permissions.defaultMode`. Whether a real run uses an empty config directory is the owner's decision |
+| `--claude-env NAME` | repeatable: copies NAME from the host's environment into the template `claude` only, e.g. corral's `CLAUDE_CODE_TMPDIR`, `CORRAL_SANDBOX`, `CORRAL_SIDECAR_SOCKET`, `CORRAL_AUDIT_PATH`. A name that looks like a credential or a loader variable, or one the template sets itself, is refused at start; one not set is left out and logged |
 
 The adapter in sight is `@agentclientprotocol/claude-agent-acp` 0.120.1, a Node script, so a real host
 would run `--claude-cmd /abs/path/node --claude-arg /abs/path/dist/index.js`. Nothing here installs or
