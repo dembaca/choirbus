@@ -53,6 +53,8 @@ once in its log and goes on, and the console's tile for it says "no report". The
 (`presence.service.bridge.v1`) comes with its credential from the new login service: a bridge updated first logs the
 same line once and writes its record from its next credential on, within the hour.
 
+**Replicas, optional** (#1253). Nothing to do: with `CB_AUTH_JS_REPLICAS` unset the login service leaves every stream and bucket as it is and makes a new one with 1 replica. To replicate them on a NATS cluster of your own, set it to `3` or `5` (any other value refuses the start). Give the login service's JetStream user the commented-out `$JS.API.STREAM.UPDATE.<name>` rights of [`nats-server.example.conf`](../../services/auth/nats-server.example.conf) only while the count changes, and remove them afterwards: without them the service logs a warning that names the stream and the right and starts ([RT-6.45 step 12](../arc42/06-runtime-view.md#645-the-stats-history-a-year-of-stats-and-the-import-from-the-stats-channel)).
+
 **The login service before the hosts**: with an older one, answers given while an agent was stopped lapse and the agent
 asks again.
 

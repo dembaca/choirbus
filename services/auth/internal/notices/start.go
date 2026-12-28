@@ -76,6 +76,8 @@ type Starter struct {
 	// Up, if set, is called once the store is open and takes confirmations
 	// (the switch of the persons' notices consumers, consumers.SetNoticesOpen).
 	Up func()
+	// Replicas is CB_AUTH_JS_REPLICAS for a bucket made now (RT-6.45); 0: 1.
+	Replicas int
 	// Try, Wait and LogEvery are TryWithin, RetryMax and OffLogEvery unless set.
 	Try, Wait, LogEvery time.Duration
 }
@@ -122,7 +124,7 @@ func (s Starter) Start(ctx context.Context) (*Keeper, error) {
 func (s Starter) try(ctx context.Context, k *Keeper) error {
 	c, cancel := context.WithTimeout(ctx, s.Try)
 	defer cancel()
-	st, err := Open(c, s.JS, s.Log)
+	st, err := OpenReplicas(c, s.JS, s.Log, s.Replicas)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 			return fmt.Errorf("%w: no answer within %s, as when the JetStream user lacks its rights on %s", err, s.Try, Stream)

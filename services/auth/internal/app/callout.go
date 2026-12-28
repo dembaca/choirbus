@@ -64,6 +64,8 @@ type Settings struct {
 	// subjects; without consumer management nobody reconciles or brakes them.
 	JSSeedFile string
 	JSURL      string
+	// JSReplicas is CB_AUTH_JS_REPLICAS (RT-6.45): 0 unset, else 1, 3 or 5.
+	JSReplicas int
 	Callout    callout.Config
 	Token      token.Config
 	// DirectoryBucket is the channel directory's key-value bucket (ADR-016),
@@ -172,15 +174,7 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 		return Settings{}, true, fmt.Errorf("%w: CB_AUTH_NATS_CERT_FILE and CB_AUTH_NATS_KEY_FILE go together", ErrConfig)
 	}
 	s.BrakeFile = get("CB_AUTH_BRAKE_FILE")
-	s.JSSeedFile = get("CB_AUTH_JS_SEED_FILE")
-	s.JSURL = get("CB_AUTH_JS_URL")
-	if s.JSSeedFile == "" {
-		return Settings{}, true, fmt.Errorf("%w: CB_AUTH_JS_SEED_FILE must be set with CB_AUTH_NATS_URL: without consumer management credentials would carry deliver subjects nobody reconciles or brakes", ErrConfig)
-	}
-	if s.JSURL == "" {
-		s.JSURL = s.NATSURL
-	}
-	if err := checkJSURLAndTLSName(s); err != nil {
+	if err := loadJetStream(&s, get); err != nil {
 		return Settings{}, true, err
 	}
 	s.Callout = callout.Config{
@@ -413,10 +407,31 @@ func homesSettings(get func(string) string, s *Settings) error {
 	return nil
 }
 
+// loadJetStream reads the login service's own JetStream user and server and the replica count of its
+// streams (CB_AUTH_JS_REPLICAS, RT-6.45): unset 0, else 1, 3 or 5, anything else refuses the start.
+func loadJetStream(s *Settings, get func(string) string) error {
+	s.JSSeedFile = get("CB_AUTH_JS_SEED_FILE")
+	s.JSURL = get("CB_AUTH_JS_URL")
+	if s.JSSeedFile == "" {
+		return fmt.Errorf("%w: CB_AUTH_JS_SEED_FILE must be set with CB_AUTH_NATS_URL: without consumer management credentials would carry deliver subjects nobody reconciles or brakes", ErrConfig)
+	}
+	if s.JSURL == "" {
+		s.JSURL = s.NATSURL
+	}
+	if v := get("CB_AUTH_JS_REPLICAS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || !consumers.ValidReplicas(n) {
+			return fmt.Errorf("%w: CB_AUTH_JS_REPLICAS: only 1, 3 or 5, got %q", ErrConfig, v)
+		}
+		s.JSReplicas = n
+	}
+	return checkJSURLAndTLSName(*s)
+}
+
 // openDirectory opens the directory and the realm's read right, the orphan check's and the home
 // groups' (ADR-023, ADR-043), and gives the directory the home groups.
 func openDirectory(ctx context.Context, js jetstream.JetStream, s Settings, log *slog.Logger) (*directory.Store, *realm.Client, error) {
-	dir, err := directory.Open(ctx, js, s.DirectoryBucket, s.DirectoryImported)
+	dir, err := directory.OpenReplicas(ctx, js, s.DirectoryBucket, s.DirectoryImported, s.JSReplicas, log)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -665,7 +680,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	defer jsnc.Close()
 	mgr, err := consumers.New(jsnc, consumers.Config{Bus: s.Callout.Subjects.Prefix, Presence: s.Callout.Subjects.Presence,
 		Stats: s.Callout.Subjects.Stats, Goals: s.Callout.Subjects.Goals, AskCards: s.Callout.Subjects.AskCards, Trust: s.Callout.Subjects.Trust,
-		Prompts: s.Callout.Subjects.Prompts, Req: s.Callout.Subjects.Req,
+		Prompts: s.Callout.Subjects.Prompts, Req: s.Callout.Subjects.Req, Replicas: s.JSReplicas,
 		Log: log})
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConfig, err)
@@ -725,11 +740,16 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	}
 	defer confirmnc.Close()
 	mgr.SetNoticesOpen(false)
-	kept, err := notices.Starter{JS: js, NC: confirmnc, Log: log, Up: func() { mgr.SetNoticesOpen(true) }}.Start(runCtx)
+	kept, err := notices.Starter{JS: js, NC: confirmnc, Log: log, Replicas: s.JSReplicas, Up: func() { mgr.SetNoticesOpen(true) }}.Start(runCtx)
 	if err != nil {
 		return err
 	}
 	defer func() { stop(); <-kept.Done() }()
+	// The replica count of the streams and buckets (RT-6.45, #1253): only when CB_AUTH_JS_REPLICAS
+	// is set, after every one of them is there; never fails the start.
+	replicasCtx, replicasCancel := context.WithTimeout(ctx, time.Minute)
+	mgr.EnsureReplicas(replicasCtx, ownStreams(s.DirectoryBucket))
+	replicasCancel()
 	// The directory answers membership once the import has run; until then
 	// Mattermost does, by username, as before (ADR-016, decision 2).
 	svc, err := callout.New(s.Callout, issuer, xkey, v, directory.Channels{Store: dir}, brake, log)

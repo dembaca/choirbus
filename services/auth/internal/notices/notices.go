@@ -43,6 +43,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/dembaca/choirbus/services/auth/internal/kvmake"
 	"golang.org/x/time/rate"
 
 	"github.com/dembaca/choirbus/services/auth/internal/kvlist"
@@ -187,10 +189,17 @@ type owner struct {
 // right on it. An existing bucket is checked as the directory's is, and for
 // its own limits.
 func Open(ctx context.Context, js jetstream.JetStream, log *slog.Logger) (*Store, error) {
+	return OpenReplicas(ctx, js, log, 0)
+}
+
+// OpenReplicas is Open that makes a missing bucket with replicas replicas
+// (CB_AUTH_JS_REPLICAS, RT-6.45), or with 1 when the server refuses that
+// count; 0 and 1 make it with 1. An existing bucket keeps its count.
+func OpenReplicas(ctx context.Context, js jetstream.JetStream, log *slog.Logger, replicas int) (*Store, error) {
 	cfg := Config()
 	kv, err := js.KeyValue(ctx, cfg.Bucket)
 	if errors.Is(err, jetstream.ErrBucketNotFound) {
-		kv, err = js.CreateKeyValue(ctx, cfg)
+		kv, err = kvmake.Create(ctx, js, cfg, replicas, log)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("notices bucket %s: %w", cfg.Bucket, err)

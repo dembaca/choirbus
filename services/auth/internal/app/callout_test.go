@@ -291,6 +291,20 @@ func TestConsumerManagementSettings(t *testing.T) {
 	if err != nil || s.JSURL != "tls://js.example:4222" {
 		t.Fatalf("own URL: %+v, %v", s, err)
 	}
+	// RT-6.45 (#1253): CB_AUTH_JS_REPLICAS unset is 0, set only 1, 3 or 5.
+	if s, _, err := LoadSettings(env(nil)); err != nil || s.JSReplicas != 0 {
+		t.Fatalf("unset replicas: %+v, %v", s, err)
+	}
+	for v, want := range map[string]int{"1": 1, "3": 3, "5": 5, " 3 ": 3} {
+		if s, _, err := LoadSettings(env(map[string]string{"CB_AUTH_JS_REPLICAS": v})); err != nil || s.JSReplicas != want {
+			t.Errorf("replicas %q: %+v, %v", v, s.JSReplicas, err)
+		}
+	}
+	for _, v := range []string{"0", "2", "4", "6", "-1", "abc", "3.0", "1,3"} {
+		if _, _, err := LoadSettings(env(map[string]string{"CB_AUTH_JS_REPLICAS": v})); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "CB_AUTH_JS_REPLICAS") {
+			t.Errorf("replicas %q: %v", v, err)
+		}
+	}
 	for name, over := range map[string]map[string]string{
 		"plain URL off lo":   {"CB_AUTH_JS_URL": "nats://js.example:4222"},
 		"URL that is no URL": {"CB_AUTH_JS_URL": "nonsense"},

@@ -66,6 +66,9 @@ type Config struct {
 	Trust    string // subject prefix of the trust objects (ADR-024); "": DefaultTrustPrefix
 	Prompts  string // subject prefix of the permission prompts (console permission prompts); "": DefaultPromptsPrefix
 	Req      string // the request subjects' prefix (RT-6.46 checks the goals prefix against it); "": req
+	// Replicas is CB_AUTH_JS_REPLICAS (RT-6.45): 0 unset (existing streams are left alone, new ones
+	// get 1), else 1, 3 or 5 for new streams and, by EnsureReplicas, existing ones.
+	Replicas int
 	// Sizes of the streams in bytes; 0 takes the defaults.
 	BusMaxBytes, PresenceMaxBytes, StatsMaxBytes, GoalsMaxBytes, AskCardsMaxBytes, TrustMaxBytes, KeysMaxBytes, PromptsMaxBytes int64
 	// InactiveThreshold: JetStream removes a push consumer nobody listens
@@ -184,6 +187,9 @@ func New(nc *nats.Conn, cfg Config) (*Manager, error) {
 	cfg.defaults()
 	if err := cfg.checkPrefixes(); err != nil {
 		return nil, err
+	}
+	if cfg.Replicas != 0 && !ValidReplicas(cfg.Replicas) {
+		return nil, fmt.Errorf("consumers: replicas %d: only 1, 3 or 5", cfg.Replicas)
 	}
 	log := cfg.Log
 	if log == nil {
@@ -371,7 +377,7 @@ func (m *Manager) ensure(ctx context.Context, name, cfg, subject string) error {
 		case !isAPI(err, errStreamNotFound):
 			return streamErr(name, err)
 		}
-		err = m.api(ctx, "$JS.API.STREAM.CREATE."+name, cfg, nil)
+		err = m.create(ctx, name, cfg)
 		if err != nil && !isAPI(err, errStreamNameInUse) {
 			return streamErr(name, err)
 		}
