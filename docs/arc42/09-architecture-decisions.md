@@ -8395,7 +8395,8 @@ Open points for this decision:
   - **Declarative.** The crown of the person's own home sets a wanted number per template; the
     dispatcher, the host the person starts outside corral (static code no agent can change),
     reconciles within the guardrails. A start carries no data: the new agent takes its home's
-    open handover from the bus, only one written by an agent of the same person in that home.
+    open handover from the bus, only one written by an agent of the same person in that home;
+    when two start at once, the one whose `ACK` stands first in the handover's thread takes it.
   - **Scaling down** stops only a chosen idle agent, with time for its handover, never a busy
     one. Only the dispatcher writes the number (in Kubernetes its own controller), never an HPA
     beside it.
@@ -8408,7 +8409,8 @@ Open points for this decision:
     of starts per hour, the file's term. It, the lock (in the host's state, per directory by real
     path) and the nonces lie outside the working directory, out of the agent's reach. Starting
     the host with it is the person's approval, so no signed record is needed; this changes
-    point 6 for `start`. The host starts nothing once `.corral.yml` differs from what it was at
+    point 6 for `start`. The host starts nothing once any layer of corral's configuration in the
+    directory (`.corral.yml`, `.corral.local.yml`, profiles) differs from what it was at
     the host's start, and keeps the lowest number itself: with no agent there is no crown. An agent
     that does not answer, or wears the crown itself, is stopped after a term without a handover
     anyway; a crown hands the crown over first.
@@ -8432,7 +8434,7 @@ Open points for this decision:
 
     | Laptop | Kubernetes |
     |---|---|
-    | Dispatcher | A controller per namespace; it changes only `deployments/scale` of its own |
+    | Dispatcher | A controller per namespace: `deployments/scale`; pods get/list/watch/delete/patch |
     | Template | One Deployment each: image by digest, fixed command and prompt |
     | Highest number per template | `maxReplicas` in the controller's config |
     | Highest number in all | ResourceQuota `count/pods` |
@@ -8441,17 +8443,21 @@ Open points for this decision:
     | One per directory | One controller per namespace, a Kubernetes `Lease` where needed |
     | One dispatcher per home | One namespace per home |
     | corral | RuntimeClass (Kata or gVisor), Pod Security `restricted`, NetworkPolicy |
+    | Only NATS and the model API | NetworkPolicy filters by IP: an egress proxy or FQDN rules |
     | Scaling down an idle agent | Delete that pod and lower `replicas` together, or deletion cost |
     | Time for its handover | A `preStop` hook asks for it; enough `terminationGracePeriodSeconds` |
     | The file's term | The controller falls back to the lowest number |
     | Guardrails | A ConfigMap only the person may change |
 
-    No free pod specs; the deletion cost is `controller.kubernetes.io/pod-deletion-cost`. Agent
+    No free pod specs; the deletion cost is `controller.kubernetes.io/pod-deletion-cost`, set
+    before `replicas` is lowered, and an admission policy lets the controller patch only that
+    annotation on a pod (a changed label would take the pod out of its ReplicaSet). Agent
     pods reach only NATS and the model API, and get no ServiceAccount token
     (`automountServiceAccountToken: false`) and no rights on the Kubernetes API.
   - **What is left:** a crown gone wrong can fill the places up to the limits and give tasks, the
-    same bound as today with more agents; the local file is the person's cap. `stop` stays as
-    point 9 says.
+    same bound as today with more agents; the local file is the person's cap. All agents share
+    the usage limits of one subscription, so the highest number also bounds how fast they are
+    used up. `stop` stays as point 9 says.
   - **Open, the owner's to decide:** in which permission modes automatically started agents may
     run, since `default` waits for the person at each tool; whether members see the groups,
     without machine and directory; the login in Kubernetes, shared by several pods (a
