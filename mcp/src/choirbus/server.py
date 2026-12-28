@@ -1736,6 +1736,9 @@ def _anchor_of(uid: str) -> str:
 
 
 NO_BOT_ATTESTATION = "none (no fresh attestation of this session from the login service over NATS)"
+# RT-6.42 step 9a, beside either
+PEOPLE_WAIT = ("; what people post and answer waits until it, and with pinned keys the owner's key list, is there: then it "
+               "comes by itself, in order")
 
 
 async def _no_bot_trust(client: BusClient) -> dict[str, Any]:
@@ -1759,6 +1762,8 @@ async def _no_bot_trust(client: BusClient) -> dict[str, Any]:
         own = None
     label = ("valid (the login service's attestation of this session over NATS)" if own is not None
              else NO_BOT_ATTESTATION)
+    if port is not None and port.people_overdue():
+        label += PEOPLE_WAIT
     return {"trusted_humans": {"humans": humans, "source": source}, "attestation": label}
 
 

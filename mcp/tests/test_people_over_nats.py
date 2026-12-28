@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from fakes import WORK, FakeBus
 from test_nats_port import FakeNats, arrive, make
-from test_natsbus import T0, FakeMsg, _presence_reply, _unit_bus
+from test_natsbus import T0, FakeMsg, _presence_reply, _unit_bus, attested
 
 from choirbus import channel, files
 from choirbus.events import PostEvent, ReactionEvent
@@ -180,6 +180,7 @@ async def test_the_persons_consumer_gives_the_author_from_the_subject(caplog: py
     caplog.set_level(logging.INFO)
     people: list[PersonEvent] = []
     bus, _ = _unit_bus()
+    attested(bus, T0)
     bus._on_person = people.append
     n = bus.name
     ok = _body(kind="post", text="SECRET-TEXT", name="dembaca", mm=MM1)
@@ -295,6 +296,7 @@ async def test_a_signal_counts_only_while_connected_and_never_past_its_cap() -> 
 async def test_a_gap_on_the_persons_consumer_reads_mattermost() -> None:
     """Fable finding 7: the consumer has no `since`; a gap starts the catch-up there."""
     bus, _ = _unit_bus()
+    attested(bus, T0)
     gaps: list[str] = []
     bus.on_person_gap = gaps.append
     n = bus.name

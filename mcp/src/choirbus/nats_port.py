@@ -503,6 +503,9 @@ class BusLike(Protocol):
     def attestation_covering(self, agent: str, at: float) -> Attestation | None: ...
     def attestation_known(self, agent: str) -> bool: ...
     backlog: backlog.Backlog | None  # RT-6.65
+    @property
+    def people_overdue(self) -> bool: ...  # RT-6.42 step 9a
+    async def people_known(self) -> bool: ...
     def attestation_outlived(self, agent: str) -> bool: ...
     def records_on(self) -> bool: ...
 
@@ -4105,6 +4108,7 @@ class NatsPort:
                 if is_person(r.user_id) and r.create_at >= since and self._replay_new(rkey):
                     found.append((r.create_at, 1, rkey, r))
         found.sort(key=lambda f: (f[0], f[1]))
+        await bus.people_known()  # RT-6.42 step 9a, over a reconnect too
         told = 0
         taken: tuple[str, ...] | None = None
         try:
@@ -4848,6 +4852,9 @@ class NatsPort:
         bound = approvals.Binding(self.own_name(), ask.mm, ev.anchor, ev.stream_seq, int(ev.time * 1000))
         why, nonce = (await asyncio.to_thread(self._verify_proof, ask, got, ev.anchor, full, bound)
                       if got.proof else ("", None))
+        while why and trust.load().unread:  # RT-6.42 step 9a: the keys are not read now: checked once they are
+            await asyncio.sleep(natsbus.PEOPLE_POLL_SEC)
+            why, nonce = await asyncio.to_thread(self._verify_proof, ask, got, ev.anchor, full, bound)
         if why == RAN_OUT:
             return self._tell_ran_out(ev, ask, emoji, cid)
         if why:
@@ -6390,6 +6397,11 @@ class NatsPort:
         host its trusted list is the pins' (`_pinned`)."""
         bus = self._live()
         return self._pinned(bus.attestation_of(bus.name) if bus is not None and bus.name else None)
+
+    def people_overdue(self) -> bool:
+        """What people send waits for the own attestation, past its bound (bus_info, RT-6.42 step 9a)."""
+        bus = self._live()
+        return bus is not None and bus.people_overdue
 
     def _own_attestation(self) -> Attestation | None:
         """This session's own fresh attestation (RT-6.41), None without one; with piece 4 on,

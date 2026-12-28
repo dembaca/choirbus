@@ -18,7 +18,7 @@ import pytest
 from test_console_answer import ASK_ID, SEQ, World, _att, _trust
 from test_lost_posts import PAUSE_SEC, Start, _make_people, _spy_hellos
 from test_nats_port import ME
-from test_natsbus import FakeLogin, Rig, _login_service, until
+from test_natsbus import FakeLogin, Rig, _login_service, attested, until
 
 from choirbus import asks, backlog, foreignentry, foreigngate, foreignopenask, nats_port, natsbus, ownerkeys, server, trust
 from choirbus.backlog import ANSWER, POST, REACTION, UNREACTION, Backlog, Item, Marks
@@ -392,7 +392,7 @@ async def _away_bus(rig: Rig, tmp_path: Path, ask: int, people: list[PersonEvent
     bus = NatsBus(NatsSettings(servers=(rig.url,), home="home"), rig.logins["alice"], "alice", lambda e: None,
                   heartbeat_sec=0.2, on_person=people.append)
     bus.backlog = Backlog(tmp_path / "marks.json", {"home": [ask]})
-    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    attested(bus)
     await _login_service(rig.admin, bus.name, ["home"], {})
     await _make_people(rig, bus.name, "home", Start(ask - 1, PAUSE_SEC))
     await bus.start()
@@ -493,7 +493,7 @@ async def test_the_backlog_goes_on_in_stream_order_and_nothing_overtakes_it(tmp_
     bus = NatsBus(NatsSettings(servers=("nats://127.0.0.1:1",), home="home"), FakeLogin(), "alice", lambda e: None,
                   on_person=on_person)
     bus.backlog = b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=time.time())
-    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    attested(bus)
     bus._presence_read = True
     for d in (_pending(_delivery(45, "reaction", anchor="bob"), 2), _pending(_delivery(50, "reaction"), 1),
               _delivery(51, "unreaction")):
@@ -538,6 +538,7 @@ async def test_a_stream_made_anew_resets_the_people_mark(tmp_path: Path) -> None
     path = tmp_path / "m.json"
     bus = NatsBus(NatsSettings(servers=("nats://127.0.0.1:1",), home="home"), FakeLogin(), "alice", lambda e: None,
                   on_person=lambda e: None)
+    attested(bus)
     bus.backlog = Backlog(path, {}, now=time.time())
     bus._handed("hu.home", 5000, 1000)
     assert backlog.load_marks(path).seq == {"home": 5000}
@@ -599,7 +600,7 @@ async def test_a_new_post_of_a_channel_judged_with_another_follows_its_empty_ver
     b.next_cuts(now - backlog.SETTLE_SEC - 1)
     b.logged_in(now - backlog.SETTLE_SEC - 1)
     b.offset = 0.0  # the server's clock known, as the host's (RT-6.65 step 3)
-    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    attested(bus)
     bus._presence_read = True
     assert bus._backlog_holds(_delivery(45, "reaction", anchor="bob")._replace(ack=natsbus.Ack(45, 1, now - 99, 0)))
     b.cut = (b.cuts_id, frozenset())
