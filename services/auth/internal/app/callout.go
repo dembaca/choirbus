@@ -430,8 +430,9 @@ func loadJetStream(s *Settings, get func(string) string) error {
 }
 
 // startTimeout is how long the start's JetStream work may take: 30 s, and with
-// CB_AUTH_JS_REPLICAS set also the wait for a cluster that is still starting
-// (jsready.Budget, RT-6.45); unset, a cluster not ready within 30 s fails the start.
+// CB_AUTH_JS_REPLICAS above 1 also the wait for a cluster that is still starting
+// (jsready.Budget, RT-6.45); unset or 1 (a setting that waits for nothing, so a
+// missing right shows after 30 s), a cluster not ready within 30 s fails the start.
 func startTimeout(replicas int) time.Duration {
 	if replicas > 0 {
 		return 30*time.Second + jsready.Budget
@@ -757,10 +758,13 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	}
 	defer func() { stop(); <-kept.Done() }()
 	// The replica count of the streams and buckets (RT-6.45, #1253): only when CB_AUTH_JS_REPLICAS
-	// is set, after every one of them is there; never fails the start.
-	replicasCtx, replicasCancel := context.WithTimeout(ctx, time.Minute)
-	mgr.EnsureReplicas(replicasCtx, ownStreams(s.DirectoryBucket))
-	replicasCancel()
+	// is set, every one of them is there by now. It runs beside the service (serveBeside), up to a
+	// minute, never fails it and never holds a login back.
+	ensureReplicas := func(c context.Context) {
+		c, cancel := context.WithTimeout(c, time.Minute)
+		defer cancel()
+		mgr.EnsureReplicas(c, ownStreams(s.DirectoryBucket))
+	}
 	// The directory answers membership once the import has run; until then
 	// Mattermost does, by username, as before (ADR-016, decision 2).
 	svc, err := callout.New(s.Callout, issuer, xkey, v, directory.Channels{Store: dir}, brake, log)
@@ -839,10 +843,26 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 			}
 		}()
 	}
-	err = svc.Serve(runCtx, nc)
+	err = serveBeside(runCtx, func(c context.Context) error { return svc.Serve(c, nc) }, ensureReplicas)
 	if err == nil && ctx.Err() == nil && runCtx.Err() != nil {
 		return errors.New("the directory admin API stopped")
 	}
+	return err
+}
+
+// serveBeside runs serve and, in the background beside it, background (the replica step,
+// RT-6.45), until ctx ends or serve returns; it returns serve's error once background has ended too. background has no error to return: it logs its own.
+func serveBeside(ctx context.Context, serve func(context.Context) error, background func(context.Context)) error {
+	bctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		background(bctx)
+	}()
+	err := serve(ctx)
+	cancel() // serve ended, also with an error before ctx did
+	<-done
 	return err
 }
 
