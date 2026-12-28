@@ -924,6 +924,14 @@ cluster once (`deploy/helm/smoke.sh --keep`), before you need it.
 
 ## Scale NATS from one node to three
 
+> **Never start a cluster node on an old volume.** Measured on nats-server 2.15.4: a cluster node
+> started on a volume that holds streams of an earlier (single-node or other cluster) run **deletes
+> those streams about 30 s after the cluster has a meta leader** (the files were gone 30.0 s after
+> `Recovered JetStream cluster metadata`; the log says `Detected orphaned stream ... will cleanup`;
+> `checkForOrphans` in the server's `jetstream_cluster.go`). With no meta leader nothing is deleted,
+> which is why a single node on its own looks harmless. So the old volume is **never** attached to the
+> new nodes, and a cluster is **never** made by raising `nats.replicas` of a running release.
+
 **Goal:** the bus's streams survive the loss of one NATS node. This is a **preview** (#1253): more
 than one node is not released until ADR-046 is built, and the chart stops until you say you accept
 that (`nats.clusterPreview: true`).
@@ -934,37 +942,119 @@ Three nodes protect what is stored, not what is sent while a new leader is elect
 `nats.replicas: 3` (or 5), a Secret `nats.cluster.tls.secretName` with `ca.crt`, `tls.crt` and
 `tls.key` for the routes (mutual TLS: one certificate from a CA of the cluster's own, SANs
 `*.<release>-nats-headless` and `*.<release>-nats-headless.<namespace>.svc`, usages `serverAuth` and
-`clientAuth`), `nats.clusterPreview: true` and `nats.cluster.backupDone: true`. The chart sets
-`CB_AUTH_JS_REPLICAS` on the login service from `nats.replicas`.
+`clientAuth`), `nats.clusterPreview: true` and `nats.cluster.backupDone: true` (each answers only to the
+value `true`). The chart sets `CB_AUTH_JS_REPLICAS` on the login service from `nats.replicas`. The chart also
+refuses to change an existing release's NATS StatefulSet between one node and more (either way: a single
+server refuses streams with three copies, so three back to one is as broken as one to three), where Helm
+can ask the cluster (`lookup`); under `helm template` and in GitOps tools that render without the
+cluster it asks nothing and refuses nothing, so the rule below is yours to keep.
 
-**A cluster does not adopt a single node's data.** Measured: a cluster node started on a standalone
-node's store directory shows no streams (`STREAM.INFO` answers 404, error 10059); the files stay on
-disk and nothing is lost by trying, but nothing is served either. So the move is a backup and a restore
-of the streams, not a scale-up of the claim:
+**The one way: into a new release, the old one untouched.** A cluster does not adopt a single node's
+data (measured: `STREAM.INFO` answers 404, error 10059), so the move is a backup of the old streams and
+a restore into a new release's empty cluster. The old release stays as it is and is the way back.
 
-1. Back up the streams of the running single node with the NATS CLI as a user of the `BUS` account that
-   may snapshot them (`nats stream backup <stream> <dir>`, which needs the `$JS.API.STREAM.SNAPSHOT.<stream>`
-   right; the example configurations give no user that right, make one of your own for the hour and
-   remove it after). The streams are `BUS`, `PRESENCE`, `STATS`, `GOALS`, `ASKCARDS`, `TRUST`, `KEYS`,
-   `PROMPTS` and the buckets' `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN`, `KV_BUS_DIRECTORY`, `KV_BUS_NOTICES`.
-   Keep the archive of the volume (*Back up and restore*) as well: it is the way back.
-2. Remove the old claim's data (the three nodes start empty: delete `data-<release>-nats-0`, or install
-   the cluster into a new release) and install the chart with the values above, then scale the login
-   service to 0 at once (`kubectl scale deployment/<release>-auth --replicas=0`): a login service that
-   makes the streams first leaves nothing to restore into. The three pods start in order, each ready
-   as soon as its JetStream runs.
-3. Restore each stream from its backup (`nats stream restore <stream> <dir>`, with the matching
-   `$JS.API.STREAM.RESTORE.<stream>` right), then raise its count with the same kind of user
-   (`nats stream edit <stream> --replicas 3`): a restored stream keeps the count it was backed up
-   with. The login service could do that itself with `STREAM.UPDATE`, but the 11
-   `$JS.API.STREAM.UPDATE.<name>` rights are commented out in
-   [`nats-server.example.conf`](../services/auth/nats-server.example.conf) and are enabled **only while the count
-   changes** ([the login service's README](../services/auth/README.md), RT-6.45 step 12); the chart renders
-   the file with them commented out and has no value to enable them, so the count is raised by hand.
-4. Scale the login service back to 1 and restart the bridge. The login service waits up to 2 minutes
-   for a cluster that is still starting (`JetStream is not ready yet` lines in its log) and makes
-   what is missing with `num_replicas` 3 (a stream that is still at 1 gets a warning that names the
-   stream and the right).
+1. **Install the new release** (another release name, new volumes) with the values above and
+   `auth.paused: true`, which runs no login service pod: one that starts first makes the streams
+   empty and leaves nothing to restore into. Scale its bridge to 0 as well
+   (`kubectl scale deployment/<new>-bridge --replicas=0`): two bridges post everything twice. Wait
+   until the three NATS pods are ready.
+2. **Stop the agents,** then back up. A post made after the backup is lost in the new release.
+3. **A temporary backup user** on the **old** release. The chart renders the NATS configuration from a
+   fixed file with three users that skip the login service (`auth_users`) and has no value for more, so
+   edit the release's ConfigMap `<release>-nats` (`kubectl edit configmap <old>-nats`) in two places.
+   Make a user nkey with `nk -gen user -pubout` (keep the seed in a file only you read). In the `BUS`
+   account's `users: [ ... ]`, after the last user block, add:
+
+   ```
+      {
+        nkey: "<BACKUP_USER_PUBLIC_NKEY>"
+        permissions: {
+          publish: [
+            "$JS.API.STREAM.SNAPSHOT.BUS" "$JS.SNAPSHOT.ACK.BUS.>"
+            "$JS.API.STREAM.SNAPSHOT.PRESENCE" "$JS.SNAPSHOT.ACK.PRESENCE.>"
+            "$JS.API.STREAM.SNAPSHOT.STATS" "$JS.SNAPSHOT.ACK.STATS.>"
+            "$JS.API.STREAM.SNAPSHOT.GOALS" "$JS.SNAPSHOT.ACK.GOALS.>"
+            "$JS.API.STREAM.SNAPSHOT.ASKCARDS" "$JS.SNAPSHOT.ACK.ASKCARDS.>"
+            "$JS.API.STREAM.SNAPSHOT.TRUST" "$JS.SNAPSHOT.ACK.TRUST.>"
+            "$JS.API.STREAM.SNAPSHOT.KEYS" "$JS.SNAPSHOT.ACK.KEYS.>"
+            "$JS.API.STREAM.SNAPSHOT.PROMPTS" "$JS.SNAPSHOT.ACK.PROMPTS.>"
+            "$JS.API.STREAM.SNAPSHOT.KV_BUS_BRIDGE" "$JS.SNAPSHOT.ACK.KV_BUS_BRIDGE.>"
+            "$JS.API.STREAM.SNAPSHOT.KV_BUS_BRIDGE_SEEN" "$JS.SNAPSHOT.ACK.KV_BUS_BRIDGE_SEEN.>"
+            "$JS.API.STREAM.SNAPSHOT.KV_BUS_DIRECTORY" "$JS.SNAPSHOT.ACK.KV_BUS_DIRECTORY.>"
+            "$JS.API.STREAM.SNAPSHOT.KV_BUS_NOTICES" "$JS.SNAPSHOT.ACK.KV_BUS_NOTICES.>"
+          ]
+          subscribe: [ "_INBOX.>" ]
+        }
+      }
+   ```
+
+   and in the `authorization.auth_callout` block add the key to `auth_users`, e.g.
+   `auth_users: [ "<service key>", "<js key>", "<BACKUP_USER_PUBLIC_NKEY>" ]` (the metrics user's key is
+   in that list only when `nats.keys.metricsUser` is set: leave it). The reloader (`nats.reloader`)
+   applies it within about a minute; without it, restart the pod. **Remove both edits when the backup is
+   done** (put the lines back, or `helm upgrade` the old release with its values, which renders the
+   ConfigMap again): the user may snapshot every stream.
+4. **Back up** the twelve streams: `BUS`, `PRESENCE`, `STATS`, `GOALS`, `ASKCARDS`, `TRUST`, `KEYS`,
+   `PROMPTS` and the buckets' `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN`, `KV_BUS_DIRECTORY`,
+   `KV_BUS_NOTICES`, each with `nats stream backup <stream> <dir>/<stream>` as the backup user
+   (`--nkey <seed file>`, from a pod in the old release's namespace that reaches NATS under a name its
+   certificate carries). Keep the archive of the volume (*Back up and restore*) as well. Measured: a
+   backup and restore of the four buckets keeps configuration, messages, revisions, history and
+   `deny_delete`; only `num_replicas` differs.
+5. **A temporary restore user** on the **new** release, made the same way (a new nkey, the same two
+   places in `<new>-nats`), with:
+
+   ```
+      {
+        nkey: "<RESTORE_USER_PUBLIC_NKEY>"
+        permissions: {
+          publish: [
+            "$JS.API.STREAM.RESTORE.BUS" "$JS.SNAPSHOT.RESTORE.BUS.>"
+            "$JS.API.STREAM.RESTORE.PRESENCE" "$JS.SNAPSHOT.RESTORE.PRESENCE.>"
+            "$JS.API.STREAM.RESTORE.STATS" "$JS.SNAPSHOT.RESTORE.STATS.>"
+            "$JS.API.STREAM.RESTORE.GOALS" "$JS.SNAPSHOT.RESTORE.GOALS.>"
+            "$JS.API.STREAM.RESTORE.ASKCARDS" "$JS.SNAPSHOT.RESTORE.ASKCARDS.>"
+            "$JS.API.STREAM.RESTORE.TRUST" "$JS.SNAPSHOT.RESTORE.TRUST.>"
+            "$JS.API.STREAM.RESTORE.KEYS" "$JS.SNAPSHOT.RESTORE.KEYS.>"
+            "$JS.API.STREAM.RESTORE.PROMPTS" "$JS.SNAPSHOT.RESTORE.PROMPTS.>"
+            "$JS.API.STREAM.RESTORE.KV_BUS_BRIDGE" "$JS.SNAPSHOT.RESTORE.KV_BUS_BRIDGE.>"
+            "$JS.API.STREAM.RESTORE.KV_BUS_BRIDGE_SEEN" "$JS.SNAPSHOT.RESTORE.KV_BUS_BRIDGE_SEEN.>"
+            "$JS.API.STREAM.RESTORE.KV_BUS_DIRECTORY" "$JS.SNAPSHOT.RESTORE.KV_BUS_DIRECTORY.>"
+            "$JS.API.STREAM.RESTORE.KV_BUS_NOTICES" "$JS.SNAPSHOT.RESTORE.KV_BUS_NOTICES.>"
+          ]
+          subscribe: [ "_INBOX.>" ]
+        }
+      }
+   ```
+
+   Rights measured with nats-server 2.15.4 by tracing each client. Remove it when the restore is done.
+6. **Restore straight to three copies:** `nats stream restore <stream> <dir>/<stream> --replicas 3` for
+   each of the twelve (`--replicas 5` for five nodes), as the restore user. There is no second step and no
+   `STREAM.UPDATE` right: restore sets `num_replicas` itself. (The flag is read from natscli's source,
+   `cli/backup_command.go`, where restore applies the stream-edit flags over the backed-up configuration;
+   it was not run here, and the restore itself with `num_replicas` 3 was measured through the API. The
+   CLI also looks the stream up after the restore; if that is refused for lack of an info right, the
+   data is restored: check it as an administrator.) `nats stream restore` is hidden in recent CLI versions
+   and prints a hint for `nats backup restore stream`, which takes the same flags. The messages keep
+   their original timestamps, so entries with a short life (`KV_BUS_BRIDGE_SEEN` keeps 1 h, `PRESENCE` 24 h)
+   may be gone after the move.
+7. **Switch over.** Remove the restore user's edits. Stop the old release's login service and bridge
+   (`kubectl scale deployment/<old>-auth deployment/<old>-bridge --replicas=0`), start the new release's
+   (`helm upgrade <new> ... --set auth.paused=false`, then `kubectl scale deployment/<new>-bridge
+   --replicas=1` if you scaled it), and move the host name agents dial to the new release's NATS
+   Service. The login service waits for a cluster that is still starting (`JetStream is not ready yet`
+   lines in its log), for one budget of 2 minutes in all, shared by every request of the start, and
+   makes what is missing with `num_replicas` 3 (a stream that is still at 1 gets a warning that names the
+   stream and the `$JS.API.STREAM.UPDATE.<stream>` right the replica step needs; the example
+   configuration has those rights commented out, [section 8.3](arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights)).
+   The way back is the old release: scale its login service and bridge up again, and move the host name
+   back. What was posted in the new release meanwhile stays there.
+
+**Rolling updates.** The readiness probe is green when a node's JetStream runs, not when it has caught up,
+so the next node could restart too early and a stream lose its majority. The chart sets
+`minReadySeconds` (`nats.cluster.minReadySeconds`, 30 by default) on the StatefulSet. That does **not**
+cover a node that needs longer than that to catch up: before each update, and while it rolls, check
+`nats server report jetstream` (or `/healthz` on each node) shows every node current.
 
 **Check:** `nats stream ls` lists the streams with `Replicas: 3`, `nats server report jetstream` shows
 three servers and one meta leader, and a session joins and posts. Stopping one pod

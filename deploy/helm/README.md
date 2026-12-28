@@ -70,9 +70,17 @@ start would stop there. Above 1 the render stops until three values answer three
 |---|---|---|
 | The routes' certificate | `nats.cluster.tls.secretName` | Whoever can open a route joins as a server and sees everything, so the routes use mutual TLS (`verify: true`). An existing Secret of its own with `ca.crt`, `tls.crt` and `tls.key`: one certificate for every node, from a CA only the cluster trusts, with the SANs `*.<release>-nats-headless` and `*.<release>-nats-headless.<namespace>.svc` (the routes name the pods by `<pod>.<release>-nats-headless`) and both key usages, `serverAuth` and `clientAuth` (a node is the server and the client of a route). The chart does not make it. |
 | Not released | `nats.clusterPreview: true` | A person's answer is confirmed stored only once ADR-046 is built in the console and the bridge; the lab says it accepts that. |
-| One node to three | `nats.cluster.backupDone: true` | A cluster does not adopt a single node's data: a node started on a standalone's store directory shows no streams, and the files stay on disk. Back up and restore the streams first ([scale NATS from one node to three](../../docs/operator-guide.md#scale-nats-from-one-node-to-three)). |
+| One node to three | `nats.cluster.backupDone: true` | A cluster does not adopt a single node's data: a node started on a standalone's store directory shows no streams, **and deletes that volume's streams about 30 s after the cluster has a meta leader** (measured, nats-server 2.15.4), so the old volume is never attached to the new nodes. Back up the old release and restore into a new one first ([scale NATS from one node to three](../../docs/operator-guide.md#scale-nats-from-one-node-to-three)). |
 
 Three nodes protect what is stored, not what is sent while a new leader is elected: a post sent in those seconds can be lost without an error (the sender's echo check reports it for a post to the home; direct messages, reactions and an answer from the console or the bridge are not confirmed until ADR-046 is built).
+
+A guard answers only to the value `true` (`--set-string nats.clusterPreview=false` stops the render). The cluster block has `no_advertise: true`, so clients are not told every pod's IP.
+
+**An existing release is never changed in place between one node and more,** in either direction (a single server refuses streams with three copies): the chart reads the release's StatefulSet with `lookup` and stops the render when its `replicas` is 1 and `nats.replicas` is more, or the other way. Where `lookup` answers nothing (`helm template`, and GitOps tools that render without the cluster) nothing is refused, so the guide's way, a new release, is yours to keep. A new release for the restore runs with `auth.paused: true` (no login service pod) until the streams are restored.
+
+**Port 6222.** With `networkPolicy.enabled: false` only the mutual TLS protects the route port: any pod that reaches 6222 can try to open a route, and the certificate check is the only gate. Keep the network policy on for a cluster.
+
+**Rolling updates.** `nats.cluster.minReadySeconds` (30 by default) is the StatefulSet's `minReadySeconds`: the next node restarts only that long after the previous one is ready, because the readiness probe (`/healthz?js-enabled-only=true`) is green before a node has caught up. It does **not** cover a node that needs longer to catch up: check `nats server report jetstream` (or `/healthz` on each node) before the next update.
 
 `ci/cluster-values.yaml` answers the guards for `helm lint`; the steps and the checks of the
 move are in the [setup guide](../../docs/operator-guide.md#scale-nats-from-one-node-to-three), the
