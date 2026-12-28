@@ -738,10 +738,22 @@ def counting(*outcomes: object) -> tuple[httpx.MockTransport, list[str]]:
     return httpx.MockTransport(handle), seen
 
 
-def tls_failure() -> httpx.ConnectError:
+def tls_failure(cause: ssl.SSLError) -> httpx.ConnectError:
     error = httpx.ConnectError("tls")
-    error.__cause__ = ssl.SSLCertVerificationError("certificate verify failed")
+    error.__cause__ = cause
     return error
+
+
+def tls_without_reason() -> ssl.SSLError:
+    cause = ssl.SSLError()
+    cause.reason = None  # type: ignore[misc]  # the library's own errors have the attribute, sometimes empty
+    return cause
+
+
+def bad_certificate() -> ssl.SSLCertVerificationError:
+    cause = ssl.SSLCertVerificationError("certificate verify failed")
+    cause.verify_message = "unable to get local issuer certificate"
+    return cause
 
 
 @pytest.mark.parametrize("nothing", [httpx.ConnectError("refused"), httpx.ConnectTimeout("slow"),
@@ -761,11 +773,12 @@ def test_rt_6_48_an_answer_on_the_3rd_try_is_taken(store):
 @pytest.mark.parametrize("answer", [
     httpx.Response(404), httpx.Response(503), httpx.Response(302, headers={"location": "https://x.example.org"}),
     httpx.Response(200, content=b"{}"), httpx.Response(200, content=b"y" * (served.ANSWER_MAX + 1)),
-    tls_failure(), httpx.RemoteProtocolError("closed"),
-], ids=["404", "503", "redirect", "wrong", "oversized", "certificate", "protocol"])
+    tls_failure(bad_certificate()), tls_failure(tls_without_reason()), httpx.RemoteProtocolError("closed"),
+], ids=["404", "503", "redirect", "wrong", "oversized", "certificate", "tls", "protocol"])
 def test_rt_6_48_any_answer_and_a_tls_error_end_the_tries(store, answer):
     transport, seen = counting(answer)
-    assert run(given(), store, transport).reason and len(seen) == 1
+    reason = run(given(), store, transport).reason
+    assert reason and "AttributeError" not in reason and len(seen) == 1
 
 
 def test_rt_6_48_a_console_that_began_to_answer_is_not_asked_again(store, monkeypatch):
