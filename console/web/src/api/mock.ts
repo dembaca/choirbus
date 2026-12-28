@@ -617,6 +617,10 @@ const liveAsk = (end: Ask["end"]): AskWire => ({
 const mockDm = (id: string, tool: string, ...texts: string[]): string =>
   `🔐 **Permission for \`${tool}\`?** · id \`${id}\`\n` + texts.map((t) => `\`\`\`\n${t}\n\`\`\``).join("\n")
 
+/** The same for a `Bash` command, which stands by itself (#1804). */
+const mockCommandDm = (id: string, command: string, words: string): string =>
+  `🔐 **Permission for \`Bash\`?** · id \`${id}\`\n\nCommand:\n\n\`${command}\`\n\nAgent intent:\n\`\`\`\n${words}\n\`\`\``
+
 /** Four prompts of the operator's own agent (RT-6.43 step 15): a command and an issue comment that take
  * the passkey (the comment with characters that are not what they look like), a file write that stays at
  * the terminal, and one closed a while ago, of which only the direct message's text is left. */
@@ -625,7 +629,7 @@ function mockPrompts(at: number): PermissionPrompt[] {
                  where: "answer in the DM or the terminal; it may already be answered there" }
   const whole = { ...base, state: "open", cut: false, allow: "signed", answerable: true } as const
   return [
-    { ...whole, id: "abcde", asked: at - 60, tool: "Bash", salt: "AAECAwQFBgcICQoLDA0ODw", text: mockDm("abcde", "Bash", "Push the rebased chart branch", '{"command": "git push --force-with-lease origin feat/helm-chart"}'),
+    { ...whole, id: "abcde", asked: at - 60, tool: "Bash", salt: "AAECAwQFBgcICQoLDA0ODw", text: mockCommandDm("abcde", "git push --force-with-lease origin feat/helm-chart", "Push the rebased chart branch"),
       call: JSON.stringify({ command: "git push --force-with-lease origin feat/helm-chart", timeout: 120000 }),
       description: "Push the rebased chart branch" },
     { ...whole, id: "abcdf", asked: at - 4 * 60, tool: "mcp__jira__add_comment", salt: "EBESExQVFhcYGRobHB0eHw",
@@ -637,7 +641,7 @@ function mockPrompts(at: number): PermissionPrompt[] {
       answerable: false, text: mockDm("abcdg", "Write", "", '{"file_path": "docs/operator-guide.md"}'), description: "",
       call: '{"file_path":"/home/ann/web-app/docs/operator-guide.md","content":"‹5120 chars›"}' },
     { ...base, id: "abcdh", asked: at - 20 * 60, state: "closed", closed: at - 19 * 60, tool: null, allow: null,
-      text: mockDm("abcdh", "Bash", "Make a folder for the test pages", '{"command": "mkdir -p out/pages", "description": "Make a folder for the test pages"}'),
+      text: mockCommandDm("abcdh", "mkdir -p out/pages", "Make a folder for the test pages"),
       cut: false, salt: null, call: null, description: null, answerable: false, outcome: "allowed" },
   ]
 }

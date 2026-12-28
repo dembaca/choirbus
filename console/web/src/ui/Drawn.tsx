@@ -11,8 +11,8 @@ import { cutter, lineStarts, words, type Lines } from "./wrap"
 
 /** Never drawn as itself: controls, format and direction characters, surrogates, private and unassigned ones,
  * line and paragraph separators, spaces other than U+0020, combining marks (they lie over the letter before),
- * what a browser may draw as nothing, and the blank braille pattern. */
-export const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u
+ * what a browser may draw as nothing, the blank braille pattern, U+2424 and U+FFFC. */
+export const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}\p{M}\p{Default_Ignorable_Code_Point}\u2424\u2800\ufffc]/u
 export const SPACES_MAX = 8
 
 export type Piece =
