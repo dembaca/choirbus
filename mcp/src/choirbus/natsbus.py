@@ -1187,6 +1187,9 @@ class Attestation:
     # Whether the login service ever kept a key list for the owner (RT-6.41 step 3, #1494): "never" or
     # "listed", '' when the record says neither (an older service, a doubt, any other value).
     owner_key_list: str = ""
+    # Whether the agent's people consumers carry people's remarks (#770, RT-6.42 step 8): the login service's word
+    # on this login; False when the record states none (an older service, a host that reads none).
+    remarks: bool = False
 
 
 def _person(obj: Any, what: str) -> tuple[str, str]:
@@ -1260,7 +1263,7 @@ def decode_attestation(data: bytes, agent: str) -> Attestation:
                        trusted=tuple(_person(t, "a trusted entry") for t in trusted),
                        cut=cut, exp=float(_int(obj, "exp")), home=home, alias=_attested_alias(obj),
                        home_owner=_attested_home_owner(obj), home_public=_attested_home_public(obj),
-                       owner_key_list=_attested_key_list(obj))
+                       owner_key_list=_attested_key_list(obj), remarks=obj.get("remarks") is True)
 
 
 # An agent's readable name as the service issues it (#413): lower-case, a

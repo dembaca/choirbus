@@ -289,7 +289,7 @@ func TestNewestAliasIgnoresExpiry(t *testing.T) {
 // RT-6.41 (#1495, #1494): home_public and owner_key_list are the hosts'; the bridge's strict read
 // must keep a record that carries them, whatever their value, and still refuse a key it does not know.
 func TestRT641TheHostsKeysKeepTheRecord(t *testing.T) {
-	for _, key := range []string{"home_public", "owner_key_list"} {
+	for _, key := range []string{"home_public", "owner_key_list", "remarks"} {
 		for _, v := range []string{`true`, `false`, `null`, `"never"`, `"listed"`, `7`, `{}`} {
 			body := strings.Replace(attestBody(nil), "{", `{"`+key+`":`+v+",", 1)
 			a, err := DecodeAttestation("coder", []byte(body))

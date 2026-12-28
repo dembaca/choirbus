@@ -320,7 +320,7 @@ PROVEN = {
         # #1644 and #311 on dev 01c840808: the tags pass
         # #770: natsbus reads a console remark beside the answer (`_on_remark_deliver`), which no older
         # reader reaches: the tags pass, only the digest moves
-        "2b65b3b432b583a505295a8b3aec82619bece550be2fd30e1f76c82f591064cf",
+        "ba1728caf5bb1d30190f4ab68362657c61fde666f82feffd48bb37d5b9e5c2ac",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

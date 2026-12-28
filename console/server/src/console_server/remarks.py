@@ -123,7 +123,7 @@ def check(fleet: Fleet, anchor: str | None, req: Request) -> tuple[str, str | No
     """Whether the person with `anchor` may write `req` now (RT-6.43 step 14, ADR-031 point 7):
     ("ok", the asking agent), or an answer's refusals that hold for a text too: `unknown` (also an
     ask the agent's server posted itself), `ambiguous`, `expired` (only with EXPIRED_TAKES_REMARK
-    off), `agent_gone`, `agent_release`. No card or choice: a remark approves nothing."""
+    off), `agent_gone`, `agent_release` (also a login whose consumers carry no remarks). No card or choice: a remark approves nothing."""
     target = fleet.answer_target(anchor, req.ask)
     if target is None:
         return "unknown", None
@@ -136,7 +136,7 @@ def check(fleet: Fleet, anchor: str | None, req: Request) -> tuple[str, str | No
         return "expired", None
     if fleet.state_of(agent) == "offline":
         return "agent_gone", None
-    if not release_remarks(fleet.release_of(agent)):
+    if not (fleet.gets_remarks(agent) and release_remarks(fleet.release_of(agent))):
         return "agent_release", None
     return "ok", agent
 

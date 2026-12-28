@@ -68,6 +68,23 @@ func TestTheAttestationSaysWhetherAKeyListWasEverKeptForTheOwner(t *testing.T) {
 	}
 }
 
+// #770: the record says that the agent gets people's remarks exactly when its hello asked for them, so a
+// console sends none into a login from before the login service knew the word.
+func TestTheAttestationSaysWhetherTheAgentGetsRemarks(t *testing.T) {
+	l := newLab(t)
+	f := &fakeAttester{}
+	l.svc.SetAttester(f)
+	for _, reads := range []bool{false, true, false} {
+		if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home", Remarks: reads}, nil); err != nil {
+			t.Fatal(err)
+		}
+		p, att := lastAttestation(t, f)
+		if att.Remarks != reads || strings.Contains(string(p.body), "remarks") != reads {
+			t.Errorf("reads %v: %s", reads, p.body)
+		}
+	}
+}
+
 // stubKeys is the directory with its word on a key list replaced.
 type stubKeys struct {
 	directory.Anchors

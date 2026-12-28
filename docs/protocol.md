@@ -488,7 +488,8 @@ thread, under the person's own NATS credential:
 ```
 
 The word on the wire is `note` (from 0.134.0), so that remarks only go to hosts that can read them: the login
-service puts the filter on an agent's people consumer only when the hello says `"remarks": true`.
+service puts the filter on an agent's people consumer only when the hello says `"remarks": true`, states that in
+the agent's attestation (`remarks`), and the console sends only to an agent whose attestation has it.
 
 The person is the subject's last token, never the body. The body, format v1, at most
 8 KiB, exactly these five keys:

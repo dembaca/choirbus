@@ -727,6 +727,11 @@ class Fleet:
         att = self._attests.get(agent)
         return att[2] if att and att[2].exp > self.server_now else None
 
+    def gets_remarks(self, agent: str) -> bool:
+        """Whether a remark reaches `agent` now: the login service says its consumers carry them (#770)."""
+        att = self._fresh_attestation(agent)
+        return att is not None and att.remarks
+
     def own(self, anchor: str | None) -> set[str]:
         """The agents whose fresh attestation names `anchor` as owner: the "Mine" of the
         agents list (#283). Without the anchor, none."""
@@ -1047,7 +1052,7 @@ class Fleet:
         on an ask the agent's server posted itself."""
         return (self.answers_in(agent, home) and ask.mm.startswith(f"n1:{home}:") and not gone
                 and self.remark_in_time(ask)
-                and remarks.release_remarks(self.release_of(agent))
+                and self.gets_remarks(agent) and remarks.release_remarks(self.release_of(agent))
                 and not remarks.host_ask(whole or ask) and self.holders(ask.mm) == [agent])
 
     def full_card(self, agent: str, ask: natsbus.OpenAsk) -> natsbus.OpenAsk | None:

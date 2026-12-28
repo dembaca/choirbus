@@ -23,9 +23,10 @@ From before 0.123.0 the bridge goes before the login service.
 
 ## Upgrading to 0.134.0: a home's consumer gets a fourth filter
 
-Remarks only go to hosts that can read them. **Update the login service before the console:** beside an older
-login service the console's text on an ask is not sent, and the card says so. A host gets remarks from its first
-login after both updates.
+Remarks only go to hosts that can read them: an ask's card has the field once its agent has logged in on 0.134.0 with
+a login service on 0.134.0, else none. **Update the bridge before the hosts,** as always: an older bridge drops the
+attestation of an agent on 0.134.0, and with it what it knows of the agent's owner and home. Rolling back: the hosts
+before the bridge.
 
 The bridge copies a person's free text from the console into the ask's Mattermost thread (#770). A `bridge_<home>`
 consumer the login service made gets the filter `bus.note.<home>.*` from the service. One you made yourself needs it: the bridge logs an error with

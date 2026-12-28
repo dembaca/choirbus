@@ -102,6 +102,7 @@ async def test_the_route_refuses_before_it_publishes(console: Any, monkeypatch: 
 
 @pytest.mark.parametrize("fleet,state", [
     ({"release": "v0.133.0"}, "agent_release"),
+    ({"remarks": False}, "agent_release"),   # logged in before its consumers carried remarks
     ({"state": "bye"}, "agent_gone"),
     ({"asks_a": [go_ask(title=login_notice.ASK_TITLE)]}, "unknown"),   # the server's own ask
 ])

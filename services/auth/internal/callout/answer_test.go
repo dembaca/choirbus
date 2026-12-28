@@ -554,6 +554,45 @@ func TestOnlyAHostThatReadsRemarksGetsThem(t *testing.T) {
 	}
 }
 
+// A host that reads remarks, logged in while the login service gave no filter for them: at its next
+// credential a remark behind its cursor stays unread. So the console sends none until the attestation
+// of a login with the filter says so (Attestation.Remarks).
+func TestAFilterThatComesLaterBringsNoRemarkBehindTheCursor(t *testing.T) {
+	for name, later := range map[string]bool{"nothing after it": false, "a post handed over after it": true} {
+		t.Run(name, func(t *testing.T) {
+			c := newConsumerLab(t, nil)
+			c.setup()
+			host := newHost()
+			bob, err := c.login("bob", host, Hello{Home: "home"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sub := c.listen(bob, "deliver."+bob.name+".hu.home")
+			c.publish("bus.hu.home.alice", "first")
+			c.publish("bus.note.home.alice", "remark")
+			if later {
+				c.publish("bus.hu.home.alice", "second")
+			}
+			var cursor uint64
+			for _, m := range take(sub, time.Second) {
+				md, err := m.Metadata()
+				if err != nil {
+					t.Fatal(err)
+				}
+				cursor = md.Sequence.Stream
+			}
+			if _, err = c.login("bob", host, Hello{Home: "home", Remarks: true,
+				Since: map[string]uint64{consumers.SinceHu + "home": cursor}}); err != nil {
+				t.Fatal(err)
+			}
+			got := take(sub, time.Second)
+			if arrived := len(got) == 1 && string(got[0].Data) == "remark"; arrived == later {
+				t.Fatalf("delivered %d", len(got))
+			}
+		})
+	}
+}
+
 // The word before (ADR-031's addition of 2026-12-29) carries no right for anybody.
 func TestNobodyMayPublishOnTheWordBefore(t *testing.T) {
 	c := newConsumerLab(t, nil)
