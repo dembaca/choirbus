@@ -198,7 +198,7 @@ func (m *Mirror) takeRemark(ctx context.Context, channelID func(context.Context)
 	if err != nil {
 		return err
 	}
-	// before the copy: the host told the agent, also where no copy is posted
+	// before the copy: the host may have told the agent, also where no copy is posted
 	m.remarkAsked(c.thread, c.who, in)
 	posted, err := m.copiedBefore(ctx, channelID, in, c.last)
 	if err != nil {

@@ -290,6 +290,21 @@ async def _reply(w: World, text: str) -> tuple[str, dict[str, Any]]:
     return sent[2], {k: v for k, v in (sent[4] or {}).items() if k.startswith("x_a2a_") and k != "x_a2a_crown"}
 
 
+async def test_the_reply_names_the_remark_it_follows_and_no_dropped_one(world: World) -> None:
+    """The bridge's answer card names a remark's person by this prop alone (RT-6.36 step 10)."""
+    async def names() -> Any:
+        await _reply(world, "Then Tuesday.")
+        return ([s for s in world.fake.sent if s[0] in ("post", "post_mm")][-1][4] or {}).get("x_answers_remark")
+
+    await _remark(world, "secret words", anchor="mallory")
+    assert await names() is None
+    await _remark(world)
+    [(_e, item)] = await world.items()
+    await _remark(world, "secret words", anchor="mallory")
+    assert await names() == item["post"]["id"]
+    assert (await server.reply_as_bot(None, ASK_ID, "x", props={"x_answers_remark": "n1:home:9"})).get("refused")
+
+
 ANSWER_FYI = {"x_a2a_v": 1, "x_a2a_kind": "answer", "x_a2a_intent": "fyi"}
 
 

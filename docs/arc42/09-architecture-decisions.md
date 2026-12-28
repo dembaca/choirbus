@@ -7903,6 +7903,9 @@ points 2 and 3 above, and replaces `<bus>.remark` wherever this decision names i
   the card says "Not sent." and keeps the text. Order: the login service, then the bridge, the console
   and the hosts. A host that logged in before the login service's update reads remarks from its next
   credential on, at most 15 minutes later.
+- **The answer card names only whom the host took.** The bridge copies a remark without knowing whether the
+  asking agent's server takes it; the server names the remark its reply follows in the prop
+  `<prefix>answers_remark` (RT-6.11 step 14), and only then does the card name the writer.
 
 ## ADR-032: The core on NATS without Mattermost: plan B is the only plan
 

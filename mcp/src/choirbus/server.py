@@ -3306,10 +3306,10 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
     if bad:
         return _refusal(bad)
     body, here = _crown_mark(message, uid, here)
-    props_final: dict[str, Any] | None = a2a.with_user(
+    props_final: dict[str, Any] | None = questions.with_remark(asked_by, a2a.with_user(
         a2a.props(message, a2a.ALL if everyone else "", crown=here,
                   home=client.work_channel_name if guest else "",
-                  to_crown=await _to_crown(client, asked_by, message, to, here)), extra)
+                  to_crown=await _to_crown(client, asked_by, message, to, here)), extra))
     if not nats_dm:  # a DM over NATS has no Mattermost post to carry the debug card
         props_final = await _with_debug(
             client, uid, props_final, channel_id=channel_id, root_id=root_id,
@@ -3468,10 +3468,10 @@ async def reply_as_bot(client: ChatPort | None, root_id: str, message: str,
             channel_id=channel_id or None,
             root_id=root_id,
             props=await _with_debug(
-                client, uid, a2a.with_user(a2a.props(message, a2a.ALL if everyone else "", crown=here,
-                                                     home=client.work_channel_name if guest else "",
-                                                     to_crown=await _to_crown(client, asked_by, message, to, here)),
-                                           extra),
+                client, uid, questions.with_remark(asked_by, a2a.with_user(
+                    a2a.props(message, a2a.ALL if everyone else "", crown=here,
+                              home=client.work_channel_name if guest else "",
+                              to_crown=await _to_crown(client, asked_by, message, to, here)), extra)),
                 channel_id=channel_id, root_id=root_id, call=_changed(debug.call_line("reply_in_thread", notes, **given), notes)),
             **_file_ids(ups),
         )

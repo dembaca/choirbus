@@ -106,7 +106,16 @@ type question struct {
 	raw, name, line string
 	at              uint64
 	answered        map[string]bool
+	remark          string    // the id of the console remark it is, "" for a post
+	before          *question // under a remark: what stood in the thread before it
 }
+
+// answersRemark is the flat prop (after the props prefix) by which the asking agent's
+// server says which console remark its reply follows: the one it took (RT-6.11 step 14).
+const answersRemark = "answers_remark"
+
+// maxRemarks bounds the remarks kept on top of each other in a thread.
+const maxRemarks = 16
 
 type answerCards struct {
 	mu      sync.Mutex
@@ -131,12 +140,14 @@ func (m *Mirror) PersonPosted(root, post, name, text string) {
 // Mattermost thread root, always over the one before, so no answer names the person of an
 // earlier post. who is the copy's name: `@username`, or the anchor where no account is
 // bound or none was found in time. Then the card shows the name the console wrote into the
-// body, which nobody checked, never without the anchor, which NATS did.
+// body, which nobody checked, never without the anchor, which NATS did. The bridge cannot
+// tell whether the host took the remark (its writer may not be one the agent trusts): it
+// counts only for a reply that names it (questionOf).
 func (m *Mirror) remarkAsked(root, who string, in remarkIn) {
 	if root == "" {
 		return
 	}
-	q := &question{line: quoteLine(in.Text)}
+	q := &question{line: quoteLine(in.Text), remark: m.natsID(in.seq)}
 	if name := strings.TrimPrefix(who, "@"); usernameRE.MatchString(name) {
 		q.raw, q.name = name, markdown.Replace(name)
 	} else {
@@ -158,6 +169,18 @@ func (a *answerCards) keep(root string, q *question) {
 	if _, ok := a.threads[root]; !ok && len(a.threads) >= MaxAnswerThreads {
 		a.evict()
 	}
+	if q.remark != "" {
+		q.before = a.threads[root]
+		cut := q
+		for range maxRemarks - 1 {
+			if cut = cut.before; cut == nil {
+				break
+			}
+		}
+		if cut != nil {
+			cut.before = nil
+		}
+	}
 	q.at, q.answered = a.tick, map[string]bool{}
 	a.threads[root] = q
 }
@@ -173,11 +196,27 @@ func (a *answerCards) evict() {
 	delete(a.threads, oldest)
 }
 
-// open is the thread's question while sender has not answered it yet, else nil.
-func (a *answerCards) open(sender, root string) *question {
+// questionOf is the thread's last question that counts for a reply: a console remark only
+// when the reply names it (taken, its answersRemark), else what stood there before.
+func (a *answerCards) questionOf(root, taken string) *question {
+	q := a.threads[root]
+	for q != nil && q.remark != "" && q.remark != taken {
+		q = q.before
+	}
+	return q
+}
+
+// taken is the console remark msg follows by its agent's server, "" for none.
+func (m *Mirror) taken(msg message.Msg) string {
+	id, _ := msg.Props[m.Prefix+answersRemark].(string)
+	return id
+}
+
+// open is the thread's question for a reply (questionOf) while sender has not answered it yet, else nil.
+func (a *answerCards) open(sender, root, taken string) *question {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	q := a.threads[root]
+	q := a.questionOf(root, taken)
 	if q == nil || q.answered[sender] {
 		return nil
 	}
@@ -207,7 +246,7 @@ type answerUndo struct {
 // card), nor for a card too long.
 func (m *Mirror) answerForm(in answerIn) *answerUndo {
 	u := &answerUndo{in: in, plain: *in.text, key: m.Prefix + AnswerCardProp}
-	q := m.asked.open(in.sender, in.root)
+	q := m.asked.open(in.sender, in.root, m.taken(in.msg))
 	if q == nil || !m.answers(q, in.msg, *in.cards) {
 		return u
 	}
@@ -351,7 +390,7 @@ func (m *Mirror) answered(sender, root string, msg message.Msg) {
 	a := &m.asked
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	q := a.threads[root]
+	q := a.questionOf(root, m.taken(msg))
 	if q == nil || toAgent(msg.Text, q.raw) {
 		return
 	}
