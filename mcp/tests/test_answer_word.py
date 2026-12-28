@@ -16,7 +16,7 @@ from test_people_over_nats import _make
 from choirbus import a2a, lease, owners, questions, server, tasks
 from choirbus.model import Post
 from choirbus.nats_port import NatsPort
-from choirbus.natsbus import Attestation, Message, PersonEvent, PersonMessage
+from choirbus.natsbus import Message, PersonEvent, PersonMessage
 
 FYI = {"x_a2a_v": 1, "x_a2a_kind": "answer", "x_a2a_intent": "fyi"}
 TO_CROWN = {"x_a2a_v": 1, "x_a2a_kind": "answer"}
