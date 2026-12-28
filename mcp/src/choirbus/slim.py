@@ -278,9 +278,7 @@ async def _facts(client: ChatPort, posts: Sequence[Post], users: dict[str, str],
     for p in posts:
         if p.reactions:
             out[p.id] = _reactions(p, users, trusted, unapproved)
-        if p.user_id in trusted and (("post", p.id) in unapproved or p.edit_at):
-            # RT-6.42 step 1: a yes counts only from a post never edited, a no always: an edited one is
-            # shown `edited` and `not_approver`, as the event marks it (server._approver_marks)
+        if _approves_nothing(p, trusted, unapproved):
             out.setdefault(p.id, {})["not_approver"] = True
     asks_only = [p for p in posts if p.kind == a2a.ASK]
     if not asks_only:
@@ -305,6 +303,13 @@ async def _facts(client: ChatPort, posts: Sequence[Post], users: dict[str, str],
             facts["answers"] = answers
         await _judged_answer(p, answers, trusted, unapproved, facts, judge)
     return {pid: facts for pid, facts in out.items() if facts}
+
+
+def _approves_nothing(p: Post, trusted: Mapping[str, str], unapproved: AbstractSet[tuple[str, ...]]) -> bool:
+    """A trusted human's post that approves nothing, shown `not_approver`: one judged so as it came (RT-6.42 step
+    9), or one edited (step 1: a yes counts only from a post never edited, a no always; as the event marks it,
+    server._approver_marks). Someone else's approves nothing anyway: no mark."""
+    return p.user_id in trusted and (("post", p.id) in unapproved or bool(p.edit_at))
 
 
 async def _judged_answer(p: Post, answers: list[str], trusted: Mapping[str, str],
