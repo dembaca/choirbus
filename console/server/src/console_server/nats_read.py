@@ -208,6 +208,7 @@ class OwnRecord(NamedTuple):
     exp: int               # the credential's end (Unix seconds)
     answer_until: int | None   # the answer right's end; 0 none; None: the record names none
     iat: int               # the credential's issue (Unix seconds)
+    answer_grace: int = 0  # #1547: seconds past an agent's credential its person may answer; 0 none
 
 
 _RECORD_KEYS = frozenset({"v", "name", "anchor", "iat", "exp"})
@@ -254,7 +255,7 @@ def decode_record(data: bytes, now: float | None = None) -> OwnRecord | None:
     fields, or those and ``answer_until`` or ``answer_grace``, ``v`` the integer 1,
     ``iat`` not ahead (a minute's leeway), ``exp`` still ahead and at most 20 minutes
     after ``iat``, ``answer_until`` 0 or within ``iat`` and ``exp``, ``answer_grace``
-    an integer from 0 to 7 days (#1547, ignored); anything else is None and dropped."""
+    an integer from 0 to 7 days (#1547), 0 when absent; anything else is None and dropped."""
     if len(data) > RECORD_MAX:
         return None
     try:
@@ -269,7 +270,7 @@ def decode_record(data: bytes, now: float | None = None) -> OwnRecord | None:
     if not (_int(v) and v == 1 and _names_ok(name, anchor) and _times_ok(iat, exp, at)
             and _until_ok(doc, iat, exp) and _grace_ok(doc)):
         return None
-    return OwnRecord(name, anchor, exp, until, iat)
+    return OwnRecord(name, anchor, exp, until, iat, doc.get("answer_grace", 0))
 
 
 class View:
@@ -318,6 +319,9 @@ class View:
         # the login service as the person (RT-6.50); dropped with the session
         self.keys: Any = None
         self.stats_lines = 0          # STATS deliveries read; the book keeps the valid ones
+        # #1547: answers sent to an ended agent's asks (ask id -> choice), in this server's memory
+        # alone, until the card ends
+        self.sent_answers: dict[str, str] = {}
 
     def fire(self) -> None:
         for wake in list(self.wakes):
@@ -363,7 +367,19 @@ class View:
         """The open asks this session's consumers delivered (RT-6.43 step 6): "for me" and
         "may answer" compare the operator's anchor from the login's own record, never the
         login name; n/a until that record came."""
-        return self.fleet.asks(self.anchor())
+        rows = self.fleet.asks(self.anchor())
+        if self.fleet.synced:
+            shown = {row["id"] for row in rows}
+            self.sent_answers = {k: v for k, v in self.sent_answers.items() if k in shown}
+        for row in rows:
+            self._away_row(row)
+        return rows
+
+    def _away_row(self, row: dict[str, Any]) -> None:
+        """An ended agent's row (#1547): `sent` with the choice this login sent it, where one went
+        out."""
+        if row["agent_gone"] and row["id"] in self.sent_answers:
+            row["sent"] = self.sent_answers[row["id"]]
 
     def notices(self) -> list[dict[str, Any]]:
         """`/v1/notices`: the login service's theft notices about the operator's own anchor
@@ -526,7 +542,7 @@ class View:
         whole = self.fleet.full_card(agent, ask)
         if ask.cut and whole is None:
             return "cut", None
-        if self.fleet.state_of(agent) == "offline":
+        if not self.fleet.reachable(agent, ask):
             return "agent_gone", None
         if not answers.release_answers(self.fleet.release_of(agent)):
             return "agent_release", None
@@ -598,6 +614,12 @@ class View:
         if self.reader is None:
             return "unavailable"
         out = await self.reader.answer(req, name)
+        if self.fleet.state_of(agent) == "offline":
+            # an ended agent's record shows nothing before its host runs again (#1547): `sent` at
+            # once, kept for the page; a refusal shows on the button, which stays
+            if out == "sent":
+                self.sent_answers[req.ask] = req.choice
+            return out
         if out != "sent":
             return out   # refused (403 login_stale) or unavailable: nothing reached the agent
         if before or not want:
@@ -1367,7 +1389,8 @@ class PersonReader(_Publisher):
                 if record is None:
                     log.warning("console: login %.10s…: an unreadable own record", login)
                 else:
-                    self.name, self.anchor, self.credential_exp, self.answer_until, self.credential_iat = record
+                    self.name, self.anchor, self.credential_exp, self.answer_until, self.credential_iat, \
+                        view.fleet.answer_grace = record
                     self.early.issued(record.iat, record.exp)
                     self._record.set()
                     self._issued.set()
