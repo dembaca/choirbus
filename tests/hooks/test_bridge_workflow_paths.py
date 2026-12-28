@@ -34,6 +34,7 @@ KNOWN = {
     "tests/vectors/crown-handover.json": "internal/presence/crown_vectors_test.go",
     "tests/vectors": "internal/presence/crown_vectors_test.go",
     "tests/vectors/mentions.json": "internal/mirror/mirror_test.go",
+    "tests/vectors/bus-words.json": "internal/mirror/answercard_test.go",
     "tests/vectors/foreign-ask.json": "internal/postlinks/request_test.go",
     "tests/vectors/status-records": "cmd/bridged/statusrecord_test.go",
     "mcp/tests/testdata/bridge_records": "internal/inbound/bridgerecords_test.go",
