@@ -1483,6 +1483,7 @@ class NatsPort:
                 bus.waived_source = self.waived_source
                 bus.on_home_grant = self._on_home_grant  # RT-6.10 step 8
                 bus.on_synced = self._on_synced  # #1401: the held posts judged again
+                bus.on_presence_read = lease.crown_input  # #1806: a crown that passed is armed at once
                 bus.on_other_grants = self._on_home_grant
                 await bus.start()
                 try:  # a start that fails from here stops its bus: the retry starts the only one
