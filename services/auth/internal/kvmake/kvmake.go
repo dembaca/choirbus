@@ -46,7 +46,8 @@ func Create(ctx context.Context, js jetstream.JetStream, cfg jetstream.KeyValueC
 // OneCopyWarning is the warning for a stream made with 1 copy because not all nodes were up.
 func OneCopyWarning(stream string) string {
 	return "stream " + stream + " was created with 1 copy because not all nodes were up; set CB_AUTH_JS_REPLICAS again " +
-		"and restart the login service once all nodes are up, the replica update step raises it"
+		"and restart the login service once all nodes are up, the replica update step raises it; it needs the right " +
+		"$JS.API.STREAM.UPDATE." + stream + " (see section 8.3: commented out in the example config)"
 }
 
 func createOnce(ctx context.Context, js jetstream.JetStream, cfg jetstream.KeyValueConfig, replicas int, log *slog.Logger) (jetstream.KeyValue, error) {

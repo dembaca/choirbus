@@ -187,7 +187,7 @@ func TestOfflinePeerAfterTheBudgetMakesOneCopyAndSaysWhatToDo(t *testing.T) {
 		t.Fatalf("a line per wait: %v", rec.msgs)
 	}
 	all := strings.Join(rec.msgs, " ") + " " + strings.Join(attrs, " ")
-	for _, want := range []string{"BUS", "1 copy", "CB_AUTH_JS_REPLICAS", "restart", "all nodes"} {
+	for _, want := range []string{"BUS", "1 copy", "CB_AUTH_JS_REPLICAS", "restart", "all nodes", "$JS.API.STREAM.UPDATE.BUS", "section 8.3"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("the warning lacks %q: %s", want, all)
 		}

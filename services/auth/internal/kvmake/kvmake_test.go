@@ -175,7 +175,7 @@ func TestABucketWithAnOfflinePeerAfterTheBudgetHasOneCopyAndAWarning(t *testing.
 	if n := len(*seen); n < 3 || (*seen)[n-1] != 1 {
 		t.Fatalf("tries at 3, then one at 1: %v", *seen)
 	}
-	for _, want := range []string{"KV_B", "1 copy", "CB_AUTH_JS_REPLICAS", "restart", "all nodes"} {
+	for _, want := range []string{"KV_B", "1 copy", "CB_AUTH_JS_REPLICAS", "restart", "all nodes", "$JS.API.STREAM.UPDATE.KV_B", "section 8.3"} {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("the warning lacks %q:\n%s", want, buf.String())
 		}

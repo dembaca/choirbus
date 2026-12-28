@@ -36,6 +36,24 @@ var (
 	Attempt = 5 * time.Second
 )
 
+type budgetKey struct{}
+
+// WithBudget returns a context that carries one deadline, Budget from now, for every Wait and
+// WaitCluster that runs under it: the whole start shares one budget instead of each request
+// having its own (#1253: with one node down BUS would use two minutes and PRESENCE the rest of
+// the start's time). Created once at the start, when the replica count is above 1.
+func WithBudget(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithCancel(context.WithValue(ctx, budgetKey{}, time.Now().Add(Budget)))
+}
+
+// deadline is the end of the shared budget, or Budget from now for a wait that has none of its own.
+func deadline(ctx context.Context) time.Time {
+	if d, ok := ctx.Value(budgetKey{}).(time.Time); ok {
+		return d
+	}
+	return time.Now().Add(Budget)
+}
+
 // NotReady says err is the API's "temporarily unavailable" answer (10008).
 func NotReady(err error) bool {
 	var api *jetstream.APIError
@@ -61,7 +79,8 @@ func ClusterNotReady(err error) bool { return NotReady(err) || PeersDown(err) ||
 // Wait runs step and, while it fails with an error notReady accepts, runs it
 // again after a pause, with one line per failed attempt that names what
 // (the stream) and the cause. Any other error, and the end of ctx, return at
-// once; after Budget the last error returns, wrapped in the clear sentence.
+// once; after Budget (or the end of the budget WithBudget gave the whole start) the last error returns,
+// wrapped in the clear sentence.
 // log may be nil.
 func Wait(ctx context.Context, log *slog.Logger, what string, step func(context.Context) error, notReady func(error) bool) error {
 	return wait(ctx, log, what, step, notReady, 0)
@@ -79,14 +98,14 @@ func wait(ctx context.Context, log *slog.Logger, what string, step func(context.
 	if log == nil {
 		log = slog.Default()
 	}
-	start := time.Now()
+	end := deadline(ctx)
 	pause := First
 	for {
 		err := try(ctx, step, attempt)
 		if err == nil || !notReady(err) || ctx.Err() != nil {
 			return err
 		}
-		if time.Since(start)+pause > Budget {
+		if time.Now().Add(pause).After(end) {
 			return fmt.Errorf("JetStream still not ready after %s: %w", Budget, err)
 		}
 		log.Warn(fmt.Sprintf("JetStream is not ready yet: %v; trying again", err), "stream", what, "in", pause.String())

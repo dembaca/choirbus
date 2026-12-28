@@ -660,6 +660,12 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 		return err
 	}
 	startCtx, cancel := context.WithTimeout(ctx, startTimeout(s.JSReplicas))
+	if s.JSReplicas > 1 {
+		// One budget for every wait of the start (RT-6.45), not one per request.
+		var stopBudget context.CancelFunc
+		startCtx, stopBudget = jsready.WithBudget(startCtx)
+		defer stopBudget()
+	}
 	defer cancel()
 	tc := s.Token
 	tc.KeyFetchError = func(err error) { log.Warn("JWKS fetch failed", "reason", err.Error()) }
