@@ -114,6 +114,32 @@ async def test_the_history_pages_a_millisecond_s_posts_whole():
     assert seen == ["p1", "p2", "p3", "p4", "p5", "p6"] and pages == 2  # the first page carries the run of 20 whole: four rows
 
 
+async def test_each_person_and_each_owner_has_an_account_of_its_own():
+    """The bridge stand-in's bot records name each agent's own owner's account (`owner_account`), and a person's
+    history row their own account: two owners never share one, so a row with two owners (lab Tests 14 and 17)
+    would notice a check by account."""
+    from types import SimpleNamespace
+
+    sent: dict[str, dict[str, Any]] = {}
+
+    async def publish(subject: str, data: bytes) -> None:
+        sent[subject] = json.loads(data)
+
+    async def flush(timeout: float = 0) -> None:
+        return None
+
+    p, q = natsrig.identity("p", "paula"), natsrig.identity("q", "quentin")
+    admin = SimpleNamespace(nc=SimpleNamespace(publish=publish, flush=flush))
+    bridge = scripted.BridgeStandIn(admin=admin, agents=[p, q], anchor="paula",  # type: ignore[arg-type]
+                                    persons=("paula", "quentin"))
+    await bridge.write_records()
+    owners = {who.owner: sent[f"presence.bot.{who.name}.v1"]["owner_account"] for who in (p, q)}
+    assert owners == bridge.accounts and len(set(owners.values())) == 2, owners
+    assert all(len(a) == 26 for a in owners.values()), owners
+    row = bridge._person_row(scripted.PersonPost(scripted.mm_id("h", 1), 2, "hi", 10))
+    assert row["user_id"] == row["account"]["account"] == owners["paula"], row
+
+
 def test_the_lab_repeat_tally_counts_each_run_once():
     """A passed call with an error in its teardown is one run with an error, not a pass and one."""
     from types import SimpleNamespace

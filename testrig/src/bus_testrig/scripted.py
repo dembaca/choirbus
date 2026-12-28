@@ -468,7 +468,12 @@ class BridgeStandIn:
     #: each exception of the request handler, "<subject>: <repr>"
     failures: list[str] = field(default_factory=list)
     _next: int = 0
-    _account: str = "b" * 26
+
+    @property
+    def accounts(self) -> dict[str, str]:
+        """Each person's own Mattermost account id, by anchor: the person's (`anchor`) and every agent's owner's
+        (`persons`), so a record or a post that names the wrong person's account shows."""
+        return {who: mm_id("u", n) for n, who in enumerate(dict.fromkeys((self.anchor, *self.persons)), 1)}
 
     @property
     def nc(self) -> Any:
@@ -499,7 +504,8 @@ class BridgeStandIn:
                     for who in dict.fromkeys((self.anchor, *self.persons))]
         records += [(f"presence.bot.{a.name}.v1",
                      {"v": 1, "agent": a.name, "bot": a.uid, "username": BOT_PREFIX + a.name,
-                      "owner_account": self._account, "iat": now, "exp": now + 600}) for a in self.agents]
+                      "owner_account": self.accounts[a.owner], "iat": now, "exp": now + 600})
+                    for a in self.agents]
         for subject, body in records:
             await self.nc.publish(subject, json.dumps(body).encode())
         await self.nc.flush(timeout=5)
@@ -546,7 +552,7 @@ class BridgeStandIn:
         """The person's post in the home; `root_seq` a reply under that NATS post (its copy's
         thread in Mattermost)."""
         mm = self._mm()
-        body: dict[str, Any] = {"v": 1, "kind": "post", "mm": mm, "name": self.anchor, "text": text}
+        body: dict[str, Any] = {"v": 1, "kind": "post", "mm": mm, "name": self.anchor, "text": text, "files": 0}
         root_mm = ""
         if root_seq is not None:
             root_mm = mm_id("k", root_seq)
@@ -565,7 +571,7 @@ class BridgeStandIn:
     async def person_dm(self, agent: str, text: str) -> PersonPost:
         """The person's DM to the agent's bot (RT-6.67 step 9)."""
         mm = self._mm()
-        body = {"v": 1, "kind": "post", "mm": mm, "name": self.anchor, "text": text}
+        body = {"v": 1, "kind": "post", "mm": mm, "name": self.anchor, "text": text, "files": 0}
         seq = await self._publish(f"bus.hu.dm.{agent}.{self.anchor}", body)
         return PersonPost(mm, seq, text, int(time.time() * 1000))
 
@@ -577,7 +583,8 @@ class BridgeStandIn:
         try:
             req = json.loads(msg.data)
             agent = msg.subject.rsplit(".", 1)[-1]
-            envelope: dict[str, Any] = {"v": 1, "request": req["request"], "kind": req["kind"]}
+            # one part, the last (requests.Answer: `part`, `last`; `code` only for an error that names its case)
+            envelope: dict[str, Any] = {"v": 1, "request": req["request"], "kind": req["kind"], "part": 1, "last": True}
             if req["kind"] == "history":
                 envelope["result"] = await self.history(req.get("payload") or {})
             else:
@@ -586,7 +593,7 @@ class BridgeStandIn:
             if "result" in envelope:
                 await self.nc.flush(timeout=5)
                 self.answers.append((time.monotonic(), frozenset(
-                    r["id"] for r in envelope["result"]["posts"] if r["bot"])))
+                    r["id"] for r in envelope["result"]["posts"] if r.get("bot"))))
         except Exception as exc:  # noqa: BLE001 — kept for the lab's end, not raised into nats-py
             self.failures.append(f"{msg.subject}: {exc!r}")
 
@@ -603,17 +610,22 @@ class BridgeStandIn:
         return None
 
     async def _home_posts(self) -> list[tuple[int, str, dict[str, Any], int]]:
-        """The home's NATS posts in BUS: (sequence, sender, body, server time in ms)."""
+        """The home's NATS posts in BUS: (sequence, sender, body, server time in ms). A sequence the stream does
+        not hold (no message found) is skipped; any other failure is raised."""
         out: list[tuple[int, str, dict[str, Any], int]] = []
         for seq in range(1, await self._last_seq() + 1):
-            with contextlib.suppress(Exception):
+            try:
                 got = (await self.admin.api("$JS.API.STREAM.MSG.GET.BUS", {"seq": seq}))["message"]
-                parts = str(got["subject"]).split(".")
-                if parts[:3] != ["bus", "ch", self.home] or len(parts) != 4:
+            except RuntimeError as exc:
+                if "no message found" in str(exc).lower():
                     continue
-                body = json.loads(_b64(got["data"]))
-                if body.get("kind") == "post":
-                    out.append((seq, parts[3], body, _ms(got["time"])))
+                raise
+            parts = str(got["subject"]).split(".")
+            if parts[:3] != ["bus", "ch", self.home] or len(parts) != 4:
+                continue
+            body = json.loads(_b64(got["data"]))
+            if body.get("kind") == "post":
+                out.append((seq, parts[3], body, _ms(got["time"])))
         return out
 
     def _copy(self, seq: int, sender: str, body: dict[str, Any], at: int) -> dict[str, Any] | None:
@@ -622,18 +634,19 @@ class BridgeStandIn:
             return None
         root = body.get("root")
         return {"id": mm_id("k", seq), "user_id": bot, "channel_id": CHANNEL,
-                "root_id": mm_id("k", root) if isinstance(root, int) else "", "type": "",
+                "root_id": mm_id("k", root) if isinstance(root, int) else "",
                 "message": str(body.get("text") or ""),
                 "props": {f"{PROPS_PREFIX}nats_id": f"n1:{self.home}:{seq}"},
                 "create_at": at, "update_at": at, "edit_at": 0, "anchor": "", "bot": True}
 
     def _person_row(self, p: PersonPost) -> dict[str, Any]:
-        now = int(time.time())
-        account = {"v": 1, "account": self._account, "anchor": self.anchor, "name": self.anchor,
+        """A person's post as history.answerPost has it: `type`, `props` and `bot` left out when empty."""
+        now, uid = int(time.time()), self.accounts[self.anchor]
+        account = {"v": 1, "account": uid, "anchor": self.anchor, "name": self.anchor,
                    "approver": True, "token_iat": now, "iat": now, "exp": now + 600}
-        return {"id": p.mm, "user_id": self._account, "channel_id": CHANNEL, "root_id": p.root_mm,
-                "type": "", "message": p.text, "props": {}, "create_at": p.at_ms, "update_at": p.at_ms,
-                "edit_at": 0, "anchor": self.anchor, "bot": False, "account": account}
+        return {"id": p.mm, "user_id": uid, "channel_id": CHANNEL, "root_id": p.root_mm,
+                "message": p.text, "create_at": p.at_ms, "update_at": p.at_ms,
+                "edit_at": 0, "anchor": self.anchor, "account": account}
 
     async def history(self, payload: dict[str, Any]) -> dict[str, Any]:
         """The bridge's history read (RT-6.42 step 11): the copies and the people's posts from
@@ -649,7 +662,7 @@ class BridgeStandIn:
             rows = [r for r in rows if r["create_at"] >= int(payload.get("since") or 0)]
         rows.sort(key=lambda r: r["create_at"])
         rows, more = _page(rows, max(1, int(payload.get("limit") or 200)))
-        self.answered_copies.update(r["id"] for r in rows if r["bot"])
+        self.answered_copies.update(r["id"] for r in rows if r.get("bot"))
         out: dict[str, Any] = {"v": 1, "channel": self.home, "channel_id": CHANNEL, "posts": rows}
         if thread:
             out["thread"] = thread
