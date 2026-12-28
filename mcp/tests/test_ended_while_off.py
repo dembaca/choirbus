@@ -1,5 +1,5 @@
 """RT-6.65 step 4: a no or a withdrawal read back in a backlog that is not whole goes on where the agent holds an answer
-of that person which it ends (RT-6.11 step 3); where the agent holds none, nothing is told."""
+of that person which it ends (RT-6.11 step 3); where the agent holds none, a no alone, as its person's last word."""
 
 from __future__ import annotations
 
@@ -61,8 +61,9 @@ async def _told(w: World) -> list[Any]:
     (["+1"], ["back one"], [], YES),  # another one than the answer it holds
     (["+1"], ["back eyes"], [], YES),
     ([], ["back +1"], [], None),
-    ([], ["-1"], [], None),
-    ([], ["console no"], [], None),
+    ([], ["-1"], ["no"], "no"),
+    ([], ["console no"], ["no"], "no"),
+    ([], ["-1", "back -1"], [], None),
 ])
 async def test_what_ends_an_answer_the_agent_holds_goes_on(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
                                                            heard: list[str], away: list[str], told: list[str],
@@ -94,7 +95,8 @@ def test_what_the_process_before_handled_does_not_go_on_again(tmp_path: Path) ->
 
 def test_a_no_the_agent_has_or_that_goes_on_anyway_is_no_part_of_it() -> None:
     """RT-6.65 step 4: one up to the position, and a live one, which goes on without this rule."""
-    noes = [backlog.Item(seq, f"p{seq}", backlog.REACTION, SEQ, "-1", at=800.0, live=seq == 62) for seq in (61, 62, 63)]
+    noes = [backlog.Item(seq, f"p{seq}", backlog.REACTION, SEQ, "-1", at=800.0, live=seq == 62, no=True)
+            for seq in (61, 62, 63)]
     assert [i.seq for i in backlog._ending(noes, 61)] == [63]
 
 
