@@ -33,7 +33,7 @@ logged in: nobody answers from it, and it shows no theft notices and no permissi
 
 **Rolling back** the console below 0.133.0: the login service first, for the same reason.
 
-**A longer right.** The console does not offer an answer for an ended agent yet; the login service already grants it.
+**A longer right.** From 0.134.0 the console takes an answer to the ask of an agent whose session ended.
 Whoever may answer an agent's asks now keeps that right until 24 h after the agent's last
 credential, also after Keycloak's "Remove access" for the agent or after its host stopped trusting them; an
 operator's remark right lasts as long. Halting or retiring the home, or removing the person from the bus, still ends it
