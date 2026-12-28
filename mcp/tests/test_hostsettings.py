@@ -7,13 +7,15 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import ssl
 import stat
+import time
 from pathlib import Path
 
 import httpx
 import pytest
 
-from choirbus import compose, config, entry, hookapi, hostsettings, keystore, login, release, served
+from choirbus import compose, config, dnsfp, entry, hookapi, hostsettings, keystore, login, release, served, server
 
 URL = "https://console.example.org"
 FETCHED = "https://console.example.org/settings/v1"
@@ -103,7 +105,10 @@ def test_an_address_other_than_https_is_refused_at_the_start(store, address):
 
 def test_with_no_fingerprint_given_nothing_served_is_used(store):
     env = {"CB_SETTINGS_URL": URL}
-    state = run(env, store, answering())
+
+    def no_record(name: str, timeout: float) -> list[bytes]:
+        raise dnsfp.NoRecord
+    state = hostsettings.start(env, store=store, transport=answering(), resolve=no_record)
     assert state.computed == FP and state.given == ()
     assert "no fingerprint is given" in state.reason and f"computed {FP}, given none" in state.reason
     assert env == {"CB_SETTINGS_URL": URL}  # none of the eleven
@@ -715,3 +720,127 @@ def test_a_single_entry_of_another_or_no_console_is_not_copied(store):
     store.save(hostsettings.CONFIRMED_ENTRY, json.dumps(record))
     state = run(given("1" * 64), store, answering())
     assert state.moved is None and store.load(CONFIRMED) is None and store.load(ANSWER) is None
+
+
+# --- a console or DNS that does not answer (RT-6.48 steps 8 and 10, RT-6.51) ----------
+
+def counting(*outcomes: object) -> tuple[httpx.MockTransport, list[str]]:
+    """A console that does one outcome per request, the last one from then on."""
+    seen: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        outcome = outcomes[min(len(seen), len(outcomes)) - 1]
+        if isinstance(outcome, httpx.Response):
+            return outcome
+        assert isinstance(outcome, BaseException)
+        raise outcome
+    return httpx.MockTransport(handle), seen
+
+
+def tls_failure() -> httpx.ConnectError:
+    error = httpx.ConnectError("tls")
+    error.__cause__ = ssl.SSLCertVerificationError("certificate verify failed")
+    return error
+
+
+@pytest.mark.parametrize("nothing", [httpx.ConnectError("refused"), httpx.ConnectTimeout("slow"),
+                                     httpx.ReadTimeout("slow")], ids=["refused", "connect", "read"])
+def test_rt_6_48_a_console_that_does_not_answer_is_asked_3_times(store, nothing):
+    transport, seen = counting(nothing)
+    state = run(given(), store, transport)
+    assert len(seen) == 3 and state.silent == "console" and hostsettings.gate()
+
+
+def test_rt_6_48_an_answer_on_the_3rd_try_is_taken(store):
+    down = httpx.ConnectError("refused")
+    transport, seen = counting(down, down, httpx.Response(200, content=body()))
+    assert run(given(), store, transport).reason == "" and len(seen) == 3
+
+
+@pytest.mark.parametrize("answer", [
+    httpx.Response(404), httpx.Response(503), httpx.Response(302, headers={"location": "https://x.example.org"}),
+    httpx.Response(200, content=b"{}"), httpx.Response(200, content=b"y" * (served.ANSWER_MAX + 1)),
+    tls_failure(), httpx.RemoteProtocolError("closed"),
+], ids=["404", "503", "redirect", "wrong", "oversized", "certificate", "protocol"])
+def test_rt_6_48_any_answer_and_a_tls_error_end_the_tries(store, answer):
+    transport, seen = counting(answer)
+    assert run(given(), store, transport).reason and len(seen) == 1
+
+
+def test_rt_6_48_a_console_that_began_to_answer_is_not_asked_again(store, monkeypatch):
+    monkeypatch.setattr(served, "TIMEOUT", 0.2)
+    seen: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+
+        def trickle():
+            yield b"{"
+            time.sleep(0.4)
+            yield b"}"
+        return httpx.Response(200, content=trickle())
+    state = run(given(), store, httpx.MockTransport(handle))
+    assert len(seen) == 1 and "not read within" in state.reason
+
+
+def test_rt_6_48_a_wrong_fingerprint_is_one_fetch_and_keeps_its_text(store):
+    transport, seen = counting(httpx.Response(200, content=body()))
+    state = run(given("1" * 64), store, transport)
+    assert len(seen) == 1 and "do not match" in state.reason and not state.silent
+    assert hostsettings.how() == hostsettings.HOW and "reconnect" not in state.reason
+
+
+def test_rt_6_48_with_a_cache_the_console_is_asked_once(store):
+    assert run(given(), store, answering()).reason == ""
+    transport, seen = counting(httpx.ConnectError("refused"))
+    assert run(given(), store, transport).source == "cache" and len(seen) == 1
+
+
+def test_rt_6_48_one_limit_covers_the_lookups_and_the_tries(store, monkeypatch):
+    monkeypatch.setattr(hostsettings, "START_LIMIT", 0.6)
+    monkeypatch.setattr(hostsettings, "TRY_LEAST", 0.1)
+    lookups: list[float] = []
+
+    def resolve(name: str, timeout: float) -> list[bytes]:
+        lookups.append(timeout)
+        time.sleep(0.2)
+        raise dnsfp.LookupFailed("no answer")
+
+    def hang(request: httpx.Request) -> httpx.Response:
+        time.sleep(1.0)
+        raise httpx.ConnectError("late", request=request)
+
+    begun = time.monotonic()
+    state = hostsettings.start({"CB_SETTINGS_URL": URL}, store=store, transport=httpx.MockTransport(hang),
+                               resolve=resolve)
+    assert time.monotonic() - begun < 1.0 and state.reason
+    assert len(lookups) <= 3 and all(t <= 0.6 for t in lookups)
+    assert hostsettings.START_LIMIT < 30  # below the harness's wait for the handshake
+
+
+@pytest.mark.parametrize("transport", [silent(), answering(b"x", 503)], ids=["no-connection", "503"])
+def test_rt_6_48_an_unreachable_console_names_itself_and_no_setting(store, transport):
+    state = run({**given(), "CORRAL_SANDBOX": "1"}, store, transport)
+    said = [state.reason, hostsettings.how(), hostsettings.note(), hostsettings.info()["reason"]]
+    assert "the console at" in said[0] and all("/mcp" in text for text in said)
+    assert not any("CB_SETTINGS" in text or "fingerprint" in text for text in said)
+    assert server._off_how() == hostsettings.CONSOLE_STEP
+    assert server._status_off_why() == "settings"
+
+
+def test_rt_6_51_a_corral_host_with_a_dns_fingerprint_shows_no_fingerprint_problem(store):
+    def record(name: str, timeout: float) -> list[bytes]:
+        return [f"v=cb1 fp={FP}".encode()]
+    state = hostsettings.start({"CB_SETTINGS_URL": URL, "CORRAL_SANDBOX": "1"}, store=store,
+                               transport=silent(), resolve=record)
+    assert "fingerprint from DNS" in state.reason and server._status_off_why() == "settings"
+    assert hostsettings.how() == hostsettings.CONSOLE_STEP
+
+
+def test_rt_6_48_unanswered_dns_names_itself_and_no_setting(store):
+    state = run({"CB_SETTINGS_URL": URL}, store, answering())  # the conftest's DNS never answers
+    said = [state.reason, hostsettings.how(), hostsettings.note()]
+    assert "the lookup of _choirbus.console.example.org failed" in said[0] and "DNS" in said[2]
+    assert not any("CB_SETTINGS" in text for text in said) and all("/mcp" in text for text in said)
+    assert server._status_off_why() == "settings"

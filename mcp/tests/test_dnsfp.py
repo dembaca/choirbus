@@ -197,8 +197,12 @@ def test_a_record_that_does_not_match_keeps_the_session_off_and_names_it(store):
 ])
 def test_a_failed_lookup_or_no_record_is_no_fingerprint_never_a_match(store, resolve, why):
     state = run({"CB_SETTINGS_URL": URL}, store, resolve)
-    assert state.reason.startswith("no fingerprint is given: none is set by hand "
-                                   f"(CB_SETTINGS_FINGERPRINT) and {why}, so nothing")
+    if "failed" in why:  # DNS did not answer: said as such, no setting named (RT-6.48 step 10)
+        assert state.reason.startswith(f"{why}, so the settings of ") and "reconnects in /mcp" in state.reason
+        assert "CB_SETTINGS_FINGERPRINT" not in state.reason
+    else:
+        assert state.reason.startswith("no fingerprint is given: none is set by hand "
+                                       f"(CB_SETTINGS_FINGERPRINT) and {why}, so nothing")
     assert hostsettings.info()["fingerprint_source"] == "none"
 
 
@@ -206,7 +210,7 @@ def test_a_failed_lookup_reads_the_cache_against_no_fingerprint(store):
     """The cache is checked against the fingerprint read at this start: none, so no match."""
     run({"CB_SETTINGS_URL": URL}, store, zone(f"v=cb1 fp={FP}"))  # a good start fills the cache
     state = run({"CB_SETTINGS_URL": URL}, store, failing(), silent())
-    assert state.source == "cache" and "no fingerprint is given" in state.reason and hostsettings.gate()
+    assert state.source == "cache" and "its cached settings are not confirmed" in state.reason and hostsettings.gate()
 
 
 def test_a_console_at_an_ip_literal_needs_the_fingerprint_by_hand(store):
@@ -290,7 +294,7 @@ def test_under_corral_a_fingerprint_from_dns_reads_no_cache(store):
     assert store.load(ANSWER) is not None
     state = run(dict(corral), store, zone(f"v=cb1 fp={FP}"), silent())
     assert state.source == "none" and hostsettings.gate()
-    assert state.reason.endswith("and under corral no cache is read with a fingerprint from DNS")
+    assert "and under corral no cache is read with a fingerprint from DNS; your human reconnects" in state.reason
     # by hand, the cache is read as before
     state = run({**corral, "CB_SETTINGS_FINGERPRINT": FP}, store, zone(f"v=cb1 fp={FP}"), silent())
     assert state.reason == "" and state.source == "cache"

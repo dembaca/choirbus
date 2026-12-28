@@ -1984,7 +1984,7 @@ def _off_how(client: BusClient | None = None) -> str:
     if STALE:
         return STALE_HOW
     if hostsettings.gate():
-        return hostsettings.HOW
+        return hostsettings.how()
     if client is not None and compose.has_nats_side(client):
         if _offline(client):
             return OFFLINE_HOW
@@ -2041,7 +2041,8 @@ def _status_off_why() -> str:
     if STALE:
         return "stale"
     if gated := hostsettings.gate():
-        return "fingerprint" if "fingerprint" in gated.lower() else "settings"
+        # a console or DNS that did not answer is no fingerprint problem (RT-6.48 step 10)
+        return "fingerprint" if "fingerprint" in gated.lower() and not hostsettings.silent() else "settings"
     return "setup"
 
 
