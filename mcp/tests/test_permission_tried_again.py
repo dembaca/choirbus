@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from prompt_host import ANSWER, HOME, ID, OWNER, Host, deny, once, ref_of, signed
 
-from choirbus import natsbus, promptrelay, trust
+from choirbus import lease, natsbus, promptrelay, trust
 
 DM = natsbus.DM_SINCE
 
@@ -114,14 +114,20 @@ async def test_a_direct_message_the_relay_took_is_not_tried_again(host: Host) ->
     assert _lines(host) == [] and host.bus._last_seq[DM] == 1
 
 
-async def test_a_direct_message_that_always_fails_allows_nothing_and_is_passed(host: Host) -> None:
-    """Five tries, then the lane goes on: the prompt is open, and the next answer counts."""
+async def test_a_direct_message_that_always_fails_allows_nothing_and_the_lane_goes_on(host: Host) -> None:
+    """Five tries: the prompt is open, the cursor stays before it, bus_info counts it once, the next answer counts."""
     await host.asks()
     fails = Fails(host.port._on_person_dm, natsbus.BACKLOG_STUCK_AFTER)
     host.bus.on_person_dm = fails
     await _dm(host, 1, f"no {ID}")
     assert fails.calls == natsbus.BACKLOG_STUCK_AFTER
-    assert host.claude == [] and host.is_open() and host.bus._last_seq[DM] == 1
+    assert host.claude == [] and host.is_open() and host.bus._last_seq.get(DM, 0) == 0
+    fails.calls = 0
+    await _dm(host, 1, f"no {ID}")  # the next connection brings it again
+    assert [(s.channel, s.number) for s in host.bus.backlog_skipped()] == [(DM, 1)]
+    host.patch.setattr(lease, "_nats_source", host.bus)
+    assert any(n.startswith("1 of the posts and answers people wrote to this agent in direct messages ")
+               for n in lease.backlog_notes())
     await _dm(host, 2, f"no {ID}")
     assert host.claude == ["deny"] and host.bus._last_seq[DM] == 2
 

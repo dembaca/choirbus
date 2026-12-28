@@ -320,7 +320,7 @@ PROVEN = {
         # RT-6.65 step 4: `NatsBus` lets the answered asks of a channel lapse where people's events are missing for certain;
         # no older reader reaches it and no record changes: the tags pass, only the digest moves
         # the digest is drawn on the tree that merges the lapse of asks with dev 3b05c498f: the tags pass
-        "17c9e2621a9c6d746ed855f44596d9376001d900bfc94ee91c9bd6b5c779dffc",
+        "d7c3246bc8f632dbafb7536bbfb251a510f3660d995c61cecae20d7204d8cb65",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

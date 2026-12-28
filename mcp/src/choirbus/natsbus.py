@@ -3396,6 +3396,7 @@ class NatsBus:
     # RT-6.65 step 4: set once the session knows its own asks; None (no server behind the port): nothing to wait for
     asks_known: asyncio.Event | None = None
     agent_has: Callable[[str, BacklogItem], bool] | None = None  # RT-6.65 step 4: `Backlog.agent_has`
+    may_count: Callable[[str], bool] | None = None  # RT-6.65 step 4: `Backlog.may_count`
     open_asks: Callable[[], dict[str, list[int]]] | None = None  # channel -> the sequences of its open asks, from then on
     _backlog_task: asyncio.Future[None] | None = None
     _backlog_busy = False  # a tick hands a verdict on: another one waits for it, a delivery is held meanwhile
@@ -3408,6 +3409,7 @@ class NatsBus:
     _backlog_fails: _BacklogFails | None = None  # None: the last tick succeeded, or none ran yet
     _backlog_tries: _Tries | None = None  # the entry whose callback failed last
     _backlog_skips: tuple[Skipped, ...] = ()  # one per channel, for as long as this bus lives
+    _dm_failed = 0  # the stream sequence of the last person's direct message whose hand-over failed at every try
     # RT-6.65 step 4: whether an event bears on an open ask of the session's now, asked of the port at each such try
     bears_on_ask: Callable[[str, BacklogItem], bool] | None = None
     # RT-6.65 step 4: an event was given up at that time (epoch s): the asks open then that it bears on lapse; False
@@ -3527,7 +3529,7 @@ class NatsBus:
         self._backlog_busy = True
         try:
             ready = self.attestation_known(self.name) and self._presence_read
-            b.agent_has = self.agent_has
+            b.agent_has, b.may_count = self.agent_has, self.may_count
             if (clock := self.server_clock()) > 0:  # RT-6.65 step 3: live by the server's clock, not the host's
                 b.offset = clock - time.time()
             due = [] if self._stood and not self._connected else b.due(time.time(), ready)  # none between two logins
@@ -3689,6 +3691,9 @@ class NatsBus:
         self._handed(d.key, d.ack.stream_seq, d.at)
         log.warning("nats bus: a person's event of ~%s is skipped, its hand-over failed %d times (%s)", ch,
                     times, error)
+        self._count_skip(ch, error, since)
+
+    def _count_skip(self, ch: str, error: str, since: float) -> None:
         was = next((s for s in self._backlog_skips if s.channel == ch), Skipped(ch, 0, error, since))
         now = was._replace(number=was.number + 1, error=error)
         self._backlog_skips = (*(s for s in self._backlog_skips if s.channel != ch), now)
@@ -5920,25 +5925,31 @@ class NatsBus:
             self._handed(DM_SINCE, ack.stream_seq, at)
             return
         callback = self.on_person_dm
-        if callback is not None:
-            await self._hand_person_dm(callback, PersonEvent(DM_SINCE, anchor, ack.stream_seq, ack.time, message))
-        self._handed(DM_SINCE, ack.stream_seq, at)
+        ev = PersonEvent(DM_SINCE, anchor, ack.stream_seq, ack.time, message)
+        if callback is None or await self._hand_person_dm(callback, ev):
+            self._handed(DM_SINCE, ack.stream_seq, at)
 
-    async def _hand_person_dm(self, callback: PersonCallback, ev: PersonEvent) -> None:
-        """The message handed to the permission relay, tried again in place up to BACKLOG_STUCK_AFTER times in all; then
-        it is logged and the lane goes on: the prompt stays open. Once the relay took the prompt (`handover.told`)
+    async def _hand_person_dm(self, callback: PersonCallback, ev: PersonEvent) -> bool:
+        """Whether the message was handed to the port, tried again in place up to BACKLOG_STUCK_AFTER times in all; then
+        it is counted for bus_info and the lane goes on, the cursor still before it: the next connection brings it again,
+        unless a later one was handed on. A prompt stays open. Once the relay took the prompt (`handover.told`)
         a failure is no reason to try again: no verdict goes out twice (RT-6.13 step 7)."""
+        began = time.time()
         for left in reversed(range(BACKLOG_STUCK_AFTER)):
             try:
                 with handover.trying():
                     await self._one_person_dm(callback, ev)
-                return
+                return True
             except handover.Failed as exc:
                 if not left:
                     log.warning("nats bus: a person's direct message is skipped, its callback failed %d times (%s)",
                                 BACKLOG_STUCK_AFTER, exc)
-                    return
+                    if ev.stream_seq != self._dm_failed:  # one that comes again counts once
+                        self._count_skip(DM_SINCE, str(exc), began)
+                    self._dm_failed = ev.stream_seq
+                    return False
             await asyncio.sleep(BACKLOG_TICK_SEC)
+        return False
 
     async def _one_person_dm(self, callback: PersonCallback, ev: PersonEvent) -> None:
         try:

@@ -681,7 +681,7 @@ def backlog_notes() -> list[str]:
     handed on, time after time, what was skipped, one per channel, each open ask that lapsed, and that the asks file
     cannot be read (RT-6.11). Never a text, an author or an error's message."""
     stuck = _of_source("backlog_stuck", None)
-    out = [f"{s.number} of the posts and answers people wrote in ~{s.channel} while this session was off, or since, "
+    out = [f"{s.number} of the posts and answers people wrote {_where(s.channel)} while this session was off, or since, "
            f"could not be handed on since {_rfc3339(int(s.since))} ({s.error}) and were skipped; "
            "tell your human, who can read them in the chat (RT-6.65)"
            for s in _of_source("backlog_skipped", ())]
@@ -691,6 +691,11 @@ def backlog_notes() -> list[str]:
              "it arrives once the session has one, tell your human (RT-6.65)"] if late else []
     unread = [ASKS_UNREAD_NOTE] if _of_source("asks_unread", False) else []
     return waits + unread + ([_stuck_note(stuck)] if stuck is not None else []) + gone + out
+
+
+def _where(channel: str) -> str:
+    """`channel` as a note names it; the lane of direct messages (natsbus.DM_SINCE) is no channel."""
+    return "to this agent in direct messages" if channel.startswith("@") else f"in ~{channel}"
 
 
 def _of_source(name: str, none: Any) -> Any:

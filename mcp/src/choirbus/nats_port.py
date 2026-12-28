@@ -1495,7 +1495,7 @@ class NatsPort:
                 bus.ask_source = self._asks
                 bus.asks_known = self.asks_known  # RT-6.65 step 4
                 bus.open_asks = self._asks_by_channel
-                bus.agent_has = self._agent_has
+                bus.agent_has, bus.may_count = self._agent_has, self._may_count
                 bus.answered_asks = self._answered_asks
                 bus.left_source = lambda: self.left  # RT-6.59 step 2: a leave stops this bus next (#1723)
                 bus.hint_source = self.hint_source
@@ -4347,7 +4347,7 @@ class NatsPort:
 
     def _holds_other(self, key: str, target: str, anchor: str, said: set[str], *, ends: bool) -> bool:
         """Whether the agent holds an answer of `anchor` to its ask `target` that is none of `said`."""
-        ended = said | {"no"} if said and asks.refuses(key, target) else said
+        ended = said | asks.noes(key, target) if said else said
         ask = self._ask_of(target)
         told = self._held_answer(ask, anchor) if ask is not None else None
         if told is not None:
@@ -4583,17 +4583,8 @@ class NatsPort:
         return bool(key) and asks.readable(key) and ch in _open_ask_seqs(key, time.time())
 
     def _is_no(self, ch: str, i: backlog.Item) -> bool:
-        """`Backlog.is_no`: whether an answer is the no of the session's ask it is on: 👎, but not where it picks the second
-        of two other answers (`asks.refuses`), 3️⃣ on the server's own for a held request, 2️⃣ where the ask offers go and
-        no-go, nothing, or the file does not say what."""
-        me, ask, choice = identity.key_now(self), post_id(ch, i.target), a2a.choice_of(i.emoji)
-        if i.kind == backlog.UNREACTION or not (_answer_key(i.emoji) == "no" or choice in (2, 3)):
-            return False
-        if choice is None:
-            return asks.refuses(me, ask)
-        if asks.is_foreign(me, ask):
-            return choice == 3
-        return choice == 2 and len(asks.answers_of(me, ask)) <= 2 and asks.refuses(me, ask)
+        """`Backlog.is_no`: whether an answer is a no to the session's ask it is on (`asks.noes`)."""
+        return i.kind != backlog.UNREACTION and _answer_key(i.emoji) in asks.noes(identity.key_now(self), post_id(ch, i.target))
 
     async def _on_people_off(self, events: list[natsbus.PersonEvent]) -> None:
         """The bus's posts from while no process ran, all of a channel's verdict before any is handed on
