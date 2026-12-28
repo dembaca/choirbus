@@ -13,8 +13,8 @@ makes the (unstarted) `BusProcess` for a state directory. `LocalLab` is one prov
 nats-server on 127.0.0.1 started through `natsproc.popen`, the login service's part as a
 stand-in on the admin connection (`LabLogin`: consumers from the hello's `since`, the people
 consumer from `@hu.<channel>`, the trust consumer anew at each login, the channel record with
-the backlog's `cut`, the attestation at each login with each agent's own owner), the Mattermost
-stub, the bridge's part (`BridgeStandIn`: its records, the people's posts and reactions on
+the backlog's `cut`, the attestation at each login with each agent's own owner), the bridge's
+part (`BridgeStandIn`: its records, the people's posts and reactions on
 `<bus>.hu`, a person's DM on `<bus>.hu.dm`, and the history read with its Mattermost copies of
 the home's NATS posts under each agent's bridge bot), and the console's (`ConsoleStandIn`: a
 person's unsigned "Accept foreign requests from" and "Accept tasks from" on the trust carrier,
@@ -40,6 +40,7 @@ from typing import Any
 
 from .bus import BusProcess, McpError
 from .natsrig import (
+    CHANNEL,
     HOME,
     HOUR_NS,
     OWNER,
@@ -301,8 +302,6 @@ class LabLogin(Admin):
         """What the callout publishes before it answers a login: the channel record (with the
         backlog's `cut` when the hello asked) and the attestation, `attest_after` s later when
         that is above 0 (without waiting for it)."""
-        from .stub import CHANNEL
-
         record: dict[str, Any] = {"v": 1, "agent": agent, "channels": {home: CHANNEL}, "iat": 1, "exp": 2**40}
         if cuts:
             record["cut"] = {"for": cuts, "channels": []}
@@ -513,8 +512,6 @@ class BridgeStandIn:
         return out
 
     def _copy(self, seq: int, sender: str, body: dict[str, Any], at: int) -> dict[str, Any] | None:
-        from .stub import CHANNEL
-
         bot = next((a.uid for a in self.agents if a.name == sender), "")
         if not bot:
             return None
@@ -526,8 +523,6 @@ class BridgeStandIn:
                 "create_at": at, "update_at": at, "edit_at": 0, "anchor": "", "bot": True}
 
     def _person_row(self, p: PersonPost) -> dict[str, Any]:
-        from .stub import CHANNEL
-
         now = int(time.time())
         account = {"v": 1, "account": self._account, "anchor": self.anchor, "name": self.anchor,
                    "approver": True, "token_iat": now, "iat": now, "exp": now + 600}
@@ -538,8 +533,6 @@ class BridgeStandIn:
     async def history(self, payload: dict[str, Any]) -> dict[str, Any]:
         """The bridge's history read (RT-6.42 step 11): the copies and the people's posts from
         `since` on, oldest first, `limit` of them; a `thread` read gives the root and its replies."""
-        from .stub import CHANNEL
-
         self.asked.append(dict(payload))
         rows = [self._person_row(p) for p in self.people]
         if self.copies:
@@ -698,7 +691,6 @@ class LocalLab:
         self.login: LabLogin | None = None
         self.bridge: BridgeStandIn | None = None
         self.console: ConsoleStandIn | None = None
-        self.stub: Any = None
         self.relay: ByteProxy | None = None
 
     async def __aenter__(self) -> LocalLab:
@@ -716,8 +708,6 @@ class LocalLab:
             raise AssertionError("the bridge stand-in's request handler failed:\n" + "\n".join(failures))
 
     async def _up(self) -> None:
-        from .stub import MattermostStub
-
         st, ids = self._stack, list(self.ids.values())
         self.server = server = NatsServer(ids)
         st.push_async_callback(server.stop)
@@ -739,7 +729,6 @@ class LocalLab:
         self.console = ConsoleStandIn(login)
         refresh = await self.bridge.start()
         st.push_async_callback(_cancel, refresh)
-        self.stub = await st.enter_async_context(MattermostStub())
         self.relay = await st.enter_async_context(
             ByteProxy("127.0.0.1", server.port, on_connect=login.on_connect))
 
@@ -768,12 +757,11 @@ class LocalLab:
         who = self.ids[label]
         state = tempfile.mkdtemp(prefix=f"bus-testrig-scripted-{label}-")
         self._stack.callback(shutil.rmtree, state, True)
-        stub, relay = self.stub, self.relay
-        assert stub is not None and relay is not None
+        relay = self.relay
+        assert relay is not None
 
         def spawn(state_dir: str) -> BusProcess:
-            return nats_session(stub.url, who, relay.url, state_dir=state_dir, extra=self.session_env,
-                                bot=False)
+            return nats_session(who, relay.url, state_dir=state_dir, extra=self.session_env)
 
         agent = ScriptedAgent(label, spawn, state)
         self._stack.push_async_callback(agent.end)

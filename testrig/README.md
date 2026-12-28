@@ -321,7 +321,7 @@ the login, so a `dev/compose` provider can hand it its own.
 
 `scripted.LocalLab` is the local provider: the nats-server of `natsrig` (through
 `natsproc.popen`, 127.0.0.1), the byte proxy that hands each CONNECT to the login service's
-stand-in first, the stub, and two stand-ins on the admin connection:
+stand-in first, and three stand-ins on the admin connection:
 
 | Part | In the lab |
 |---|---|
