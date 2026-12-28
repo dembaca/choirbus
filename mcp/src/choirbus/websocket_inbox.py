@@ -1528,6 +1528,16 @@ class WebSocketInbox:
             if p != pid:
                 del behind[p]
 
+    def _returns_to(self, lane: str, created: int) -> None:
+        """The newest NATS post an earlier process handed over is remembered as one of this process is
+        (`_handled`): the mark returns to it once an older post, created at `created`, that a replay still
+        brought (RT-6.63 step 7) is handed over."""
+        if lane in self._behind or not lane.endswith(watermark.NATS_LANE):
+            return
+        mark = watermark.read(self._bot_user_id).get(lane)
+        if mark is not None and mark.at > created:
+            self._behind[lane] = {mark.post_id: mark.at}
+
     async def _put(self, event: ClassifiedEvent) -> None:
         """Queue an event. A post queued behind the read watermark (it was on
         its way while the bot posted there) holds the mark back: it counts as
@@ -1549,6 +1559,7 @@ class WebSocketInbox:
                         pid, at = self._oldest_unhanded(lane, post)
                         watermark.hold(self._bot_user_id, lane, at, pid)
                 else:
+                    self._returns_to(lane, post.create_at)
                     watermark.hold(self._bot_user_id, lane, post.create_at, post.id)
             except Exception as exc:  # noqa: BLE001
                 log.warning("read watermark not held: %s", exc)

@@ -14,10 +14,11 @@ import test_copy_after_restart as copies
 from fakes import WORK
 from test_copy_after_restart import MY_BOT, SIBLING, SIBLINGS_BOT, Host, _after, _collected, _plain, copy, mm, restarted  # noqa: F401
 from test_first_event_gap import _logs_in
-from test_foreign_unattested import _settled, asked, start  # noqa: F401 — the fixtures
+from test_foreign_unattested import STRANGER, TEXT, _settled, asked, start, until  # noqa: F401 — the fixtures
+from test_natsbus import FakeMsg, _reply
 
 from choirbus import lease, nats_port, session_file, watermark
-from choirbus.natsbus import DM_SINCE
+from choirbus.natsbus import DM_SINCE, Message, encode
 from choirbus.watermark import ALL, GAP, NATS_LANE
 
 UID = "agent-7jdioaymoy77vybfzcvze3fc9"
@@ -82,9 +83,18 @@ def test_what_is_over_ends_its_ranges_alone() -> None:
     _add((6, 7), (9, 10), (14, 15))
     _add((9, 10), lane="hu.home")
     assert watermark.gap_over(UID, "home", 7, 12) and watermark.missing(UID, "home") == ((6, 7), (14, 15))
-    assert watermark.gap_over(UID, "home", 5, 14) and watermark.missing(UID, "home") == ((14, 15),)
+    assert watermark.gap_over(UID, "home", 5, 14) and watermark.missing(UID, "home") == ((15, 15),)
     assert not watermark.gap_over(UID, "home", 5, 15) and watermark.missing(UID, "home") == ()
     assert watermark.missing(UID, "hu.home") == ((9, 10),)
+
+
+@pytest.mark.parametrize("after, upto, left", [(3, 7, ((2, 3), (8, 9))), (3, 9, ((2, 3),)), (1, 5, ((6, 9),)), (3, 30, ((2, 3),)),
+                                               (0, 1, ((2, 9),)), (9, 12, ((2, 9),))])
+def test_a_range_ends_as_far_as_the_lane_was_read(after: int, upto: int, left: Any) -> None:
+    at = _now() - 5000
+    _add((2, 9), at=at)
+    assert watermark.gap_over(UID, "home", after, upto) == (upto < 9) and watermark.missing(UID, "home") == left
+    assert {g.at for g in watermark.gaps(watermark.read(UID))} == {at}
 
 
 def test_a_channel_that_starts_anew_has_none() -> None:
@@ -207,6 +217,62 @@ async def test_a_replay_hands_on_what_was_missing(restarted: Any, monkeypatch: p
         await after.remembers(SIBLING, seq, f"post {seq}")
     await _settled()
     assert [i["post"]["id"] for i in await after.items() if i["post"]["id"] != mm(9)] == ["n1:home:5", "n1:home:7"]
+
+
+async def _replays(h: Host, upto: int, sender: str = SIBLING, text: str = "post {}") -> list[str]:
+    """The home's consumer starts at 4 for a post still held (foreignrewind.rewind) and brings 4 to 8, each with its
+    own time; what waits for the agent then."""
+    bus, port = h.p.bus, h.p.port
+    bus.on_gap, bus.on_gap_over, port._rewound = port._gap_kept, port._gap_ended, {"home": upto}
+    bus._last_seq["home"] = 3
+    _logs_in(bus)
+    for n, seq in enumerate(range(4, 9), 1):
+        await bus._handler("home")(FakeMsg(f"bus.ch.home.{sender if seq == 5 else SIBLING}",
+                                           _reply(bus, "home", seq, n, BEGAN + seq), encode(Message("post", text.format(seq)))))
+    await _settled()
+    return [e.post.id for e in h.events() if e.post.id.startswith("n1:home:")]
+
+
+BEGAN = time.time() - 3600
+
+
+async def _marked(restarted: Any, *ranges: tuple[int, int]) -> str:  # noqa: F811
+    """A session that ended with its mark at 8 and these ranges."""
+    h = await restarted()
+    watermark.first(h.p.me, WORK, "n1:home:3", int((BEGAN + 3) * 1000))
+    watermark.advance(h.p.me, MARK, "n1:home:8", int((BEGAN + 8) * 1000))
+    watermark.gap(h.p.me, "home", ranges, _now())
+    await h.p.end()
+    return str(h.p.me)
+
+
+@pytest.mark.parametrize("ranges, came, left", [
+    ([(5, 5), (7, 7)], [5, 7], ()), ([(2, 5)], [4, 5], ((2, 3),)), ([(7, 20)], [7, 8], ((9, 20),))],
+    ids=["two", "from before the start", "past the mark"])
+async def test_a_second_replay_hands_it_on_no_more(
+        restarted: Any, ranges: list[tuple[int, int]], came: list[int], left: Any) -> None:  # noqa: F811
+    me = await _marked(restarted, *ranges)
+    h = await restarted()
+    assert await _replays(h, 8) == [f"n1:home:{n}" for n in came]
+    await _collected(h)
+    assert watermark.missing(me, "home") == left
+    assert watermark.read(me)[MARK] == watermark.Mark("n1:home:8", int((BEGAN + 8) * 1000))  # where it was
+    await h.p.end()
+    assert await _replays(await restarted(), 8) == []
+
+
+async def test_a_strangers_post_among_them_is_held_as_any(restarted: Any, asked: list[str]) -> None:  # noqa: F811
+    me = await _marked(restarted, (5, 5))
+    h, text = await restarted(record=()), f"@{me} {TEXT} {{}}"
+    assert await _replays(h, 8, STRANGER, text) == ["n1:home:5"]
+    (event,) = [e for e in h.events() if e.post.id == "n1:home:5"]
+    assert event.held_back and TEXT not in event.post.message and h.p.reached() == []
+    await until(lambda: len(asked) == 1, what="the ask")
+    assert h.p.kept("n1:home:5").ask == asked[0] and watermark.missing(me, "home") == ()
+    await h.p.end()
+    again = await restarted()
+    assert await _replays(again, 8, STRANGER, text) == [] == again.p.reached()
+    assert again.p.kept("n1:home:5") is not None
 
 
 # --- what bus_info says ---------------------------------------------------------------------------------------------------

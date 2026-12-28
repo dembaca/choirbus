@@ -174,7 +174,11 @@ def gap(uid: str, lane: str, ranges: Iterable[tuple[int, int]], at: int) -> None
         i = min(range(len(kept) - 1), key=lambda i: kept[i + 1].low - kept[i].high)
         kept[i:i + 2] = [_joined(kept[i], kept[i + 1])]
     _write(uid, {k: m for k, m in marks.items() if (was := _gap_of(k, m)) is None or was.lane != lane}
-           | {f"{GAP}.{lane}.{g.low}": Mark(f"n1:{lane}:{g.high}", g.at) for g in kept})
+           | _lines(kept))
+
+
+def _lines(ranges: Iterable[Gap]) -> dict[str, Mark]:
+    return {f"{GAP}.{g.lane}.{g.low}": Mark(f"n1:{g.lane}:{g.high}", g.at) for g in ranges}
 
 
 def _joined(a: Gap, b: Gap) -> Gap:
@@ -182,14 +186,16 @@ def _joined(a: Gap, b: Gap) -> Gap:
 
 
 def gap_over(uid: str, lane: str, after: int, upto: int) -> bool:
-    """Nothing of `lane` is missing after `after` up to `upto`: the ranges inside end. Whether one after `after` is
-    left."""
+    """Nothing of `lane` is missing after `after` up to `upto`: so much of its ranges ends. Whether something past
+    `upto` is left."""
     marks = read(uid)
-    past = {k: g for k, m in marks.items() if (g := _gap_of(k, m)) is not None and g.lane == lane and g.low > after}
-    over = {k for k, g in past.items() if g.high <= upto}
-    if over:
-        _write(uid, {k: m for k, m in marks.items() if k not in over})
-    return len(over) < len(past)
+    cut = {k: g for k, m in marks.items() if (g := _gap_of(k, m)) is not None and g.lane == lane
+           and g.high > after and g.low <= upto}
+    left = [Gap(lane, low, high, g.at) for g in cut.values()
+            for low, high in ((g.low, min(g.high, after)), (max(g.low, upto + 1), g.high)) if low <= high]
+    if cut:
+        _write(uid, {k: m for k, m in marks.items() if k not in cut} | _lines(left))
+    return any(g.lane == lane and g.high > upto for g in gaps(marks))
 
 
 def at(uid: str, channel_id: str) -> int:
