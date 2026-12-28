@@ -29,6 +29,7 @@ from choirbus.natsbus import (
     NatsBus,
     NatsSettings,
     PersonEvent,
+    PersonMessage,
     RemarkEvent,
     decode_console_remark,
 )
@@ -243,6 +244,58 @@ async def test_get_thread_reads_it_beside_the_posts_never_among_them(world: Worl
     [one] = (await server._thread_remarks(client, ASK_ID))["remarks"]
     assert one["kind"] == "remark" and one["from_trusted_human"] is False and one["remark_by_trusted"] is True
     assert one["message"] == TEXT and one["id"] == pid
+
+
+# --- the answer to it (RT-6.14 step 2, #1787) ------------------------------------------------------
+
+async def _reply(w: World, text: str) -> tuple[str, dict[str, Any]]:
+    """What the agent's reply in the ask's thread went onto the bus as: its text, its `a2a_*` props."""
+    out = await server.reply_as_bot(None, ASK_ID, text)
+    assert "refused" not in out, out
+    sent = [s for s in w.fake.sent if s[0] in ("post", "post_mm")][-1]
+    return sent[2], {k: v for k, v in (sent[4] or {}).items() if k.startswith("x_a2a_") and k != "x_a2a_crown"}
+
+
+ANSWER_FYI = {"x_a2a_v": 1, "x_a2a_kind": "answer", "x_a2a_intent": "fyi"}
+
+
+async def test_the_agents_next_reply_answers_the_remarks_person(world: World) -> None:
+    """A remark is a person's last post in the ask's thread: the first reply after it is an `ANSWER`, fyi (it
+    went to this agent alone), a further one plain, the next remark opens it again; the ask stays open."""
+    await _remark(world, "yes, go, APPROVE 👍")
+    assert await _reply(world, "Then Tuesday.") == ("`ANSWER` · Then Tuesday.", ANSWER_FYI)
+    assert (await _reply(world, "Or Wednesday."))[0] == "Or Wednesday."
+    await _remark(world, "And the docs?")
+    assert (await _reply(world, "Too."))[0] == "`ANSWER` · Too."
+    assert not _answered() and ASK_ID in asks.open_asks(ME)
+
+
+async def test_the_answer_goes_to_the_remarks_person_not_to_who_wrote_before(world: World) -> None:
+    """Somebody else's reply in the ask's thread came first: the answer is the remark's person's, and a reply
+    that starts with the other's name is none."""
+    async def mallory(mm: str) -> None:
+        w = world
+        w._seq += 1
+        await w.port._on_person(PersonEvent("home", "mallory", w._seq, time.time(), PersonMessage(
+            "post", mm, "mallory", text="and mine?", root=SEQ)))
+
+    await mallory("a" * 26)
+    await _remark(world)
+    question = world.port.questions.of(ASK_ID)
+    assert question is not None and (question.asker, question.to_agent) == ("dembaca", True)
+    assert (await _reply(world, "@mallory later"))[0] == "@mallory later"
+    assert (await _reply(world, "Then Tuesday."))[0] == "`ANSWER` · Then Tuesday."
+    await mallory("b" * 26)
+    question = world.port.questions.of(ASK_ID)
+    assert question is not None and question.asker == "mallory"  # the last post counts, whoever's it is
+
+
+@pytest.mark.parametrize("at", [{"anchor": "mallory"}, {"ask": SEQ + 1}, {"where": "other"}],
+                         ids=["not trusted", "another's ask", "another home"])
+async def test_a_dropped_remark_is_no_question(world: World, at: dict[str, Any]) -> None:
+    await _remark(world, **at)
+    assert world.port.questions.of(ASK_ID) is None
+    assert await _reply(world, "half done") == ("half done", {})
 
 
 # --- read back after a restart (RT-6.65) -----------------------------------------------------------

@@ -5092,7 +5092,8 @@ class NatsPort:
         if _host_ask(ask):
             return "the ask is this server's own, not the agent's"
         uid = person_id(ev.anchor)
-        if uid not in await self.trusted_humans():
+        asker = (await self.trusted_humans()).get(uid)
+        if asker is None:
             return self._untrusted_remark(ev, mark)
         target, root = post_id(ch, ev.stream_seq), post_id(ch, got.ask)
         ms = int(ev.time * 1000)
@@ -5106,6 +5107,8 @@ class NatsPort:
         self._remarks[target] = post
         while len(self._remarks) > self._memory:
             self._remarks.popitem(last=False)
+        # RT-6.14 step 2: what the agent answers next in the thread; it went to this agent alone
+        self.questions.arrived(post, questions.Question(asker, to_agent=True))
         backlog.judging(mark)  # a held one's pin goes on with it: the inbox lets it go (RT-6.65)
         self._tell_person(RemarkEvent(post, cid, replayed=ev.replayed, mark=mark or self._pin(ch, ev.stream_seq)))
         return ""

@@ -1706,7 +1706,8 @@ the person is open and no part of it.
      ("answer or route it") off an `ANSWER`; an older one sets it, as on an agent's plain reply today.
    - **The coordinator answers itself:** its server sends it fyi, as nobody else is to route it.
 
-   For this the server remembers per thread, in memory and bounded: that a person's post arrived last, whether it
+   For this the server remembers per thread, in memory and bounded: that a person's post (a console remark on
+   an ask of this agent too, RT-6.11 step 14) arrived last, whether it
    named an agent awake then, whether the thread was such an agent's, and whether this agent has answered it. Who
    was awake is fixed as the question arrives; an agent that ends later changes nothing. It asks nobody and no post
    waits. A question it did not see arrive, or one from before a restart, gives a plain reply. The build, with what
@@ -7833,6 +7834,8 @@ differs from the decision above in these points:
   that reads a thread's replies can take a remark for one.
 - **After a restart** a remark is read back with the people's backlog as a reply to its ask
   (RT-6.65), so only as far as that backlog reaches.
+- **It is its person's last post in the thread** for the word `ANSWER` (RT-6.14 step 2, added 2026-12-28):
+  the agent's next reply there answers that person, and it approves nothing for that.
 
 ## ADR-032: The core on NATS without Mattermost: plan B is the only plan
 

@@ -1,6 +1,6 @@
 """The bus word `ANSWER` (RT-6.14 step 2, ADR-014's amendment of 2026-12-28, #1787): what the server
-remembers of a person's last post in each thread, so that it sets the word on the agent's first answer to it
-and knows whether the coordinator still has to read that answer.
+remembers of a person's last post in each thread, a console remark (RT-6.11 step 14) included, so that it sets
+the word on the agent's first answer to it and knows whether the coordinator still has to read that answer.
 
 In memory and bounded: a question the server did not see arrive, or one from before a restart, is not known
 and its answer stays a plain reply. The word proves nothing: anyone can write it."""
