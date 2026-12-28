@@ -301,6 +301,9 @@ async def test_lab8b_answers_after_the_attestation_ran_out_arrive_once_and_count
     assert not (yes.flag("expired") or yes.flag("stale")), yes.item
     answer = _one(got, "the reply", lambda x: x.post_id == reply)
     assert answer.flag("replayed") and answer.flag("from_trusted_human") and not answer.flag("stale"), answer.item
+    # The copy comes only because no NATS mark is on disk (a handed nothing over before its ask), so
+    # the resumed process holds no original of it; with a mark before the ask it reads the original
+    # again and the copy is not shown (lab Test 8, RT-6.36 step 4). No promise of a copy.
     _one(got, "the copy of the own open ask", _own_ask_copy(ask))  # RT-6.36 step 4, RT-6.11 step 7
     assert len(got) == 3, [x.item for x in got]
 
