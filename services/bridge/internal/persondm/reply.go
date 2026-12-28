@@ -42,8 +42,9 @@ const (
 	// replyDoneMax bounds that memory; past it the oldest settled entry goes.
 	replyDoneMax = 4096
 	// AttemptsPerMinute bounds an agent's reply attempts in a sliding minute,
-	// resends included (the host tries a request 3 times); beyond them a reply
-	// answers `retry` with no request.
+	// resends included (the host sends a request up to 8 times in 50 s, so
+	// three resent at once reach it); beyond them a reply answers `retry` with no
+	// request (errAttempts).
 	AttemptsPerMinute = 3 * RepliesPerMinute
 	// MaxPostsInFlight bounds the replies' posts running at once over all agents;
 	// beyond them a reply answers `retry` and posts nothing.
@@ -86,6 +87,13 @@ var (
 	// errMMText: Mattermost refused the post (400), whose only content is the text
 	errMMText = refusal{"Mattermost refused the text: change it and send again", "text"}
 )
+
+// errAttempts is the refusal past AttemptsPerMinute, wait before the next attempt
+// is taken. It says nothing of an earlier try, whose post may be stored.
+func errAttempts(wait time.Duration) refusal {
+	return refusal{fmt.Sprintf("the bridge's limit of %d reply attempts a minute for this agent is reached "+
+		"(resends count): ask again in %d s", AttemptsPerMinute, (wait+time.Second-1)/time.Second), "retry"}
+}
 
 // anchorRE is the login service's anchor (presence attestAnchorRE).
 var anchorRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
@@ -241,8 +249,8 @@ func (h *Handler) reply(ctx context.Context, agent, request string, p replyReque
 			h.settleReply(key, d, post, err) // a post running settles itself
 		}
 	}()
-	if !h.allowAttempt(agent) {
-		return "", errRetry // the attempts' bound: no request to Mattermost
+	if wait := h.allowAttempt(agent); wait > 0 {
+		return "", errAttempts(wait) // no request to Mattermost
 	}
 	if !h.Presence.PresencesRead() || !h.Attest.Read() || !h.clockMeasured() {
 		return "", errRetry
@@ -740,8 +748,10 @@ func (h *Handler) settleReply(key string, d *replyDone, post string, err error) 
 	}
 }
 
-// allowAttempt takes one attempt of the agent's minute (AttemptsPerMinute).
-func (h *Handler) allowAttempt(agent string) bool {
+// allowAttempt takes one attempt of the agent's minute (AttemptsPerMinute) and
+// gives 0; with none left it takes none and gives the time until the oldest leaves
+// the minute.
+func (h *Handler) allowAttempt(agent string) time.Duration {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.now()
@@ -756,8 +766,8 @@ func (h *Handler) allowAttempt(agent string) bool {
 	}
 	if len(kept) >= AttemptsPerMinute {
 		h.attempts[agent] = kept
-		return false
+		return kept[0].Add(time.Minute).Sub(now)
 	}
 	h.attempts[agent] = append(kept, now)
-	return true
+	return 0
 }

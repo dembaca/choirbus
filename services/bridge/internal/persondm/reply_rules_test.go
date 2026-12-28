@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -545,6 +546,40 @@ func TestRT667ResendsOfOneIDAreBounded(t *testing.T) {
 	r.bot.mu.Unlock()
 	if reads == 0 || reads > AttemptsPerMinute {
 		t.Fatalf("%d root reads for 60 tries", reads)
+	}
+}
+
+// RT-6.67 step 11: past the attempts' bound the refusal names that limit, not
+// Mattermost, and the seconds until an attempt is taken again.
+func TestRT667TheAttemptsRefusalNamesTheLimitAndTheWait(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	ask := func() error {
+		_, err := r.askID(t, "req-one", replyTo("alice", "hi", id("unknown")))
+		return err // a taken attempt ends at the root: nothing is stored
+	}
+	first := r.c.Now() // the first attempt, before the request bound's sleeps move the clock
+	for range AttemptsPerMinute {
+		if err := ask(); codeOf(err) != "root" {
+			t.Fatal(err)
+		}
+	}
+	says := func() {
+		t.Helper()
+		secs := int(math.Ceil(first.Add(time.Minute).Sub(r.c.Now()).Seconds()))
+		want := fmt.Sprintf("the bridge's limit of 18 reply attempts a minute for this agent is reached (resends "+
+			"count): ask again in %d s", secs)
+		if err := ask(); codeOf(err) != "retry" || err.Error() != want {
+			t.Fatalf("%q %v", codeOf(err), err)
+		}
+	}
+	says()
+	r.c.add(20*time.Second + time.Millisecond) // a part of a second rounds up
+	says()
+	r.c.add(first.Add(time.Minute).Sub(r.c.Now()))
+	if err := ask(); codeOf(err) != "root" {
+		t.Fatalf("after the named wait: %v", err)
 	}
 }
 
