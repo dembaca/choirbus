@@ -1098,6 +1098,36 @@ def _not_followed(event: Arrival) -> None:
     assert not any(event.item.get(k) for k in (*FOLLOW_MARKS, *PENDING_MARKS)), event.item
 
 
+async def _lab14_without_a_record(q: ScriptedAgent, a: ScriptedAgent) -> None:
+    """No record: a's bus_info says why no follow counts, and q's TASK stays a request."""
+    info = await _follow_of(a, False, wait_sec=3)
+    # RT-6.54 step 6: `why` names no record or, with no unsigned one to go by, no pinned key (step 3)
+    assert not info.get("counts") and re.search(r"no follow record|no pinned key", str(info.get("why"))), info
+    _not_followed(await _from_q(q, a, "lab14 deploy the docs", kind="TASK"))
+
+
+async def _lab14_with_the_record(row: str, obj: dict[str, Any], q: ScriptedAgent, a: ScriptedAgent,
+                                 q2: ScriptedAgent | None) -> None:
+    """P's record counts at a; then the row's posts: after it ran out, no TASK root, q2's TASK, and q's TASK
+    root with its reply, which alone are followed."""
+    _counts(await _follow_of(a, True), obj, q)
+    if row == "run-out":
+        await asyncio.sleep(max(0.0, obj["until"] + 1 - time.time()))
+        info = await _follow_of(a, False, wait_sec=3)
+        assert not info.get("counts") and "run out" in str(info.get("why")), info
+        _not_followed(await _from_q(q, a, "lab14 deploy the docs", kind="TASK"))
+    if row == "not-a-task-root":
+        plain = await _from_q(q, a, "lab14 the docs build is green")
+        _not_followed(plain)
+        _not_followed(await _from_q(q, a, "lab14 and the site too", root=plain.post_id))
+    if q2 is not None:  # RT-6.54 step 4: only the holder's post is followed; the crown known, nothing pending
+        _not_followed(await _from_q(q2, a, "lab14 q2 deploys the docs", kind="TASK"))
+    if row in ("follows", "not-a-task-root", "not-the-holder"):
+        task = await _from_q(q, a, "lab14 deploy the docs", kind="TASK")
+        _followed(task, obj)
+        _followed(await _from_q(q, a, "lab14 the site as well", root=task.post_id), obj)
+
+
 @pytest.mark.bus
 @pytest.mark.parametrize("row", ROWS_14)
 async def test_lab14_an_unsigned_follow_counts_at_the_host(row: str) -> None:
@@ -1121,24 +1151,6 @@ async def test_lab14_an_unsigned_follow_counts_at_the_host(row: str) -> None:
         obj = await console.follow(P, (Q,), term=TERM_14 if row == "run-out" else 30 * 86400) \
             if row != "no-record" else None
         if obj is None:
-            info = await _follow_of(a, False, wait_sec=3)
-            # RT-6.54 step 6: `why` names no record or, with no unsigned one to go by, no pinned key (step 3)
-            assert not info.get("counts") and re.search(r"no follow record|no pinned key", str(info.get("why"))), info
-            _not_followed(await _from_q(q, a, "lab14 deploy the docs", kind="TASK"))
+            await _lab14_without_a_record(q, a)
         else:
-            _counts(await _follow_of(a, True), obj, q)
-            if row == "run-out":
-                await asyncio.sleep(max(0.0, obj["until"] + 1 - time.time()))
-                info = await _follow_of(a, False, wait_sec=3)
-                assert not info.get("counts") and "run out" in str(info.get("why")), info
-                _not_followed(await _from_q(q, a, "lab14 deploy the docs", kind="TASK"))
-            if row == "not-a-task-root":
-                plain = await _from_q(q, a, "lab14 the docs build is green")
-                _not_followed(plain)
-                _not_followed(await _from_q(q, a, "lab14 and the site too", root=plain.post_id))
-            if q2 is not None:  # RT-6.54 step 4: only the holder's post is followed; the crown known, nothing pending
-                _not_followed(await _from_q(q2, a, "lab14 q2 deploys the docs", kind="TASK"))
-            if row in ("follows", "not-a-task-root", "not-the-holder"):
-                task = await _from_q(q, a, "lab14 deploy the docs", kind="TASK")
-                _followed(task, obj)
-                _followed(await _from_q(q, a, "lab14 the site as well", root=task.post_id), obj)
+            await _lab14_with_the_record(row, obj, q, a, q2)
