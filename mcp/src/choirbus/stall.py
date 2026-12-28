@@ -387,12 +387,12 @@ class _Look:
 async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: str = "",
                 frm: float = 0.0) -> _Look | None:
     """One channel: the home (`chan` empty) or a guest where this coordinator's
-    mandate stands (step 6). None for a guest whose home has a live crown of
-    its own: that coordinator looks first, this one only steps in when it is gone."""
+    mandate stands (step 6). None for a guest whose home has a reachable coordinator of
+    its own: that one looks first, this one only steps in when it is gone."""
+    if chan and lease.guest_crown(name):
+        return None
     now_ms = int(now * 1000)
     roster = await lease.roster_in(client, chan, name) if chan else await lease.roster(client)
-    if chan and lease.crown_in(roster):
-        return None
     st = _read(uid, chan)
     posts = await (client.posts_after(tasks.since_ms(now), channel_id=chan) if chan
                    else client.posts_after(tasks.since_ms(now)))

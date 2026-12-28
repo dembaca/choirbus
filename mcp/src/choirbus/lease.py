@@ -310,6 +310,10 @@ class NatsSource(Protocol):
         """Why the NATS side cannot work for good (failed), '' while it can."""
         ...
 
+    def guest_holder(self, channel: str) -> str | None:
+        """The reachable coordinator of a guest channel, '' for none, None while unknown."""
+        ...
+
     def crown_view(self, home: str) -> CrownView | None:
         """The view of the home's crown, None while unknown (bus not attached, not
         connected, not synced)."""
@@ -1587,6 +1591,16 @@ async def roster_in(client: ChatPort, channel_id: str, name: str) -> list[Roster
     # No election anywhere (#902): a guest home's rows carry the crown its claims prove (none
     # where this session cannot read them); no oldest agent is named coordinator in its place.
     return [entry(r) for r in _coordinator_first(here)] + guests
+
+
+def guest_crown(channel: str) -> str:
+    """The reachable coordinator of the guest channel `channel`, '' for none (RT-6.19 step 6), from the claims
+    there (NatsPort.guest_holder): roster_in has rows for this session's own home alone. Raises while the
+    bus cannot say it."""
+    got = _nats_source.guest_holder(channel.lower()) if _nats_source is not None else None
+    if got is None:
+        raise RuntimeError("the crown there cannot be read now")
+    return got
 
 
 def crown_in(rows: list[RosterEntry]) -> str:

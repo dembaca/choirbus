@@ -6666,6 +6666,23 @@ class NatsPort:
                                circles=_attested_circles([*order, holder], agents),
                                my_anchor=_holder_owner(agents.get(me))[1])
 
+    def guest_holder(self, channel: str) -> str | None:
+        """The reachable coordinator of a channel this session is a guest in, '' for none (RT-6.19 step 6):
+        the first claimant there that is a fresh member and stands by the home-wide rule (crown_view's,
+        lease.holder_order), when it is online. None while the bus cannot be read. A read only: a guest
+        claims no crown there (RT-6.38 step 1), and a pending handover is that home's own."""
+        bus = self._bus
+        if (bus is None or self._fatal is not None or not bus.connected or not bus.synced
+                or bus.own_echo_age() > natsbus.OWN_ECHO_SEC):
+            return None
+        info = bus.claim_info(channel)
+        order = natsbus.crown_candidates({a: seq for a, (seq, _) in info.items()}, bus.presence_snapshot(),
+                                         bus.server_now, partial(bus.is_member, channel),
+                                         at={a: t for a, (_, t) in info.items()})
+        records_on = self._records_on()
+        standing = lease.holder_order(order, {a: self._crown_owner(bus, a, records_on, channel) for a in order}).ids
+        return standing[0] if standing and bus.presence_of(standing[0]) == "online" else ""
+
     def _note_passed(self, passed: Sequence[str]) -> None:
         """Log once per change which claimants the crown passes over for want of a usable login
         record (RT-6.53 step 1; before ADR-030 they made the crown unknown, #397)."""

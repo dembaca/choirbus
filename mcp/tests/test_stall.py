@@ -989,13 +989,16 @@ def guest(bus, monkeypatch):
 
     async def fake_roster_in(_client, channel_id, name):
         assert (channel_id, name) == (GUEST, "proj-b")
-        looked.append(channel_id)
-        return [RosterEntry(username="agent-bob", status="listening"),
-                *([RosterEntry(username="agent-pm", status="listening", coordinator=True, crown=True)]
-                  if crowned["agent-pm"] else [])]
+        return [RosterEntry(username="agent-bob", status="listening")]
+
+    def fake_guest_crown(name):  # from the claims on the bus: test_stall_guest_crown.py
+        assert name == "proj-b"
+        looked.append(GUEST)
+        return "agent-pm" if crowned["agent-pm"] else ""
 
     monkeypatch.setattr(mandate, "held", fake_held)
     monkeypatch.setattr(lease, "roster_in", fake_roster_in)
+    monkeypatch.setattr(lease, "guest_crown", fake_guest_crown)
     bus.held, bus.unsure, bus.crowned, bus.looked = held, unsure, crowned, looked
     return bus
 
