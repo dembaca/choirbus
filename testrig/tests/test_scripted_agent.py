@@ -683,7 +683,9 @@ def _the_ask(tap: _Tap, y: ScriptedAgent, dm: Arrival, marker: str) -> None:
     the post has no `ask_request` (none for a DM)."""
     posts = [b for b in _asks_of(tap, y) if "props" in b]
     cards = tap.of(f"askcards.{natsrig.HOME}.{y.name}.")
-    assert len(posts) == 1 and len(cards) == 1, (posts, cards)
+    # exactly one each: a second post or card (the ask sent again, say after y's resume) fails here on purpose
+    assert len(posts) == 1, f"one ask post expected, {len(posts)}: a repeated ask? {posts}"
+    assert len(cards) == 1, f"one ask card expected, {len(cards)}: a repeated card? {cards}"
     post, card = posts[0], cards[0]
     assert post["text"].startswith("🙋 @" + Q), post
     assert json.loads(post["props"]["x_ask_answers"]) == ASK_ANSWERS, post
