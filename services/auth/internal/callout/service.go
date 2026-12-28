@@ -695,7 +695,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 		return "", who, fmt.Errorf("user JWT invalid: %w", errs[0])
 	}
 	ctx, cuts := consumers.WithCuts(ctx) // the people channels whose start moved (RT-6.65)
-	if err := s.reconcile(consumers.AfterLoss(ctx, hello.Lost), uc, agent, id.Owner, consumers.Identity{Anchor: anchor, Sub: id.Subject}, channels, home, hello.Since); err != nil {
+	if err := s.agentConsumers(ctx, uc, agent, id, consumers.Identity{Anchor: anchor, Sub: id.Subject}, channels, home, hello); err != nil {
 		return "", who, err
 	}
 	// Encode stamps uc.IssuedAt anew from its own clock read, which can lie a

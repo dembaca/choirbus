@@ -673,7 +673,8 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
 	uc.Expires = exp
-	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login, personRights{homes: homes, trust: trust})
+	g := personGrant{channels: channels, readable: readable, rights: personRights{homes: homes, trust: trust}, answerUntil: answerUntil}
+	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login, g.rights)
 	uc.Limits.Subs = maxPersonSubs
 	// It publishes a confirmation of at most notices.MaxRequest bytes, an
 	// answer of at most MaxAnswer or a remark of at most MaxPersonPayload
@@ -688,8 +689,8 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Limits.Payload = MaxPersonPayload
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
 	uc.Tags.Add("person")
-	if err := s.personConsumers(ctx, uc, person, consumers.Identity{Anchor: anchor, Sub: id.Subject}, login,
-		channels, readable); err != nil {
+	if g, err = s.personIssue(ctx, uc, h.dir, id, personLogin{person, login, tok, consumers.Identity{Anchor: anchor, Sub: id.Subject}},
+		g); err != nil {
 		return "", who, err
 	}
 	vr := jwt.CreateValidationResults()
@@ -702,7 +703,7 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	if err != nil {
 		return "", who, err
 	}
-	if err := s.writePersonRecords(ctx, id, person, tok, login, anchor, now, uc.Expires, answerUntil); err != nil {
+	if err := s.writePersonRecords(ctx, id, person, tok, login, anchor, now, uc.Expires, g.answerUntil); err != nil {
 		return "", who, err
 	}
 	return userJWT, who, nil

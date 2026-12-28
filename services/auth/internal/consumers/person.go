@@ -126,9 +126,16 @@ func (m *Manager) personFilters(login string, channels []string) []string {
 	p := m.cfg.Presence
 	f := []string{PersonRecordSubject(p, login), p + ".*.*", p + ".attest.*.v1", ServiceStatusFilter(p)}
 	for _, ch := range channels {
-		f = append(f, p+".crown."+ch+".*", p+".member."+ch+".*", p+".ask."+ch+".*", p+".askhint."+ch+".*")
+		f = append(f, m.homePresence(ch)...)
 	}
 	return f
+}
+
+// homePresence are the filters of a person's presence consumer for one home: its crown claims,
+// memberships and ask records.
+func (m *Manager) homePresence(ch string) []string {
+	p := m.cfg.Presence
+	return []string{p + ".crown." + ch + ".*", p + ".member." + ch + ".*", p + ".ask." + ch + ".*", p + ".askhint." + ch + ".*"}
 }
 
 // EnsurePerson makes or keeps the consumers of one login of a person. At a
@@ -236,7 +243,7 @@ func (m *Manager) memberFilters(login string, sp MemberSphere) []string {
 			dropped++
 			continue
 		}
-		add(p+".crown."+ch+".*", p+".member."+ch+".*", p+".ask."+ch+".*", p+".askhint."+ch+".*")
+		add(m.homePresence(ch)...)
 	}
 	if dropped > 0 && m.log != nil {
 		// the count only: a value that is no subject token is not written to the log either
