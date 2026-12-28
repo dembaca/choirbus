@@ -285,14 +285,15 @@ class Fleet:
         if natsbus.is_withdrawal(data):
             return self._on_withdrawal(key, ack)
         decode_claim(data)
-        if natsbus.withdrawn_before(self._withdrawn.get(key), ack.time, ack.stream_seq,
+        if natsbus.withdrawn_before(self._withdrawal_in_view(key), ack.time, ack.stream_seq,
                                     natsbus.decode_claim_since(data)):
             return False
         claims = self._claims.setdefault(channel, {})
-        kept = self._claim_at.get(key, 0.0) if agent in claims else None
+        kept = self._claim_at.get(key, 0.0) if self._in_view(key, ack.time) else None
         place = natsbus.renewal_place(natsbus.decode_claim_since(data), ack.time, kept)
         if place is not None:
-            claims.setdefault(agent, ack.stream_seq)
+            if kept is None:
+                claims[agent] = ack.stream_seq
             self._claim_at[key] = place
             self._claim_seen[key] = max(self._claim_seen.get(key, 0.0), ack.time)
             return True
@@ -315,6 +316,21 @@ class Fleet:
         self._withdrawn[key] = mark
         self._forget_claim(key)
         return True
+
+    def _in_view(self, key: tuple[str, str], at: float) -> bool:
+        """Whether (channel, agent)'s claim is in view at server time `at`, as NatsBus._in_view:
+        computed on each read, since this view prunes only at a delivery (#1687)."""
+        seen = max(self._claim_at.get(key, 0.0), self._claim_seen.get(key, 0.0))
+        return key[1] in self._claims.get(key[0], {}) and at - seen < natsbus.MAX_AGE_SEC
+
+    def _live_claims(self, channel: str) -> dict[str, int]:
+        """agent -> stream sequence of the channel's claims in view now."""
+        now = self.server_now
+        return {a: seq for a, seq in self._claims.get(channel, {}).items() if self._in_view((channel, a), now)}
+
+    def _withdrawal_in_view(self, key: tuple[str, str]) -> tuple[float, int] | None:
+        mark = self._withdrawn.get(key)
+        return mark if mark is not None and self.server_now - mark[0] < natsbus.MAX_AGE_SEC else None
 
     def _forget_claim(self, key: tuple[str, str]) -> None:
         self._claims.get(key[0], {}).pop(key[1], None)
@@ -394,12 +410,12 @@ class Fleet:
     def holder_of(self, channel: str) -> str | None:
         """The crown of a channel, by the NATS rule (RT-6.38): the lowest
         fresh claim in claim order, a member of the channel."""
-        claims = self._claims.get(channel, {})
+        claims = self._live_claims(channel)
         return natsbus.crown_holder(claims, self._presence, self.server_now,
                                     at=self.claim_times(channel)) or None
 
     def claim_times(self, channel: str) -> dict[str, float]:
-        return {a: self._claim_at.get((channel, a), 0.0) for a in self._claims.get(channel, {})}
+        return {a: self._claim_at.get((channel, a), 0.0) for a in self._live_claims(channel)}
 
     def is_member(self, channel: str, agent: str) -> bool:
         return agent in self._members.get(channel, {})
@@ -434,7 +450,7 @@ class Fleet:
         # kept for the stream's day and the pruning takes only members, asks and
         # attestations (Fable's delta review).
         claimed = sorted(ch for ch in self._claims
-                         if agent in self._claims[ch] and self.is_member(ch, agent))
+                         if agent in self._live_claims(ch) and self.is_member(ch, agent))
         if claimed:
             return claimed[0]
         channels = self.channels_of(agent)

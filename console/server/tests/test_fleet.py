@@ -6,6 +6,7 @@ would make, so no server is needed (the live ones are test_nats_live).
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -1084,3 +1085,18 @@ def test_an_older_console_drops_a_withdrawal_and_keeps_the_claim(tag: str, monke
          ("presence.crown.home.a", b'"withdrawn"', ack("PRESENCE", "console", 2, 2, 1010.0)),
          ("presence.crown.home.b", b'"withdrawn"', ack("PRESENCE", "console", 3, 3, 1020.0)))
     assert errors == [1, 1] and f._claims == {"home": {"a": 1}}
+
+
+def test_a_claim_leaves_the_view_at_24h_without_a_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1687 (RT-6.38 step 1): the console's clock runs on between deliveries, and a claim is out
+    of view at 24 h when read, as on the hosts and the bridge, not only at the next delivery."""
+    clock = [50.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    f = Fleet()
+    now = 1000.0 + 86400.0 - 30.0
+    feed(f, ("presence.crown.home.a", encode_claim(), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         ("presence.member.home.a", b'{"v":1}', ack("PRESENCE", "console", 2, 2, now)),
+         (*presence("a"), ack("PRESENCE", "console", 3, 3, now)))
+    assert f.holder_of("home") == "a"
+    clock[0] += 40.0
+    assert f.holder_of("home") is None
