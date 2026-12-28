@@ -552,3 +552,26 @@ func TestTheStartWaitsLongerOnlyWithAReplicaCount(t *testing.T) {
 		}
 	}
 }
+
+// RT-6.45 (#1253): above 1 replica the start's waits share one budget; at 1 or unset each has its own.
+func TestStartContextSharesOneBudgetOnlyAboveOne(t *testing.T) {
+	b, f, m := jsready.Budget, jsready.First, jsready.Max
+	jsready.Budget, jsready.First, jsready.Max = 150*time.Millisecond, time.Millisecond, 4*time.Millisecond
+	t.Cleanup(func() { jsready.Budget, jsready.First, jsready.Max = b, f, m })
+	busy := func(context.Context) error { return errors.New("busy") }
+	always := func(error) bool { return true }
+	tries := func(replicas int) time.Duration {
+		ctx, cancel := startContext(context.Background(), replicas)
+		defer cancel()
+		_ = jsready.Wait(ctx, nil, "BUS", busy, always)
+		start := time.Now()
+		_ = jsready.Wait(ctx, nil, "PRESENCE", busy, always)
+		return time.Since(start)
+	}
+	if d := tries(3); d > 30*time.Millisecond {
+		t.Errorf("at 3 the second wait took %s: the first spent the budget", d)
+	}
+	if d := tries(1); d < 100*time.Millisecond {
+		t.Errorf("at 1 the second wait took %s, want a budget of its own", d)
+	}
+}

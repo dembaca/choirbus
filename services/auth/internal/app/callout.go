@@ -440,6 +440,17 @@ func startTimeout(replicas int) time.Duration {
 	return 30 * time.Second
 }
 
+// startContext is the start's context: its time limit (startTimeout) and, with the replica count
+// above 1, one JetStream wait budget for every wait of the start (RT-6.45), not one per request.
+func startContext(ctx context.Context, replicas int) (context.Context, context.CancelFunc) {
+	c, cancel := context.WithTimeout(ctx, startTimeout(replicas))
+	if replicas < 2 {
+		return c, cancel
+	}
+	c, stop := jsready.WithBudget(c)
+	return c, func() { stop(); cancel() }
+}
+
 // openDirectory opens the directory and the realm's read right, the orphan check's and the home
 // groups' (ADR-023, ADR-043), and gives the directory the home groups.
 func openDirectory(ctx context.Context, js jetstream.JetStream, s Settings, log *slog.Logger) (*directory.Store, *realm.Client, error) {
@@ -659,13 +670,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	startCtx, cancel := context.WithTimeout(ctx, startTimeout(s.JSReplicas))
-	if s.JSReplicas > 1 {
-		// One budget for every wait of the start (RT-6.45), not one per request.
-		var stopBudget context.CancelFunc
-		startCtx, stopBudget = jsready.WithBudget(startCtx)
-		defer stopBudget()
-	}
+	startCtx, cancel := startContext(ctx, s.JSReplicas)
 	defer cancel()
 	tc := s.Token
 	tc.KeyFetchError = func(err error) { log.Warn("JWKS fetch failed", "reason", err.Error()) }
