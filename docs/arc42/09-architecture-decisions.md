@@ -7823,9 +7823,9 @@ differs from the decision above in these points:
   person in their context.
 - **A sender the session does not trust is dropped,** logged at most once a minute without the text
   (points 3 and 4 delivered it with `remark_by_trusted: false`). The key stays in the event.
-- **A sender not yet judgeable is waited for:** without a fresh attestation of its own, as shortly
-  after a reconnect, the session holds the remark in memory, 20 at most and 15 minutes, and judges
-  it once the attestation is there; one dropped for either bound is logged without its text.
+- **A sender not yet judgeable is waited for:** while the session's own attestation is not there, as shortly
+  after a reconnect, a remark waits in its place among what people send, as an answer does (RT-6.42 step 9a).
+  Past 30 s it ends an earlier yes on its ask, as a written reply does: it may say "wait".
 - **An ask the server posted itself takes none** (a held foreign request, a login approval), as no
   permission prompt does.
 - **The reads:** `get_thread` returns remarks in a field of their own, `remarks`, from the session's

@@ -22,7 +22,7 @@ from test_nats_port import ME
 from test_natsbus import FakeLogin, Rig, _api, attested, until
 from test_two_people_marks import _hu, _wired
 
-from choirbus import asks, backlog, channel, foreignmark, login_notice, nats_port, natsbus, server
+from choirbus import asks, backlog, channel, foreignmark, login_notice, natsbus, server
 from choirbus.nats_port import person_id
 from choirbus.natsbus import (
     ConsoleRemark,
@@ -403,67 +403,41 @@ async def test_against_a_real_server_a_remark_comes_on_the_people_consumer(rig: 
     assert [(e.anchor, e.remark.ask, e.remark.text) for e in got] == [("dem.baca", SEQ, TEXT)]
 
 
-async def test_a_remark_before_the_attestation_is_held_and_told_once(world: World) -> None:
-    """RT-6.11 step 14: shortly after a reconnect the session has no fresh attestation and can judge no
-    sender; the text waits in memory and is told once, when the attestation is there."""
-    att = world.fake.attestations.pop(ME)
-    await _remark(world)
-    await world.port.check_people()
-    assert await world.items(timeout=0.2) == []
-    world.fake.attestations[ME] = att
-    await world.port.check_people()
-    await world.port.check_people()
-    [(_e, item)] = await world.items()
-    assert item["post"]["message"] == TEXT and item["remark_by_trusted"] is True
-    assert await world.items(timeout=0.2) == []
-
-
-async def test_a_held_remark_of_a_sender_not_trusted_then_is_dropped(
-        world: World, caplog: pytest.LogCaptureFixture) -> None:
+async def test_a_remark_the_attestation_ran_out_before_waits_in_its_place(
+        world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """RT-6.42 step 9a: the sender is judged by the own attestation alone, however long it takes; none is lost."""
     caplog.set_level(logging.INFO)
+    there = asyncio.Event()
+
+    async def known() -> bool:
+        return await there.wait()
+
+    monkeypatch.setattr(world.fake, "people_known", known)
     att = world.fake.attestations.pop(ME)
-    await _remark(world, "secret words", anchor="mallory")
-    assert "the sender is not trusted" not in caplog.text  # nobody to judge by yet
+    tasks = [asyncio.create_task(_remark(world, text, anchor=who))
+             for text, who in (("one", "dembaca"), ("secret words", "mallory"), ("two", "dembaca"))]
+    assert await world.items(timeout=0.2) == [] and "dropped" not in caplog.text
     world.fake.attestations[ME] = att
-    await world.port.check_people()
-    assert await world.items(timeout=0.2) == [] and world.port.remarks_of(ASK_ID) == []
+    there.set()
+    await asyncio.gather(*tasks)
+    got = await world.items()
+    got += await world.items(timeout=0.2)
+    assert [(i["post"]["message"], i["remark_by_trusted"]) for _e, i in got] == [("one", True), ("two", True)]
     assert "the sender is not trusted" in caplog.text and "secret" not in caplog.text
 
 
-@pytest.mark.parametrize("case", [("REMARK_HOLD", 2, ["two", "three"]), ("REMARK_HOLD_SEC", 0.0, [])],
-                         ids=["too many", "too old"])
-async def test_held_remarks_are_bounded_and_dropped_without_their_text(
-        world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
-        case: tuple[str, float, list[str]]) -> None:
-    bound, value, told = case
-    monkeypatch.setattr(nats_port, bound, value)
-    att = world.fake.attestations.pop(ME)
-    for text in ("one", "two", "three"):
-        await _remark(world, text)
-    world.fake.attestations[ME] = att
-    await world.port.check_people()
-    assert [i["post"]["message"] for _e, i in await world.items(timeout=0.5)] == told
-    assert "dropped a console remark" in caplog.text
-    assert not any(t in r.getMessage() for r in caplog.records for t in ("two", "three"))
-
-
-@pytest.mark.parametrize("held", [False, True], ids=["in the queue", "waiting for the attestation"])
 async def test_the_durable_mark_waits_for_a_remark_not_yet_handed_over(
-        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, held: bool) -> None:
-    """RT-6.65 step 5: a remark at 30 still in the inbox's queue, or waiting for this session's attestation,
-    keeps the durable people position before it; handed over, the position passes it."""
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """RT-6.65 step 5: a remark at 30 still in the inbox's queue keeps the durable people position before it; handed
+    over, the position passes it."""
     path = tmp_path / "m.json"
     w, bus, _b = _wired(monkeypatch, path)
     bus.on_remark = w.port._on_console_remark
-    att = w.fake.attestations.pop(ME) if held else None
     try:
         await w.inbox.ensure_connected()
         await bus._on_person_deliver("home", "bus.remark.home.dembaca", _hu(bus, 30, 1), _body())
         await asyncio.sleep(0.05)
         assert bus._last_seq["hu.home"] == 30 and backlog.load_marks(path).seq == {"home": 29}
-        if att is not None:
-            w.fake.attestations[ME] = att
-            await w.port.check_people()
         events = await w.inbox.take(timeout_sec=1)
         assert [e.kind for e in events] == ["remark"]
         await w.inbox.ack(events)
