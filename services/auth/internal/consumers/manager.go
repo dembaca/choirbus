@@ -172,6 +172,10 @@ type Manager struct {
 	// stream PROMPTS, an operator may delete any) is made again when a consumer on
 	// it finds it missing (remade, #1180).
 	remakes sync.Map // stream name -> func(context.Context) error
+
+	// pauses are the consumers made paused whose pause LiftPauses has yet to lift.
+	pmu    sync.Mutex
+	pauses map[named]pause
 }
 
 type agentLock struct {
@@ -194,7 +198,8 @@ func New(nc *nats.Conn, cfg Config) (*Manager, error) {
 	if err != nil {
 		return nil, fmt.Errorf("consumers: %w", err)
 	}
-	return &Manager{nc: nc, js: js, cfg: cfg, log: log, locks: map[string]*agentLock{}}, nil
+	return &Manager{nc: nc, js: js, cfg: cfg, log: log, locks: map[string]*agentLock{},
+		pauses: map[named]pause{}}, nil
 }
 
 // defaults fills what the operator left out.
