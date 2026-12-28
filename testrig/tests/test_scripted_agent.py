@@ -156,8 +156,9 @@ def _one(arrivals: list[Arrival], what: str, test: Any) -> Arrival:
 
 
 async def _first_process(lab: LocalLab) -> tuple[ScriptedAgent, ScriptedAgent, dict[str, str], int]:
-    """Process 1 of agent a: b posts three, a posts one and asks its person; a reads b's posts.
-    Returns both agents, what a had (post id -> text) and its ask's sequence."""
+    """Process 1 of agent a: b posts three, a posts one and asks its person, b posts once more; a
+    reads b's posts, so the marks on disk pass the ask. Returns both agents, what a had (post id ->
+    text) and its ask's sequence."""
     a, b = lab.agent("a"), lab.agent("b")
     await a.start()
     await b.start()
@@ -169,8 +170,11 @@ async def _first_process(lab: LocalLab) -> tuple[ScriptedAgent, ScriptedAgent, d
     own = await a.call("post_message", message="lab8 from a")
     had[own["id"]] = "lab8 from a"
     ask = await a.call("ask_human", need="may I deploy lab8?", context="lab Test 8")
-    got = await a.drain(quiet_sec=3)
-    assert sorted(x.post_id for x in got) == sorted(p for p in had if p != own["id"]), [x.item for x in got]
+    after = await b.call("post_message", message="lab8 from b after the ask")  # the marks pass the ask
+    had[after["id"]] = "lab8 from b after the ask"
+    bs = {p for p in had if p != own["id"]}
+    got = await a.drain(quiet_sec=3, until=lambda g: bs <= {x.post_id for x in g})
+    assert sorted(x.post_id for x in got) == sorted(bs), [x.item for x in got]
     return a, b, had, _seq(ask["id"])
 
 
@@ -186,6 +190,15 @@ async def _off_events(lab: LocalLab, a: ScriptedAgent, ask: int) -> tuple[str, s
     return reply.mm, dm.text
 
 
+def _answered(bridge: scripted.BridgeStandIn, since: float,
+              copies: set[str] | None = None) -> tuple[str, Callable[[], float | None]]:
+    """For `ScriptedAgent.drain(after=...)`: the bridge's answer to a history read after `since`
+    (`time.monotonic()`) whose answers hold `copies` (the Mattermost ids of the copies)."""
+    what = f"the bridge's answer to a history read with the copies {sorted(copies)}" if copies \
+        else "the bridge's answer to a history read"
+    return what, lambda: bridge.answered(since, copies or ())
+
+
 def _ask_answer(ask: int, emoji: str = "+1") -> Any:
     return lambda x: x.item.get("kind") == "reaction" and x.item.get("ask") == f"n1:{natsrig.HOME}:{ask}" \
         and x.item.get("emoji") == emoji
@@ -195,8 +208,15 @@ async def _lab8(lab: LocalLab) -> dict[str, Any]:
     a, b, had, ask = await _first_process(lab)
     await a.end()  # a clean end: `bye`
     reply_mm, dm_text = await _off_events(lab, a, ask)
+    bridge, login = lab.bridge, lab.login
+    assert bridge is not None and login is not None
+    login.hold_channel(a.name)
+    since = time.monotonic()
     await a.resume()
-    second = await a.drain(quiet_sec=5)
+    # what a had comes back in the history read as the bridge's copies: the quiet counts from the answer
+    second = await a.drain(quiet_sec=5, after=_answered(bridge, since, {scripted.mm_id("k", _seq(p)) for p in had}))
+    await login.lift(a.name)  # the home's NATS posts after the mark come again now: nothing for a
+    second += await a.drain(quiet_sec=3)
     return {"a": a, "b": b, "had": had, "ask": ask, "second": second, "reply": reply_mm, "dm": dm_text}
 
 
@@ -211,11 +231,12 @@ def _check_second(run: dict[str, Any]) -> None:
     assert reply.flag("replayed") and not reply.flag("stale"), reply.item  # an open ask's own rules (RT-6.65 step 8)
     dm = _one(second, "the person's DM", lambda x: x.item.get("kind") == "dm")
     assert dm.text == run["dm"] and dm.flag("replayed") and dm.flag("stale"), dm.item  # RT-6.67 step 10
-    # The copy of the own open ask is not among them: the resumed process reads the ask itself again
-    # from its NATS mark (the mark is on a's own post before it), and the reads drop the copy of a
-    # post the session holds (RT-6.36 step 4); an open ask's copy stays only where the session holds
-    # no original (test_the_copy_of_the_own_open_ask_arrives_once_after_resume).
-    assert len(second) == 3, [x.item for x in second]
+    # The copy of the own open ask arrives once: the backfill reads the history before the home's NATS
+    # posts come again (LabLogin.hold_channel), and of the copies of posts the session had by its marks
+    # the reads keep an open ask's alone (RT-6.36 step 4, RT-6.11 step 7); once the ask itself comes
+    # again from NATS it is not handed over a second time.
+    _one(second, "the copy of the own open ask", _own_ask_copy(ask))
+    assert len(second) == 4, [x.item for x in second]
 
 
 @pytest.mark.bus
@@ -231,11 +252,14 @@ async def test_lab8_what_came_while_off_arrives_once_and_nothing_had_comes_again
         had = run["had"] | {x.post_id: x.text for x in run["second"]}
         # off again, hard this time: the person takes the yes back, b posts
         await a.kill()
+        assert lab.login is not None
+        await lab.login.unbound(a.name, [f"hu_{natsrig.HOME}", f"ch_{natsrig.HOME}"])
         await bridge.react(run["ask"], "+1", undo=True)
         late = await b.call("post_message", message="lab8 from b while a was killed")
         await asyncio.sleep(SKEW_SEC + 1)
+        since = time.monotonic()
         await a.resume()
-        third = await a.drain(quiet_sec=5)
+        third = await a.drain(quiet_sec=5, after=_answered(bridge, since))  # b's post makes the read
         assert not _had_again(third, had), _had_again(third, had)
         back = _one(third, "the withdrawal", _ask_answer(run["ask"]))
         assert back.flag("withdrawn") and back.flag("from_trusted_human"), back.item
@@ -294,6 +318,8 @@ async def test_lab9_a_dm_while_ended_arrives_once_stale_and_a_live_dm_after_once
         bridge = lab.bridge
         assert bridge is not None
         await getattr(a, stop)()
+        assert lab.login is not None
+        await lab.login.unbound(a.name, ["dm"])  # the DM is pushed once nothing holds the ended process's interest
         # LabLogin keeps a's DM consumer on the new session; the login service remakes it after what it delivered (restartOf).
         off = await bridge.person_dm(a.name, "lab9 while you were off: check the logs")
         await asyncio.sleep(SKEW_SEC + 1)
@@ -620,7 +646,9 @@ async def test_lab8c_a_no_queued_unread_as_the_attestation_runs_out_counts_once_
         def attested_a_while_ago(_got: list[Arrival]) -> bool:
             return len(login.attested) > written and time.monotonic() - login.attested[-1][1] >= 4
 
+        controls = len(a.controls)
         got = await a.drain(quiet_sec=4, most_sec=60, until=attested_a_while_ago)
+        hints = a.controls[controls:]
         entry = await _chosen_after(lab, a.name, ask, GO_HOLD[1])
         card = _card(await a.call("get_thread", post_id=f"n1:{natsrig.HOME}:{ask}"))
         new = login.attested[written:]
@@ -631,21 +659,21 @@ async def test_lab8c_a_no_queued_unread_as_the_attestation_runs_out_counts_once_
     assert delivered >= no_seq and held.startswith("valid"), (delivered, no_seq, held)
     assert not gone.startswith("valid"), f"the attestation did not run out: {gone}"
     assert a.processes == 1 and new, ("one process all along, a new attestation", a.processes, new)
-    _check_queued_8c(got, ask, new[0][1], entry, card)
+    _check_queued_8c(got, hints, ask, new[0][1], entry, card)
     assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
 
 
-def _check_queued_8c(got: list[Arrival], ask: int, attested: float, entry: dict[str, Any],
-                     card: dict[str, Any]) -> None:
+def _check_queued_8c(events: list[Arrival], hints: list[Arrival], ask: int, attested: float,
+                     entry: dict[str, Any], card: dict[str, Any]) -> None:
     """The no arrives once, after the new attestation (`attested`, monotonic), a result before it said
-    that people's events wait, nothing else arrives, and it counts; the ask record and the ask's card
-    name the no. One message names every check that does not hold."""
-    events = [x for x in got if x.item.get("kind") != "hint"]
+    that people's events wait (`hints`, the drain's items that are no event), nothing else arrives,
+    and it counts; the ask record and the ask's card name the no. One message names every check that
+    does not hold."""
     no = _one(events, f"the person's no ({QUEUED_8C})", _ask_answer(ask, "-1"))
     why = [f"the no does not count: {', '.join(w)}"] if (w := _not_counted(no, "no")) else []
     if no.at < attested:
         why.append(f"the no came {attested - no.at:.1f} s before the new attestation")
-    if not [x for x in got if x.item.get("kind") == "hint" and x.at < no.at and "waits" in str(x.item.get("text"))]:
+    if not [x for x in hints if x.item.get("kind") == "hint" and x.at < no.at and "waits" in str(x.item.get("text"))]:
         why.append("no result before the no said in a hint that it waits")
     if not (entry.get("answered") is True and entry.get("chosen") == GO_HOLD[1]):
         why.append(f"the ask record's answer is not the no: answered={entry.get('answered')!r}, "

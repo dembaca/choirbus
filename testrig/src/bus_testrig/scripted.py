@@ -34,7 +34,7 @@ import os
 import shutil
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -46,6 +46,7 @@ from .natsrig import (
     OWNER,
     SINCE_DM,
     SINCE_PRESENCE,
+    START_SEC,
     TRUST_STREAM,
     Admin,
     Identity,
@@ -73,6 +74,13 @@ ATTEST_SEC = 900
 RECORDS_SEC = 60.0
 #: the channel of the message that takes BUS's sequence 1 (`LocalLab._up`): no session has it
 SEED_CHANNEL = "lab-seed"
+#: the items of a `wait_for_events` result that are no event (server.py `_waited_result`): the
+#: backfill still runs (`catching_up`), a hint (`hint`: the attestation is missing, an ask waits on
+#: a human), more were queued than it handed over (`more_pending`)
+CONTROL_KINDS = frozenset({"catching_up", "hint", "more_pending"})
+#: how long the next login of an agent a row holds (`LabLogin.hold_channel`) keeps its channel consumer
+#: paused at most, unless the row lifts the pause first (`LabLogin.lift`)
+HOLD_SEC = 60
 #: JetStream's error codes for a consumer that is not there, or there with another config
 NO_CONSUMER, CONSUMER_EXISTS = 10014, 10148
 
@@ -119,6 +127,8 @@ class ScriptedAgent:
         self.processes = 0
         self.pids: list[int] = []
         self.arrivals: list[Arrival] = []
+        #: the results' items that are no event (CONTROL_KINDS), in the order they came
+        self.controls: list[Arrival] = []
         self.name = ""
 
     async def start(self) -> None:
@@ -134,6 +144,23 @@ class ScriptedAgent:
             self.pids.append(proc.pid)
         me = await get_me_named(proc)
         self.name = str(me.get("id") or "") if isinstance(me, dict) else ""
+        await self._on_bus()
+
+    async def _on_bus(self, timeout: float = START_SEC) -> None:
+        """Until `bus_info` says the session is on the bus: its bus started and the credential's
+        channel record came (`NatsPort.started`). The name comes before that (it follows from the
+        key), and the first `wait_for_events` reads what came after the marks once (the inbox's
+        backfill): before the start the process knows no newer post, and that read sends no
+        history request (RT-6.36 step 4)."""
+        deadline = time.monotonic() + timeout
+        while True:
+            info = await self.call("bus_info")
+            if isinstance(info, dict) and info.get("on_bus") is True:
+                return
+            if time.monotonic() >= deadline:
+                why = info.get("reason") if isinstance(info, dict) else info
+                raise RuntimeError(f"{self.label}: not on the bus {timeout:.0f} s after its start: {why}")
+            await asyncio.sleep(0.2)
 
     resume = start  # a start after an end or a kill is the resumed session
 
@@ -157,27 +184,45 @@ class ScriptedAgent:
         return await self.proc.call(tool, **args)
 
     async def drain(self, *, quiet_sec: float = 4.0, most_sec: float = 60.0,
-                    until: Callable[[list[Arrival]], bool] | None = None) -> list[Arrival]:
+                    until: Callable[[list[Arrival]], bool] | None = None,
+                    after: tuple[str, Callable[[], float | None]] | None = None) -> list[Arrival]:
         """`wait_for_events` until nothing came for `quiet_sec` (and `until`, when given, holds for
-        what came), at most `most_sec`. Returns what this drain got; `arrivals` keeps all."""
+        what came), at most `most_sec`. Returns the events this drain got; `arrivals` keeps all,
+        `controls` the items that are no event (CONTROL_KINDS), which count as something that came.
+
+        `after`, when given, is an event outside the session the drain waits for, (what it is,
+        when it came): `when()` is its `time.monotonic()`, None before. The quiet counts from it
+        too, and a drain in which it does not come fails, saying what did not come."""
         got: list[Arrival] = []
         deadline = time.monotonic() + most_sec
         last = time.monotonic()
         while time.monotonic() < deadline:
-            events = await self.call("wait_for_events", timeout_sec=1.0, max_events=50)
-            items = [e for e in events if isinstance(e, dict)] if isinstance(events, list) else []
-            for item in items:
-                got.append(Arrival(self.processes, item))
-            if items:
+            if self._took(await self.call("wait_for_events", timeout_sec=1.0, max_events=50), got):
                 last = time.monotonic()
                 continue
-            if time.monotonic() - last >= quiet_sec and (until is None or until(got)):
+            since = last if after is None else _later(last, after[1]())
+            if since is not None and time.monotonic() - since >= quiet_sec and (until is None or until(got)):
                 break
         self.arrivals.extend(got)
+        if after is not None and after[1]() is None:
+            raise AssertionError(f"{self.label}: {after[0]} did not come within {most_sec:.0f} s; "
+                                 f"the events meanwhile: {[x.item for x in got]}")
         return got
+
+    def _took(self, events: Any, got: list[Arrival]) -> bool:
+        """One result's items: the events into `got`, the others into `controls`. Whether any came."""
+        items = [e for e in events if isinstance(e, dict)] if isinstance(events, list) else []
+        for item in items:
+            (self.controls if item.get("kind") in CONTROL_KINDS else got).append(Arrival(self.processes, item))
+        return bool(items)
 
     def errors(self) -> list[str]:
         return self.proc.errors if self.proc is not None else []
+
+
+def _later(last: float, came: float | None) -> float | None:
+    """The later of the last item's time and an awaited event's; None while the event has not come."""
+    return None if came is None else max(last, came)
 
 
 def alive(pid: int) -> bool:
@@ -240,6 +285,7 @@ class LabLogin(Admin):
         self.attested: list[tuple[str, float, int]] = []
         self.hellos: list[dict[str, Any]] = []
         self._later: set[asyncio.Task[None]] = set()
+        self._hold: set[str] = set()
 
     async def close(self) -> None:
         for task in list(self._later):
@@ -277,6 +323,47 @@ class LabLogin(Admin):
                 or (name == f"{agent}_dm" and bool(since.get(SINCE_DM))) \
                 or (stream == "PRESENCE" and bool(since.get(SINCE_PRESENCE)))
             await self._recreate(stream, name, cfg, fresh)
+        if agent in self._hold:
+            self._hold.discard(agent)
+            until = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + HOLD_SEC))
+            await self.api(f"$JS.API.CONSUMER.PAUSE.BUS.{agent}_ch_{home}", {"pause_until": until})
+
+    def hold_channel(self, agent: str) -> None:
+        """The agent's next login leaves `<agent>_ch_<home>` paused (HOLD_SEC at most), paused before
+        the login is answered, so before the process subscribes: a row's way to have the resumed
+        process's backfill read the history before the home's NATS posts come again, until `lift`.
+        The login service pauses its consumers after a lost connection too, by time alone (10 s, the
+        people's and the DMs' 15 s: consumers/pause.go, RT-6.35 step 3a); here the row ends it."""
+        self._hold.add(agent)
+
+    async def lift(self, agent: str, home: str = HOME, timeout: float = 30.0) -> None:
+        """Ends the pause of `<agent>_ch_<home>` (`hold_channel`) and waits, at most `timeout` s,
+        until the consumer has delivered all it holds (nothing pending, nothing waiting for a
+        delivery)."""
+        name = f"{agent}_ch_{home}"
+        await self.api(f"$JS.API.CONSUMER.PAUSE.BUS.{name}", {})
+        await self.settled([name], lambda info: not info.get("paused") and not info.get("num_pending"),
+                           "delivered all it holds", timeout)
+
+    async def unbound(self, agent: str, names: Collection[str], timeout: float = 30.0) -> None:
+        """Waits, at most `timeout` s, until no push subscriber holds the agent's consumers `names`
+        (`hu_<home>`, `ch_<home>`, `dm`): the server let go of an ended process's interest. A push
+        made while it still holds it goes to the dead connection (#213)."""
+        await self.settled([f"{agent}_{n}" for n in names], lambda info: not info.get("push_bound"),
+                           "free of the ended process's subscription", timeout)
+
+    async def settled(self, names: list[str], ok: Callable[[dict[str, Any]], bool], what: str,
+                      timeout: float) -> None:
+        """Until each BUS consumer of `names` holds `ok` by its info; failing after `timeout` s."""
+        deadline = time.monotonic() + timeout
+        while True:
+            infos = {n: await self.api(f"$JS.API.CONSUMER.INFO.BUS.{n}") for n in names}
+            if all(ok(i) for i in infos.values()):
+                return
+            if time.monotonic() >= deadline:
+                raise AssertionError(f"consumers not {what} within {timeout:.0f} s: "
+                                     + ", ".join(n for n, i in infos.items() if not ok(i)))
+            await asyncio.sleep(0.1)
 
     async def on_connect(self, connect: bytes) -> str | None:
         try:
@@ -376,6 +463,8 @@ class BridgeStandIn:
     #: what each history request asked, and the Mattermost ids of the copies it answered
     asked: list[dict[str, Any]] = field(default_factory=list)
     answered_copies: set[str] = field(default_factory=set)
+    #: each history answer as it was published: (`time.monotonic()` after its flush, its copies' ids)
+    answers: list[tuple[float, frozenset[str]]] = field(default_factory=list)
     #: each exception of the request handler, "<subject>: <repr>"
     failures: list[str] = field(default_factory=list)
     _next: int = 0
@@ -494,8 +583,24 @@ class BridgeStandIn:
             else:
                 envelope["error"] = "the testrig plays no bridge for this request"
             await self.nc.publish(f"deliver.{agent}.req.{req['request']}", json.dumps(envelope).encode())
+            if "result" in envelope:
+                await self.nc.flush(timeout=5)
+                self.answers.append((time.monotonic(), frozenset(
+                    r["id"] for r in envelope["result"]["posts"] if r["bot"])))
         except Exception as exc:  # noqa: BLE001 — kept for the lab's end, not raised into nats-py
             self.failures.append(f"{msg.subject}: {exc!r}")
+
+    def answered(self, since: float, copies: Collection[str] = ()) -> float | None:
+        """When the history answers published after `since` (`time.monotonic()`) held all of
+        `copies` between them: the time of the answer that completed them (of the first answer for
+        none); None before."""
+        missing = set(copies)
+        for at, got in self.answers:
+            if at >= since:
+                missing -= got
+                if not missing:
+                    return at
+        return None
 
     async def _home_posts(self) -> list[tuple[int, str, dict[str, Any], int]]:
         """The home's NATS posts in BUS: (sequence, sender, body, server time in ms)."""
