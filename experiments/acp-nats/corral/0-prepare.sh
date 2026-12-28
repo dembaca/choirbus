@@ -4,6 +4,10 @@
 # and show corral's view. Starts no Claude Code. What exists already is kept.
 set -eu
 . "$(dirname "$0")/env.sh"
+# what the steps need on this machine, before anything is made
+for cmd in uv npm node claude corral nats-server; do
+  command -v "$cmd" >/dev/null || { echo "0-prepare.sh: $cmd is not installed (nats-server: brew install nats-server)" >&2; exit 2; }
+done
 mkdir -p "$T/work" "$T/claude-config" "$T/adapter" "$T/state" "$T/xdg" "$K"
 # corral's global config for these runs (env.sh): none at all, so the person's own does not apply
 [ ! -e "$T/xdg/corral/config.yml" ] || { echo "0-prepare.sh: $T/xdg/corral/config.yml must not exist: remove it" >&2; exit 2; }
