@@ -137,10 +137,10 @@ answers -32601.
 ## Under corral (step 2, a real Claude Code)
 
 `corral/run-host.sh` starts the host with `mcp/.venv`'s Python as the program of a corral sandbox:
-`CLAUDE_CONFIG_DIR=<T>/claude-config corral run claude --project <T>/work --command <REPO>/experiments/acp-nats/corral/run-host.sh -- <host args>`.
+`CLAUDE_CONFIG_DIR=<T>/claude-config XDG_CONFIG_HOME=<T>/xdg corral run claude --project <T>/work --command <REPO>/experiments/acp-nats/corral/run-host.sh -- <host args>`.
 `corral/corral.yml.example` is the `.corral.yml` for `<T>/work`: read-only grants for the worktree, uv's Pythons,
 the adapter and the signer file, read-write for the host's state. Host, adapter and Claude Code share that sandbox;
-the `CLAUDE_CONFIG_DIR` keeps the person's own Claude configuration, plugins and hooks out. The step scripts `corral/0-prepare.sh` … `5-check.sh`
+the `CLAUDE_CONFIG_DIR` keeps the person's own Claude configuration, plugins and hooks out, and `XDG_CONFIG_HOME=<T>/xdg` (no `corral/config.yml` there) the person's own corral config: its Docker, paths, environment names and agent args would otherwise reach the sandbox (lists of all layers merge, a project config cannot drop them); the example also sets `docker.enabled: false`. The step scripts `corral/0-prepare.sh` … `5-check.sh`
 (settings in `corral/env.sh`: `ACP_T`, default `~/acp-test`; `ACP_K`, default `~/acp-client`, the client's key, the NATS
 user `client`'s password and the server's configuration, which no grant reaches) hold the long commands. `0-prepare.sh`
 makes the passwords (`$K/nats-client.pass`, `$T/nats-host.pass`, 0600) and `$K/nats.conf` once; `2-server.sh` runs the

@@ -10,7 +10,7 @@ inside() {  # runs one sh command inside the sandbox; its exit code
 }
 probe() {  # $1: read|write, $2: path, $3: expected (yes/no)
   case "$1" in
-    read) cmd="head -c1 '$2' >/dev/null" ;;
+    read) cmd="if [ -d '$2' ]; then ls '$2' >/dev/null; else head -c1 '$2' >/dev/null; fi" ;;
     write) if [ -d "$2" ]; then cmd="f='$2/.acpx-probe' && : > \"\$f\" && rm -f \"\$f\""; else cmd="test -e '$2' && : >> '$2'"; fi ;;
   esac
   if inside "$cmd"; then got=yes; else got=no; fi
@@ -27,4 +27,8 @@ probe write "$T/nats-host.pass" no
 probe write "$T/adapter" no
 probe write "$T/work" yes
 probe write "$T/state" yes
+# nothing of the person's own corral config (env.sh: XDG_CONFIG_HOME): no Docker, no choirbus join URL
+if inside 'docker info'; then echo "WRONG docker: reachable (expected not)"; bad=1; else echo "ok    docker: not reachable"; fi
+if inside 'test -z "${CB_JOIN_URL:-}${CB_GAGENT_HOMES:-}"'; then echo "ok    env: no CB_JOIN_URL, CB_GAGENT_HOMES"; else echo "WRONG env: CB_JOIN_URL or CB_GAGENT_HOMES set"; bad=1; fi
+probe read "$HOME/.config/choirbus" no
 [ "$bad" = 0 ] && echo "sandbox as expected" || { echo "STOP: the sandbox is not as expected"; exit 1; }

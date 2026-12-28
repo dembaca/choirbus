@@ -19,7 +19,11 @@
 # subject. The agent shares the sandbox with the host and can read <T>/nats-host.pass, so it can log in as host:
 # it then reads .in (prompts, permission answers), forges .out towards the client and can answer a control
 # request, but never publishes on .in, so it can neither answer a permission question nor send a prompt.
+# Docker stays off, also where a corral config of the person's own turns it on (a single value: the last layer
+# wins); env.sh points corral at an empty global config anyway, so this is the second line of defence.
 providers:
+  docker:
+    enabled: false
   paths:
     ro:
       - <REPO>

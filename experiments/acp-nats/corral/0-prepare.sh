@@ -4,7 +4,9 @@
 # and show corral's view. Starts no Claude Code. What exists already is kept.
 set -eu
 . "$(dirname "$0")/env.sh"
-mkdir -p "$T/work" "$T/claude-config" "$T/adapter" "$T/state" "$K"
+mkdir -p "$T/work" "$T/claude-config" "$T/adapter" "$T/state" "$T/xdg" "$K"
+# corral's global config for these runs (env.sh): none at all, so the person's own does not apply
+[ ! -e "$T/xdg/corral/config.yml" ] || { echo "0-prepare.sh: $T/xdg/corral/config.yml must not exist: remove it" >&2; exit 2; }
 chmod 700 "$K"
 uv sync --directory "$R/mcp"
 (cd "$T/adapter" && npm install --omit=optional --ignore-scripts --save-exact @agentclientprotocol/claude-agent-acp@0.120.1)
