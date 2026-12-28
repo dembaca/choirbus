@@ -304,6 +304,87 @@ presence timers) or 5 (`dev`'s run before a release). `coord-run`
 fails when any stop was not taken over (fewer take-overs than stops); ADR-014's 30 s at
 the 95th percentile is reported in the summary, not a failure.
 
+## Scripted agents (#1810)
+
+```
+CB_NATS_SERVER=/path/to/nats-server uv run --directory testrig pytest -q tests/test_scripted_agent.py
+```
+
+The first stage of the automated lab run, without Docker. `scripted.ScriptedAgent` is one
+session whose processes follow each other: `start` runs a real MCP server (the `natsserver`
+shim) on the session's identity and state directory and waits for its NATS name, `call` is one
+`tools/call`, `drain` calls `wait_for_events` until nothing came for a few seconds, `end` closes
+stdin (`bye`), `kill` SIGKILLs the process group, and `resume` (a `start` after either) is the
+same session as `claude --resume` gives it: same NATS name, same marks file, people file and
+asks. The agent gets a `spawn` callable for its processes and knows nothing else about NATS or
+the login, so a `dev/compose` provider can hand it its own.
+
+`scripted.LocalLab` is the local provider: the nats-server of `natsrig` (through
+`natsproc.popen`, 127.0.0.1), the byte proxy that hands each CONNECT to the login service's
+stand-in first, and three stand-ins on the admin connection:
+
+| Part | In the lab |
+|---|---|
+| the login service at each login | `LabLogin`: the consumers from the hello's `since`, the people consumer anew from `@hu.<channel>` (with `bus.ans`/`bus.remark`, as `consumers/manager.go`), the TRUST stream (`TrustStreamJSON`) and `<agent>_trust` (`trust.<home>.*`, from the stream's start) anew at every login, the channel record with `cut: {"for": <cuts>, "channels": []}` (nothing moved), and the attestation with `attest_sec` validity (`callout.Lifetime`, 15 min, unless a row shortens it), written before the login's answer or, with `attest_delay_sec`, that long after it: the agent's own owner (`LocalLab(owners=...)`, `testrig` by default), trusting that owner alone, `home_owner`, `home_public: false`, and `owner_key_list` where `key_lists` names a word for the owner |
+| the bridge | `BridgeStandIn`: its signal (bot prefix `agent-`, pieces 5, 6, 7, 15), the anchor records of the person and of every agent's owner, and a bot record per agent; a person's post, reaction, unreaction and DM onto `<bus>.hu` / `<bus>.hu.dm`; the history read with each home NATS post's Mattermost copy under its agent's bridge bot (`x_nats_id`), the person's posts beside them; every other request refused |
+| the console | `ConsoleStandIn`: a person's "Accept foreign requests from" and "Accept tasks from" (the `follow` record, RT-6.54 step 1) without a signature (RT-6.64: empty `signer_key` and `proofs`, the canonical bytes copied from `signedobj.py` and `pinning.make_envelope`) on `trust.<home>.<anchor>` |
+
+`BUS` gets one message in a channel no session has before the run, so a session's first post
+is never sequence 1 (no mark names sequence 0). A row waits `backlog.SKEW_SEC` (5 s) and one
+more after what happens while a session is off: an event stored within that before a login
+counts as new. `LocalLab.nats_down(sec)` ends the nats-server and starts it again `sec` later on
+the same port and store, while the session processes keep running and reconnect.
+
+Rows (`tests/test_scripted_agent.py`): **lab Test 8**, a person's yes on the ask, a reply in
+its thread and a DM while the session is off (a clean end); then, after a SIGKILL, the yes
+taken back and an agent's post: each arrives once with the right `replayed`/`stale`, and no post
+the session had comes again, by NATS or as the bridge's copy (#1807). A second run with
+`watermark.first` disabled in the session processes requires those copies to come. **8b**, the
+same answers after an attestation of 20 s ran out. Two rows pin the copy of the session's own
+ask: an open ask's copy arrives once after the resume (RT-6.36 step 4), and the copy of an ask
+answered before the end (closed or not) does not come again. **9**, a person's DM to the
+session while it is ended (a clean end or a SIGKILL): after the resume it arrives once, `dm`
+with no channel, `task_only`, `replayed` and `stale`, not `from_trusted_human` (RT-6.67 step
+10); a DM after the resume arrives once, neither `stale` nor `replayed`, trusted. `LabLogin` keeps
+the DM consumer on the new session where the login service remakes it after what it delivered
+(`restartOf`). **17**, a DM from x (P's agent, wearing the home's crown) to y (Q's agent), one row
+per level of Q's unsigned "Accept foreign requests from" (RT-6.64): without a record it wakes y
+as a `foreign` request, "Home members" hands it over `foreign` and `request_ok`, "Nobody" holds it
+back (`held_back`, `gated`, "held back, from <who>"), and "People I approve" holds it back with the
+server's ask to Q in the home (card scope `foreign_request/1`, no text of a DM) and a system DM
+back to x (RT-6.63 steps 5 and 6); a held DM's text reaches y in no way, also after y ends and
+resumes. **14**, unsigned: q (Q's agent) wears the crown of Q's home, and P's unsigned "Accept tasks
+from" Q's coordinator counts at a (P's agent; RT-6.64, RT-6.54 steps 2 to 4): q's `TASK` root and
+its reply in that thread arrive at a `followed` with the record's id and `followed_by` P, still
+`foreign` and never `from_trusted_human` (step 5), while a root that is no `TASK`, a reply under it,
+a `TASK` after the record ran out and a `TASK` with no record carry no follow mark. **8c**, the same process all along:
+after a yes, the NATS connection is gone longer than the attestation holds (12 s, the server
+away 14 s); as it comes back the person answers the ask again (no), takes the yes back,
+writes in its thread, or answers a new ask (asked after the first was closed, with two
+alternatives) yes and then no; the reconnect's login attests the session before its answer or
+8 s after it. Each event arrives once, in the order sent, by `wait_for_events`, and counts as
+the trusted human's (`from_trusted_human`, nothing `expired`, `unsigned`, `not_approver` or
+`gated`); after the yes and the no the session's ask record names the no as `chosen`. A row of
+its own keeps the connection up (RT-6.42 step 9a): the session takes a yes, the person's no on
+the same ask reaches its process while the attestation holds, the agent reads only once the
+attestation ran out, and a new one is written 8 s later (`LabLogin.attest_later`); a result
+before the no says in a hint that people's events wait, and the no arrives once, after the new
+attestation, and counts; the ask record and the ask's card in `get_thread` name the no. 8c runs
+only with `LAB_REPEAT=<n>`, n runs per variant (event × attestation timing, about 35 s each),
+and the summary tallies the runs per variant with each failure's message:
+
+```
+LAB_REPEAT=10 CB_NATS_SERVER=/path/to/nats-server uv run --directory testrig --with pytest-xdist \
+    pytest -q -n 3 tests/test_scripted_agent.py -k lab8c
+```
+
+What the compose version adds: the real bridge's copies and history, the real login service's
+records, Mattermost people; the login service's `Lifetime` is a constant there, so 8b and 8c
+need a setting first.
+
+The lab removes what it made: state directories, the nats-server, the session processes; the
+rows check every pid they started is gone after the lab.
+
 ## Layout
 
 ```
@@ -321,6 +402,7 @@ testrig/
     natsproc.py         starts a nats-server that ends with its process, on 127.0.0.1 only (also the tests')
     natsserver.py       the shim a NATS-home session runs (a stand-in login)
     coord.py            hard stops of the coordinator and the take-over
+    scripted.py         scripted agents (end, resume) and the local lab's login and bridge stand-ins
   scripts/ci_fault_check.py  the CI check that a fault changes the numbers
   tests/              against the real websockets library, a real killed process
                       and, in test_bus_process.py, the real MCP server

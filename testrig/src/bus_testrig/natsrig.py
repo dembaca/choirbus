@@ -113,6 +113,10 @@ PRESENCE_STREAM = ('{"name":"PRESENCE","subjects":["presence.>"],' + _STREAM_COM
 STATS_STREAM = ('{"name":"STATS","subjects":["stats.>"],' + _STREAM_COMMON %
                 '"max_age":2592000000000000,"max_msgs_per_subject":500,"max_bytes":67108864,"max_msg_size":8192' + "}")
 HOUR_NS = 3_600_000_000_000
+# TrustStreamJSON("trust", 0) of streams.go: a person's trust objects on <trust>.<home>.<anchor> (ADR-024),
+# 90 days, 32 a subject, 256 MiB, 8 KiB each. Only `scripted.LabLogin` makes it, with `<agent>_trust`.
+TRUST_STREAM = ('{"name":"TRUST","subjects":["trust.>"],' + _STREAM_COMMON %
+                '"max_age":7776000000000000,"max_msgs_per_subject":32,"max_bytes":268435456,"max_msg_size":8192' + "}")
 # The keys of the hello's `since` that are no channel (consumers/manager.go SinceDM, SincePresence).
 SINCE_DM = "@dm"
 SINCE_PRESENCE = "@presence"
@@ -202,6 +206,8 @@ class Identity:
     seed: str = field(repr=False)
     public_key: str = ""
     name: str = ""
+    #: the person whose agent it is: the token's owner, part of the NATS name (agent_name)
+    owner: str = OWNER
 
 
 def identity(label: str, owner: str = OWNER) -> Identity:
@@ -212,14 +218,14 @@ def identity(label: str, owner: str = OWNER) -> Identity:
     public = bytes(nkeys.from_seed(seed.encode()).public_key).decode()
     uid = "".join(secrets.choice(_ID_ALPHABET) for _ in range(26))
     return Identity(label=label, uid=uid, seed=seed, public_key=public,
-                    name=agent_name(owner, public))
+                    name=agent_name(owner, public), owner=owner)
 
 
 def session_env(who: Identity, nats_url: str, extra: dict[str, str] | None = None) -> dict[str, str]:
     """What a NATS-home session's shim reads, on top of `bus._clean_env`."""
     env = {
         "TESTRIG_NKEY_SEED": who.seed,
-        "TESTRIG_OWNER": OWNER,
+        "TESTRIG_OWNER": who.owner,
         "CB_NATS_URL": nats_url,
         "CB_LOGIN_ISSUER": "http://127.0.0.1:9/realms/testrig",
         "CB_LOGIN_CLIENT_ID": "testrig",
@@ -299,7 +305,7 @@ class NatsServer:
         self.name = f"bus-testrig-{secrets.token_hex(4)}"
         self.conf = self.dir / "nats.conf"
         self._users = users = [f'{{user: {ADMIN}, password: "{self.admin_password}"}}']
-        users += [user_entry(a.public_key, a.name) for a in agents]
+        users += [user_entry(a.public_key, a.name, owner=a.owner) for a in agents]
         self._write_conf()
         self.proc: subprocess.Popen[bytes] | None = None
         self.restarts = 0
@@ -416,6 +422,8 @@ class Admin:
         self.nc: Any = None
         #: nkey public key -> agent name, for `on_connect`
         self.names = {a.public_key: a.name for a in agents or []}
+        #: the agents' owners, whose `presence.<owner>.<name>` is a heartbeat
+        self.owners = {a.owner for a in agents or []} | {OWNER}
         self.logins = 0
         #: agent name -> host time (time.time) its last presence message was heard
         self.last_presence: dict[str, float] = {}
@@ -439,7 +447,7 @@ class Admin:
         now = time.time()
         if len(parts) == 4 and parts[1] == "crown":
             self.claims.append((parts[3], now))
-        if len(parts) == 3 and parts[1] == OWNER:  # presence.<owner>.<name>: the heartbeat
+        if len(parts) == 3 and parts[1] in self.owners:  # presence.<owner>.<name>: the heartbeat
             self.last_presence[parts[2]] = now
 
     async def api(self, subject: str, body: dict[str, Any] | str | None = None) -> dict[str, Any]:
