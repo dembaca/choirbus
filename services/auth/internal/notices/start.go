@@ -126,7 +126,8 @@ func (s Starter) try(ctx context.Context, k *Keeper) error {
 	defer cancel()
 	st, err := OpenReplicas(c, s.JS, s.Log, s.Replicas)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		var answered *jetstream.APIError // JetStream's answer comes first: it is no missing right
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil && !errors.As(err, &answered) {
 			return fmt.Errorf("%w: no answer within %s, as when the JetStream user lacks its rights on %s", err, s.Try, Stream)
 		}
 		return err

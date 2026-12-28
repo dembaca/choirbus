@@ -47,7 +47,7 @@ func Create(ctx context.Context, js jetstream.JetStream, cfg jetstream.KeyValueC
 	cfg.Replicas = 1
 	kv, ferr := js.CreateKeyValue(ctx, cfg)
 	if ferr != nil {
-		return kv, ferr
+		return kv, fmt.Errorf("%w (the first try with %d copies: %v)", ferr, replicas, err)
 	}
 	// the warning says the bucket was created with 1 copy: only after it was
 	log.Warn(OneCopyWarning("KV_"+cfg.Bucket), "stream", "KV_"+cfg.Bucket, "want", replicas, "reason", err.Error())
@@ -77,7 +77,7 @@ func createOnce(ctx context.Context, js jetstream.JetStream, cfg jetstream.KeyVa
 	cfg.Replicas = 1
 	kv, ferr := js.CreateKeyValue(ctx, cfg)
 	if ferr != nil {
-		return kv, ferr
+		return kv, fmt.Errorf("%w (the first try with %d copies: %v)", ferr, replicas, err)
 	}
 	log.Warn("consumers: replicas refused at creation, made with 1; a later start raises it", "stream", "KV_"+cfg.Bucket,
 		"want", replicas, "reason", err.Error())

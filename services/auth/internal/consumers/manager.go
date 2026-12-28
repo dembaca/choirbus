@@ -400,7 +400,7 @@ func streamErr(name string, err error) error {
 	if errors.As(err, &answered) {
 		return fmt.Errorf("stream %s: %w", name, err) // JetStream answered: its answer is the cause, no rights text
 	}
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, nats.ErrTimeout) || errors.Is(err, nats.ErrNoResponders) {
+	if noAnswer(err) {
 		return fmt.Errorf("stream %s: no answer from JetStream (%w): the login service's JetStream user needs publish on $JS.API.STREAM.INFO.%s and $JS.API.STREAM.CREATE.%s",
 			name, err, name, name)
 	}

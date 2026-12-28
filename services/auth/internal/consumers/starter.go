@@ -74,6 +74,14 @@ func noAnswer(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, nats.ErrTimeout) || errors.Is(err, nats.ErrNoResponders)
 }
 
+// rightsMissing says err is the sign of a JetStream user without its rights: no answer at all.
+// JetStream's answer comes first, as in streamErr: an error that carries one (a peer that is
+// offline, with the caller's deadline beside it) is not blamed on the rights.
+func rightsMissing(err error) bool {
+	var answered *apiError
+	return noAnswer(err) && !errors.As(err, &answered)
+}
+
 // The JetStream API's answers that the server or the account has no room for a
 // stream (nats-server's errors.json, v2.15.3): an operator mends them (a
 // larger store, a higher account limit) and the next try makes the stream.

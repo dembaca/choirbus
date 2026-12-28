@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -278,5 +279,36 @@ func TestTheOneCopyWarningComesAfterTheCreationWorked(t *testing.T) {
 	rec3 := &logRecorder{}
 	if err := ensureBus(replicaManager(t, nc3, rec3, 3), timed(t, 10*time.Second)); err != nil || rec3.count("made with 1") != 1 {
 		t.Fatalf("err %v, %v", err, rec3.msgs)
+	}
+}
+
+// RT-6.45: a peer that is offline is no missing right: JetStream's answer comes first, as in
+// streamErr; the bridge's resources blame the rights only for no answer at all.
+func TestAnOfflinePeerIsNoMissingRightForTheBridgeResources(t *testing.T) {
+	late := fmt.Errorf("%w; the last JetStream answer: %w", context.DeadlineExceeded, &apiError{Code: 500, ErrCode: 10005})
+	if rightsMissing(late) {
+		t.Fatalf("%v is an answer, no missing right", late)
+	}
+	if !rightsMissing(context.DeadlineExceeded) || !rightsMissing(nats.ErrNoResponders) {
+		t.Fatal("no answer at all is the rights' sign")
+	}
+	if rightsMissing(&apiError{Code: 500, ErrCode: 10074}) || rightsMissing(nil) {
+		t.Fatal("an answer, or none, is not")
+	}
+}
+
+// When the create with one copy fails too (the bucket is not made, the stream is not made), the
+// error of the first try stays in the message.
+func TestAFailedOneCopyCreationKeepsTheFirstError(t *testing.T) {
+	waitSettings(t, time.Minute)
+	f, nc := scriptedJS(t, []int{errStreamNotFound}, []int{10074, 10122})
+	_ = f
+	err := ensureBus(replicaManager(t, nc, &logRecorder{}, 3), timed(t, 10*time.Second))
+	if err == nil || !strings.Contains(err.Error(), "10074") || !strings.Contains(err.Error(), "10122") {
+		t.Fatalf("err %v: want the refusal at the count and the failure with one copy", err)
+	}
+	var api *apiError
+	if !errors.As(err, &api) || api.ErrCode != 10122 {
+		t.Fatalf("err %v: the later error stays the one to match", err)
 	}
 }

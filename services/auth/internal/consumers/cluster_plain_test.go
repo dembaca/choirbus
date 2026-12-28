@@ -48,7 +48,7 @@ func TestAPlainDurableConsumerFollowsItsStreamAndSurvivesItsLeader(t *testing.T)
 				t.Fatalf("before: %v", err)
 			}
 			var down *server.Server
-			for _, s := range c.srvs {
+			for _, s := range c.servers() {
 				if s.Name() == ci.Cluster.Leader {
 					down = s
 				}
@@ -160,7 +160,7 @@ func TestAPlainDurableConsumerFollowsAStreamsCountChange(t *testing.T) {
 			t.Fatal(err)
 		}
 		var down *server.Server
-		for _, s := range c.srvs {
+		for _, s := range c.servers() {
 			if s.Name() == ci.Cluster.Leader {
 				down = s
 			}

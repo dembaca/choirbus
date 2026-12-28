@@ -50,7 +50,8 @@ type threeNodes struct {
 // startThree starts the first two nodes at once and the third late seconds
 // later (0: at once, and the start waits for a meta leader and a stream of 3).
 // With late > 0 it returns when the first two nodes take clients; the third
-// comes by itself, c.wait() waits for it.
+// comes by itself and joins c.servers(); every read of the nodes goes through servers(), under
+// c.mu, since the late node appends meanwhile.
 func startThree(t *testing.T, late time.Duration) *threeNodes {
 	t.Helper()
 	var routes []string
@@ -112,10 +113,7 @@ func startThree(t *testing.T, late time.Duration) *threeNodes {
 		}()
 	}
 	var urls []string
-	c.mu.Lock()
-	started := append([]*server.Server(nil), c.srvs...) // the late third node appends meanwhile
-	c.mu.Unlock()
-	for _, s := range started {
+	for _, s := range c.servers() {
 		if !s.ReadyForConnections(10 * time.Second) {
 			t.Fatal("a node is not ready")
 		}
@@ -129,12 +127,24 @@ func startThree(t *testing.T, late time.Duration) *threeNodes {
 	return c
 }
 
+// servers is a copy of the nodes started so far, taken under the lock: the late third node
+// appends meanwhile.
+func (c *threeNodes) servers() []*server.Server {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]*server.Server(nil), c.srvs...)
+}
+
 // waitReady waits for a meta leader (a request made before one is elected is
 // dropped without an answer on an embedded cluster) and for a stream of 3.
 func (c *threeNodes) waitReady(t *testing.T) {
 	t.Helper()
 	for end := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		if c.srvs[0].JetStreamIsLeader() || c.srvs[1].JetStreamIsLeader() || c.srvs[2].JetStreamIsLeader() {
+		led := false
+		for _, s := range c.servers() {
+			led = led || s.JetStreamIsLeader()
+		}
+		if led {
 			break
 		}
 		if time.Now().After(end) {
@@ -268,7 +278,7 @@ func TestACluster(t *testing.T) {
 		t.Fatalf("before: %v; info %+v %v cluster %+v", err, ci2, e2, ci2.Cluster)
 	}
 	var down *server.Server
-	for _, s := range c.srvs {
+	for _, s := range c.servers() {
 		if s.Name() == ci.Cluster.Leader {
 			down = s
 		}

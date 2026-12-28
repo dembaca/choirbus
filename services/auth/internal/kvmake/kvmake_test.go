@@ -58,6 +58,9 @@ func fakeCreate(t *testing.T, script ...int) (jetstream.JetStream, *[]int) {
 		if oneOK && c.Replicas == 1 {
 			code = 0
 		}
+		if oneCopyAnswer != 0 && c.Replicas == 1 {
+			code = oneCopyAnswer
+		}
 		seen = append(seen, c.Replicas)
 		made = m.Data
 		mu.Unlock()
@@ -91,6 +94,9 @@ func fakeCreate(t *testing.T, script ...int) (jetstream.JetStream, *[]int) {
 
 // oneCopyWorks makes the fake answer a creation with 1 copy with success, whatever the script says.
 var oneCopyWorks bool
+
+// oneCopyAnswer, when set, is the err_code the fake gives a creation with 1 copy.
+var oneCopyAnswer int
 
 func fastWait(t *testing.T) {
 	t.Helper()
@@ -242,5 +248,28 @@ func TestAContextEndKeepsTheLastAnswerOfABucket(t *testing.T) {
 	var api *jetstream.APIError
 	if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &api) || api.ErrorCode != 10005 {
 		t.Fatalf("err %v: want the context's error and the 10005 answer", err)
+	}
+}
+
+// A creation with 1 copy that fails keeps the error of the first try in the message: with the
+// refusal at the count, and with the budget spent on an offline peer.
+func TestAFailedOneCopyCreationKeepsTheFirstError(t *testing.T) {
+	fastWait(t)
+	oneCopyAnswer = 10122
+	t.Cleanup(func() { oneCopyAnswer = 0 })
+	js, _ := fakeCreate(t, 10074) // refused at the count
+	_, err := Create(context.Background(), js, jetstream.KeyValueConfig{Bucket: "B"}, 3, nil)
+	if err == nil || !strings.Contains(err.Error(), "10074") || !strings.Contains(err.Error(), "10122") {
+		t.Fatalf("refused at the count: %v", err)
+	}
+	jsready.Budget = 60 * time.Millisecond
+	js, _ = fakeCreate(t, 10005) // a peer that is offline
+	_, err = Create(context.Background(), js, jetstream.KeyValueConfig{Bucket: "B"}, 3, nil)
+	if err == nil || !strings.Contains(err.Error(), "10005") || !strings.Contains(err.Error(), "10122") {
+		t.Fatalf("offline peer: %v", err)
+	}
+	var api *jetstream.APIError
+	if !errors.As(err, &api) || api.ErrorCode != 10122 {
+		t.Fatalf("%v: the later error stays the one to match", err)
 	}
 }

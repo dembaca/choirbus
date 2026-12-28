@@ -67,7 +67,7 @@ func (m *Manager) create(ctx context.Context, name, cfg string) error {
 	}
 	// the warning says the stream was created with 1 copy: only after it was
 	if ferr := m.api(ctx, "$JS.API.STREAM.CREATE."+name, cfg, nil); ferr != nil {
-		return ferr
+		return fmt.Errorf("%w (the first try with %d copies: %v)", ferr, m.cfg.Replicas, err)
 	}
 	m.log.Warn(kvmake.OneCopyWarning(name), "stream", name, "want", m.cfg.Replicas, "reason", err.Error())
 	return nil
@@ -117,7 +117,7 @@ func (m *Manager) createOnce(ctx context.Context, name, cfg string) error {
 		return err
 	}
 	if ferr := m.api(ctx, "$JS.API.STREAM.CREATE."+name, cfg, nil); ferr != nil {
-		return ferr
+		return fmt.Errorf("%w (the first try with %d copies: %v)", ferr, n, err)
 	}
 	m.log.Warn("consumers: replicas refused at creation, made with 1; a later start raises it", "stream", name,
 		"want", n, "reason", err.Error())
