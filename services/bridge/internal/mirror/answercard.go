@@ -61,10 +61,17 @@ var busWords = map[string]bool{"TASK": true, "DELEGATE": true, "ACK": true, "PRO
 // "WAITING for approval"): the card keeps them.
 var keptWords = map[string]bool{"NO": true, "BLOCKED": true, "WAITING": true, "CANCEL": true}
 
-// leadingWord is a text's first word after an optional 👑, in backticks or not, with
-// what parts it from the rest: ` · `, a colon or a dash, a line break, or spaces
-// (these only after a word in backticks: a bare word may start a sentence).
-var leadingWord = regexp.MustCompile("^\\s*(👑)?\\s*(`?)([A-Z]{2,11})(`?)([ \t]*[·:—–-][ \t]*|[ \t]*\n\\s*|[ \t]+)")
+// wordMark is what parts a leading bus word from the rest: ` · ` or a colon, a dash
+// with a space before and after it (`TASK-12` is a name), or a line break.
+const wordMark = "[ \t]*[·:][ \t]*|[ \t]+[—–-][ \t]+|[ \t]*\n\\s*"
+
+// leadingWords are a text's first word after an optional 👑 (group 1) with what
+// parts it from the rest (group 3): the word (group 2) in backticks also before a
+// space, a bare one only before a mark, since a bare word may start a sentence.
+var leadingWords = []*regexp.Regexp{
+	regexp.MustCompile("^\\s*(👑)?\\s*`([A-Z]{2,11})`(" + wordMark + "|[ \t]+)"),
+	regexp.MustCompile("^\\s*(👑)?\\s*([A-Z]{2,11})(" + wordMark + ")"),
+}
 
 // linkRE is what may be a link in a quoted line: a URL with `://`, `mailto:` or
 // `tel:`, a `www.` name, a bare domain (labels of letters, digits, `_` or `-`, the
@@ -189,12 +196,9 @@ func (m *Mirror) answerForm(in answerIn) *answerUndo {
 	return u
 }
 
-// answers says the post can answer the person of q in a card. One that starts with
-// a quote stays plain, as when the card's text held the person's quote and the answer.
+// answers says the post can answer the person of q in a card. One that starts with a
+// quote can: the person's quote is the card's text, the answer a field of its own.
 func (m *Mirror) answers(q *question, msg message.Msg, cards []any) bool {
-	if strings.HasPrefix(strings.TrimSpace(lineEnds.Replace(msg.Text)), ">") {
-		return false
-	}
 	return cards == nil && m.askKind(msg) == "" && !m.noAnswer(msg) && !toAgent(msg.Text, q.raw)
 }
 
@@ -253,28 +257,40 @@ func cardOf(q *question, text string) (map[string]any, int) {
 // withoutBusWord is text without its leading bus word and what parts it from the
 // rest; a 👑 before it stays, and a block after a line break stays on a line of its own.
 func withoutBusWord(text string) string {
-	m := leadingWord.FindStringSubmatch(text)
-	if m == nil || strings.TrimSpace(text[len(m[0]):]) == "" || !dropped(m[3], m[2]+m[4], m[5]) {
+	m := leadingWord(text)
+	if m == nil {
 		return text
 	}
 	rest := text[len(m[0]):]
-	if m[1] == "" {
-		return rest
+	if !dropped(m[2], rest) {
+		return text
 	}
-	if strings.Contains(m[5], "\n") {
+	switch {
+	case m[1] == "":
+		return rest
+	case strings.Contains(m[3], "\n"):
 		return "👑\n\n" + rest
 	}
 	return "👑 " + rest
 }
 
-// dropped says the card leaves out word with its backticks ticks and separator sep:
-// a bus word that says nothing to a person, in both backticks or none, and bare only
-// before a mark or a line break.
-func dropped(word, ticks, sep string) bool {
-	if !busWords[word] || keptWords[word] || (ticks != "" && ticks != "``") {
+// leadingWord is the match of the first of leadingWords that fits text, or nil.
+func leadingWord(text string) []string {
+	for _, re := range leadingWords {
+		if m := re.FindStringSubmatch(text); m != nil {
+			return m
+		}
+	}
+	return nil
+}
+
+// dropped says the card leaves out word before rest: a bus word that says nothing
+// to a person, with something after it.
+func dropped(word, rest string) bool {
+	if strings.TrimSpace(rest) == "" {
 		return false
 	}
-	return ticks != "" || strings.TrimSpace(sep) != "" || strings.Contains(sep, "\n")
+	return busWords[word] && !keptWords[word]
 }
 
 // AnswerOf is the answer an answer card holds (the history read's message,

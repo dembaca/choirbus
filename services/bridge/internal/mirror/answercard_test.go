@@ -227,6 +227,9 @@ func TestTheCardLeavesOutTheLeadingBusWord(t *testing.T) {
 		"NO – not trusted by me":    "NO – not trusted by me",
 		"`WAITING` · for approval":  "`WAITING` · for approval",
 		"`RESULT · x":               "`RESULT · x",
+		"TASK-12 ist fertig":        "TASK-12 ist fertig",
+		"DONE-Liste folgt":          "DONE-Liste folgt",
+		"DONE - Liste folgt":        "Liste folgt",
 		"👑 DONE — all green":        "👑 all green",
 		"RESULT\n\n- a\n- b":        "- a\n- b",
 		"👑 RESULT\n\n- a":           "👑\n\n- a",
@@ -280,8 +283,11 @@ func TestAnAnswerTooLongForTheCardIsPlain(t *testing.T) {
 	m, sink := cardMirror(t)
 	long := strings.Repeat("x", MaxPost-10)
 	text, cards := (cardRig{t, m, sink}).answer("agent-a", long, nil)
-	if cards != nil || text != SenderMark+"**agent-a**\n\n"+long || sink.posts[0].props["a2a."+AnswerCardProp] != nil {
+	if cards != nil || text != SenderMark+"**agent-a**\n\n"+long {
 		t.Fatalf("not plain: %d runes, %v", len(text), cards)
+	}
+	if sink.posts[0].props["a2a."+AnswerCardProp] != nil {
+		t.Fatal("a plain post carries the card's prop")
 	}
 	if _, cards := (cardRig{t, m, sink}).answer("agent-a", "next", nil); cards != nil {
 		t.Fatal("the plain answer did not use the card")
@@ -398,11 +404,13 @@ func TestTheWebappsLineBreakEndsTheQuote(t *testing.T) {
 	}
 }
 
-// RT-6.36 step 10: an answer that opens with U+2424 and a quote stays plain.
-func TestAnAnswerQuotingAfterTheWebappsLineBreakStaysPlain(t *testing.T) {
+// RT-6.36 step 10: an answer that opens with U+2424 and a quote is a card, the quote in
+// its field.
+func TestAnAnswerQuotingAfterTheWebappsLineBreakIsACard(t *testing.T) {
 	m, sink := cardMirror(t)
-	if _, cards := (cardRig{t, m, sink}).answer("agent-a", "\u2424> yes", nil); cards != nil {
-		t.Fatalf("a card: %v", cards)
+	_, cards := (cardRig{t, m, sink}).answer("agent-a", "\u2424> yes", nil)
+	if v := fieldOf(t, answerCardOf(t, cards)); !strings.HasSuffix(v, "> yes") {
+		t.Fatalf("field %q", v)
 	}
 }
 
@@ -467,13 +475,18 @@ func TestASystemReplyIsPlainAndKeepsTheCard(t *testing.T) {
 	answerCardOf(t, cards)
 }
 
-// RT-6.36 step 10: an answer that starts with a quote stays plain, and is the answer.
-func TestAnAnswerStartingWithAQuoteIsPlain(t *testing.T) {
+// RT-6.36 step 10: an answer that starts with a quote is a card too: the person's quote
+// is the card's text, the answer with its own quote the field.
+func TestAnAnswerStartingWithAQuoteIsACard(t *testing.T) {
 	m, sink := cardMirror(t)
 	r := cardRig{t, m, sink}
 	text, cards := r.answer("agent-a", "> you said\nyes", nil)
-	if cards != nil || text != SenderMark+"**agent-a**\n\n> you said\nyes" {
-		t.Fatalf("not plain: %q %v", text, cards)
+	c := answerCardOf(t, cards)
+	if v := fieldOf(t, c); v != "> you said\nyes" {
+		t.Fatalf("field %q", v)
+	}
+	if text != SenderMark+"**agent-a**\n\n" {
+		t.Fatalf("message %q", text)
 	}
 	if _, cards := r.answer("agent-a", "next", nil); cards != nil {
 		t.Fatal("the quoting answer did not use the card")
