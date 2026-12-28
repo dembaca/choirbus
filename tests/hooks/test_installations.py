@@ -72,6 +72,20 @@ def test_the_shells_verdict_on_an_endpoint_file(case, probed, tmp_path):
     assert r.stdout == (case["refused"] + VECTORS["tail"] if case["refused"] else "")
 
 
+def test_the_shell_finds_no_clash_file_in_a_folder_it_cannot_list(probed, tmp_path):
+    d = tmp_path / "closed"
+    d.mkdir()
+    f = d / "endpoint-0123456789abcdef.env"
+    f.write_text("")
+    f.with_name(f"{f.stem}.1.clash").write_text(f"CB_BUS_ENDPOINT={probed}\nCB_BUS_KEY=k\nCB_BUS_PID={os.getpid()}\n")
+    d.chmod(0o300)
+    try:
+        r = bash('source "$1"; cb_console_refusal "$2"', {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}, None, str(f))
+        assert (r.returncode, r.stdout) == (1, "")
+    finally:
+        d.chmod(0o700)
+
+
 class Loop:
     """An event loop on its own thread, so that a server answers while a script waits for it."""
 

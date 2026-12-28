@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import { homedir, tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -1273,4 +1273,49 @@ test("RT-6.17: a clash file whose server does not answer, or whose pid runs no m
   left(3, "http://127.0.0.1:1", KEY, process.pid)
   left(4, "http://console-a.example.org:80", KEY, process.pid)
   assert.equal(await consoleRefusal({}, file, ""), null)
+})
+
+for (const [how, run] of [["/choirbus-join says why", "join"], ["a file whose server is gone gives no notice, which stays for the next", "gone"]] as const) {
+  test(`RT-6.17: a refused endpoint file: ${how}`, async () => {
+    const state = join(tmp, "own-state", "choirbus")
+    mkdirSync(state, { recursive: true, mode: 0o700 })
+    const file = (pid: string | number) => writeFileSync(join(state, `endpoint-${sha16(ws)}.env`),
+      `CB_BUS_ENDPOINT=${endpoint}\nCB_BUS_KEY=${KEY}\nCB_BUS_PID=${pid}\nCB_BUS_CONSOLE=${CONSOLE_B}:443\n`)
+    file(run === "gone" ? execFileSync("sh", ["-c", "echo $$"]).toString().trim() : process.pid)
+    try {
+      const f = fakePi({ XDG_STATE_HOME: join(tmp, "own-state"), CB_JOIN_URL: `${CONSOLE_A}/join` })
+      const told = () => f.box.notes.filter((n) => n.startsWith("choirbus: refused: ")).length
+      await f.emit("session_start", { reason: "startup" })
+      await settle(100)
+      if (run === "join") {
+        await f.commands[LOGIN_COMMAND].handler("", f.ctx)
+        const text = f.box.notes.at(-1)!
+        assert.ok(text.startsWith(`${LOGIN_NO_SERVER}\nCause: refused: `), text)
+        assert.match(text, /follows the console https:\/\/console-b\.example\.org:443, but .* \(RT-6\.17\)$/)
+      } else {
+        assert.equal(told(), 0)
+        file(process.pid)
+        await f.emit("agent_start")
+        await settle(100)
+        assert.equal(told(), 1)
+      }
+      assert.equal(calls.length, 0)
+    } finally {
+      rmSync(join(tmp, "own-state"), { recursive: true, force: true })
+    }
+  })
+}
+
+test("RT-6.17: a state folder that cannot be listed holds no clash file, as for the shell", async () => {
+  const dir = mkdtempSync(join(tmp, "closed-"))
+  const file = join(dir, "endpoint-0123456789abcdef.env")
+  answers["/v1/me"] = { username: "u" }
+  writeFileSync(join(dir, `endpoint-0123456789abcdef.${process.pid}.clash`),
+                `CB_BUS_ENDPOINT=${endpoint}\nCB_BUS_KEY=${KEY}\nCB_BUS_PID=${process.pid}\n`)
+  chmodSync(dir, 0o300)
+  try {
+    assert.equal(await consoleRefusal({}, file, ""), null)
+  } finally {
+    chmodSync(dir, 0o700)
+  }
 })

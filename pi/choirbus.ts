@@ -323,12 +323,17 @@ export function loginLines(r: any): string[] | null {
 
 // The command's text for its argument: the state, or a new approval with `again` (at most 4 an
 // hour, never while one waits, a token is held or the cooldown runs: the server decides).
-export async function loginCommand(bus: (method: "GET" | "POST", path: string, body?: Json) => Promise<Json | null>,
+export async function loginCommand(bus: ((method: "GET" | "POST", path: string, body?: Json) => Promise<Json | null>)
+                                     & { refusal?: () => string },
                                    args: string): Promise<string> {
   const arg = args.trim()
   if (arg !== "" && arg !== "again") return LOGIN_USAGE
   const r = arg === "again" ? await bus("POST", "/v1/login/again", {}) : await bus("GET", "/v1/login/state")
-  if (r === null) return LOGIN_NO_SERVER
+  if (r === null) {
+    // as cli/choirbus-login.sh's console_refused: the refusal is the cause, in its words
+    const why = bus.refusal?.().replace(`${SERVER}: `, "")
+    return why ? `${LOGIN_NO_SERVER}\nCause: ${why}` : LOGIN_NO_SERVER
+  }
   return loginLines(r)?.join("\n") ?? "The MCP server gave no login state."
 }
 
@@ -377,7 +382,13 @@ function pidGone(pid: string): boolean {
 async function consoleClash(file: string): Promise<string | null> {
   const dir = dirname(file)
   const stem = `${basename(file).replace(/\.env$/, "")}.`
-  for (const name of readdirSync(dir).sort()) {
+  let names: string[]
+  try {
+    names = readdirSync(dir).sort()
+  } catch {
+    return null // as the shell's glob: a folder that cannot be listed shows no clash file
+  }
+  for (const name of names) {
     if (!name.startsWith(stem) || !name.endsWith(".clash")) continue
     let text: string
     try {
@@ -423,6 +434,12 @@ export async function consoleRefusal(env: Env, file: string, text: string): Prom
   return `the MCP server this folder's endpoint file names follows the console ${theirs || "set by hand"}, but ${why}. Tell your human: run each installation's harness in its own folder or git worktree, or set CB_JOIN_URL in this shell's environment to the console meant (your human sets it, do not set it yourself)`
 }
 
+// Whether the server an endpoint file names surely runs no more; a file that names no pid says nothing.
+function ownerGone(text: string): boolean {
+  const pid = fileFirst(text, ["CB_BUS_PID"])
+  return pid !== "" && pidGone(pid)
+}
+
 // The environment's relay variables as a server: undefined without both, null (reported) for a
 // conflict in their names.
 function relayTarget(env: Env): { endpoint: string; key: string } | null | undefined {
@@ -444,12 +461,14 @@ function relayTarget(env: Env): { endpoint: string; key: string } | null | undef
 // and they name a dead endpoint. Endpoint and key always come from one place. null: no server
 // (missing() is called when there is no file either), or a conflict in the environment's names.
 // A file of another installation counts as none (consoleRefusal with consoleEnv, the environment
-// the plugin's server gets); refused() then gets the reason, when nothing else answers.
+// the plugin's server gets); refused() then gets the reason, when nothing else answers, and whether
+// the file's server is surely gone (an old file, as before a new server has written its own).
 export async function busTarget(env: Env, directory: string, missing: () => void = () => {},
-                                refused: (reason: string) => void = () => {},
+                                refused: (reason: string, gone: boolean) => void = () => {},
                                 consoleEnv: Env = env): Promise<{ endpoint: string; key: string } | null> {
   let f = busFile(env, directory)
   let why: string | null = null
+  let gone = false
   if (f) {
     let text: string | null = null
     try {
@@ -458,7 +477,7 @@ export async function busTarget(env: Env, directory: string, missing: () => void
       // judged below; an unreadable file of ours ends the lookup
     }
     why = await consoleRefusal(consoleEnv, f, text ?? "")
-    if (why) f = null
+    if (why) [f, gone] = [null, ownerGone(text ?? "")]
     else if (text === null) return null
     else {
       const found = { endpoint: fileFirst(text, ["CB_BUS_ENDPOINT", "MM_BUS_ENDPOINT"]),
@@ -468,7 +487,7 @@ export async function busTarget(env: Env, directory: string, missing: () => void
   }
   const relay = relayTarget(env)
   if (relay !== undefined) return relay
-  if (why) refused(`${SERVER}: refused: ${why} (RT-6.17)`)
+  if (why) refused(`${SERVER}: refused: ${why} (RT-6.17)`, gone)
   else if (!f) missing()
   return null
 }
@@ -477,8 +496,15 @@ export function hookApi(env: Env, directory: string, missing: () => void = () =>
                         client: { session?: () => string; forbidden?: () => void;
                                   refused?: (reason: string) => void; consoleEnv?: () => Env } = {}) {
   // signal: ends the call when it aborts (an unload, a shutdown), as the timeout does.
-  return async (method: "GET" | "POST", path: string, body?: Json, ms = QUICK_MS, signal?: AbortSignal): Promise<Json | null> => {
-    const target = await busTarget(env, directory, missing, client.refused, client.consoleEnv?.() ?? env)
+  let refusal = "" // why the last lookup found no server of this installation, else ""
+  const call = async (method: "GET" | "POST", path: string, body?: Json, ms = QUICK_MS, signal?: AbortSignal): Promise<Json | null> => {
+    let why = ""
+    const target = await busTarget(env, directory, missing, (reason, gone) => {
+      why = reason
+      // an old file uses up no notice: the person is told of a server that runs
+      if (!gone) client.refused?.(reason)
+    }, client.consoleEnv?.() ?? env)
+    refusal = why
     if (!target) return null
     const { endpoint, key } = target
     const session = client.session?.() || ""
@@ -506,6 +532,7 @@ export function hookApi(env: Env, directory: string, missing: () => void = () =>
       return null
     }
   }
+  return Object.assign(call, { refusal: () => refusal })
 }
 
 // The presence, one call at a time (RT-6.20 step 3, RT-6.27 step 3): nothing
@@ -1161,7 +1188,7 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     listening: false, ours: 0, idleAt: Date.now(), human: 0, wakeKey: "", wakeRepeats: 0, wakeAfter: 0,
     usageCtx: -1, usageAt: 0, compacting: 0 }
   let ctx: ExtensionContext | null = null
-  let bus: ReturnType<typeof hookApi> = async () => null
+  let bus: ReturnType<typeof hookApi> = Object.assign(async () => null, { refusal: () => "" })
   let uiReported = false // #788 (reportUi)
   let label = ""
   // The MCP instructions the server serves its model (RT-6.27, #153); "" while none came.

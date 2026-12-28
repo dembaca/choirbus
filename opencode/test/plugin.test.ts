@@ -12,7 +12,7 @@ import { dirname, join } from "node:path"
 import { after, afterEach, before, beforeEach, mock, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { loginLines, LOGIN_COMMAND, modelName } from "../plugin/choirbus.ts"
+import { loginLines, LOGIN_COMMAND, LOGIN_NO_SERVER, modelName } from "../plugin/choirbus.ts"
 import { LOGIN_RPC } from "../plugin/login-rpc.ts"
 import plugin, { usageLoader, addMcp, bindings, busFile, busRoot, CLIENT_HEADER, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, HOST_REFUSED, keyless, MARK, NO_BUS, REFUSAL_TOOL,
   chars, renamedText, RETRY_SEC, retryMs, SERVER, setup, SKILL, skillInfo, timing, WAIT_SEC, venvDir, WAKE_BACKOFF_MAX_MS, WAKE_BACKOFF_MS, wakeBackoffMs, waitSec,
@@ -1800,5 +1800,60 @@ test("RT-6.17: the console of the plugin's server is the one its `environment` o
     assert.equal(fx.sent.filter((m) => String(m.text).includes("refused: ")).length, 0)
   } finally {
     delete process.env.CB_JOIN_URL
+  }
+})
+
+test("RT-6.17: a refused endpoint file: /choirbus-join says why", async () => {
+  const state = join(tmp, "state", "choirbus")
+  writeFileSync(join(state, `endpoint-${sha16(ws)}.env`),
+                `CB_BUS_ENDPOINT=${endpoint}\nCB_BUS_KEY=${KEY}\nCB_BUS_PID=${process.pid}\nCB_BUS_CONSOLE=${CONSOLE_B}:443\n`)
+  process.env.CB_JOIN_URL = `${CONSOLE_A}/join`
+  try {
+    const fx = await start()
+    await fx.prompt()
+    const { text } = await fx.rpcs.get(LOGIN_RPC.id).state()
+    assert.ok(text.startsWith(`${LOGIN_NO_SERVER}\nCause: refused: `), text)
+    assert.match(text, /follows the console https:\/\/console-b\.example\.org:443, but .* \(RT-6\.17\)$/)
+  } finally {
+    delete process.env.CB_JOIN_URL
+  }
+})
+
+test("RT-6.17: a refused file whose server is gone is refused without a notice, which stays for the next", async () => {
+  const state = join(tmp, "state", "choirbus")
+  const gone = execFileSync("sh", ["-c", "echo $$"]).toString().trim()
+  const file = (pid: string | number) => writeFileSync(join(state, `endpoint-${sha16(ws)}.env`),
+    `CB_BUS_ENDPOINT=${endpoint}\nCB_BUS_KEY=${KEY}\nCB_BUS_PID=${pid}\nCB_BUS_CONSOLE=${CONSOLE_B}:443\n`)
+  file(gone)
+  process.env.CB_JOIN_URL = `${CONSOLE_A}/join`
+  try {
+    const fx = await start()
+    const told = () => fx.sent.filter((m) => String(m.text).includes("choirbus: refused: ")).length
+    await fx.prompt()
+    await fx.ended()
+    await settle(100)
+    assert.equal(calls.length, 0)
+    assert.equal(told(), 0)
+    file(process.pid)
+    await fx.prompt()
+    await settle(100)
+    assert.equal(calls.length, 0)
+    assert.equal(told(), 1)
+  } finally {
+    delete process.env.CB_JOIN_URL
+  }
+})
+
+test("RT-6.17: a state folder that cannot be listed holds no clash file, as for the shell", async () => {
+  const dir = mkdtempSync(join(tmp, "closed-"))
+  const file = join(dir, "endpoint-0123456789abcdef.env")
+  answers["/v1/me"] = { username: "u" }
+  writeFileSync(join(dir, `endpoint-0123456789abcdef.${process.pid}.clash`),
+                `CB_BUS_ENDPOINT=${endpoint}\nCB_BUS_KEY=${KEY}\nCB_BUS_PID=${process.pid}\n`)
+  chmodSync(dir, 0o300)
+  try {
+    assert.equal(await consoleRefusal({}, file, ""), null)
+  } finally {
+    chmodSync(dir, 0o700)
   }
 })
