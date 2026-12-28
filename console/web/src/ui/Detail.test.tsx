@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import { mockApi } from "../api/mock"
-import type { AgentCard } from "../api/types"
+import type { AgentCard, Ask } from "../api/types"
 import { Detail } from "./Detail"
 
 function card(extra: Partial<AgentCard> = {}): AgentCard {
@@ -29,5 +29,29 @@ describe("the drawer's on-the-bus-since time (#367, RT-6.43)", () => {
     const html = shown(card({ helloAt: Date.now() - 3 * 3600 * 1000 }))
     expect(html).toContain("on the bus for 3 h")
     expect(html).toMatch(/<dt>On the bus since<\/dt><dd>[^<]+ · 3 h ago<\/dd>/)
+  })
+})
+
+describe("an expired ask in the drawer (#1820)", () => {
+  const late: Ask = {
+    id: "a3", by: "agent-a", displayName: "agent-a", home: "dev", kind: "approval", human: "dion", need: "Too late?",
+    at: 1, end: "expired", forMe: true, mayAnswer: true, agentGone: false, threadId: "a3", answers: [], chosen: null,
+  }
+  const drawer = (c: AgentCard | null, ask: Ask | null, asks: Ask[]) => renderToStaticMarkup(
+    <Detail api={mockApi()} card={c} ask={ask} asks={asks} onClose={() => {}} onFail={() => {}} />)
+
+  it("is none of the agent's open asks and waits on nobody", () => {
+    const html = drawer(card(), null, [late])
+    expect(html).not.toContain("Its open asks")
+    expect(html).not.toContain("Waiting on you")
+    expect(html).not.toContain("for you")
+    expect(drawer(card(), null, [{ ...late, end: "open" }])).toContain('aria-label="Waiting on you"')
+  })
+
+  it("opened alone says it expired, without a mark whose it is", () => {
+    const html = drawer(null, { ...late, agentGone: true }, [late])
+    expect(html).toContain(">Expired ask</h2>")
+    expect(html).toContain("agent gone")
+    for (const gone of ["Waiting on you", "for you", "may answer", "Answer it in"]) expect(html).not.toContain(gone)
   })
 })

@@ -72,7 +72,7 @@ const cards = (): CardWire[] => [
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "docs", "subagents"], project: "dion/shop-api",
     branch: "docs/arc42-runtime-accuracy", pr: null, ctx: 54, limits: null, version: "0.97.0",
-    openAsks: 1, asksForOperator: 1, helloAt: now() - 510 * minute, lastPostAt: now() - 11 * minute, background: null,
+    openAsks: 1, asksForOperator: 0, helloAt: now() - 510 * minute, lastPostAt: now() - 11 * minute, background: null,
     tasks: [],
   },
   {
@@ -103,7 +103,7 @@ const cards = (): CardWire[] => [
     role: "coordinator", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "docs"], project: "dion/payments-dev",
     branch: null, pr: null, ctx: 95, limits: null, version: "0.97.0",
-    openAsks: 2, asksForOperator: 1, helloAt: now() - 990 * minute, lastPostAt: now() - 95 * minute, background: null,
+    openAsks: 2, asksForOperator: 0, helloAt: now() - 990 * minute, lastPostAt: now() - 95 * minute, background: null,
     tasks: [],
   },
 ]
@@ -533,7 +533,7 @@ export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow
                            by: GroupBy, scope: Scope): GroupsAnswer {
   const own = (c: AgentCard) => c.for === "dion"
   const seeable = (c: AgentCard) => own(c) || c.trusts.includes("dion")
-  const open = asksNow.filter((a) => a.end !== "answered")
+  const open = asksNow.filter((a) => a.end === "open")
   const shown = all.filter(scope === "mine" ? own : scope === "trusting" ? seeable : () => true)
   const keyed = new Map<string, { label: string; members: AgentCard[] }>()
   for (const c of shown) {
