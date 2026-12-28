@@ -22,6 +22,7 @@ import { useWaived, WAIVED_MARK, type Waived } from "./waived"
 import { shortDay } from "./term"
 import { searchOf } from "../nav"
 import { ForeignBox, foreignTitle, foreignWho, useForeignData, type ForeignData } from "./ForeignAsk"
+import { RemarkBox } from "./RemarkBox"
 import "./Asks.css"
 import "./Sending.css"
 
@@ -598,6 +599,7 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
   const mine = mayType(ask, onThread !== null, memberAnswers)
   const answered = ask.end === "answered"
   const list = answersOf(ask)
+  const remark = remarkField(api, ask, mine, onThread, who)
   return (
     <div className="asks__unfolded">
       <UnsignedNote ask={ask} />
@@ -613,13 +615,32 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
           ) : null
         })}
         {mine && !answered && <AnswerBox api={api} ask={ask} answers={list} onAnswered={onAnswered} who={who}
-          login={login} onLoginStale={onLoginStale} threads={onThread !== null} />}
+          login={login} onLoginStale={onLoginStale} threads={onThread !== null} remark={remark} />}
         {(!mine || answered) && list.length > 0 && <AnswersText ask={ask} answers={list} />}
-        {answered && <p className="muted">{answeredText(ask)}; the answer stands in the thread.</p>}
+        {answered && <Answered ask={ask} remark={remark} />}
         <ReaderNote reads={onThread === null} mine={mine} member={memberAnswers} ask={ask} />
       </div>
       <ChatButton ask={ask} fresh={fresh} onThread={onThread} />
     </div>
+  )
+}
+
+/** The free-text field (ADR-031): for an operator the ask is meant for, where the server says
+ * a text can reach the agent; else null. */
+function remarkField(api: ConsoleApi, ask: Ask, mine: boolean, onThread: ((ask: Ask) => void) | null,
+  who: string | null): ReactNode {
+  return mine && onThread !== null && ask.consoleRemark === true
+    ? <RemarkBox api={api} ask={ask} who={who} /> : null
+}
+
+/** What stands under an answered ask: the field, which has no answer box then, in a box of
+ * its own, and where the answer is. */
+function Answered({ ask, remark }: { ask: Ask; remark: ReactNode }) {
+  return (
+    <>
+      {remark && <div className="asks__box">{remark}</div>}
+      <p className="muted">{answeredText(ask)}; the answer stands in the thread.</p>
+    </>
   )
 }
 
@@ -664,7 +685,7 @@ function ChatButton({ ask, fresh, onThread }: { ask: Ask; fresh: number; onThrea
  * that send (AnswerHere) where the console may answer, else disabled with the reason. Where
  * they would send but the server refused an answer as `login_stale`, "Log in again" stands
  * in their place. */
-function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, threads }: {
+function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, threads, remark }: {
   api: ConsoleApi
   ask: Ask
   answers: string[]
@@ -674,6 +695,8 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, th
   onLoginStale: (href: string | null) => void
   /** Whether this view reads threads: a member's does not (ADR-035). */
   threads: boolean
+  /** The free-text field under the answers, null where it cannot reach the agent. */
+  remark: ReactNode
 }) {
   const expired = ask.end === "expired"
   const decision = ask.decision?.trim() ?? ""
@@ -696,6 +719,7 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, th
         : <AnswerHere api={api} ask={ask} answers={answers} onAnswered={onAnswered} who={who}
             onLoginStale={onLoginStale} />)}
       <DisabledWhy ask={ask} expired={expired} here={here} waited={waited && !login.stale ? answers : null} />
+      {remark}
     </div>
   )
 }
