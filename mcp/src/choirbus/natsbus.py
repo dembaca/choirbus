@@ -91,7 +91,7 @@ ECHO_MAX_SEC = 10.0  # an echo that took longer since its sending says nothing: 
 OWN_ECHO_SEC = 75.0  # the echo of this agent's own presence must be younger than this (monotonic), else the view is unknown
 GAP_RECONNECT_SEC = 30.0  # at most one reconnect for a gap within this time
 # A jump in the presence consumer's delivery number (#1401, RT-6.38 step 2) reconnects as lost, at
-# most once within this time; one within it marks the next login lost (at the latest the renewal).
+# most once within this time; one within it reconnects when the time is over (#1690).
 PRESENCE_GAP_SEC = 120.0
 # The wait between reconnect attempts doubles from a second, but a server that comes
 # back must be noticed soon: with a cap of 30 s a restarted nats-server was unreachable
@@ -3127,6 +3127,7 @@ class NatsBus:
         self._tasks: list[asyncio.Task[None]] = []
         self._renew_task: asyncio.Task[None] | None = None
         self._gap_task: asyncio.Task[None] | None = None
+        self._presence_gap_timer: asyncio.TimerHandle | None = None  # for the window's end
         self._send_lock = asyncio.Lock()
         self._denied: list[str] = []  # subjects the server refused a publish on
         self._gaps = GapTracker()
@@ -3668,6 +3669,7 @@ class NatsBus:
             if t is not None and t is not asyncio.current_task():
                 t.cancel()
         self._renew_task = self._gap_task = self._flush_task = None
+        self._cancel_presence_gap_timer()
 
     # --- connection ----------------------------------------------------------------
     async def _open(self) -> None:
@@ -3703,6 +3705,7 @@ class NatsBus:
         self._stale.clear()
         self._cancel_gap_timer()  # this connection starts from `since`: the held-back gap is covered
         self._cancel_flush_timer()  # a held-back flush reconnect was for the old connection
+        self._cancel_presence_gap_timer()  # this login said lost, if the old connection had a gap
         name = self.name
         try:
             for ch in self.channels:
@@ -3923,6 +3926,11 @@ class NatsBus:
         if self._gap_task is not None and self._gap_task is not asyncio.current_task():
             self._gap_task.cancel()
         self._gap_task = None
+
+    def _cancel_presence_gap_timer(self) -> None:
+        if self._presence_gap_timer is not None:
+            self._presence_gap_timer.cancel()
+        self._presence_gap_timer = None
 
     def _cancel_flush_timer(self) -> None:
         if self._flush_task is not None and self._flush_task is not asyncio.current_task():
@@ -6013,15 +6021,28 @@ class NatsBus:
     def _presence_gap(self, last: int, seq: int) -> None:
         """A jump in the presence consumer's delivery numbers (_presence_order): the next login says
         lost; a reconnect at once, at most one within PRESENCE_GAP_SEC, so a replay that jumps again
-        does not loop. One within it waits for the next login (at the latest the renewal)."""
+        does not loop. One within it reconnects when that time is over (#1690)."""
         self._lost = True
         now = time.monotonic()
         if now - self._last_presence_gap < PRESENCE_GAP_SEC:
             log.warning("nats bus: gap on presence (delivery %d after %d) within %.0f s of the last: "
-                        "the next login says lost", seq, last, PRESENCE_GAP_SEC)
+                        "reconnecting as lost when that time is over", seq, last, PRESENCE_GAP_SEC)
+            if self._presence_gap_timer is None:
+                wait = self._last_presence_gap + PRESENCE_GAP_SEC - now
+                self._presence_gap_timer = asyncio.get_running_loop().call_later(wait, self._presence_gap_due)
             return
         log.warning("nats bus: gap on presence (delivery %d after %d), reconnecting as lost", seq, last)
+        self._cancel_presence_gap_timer()
         self._last_presence_gap = now
+        self._wake.set()
+
+    def _presence_gap_due(self) -> None:
+        """The window's end for a gap held back by _presence_gap. Nothing to do when the connection
+        went meanwhile (its successor says lost) or the session is leaving (RT-6.59 step 2)."""
+        self._presence_gap_timer = None
+        if self._stopping or not self._connected or (self.left_source is not None and self.left_source()):
+            return
+        self._last_presence_gap = time.monotonic()
         self._wake.set()
 
     async def _on_presence_msg(self, msg: Any) -> None:
