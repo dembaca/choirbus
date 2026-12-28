@@ -250,24 +250,39 @@ type dmRest struct {
 	posts int
 }
 
+// saidYes says whether step 5 said yes for the post as the first waiting one of
+// this rest; none of no rest.
+func (r *dmRest) saidYes(post string) bool {
+	return r != nil && r.said && r.first.ID == post
+}
+
+// readFrom is where the DM is read from now: a resting one from its own mark, any
+// other from since. False for no request at all: its rest is not over, or it holds
+// nothing newer.
+func (h *Handler) readFrom(b *botState, ch mm.Channel, since int64) (int64, bool) {
+	if r := b.rests[ch.ID]; r != nil {
+		return r.mark + 1, !h.now().Before(r.until)
+	}
+	if ch.LastPostAt < since {
+		return 0, false
+	}
+	if floor, ok := b.floors.get(ch.ID); ok && floor >= since {
+		return floor + 1, true // a DM given up: not read again below where it was
+	}
+	return since, true
+}
+
 // pollDM reads one DM: a resting one from its own mark once its rest is over, no
 // request before; any other from the bot's mark. A post whose judging fails, or
 // a DM that cannot be read, makes the DM rest from there; a DM caught up rests no
 // more. It answers the newest post judged (all before it in the DM are, so the
 // bot's mark may pass it), whether the DM's rest changed, and whether it was read.
 func (h *Handler) pollDM(ctx context.Context, b *botState, ch mm.Channel, since, wm int64) (int64, bool, bool) {
-	r := b.rests[ch.ID]
-	if r != nil && h.now().Before(r.until) {
-		return 0, false, false // resting: no request at all
-	}
-	from := since
-	if r != nil {
-		from = r.mark + 1
-	} else if ch.LastPostAt < since {
+	from, due := h.readFrom(b, ch, since)
+	if !due {
 		return 0, false, false
-	} else if floor, ok := b.floors.get(ch.ID); ok && floor >= from {
-		from = floor + 1 // a DM given up: not read again below where it was
 	}
+	r := b.rests[ch.ID]
 	top, wait, readErr := h.pollChannel(ctx, b, ch, from)
 	switch {
 	case readErr:
@@ -280,7 +295,7 @@ func (h *Handler) pollDM(ctx context.Context, b *botState, ch mm.Channel, since,
 		b.rests[ch.ID] = &dmRest{mark: max(from-1, wm), until: h.now().Add(RestFor)}
 		return 0, true, false
 	case wait != nil:
-		wait.said = wait.said || r != nil && r.said && r.first.ID == wait.first.ID
+		wait.said = wait.said || r.saidYes(wait.first.ID)
 		b.rests[ch.ID] = wait
 		return top, r == nil || r.mark != wait.mark, true
 	case r != nil:
