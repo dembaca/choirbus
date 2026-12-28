@@ -51,7 +51,7 @@ export function signerNow(me: Operator, view: KeysView | null): { key: string; r
   return signer.key === null ? { text: signer.why ?? "", login: null } : { key: signer.key, rp: signer.rp }
 }
 
-const targets = ({ data, mine }: Signing) => targetsFor(data, mine)
+const targets = ({ data, mine, me }: Signing) => targetsFor(data, mine, me.anchor ?? "")
 
 /** A record of `setting`, signed now. */
 function signNew(props: Signing, setting: Setting, last: SavedApprovals | null): Promise<SignResult> | Note {
@@ -131,12 +131,12 @@ function useSigning(setSaved: (s: SavedApprovals | null) => void, done: () => vo
 }
 
 /** What this browser signed, against what the agents state: the state shown, and what may be sent again. */
-function shown(saved: SavedApprovals | null, picks: Picks, { data, mine }: ApprovalsIn, now: number) {
+function shown(saved: SavedApprovals | null, picks: Picks, { data, mine, me }: ApprovalsIn, now: number) {
   const newer = newerElsewhere(saved, mine)
   // until the agents' list was read, nothing tells whether a newer record exists: no Renew, no Send again
   const sure = mine !== undefined && !newer
   const state = boxState(saved, picks, now, newer)
-  return { ...state, renewable: sure && state.held !== null && !state.pending, missing: sure && saved !== null ? stillLacking(saved, now, goneHomes(data, mine)) : [] }
+  return { ...state, renewable: sure && state.held !== null && !state.pending, missing: sure && saved !== null ? stillLacking(saved, now, goneHomes(data, me.anchor ?? "")) : [] }
 }
 
 /** The page's signed approvals: what this browser signed, what is picked and not yet signed (the default and the

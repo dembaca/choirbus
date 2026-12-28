@@ -2,7 +2,7 @@
 // "Yes, and here", "Once" and "No". Everything the passkey needs is looked up before the click: the browser
 // asks for the gesture only right after one.
 import { useEffect, useRef, useState } from "react"
-import { type Ask, type ConsoleApi, type ForeignInfo, type HomesAnswer, type KeysView, type MyAgent, type Operator } from "../api/types"
+import { type Ask, type ConsoleApi, type ForeignInfo, type HomesAnswer, type KeysView, type Operator } from "../api/types"
 import { loginHref } from "../api/http"
 import { foreignRequestsEnvelope } from "../trust/build"
 import {
@@ -22,9 +22,9 @@ import { failureText, loadKey } from "./TrustParts"
 import type { Outcome } from "./Asks"
 
 /** What the page read to judge foreign requests: null where the login service gave none. */
-export interface ForeignData { homes: HomesAnswer | null; keys: KeysView | null; mine?: readonly MyAgent[] | null }
+export interface ForeignData { homes: HomesAnswer | null; keys: KeysView | null }
 
-/** Reads the homes, the person's keys and their agents while such an ask is on the page, anew when the asks or their
+/** Reads the homes and the person's keys while such an ask is on the page, anew when the asks or their
  * records change. Null until read. */
 export function useForeignData(api: ConsoleApi, asks: readonly Ask[]): ForeignData | null {
   const [data, setData] = useState<ForeignData | null>(null)
@@ -32,8 +32,8 @@ export function useForeignData(api: ConsoleApi, asks: readonly Ask[]): ForeignDa
   useEffect(() => {
     if (wanted === "") return
     let gone = false
-    void Promise.all([api.homes().catch(() => null), api.keysList().catch(() => null), api.myAgents().catch(() => null)])
-      .then(([homes, keys, mine]) => { if (!gone) setData({ homes, keys, mine }) })
+    void Promise.all([api.homes().catch(() => null), api.keysList().catch(() => null)])
+      .then(([homes, keys]) => { if (!gone) setData({ homes, keys }) })
     return () => { gone = true }
   }, [api, wanted])
   return data
@@ -210,6 +210,8 @@ function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBox
   const [note, setNote] = useState<Note | null>(null)
   const signed = useRef<SavedForeign | null>(null)
   const anchor = me.anchor ?? ""
+  // at every paint, not only at a send: this page too remembers a home it has seen as retired
+  const gone = goneHomes(data?.homes ?? null, anchor)
 
   const send = async (at: number, before: string[] = []): Promise<void> => {
     const got = await answer(at)
@@ -231,7 +233,6 @@ function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBox
   const deliver = async (rec: SavedForeign): Promise<void> => {
     if (!rec.took.includes(ask.home)) {
       const others = data?.homes ? approvalHomes(data.homes) : []
-      const gone = goneHomes(data?.homes ?? null, data?.mine)
       const got = await deliverRecord(api, { rec, here: ask.home, others, anchor, gone })
       signed.current = got.saved ?? rec
       if (!got.saved?.took.includes(ask.home)) { setNote({ text: got.problem ?? "Nothing was sent.", login: got.login }); return }

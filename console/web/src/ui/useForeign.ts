@@ -81,7 +81,7 @@ export async function signForeign(i: {
   })
 }
 
-const targets = ({ data, mine }: ForeignIn): Targets => targetsFor(data, mine)
+const targets = ({ data, mine, me }: ForeignIn): Targets => targetsFor(data, mine, me.anchor ?? "")
 
 const storedKey = (anchor: string): string | null => loadKey(anchor)?.cred ?? null
 
@@ -201,13 +201,13 @@ function sendMissing(at: Acting): void {
  * "Renew" or "Send again" before the agents' list was read, which alone tells that. `dropped`: such a record
  * exists and the person started over, so what they pick replaces it. */
 function shownFrom(
-  last: SavedForeign | null, picks: ForeignPicks, { data, mine, over }: ForeignIn & { over: number }, now: number,
+  last: SavedForeign | null, picks: ForeignPicks, { data, mine, me, over }: ForeignIn & { over: number }, now: number,
 ) {
   const elsewhere = foreignElsewhere(last, mine)
   const newer = foreignElsewhere(last, mine, over)
   const saved = elsewhere ? null : last
   const state = foreignBox(saved, newer ? NO_FOREIGN_PICKS : picks)
-  const offered = offers(mine === undefined ? null : saved, state.pending, { now, gone: goneHomes(data, mine) })
+  const offered = offers(mine === undefined ? null : saved, state.pending, { now, gone: goneHomes(data, me.anchor ?? "") })
   return { ...state, saved, newer, dropped: elsewhere && !newer, ...offered }
 }
 

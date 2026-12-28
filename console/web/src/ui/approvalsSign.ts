@@ -1,6 +1,7 @@
 import { TrustRefused, type ConsoleApi, type HomesAnswer, type MyAgent } from "../api/types"
 import { APPROVALS_TERM, lacking, loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { chatApprovalsEnvelope } from "../trust/build"
+import { loadRetired, noteRetired } from "../trust/retiredStore"
 import { LIFE } from "../trust/signedobj"
 import { pause, RATE_TRIES, type Waiting } from "./rateWait"
 import { failureText, sender } from "./TrustParts"
@@ -26,22 +27,35 @@ export type Gone = (home: string) => boolean
 
 const noneGone: Gone = () => false
 
-/** Gone: a home listed as retired, and one that left the lists with no agent of the person's signed in there. The
- * second may be retired (another person's is not listed at all, an own one not past its term) or one the person was
- * removed from, which the lists do not tell apart: an agent of theirs still signed in there keeps it. Nothing is
- * gone while the homes or the agents are not known. */
-export function goneHomes(data: HomesAnswer | null, mine: readonly MyAgent[] | null | undefined): Gone {
-  if (data === null) return noneGone
-  const member = data.member ?? []
-  const retired = new Set([...data.owned.filter((h) => h.retired), ...member.filter((h) => h.state === "retired")].map((h) => h.name))
-  const listed = new Set([...data.owned, ...data.offered, ...member].map((h) => h.name))
-  const served = mine ? new Set(mine.map((a) => a.home)) : null
-  return (home) => retired.has(home) || (served !== null && !listed.has(home) && !served.has(home))
+/** What one answer of `GET /v1/homes` says about each home it lists; a home both ways counts as retired. */
+function statesOf(data: HomesAnswer | null): { retired: Set<string>; live: Set<string> } {
+  const rows = data === null ? [] : [
+    ...[...data.owned, ...data.offered].map((h) => ({ name: h.name, retired: Boolean(h.retired) })),
+    ...(data.member ?? []).map((h) => ({ name: h.name, retired: h.state === "retired" })),
+  ]
+  const names = (retired: boolean) => new Set(rows.filter((h) => h.retired === retired).map((h) => h.name))
+  return { retired: names(true), live: names(false) }
+}
+
+/** The answers already written down, each with the anchor. Once per answer: two tabs that read at different times
+ * would else undo each other's mark at every render. */
+const noted = new WeakMap<HomesAnswer, string>()
+
+/** Gone: a home the answer lists as retired, and one this browser has seen listed so (`retiredStore.ts`) that the
+ * answer does not list as active again. A home that is merely in no list is not gone. */
+export function goneHomes(data: HomesAnswer | null, anchor: string): Gone {
+  const { retired, live } = statesOf(data)
+  if (data !== null && noted.get(data) !== anchor) {
+    noteRetired(anchor, { retired, live })
+    noted.set(data, anchor)
+  }
+  const seen = new Set(loadRetired(anchor))
+  return (home) => retired.has(home) || (seen.has(home) && !live.has(home))
 }
 
 /** Where the next record of either kind goes. */
-export function targetsFor(data: HomesAnswer | null, mine: readonly MyAgent[] | null | undefined): Targets {
-  return { ...targetsOf(data === null ? [] : approvalHomes(data), mine ?? null), gone: goneHomes(data, mine) }
+export function targetsFor(data: HomesAnswer | null, mine: readonly MyAgent[] | null | undefined, anchor: string): Targets {
+  return { ...targetsOf(data === null ? [] : approvalHomes(data), mine ?? null), gone: goneHomes(data, anchor) }
 }
 
 /** The record's targets, then every other home that still runs an earlier one and is not gone. */
