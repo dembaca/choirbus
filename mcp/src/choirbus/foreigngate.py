@@ -167,6 +167,10 @@ class Gate:
             return PASS
         if not await foreignsweep.turn(self, event):  # one path at a time judges and writes a post
             return self.behind(event, channel_type)
+        return await self._in_turn(event, channel_type)
+
+    async def _in_turn(self, event: Any, channel_type: str | None) -> str:
+        """`_foreign` for an arrival that has the post's turn: by what the path before it left, else judged now."""
         pid = event.post.id
         waited = pid in self._waiting
         if event.edited and (pins := self._pins.pop(_EDIT + pid, [])):
@@ -181,16 +185,19 @@ class Gate:
             await self.wait(event, channel_type)
             return LATER
         except Exception as exc:  # noqa: BLE001 — with a record in force: held, judged again; never passed
-            log.info("foreign request %s not judged: %s", event.post.id or None, type(exc).__name__)
-            if event.held_back:
-                return DECIDED  # held, and only its ask failed: the sweep asks
-            if not await foreignarrival._no_record():
-                await self.wait(event, channel_type)
-                return LATER
-            got = PASS
+            got = await self._not_judged(event, channel_type, exc)
         if got == PASS and not waited:
             self._waiting.pop(pid, None)  # a post as today, which never waited
         return got
+
+    async def _not_judged(self, event: Any, channel_type: str | None, exc: Exception) -> str:
+        log.info("foreign request %s not judged: %s", event.post.id or None, type(exc).__name__)
+        if event.held_back:
+            return DECIDED  # held, and only its ask failed: the sweep asks
+        if await foreignarrival._no_record():
+            return PASS
+        await self.wait(event, channel_type)
+        return LATER
 
     def _left(self, event: Any) -> str:
         """What the path before this one left of the post: SKIP or TOLD where it ended there, "" where this one is
@@ -755,16 +762,21 @@ async def _act(a: _Arrival, v: _Verdict) -> str:
         return LATER  # not judged: judged again
     if foreignarrival._waits(v.got, v.setting):
         return LATER  # the carrier not read yet: judged again once it is, no ask
+    return await _hold(a, v, v.author, v.setting)
+
+
+async def _hold(a: _Arrival, v: _Verdict, author: _Author, setting: Setting) -> str:
+    """The post held back, and its owner asked where the verdict says so."""
     asking = v.got == fr.HOLD_ASK
     post = a.event.post  # before it is blanked: what the ask's card shows
-    held = _entry(a, v.author, v.setting.home, wants_ask=asking)
+    held = _entry(a, author, setting.home, wants_ask=asking)
     own = a.gate.flying(held.key, a.event)
     stored = await _off_loop(foreignhold.hold, held, handed_on=own)  # an entry kept only for this session: no ask
     if not stored and foreignsweep.anothers(a):
         return LATER  # an edit of a post handed on: held once the agent has that one
     _blank(a.event, held)
     if stored and asking:
-        await _ask_or_later(a.gate, held, post, v.setting)
+        await _ask_or_later(a.gate, held, post, setting)
     return DECIDED
 
 
