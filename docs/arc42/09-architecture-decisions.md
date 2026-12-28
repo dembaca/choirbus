@@ -4303,21 +4303,34 @@ the build.
    source. `permission.evaluate` sees the input after every plugin's `tool.execute.before` (plugins run in config order
    and may change `input`), so it is what runs; the tool part's `state.input` in OpenCode's API keeps the original input
    and is not used.
-2. **A yes only for a shell call shown whole.** The DM and the console card show what OpenCode's request holds (RT-6.13's
-   rule) and the working directory the command runs in. They offer yes and no only when all of these hold, else only no
-   and a pointer to the terminal:
+2. **A yes only for a shell call shown whole.** For the shell the DM and the console card show the whole command line our
+   own `tool.execute.before` saw, linked to the request by `source` (`messageID` and the call's id), with `workdir` and
+   `timeout`. The request's resources show less than runs (`cd sub && ls` gives only `ls`; `cd` and `workdir` are
+   absent), so the card always shows our whole line and `workdir`, never the split request. Measured on 2.4.0: of the 100 built-in plugins two register
+   `tool.execute.before`: the input repair (`bash` to `shell`, fitting the schema), which runs before ours, and the
+   subagent tool, which touches only its own tool; for every shell call our hook's input, `execute.after`'s input and
+   what ran were the same. The card offers yes and no only when all of these hold, else only no and a pointer to the
+   terminal:
    - **The action is `shell`.** Every other action (`edit` and `write`, an MCP tool, `webfetch`, `external_directory`
      and the rest) gets only no until it is measured. An edit or a write shows its path and size, as with Claude Code:
      no file content goes into a DM ([RT-6.13](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)
      steps 2 and 10). OpenCode's request carries the full diff (`metadata.files[].patch`, measured); showing diffs on
      the bus would need a separate decision by the owner.
-   - **No other plugin.** The request's first resource is byte for byte the command our `execute.before` saw, and
-     `ctx.plugin.list()` names no plugin but ours outside OpenCode's built-in ones. Measured: directory plugins
-     (`~/.config/opencode/plugin[s]/`, then the project's `.opencode/plugin[s]/`) run before the config's `plugins`,
-     those in config order, and the list names the config's plugins with source `local`. But a plugin may register
-     `tool.execute.before` at any time: one registered from an earlier plugin's timer ran after ours on the next call.
-     Running last cannot be proven, so any other plugin means no only. That the list names directory and npm plugins
-     too is checked in the build; where it does not, the bus offers no yes at all.
+   - **No other plugin.** `ctx.plugin.list()` names no plugin but ours and OpenCode's built-in ones, read when the
+     request comes and again right before `reply`, since a plugin can be loaded while the request waits. With another
+     plugin the card offers only no and says why in a few words ("another plugin is loaded"). Measured: a hook another
+     plugin registered 4 s after its setup ran after ours and changed `command`. The list names the config's plugins
+     with source `local` (measured). Read in OpenCode's code, not measured: `PluginSupervisor.activate` builds one list
+     (built-ins, then configured plugins and directory plugins from `plugins/` folders, then the remaining built-ins),
+     `plugin.list` reads that same registry, and code a plugin `import()`s counts as that plugin. **A condition for the
+     build:** a test loads a directory plugin and an npm plugin and shows that `plugin.list()` names both; without it
+     no yes is built.
+   - **The request agrees with our line.** Each resource of the request occurs verbatim in our line, each starting
+     not before the previous one's start (the inner commands of `$(…)` and backticks are listed after the whole line
+     and lie inside it). The comparison only links the request to the call; what the person reads is our line.
+     Measured: `echo a && echo b > f1`, `cat x | grep y; echo z`, `` echo $(whoami) `date` && ls ``, the nested
+     `$(echo $(id))` and a here-document pass. The check catches a part appended to what OpenCode asked for
+     (`; rm f1`); it does not catch a dropped prefix, which the card shows anyway with our full line and `workdir`.
    - **Fixed arguments.** The shell tool's schema in 2.4.0 is `command` (required), `workdir`, `timeout` and
      `background`, with no other property. `workdir` (shown as the working directory) and `timeout` (shown) may be
      missing from the request; `background` or any other argument, a future one too, means no only.
@@ -4328,10 +4341,14 @@ the build.
    | `echo hi > out1.txt` | the line, redirection included | yes |
    | `` echo $(whoami) `date` `` | the whole line, then `whoami` and `date` | yes |
    | a here-document into a file | the whole line with its body | yes |
-   | `X=1 FOO=bar env \| grep FOO` | `X=1 FOO=bar env`, `grep FOO`: the pipe is lost | no |
-   | `ls && echo a; echo b \| wc -l` | four commands; `&&`, `;` and `\|` are lost | no |
-   | `ls > l.txt && rm -f a.txt \|\| echo no` | three commands; `&&` and `\|\|` are lost | no |
+   | `X=1 FOO=bar env \| grep FOO` | `X=1 FOO=bar env`, `grep FOO`: the pipe is lost | yes |
+   | `ls && echo a; echo b \| wc -l` | four commands; `&&`, `;` and `\|` are lost | yes |
+   | `cd sub && ls` | `ls` only | yes |
    | with `background` | the command only; the argument is lost | no |
+
+   **Consequence:** about 95 % of shell commands contain `&&`, `;`, `||` or a pipe (counted: 58,007 of 61,058 Bash calls
+   in 78 Claude Code sessions of this project; Claude agents, not OpenCode); this way they can get a yes. The cleaner
+   way later is a change upstream, in which OpenCode puts the full command line into the request itself.
 3. **First registration wins.** A second registration with other content for the same id leaves the prompt to the terminal.
 4. **The verdict names what the person saw.** It carries the digest of the text shown. The plugin compares it with the
    text it registered itself in-process, and right before `reply` re-reads the request (`ctx.permission.get`) and
