@@ -180,6 +180,13 @@ RESERVED_NAMES = frozenset((
 PERSON_NAME_PREFIX = "person-"
 
 
+def steady() -> float:
+    """Seconds on a clock that goes on while the machine sleeps and that nobody sets: CLOCK_BOOTTIME on Linux, on macOS
+    CLOCK_MONOTONIC (time.monotonic() stands still there in a sleep, as on Linux)."""
+    clock = getattr(time, "CLOCK_BOOTTIME", getattr(time, "CLOCK_MONOTONIC", None))
+    return time.monotonic() if clock is None else time.clock_gettime(clock)
+
+
 def agent_ok(name: str, reserved: AbstractSet[str] = frozenset()) -> bool:
     """Whether `name` is an agent's name as a subject token (#274): AGENT_RE's form (no ".",
     "*", ">", whitespace, no "_", "$" or "-" first) and none of RESERVED_NAMES or `reserved`
@@ -3169,6 +3176,7 @@ class NatsBus:
         self._overdue_at: dict[str, float] = {}  # channel -> when `_overdue` last looked, monotonic
         self._server_now = 0.0  # the newest server timestamp seen: the host's "now"
         self._server_now_mono = 0.0  # the monotonic clock when it was seen (for _iat)
+        self._newest_stamp = (0.0, 0.0)  # RT-6.42 step 9a: the stamp that says best how late it is, and `steady()` with it
         # RT-6.13 step 7: the own presences this connection sent and whose echo is not here yet: the id in
         # their header -> the host's monotonic and wall clock just before the sending
         self._sendings: OrderedDict[str, tuple[float, float]] = OrderedDict()
@@ -4979,7 +4987,7 @@ class NatsBus:
         if not kept:
             return None
         seen = kept[-1]
-        if seen[2].exp <= self._server_now:
+        if seen[2].exp <= self._passed():
             return None
         return seen[2]
 
@@ -5129,6 +5137,19 @@ class NatsBus:
     def server_now(self) -> float:
         """The newest server timestamp this host has seen: its "now" for every age."""
         return self._server_now
+
+    def _stamped(self, server_time: float) -> None:
+        """A message's stamp, for `_passed`: an older one, delivered again, sets nothing back."""
+        now, (stamp, at) = steady(), self._newest_stamp
+        if not stamp or server_time > stamp + now - at:
+            self._newest_stamp = (server_time, now)
+
+    def _passed(self) -> float:
+        """The server's time that has passed for sure, for the end of an attestation: it goes on while nothing comes
+        (an outage, the machine asleep), so none outlives its time. Never ahead of the server but by the two clocks'
+        drift since that stamp, and the host's wall clock has no part in it."""
+        stamp, at = self._newest_stamp
+        return max(self._server_now, stamp + steady() - at if stamp else 0.0)
 
     def server_clock(self) -> float:
         """The server's time now, for telling whether a message is newer than this moment (RT-6.13 step 7);
@@ -5520,6 +5541,7 @@ class NatsBus:
 
     def _see(self, server_time: float) -> None:
         """Advance the host's server clock, and drop what the stream's max_age drops."""
+        self._stamped(server_time)
         if server_time <= self._server_now:
             return
         self._server_now = server_time
