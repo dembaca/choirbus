@@ -752,8 +752,9 @@ def prompt(params: Mapping[str, Any], *, pinned: bool = False, credential: bool 
     bare, words = re.sub(r"[^\w.:-]", "", name, flags=re.ASCII), not of_mcp_server(name)
     tool = _named(name)  # never shortened: only the name `Bash` itself gets the Bash form
     description = _visible(description)
+    judged = name if bare == "Bash" else bare  # filtered to `Bash` alone skips no content or credential check
     call = _command_of(tool, params)
-    args = "" if call else _visible(preview(bare, str(params.get("input_preview", "")), credential))
+    args = "" if call else _visible(preview(judged, str(params.get("input_preview", "")), credential))
 
     def text(most: int) -> str:
         """The DM with none of its parts longer than `most`."""

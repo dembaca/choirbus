@@ -51,6 +51,13 @@ def test_what_is_not_ascii_in_a_tool_name_is_written_as_its_escape():
     assert "Command:" not in text  # not the Bash form: it is another tool
 
 
+@pytest.mark.parametrize("name", ["Bash\u3164", "Wr\u3164ite"])
+def test_file_content_stays_hidden_under_a_name_that_filters_to_another(name):
+    preview = json.dumps({"file_path": "/x/.netrc", "content": "machine host password s3cret"})
+    text = permission.prompt(REQUEST | {"tool_name": name, "input_preview": preview})
+    assert "s3cret" not in text and "chars" in text
+
+
 def test_prompt_shows_untrusted_text_as_code():
     """RT-6.13 step 2: description and preview come from the model's tool call;
     no backtick run inside them can close the block."""
