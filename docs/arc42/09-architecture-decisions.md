@@ -10455,6 +10455,22 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      signs nothing, until the person explicitly chooses "Start over". They then pick anew, the page says
      before the gesture that the other browser's approvals are dropped, and the new record's `iat` is above
      the highest one an agent states (as for signed approvals).
+   - **Reading the own records back** (#1595, from 0.134.0; the login service's consumer and the browser's
+     check are built, the console server's route and the Manage page follow, and until then the line above
+     holds). Each console login that reads gets its own person's records from the trust carrier
+     ([RT-6.52 step 10a](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)), and
+     the browser judges them itself, by the hosts' rules and against the person's own key list, so the
+     console's server can hold a record back but make none up (`trust/ownSettings.ts`,
+     `trust/envelope.ts`; host and browser answer the same vectors, `tests/vectors/own-settings.json`).
+     The newest `chat-approvals` and `foreign-requests` count over all homes, a `follow` for the home of
+     its subject, which must be the home it names. Two of one second, one of the future, one this release
+     cannot read and a follow by a key off the list are a doubt, and no older record is shown instead; an
+     ended record is shown as ended; a record without a signature (RT-6.64) is listed as such and never as
+     a setting. Where a subject holds 32 records, as many as the stream keeps, a missing one is "unknown",
+     not "none". **What the browser cannot tell:** which keys a host lets count for approvals, a fixed pin
+     (`CB_OWNER_PIN`), the end of the published key list, the highest number a host has seen, a doubt a host
+     has after more than eight records of one setting, and records the stream dropped by age or by its
+     total size. So it shows what the person signed, never what a host holds.
    - **The record on the full card** names the approved persons of every home of the record to whoever
      reads the card; that adds no reader, since every agent of the home reads the record from the trust
      carrier already (its filter `<trust>.<home>.*`).
