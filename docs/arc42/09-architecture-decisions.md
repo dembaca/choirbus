@@ -1613,8 +1613,9 @@ hosts), or everything at once per tenant; rejected for a flag per channel in the
    comes again (#1807), and fails with #1809's guard off; the copy of the session's own open ask arrives once after
    the resume (RT-6.36 step 4), that of an ask answered before the end does not come again. Lab Test 8c (run with
    `LAB_REPEAT`, n runs per variant): with the process running and its connection gone longer than its
-   attestation holds, a person's answer, withdrawal or post as the connection comes back arrives once and counts as
-   the trusted human's, whether the new attestation is written before the login's answer or after the event.
+   attestation holds, a person's answer, withdrawal or post, or a yes and then a no on a new ask, as the connection
+   comes back arrives once and counts as the trusted human's (after the yes and the no the ask's answer is the no),
+   whether the new attestation is written before the login's answer or after the events.
 2. **Entry points on the ports**, no change of behaviour (PRs #237–#256, accepted 2026-11-22, Section 5.2).
 3. **NATS, the login service and the NATS adapter** with inbox, presence, roster and crown, a home switched by
    `CB_NATS_HOMES` (0.97.0, RT-6.34 to RT-6.38).

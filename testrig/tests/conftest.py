@@ -80,7 +80,7 @@ def pytest_terminal_summary(terminalreporter: Any) -> None:
             if outcome in ("failed", "error"):
                 crash = getattr(getattr(rep, "longrepr", None), "reprcrash", None)
                 message = str(getattr(crash, "message", "") or rep.longreprtext.strip()).strip()
-                why.setdefault(variant, []).append((message.splitlines() or [""])[0][:200])
+                why.setdefault(variant, []).append((message.splitlines() or [""])[0][:400])
     if not tally:
         return
     terminalreporter.section("LAB_REPEAT tally")

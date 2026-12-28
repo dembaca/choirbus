@@ -24,6 +24,7 @@ The live tests need a nats-server (CB_NATS_SERVER or PATH) and `uv sync --direct
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import time
@@ -314,35 +315,90 @@ OUTAGE_SEC = ATTEST_OUTAGE + 2
 #: it answers the login (as the login service does), or that long after it
 ATTEST_AFTER = {"attest-at-login": 0.0, "attest-8s-later": 8.0}
 #: what the person does as the server comes back: a second answer (no) to the ask, the yes taken
-#: back, a post in the ask's thread
-EVENTS_8C = ("no", "withdrawal", "post")
+#: back, a post in the ask's thread, or a yes and then a no on a new ask nobody answered yet
+EVENTS_8C = ("no", "withdrawal", "post", "yes-then-no")
+#: the alternatives of yes-then-no's ask: 👍 picks the first, 👎 the other (RT-6.11)
+GO_HOLD = ["deploy now", "hold off"]
 #: LAB_REPEAT=<n> runs lab Test 8c n times per variant, and conftest tallies the runs per variant
 REPEAT = int(os.environ.get("LAB_REPEAT") or 0)
 
+#: one event the row waits for: what it is (a no, a yes, ...) and the test that finds it
+Wanted = tuple[str, Callable[[Arrival], bool]]
 
-async def _person_does(lab: LocalLab, kind: str, ask: int) -> Callable[[Arrival], bool]:
-    """The person's event of `kind` on the ask; the test that finds it among the arrivals."""
+
+async def _ask_for_8c(a: ScriptedAgent, kind: str, ask: int) -> int:
+    """The ask the person's events after the outage are on: the one answered yes already, or for
+    yes-then-no a new one with GO_HOLD, asked once the first is closed (one open ask at a time)."""
+    if kind != "yes-then-no":
+        return ask
+    assert (await a.call("resolve_ask", post_id=f"n1:{natsrig.HOME}:{ask}"))["was_open"] is True
+    return _seq((await a.call("ask_human", need="may I deploy lab8c now?", context="lab Test 8c",
+                              answers=GO_HOLD))["id"])
+
+
+async def _person_does(lab: LocalLab, kind: str, ask: int) -> list[Wanted]:
+    """The person's events of `kind` on the ask, in the order they are sent."""
     bridge = lab.bridge
     assert bridge is not None
+    if kind == "yes-then-no":
+        await bridge.react(ask, "+1")
+        await bridge.react(ask, "-1")
+        return [("yes", _ask_answer(ask)), ("no", _ask_answer(ask, "-1"))]
     if kind == "no":
         await bridge.react(ask, "-1")
-        return _ask_answer(ask, "-1")
+        return [("no", _ask_answer(ask, "-1"))]
     if kind == "withdrawal":
         await bridge.react(ask, "+1", undo=True)
-        return lambda x: _ask_answer(ask)(x) and x.flag("withdrawn")
+        return [("withdrawal", lambda x: _ask_answer(ask)(x) and x.flag("withdrawn"))]
     post = await bridge.person_post("lab8c a word in your thread", root_seq=ask)
-    return lambda x: x.post_id == post.mm
+    return [("post", lambda x: x.post_id == post.mm)]
 
 
-def _not_counted(x: Arrival, kind: str) -> list[str]:
+def _not_counted(x: Arrival, what: str) -> list[str]:
     """Why the person's event does not count as theirs (empty: it does): it is from a trusted human
     and nothing marks it expired, unsigned, not an approver's or gated (held from waking the agent
-    as its own); a no says no."""
+    as its own); a yes says yes and a no says no."""
     why = [] if x.flag("from_trusted_human") else [f"from_trusted_human={x.item.get('from_trusted_human')!r}"]
     why += [f"{k}={x.item[k]!r}" for k in ("expired", "unsigned", "not_approver", "gated") if x.item.get(k)]
-    if kind == "no" and x.item.get("answer") != "no":
+    if what in ("yes", "no") and x.item.get("answer") != what:
         why.append(f"answer={x.item.get('answer')!r}")
     return why
+
+
+async def _ask_record(lab: LocalLab, agent: str, ask: int) -> dict[str, Any]:
+    """The ask in the session's newest ask record on NATS (`presence.ask.<home>.<agent>`, RT-6.43
+    step 5); {} when the record does not name it."""
+    login = lab.login
+    assert login is not None
+    got = await login.api("$JS.API.STREAM.MSG.GET.PRESENCE",
+                          {"last_by_subj": f"presence.ask.{natsrig.HOME}.{agent}"})
+    body = json.loads(scripted._b64(got["message"]["data"]))
+    return next((x for x in body.get("asks") or () if x.get("mm") == f"n1:{natsrig.HOME}:{ask}"), {})
+
+
+async def _chosen_after(lab: LocalLab, agent: str, ask: int, want: str, wait_sec: float = 5.0) -> dict[str, Any]:
+    """The ask's entry in the ask record once it names `want` as chosen, or as it stands after `wait_sec`."""
+    deadline = time.monotonic() + wait_sec
+    while True:
+        entry = await _ask_record(lab, agent, ask)
+        if entry.get("chosen") == want or time.monotonic() > deadline:
+            return entry
+        await asyncio.sleep(0.25)
+
+
+def _check_8c(got: list[Arrival], kind: str, wanted: list[Wanted], entry: dict[str, Any]) -> None:
+    """Each wanted event arrives once, in the order sent, and counts, and nothing else arrives; after
+    yes-then-no the ask record names the no as chosen (`entry`). One message names every event
+    that does not count."""
+    found = [(what, _one(got, f"the person's {what} after the outage ({kind})", test)) for what, test in wanted]
+    why = [f"the {what} does not count: {', '.join(w)}" for what, event in found if (w := _not_counted(event, what))]
+    if kind == "yes-then-no" and not (entry.get("answered") is True and entry.get("chosen") == GO_HOLD[1]):
+        why.append(f"the ask's answer is not the no: answered={entry.get('answered')!r}, "
+                   f"chosen={entry.get('chosen')!r}")
+    assert not why, f"{kind}: " + "; ".join(why)
+    order = [got.index(event) for _what, event in found]
+    assert order == sorted(order), f"not in the order sent: {[x.item for x in got]}"
+    assert len(got) == len(wanted), [x.item for x in got]
 
 
 @pytest.mark.bus
@@ -354,11 +410,12 @@ async def test_lab8c_a_person_s_event_after_an_outage_longer_than_the_attestatio
         kind: str, after: float, run: int) -> None:
     """The session's process keeps running while its NATS connection is gone longer than its
     attestation holds (the nats-server ends and starts again on the same store). As the server
-    comes back the person answers the open ask again (no), takes the yes back, or writes in its
-    thread; the reconnect's login attests the session anew, before it answers the login or 8 s
-    after it, so the event can reach the host before the new attestation. Either way the event
-    arrives once, by wait_for_events, and counts as the trusted human's: from_trusted_human,
-    not expired, unsigned or gated."""
+    comes back the person answers the open ask again (no), takes the yes back, writes in its
+    thread, or answers a new ask yes and then no; the reconnect's login attests the session anew,
+    before it answers the login or 8 s after it, so the events can reach the host before the new
+    attestation. Either way each event arrives once, by wait_for_events, and counts as the trusted
+    human's: from_trusted_human, not expired, unsigned or gated; after yes-then-no the ask's answer
+    is the no (its ask record's `chosen`)."""
     _live()
     async with LocalLab(["a"], attest_sec=ATTEST_OUTAGE) as lab:
         a, bridge, login = lab.agent("a"), lab.bridge, lab.login
@@ -369,22 +426,22 @@ async def test_lab8c_a_person_s_event_after_an_outage_longer_than_the_attestatio
         await bridge.react(ask, "+1")
         yes = _one(await a.drain(quiet_sec=3), "the yes before the outage", _ask_answer(ask))
         assert yes.flag("from_trusted_human") and yes.item.get("answer") == "yes", yes.item
+        ask = await _ask_for_8c(a, kind, ask)
         written, login.attest_delay_sec = len(login.attested), after
         await lab.nats_down(OUTAGE_SEC)
-        test = await _person_does(lab, kind, ask)
+        wanted = await _person_does(lab, kind, ask)
         sent = time.monotonic()
 
         def attested_a_while_ago(_got: list[Arrival]) -> bool:
             return len(login.attested) > written and time.monotonic() - login.attested[-1][1] >= 4
 
         got = await a.drain(quiet_sec=4, most_sec=60, until=attested_a_while_ago)
+        entry = await _chosen_after(lab, a.name, ask, GO_HOLD[1]) if kind == "yes-then-no" else {}
         new = login.attested[written:]
         pids = [*a.pids, lab.server.pid]  # type: ignore[union-attr]
     assert a.processes == 1, "the session's process was not to end"
     assert new, "the stand-in login service wrote no attestation after the outage"
-    if after:  # the row met its situation: the event was stored before the new attestation
+    if after:  # the row met its situation: the events were stored before the new attestation
         assert new[0][1] > sent, (new, sent)
-    event = _one(got, f"the person's {kind} after the outage", test)
-    assert not _not_counted(event, kind), f"the {kind} does not count: {', '.join(_not_counted(event, kind))}"
-    assert len(got) == 1, [x.item for x in got]
+    _check_8c(got, kind, wanted, entry)
     assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"

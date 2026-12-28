@@ -369,12 +369,14 @@ same answers after an attestation of 20 s ran out. Two rows pin the copy of the 
 ask: an open ask's copy arrives once after the resume (RT-6.36 step 4), and the copy of an ask
 answered before the end (closed or not) does not come again. **8c**, the same process all along:
 after a yes, the NATS connection is gone longer than the attestation holds (12 s, the server
-away 14 s); as it comes back the person answers the ask again (no), takes the yes back, or
-writes in its thread, and the reconnect's login attests the session before its answer or 8 s
-after it. The event arrives once, by `wait_for_events`, and counts as the trusted human's
-(`from_trusted_human`, nothing `expired`, `unsigned` or `gated`). 8c runs only with
-`LAB_REPEAT=<n>`, n runs per variant (event × attestation timing, about 35 s each), and the
-summary tallies the runs per variant with each failure's message:
+away 14 s); as it comes back the person answers the ask again (no), takes the yes back,
+writes in its thread, or answers a new ask (asked after the first was closed, with two
+alternatives) yes and then no; the reconnect's login attests the session before its answer or
+8 s after it. Each event arrives once, in the order sent, by `wait_for_events`, and counts as
+the trusted human's (`from_trusted_human`, nothing `expired`, `unsigned`, `not_approver` or
+`gated`); after the yes and the no the session's ask record names the no as `chosen`. 8c runs
+only with `LAB_REPEAT=<n>`, n runs per variant (event × attestation timing, about 35 s each),
+and the summary tallies the runs per variant with each failure's message:
 
 ```
 LAB_REPEAT=10 CB_NATS_SERVER=/path/to/nats-server uv run --directory testrig --with pytest-xdist \
