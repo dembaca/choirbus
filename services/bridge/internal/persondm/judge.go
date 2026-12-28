@@ -79,7 +79,7 @@ func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.P
 	return h.carry(ctx, b, channel, p, u, anchor)
 }
 
-// wroteYes notes that writer said yes for the post (giveUp's `aged`).
+// wroteYes notes that writer said yes for the post (dmRest.said, giveUp's `aged`).
 func (h *Handler) wroteYes(post string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
