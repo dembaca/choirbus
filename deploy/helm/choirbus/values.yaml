@@ -17,6 +17,9 @@ imagePullSecrets: []
 # --- the login service (services/auth) ---------------------------------------------------
 # One replica, never a value: its locks live in the process (ADR-033, point 5).
 auth:
+  # true runs no login service pod (replicas 0): only for a new release whose NATS streams are
+  # restored before the service starts (operator guide, "Scale NATS from one node to three").
+  paused: false
   image:
     repository: ghcr.io/dembaca/choirbus-auth
     # The pack step of publish.yml replaces the marker with the digest of the image it built

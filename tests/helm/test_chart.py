@@ -495,6 +495,13 @@ def test_the_replica_change_guard_stays_quiet_without_a_cluster_to_ask():
     render(*CLUSTER_SETS)
 
 
+def test_the_login_service_can_be_paused_for_a_restore():
+    # a new release's login service would make empty streams before the restore: auth.paused renders 0
+    assert of_kind(render(), "Deployment")["spec"]["replicas"] == 1
+    assert of_kind(render("--set", "auth.paused=true"), "Deployment")["spec"]["replicas"] == 0
+    assert of_kind(render("--set-string", "auth.paused=false"), "Deployment")["spec"]["replicas"] == 1
+
+
 def test_the_cluster_values_file_lints_and_renders():
     docs = render("-f", str(CLUSTER_VALUES))
     assert of_kind(docs, "StatefulSet", "nats")["spec"]["replicas"] == 3
