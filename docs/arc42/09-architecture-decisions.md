@@ -2148,8 +2148,8 @@ agent.
   the margin (CSS only, no part of the text or of a copy), so a line without one always continues the line above,
   also where the text's own leading spaces look like the indent. The characters are the call's, unchanged
   (`console/web/src/ui/wrap.tsx`).
-- A code block of an ask's context or recommendation is drawn like the decision's box, and wraps by the same rule
-  (#1815).
+- A code block of an ask's context, recommendation or where is drawn like the decision's box, and wraps by the same
+  rule (#1815).
 
 **Answering an ask from the console** (#285, the owner's go of 2026-11-29 on the design, ask n1:ai-agent-bus-dev:2341,
 built 0.111.0; [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 14). Way A's write:
@@ -2619,8 +2619,9 @@ answer ended its reading unseen; now it counts as a lost one
 
 **Note 2026-12-28 (#1820, approved by the owner): an expired ask waits on nobody.** An ask past its 24 h stood among the
 open ones and counted in the tab until its agent ended it, for days when that agent hung, though a yes to it approves
-nothing. Now it stands in a folded section "Expired" below the open asks and counts nowhere; it is never removed there,
-and nobody can put it away, since only its agent ends an ask
+nothing. Now it stands in a folded section "Expired" below the open asks and no longer counts in the tab or among the
+open ones (the metrics `choirbus_bus_asks_open` and the oldest ask's age still count it until its agent closes it); it
+is never removed there, and nobody can put it away, since only its agent ends an ask
 ([RT-6.43 step 6](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
 
 **Note 2026-12-28: a POST over its cap gets its 413** (#1783). The console's server closed right after the `413`, so a
