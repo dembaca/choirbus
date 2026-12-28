@@ -2,7 +2,7 @@
 // "Yes, and here", "Once" and "No". Everything the passkey needs is looked up before the click: the browser
 // asks for the gesture only right after one.
 import { useEffect, useRef, useState } from "react"
-import { type Ask, type ConsoleApi, type ForeignInfo, type HomesAnswer, type KeysView, type Operator } from "../api/types"
+import { type Ask, type ConsoleApi, type ForeignInfo, type HomesAnswer, type KeysView, type MyAgent, type Operator } from "../api/types"
 import { loginHref } from "../api/http"
 import { foreignRequestsEnvelope } from "../trust/build"
 import {
@@ -11,7 +11,7 @@ import {
 import { approveHere, RENEW_SEC, yesHereOffered, type Approved } from "../trust/foreignRequests"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { LIFE, normalAnchor, type ForeignLevel, type ForeignRequests } from "../trust/signedobj"
-import { approvalHomes, held, sendRecord } from "./approvalsSign"
+import { approvalHomes, goneHomes, held, homesFor, sendRecord, type Gone } from "./approvalsSign"
 import { Sending, useSendingFocus } from "./Sending"
 import { Markdown } from "./markdown"
 import type { ShownName } from "./agents"
@@ -22,9 +22,9 @@ import { failureText, loadKey } from "./TrustParts"
 import type { Outcome } from "./Asks"
 
 /** What the page read to judge foreign requests: null where the login service gave none. */
-export interface ForeignData { homes: HomesAnswer | null; keys: KeysView | null }
+export interface ForeignData { homes: HomesAnswer | null; keys: KeysView | null; mine?: readonly MyAgent[] | null }
 
-/** Reads the homes and the person's keys while such an ask is on the page, anew when the asks or their
+/** Reads the homes, the person's keys and their agents while such an ask is on the page, anew when the asks or their
  * records change. Null until read. */
 export function useForeignData(api: ConsoleApi, asks: readonly Ask[]): ForeignData | null {
   const [data, setData] = useState<ForeignData | null>(null)
@@ -32,8 +32,8 @@ export function useForeignData(api: ConsoleApi, asks: readonly Ask[]): ForeignDa
   useEffect(() => {
     if (wanted === "") return
     let gone = false
-    void Promise.all([api.homes().catch(() => null), api.keysList().catch(() => null)])
-      .then(([homes, keys]) => { if (!gone) setData({ homes, keys }) })
+    void Promise.all([api.homes().catch(() => null), api.keysList().catch(() => null), api.myAgents().catch(() => null)])
+      .then(([homes, keys, mine]) => { if (!gone) setData({ homes, keys, mine }) })
     return () => { gone = true }
   }, [api, wanted])
   return data
@@ -194,10 +194,10 @@ export function signRecord(plan: Plan, me: Operator, nowMs: number): Note | { re
 
 /** Sends the record to the asked agent's home first, then to the person's other homes, and keeps it for the
  * Manage page. */
-export function deliverRecord(api: ConsoleApi, { rec, here, others, anchor }: {
-  rec: SavedForeign; here: string; others: string[]; anchor: string
+export function deliverRecord(api: ConsoleApi, { rec, here, others, anchor, gone }: {
+  rec: SavedForeign; here: string; others: string[]; anchor: string; gone?: Gone
 }) {
-  const homes = [...new Set([here, ...others, ...Object.keys(rec.old)])].filter((h) => !rec.took.includes(h))
+  const homes = homesFor({ required: [here], other: others, gone }, rec.old).filter((h) => !rec.took.includes(h))
   return sendRecord({
     api, record: rec, homes, required: [here], keep: (r) => { saveForeign(anchor, r) },
   })
@@ -231,7 +231,8 @@ function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBox
   const deliver = async (rec: SavedForeign): Promise<void> => {
     if (!rec.took.includes(ask.home)) {
       const others = data?.homes ? approvalHomes(data.homes) : []
-      const got = await deliverRecord(api, { rec, here: ask.home, others, anchor })
+      const gone = goneHomes(data?.homes ?? null, data?.mine)
+      const got = await deliverRecord(api, { rec, here: ask.home, others, anchor, gone })
       signed.current = got.saved ?? rec
       if (!got.saved?.took.includes(ask.home)) { setNote({ text: got.problem ?? "Nothing was sent.", login: got.login }); return }
     }

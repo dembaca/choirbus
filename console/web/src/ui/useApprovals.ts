@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react"
 import type { ConsoleApi, HomesAnswer, KeysView, MyAgent, Operator } from "../api/types"
-import { lacking, loadApprovals, type SavedApprovals } from "../trust/approvalsStore"
+import { loadApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import type { ApprovalLevel } from "../trust/signedobj"
-import { approvalHomes, sendAgain, signApprovals, targetsOf, type SignResult } from "./approvalsSign"
+import { goneHomes, sendAgain, signApprovals, stillLacking, targetsFor, type Gone, type SignResult } from "./approvalsSign"
 import { boxState, holding, newerElsewhere, NO_PICKS, pairHome, statedNumber, type Picks, type Setting } from "./approvalsState"
 import { followSignerOf } from "./TrustFollow"
 import { useWaiting, type Waiting } from "./rateWait"
@@ -51,7 +51,7 @@ export function signerNow(me: Operator, view: KeysView | null): { key: string; r
   return signer.key === null ? { text: signer.why ?? "", login: null } : { key: signer.key, rp: signer.rp }
 }
 
-const targets = ({ data, mine }: Signing) => targetsOf(data === null ? [] : approvalHomes(data), mine ?? null)
+const targets = ({ data, mine }: Signing) => targetsFor(data, mine)
 
 /** A record of `setting`, signed now. */
 function signNew(props: Signing, setting: Setting, last: SavedApprovals | null): Promise<SignResult> | Note {
@@ -131,12 +131,12 @@ function useSigning(setSaved: (s: SavedApprovals | null) => void, done: () => vo
 }
 
 /** What this browser signed, against what the agents state: the state shown, and what may be sent again. */
-function shown(saved: SavedApprovals | null, picks: Picks, mine: ApprovalsIn["mine"], now: number) {
+function shown(saved: SavedApprovals | null, picks: Picks, { data, mine }: ApprovalsIn, now: number) {
   const newer = newerElsewhere(saved, mine)
   // until the agents' list was read, nothing tells whether a newer record exists: no Renew, no Send again
   const sure = mine !== undefined && !newer
   const state = boxState(saved, picks, now, newer)
-  return { ...state, renewable: sure && state.held !== null && !state.pending, missing: sure && saved !== null ? lacking(saved, now) : [] }
+  return { ...state, renewable: sure && state.held !== null && !state.pending, missing: sure && saved !== null ? stillLacking(saved, now, goneHomes(data, mine)) : [] }
 }
 
 /** The page's signed approvals: what this browser signed, what is picked and not yet signed (the default and the
@@ -150,7 +150,7 @@ export function useApprovals(input: ApprovalsIn) {
   const [editing, setEditing] = useState<string | null>(null)
   const signing = useSigning(setSaved, useCallback(() => { setPicks(NO_PICKS) }, []))
   const now = Math.floor((input.now ?? Date.now()) / 1000)
-  const state = shown(saved, picks, input.mine, now)
+  const state = shown(saved, picks, input, now)
   const go = (wanted: Wanted): Promise<boolean> => signing.sign({ ...input, view, draft: state.draft }, wanted)
   const pick = (next: (was: Picks) => Picks): void => { setPicks(next); signing.clear() }
   return {

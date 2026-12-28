@@ -8,7 +8,7 @@ import { failureText, sender } from "./TrustParts"
 /** Where one record goes (point 10: once per home of the person's agents). `required`: an agent of theirs
  * runs there, by the login service's list; `other`: the further homes they own or belong to, where the
  * login service refuses the publish if no agent of theirs runs. */
-export interface Targets { required: string[]; other: string[] }
+export interface Targets { required: string[]; other: string[]; gone?: Gone }
 
 export function targetsOf(homes: string[], mine: readonly MyAgent[] | null): Targets {
   const required = [...new Set((mine ?? []).map((a) => a.home))].filter((h) => homes.includes(h))
@@ -19,6 +19,40 @@ export function targetsOf(homes: string[], mine: readonly MyAgent[] | null): Tar
 export function approvalHomes(data: HomesAnswer): string[] {
   const live = [...data.owned.filter((h) => !h.retired), ...(data.member ?? []).filter((h) => h.state !== "retired")]
   return [...new Set(live.map((h) => h.name))]
+}
+
+/** A home no record goes to and none is missed from (RT-6.52 step 1b, #1797). */
+export type Gone = (home: string) => boolean
+
+const noneGone: Gone = () => false
+
+/** Gone: a home listed as retired, and one that left the lists with no agent of the person's signed in there. The
+ * second may be retired (another person's is not listed at all, an own one not past its term) or one the person was
+ * removed from, which the lists do not tell apart: an agent of theirs still signed in there keeps it. Nothing is
+ * gone while the homes or the agents are not known. */
+export function goneHomes(data: HomesAnswer | null, mine: readonly MyAgent[] | null | undefined): Gone {
+  if (data === null) return noneGone
+  const member = data.member ?? []
+  const retired = new Set([...data.owned.filter((h) => h.retired), ...member.filter((h) => h.state === "retired")].map((h) => h.name))
+  const listed = new Set([...data.owned, ...data.offered, ...member].map((h) => h.name))
+  const served = mine ? new Set(mine.map((a) => a.home)) : null
+  return (home) => retired.has(home) || (served !== null && !listed.has(home) && !served.has(home))
+}
+
+/** Where the next record of either kind goes. */
+export function targetsFor(data: HomesAnswer | null, mine: readonly MyAgent[] | null | undefined): Targets {
+  return { ...targetsOf(data === null ? [] : approvalHomes(data), mine ?? null), gone: goneHomes(data, mine) }
+}
+
+/** The record's targets, then every other home that still runs an earlier one and is not gone. */
+export function homesFor(targets: Targets, old: Delivery["old"]): string[] {
+  const behind = Object.keys(old).filter((home) => !targets.gone?.(home))
+  return [...new Set([...targets.required, ...targets.other, ...behind])]
+}
+
+/** The homes that lack the record and are not gone. */
+export function stillLacking(s: Parameters<typeof lacking>[0], now: number, gone: Gone = noneGone): string[] {
+  return lacking(s, now).filter((home) => !gone(home))
 }
 
 export type SignResult = Sent<SavedApprovals>
@@ -158,7 +192,7 @@ export async function signApprovals(i: {
     default: i.level, homes: i.homes, until, iat, envelope: new TextDecoder().decode(raw),
     exp: iat + LIFE["chat-approvals"], took: [], old: held(i.last, i.now), failed: [],
   }
-  const homes = [...new Set([...i.targets.required, ...i.targets.other, ...Object.keys(record.old)])]
+  const homes = homesFor(i.targets, record.old)
   return sendRecord({
     api: i.api, record, homes, required: i.targets.required, keep: keepApprovals(i.anchor),
     patient: patientApprovals(i.anchor, i.waiting),
@@ -170,7 +204,7 @@ export function sendAgain(i: {
   api: ConsoleApi; anchor: string; last: SavedApprovals; now: number; targets: Targets; waiting?: Waiting
 }): Promise<SignResult> {
   return sendRecord({
-    api: i.api, record: i.last, homes: lacking(i.last, i.now), required: i.targets.required, keep: keepApprovals(i.anchor),
+    api: i.api, record: i.last, homes: stillLacking(i.last, i.now, i.targets.gone), required: i.targets.required, keep: keepApprovals(i.anchor),
     patient: patientApprovals(i.anchor, i.waiting),
   })
 }
