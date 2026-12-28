@@ -70,18 +70,23 @@ func TestASessionsOwnAttestationHasALeadOverThePeoplesPosts(t *testing.T) {
 	for name, hello := range pausedLogins {
 		t.Run(name, func(t *testing.T) {
 			agent, bch := awayAndBack(t, boundLab(t), hello)
-			got := take(bch, lostPause+time.Second)
-			at := ownAttestationAt(got, agent)
-			if at < 0 {
-				t.Fatalf("no attestation among %d messages", len(got))
-			}
-			for _, subject := range personsWords(agent) {
-				said := slices.IndexFunc(got, func(m *nats.Msg) bool { return m.Subject == subject })
-				if said < at { // -1: never came
-					t.Errorf("%s came as message %d, the session's own attestation as %d", subject, said, at)
-				}
-			}
+			attestedFirst(t, take(bch, lostPause+time.Second), agent)
 		})
+	}
+}
+
+// attestedFirst fails for each of the person's words that msgs do not bring after agent's attestation.
+func attestedFirst(t *testing.T, msgs []*nats.Msg, agent string) {
+	t.Helper()
+	at := ownAttestationAt(msgs, agent)
+	if at < 0 {
+		t.Fatalf("no attestation among %d messages", len(msgs))
+	}
+	for _, subject := range personsWords(agent) {
+		said := slices.IndexFunc(msgs, func(m *nats.Msg) bool { return m.Subject == subject })
+		if said < at { // -1: never came
+			t.Errorf("%s came as message %d, the session's own attestation as %d", subject, said, at)
+		}
 	}
 }
 
@@ -95,25 +100,36 @@ func TestThePeoplesPauseEndsHalfAPauseAfterThePresenceOnes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := boundLab(t)
 			agent, _ := awayAndBack(t, c, hello)
-			attested, _ := c.pausedIn("PRESENCE", agent+"_presence")
-			keys, _ := c.pausedIn("KEYS", agent+"_keys")
-			for _, lane := range []string{"_hu_home", "_dm"} {
-				until, created := c.pausedIn("BUS", agent+lane)
-				if lead := until.Sub(attested); attested.IsZero() || lead < orderLead {
-					t.Errorf("%s delivers %v after the presence consumer, want at least %v", lane, lead, orderLead)
-				}
-				if !until.After(keys) || until.Sub(created) < lostPause {
-					t.Errorf("%s: made %v, paused until %v; the key lists until %v", lane, created, until, keys)
-				}
-			}
-			if own, _ := c.pausedIn("BUS", agent+"_ch_home"); own.Sub(attested) >= orderLead {
-				t.Errorf("the channel's agents wait %v longer than the presence consumer", own.Sub(attested))
-			}
-			for _, bc := range boundConsumers {
-				if until, created := c.pausedIn(bc.stream, agent+bc.suffix); until.Sub(created) < lostPause-100*time.Millisecond {
-					t.Errorf("%s paused for %v only", bc.suffix, until.Sub(created))
-				}
-			}
+			peopleWaitLonger(t, c, agent)
+			othersWaitAsBefore(t, c, agent)
 		})
+	}
+}
+
+func peopleWaitLonger(t *testing.T, c *cl, agent string) {
+	t.Helper()
+	attested, _ := c.pausedIn("PRESENCE", agent+"_presence")
+	keys, _ := c.pausedIn("KEYS", agent+"_keys")
+	for _, lane := range []string{"_hu_home", "_dm"} {
+		until, created := c.pausedIn("BUS", agent+lane)
+		if lead := until.Sub(attested); attested.IsZero() || lead < orderLead {
+			t.Errorf("%s delivers %v after the presence consumer, want at least %v", lane, lead, orderLead)
+		}
+		if !until.After(keys) || until.Sub(created) < lostPause {
+			t.Errorf("%s: made %v, paused until %v; the key lists until %v", lane, created, until, keys)
+		}
+	}
+}
+
+func othersWaitAsBefore(t *testing.T, c *cl, agent string) {
+	t.Helper()
+	attested, _ := c.pausedIn("PRESENCE", agent+"_presence")
+	if own, _ := c.pausedIn("BUS", agent+"_ch_home"); own.Sub(attested) >= orderLead {
+		t.Errorf("the channel's agents wait %v longer than the presence consumer", own.Sub(attested))
+	}
+	for _, bc := range boundConsumers {
+		if until, created := c.pausedIn(bc.stream, agent+bc.suffix); until.Sub(created) < lostPause-100*time.Millisecond {
+			t.Errorf("%s paused for %v only", bc.suffix, until.Sub(created))
+		}
 	}
 }
