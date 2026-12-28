@@ -26,6 +26,8 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -285,7 +287,7 @@ async def test_the_copy_of_an_ask_answered_before_the_end_does_not_come_again(cl
         assert bridge is not None
         await a.start()
         await a.call("wait_for_events", timeout_sec=0.5)
-        ask = _seq((await a.call("ask_human", need="may I deploy lab8c?", context="lab Test 8"))["id"])
+        ask = _seq((await a.call("ask_human", need="may I deploy lab8 once answered?", context="lab Test 8"))["id"])
         await bridge.react(ask, "+1")
         first = await a.drain(quiet_sec=3)
         yes = _one(first, "the yes", _ask_answer(ask))
@@ -299,4 +301,90 @@ async def test_the_copy_of_an_ask_answered_before_the_end_does_not_come_again(cl
         pids = [*a.pids, lab.server.pid]  # type: ignore[union-attr]
     assert [x.item for x in second if _own_ask_copy(ask)(x)] == [], [x.item for x in second]
     assert second == [], [x.item for x in second]
+    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
+
+
+# --- the connection gone longer than the attestation holds, the process running ------------
+
+#: lab Test 8c's attestation (the stand-in's `attest_sec`): shorter than 8b's, so a run is shorter
+ATTEST_OUTAGE = 12
+#: how long the nats-server is gone in lab Test 8c: longer than the attestation holds
+OUTAGE_SEC = ATTEST_OUTAGE + 2
+#: when the stand-in login service writes the attestation of the login after the outage: before
+#: it answers the login (as the login service does), or that long after it
+ATTEST_AFTER = {"attest-at-login": 0.0, "attest-8s-later": 8.0}
+#: what the person does as the server comes back: a second answer (no) to the ask, the yes taken
+#: back, a post in the ask's thread
+EVENTS_8C = ("no", "withdrawal", "post")
+#: LAB_REPEAT=<n> runs lab Test 8c n times per variant, and conftest tallies the runs per variant
+REPEAT = int(os.environ.get("LAB_REPEAT") or 0)
+
+
+async def _person_does(lab: LocalLab, kind: str, ask: int) -> Callable[[Arrival], bool]:
+    """The person's event of `kind` on the ask; the test that finds it among the arrivals."""
+    bridge = lab.bridge
+    assert bridge is not None
+    if kind == "no":
+        await bridge.react(ask, "-1")
+        return _ask_answer(ask, "-1")
+    if kind == "withdrawal":
+        await bridge.react(ask, "+1", undo=True)
+        return lambda x: _ask_answer(ask)(x) and x.flag("withdrawn")
+    post = await bridge.person_post("lab8c a word in your thread", root_seq=ask)
+    return lambda x: x.post_id == post.mm
+
+
+def _not_counted(x: Arrival, kind: str) -> list[str]:
+    """Why the person's event does not count as theirs (empty: it does): it is from a trusted human
+    and nothing marks it expired, unsigned, not an approver's or gated (held from waking the agent
+    as its own); a no says no."""
+    why = [] if x.flag("from_trusted_human") else [f"from_trusted_human={x.item.get('from_trusted_human')!r}"]
+    why += [f"{k}={x.item[k]!r}" for k in ("expired", "unsigned", "not_approver", "gated") if x.item.get(k)]
+    if kind == "no" and x.item.get("answer") != "no":
+        why.append(f"answer={x.item.get('answer')!r}")
+    return why
+
+
+@pytest.mark.bus
+@pytest.mark.skipif(not REPEAT, reason="lab Test 8c runs with LAB_REPEAT=<n>: n runs per variant, about 35 s each")
+@pytest.mark.parametrize("run", range(1, max(REPEAT, 1) + 1), ids=lambda n: f"run{n}")
+@pytest.mark.parametrize("after", list(ATTEST_AFTER.values()), ids=list(ATTEST_AFTER))
+@pytest.mark.parametrize("kind", EVENTS_8C)
+async def test_lab8c_a_person_s_event_after_an_outage_longer_than_the_attestation_arrives_once_and_counts(
+        kind: str, after: float, run: int) -> None:
+    """The session's process keeps running while its NATS connection is gone longer than its
+    attestation holds (the nats-server ends and starts again on the same store). As the server
+    comes back the person answers the open ask again (no), takes the yes back, or writes in its
+    thread; the reconnect's login attests the session anew, before it answers the login or 8 s
+    after it, so the event can reach the host before the new attestation. Either way the event
+    arrives once, by wait_for_events, and counts as the trusted human's: from_trusted_human,
+    not expired, unsigned or gated."""
+    _live()
+    async with LocalLab(["a"], attest_sec=ATTEST_OUTAGE) as lab:
+        a, bridge, login = lab.agent("a"), lab.bridge, lab.login
+        assert bridge is not None and login is not None
+        await a.start()
+        await a.call("wait_for_events", timeout_sec=0.5)
+        ask = _seq((await a.call("ask_human", need="may I deploy lab8c?", context="lab Test 8c"))["id"])
+        await bridge.react(ask, "+1")
+        yes = _one(await a.drain(quiet_sec=3), "the yes before the outage", _ask_answer(ask))
+        assert yes.flag("from_trusted_human") and yes.item.get("answer") == "yes", yes.item
+        written, login.attest_delay_sec = len(login.attested), after
+        await lab.nats_down(OUTAGE_SEC)
+        test = await _person_does(lab, kind, ask)
+        sent = time.monotonic()
+
+        def attested_a_while_ago(_got: list[Arrival]) -> bool:
+            return len(login.attested) > written and time.monotonic() - login.attested[-1][1] >= 4
+
+        got = await a.drain(quiet_sec=4, most_sec=60, until=attested_a_while_ago)
+        new = login.attested[written:]
+        pids = [*a.pids, lab.server.pid]  # type: ignore[union-attr]
+    assert a.processes == 1, "the session's process was not to end"
+    assert new, "the stand-in login service wrote no attestation after the outage"
+    if after:  # the row met its situation: the event was stored before the new attestation
+        assert new[0][1] > sent, (new, sent)
+    event = _one(got, f"the person's {kind} after the outage", test)
+    assert not _not_counted(event, kind), f"the {kind} does not count: {', '.join(_not_counted(event, kind))}"
+    assert len(got) == 1, [x.item for x in got]
     assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"

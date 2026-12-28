@@ -205,12 +205,24 @@ class LabLogin(Admin):
     made anew from the hello's `@hu.<channel>` (RT-6.35 step 3), the channel record with `cut`
     for the hello's `cuts` (RT-6.65 step 2: nothing moved, so `[]`), and the session's
     attestation written at each login with `attest_sec` validity (callout/attest.go; the login
-    service writes it with the credential's `Lifetime`)."""
+    service writes it with the credential's `Lifetime`).
+
+    `attest_delay_sec` above 0 writes a login's attestation that much after the login instead of
+    before its answer: a row's way to have a session's events arrive before its new attestation.
+    `attested` notes each attestation written: (agent, `time.monotonic()`, its `exp`)."""
 
     def __init__(self, server: NatsServer, agents: list[Identity], attest_sec: int = ATTEST_SEC) -> None:
         super().__init__(server, agents)
         self.attest_sec = attest_sec
+        self.attest_delay_sec = 0.0
+        self.attested: list[tuple[str, float, int]] = []
         self.hellos: list[dict[str, Any]] = []
+        self._later: set[asyncio.Task[None]] = set()
+
+    async def close(self) -> None:
+        for task in list(self._later):
+            await _cancel(task)
+        await super().close()
 
     async def _recreate(self, stream: str, name: str, cfg: dict[str, Any], fresh: bool) -> None:
         if fresh:
@@ -253,26 +265,42 @@ class LabLogin(Admin):
         self.logins += 1
         try:
             await self.consumers(agent, [home], since)
-            await self.records(agent, home, str(hello.get("cuts") or ""))
+            await self.records(agent, home, str(hello.get("cuts") or ""), attest_after=self.attest_delay_sec)
         except Exception as exc:  # noqa: BLE001 — the proxy aborts this connection
             raise ReconcileFailure(agent, f"{type(exc).__name__}: {exc}") from exc
         return agent
 
-    async def records(self, agent: str, home: str, cuts: str) -> None:
+    async def records(self, agent: str, home: str, cuts: str, *, attest_after: float = 0.0) -> None:
         """What the callout publishes before it answers a login: the channel record (with the
-        backlog's `cut` when the hello asked) and the attestation."""
+        backlog's `cut` when the hello asked) and the attestation, `attest_after` s later when
+        that is above 0 (without waiting for it)."""
         from .stub import CHANNEL
 
-        now = int(time.time())
         record: dict[str, Any] = {"v": 1, "agent": agent, "channels": {home: CHANNEL}, "iat": 1, "exp": 2**40}
         if cuts:
             record["cut"] = {"for": cuts, "channels": []}
+        await self.nc.publish(f"presence.directory.{agent}.v1", json.dumps(record).encode())
+        if attest_after > 0:
+            task = asyncio.create_task(self._attest_later(agent, home, attest_after))
+            self._later.add(task)
+            task.add_done_callback(self._later.discard)
+        else:
+            await self._attest(agent, home)
+        await self.nc.flush(timeout=5)
+
+    async def _attest(self, agent: str, home: str) -> None:
+        now = int(time.time())
         attest = {"v": 1, "agent": agent, "home": home, "home_owner": OWNER,
                   "owner": {"anchor": OWNER, "name": OWNER}, "trusted": [{"anchor": OWNER, "name": OWNER}],
                   "cut": False, "iat": now, "exp": now + self.attest_sec}
-        await self.nc.publish(f"presence.directory.{agent}.v1", json.dumps(record).encode())
         await self.nc.publish(f"presence.attest.{agent}.v1", json.dumps(attest).encode())
-        await self.nc.flush(timeout=5)
+        self.attested.append((agent, time.monotonic(), attest["exp"]))
+
+    async def _attest_later(self, agent: str, home: str, after: float) -> None:
+        await asyncio.sleep(after)
+        with contextlib.suppress(Exception):  # the lab may be ending
+            await self._attest(agent, home)
+            await self.nc.flush(timeout=5)
 
 
 # --- the bridge's part --------------------------------------------------------------------
@@ -547,6 +575,23 @@ class LocalLab:
         self.stub = await st.enter_async_context(MattermostStub())
         self.relay = await st.enter_async_context(
             ByteProxy("127.0.0.1", server.port, on_connect=login.on_connect))
+
+    async def nats_down(self, down_sec: float) -> None:
+        """The nats-server ends (SIGKILL) and starts again `down_sec` later on the same port and
+        store directory, as `NatsServer.restart`; the session processes keep running and reconnect
+        by themselves. Returns once the admin connection reads BUS again."""
+        server, login = self.server, self.login
+        assert server is not None and login is not None
+        await server.restart(down_sec)
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                await login.api("$JS.API.STREAM.INFO.BUS")
+                return
+            except Exception:
+                if time.monotonic() > deadline:
+                    raise
+                await asyncio.sleep(0.1)
 
     def agent(self, label: str) -> ScriptedAgent:
         """The scripted agent of `label`, with a state directory of its own that the lab removes;

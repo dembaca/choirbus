@@ -17,6 +17,8 @@ would otherwise inherit a previous test's answer.
 from __future__ import annotations
 
 import os
+import re
+from typing import Any
 
 import pytest
 
@@ -55,3 +57,35 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     except RuntimeError as exc:
         pytest.exit(f"CB_TESTRIG_REQUIRE_BUS=1 and the bus cannot be imported: {exc}",
                     returncode=1)
+
+
+_RUN = re.compile(r"-run\d+(?=\]$)")
+
+
+def pytest_terminal_summary(terminalreporter: Any) -> None:
+    """LAB_REPEAT's tally (lab Test 8c in test_scripted_agent.py): per variant of a row repeated
+    as `...-run<n>]`, how many runs passed and failed, and each failure's message in short."""
+    if not os.environ.get("LAB_REPEAT"):
+        return
+    tally: dict[str, dict[str, int]] = {}
+    why: dict[str, list[str]] = {}
+    for outcome in ("passed", "failed", "error", "skipped"):
+        for rep in terminalreporter.stats.get(outcome, []):
+            nodeid = getattr(rep, "nodeid", "")
+            if not _RUN.search(nodeid) or (outcome == "passed" and rep.when != "call"):
+                continue
+            variant = _RUN.sub("", nodeid[nodeid.index("["):])  # the parameters but the run
+            tally.setdefault(variant, {}).setdefault(outcome, 0)
+            tally[variant][outcome] += 1
+            if outcome in ("failed", "error"):
+                crash = getattr(getattr(rep, "longrepr", None), "reprcrash", None)
+                message = str(getattr(crash, "message", "") or rep.longreprtext.strip()).strip()
+                why.setdefault(variant, []).append((message.splitlines() or [""])[0][:200])
+    if not tally:
+        return
+    terminalreporter.section("LAB_REPEAT tally")
+    for variant in sorted(tally):
+        counts = ", ".join(f"{k} {v}" for k, v in sorted(tally[variant].items()))
+        terminalreporter.write_line(f"{variant}: {counts}")
+        for message in why.get(variant, []):
+            terminalreporter.write_line(f"    {message}")
