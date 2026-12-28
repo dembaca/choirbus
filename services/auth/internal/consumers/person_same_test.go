@@ -43,17 +43,15 @@ func TestSamePersonComparesReplayHeadersRateAndStart(t *testing.T) {
 	}
 }
 
-// #1830: the server's answer for a consumer the login service made compares as the same at the
-// next login, later by the clock, so each of a person's consumers is kept.
-func TestAnUnchangedPersonConsumerIsKeptAtTheNextLogin(t *testing.T) {
-	nc := embedded(t)
+// personLab is a manager on a server of its own with every stream a person's consumers read,
+// and its log.
+func personLab(t *testing.T, ctx context.Context) (*Manager, *lockedBuf) {
+	t.Helper()
 	logs := &lockedBuf{}
-	m, err := New(nc, Config{Bus: "bus", Presence: "presence", Stats: "stats", Log: slog.New(slog.NewTextHandler(logs, nil))})
+	m, err := New(embedded(t), Config{Bus: "bus", Presence: "presence", Stats: "stats", Log: slog.New(slog.NewTextHandler(logs, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	if err := m.EnsureCoreStreams(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -69,46 +67,61 @@ func TestAnUnchangedPersonConsumerIsKeptAtTheNextLogin(t *testing.T) {
 	if _, err := m.js.CreateKeyValue(&nats.KeyValueConfig{Bucket: notices.Bucket}); err != nil {
 		t.Fatal(err)
 	}
+	return m, logs
+}
+
+// annsLogin makes the consumers of one login of person-ann in the home dev.
+func annsLogin(t *testing.T, ctx context.Context, m *Manager, login string) {
+	t.Helper()
+	id := Identity{Anchor: "ann.k", Sub: "sub-ann"}
+	if err := m.EnsurePerson(ctx, "person-ann", id, login, []string{"dev"}, 5); err != nil {
+		t.Fatal(err)
+	}
+	made := func(what string, ok bool, err error) {
+		t.Helper()
+		if err != nil || !ok {
+			t.Fatalf("%s: %v %v", what, ok, err)
+		}
+	}
+	ok, err := m.EnsurePersonGoals(ctx, "person-ann", id, login, []string{"dev"})
+	made("goals", ok, err)
+	ok, err = m.EnsurePersonPrompts(ctx, "person-ann", id, login)
+	made("prompts", ok, err)
+	ok, err = m.EnsurePersonAskCards(ctx, "person-ann", id, login, []string{"dev"})
+	made("askcards", ok, err)
+}
+
+// annsCreated is when each consumer of the login was made, by its name.
+func annsCreated(t *testing.T, m *Manager, login string) map[string]time.Time {
+	t.Helper()
+	presName, statsName := PersonConsumerNames("person-ann", login)
+	out := map[string]time.Time{}
+	for name, stream := range map[string]string{presName: PresenceStream, statsName: StatsStream,
+		PersonGoalsName("person-ann", login): GoalsStream, PersonPromptsName("person-ann", login): PromptsStream,
+		PersonNoticesName("person-ann", login): notices.Stream, PersonAskCardsName("person-ann", login): AskCardsStream} {
+		ci, err := m.js.ConsumerInfo(stream, name)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		out[name] = ci.Created
+	}
+	return out
+}
+
+// #1830: the server's answer for a consumer the login service made compares as the same at the
+// next login, later by the clock, so each of a person's consumers is kept.
+func TestAnUnchangedPersonConsumerIsKeptAtTheNextLogin(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	m, logs := personLab(t, ctx)
 	now := time.Now()
 	m.cfg.Now = func() time.Time { return now }
 	login := "u" + strings.Repeat("a", 55)
-	id := Identity{Anchor: "ann.k", Sub: "sub-ann"}
-	issue := func() {
-		t.Helper()
-		if err := m.EnsurePerson(ctx, "person-ann", id, login, []string{"dev"}, 5); err != nil {
-			t.Fatal(err)
-		}
-		if ok, err := m.EnsurePersonGoals(ctx, "person-ann", id, login, []string{"dev"}); err != nil || !ok {
-			t.Fatalf("goals: %v %v", ok, err)
-		}
-		if ok, err := m.EnsurePersonPrompts(ctx, "person-ann", id, login); err != nil || !ok {
-			t.Fatalf("prompts: %v %v", ok, err)
-		}
-		if ok, err := m.EnsurePersonAskCards(ctx, "person-ann", id, login, []string{"dev"}); err != nil || !ok {
-			t.Fatalf("askcards: %v %v", ok, err)
-		}
-	}
-	presName, statsName := PersonConsumerNames("person-ann", login)
-	consumers := map[string]string{presName: PresenceStream, statsName: StatsStream,
-		PersonGoalsName("person-ann", login): GoalsStream, PersonPromptsName("person-ann", login): PromptsStream,
-		PersonNoticesName("person-ann", login): notices.Stream, PersonAskCardsName("person-ann", login): AskCardsStream}
-	made := func() map[string]time.Time {
-		t.Helper()
-		out := map[string]time.Time{}
-		for name, stream := range consumers {
-			ci, err := m.js.ConsumerInfo(stream, name)
-			if err != nil {
-				t.Fatalf("%s: %v", name, err)
-			}
-			out[name] = ci.Created
-		}
-		return out
-	}
-	issue()
-	first := made()
+	annsLogin(t, ctx, m, login)
+	first := annsCreated(t, m, login)
 	now = now.Add(time.Hour)
-	issue()
-	for name, at := range made() {
+	annsLogin(t, ctx, m, login)
+	for name, at := range annsCreated(t, m, login) {
 		if !at.Equal(first[name]) {
 			t.Errorf("%s was made anew; log %s", name, logs)
 		}
