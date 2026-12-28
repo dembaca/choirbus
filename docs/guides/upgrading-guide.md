@@ -36,8 +36,9 @@ logged in: nobody answers from it, and it shows no theft notices and no permissi
 **A longer right.** The console does not offer an answer for an ended agent yet; the login service already grants it.
 Whoever may answer an agent's asks now keeps that right until 24 h after the agent's last
 credential, also after Keycloak's "Remove access" for the agent or after its host stopped trusting them; an
-operator's remark right lasts as long. Halting or retiring the home, or removing the person from it or from the bus,
-still ends it at the person's next credential, within 15 minutes
+operator's remark right lasts as long. Halting or retiring the home, or removing the person from the bus, still ends it
+at their next credential, within 15 minutes, and so does removing a member who is no operator from the home; an
+operator's right hangs on the agent's trust, not on membership
 ([RISK-56](../arc42/11-risks-and-technical-debt.md#111-risk-register)).
 
 ## Upgrading to 0.133.0: the console and the bridge first
