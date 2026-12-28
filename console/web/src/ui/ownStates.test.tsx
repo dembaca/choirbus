@@ -955,6 +955,39 @@ describe("RT-6.52 step 1f what was known stays known", () => {
     await settledAgain(rows)
   })
 
+  it.each([[300, true], [301, false]])("a record by a removed key numbered %i s after the removal locks: %s", async (after, locks) => {
+    const rows = await older(), at = NOW - 50 // the removal
+    keys = { ...keys, removed: keys.removed.map((r) => ({ ...r, at })) }
+    answer = came(...rows, ["garden", await approvals(at + after)], ["garden", await requests(at + after)])
+    await settled()
+    if (locks) elsewhere()
+    else expect([pressed(APPROVALS), pressed(FOREIGN), shut(APPROVALS), shut(FOREIGN)]).toEqual([["Off"], ["People I approve"], false, false])
+  })
+
+  it.each([["another copy", true], ["no copy", false]])("a second browser with a slow clock and %s says \"Changed elsewhere\" of the new record until its clock is there, then takes it", async (_what, copy) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW * 1000 })
+    try {
+      const at = NOW + 1_000
+      if (copy) {
+        saveApprovals("ann", await keptApprovals(NOW - 9))
+        saveForeign("ann", await kept(NOW - 9))
+      }
+      const before = [loadApprovals("ann"), loadForeign("ann")]
+      answer = came(["garden", await approvals(at)], ["garden", await requests(at)])
+      await settled()
+      for (const clock of [NOW, at - 61]) {
+        vi.setSystemTime(clock * 1000)
+        await poll()
+        elsewhere()
+        expect([loadApprovals("ann"), loadForeign("ann")]).toEqual(before)
+      }
+      vi.setSystemTime((at - 60) * 1000)
+      await poll()
+      expect([pressed(APPROVALS), pressed(FOREIGN), shut(APPROVALS), shut(FOREIGN)]).toEqual([["All but routine"], ["People I approve"], false, false])
+      expect([loadApprovals("ann")?.iat, loadForeign("ann")?.iat]).toEqual([at, at])
+    } finally { vi.useRealTimers() }
+  })
+
   it("a number beyond the removal's bound drives no number", async () => {
     const ahead = NOW + 2_000
     const rows = [...await older(), ["garden", await requests(ahead + 301)], ["garden", await requests(2 ** 40)]] as [string, Bytes][]
