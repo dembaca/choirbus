@@ -11,6 +11,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/dembaca/choirbus/services/auth/internal/jsready"
+	"github.com/dembaca/choirbus/services/auth/internal/kvmake"
 )
 
 // The replica count (RT-6.45, #1253): CB_AUTH_JS_REPLICAS says how many
@@ -46,20 +47,44 @@ func withReplicas(cfg string, n int) string {
 
 // create sends STREAM.CREATE with the configured replica count and waits for
 // a cluster that is still starting (jsready: 10008 is tried again for two
-// minutes, one line per attempt, and is no refusal of the count).
+// minutes, one line per attempt, and is no refusal of the count). With the
+// count above 1 a request that gets no answer (no meta leader yet, each try on
+// its own timeout) and 10005 (a peer is still offline) are waited for too; when
+// the budget is spent on 10005 the stream is made with 1 copy and a warning
+// that says what the operator does, since nothing but the explicit setting
+// raises an existing stream.
 func (m *Manager) create(ctx context.Context, name, cfg string) error {
-	return jsready.Wait(ctx, m.log, name, func(c context.Context) error { return m.createOnce(c, name, cfg) }, notReady)
+	step := func(c context.Context) error { return m.createOnce(c, name, cfg) }
+	if m.cfg.Replicas < 2 {
+		return jsready.Wait(ctx, m.log, name, step, notReady)
+	}
+	err := jsready.WaitCluster(ctx, m.log, name, step, clusterNotReady)
+	if !isAPI(err, errPeersDown) {
+		return err
+	}
+	m.log.Warn(kvmake.OneCopyWarning(name), "stream", name, "want", m.cfg.Replicas, "reason", err.Error())
+	return m.api(ctx, "$JS.API.STREAM.CREATE."+name, cfg, nil)
 }
 
 // apiReady is a request with no body that waits for a cluster that is still starting.
 func (m *Manager) apiReady(ctx context.Context, stream, subject string, out any) error {
-	return jsready.Wait(ctx, m.log, stream, func(c context.Context) error { return m.api(c, subject, nil, out) }, notReady)
+	step := func(c context.Context) error { return m.api(c, subject, nil, out) }
+	if m.cfg.Replicas < 2 {
+		return jsready.Wait(ctx, m.log, stream, step, notReady)
+	}
+	return jsready.WaitCluster(ctx, m.log, stream, step, clusterNotReady)
 }
 
 // notReady says err is the API's "JetStream system temporarily unavailable".
 func notReady(err error) bool {
 	var e *apiError
 	return errors.As(err, &e) && e.ErrCode == errNotReady
+}
+
+// clusterNotReady is what a configured cluster that is still starting gives:
+// 10008, 10005 (a leader, a peer offline) or no answer.
+func clusterNotReady(err error) bool {
+	return notReady(err) || isAPI(err, errPeersDown) || noAnswer(err)
 }
 
 // createOnce is one STREAM.CREATE. A server that refuses the count with an
@@ -70,7 +95,7 @@ func (m *Manager) createOnce(ctx context.Context, name, cfg string) error {
 	n := m.cfg.Replicas
 	err := m.api(ctx, "$JS.API.STREAM.CREATE."+name, withReplicas(cfg, n), nil)
 	var refused *apiError
-	if n < 2 || err == nil || isAPI(err, errStreamNameInUse) || notReady(err) || noAnswer(err) || !errors.As(err, &refused) {
+	if n < 2 || err == nil || isAPI(err, errStreamNameInUse) || clusterNotReady(err) || !errors.As(err, &refused) {
 		return err
 	}
 	m.log.Warn("consumers: replicas refused at creation, made with 1; a later start raises it", "stream", name,

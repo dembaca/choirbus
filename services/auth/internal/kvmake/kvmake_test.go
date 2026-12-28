@@ -56,6 +56,9 @@ func fakeCreate(t *testing.T, script ...int) (jetstream.JetStream, *[]int) {
 		seen = append(seen, c.Replicas)
 		made = m.Data
 		mu.Unlock()
+		if code < 0 {
+			return // no answer
+		}
 		out := map[string]any{"config": json.RawMessage(m.Data), "created": time.Now()}
 		if code != 0 {
 			out = map[string]any{"error": map[string]any{"code": 503, "err_code": code, "description": "answer " + string(rune('0'+code%10))}}
@@ -83,9 +86,9 @@ func fakeCreate(t *testing.T, script ...int) (jetstream.JetStream, *[]int) {
 
 func fastWait(t *testing.T) {
 	t.Helper()
-	b, f, m := jsready.Budget, jsready.First, jsready.Max
-	jsready.Budget, jsready.First, jsready.Max = 3*time.Second, time.Millisecond, 4*time.Millisecond
-	t.Cleanup(func() { jsready.Budget, jsready.First, jsready.Max = b, f, m })
+	b, f, m, a := jsready.Budget, jsready.First, jsready.Max, jsready.Attempt
+	jsready.Budget, jsready.First, jsready.Max, jsready.Attempt = 3*time.Second, time.Millisecond, 4*time.Millisecond, 150*time.Millisecond
+	t.Cleanup(func() { jsready.Budget, jsready.First, jsready.Max, jsready.Attempt = b, f, m, a })
 }
 
 func TestABucketWaitsForAClusterThatIsStarting(t *testing.T) {
@@ -131,5 +134,50 @@ func TestABucketRefusedAtThreeFallsBackToOneWithoutWaiting(t *testing.T) {
 	}
 	if len(*seen) != 2 || (*seen)[0] != 3 || (*seen)[1] != 1 || strings.Contains(buf.String(), "not ready") {
 		t.Fatalf("%v\n%s", *seen, buf.String())
+	}
+}
+
+// Finding 1: no answer before a meta leader is waited for at 3, each try on its own timeout.
+func TestABucketWaitsForNoAnswerInAConfiguredCluster(t *testing.T) {
+	fastWait(t)
+	js, seen := fakeCreate(t, -1, -1, 0)
+	var buf bytes.Buffer
+	start := time.Now()
+	if _, err := Create(context.Background(), js, jetstream.KeyValueConfig{Bucket: "B"}, 3, slog.New(slog.NewTextHandler(&buf, nil))); err != nil {
+		t.Fatalf("%v\n%s", err, buf.String())
+	}
+	if len(*seen) != 3 || (*seen)[2] != 3 || time.Since(start) > 2*time.Second || strings.Count(buf.String(), "not ready yet") != 2 {
+		t.Fatalf("%v in %s\n%s", *seen, time.Since(start), buf.String())
+	}
+}
+
+// Finding 2: a peer that is offline (10005) is waited for ...
+func TestABucketWaitsForAnOfflinePeer(t *testing.T) {
+	fastWait(t)
+	js, seen := fakeCreate(t, 10005, 10005, 0)
+	var buf bytes.Buffer
+	if _, err := Create(context.Background(), js, jetstream.KeyValueConfig{Bucket: "B"}, 3, slog.New(slog.NewTextHandler(&buf, nil))); err != nil {
+		t.Fatal(err)
+	}
+	if len(*seen) != 3 || (*seen)[2] != 3 || strings.Contains(buf.String(), "refused") {
+		t.Fatalf("%v\n%s", *seen, buf.String())
+	}
+}
+
+// ... and when the budget is spent the bucket has 1 copy and the warning says what to do.
+func TestABucketWithAnOfflinePeerAfterTheBudgetHasOneCopyAndAWarning(t *testing.T) {
+	fastWait(t)
+	jsready.Budget = 60 * time.Millisecond
+	js, seen := fakeCreate(t, 10005)
+	var buf bytes.Buffer
+	_, err := Create(context.Background(), js, jetstream.KeyValueConfig{Bucket: "B"}, 3, slog.New(slog.NewTextHandler(&buf, nil)))
+	_ = err // the fake keeps refusing: the one-copy try is refused too
+	if n := len(*seen); n < 3 || (*seen)[n-1] != 1 {
+		t.Fatalf("tries at 3, then one at 1: %v", *seen)
+	}
+	for _, want := range []string{"KV_B", "1 copy", "CB_AUTH_JS_REPLICAS", "restart", "all nodes"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("the warning lacks %q:\n%s", want, buf.String())
+		}
 	}
 }

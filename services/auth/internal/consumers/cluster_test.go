@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,19 +22,25 @@ import (
 const clusterBase = 24701
 
 type threeNodes struct {
-	srvs []*server.Server
-	urls string
+	mu    sync.Mutex
+	srvs  []*server.Server
+	urls  string
+	ports []int
 }
 
-func startThree(t *testing.T) *threeNodes {
+// startThree starts the first two nodes at once and the third late seconds
+// later (0: at once, and the start waits for a meta leader and a stream of 3).
+// With late > 0 it returns when the first two nodes take clients; the third
+// comes by itself, c.wait() waits for it.
+func startThree(t *testing.T, late time.Duration) *threeNodes {
 	t.Helper()
 	var routes []string
 	for i := range 3 {
 		routes = append(routes, fmt.Sprintf("nats://127.0.0.1:%d", clusterBase+i))
 	}
 	c := &threeNodes{}
-	var ports []int
-	for i := range 3 {
+	var third sync.WaitGroup
+	node := func(i int) {
 		opts := &server.Options{
 			ServerName: fmt.Sprintf("n%d", i+1), Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: t.TempDir(),
 			NoLog: true, NoSigs: true,
@@ -41,20 +49,26 @@ func startThree(t *testing.T) *threeNodes {
 		}
 		srv, err := server.NewServer(opts)
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return
 		}
-		go srv.Start()
+		c.mu.Lock()
 		c.srvs = append(c.srvs, srv)
-		ports = append(ports, clusterBase+i)
+		c.ports = append(c.ports, clusterBase+i)
+		c.mu.Unlock()
+		go srv.Start()
 	}
 	// registered first, so it runs last: every server is down and no port listens
 	t.Cleanup(func() {
+		third.Wait()
+		c.mu.Lock()
+		defer c.mu.Unlock()
 		for _, s := range c.srvs {
 			s.Shutdown()
 			s.WaitForShutdown()
 		}
 		for i, s := range c.srvs {
-			for _, addr := range []string{fmt.Sprintf("127.0.0.1:%d", ports[i]), s.ClientURL()[len("nats://"):]} {
+			for _, addr := range []string{fmt.Sprintf("127.0.0.1:%d", c.ports[i]), s.ClientURL()[len("nats://"):]} {
 				if conn, err := net.DialTimeout("tcp", addr, 200*time.Millisecond); err == nil {
 					_ = conn.Close()
 					t.Errorf("still listening: %s", addr)
@@ -62,6 +76,18 @@ func startThree(t *testing.T) *threeNodes {
 			}
 		}
 	})
+	node(0)
+	node(1)
+	if late <= 0 {
+		node(2)
+	} else {
+		third.Add(1)
+		go func() {
+			defer third.Done()
+			time.Sleep(late)
+			node(2)
+		}()
+	}
 	var urls []string
 	for _, s := range c.srvs {
 		if !s.ReadyForConnections(10 * time.Second) {
@@ -70,8 +96,17 @@ func startThree(t *testing.T) *threeNodes {
 		urls = append(urls, s.ClientURL())
 	}
 	c.urls = strings.Join(urls, ",")
-	// A request made before the meta leader is elected is dropped without an answer on an
-	// embedded cluster (measured: it waits out its whole context), so the test waits for one.
+	if late > 0 {
+		return c // the caller starts into a cluster that is not complete
+	}
+	c.waitReady(t)
+	return c
+}
+
+// waitReady waits for a meta leader (a request made before one is elected is
+// dropped without an answer on an embedded cluster) and for a stream of 3.
+func (c *threeNodes) waitReady(t *testing.T) {
+	t.Helper()
 	for end := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		if c.srvs[0].JetStreamIsLeader() || c.srvs[1].JetStreamIsLeader() || c.srvs[2].JetStreamIsLeader() {
 			break
@@ -80,8 +115,6 @@ func startThree(t *testing.T) *threeNodes {
 			t.Fatal("no meta leader within 30 s")
 		}
 	}
-	// The leader is elected before every peer is online (measured: a creation at 3 is then
-	// refused with 400/10005 "no suitable peers for placement, peer offline"): probe until one is made.
 	nc := c.conn(t)
 	js, _ := nc.JetStream()
 	for end := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
@@ -93,7 +126,6 @@ func startThree(t *testing.T) *threeNodes {
 			t.Fatal("no stream of 3 within 30 s")
 		}
 	}
-	return c
 }
 
 func (c *threeNodes) conn(t *testing.T) *nats.Conn {
@@ -122,7 +154,10 @@ func peers(cl *nats.ClusterInfo) int {
 }
 
 func TestACluster(t *testing.T) {
-	c := startThree(t)
+	// The third node starts late: the creation below begins before a meta leader
+	// exists (no answer), goes on while a peer is offline (10005) and still ends at 3.
+	late := 3*time.Second + time.Duration(rand.Int64N(int64(2*time.Second)))
+	c := startThree(t, late)
 	nc := c.conn(t)
 	js, _ := nc.JetStream()
 	rec := &logRecorder{}
@@ -135,13 +170,18 @@ func TestACluster(t *testing.T) {
 	}
 	ctx := clusterCtx(t)
 
-	// Creation at 3 in a real cluster, with the nodes there.
+	// Creation at 3 in a real cluster whose third node comes late.
 	m3 := mk(3)
+	began := time.Now()
 	if err := m3.EnsureCoreStreams(ctx); err != nil {
-		t.Fatal(err)
+		t.Fatalf("%v; log %v", err, rec.msgs)
 	}
 	if err := m3.EnsureGoals(ctx); err != nil {
 		t.Fatal(err)
+	}
+	t.Logf("start took %s (third node after %s); %d waits, log %v", time.Since(began), late, rec.count("not ready yet"), rec.msgs)
+	if rec.count("not ready yet") == 0 {
+		t.Errorf("the start did not wait for anything")
 	}
 	for _, s := range []string{BusStream, PresenceStream, StatsStream, GoalsStream} {
 		si, err := js.StreamInfo(s)

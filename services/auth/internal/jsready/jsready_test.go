@@ -94,3 +94,42 @@ func TestNotReadyIsErrCode10008Only(t *testing.T) {
 		t.Error("a plain error is not")
 	}
 }
+
+// Finding 1 (#1253): an embedded cluster without a meta leader does not
+// answer at all; each try of WaitCluster has its own short timeout.
+func TestWaitClusterGivesEachTryItsOwnTimeout(t *testing.T) {
+	fast(t, time.Minute)
+	old := Attempt
+	Attempt = 30 * time.Millisecond
+	t.Cleanup(func() { Attempt = old })
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	n := 0
+	start := time.Now()
+	err := WaitCluster(context.Background(), log, "BUS", func(c context.Context) error {
+		if n++; n < 3 {
+			<-c.Done() // no answer
+			return c.Err()
+		}
+		return nil
+	}, func(err error) bool { return errors.Is(err, context.DeadlineExceeded) })
+	if err != nil || n != 3 || time.Since(start) > 5*time.Second {
+		t.Fatalf("err %v after %d tries in %s", err, n, time.Since(start))
+	}
+	if strings.Count(buf.String(), "no answer within") != 2 || !strings.Contains(buf.String(), "BUS") {
+		t.Fatalf("one line per attempt naming the cause:\n%s", buf.String())
+	}
+}
+
+func TestWaitClusterStopsWithItsContext(t *testing.T) {
+	fast(t, time.Minute)
+	Attempt = time.Hour
+	t.Cleanup(func() { Attempt = 5 * time.Second })
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	err := WaitCluster(ctx, nil, "BUS", func(c context.Context) error { <-c.Done(); return c.Err() },
+		func(err error) bool { return errors.Is(err, context.DeadlineExceeded) })
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("%v", err)
+	}
+}

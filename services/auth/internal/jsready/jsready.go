@@ -13,12 +13,18 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )
 
-// errNotReady is the API's err_code for "JetStream system temporarily
-// unavailable" (nats-server errors.json: JSClusterNotAvailErr).
-const errNotReady = 10008
+// The API's err_codes for "JetStream system temporarily unavailable"
+// (nats-server errors.json: JSClusterNotAvailErr) and for "no suitable peers for
+// placement, peer offline" (JSClusterNoPeersErrF, HTTP 400: a leader exists, a
+// peer is still offline).
+const (
+	errNotReady  = 10008
+	errPeersDown = 10005
+)
 
 // The wait: a step that is not ready is tried again, the pause doubling from
 // First up to Max, for Budget in all (variables, so tests can shorten them).
@@ -26,6 +32,8 @@ var (
 	Budget = 2 * time.Minute
 	First  = time.Second
 	Max    = 10 * time.Second
+	// Attempt is the wait for one request's answer in WaitCluster.
+	Attempt = 5 * time.Second
 )
 
 // NotReady says err is the API's "temporarily unavailable" answer (10008).
@@ -34,19 +42,47 @@ func NotReady(err error) bool {
 	return errors.As(err, &api) && int(api.ErrorCode) == errNotReady
 }
 
+// PeersDown says err is the API's "no suitable peers for placement" (10005).
+func PeersDown(err error) bool {
+	var api *jetstream.APIError
+	return errors.As(err, &api) && int(api.ErrorCode) == errPeersDown
+}
+
+// NoAnswer says err is a request that got no answer: its time ran out or no
+// server listens on the subject.
+func NoAnswer(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, nats.ErrTimeout) || errors.Is(err, nats.ErrNoResponders)
+}
+
+// ClusterNotReady is what a configured cluster (replicas above 1) that is still
+// starting answers: 10008, 10005 (a peer is offline) or nothing at all.
+func ClusterNotReady(err error) bool { return NotReady(err) || PeersDown(err) || NoAnswer(err) }
+
 // Wait runs step and, while it fails with an error notReady accepts, runs it
 // again after a pause, with one line per failed attempt that names what
 // (the stream) and the cause. Any other error, and the end of ctx, return at
 // once; after Budget the last error returns, wrapped in the clear sentence.
 // log may be nil.
 func Wait(ctx context.Context, log *slog.Logger, what string, step func(context.Context) error, notReady func(error) bool) error {
+	return wait(ctx, log, what, step, notReady, 0)
+}
+
+// WaitCluster is Wait for a configured cluster (replicas above 1): an embedded
+// cluster does not answer a request at all before a meta leader exists, so each
+// try has its own timeout, Attempt, and one that gets no answer is "not ready
+// yet" like 10008. The end of ctx still stops it.
+func WaitCluster(ctx context.Context, log *slog.Logger, what string, step func(context.Context) error, notReady func(error) bool) error {
+	return wait(ctx, log, what, step, notReady, Attempt)
+}
+
+func wait(ctx context.Context, log *slog.Logger, what string, step func(context.Context) error, notReady func(error) bool, attempt time.Duration) error {
 	if log == nil {
 		log = slog.Default()
 	}
 	start := time.Now()
 	pause := First
 	for {
-		err := step(ctx)
+		err := try(ctx, step, attempt)
 		if err == nil || !notReady(err) || ctx.Err() != nil {
 			return err
 		}
@@ -61,4 +97,19 @@ func Wait(ctx context.Context, log *slog.Logger, what string, step func(context.
 		}
 		pause = min(pause*2, Max)
 	}
+}
+
+// try is one step; with attempt set it has its own timeout, and an error that
+// is that timeout says so.
+func try(ctx context.Context, step func(context.Context) error, attempt time.Duration) error {
+	if attempt <= 0 {
+		return step(ctx)
+	}
+	c, cancel := context.WithTimeout(ctx, attempt)
+	defer cancel()
+	err := step(c)
+	if err != nil && ctx.Err() == nil && c.Err() != nil && NoAnswer(err) {
+		return fmt.Errorf("no answer within %s (a cluster without a meta leader does not answer): %w", attempt, err)
+	}
+	return err
 }

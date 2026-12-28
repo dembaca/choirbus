@@ -288,6 +288,7 @@ const (
 	errStreamNameInUse  = 10058
 	errStreamNotFound   = 10059
 	errNotReady         = 10008
+	errPeersDown        = 10005 // JSClusterNoPeersErrF: no suitable peers for placement, peer offline
 	errConsumerNotFound = 10014
 )
 

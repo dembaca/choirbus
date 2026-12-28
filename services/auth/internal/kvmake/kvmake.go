@@ -21,11 +21,32 @@ import (
 // for it (jsready, two minutes) and tries again. log may be nil.
 func Create(ctx context.Context, js jetstream.JetStream, cfg jetstream.KeyValueConfig, replicas int, log *slog.Logger) (jetstream.KeyValue, error) {
 	var kv jetstream.KeyValue
-	err := jsready.Wait(ctx, log, "KV_"+cfg.Bucket, func(c context.Context) (err error) {
+	step := func(c context.Context) (err error) {
 		kv, err = createOnce(c, js, cfg, replicas, log)
 		return err
-	}, jsready.NotReady)
-	return kv, err
+	}
+	if replicas < 2 {
+		err := jsready.Wait(ctx, log, "KV_"+cfg.Bucket, step, jsready.NotReady)
+		return kv, err
+	}
+	// A configured cluster: no answer and a peer still offline wait too; the budget spent on
+	// a peer that is offline, the bucket is made with 1 and the warning says what to do.
+	err := jsready.WaitCluster(ctx, log, "KV_"+cfg.Bucket, step, jsready.ClusterNotReady)
+	if !jsready.PeersDown(err) {
+		return kv, err
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	log.Warn(OneCopyWarning("KV_"+cfg.Bucket), "stream", "KV_"+cfg.Bucket, "want", replicas, "reason", err.Error())
+	cfg.Replicas = 1
+	return js.CreateKeyValue(ctx, cfg)
+}
+
+// OneCopyWarning is the warning for a stream made with 1 copy because not all nodes were up.
+func OneCopyWarning(stream string) string {
+	return "stream " + stream + " was created with 1 copy because not all nodes were up; set CB_AUTH_JS_REPLICAS again " +
+		"and restart the login service once all nodes are up, the replica update step raises it"
 }
 
 func createOnce(ctx context.Context, js jetstream.JetStream, cfg jetstream.KeyValueConfig, replicas int, log *slog.Logger) (jetstream.KeyValue, error) {
@@ -35,7 +56,7 @@ func createOnce(ctx context.Context, js jetstream.JetStream, cfg jetstream.KeyVa
 	cfg.Replicas = replicas
 	kv, err := js.CreateKeyValue(ctx, cfg)
 	var api *jetstream.APIError
-	if err == nil || !errors.As(err, &api) || errors.Is(err, jetstream.ErrBucketExists) || jsready.NotReady(err) {
+	if err == nil || !errors.As(err, &api) || errors.Is(err, jetstream.ErrBucketExists) || jsready.ClusterNotReady(err) {
 		return kv, err
 	}
 	if log == nil {
