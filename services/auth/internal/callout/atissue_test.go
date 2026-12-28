@@ -199,25 +199,36 @@ func TestAnOperatorLoginSeesOnlyHomesOpenAtIssueWhenAHomeClosesAfterTheSecondRea
 	}
 }
 
+// A member's sphere holds the agents of its homes (agent-x1 is memberhome's): a home of the sphere
+// no longer open at the second read leaves the login's consumers and refuses the login, and the
+// next login reads the sphere without that home and its agents.
 func TestAMemberLoginSeesOnlyHomesOpenAtIssueWhenAHomeClosesBeforeTheSecondRead(t *testing.T) {
 	c, dir, steps := consoleAtIssueLab(t)
-	steps.before["Again1"] = func() { halt(t, dir, annown) }
+	steps.before["Again1"] = func() { halt(t, dir, "memberhome") }
 	key := newHost()
-	a, err := c.reader(c.memberTok(nil), MemberReadKind, key)
-	if err != nil {
-		t.Fatalf("the login: %v", err)
+	if _, err := c.reader(c.memberTok(nil), MemberReadKind, key); err == nil || !strings.Contains(c.logs.String(), ErrHomeClosed.Error()) {
+		t.Fatalf("the login: %v, want it refused for a home of its sphere no longer open:\n%s", err, c.logs.String())
 	}
 	if steps.count("Again") != 1 {
 		t.Fatalf("%d second reads, want 1", steps.count("Again"))
 	}
 	pres, goals, cards := c.loginFilters(loginToken(key))
 	for what, f := range map[string][]string{"presence": pres, "goals": goals, "askcards": cards} {
-		if namesHome(f, annown) || !namesHome(f, "memberhome") {
-			t.Errorf("the %s consumer: %v, want memberhome and not %s", what, f, annown)
+		if namesHome(f, "memberhome") || !namesHome(f, annown) {
+			t.Errorf("the %s consumer: %v, want %s and not memberhome", what, f, annown)
 		}
 	}
-	if c.published(t, a, AnswerSubject("bus", annown, "ann~k"), answerBody(0)) {
-		t.Error("the credential answers in a home closed before it was issued")
+	a, err := c.reader(c.memberTok(nil), MemberReadKind, key)
+	if err != nil {
+		t.Fatalf("the next login: %v", err)
+	}
+	pres, _, _ = c.loginFilters(loginToken(key))
+	if namesHome(pres, "memberhome") || slices.ContainsFunc(pres, func(f string) bool { return strings.Contains(f, "agent-x1") }) ||
+		!slices.ContainsFunc(pres, func(f string) bool { return strings.Contains(f, "agent-ann1") }) {
+		t.Errorf("the next login's presence consumer: %v, want agent-ann1 and neither memberhome nor its agent-x1", pres)
+	}
+	if !c.published(t, a, AnswerSubject("bus", annown, "ann~k"), answerBody(0)) {
+		t.Error("the next login lost the answer right in an open home")
 	}
 }
 

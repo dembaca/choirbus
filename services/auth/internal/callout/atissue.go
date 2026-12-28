@@ -3,9 +3,10 @@ package callout
 // A login sees only homes that are open when its credential is issued (RT-6.50 step 8): every
 // login reads its homes again once it has made its consumers, before its credential is encoded.
 // A home of the first read that the second no longer holds loses its rights in the credential and
-// its place in the consumers this login made (a console login), or refuses the login once that
-// home's consumers are gone (an agent's). A home closed after the second read is the sweep's: it
-// starts after the home's record is written, so it finds the consumers this login made.
+// its place in the consumers this login made (a console login); a member's login is then refused,
+// since its sphere's agents are those of its homes. An agent's login is refused once that home's
+// consumers are gone. A home closed after the second read is the sweep's: it starts after the
+// home's record is written, so it finds the consumers this login made.
 
 import (
 	"context"
@@ -34,7 +35,8 @@ type AgentHomes interface {
 
 // ErrHomeClosed refuses an agent's login when a home granted to it is no longer open at the
 // second read: its consumers of that home are gone, and the next login is granted without it. A
-// console login gets it when such a home could not be taken out of its consumers. A second read
+// member's login gets it when a home of its sphere is no longer open, once that home is out of its
+// consumers, and every console login when such a home could not be taken out of them. A second read
 // that fails is no such home: it refuses as the first read does (token.ErrDirectory, the deadline),
 // with nothing trimmed or deleted.
 var ErrHomeClosed = errors.New("login: a home granted to this login is no longer open at issue; log in again")
@@ -152,7 +154,9 @@ func trustHomesAgain(ctx context.Context, dir Persons, id token.Identity, owned 
 }
 
 // memberAtIssue is a member's second read (memberScope again): the answer right keeps the homes
-// both reads hold, and the sphere's homes the second no longer holds leave the login's consumers.
+// both reads hold. A sphere's home the second no longer holds leaves the login's consumers and
+// refuses the login with ErrHomeClosed, as an agent's: the sphere's agents are those of its homes,
+// so the next login reads the sphere anew, without that home and its agents.
 func (s *Service) memberAtIssue(ctx context.Context, uc *jwt.UserClaims, dir memberDir, who directory.Who,
 	now time.Time, pl personLogin, sp directory.Sphere, ans memberAnswer) (memberAnswer, error) {
 	homes, answer, err := memberAgain(ctx, dir, who, now, sp, ans)
@@ -162,7 +166,11 @@ func (s *Service) memberAtIssue(ctx context.Context, uc *jwt.UserClaims, dir mem
 	ans.homes = answer
 	ans.until = untilOf(ans.homes, ans.until)
 	uc.Permissions.Pub = memberPermissions(s.cfg.Subjects.Prefix, pl.tok, pl.login, ans).Pub
-	return ans, s.trimAtIssue(ctx, pl.person, pl.login, dropped(sp.Homes, homes))
+	gone := dropped(sp.Homes, homes)
+	if err := s.trimAtIssue(ctx, pl.person, pl.login, gone); err != nil || len(gone) == 0 {
+		return ans, err
+	}
+	return ans, ErrHomeClosed
 }
 
 // memberAgain is a member's second read: the sphere's homes still the person's and the answer
