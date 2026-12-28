@@ -24,6 +24,7 @@ export const hooksOver = (react: object): object => ({
   },
   useRef: (first: unknown) => slots[slot(() => ({ current: first }))],
   useCallback: (f: unknown) => f,
+  useMemo: (make: () => unknown) => make(),
   useEffect: (run: () => void, deps?: unknown[]) => {
     const i = slot(() => null)
     if (!same(slots[i], deps)) effects.push(run)

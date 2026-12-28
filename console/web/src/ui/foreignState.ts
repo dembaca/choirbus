@@ -9,23 +9,14 @@ export const FOREIGN_NAMES: Record<ForeignLevel, string> = { nobody: "Nobody", a
  * force until signed. */
 export const PRESELECTED: ForeignLevel = "approved"
 
-const statedNumbers = (mine: readonly MyAgent[] | null | undefined): number[] =>
+/** The numbers of the records the agents state. */
+export const foreignNumbers = (mine: readonly MyAgent[] | null | undefined): number[] =>
   (mine ?? []).map((a) => a.foreign_requests?.iat ?? 0)
 
-/** The highest number any agent states, 0 for none. */
-export const highestStated = (mine: readonly MyAgent[] | null | undefined): number => Math.max(0, ...statedNumbers(mine))
-
-/** The highest of them, or of what was read back (`above`), that the next number goes above: as for signed approvals,
+/** The highest of them, or of what was read back (`came`), that the next number goes above: as for signed approvals,
  * one further ahead of this browser's clock than `NUMBER_AHEAD_SEC` drives no number. */
-export const statedForeign = (mine: readonly MyAgent[] | null | undefined, now: number, above = 0): number =>
-  Math.max(0, ...[above, ...statedNumbers(mine)].filter((iat) => iat <= now + NUMBER_AHEAD_SEC))
-
-/** Whether an agent states a record newer than the one kept here, or any where none is, or one was read back that
- * is (`above`, standing.ts). By the record's number (`iat`), never by a clock. `over`: the number the person chose
- * to start over from. */
-export function foreignElsewhere(saved: SavedForeign | null, mine: readonly MyAgent[] | null | undefined, over = 0, above = 0): boolean {
-  return Math.max(highestStated(mine), above) > Math.max(saved?.iat ?? 0, over)
-}
+export const statedForeign = (mine: readonly MyAgent[] | null | undefined, now: number, ...came: number[]): number =>
+  Math.max(0, ...[...came, ...foreignNumbers(mine)].filter((iat) => iat <= now + NUMBER_AHEAD_SEC))
 
 /** A default, the homes with a level of their own, and the approved persons of each home. */
 export interface ForeignSetting { def: ForeignLevel; own: Record<string, ForeignLevel>; people: Record<string, string[]> }

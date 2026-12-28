@@ -93,8 +93,8 @@ export function ForeignSelect({ f, home, open = false, data }: {
 }
 
 /** The default for all homes, in "Default Settings". Where nothing was ever set, the level the next record would have
- * is outlined, not pressed. */
-export function ForeignDefault({ f }: { f: Foreign }) {
+ * is outlined, not pressed. `told`: the box says already that neither setting could be read. */
+export function ForeignDefault({ f, told = false }: { f: Foreign; told?: boolean }) {
   const unset = f.standing === "unset" && !f.pending
   return (
     <div className="approvals-body">
@@ -106,7 +106,7 @@ export function ForeignDefault({ f }: { f: Foreign }) {
           ))}
         </fieldset>
         {f.pending && f.draft.def !== f.base.def && <span className="approvals-moves">{f.saved === null ? "—" : FOREIGN_NAMES[f.base.def]} → {FOREIGN_NAMES[f.draft.def]}</span>}
-        <SettingState s={f} label={FOREIGN_LABEL} unset />
+        <SettingState s={f} label={FOREIGN_LABEL} unset told={told} />
       </div>
       {(unset || f.pressed !== null) && <OthersGet level={f.draft.def} />}
     </div>

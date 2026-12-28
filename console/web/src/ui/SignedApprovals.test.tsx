@@ -7,7 +7,7 @@ import { lacking, loadApprovals, saveApprovals, type SavedApprovals } from "../t
 import { chatApprovalLevel, loads, parse, unb64u } from "../trust/signedobj"
 import { approvalHomes, sendAgain, signApprovals, targetsOf } from "./approvalsSign"
 import { ApprovalsCell, ApprovalsSelect, memberApprovals } from "./ApprovalsHome"
-import { boxState, holding, levelShown, newerElsewhere, NO_PICKS, pairHome, NUMBER_AHEAD_SEC, statedNumber, statedText, type Picks } from "./approvalsState"
+import { boxState, holding, levelShown, approvalNumbers, NO_PICKS, pairHome, NUMBER_AHEAD_SEC, statedNumber, statedText, type Picks } from "./approvalsState"
 import { OffDialog, OFF_QUESTION, OFF_WARNING, SignedApprovals } from "./SignedApprovals"
 import { settlesPick, useApprovals, type Approvals } from "./useApprovals"
 import { useForeign } from "./useForeign"
@@ -17,6 +17,7 @@ vi.mock("../trust/passkey", async (orig) => ({
   ...(await orig<typeof import("../trust/passkey")>()),
   sign: vi.fn(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" })),
 }))
+import { NONE_FOUND, standingOf, statedTop } from "./standing"
 import { ownFound } from "./ownInTest"
 import { sign } from "../trust/passkey"
 
@@ -53,6 +54,10 @@ const box = (now = NOW, mine: readonly MyAgent[] | null = null): string =>
 const agent = (home: string, approvals?: MyAgent["approvals"]): MyAgent =>
   ({ name: `${home}-${approvals?.level ?? "old"}`, home, last_login: 0, ...(approvals ? { approvals } : {}) })
 const picks = (def: Picks["def"], homes: Picks["homes"] = {}): Picks => ({ def, homes })
+
+/** Whether the page says that a newer record than `last` was signed elsewhere, once everything was read. */
+const newerElsewhere = (last: { iat: number }, mine: readonly MyAgent[] | null | undefined): boolean =>
+  standingOf({ saved: last, stated: statedTop(approvalNumbers(mine), NONE_FOUND, NOW), mine, side: NONE_FOUND, over: null }) === "elsewhere"
 
 describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
   it("shows All, every class signed and nothing to renew where this browser signed nothing", () => {

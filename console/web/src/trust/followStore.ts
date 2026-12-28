@@ -1,3 +1,4 @@
+import { readKept, writeKept } from "./kept"
 import { TERM_MAX } from "./signedobj"
 
 /** What a person chose for one home of another person (ADR-030 point 3, RT-6.54): whether their agents
@@ -34,7 +35,7 @@ const isSaved = (v: unknown): v is SavedFollow => {
 
 export function loadFollows(anchor: string): Record<string, SavedFollow> {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY(anchor)) ?? "{}") as unknown
+    const v = JSON.parse(readKept(KEY(anchor)) ?? "{}") as unknown
     if (v === null || typeof v !== "object" || Array.isArray(v)) return {}
     return Object.fromEntries(Object.entries(v).filter((e): e is [string, SavedFollow] => isSaved(e[1])))
   } catch { return {} }
@@ -46,7 +47,7 @@ const readers = new Set<() => void>()
  * same time after its number. */
 export function saveFollow(anchor: string, home: string, s: SavedFollow): void {
   if ((loadFollows(anchor)[home]?.until ?? 0) > s.until) return
-  try { localStorage.setItem(KEY(anchor), JSON.stringify({ ...loadFollows(anchor), [home]: s })) } catch { /* private mode */ }
+  writeKept(KEY(anchor), JSON.stringify({ ...loadFollows(anchor), [home]: s }))
   for (const read of readers) read()
 }
 

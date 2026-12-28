@@ -31,11 +31,11 @@ export type FollowRecord = Signed & {
 export type Doubt = "same-second" | "future" | "unreadable" | "suspended"
 
 /** What the hosts' rule selects. `at`: the record's place in what was delivered. `ended`: past its `until`, or a
- * follow that names nobody. `unknown`: none was found, but a subject holds as many records as the stream keeps, so
+ * follow that names nobody. `among`: the places of the records a whole setting's doubt is about. `unknown`: none was found, but a subject holds as many records as the stream keeps, so
  * an older one may have been pushed out. */
 export type Found<R> =
   | { state: "in-force" | "ended"; record: R; at: number }
-  | { state: "doubt"; why: Doubt; iat: number }
+  | { state: "doubt"; why: Doubt; iat: number; among?: number[] }
   | { state: "none" | "unknown" }
 
 /** A record that counts for nothing: `reason` is the short word of the rule it breaks. */
@@ -188,7 +188,7 @@ function chosen<R extends Signed>(kept: Kept[], now: number, missing: "none" | "
   if (kept.length === 0) return { state: missing }
   const top = newest(kept)
   const { iat, at, record } = top[0]
-  const doubt = (why: Doubt): Found<R> => ({ state: "doubt", why, iat })
+  const doubt = (why: Doubt): Found<R> => ({ state: "doubt", why, iat, among: top.map((k) => k.at) })
   if (iat > now + SKEW_SEC) return doubt("future")
   if (top.length > 1) return doubt("same-second")
   if (record === null) return doubt("unreadable")

@@ -17,7 +17,7 @@ import { GestureDialog } from "./GestureDialog"
 import { forget, pageGlobals, render } from "./hookTestHelper"
 import { useApprovals } from "./useApprovals"
 import { useForeign } from "./useForeign"
-import { ownFound } from "./ownInTest"
+import { ownFound, seenAny } from "./ownInTest"
 import { useSettingsSigning, type Step } from "./useSettingsSigning"
 
 const NOW = Math.floor(Date.now() / 1000)
@@ -47,7 +47,7 @@ const page = () => render(() => {
 /** What the dialog says each home holds after the signature, a followed default by its level. */
 function dialogSays(step: Step): Record<string, string> {
   const { a, f, s } = page()
-  const flow = { steps: [step], at: 0, wanted: "picked" as const, seen: 0 }
+  const flow = { steps: [step], at: 0, wanted: "picked" as const, seen: seenAny }
   const html = renderToStaticMarkup(<GestureDialog a={a} f={f} s={{ ...s, flow }} data={data} />)
   const lines = html.matchAll(/foreign-after__home">([^<]*)<\/span><div class="sign__says"><div>(.*?)<\/div>/g)
   return Object.fromEntries([...lines].map(([, home, value]) =>

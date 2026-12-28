@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import type { MemberParts } from "./ApprovalsHome"
 import { BotIcon, PencilIcon } from "./icons"
 import { NotSigned } from "./NotSigned"
@@ -8,6 +8,7 @@ import { loadFollows, nextFollowIat, onFollows, saveFollow, type FollowChoice, t
 import { KeysChanged, keyState, stillNever, UNSIGNED, unsignedMark, type KeyState, type SignerKey, type Unsigned } from "../trust/unsigned"
 import { FOLLOW_MAX, FOLLOW_REPO_MAX, TERM_MAX } from "../trust/signedobj"
 import { Chip, RowButton } from "./Homes"
+import { CHANGED_TEXT } from "./standing"
 import { Field, failureText, loadKey, nowSec, sender } from "./TrustParts"
 
 export { loadFollows, saveFollow, type FollowChoice, type SavedFollow } from "../trust/followStore"
@@ -178,19 +179,30 @@ export function useFollowSave({ api, anchor, home, keys, onSaved, onKeys }: Foll
     setSigner(followSignerOf(view, loadKey(anchor)?.cred ?? null, location.hostname))
     if (view !== null) onKeys?.(view)
   }
-  const save = async (c: FollowChoice): Promise<void> => {
-    if (signerKey === null || busy) return
+  // the follow the form was drawn from, by its end: a newer one that came since is shown before it is replaced
+  const drawn = useRef(loadFollows(anchor)[home.name]?.until ?? 0)
+  /** False where nothing was asked, since a newer follow is known here than the form was drawn from. */
+  const save = async (c: FollowChoice): Promise<boolean> => {
+    if (signerKey === null || busy) return true
+    const now = loadFollows(anchor)[home.name]?.until ?? 0
+    if (now !== drawn.current) {
+      drawn.current = now
+      setState(CHANGED_TEXT)
+      return false
+    }
     setBusy(true) // one gesture at a time: a second click starts no second passkey request
     setState(unsigned ? null : "Waiting for your passkey…")
     try {
       const sent = await signFollow({ api, anchor, signerKey, home, choice: c, now: nowSec(), rp: signer?.rp ?? location.hostname })
       onSaved(loadFollows(anchor)[home.name] ?? sent) // another tab may have kept a newer one
+      drawn.current = loadFollows(anchor)[home.name]?.until ?? sent.until
       setState(sentText(c.on))
     } catch (e: unknown) {
       if (e instanceof KeysChanged) changed(e.view)
       setState(failureText(e))
     }
     setBusy(false)
+    return true
   }
   return { state, busy, save, unsigned, ready: signerKey !== null, why: unsigned ? null : signer?.why }
 }
@@ -251,7 +263,9 @@ function FollowForm({ to, ownerName, saved, now, followed }: {
   const { state, busy, save: send, ready, unsigned, why } = useFollowSave(to)
   const problem = followProblem(c, home.owner_anchor)
   const h = home.name
-  const save = async (): Promise<void> => { if (problem === null) await send(c) }
+  const save = async (): Promise<void> => {
+    if (problem === null && !await send(c)) setC(loadFollows(to.anchor)[home.name] ?? FOLLOW_DEFAULT)
+  }
   const offers = offersSave(c, saved, followed)
   const label = saveLabel(c, unsigned)
   return (

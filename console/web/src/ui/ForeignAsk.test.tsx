@@ -12,6 +12,7 @@ import { b64u, parse, unb64u, loads, type Bytes } from "../trust/signedobj"
 import { softPasskey } from "../trust/softPasskey"
 import { UNSIGNED } from "../trust/unsigned"
 import { Asks } from "./Asks"
+import { NONE_FOUND } from "./standing"
 import { deliverRecord, foreignTitle, prepare, preview, revealed, signRecord, WHY, type ForeignData, type Plan } from "./ForeignAsk"
 import { MarkedPeople } from "./ForeignRequests"
 import { readOwn } from "./ownRead"
@@ -52,7 +53,7 @@ const info = (over: Partial<ForeignInfo> = {}): ForeignInfo => ({
   from: "person", who: "mira", home: "web-shop", post: "n1:web-shop:4", iat: NOW, record, known: NOW, ...over,
 })
 const alex = (anchor = "alex"): Operator => ({ username: anchor, anchor }) as Operator
-const data = (): ForeignData => ({ homes, keys })
+const data = (): ForeignData => ({ homes, keys, own: NONE_FOUND })
 const saved = (over: Partial<SavedForeign> = {}): SavedForeign => ({
   default: "approved", homes: [], until: NOW + 9, iat: NOW, envelope: "{}", exp: NOW + 9, took: [], old: {}, failed: [], ...over,
 })
@@ -97,8 +98,8 @@ describe("RT-6.63 what Yes, and here would sign", () => {
     const why = (f: ForeignInfo, d: ForeignData = data(), me = alex()) => prepare(f, me, d, NOW)
     expect(await why(info({ who: "mallory" }))).toBe(WHY.unconfirmed)
     expect(await why(info({ iat: 0, record: "" }))).toBe(WHY.none)
-    expect(await why(info(), { homes, keys: { ...keys, keys: [] } })).toBe(WHY.passkey)
-    expect(await why(info(), { homes, keys: null })).toBe(WHY.passkey)
+    expect(await why(info(), { homes, keys: { ...keys, keys: [] }, own: NONE_FOUND })).toBe(WHY.passkey)
+    expect(await why(info(), { homes, keys: null, own: NONE_FOUND })).toBe(WHY.passkey)
     expect(await why(info({ iat: NOW - 1 }))).toBe(WHY.record)
     expect(await why(info(), data(), alex("someone"))).toBe(WHY.record)
     const env = loads(unb64u(record)) as { object: string }
@@ -108,7 +109,7 @@ describe("RT-6.63 what Yes, and here would sign", () => {
     expect(await why(info({ record: forged }))).toBe(WHY.record)
     // signed by a key the list names as removed: no longer the person's word, also beside another key of theirs
     const gone = { ...keys, removed: [{ credential_id: keys.keys[0].credential_id, at: NOW + 1 }] }
-    expect(await why(info(), { homes, keys: gone })).toBe(WHY.record)
+    expect(await why(info(), { homes, keys: gone, own: NONE_FOUND })).toBe(WHY.record)
     expect(await heldRecord(info(), "alex", keys, NOW)).not.toBeNull()
     expect(await heldRecord(info(), "alex", gone, NOW)).toBeNull()
     expect(await why(info({ known: NOW + 1 }))).toBe(WHY.newer)
@@ -139,7 +140,7 @@ describe("RT-6.63 what Yes, and here would sign", () => {
     it("stays unavailable before the first passkey, as without one today", async () => {
       const { card, last } = await bare()
       saveForeign("alex", last)
-      expect(await prepare(card, alex(), { homes, keys: { ...keys, keys: [] } }, NOW)).toBe(WHY.passkey)
+      expect(await prepare(card, alex(), { homes, keys: { ...keys, keys: [] }, own: NONE_FOUND }, NOW)).toBe(WHY.passkey)
     })
 
     it("signs the whole setting and the new person once there is a passkey", async () => {
@@ -148,7 +149,7 @@ describe("RT-6.63 what Yes, and here would sign", () => {
       const plan = await prepare(card, alex(), data(), NOW) as Plan
       expect(plan.lines.map((l) => [l.home, l.members, l.people.map((p) => p.mark + p.who)])).toEqual([
         ["~web-shop", "", ["+mira"]], ["~data-lab", null, ["erin"]], ["Other homes", "", []]])
-      const got = signRecord(plan, alex(), NOW * 1000)
+      const got = signRecord(plan, alex(), NOW * 1000, NONE_FOUND)
       if (!("record" in got)) throw new Error(got.text)
       const next = await got.record
       const env = loads(new TextEncoder().encode(next.envelope)) as { object: string; proofs: object }
@@ -221,13 +222,13 @@ describe("RT-6.63 what Yes, and here would sign", () => {
       member: [{ name: "other", owner: "s3", state: "active" }] }
     for (const f of [info({ who: "" }), info({ who: "", home: "other" })]) {
       expect(requester(f, "alex", unnamed)).toBeNull()
-      expect(await prepare(f, alex(), { homes: unnamed, keys }, NOW)).toBe(WHY.unconfirmed)
+      expect(await prepare(f, alex(), { homes: unnamed, keys, own: NONE_FOUND }, NOW)).toBe(WHY.unconfirmed)
     }
   })
 
   it("offers no Yes where the homes were not read, also for an agent", async () => {
     const agent = info({ from: "agent", who: "review-bot", anchor: "mira", name: "Mira" })
-    expect(await prepare(agent, alex(), { homes: null, keys }, NOW)).toBe(WHY.homes)
+    expect(await prepare(agent, alex(), { homes: null, keys, own: NONE_FOUND }, NOW)).toBe(WHY.homes)
   })
 })
 
@@ -263,13 +264,13 @@ describe("RT-6.63 the gesture", () => {
 
   it("asks for none on an old login or after a newer record of this browser", async () => {
     const p = await plan()
-    expect(signRecord(p, me({ loginFreshUntil: NOW * 1000, freshLogin: "/login?fresh=1" }), NOW * 1000))
+    expect(signRecord(p, me({ loginFreshUntil: NOW * 1000, freshLogin: "/login?fresh=1" }), NOW * 1000, NONE_FOUND))
       .toMatchObject({ login: "/login?fresh=1" })
     saveForeign("alex", saved({ iat: NOW + 5 }))
-    expect(signRecord(p, me(), NOW * 1000)).toEqual({ text: WHY.newer })
+    expect(signRecord(p, me(), NOW * 1000, NONE_FOUND)).toEqual({ text: WHY.newer })
   })
   it("signs a record with a higher number than the card's, whatever this clock says, for 30 days", async () => {
-    const got = signRecord(await plan(), me(), (NOW - 100) * 1000)
+    const got = signRecord(await plan(), me(), (NOW - 100) * 1000, NONE_FOUND)
     if ("text" in got) throw new Error(got.text)
     const rec = await got.record
     const env = loads(new TextEncoder().encode(rec.envelope) as Bytes) as { object: string }
@@ -278,7 +279,7 @@ describe("RT-6.63 the gesture", () => {
   })
   it("carries the person's own levels over and never adds the asked home to them", async () => {
     const own = async (): Promise<string[] | undefined> => {
-      const got = signRecord(await plan(), me(), NOW * 1000)
+      const got = signRecord(await plan(), me(), NOW * 1000, NONE_FOUND)
       if ("text" in got) throw new Error(got.text)
       return (await got.record).own
     }

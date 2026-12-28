@@ -9,7 +9,7 @@ import { saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { GestureDialog } from "./GestureDialog"
 import { useApprovals, type Approvals } from "./useApprovals"
 import { useForeign, type Foreign } from "./useForeign"
-import { ownFound } from "./ownInTest"
+import { ownFound, seenAny } from "./ownInTest"
 import { useSettingsSigning, type Flow } from "./useSettingsSigning"
 
 const NOW = 1_800_000_000
@@ -51,7 +51,7 @@ function dialog(
     const f = useForeign({ own: ownFound, api: mockApi(), me, data, mine, view: null, now: NOW * 1000 })
     const s = useSettingsSigning(a, f)
     if (!started) { started = true; a.startOver() } else if (!picked && pick) { picked = true; pick(a, f) }
-    return <GestureDialog a={a} f={f} s={{ ...s, flow: { steps: ["approvals", "foreign"], at, wanted, seen: 0 } }} data={data} />
+    return <GestureDialog a={a} f={f} s={{ ...s, flow: { steps: ["approvals", "foreign"], at, wanted, seen: seenAny } }} data={data} />
   }
   return renderToStaticMarkup(<Page />)
 }

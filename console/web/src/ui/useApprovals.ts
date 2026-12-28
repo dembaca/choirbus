@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import type { ConsoleApi, HomesAnswer, KeysView, MyAgent, Operator } from "../api/types"
 import { loadApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import type { ApprovalLevel } from "../trust/signedobj"
 import { goneHomes, sendAgain, signApprovals, stillLacking, targetsFor, type Gone, type SignResult } from "./approvalsSign"
-import { boxState, endedOf, highestApprovals, NO_PICKS, pairHome, settingOf, statedNumber, turnsOff, type Picks, type Setting } from "./approvalsState"
+import { boxState, approvalNumbers, endedOf, NO_PICKS, pairHome, settingOf, statedNumber, turnsOff, type Picks, type Setting } from "./approvalsState"
 import { followSignerOf } from "./TrustFollow"
 import { useWaiting, type Waiting } from "./rateWait"
 import { failureText, loadKey } from "./TrustParts"
 import { loginOld, thenFresh } from "./freshLogin"
 import type { Own } from "./ownRead"
-import { locked, newestKnown, standingOf, type Standing } from "./standing"
+import { basisOf, CHANGED_TEXT, copyOf, locked, newestKnown, standingOf, statedTop, type Standing } from "./standing"
 
 export interface ApprovalsIn {
   api: ConsoleApi; me: Operator; data: HomesAnswer | null
@@ -33,7 +33,10 @@ type Wanted = "picked" | "off" | "renew" | "again"
  * signed before and leaves a pick that is not signed yet. */
 export const settlesPick = (wanted: Wanted): boolean => wanted !== "again"
 
-type Signing = ApprovalsIn & { view: KeysView | null; draft: Setting; over: number | null; waiting?: Waiting }
+type Page = ApprovalsIn & { view: KeysView | null }
+/** `basis`: what the page showed at the click (`basisOf`). `latest`: the page as it is now; the click's own `me` may be
+ * newer, by the fresh login of the pop-up. */
+type Signing = Page & { draft: Setting; over: number | null; basis: string; latest: () => Page; waiting?: Waiting }
 
 const nowSec = (): number => Math.floor(Date.now() / 1000)
 
@@ -66,12 +69,14 @@ function signNew(props: Signing, setting: Setting, last: SavedApprovals | null):
   return signApprovals({
     api: props.api, anchor: props.me.anchor ?? "", signerKey: signer.key, rp: signer.rp, now: nowSec(), last,
     level: setting.def, homes: Object.entries(setting.homes).map(([home, level]) => ({ home, level })),
-    targets: targets(props), stated: statedNumber(props.mine, nowSec(), props.own.side.above), waiting: props.waiting,
+    targets: targets(props), stated: statedNumber(props.mine, nowSec(), props.own.side.above, props.own.side.refused ?? 0), waiting: props.waiting,
   })
 }
 
-const standing = ({ mine, own, over }: ApprovalsIn & { over: number | null }, saved: SavedApprovals | null): Standing =>
-  standingOf({ saved, stated: highestApprovals(mine), mine, side: own.side, over })
+const stated = ({ mine, own }: ApprovalsIn, now: number): number => statedTop(approvalNumbers(mine), own.side, now)
+
+const standing = (i: ApprovalsIn & { over: number | null }, saved: SavedApprovals | null, now = nowSec()): Standing =>
+  standingOf({ saved: copyOf(saved, i.own.side), stated: stated(i, now), mine: i.mine, side: i.own.side, over: i.over })
 
 /** Whether the signed record itself may still be sent. */
 const resendable = (last: SavedApprovals | null): last is SavedApprovals => last !== null && nowSec() < last.exp
@@ -92,11 +97,19 @@ const keepPick = (): void => {}
 
 type Run = (job: Promise<SignResult>, settled: () => void) => Promise<boolean>
 
-/** The click's job with the login fresh: run it, or keep what storage holds, or say why nothing goes out. */
-function begin(props: Signing, wanted: Wanted, { run, done, setSaved, setNote }: {
+/** The click's job with the login fresh: run it, or say why nothing goes out. Only what the page showed at the click is
+ * signed or sent: where the copy, the reading, the agents' numbers or the person changed since, the page shows the
+ * present state instead (RT-6.52 step 1b). */
+function begin(clicked: Signing, wanted: Wanted, { run, done, setSaved, setNote }: {
   run: Run; done: () => void; setSaved: (s: SavedApprovals | null) => void; setNote: (n: Note | null) => void
 }): Promise<boolean> {
-  const last = loadApprovals(props.me.anchor ?? "")
+  const page = clicked.latest(), props = { ...clicked, ...page, me: clicked.me }
+  const last = loadApprovals(props.me.anchor ?? ""), stands = standing(props, last)
+  if (locked(stands) || basisOf(page.me, stands, last) !== clicked.basis) {
+    setSaved(last)
+    setNote({ text: CHANGED_TEXT, login: null })
+    return Promise.resolve(false)
+  }
   const job = start(props, wanted, last)
   if (job instanceof Promise) return run(job, settlesPick(wanted) ? done : keepPick)
   if (job === null) setSaved(last)
@@ -136,14 +149,14 @@ function useSigning(setSaved: (s: SavedApprovals | null) => void, done: () => vo
 /** What this browser signed, against what the agents state: the state shown, and what may be sent again. */
 function shown(saved: SavedApprovals | null, picks: Picks, input: ApprovalsIn & { over: number | null }, now: number) {
   const { data, mine, me } = input
-  const stands = standing(input, saved), closed = locked(stands)
+  const stands = standing(input, saved, now), closed = locked(stands)
   const state = boxState(saved, closed ? NO_PICKS : picks, now, stands !== "known")
   const ended = stands === "known" ? endedOf(saved, now) : null
   // until the agents' list was read, nothing tells whether a newer record exists: no Renew, no Send again
   const sure = mine !== undefined && stands === "known"
   const running = state.held ?? ended
   return {
-    ...state, standing: stands, locked: closed, ended,
+    ...state, standing: stands, locked: closed, ended, basis: basisOf(me, stands, saved),
     /** The level drawn as chosen: none while nothing is known, and after a setting's end until one is picked. */
     pressed: closed || (ended !== null && !state.pending) ? null : state.draft.def,
     /** What "Renew" signs, and whether that turns signing off anew. */
@@ -161,26 +174,36 @@ export function useApprovals(input: ApprovalsIn) {
   const [saved, setSaved] = useSaved(anchor, input.own.turn)
   const [picks, setPicks] = useState<Picks>(NO_PICKS)
   const [over, setOver] = useState<number | null>(null)
-  const [asking, setAsking] = useState(false)
+  const [asking, setAsking] = useState<string | null>(null) // the basis of the question before "Off"
   const [view, setView] = useState<KeysView | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const signing = useSigning(setSaved, useCallback(() => { setPicks(NO_PICKS); setOver(null) }, []))
   const now = Math.floor((input.now ?? Date.now()) / 1000)
   const state = shown(saved, picks, { ...input, over }, now)
-  const go = (wanted: Wanted): Promise<boolean> => signing.sign({ ...input, view, draft: state.draft, over }, wanted)
+  const page = useRef({ ...input, view })
+  page.current = { ...input, view }
+  const go = (wanted: Wanted): Promise<boolean> =>
+    signing.sign({ ...input, view, draft: state.draft, over, basis: state.basis, latest: () => page.current }, wanted)
+  if (asking !== null && (state.locked || asking !== state.basis)) setAsking(null)
   const pick = (next: (was: Picks) => Picks): void => { setPicks(next); signing.clear() }
   return {
-    ...state, anchor, now, mine: input.mine, own: input.own, asking, editing, view, setView, go, busy: signing.busy, note: signing.note,
+    ...state, anchor, now, mine: input.mine, own: input.own, asking: !state.locked && asking === state.basis, editing, view, setView, go, busy: signing.busy, note: signing.note,
     pick: (def: ApprovalLevel) => { pick((was) => ({ ...was, def })) },
     pickHome: (home: string, level: ApprovalLevel | "") => { pick((was) => ({ ...was, homes: { ...was.homes, [home]: level } })) },
+    /** Takes the copy as storage holds it now; answers the basis of what the page shows then. */
+    reload: (): string => {
+      const last = loadApprovals(anchor)
+      setSaved(last)
+      return basisOf(input.me, standing({ ...input, over }, last, now), last)
+    },
     edit: (home: string | null) => { setEditing(home) },
     pairAt: (own: string | null) => pairHome(state, [own, editing]),
     discard: () => { setOver(null); pick(() => NO_PICKS) },
     /** Picks replace whatever was signed elsewhere, from here on. */
-    startOver: () => { setOver(newestKnown({ stated: highestApprovals(input.mine), side: input.own.side })); pick(() => NO_PICKS) },
-    sign: () => { if (state.asks) setAsking(true); else void go("picked") },
-    confirmOff: () => { setAsking(false); void go("off") },
-    cancelOff: () => { setAsking(false) },
+    startOver: () => { setOver(newestKnown({ stated: stated(input, now), side: input.own.side })); pick(() => NO_PICKS) },
+    sign: () => { if (state.asks) setAsking(state.basis); else void go("picked") },
+    confirmOff: () => { setAsking(null); void go("off") },
+    cancelOff: () => { setAsking(null) },
     renew: () => { void go("renew") },
     again: () => { void go("again") },
   }

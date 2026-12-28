@@ -1,3 +1,4 @@
+import { readKept, writeKept } from "./kept"
 import { APPROVAL_HOMES_MAX, APPROVAL_LEVELS, type ApprovalLevel } from "./signedobj"
 
 /** The newest `chat-approvals` this browser knows (ADR-025's amendment of 2026-12-23, point 11, #1379), kept per
@@ -51,13 +52,15 @@ function isSaved(v: Partial<SavedApprovals> | null): v is SavedApprovals {
 
 export function loadApprovals(anchor: string): SavedApprovals | null {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY(anchor)) ?? "null") as Partial<SavedApprovals> | null
+    const v = JSON.parse(readKept(KEY(anchor)) ?? "null") as Partial<SavedApprovals> | null
     return isSaved(v) ? v : null
   } catch { return null }
 }
 
-/** Keeps `s`, unless this browser has meanwhile kept a newer record (another tab). */
-export function saveApprovals(anchor: string, s: SavedApprovals): void {
-  if ((loadApprovals(anchor)?.iat ?? 0) > s.iat) return
-  try { localStorage.setItem(KEY(anchor), JSON.stringify(s)) } catch { /* private mode */ }
+/** Keeps `s`, unless this browser has meanwhile kept a newer record (another tab). `lost`: the envelope of a kept copy
+ * that no longer verifies, whose place `s` takes whatever its number. */
+export function saveApprovals(anchor: string, s: SavedApprovals, lost?: string): void {
+  const last = loadApprovals(anchor)
+  if (last !== null && last.iat > s.iat && last.envelope !== lost) return
+  writeKept(KEY(anchor), JSON.stringify(s))
 }

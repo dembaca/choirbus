@@ -14,7 +14,7 @@ import type { Foreign } from "./useForeign"
 import { earliestEnd } from "./foreignState"
 import type { SettingsSigning } from "./useSettingsSigning"
 import { NotSigned } from "./NotSigned"
-import { SettingState } from "./SettingState"
+import { BothUnread, notRead, SettingState } from "./SettingState"
 import { SignAllDialog } from "./SignAllDialog"
 import type { SignAll } from "./useSignAll"
 
@@ -95,7 +95,7 @@ function Head({ a, f, s, all, inRow }: { a: Approvals; f: Foreign; s: SettingsSi
   )
 }
 
-function Setting({ a }: { a: Approvals }) {
+function Setting({ a, told }: { a: Approvals; told: boolean }) {
   return (
     <div className="approvals-body">
       <div className="approvals-row">
@@ -106,7 +106,7 @@ function Setting({ a }: { a: Approvals }) {
           ))}
         </fieldset>
         {a.pending && a.draft.def !== a.base.def && <span className="approvals-moves">{LEVEL_NAMES[a.base.def]} → {LEVEL_NAMES[a.draft.def]}</span>}
-        <SettingState s={a} label={DEFAULT_LABEL} />
+        <SettingState s={a} label={DEFAULT_LABEL} told={told} />
       </div>
       {!a.locked && <Classes level={a.draft.def} />}
     </div>
@@ -155,11 +155,11 @@ export function SignedApprovals({ a, f, s, all, api, me, cards, data, inRow = fa
 }) {
   const homes = approvalHomes(data)
   if (homes.length === 0) return null // nothing of theirs to send for
+  const told = notRead(a) && notRead(f)
   return (
     <section className="homes-card approvals" aria-label={BOX_TITLE}>
       <Head a={a} f={f} s={s} all={all} inRow={inRow} />
-      {a.anchor !== "" && <Setting a={a} />}
-      {a.anchor !== "" && <ForeignDefault f={f} />}
+      {a.anchor !== "" && <><BothUnread of={[a, f]} label={BOX_TITLE} /><Setting a={a} told={told} /><ForeignDefault f={f} told={told} /></>}
       <Missing what="Not updated" homes={a.missing} busy={a.busy} again={a.again} />
       <Missing what={`${FOREIGN_LABEL}, not updated`} homes={f.missing} busy={f.busy} again={f.again} />
       {!notesInRow && <><NoteLine note={a.note} /><NoteLine note={f.note} /></>}

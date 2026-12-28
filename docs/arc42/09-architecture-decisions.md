@@ -10473,7 +10473,9 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      its subject, which must be the home it names. Two of one second, one of the future, one this release
      cannot read and a follow by a key off the list are a doubt, and no older record is shown instead; an
      ended record is shown as ended; a record without a signature (RT-6.64) is listed as such and never as
-     a setting. Where a subject holds 32 records, as many as the stream keeps, a missing one is "unknown",
+     a setting. A record the hosts refuse is never shown either, but where nothing else is known of a
+     setting the page says "Changed elsewhere", not "not set"; beside a record or a kept copy that counts
+     it changes nothing, so a forged one cannot lock the setting. Where a subject holds 32 records, as many as the stream keeps, a missing one is "unknown",
      not "none". **What the browser cannot tell:** which keys a host lets count for approvals, a fixed pin
      (`CB_OWNER_PIN`), the end of the published key list, the highest number a host has seen, a doubt a host
      has after more than eight records of one setting, and records the stream dropped by age or by its

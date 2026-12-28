@@ -28,6 +28,7 @@ const read = (c: Case, me = vectors.me): Promise<OwnSettings> => ownSettings(del
 
 /** The answer in the vectors' words. The record itself must be the one that came at its place. */
 function answer(found: Found<object>, records: Delivered[]): Answer {
+  if (found.state === "doubt") return { state: found.state, why: found.why, iat: found.iat }
   if (!("record" in found)) return found
   const object = (loads(records[found.at].raw) as { object: string }).object
   expect(found.record).toEqual(loads(unb64u(object)))

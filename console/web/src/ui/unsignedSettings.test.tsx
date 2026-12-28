@@ -31,7 +31,7 @@ import { FOLLOW_DEFAULT, followLook, LIST_UNREAD, NO_PASSKEY, OtherHomes, ownSig
 import { failureText } from "./TrustParts"
 import { useApprovals } from "./useApprovals"
 import { useForeign } from "./useForeign"
-import { ownFound } from "./ownInTest"
+import { ownFound, seenAny } from "./ownInTest"
 import { useSettingsSigning } from "./useSettingsSigning"
 
 const NOW = Math.floor(Date.now() / 1000), DAY = 86400
@@ -245,7 +245,7 @@ describe("RT-6.64 step 1: \"Accept foreign requests from\" without a passkey", (
     expect(html(LISTED).match(/unsigned--due/g)).toHaveLength(2)
     const dialog = (view: KeysView) => {
       const { a, f, s } = page(view)
-      return renderToStaticMarkup(<GestureDialog a={a} f={f} s={{ ...s, flow: { steps: ["foreign"], at: 0, wanted: "renew", seen: NOW } }} data={data} />)
+      return renderToStaticMarkup(<GestureDialog a={a} f={f} s={{ ...s, flow: { steps: ["foreign"], at: 0, wanted: "renew", seen: seenAny } }} data={data} />)
     }
     expect(dialog(NONE)).toMatch(/Save 1 setting<.*>Save</)
     expect(dialog(LISTED)).toMatch(/Sign 1 setting<.*>Sign</)

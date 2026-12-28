@@ -9,14 +9,10 @@ export function holding(saved: SavedApprovals | null, now: number): SavedApprova
   return saved !== null && now < saved.until ? saved : null
 }
 
-/** The highest number any agent states, 0 for none. One above the record kept here: a newer one was signed
+/** The numbers the agents state. One above the record kept here: a newer one was signed
  * elsewhere (point 11). The agents' word only ever locks the setting, it never puts anything into what is signed. */
-export const highestApprovals = (mine: readonly MyAgent[] | null | undefined): number =>
-  Math.max(0, ...(mine ?? []).map((a) => a.approvals?.iat ?? 0))
-
-/** Whether `iat` is lower than a number an agent states. */
-export const newerElsewhere = (saved: { iat: number }, mine: readonly MyAgent[] | null | undefined): boolean =>
-  highestApprovals(mine) > saved.iat
+export const approvalNumbers = (mine: readonly MyAgent[] | null | undefined): number[] =>
+  (mine ?? []).map((a) => a.approvals?.iat ?? 0)
 
 /** What a home's row is drawn from. */
 export interface RowFacts {
@@ -140,8 +136,8 @@ export function pairHome(s: ReturnType<typeof boxState>, open: readonly (string 
  * word never drives the next number further than that. */
 export const NUMBER_AHEAD_SEC = 300
 
-/** The highest number (`iat`) the agents state, or that was read back (`above`), that is not further ahead than
+/** The highest number (`iat`) the agents state, or that was read back (`came`), that is not further ahead than
  * that, 0 for none. */
-export function statedNumber(mine: readonly MyAgent[] | null | undefined, now: number, above = 0): number {
-  return Math.max(0, ...[above, ...(mine ?? []).map((a) => a.approvals?.iat ?? 0)].filter((iat) => iat <= now + NUMBER_AHEAD_SEC))
+export function statedNumber(mine: readonly MyAgent[] | null | undefined, now: number, ...came: number[]): number {
+  return Math.max(0, ...[...came, ...approvalNumbers(mine)].filter((iat) => iat <= now + NUMBER_AHEAD_SEC))
 }

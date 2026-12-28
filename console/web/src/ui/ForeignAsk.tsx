@@ -1,14 +1,15 @@
 // The server's ask about a foreign request (ADR-045, RT-6.63 step 7): the box open on the owner's row, with
 // "Yes, and here", "Once" and "No". Everything the passkey needs is looked up before the click: the browser
 // asks for the gesture only right after one.
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { type Ask, type ConsoleApi, type ForeignInfo, type HomesAnswer, type KeysView, type Operator } from "../api/types"
 import { loginHref } from "../api/http"
 import { foreignRequestsEnvelope } from "../trust/build"
 import {
   heldRecord, namesByAnchor, requester, unsignedRecord, type HeldRecord, type Requester,
 } from "../trust/foreign"
-import { readOwn } from "./ownRead"
+import { pollOwn } from "./ownRead"
+import { copyOf, READING, type Side } from "./standing"
 import { approveHere, RENEW_SEC, yesHereOffered, type Approved } from "../trust/foreignRequests"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { LIFE, normalAnchor, type ForeignLevel, type ForeignRequests } from "../trust/signedobj"
@@ -22,25 +23,29 @@ import { followSignerOf } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
 import type { Outcome } from "./Asks"
 
-/** What the page read to judge foreign requests: null where the login service gave none. */
-export interface ForeignData { homes: HomesAnswer | null; keys: KeysView | null }
+/** What the page read to judge foreign requests: null where the login service gave none. `own`: what the reading of the
+ * person's own record gave last. */
+export interface ForeignData { homes: HomesAnswer | null; keys: KeysView | null; own: Side }
 
 /** Reads the homes and the person's keys while such an ask is on the page, anew when the asks or their
- * records change. Null until read. The person's own record is read back too: where it is newer than the card's, this
- * browser then knows its number (`signedHere`). */
+ * records change. Null until read. The person's own record is read back too, again until the server is through and then
+ * as on the Manage page: where one is newer than the card's, the page knows its number (`newestHere`). */
 export function useForeignData(api: ConsoleApi, asks: readonly Ask[], me: Operator | null): ForeignData | null {
   const anchor = me?.anchor ?? ""
-  const [data, setData] = useState<ForeignData | null>(null)
+  const [data, setData] = useState<(Omit<ForeignData, "own"> & { of: string }) | null>(null)
+  const [own, setOwn] = useState<{ side: Side; of: string } | null>(null)
   const wanted = asks.flatMap((a) => a.foreign ? [`${a.id} ${a.foreign.iat}`] : []).sort().join(",")
   useEffect(() => {
     if (wanted === "") return
     let gone = false
-    if (anchor !== "") void readOwn(api, anchor)
     void Promise.all([api.homes().catch(() => null), api.keysList().catch(() => null)])
-      .then(([homes, keys]) => { if (!gone) setData({ homes, keys }) })
+      .then(([homes, keys]) => { if (!gone) setData({ homes, keys, of: anchor }) })
     return () => { gone = true }
   }, [api, wanted, anchor])
-  return data
+  const reads = wanted !== "" && anchor !== ""
+  useEffect(() => reads ? pollOwn(api, anchor, (got) => { setOwn({ side: got.requests, of: anchor }) }) : undefined, [api, reads, anchor])
+  const side = own?.of === anchor ? own.side : READING // nothing of another person's
+  return useMemo(() => data?.of === anchor ? { homes: data.homes, keys: data.keys, own: side } : null, [data, anchor, side])
 }
 
 /** The row's title: only a person the page looked up, never the ask's word. A requesting agent stands with the
@@ -58,6 +63,7 @@ export const WHY = {
   homes: "Homes not read: answer Once or No",
   unconfirmed: "Not confirmed by the bus: answer Once or No",
   none: "Nothing signed yet: answer Once or No",
+  reading: "Reading your setting…",
   passkey: "No passkey: answer Once or No",
   record: "The record does not verify: answer Once or No",
   unsigned: "Not signed yet, and set in another browser: answer Once or No",
@@ -97,8 +103,10 @@ export interface Plan {
   old: HeldRecord; home: string; person: string; signerKey: string; rp: string; lines: PreviewLine[]
 }
 
-/** The number of the record this browser signed last, 0 for none. */
-const signedHere = (me: Operator): number => loadForeign(me.anchor ?? "")?.iat ?? 0
+/** The highest number the page knows of the person's record: of the copy kept here, where it counts, and of what was
+ * read back; 0 for none. */
+const newestHere = (me: Operator, own: Side): number =>
+  Math.max(copyOf(loadForeign(me.anchor ?? ""), own)?.iat ?? 0, own.above)
 
 /** The passkey to sign with and the key list it stands on, null where either is missing. */
 function passkey(me: Operator, keys: KeysView | null): { key: string; rp: string; keys: KeysView } | null {
@@ -118,9 +126,9 @@ async function onCard(f: ForeignInfo, anchor: string, keys: KeysView, now: numbe
 }
 
 /** The setting that the next record is built on: the card's, while no newer one is known. */
-async function inForce(f: ForeignInfo, me: Operator, keys: KeysView, now: number): Promise<HeldRecord | string> {
+async function inForce(f: ForeignInfo, me: Operator, { keys, own }: { keys: KeysView; own: Side }, now: number): Promise<HeldRecord | string> {
   const old = await onCard(f, anchorOf(me), keys, now)
-  const newest = yesHereOffered(f.iat, true, Math.max(f.known, signedHere(me)))
+  const newest = yesHereOffered(f.iat, true, Math.max(f.known, newestHere(me, own)))
   return newest || old === WHY.record ? old : WHY.newer
 }
 
@@ -130,9 +138,10 @@ export async function prepare(f: ForeignInfo, me: Operator, data: ForeignData, n
   const who = requester(f, anchorOf(me), data.homes)
   if (who === null) return WHY.unconfirmed
   if (!f.record || !f.iat) return WHY.none
+  if (data.own.state === "reading") return WHY.reading // a newer one may still come
   const signer = passkey(me, data.keys)
   if (signer === null) return WHY.passkey
-  const old = await inForce(f, me, signer.keys, now)
+  const old = await inForce(f, me, { keys: signer.keys, own: data.own }, now)
   if (typeof old === "string") return old
   const next = approveHere(old, f.home, who.anchor, now)
   if (next === null) return WHY.full
@@ -177,15 +186,16 @@ async function record(raw: Promise<Uint8Array>, next: Approved, last: SavedForei
   }
 }
 
-/** Asks for the passkey over the next record, or says why not. Nothing is awaited before the envelope: the
+/** Asks for the passkey over the next record, or says why not: never over a record that is not the newest the page
+ * knows at the click (`own`: the newest finished reading). Nothing is awaited before the envelope: the
  * browser allows the gesture only right after a click. */
-export function signRecord(plan: Plan, me: Operator, nowMs: number): Note | { record: Promise<SavedForeign>; iat: number } {
+export function signRecord(plan: Plan, me: Operator, nowMs: number, own: Side): Note | { record: Promise<SavedForeign>; iat: number } {
   const anchor = me.anchor ?? ""
   if (me.loginFreshUntil !== undefined && nowMs >= me.loginFreshUntil) {
     return { text: STALE.text, login: me.freshLogin ?? null }
   }
   const last = loadForeign(anchor)
-  if ((last?.iat ?? 0) > plan.old.iat) return { text: WHY.newer }
+  if (newestHere(me, own) > plan.old.iat) return { text: WHY.newer }
   const now = Math.floor(nowMs / 1000)
   const next = approveHere(plan.old, plan.home, plan.person, now)
   if (next === null) return { text: WHY.full }
@@ -245,8 +255,9 @@ function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBox
   }
   const sign = (plan: Plan): void => {
     const kept = signed.current
-    if (kept && signedHere(me) <= kept.iat) { run(() => deliver(kept)); return }
-    const got = signRecord(plan, me, Date.now())
+    const own = data?.own ?? READING
+    if (kept && newestHere(me, own) <= kept.iat) { run(() => deliver(kept)); return }
+    const got = signRecord(plan, me, Date.now(), own)
     if ("text" in got) { setNote(got); return }
     run(async () => {
       signed.current = await got.record
