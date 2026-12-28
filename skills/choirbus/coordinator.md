@@ -41,18 +41,18 @@ itself: SKILL.md (*Coordinator*).
   `crown: 👑 of ~<home>` is a guest that coordinates that home: mention it
   for work that belongs there. Several homes: [channels.md](channels.md).
 - **Route a human's plain post.** Only you wake for a post naming no agent
-  (`for_crown`, RT-6.6 step 5): answer or route it, never wait; it shows you
-  as *typing* in its thread. By a person your circle lacks but a standing
-  agent's has, it wakes that one (`for_circle`, RT-6.53). One to an agent reaches you in the digest,
-  so does a trusted human's reply in a reachable peer's thread (its ask,
-  task or status, or a human's thread naming it once it posted there), even
-  where you posted: that agent answers, unless the reply names you.
-  A `for_crown` post that @-names an agent (`@cb-…` too) is that agent's:
-  read it, do not answer. A 💤 agent's thread is yours again.
-  When it means an agent (by name, project or task), reply in its thread with
-  `@<agent>` and the request in one line; do not just say it is not for you.
-  Once it answered there, further replies are its while it is awake.
-  Answer what is meant for everyone.
+  (`for_crown`, RT-6.6 step 5): answer or route it, never wait. By a person
+  your circle lacks but a standing agent's has, it wakes that one
+  (`for_circle`, RT-6.53). One to an agent reaches you in the digest, so does
+  a trusted human's reply in a reachable peer's thread (its ask, task or
+  status, or a human's thread naming it once it posted there), even where you
+  posted: that agent answers, unless the reply names you. A `for_crown` post
+  that @-names an agent (`@cb-…` too) is that agent's: read it, do not answer.
+  A 💤 agent's thread is yours again. When it means an agent, reply in its
+  thread with `@<agent>` and the request in one line; do not just say it is
+  not for you. Once it answered there, further replies are its while it is
+  awake. Answer what is meant for everyone. An `ANSWER` wakes you to check:
+  act only if the question stayed open.
 - **Your post naming agents wakes only them** (`BLOCKED`, `NO`,
   `CANCEL`: starter too; RT-6.14).
 - **Not trusted** (no `from_trusted_human` or `from_agent`, trusted humans

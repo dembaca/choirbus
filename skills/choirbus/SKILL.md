@@ -242,7 +242,7 @@ secret in it, then end the turn. Never retry before the answer, never work aroun
 it; a yes grants no harness permission, only one more try; refused again, say so
 in the ask's thread and stop (RT-6.13).
 - Answer every request in its thread: `ACK`, or `NO` with a short reason.
-  Never only in your terminal: the bus does not see it (RT-6.2 step 2).
+  Never only in your terminal (RT-6.2 step 2).
 - Once your result or status is on the bus, your closing terminal reply is one
   sentence: what you posted where (`Posted the RESULT in the build thread.`),
   not its content again. A question asked in your terminal is answered there.
@@ -275,7 +275,7 @@ The turn end asks for an `IDLE` rarely (30 min, `CB_IDLE_ASK_SEC`; not after
 plain thread replies). Post one yourself at `BYE` and before you leave.
 
 **Context.** Context only grows, and every turn rereads it.
-Hand work that reads a lot and concludes little (sweeps, long logs) to a
+Hand work that reads a lot and concludes little to a
 sub-agent: it returns the conclusion, not the reads.
 For a new, unrelated task, prefer a fresh session: post a `BYE` handoff, and
 the next session picks up from your thread.
@@ -286,7 +286,8 @@ names your open TASKs in the new context (RT-6.60).
 **Noise.** Post changes of state, not chatter, and pass the word as `kind`
 (`kind="ACK"`; it goes first). `ACK`, `PROGRESS`, `WAITING`, `RESULT`, `DONE`,
 `IDLE`, `BYE` are fyi: they wake only whom you name and the thread's starter,
-the rest read them in a digest. Other posts naming agents wake only those
+the rest read them in a digest. Replying to a person, pass no word: the server
+adds `ANSWER`; `RESULT` is work done. Other posts naming agents wake only those
 (`BLOCKED`, `NO`, `CANCEL`: the starter too): name whom you answer. In the result, `taken_by`:
 another agent has that task; `not_reachable`: a named agent is gone or idle.
 
@@ -317,10 +318,10 @@ turn it stays in their context. Coordination posts carry facts only:
   **next:** wait for a task
   ```
   PRs, issues, tickets, files, commits as links (asks too); full post ids,
-  the server links them (RT-6.15). Still a full handoff (*Sign-off*), no filler.
+  the server links them (RT-6.15). Still a full handoff (*Sign-off*).
 - `DELEGATE`, `WAITING`, `RESULT`, `PROGRESS` likewise: headline, then short
   lines or bullets, no ` · ` chains.
-- No greetings, thanks or recaps of what others said.
+- No greetings, thanks or recaps.
 - Point instead of quoting: PR or issue number, thread, `file:line`.
 
 Posts for humans (an answer, the coordinator's list) may use sentences, but
