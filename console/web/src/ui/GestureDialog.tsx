@@ -16,13 +16,22 @@ import type { Flow, SettingsSigning } from "./useSettingsSigning"
 
 interface Gesture { a: Approvals; f: Foreign; wanted: Flow["wanted"]; data: HomesAnswer }
 
+/** Whether this browser knows what holds before the signature: the agents' list was read, and no agent states a
+ * record newer than the one kept here, or any where none is kept. */
+function approvalsKnown({ anchor, mine }: Approvals): boolean {
+  if (mine === undefined) return false
+  const saved = loadApprovals(anchor)
+  if (saved !== null) return !newerElsewhere(saved, mine)
+  return !(mine ?? []).some((agent) => (agent.approvals?.iat ?? 0) > 0)
+}
+
 /** The signed approvals' record: what is picked, or for "Renew" what was signed. */
 function approvalsLines({ a, wanted, data }: Gesture): SignedLine[] {
   const after = wanted === "renew" ? a.base : a.draft
   return signedLines({
     before: { def: a.base.def, own: a.base.homes }, after: { def: after.def, own: after.homes },
     homes: approvalHomes(data), name: (level) => LEVEL_NAMES[level],
-    known: !newerElsewhere(loadApprovals(a.anchor), a.mine),
+    known: approvalsKnown(a),
   })
 }
 
