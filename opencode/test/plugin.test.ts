@@ -1857,3 +1857,19 @@ test("RT-6.17: a state folder that cannot be listed holds no clash file, as for 
     chmodSync(dir, 0o700)
   }
 })
+
+for (const [how, names] of [["the `choirbus` entry, wherever it is listed", [SERVER, "bus"]],
+                            ["else the first that runs the bus", ["bus", "bus-2"]]] as const) {
+  test(`RT-6.17: with two bus servers configured, the console is read from ${how}`, async () => {
+    const state = join(tmp, "state", "choirbus")
+    writeFileSync(join(state, `endpoint-${sha16(ws)}.env`),
+                  `CB_BUS_ENDPOINT=${endpoint}\nCB_BUS_KEY=${KEY}\nCB_BUS_PID=${process.pid}\nCB_BUS_CONSOLE=${CONSOLE_B}:443\n`)
+    const fx = fakeCtx()
+    names.forEach((name, i) => fx.mcpServers.set(name, { type: "local", command: ["choirbus-mcp"],
+      environment: { CB_WORKSPACE: ws, CB_JOIN_URL: `${i ? CONSOLE_A : CONSOLE_B}/join` } }))
+    live.push(await setup(fx.ctx) as () => Promise<void>)
+    await fx.hooks.prompt({ sessionID: "s1", messageID: "m", prompt: { text: "hi" }, delivery: "steer" })
+    await until(() => calls.some((c) => c.path === "/v1/presence"), "the own server is spoken to")
+    assert.equal(fx.sent.filter((m) => String(m.text).includes("refused: ")).length, 0)
+  })
+}

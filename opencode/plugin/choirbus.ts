@@ -974,10 +974,15 @@ function serverStart(options: Options, root: string | null, pkg: Pkg | null, env
            before: { UV_PROJECT_ENVIRONMENT: venvDir(env, root) }, after: { CB_RUNNING_COMMIT: "" }, entry: {} }
 }
 
+// The user's own server of the bus: `choirbus`, else the first entry that runs it.
+function ownServer(editor: any): string | undefined {
+  return editor.get(SERVER) ? SERVER
+    : editor.list().find(([n, cfg]: [string, any]) => SERVER_NAMES.has(n) || runsBus(cfg))?.[0]
+}
+
 export function addMcp(editor: any, options: Options, root: string | null, directory: string,
                        env: Env = {}, session = "", pkg: Pkg | null = null): boolean {
-  const ownName: string | undefined = editor.get(SERVER) ? SERVER
-    : editor.list().find(([n, cfg]: [string, any]) => SERVER_NAMES.has(n) || runsBus(cfg))?.[0]
+  const ownName = ownServer(editor)
   const own = ownName ? editor.get(ownName) : undefined
   if (own && session && typeof editor.update === "function") {
     editor.update(ownName, (cfg: any) => {
@@ -1678,11 +1683,9 @@ export async function setup(ctx: Plugin.Context) {
   const refused = rootRefused(env)
   split = await usageLoader.load(root)
   await keep(ctx.mcp.transform((editor: any) => {
-    for (const [n, cfg] of editor.list()) {
-      if (!SERVER_NAMES.has(n) && !runsBus(cfg)) continue
-      busNames.add(n)
-      serverEnv = { ...env, ...(cfg.environment ?? {}) }
-    }
+    for (const [n, cfg] of editor.list()) if (SERVER_NAMES.has(n) || runsBus(cfg)) busNames.add(n)
+    const own = ownServer(editor)
+    serverEnv = { ...env, ...((own ? editor.get(own).environment : options.environment) ?? {}) }
     if (refused) return
     // Every location runs its server from the start; once a session is bound
     // the server gets its id (a reload restarts it), so the endpoint file names
