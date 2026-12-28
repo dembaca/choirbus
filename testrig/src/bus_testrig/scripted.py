@@ -201,8 +201,7 @@ class ScriptedAgent:
             if self._took(await self.call("wait_for_events", timeout_sec=1.0, max_events=50), got):
                 last = time.monotonic()
                 continue
-            since = last if after is None else _later(last, after[1]())
-            if since is not None and time.monotonic() - since >= quiet_sec and (until is None or until(got)):
+            if _quiet(last, after, quiet_sec) and (until is None or until(got)):
                 break
         self.arrivals.extend(got)
         if after is not None and after[1]() is None:
@@ -219,6 +218,12 @@ class ScriptedAgent:
 
     def errors(self) -> list[str]:
         return self.proc.errors if self.proc is not None else []
+
+
+def _quiet(last: float, after: tuple[str, Callable[[], float | None]] | None, quiet_sec: float) -> bool:
+    """Whether `quiet_sec` passed since the last item and, with `after`, since its event came (False before)."""
+    since = last if after is None else _later(last, after[1]())
+    return since is not None and time.monotonic() - since >= quiet_sec
 
 
 def _later(last: float, came: float | None) -> float | None:
