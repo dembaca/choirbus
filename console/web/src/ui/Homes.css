@@ -260,6 +260,16 @@
 .sign__mark--ok { border: 1px solid transparent; color: var(--done); background: var(--done-bg); }
 .sign__mark--cancelled { border: 1px dashed var(--ask-fill); color: var(--ask-text); }
 .sign__mark--refused { border: 1px solid var(--gone); color: var(--gone); }
+/* "Sign N settings": one grid for all rows, so what each home says starts in one column whatever the home's name
+   (GestureDialog's one row has no such class). Where the window is narrow, it stands below the name in every row. */
+.sign__list--cols { display: grid; grid-template-columns: 28px fit-content(45%) minmax(0, 1fr) auto; column-gap: 12px; }
+.sign__list--cols .sign__row { grid-column: 1 / -1; grid-template-columns: subgrid; }
+.sign__list--cols .sign__what { grid-column: 2 / 4; }
+.sign__list--cols .foreign-after, .sign__list--cols .foreign-after li { display: grid; grid-template-columns: subgrid; }
+.sign__list--cols .foreign-after li { grid-column: 1 / -1; }
+.sign__list--cols .foreign-after__home { grid-column: 1; overflow-wrap: anywhere; }
+.sign__list--cols .sign__says { grid-column: 2 / -1; }
+@media (max-width: 420px) { .sign__list--cols .foreign-after__home, .sign__list--cols .sign__says { grid-column: 1 / -1; } }
 .sign__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
 .sign__count { display: inline-flex; align-items: center; gap: 5px; margin-right: auto; color: var(--muted); font-size: 12px; }
 .sign__foot .homes-primary { display: inline-flex; align-items: center; gap: 7px; }
