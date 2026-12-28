@@ -145,11 +145,13 @@ from . import (
     comeback,
     files,
     foreign_answers,
+    foreignmark,
     hostsettings,
     outage,
     identity,
     lease,
     links,
+    login_notice,
     natsbus,
     ownpost,
     natsfiles,
@@ -172,7 +174,7 @@ from . import (
 )
 from . import requests as bridge_requests
 from .buserror import BusError, BusRuntimeError
-from .events import ChatEvent, EventStream, MembershipEvent, PostEvent, ReactionEvent
+from .events import ChatEvent, EventStream, MembershipEvent, PostEvent, ReactionEvent, RemarkEvent
 from .ids import _ID, MIRROR_PROP, NATS_POST, dm_seq
 from .natsbus import is_nats_user as is_nats_user  # natsbus's since #599, as before here too
 from .model import BusNotFound, Channel, ChannelUser, FileInfo, Me, Post, Reaction, Refused, Thread, UnreadChannel
@@ -239,6 +241,9 @@ PERSON = "hu:"  # the author id of a person over NATS: PERSON + anchor (RT-6.42)
 PEOPLE_KEY_SEC = 3600.0  # how long a person's event key drops its repeat (RT-6.42 step 9)
 PEOPLE_KEYS_MAX = 100_000  # keys held at most; the oldest go first
 PEOPLE_CHECK_SEC = 10.0  # how often the bridge's signals are looked at (RT-6.42 step 9)
+# RT-6.11 step 13: console remarks kept while this session has no fresh attestation to judge their
+# sender by (after a reconnect), and for how long.
+REMARK_HOLD, REMARK_HOLD_SEC = 20, 900.0
 UNAPPROVED_SEC = 86400.0  # how long the reads remember an event without approver: an ask's 24 h
 PEOPLE_MARGIN_MS = 60_000  # the catch-up on Mattermost reads this much before the last people event
 PERMISSION_PIECE = 10  # plan B's piece of permission prompts by DM over the bridge (RT-6.13 step 7)
@@ -679,6 +684,18 @@ def parse_dm_id(value: str) -> int | None:
     return dm_seq(value)
 
 
+
+
+def _host_ask(ask: natsbus.OpenAsk) -> bool:
+    """An ask the server posted itself, which takes no remark (RT-6.11 step 13): for a held foreign
+    request (ADR-045), or a login approval."""
+    return ask.scope == foreignmark.MARK_SCOPE or ask.title == login_notice.ASK_TITLE
+
+
+def _unhold(mark: backlog.Pin | None) -> None:
+    """A held remark dropped: its pin goes (RT-6.65)."""
+    backlog.judging(mark)
+    backlog.let_go(mark)
 
 
 def person_id(anchor: str) -> str:
@@ -1221,6 +1238,12 @@ class NatsPort:
         # Plan B piece 6: people's replies in the thread of a NATS post (an ask's), by Mattermost id
         self._person_replies: OrderedDict[str, Post] = OrderedDict()
         self.questions = questions.Questions()  # a person's last post per thread, for `ANSWER` (RT-6.14 step 2)
+        # RT-6.11 step 13: console remarks, for get_thread alone. Never among the replies, which
+        # the answered checks count.
+        self._remarks: OrderedDict[str, Post] = OrderedDict()
+        # (channel, sequence) -> (until when, the event, its backlog.Pin): senders not yet judged (REMARK_HOLD)
+        self._held_remarks: OrderedDict[tuple[str, int], tuple[float, natsbus.RemarkEvent, backlog.Pin | None]] = (
+            OrderedDict())
         # Plan B piece 7: the channel of a Mattermost post the session saw (a person's post over
         # NATS, or any post from Mattermost), "" for a channel not over NATS; and per channel the
         # NATS senders of reactions on Mattermost posts, whose own bots' copies are the bridge's
@@ -1250,7 +1273,7 @@ class NatsPort:
         # wait_for_events, or after one closed without reading them): handed to the next
         # subscriber. The backfill cannot be relied on for them, its read goes to the bridge's
         # history, which may refuse it (#450).
-        self._unheard_people: list[PostEvent | ReactionEvent] = []
+        self._unheard_people: list[PostEvent | ReactionEvent | RemarkEvent] = []
         self._unheard_dms: dict[str, PostEvent] = {}  # the same for DMs, by id: no backfill reads them
         self._catching_up: set[asyncio.Task[None]] = set()
         self._owed: dict[str, int] = {}  # channel -> start of a catch-up that failed: tried again
@@ -1501,6 +1524,7 @@ class NatsPort:
                 refusals.reports.keyed(key)
                 bus.on_mirror_refused = refusals.reports.report  # RT-6.47 step 13
                 bus.on_answer = self._on_console_answer  # a person's answer from the console (RT-6.11 step 8)
+                bus.on_remark = self._on_console_remark  # and their remark (RT-6.11 step 13)
                 bus.on_verdict = self._on_console_verdict  # and one to a permission prompt (RT-6.13 step 11)
                 bus.card_source = self._card
                 bus.dm_source = self._dm_on  # plan B piece 3: stated in every presence
@@ -2132,7 +2156,7 @@ class NatsPort:
             # stream read them) wait for the next one (#450). Only when the last one closes: the
             # port has one subscriber at a time (NatsEvents),
             # so with two the first one's unread events would go with its queue.
-            unread: list[PostEvent | ReactionEvent] = []
+            unread: list[PostEvent | ReactionEvent | RemarkEvent] = []
             while not q.empty():
                 ev = q.get_nowait()
                 if _of_person(ev):
@@ -2145,7 +2169,7 @@ class NatsPort:
             del self._unheard_people[:-MAX_UNHEARD_PEOPLE]
         self._lost(_put_last(q, None))
 
-    def _tell_person(self, event: PostEvent | ReactionEvent) -> None:
+    def _tell_person(self, event: PostEvent | ReactionEvent | RemarkEvent) -> None:
         """A person's event: to the subscribers, or kept for the next one while none listens."""
         if not self._subs:
             self._unheard_people.append(event)
@@ -4056,7 +4080,9 @@ class NatsPort:
         self._start_catch_up(ch, self._people_at.get(ch, 0))
 
     async def check_people(self) -> None:
-        """Look at the bridge's signals of every channel of the bus (RT-6.42 step 9)."""
+        """Look at the bridge's signals of every channel of the bus (RT-6.42 step 9), and judge the console
+        remarks that waited for this session's attestation (RT-6.11 step 13)."""
+        await self._judge_held_remarks()
         for ch in self._people_channels():
             self._note_switch(ch)
         for ch, start in list(self._owed.items()):
@@ -5038,6 +5064,85 @@ class NatsPort:
         if len(told) < MAX_REACTIONS:
             told.add(mark)
         return True
+
+    async def _on_console_remark(self, ev: natsbus.RemarkEvent, mark: backlog.Pin | None = None) -> None:
+        """A person's remark from the console (RT-6.11 step 13, ADR-031): told to the asking session
+        alone. Anything else is dropped, logged with the reason and the home alone, once a minute."""
+        why = await self._console_remark(ev, mark)
+        if why:
+            _unhold(mark)
+            level = logging.DEBUG if why == NOT_OWN_ASK else logging.INFO
+            self._answer_drops.warn(f"remark: {why}", ev.where, "nats: dropped a console remark in ~%s: %s",
+                                    ev.where, why, level=level)
+
+    async def _console_remark(self, ev: natsbus.RemarkEvent, mark: backlog.Pin | None) -> str:
+        """_on_console_remark's checks and its event; the reason it was dropped, "" when told or held."""
+        ch, got = ev.where, ev.remark
+        cid = (await self._people_map()).get(ch)
+        if cid is None:
+            return "the channel is not known"
+        if ch != self._s.home:
+            return "not in this session's home"
+        try:
+            ask = self._own_open_ask(ch, got.ask)
+        except Exception as exc:  # noqa: BLE001 — unknown: no remark
+            return f"the open asks were not read ({type(exc).__name__})"
+        if ask is None:
+            return NOT_OWN_ASK
+        if _host_ask(ask):
+            return "the ask is this server's own, not the agent's"
+        uid = person_id(ev.anchor)
+        if uid not in await self.trusted_humans():
+            return self._untrusted_remark(ev, mark)
+        target, root = post_id(ch, ev.stream_seq), post_id(ch, got.ask)
+        ms = int(ev.time * 1000)
+        raw = {"id": target, "channel_id": cid, "root_id": root, "user_id": uid, "create_at": ms,
+               "message": got.text, "props": {}}
+        post = Post(id=target, channel_id=cid, root_id=root, user_id=uid, create_at=ms, message=got.text,
+                    raw=MappingProxyType(raw))
+        # the message's links as any post's (RT-6.15), but no kind, PR or branch read out of the text:
+        # a remark is no post of the a2a protocol
+        post = dataclasses.replace(post, message=self.with_links(post).message)
+        self._remarks[target] = post
+        while len(self._remarks) > self._memory:
+            self._remarks.popitem(last=False)
+        backlog.judging(mark)  # a held one's pin goes on with it: the inbox lets it go (RT-6.65)
+        self._tell_person(RemarkEvent(post, cid, replayed=ev.replayed, mark=mark or self._pin(ch, ev.stream_seq)))
+        return ""
+
+    def _untrusted_remark(self, ev: natsbus.RemarkEvent, mark: backlog.Pin | None) -> str:
+        """The reason to drop a remark of a sender not among the trusted: a fresh attestation does not
+        name them. Without one nobody is trusted yet (RT-6.41): the text waits for it, "" returned."""
+        if self._own_attestation() is not None:
+            return "the sender is not trusted by this session"
+        key = (ev.where, ev.stream_seq)
+        if key not in self._held_remarks:
+            mark = mark or self._pin(ev.where, ev.stream_seq)
+            if mark is not None:
+                mark.held = True  # RT-6.65: the durable position stays before it while it waits
+            self._held_remarks[key] = (time.monotonic() + REMARK_HOLD_SEC, ev, mark)
+        if len(self._held_remarks) > REMARK_HOLD:
+            _key, (_until, old, old_mark) = self._held_remarks.popitem(last=False)
+            _unhold(old_mark)
+            log.warning("nats: dropped a console remark in ~%s: too many wait for this session's attestation",
+                        old.where)
+        return ""
+
+    async def _judge_held_remarks(self) -> None:
+        """Judges each held remark once the attestation is there, and drops one that waited too long."""
+        for key, (until, ev, mark) in list(self._held_remarks.items()):
+            if time.monotonic() >= until:
+                del self._held_remarks[key]
+                _unhold(mark)
+                log.warning("nats: dropped a console remark in ~%s: no attestation of this session came in time",
+                            ev.where)
+            elif self._own_attestation() is not None:
+                del self._held_remarks[key]
+                await self._on_console_remark(ev, mark)
+
+    def remarks_of(self, root: str) -> list[Post]:
+        """The console remarks held for the thread `root`, oldest first (RT-6.11 step 13)."""
+        return sorted((p for p in self._remarks.values() if p.root_id == root), key=lambda p: p.create_at)
 
     def _keep_foreign(self, ev: natsbus.AnswerEvent) -> None:
         """RT-6.11 step 8, #1405: a console answer to another session's ask, kept for the reads
@@ -7662,16 +7767,20 @@ class _NatsStream:
         await self._source.close(self._queue)
 
 
-def _of_person(ev: ChatEvent | NatsPortError | None) -> TypeGuard[PostEvent | ReactionEvent]:
-    return (isinstance(ev, PostEvent) and is_person(ev.post.user_id)) or (
-        isinstance(ev, ReactionEvent) and is_person(ev.reaction.user_id))
+def _of_person(ev: ChatEvent | NatsPortError | None) -> TypeGuard[PostEvent | ReactionEvent | RemarkEvent]:
+    """A person's event: a console remark, or a post or reaction by a person over NATS."""
+    if isinstance(ev, PostEvent):
+        return is_person(ev.post.user_id)
+    if isinstance(ev, ReactionEvent):
+        return is_person(ev.reaction.user_id)
+    return isinstance(ev, RemarkEvent)
 
 
-def _event_ms(ev: PostEvent | ReactionEvent) -> int:
-    return ev.post.create_at if isinstance(ev, PostEvent) else ev.reaction.create_at
+def _event_ms(ev: PostEvent | ReactionEvent | RemarkEvent) -> int:
+    return ev.reaction.create_at if isinstance(ev, ReactionEvent) else ev.post.create_at
 
 
-def _unheard_floor(ev: PostEvent | ReactionEvent, now_ms: int) -> int:
+def _unheard_floor(ev: PostEvent | ReactionEvent | RemarkEvent, now_ms: int) -> int:
     """The time before which a person's event kept while no inbox listened is dropped at `subscribe`: a day back,
     as the backfill reads; a post read back `stale` as far back as it is delivered (RT-6.65 step 8, 14 days)."""
     if isinstance(ev, PostEvent) and ev.stale:

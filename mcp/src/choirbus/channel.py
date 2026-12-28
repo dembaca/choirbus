@@ -37,6 +37,7 @@ import re
 import secrets
 import signal
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable, Collection, Coroutine, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -355,6 +356,38 @@ def _held(item: Mapping[str, Any]) -> bool:
     return bool(item.get("gated")) or (bool(item.get("human_ask")) and item.get("kind") not in ("mention", "dm"))
 
 
+# How often one person's remarks wake a session per home (ADR-031 point 7); further ones are data.
+REMARK_WAKES, REMARK_WINDOW_SEC = 20, 3600.0
+
+
+class RemarkWakes:
+    """The hourly bound of a session's wakes by console remarks (RT-6.11 step 13)."""
+
+    def __init__(self) -> None:
+        self._woke: dict[tuple[str, str], deque[float]] = {}
+
+    def take(self, key: tuple[str, str]) -> bool:
+        """Whether a remark of this (person, home) may wake: at most REMARK_WAKES within REMARK_WINDOW_SEC."""
+        now = time.monotonic()
+        woke = self._woke.setdefault(key, deque())
+        while woke and now - woke[0] >= REMARK_WINDOW_SEC:
+            woke.popleft()
+        if len(woke) >= REMARK_WAKES:
+            return False
+        woke.append(now)
+        return True
+
+
+def _own_rules(item: Mapping[str, Any], in_my_thread: bool, my_root: bool) -> str | None:
+    """wake_reason's verdict for an item with rules of its own, None for every other: one held
+    back, a console remark, a post in a guest channel."""
+    if _held(item):
+        return ""
+    if item.get("kind") == "remark":  # RT-6.11 step 13: a trusted person's, within the hourly bound
+        return ADDRESSED if item.get("remark_by_trusted") and not item.get("remark_held") else ""
+    return _guest_reason(item, in_my_thread, my_root) if item.get("guest") else None
+
+
 def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: bool,
                 my_root: bool = False, routes: Collection[str] | None = None,
                 agent_thread: bool = False) -> str:
@@ -395,10 +428,8 @@ def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: boo
     human and its link post (item human_ask, #666) wake nobody, the coordinator and
     the task thread's starter included, unless they name this agent: the
     asking agent owns them, and they reach the others in the digest."""
-    if _held(item):
-        return ""
-    if item.get("guest"):
-        return _guest_reason(item, in_my_thread, my_root)
+    if (own := _own_rules(item, in_my_thread, my_root)) is not None:
+        return own
     if _addressed(item):
         return ADDRESSED
     if for_the_named(item, my_root):
@@ -446,6 +477,7 @@ def digest(items: Sequence[Mapping[str, Any]], since: float) -> dict[str, Any]:
         text = inert(" ".join(tasks.compact(str(post.get("message", ""))).split()))
         where = f"post {post.get('id', '')}" + (f", thread {post['root_id']}" if post.get("root_id") else "")
         mark = "(not trusted) " if item.get("gated") else ""
+        mark = "(remark) " if item.get("kind") == "remark" else mark  # RT-6.11 step 13
         line = (f"- {item.get('kind')}: {text[:300]}" if not post.get("id") else  # the server's own (RT-6.25)
                 f"- {mark}[{post.get('at', '')}] {post.get('author', '')} ({where}): {text[:300]}")
         if attached := files.attribute(post.get("files")):
@@ -486,6 +518,7 @@ _FLAGS = (
     "for_circle",  # RT-6.53 step 6: the first agent of the author's circle answers
     "task_only",  # RT-6.67 step 10: a person's direct message: a task at most, never an approval
     "cut",  # RT-6.67 step 10: the bridge shortened that direct message's body at its bound
+    "remark_by_trusted",  # RT-6.11 step 13: a console remark's writer is trusted; it approves nothing
 )
 
 
