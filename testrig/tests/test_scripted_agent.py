@@ -17,7 +17,8 @@ Lab Test 9 (`test_lab9_...`): a person's DM to the agent while it is ended (bye 
 arrives once after the resume, `replayed` and `stale`, not trusted; a DM after it arrives as live.
 Lab Test 17 (`test_lab17_...`): x, P's agent and the home's crown, DMs y, Q's agent; by Q's unsigned
 setting (RT-6.64) it comes as a foreign request (no record), `request_ok` ("Home members"), or held back
-with its text withheld ("Nobody"; "People I approve" with the server's ask to Q), also after y resumes (RT-6.63).
+with its text withheld ("Nobody"; "People I approve" with the server's ask to Q), also after y resumes, whose new
+process closes the old ask and tells x to write anew (RT-6.63 step 7).
 Lab Test 14, unsigned (`test_lab14_...`): q, Q's agent, wears the crown of Q's home; by P's unsigned follow (RT-6.64)
 q's TASK root and its replies in that thread arrive at a, P's agent, `followed` and still `foreign` (RT-6.54), and
 no other post of q's, nor a TASK of q2, Q's agent without the crown, nor one after the record ran out or with no record.
@@ -717,8 +718,12 @@ async def _setting_of(a: ScriptedAgent, level: str, wait_sec: float = 30) -> dic
 ASK_ANSWERS = ["Yes, and here", "Once", "No"]
 #: the card's last context line before the mark's JSON, and the card's scope (foreignmark.MARK_PREFIX, MARK_SCOPE)
 MARK_PREFIX, MARK_SCOPE = "foreign_request: ", "foreign_request/1"
-#: the system reply to the requester (foreignask.ASKED_TEXT)
+#: the system reply to the requester (foreignask.ASKED_TEXT), and the one when a new process cannot read the held
+#: post again (foreignask.WRITE_AGAIN_TEXT)
 ASKED_TEXT = "This agent asked its person about this request."
+WRITE_AGAIN_TEXT = "This agent could not read your request again after a restart: please write it again."
+#: the server's mark on an ask it closed (a2a.done_reaction)
+DONE = "white_check_mark"
 
 
 class _Tap:
@@ -814,17 +819,28 @@ async def _until_asked(tap: _Tap, y: ScriptedAgent, wait_sec: float = 30) -> Non
         await asyncio.sleep(0.25)
 
 
-def _the_ask(tap: _Tap, y: ScriptedAgent, dm: Arrival, marker: str) -> None:
+def _cards_of(tap: _Tap, y: ScriptedAgent) -> dict[str, list[Any]]:
+    """y's ask cards by subject (`askcards.<home>.<agent>.<ask's sequence>`), each with every body heard on it."""
+    out: dict[str, list[Any]] = {}
+    for subject, body in tap.heard:
+        if subject.startswith(f"askcards.{natsrig.HOME}.{y.name}."):
+            out.setdefault(subject, []).append(body)
+    return out
+
+
+def _the_ask(tap: _Tap, y: ScriptedAgent, dm: Arrival, marker: str) -> int:
     """RT-6.63 step 6: one ask of kind question, class approach, to y's attested owner Q, in the home; its card
     has scope foreign_request/1, the held post as its object, the three answers and the mark as its context's last
     line, which for a DM carries no text; neither the post, the card nor the ask record holds the DM's text, and
-    the post has no `ask_request` (none for a DM)."""
+    the post has no `ask_request` (none for a DM). Returns the ask's sequence."""
     posts = [b for b in _asks_of(tap, y) if "props" in b]
-    cards = tap.of(f"askcards.{natsrig.HOME}.{y.name}.")
-    # exactly one each: a second post or card (the ask sent again, say after y's resume) fails here on purpose
-    assert len(posts) == 1, f"one ask post expected, {len(posts)}: a repeated ask? {posts}"
-    assert len(cards) == 1, f"one ask card expected, {len(cards)}: a repeated card? {cards}"
-    post, card = posts[0], cards[0]
+    cards = _cards_of(tap, y)
+    # one ask: one post, one card subject; a later process of y may publish that same card again, never another
+    assert len(posts) == 1, f"one ask post expected, {len(posts)}: {posts}"
+    assert len(cards) == 1, f"one ask card expected, {len(cards)}: {cards}"
+    (subject, bodies), = cards.items()
+    assert all(b == bodies[0] for b in bodies), f"the card {subject} changed: {bodies}"
+    post, card = posts[0], bodies[0]
     assert post["text"].startswith("🙋 @" + Q), post
     assert json.loads(post["props"]["x_ask_answers"]) == ASK_ANSWERS, post
     assert not any(k.endswith("ask_request") for k in post["props"]), post
@@ -838,6 +854,7 @@ def _the_ask(tap: _Tap, y: ScriptedAgent, dm: Arrival, marker: str) -> None:
     records = [a for r in tap.of(f"presence.ask.{natsrig.HOME}.{y.name}") for a in r.get("asks") or ()]
     assert {a.get("human") for a in records} == {Q}, records
     assert not _carries(marker, [post, card, records]), "the ask holds the DM's text"
+    return int(subject.rsplit(".", 1)[-1])
 
 
 async def _told_asked(x: ScriptedAgent, y: ScriptedAgent) -> None:
@@ -845,6 +862,31 @@ async def _told_asked(x: ScriptedAgent, y: ScriptedAgent) -> None:
     got = await x.drain(quiet_sec=4)
     told = [a for a in x.arrivals if a.item.get("kind") == "dm" and a.post.get("author") == y.name]
     assert len(told) == 1 and told[0].text == ASKED_TEXT, [a.item for a in got]
+
+
+async def _rejudged(tap: _Tap, x: ScriptedAgent, y: ScriptedAgent, ask: int, wait_sec: float = 60) -> None:
+    """RT-6.63 step 7, after y's resume: the new process judges the held entry once more. The ask the earlier
+    process sent is closed with the server's ✅ (only the process that asked knows what its card carries, so an
+    answer counts there alone). A held DM is not in the new process's memory and has no thread to read it from,
+    so it is not asked about again: the requester is told once to write anew, and y's newest ask record names no
+    ask. Waits for both, at most `wait_sec`."""
+    def closed() -> list[Any]:
+        return [b for s, b in tap.heard if s == f"bus.ch.{natsrig.HOME}.{y.name}" and isinstance(b, dict)
+                and (b.get("kind"), b.get("ref"), b.get("emoji")) == ("reaction", ask, DONE)]
+
+    def write_again() -> list[Any]:
+        return [b for s, b in tap.heard if s == f"bus.dm.{x.name}.{y.name}" and isinstance(b, dict)
+                and b.get("text") == WRITE_AGAIN_TEXT]
+
+    end = time.monotonic() + wait_sec
+    while not (closed() and write_again()) and time.monotonic() < end:
+        await asyncio.sleep(0.25)
+    mine = [(s, b.get("kind"), b.get("emoji") or str(b.get("text"))[:60]) for s, b in tap.heard
+            if s.startswith(("bus.ch.", "bus.dm.")) and s.endswith(y.name) and isinstance(b, dict)]
+    assert len(closed()) == 1, f"the old ask closed {len(closed())} times, not once; y published {mine}"
+    assert len(write_again()) == 1, f"the requester told {len(write_again())} times to write anew; y published {mine}"
+    records = tap.of(f"presence.ask.{natsrig.HOME}.{y.name}")
+    assert records and records[-1].get("asks") == [], records[-1:]
 
 
 async def _never_reaches(y: ScriptedAgent, tap: _Tap, x: ScriptedAgent, dm: Arrival, marker: str) -> None:
@@ -876,7 +918,9 @@ async def test_lab17_a_dm_to_another_person_s_agent_is_judged_by_that_person_s_s
     wakes y as a foreign request, today's rule (RT-6.16 steps 1, 2 and 5); "Home members" hands it over marked
     `foreign` and `request_ok`; "Nobody" holds it back, `held_back` and `gated`, with no ask; "People I approve"
     holds it back and the server asks Q, with the requester told (RT-6.63 steps 5 and 6). A held DM's text reaches
-    y in no way, also after y ends and resumes."""
+    y in no way, also after y ends and resumes. After the resume y's new process closes the earlier process's ask
+    with its ✅ and, as a held DM cannot be read again, asks no new one and tells the requester to write anew
+    (RT-6.63 step 7)."""
     _live()
     tap = _Tap()
     marker = f"lab17-{os.urandom(6).hex()}"
@@ -892,14 +936,18 @@ async def test_lab17_a_dm_to_another_person_s_agent_is_judged_by_that_person_s_s
             _held(dm, marker, x)
             if level == "approved":
                 await _until_asked(tap, y)
-                _the_ask(tap, y, dm, marker)
+                ask = _the_ask(tap, y, dm, marker)
                 await _told_asked(x, y)
+                await _never_reaches(y, tap, x, dm, marker)
+                await _rejudged(tap, x, y, ask)
+                assert _the_ask(tap, y, dm, marker) == ask  # no new ask: the held DM is not read again
             else:  # "Nobody" asks nobody
                 await asyncio.sleep(3)
                 assert not _asks_of(tap, y), _asks_of(tap, y)
                 await x.drain(quiet_sec=2)
                 assert not [a.item for a in x.arrivals if a.post.get("author") == y.name], "the requester was told"
-            await _never_reaches(y, tap, x, dm, marker)
+                await _never_reaches(y, tap, x, dm, marker)
+                assert not _asks_of(tap, y), _asks_of(tap, y)  # nor after the resume
         pids = [*x.pids, *y.pids, lab.server.pid]  # type: ignore[union-attr]
     assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
 

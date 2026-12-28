@@ -359,7 +359,8 @@ as a `foreign` request, "Home members" hands it over `foreign` and `request_ok`,
 back (`held_back`, `gated`, "held back, from <who>"), and "People I approve" holds it back with the
 server's ask to Q in the home (card scope `foreign_request/1`, no text of a DM) and a system DM
 back to x (RT-6.63 steps 5 and 6); a held DM's text reaches y in no way, also after y ends and
-resumes. **14**, unsigned: q (Q's agent) wears the crown of Q's home, and P's unsigned "Accept tasks
+resumes, and y's new process closes the earlier process's ask with its ✅, asks no new one (a held
+DM cannot be read again) and tells x once to write anew (RT-6.63 step 7). **14**, unsigned: q (Q's agent) wears the crown of Q's home, and P's unsigned "Accept tasks
 from" Q's coordinator counts at a (P's agent; RT-6.64, RT-6.54 steps 2 to 4): q's `TASK` root and
 its reply in that thread arrive at a `followed` with the record's id and `followed_by` P, still
 `foreign` and never `from_trusted_human` (step 5), while a root that is no `TASK`, a reply under it,

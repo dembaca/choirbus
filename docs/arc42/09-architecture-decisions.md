@@ -1617,7 +1617,8 @@ hosts), or everything at once per tenant; rejected for a flag per channel in the
    resume, read back and `stale`, not trusted (RT-6.67 step 10), and a DM after it as live. Lab Test 17: an agent's DM to another person's agent is judged
    by that person's unsigned setting (RT-6.64): a `foreign` request without one, `request_ok` at "Home members",
    held back with its text withheld at "Nobody" and at "People I approve", there with the server's ask to that
-   person, also after the agent resumes (RT-6.63). Lab Test 14, unsigned: a person's unsigned follow of another
+   person, also after the agent resumes, whose new process closes the earlier ask and, as a held DM cannot be
+   read again, tells the requester to write anew (RT-6.63 step 7). Lab Test 14, unsigned: a person's unsigned follow of another
    person's crown (RT-6.64) makes the crown holder's `TASK` root and its replies in that thread `followed` at the
    person's agent, still `foreign` (RT-6.54 steps 4 and 5), and nothing else, not a `TASK` of that person's
    agent without the crown, nor after the record ran out or with none. Lab Test 8c (run with
