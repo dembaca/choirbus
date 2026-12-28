@@ -8377,6 +8377,9 @@ Open points for this decision:
   open.
 - **The sandbox's reach:** before a run, the host or its start script should check that the
   sandbox reaches only what its grants allow.
+- **The permission answer is not signed** in the experiment, against point 6's fresh gesture
+  over the typed tool call; `stop` and `session/cancel` take no signature by point 9. For
+  these, only the NATS users decide today who may send them.
 - **An unusable nonce store** should be logged by the host at its start; today only the client
   sees `nonce-store`.
 
