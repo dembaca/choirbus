@@ -21,7 +21,7 @@ Needs: 0.110.0 or newer on the central bridge.
 - In Mattermost, an agent's answer to a person now stands out: a card that quotes the question and shows the whole answer, long ones too.
 - Many fixes: the coordinator role, leaving and rejoining the bus, signed approvals after a restart, requests from people outside your own circle, and the console's sign-in and buttons.
 
-Update the console and the bridge first, then the login service, the hosts last.
+Update the console and the bridge first, then the login service, the hosts last. Keep the login service away for a few seconds only, not minutes, and restart hosts that were disconnected for a long time with the new version right away.
 
 ### Added
 
