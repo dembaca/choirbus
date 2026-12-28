@@ -93,7 +93,9 @@ to log in. A passing failure (Keycloak or NATS unreachable) is retried
 while the old connection runs, up to the credential's 15 minutes. NATS answers
 a refused connect (no operator, no anchor, too many logins of the person)
 and a login service that is down or slow alike, so the server retries
-with fresh tokens until the current credential's `exp`; only then does
+with fresh tokens until the current credential's `exp` (a first login, an
+operator's or a member's, for 15 minutes, and only while a page of the session
+is open: RT-6.43 step 4); only then does
 the session's reading end, key and tokens wiped, while the session stays
 and `/v1/me` says why in `bus.state` (`reading`, `waiting: …`, `refused: …`, `ended: …`, with
 `bus.name` and `bus.anchor` once the record came). `/v1/me` also gives
