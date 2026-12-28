@@ -10455,9 +10455,9 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      signs nothing, until the person explicitly chooses "Start over". They then pick anew, the page says
      before the gesture that the other browser's approvals are dropped, and the new record's `iat` is above
      the highest one an agent states (as for signed approvals).
-   - **Reading the own records back** (#1595, from 0.134.0; the login service's consumer and the browser's
-     check are built, the console server's route and the Manage page follow, and until then the line above
-     holds). Each console login that reads gets its own person's records from the trust carrier
+   - **Reading the own records back** (#1595, from 0.134.0; the login service's consumer, the browser's
+     check and the console server's route (RT-6.52 step 10d) are built, the Manage page follows, and until
+     then the line above holds). Each console login that reads gets its own person's records from the trust carrier
      ([RT-6.52 step 10a](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)), and
      the browser judges them itself, by the hosts' rules and against the person's own key list, so the
      console's server can hold a record back but make none up (`trust/ownSettings.ts`,

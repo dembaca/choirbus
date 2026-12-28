@@ -130,7 +130,7 @@ async def test_a_person_outside_the_group_logs_in_with_a_members_reader(console:
     conn = dialer.conns[0]
     assert reader.deliver_stats not in conn.subs
     assert set(conn.subs) == {reader.deliver_presence, reader.deliver_goals, reader.deliver_askcards,
-                              reader.deliver_prompts, reader.deliver_notices}
+                              reader.deliver_prompts, reader.deliver_trust, reader.deliver_notices}
     await conn.subs[reader.deliver_presence](record(reader, 1))
     status, _h, body = await get(console, "/v1/me", cookie=cookie)
     me = json.loads(body)
