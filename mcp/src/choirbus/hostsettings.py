@@ -24,9 +24,9 @@ The cache (``served_answer``) and the confirmed set (``served_confirmed``) lie
 in the login's file store (``keystore.store_directory``), under corral in the
 sandbox's home, one pair per console (``entries``; ADR-038 point 5, RT-6.57): a host
 that serves several installations keeps each console's offline fallback, and the
-changes since the last confirmed set are said against its own console only; the single
-pair of the releases before 0.130.0 is still written beside it, for an older server on the
-same host, and copied to a console's own pair at its first start. The
+changes since the last confirmed set are said against its own console only. The single
+pair of the releases before 0.130.0 is no longer written (from 0.135.0); one that is there
+is still copied to its console's own pair at that console's first start. The
 cache is read only when the console does not answer, only for the same address, and
 checked against the given fingerprint like a fresh answer. Under corral it keeps only
 what ``_cacheable`` names.
@@ -256,8 +256,8 @@ def entries(console: str) -> tuple[str, str]:
 def _migrate(store: keystore.HostFile, console: str) -> None:
     """An entry of the single place before 0.130.0 is copied to its console's own entry at
     the first start whose console it names, where that one has none yet (RT-6.57); one that
-    names no console belongs to none. The single entry stays: an older server on the same
-    host still reads it. A failure is logged: the start goes on without the copy."""
+    names no console belongs to none. The single entry stays as it is, no longer written
+    (from 0.135.0). A failure is logged: the start goes on without the copy."""
     for old, new in zip((ANSWER_ENTRY, CONFIRMED_ENTRY), entries(console), strict=True):
         try:
             raw = store.load(old)
@@ -535,15 +535,13 @@ def _save(store: keystore.HostFile, state: State, got: _Got, others: dict[str, s
             body = got.body if set(values) <= set(names) else _reduced(got.answer, names)
             cached = json.dumps({"console": state.console, "at": int(time.time()),
                                  "answer": base64.b64encode(body).decode("ascii")})
-            for name in (answer_entry, ANSWER_ENTRY):  # the single one for a server before 0.130.0
-                store.save(name, cached)
+            store.save(answer_entry, cached)
         confirmed = json.dumps({
             "console": state.console, "fingerprint": state.computed,
             "settings": {n: values.get(n, "") for n in served.FINGERPRINTED
                          if values.get(n) or n not in served.OPTIONAL_LINE},  # as before without an external NATS address
             "others": others})
-        for name in (confirmed_entry, CONFIRMED_ENTRY):
-            store.save(name, confirmed)
+        store.save(confirmed_entry, confirmed)
     except (OSError, keystore.KeyStoreError) as exc:
         log.warning("the served settings were not kept for the next start: %s", exc)
 

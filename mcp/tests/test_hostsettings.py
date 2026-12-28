@@ -698,28 +698,48 @@ def test_a_moved_value_is_said_against_its_own_console_only(store):
     assert state.moved is None and "differs from the last confirmed set" not in state.reason
 
 
+def as_before_0_130(store) -> None:
+    """Moves the first console's pair to the single place a server before 0.130.0 wrote."""
+    for own_name, single in ((ANSWER, hostsettings.ANSWER_ENTRY), (CONFIRMED, hostsettings.CONFIRMED_ENTRY)):
+        store.save(single, store.load(own_name))
+        store.delete(own_name)
+
+
+def test_only_the_consoles_own_pair_is_written(store):
+    """RT-6.57: from 0.135.0 the single entries of before 0.130.0 are no longer written."""
+    assert run(given(), store, answering()).reason == ""
+    assert store.load(ANSWER) is not None and store.load(CONFIRMED) is not None
+    assert store.load(hostsettings.ANSWER_ENTRY) is None and store.load(hostsettings.CONFIRMED_ENTRY) is None
+
+
 def test_the_single_entries_before_0_130_are_copied_to_their_console_at_its_start(store):
     """RT-6.57: an entry of the old single place is copied to its console's own entry at the
-    first start of that console; the single one stays and is still written, for an older
-    server on the same host; one that names no console belongs to none."""
+    first start of that console; the single one stays; one that names no console belongs to
+    none."""
     assert run(given(), store, answering()).reason == ""
+    as_before_0_130(store)
     single = store.load(hostsettings.ANSWER_ENTRY)
-    assert single is not None and json.loads(single)["console"] == FETCHED  # still written
-    for name in (ANSWER, CONFIRMED):
-        store.delete(name)
     state = run(given(), store, silent())  # copied, then read as its cache
     assert state.reason == "" and state.source == "cache" and state.moved == ()
-    assert store.load(hostsettings.ANSWER_ENTRY) is not None and store.load(ANSWER) is not None
+    assert store.load(hostsettings.ANSWER_ENTRY) == single and store.load(ANSWER) == single
     assert store.load(CONFIRMED) is not None
 
 
 def test_a_single_entry_of_another_or_no_console_is_not_copied(store):
-    assert run(other(), store, answering(body(OTHER_ALL))).reason == ""
+    assert run(given(), store, answering()).reason == ""
+    as_before_0_130(store)
     record = json.loads(store.load(hostsettings.CONFIRMED_ENTRY) or "")
     record.pop("console")
-    store.save(hostsettings.CONFIRMED_ENTRY, json.dumps(record))
-    state = run(given("1" * 64), store, answering())
-    assert state.moved is None and store.load(CONFIRMED) is None and store.load(ANSWER) is None
+    store.save(hostsettings.CONFIRMED_ENTRY, json.dumps(record))  # names none; the answer the first's
+    state = run(other(), store, silent())
+    assert state.source == "none" and store.load(entries_of_other()[0]) is None
+    assert store.load(entries_of_other()[1]) is None
+    state = run(given("1" * 64), store, silent())  # its own answer is copied, the set is not
+    assert state.moved is None and store.load(CONFIRMED) is None and store.load(ANSWER) is not None
+
+
+def entries_of_other() -> tuple[str, str]:
+    return hostsettings.entries(f"{OTHER}/settings/v1")
 
 
 # --- a console or DNS that does not answer (RT-6.48 steps 8 and 10, RT-6.51) ----------
