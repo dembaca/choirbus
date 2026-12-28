@@ -226,6 +226,7 @@ _ASK_TO = "ask_to"  # the username the ask or its reminder mentions first: the o
 _MENTION_HEAD = re.compile(r"@([A-Za-z0-9._-]+)")
 MAX_SEEN_BOTS = 1000  # bot -> agent links once read from fresh records, for task rows only (bot_agents); the oldest forgotten
 BRIDGE_TTL_SEC = 300.0  # how long "CB_MM_BRIDGE_BOT is no bot account" holds before it is read again
+GAP_NOTE_SEC = 86400.0  # how long bus_info names posts that may be missing after a restart (RT-6.35 step 3a)
 COPY_READ_CAP = 1000  # Mattermost's most posts in one read after a time: a read this long may be cut
 COPY_SETTLE_SEC = 5.0  # a copy younger than this is not passed by the count (a replica may lag)
 ASK_AT_SLACK_SEC = 2.0  # an open ask's time against its post's in the memory (plan B piece 6)
@@ -1248,6 +1249,7 @@ class NatsPort:
         self._replaying: dict[str, asyncio.Task[None]] = {}
         self._replay_seen: OrderedDict[tuple[str, ...], None] = OrderedDict()
         self._born_ms = int(time.time() * 1000)
+        self._firsts: set[str] = set()  # the homes whose first post this process noted (watermark.first, #1807)
         # RT-6.63 step 7: after a restart the home's consumer starts at the oldest held post (foreignrewind.rewind);
         # what it replays up to the read mark's sequence (0: what came before this process) is kept in the memory
         # for the gate's release and handed to nobody: channel -> that sequence.
@@ -1481,6 +1483,7 @@ class NatsPort:
                 self._back_reads, self._back_floor = None, None  # a new start: its own thread reads
                 self._earlier(key)  # before this process posts or reads anything: what an earlier one left
                 bus.on_person_gap = self._person_gap
+                bus.on_gap, bus.on_gap_over = self._gap_kept, self._gap_ended  # RT-6.35 step 3a: on disk
                 bus.on_person_dm = self._on_person_dm  # plan B piece 10 (RT-6.13 step 7)
                 bus.person_dm = True  # RT-6.67 step 9: stated in every presence
                 bus.on_relay_dm = self._on_relay_dm  # RT-6.47: a DM the bridge relayed
@@ -1767,11 +1770,12 @@ class NatsPort:
         me = identity.key_now(self)
         for ch in moved:
             self._came_at[ch] = at
+            self._firsts.discard(ch)  # #1807: the lane starts anew, so does its first post
             self._people_ids.pop(ch, None)
             self._people_miss.pop(ch, None)
             for cid in {was.get(ch), now.get(ch)} - {None}:
                 watermark.restart(me, str(cid), at)
-                watermark.restart(me, f"{cid}{watermark.NATS_LANE}", at)
+                watermark.restart(me, f"{cid}{watermark.NATS_LANE}", at, ch)
         self._tell_channels("channel_access")
 
     async def _home_worked_off(self) -> str:
@@ -2866,26 +2870,78 @@ class NatsPort:
         name = bus.name if bus is not None else ""
         if not name or seq in self._posts.get(home, {}):
             return False
+        ask = self._open_ask(home, seq)
+        return ask is True and await self._agent_bot(user_id, home, {name})
+
+    def _open_ask(self, home: str, seq: int) -> bool | None:
+        """Whether the home's post `seq` is an open ask of this session (`_asks`, RT-6.11 step 7); None when
+        the asks cannot be read."""
         try:
-            ask = next((a for a in self._asks() if a.mm == post_id(home, seq)), None)
-        except Exception as exc:  # noqa: BLE001 — unknown: not taken as the ask's
+            return any(a.mm == post_id(home, seq) for a in self._asks())
+        except Exception as exc:  # noqa: BLE001 — unknown: the caller decides
             log.info("nats: the open asks were not read (%s)", type(exc).__name__)
+            return None
+
+    def _handed(self, home: str) -> tuple[int, int] | None:
+        """The sequences of the home's NATS posts this session had by its marks on disk (watermark.handed,
+        #1807): what a new process knows of before its own start."""
+        from . import watermark  # late, as everywhere here
+
+        cid, me = (self._ids or {}).get(home), identity.key_now(self)
+        return watermark.handed(me, cid, home) if cid and me else None
+
+    def _missing(self, home: str) -> tuple[tuple[int, int], ...]:
+        """The sequences of the home's NATS posts that may not have come (watermark.missing): none of them counts as had."""
+        return watermark.missing(identity.key_now(self), home)
+
+    async def _had_before(self, post: Post, home: str, handed: tuple[int, int],
+                          missing: tuple[tuple[int, int], ...]) -> bool:
+        """RT-6.36 step 4, #1807: a copy of a post the session had by its marks on disk (`handed`), by an
+        author only the bridge posts under: an agent's bot of the bridge's records (fresh, or kept 24 h for one
+        that left, `_agent_bot`), whichever agent it is (the sender of a post before this process is not known).
+        The prop alone hides nothing: a person's post, or any account no bot record names, is no such copy.
+        An open ask's copy stays (RT-6.11 step 7), and so does one of a post that may be `missing`."""
+        got = parse_post_id(str(post.props.get(f"{self._s.props_prefix}{_NATS_ID}", "")))
+        if got is None or got[0] != home or not handed[0] <= got[1] <= handed[1] or watermark.within(missing, got[1]):
             return False
-        return ask is not None and await self._agent_bot(user_id, home, {name})
+        if self._open_ask(home, got[1]) is not False:
+            return False
+        agent = self._recorded_agent(post.user_id)
+        return bool(agent) and await self._agent_bot(post.user_id, home, {agent})
+
+    def _recorded_agent(self, user_id: str) -> str:
+        """The agent the bridge's bot record of `user_id` names: a fresh one (_known2), else the kept one
+        (`recorded_agent`); "" for an id no bot record names (a person's included)."""
+        if not user_id:
+            return ""
+        bots, known = self._known2({user_id})
+        if known:
+            return bots[user_id][0] if user_id in bots else ""
+        bus = self._live()
+        rec = bus.recorded_agent(user_id) if bus is not None else None
+        return rec.agent if rec is not None else ""
 
     async def mirrored(self, post: Post) -> bool:
         """The bridge's copy of a NATS post of this session's NATS home (_copy_of): the
         events drop it, whether or not its NATS post came yet."""
         return await self._copy_of(post) is not None
 
-    async def _had(self, post: Post) -> bool:
+    async def _had(self, post: Post, handed: tuple[int, int] | None = None,
+                   missing: tuple[tuple[int, int], ...] = ()) -> bool:
         """A copy the reads drop: of a NATS post this session has (in its memory, or at or
-        below the highest sequence it received). A copy of one it never had stays visible."""
+        below the highest sequence it received and not `missing`), or, with `handed` (the reads of what came after a
+        mark), one it had by its marks on disk (`_had_before`, #1807). A copy of one it never had
+        stays visible."""
         seq = await self._copy_of(post)
-        if seq is None:
+        if seq is not None:
+            name = await self.nats_name(post.channel_id)
+            if name is not None and (seq in self._posts.get(name, {}) or (
+                    seq <= self._highest.get(name, -1) and not watermark.within(missing, seq))):
+                return True
+        if handed is None:
             return False
-        name = await self.nats_name(post.channel_id)
-        return name is not None and (seq in self._posts.get(name, {}) or seq <= self._highest.get(name, -1))
+        home = await self.nats_name(post.channel_id)
+        return home is not None and await self._had_before(post, home, handed, missing)
 
     async def mirrored_reaction(self, reaction: Reaction, channel_id: str) -> bool:
         """A reaction in this session's NATS home of the bridge bot, or of the bot
@@ -2920,11 +2976,14 @@ class NatsPort:
         the bridge's signal named a bot prefix (one read for a batch)."""
         return bool(self._bot_prefix(home)) or (bool(self._bridge_bot) and bool(await self._bridge()))
 
-    async def _unmirrored(self, home: str, posts: list[Post]) -> list[Post]:
-        """Mattermost's posts of the NATS home without the bridge's copies."""
+    async def _unmirrored(self, home: str, posts: list[Post], *, after_mark: bool = False) -> list[Post]:
+        """Mattermost's posts of the NATS home without the bridge's copies; `after_mark` (a read of what came
+        after a mark: the unread count, the backfill, the hooks' since read) also without those of the posts
+        the session had by its marks on disk (#1807)."""
         if not await self._copiers(home):
             return posts
-        return [p for p in posts if not await self._had(p)]
+        handed, missing = self._handed(home) if after_mark else None, self._missing(home)
+        return [p for p in posts if not await self._had(p, handed, missing)]
 
     async def copies_through(self, channel_id: str, since_ms: int) -> int:
         """How far the read watermark of this NATS home's Mattermost lane may pass the
@@ -2945,7 +3004,8 @@ class NatsPort:
         if len(raw) >= COPY_READ_CAP:
             return 0
         after = [p for p in raw if p.create_at > since_ms]
-        marked = [(p.create_at, await self._had(p)) for p in after]
+        handed, missing = self._handed(home), self._missing(home)
+        marked = [(p.create_at, await self._had(p, handed, missing)) for p in after]
         first_other = min((t for t, copy in marked if not copy), default=None)
         settled = int((time.time() - COPY_SETTLE_SEC) * 1000)
         return max((t for t, copy in marked
@@ -3769,6 +3829,7 @@ class NatsPort:
             self._start_dm_mark(seq, post.create_at)
         if self._replayed_for_gate(ch, seq, post.create_at):
             return
+        self._note_first(ch, seq, post.create_at)
         tell = self._tell_dm if ch == DM_SINCE else self._tell
         tell(PostEvent(post=self.with_links(post),
                        channel_type="D" if ch == DM_SINCE else None,  # a DM: no channel
@@ -3776,6 +3837,18 @@ class NatsPort:
                        # a DM written before this session started, read back by the `@dm`
                        # read mark after a restart (#460): an old TASK is to check, not do
                        replayed=ch == DM_SINCE and post.create_at < self._born_ms))
+
+    def _note_first(self, ch: str, seq: int, at_ms: int) -> None:
+        """The first post of a home's NATS lane that came to the session, kept on disk once (watermark.first, #1807):
+        from it up to the lane's mark the session had every post, which a restart's reads go by (`_had`)."""
+        if ch == DM_SINCE or ch in self._firsts:
+            return
+        from . import watermark  # late, as everywhere here
+
+        cid, me = (self._ids or {}).get(ch), identity.key_now(self)
+        if cid and me:
+            self._firsts.add(ch)
+            watermark.first(me, cid, post_id(ch, seq), at_ms)
 
     def _begin_people(self, ch: str, seq: int, at_ms: int) -> None:
         """A channel's post this process hands over gives the people's position where the marks file holds none
@@ -4426,9 +4499,21 @@ class NatsPort:
         return read() if read is not None else ()
 
     def gaps_left(self) -> dict[str, float]:
-        """The lanes of which events may be missing (`NatsBus.gaps_left`), for bus_info."""
+        """The lanes of which events may be missing -> since when (`NatsBus.gaps_left`), for bus_info; those on disk, an
+        earlier process's too, for GAP_NOTE_SEC."""
         read = getattr(self._bus, "gaps_left", None)  # a stand-in of a test has none
-        return read() if read is not None else {}
+        out: dict[str, float] = read() if read is not None else {}
+        for g in watermark.gaps(watermark.read(identity.key_now(self))):
+            if g.at > (time.time() - GAP_NOTE_SEC) * 1000:
+                out[g.lane] = min(g.at / 1000, out.get(g.lane, g.at / 1000))
+        return out
+
+    def _gap_kept(self, lane: str, ranges: list[tuple[int, int]]) -> None:
+        """Posts of `lane` in `ranges` may be missing: on disk before a later one is handed on (RT-6.35 step 3a)."""
+        watermark.gap(identity.key_now(self), lane, ranges, int(time.time() * 1000))
+
+    def _gap_ended(self, lane: str, after: int, upto: int) -> bool:
+        return watermark.gap_over(identity.key_now(self), lane, after, upto)
 
     def _bears_on_ask(self, ch: str, i: backlog.Item) -> bool:
         """RT-6.65 step 4: whether the entry `i` of `ch` is on an ask of this session that is open and under 24 h now
@@ -4671,7 +4756,7 @@ class NatsPort:
         The session's start (`@born`, #1670) is no read mark, a new agent's own server may have written it: it is
         the floor then (`_floor_ms`)."""
         if self._was_here is None:
-            read = set(watermark.read(key)) - {watermark.BORN}
+            read = {k for k in watermark.read(key) if k != watermark.BORN and not k.startswith((watermark.FIRST, watermark.GAP))}
             self._was_here = not key or bool(read or ownpost.read(key))
         return self._was_here
 
@@ -6120,12 +6205,14 @@ class NatsPort:
 
     def _replayed_for_gate(self, ch: str, seq: int, created_ms: int) -> bool:
         """A post the rewound consumer replays (RT-6.63 step 7): kept in the memory, handed to nobody, since the
-        agent had it before (up to the read mark's sequence, or before this process without one)."""
+        agent had it before (up to the read mark's sequence, or before this process without one), but one that was
+        missing then (RT-6.35 step 3a)."""
         upto = self._rewound.get(ch)
         if upto is None:
             return False
         if seq <= upto or _before_process(upto, created_ms, self._born_ms):
-            return True
+            missing = watermark.missing(identity.key_now(self), ch)
+            return missing == watermark.ALL or not watermark.within(missing, seq)
         self._rewound.pop(ch, None)  # past the replay: from here on as always
         return False
 
@@ -6166,7 +6253,8 @@ class NatsPort:
             mm = await self._history_recent(name, per_page)  # newest N: narrow, then widen
         else:
             mm = await self._history_posts(name, since_ms=since_ms, per_page=per_page)
-        mm = await self._unmirrored(name, mm)  # the bridge's copies: NATS has them (RT-6.36 step 4)
+        # the bridge's copies: NATS has them (RT-6.36 step 4); after a mark also those had before (#1807)
+        mm = await self._unmirrored(name, mm, after_mark=since_ms is not None)
         posts = self._merged(name, mm, lambda p: since_ms is None or p.create_at >= since_ms)
         posts.reverse()  # newest first
         return posts[:per_page] if per_page is not None else posts

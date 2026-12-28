@@ -6,9 +6,7 @@ for the prefix, at most one term (RT-6.63 step 4). What is not proven stays hidd
 
 from __future__ import annotations
 
-import asyncio
 import time
-from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 
@@ -16,8 +14,9 @@ import pytest
 import test_copy_after_restart as copies
 from test_copy_after_restart import (ALIAS, BOB, BRIDGE_BOT, HELD_COPY, MY_BOT, OWNER_ACCOUNT, PREFIX, SECRET,
                                      SIBLING, SIBLINGS_BOT, STRANGER, STRANGERS_BOT, TASK, Host, copy, mm)
-from test_foreign_unattested import _settled
+from test_foreign_unattested import _settled, _there
 from test_mandate import chat  # noqa: F401 — the fixture `chat`
+from test_natsbus import until
 
 from choirbus import foreignarrival, foreignentry, foreignhold, foreignnames, foreignopenask, foreignrecord, foreignsweep, foreignview, server, tasks
 from choirbus.model import Refused
@@ -151,19 +150,13 @@ async def test_an_own_copy_s_file_is_free_before_it_is_read_and_held_once_edited
 
 # --- #1610: named by the bridge's bot name, no bot record -----------------------------------------------------------
 
-async def _until(done: Callable[[], Any]) -> None:
-    """What still runs may end (`_settled`), then up to 10 s more on a slow machine for what is to come."""
-    await _settled()
-    async with asyncio.timeout(10):
-        while not done():
-            await asyncio.sleep(0.02)
-
-
 async def handed(h: Host, post: str, *, held: bool = True) -> dict[str, Any]:
     """What the inbox hands on of `post`, waited for; `held` False: only once it is no longer held back."""
     def there() -> bool:
         return any(e.post.id == post and (held or not e.held_back) for e in h.events())
-    await _until(there)
+    await _settled()
+    await until(there, 10, f"{post} handed on" + ("" if held else ", no longer held back"),
+                lambda: [(e.post.id, e.held_back) for e in h.events()])
     [item] = [i for i in await h.items() if i["post"]["id"] == post and (held or not i.get("held_back"))]
     return item
 
@@ -218,7 +211,8 @@ async def no_prefix(restarted: Any, record: tuple[str, ...] | None = (), *, past
 async def waits(h: Host, text: str) -> str:
     """A stranger's post that waits: not handed on, not readable, nobody asked."""
     post = await h.remembers(STRANGER, 9, f"{text} {SECRET}")
-    await _settled()
+    await _there(lambda: (kept := foreignhold.held_for(h.p.me).get(post)) and kept.later, f"{post} kept to be judged later",
+                 lambda: foreignhold.held_for(h.p.me))
     assert [i for i in await h.items() if i["post"]["id"] == post] == [] and SECRET not in await h.recent(post)
     assert foreignhold.held_for(h.p.me)[post].later
     return post
@@ -268,7 +262,7 @@ async def test_a_waiting_tail_is_a_mention_once_its_prefix_is_read(
         assert item["kind"] == "mention" and item["request_ok"] and await server._push_addressed(item)
         assert SECRET in text
     else:
-        await _until(lambda: asked)
+        await _there(lambda: asked, "the ask to the owner")
         assert item["held_back"] and SECRET not in text + item["post"]["message"] and len(asked) == 1
         assert foreignhold.held_for(h.p.me)[item["post"]["id"]].kind == "mention"
     assert foreignnames._NO_PREFIX == {}
@@ -288,7 +282,7 @@ async def test_past_the_term_the_tail_is_held_and_wakes_nobody(
     post = await waits(h, f"@zz-{ALIAS}")
     monkeypatch.setattr(foreignrecord, "WAIT_SEC", 0)
     item = await handed(h, post)
-    await _until(lambda: asked)
+    await _there(lambda: asked, "the ask to the owner")
     assert item["held_back"] and item["kind"] != "mention" and not await server._push_addressed(item)
     assert SECRET not in await h.recent(post) + item["post"]["message"] and len(asked) == 1
 
@@ -342,14 +336,16 @@ async def test_a_tail_held_past_the_term_is_judged_by_a_prefix_read_later(
     h = await no_prefix(restarted, past_the_term=True, monkeypatch=monkeypatch)
     item, _ = await says(h, f"@{PREFIX if named == 'its prefix' else 'zz-'}{ALIAS}")
     post = item["post"]["id"]
-    await _until(lambda: asked)
+    await _there(lambda: asked, "the ask to the owner")
     assert item["held_back"] and item["kind"] != "mention" and len(asked) == 1
     h.p.bus._bridge_prefix["home"] = PREFIX
     if named == "another prefix":
         freed = await handed(h, post, held=False)
         assert SECRET in await h.recent(post) and freed["kind"] != "mention" and not freed.get("request_ok")
         return
-    await _settled()
+    gate = h.p.inbox._foreign  # judged again by the prefix, and that is over: only then does "still held" say something
+    await _there(lambda: h.p.me not in foreignnames._HELD_BY_TAIL and not gate._tasks, f"{post} judged again by the prefix",
+                 lambda: (foreignnames._HELD_BY_TAIL, gate._tasks))
     assert [i for i in await h.items() if i["post"]["id"] == post and not i.get("held_back")] == []
     assert SECRET not in await h.recent(post) and len(asked) == 1
     held = foreignhold.held_for(h.p.me)[post]

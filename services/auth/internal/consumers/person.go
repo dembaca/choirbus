@@ -505,6 +505,10 @@ type personRecords struct {
 	filter  func(ch string) string                                           // the channel's filter
 }
 
+// ensurePersonRecords makes or keeps one of them. After a home was closed the login's next
+// renewal names it no more and finds the consumer the same, since SweepChannel took the home
+// out of its filters and its metadata (RT-6.50 step 8); it is made anew only when the sweep
+// had to delete it.
 func (m *Manager) ensurePersonRecords(ctx context.Context, r personRecords, person string, id Identity, login string,
 	channels []string) (bool, error) {
 	if !personRE.MatchString(person) || !personLoginRE.MatchString(login) {
