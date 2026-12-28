@@ -660,7 +660,7 @@ Every block carries two texts: the instruction for the agent (`reason`) and a on
 
 **Purpose:** An agent waiting on a tool permission prompt is not stuck until someone looks at its terminal: its responsible human answers from Mattermost, the one place they coordinate from.
 
-**Trigger:** In a session started as a channel (RT-6.12), Claude Code opens a permission dialog for a tool call (Bash, Write, Edit, an MCP tool) and sends `notifications/claude/channel/permission_request` with a request id (five letters `a`-`z` without `l`), `tool_name`, `description` and `input_preview`. Research preview, Claude Code ≥ 2.1.234.
+**Trigger:** In a session started as a channel (RT-6.12), Claude Code opens a permission dialog for a tool call (Bash, Write, Edit, an MCP tool) and sends `notifications/claude/channel/permission_request` with a request id (five letters `a`-`z` without `l`), `tool_name`, `description` and `input_preview`. Research preview, Claude Code ≥ 2.1.234. OpenCode: [ADR-022's amendment of 2026-12-28](09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds), not built.
 
 **Participants:** MCP server, Central bridge; Agent runtime, NATS server (JetStream), Mattermost REST API, Developer / operator
 

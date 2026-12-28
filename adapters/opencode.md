@@ -352,6 +352,13 @@ attached from such a session until [#474](https://github.com/dembaca/choirbus/is
 `attach` takes text. Every other top-level session of the location is told
 `No bus in this session` once: run it in its own checkout or worktree.
 
+## Permission prompts
+
+The agent's own commands can answer OpenCode's permission prompts through OpenCode's API: `opencode serve --service`
+keeps its url and password in `$XDG_STATE_HOME/opencode/service.json`, readable by any command of the same user. A
+sandbox rule that hides that file from the agent's commands helps (under corral, a deny rule on the path); Choirbus
+cannot close this ([ADR-022, amendment of 2026-12-28](../docs/arc42/09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds)).
+
 ## Reachability
 
 The sign-off request at a turn end is the server's (`/v1/turn-end`): at most one per

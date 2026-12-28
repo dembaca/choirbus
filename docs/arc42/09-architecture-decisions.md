@@ -4293,6 +4293,63 @@ the card of an ask of an agent that classes (0.125.0 or later), and refuses an u
 card never comes is answered in the chat or at the terminal, and no wait ends in an unsigned yes. Carrying the class in
 the ask record would have needed a change of the hosts and of the record's strict readers.
 
+**Amendment 2026-12-28 (proposed; not built; [#1388](https://github.com/dembaca/choirbus/issues/1388)): OpenCode's
+permission prompts on the bus.** Measured with OpenCode 2.4.0 and a fake provider; what is not decidable yet is settled in
+the build.
+
+1. **Source and binding.** The OpenCode plugin takes the request in-process from the `permission.evaluate` hook and
+   `ctx.permission.get(id)` (action, resources, metadata, `source` with `messageID` and the call's `id`), never from a
+   caller of the hook API. A prompt is bound to OpenCode's `per_…` id and a digest of action, resources, metadata and
+   source. `permission.evaluate` sees the input after every plugin's `tool.execute.before` (plugins run in config order
+   and may change `input`), so it is what runs; the tool part's `state.input` in OpenCode's API keeps the original input
+   and is not used.
+2. **A yes only for a call shown whole.** The DM and the console card show what OpenCode's request holds (RT-6.13's rule).
+   They offer yes and no only when the request is the whole call: for the shell, the request's first resource is byte for
+   byte the command a last-registered `execute.before` saw, and the call has no argument the request leaves out; for an
+   edit or a write, `metadata.files` carries a patch for every resource. Otherwise they offer only no and point to the terminal.
+
+   | Call (measured, 2.4.0) | What the request holds | Yes on the bus |
+   |---|---|---|
+   | `echo hi > out1.txt` | the line, redirection included | yes |
+   | `` echo $(whoami) `date` `` | the whole line, then `whoami` and `date` | yes |
+   | a here-document into a file | the whole line with its body | yes |
+   | `X=1 FOO=bar env \| grep FOO` | `X=1 FOO=bar env`, `grep FOO`: the pipe is lost | no |
+   | `ls && echo a; echo b \| wc -l` | four commands; `&&`, `;` and `\|` are lost | no |
+   | `ls > l.txt && rm -f a.txt \|\| echo no` | three commands; `&&` and `\|\|` are lost | no |
+   | a shell call with `workdir` or `background` | the command only; the argument is lost | no |
+   | `edit`, `write` (both action `edit`) | the path, and the full diff in `metadata.files[].patch` | yes |
+3. **First registration wins.** A second registration with other content for the same id leaves the prompt to the terminal.
+4. **The verdict names what the person saw.** It carries the digest of the text shown. The plugin compares it with the
+   text it registered itself in-process, and right before `reply` re-reads the request (`ctx.permission.get`) and
+   compares that too; any mismatch sends no reply. A foreign first registration through the hook API may already be out
+   as a DM with a harmless text; a check against OpenCode's request alone would let a yes to it reach the real one.
+5. **Only `once` and `reject`, never `always`:** the request's `save` patterns (`rm *` for `rm -f a.txt`) are wider than
+   what is shown. With pinned keys a yes needs the signed answer and a no does not, as today. `reject` without a message
+   also rejects the waiting requests of the same session and step (`source.messageID`, measured) and ends the step; the
+   card says "No also denies the other calls of this step waiting for approval."
+6. **Answered in the terminal first:** `permission.replied` closes the DM and the card ("answered in the terminal"); a
+   late bus answer gets 404 `PermissionNotFoundError` and is reported the same way. On shutdown OpenCode rejects all
+   pending requests. Two requests for one shell call (`external_directory`, then `shell`): the card says what the first
+   is for, access outside the project folder.
+7. **The hook API** gets routes for a request, a long-polled verdict and a closed prompt (names settled in the build);
+   the five-letter ids map to `per_…`; only requests of the bound session and its children count. Tool names map
+   `shell` (`bash` before 2.4) to the Bash rules, and `edit`, `write` and `apply_patch` to the file-content rules.
+8. **Versions:** events and the reply API are the same in 2.0.0 to 2.4.1; the plugin's floor `>=2.1.2 <2.5` holds; 2.5
+   and later are checked before the ceiling is raised.
+
+**Consequences.** The hook API is reachable by every command the agent runs (127.0.0.1, a Bearer key in a 0600 file
+under `~/.local/state/choirbus` that the `cli/` scripts read by design; the session header is OpenCode's session id,
+which the shell tool's environment holds as `OPENCODE_SESSION_ID`), so no secret of ours stops a malicious command of
+the same user. What holds is that a yes binds to OpenCode's own request and to the text shown: such a command can block
+the bus path by registering first (the terminal still works) but cannot swap the text. A no from the bus is always safe.
+**Known limit, outside Choirbus:** same-user code can answer OpenCode's prompts through OpenCode's own API;
+`opencode serve --service` writes its url and password to `$XDG_STATE_HOME/opencode/service.json` (measured: 401
+without, 200 with). A shell tool call gets no password in its environment, so a sandbox rule that hides that file from
+the agent's commands closes this route for the service; whether OpenCode needs it readable elsewhere is settled in the build.
+**Test:** a CI test with a fake OpenAI-compatible provider (`@ai-sdk/openai-compatible`, its `baseURL` on a stdlib SSE
+server on 127.0.0.1) that returns one tool call; it needs OpenCode 2.4.x and python3, a throwaway HOME and XDG
+directories and ephemeral ports, takes about 30 s and needs no network or login.
+
 ## ADR-023: A person's own homes, and what an administrator may do to a home
 
 **Status:** Accepted 2026-12-08 (bus ask n1:ai-agent-bus-dev:12288); built 0.114.0 to 0.116.0
