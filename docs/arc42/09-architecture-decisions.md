@@ -4297,16 +4297,19 @@ the ask record would have needed a change of the hosts and of the record's stric
 permission prompts on the bus.** Measured with OpenCode 2.4.0 and a fake provider; what is not decidable yet is settled in
 the build.
 
-1. **Source and binding.** The OpenCode plugin takes the request in-process from the `permission.evaluate` hook and
-   `ctx.permission.get(id)` (action, resources, metadata, `source` with `messageID` and the call's `id`), never from a
-   caller of the hook API. A prompt is bound to OpenCode's `per_…` id and a digest of action, resources, metadata and
-   source. `permission.evaluate` sees the input after every plugin's `tool.execute.before` (plugins run in config order
-   and may change `input`), so it is what runs; the tool part's `state.input` in OpenCode's API keeps the original input
-   and is not used.
+1. **Source and binding.** The OpenCode plugin takes everything in-process, never from a caller of the hook API: the
+   call from its own `tool.execute.before` (the command line, `workdir`, `timeout`; the hook keeps copies of the values,
+   not a reference to the `input` object, which a later change would alter), and the request from the
+   `permission.evaluate` hook and `ctx.permission.get(id)` (action, resources, metadata, `source` with `messageID` and
+   the call's `id`). A prompt is bound to OpenCode's `per_…` id and a digest of action, resources, metadata, source and
+   what the card shows: our whole line, `workdir` (or the session's folder where it is absent) and `timeout`. Two
+   registrations of the same request with a different line differ in that digest. The tool part's `state.input` in
+   OpenCode's API keeps the input from before every plugin's hook and is not used.
 2. **A yes only for a shell call shown whole.** For the shell the DM and the console card show the whole command line our
-   own `tool.execute.before` saw, linked to the request by `source` (`messageID` and the call's id), with `workdir` and
-   `timeout`. The request's resources show less than runs (`cd sub && ls` gives only `ls`; `cd` and `workdir` are
-   absent), so the card always shows our whole line and `workdir`, never the split request. Measured on 2.4.0: of the 100 built-in plugins two register
+   own `tool.execute.before` saw, linked to the request by `source` (`messageID` and the call's id), with `timeout` and
+   the folder the command runs in: `workdir`, or the session's working directory where it is absent. The request's
+   resources show less than runs (`cd sub && ls` gives only `ls`; `cd` and `workdir` are absent), so the card always
+   shows our whole line and that folder, never the split request. Measured on 2.4.0: of the 100 built-in plugins two register
    `tool.execute.before`: the input repair (`bash` to `shell`, fitting the schema), which runs before ours, and the
    subagent tool, which touches only its own tool; for every shell call our hook's input, `execute.after`'s input and
    what ran were the same. The card offers yes and no only when all of these hold, else only no and a pointer to the
@@ -4316,8 +4319,9 @@ the build.
      no file content goes into a DM ([RT-6.13](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)
      steps 2 and 10). OpenCode's request carries the full diff (`metadata.files[].patch`, measured); showing diffs on
      the bus would need a separate decision by the owner.
-   - **No other plugin.** `ctx.plugin.list()` names no plugin but ours and OpenCode's built-in ones, read when the
-     request comes and again right before `reply`, since a plugin can be loaded while the request waits. With another
+   - **No other plugin.** `ctx.plugin.list()` names no plugin but ours and OpenCode's built-in ones, read in our
+     `execute.before`, when the request comes and again right before `reply`: a plugin that was there at the call
+     counts even if it is gone by the request, and one can be loaded while the request waits. With another
      plugin the card offers only no and says why in a few words ("another plugin is loaded"). Measured: a hook another
      plugin registered 4 s after its setup ran after ours and changed `command`. The list names the config's plugins
      with source `local` (measured). Read in OpenCode's code, not measured: `PluginSupervisor.activate` builds one list
@@ -4349,7 +4353,8 @@ the build.
    **Consequence:** about 95 % of shell commands contain `&&`, `;`, `||` or a pipe (counted: 58,007 of 61,058 Bash calls
    in 78 Claude Code sessions of this project; Claude agents, not OpenCode); this way they can get a yes. The cleaner
    way later is a change upstream, in which OpenCode puts the full command line into the request itself.
-3. **First registration wins.** A second registration with other content for the same id leaves the prompt to the terminal.
+3. **First registration wins.** A second registration with other content for the same id (another digest under point 1,
+   a different line too) leaves the prompt to the terminal.
 4. **The verdict names what the person saw.** It carries the digest of the text shown. The plugin compares it with the
    text it registered itself in-process, and right before `reply` re-reads the request (`ctx.permission.get`) and
    compares that too; any mismatch sends no reply. A foreign first registration through the hook API may already be out
