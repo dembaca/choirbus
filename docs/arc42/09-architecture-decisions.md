@@ -2616,6 +2616,11 @@ signed, sent or checked changes.
 answer ended its reading unseen; now it counts as a lost one
 ([RT-6.43 step 4](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
 
+**Note 2026-12-28: a POST over its cap gets its 413** (#1783). The console's server closed right after the `413`, so a
+body still arriving could reset the connection and the client lost the answer. It now reads and discards the rest
+first: the declared length, at most 256 KiB and at most 1 s in all. A refused request therefore keeps its place among
+the 64 connections for up to 1 s longer. A body past 256 KiB, or one still arriving after 1 s, is cut off as before.
+
 ## ADR-016: The bus without a chat as its source
 
 **Status:** Accepted 2026-11-23 by the owner (ask `mfbre617hj8f9p3p81855waukr`, 👍) after deciding the nine points
