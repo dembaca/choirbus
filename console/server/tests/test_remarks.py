@@ -195,7 +195,7 @@ BUS_STREAM = {"name": "BUS", "subjects": ["bus.>"], "retention": "limits", "stor
 
 def remark_user(public_key: str, grant: str, anchor: str = "dion") -> str:
     """`live.person_user` with the remark right in home dev (callout.personPermissions)."""
-    return ('{ nkey: "%s", permissions: { publish: { allow: ["bus.remark.dev.%s"] },'
+    return ('{ nkey: "%s", permissions: { publish: { allow: ["bus.note.dev.%s"] },'
             ' subscribe: { allow: ["%s"] } } }' % (public_key, anchor, grant))
 
 
@@ -207,7 +207,7 @@ def remark_right(monkeypatch: Any) -> None:
 @live.pytestmark
 async def test_sent_on_the_real_stream(remark_right: None, rig: Any) -> None:
     """With the stream as the login service makes it (no_ack): the remark reaches
-    `bus.remark.<home>.<anchor>`, is stored and is `sent`; a home without the right is `refused`."""
+    `bus.note.<home>.<anchor>`, is stored and is `sent`; a home without the right is `refused`."""
     admin, r = rig["admin"], rig["good"]
     await live.make_consumers(admin, r)
     await live.publish_record(admin, r)
@@ -227,10 +227,30 @@ async def test_sent_on_the_real_stream(remark_right: None, rig: Any) -> None:
     assert await remark_send.send(r.view, decoded("APPROVE"), "Dion") == "sent"
     stored = await admin.request("$JS.API.STREAM.MSG.GET.BUS", b'{"last_by_subj":"bus.>"}',
                                  timeout=5.0)
-    assert json.loads(stored.data)["message"]["subject"] == "bus.remark.dev.dion"
+    assert json.loads(stored.data)["message"]["subject"] == "bus.note.dev.dion"
     assert await remark_send.send(r.view, decoded(ask="n1:ops:7"), "Dion") == "refused"
     await asyncio.sleep(0.1)
-    assert got == ["bus.remark.dev.dion"]     # nothing on bus.ans, nothing refused arrives
+    assert got == ["bus.note.dev.dion"]     # nothing on bus.ans, nothing refused arrives
+
+
+@live.pytestmark
+async def test_an_older_login_service_refuses_it(monkeypatch: Any, rig: Any) -> None:
+    """A login service before this one gives no right on the word: the remark is `refused`, never `sent`."""
+    admin, r = rig["admin"], rig["good"]
+    await live.make_consumers(admin, r)
+    await live.publish_record(admin, r)
+    r.renew_sec = 600.0
+    r.start()
+    await live.until(lambda: r.anchor == "dion", what="the own record")
+    got: list[str] = []
+
+    async def seen(msg: Any) -> None:
+        got.append(msg.subject)
+
+    await admin.subscribe("bus.>", cb=seen)
+    assert await remark_send.send(r.view, decoded("not before Monday"), "Dion") == "refused"
+    await asyncio.sleep(0.1)
+    assert got == []
 
 
 rig = live.rig

@@ -2044,8 +2044,10 @@ def decode_console_answer(data: bytes) -> ConsoleAnswer:
 
 
 # --- a person's remark from the operator console (RT-6.11 step 14, #770, ADR-031) ------------
-# `<bus>.remark.<home>.<anchor>`, under the person's own credential: a free text in the thread of
+# `<bus>.note.<home>.<anchor>`, under the person's own credential: a free text in the thread of
 # an open ask. Never an answer: no choice and no card. The person is the subject's, never the body's.
+# The word on the wire is not the name used everywhere else, so that remarks only go to hosts that can read them.
+REMARK_TOKEN = "note"
 REMARK_MAX = 8 * 1024  # bytes of a remark's body: the person's payload limit (callout.MaxPersonPayload)
 REMARK_TEXT_MAX = 3000  # bytes of its text in UTF-8
 _REMARK_KEYS = {"v", "kind", "ask", "text", "name"}
@@ -2072,7 +2074,7 @@ def _remark_text(v: object) -> str:
 
 
 def decode_console_remark(data: bytes) -> ConsoleRemark:
-    """Strict (ADR-031 point 2): a `<bus>.remark` body of at most REMARK_MAX bytes with exactly its
+    """Strict (ADR-031 point 2): a `<bus>.note` body of at most REMARK_MAX bytes with exactly its
     fields, each of its type and bound; anything else raises MessageError, whose text holds none of
     the body."""
     if len(data) > REMARK_MAX:
@@ -2590,7 +2592,7 @@ def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
                 since: Mapping[str, int | tuple[int, int]], *, fresh_presence: bool = False,
                 trusted: tuple[str, ...] = (), trusted_cut: bool = False,
                 session: str = "", lobby_name: str = "", project: str = "", lost: bool = False,
-                cuts: str = "") -> str:
+                cuts: str = "", remarks: bool = False) -> str:
     """The CONNECT `auth_token` the login service reads (callout.Hello). It holds the
     access token: never log it. A `since` value is a sequence, or the bus's
     (sequence, server time) pair (#213): the hello carries the sequence only. `lost` says the
@@ -2598,8 +2600,9 @@ def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
     login service then makes the consumers it restarts paused until this connection has
     subscribed. An older login service ignores the field. `cuts`, this login's own id, asks the
     channel record to name the people channels whose `@hu.` start the stream no longer holds
-    (RT-6.65 step 1)."""
-    hello: dict[str, Any] = {"token": token, **_cuts_field(cuts)}
+    (RT-6.65 step 1). `remarks` says this host reads people's remarks (RT-6.11 step 14): only then
+    does the login service put their filter on its people consumers."""
+    hello: dict[str, Any] = {"token": token, **_cuts_field(cuts), **({"remarks": True} if remarks else {})}
     if home:
         hello["home"] = home
     if guests:
@@ -2983,7 +2986,7 @@ class AnswerEvent:
 
 @dataclass(frozen=True)
 class RemarkEvent:
-    """A person's remark from the console, from `<bus>.remark.<where>.<anchor>` (RT-6.11 step 14)."""
+    """A person's remark from the console, from `<bus>.note.<where>.<anchor>` (RT-6.11 step 14)."""
 
     where: str  # the channel name
     anchor: str  # the subject's last token as a person: always an anchor, never UNBOUND
@@ -3088,7 +3091,7 @@ class _Delivery(NamedTuple):
     ack: Ack
     data: bytes
     answer: bool  # a console answer (`<bus>.ans`), not a person's event
-    remark: bool = False  # a console remark (`<bus>.remark`)
+    remark: bool = False  # a console remark (`<bus>.note`)
 
     @property
     def at(self) -> int:
@@ -3587,7 +3590,7 @@ class NatsBus:
             ack, tokens = parse_ack(msg.reply, BUS_STREAM, f"{self.name}_hu_{d.channel}"), msg.subject.split(".")
             if ack is not None:
                 out.append(_backlog_item(_Delivery(d.channel, d.key, owner_of_token(tokens[-1]), ack, msg.data,
-                                                   tokens[1] == "ans", tokens[1] == "remark")))
+                                                   tokens[1] == "ans", tokens[1] == REMARK_TOKEN)))
         return out
 
     def _backlog_unjudged(self, b: Backlog) -> bool:
@@ -3874,7 +3877,7 @@ class NatsBus:
                             fresh_presence=not self._presence_read, trusted=self._s.trusted,
                             trusted_cut=self._s.trusted_cut, session=self._session,
                             lobby_name=self._s.lobby_channel if self._s.lobby else "",
-                            project=project_word(), lost=self._lost & self._stood, cuts=cuts)
+                            project=project_word(), lost=self._lost & self._stood, cuts=cuts, remarks=True)
         del token
         refused: list[str] = []
         self._feeds_denied.clear()
@@ -5976,7 +5979,7 @@ class NatsBus:
                 self._forget_cursor(key)
             else:
                 return  # a repeat
-        d = _Delivery(channel, key, anchor, ack, data, kind == "ans", kind == "remark")
+        d = _Delivery(channel, key, anchor, ack, data, kind == "ans", kind == REMARK_TOKEN)
         if self._backlog_holds(d):
             if self._backlog_kick is not None:  # RT-6.65 step 4: handed on by `_backlog_wait`, never in this
                 self._backlog_kick.set()  # callback, which nats-py cancels at the connection's close
@@ -6022,12 +6025,12 @@ class NatsBus:
     def _person_sender(self, channel: str, subject: str) -> tuple[str, str] | None:
         """The sender of a message on the people consumer of `channel` and its kind of subject:
         `<bus>.hu.<channel>.<anchor>` (`hu`, or UNBOUND, an account bound to nobody),
-        `<bus>.ans.<channel>.<anchor>` (`ans`, RT-6.11 step 8) or `<bus>.remark.<channel>.<anchor>`
-        (`remark`, step 14), the last two under the person's own credential: an anchor, never
+        `<bus>.ans.<channel>.<anchor>` (`ans`, RT-6.11 step 8) or `<bus>.note.<channel>.<anchor>`
+        (REMARK_TOKEN, step 14), the last two under the person's own credential: an anchor, never
         UNBOUND. None, logged, for any other subject."""
         tokens = subject.split(".")
         kind = tokens[1] if len(tokens) == 4 else ""
-        if kind not in ("hu", "ans", "remark") or tokens[0] != self._s.bus or tokens[2] != channel:
+        if kind not in ("hu", "ans", REMARK_TOKEN) or tokens[0] != self._s.bus or tokens[2] != channel:
             log.warning("nats bus: dropped a person's message on %s with an unexpected subject", channel)
             return None
         anchor = tokens[3] if tokens[3] == UNBOUND and kind == "hu" else owner_of_token(tokens[3])

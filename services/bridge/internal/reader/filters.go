@@ -16,11 +16,14 @@ import (
 // home's consumer: an agent's post, a person's event the bridge carried, a
 // person's answer from the console (RT-6.42 steps 6 and 14) and their text in
 // an ask's thread (ADR-031).
+//
+// KindRemark's word is not the name used everywhere else, so that remarks only go
+// to hosts that can read them.
 const (
 	KindChat   = "ch"
 	KindPerson = "hu"
 	KindAnswer = "ans"
-	KindRemark = "remark"
+	KindRemark = "note"
 )
 
 // homeSubject is a subject of one home, <prefix>.<kind>.<home>.<last>: the

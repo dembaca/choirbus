@@ -35,7 +35,7 @@ func TestTheCheckAndTheReaderAgreeOnTheAnswersSubject(t *testing.T) {
 	}
 	want := "nats consumer edit BUS bridge_payments-dev --filter 'bus.ch.payments-dev.*' " +
 		"--filter 'bus.hu.payments-dev.*' --filter 'bus.ans.payments-dev.*' " +
-		"--filter 'bus.remark.payments-dev.*'"
+		"--filter 'bus.note.payments-dev.*'"
 	if got := EditCommand("BUS", "bus", "payments-dev"); got != want {
 		t.Errorf("the command %q, want the setup guide's %q", got, want)
 	}
@@ -171,7 +171,7 @@ func TestAConsumerWithAllThreeFiltersLogsNothing(t *testing.T) {
 // alters the consumer.
 func TestAConsumerWithoutTheAnswersIsAnErrorUntilFixed(t *testing.T) {
 	admin, bridge, js := filterLab(t, true)
-	homeConsumer(t, js, "bus.ch.home.*", "bus.hu.home.*", "bus.remark.home.*")
+	homeConsumer(t, js, "bus.ch.home.*", "bus.hu.home.*", "bus.note.home.*")
 	l, verdicts, tick := &logs{}, make(chan bool, 4), make(chan time.Time)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -225,7 +225,7 @@ func TestAConsumerWithoutTheTextsIsAnError(t *testing.T) {
 	if n := strings.Count(out, "level=ERROR"); n != 1 {
 		t.Fatalf("%d errors: %s", n, out)
 	}
-	for _, want := range []string{"bus.remark.home.*", EditCommand("BUS", "bus", "home")} {
+	for _, want := range []string{"bus.note.home.*", EditCommand("BUS", "bus", "home")} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("the error line lacks %q: %s", want, out)
 		}

@@ -200,7 +200,7 @@ def people_consumer(agent: str, ch: str, start: int = 0) -> dict[str, Any]:
     hello's `@hu.<ch>` + 1 when it names one."""
     cfg: dict[str, Any] = {"durable_name": f"{agent}_hu_{ch}", "deliver_subject": f"deliver.{agent}.hu.{ch}",
                            "ack_policy": "none", "deliver_policy": "new", "inactive_threshold": HOUR_NS,
-                           "filter_subjects": [f"bus.hu.{ch}.*", f"bus.ans.{ch}.*", f"bus.remark.{ch}.*"],
+                           "filter_subjects": [f"bus.hu.{ch}.*", f"bus.ans.{ch}.*", f"bus.note.{ch}.*"],
                            "metadata": {"agent": agent}}
     if start:
         cfg["deliver_policy"], cfg["opt_start_seq"] = "by_start_sequence", start + 1

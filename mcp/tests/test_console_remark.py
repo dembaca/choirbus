@@ -1,5 +1,5 @@
 """A person's remark from the operator console in an open ask's thread (RT-6.11 step 14, ADR-031, #770):
-the strict decoder of `<bus>.remark.<home>.<anchor>`, the people consumer's third filter, the event the
+the strict decoder of `<bus>.note.<home>.<anchor>`, the people consumer's third filter, the event the
 asking session makes of it (never a trusted human's word, no answer, no verdict), what it marks answered,
 when it wakes, and the hosts before it."""
 
@@ -79,11 +79,11 @@ async def test_the_person_is_the_subjects_and_a_bad_body_is_handled_and_logged_o
     bus.on_remark = on_remark
     attested(bus)
     n = bus.name
-    await bus._on_person_deliver("home", "bus.remark.home.dem~baca", _hu_reply(n, 10, 1), _body(name="mallory"))
-    await bus._on_person_deliver("home", "bus.remark.home.-", _hu_reply(n, 11, 2), _body())  # nobody's
-    await bus._on_person_deliver("home", "bus.remark.other.dembaca", _hu_reply(n, 12, 3), _body())
-    await bus._on_person_deliver("home", "bus.remark.home.dembaca", _hu_reply(n, 13, 4), b"secret words")
-    await bus._on_person_deliver("home", "bus.remark.home.dembaca", _hu_reply(n, 14, 5), b"secret words")
+    await bus._on_person_deliver("home", "bus.note.home.dem~baca", _hu_reply(n, 10, 1), _body(name="mallory"))
+    await bus._on_person_deliver("home", "bus.note.home.-", _hu_reply(n, 11, 2), _body())  # nobody's
+    await bus._on_person_deliver("home", "bus.note.other.dembaca", _hu_reply(n, 12, 3), _body())
+    await bus._on_person_deliver("home", "bus.note.home.dembaca", _hu_reply(n, 13, 4), b"secret words")
+    await bus._on_person_deliver("home", "bus.note.home.dembaca", _hu_reply(n, 14, 5), b"secret words")
     assert [(e.anchor, e.stream_seq, e.remark.text) for e in got] == [("dem.baca", 10, TEXT)]
     assert bus._last_seq["hu.home"] == 14
     assert caplog.text.count("malformed console remark") == 1 and "secret" not in caplog.text
@@ -368,7 +368,7 @@ async def test_the_backlog_judges_it_as_a_reply_to_its_ask(tmp_path: Path) -> No
         attested(bus)
         bus._presence_read = True
         b.logged_in(time.time() + 60)  # the server stored it before this login: backlog, not live
-        await bus._on_person_deliver("home", "bus.remark.home.dembaca",
+        await bus._on_person_deliver("home", "bus.note.home.dembaca",
                                      _hu_reply(bus.name, SEQ + 1, 1, time.time() - 60), _body())
         assert got == [] and [i.answer for i in b.held()["home"]] == [False]  # a remark is no answer
         b.cuts_id = "a" * 32
@@ -394,7 +394,7 @@ async def test_a_malformed_remark_leaves_the_backlog_whole(tmp_path: Path, first
     bus._presence_read = True
     b.logged_in(now + 60)  # the server stored both before this login: backlog, not live
     no = json.dumps({"v": 1, "kind": "reaction", "ref": SEQ, "emoji": "-1", "name": "dembaca", "mm": "p" * 26}).encode()
-    both = [("hu", no), ("remark", b"secret words")]
+    both = [("hu", no), (natsbus.REMARK_TOKEN, b"secret words")]
     for n, (word, body) in enumerate(reversed(both) if first else both, start=1):
         reply = f"$JS.ACK.BUS.{bus.name}_hu_home.1.{SEQ + n}.{n}.{int((now - 60) * 1e9)}.{2 - n}"
         await bus._on_person_deliver("home", f"bus.{word}.home.dembaca", reply, body)
@@ -424,7 +424,7 @@ async def test_one_of_a_backlog_that_is_not_whole_comes_stale_and_approves_nothi
 # --- a real nats-server ----------------------------------------------------------------------------
 
 async def test_against_a_real_server_a_remark_comes_on_the_people_consumer(rig: Rig) -> None:
-    """The people consumer with the login service's third filter `bus.remark.home.*`."""
+    """The people consumer with the login service's third filter `bus.note.home.*`."""
     bus, _ = await rig.agent("alice")
     got: list[RemarkEvent] = []
 
@@ -435,10 +435,10 @@ async def test_against_a_real_server_a_remark_comes_on_the_people_consumer(rig: 
     name = bus.name
     hu = {"durable_name": f"{name}_hu_home", "deliver_subject": f"deliver.{name}.hu.home", "ack_policy": "none",
           "deliver_policy": "new",
-          "filter_subjects": ["bus.hu.home.*", "bus.ans.home.*", "bus.remark.home.*"], "metadata": {"agent": name}}
+          "filter_subjects": ["bus.hu.home.*", "bus.ans.home.*", "bus.note.home.*"], "metadata": {"agent": name}}
     await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.BUS.{name}_hu_home", {"stream_name": "BUS", "config": hu})
-    await rig.admin.publish("bus.remark.home.-", _body())
-    await rig.admin.publish("bus.remark.home.dem~baca", _body(name="mallory"))
+    await rig.admin.publish("bus.note.home.-", _body())
+    await rig.admin.publish("bus.note.home.dem~baca", _body(name="mallory"))
     await rig.admin.flush()
     await until(lambda: bool(got), what="the console remark")
     await asyncio.sleep(0.2)
@@ -477,7 +477,7 @@ async def test_the_durable_mark_waits_for_a_remark_not_yet_handed_over(
     bus.on_remark = w.port._on_console_remark
     try:
         await w.inbox.ensure_connected()
-        await bus._on_person_deliver("home", "bus.remark.home.dembaca", _hu(bus, 30, 1), _body())
+        await bus._on_person_deliver("home", "bus.note.home.dembaca", _hu(bus, 30, 1), _body())
         await asyncio.sleep(0.05)
         assert bus._last_seq["hu.home"] == 30 and backlog.load_marks(path).seq == {"home": 29}
         events = await w.inbox.take(timeout_sec=1)
@@ -501,7 +501,7 @@ def _digests() -> dict[str, str]:
 @pytest.mark.parametrize("host", (*OLDER_HOSTS, *RENAMED_HOSTS))
 async def test_an_older_host_drops_a_remark(host: str, monkeypatch: pytest.MonkeyPatch,
                                             caplog: pytest.LogCaptureFixture) -> None:
-    """The login service adds the remark filter to every host's people consumer: a host before this one
+    """The login service gives the filter only to a host that says it reads remarks; one before this one
     drops it as a subject it does not know, with nothing handed on."""
     mods, from_tag = older(host, {"natsbus": natsbus}, PROVEN, _digests, monkeypatch, TEST)
     if not from_tag:
@@ -513,7 +513,7 @@ async def test_an_older_host_drops_a_remark(host: str, monkeypatch: pytest.Monke
     bus.on_answer = told.append
     body = VECTORS[0]["body"].encode("utf-8")
     with caplog.at_level(logging.WARNING):
-        await bus._on_person_deliver("home", "bus.remark.home.dembaca", _hu_reply(bus.name, 10, 1), body)
+        await bus._on_person_deliver("home", "bus.note.home.dembaca", _hu_reply(bus.name, 10, 1), body)
     assert any("unexpected subject" in r.getMessage() for r in caplog.records), caplog.text
     assert told == []
     check_proven(from_tag, _digests, PROVEN)

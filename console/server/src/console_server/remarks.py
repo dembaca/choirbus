@@ -2,7 +2,7 @@
 step 14, ADR-031 point 7, #770).
 
 The browser posts ``{"ask":"n1:<home>:<n>","text":…}`` to ``POST /v1/asks/remark``; the server
-publishes ``{"v":1,"kind":"remark","ask":<n>,"text":…,"name":…}`` on ``<bus>.remark.<home>.<anchor>``
+publishes ``{"v":1,"kind":"remark","ask":<n>,"text":…,"name":…}`` on ``<bus>.note.<home>.<anchor>``
 with the person's own NATS credential and says ``sent`` as for an answer: NATS refused nothing by the flush. A
 remark is no answer: nothing here carries a card hash or a choice, and it approves nothing.
 

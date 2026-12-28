@@ -484,8 +484,11 @@ is dropped there.
 thread, under the person's own NATS credential:
 
 ```
-<bus>.remark.<home>.<anchor>  anchor: as for an answer; never "-"
+<bus>.note.<home>.<anchor>  anchor: as for an answer; never "-"
 ```
+
+The word on the wire is `note` (from 0.134.0), so that remarks only go to hosts that can read them: the login
+service puts the filter on an agent's people consumer only when the hello says `"remarks": true`.
 
 The person is the subject's last token, never the body. The body, format v1, at most
 8 KiB, exactly these five keys:
@@ -505,8 +508,8 @@ The person is the subject's last token, never the body. The body, format v1, at 
 It is never an answer: it carries no choice and no card, and approves nothing. The
 shared cases are `tests/vectors/console-remark.json`. A host that has no fresh attestation of
 itself yet, as shortly after a reconnect, takes nothing people send, a remark included, until it can
-judge the sender ([arc42 §6.42 step 9a](arc42/06-runtime-view.md#642-peoples-posts-onto-nats)). A host before 0.134.0 drops it
-as a message on an unexpected subject, with a warning. The operator console publishes it from 0.134.0
+judge the sender ([arc42 §6.42 step 9a](arc42/06-runtime-view.md#642-peoples-posts-onto-nats)). A host before 0.134.0 gets none.
+The operator console publishes it from 0.134.0
 ([arc42 §6.43 step 14](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
 
 The bridge (from 0.134.0) copies each into the ask's Mattermost thread under the writer's name,

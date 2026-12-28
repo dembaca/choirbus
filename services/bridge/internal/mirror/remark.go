@@ -2,7 +2,7 @@ package mirror
 
 // A person's free text from the operator console in an open ask's thread
 // (#770, ADR-031 point 6, RT-6.11 step 14): the console publishes it on
-// <bus>.remark.<home>.<anchor token> under the person's own credential. The
+// <bus>.note.<home>.<anchor token> under the person's own credential. The
 // bridge copies each into the ask's Mattermost thread with its own bot, so the
 // thread is complete for the people there and a person sees every text sent in
 // their name (RISK-12). The copy approves nothing and claims no delivery: a

@@ -33,7 +33,7 @@ func filtersOfInfo(ci *nats.ConsumerInfo) []string {
 func TestEachGrantedChannelGetsAPeopleConsumer(t *testing.T) {
 	c := newConsumerLab(t, nil)
 	c.setup()
-	bob, err := c.login("bob", newHost(), Hello{Home: "home", Guests: []string{"secret"}})
+	bob, err := c.login("bob", newHost(), Hello{Home: "home", Guests: []string{"secret"}, Remarks: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestEachGrantedChannelGetsAPeopleConsumer(t *testing.T) {
 			t.Fatalf("no people consumer for %s", ch)
 		}
 		cfg := ci.Config
-		if cfg.FilterSubject != "" || !slices.Equal(cfg.FilterSubjects, []string{"bus.hu." + ch + ".*", "bus.ans." + ch + ".*", "bus.remark." + ch + ".*"}) ||
+		if cfg.FilterSubject != "" || !slices.Equal(cfg.FilterSubjects, []string{"bus.hu." + ch + ".*", "bus.ans." + ch + ".*", "bus.note." + ch + ".*"}) ||
 			cfg.DeliverSubject != "deliver."+bob.name+".hu."+ch || cfg.AckPolicy != nats.AckNonePolicy ||
 			cfg.DeliverPolicy != nats.DeliverByStartSequencePolicy || cfg.FlowControl || cfg.Heartbeat != 0 ||
 			cfg.Metadata["agent"] != bob.name || cfg.Metadata["owner"] != "bob" {

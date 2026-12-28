@@ -398,7 +398,7 @@ func TestAConsoleAnswerIsNotedInTheAsksThreadOverARealServer(t *testing.T) {
 // into the ask's thread, and the mark of it kept (ADR-031).
 func aTextIsCopiedToo(t *testing.T, nc *nats.Conn, s *sink, kv *store.KV) {
 	t.Helper()
-	mustPublish(t, nc, "bus.remark.home.alice~k",
+	mustPublish(t, nc, "bus.note.home.alice~k",
 		`{"v":1,"kind":"remark","ask":1,"text":"not before Monday","name":"Mallory"}`)
 	note := until(t, s, "")
 	if !strings.HasPrefix(note[0], "`alice.k` wrote in the console at ") {

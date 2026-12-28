@@ -285,7 +285,7 @@ func (r *Reader) one(ctx context.Context, m *nats.Msg,
 	parts := strings.Split(m.Subject, ".")
 	// <prefix>.ch.<home>.<sender>, <prefix>.hu.<home>.<anchor> for a person's
 	// event the bridge carried itself, <prefix>.ans.<home>.<anchor> for a
-	// person's answer from the console or <prefix>.remark.<home>.<anchor> for
+	// person's answer from the console or <prefix>.note.<home>.<anchor> for
 	// their text in an ask's thread; anything else under the consumer's
 	// filter is not this home's post and must not stop the reader (a
 	// sub-subject).

@@ -97,11 +97,11 @@ buckets (`BUS_BRIDGE`, `BUS_BRIDGE_SEEN`, from `internal/store/`; `BUS_BRIDGE_RE
 and two kinds of consumers, a `bridge_<home>` per home on `BUS` and `bridge_presence` on
 `PRESENCE` ([installing without the chart, the bridge](../../docs/guides/install-guide.md#the-bridge)); the
 others it makes itself at every start. A home's consumer filters `bus.ch`, `bus.hu`,
-`bus.ans` and `bus.remark`. `bus.ans` is a person's answers from the console, which the bridge copies into
+`bus.ans` and `bus.note`. `bus.ans` is a person's answers from the console, which the bridge copies into
 the ask's thread as a note mentioning the person, at most 5 a minute per person and the rest listed after the
 minute, every ask by name, ten a note, so
 everyone sees each answer given in their name ([RT-6.42 step 14](../../docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats)).
-`bus.remark` is a person's free text on an ask, which the bridge copies into the ask's thread
+`bus.note` is a person's free text on an ask, which the bridge copies into the ask's thread
 as a line quote under the writer's name, with mentions, links and images defused, at most 10 a
 minute per person by the stream's time; beyond that one note names the asks and says the texts
 were not copied ([RT-6.42 step 16](../../docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats)).

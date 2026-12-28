@@ -95,7 +95,7 @@ class Lane:
             (ask,) = server._open_asks()
             await self.answers(how.split()[1], natsbus.ask_card_sha256(ask), b"", who)
         elif how == "remark":
-            await self.w.rig.admin.publish(f"bus.remark.{HOME}.{who}", json.dumps(
+            await self.w.rig.admin.publish(f"bus.note.{HOME}.{who}", json.dumps(
                 {"v": 1, "kind": "remark", "ask": self.ask, "text": text, "name": who}).encode())
         elif how == "dm":
             body = {"v": 1, "kind": "post", "text": text, "name": who, "mm": mm, "files": 0}

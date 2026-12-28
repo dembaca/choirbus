@@ -626,7 +626,7 @@ func consumerPending(t *testing.T, st jetstream.Stream, name string) int {
 // consumer name the filters of the console's answers and texts.
 func wantExampleFilters(t *testing.T, conf string) {
 	t.Helper()
-	for _, f := range []string{`--filter 'bus.ans.<HOME>.*'`, `--filter 'bus.remark.<HOME>.*'`} {
+	for _, f := range []string{`--filter 'bus.ans.<HOME>.*'`, `--filter 'bus.note.<HOME>.*'`} {
 		if !strings.Contains(conf, f) {
 			t.Fatalf("the example configuration's bridge_<HOME> lacks %s", f)
 		}

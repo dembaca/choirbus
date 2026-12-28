@@ -677,7 +677,7 @@ class Console:
                       headers: dict[str, str]) -> httpd.Response:
         """`POST /v1/asks/remark` (RT-6.43 step 14, ADR-031 point 7, #770): the operator's free
         text on an agent's open ask, published under that person's own NATS credential on
-        `<bus>.remark.<home>.<anchor>`. The checks of `_answer`, in its order, without what only an
+        `<bus>.note.<home>.<anchor>`. The checks of `_answer`, in its order, without what only an
         answer has (24 h, the card, the choice); its own bounds (remarks.Bounds). 200 `sent` only
         when NATS refused nothing by the flush, as an answer. It approves nothing."""
         got = self._remark_request(headers)
