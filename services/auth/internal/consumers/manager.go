@@ -1331,9 +1331,10 @@ const closedReason = "home halted or retired"
 // filters name the channel as a whole subject token. Only a console login's
 // consumer that names other channels too stays: it loses the closed one's filter
 // and keeps its position (trim); when that fails it is deleted, and the login's
-// next credential makes it again. Per stream the deletes go first, since a trim may
-// wait for a login. A failure on one consumer does not stop the others; the errors
-// come back joined.
+// next credential makes it again. A stream's trims start after its deletes, and the
+// sweep goes on to the next stream meanwhile: a busy login holds up no delete, and a
+// stream that does not answer no trim of an earlier one. A failure on one consumer
+// does not stop the others; the errors come back joined once all is done.
 func (m *Manager) SweepChannel(ctx context.Context, channel string) error {
 	if !channelRE.MatchString(channel) {
 		return fmt.Errorf("consumers: channel %q is not valid", channel)
@@ -1354,22 +1355,24 @@ func (m *Manager) SweepChannel(ctx context.Context, channel string) error {
 	// n1:ai-agent-bus-dev:12607). Every `_ch_` and `_hu_` consumer carries its
 	// channel's exact filter, which `named` holds.
 	home := closing{channel: channel, named: named}
+	trims := trimming{m: m, home: home}
 	var errs []error
 	for _, st := range m.sweptStreams() {
-		var trims []*nats.ConsumerInfo
+		var stay []loginConsumer
 		err := m.sweepInfo(ctx, []string{st}, func(ci *nats.ConsumerInfo) string {
 			switch {
 			case !home.names(ci.Config):
 				return ""
 			case home.trims(ci.Config): // not deleted here
-				trims = append(trims, ci)
+				stay = append(stay, loginConsumer{st, ci.Name, ci.Config.Metadata[metaPerson]})
 				return ""
 			}
 			return "filter"
 		}, closedReason)
-		errs = append(errs, err, m.trimAll(ctx, st, trims, home))
+		errs = append(errs, err)
+		trims.start(ctx, stay)
 	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, trims.wait())...)
 }
 
 // sweep deletes the consumers this service made whose metadata choose names

@@ -95,6 +95,31 @@ func TestAPersonReadsTheAskCardsOfTheChannelsItSees(t *testing.T) {
 	}
 }
 
+// subscribeCards listens to the login's ask cards.
+func subscribeCards(t *testing.T, a *agent, login string) *nats.Subscription {
+	t.Helper()
+	sub, err := a.nc.SubscribeSync(consumers.PersonDeliver(login, "askcards"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	return sub
+}
+
+// wantNextCard checks that the next card is the one on subject want.
+func wantNextCard(t *testing.T, sub *nats.Subscription, want string) {
+	t.Helper()
+	m, err := sub.NextMsg(5 * time.Second)
+	if err != nil {
+		t.Fatalf("no card %s: %v", want, err)
+	}
+	if m.Subject != want {
+		t.Fatalf("card %s, want %s", m.Subject, want)
+	}
+}
+
 // RT-6.50 step 8 (#1803): a home is closed while a console login that sees two reads. A card
 // published in the other home right after arrives on the login's connection, without a new
 // credential; one in the closed home does not. The next credential keeps the consumer.
@@ -108,25 +133,9 @@ func TestClosingAHomeKeepsAConsoleLoginsCardsOfTheOthers(t *testing.T) {
 		t.Fatal(err)
 	}
 	login := loginToken(key)
-	sub, err := a.nc.SubscribeSync(consumers.PersonDeliver(login, "askcards"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := a.nc.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	next := func(want string) {
-		t.Helper()
-		m, err := sub.NextMsg(5 * time.Second)
-		if err != nil {
-			t.Fatalf("no card %s: %v", want, err)
-		}
-		if m.Subject != want {
-			t.Fatalf("card %s, want %s", m.Subject, want)
-		}
-	}
+	sub := subscribeCards(t, a, login)
 	storeCard(t, admin, ajs, "askcards.closing.agent-a.17")
-	next("askcards.closing.agent-a.17")
+	wantNextCard(t, sub, "askcards.closing.agent-a.17")
 	name := consumers.PersonAskCardsName("person-ann~k", login)
 	before := c.info(consumers.AskCardsStream, name)
 	if before == nil {
@@ -138,7 +147,7 @@ func TestClosingAHomeKeepsAConsoleLoginsCardsOfTheOthers(t *testing.T) {
 	}
 	storeCard(t, admin, ajs, "askcards.closing.agent-a.18")
 	storeCard(t, admin, ajs, "askcards.home.agent-b.19")
-	next("askcards.home.agent-b.19") // the first one after the sweep: nothing of the closed home, nothing twice
+	wantNextCard(t, sub, "askcards.home.agent-b.19") // the first one after the sweep: nothing of the closed home, nothing twice
 
 	fp.see("home")
 	if _, err := c.operator(c.consoleToken("ann", nil), key); err != nil {
@@ -149,7 +158,7 @@ func TestClosingAHomeKeepsAConsoleLoginsCardsOfTheOthers(t *testing.T) {
 		t.Fatalf("the next credential made the consumer anew: %+v", after)
 	}
 	storeCard(t, admin, ajs, "askcards.home.agent-b.20")
-	next("askcards.home.agent-b.20")
+	wantNextCard(t, sub, "askcards.home.agent-b.20")
 }
 
 // A person with no channel gets no consumer and may not read the subject; no login may read

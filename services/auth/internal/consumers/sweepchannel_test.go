@@ -3,6 +3,7 @@ package consumers
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,9 +43,6 @@ func TestSweepChannelRemovesOnlyThatChannelsConsumers(t *testing.T) {
 	if _, err := m.EnsurePersonGoals(ctx, "person-ann", id, login, []string{"dev", "devops"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.EnsurePersonGoals(ctx, "person-cat", Identity{Anchor: "cat.k", Sub: "sub-cat"}, login, []string{"dev"}); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := m.EnsurePersonGoals(ctx, "person-bob", Identity{Anchor: "bob.k", Sub: "sub-bob"}, login, []string{"devops"}); err != nil {
 		t.Fatal(err)
 	}
@@ -73,8 +71,7 @@ func TestSweepChannelRemovesOnlyThatChannelsConsumers(t *testing.T) {
 		{BusStream, "agent-a_ch_dev", false}, {BusStream, "agent-a_hu_dev", false},
 		{GoalsStream, "agent-a_goals", false}, {TrustStream, "agent-a_trust", false},
 		{TrustStream, "agent-b_trust", true}, {TrustStream, "agent-c_trust", true},
-		{GoalsStream, "person-ann_" + login + "_goals", true},  // names devops too
-		{GoalsStream, "person-cat_" + login + "_goals", false}, // names dev alone
+		{GoalsStream, "person-ann_" + login + "_goals", true}, // names devops too
 		{BusStream, "agent-b_ch_devops", true}, {BusStream, "agent-b_hu_devops", true},
 		{GoalsStream, "agent-b_goals", true},
 		{BusStream, "agent-c_ch_a_ch_dev", true}, {BusStream, "agent-c_hu_a_ch_dev", true}, // another home
@@ -85,26 +82,60 @@ func TestSweepChannelRemovesOnlyThatChannelsConsumers(t *testing.T) {
 			t.Errorf("%s/%s exists %v, want %v", c.stream, c.name, got, c.want)
 		}
 	}
-	wantHomes(t, m, GoalsStream, "person-ann_"+login+"_goals", "goals.devops.v1", "devops")
+	wantHomes(t, m, loginConsumer{stream: GoalsStream, name: "person-ann_" + login + "_goals"}, "devops")
 	if err := m.SweepChannel(ctx, "Bad.Name"); err == nil {
 		t.Error("an invalid channel name was swept")
 	}
 }
 
-// wantHomes checks a console login's consumer: its filters and the channels in its metadata.
-func wantHomes(t *testing.T, m *Manager, stream, name, filters, channels string) {
+// consoleLogin is one login of a person at the console.
+type consoleLogin struct{ person, token string }
+
+var (
+	ann1 = consoleLogin{"person-ann", "u" + strings.Repeat("a", 55)}
+	ann2 = consoleLogin{"person-ann", "u" + strings.Repeat("b", 55)}
+	bob  = consoleLogin{"person-bob", "u" + strings.Repeat("c", 55)}
+)
+
+func (l consoleLogin) goals() loginConsumer {
+	return loginConsumer{GoalsStream, PersonGoalsName(l.person, l.token), l.person}
+}
+
+func (l consoleLogin) cards() loginConsumer {
+	return loginConsumer{AskCardsStream, PersonAskCardsName(l.person, l.token), l.person}
+}
+
+func (l consoleLogin) lock() string { return "person\x00" + l.person }
+
+// wantHomes checks that a console login's consumer names exactly the homes (sorted), in its
+// filters and in its metadata.
+func wantHomes(t *testing.T, m *Manager, c loginConsumer, homes ...string) {
 	t.Helper()
-	ci, err := m.js.ConsumerInfo(stream, name)
+	ci, err := m.js.ConsumerInfo(c.stream, c.name)
 	if err != nil {
-		t.Errorf("%s/%s: %v", stream, name, err)
+		t.Errorf("%s/%s: %v", c.stream, c.name, err)
 		return
 	}
-	if got := strings.Join(filtersOf(ci.Config), " "); got != filters {
-		t.Errorf("%s/%s filters %q, want %q", stream, name, got, filters)
+	var filters []string
+	for _, h := range homes {
+		filters = append(filters, map[string]string{GoalsStream: "goals." + h + ".v1", AskCardsStream: "askcards." + h + ".*.*"}[c.stream])
 	}
-	if got := ci.Config.Metadata[metaChannels]; got != channels {
-		t.Errorf("%s/%s channels %q, want %q", stream, name, got, channels)
+	if got := filtersOf(ci.Config); !slices.Equal(got, filters) {
+		t.Errorf("%s/%s filters %q, want %q", c.stream, c.name, got, filters)
 	}
+	if got, want := ci.Config.Metadata[metaChannels], strings.Join(homes, ","); got != want {
+		t.Errorf("%s/%s channels %q, want %q", c.stream, c.name, got, want)
+	}
+}
+
+// madeAt is when the consumer was made.
+func madeAt(t *testing.T, m *Manager, c loginConsumer) time.Time {
+	t.Helper()
+	ci, err := m.js.ConsumerInfo(c.stream, c.name)
+	if err != nil {
+		t.Fatalf("%s/%s: %v", c.stream, c.name, err)
+	}
+	return ci.Created
 }
 
 // gone says whether the server has no such consumer.
@@ -115,6 +146,16 @@ func gone(t *testing.T, m *Manager, stream, name string) bool {
 		t.Fatal(err)
 	}
 	return ci == nil
+}
+
+// wantBothGone checks that the login has neither its goals nor its askcards consumer.
+func wantBothGone(t *testing.T, m *Manager, l consoleLogin) {
+	t.Helper()
+	for _, c := range []loginConsumer{l.goals(), l.cards()} {
+		if !gone(t, m, c.stream, c.name) {
+			t.Errorf("%s/%s still delivers the closed home", c.stream, c.name)
+		}
+	}
 }
 
 // sweepLab is a manager on nc with its streams.
@@ -132,22 +173,17 @@ func sweepLab(t *testing.T, nc *nats.Conn) *Manager {
 	return m
 }
 
-var (
-	loginA = "u" + strings.Repeat("a", 55)
-	loginB = "u" + strings.Repeat("b", 55)
-)
-
 // ensureRecords makes or keeps the login's goals and askcards consumers, as a credential does.
-func ensureRecords(t *testing.T, m *Manager, person, login string, channels ...string) {
+func ensureRecords(t *testing.T, m *Manager, l consoleLogin, homes ...string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	id := Identity{Anchor: person + ".k", Sub: "sub-" + person}
-	if ok, err := m.EnsurePersonGoals(ctx, person, id, login, channels); err != nil || !ok {
-		t.Fatalf("the goals consumer of %s: %v %v", person, ok, err)
+	id := Identity{Anchor: l.person + ".k", Sub: "sub-" + l.person}
+	if ok, err := m.EnsurePersonGoals(ctx, l.person, id, l.token, homes); err != nil || !ok {
+		t.Fatalf("the goals consumer of %s: %v %v", l.person, ok, err)
 	}
-	if ok, err := m.EnsurePersonAskCards(ctx, person, id, login, channels); err != nil || !ok {
-		t.Fatalf("the askcards consumer of %s: %v %v", person, ok, err)
+	if ok, err := m.EnsurePersonAskCards(ctx, l.person, id, l.token, homes); err != nil || !ok {
+		t.Fatalf("the askcards consumer of %s: %v %v", l.person, ok, err)
 	}
 }
 
@@ -165,19 +201,25 @@ func sweepWithin(t *testing.T, m *Manager, home string, most time.Duration) {
 	}
 }
 
-// waitForWaiter waits until somebody waits for the lock that the test holds.
-func waitForWaiter(t *testing.T, m *Manager, key string) {
-	t.Helper()
-	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
-		m.lmu.Lock()
-		e := m.locks[key]
-		waits := e != nil && e.refs > 1
-		m.lmu.Unlock()
-		if waits {
-			return
-		}
+// lockRefs is how many hold the lock or wait for it.
+func lockRefs(m *Manager, key string) int {
+	m.lmu.Lock()
+	defer m.lmu.Unlock()
+	if e := m.locks[key]; e != nil {
+		return e.refs
 	}
-	t.Fatal("nobody waits for the lock")
+	return 0
+}
+
+// until waits for ok until end.
+func until(t *testing.T, end time.Time, what string, ok func() bool) {
+	t.Helper()
+	for !ok() {
+		if time.Now().After(end) {
+			t.Fatalf("not in time: %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func wantNoLocks(t *testing.T, m *Manager) {
@@ -189,90 +231,105 @@ func wantNoLocks(t *testing.T, m *Manager) {
 	}
 }
 
+// reader is a console login that listens to its goals and its ask cards.
+type reader struct {
+	consoleLogin
+	subs map[loginConsumer]*nats.Subscription
+	made map[loginConsumer]time.Time
+}
+
+// read makes the login's consumers for the homes, with the subscriptions in place before.
+func read(t *testing.T, m *Manager, l consoleLogin, homes ...string) *reader {
+	t.Helper()
+	r := &reader{l, map[loginConsumer]*nats.Subscription{}, map[loginConsumer]time.Time{}}
+	for c, what := range map[loginConsumer]string{l.goals(): "goals", l.cards(): "askcards"} {
+		sub, err := m.nc.SubscribeSync(PersonDeliver(l.token, what))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.subs[c] = sub
+	}
+	ensureRecords(t, m, l, homes...)
+	for c := range r.subs {
+		r.made[c] = madeAt(t, m, c)
+	}
+	return r
+}
+
+// next checks that the next goal record and the next ask card are those with the home and text.
+func (r *reader) next(t *testing.T, home, text string) {
+	t.Helper()
+	for c, sub := range r.subs {
+		msg, err := sub.NextMsg(5 * time.Second)
+		if err != nil {
+			t.Fatalf("%s: %v, want %q of %s", c.name, err, text, home)
+		}
+		if !strings.Contains(msg.Subject, "."+home+".") || string(msg.Data) != text {
+			t.Fatalf("%s: got %s %q, want %q of %s", c.name, msg.Subject, msg.Data, text, home)
+		}
+	}
+}
+
+// wantKept checks that both consumers are the ones made at first and name the homes.
+func (r *reader) wantKept(t *testing.T, m *Manager, homes ...string) {
+	t.Helper()
+	for c, made := range r.made {
+		wantHomes(t, m, c, homes...)
+		if !madeAt(t, m, c).Equal(made) {
+			t.Errorf("%s was made anew", c.name)
+		}
+	}
+}
+
+// publishRecords publishes a goal record and an ask card of the home.
+func publishRecords(t *testing.T, m *Manager, home, text string) {
+	t.Helper()
+	for _, subject := range []string{"goals." + home + ".v1", "askcards." + home + ".agent-a.17"} {
+		if err := m.nc.Publish(subject, []byte(text)); err != nil { // the streams send no ack
+			t.Fatal(err)
+		}
+	}
+}
+
 // RT-6.50 step 8 (#1803): closing one home cuts no console login off from the others. Its
 // goals and askcards consumers go on with the next message of the other home, repeat nothing,
 // deliver nothing of the closed one, and the next credential keeps them.
 func TestSweepChannelKeepsAConsoleLoginsOtherHomes(t *testing.T) {
 	m := sweepLab(t, embedded(t))
-	type reader struct {
-		person, login string
-		sub           map[string]*nats.Subscription // per stream
-		made          map[string]time.Time
+	var readers []*reader
+	for _, l := range []consoleLogin{ann1, ann2, bob} {
+		readers = append(readers, read(t, m, l, "dev", "devops"))
 	}
-	streams := []struct{ stream, what, before, after string }{
-		{GoalsStream, "goals", "goals.", ".v1"},
-		{AskCardsStream, "askcards", "askcards.", ".agent-a.17"},
-	}
-	publish := func(home, text string) {
-		t.Helper()
-		for _, s := range streams {
-			if err := m.nc.Publish(s.before+home+s.after, []byte(text)); err != nil { // the streams send no ack
-				t.Fatal(err)
-			}
-		}
-	}
-	readers := []*reader{{person: "person-ann", login: loginA}, {person: "person-ann", login: loginB},
-		{person: "person-bob", login: "u" + strings.Repeat("c", 55)}}
-	next := func(r *reader, stream, home, text string) {
-		t.Helper()
-		msg, err := r.sub[stream].NextMsg(5 * time.Second)
-		if err != nil {
-			t.Fatalf("%s of %s: %v, want %q of %s", stream, r.person, err, text, home)
-		}
-		if !strings.Contains(msg.Subject, "."+home+".") || string(msg.Data) != text {
-			t.Fatalf("%s of %s: got %s %q, want %q of %s", stream, r.person, msg.Subject, msg.Data, text, home)
-		}
-	}
+	publishRecords(t, m, "dev", "one")
+	publishRecords(t, m, "devops", "two")
 	for _, r := range readers {
-		r.sub, r.made = map[string]*nats.Subscription{}, map[string]time.Time{}
-		for _, s := range streams {
-			sub, err := m.nc.SubscribeSync(PersonDeliver(r.login, s.what))
-			if err != nil {
-				t.Fatal(err)
-			}
-			r.sub[s.stream] = sub
-		}
-		ensureRecords(t, m, r.person, r.login, "dev", "devops")
-		for _, s := range streams {
-			ci, err := m.js.ConsumerInfo(s.stream, r.person+"_"+r.login+"_"+s.what)
-			if err != nil {
-				t.Fatal(err)
-			}
-			r.made[s.stream] = ci.Created
-		}
-	}
-	publish("dev", "one")
-	publish("devops", "two")
-	for _, r := range readers {
-		for _, s := range streams {
-			next(r, s.stream, "dev", "one")
-			next(r, s.stream, "devops", "two")
-		}
+		r.next(t, "dev", "one")
+		r.next(t, "devops", "two")
 	}
 
 	sweepWithin(t, m, "dev", 5*time.Second)
-	publish("dev", "closed")
-	publish("devops", "three")
+	publishRecords(t, m, "dev", "closed")
+	publishRecords(t, m, "devops", "three")
 	for _, r := range readers { // the first one after the sweep, before any new credential
-		for _, s := range streams {
-			next(r, s.stream, "devops", "three")
-		}
+		r.next(t, "devops", "three")
 	}
 	for _, r := range readers {
-		ensureRecords(t, m, r.person, r.login, "devops") // the next credential
+		ensureRecords(t, m, r.consoleLogin, "devops") // the next credential
 	}
-	publish("devops", "four")
+	publishRecords(t, m, "devops", "four")
 	for _, r := range readers {
-		for _, s := range streams {
-			next(r, s.stream, "devops", "four")
-			name := r.person + "_" + r.login + "_" + s.what
-			wantHomes(t, m, s.stream, name, s.before+"devops"+strings.Replace(s.after, ".agent-a.17", ".*.*", 1), "devops")
-			if ci, err := m.js.ConsumerInfo(s.stream, name); err != nil || !ci.Created.Equal(r.made[s.stream]) {
-				t.Errorf("%s was made anew: %v", name, err)
-			}
-		}
+		r.next(t, "devops", "four")
+		r.wantKept(t, m, "devops")
 	}
 	wantNoLocks(t, m)
+}
+
+// A console login's consumer that names the closed home alone goes.
+func TestSweepChannelDeletesAConsoleLoginsConsumerOfThatHomeAlone(t *testing.T) {
+	m := sweepLab(t, embedded(t))
+	ensureRecords(t, m, ann1, "dev")
+	sweepWithin(t, m, "dev", 5*time.Second)
+	wantBothGone(t, m, ann1)
 }
 
 // A console login's consumer that cannot be updated is deleted: the closed home's records do
@@ -298,47 +355,44 @@ func TestSweepChannelDeletesAConsumerItCannotUpdate(t *testing.T) {
 		t.Cleanup(nc.Close)
 		return nc
 	}
-	ensureRecords(t, sweepLab(t, connect("all")), "person-ann", loginA, "dev", "devops")
+	ensureRecords(t, sweepLab(t, connect("all")), ann1, "dev", "devops")
 	m := sweepLab(t, connect("noupdate"))
-	sweepWithin(t, m, "dev", trimTimeout+3*time.Second)
-	if !gone(t, m, GoalsStream, PersonGoalsName("person-ann", loginA)) {
+	sweepWithin(t, m, "dev", trimTimeout-time.Millisecond) // half of it under the lock, so the askcards consumer gets its turn
+	if !gone(t, m, GoalsStream, ann1.goals().name) {
 		t.Error("the goals consumer still delivers the closed home")
 	}
-	wantHomes(t, m, AskCardsStream, PersonAskCardsName("person-ann", loginA), "askcards.devops.*.*", "devops")
+	wantHomes(t, m, ann1.cards(), "devops")
 	wantNoLocks(t, m)
 }
 
-// Logins of a person that stay busy hold the sweep up for trimTimeout a stream at most: their
-// consumers are deleted, another person's is trimmed all the same, and no lock is left.
+// Logins of a person that stay busy hold the sweep up for one trimTimeout at most, however many
+// consumers and streams: theirs are deleted, another person's are trimmed all the same, and no
+// lock is left.
 func TestSweepChannelDeletesTheConsumersOfABusyPerson(t *testing.T) {
 	m := sweepLab(t, embedded(t))
-	ensureRecords(t, m, "person-ann", loginA, "dev", "devops")
-	ensureRecords(t, m, "person-ann", loginB, "dev", "devops")
-	ensureRecords(t, m, "person-bob", loginA, "dev", "devops")
-	unlock := m.lock("person\x00person-ann")
-	sweepWithin(t, m, "dev", 2*trimTimeout+3*time.Second) // GOALS and ASKCARDS
-	for _, login := range []string{loginA, loginB} {
-		if !gone(t, m, GoalsStream, PersonGoalsName("person-ann", login)) || !gone(t, m, AskCardsStream, PersonAskCardsName("person-ann", login)) {
-			t.Errorf("a consumer of the busy login %s still delivers the closed home", login)
-		}
+	for _, l := range []consoleLogin{ann1, ann2, bob} {
+		ensureRecords(t, m, l, "dev", "devops")
 	}
-	wantHomes(t, m, GoalsStream, PersonGoalsName("person-bob", loginA), "goals.devops.v1", "devops")
-	wantHomes(t, m, AskCardsStream, PersonAskCardsName("person-bob", loginA), "askcards.devops.*.*", "devops")
+	unlock := m.lock(ann1.lock())
+	sweepWithin(t, m, "dev", trimTimeout+1500*time.Millisecond) // less than two of them
+	wantBothGone(t, m, ann1)
+	wantBothGone(t, m, ann2)
+	wantHomes(t, m, bob.goals(), "devops")
+	wantHomes(t, m, bob.cards(), "devops")
 	unlock()
 	wantNoLocks(t, m)
 }
 
 // sweepBehindALogin starts the sweep of dev while the test holds the person's lock, as a login
 // does, runs step once the sweep waits for that lock, and returns when the sweep is over.
-func sweepBehindALogin(t *testing.T, m *Manager, person string, step func()) {
+func sweepBehindALogin(t *testing.T, m *Manager, l consoleLogin, step func()) {
 	t.Helper()
-	key := "person\x00" + person
-	unlock := m.lock(key)
+	unlock := m.lock(l.lock())
 	done := make(chan error, 1)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	go func() { done <- m.SweepChannel(ctx, "dev") }()
-	waitForWaiter(t, m, key)
+	until(t, time.Now().Add(5*time.Second), "the sweep waits for the lock", func() bool { return lockRefs(m, l.lock()) > 1 })
 	step()
 	unlock()
 	if err := <-done; err != nil {
@@ -350,54 +404,73 @@ func sweepBehindALogin(t *testing.T, m *Manager, person string, step func()) {
 // The sweep waits for a login that is under way and then trims.
 func TestSweepChannelWaitsForALoginUnderWay(t *testing.T) {
 	m := sweepLab(t, embedded(t))
-	ensureRecords(t, m, "person-ann", loginA, "dev", "devops")
-	name := PersonGoalsName("person-ann", loginA)
-	sweepBehindALogin(t, m, "person-ann", func() {
-		wantHomes(t, m, GoalsStream, name, "goals.dev.v1 goals.devops.v1", "dev,devops") // not before the login is through
+	ensureRecords(t, m, ann1, "dev", "devops")
+	sweepBehindALogin(t, m, ann1, func() {
+		wantHomes(t, m, ann1.goals(), "dev", "devops") // not before the login is through
 	})
-	wantHomes(t, m, GoalsStream, name, "goals.devops.v1", "devops")
+	wantHomes(t, m, ann1.goals(), "devops")
+}
+
+// While a trim on GOALS waits for a login, the sweep goes on: an agent's consumer in a later
+// stream is gone before that wait can end.
+func TestSweepChannelDeletesInLaterStreamsWhileATrimWaits(t *testing.T) {
+	m := sweepLab(t, embedded(t))
+	ensureRecords(t, m, ann1, "dev", "devops")
+	if err := m.Reconcile(t.Context(), "agent-a", "alice", "alice", []string{"dev"}, "dev", nil); err != nil {
+		t.Fatal(err)
+	}
+	if gone(t, m, TrustStream, "agent-a_trust") {
+		t.Fatal("the agent's trust consumer was not made")
+	}
+	end := time.Now().Add(trimTimeout) // the trims start later, so their wait ends later
+	sweepBehindALogin(t, m, ann1, func() {
+		until(t, end, "the agent's trust consumer is deleted", func() bool { return gone(t, m, TrustStream, "agent-a_trust") })
+		wantHomes(t, m, ann1.goals(), "dev", "devops") // its trim still waits
+	})
+	wantHomes(t, m, ann1.goals(), "devops")
+}
+
+// remake deletes the consumer and makes it anew for the one home, and says when.
+func remake(t *testing.T, m *Manager, l consoleLogin, home string) time.Time {
+	t.Helper()
+	c := l.goals()
+	ci, err := m.js.ConsumerInfo(c.stream, c.name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := ci.Config
+	cfg.FilterSubject, cfg.FilterSubjects = "", []string{"goals." + home + ".v1"}
+	cfg.Metadata[metaChannels] = home
+	if err := m.delete(t.Context(), c.stream, c.name); err != nil {
+		t.Fatal(err)
+	}
+	if ci, err = m.js.AddConsumer(c.stream, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	return ci.Created
 }
 
 // A consumer that a login made anew after the sweep had listed it is judged by what it is now:
 // without the closed home it is left as it is, with the closed home alone it goes.
 func TestSweepChannelReadsAConsumerAgainUnderTheLock(t *testing.T) {
-	for _, c := range []struct {
-		now  string // the one home it names now
-		gone bool
-	}{{"ops", false}, {"dev", true}} {
-		t.Run(c.now, func(t *testing.T) {
-			m := sweepLab(t, embedded(t))
-			ensureRecords(t, m, "person-ann", loginA, "dev", "devops")
-			name := PersonGoalsName("person-ann", loginA)
-			var made time.Time
-			sweepBehindALogin(t, m, "person-ann", func() {
-				ci, err := m.js.ConsumerInfo(GoalsStream, name)
-				if err != nil {
-					t.Fatal(err)
-				}
-				cfg := ci.Config
-				cfg.FilterSubject, cfg.FilterSubjects = "", []string{"goals." + c.now + ".v1"}
-				cfg.Metadata[metaChannels] = c.now
-				if err := m.delete(t.Context(), GoalsStream, name); err != nil {
-					t.Fatal(err)
-				}
-				if ci, err = m.js.AddConsumer(GoalsStream, &cfg); err != nil {
-					t.Fatal(err)
-				}
-				made = ci.Created
-			})
-			if c.gone {
-				if !gone(t, m, GoalsStream, name) {
-					t.Error("the consumer still delivers the closed home")
-				}
-				return
-			}
-			wantHomes(t, m, GoalsStream, name, "goals."+c.now+".v1", c.now)
-			if ci, err := m.js.ConsumerInfo(GoalsStream, name); err != nil || !ci.Created.Equal(made) {
-				t.Errorf("the login's new consumer was touched: %v", err)
-			}
-		})
-	}
+	t.Run("without the closed home", func(t *testing.T) {
+		m := sweepLab(t, embedded(t))
+		ensureRecords(t, m, ann1, "dev", "devops")
+		var made time.Time
+		sweepBehindALogin(t, m, ann1, func() { made = remake(t, m, ann1, "ops") })
+		wantHomes(t, m, ann1.goals(), "ops")
+		if !madeAt(t, m, ann1.goals()).Equal(made) {
+			t.Error("the login's new consumer was made anew")
+		}
+	})
+	t.Run("the closed home alone", func(t *testing.T) {
+		m := sweepLab(t, embedded(t))
+		ensureRecords(t, m, ann1, "dev", "devops")
+		sweepBehindALogin(t, m, ann1, func() { remake(t, m, ann1, "dev") })
+		if !gone(t, m, GoalsStream, ann1.goals().name) {
+			t.Error("the consumer still delivers the closed home")
+		}
+	})
 }
 
 // An agent's consumer is never trimmed, also not one an older release gave a second filter.
@@ -419,12 +492,13 @@ func TestSweepChannelDeletesAnAgentsConsumerWithAnotherFilter(t *testing.T) {
 // no error.
 func TestUpdateOnlyMakesNoConsumer(t *testing.T) {
 	m := sweepLab(t, embedded(t))
-	cfg := nats.ConsumerConfig{Durable: "person-ann_goals", DeliverSubject: "deliver.person.x.goals",
+	c := ann1.goals()
+	cfg := nats.ConsumerConfig{Durable: c.name, DeliverSubject: "deliver.person.x.goals",
 		AckPolicy: nats.AckNonePolicy, FilterSubjects: []string{"goals.devops.v1"}}
-	if err := m.updateOnly(t.Context(), GoalsStream, cfg.Durable, cfg); err != nil {
+	if err := m.updateOnly(t.Context(), c, cfg); err != nil {
 		t.Errorf("updateOnly: %v", err)
 	}
-	if !gone(t, m, GoalsStream, cfg.Durable) {
+	if !gone(t, m, c.stream, c.name) {
 		t.Error("the update made the consumer")
 	}
 }
