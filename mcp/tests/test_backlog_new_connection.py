@@ -12,6 +12,7 @@ import json
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -206,6 +207,55 @@ def test_what_the_process_before_handed_on_is_not_handed_on_again(tmp_path: Path
     bus.comes(_item(43, TWO), pending=1)
     keep, dropped = bus.b.more("home")
     assert keep == [] and _unsure(dropped) == [43]
+
+
+def _steps(emojis: tuple[str, ...], most: int) -> list[tuple[tuple[str, str], ...]]:
+    """Every order in which a person gives these answers and takes them back, up to `most` steps."""
+    out: list[tuple[tuple[str, str], ...]] = []
+    for steps in (s for n in range(1, most + 1) for s in product(product(emojis, (REACTION, UNREACTION)), repeat=n)):
+        there: set[str] = set()
+        for emoji, kind in steps:
+            if (emoji in there) is (kind == REACTION):
+                break
+            there ^= {emoji}
+        else:
+            out.append(steps)
+    return out
+
+
+@pytest.mark.parametrize("steps", _steps((YES, NO, TWO), 4), ids=lambda s: ",".join(f"{k[:2]} {e}" for e, k in s))
+def test_the_same_noes_go_on_from_a_whole_backlog_and_from_one_that_is_not(
+        tmp_path: Path, steps: tuple[tuple[str, str], ...]) -> None:
+    """The agent holds no answer; 👎 and 2️⃣ are the ask's noes."""
+    def noes(whole: bool) -> list[int]:
+        bus = Bus(tmp_path / str(whole), cut=whole)
+        bus.b.is_no, bus.b.agent_has = lambda _ch, i: i.emoji in (NO, TWO), lambda _ch, _i: False
+        bus.login(START)
+        for n, (emoji, kind) in enumerate(steps):
+            bus.comes(replace(_item(41 + n, emoji, kind), at=START - 10), pending=len(steps) - n - 1)
+        [(_ch, keep, _dropped)] = bus.b.due(START + backlog.SETTLE_SEC, ready=True)
+        assert bus.b.whole is whole
+        return [i.seq for i in keep if i.kind == REACTION and i.emoji in (NO, TWO)]
+    assert noes(whole=False) == noes(whole=True)
+
+
+@pytest.mark.parametrize("whole", [True, False])
+def test_a_choice_taken_for_a_no_once_is_asked_about_only_where_it_is_not_sure(tmp_path: Path, whole: bool) -> None:
+    """The verdict takes it for the ask's no, the connection is lost, and by the next one the asks file says otherwise."""
+    bus = Bus(tmp_path, cut=False)
+    bus.b.is_no = lambda _ch, _i: True
+    bus.login(START)
+    bus.comes(_item(41, TWO), pending=1)
+    [(ch, keep, _dropped)] = bus.b.due(START + backlog.SETTLE_SEC, ready=True)
+    assert _seqs(keep) == [41] and not bus.b.no_more(ch, keep[0])
+    bus.b.lost()
+    bus.b.again(ch, keep)
+    bus.cut = whole
+    bus.login(START + 100)
+    bus.comes(_item(41, TWO), pending=0 if whole else 1)
+    [(ch, keep, _dropped)] = bus.b.due(LATE, ready=True)
+    bus.b.is_no = lambda _ch, _i: False
+    assert _seqs(keep) == [41] and bus.b.no_more(ch, keep[0]) is not whole
 
 
 def test_a_no_read_back_on_no_open_ask_does_not_go_on(tmp_path: Path) -> None:

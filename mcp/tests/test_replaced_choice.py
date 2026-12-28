@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 import pytest
-from test_answer_unsure import CHOICES, ONE, THREE, TWO, Begin, begin  # noqa: F401
+from test_answer_unsure import CHOICES, ONE, THREE, TWO, Begin, _position, begin  # noqa: F401
 from test_backlog_tried_again import _tick
 from test_console_answer import ASK_ID, SEQ
 from test_nats_port import ME
@@ -51,11 +51,13 @@ async def test_so_does_one_read_back_after_a_yes(begin: Begin, answers: list[str
 @pytest.mark.parametrize(("answers", "comes", "told"), [
     (GO, ["-1"], ["no"]), (GO, [TWO], ["choice 2"]), ([], ["-1"], ["no"]), (CHOICES, ["-1"], ["no"]),
     (GO, ["+1", "-1"], ["no"]), (GO, ["-1", "+1"], []), (GO, ["-1", "back -1"], []),
+    (GO, ["+1", "-1", "back +1"], ["no"]), (GO, ["-1", "+1", "back +1"], ["no"]), (GO, ["-1", ONE, "back one"], ["no"]),
+    (GO, [ONE, TWO, "back one"], ["choice 2"]), (GO, ["-1", "back +1"], ["no"]),
     (GO, ["+1"], []), (PICK, ["-1"], []), (PICK, [TWO], []), (["go"], [TWO], []),
 ])
 async def test_a_no_read_back_goes_on_where_the_agent_holds_no_answer(begin: Begin, answers: list[str],  # noqa: F811
                                                                       comes: list[str], told: list[str]) -> None:
-    """As the last known word of its person; no ask lapses."""
+    """As the last word of its person that stands; no ask lapses."""
     s = await begin([], answers)
     for n, what in enumerate(comes):
         await s.comes(60 + n, what, 9.0, pending=1)
@@ -92,18 +94,53 @@ async def test_a_second_answer_of_somebody_who_may_not_approve_leaves_the_ask(be
     assert await s.told() == [] and not asks.lapsed(ME, ASK_ID)
 
 
+@pytest.mark.parametrize("minutes", [0.0, 9.0], ids=["live", "read back"])
+@pytest.mark.parametrize(("answers", "given", "emoji", "told"), [
+    (PICK, [], "-1", []), (PICK, [], TWO, []), (PICK, ["+1"], TWO, LAPSED), (CHOICES, [], TWO, []),
+    (GO, [], TWO, ["choice 2"]), (GO, ["+1"], "-1", ["no"]), (CHOICES, [], "-1", ["no"]),
+])
+async def test_what_the_file_says_at_the_hand_over_counts(  # noqa: PLR0913
+        begin: Begin, minutes: float, answers: list[str], given: list[str], emoji: str,  # noqa: F811
+        told: list[str]) -> None:
+    """The asks file cannot be read at the verdict, and can be again at the hand-over."""
+    s = await begin(given, answers)
+    await s.comes(60 + len(given), emoji, minutes, pending=1)
+    path = asks._path(ME)
+    path.chmod(0)
+    try:
+        assert not await _tick(s.bus)
+    finally:
+        path.chmod(0o600)
+    assert await _tick(s.bus)
+    assert await s.told() == told and asks.lapsed(ME, ASK_ID) is (told == LAPSED)
+
+
 @pytest.mark.parametrize("word", ["", "choice 0", "choice 5", "maybe"])
 async def test_a_word_the_file_should_not_hold_is_no_earlier_answer(begin: Begin, word: str) -> None:  # noqa: F811
-    """#1793: a damaged line, or a later version's, and the backlog gets its verdict."""
+    """#1793: a damaged line, or a later version's, and the backlog gets its verdict. That an answer was given is still
+    known by its SEEN key, so the choice that is not sure lapses the ask, and a no goes on."""
     s = await begin(["+1"], CHOICES)
     path = asks._path(ME)
     path.write_text(re.sub(r"(?m)^((?:LAST|COUNTED)=.* \d+ )yes$", rf"\g<1>{word}", path.read_text()))
     assert asks.last_words(ME) == asks.last_words(ME, asks.COUNTED) == {}
     await s.comes(61, TWO, pending=1)
     assert await _tick(s.bus)
-    assert "choice 2" not in await s.told()
+    assert await s.told() == LAPSED and asks.lapsed(ME, ASK_ID)
     await s.comes(62, "-1", pending=1)
     assert await _tick(s.bus)
+    assert await s.told() == ["no expired"] and _position(s) == {"home": 62}
+
+
+async def test_so_does_one_while_nobody_can_tell_who_may_approve(begin: Begin,  # noqa: F811
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """The session's own attestation cannot be read."""
+    s = await begin([], GO)
+    monkeypatch.setattr(s.w.port, "_piece4", lambda: True)
+    monkeypatch.setattr(s.w.port, "_own_attestation", lambda: None)
+    assert s.w.port._may_count("bob")
+    await s.comes(60, "-1", 9.0, pending=1, who="bob")
+    assert await _tick(s.bus)
+    assert await s.told() == ["no"]
 
 
 @pytest.mark.parametrize(("emoji", "goes"), [(ONE, False), (TWO, False), (THREE, True), ("+1", False)])

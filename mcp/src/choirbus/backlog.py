@@ -285,8 +285,9 @@ def _groups(items: Iterable[Item]) -> list[list[Item]]:
 
 
 def _last_noes(items: list[Item], processed: int) -> list[Item]:
-    """Of a backlog that is not whole the noes read back that are their person's last known word on the ask."""
-    last = [max(group, key=lambda i: i.seq) for group in _groups(i for i in items if i.answer)]
+    """Of a backlog that is not whole the noes read back that are their person's last word on the ask that stands, as in
+    one that is whole (`_latest`)."""
+    last = [i for group in _groups(i for i in items if i.answer) for i in _latest(_standing(group))]
     return [i for i in last if i.no and i.seq > processed and not (i.live or i.done)]
 
 
@@ -866,6 +867,14 @@ class Backlog:
     def _note_noes(self, ch: str, c: _Channel) -> None:
         c.items = [replace(i, no=self.is_no(ch, i)) if i.answer else i for i in c.items]
 
+    def no_more(self, ch: str, i: Item) -> bool:
+        """Whether `i` went on as its ask's no alone and is none by now: the asks file could not be read at the verdict.
+        It is a choice that is not sure."""
+        c = self._chans[ch]
+        if not i.no or c.sure or self.is_no(ch, i):
+            return False
+        return not i.live or _doubtful(c, replace(i, no=False))
+
     def _lapsed(self, ch: str, processed: int, today: int) -> list[Item]:
         """`lapsed`, and in stream order with it the posts on no open ask from while no process ran (`_while_off`):
         marked CUT, of which the port keeps a mention alone (#1645). A live
@@ -887,7 +896,7 @@ class Backlog:
 
     def _ends_read_back(self, ch: str, c: _Channel, processed: int) -> list[Item]:
         """The withdrawals and the noes read back that go on: where the agent holds what they end, and a no that is the
-        last known word of somebody who may approve (`_last_noes`) also where it holds nothing, on an open ask."""
+        last word that stands of somebody who may approve (`_last_noes`) also where it holds nothing, on an open ask."""
         has, may = self.agent_has, self.may_count
         out = [i for i in _ending(c.items, processed) if has is not None and has(ch, i)]
         seqs = {i.seq for i in out}
