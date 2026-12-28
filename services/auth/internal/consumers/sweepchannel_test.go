@@ -161,7 +161,13 @@ func wantBothGone(t *testing.T, m *Manager, l consoleLogin) {
 // sweepLab is a manager on nc with its streams.
 func sweepLab(t *testing.T, nc *nats.Conn) *Manager {
 	t.Helper()
-	m, err := New(nc, Config{Bus: "bus", Presence: "presence", Log: slog.New(slog.DiscardHandler)})
+	return sweepLabLog(t, nc, slog.New(slog.DiscardHandler))
+}
+
+// sweepLabLog is sweepLab with a log.
+func sweepLabLog(t *testing.T, nc *nats.Conn, log *slog.Logger) *Manager {
+	t.Helper()
+	m, err := New(nc, Config{Bus: "bus", Presence: "presence", Log: log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,13 +338,15 @@ func TestSweepChannelDeletesAConsoleLoginsConsumerOfThatHomeAlone(t *testing.T) 
 	wantBothGone(t, m, ann1)
 }
 
-// A console login's consumer that cannot be updated is deleted: the closed home's records do
-// not go on. Here the service's user may not write consumers on GOALS, so no answer comes.
-func TestSweepChannelDeletesAConsumerItCannotUpdate(t *testing.T) {
+// deniedLab is a server on which "all" may do everything and the login service's user may not
+// publish to the deny subjects, so no answer comes for those: a manager with streams for each,
+// the service's with its log.
+func deniedLab(t *testing.T, deny ...string) (all, m *Manager, logs *lockedBuf) {
+	t.Helper()
 	srv, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, JetStream: true,
 		StoreDir: t.TempDir(), NoLog: true, NoSigs: true,
-		Users: []*server.User{{Username: "all", Password: "pwd"}, {Username: "noupdate", Password: "pwd",
-			Permissions: &server.Permissions{Publish: &server.SubjectPermission{Deny: []string{"$JS.API.CONSUMER.CREATE.GOALS.>"}}}}}})
+		Users: []*server.User{{Username: "all", Password: "pwd"}, {Username: "denied", Password: "pwd",
+			Permissions: &server.Permissions{Publish: &server.SubjectPermission{Deny: deny}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,13 +363,24 @@ func TestSweepChannelDeletesAConsumerItCannotUpdate(t *testing.T) {
 		t.Cleanup(nc.Close)
 		return nc
 	}
-	ensureRecords(t, sweepLab(t, connect("all")), ann1, "dev", "devops")
-	m := sweepLab(t, connect("noupdate"))
+	logs = &lockedBuf{}
+	return sweepLab(t, connect("all")), sweepLabLog(t, connect("denied"), slog.New(slog.NewTextHandler(logs, nil))), logs
+}
+
+// noUpdate denies the updates of consumers on GOALS.
+const noUpdate = "$JS.API.CONSUMER.CREATE.GOALS.>"
+
+// RT-6.50 step 8: a console login's consumer that cannot be updated is deleted: the closed home's
+// records do not go on. Here the service's user may not write consumers on GOALS, so no answer comes.
+func TestSweepChannelDeletesAConsumerItCannotUpdate(t *testing.T) {
+	all, m, logs := deniedLab(t, noUpdate)
+	ensureRecords(t, all, ann1, "dev", "devops")
 	sweepWithin(t, m, "dev", trimTimeout-time.Millisecond) // half of it under the lock, so the askcards consumer gets its turn
 	if !gone(t, m, GoalsStream, ann1.goals().name) {
 		t.Error("the goals consumer still delivers the closed home")
 	}
 	wantHomes(t, m, ann1.cards(), "devops")
+	wantLog(t, logs, `event="home not removed from the filters, consumer deleted"`, "under_lock=true")
 	wantNoLocks(t, m)
 }
 
@@ -501,4 +520,217 @@ func TestUpdateOnlyMakesNoConsumer(t *testing.T) {
 	if !gone(t, m, c.stream, c.name) {
 		t.Error("the update made the consumer")
 	}
+}
+
+// wantLog checks that one line of the log holds all of parts.
+func wantLog(t *testing.T, logs *lockedBuf, parts ...string) {
+	t.Helper()
+	for line := range strings.SplitSeq(logs.String(), "\n") {
+		if !slices.ContainsFunc(parts, func(p string) bool { return !strings.Contains(line, p) }) {
+			return
+		}
+	}
+	t.Errorf("no line of the log holds %q; the log:\n%s", parts, logs.String())
+}
+
+// lockHeld says whether someone holds the lock.
+func lockHeld(m *Manager, key string) bool {
+	m.lmu.Lock()
+	defer m.lmu.Unlock()
+	e := m.locks[key]
+	return e != nil && len(e.held) == 1
+}
+
+// ensureGoals makes or keeps the login's goals consumer alone, so that a sweep has one trim.
+func ensureGoals(t *testing.T, m *Manager, l consoleLogin, homes ...string) time.Time {
+	t.Helper()
+	id := Identity{Anchor: l.person + ".k", Sub: "sub-" + l.person}
+	if ok, err := m.EnsurePersonGoals(t.Context(), l.person, id, l.token, homes); err != nil || !ok {
+		t.Fatalf("the goals consumer of %s: %v %v", l.person, ok, err)
+	}
+	return madeAt(t, m, l.goals())
+}
+
+// sweepAheadOfALogin starts the sweep of dev on m, waits until its trim holds the person's lock,
+// then waits for that lock as a login does and runs step once it has it. It returns when the sweep
+// is over.
+func sweepAheadOfALogin(t *testing.T, m *Manager, l consoleLogin, step func()) {
+	t.Helper()
+	done := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	go func() { done <- m.SweepChannel(ctx, "dev") }()
+	until(t, time.Now().Add(5*time.Second), "the trim holds the lock", func() bool { return lockHeld(m, l.lock()) })
+	unlock := m.lock(l.lock())
+	step()
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatalf("SweepChannel: %v", err)
+	}
+	wantNoLocks(t, m)
+}
+
+// RT-6.50 step 8 (#1813): where the update fails under the lock, the consumer is deleted under that
+// same lock: a login that waited for the lock finds it gone already.
+func TestSweepChannelDeletesUnderTheLockWhenTheUpdateFails(t *testing.T) {
+	all, m, logs := deniedLab(t, noUpdate)
+	ensureGoals(t, all, ann1, "dev", "devops")
+	sweepAheadOfALogin(t, m, ann1, func() {
+		if !gone(t, m, GoalsStream, ann1.goals().name) {
+			t.Error("the consumer was not deleted before the lock was free")
+		}
+	})
+	if !gone(t, m, GoalsStream, ann1.goals().name) {
+		t.Error("the goals consumer still delivers the closed home")
+	}
+	wantLog(t, logs, `event="home not removed from the filters, consumer deleted"`, "under_lock=true", "update consumer")
+	if strings.Contains(logs.String(), "consumer left") {
+		t.Errorf("a consumer was left:\n%s", logs.String())
+	}
+}
+
+// RT-6.50 step 8 (#1813): the update fails while a login waits to make the consumer anew without
+// the closed home; the consumer the login made stays, since the delete was done before it.
+func TestSweepChannelKeepsTheConsumerALoginMadeAfterAFailedUpdate(t *testing.T) {
+	all, m, _ := deniedLab(t, noUpdate)
+	ensureGoals(t, all, ann1, "dev", "devops")
+	var made time.Time
+	sweepAheadOfALogin(t, m, ann1, func() { made = ensureGoals(t, all, ann1, "devops") })
+	wantHomes(t, m, ann1.goals(), "devops")
+	if !madeAt(t, m, ann1.goals()).Equal(made) {
+		t.Error("the login's consumer was not kept")
+	}
+}
+
+// RT-6.50 step 8 (#1813): where the time under the lock runs out (the lock came late, the stream
+// does not answer the update), the delete under the lock gets no time; the consumer is read again
+// without the lock and, still naming the closed home, deleted.
+func TestSweepChannelDeletesWithoutTheLockWhenItsTimeUnderItRunsOut(t *testing.T) {
+	all, m, logs := deniedLab(t, noUpdate)
+	ensureGoals(t, all, ann1, "dev", "devops")
+	unlock := m.lock(ann1.lock()) // a login, done when a quarter of the trim's time is left
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		done <- m.SweepChannel(ctx, "dev")
+	}()
+	until(t, time.Now().Add(5*time.Second), "the sweep waits for the lock", func() bool { return lockRefs(m, ann1.lock()) > 1 })
+	time.Sleep(trimTimeout * 3 / 4)
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatalf("SweepChannel: %v", err)
+	}
+	if took, most := time.Since(start), trimTimeout+1500*time.Millisecond; took > most {
+		t.Errorf("the sweep took %v, want at most %v", took, most)
+	}
+	if !gone(t, m, GoalsStream, ann1.goals().name) {
+		t.Error("the goals consumer still delivers the closed home")
+	}
+	wantLog(t, logs, `event="home not removed from the filters, consumer deleted"`, "under_lock=false",
+		"the delete under the lock failed")
+	wantNoLocks(t, m)
+}
+
+// sweepWhileALoginHolds closes dev while the test holds the person's lock all the time, as a login
+// that stays busy: the trims do not get it. step runs once the sweep waits for the lock.
+func sweepWhileALoginHolds(t *testing.T, m *Manager, l consoleLogin, step func()) {
+	t.Helper()
+	unlock := m.lock(l.lock())
+	defer unlock()
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		done <- m.SweepChannel(ctx, "dev")
+	}()
+	until(t, time.Now().Add(5*time.Second), "the sweep waits for the lock", func() bool { return lockRefs(m, l.lock()) > 1 })
+	step()
+	if err := <-done; err != nil {
+		t.Fatalf("SweepChannel: %v", err)
+	}
+	if took, most := time.Since(start), trimTimeout+1500*time.Millisecond; took > most { // as for a busy person
+		t.Errorf("the sweep took %v, want at most %v", took, most)
+	}
+}
+
+// RT-6.50 step 8 (#1813): a trim that did not get the lock reads the consumer again without it.
+// One that still names the closed home is deleted, also when that read fails; one a login made
+// anew without the closed home, or deleted, is left alone, and the log says why.
+func TestSweepChannelReadsAConsumerAgainWithoutTheLock(t *testing.T) {
+	const left = `event="home not removed from the filters, consumer left as a login made it anew"`
+	const deleted = `event="home not removed from the filters, consumer deleted"`
+	t.Run("still naming the closed home", func(t *testing.T) {
+		m, logs := sweepLabWithLog(t)
+		ensureRecords(t, m, ann1, "dev", "devops")
+		sweepWhileALoginHolds(t, m, ann1, func() {})
+		wantBothGone(t, m, ann1)
+		wantLog(t, logs, deleted, "under_lock=false", "lock not obtained")
+	})
+	t.Run("made anew without the closed home", func(t *testing.T) {
+		m, logs := sweepLabWithLog(t)
+		ensureRecords(t, m, ann1, "dev", "devops")
+		var made time.Time
+		sweepWhileALoginHolds(t, m, ann1, func() { made = remake(t, m, ann1, "ops") })
+		wantHomes(t, m, ann1.goals(), "ops")
+		if !madeAt(t, m, ann1.goals()).Equal(made) {
+			t.Error("the login's consumer was not kept")
+		}
+		if !gone(t, m, AskCardsStream, ann1.cards().name) {
+			t.Error("the askcards consumer still delivers the closed home")
+		}
+		wantLog(t, logs, left, ann1.goals().name, `found="names the home no more"`, "lock not obtained")
+	})
+	t.Run("gone", func(t *testing.T) {
+		m, logs := sweepLabWithLog(t)
+		ensureRecords(t, m, ann1, "dev", "devops")
+		sweepWhileALoginHolds(t, m, ann1, func() {
+			if err := m.delete(t.Context(), GoalsStream, ann1.goals().name); err != nil {
+				t.Fatal(err)
+			}
+		})
+		wantBothGone(t, m, ann1)
+		wantLog(t, logs, left, ann1.goals().name, "found=gone")
+	})
+	t.Run("the read fails", func(t *testing.T) {
+		all, m, logs := deniedLab(t, "$JS.API.CONSUMER.INFO.GOALS.>")
+		ensureRecords(t, all, ann1, "dev", "devops")
+		sweepWhileALoginHolds(t, m, ann1, func() {})
+		wantBothGone(t, all, ann1)
+		wantLog(t, logs, deleted, ann1.goals().name, "under_lock=false", "the read again failed")
+	})
+	t.Run("made anew with the closed home", func(t *testing.T) {
+		m, logs := sweepLabWithLog(t)
+		ensureRecords(t, m, ann1, "dev", "devops")
+		sweepWhileALoginHolds(t, m, ann1, func() { remake(t, m, ann1, "dev") })
+		wantBothGone(t, m, ann1)
+		wantLog(t, logs, deleted, ann1.goals().name, "lock not obtained")
+	})
+}
+
+// sweepLabWithLog is sweepLab on an embedded server, with its log.
+func sweepLabWithLog(t *testing.T) (*Manager, *lockedBuf) {
+	t.Helper()
+	logs := &lockedBuf{}
+	return sweepLabLog(t, embedded(t), slog.New(slog.NewTextHandler(logs, nil))), logs
+}
+
+// RT-6.50 step 8 (#1813): the window trimOrDelete leaves. Should a login make its consumer anew
+// without the closed home in the round trip between the read without the lock and the delete, the
+// delete takes the login's consumer; the login's next credential makes it again, nothing remembers
+// that it was there.
+func TestSweepChannelsStrayDeleteIsMadeGoodByTheNextCredential(t *testing.T) {
+	m := sweepLab(t, embedded(t))
+	ensureRecords(t, m, ann1, "devops") // the login's consumers, made anew without the closed home
+	for _, c := range []loginConsumer{ann1.goals(), ann1.cards()} {
+		if err := m.delete(t.Context(), c.stream, c.name); err != nil { // the delete that hits them
+			t.Fatal(err)
+		}
+	}
+	ensureRecords(t, m, ann1, "devops") // the next credential
+	wantHomes(t, m, ann1.goals(), "devops")
+	wantHomes(t, m, ann1.cards(), "devops")
+	wantNoLocks(t, m)
 }
