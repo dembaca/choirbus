@@ -2956,6 +2956,8 @@ def _arm_why(uid: str) -> str:
     return "arm" if due else ""
 
 
+# The shortest wait between two rounds of the heartbeat (#1806).
+PAUSE_FLOOR_SEC = 0.5
 # The heartbeat's session and _arm_why before its last tick (#1806).
 _beat_uid = ""
 _beat_due = ""
@@ -3003,8 +3005,10 @@ async def _pause(sec: float) -> None:
     the crown having passed to this agent over NATS (a claim or a presence came in, or its yield ran
     out), so the mirror and the 👑 follow the view at once, not at the next crown beat. The reason
     the last tick was for does not end it: a crown that tick could not arm (not reachable, silent)
-    waits for the beat as before."""
+    waits for the beat as before. A round that ended before its tick (an error, no client) leaves
+    the reason it saw unnoted, so the first half second always passes: the loop never spins."""
     end = time.monotonic() + sec
+    await asyncio.sleep(min(sec, PAUSE_FLOOR_SEC))
     moved, due = _input_event(), _beat_due
     while True:
         now_due = _arm_due(_beat_uid)
