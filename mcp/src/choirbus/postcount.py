@@ -160,11 +160,20 @@ def _parse(p: Path, channel: str, text: str, now: int) -> _Count:
     since, at, total, *rows = text.splitlines()
     head = [int(line.removeprefix(key)) for key, line in (("SINCE=", since), ("AT=", at), ("TOTAL=", total))]
     buckets = {int(start): int(n) for start, n in (row.split(" ") for row in rows)}
-    soon = now + BUCKET_SEC
-    if (sum(buckets.values()) != head[2] or not 0 <= head[0] <= soon
-            or any(s % BUCKET_SEC or s > soon or n < 1 for s, n in buckets.items())):
+    if not _consistent(head, buckets, now + BUCKET_SEC):
         raise ValueError("no count")
     return _Count(p, channel, since=head[0], at=head[1], buckets=buckets)
+
+
+def _consistent(head: list[int], buckets: Mapping[int, int], soon: int) -> bool:
+    """The total is the buckets' sum, SINCE is not ahead of `soon`, and every bucket is whole."""
+    if sum(buckets.values()) != head[2] or not 0 <= head[0] <= soon:
+        return False
+    return not any(_bad_bucket(start, n, soon) for start, n in buckets.items())
+
+
+def _bad_bucket(start: int, n: int, soon: int) -> bool:
+    return bool(start % BUCKET_SEC) or start > soon or n < 1
 
 
 def _prune(count: _Count, now: int) -> None:
