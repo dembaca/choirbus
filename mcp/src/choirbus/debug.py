@@ -222,6 +222,13 @@ async def info(client: ChatPort) -> dict[str, Any]:
 
 # --- the lines of an event (step 3) -------------------------------------------------
 
+def _thread_why(item: Mapping[str, Any], fyi: bool) -> str:
+    """Why a reply in its own thread wakes the agent, or not (RT-6.14 step 8)."""
+    if item.get(channel.ANSWERS_PERSON):
+        return "an agent's answer to a person in its own thread: wakes the thread's starter and the coordinator"
+    return "a reply in its own thread" + (": fyi, wakes only the thread's starter" if fyi else "")
+
+
 def _wake(item: Mapping[str, Any], *, mine: bool | None, crown: bool,
           agent_thread: bool = False) -> str:
     if item.get("gated"):
@@ -246,7 +253,7 @@ def _wake(item: Mapping[str, Any], *, mine: bool | None, crown: bool,
         why = ("a human's reply in another agent's thread (started by it, or naming it and "
                "answered by it): that agent answers it, the coordinator gets it with its digest")
     elif mine:
-        why = "a reply in its own thread" + (": fyi, wakes only the thread's starter" if fyi else "")
+        why = _thread_why(item, fyi)
     elif crown and not tasks.mentions(text):
         why = "a plain post naming no agent: wakes only the coordinator, which routes it"
     elif tasks.mentions(text):

@@ -288,11 +288,12 @@ async def _names_me(client: ChatPort, post: Post, kind: str) -> bool:
 
 async def _thread_wakes(client: ChatPort, post: Post, cls: str, uid: str, crown: bool) -> bool:
     """A reply in this agent's own thread wakes it, but not an fyi post (RT-6.14), not an agent's
-    post for the agents it names (RT-6.14 step 8) and, where it holds the crown, not a human's
-    reply in another agent's thread."""
+    post for the agents it names or an `ANSWER` in a thread this agent did not start (RT-6.14 step 8)
+    and, where it holds the crown, not a human's reply in another agent's thread."""
     if post.from_webhook or post.intent == a2a.FYI:
         return False
-    if cls in gate.AGENTS and await gate.left_to_named(client, post, uid):
+    if cls in gate.AGENTS and (await gate.left_to_named(client, post, uid)
+                               or await gate.left_to_crown(client, post, uid)):
         return False
     other = crown and post.root_id and cls not in gate.AGENTS
     return not (other and await gate.other_agents_thread(client, post.root_id, uid))

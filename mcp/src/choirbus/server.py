@@ -5017,6 +5017,8 @@ def _agent_marks(cls: str, post: Any, named: bool | None = None) -> dict[str, An
         marks["names_others"] = True  # RT-6.14 step 8: its thread sleeps (channel.for_the_named)
         if channel.wakes_starter(post):
             marks["starter_too"] = True
+    if channel.answers_person(post):
+        marks[channel.ANSWERS_PERSON] = True  # RT-6.14 step 8: the starter and the coordinator
     return marks
 
 
@@ -5581,16 +5583,22 @@ async def _view_before_judging(events: list[Any]) -> None:
 
 
 async def _push_addressed(item: dict[str, Any], *, unsure: bool = True, look: bool = False) -> bool:
-    """Whether the pusher wakes the agent with item now (RT-6.12 step 3).
+    """Whether the pusher wakes the agent with item now (RT-6.12 step 3), _push_reason."""
+    return bool(await _push_reason(item, unsure=unsure, look=look))
+
+
+async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool = False) -> str:
+    """Why the pusher wakes the agent with item now (channel.wake_reason), "" where it does not.
     unsure: the answer where the bot or the thread cannot be read; the
     re-check of held posts (`_crown_returned`) keeps them held then. look: asked for
     /v1/wake, which hands nothing over (joined.mark)."""
+    in_doubt = channel.ADDRESSED if unsure else ""
     if item.get("gated"):
-        return False  # data for the digest (RT-6.16)
+        return ""  # data for the digest (RT-6.16)
     try:
         uid = await lease._user_id(_get_client())
     except Exception:  # noqa: BLE001 — unsure: wake rather than hold
-        return unsure
+        return in_doubt
     root = slim.root_of(item)
     event = getattr(item, "event", None)
     await _view_before_judging([] if event is None or look else [event])  # /v1/wake does not wait (#1577)
@@ -5598,11 +5606,11 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True, look: bo
     # post wakes the first agent of its author's circle, the holder only where none comes first.
     wake = _plain_wake(uid, event.post if event is not None else None)
     if _new_agent_wakes(item, event, wake, uid, look):
-        return True  # RT-6.6 step 15: a new agent without a task wakes the holder; marked before any early return
+        return channel.ADDRESSED  # RT-6.6 step 15: a new agent without a task wakes the holder; marked before any early return
     mine = await _in_my_thread(item, uid)
     if mine is None:
         if unsure:
-            return True
+            return in_doubt
         mine = False
     crown = bool(wake)
     why = channel.wake_reason(item, coordinator=crown, in_my_thread=mine,
@@ -5610,7 +5618,7 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True, look: bo
                               routes=await lease.routes(_get_client()) if crown else None,
                               agent_thread=crown and await _agent_thread(item, uid, wake))
     _mark_crown(item, why, wake)
-    return bool(why)
+    return why
 
 
 def _plain_wake(uid: str, post: Any) -> str:
@@ -5632,10 +5640,11 @@ def _mark_crown(item: dict[str, Any], why: str, wake: str = lease.WAKE_CROWN) ->
     crown holder says so (for_crown, in the tag for_crown="true"): its to answer or route.
     Never a human's reply in another agent's thread: that agent's (_agent_thread). RT-6.53
     step 6: one that wakes it as the first agent of its author's circle, not as the holder,
-    says for_circle instead: its to answer."""
+    says for_circle instead: its to answer. Never an agent's `ANSWER` to a person (RT-6.14
+    step 8): the coordinator owes it nothing and acts only if the question stayed open."""
     item.pop("for_crown", None)
     item.pop("for_circle", None)
-    if why == channel.CROWN:
+    if why == channel.CROWN and not item.get(channel.ANSWERS_PERSON):
         item["for_circle" if wake == lease.WAKE_CIRCLE else "for_crown"] = True
 
 
@@ -5678,10 +5687,6 @@ async def _mark_returned(e: Any, item: dict[str, Any], uid: str, wake: str, rout
         _mark_crown(item, "")
 
 
-async def _wakes_now(item: dict[str, Any]) -> bool:
-    return await _push_addressed(item, unsure=False)
-
-
 async def _crown_returned() -> None:
     """RT-6.12 step 3: the crown passed to this agent (RT-6.6 step 6), or the circles of
     the holder and the standing agents changed while it stands (RT-6.53 step 6), so the
@@ -5693,11 +5698,11 @@ async def _crown_returned() -> None:
 
 async def _wakes_unworked(item: dict[str, Any]) -> bool:
     """A held post as the crown or a circle moves: one that wakes the agent only as for_crown or
-    for_circle stays for the digest once an agent has dealt with it (hookapi.worked_on, #1614)."""
-    if not await _wakes_now(item):
-        return False
-    if not _woken_plain(item) or not await _worked_on(item):
-        return True
+    for_circle, or as an `ANSWER`, which has neither mark, stays for the digest once an agent has
+    dealt with it (hookapi.worked_on, #1614)."""
+    why = await _push_reason(item, unsure=False)
+    if why != channel.CROWN or not await _worked_on(item):
+        return bool(why)
     _mark_crown(item, "")
     return False
 
