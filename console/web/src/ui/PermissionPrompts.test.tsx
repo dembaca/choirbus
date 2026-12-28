@@ -14,7 +14,7 @@ import { AnswerRefused, type ConsoleApi, type Operator, type PermissionPrompt, t
 import { placeOfSearch, searchOf } from "../nav"
 import { PasskeyError, sign } from "../trust/passkey"
 import { loads, unb64u, type Json } from "../trust/signedobj"
-import { Drawn, pieces } from "./Drawn"
+import { CALM, Drawn, pieces, RAW } from "./Drawn"
 import { allowProof, answerPrompt, CHANGED, offerOf, openPrompts, PermissionPrompts, whereOf } from "./PermissionPrompts"
 import { NOTE } from "./promptDraw"
 import { changedSince, LineWatch, LOCK_MS, ordered, ShiftLock, signatureOf, type Shown } from "./promptGuards"
@@ -85,6 +85,12 @@ describe("RT-6.43 untrusted text is drawn whole and neutralized", () => {
     // no control, format, direction, unusual space, mark or invisible character reaches the page as itself
     expect(drawnOf(text).replace(/<!-- -->/g, "")).not.toMatch(
       /[\u0000-\u001f\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{M}\p{Default_Ignorable_Code_Point}\u00a0\u2003\u3000\u2800]/u)
+  })
+
+  it("an invisible character is shown by its number in both styles", () => {
+    for (const sign of ["\u034f", "\u180e", "\u2424", "\u2800", "\u3164", "\ufe0f", "\ufffc", "\u{e0100}"]) {
+      for (const style of [RAW, CALM]) expect(pieces(sign, style)).toEqual([{ kind: "code", text: sign }])
+    }
   })
 
   it("a direction mark and its typed number look different; 9 spaces show their count, 8 are spaces", () => {
