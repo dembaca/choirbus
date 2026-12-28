@@ -572,6 +572,62 @@ async def test_an_early_presence_asked_while_disconnected_goes_out_on_the_reconn
         task.cancel()
 
 
+def test_the_gap_between_early_presences_grows_with_the_agents_on_the_bus() -> None:
+    """#1644, RT-6.37 step 1: 2 s up to 20 agents, linear above, at most the heartbeat's 30 s; so all agents
+    together send at most ten early presences a second up to 300 agents."""
+    gap = natsbus.presence_gap
+    assert [gap(n) for n in (0, 1, 10, 20, 21, 50, 100, 300, 1000)] == [2, 2, 2, 2, 2.1, 5, 10, 30, 30]
+    assert max(n / gap(n) for n in range(1, 301)) <= 10.0001
+
+
+async def test_the_agents_counted_for_the_gap_are_those_on_the_bus() -> None:
+    bus, _ = _unit_bus()
+    await _presence(bus, "agent-old", 1, T0)
+    late = T0 + natsbus.PRESENCE_FRESH_SEC
+    for i, status in enumerate(("online", "away", "bye"), 2):
+        await _presence(bus, f"agent-{status}", i, late, status=status)
+    assert bus._agents_here() == 2
+
+
+@pytest.mark.parametrize("gap, heartbeat, most", [(0.3, 30.0, 0.29), (0.3, 0.4, 0.29)])
+async def test_two_posts_in_a_row_send_two_presences_and_the_gap_delays_no_heartbeat(
+        monkeypatch: pytest.MonkeyPatch, gap: float, heartbeat: float, most: float) -> None:
+    """#1644, RT-6.37 step 1: the first post's presence goes out at once, the second's after the gap; the
+    heartbeat after them comes a heartbeat after the last presence, the gap not added to it. The gap is the
+    one for the agents on the bus."""
+    counted: list[int] = []
+    monkeypatch.setattr(natsbus, "presence_gap", lambda agents: counted.append(agents) or gap)
+    bus, _ = _unit_bus(heartbeat_sec=heartbeat)
+    for i, status in enumerate(("online", "away", "online", "bye"), 1):
+        await _presence(bus, f"agent-{i}", i, T0, status=status)
+    sent: list[float] = []
+
+    class Nc:
+        async def publish(self, subject: str, data: bytes, headers: dict[str, str] | None = None) -> None:
+            sent.append(time.monotonic())
+
+    bus._nc = Nc()  # type: ignore[assignment]
+    bus._connected = True
+    bus._own_echo = time.monotonic()
+    bus._loop = asyncio.get_running_loop()
+    task = asyncio.create_task(bus._heartbeat())
+    try:
+        start = time.monotonic()
+        bus.presence_soon()
+        await asyncio.sleep(0.1)
+        assert len(sent) == 1 and sent[0] - start < 0.1
+        bus.presence_soon()
+        bus.presence_soon()
+        await asyncio.sleep(gap + 0.1)
+        assert len(sent) == 2 and sent[1] - sent[0] >= most
+        assert counted == [3, 3]
+        if heartbeat < 1:
+            await asyncio.sleep(heartbeat)
+            assert len(sent) == 3 and heartbeat - 0.05 <= sent[2] - sent[1] < gap + heartbeat - 0.05
+    finally:
+        task.cancel()
+
+
 async def test_forgetting_the_claims_unsyncs_until_the_replay_is_read() -> None:
     """RT-6.38 step 1: after the consumer is made anew the view is not synced until a
     delivery with pending 0, so a tick in the replay window does not claim."""
@@ -2667,6 +2723,36 @@ def test_the_card_carries_the_hello_post_and_the_capabilities_bounded() -> None:
     long = decode_presence_card(json.dumps({"v": 1, "status": "online", "capabilities": "x" * 500}).encode())
     assert long.capabilities is not None and len(long.capabilities) <= natsbus.CARD_CAPABILITIES_MAX
     assert decode_presence(body) == "online"
+
+
+def test_the_card_carries_the_posts_of_the_day_and_the_hours_curve() -> None:
+    """#1644, RT-6.37 step 6: `posts`, 0 to 9999, and `post_curve`, twelve base-36 digits; a bad value is
+    dropped and never the message; 0 is a number, unknown is left out."""
+    card = PresenceCard(posts=37, post_curve="0000120z0001")
+    body = encode_presence("online", BOT, card=card)
+    assert (json.loads(body)["posts"], json.loads(body)["post_curve"]) == (37, "0000120z0001")
+    assert decode_presence_card(body) == card
+    assert len(body) - len(encode_presence("online", BOT, card=PresenceCard())) <= 41
+    assert json.loads(encode_presence("online", card=PresenceCard(posts=0))) == {"v": 1, "status": "online", "posts": 0}
+    assert not {"posts", "post_curve"} & set(json.loads(encode_presence("online", card=PresenceCard())))
+    assert decode_presence_card(encode_presence("online", card=PresenceCard(posts=12345))).posts == 9999
+
+    def read(**fields: Any) -> PresenceCard:
+        return decode_presence_card(json.dumps({"v": 1, "status": "online", **fields}).encode())
+
+    for bad in (True, -1, 1.5, "7", None, [7]):
+        assert read(posts=bad).posts is None, bad
+    for bad in ("", "0" * 11, "0" * 13, "00000000000Z", "00000000000 ", "00000000000\n", 7, ["0"] * 12):
+        assert read(post_curve=bad).post_curve is None, bad
+
+
+def test_the_posts_leave_a_presence_that_is_too_large_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The number goes before its curve: a number without a curve says that the last hour had no post."""
+    card = PresenceCard(posts=37, post_curve="0000120z0001", capabilities="gh")
+    whole = len(encode_presence("online", BOT, card=card))
+    monkeypatch.setattr(natsbus, "PRESENCE_BODY_MAX", whole - 1)
+    assert decode_presence_card(encode_presence("online", BOT, card=card)) == \
+        PresenceCard(post_curve="0000120z0001", capabilities="gh")
 
 
 def test_the_card_carries_the_silence_as_the_last_sign() -> None:

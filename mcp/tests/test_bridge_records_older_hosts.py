@@ -47,7 +47,8 @@ READERS = {
 JWS = ("bridge-crown.jws", "bridge-debug.jws", "bridge-mandate.jws", "bridge-mode.jws")
 PROVEN = {
     # RT-6.67 (#1756): `decode_presence_card` joined the readers (the presence that states `person_dm`); the
-    # tags pass with it, v0.131.0 and v0.132.0 too
+    # tags pass with it, v0.131.0 and v0.132.0 too. RT-6.37 step 6 (#1644): the card gained `posts` and
+    # `post_curve`, keys an older reader ignores: the tags pass again
     "natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card":
         "4b7c0583d7a5f6c2d825e7e64076b222703d19464f3465bbb366a3412c4fee6a",
     # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
@@ -313,6 +314,8 @@ PROVEN = {
         # which this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1819 (RT-6.36 step 2): natsbus's reconnect waits (`reconnect.py`, `outage.up`), which this walk
         # reaches; no reader of a bridge record changed: the tags pass again
+        # RT-6.37 (#1644): the presence states the agent's posts (postcount.py) and the gap after an early presence
+        # grows with the agents, which this walk reaches; no reader of a bridge record changed: the tags pass again
         "38dbe247adfcc91307540fc9f22e5ed2b05c0111241fe9a0e8b849b37f981120",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
@@ -525,6 +528,24 @@ def test_a_released_host_drops_a_persons_dm_that_is_no_prompts_answer(
         source = tag_source(host, "permission") if from_tag else None
         parse = load(host, "permission", source, monkeypatch).parse if source else permission.parse
         assert parse(post.text) is None  # the relay's "not a verdict": nothing more happens
+    check_proven(from_tag, _digests, PROVEN)
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_every_host_reads_a_presence_that_states_the_posts(host: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1644, RT-6.37 step 6: `posts` and `post_curve` are two more keys of the presence's card; a released host
+    reads its status and the rest of the card as before."""
+    card = natsbus.PresenceCard(harness="pi", task="t", asks=2, last_post=1763980700, posts=37,
+                                post_curve="0000120z0001")
+    body = natsbus.encode_presence("online", "", card=card, dm=True)
+    assert {"posts", "post_curve"} <= set(json.loads(body))
+    mods, from_tag = _readers(host, monkeypatch)
+    nb = mods["natsbus"]
+    read = nb.decode_presence_card(body)
+    assert (nb.decode_presence(body), nb.decode_presence_dm(body)) == ("online", True)
+    assert (read.harness, read.task, read.asks, read.last_post) == ("pi", "t", 2, 1763980700)
+    if from_tag:
+        assert not hasattr(read, "posts")
     check_proven(from_tag, _digests, PROVEN)
 
 

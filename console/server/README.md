@@ -69,7 +69,9 @@ its home (`lastPostAt`; dropped when more than 5 minutes after the
 presence that states it, else at most that presence's time; on the cards
 of own or trusted agents only, `Fleet.own_or_trusted` with the operator's
 anchor as for `/v1/agent-stats`, null on every other card and before the
-login's own record arrived), and the version (`version`, on every card) and the context (`ctx`, in percent, on the cards of own or trusted agents only like `lastPostAt`, else null) the presence's `release` and `usage` fields carry as the status text states them (RT-6.37 step 6, self-stated: shown as text,
+login's own record arrived; `ownOrTrusted` says on every card which those are, and `postMark` is the presence's
+`last_post` as stated, for the page's light, RT-6.43 step 16), the posts of the last 24 hours and the last hour's curve
+(`posts24h`, `postCurve`: the presence's `posts` and `post_curve`, RT-6.43 step 17; null like `lastPostAt`, and on an offline agent's card), and the version (`version`, on every card) and the context (`ctx`, in percent, on the cards of own or trusted agents only like `lastPostAt`, else null) the presence's `release` and `usage` fields carry as the status text states them (RT-6.37 step 6, self-stated: shown as text,
 never trusted); everything the bus does not carry today, and those fields
 from an older MCP server, arrive as unknown (`null`/empty), never guessed as zero — the app shows `n/a`.
 "On the bus since" (`helloAt`; the MCP server's bus start, not the HELLO post) is when the agent's bus started as its presence

@@ -1970,7 +1970,13 @@ that front end: it is the operators' view of the bus itself.
      name the cards show: the graph hands out no anchor the list does not. Two anchors with one name stay two nodes.
      The operator's own node is marked `you` from the login's own record, never from a value the browser sends.
    - **Live:** a changed state recolours a node; only a node that comes or goes lays the graph out again, with the
-     others left in place.
+     others left in place. Since #1644 an agent, its home and the line between them light up for a moment when
+     something happens there, only for own and trusted agents, and nothing moves without an event
+     ([RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 16). Their posts of the last 24 hours
+     and the last hour's curve stand in the list and the detail (step 17). Every agent on the bus can read both in the presence, as it
+     can the time of the last post. A subject of its own that only consoles read would spare the agents these messages, at the price of
+     a new right for every agent; instead the gap between two early presences grows with the agents on the bus
+     ([RT-6.37](06-runtime-view.md#637-a-nats-senders-owner-and-presence) step 1).
    - Not back from the old Graph view: asks as nodes, edges to trusted humans and between agents (coordination,
      tasks, mandates) and transitive edges.
 

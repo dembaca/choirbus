@@ -37,7 +37,7 @@ from . import (
     __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, comeback, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, questions, remnants,
-    owners, ownpost, permission, persondm, promptrelay, rebind,
+    owners, ownpost, permission, persondm, postcount, promptrelay, rebind,
     identity, joined, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, takenback, tasks, threadread, trust,
     unanswered, unread, usage, waiver, workspace_project,
     natsfiles,
@@ -544,7 +544,8 @@ def _presence_card(home: str = "") -> natsbus.PresenceCard:
     last posted in its home, the channel id `home` (NatsPort.home_id), and the roster's
     numbers and version as the status text states them (`usage.segments`, `release.segment`,
     read back by the roster of a home on plan B piece 2), and when this process's bus
-    started (`since`, #367). natsbus bounds each field."""
+    started (`since`, #367), and how often the agent posted there in the last 24 hours, with the
+    last hour's curve (postcount, #1644). natsbus bounds each field."""
     me = stats.bot_id()
     # this process's announce, else the one a server before it kept in the same session
     # (a resumed session announces no more, #352)
@@ -553,6 +554,7 @@ def _presence_card(home: str = "") -> natsbus.PresenceCard:
     # console's HELLO thread, none for a record of another channel
     kept = ownpost.read(me) if me and home else {}
     hello_post = natsbus.card_hello(kept.get("HELLO")) if kept.get("CHANNEL") == home else None
+    posts, curve = postcount.stated(me, home, kept) or (None, None)
     return natsbus.PresenceCard(harness=stats.harness(), model=hello.get("model"),
                                 task=hello.get("task"), branch=hello.get("branch"),
                                 # #665: until an announce states one, the workspace's own remote
@@ -567,7 +569,8 @@ def _presence_card(home: str = "") -> natsbus.PresenceCard:
                                 background=_background_pair(),
                                 hello=hello_post,
                                 capabilities=hello.get("capabilities") or None,
-                                silent=lease.silent_sign(me) if me else None)
+                                silent=lease.silent_sign(me) if me else None,
+                                posts=posts, post_curve=curve)
 
 
 def _background_pair() -> tuple[int, int] | None:
@@ -6016,6 +6019,7 @@ def _cleanup_on_exit() -> None:
         log.info("BYE: %s", ownpost.bye_sync(_client, identity.key_now(_client)))
     except Exception as exc:  # noqa: BLE001 — never block teardown
         log.info("BYE skipped: %s", exc)
+    postcount.flush()  # the goodbye is a post too; os._exit waits for no thread
     try:  # RT-6.9 step 2: the last part went on NATS or is lost; no chat line (#542)
         log.info("overhead stats: %s", stats.end(stats.final(VERSION, _fixed())))
     except Exception as exc:  # noqa: BLE001 — never block teardown

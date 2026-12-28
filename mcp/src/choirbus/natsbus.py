@@ -72,7 +72,8 @@ DRAIN_SEC = 5.0
 
 MAX_BODY = 65536  # the BUS stream's max_msg_size
 HEARTBEAT_SEC = 30.0
-PRESENCE_SOON_SEC = 2.0  # plan B piece 9: the least time after an early presence (presence_soon)
+PRESENCE_SOON_SEC = 2.0  # plan B piece 9: the least time after an early presence (presence_soon) ...
+PRESENCE_SOON_AGENTS = 20  # ... with up to this many agents on the bus; with more it grows (presence_gap)
 PRESENCE_RETRY_SEC = 1.0  # #699: how often an early presence not yet sent (no connection) is tried
 PRESENCE_FRESH_SEC = 90.0  # a holder's last presence must be younger than this
 # The crown's handover (RT-6.38 step 12, #454): a claim marked `take` is a pending take for this
@@ -651,8 +652,16 @@ class PresenceCard:
     # of its last sign; None while it is alive and for an older server (#848). Over NATS no
     # status text carries the 💤 `silent`, so a peer reads it here, for the reason of a move.
     silent: int | None = None
+    # The agent's own posts in its home of the last 24 hours, and those of the last hour as twelve
+    # base-36 digits of five minutes each, oldest first, `z` for 35 or more (postcount.py, #1644);
+    # posts without a curve: none in the last hour.
+    # None for an older server and while the number is not known for sure; 0 is a number.
+    posts: int | None = None
+    post_curve: str | None = None
 
 
+CARD_POSTS_MAX = 9999
+CARD_CURVE_RE = re.compile(r"[0-9a-z]{12}")
 CARD_USAGE_MAX = 80
 CARD_CAPABILITIES_MAX = 120  # characters, one line, as the task
 CARD_BACKGROUND_MAX = 99
@@ -791,6 +800,18 @@ def card_asks(v: object) -> int | None:
     return min(v, CARD_ASKS_MAX)
 
 
+def card_posts(v: object) -> int | None:
+    """A non-negative int, capped at CARD_POSTS_MAX; None for anything else."""
+    if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+        return None
+    return min(v, CARD_POSTS_MAX)
+
+
+def card_curve(v: object) -> str | None:
+    """Twelve base-36 digits; None for anything else (dropped, never repaired)."""
+    return v if isinstance(v, str) and CARD_CURVE_RE.fullmatch(v) else None
+
+
 def card_background(v: object) -> tuple[int, int] | None:
     """`{"subagents": n, "jobs": m}` (or the pair) as two ints, each 0 to
     CARD_BACKGROUND_MAX (capped); None for anything else, or when both are 0 (#664)."""
@@ -839,16 +860,25 @@ def clean_card(card: PresenceCard) -> PresenceCard:
                         state=card_state(card.state), background=card_background(card.background),
                         hello=card_hello(card.hello),
                         capabilities=card_text(card.capabilities, CARD_CAPABILITIES_MAX) or None,
-                        silent=card_epoch(card.silent) or None)
+                        silent=card_epoch(card.silent) or None,
+                        posts=card_posts(card.posts), post_curve=card_curve(card.post_curve))
 
 
 _CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release",
-              "state", "project", "since", "background", "hello", "capabilities", "silent")
+              "state", "project", "since", "background", "hello", "capabilities", "silent", "posts", "post_curve")
 # What the encoder makes at most, as ASK_BODY_MAX: the stream's 4096 with a margin for headers a
 # client library may add. Past it the card's text fields go, least needed first (#352); the
 # status, the names, the switches, the counts and the times always stay.
 PRESENCE_BODY_MAX = 3840
-_CARD_SHED = ("capabilities", "usage", "release", "project", "task", "model", "branch")
+_CARD_SHED = ("posts", "post_curve", "capabilities", "usage", "release", "project", "task", "model", "branch")
+
+
+def presence_gap(agents: int) -> float:
+    """The least time between two early presences of one agent (RT-6.37 step 1, #1644), growing with the
+    agents on the bus, since each reads every presence: 2 s up to 20 agents, a tenth of a second an agent
+    above (10 s with 100), at most the heartbeat's 30 s. So all the agents together send at most ten a second
+    from 20 agents up to 300, and beyond that no more than their heartbeats would."""
+    return min(HEARTBEAT_SEC, PRESENCE_SOON_SEC * max(1.0, agents / PRESENCE_SOON_AGENTS))
 
 
 def encode_presence(status: str, bot: str = "", bot_name: str = "",
@@ -4234,11 +4264,13 @@ class NatsBus:
             log.warning("nats bus: on_fatal callback failed: %s", type(err).__name__)
 
     async def _heartbeat(self) -> None:
+        slept = 0.0
         while True:
-            try:
-                await asyncio.wait_for(self._presence_soon.wait(), self._heartbeat_sec)
+            try:  # the gap after an early presence is part of the heartbeat's wait, never on top of it
+                await asyncio.wait_for(self._presence_soon.wait(), max(0.0, self._heartbeat_sec - slept))
             except asyncio.TimeoutError:
                 pass
+            slept = 0.0
             soon = self._presence_soon.is_set()
             self._presence_soon.clear()
             opened = self._open_presences
@@ -4263,7 +4295,8 @@ class NatsBus:
                 await asyncio.sleep(PRESENCE_RETRY_SEC)
                 continue
             if soon:
-                await asyncio.sleep(PRESENCE_SOON_SEC)  # a burst of changes sends one a while
+                slept = presence_gap(self._agents_here())
+                await asyncio.sleep(slept)  # a burst of changes sends one a while
 
     async def _watch_level(self) -> dict[str, Any] | None:
         """RT-6.52 step 12: a new host's entry of the signed approvals starts once the owner's keys are
@@ -4286,7 +4319,7 @@ class NatsBus:
 
     def presence_soon(self) -> None:
         """Plan B piece 9: the status this presence states changed, so the next presence goes
-        out now (PRESENCE_SOON_SEC after the last early one at most), not at the next
+        out now (presence_gap after the last early one at most), not at the next
         heartbeat. Safe from any thread: the event is set in the bus's own loop."""
         loop = self._loop
         if loop is None or loop.is_closed():
@@ -5150,6 +5183,10 @@ class NatsBus:
         home without a record, before the consumer's first delivery, or without a bus."""
         rec = self._goal.get(home)
         return rec[2] if rec is not None else None
+
+    def _agents_here(self) -> int:
+        """How many agents are on the bus, in every home, by their presences."""
+        return sum(self.presence_of(agent) != "offline" for agent in self._presence)
 
     def presence_of(self, agent: str) -> str:
         """online or away while the agent's last presence is younger than

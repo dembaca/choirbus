@@ -117,6 +117,11 @@ image.
     operator's own node is marked "you", and a click on an agent opens the
     detail drawer over the graph. The graph and both libraries are a chunk of
     their own, imported the first time the strip unfolds.
+  - **The lights** (#1644, [RT-6.43 step 16](../../docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator);
+    `src/live.ts`, `src/ui/Led.tsx`): on own and trusted agents and their homes. A new light is a class
+    with a CSS transition, never a keyframe animation: that would run whenever an element appears.
+  - **The posts** (#1644, RT-6.43 step 17; `src/ui/PostCount.tsx`): the number of the last 24 hours and the last hour's
+    curve, on the same agents, their homes and the detail; hidden while the bus is not read.
   - **Remembered per person** (`src/prefs.ts`, this browser's `localStorage`
     under the operator's name; a storage that refuses is no error): the panel
     open or folded, the grouping, the folded groups, the scope, the Stats
