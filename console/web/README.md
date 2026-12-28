@@ -102,10 +102,11 @@ image.
     no longer prints the first two): "No per-agent numbers for
     agents of other owners. Rows are of own or trusted agents running now: one
     has no row until its first STATS part arrives, and loses it when it goes
-    offline." The detail of one agent without a row says instead: "No numbers
-    for this agent: it is not yours and does not trust you, or it is offline, or its
-    first STATS part has not arrived yet." A group's token sum adds up the agents the operator may see
-    numbers of and says how many that are.
+    offline." The detail of one agent without a row says only "No numbers yet"
+    (its card states a context or a last post, so it is own or trusted) or "No
+    numbers yet, or not yours to see", and has no "Today" section for an offline
+    one. A group's token sum adds up the agents the operator may see numbers of
+    and says how many that are.
   - **The graph strip** (#353, ADR-015's addition "the graph as a strip on
     the Agents page"; `src/ui/GraphStrip.tsx`): a narrow strip without a label
     at the page's right edge, one icon button ("Unfold the graph"), folded at
@@ -117,6 +118,11 @@ image.
     operator's own node is marked "you", and a click on an agent opens the
     detail drawer over the graph. The graph and both libraries are a chunk of
     their own, imported the first time the strip unfolds.
+  - **The lights** (#1644, [RT-6.43 step 16](../../docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator);
+    `src/live.ts`, `src/ui/Led.tsx`): on own and trusted agents and their homes. A new light is a class
+    with a CSS transition, never a keyframe animation: that would run whenever an element appears.
+  - **The posts** (#1644, RT-6.43 step 17; `src/ui/PostCount.tsx`): the number of the last 24 hours and the last hour's
+    curve, on the same agents, their homes and the detail; hidden while the bus is not read.
   - **Remembered per person** (`src/prefs.ts`, this browser's `localStorage`
     under the operator's name; a storage that refuses is no error): the panel
     open or folded, the grouping, the folded groups, the scope, the Stats

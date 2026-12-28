@@ -9,8 +9,12 @@ import os
 import subprocess
 import time
 
-from hook_rig import CHANNEL, IN_PROJECT, ME, PROJECT, ROOT, TEAM, MmChat, hook_api, presence_of
-from choirbus import hookapi, login as login_mod, ownpost
+import pytest
+from fakes import FakeEvents
+from hook_rig import (CHANNEL, IN_PROJECT, IN_PROJECT_SWITCH, ME, OWNER, PROJECT, ROOT, TEAM, MmChat, hook_api,
+                      presence_of)
+from choirbus import a2a, hookapi, login as login_mod, owners, ownpost, server, stall
+from choirbus.websocket_inbox import WebSocketInbox
 
 STOP = "hooks/stop-inbox-check.sh"
 PROMPT = "hooks/turn-status.sh"
@@ -368,6 +372,46 @@ def test_coordinator_listens_longer(mm, run):
     r = run(STOP, **IN_PROJECT)
     assert r.blocked and int(until_in(r.reason) - time.time()) in range(7190, 7201)
     assert "120 min" in r.banner and "timeout 7200000" in r.reason
+
+
+@pytest.mark.parametrize("asker", ["the coordinator", "another agent"])
+@pytest.mark.parametrize("then_stalled", [False, True])
+def test_an_ask_to_a_human_does_not_hold_the_coordinator(mm, run, monkeypatch, asker, then_stalled):
+    """RT-6.19 step 2 to RT-6.2 step 1 (#666), from the ask to the Stop hook: an ask to a human, the
+    coordinator's own or another agent's, open and quiet for 50 min wakes no stall, so the hook lets the
+    coordinator's turn end. A post that waits for an agent beside it does: the hook drains the stall."""
+    now = time.time()
+    d = run.state_dir
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"coord-{ME}.env").write_text(f"CROWN_UNTIL={int(now) + 600}\n")
+    monkeypatch.setenv("XDG_STATE_HOME", str(d.parent))
+    monkeypatch.setenv("CB_MM_TRUSTED_HUMAN_USER_IDS", OWNER)
+    monkeypatch.setenv(IN_PROJECT_SWITCH, "1")
+    mm.agent(ME, "agent-test", 1000, emoji="crown")
+    mm.agent(OTHER, "agent-other", 2000, emoji="ear")
+    mm.users.append({"id": OWNER, "username": "dembaca", "is_bot": False})
+    need = "\U0001F64B @dembaca — **Merge PR #4?**"
+    other_post(mm, need, user_id=ME if asker == "the coordinator" else OTHER, age_s=3000 + AHEAD_S, props=a2a.props(need, kind=a2a.ASK))
+    if then_stalled:
+        other_post(mm, "@agent-other which port?", user_id=OWNER, age_s=2900 + AHEAD_S)
+    mm.own_post("IDLE · done: x · open: Merge PR #4?", int((now - 2800) * 1000))
+
+    chat = MmChat(mm)
+    inbox = WebSocketInbox(client=chat, source=FakeEvents())
+    monkeypatch.setattr(server, "_inbox", inbox)
+    monkeypatch.setattr(server, "_get_inbox", lambda: inbox)
+    monkeypatch.setattr(stall, "sink", server._stall_event)
+    monkeypatch.setattr(stall, "waiting", server._stall_waits)
+    looked = []
+    monkeypatch.setattr(stall, "items", lambda *a, _real=stall.items, **kw: looked.append(_real(*a, **kw)) or looked[-1])
+    asyncio.run(stall.check(chat, ME, now))
+    owners.reset()  # it holds the owners it read: the next test reads its own
+    assert [i["what"] for i in looked[0]] == ["ask", "post"][:1 + then_stalled]  # the check saw the open ask
+
+    r = run(STOP, CB_LISTEN_COORD_SEC="0", **IN_PROJECT)  # no listen window: only what holds the turn
+    assert r.blocked == then_stalled, r.reason
+    if then_stalled:
+        assert "1 unread message(s)" in r.reason
 
 
 def test_window_over_goes_idle(mm, run):

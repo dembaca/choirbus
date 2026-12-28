@@ -113,6 +113,36 @@ describe("the strip's nodes (#353)", () => {
   })
 })
 
+describe("the lights in the graph (#1644)", () => {
+  const own = cards.map((c) => ({ ...c, ownOrTrusted: c.name !== C }))
+  const litEdges = (g: { edges: { id: string; className?: string }[] }) =>
+    g.edges.filter((e) => e.className?.includes("graph__edge--lit")).map((e) => e.id)
+
+  it("lights the agent, its home and the line between them, no owner, guest channel or other agent", () => {
+    const flow = toFlow({ graph: mine, cards: own, fleetSeen: true, lit: new Set([A]) })
+    expect(litEdges(flow)).toEqual([`coordinates:agent:${A}->channel:dev`])
+    expect(flow.nodes.map((n) => [n.id, (n.data as FlowData).light])).toEqual([
+      [`agent:${A}`, "lit"], [`agent:${B}`, "off"], ["channel:dev", "lit"], ["channel:ops", "off"], [ME, undefined]])
+  })
+
+  it("has no light for another owner's agent, its home or its line", () => {
+    const theirs = cards.map((c) => ({ ...c, ownOrTrusted: false }))
+    const flow = toFlow({ graph: mine, cards: theirs, fleetSeen: true, lit: new Set([A]) })
+    expect(litEdges(flow)).toEqual([])
+    expect(flow.nodes.every((n) => (n.data as FlowData).light === undefined)).toBe(true)
+  })
+
+  it("moves no node and lays nothing out again", () => {
+    const dark = toFlow({ graph: mine, cards: own, fleetSeen: true })
+    const first = reconcile([], [], dark.nodes, dark.edges)
+    const lit = toFlow({ graph: mine, cards: own, fleetSeen: true, lit: new Set([A]) })
+    const next = reconcile(first.nodes, first.edges, lit.nodes, lit.edges)
+    expect(next.relayout).toBe(false)
+    expect(next.nodes.map((n) => n.position)).toEqual(first.nodes.map((n) => n.position))
+    expect(litEdges(next)).toHaveLength(1)
+  })
+})
+
 describe("the strip's layout (#353)", () => {
   it("puts people, agents and channels in three columns", () => {
     const flow = toFlow({ graph: mine, cards, fleetSeen: true })

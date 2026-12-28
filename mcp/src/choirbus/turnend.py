@@ -171,12 +171,15 @@ def _called(p: Mapping[str, Any], username: str, coord: bool) -> bool:
     return (not marked and named(p, username)) or (coord and bool(p.get("joined_open")))
 
 
-def _wakes_thread(p: Mapping[str, Any], mine: bool) -> bool:
+def _wakes_thread(p: Mapping[str, Any], mine: bool, plain: bool) -> bool:
     """A reply in a thread of the agent's wakes it, `mine` where it started the thread: an fyi post
     only its starter (RT-6.14), an agent's post for the agents it names nobody, but a BLOCKED, NO or
-    CANCEL one the starter (step 8)."""
+    CANCEL one the starter, and an ANSWER without the fyi intent the starter and the coordinator
+    (step 8; `plain`: the post is this agent's as one that names nobody)."""
     if p.get("names_others"):
         return mine and bool(p.get("starter_too"))
+    if p.get("answers_person"):
+        return mine or plain
     return mine or not p.get("fyi")
 
 
@@ -189,7 +192,8 @@ def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]]
     its server answers (RT-6.21), one in a thread it posted in, or holding the
     👑 one that names no agent (RT-6.6 step 5), wakes it at once unless it is an agent's
     fyi post in a thread the agent did not start (RT-6.14), an agent's post that names
-    others (names_others, step 8; BLOCKED, NO or CANCEL still wakes the starter) or gated (RT-6.16);
+    others (names_others, step 8; BLOCKED, NO or CANCEL still wakes the starter), an agent's ANSWER
+    (answers_person, step 8: the starter and the 👑 alone) or gated (RT-6.16);
     holding the 👑, a human's reply in another agent's thread (agent_thread)
     wakes it in no way but a name (RT-6.6 step 5);
     `plain` (RT-6.53 step 6, #1057) decides per post instead of `coordinator`: a person's plain
@@ -210,11 +214,12 @@ def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]]
         coord = coord_of(p)
         others_thread = coord and bool(p.get("agent_thread"))  # RT-6.6 step 5
         # my_thread / my_root: from the whole thread (RT-6.2 step 4), beyond `recent`.
-        seen = not others_thread and ((coord and not p.get("names_agent"))
+        routed = coord and not p.get("names_agent")
+        seen = not others_thread and (routed
                                       or (bool(root) and root in threads) or bool(p.get("my_thread")))
         mine = (bool(root) and root in roots) or bool(p.get("my_root"))
         if not p.get("gated") and (_called(p, username, coord) or p.get("absent")
-                                   or (seen and _wakes_thread(p, mine))):
+                                   or (seen and _wakes_thread(p, mine, routed))):
             addressed += 1
         else:
             others.append(p)

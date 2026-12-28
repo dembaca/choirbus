@@ -4,7 +4,8 @@ import type { AgentCard, AgentStatsRow, Ask, GroupBy, GroupsAnswer, Scope } from
 import { mockApi, mockGroups } from "../api/mock"
 import { DEFAULT_PREFS, type Prefs } from "../prefs"
 import { AgentList, EMPTY, STATE_ORDER, StateBar, foldPatch, HOLD_IDLE_MS, holdOrder, matches, orderHold, quietLabel, rankOf, type Shown } from "./AgentList"
-import { NO_AGENT_ROW, NO_LAST_POST, NO_STATS_ROW, statsByAgent } from "./agents"
+import { LiveContext } from "./BusReading"
+import { NO_LAST_POST, NO_STATS_ROW, statsByAgent } from "./agents"
 import { Detail } from "./Detail"
 import { sourceText } from "../sourceText"
 
@@ -23,7 +24,7 @@ const noop = () => {}
 
 async function list(opts: {
   cards?: AgentCard[]; asks?: Ask[]; by?: GroupBy; scope?: Scope; prefs?: Partial<Prefs>
-  stats?: boolean; query?: string; panelFolded?: boolean; selected?: string
+  lit?: string[]; stats?: boolean; query?: string; panelFolded?: boolean; selected?: string; live?: boolean
   patch?: (answer: GroupsAnswer) => GroupsAnswer
   rows?: (rows: AgentStatsRow[]) => AgentStatsRow[]
 } = {}): Promise<string> {
@@ -35,11 +36,11 @@ async function list(opts: {
   const rows = (opts.rows ?? ((r) => r))(await mockApi().agentStats())
   const answer = (opts.patch ?? ((a) => a))(mockGroups(cards, asks, rows, by, scope))
   return renderToStaticMarkup(
-    <AgentList answer={answer} cards={cards} asks={asks}
+    <LiveContext.Provider value={opts.live ?? true}><AgentList answer={answer} cards={cards} asks={asks}
       stats={opts.stats === false ? null : statsByAgent(rows)}
       prefs={{ ...DEFAULT_PREFS, by, scope, ...opts.prefs }} query={opts.query ?? ""}
-      onQuery={noop} panelFolded={opts.panelFolded} selected={opts.selected}
-      onOpenAgent={noop} />)
+      onQuery={noop} panelFolded={opts.panelFolded} selected={opts.selected} lit={new Set(opts.lit)}
+      onOpenAgent={noop} /></LiveContext.Provider>)
 }
 
 describe("the agents list (#283)", () => {
@@ -130,11 +131,12 @@ describe("the agents list (#283)", () => {
     const dev = cards.filter((c) => c.home === "~web-app")
     expect(html).toContain(`${dev.filter((c) => c.state !== "offline").length} of ${dev.length} reachable`)
     expect(html).toContain("for you")  // the group with the operator's ask
-    // the row's three columns
+    // the row's four columns
     expect((html.match(/class="agents__who"/g) ?? []).length).toBe(cards.length + guestRows)
     expect((html.match(/class="agents__status"/g) ?? []).length).toBe(cards.length + guestRows)
     expect((html.match(/class="agents__work"/g) ?? []).length).toBe(cards.length + guestRows)
-    expect(html).not.toContain("agents__today")  // no fourth column with the panel open
+    expect((html.match(/class="agents__today/g) ?? []).length).toBe(cards.length + guestRows)
+    expect(html).not.toContain("tool calls")  // only with the panel folded
     expect(asks.length).toBeGreaterThan(0)
   })
 
@@ -253,11 +255,30 @@ describe("the agents list (#283)", () => {
     expect(foldPatch(prefs, "~a", false, false)).toEqual({ folded: { "home:~a": false } })
   })
 
-  it("gives each row a fourth column with the panel folded (posts, tool calls, owner)", async () => {
+  it("adds the tool calls and the owner to the last column with the panel folded", async () => {
     const html = await list({ scope: "mine", panelFolded: true })
     expect(html).toContain("agents__row--wide")
-    expect(html).toContain("12 posts · 61 tool calls")
+    expect(html).toContain('<span title="tool calls of the last 24 hours">61 tool calls</span>')
     expect(html).toContain('title="the responsible human">dion<')
+    // an agent whose presence states no posts (an older MCP server): those of the statistics
+    const cards = (await fleet()).cards.map((c) => ({ ...c, posts24h: null, postCurve: null }))
+    expect(await list({ cards, scope: "mine", panelFolded: true })).toContain("12 posts · 61 tool calls")
+    // and without the bus, which hides the presence's number
+    expect(await list({ scope: "mine", panelFolded: true, live: false })).toContain("12 posts · 61 tool calls")
+  })
+
+  it("shows the posts of own and trusted agents and of their home, whatever is searched (#1644)", async () => {
+    const own = { ...(await fleet()).cards.find((c) => c.ownOrTrusted && c.state !== "offline")!, guests: [] }
+    const curve = Array<number>(12).fill(1)
+    const cards: AgentCard[] = [{ ...own, name: "one", posts24h: 5, postCurve: curve },
+      { ...own, name: "two", posts24h: 7, postCurve: curve }, { ...own, name: "off", state: "offline", posts24h: null },
+      { ...own, name: "strange", ownOrTrusted: false, posts24h: null, postCurve: null }]
+    const numbers = (html: string) => [...html.matchAll(/<b>(\d+)<\/b> today/g)].map((m) => Number(m[1]))
+    const at = { cards, asks: [], prefs: { folded: { [`home:${own.home}`]: false } } }
+    expect(numbers(await list(at))).toEqual([12, 5, 7])
+    expect(numbers(await list({ ...at, query: "two" }))).toEqual([12, 7])
+    expect(numbers(await list({ ...at, by: "none" }))).toEqual([5, 7])  // no header, no home's number
+    expect(numbers(await list({ ...at, by: "owner", prefs: { folded: { [`owner:${own.for}`]: false } } }))).toEqual([5, 7])
   })
 
   it("marks the open agent and shows 'waits on you' from the asks", async () => {
@@ -355,10 +376,25 @@ describe("the detail", () => {
     expect(quiet).toContain("<dt>Tokens (input-token equivalents)</dt><dd>n/a</dd>")
     expect(quiet).toContain("<dt>Posts</dt><dd>21</dd>")
     const other = cards.find((c) => !stats!.has(c.name))!
-    // #367: the drawer never says "other owners" of an own agent that has no row yet
-    expect(detail(other, stats)).toContain(NO_AGENT_ROW)
-    expect(detail(other, stats)).not.toContain(NO_STATS_ROW)
     expect(detail(other, null)).toContain("Not read yet.")
+  })
+
+  it("says only what is missing for an agent without a row, nothing for an offline one (#311 point 10)", async () => {
+    const { cards, asks } = await fleet()
+    const detail = (card: AgentCard) => renderToStaticMarkup(
+      <Detail api={mockApi()} card={card} ask={null} asks={asks} stats={new Map()} onClose={noop} onFail={noop} />)
+    const card: AgentCard = { ...cards[0], state: "working", ctx: null, lastPostAt: null }
+    // #367: it could be an own agent before its first STATS part or another owner's: it says both
+    expect(detail(card)).toContain('<p class="muted small">No numbers yet, or not yours to see</p>')
+    expect(detail(card)).not.toContain(NO_STATS_ROW)
+    // ctx and the last post go only on own or trusted agents' cards: the numbers are still to come
+    for (const own of [{ ...card, ctx: 12 }, { ...card, lastPostAt: Date.now() }]) {
+      expect(detail(own)).toContain('<p class="muted small">No numbers yet</p>')
+    }
+    const offline = detail({ ...card, state: "offline", ctx: 12 })
+    expect(offline).toContain("pill--offline")
+    expect(offline).not.toContain('aria-label="Today"')
+    expect(offline).not.toContain("No numbers")
   })
 
   it("says plainly why a card shows no last post, never as silence (#201)", async () => {
@@ -465,5 +501,41 @@ describe("grouped by version (#1409)", () => {
     const html = await list({ by: "version", patch: (answer) => ({ ...answer,
       groups: answer.groups.map((g) => ({ ...g, olderThan: "v0.131.0" })) }) })
     expect(html).toContain("older than v0.131.0")
+  })
+})
+
+describe("the lights in the list (#1644)", () => {
+  const count = (html: string, what: string) => html.split(what).length - 1
+  const LIT = 'class="led led--lit"'
+
+  it("shows a lit agent and its home, and a home's light only when grouped by home", async () => {
+    const { cards } = await fleet()
+    const own = cards.find((c) => c.ownOrTrusted)!
+    const folded = { [`home:${own.home}`]: false, "none:": false }
+    const byHome = await list({ cards, lit: [own.name], prefs: { folded } })
+    expect(count(byHome, LIT)).toBe(2)
+    const head = byHome.slice(byHome.lastIndexOf('class="group__head"', byHome.indexOf(LIT)), byHome.indexOf(LIT))
+    expect(byHome.slice(byHome.indexOf(LIT)).indexOf(`>${own.home}<`)).toBeLessThan(200)
+    expect(head).not.toContain("</button>")
+    expect(count(await list({ cards, lit: [own.name], by: "none" }), LIT)).toBe(1)
+  })
+
+  it("shows no light in any grouping without an event, and none at all for others' agents", async () => {
+    const { cards } = await fleet()
+    for (const by of ["home", "repo", "owner", "status", "version", "none"] as const) {
+      expect(await list({ cards, by })).not.toContain(LIT)
+    }
+    const theirs = cards.map((c) => ({ ...c, ownOrTrusted: false }))
+    const html = await list({ cards: theirs, lit: cards.map((c) => c.name), by: "none" })
+    expect(html).not.toContain(LIT)
+    expect(count(html, 'class="led led--none"')).toBe(theirs.length)
+  })
+
+  it("stands before the name in the detail, and is absent for others' agents", async () => {
+    const { cards } = await fleet()
+    const detail = (light: "lit" | "none") => renderToStaticMarkup(
+      <Detail api={mockApi()} card={cards[0]} ask={null} asks={[]} light={light} onClose={noop} onFail={noop} />)
+    expect(detail("lit")).toMatch(/class="detail__title"><span class="led led--lit" role="img" aria-label="activity just now"/)
+    expect(detail("none")).not.toContain('class="led')
   })
 })

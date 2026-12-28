@@ -55,3 +55,12 @@ describe("an expired ask in the drawer (#1820)", () => {
     for (const gone of ["Waiting on you", "for you", "may answer", "Answer it in"]) expect(html).not.toContain(gone)
   })
 })
+
+describe("the drawer's posts (#1644, RT-6.43 step 17)", () => {
+  it("shows the number and the curve the card states, nothing without one", () => {
+    const html = shown(card({ ownOrTrusted: true, posts24h: 37, postCurve: Array<number>(12).fill(2) }))
+    expect(html).toContain("<b>37</b> today")
+    expect(html).toContain('aria-label="posts in the last hour"')
+    expect(shown(card({ ownOrTrusted: true, posts24h: null }))).not.toContain("posts today")
+  })
+})

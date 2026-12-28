@@ -98,12 +98,19 @@ export function isOpen(ask: Ask): boolean {
  * never as "n/a" (that is a number no part states). The README, the
  * CHANGELOG and ADR-015 quote both sentences word for word. Since 0.120.0 the
  * agents list no longer prints this sentence (the owner wanted less text on
- * it); the contract text stays, and the detail still says it per agent. */
+ * it); the contract text stays, and the detail says per agent only what is
+ * missing (`missingNumbers`). */
 export const NO_STATS_ROW = "No per-agent numbers for agents of other owners."
-/** The drawer's word for one agent without a row (#367): the list cannot tell an own
- * agent before its first STATS part from another owner's, so it names both. */
-export const NO_AGENT_ROW =
-  "No numbers for this agent: it is not yours and does not trust you, or it is offline, or its first STATS part has not arrived yet."
+/** What the drawer's Today section says of an agent without a row (#311 point 10): "" with a
+ * row or while none was read; null: no section, as the "offline" mark above says it. The server puts `ctx` and `lastPostAt` only on own
+ * or trusted agents' cards, so either one says the numbers are still to come; without both
+ * the drawer cannot tell that from another owner's agent (#367) and says both. */
+export function missingNumbers(card: Pick<AgentCard, "state" | "ctx" | "lastPostAt">,
+    row: AgentStatsRow | null | undefined): string | null {
+  if (row !== null) return ""
+  if (card.state === "offline") return null
+  return card.ctx !== null || card.lastPostAt !== null ? "No numbers yet" : "No numbers yet, or not yours to see"
+}
 export const STATS_ROWS_NOTE =
   "Rows are of own or trusted agents running now: one has no row until its first STATS part arrives, and loses it when it goes offline."
 

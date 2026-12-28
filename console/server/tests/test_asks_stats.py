@@ -1095,6 +1095,14 @@ def test_the_activity_bars_bundle_the_bus_words_in_four_groups() -> None:
     assert A not in json.dumps(book.reports("12m")) and B not in json.dumps(book.reports("12m"))
 
 
+def test_an_answer_to_a_person_counts_as_organising_and_keeps_its_name() -> None:
+    """RT-6.14 step 2 (#1787): as a plain reply does; the word is there for the hover."""
+    book = book_with((A, LINE | {"post_words": {"ANSWER": [2, 10], "plain": [1, 5]}}, NOW - 600))
+    last = book.reports("7d")[0]["activity"]["bars"][-1]
+    assert last["groups"] == {"working": 0, "finished": 0, "asking": 0, "organising": 3}
+    assert last["words"] == {"ANSWER": 2, "plain": 1}
+
+
 def test_buckets_start_at_midnight_monday_and_the_first_of_the_month_utc() -> None:
     from datetime import datetime, timezone
     from console_server.stats_view import _bucket_starts

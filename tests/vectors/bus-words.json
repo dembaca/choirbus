@@ -1,5 +1,5 @@
 {
-  "about": "RT-6.36 step 10: the bus's convention words (a2a.WORDS in the MCP server, docs/protocol.md), which a host writes as a post's first word. The bridge leaves a leading one out of an answer card (mirror.busWords, internal/mirror/answercard_test.go); mcp/tests/test_bus_words_vector.py holds a2a.WORDS to this list, so both sides stay the same.",
+  "about": "RT-6.36 step 10: the bus's convention words (a2a.WORDS in the MCP server, docs/protocol.md), which a host writes as a post's first word. The bridge leaves a leading one out of an answer card (mirror.busWords, internal/mirror/answercard_test.go); mcp/tests/test_bus_words_vector.py holds a2a.WORDS to this list, so both sides stay the same. `work`: those that are no answer to a person and use its card (mirror.noAnswer) and its `ANSWER` (questions.WORK, RT-6.14 step 2) not up.",
   "words": [
     "TASK",
     "DELEGATE",
@@ -8,6 +8,7 @@
     "BLOCKED",
     "WAITING",
     "RESULT",
+    "ANSWER",
     "DONE",
     "NO",
     "CANCEL",
@@ -16,5 +17,18 @@
     "BYE",
     "HANDOVER",
     "ASSIGNMENTS"
+  ],
+  "work": [
+    "ACK",
+    "PROGRESS",
+    "WAITING",
+    "HELLO",
+    "IDLE",
+    "BYE",
+    "TASK",
+    "DELEGATE",
+    "HANDOVER",
+    "ASSIGNMENTS",
+    "CANCEL"
   ]
 }
