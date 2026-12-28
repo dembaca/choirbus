@@ -1188,6 +1188,7 @@ class NatsPort:
         self._answer_drops = natsbus.DropLog(log)  # once a minute per reason and home (RT-6.11 step 8)
         self._children: dict[str, set[int]] = {}  # root post id -> seqs of its replies (the count of _shown)
         self._echoes: dict[str, tuple[str, asyncio.Future[Post]]] = {}  # nonce -> (channel, future)
+        self._sent: set[int] = set()  # the stream sequences of the posts this process sent (_own_had)
         self._subs: list[asyncio.Queue[ChatEvent | NatsPortError | None]] = []
         self._dropped = 0  # events a full subscriber's queue lost
         self._capped = 0  # reactions dropped at MAX_REACTIONS
@@ -2895,14 +2896,22 @@ class NatsPort:
         ask = self._open_ask(home, seq)
         return ask is True and await self._agent_bot(user_id, home, {name})
 
-    def _open_ask(self, home: str, seq: int) -> bool | None:
-        """Whether the home's post `seq` is an open ask of this session (`_asks`, RT-6.11 step 7); None when
-        the asks cannot be read."""
+    def _open_ask(self, home: str, seq: int, *, waits: bool = False) -> bool | None:
+        """Whether the home's post `seq` is an open ask of this session (`_asks`, RT-6.11 step 7), with `waits` one no
+        trusted human answered yet; None when the asks cannot be read."""
         try:
-            return any(a.mm == post_id(home, seq) for a in self._asks())
+            return any(a.mm == post_id(home, seq) and not (waits and a.answered) for a in self._asks())
         except Exception as exc:  # noqa: BLE001 — unknown: the caller decides
             log.info("nats: the open asks were not read (%s)", type(exc).__name__)
             return None
+
+    def _first(self, home: str) -> int | None:
+        """The sequence of the first post that came to the session over the home's NATS lane, on disk
+        (watermark.began)."""
+        from . import watermark  # late, as everywhere here
+
+        cid, me = (self._ids or {}).get(home), identity.key_now(self)
+        return watermark.began(me, cid, home) if cid and me else None
 
     def _handed(self, home: str) -> tuple[int, int] | None:
         """The sequences of the home's NATS posts this session had by its marks on disk (watermark.handed,
@@ -2966,6 +2975,35 @@ class NatsPort:
         home = await self.nats_name(post.channel_id)
         return home is not None and await self._had_before(post, home, handed, missing)
 
+    async def _had_after(self, post: Post, home: str, handed: tuple[int, int] | None,
+                         missing: tuple[tuple[int, int], ...]) -> bool:
+        """`_had` for a read of what came after a mark: a copy of the session's own post by `_own_had`, where that
+        can tell."""
+        own = await self._own_had(post, home, missing)
+        return own if own is not None else await self._had(post, handed, missing)
+
+    async def _own_had(self, post: Post, home: str, missing: tuple[tuple[int, int], ...]) -> bool | None:
+        """RT-6.36 step 4, RT-6.11 step 7: whether the copy of a post of the session's own is had; None for any other
+        post and where it cannot be told. What this process sent is had. Of what an earlier one sent the copy of an ask
+        that still waits is not, whether or not the ask came again over NATS, nor where the asks cannot be read; every
+        other is, from the first post on that came over the home's NATS lane, whatever that lane's read mark says: the
+        agent wrote it."""
+        seq = await self._own_copy(post, home)
+        if seq is None or seq in self._sent:
+            return None if seq is None else True
+        if self._open_ask(home, seq, waits=True) is not False:
+            return False
+        first = self._first(home)
+        return True if first is not None and seq >= first and not watermark.within(missing, seq) else None
+
+    async def _own_copy(self, post: Post, home: str) -> int | None:
+        """The sequence of the home's NATS post that `post` copies, where its author is the session's own bot by the
+        bridge's records (`_agent_bot`); None for any other post."""
+        got, bus = parse_post_id(str(post.props.get(f"{self._s.props_prefix}{_NATS_ID}", ""))), self._live()
+        if got is None or got[0] != home or bus is None:
+            return None
+        return got[1] if await self._agent_bot(post.user_id, home, {bus.name}) else None
+
     def _came(self, home: str, seq: int, missing: tuple[tuple[int, int], ...]) -> bool:
         """Whether this session has the post: in its memory, or not above the highest it received and not `missing`."""
         return seq in self._posts.get(home, {}) or (
@@ -3011,6 +3049,8 @@ class NatsPort:
         if not await self._copiers(home):
             return posts
         handed, missing = self._handed(home) if after_mark else None, self._missing(home)
+        if after_mark:
+            return [p for p in posts if not await self._had_after(p, home, handed, missing)]
         return [p for p in posts if not await self._had(p, handed, missing)]
 
     async def copies_through(self, channel_id: str, since_ms: int) -> int:
@@ -3033,7 +3073,7 @@ class NatsPort:
             return 0
         after = [p for p in raw if p.create_at > since_ms]
         handed, missing = self._handed(home), self._missing(home)
-        marked = [(p.create_at, await self._had(p, handed, missing)) for p in after]
+        marked = [(p.create_at, await self._had_after(p, home, handed, missing)) for p in after]
         first_other = min((t for t, copy in marked if not copy), default=None)
         settled = int((time.time() - COPY_SETTLE_SEC) * 1000)
         return max((t for t, copy in marked
@@ -3847,6 +3887,7 @@ class NatsPort:
         entry = self._echoes.get(nonce) if isinstance(nonce, str) else None
         if entry is not None and entry[0] == ch and not entry[1].done() \
                 and self._bus is not None and ev.sender == self._bus.name:
+            self._sent.add(ev.stream_seq)
             entry[1].set_result(post)
         self._hand_post(post, ch, ev.stream_seq)
 
