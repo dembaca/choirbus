@@ -270,6 +270,12 @@ function Facts({ card }: { card: AgentCard }) {
   )
 }
 
+/** Whose an ask that has not expired is to answer: yours, or one you may answer. */
+function WhoseChip({ ask }: { ask: Ask }) {
+  if (ask.forMe) return <span className="chip chip--for-me">for you</span>
+  return ask.mayAnswer ? <span className="chip chip--may-answer">may answer</span> : null
+}
+
 /** One ask on the page: its title, kind, who asked whom. Read-only: it is
  * answered on the Asks page, where its link leads (#669), or in its thread in
  * the chat. */
@@ -290,8 +296,7 @@ function AskBlock({ ask, by, onShow }: {
         {ask.human && <> to {ask.human}</>} · asked {since(ask.at)} ago
       </span>
       <span className="detail__ask-marks">
-        {!expired && ask.forMe && <span className="chip chip--for-me">for you</span>}
-        {!expired && !ask.forMe && ask.mayAnswer && <span className="chip chip--may-answer">may answer</span>}
+        {!expired && <WhoseChip ask={ask} />}
         {ask.agentGone && <span className="chip chip--expired">agent gone</span>}
       </span>
       {!expired && <span className="detail__ask-note">
