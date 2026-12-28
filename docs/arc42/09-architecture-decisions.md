@@ -8384,6 +8384,20 @@ Open points for this decision:
 - **An unusable nonce store** should be logged by the host at its start; today only the client
   sees `nonce-store`.
 
+**Proposed next, for the owner's decision (2026-12-28):**
+
+- **The laptop profile first,** Kubernetes after it. Step 2 proved the whole path there; the
+  host, its closed list of methods, the signatures, the nonces and the required mode are the
+  same core for both, so Kubernetes takes it over. Before it is used: the host outside the
+  agent's sandbox, the sandbox's reach checked before a run, the permission answer signed,
+  and the real NATS connection with TLS and a login.
+- **A standing rule for starts,** planned from the beginning, since a dispatcher that may only
+  stop is of little use: the owner signs once a pre-approved start (template and working
+  directory fixed) with a limit on how many sessions run at once and a term, and a
+  coordinator's `start` within it needs no gesture of its own. It is a new signed record
+  beside ADR-025's, which answers `effect` only; until it exists each start keeps the owner's
+  gesture (point 6), and `stop` stays as point 9 says.
+
 ## ADR-035: A member's own view in the console: asks, agents and progress of her own sphere
 
 **Status:** Accepted 2026-12-15 (the owner's go, ask n1:ai-agent-bus-dev:23416, with the
