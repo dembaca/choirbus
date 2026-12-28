@@ -40,9 +40,10 @@ WHERE = ("your human sets CB_JOIN_URL, the join URL from the console's \"Add age
          "page), in this project's environment, and, to have it checked, CB_SETTINGS_FINGERPRINT and "
          "CB_OWNER_PIN beside it; an agent never sets it (ADR-028, RT-6.57)")
 # bus_info's note under OpenCode (#1335): its long-running service hands its own environment, the
-# join URL with it, to every project's MCP server (adapters/opencode.md).
+# join URL (or the older CB_SETTINGS_URL) with it, to every project's MCP server
+# (adapters/opencode.md). {name}: the one the environment has.
 ONE_SERVICE = ("one OpenCode service serves one installation: every project's MCP server gets the "
-               "service's CB_JOIN_URL; for a second installation your human runs `opencode "
+               "service's {name}; for a second installation your human runs `opencode "
                "--standalone` from a shell that has its URL")
 # the start's notice where a join file is there (ADR-038 point 1)
 FILE_NOTE = "join.json is no longer read (0.130.0): set CB_JOIN_URL in this project"
@@ -247,6 +248,15 @@ def sandboxed(environ: Mapping[str, str] | None = None) -> bool:
     return bool((os.environ if environ is None else environ).get("CORRAL_SANDBOX", "").strip())
 
 
+def _one_service(s: State, env: Mapping[str, str]) -> str:
+    """ONE_SERVICE under OpenCode where the console's address comes from the environment."""
+    from . import stats
+    name = joinfile.ENV if s.source == "env" else "CB_SETTINGS_URL"
+    if _label(stats.client_name()) != "opencode" or not config.env(name, environ=env).strip():
+        return ""
+    return ONE_SERVICE.format(name=name)
+
+
 def info(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
     """bus_info's `settings.join` (RT-6.51): where the join URL came from, the console, the
     home and the expected owner; without one, where to set one; without a sandbox, that the
@@ -259,15 +269,14 @@ def info(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
                 "home_used": s.home_applied}
     if s.source == "env":
         out |= {"owner": s.owner or None, "owner_from": s.owner_from or None}
-        from . import stats
-        if _label(stats.client_name()) == "opencode":
-            out["note"] = ONE_SERVICE
     if s.reason:
         out["reason"] = s.reason
     if s.notices:
         out["notices"] = list(s.notices)
     if s.source == "none":
         out["note"] = f"no join URL is set: {WHERE}"
+    if shared := _one_service(s, os.environ if environ is None else environ):
+        out["note"] = f"{out['note']}; {shared}" if "note" in out else shared
     if not sandboxed(environ):
         out["sandbox"] = ("none: the agent runs as the person and could change this project's "
                           "environment itself; only the harness's permission prompt stands in "
