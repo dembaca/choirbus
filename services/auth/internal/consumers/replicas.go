@@ -73,6 +73,17 @@ func (m *Manager) apiReady(ctx context.Context, stream, subject string, out any)
 	return jsready.WaitCluster(ctx, m.log, stream, step, clusterNotReady)
 }
 
+// infoReady is STREAM.INFO of a stream that is there already; with the replica count above 1
+// it waits for a cluster that is still starting like apiReady (RT-6.45: the same helper and
+// budget, and only above 1), otherwise it is one request as before.
+func (m *Manager) infoReady(ctx context.Context, stream string, out any) error {
+	subject := "$JS.API.STREAM.INFO." + stream
+	if m.cfg.Replicas < 2 {
+		return m.api(ctx, subject, nil, out)
+	}
+	return m.apiReady(ctx, stream, subject, out)
+}
+
 // notReady says err is the API's "JetStream system temporarily unavailable".
 func notReady(err error) bool {
 	var e *apiError
