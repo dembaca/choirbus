@@ -9,11 +9,11 @@ What the consumers deliver until a delivery says nothing more is pending is held
 of it, beyond the 200 events a closed inbox keeps; only once the record for this very id, the attestation and
 the presences are read is it evaluated (`Backlog.due`):
 
-- whole (the record names this login's id and not the channel, the start was no 0, the consumer's first
-  delivery after each login was its number 1, the consumer caught up):
+- whole (the record names this login's id and not the channel, the start was no 0, the consumer's numbers
+  after each login went on by one from 1, the consumer caught up):
   per person and ask only the latest state counts, a withdrawn yes is no answer (`survivors`);
-- not whole (a cut, no `cut` at all from an older login service, another login's id, a start of 0, a first
-  delivery past number 1, nothing that caught up within SETTLE_SEC): every answer of it lapses, and the agent asks anew.
+- not whole (a cut, no `cut` at all from an older login service, another login's id, a start of 0, a gap
+  in the numbers, nothing that caught up within SETTLE_SEC): every answer of it lapses, and the agent asks anew.
   Where it is certain that events are missing (`Backlog.gap`), the answers the agent had before end too.
 
 The crash rule: after a crash (no clean `bye`) whose last sign of life is under CRASH_SEC old, what came past
@@ -591,9 +591,10 @@ class _Channel:
     handled: int = 0      # the previous process's handled position: SKEW_SEC applies only past it
     whole: bool = False   # a delivery of this connection said nothing more was pending
     broke: set[int] = field(default_factory=set)  # held as a connection was lost (`_doubtful`)
-    first: bool = True    # the next delivery is the first of this login's consumer (`delivered`)
-    missed: bool = False  # a consumer's first delivery was not its number 1: its beginning went elsewhere
+    last: int = 0         # the number of the last delivery of this login's consumer (`delivered`)
+    missed: bool = False  # a consumer's numbers did not go on by one from 1: something of it is missing
     asked: bool = False   # this login's hello named the start: the login service makes the consumer anew there
+    again: bool = False   # what was dropped for a new login has yet to come (`reads_again`)
     owed: bool = False    # a verdict was given while `missed` was set and no gap was certain: a later login keeps it
     noted: bool = False   # the gap of this login is dealt with (`late_gaps`)
     sure: bool = False    # its verdict was whole, and no connection was lost since: a withdrawal misses nothing
@@ -698,7 +699,7 @@ class Backlog:
         self.live_from = self.prior.began = self.live_from or self._began
         named = frozenset(self._waiting() if asked is None else asked)
         for ch, c in self._chans.items():
-            c.first, c.noted = True, False  # its hello asked for the start again: the consumer is made anew
+            c.last, c.noted = 0, False  # its hello asked for the start again: the consumer is made anew
             c.asked = ch in named and c.start > 0 and not c.judged
             c.missed = c.missed and (c.owed or not c.asked)
 
@@ -709,18 +710,24 @@ class Backlog:
 
     def delivered(self, ch: str, consumer_seq: int) -> None:
         """A delivery of the people consumer of `ch`, by its consumer sequence: the first one after a login must
-        be number 1, else what the consumer delivered before went to a connection that is gone (a dead socket the
-        server still counted alive) and the backlog is not whole (`_whole`)."""
+        be number 1 and each one the next, else something before it is missing and the backlog
+        is not whole (`_whole`)."""
         c = self._chans.get(ch)
-        if c is None or not c.first:
+        if c is None:
             return
-        c.first = False
-        c.missed = c.missed or consumer_seq != 1
+        c.missed = c.missed or consumer_seq > c.last + 1
+        c.last, c.again = consumer_seq, False
+
+    def reads_again(self, ch: str) -> None:
+        """A delivery of `ch` is dropped, and the next login reads the channel from its start (RT-6.35 step 3a): a
+        verdict before anything of it came misses that delivery."""
+        if (c := self._chans.get(ch)) is not None:
+            c.again = True
 
     def gap(self, ch: str) -> bool:
         """Whether it is certain that people's events of `ch` are missing (RT-6.65 step 4): the record of this very login
         names the channel, or it answered this login, so the service makes the consumer anew at the start, and that
-        consumer's first delivery was not its number 1. Not known (no record of this login yet, a start of 0) is not
+        consumer's first delivery was not its number 1 or a later one not the next. Not known (no record of this login yet, a start of 0) is not
         certain."""
         c = self._chans.get(ch)
         if c is None or not c.asked or self.cut is None or self.cut[0] != self._login_id:
@@ -798,20 +805,21 @@ class Backlog:
         """Handed over or dropped by the previous process (`skip`), met for the first time and past the start."""
         return item.seq in c.skip and item.seq not in c.seen and not self._before(c, item)
 
-    def due(self, now: float, ready: bool) -> list[tuple[str, list[Item], list[Item]]]:
+    def due(self, now: float, ready: bool, stale: Iterable[str] = ()) -> list[tuple[str, list[Item], list[Item]]]:
         """The channels to hand on now: (channel, what goes on, what is dropped). Before SETTLE_SEC only
-        those whose verdict is sure; at it every one, the unsure ones lapsed."""
+        those whose verdict is sure; at it every one, the unsure ones lapsed. None of a channel whose people's lane
+        (`hu.<channel>`) is `stale`: the next login reads it again (RT-6.35 step 3a)."""
         late = self.login_at > 0 and now - self.login_at >= SETTLE_SEC
         out = []
-        for ch in self._waiting():
+        for ch in (ch for ch in self._waiting() if f"hu.{ch}" not in stale):
             whole = ready and self._whole(ch)
             if whole or late:
                 out.append((ch, *self._verdict(ch, whole)))
         return out
 
     def _whole(self, ch: str) -> bool:
-        """Caught up from a start the login service took (a 0 it ignores), every consumer's first delivery its
-        number 1, and the record of this very login says the stream still held it."""
+        """Caught up from a start the login service took (a 0 it ignores), every consumer's numbers from 1 on
+        without a gap, and the record of this very login says the stream still held it."""
         c = self._chans[ch]
         return c.whole and not c.missed and c.start > 0 and self._not_cut(ch) and not self.asks_unread
 
@@ -823,6 +831,7 @@ class Backlog:
 
     def _verdict(self, ch: str, whole: bool) -> tuple[list[Item], list[Item]]:
         c = self._chans[ch]
+        c.missed = c.missed or c.again
         c.off = {}  # a verdict before the last login may have said it otherwise
         self._relive(ch, c)
         processed, today = self._processed(ch)

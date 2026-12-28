@@ -1,0 +1,546 @@
+"""RT-6.35 step 3a: a consumer's first event that is not its number 1, or a number that jumps, means that something is
+missing: a channel, its people and the direct messages are read again from their cursor, once per cursor. What stays
+missing makes the asks of that channel lapse that the agent holds an answer to (RT-6.65 step 4).
+
+The live tests (CB_TEST_NATS=1) run natsbus's own login against a real nats-server; `Service` does what the login
+service does with the hello, or what one does that keeps its consumers and their numbers."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from test_leave_rejoin_live import _channel_record
+from test_lost_posts import _people, _person
+from test_natsbus import Rig, _api, _consumer_specs, _reply, _unit_bus, rig, until  # noqa: F401 — the fixture
+
+from choirbus import backlog, natsbus
+from choirbus.natsbus import DM_SINCE, HU_SINCE, UNHANDLED_KEY, Message, NatsBus, NatsSettings, encode
+
+HU, CH, DM = "hu.home", "home", DM_SINCE
+LANES = pytest.mark.parametrize("lane", [HU, CH, DM], ids=["people", "agents", "dms"])
+PAUSE_SEC = 0.6  # the login service's is 10 s
+
+
+class Service:
+    """The login service's part in alice's logins, by the hello as it was sent. `misses`: at that many of the next
+    logins the first events of each consumer made anew are missing."""
+
+    def __init__(self, rig: Rig, monkeypatch: pytest.MonkeyPatch, *, keeps: bool = False, record: bool = True) -> None:  # noqa: F811
+        self.rig, self.keeps, self.record = rig, keeps, record
+        self.name = rig.names["alice"]
+        self.hellos: list[dict[str, Any]] = []
+        self.misses, self.missed = 0, 0
+        self.starts: dict[str, int] = {}
+        self.between: Callable[[], Awaitable[None]] | None = None  # what happens once, while nobody is connected
+        real = NatsBus._dial
+
+        async def dial(bus: NatsBus, servers: Any, window: Any, hooks: Any) -> Any:
+            if bus.name == self.name:
+                await self.login(json.loads(hooks.hello))
+            return await real(bus, servers, window, hooks)
+
+        monkeypatch.setattr(NatsBus, "_dial", dial)
+        monkeypatch.setattr(natsbus, "reconnect_waits", lambda jitter=None, cap=0.0: iter(lambda: 0.05, None))
+
+    def _specs(self) -> dict[str, dict[str, Any]]:
+        """The hello's key of each consumer on BUS -> its configuration."""
+        specs = {DM if n.endswith("_dm") else CH: c for s, n, c in _consumer_specs(self.name, ["home"], {}) if s == "BUS"}
+        return {**specs, HU_SINCE + "home": _people(self.name, "home")}
+
+    async def login(self, hello: dict[str, Any]) -> None:
+        self.hellos.append(hello)
+        if self.between is not None:
+            happens, self.between = self.between, None
+            await happens()
+        since, first = hello.get("since", {}), len(self.hellos) == 1
+        if first:
+            (presence,) = [c for s, _n, c in _consumer_specs(self.name, ["home"], {}) if s == "PRESENCE"]
+            await self._make("PRESENCE", presence)
+        subs = [await self.rig.admin.subscribe(f"deliver.{self.name}.{x}") for x in ("ch.home", "hu.home", "dm")] if self.misses else []
+        await self.rig.admin.flush()
+        last = (await _api(self.rig.admin, "$JS.API.STREAM.INFO.BUS"))["state"]["last_seq"]
+        for key, cfg in self._specs().items():
+            start = since.get(key) or (self.starts.get(key) if UNHANDLED_KEY in since else None)
+            if first or (start is not None and not self.keeps):
+                self.starts[key] = last if start is None else start
+                cfg |= {"deliver_policy": "by_start_sequence", "opt_start_seq": self.starts[key] + 1}
+                if hello.get("lost") and not self.misses:
+                    at = time.time() + PAUSE_SEC
+                    cfg["pause_until"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(at)) + f".{int(at % 1 * 1e6):06d}Z"
+                await self._make("BUS", cfg)
+        if subs:
+            await asyncio.sleep(0.4)
+            self.missed += sum(s.pending_msgs for s in subs)
+            for s in subs:
+                await s.unsubscribe()
+            self.misses -= 1
+        if self.record:
+            await _channel_record(self.rig.admin, self.name, None if self.keeps else {"for": hello["cuts"], "channels": []})
+        await self.rig.admin.flush()
+
+    async def _make(self, stream: str, cfg: dict[str, Any]) -> None:
+        name = cfg["durable_name"]
+        await self.rig.admin.request(f"$JS.API.CONSUMER.DELETE.{stream}.{name}", b"", timeout=5)
+        await _api(self.rig.admin, f"$JS.API.CONSUMER.CREATE.{stream}.{name}", {"stream_name": stream, "config": cfg})
+
+
+class Alice:
+    """alice's bus, what reached her per lane, and the asks her agent holds an answer to."""
+
+    def __init__(self, rig: Rig, service: Service, **kw: Any) -> None:  # noqa: F811
+        self.rig, self.service = rig, service
+        self.got: dict[str, list[str]] = {HU: [], CH: [], DM: []}
+        self.answered, self.lapsed = [7], []  # type: ignore[var-annotated]
+        self.bus = NatsBus(NatsSettings(servers=(rig.url,), home="home"), rig.logins["alice"], "alice",
+                           lambda ev: self.got[ev.where].append(ev.message.text),
+                           on_person=lambda ev: self.got[HU].append(ev.message.text), **{"heartbeat_sec": 0.2, **kw})
+        self.bus.answered_asks = lambda _ch: list(self.answered)
+        self.bus.lapse_ask = self._lapse
+
+    def _lapse(self, _ch: str, i: backlog.Item, _at: float) -> bool:
+        self.lapsed.append(i.target)
+        self.answered.remove(i.target)
+        return True
+
+    async def up(self) -> Alice:
+        await self.bus.start()
+        self.rig.buses.append(self.bus)
+        await until(lambda: self.bus._presence_read and self.bus._cut_for is not None, timeout=10, what="the records")
+        return self
+
+    async def says(self, lane: str, *texts: str) -> None:
+        bob = self.rig.names["bob"]
+        for text in texts:
+            if lane == HU:
+                await _person(self.rig, "home", {"kind": "post", "mm": f"{text:z<26}", "text": text})
+            else:
+                to = f"bus.ch.home.{bob}" if lane == CH else f"bus.dm.{self.bus.name}.{bob}"
+                await self.rig.admin.publish(to, encode(Message("post", text)))
+        await self.rig.admin.flush()
+
+    async def hears(self, lane: str, *texts: str) -> None:
+        await until(lambda: self.got[lane][-len(texts):] == list(texts), timeout=10, what=f"{texts}, not {self.got[lane]}")
+
+    async def next_login(self, renewal: bool = False) -> None:
+        was = self.bus._nc
+        assert was is not None
+        if renewal:
+            self.bus._planned = True
+            self.bus._wake.set()
+        else:
+            was._transport.close()
+        await until(lambda: self.bus._nc not in (None, was) and self.bus._connected, timeout=10, what="a login")
+
+    @property
+    def logins(self) -> int:
+        return len(self.service.hellos)
+
+
+# --- read again -----------------------------------------------------------------------------------------------
+
+@LANES
+@pytest.mark.parametrize("renewal", [True, False], ids=["renewal", "lost"])
+@pytest.mark.parametrize("cursor", [True, False], ids=["cursor", "none handed yet"])
+async def test_what_is_missing_before_a_first_number_is_read_again(  # noqa: PLR0913
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, lane: str, renewal: bool, cursor: bool) -> None:  # noqa: F811
+    service = Service(rig, monkeypatch)
+    alice = await Alice(rig, service).up()
+    other = HU if lane == CH else CH
+    first = ["a"] if cursor else []
+    await alice.says(lane, *first)
+    await alice.says(other, "x")
+    await alice.hears(other, "x")
+    await alice.hears(lane, *first) if first else None
+
+    service.misses, service.between = 1, lambda: alice.says(lane, "b", "c")
+    await alice.next_login(renewal)
+    assert service.missed >= 2 and alice.got[lane] == first
+    await alice.says(other, "y")  # the lane's start does not follow what is handed on another one
+    await alice.hears(other, "y")
+    await alice.says(lane, "d")
+    await alice.hears(lane, "b", "c", "d")
+    await alice.says(lane, "e")
+    await alice.hears(lane, "e")
+    assert alice.got[lane] == [*first, "b", "c", "d", "e"]
+    assert alice.logins == 3 and service.hellos[-1]["lost"] and not alice.lapsed
+
+
+@LANES
+async def test_so_is_what_a_jump_in_the_numbers_skipped(rig: Rig, monkeypatch: pytest.MonkeyPatch, lane: str) -> None:  # noqa: F811
+    alice = await Alice(rig, Service(rig, monkeypatch)).up()
+    await alice.says(lane, "a")
+    await alice.hears(lane, "a")
+    lost = [1]
+    for name, real in (("_on_deliver", NatsBus._on_deliver), ("_on_person_deliver", NatsBus._on_person_deliver)):
+        async def deliver(bus: NatsBus, *msg: Any, real: Any = real) -> None:
+            if lost and b'"b"' in msg[-1]:
+                lost.pop()
+            else:
+                await real(bus, *msg)
+
+        monkeypatch.setattr(NatsBus, name, deliver)
+    await alice.says(lane, "b", "c")
+    await alice.hears(lane, "a", "b", "c")
+    assert not lost and alice.logins == 2 and not alice.lapsed
+
+
+@pytest.mark.parametrize("while_open", [True, False], ids=["seen while the login runs", "seen after it"])
+async def test_a_renewal_that_comes_before_a_held_back_try_is_the_try(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, while_open: bool) -> None:  # noqa: F811
+    """It says `lost`, so that its consumers wait for its subscriptions."""
+    service = Service(rig, monkeypatch)
+    alice = await Alice(rig, service, heartbeat_sec=30).up()  # at most one reconnect in 30 s
+    for lane in (CH, DM):
+        await alice.says(lane, "a")
+        await alice.hears(lane, "a")
+
+    async def both() -> None:
+        await alice.says(CH, "b")
+        await alice.says(DM, "b")
+
+    async def second_gap() -> None:
+        await alice.says(DM, "c")
+        await until(lambda: DM in alice.bus._stale, what="the second gap")
+
+    real, todo = alice.bus._watch_level, [while_open]  # a login calls it once its subscriptions stand
+
+    async def watch() -> Any:
+        if alice.logins == 3 and todo and todo.pop():
+            await second_gap()
+        return await real()
+
+    monkeypatch.setattr(alice.bus, "_watch_level", watch)
+    service.misses, service.between = 2, both
+    await alice.next_login()
+    await alice.says(CH, "c")
+    await until(lambda: alice.logins == 3 and alice.bus._connected, timeout=10, what="the new try")
+    if not while_open:
+        await second_gap()
+    await asyncio.sleep(0.3)
+    assert alice.logins == 3
+    await alice.next_login(renewal=True)
+    await alice.hears(DM, "a", "b", "c")
+    assert alice.logins == 4 and service.hellos[-1]["lost"]
+
+
+async def test_so_is_one_that_comes_before_the_try_brought_anything(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    monkeypatch.setattr("test_first_event_gap.PAUSE_SEC", 2.0)
+    service = Service(rig, monkeypatch)
+    alice = await Alice(rig, service).up()
+    await alice.says(HU, "a")
+    await alice.hears(HU, "a")
+    service.misses, service.between = 1, lambda: alice.says(HU, "b")
+    await alice.next_login()
+    await alice.says(HU, "c")
+    await until(lambda: alice.logins == 3 and HU not in alice.bus._stale and alice.bus._connected, timeout=10, what="the try")
+    await alice.next_login(renewal=True)
+    assert alice.got[HU] == ["a"]
+    await alice.hears(HU, "a", "b", "c")
+    await alice.next_login(renewal=True)
+    assert [h.get("lost", False) for h in service.hellos] == [False, True, True, True, False]
+
+
+# --- what the new try does not bring ----------------------------------------------------------------------------
+
+@LANES
+async def test_one_try_then_the_lane_goes_on_and_the_answered_asks_lapse(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, lane: str) -> None:  # noqa: F811
+    service = Service(rig, monkeypatch)
+    alice = await Alice(rig, service, gap_reconnect_sec=0.1).up()
+    await alice.says(lane, "a")
+    await alice.hears(lane, "a")
+    service.misses, service.between = 9, lambda: alice.says(lane, "b")
+    await alice.next_login()
+    for text in ("c", "d", "e"):
+        await alice.says(lane, text)
+        await asyncio.sleep(1.0)
+    assert alice.logins == 3 and alice.got[lane][-1] == "e" and "b" not in alice.got[lane]
+    assert alice.lapsed == ([7] if lane == HU else [])
+
+
+async def test_they_lapse_too_where_nothing_at_all_comes_after_the_new_try(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """What was dropped for the new try should have come at least. A later login brings all of it."""
+    monkeypatch.setattr(backlog, "SETTLE_SEC", 1.0)
+    service = Service(rig, monkeypatch)
+    alice = await Alice(rig, service).up()
+    await alice.says(HU, "a")
+    await alice.hears(HU, "a")
+    service.misses, service.between = 2, lambda: alice.says(HU, "b")
+    await alice.next_login()
+    await asyncio.sleep(1.5)
+    assert not alice.lapsed  # nobody knows
+    await alice.says(HU, "c")
+    await until(lambda: alice.logins == 3 and alice.bus._connected, timeout=10, what="the new try")
+    assert not alice.lapsed
+    await until(lambda: alice.lapsed == [7], timeout=5, what="the lapse")
+    assert alice.got[HU] == ["a"] and alice.logins == 3
+    await alice.next_login(renewal=True)
+    await alice.hears(HU, "a", "b", "c")
+    assert alice.logins == 4
+
+
+# --- no try where nothing is missing -----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("record", [True, False], ids=["a record without the id", "no record"])
+async def test_a_login_service_that_keeps_the_numbers_costs_no_login_and_no_event(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, record: bool) -> None:  # noqa: F811
+    monkeypatch.setattr(natsbus, "RECORD_WAIT_SEC", 0.3)
+    service = Service(rig, monkeypatch, keeps=True, record=record)
+    alice = Alice(rig, service, gap_reconnect_sec=0.1)
+    await alice.bus.start()
+    rig.buses.append(alice.bus)
+    await until(lambda: alice.bus._presence_read, timeout=10)
+    for n in range(4):
+        for lane in (HU, CH, DM):
+            await alice.says(lane, f"{n}")
+            await alice.hears(lane, f"{n}")
+        await alice.next_login(renewal=n % 2 == 0)
+    await asyncio.sleep(0.5)
+    assert alice.logins == 5 and not alice.lapsed
+    assert set(map(tuple, alice.got.values())) == {("0", "1", "2", "3")}
+
+
+async def test_many_renewals_and_lost_connections_cost_no_further_login(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    service = Service(rig, monkeypatch)
+    alice = await Alice(rig, service).up()
+    gaps: list[str] = []
+    monkeypatch.setattr(alice.bus, "_gap", gaps.append)
+    sent, on = 0, True
+
+    async def load() -> None:
+        nonlocal sent
+        while on:
+            for lane in (HU, CH, DM):
+                await alice.says(lane, f"{sent}")
+            sent += 1
+            await asyncio.sleep(0.01)
+
+    talk = asyncio.create_task(load())
+    try:
+        for n in range(40):
+            await alice.next_login(renewal=n % 10 != 9)
+            await asyncio.sleep(0.01 * (n % 7))
+    finally:
+        on = False
+        await talk
+    for lane in (HU, CH, DM):
+        await until(lambda lane=lane: len(alice.got[lane]) == sent, timeout=15, what=f"{lane}")  # type: ignore[misc]
+        assert alice.got[lane] == [f"{n}" for n in range(sent)]
+    assert alice.logins == 41 and gaps == [] and not alice.lapsed
+
+
+# --- the rule by itself ------------------------------------------------------------------------------------------
+
+def _logs_in(bus: NatsBus, *, echo: bool | None = True) -> dict[str, tuple[int, int]]:
+    """What `NatsBus._open` does for the numbers; `echo` None: this login's record is not read yet."""
+    since = bus._hello_since()
+    bus._gaps.reset()
+    bus._stale.clear()
+    bus._cancel_gap_timer()
+    bus._named, bus._cuts = bus._starts_named(since), backlog.new_cuts_id()
+    if echo is not None:
+        _record(bus, echo)
+    return since
+
+
+def _record(bus: NatsBus, echo: bool) -> None:
+    bus._cut_for = bus._cuts if echo else ""
+    bus._cut_known.set()
+    bus._late_gaps()
+
+
+def _at(bus: NatsBus, lane: str, cursor: int) -> None:
+    bus._last_seq[lane] = cursor
+
+
+async def test_a_gap_soon_after_another_waits_and_nothing_is_handed_on_meanwhile() -> None:
+    """At most one reconnect in GAP_RECONNECT_SEC: the lane drops what comes until then, and its cursor stays."""
+    bus, events = _unit_bus(gap_reconnect_sec=0.4)
+    _at(bus, CH, 5)
+    _at(bus, DM, 5)
+    _logs_in(bus)
+    assert bus._gap_drops(CH, 2) and bus._wake.is_set()
+    bus._wake.clear()
+    _logs_in(bus)
+    began = time.monotonic()
+    assert not bus._gap_drops(CH, 1) and bus._gap_drops(DM, 2) and not bus._wake.is_set()
+    await bus._on_deliver(DM, f"bus.dm.{bus.name}.agent-y", _reply(bus, DM, 9, 3), encode(Message("post", "x")))
+    assert not events and bus.since()[DM][0] == 5
+    await asyncio.wait_for(bus._wake.wait(), 2)
+    assert 0.2 < time.monotonic() - began < 0.6
+
+
+@LANES
+def test_one_try_per_cursor(lane: str) -> None:
+    bus, _ = _unit_bus(gap_reconnect_sec=0)
+    _at(bus, lane, 5)
+    _logs_in(bus)
+    assert bus._gap_drops(lane, 3)
+    _logs_in(bus)
+    assert not bus._gap_drops(lane, 2) and not bus._gap_drops(lane, 3)
+    assert not bus._gap_drops(lane, 5)  # a jump from the same cursor
+    _at(bus, lane, 9)
+    assert bus._gap_drops(lane, 8)  # another cursor
+
+
+def test_the_next_login_is_part_of_the_try_until_something_of_the_lane_is_handed_on() -> None:
+    bus, _ = _unit_bus()
+    _at(bus, HU, 5)
+    _logs_in(bus)
+    assert not bus._still_to_read() and bus._gap_drops(HU, 2) and bus._still_to_read()
+    _at(bus, HU, 6)  # what came before the gap is handed on only now
+    assert bus._still_to_read()
+    _logs_in(bus)
+    assert not bus._still_to_read()
+
+
+async def test_a_first_number_says_nothing_where_the_hello_named_no_start() -> None:
+    bus, _ = _unit_bus()
+    _logs_in(bus)
+    assert not any(bus._gap_drops(lane, 4) for lane in (HU, CH, DM))
+
+
+async def test_the_first_record_is_waited_for_before_a_first_number_is_judged(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(natsbus, "RECORD_WAIT_SEC", 5)
+    bus, events = _unit_bus()
+    _at(bus, CH, 5)
+    _logs_in(bus, echo=None)
+    post = encode(Message("post", "x"))
+    comes = asyncio.create_task(bus._on_deliver(CH, "bus.ch.home.agent-x", _reply(bus, CH, 9, 3), post))
+    await asyncio.sleep(0.05)
+    assert not comes.done()
+    _record(bus, True)
+    await comes
+    assert not events and CH in bus._stale and bus._wake.is_set()
+
+
+async def test_without_a_record_nothing_waits_a_second_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(natsbus, "RECORD_WAIT_SEC", 0.3)
+    bus, events = _unit_bus()
+    _at(bus, CH, 5)
+    took = []
+    for seq in (9, 10):
+        _logs_in(bus, echo=None)
+        began = time.monotonic()
+        await bus._on_deliver(CH, "bus.ch.home.agent-x", _reply(bus, CH, seq, seq), encode(Message("post", "x")))
+        took.append(time.monotonic() - began)
+    assert len(events) == 2 and took[0] > 0.25 and took[1] < 0.1 and not bus._wake.is_set()
+
+
+@LANES
+def test_the_first_number_of_an_older_login_service_is_not_even_told(lane: str, caplog: pytest.LogCaptureFixture) -> None:
+    bus, _ = _unit_bus()
+    _at(bus, lane, 5)
+    _logs_in(bus, echo=False)
+    assert not bus._gap_drops(lane, 57) and not caplog.records
+
+
+@pytest.mark.parametrize("lane", [CH, DM], ids=["agents", "dms"])
+def test_a_jump_on_an_agents_lane_is_read_again_whatever_the_login_service(lane: str) -> None:
+    bus, _ = _unit_bus()
+    _logs_in(bus, echo=None)
+    assert not bus._gap_drops(lane, 1) and bus._gap_drops(lane, 3) and bus._wake.is_set()
+
+
+@pytest.mark.parametrize("why", ["another stream", "not granted"])
+def test_a_forgotten_cursor_takes_the_kept_start_with_it(why: str) -> None:
+    bus, _ = _unit_bus(guests=("guest",))
+    bus._lost, bus._bus_handed = True, 20
+    _logs_in(bus)
+    assert bus._gap_drops("guest", 2)
+    bus._bus_handed = 30
+    assert bus._hello_since()["guest"] == (20, 0)
+    if why == "another stream":
+        bus._forget_cursor("guest")
+    else:
+        bus._chan_record = (1, 1.0, {"home": ""})
+        bus._forget_cursors()
+        bus._chan_record = None
+    assert bus._hello_since()["guest"] == (30, 0)
+
+
+def _people_bus() -> tuple[NatsBus, list[int]]:
+    bus, _ = _unit_bus(gap_reconnect_sec=0)
+    lapsed: list[int] = []
+    bus.answered_asks = lambda _ch: [7]
+    bus.lapse_ask = lambda _ch, i, _at: not lapsed.append(i.target)  # type: ignore[func-returns-value]
+    _at(bus, HU, 5)
+    _logs_in(bus)
+    assert bus._gap_drops(HU, 2)
+    return bus, lapsed
+
+
+@pytest.mark.parametrize("echo", [True, False])
+def test_the_asks_lapse_once_the_record_of_that_login_is_read(echo: bool) -> None:
+    bus, lapsed = _people_bus()
+    _logs_in(bus, echo=None)
+    assert not bus._gap_drops(HU, 2) and lapsed == []
+    _record(bus, echo)
+    assert lapsed == ([7] if echo else [])
+    _record(bus, True)
+    assert lapsed == ([7] if echo else [])
+
+
+def test_the_peoples_lane_goes_on_at_a_jump_where_no_login_would_bring_it_again() -> None:
+    bus, _ = _unit_bus()
+    lapsed: list[int] = []
+    bus.answered_asks = lambda _ch: [7]
+    bus.lapse_ask = lambda _ch, i, _at: not lapsed.append(i.target)  # type: ignore[func-returns-value]
+    _at(bus, HU, 5)
+    _logs_in(bus, echo=False)
+    assert not bus._gap_drops(HU, 4) and not bus._gap_drops(HU, 5) and lapsed == []
+    assert not bus._gap_drops(HU, 7) and lapsed == [7] and not bus._wake.is_set()
+
+
+# --- the backlog ---------------------------------------------------------------------------------------------------
+
+def _held(tmp_path: Path, *numbers: int) -> backlog.Backlog:
+    b = backlog.Backlog(tmp_path / "m.json", {"home": [40]}, now=1000.0)
+    b.next_cuts(1000.0)
+    b.logged_in(1000.0, ["home"])
+    b.cut = (b.cuts_id, frozenset())
+    for n in numbers:
+        b.delivered("home", n)
+        b.delivered("home", n)  # `NatsBus` says it twice
+        b.add("home", backlog.Item(40 + n, "dembaca", backlog.REACTION, 40, "eyes", at=500.0), 0)
+    return b
+
+
+@pytest.mark.parametrize(("numbers", "whole"), [((1, 2, 3), True), ((1, 3), False), ((2, 3), False)])
+def test_a_backlog_with_a_gap_in_its_numbers_is_not_whole(tmp_path: Path, numbers: tuple[int, ...], whole: bool) -> None:
+    b = _held(tmp_path, *numbers)
+    assert bool(b.due(1001.0, True)) == whole and b.gap("home") != whole
+    assert b.due(1031.0, True) or whole
+    assert b.whole == whole
+
+
+def test_no_verdict_while_the_channel_is_to_be_read_again(tmp_path: Path) -> None:
+    b = _held(tmp_path, 1)
+    b.reads_again("home")
+    assert b.due(1031.0, True, {HU}) == []
+    b.next_cuts(1040.0)
+    b.logged_in(1040.0, ["home"])
+    b.cut = (b.cuts_id, frozenset())
+    assert b.due(1041.0, True) == []
+    assert b.due(1071.0, True) and b.gap("home")  # what was dropped has not come
+
+
+async def test_the_bus_leaves_such_a_channel_out_and_its_verdict_says_what_lapses(tmp_path: Path) -> None:
+    bus, lapsed = _people_bus()
+    bus.backlog = b = _held(tmp_path)
+    b.login_at = time.time() - backlog.SETTLE_SEC - 5
+    assert HU in bus._stale
+    await bus._backlog_tick()
+    assert b.holds("home") and b._waiting() == ["home"]
+    _logs_in(bus)
+    assert not bus._gap_drops(HU, 2) and lapsed == []
+    b.delivered("home", 2)
+    await bus._backlog_tick()
+    assert not b.holds("home")

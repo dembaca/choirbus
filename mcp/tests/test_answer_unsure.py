@@ -65,6 +65,7 @@ class Session:
         b.logged_in(at)
         b.cut = (cuts, frozenset()) if whole else None
         self.number = 0
+        self.bus._gaps.reset()  # as `NatsBus._open`
 
     @property
     def backlog(self) -> backlog.Backlog:

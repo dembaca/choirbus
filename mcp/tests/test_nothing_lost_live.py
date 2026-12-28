@@ -143,8 +143,12 @@ async def _lapses(off: Off, seconds: float) -> bool:  # noqa: F811
     return bool(got)
 
 
-async def test_where_a_delivery_went_to_another_connection_the_ask_lapses(off: Off, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
-    """The server counts a connection of the session before still alive as the login makes the consumer anew."""
+@pytest.mark.parametrize("logins", [1, 9], ids=["once", "at every login"])
+async def test_where_a_delivery_went_to_another_connection_it_is_read_again_or_the_ask_lapses(
+        off: Off, monkeypatch: pytest.MonkeyPatch, logins: int) -> None:  # noqa: F811
+    """The server counts a connection of the session before still alive as the login makes the consumer anew. The first
+    number that comes is not 1, so the channel is read again (RT-6.35 step 3a); where that misses them too, the ask
+    lapses."""
     monkeypatch.setattr(backlog, "SETTLE_SEC", 5.0)
     await off.logged_in()
     await off.says("chat")
@@ -157,11 +161,13 @@ async def test_where_a_delivery_went_to_another_connection_the_ask_lapses(off: O
         async def took(msg: Any) -> None:
             dead.append(msg.reply)
 
+        before = len(dead)
+        if off.w.port._bus is None or before >= 2 * logins:
+            return await real(call)
         sub = await admin.subscribe(f"deliver.{off.w.me}.hu.{HOME}", cb=took)
         await admin.flush()
         await real(call)
-        if off.w.port._bus is not None:
-            await until(lambda: len(dead) == 2, what="what the other connection gets")
+        await until(lambda: len(dead) == before + (3 if before else 2), what="what the other connection gets")
         await sub.unsubscribe()
         await admin.flush()
 
@@ -169,8 +175,10 @@ async def test_where_a_delivery_went_to_another_connection_the_ask_lapses(off: O
     await off.w.back()
     assert [int(reply.split(".")[6]) for reply in dead] == [1, 2]
     await _person(off.w.rig, HOME, {"kind": "reaction", "mm": "a" * 26, "emoji": "tada", "ref": off.ask})
-    assert await _lapses(off, 15)
-    assert off.w.port._bus is not None and off.w.port._bus.backlog is not None and not off.w.port._bus.backlog.whole
+    assert await _lapses(off, 15) == (logins > 1)
+    assert len(dead) == (2 if logins == 1 else 5)
+    assert off.w.port._bus is not None and off.w.port._bus.backlog is not None
+    assert off.w.port._bus.backlog.whole == (logins == 1)
 
 
 @pytest.mark.parametrize("late", [False, True], ids=["in time", "after the verdict"])
@@ -198,6 +206,7 @@ async def test_so_it_does_where_the_logins_record_says_the_stream_lost_the_start
 async def test_by_a_login_service_that_keeps_the_consumer_none_does(off: Off, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     """One before 0.132.0 ignores the hello's start and answers with no record: the consumer's numbers go on."""
     monkeypatch.setattr(backlog, "SETTLE_SEC", 3.0)
+    monkeypatch.setattr(nats_port.natsbus, "RECORD_WAIT_SEC", 0.2)
     await off.logged_in()
     await off.says("chat")
     assert len(await off.answers(10)) == 1
