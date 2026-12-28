@@ -971,7 +971,7 @@ async def test_rt_6_48_an_unverified_console_certificate_is_warned_about(store):
             "cached settings; your human tells the console's operator")
     assert line in (await server.bus_info_dict())["warning"]
     assert "theft" not in hookapi.theft_fields(start=True)  # the turn end says it, not the start
-    assert hookapi.theft_fields() == {"theft": line, "theft_keys": [hostsettings.CERT_KEY]}
+    assert hookapi.theft_fields() == {"theft": f"Bus warning: {line}", "theft_keys": [hostsettings.CERT_KEY]}
     _, marked = await hookapi.notice_shown(None, {}, {"keys": [hostsettings.CERT_KEY]})
     assert marked == {"marked": 1} and hookapi.theft_fields() == {}
     assert line in (await server.bus_info_dict())["warning"]  # bus_info keeps saying it
@@ -983,3 +983,12 @@ def test_rt_6_48_no_certificate_warning_without_a_tls_error(store, transport):
     assert run(given(), store, answering()).reason == ""
     assert run(given(), store, transport).source == "cache"
     assert hostsettings.certificate_warning() == ""
+
+
+async def test_rt_6_48_a_failed_tls_handshake_is_warned_about_as_such(store):
+    assert run(given(), store, answering()).reason == ""
+    assert run(given(), store, counting(tls_failure(tls_without_reason()))[0]).source == "cache"
+    line = (f"the TLS connection to the console at {FETCHED} failed, so this session runs on its cached "
+            "settings; your human tells the console's operator")
+    assert line in (await server.bus_info_dict())["warning"]
+    assert hookapi.theft_fields()["theft"] == f"Bus warning: {line}"

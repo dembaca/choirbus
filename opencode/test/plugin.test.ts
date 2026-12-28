@@ -1642,6 +1642,7 @@ test("RT-6.34: the theft warning reaches the session at its start and at a turn 
   calls = []
   await fx.emit("session.created", { sessionID: "s1", location: { directory: ws } })
   await until(() => fx.sent.some((m) => m.text === warning), "the start's warning")
+  assert.equal(fx.sent.find((m) => m.text === warning)?.description, "Choirbus: warning")
   await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/notice/shown" &&
                                       JSON.stringify(c.body) === '{"keys":["0123456789abcdef"]}'), "the shown mark")
   assert.ok(calls.some((c) => c.path === "/v1/login?start=1"), "every live warning at a start")

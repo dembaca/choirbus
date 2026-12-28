@@ -46,7 +46,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
-from . import config, dnsfp, hostjoin, keystore, release, served, startstage
+from . import config, dnsfp, hostjoin, keystore, login_notice, release, served, startstage
 
 log = logging.getLogger(__name__)
 
@@ -75,6 +75,8 @@ LATE_STEP = _AGAIN
 CERT_KEY = "served:certificate"  # what POST /v1/notice/shown takes back for the line below
 CERT_WARNING = ("the certificate of the console at {console} could not be verified, so this session runs "
                 "on its cached settings; your human tells the console's operator")
+TLS_WARNING = ("the TLS connection to the console at {console} failed, so this session runs on its cached "
+               "settings; your human tells the console's operator")
 CONSOLE_STEP = f"{_AGAIN} once the console answers again"
 LOOKUP_STEP = (f"{_AGAIN} once DNS answers; the lookup is tried 3 times at each start; an operator "
                "can check the TXT record")
@@ -766,16 +768,20 @@ def nats_hint() -> str:
 
 
 def certificate_warning() -> str:
-    """For bus_info and the turn-end notice of a session that runs on cached settings while
-    the console's certificate could not be verified (RT-6.48 step 12); else ''."""
+    """For bus_info and the turn-end notice of a session that runs on cached settings after a
+    TLS or certificate error (RT-6.48 step 12); else ''."""
     if not _state.untrusted or _state.reason:
         return ""
-    return CERT_WARNING.format(console=served.shown(_state.console))
+    # served._tls_cause says this of an ssl.SSLCertVerificationError alone
+    text = CERT_WARNING if "certificate verify failed" in _state.unanswered else TLS_WARNING
+    return text.format(console=served.shown(_state.console))
 
 
 def certificate_notice() -> str:
-    """certificate_warning() until the turn end showed it once in this server process."""
-    return "" if _state.cert_shown else certificate_warning()
+    """certificate_warning() as a terminal line, until the turn end showed it once in this
+    server process."""
+    line = "" if _state.cert_shown else certificate_warning()
+    return login_notice.THEFT_PREFIX + line if line else ""
 
 
 def certificate_shown() -> bool:

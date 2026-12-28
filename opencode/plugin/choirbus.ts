@@ -1419,7 +1419,7 @@ export async function setup(ctx: Plugin.Context) {
   // MCP instructions tell the agent it is no task), marked shown only after it went out.
   const showTheft = async (id: string, text: string, keys: string[]): Promise<void> => {
     if (!text || !keys.length || !(await mine(id))) return
-    if (!(await send(id, text, "context", "Choirbus: login warning"))) return
+    if (!(await send(id, text, "context", "Choirbus: warning"))) return
     await bus("POST", "/v1/notice/shown", { keys })
   }
 
