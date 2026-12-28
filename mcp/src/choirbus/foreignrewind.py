@@ -10,10 +10,10 @@ from .foreignentry import Held
 from .ids import NATS_POST
 
 def rewind(since: dict[str, tuple[int, int]], agent: str, home: str) -> tuple[dict[str, tuple[int, int]],
-                                                                                dict[str, int]]:
+                                                                                dict[str, tuple[int, int]]]:
     """RT-6.63 step 7: the home's consumer of a new process starts at the oldest held post of `agent` that is still
-    able to come through (`Held.releasable`), when the read mark (`since`) lies past it; returns the cursors and, per channel rewound, the sequence up to which the replay is handed to nobody (the
-    read mark's, 0 without one: what came before the process). People's messages are never read again."""
+    able to come through (`Held.releasable`), when the read mark (`since`) lies past it; returns the cursors and, per channel rewound, the read mark up to which the replay is handed to nobody: its
+    sequence and its post's server time (ms), (0, 0) without one: what came before the process. People's messages are never read again."""
     try:
         entries = [*foreignhold.held_for(agent).values(), *foreignhandover.out_for(agent)]  # handed on, not collected
     except foreignhold.Busy:
@@ -22,11 +22,10 @@ def rewind(since: dict[str, tuple[int, int]], agent: str, home: str) -> tuple[di
     if not seqs:
         return since, {}
     seq, at = min(seqs)
-    mark = since.get(home)
-    upto = mark[0] if mark is not None else 0
-    if seq <= 1 or 0 < upto < seq:
+    mark = since.get(home, (0, 0))
+    if seq <= 1 or 0 < mark[0] < seq:
         return since, {}  # the consumer reads it anyway
-    return {**since, home: (seq - 1, max(1, at))}, {home: upto}
+    return {**since, home: (seq - 1, max(1, at))}, {home: mark}
 
 
 def _open_in(h: Held, home: str) -> int:

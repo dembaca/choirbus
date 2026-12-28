@@ -215,7 +215,7 @@ def test_the_home_s_consumer_starts_at_an_entry_handed_on_and_not_collected() ->
     assert foreignhold.wait(entry)
     assert foreignhandover.settle(entry.key, later=True) and foreignhandover.out_for(AGENT)
     got, upto = foreignrewind.rewind({HOME: (40, 1_000)}, AGENT, HOME)
-    assert got == {HOME: (11, 512)} and upto == {HOME: 40}
+    assert got == {HOME: (11, 512)} and upto == {HOME: (40, 1_000)}
 
 
 def test_an_entry_handed_on_whose_post_is_not_there_goes_only_after_the_release_s_tries(
