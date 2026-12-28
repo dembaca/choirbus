@@ -41,7 +41,8 @@ client does not acknowledge, or whose agent does not read, holds up no other ses
 
 The agent runs from a fixed template (`TEMPLATES`: `fake`; `claude` only with `--claude-cmd`, see
 `claude_template`) in its own process group, with an environment of `AGENT_ENV_PASS` and a PATH the
-host builds (`agent_env`), never the host's own environment; its stderr goes to a log file of at most
+host builds (`agent_env`), never the host's own environment beyond the names `--claude-env` copies
+for `claude` (`claude_env`); its stderr goes to a log file of at most
 `AGENT_LOG_MAX` bytes per session (`<log dir>/<session>.stderr.log`), never into the frames. The
 host ends that group on stop, on its own exit and on error, by the group id recorded at spawn even
 when the group's leader has exited already; the agent itself ends at end of file on stdin, so also when the host is killed.
@@ -88,6 +89,10 @@ TEMPLATES: dict[str, list[str]] = {
 #: Never the whole environment: no ANTHROPIC_*, CLAUDE_*, no token, key, proxy or cloud credential,
 #: no PYTHON*/NODE_* and no PATH. How a real agent logs in is the owner's question, still open.
 AGENT_ENV_PASS = ("HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "TMPDIR", "SHELL")
+#: What `--claude-env` never copies: a name that starts with one of these or holds one of the words.
+CLAUDE_ENV_REFUSED_PREFIX = ("ANTHROPIC", "PATH", "PYTHON", "NODE", "LD_", "DYLD_")
+CLAUDE_ENV_REFUSED_WORD = ("TOKEN", "KEY", "SECRET", "PASS", "AUTH", "CREDENTIAL", "COOKIE")
+CLAUDE_ENV_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 #: The agent's PATH, after the directory of its own executable: fixed here, never inherited.
 AGENT_PATH = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
 #: How much of an agent's stderr the host keeps per session; the rest is read and dropped.
@@ -420,7 +425,8 @@ def claude_template(args: argparse.Namespace) -> Template:
     the absolute path of an existing executable file, then each `--claude-arg`; its env beside
     `agent_env`: `CLAUDE_AGENT_ACP_PROTOCOL=v1`, `CLAUDE_CODE_EXECUTABLE` only with `--claude-exe` (an
     absolute path of an executable file), `CLAUDE_CONFIG_DIR` only with `--claude-config-dir` (an
-    absolute path of a directory). The client never names any part of it."""
+    absolute path of a directory), and each `--claude-env NAME` with its value in the host's own
+    environment at the host's start (`claude_env`). The client never names any part of it."""
     cmd = _abs_existing(args.claude_cmd, "--claude-cmd", _executable, "executable file")
     env = {"CLAUDE_AGENT_ACP_PROTOCOL": "v1"}
     if args.claude_exe is not None:
@@ -429,10 +435,29 @@ def claude_template(args: argparse.Namespace) -> Template:
     if args.claude_config_dir is not None:
         env["CLAUDE_CONFIG_DIR"] = _abs_existing(args.claude_config_dir, "--claude-config-dir",
                                                  os.path.isdir, "directory")
+    env.update(claude_env(args.claude_env or []))
     return Template((cmd, *(args.claude_arg or [])), env)
 
 
-_CLAUDE_ONLY = ("claude_root", "claude_arg", "claude_exe", "claude_config_dir")
+def claude_env(names: list[str], source: Mapping[str, str] = os.environ) -> dict[str, str]:
+    """The variables `--claude-env` copies from the host's environment into the template `claude`:
+    under corral the host's environment is the one corral gave the sandbox, and Claude Code needs some
+    of it (its temp directory `CLAUDE_CODE_TMPDIR`, corral's hook socket). A name that looks like a
+    credential or changes how a program loads (`CLAUDE_ENV_REFUSED_*`) is refused; one the host's
+    environment does not have is left out and logged."""
+    env: dict[str, str] = {}
+    for name in names:
+        if (not CLAUDE_ENV_NAME_RE.fullmatch(name) or name.startswith(CLAUDE_ENV_REFUSED_PREFIX)
+                or any(word in name for word in CLAUDE_ENV_REFUSED_WORD)):
+            raise TemplateError(f"--claude-env: {name!r} is not copied (a credential or a loader variable?)")
+        if name in source:
+            env[name] = source[name]
+        else:
+            log.warning("--claude-env: %s is not set, left out", name)
+    return env
+
+
+_CLAUDE_ONLY = ("claude_root", "claude_arg", "claude_exe", "claude_config_dir", "claude_env")
 
 
 def templates_from(args: argparse.Namespace) -> tuple[dict[str, Template], dict[str, str]]:
@@ -445,7 +470,8 @@ def templates_from(args: argparse.Namespace) -> tuple[dict[str, Template], dict[
     roots = {} if args.fake_root is None else {"fake": check_root(args.fake_root, "--fake-root")}
     if args.claude_cmd is None:
         if any(getattr(args, name) for name in _CLAUDE_ONLY):
-            raise TemplateError("--claude-root, --claude-arg, --claude-exe, --claude-config-dir need --claude-cmd")
+            raise TemplateError("--claude-root, --claude-arg, --claude-exe, --claude-config-dir, --claude-env "
+                                "need --claude-cmd")
         return {}, roots
     if args.claude_root is None:
         raise TemplateError("--claude-cmd needs --claude-root")
@@ -852,6 +878,8 @@ def parser() -> argparse.ArgumentParser:
     claude.add_argument("--claude-root", help="an existing directory, the only one a start of `claude` may set its cwd in")
     claude.add_argument("--claude-exe", help="absolute path of Claude Code, as CLAUDE_CODE_EXECUTABLE")
     claude.add_argument("--claude-config-dir", help="an absolute directory, as CLAUDE_CONFIG_DIR (default: none set)")
+    claude.add_argument("--claude-env", action="append", default=[], metavar="NAME",
+                        help="copy NAME from the host's environment, repeatable; no credential names")
     return p
 
 

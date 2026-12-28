@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 from acpx.host import (AGENT_ENV_PASS, AGENT_LOG_MAX, AGENT_PATH, TEMPLATES, OnceLog, TemplateError,
-                       agent_env, parser, templates_from)
+                       agent_env, claude_env, parser, templates_from)
 from conftest import ACPX_HOME, MACHINE, SESSION, Client, Signer, ctl, start_req, texts
 
 HERE = Path(__file__).resolve().parent
@@ -151,7 +151,7 @@ def test_a_root_that_is_not_empty_is_taken(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("argv", [["--claude-root", "/x"], ["--claude-arg", "a"], ["--claude-exe", "/x"],
-                                  ["--claude-config-dir", "/x"], ["--claude-cmd", "/bin/sh"]])
+                                  ["--claude-config-dir", "/x"], ["--claude-env", "X"], ["--claude-cmd", "/bin/sh"]])
 def test_claude_switches_need_each_other(tmp_path: Path, argv: list[str]) -> None:
     with pytest.raises(TemplateError, match="need"):
         templates_from(_args(*argv, fake_root=_dir(tmp_path, "w")))
@@ -179,6 +179,28 @@ def test_the_claude_template_is_its_switches_and_nothing_else(tmp_path: Path) ->
                                 fake_root=work))[0]["claude"]
     assert full.env == {"CLAUDE_AGENT_ACP_PROTOCOL": "v1", "CLAUDE_CODE_EXECUTABLE": str(exe),
                         "CLAUDE_CONFIG_DIR": str(cfg)}
+
+
+def test_claude_env_copies_the_named_variables_and_no_credential(tmp_path: Path,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in PLANTED.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("CLAUDE_CODE_TMPDIR", "/tmp/corral-501-x")
+    monkeypatch.setenv("CORRAL_SIDECAR_SOCKET", "/tmp/corral-501-x/sidecar.sock")
+    monkeypatch.delenv("CORRAL_SANDBOX", raising=False)
+    base = ["--claude-cmd", str(_stub(tmp_path)), "--claude-root", str(_dir(tmp_path, "r"))]
+    work = _dir(tmp_path, "w")
+    named = ["--claude-env", "CLAUDE_CODE_TMPDIR", "--claude-env", "CORRAL_SIDECAR_SOCKET",
+             "--claude-env", "CORRAL_SANDBOX"]                     # the last one is not set: left out
+    env = templates_from(_args(*base, *named, fake_root=work))[0]["claude"].env
+    assert env == {"CLAUDE_AGENT_ACP_PROTOCOL": "v1", "CLAUDE_CODE_TMPDIR": "/tmp/corral-501-x",
+                   "CORRAL_SIDECAR_SOCKET": "/tmp/corral-501-x/sidecar.sock"}
+    for name in [*PLANTED, "PATH", "DYLD_INSERT_LIBRARIES", "GH_TOKEN", "lower", "A-B", ""]:
+        if name in ("TEST_LEAK",):
+            continue                                               # a plain name: copied when asked
+        with pytest.raises(TemplateError, match="--claude-env"):
+            templates_from(_args(*base, "--claude-env", name, fake_root=work))
+    assert claude_env([], {"X": "1"}) == {}
 
 
 def test_the_host_refuses_a_bad_switch_before_it_connects(tmp_path: Path) -> None:
