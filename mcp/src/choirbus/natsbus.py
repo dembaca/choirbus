@@ -2498,6 +2498,11 @@ class GapTracker:
             self._before.pop(key, None)
         self._last.clear()
 
+    def forget(self, key: str) -> None:
+        """The consumer of `key` is gone: the numbers of one made later say nothing about it."""
+        self._last.pop(key, None)
+        self._before.pop(key, None)
+
 
 # --- the crown ---------------------------------------------------------------------------
 
@@ -3067,7 +3072,7 @@ class _GapTry(NamedTuple):
     """The newest try to read a lane again after a gap (RT-6.35 step 3a)."""
     cursor: int  # the lane's cursor then (0: none): one try for each
     start: int  # where the consumer with the gap started, as its hello named it (0: not by a sequence)
-    silent: bool = False  # nothing of it came since (`_gaps_silent`)
+    silent: bool = False  # it is over and brought nothing (`_gap_stays`)
 
 
 def _lane(key: str) -> str:
@@ -3708,6 +3713,8 @@ class NatsBus:
                 late += [lane[3:] for lane in owed if lane.startswith("hu.") and not self._backlog_has(lane[3:])]
             else:  # it kept its numbers: nothing is missing
                 self._gaps_left = {lane: at for lane, at in self._gaps_left.items() if lane not in owed}
+                for lane in owed:
+                    self._gap_asks.pop(lane.removeprefix("hu."), None)
         for ch in dict.fromkeys(late):
             then, now = self._gap_asks.pop(ch, None), self._answered(ch)
             self._gap_lapses(ch, now if then is None or now is None else [a for a in now if a in then])
@@ -3936,6 +3943,12 @@ class NatsBus:
                 and at > self._last_time.get(where, 0)):
             self._forget_cursor(where)
 
+    def _numbers_anew(self, since: Mapping[str, tuple[int, int]], cuts: str) -> None:
+        """The login with the hello `since` succeeded: its consumers' numbers are judged from here (RT-6.35 step 3a)."""
+        self._named, self._cuts = self._starts_named(since), cuts
+        self._gaps.reset(lane for lane, start in self._named.items() if start)
+        self._stale.clear()
+
     def _forget_cursor(self, where: str) -> None:
         """The cursor of `where` is another stream's (`BUS` made anew), and so the people's mark (RT-6.65)."""
         self._last_seq.pop(where, None)
@@ -4078,9 +4091,7 @@ class NatsBus:
         self._opened_at = time.monotonic()  # not before: the login may have waited for its approval
         self._watch_read_loop(nc)
         self._note_address(nc.client_ip)
-        self._named, self._cuts = self._starts_named(since), cuts
-        self._gaps.reset(lane for lane, start in self._named.items() if start)
-        self._stale.clear()
+        self._numbers_anew(since, cuts)
         self._cancel_flush_timer()  # a held-back flush reconnect was for the old connection
         name = self.name
         try:
@@ -4766,6 +4777,7 @@ class NatsBus:
                     self._last_time.pop(key, None)
                     self._gap_tries.pop(key, None)
                     self._named.pop(key, None)
+                    self._gaps.forget(key)
 
     def closed_homes(self) -> tuple[ClosedHome, ...]:
         """The homes of this agent the login service closed (RT-6.50 step 8), from its newest
@@ -6310,7 +6322,7 @@ class NatsBus:
     def _still_to_read(self) -> bool:
         """Whether a lane read again after a gap has got nothing yet: the next login, a planned renewal too, is part of
         that try and says `lost`, so that its consumers wait for its subscriptions. Not once the try is over
-        (`_gaps_silent`)."""
+        (`_gap_stays`)."""
         return bool(self._stale) or any(self._gap_tried(lane) and not t.silent for lane, t in self._gap_tries.items())
 
     def _read_again(self, lane: str, jumped: bool) -> bool:
@@ -6330,7 +6342,6 @@ class NatsBus:
             return
         for lane, t in self._gap_tries.items():
             if self._gap_tried(lane) and not (t.silent or lane in self._stale or self._gaps.begun(lane)):
-                self._gap_tries[lane] = t._replace(silent=True)
                 self._gap_stays(lane, certain=True)
 
     def _gap_stays(self, lane: str, certain: bool) -> None:
@@ -6340,6 +6351,8 @@ class NatsBus:
         so of a gap that is not `certain`."""
         log.warning("nats bus: events of %s may be missing and are not read again, going on", lane)
         self._gaps_left.setdefault(lane, time.time())
+        if (t := self._gap_tries.get(lane)) is not None:
+            self._gap_tries[lane] = t._replace(silent=True)
         known = certain or self._cut_for == self._cuts
         if not known:
             self._gaps_owed.add(lane)

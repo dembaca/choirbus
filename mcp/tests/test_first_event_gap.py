@@ -509,9 +509,7 @@ def _logs_in(bus: NatsBus, *, echo: bool | None = True) -> dict[str, tuple[int, 
     """What `NatsBus._open` does for the numbers; `echo` None: this login's record is not read yet."""
     bus._cancel_gap_timer()
     since = bus._hello_since()
-    bus._named, bus._cuts = bus._starts_named(since), backlog.new_cuts_id()
-    bus._gaps.reset(lane for lane, start in bus._named.items() if start)
-    bus._stale.clear()
+    bus._numbers_anew(since, backlog.new_cuts_id())
     if echo is not None:
         _record(bus, echo)
     return since
@@ -691,6 +689,31 @@ def test_a_forgotten_cursor_takes_the_kept_start_with_it(why: str) -> None:
     assert bus._hello_since()["guest"] == (30, 0)
 
 
+def test_the_numbers_of_a_guest_not_granted_say_nothing_about_its_next_consumer() -> None:
+    bus, _ = _unit_bus(guests=("guest",))
+    bus._presence_read = True
+    _logs_in(bus)
+    assert not any(bus._gap_drops("guest", n) for n in (1, 2, 3))
+    _logs_in(bus)
+    assert not bus._gap_drops("guest", 4)
+    bus._chan_record = (1, 1.0, {"home": ""})
+    bus._forget_cursors()
+    bus._chan_record = None
+    _logs_in(bus)
+    assert bus._named["guest"] == 0 and bus._gap_drops("guest", 5)  # not the kept one's next
+
+
+@LANES
+def test_the_try_is_over_once_its_gap_stays_whether_or_not_the_event_is_handed_on(lane: str) -> None:
+    bus, _ = _unit_bus()
+    bus._presence_read = True
+    _logs_in(bus)
+    assert not bus._gap_drops(lane, 1) and bus._gap_drops(lane, 3) and bus._still_to_read()
+    _logs_in(bus)
+    assert bus._still_to_read() and not bus._gap_drops(lane, 4)
+    assert list(bus.gaps_left()) == [lane] and not bus._still_to_read()
+
+
 def _asking_bus(**kw: Any) -> tuple[NatsBus, list[int]]:
     bus, _ = _unit_bus(**kw)
     lapsed: list[int] = []
@@ -729,7 +752,7 @@ def test_the_asks_lapse_once_the_record_of_that_login_is_read(echo: bool) -> Non
     _logs_in(bus, echo=None)
     assert not bus._gap_drops(HU, 2) and lapsed == []
     _record(bus, echo)
-    assert lapsed == ([7] if echo else [])
+    assert lapsed == ([7] if echo else []) and bus._gap_asks == {}  # none is kept for a later gap
     _record(bus, True)
     assert lapsed == ([7] if echo else [])
 
