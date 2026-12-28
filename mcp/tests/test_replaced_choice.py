@@ -23,7 +23,8 @@ GO, PICK, LAPSED = ["go", "no-go"], ["keep it", "delete it"], ["ask_lapsed"]
     *((GO, ["+1"], e, []) for e in ("+1", "white_check_mark")),
     (GO, ["+1"], TWO, ["choice 2"]), (GO, [], TWO, ["choice 2"]), (GO, ["+1"], "-1", ["no"]),
     ([], [], ONE, []), ([], ["+1"], TWO, ["choice 2"]),
-    (PICK, [], TWO, []), (PICK, ["+1"], TWO, LAPSED),
+    *((PICK, [], e, []) for e in (TWO, "-1", "+1")), *((PICK, ["+1"], e, LAPSED) for e in (TWO, "-1")),
+    (PICK, ["-1"], "-1", []), (PICK, ["reply"], "-1", LAPSED),
     (CHOICES, [], TWO, []), (CHOICES, [THREE], TWO, LAPSED), (CHOICES, [THREE], ONE, LAPSED),
     (CHOICES, [THREE], "+1", LAPSED), (CHOICES, [THREE], "-1", ["no"]),
 ])
@@ -33,6 +34,26 @@ async def test_what_goes_on_of_an_answer_that_is_not_sure(begin: Begin, answers:
     await s.comes(60 + len(given), emoji, pending=1)
     assert await _tick(s.bus)
     assert await s.told() == told and asks.lapsed(ME, ASK_ID) is (told == LAPSED)
+
+
+@pytest.mark.parametrize(("answers", "emoji", "told"), [
+    (GO, "-1", ["no"]), (GO, TWO, ["choice 2"]), (PICK, "-1", LAPSED), (PICK, TWO, LAPSED),
+])
+async def test_so_does_one_read_back_after_a_yes(begin: Begin, answers: list[str], emoji: str,  # noqa: F811
+                                                 told: list[str]) -> None:
+    s = await begin(["+1"], answers)
+    await s.comes(61, emoji, 9.0)
+    assert await _tick(s.bus)
+    assert await s.told() == told and asks.lapsed(ME, ASK_ID) is (told == LAPSED)
+
+
+@pytest.mark.parametrize("minutes", [0.0, 9.0], ids=["live", "read back"])
+async def test_a_second_answer_of_somebody_who_may_not_approve_leaves_the_ask(begin: Begin,  # noqa: F811
+                                                                              minutes: float) -> None:
+    s = await begin(["+1"], PICK)
+    await s.comes(61, "-1", minutes, pending=1, who="bob")
+    assert await _tick(s.bus)
+    assert await s.told() == [] and not asks.lapsed(ME, ASK_ID)
 
 
 @pytest.mark.parametrize(("emoji", "goes"), [(ONE, False), (TWO, False), (THREE, True), ("+1", False)])

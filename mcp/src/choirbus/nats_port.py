@@ -611,7 +611,7 @@ def _backlog_of(key: str, priors: dict[str, backlog.Marks],
     """The people's backlog of the session's state key (RT-6.65); None without a key or when it cannot be read.
     `priors` keeps the marks the process's first start found, so a start tried again reads no crash of its own;
     `channels` the ones the settings name: the positions of others are deleted (`Backlog.serves`);
-    `is_no` whether a keycap is its ask's no (`Backlog.is_no`)."""
+    `is_no` whether an answer is its ask's no (`Backlog.is_no`)."""
     if not key:
         return None
     try:
@@ -4335,7 +4335,7 @@ class NatsPort:
         key, target = identity.key_now(self), post_id(ch, i.target)
         if i.kind == backlog.UNREACTION and i.unsure:
             return self._ended_unheard(key, target, i)
-        ends = i.kind == backlog.UNREACTION or "no" == _answer_key(i.emoji)
+        ends = i.kind == backlog.UNREACTION or self._is_no(ch, i)
         if not (ends or self._may_count(i.anchor)):
             return False
         if not key or not asks.readable(key):
@@ -4583,11 +4583,14 @@ class NatsPort:
         return bool(key) and asks.readable(key) and ch in _open_ask_seqs(key, time.time())
 
     def _is_no(self, ch: str, i: backlog.Item) -> bool:
-        """`Backlog.is_no`: whether a keycap is the no of the session's ask it answers: 3️⃣ on the server's own for a held
-        request, 2️⃣ as 👎 where the ask offers go and no-go, nothing, or the file does not say what."""
+        """`Backlog.is_no`: whether an answer is the no of the session's ask it is on: 👎, but not where it picks the second
+        of two other answers (`asks.refuses`), 3️⃣ on the server's own for a held request, 2️⃣ where the ask offers go and
+        no-go, nothing, or the file does not say what."""
         me, ask, choice = identity.key_now(self), post_id(ch, i.target), a2a.choice_of(i.emoji)
-        if i.kind == backlog.UNREACTION or choice is None:
+        if i.kind == backlog.UNREACTION or not (_answer_key(i.emoji) == "no" or choice in (2, 3)):
             return False
+        if choice is None:
+            return asks.refuses(me, ask)
         if asks.is_foreign(me, ask):
             return choice == 3
         return choice == 2 and len(asks.answers_of(me, ask)) <= 2 and asks.refuses(me, ask)
