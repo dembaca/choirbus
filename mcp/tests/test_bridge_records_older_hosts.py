@@ -318,7 +318,9 @@ PROVEN = {
         # grows with the agents, which this walk reaches; no reader of a bridge record changed: the tags pass again
         # the digest is drawn on chain/0134-host, the tree that merges #1687, #1690, #1819, #1806, #666, #1787,
         # #1644 and #311 on dev 01c840808: the tags pass
-        "6936785942fa288db19a56a0f86791c2c46f53217df644b43dc6c0d27830f9ce",
+        # #1547 merged into that: the bus's record at the bye keeps the open asks (`_bye_ask_body`), which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again, v0.133.0 too
+        "dc91b8fe6a9287dcb00afa3383a17ee0e6621f03461573d3a7fe25b5b1be7f5d",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
