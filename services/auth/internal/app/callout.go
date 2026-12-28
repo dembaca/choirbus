@@ -434,7 +434,7 @@ func loadJetStream(s *Settings, get func(string) string) error {
 // (jsready.Budget, RT-6.45); unset or 1 (a setting that waits for nothing, so a
 // missing right shows after 30 s), a cluster not ready within 30 s fails the start.
 func startTimeout(replicas int) time.Duration {
-	if replicas > 0 {
+	if replicas > 1 {
 		return 30*time.Second + jsready.Budget
 	}
 	return 30 * time.Second

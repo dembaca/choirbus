@@ -538,12 +538,17 @@ func TestAnUnsetLobbyWarnsOnceAtTheStart(t *testing.T) {
 	}
 }
 
-// RT-6.45 (#1253): with the replica count set the start may wait for a cluster that is still starting.
+// RT-6.45 (#1253): with the replica count set above 1 the start may wait for a cluster that is still starting.
 func TestTheStartWaitsLongerOnlyWithAReplicaCount(t *testing.T) {
 	if got := startTimeout(0); got != 30*time.Second {
 		t.Fatalf("unset: %v", got)
 	}
-	if got := startTimeout(3); got != 30*time.Second+jsready.Budget {
-		t.Fatalf("3: %v", got)
+	if got := startTimeout(1); got != 30*time.Second {
+		t.Fatalf("1 changes nothing, so it waits no longer: %v", got)
+	}
+	for _, n := range []int{3, 5} {
+		if got := startTimeout(n); got != 30*time.Second+jsready.Budget {
+			t.Fatalf("%d: %v", n, got)
+		}
 	}
 }
