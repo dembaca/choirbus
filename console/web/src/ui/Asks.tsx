@@ -707,12 +707,12 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, th
 }
 
 /** The line under disabled buttons: an expired ask, one the console cannot answer, and one whose class has
- * not come for long (#1767; `waited`: its answers). None once this login sent an answer to an ended agent
- * (#1547). */
+ * not come for long (#1767; `waited`: its answers). None for an ended agent once this login sent an answer
+ * (#1547), nor the class line for one: its terminal is gone. */
 function DisabledWhy({ ask, expired, here, waited }: {
   ask: Ask; expired: boolean; here: boolean; waited: readonly string[] | null
 }) {
-  if (!expired && (ask.sent || (here && waited === null))) return null
+  if (!expired && (ask.sent || (here && (waited === null || ask.agentGone)))) return null
   return (
     <p className="muted small asks__why">
       {expired ? "Expired: older than 24 hours, an answer approves nothing."

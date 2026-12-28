@@ -295,7 +295,7 @@ function AskBlock({ ask, by, onShow }: {
   return (
     <section className="detail__ask" aria-label="The ask">
       <h2 className="section-title detail__ask-title">
-        {expired ? "Expired ask" : ask.forMe ? "Waiting on you" : "Open ask"}
+        {expired ? "Expired ask" : ask.forMe && !ask.sent ? "Waiting on you" : "Open ask"}
       </h2>
       <strong className="detail__ask-need"><MarkdownInline text={ask.need} /></strong>
       <span className="muted">
@@ -305,9 +305,10 @@ function AskBlock({ ask, by, onShow }: {
       <span className="detail__ask-marks">
         {!expired && ask.forMe && <span className="chip chip--for-me">for you</span>}
         {!expired && !ask.forMe && ask.mayAnswer && <span className="chip chip--may-answer">may answer</span>}
+        {ask.sent && <span className="chip chip--sent">sent</span>}
         {ask.agentGone && <span className="chip chip--away">away</span>}
       </span>
-      {!expired && <span className="detail__ask-note">
+      {!expired && !ask.agentGone && <span className="detail__ask-note">
         {ask.forMe === null
           ? "Read-only; whether it is yours is n/a until your own credential gives your anchor."
           : ask.forMe

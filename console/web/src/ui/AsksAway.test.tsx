@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
 import type { Ask } from "../api/types"
 import { ANSWER_START, AnswerView, Asks, canAnswer, Unfolded } from "./Asks"
+import { Detail } from "./Detail"
 
 const noop = () => {}
 
@@ -59,5 +60,22 @@ describe("an ask of an agent whose session ended (#1547)", () => {
     const live = renderToStaticMarkup(<AnswerView answers={["Yes", "No"]} who="ann"
       state={state} onPick={noop} onSend={noop} onCancel={noop} />)
     expect(live).toContain("Sent as ann.")
+  })
+})
+
+describe("the drawer's ask of an ended agent (#1547)", () => {
+  const drawer = (ask: Ask) => renderToStaticMarkup(
+    <Detail api={mockApi()} card={null} ask={ask} asks={[ask]} onClose={noop} onFail={noop} />)
+
+  it("says away, and no note of where else to answer", () => {
+    const html = drawer(away)
+    expect(html).toContain("chip--away")
+    expect(html).not.toContain("Answer it in")
+  })
+
+  it("once sent: the chip, and it waits on the person no more", () => {
+    const html = drawer({ ...away, sent: "go" })
+    expect(html).toContain("chip--sent")
+    expect(html).not.toContain("Waiting on you")
   })
 })
