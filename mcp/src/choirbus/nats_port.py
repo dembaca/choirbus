@@ -1624,6 +1624,17 @@ class NatsPort:
                 "can add your person on the console's Homes page; the session keeps trying, without a restart")
 
 
+    def link(self) -> dict[str, Any]:
+        """bus_info's `connected` and `down_since` (#1819, RT-6.36 step 2): whether a connection to NATS
+        stands now, and since when (UTC, ISO 8601) the current outage lasts, its first loss, null while
+        connected. Unlike `on_bus`, which waits outage.NEUTRAL_SEC, it says a short drop at once."""
+        bus = self._live()
+        up = bool(getattr(bus, "connected", False))
+        state = getattr(bus, "outage", None)
+        since = None if up or state is None else state.down_since()
+        when = None if since is None else datetime.fromtimestamp(since, timezone.utc).isoformat(timespec="seconds")
+        return {"connected": up, "down_since": when}
+
     def offline(self) -> str:
         """Why a running session is not on the bus: without a connection for outage.NEUTRAL_SEC,
         '' below that; from outage.CAUSE_SEC with refused tries and no other channel, with the two

@@ -1807,6 +1807,12 @@ def _on_the_bus(client: BusClient) -> bool:
     return bool(identity.key_now(client)) and (port is None or port.started) and not _offline(client)
 
 
+def _link_line(client: BusClient | None) -> dict[str, Any]:
+    """NatsPort.link: `connected` and `down_since` of a session on NATS (#1819, RT-6.36 step 2), else nothing."""
+    port = compose.nats_port_of(client) if client is not None else None
+    return port.link() if port is not None else {}
+
+
 def _offline(client: BusClient) -> str:
     """NatsPort.offline: why a running session has been without a connection too long, else ''."""
     port = compose.nats_port_of(client)
@@ -1864,7 +1870,7 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
     why = f" ({state['reason']})" if state["state"] not in ("token", "none") else ""
     out: dict[str, Any] = {
         **_person_line(),
-        "version": VERSION, "on_bus": up, "login": state,
+        "version": VERSION, "on_bus": up, **_link_line(client), "login": state,
         **({} if up else {"reason": f"the NATS bus is not up yet{why}"}),
         "announced": _announced(identity.nats_name(client) or ""),  # #665
         "home": client.work_channel_name, "guests": list(getattr(client, "guest_channel_names", ())),
@@ -2201,6 +2207,7 @@ async def bus_info_dict() -> dict[str, Any]:
         **_person_line(),
         "version": VERSION,
         "on_bus": False,
+        **_link_line(client),  # #1819: also off the bus, a running session says its connection
         "reason": _off_bus_reason(client, exc),
         "login": login_info(for_model=True),
         "how": _off_how(client),

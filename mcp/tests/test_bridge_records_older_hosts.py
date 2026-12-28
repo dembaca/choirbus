@@ -311,6 +311,8 @@ PROVEN = {
         # walk reaches; no reader of a bridge record changed: the tags pass again
         # #1690: a gap within PRESENCE_GAP_SEC reconnects at its end (`_presence_gap`, `_presence_gap_due`),
         # which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1819 (RT-6.36 step 2): natsbus's reconnect waits (`reconnect.py`, `outage.up`), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
         "38dbe247adfcc91307540fc9f22e5ed2b05c0111241fe9a0e8b849b37f981120",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;

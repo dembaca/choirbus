@@ -26,7 +26,7 @@ import pytest
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError
 
-from choirbus import a2a, natsbus
+from choirbus import a2a, natsbus, reconnect
 from choirbus.login import LoginError, NKey
 from choirbus.natsbus import (
     Event,
@@ -106,20 +106,27 @@ class _RecordingWaits:
 
 
 def test_a_login_failure_backs_off_slower_than_a_server_that_is_away(monkeypatch) -> None:
-    """#222 review: while the server does not answer, a reconnect is tried again within
-    5 s; a login failure may need a human or a restarted login service and keeps the
-    slower growth to 30 s."""
+    """#222 review, #1819 (RT-6.36 step 2): while the server does not answer, a reconnect takes
+    reconnect.Schedule's waits; a login failure may need a human or a restarted login service and
+    keeps the slower growth to 30 s."""
     made: list[_RecordingWaits] = []
+    server_pulls: list[float] = []
 
-    def fake_waits(jitter: Any = None, *, cap: float = natsbus.RECONNECT_MAX_SEC) -> Any:
+    def fake_waits(jitter: Any = None, *, cap: float = natsbus.LOGIN_RECONNECT_MAX_SEC) -> Any:
         waits = _RecordingWaits(cap)
         made.append(waits)
         return waits
 
-    monkeypatch.setattr(natsbus, "reconnect_waits", fake_waits)
+    def fake_wait(self: Any, now: float) -> float:
+        server_pulls.append(now)
+        return 0.0
 
-    async def run(exc: Exception) -> list[tuple[float, int]]:
+    monkeypatch.setattr(natsbus, "reconnect_waits", fake_waits)
+    monkeypatch.setattr(reconnect.Schedule, "wait", fake_wait)
+
+    async def run(exc: Exception) -> tuple[int, int]:
         made.clear()
+        server_pulls.clear()
         bus = natsbus.NatsBus.__new__(natsbus.NatsBus)
         bus._stopping = False
         bus._wake = asyncio.Event()
@@ -129,6 +136,9 @@ def test_a_login_failure_backs_off_slower_than_a_server_that_is_away(monkeypatch
         bus._looks_until = 0.0
         bus._ready = asyncio.Event()
         bus._send_lock = asyncio.Lock()
+        bus._reconnect = reconnect.Schedule()
+        bus._up_at = bus._dial_at = 0.0
+        bus._renew_task = None
         bus.too_large = False
         calls = []
 
@@ -145,27 +155,26 @@ def test_a_login_failure_backs_off_slower_than_a_server_that_is_away(monkeypatch
         bus._close_old = fake_close  # type: ignore[method-assign]
         bus._wake.set()
         await asyncio.wait_for(bus._supervise(), 5)
-        return [(w.cap, w.pulls) for w in made]
+        return len(server_pulls), sum(w.pulls for w in made if w.cap == natsbus.LOGIN_RECONNECT_MAX_SEC)
 
     cases = ((ConnectionError("the server is down"), False),
              (natsbus.LoginError("the login failed"), True),
              (AuthorizationError(), True),  # the auth callout refused the credential
              (nats.errors.Error("nats: 'Authorization Violation'"), True))  # the handshake
     for exc, login_expected in cases:
-        waits = asyncio.run(run(exc))
-        pulls = {cap: count for cap, count in waits}
+        server, login = asyncio.run(run(exc))
         # The first attempt after a drop waits on the jittered server schedule; a login
         # failure then takes the slower one.
-        assert pulls.get(natsbus.RECONNECT_MAX_SEC, 0) >= 1, (exc, waits)
-        assert (pulls.get(natsbus.LOGIN_RECONNECT_MAX_SEC, 0) >= 1) is login_expected, (exc, waits)
+        assert server >= 1, (exc, server, login)
+        assert (login >= 1) is login_expected, (exc, server, login)
+        assert server == (1 if login_expected else 3), (exc, server, login)
 
 
-def test_the_reconnect_wait_doubles_to_five_seconds() -> None:
-    """#222: the wait before a reconnect attempt starts at a second and doubles, but stops
-    at 5 s, so a nats-server that comes back is reached again soon instead of after the
-    next 30 s step (the rig measured up to 20 s beyond the downtime before, 1 to 5 s now)."""
+def test_the_login_failure_wait_doubles_to_thirty_seconds() -> None:
+    """#222: after a failed login the wait starts at a second and doubles to 30 s, each stretched
+    by 0.5 to 1.0; a server that is away takes reconnect.Schedule's waits (#1819, test_reconnect)."""
     waits = natsbus.reconnect_waits(jitter=lambda: 1.0)
-    assert [next(waits) for _ in range(7)] == [1.0, 2.0, 4.0, 5.0, 5.0, 5.0, 5.0]
+    assert [next(waits) for _ in range(7)] == [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0]
     # The jitter only stretches a wait below the cap.
     stretched = natsbus.reconnect_waits(jitter=lambda: 0.5)
     assert [next(stretched) for _ in range(3)] == [0.5, 1.0, 2.0]
@@ -3633,10 +3642,17 @@ async def test_a_connect_over_the_control_line_is_tried_again_rarely_and_logged_
     bus, _ = _unit_bus()
     made: list[_RecordingWaits] = []
 
-    def fake_waits(jitter: Any = None, *, cap: float = natsbus.RECONNECT_MAX_SEC) -> Any:
+    def fake_waits(jitter: Any = None, *, cap: float = natsbus.LOGIN_RECONNECT_MAX_SEC) -> Any:
         made.append(_RecordingWaits(cap))
         return made[-1]
 
+    server_waits: list[float] = []
+
+    def fake_server_wait(self: Any, now: float) -> float:
+        server_waits.append(now)
+        return 0.0
+
+    monkeypatch.setattr(reconnect.Schedule, "wait", fake_server_wait)
     long_waits: list[int] = []
 
     def fake_long() -> float:
@@ -3670,6 +3686,7 @@ async def test_a_connect_over_the_control_line_is_tried_again_rarely_and_logged_
         await asyncio.wait_for(sup, 5)
     assert len(long_waits) == 1 + 4  # before the first try, and after each of the four refusals
     assert all(w.pulls == 0 for w in made), [(w.cap, w.pulls) for w in made]
+    assert server_waits == []  # nor reconnect.Schedule's (#1819)
     lines = [r for r in caplog.records if "reconnect failed" in r.getMessage()]
     assert len(lines) == 4 and all(r.levelno == logging.DEBUG for r in lines)  # start() said it
 
@@ -3680,11 +3697,11 @@ def test_a_changed_connect_reason_is_said_once_at_warning(caplog: pytest.LogCapt
     bus, _ = _unit_bus()
     caplog.set_level(logging.DEBUG, logger=natsbus.log.name)
     waits = iter([0.0] * 10)
-    wait = bus._reconnect_failed(nats.errors.Error(_CONTROL_LINE_ERR), 7, waits, waits)
+    wait = bus._reconnect_failed(nats.errors.Error(_CONTROL_LINE_ERR), 7, waits)
     assert 0.9 * natsbus.CONTROL_LINE_RETRY_SEC <= wait <= 1.1 * natsbus.CONTROL_LINE_RETRY_SEC
     assert bus.too_large
-    bus._reconnect_failed(nats.errors.Error(_CONTROL_LINE_ERR), 8, waits, waits)
-    bus._reconnect_failed(ConnectionRefusedError("no"), 9, waits, waits)
+    bus._reconnect_failed(nats.errors.Error(_CONTROL_LINE_ERR), 8, waits)
+    bus._reconnect_failed(ConnectionRefusedError("no"), 9, waits)
     assert not bus.too_large
     levels = [r.levelno for r in caplog.records if "reconnect failed" in r.getMessage()]
     assert levels == [logging.WARNING, logging.DEBUG, logging.WARNING]

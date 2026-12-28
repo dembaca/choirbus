@@ -54,7 +54,7 @@ from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 from nats.errors import Error as NatsError, SlowConsumerError
 
-from . import a2a, askhint, askstate, backlog, foreignmark, ids, outage, refusals, secret_scan
+from . import a2a, askhint, askstate, backlog, foreignmark, ids, outage, reconnect, refusals, secret_scan
 from .backlog import Backlog, Item as BacklogItem
 from .login import LoginError, NKey
 from .model import StatusMark
@@ -94,13 +94,9 @@ GAP_RECONNECT_SEC = 30.0  # at most one reconnect for a gap within this time
 # A jump in the presence consumer's delivery number (#1401, RT-6.38 step 2) reconnects as lost, at
 # most once within this time; one within it reconnects when the time is over (#1690).
 PRESENCE_GAP_SEC = 120.0
-# The wait between reconnect attempts doubles from a second, but a server that comes
-# back must be noticed soon: with a cap of 30 s a restarted nats-server was unreachable
-# for up to 20 s beyond its downtime (#222). 5 s keeps a long outage to ~16 attempts a
-# minute, less than nats-py's own 2 s default (30).
-RECONNECT_MAX_SEC = 5.0
-# A login failure is not the server being away: the login service may need longer (a
-# human, a restarted service), so that path keeps the slower growth.
+# The waits while the server is away are reconnect.Schedule's: fast for 90 s, then slower to 2 min
+# (#222, #1819). A login failure is not the server being away: the login service may need longer (a
+# human, a restarted service), so that path keeps its own growth to 30 s.
 LOGIN_RECONNECT_MAX_SEC = 30.0
 # A flush that does not hear its PONG within this fails the send instead of holding the
 # send lock for nats-py's 10 s default: a post in flight under a fault blocked every
@@ -335,12 +331,10 @@ def nats_refused(exc: Exception) -> bool:
 
 
 def reconnect_waits(jitter: Callable[[], float] | None = None, *,
-                    cap: float = RECONNECT_MAX_SEC) -> Iterator[float]:
-    """The wait before each reconnect attempt (RT-6.36 step 2): one second, doubling to
-    `cap`, each stretched by 0.5 to 1.0 so a home's agents do not retry in step. The cap
-    is what a server that comes back needs: with 30 s, a restarted nats-server stayed
-    unreachable for up to 20 s beyond its downtime in the rig; with 5 s the sender was
-    back within 1 to 5 s. A login failure keeps the slower growth (#222)."""
+                    cap: float = LOGIN_RECONNECT_MAX_SEC) -> Iterator[float]:
+    """The wait before each reconnect attempt after a failed login (RT-6.36 step 2): one
+    second, doubling to `cap`, each stretched by 0.5 to 1.0 so a home's agents do not retry
+    in step (#222). A server that is away takes reconnect.Schedule's waits (#1819)."""
     jitter = jitter or (lambda: random.uniform(0.5, 1.0))
     delay = 1.0
     while True:
@@ -3136,6 +3130,7 @@ class NatsBus:
         self._gaps = GapTracker()
         self._last_gap_reconnect = -1e18
         self._last_presence_gap = -1e18  # the last reconnect for a presence gap (PRESENCE_GAP_SEC)
+        self._close_chosen = False  # the bus closes the connection itself (a presence gap): no quick abort
         self._last_flush_reconnect = -1e18  # storm control for flush-triggered reconnects
         self._flush_task: asyncio.Task[None] | None = None
         self._given_up = False  # `_nc` was given up by _give_up: open, maybe, but its flushes prove nothing
@@ -3300,6 +3295,9 @@ class NatsBus:
         self._home_judged: tuple[int, int] | None = None
         self._home_known = asyncio.Event()
         self._opened_at = 0.0  # when the connection was made (monotonic): its credential's age
+        self._reconnect = reconnect.Schedule()  # the waits of this outage (#1819, RT-6.36 step 2)
+        self._up_at = 0.0  # when the standing connection was logged in and subscribed (monotonic); 0: none
+        self._dial_at = 0.0  # when the latest dial began (monotonic): a close soon after is a fast one
         self._looks_until = 0.0  # till when a missing home is looked for sooner; 0: not (any more)
         self._client_ip = ""  # this host as the server's INFO last named it; never logged
         self.on_home_grant: Callable[[str], None] | None = None  # the verdict changed (the port)
@@ -3765,6 +3763,7 @@ class NatsBus:
     async def _open(self) -> None:
         """One connection with a fresh access token, `since` and the literal subscriptions."""
         self._synced = False  # the stored presences are read again from this connection
+        self._dial_at = 0.0  # a failure before the dial (the login) closed no accepted connection
         self._sendings.clear()  # RT-6.13 step 7: an echo of the old connection's presence says nothing here
         self._echo = (0.0, 0.0, 0.0, 0.0)
         self._own_echo = time.monotonic()  # a new connection gets the window to see its own presence
@@ -3853,7 +3852,8 @@ class NatsBus:
             self._connected = False
             self._wake.set()
         else:
-            self.outage.connected()
+            self.outage.up()  # the outage ends once this connection lived reconnect.STEADY_SEC (#1819)
+            self._up_at = time.monotonic()
             self._schedule_renew()
 
     def _before_login(self) -> None:
@@ -3872,6 +3872,7 @@ class NatsBus:
     async def _dial(self, servers: tuple[str, ...], window: float | None, hooks: _DialHooks) -> NatsClient:
         """One NATS client connected to `servers` (one scheme), within `window` seconds (None: the
         session's connect timeout); closed again when it fails."""
+        self._dial_at = time.monotonic()
         timeout = self._connect_timeout if window is None else window
         hello, key, refused = hooks.hello, hooks.key, hooks.refused
         nc = NatsClient()
@@ -4015,6 +4016,12 @@ class NatsBus:
             self._planned = True
             self._wake.set()
 
+    def _cancel_renew_timer(self) -> None:
+        if self._renew_task is not None and self._renew_task is not asyncio.current_task():
+            self._renew_task.cancel()
+        self._renew_task = None
+        self._planned = False
+
     def _cancel_gap_timer(self) -> None:
         if self._gap_task is not None and self._gap_task is not asyncio.current_task():
             self._gap_task.cancel()
@@ -4038,22 +4045,25 @@ class NatsBus:
                 return
             planned = self._planned
             self._lost |= not planned  # a lost connection (a gap, an echo, a flush, a dead socket)
+            self._note_close(planned or self._close_chosen)  # a presence gap's close is the bus's own
+            self._close_chosen = False
             if planned:
                 await self._close_for_renewal()
             else:
+                self._cancel_renew_timer()  # the lost connection's: with the longer waits it came during them (#1819)
                 await self._close_old()
                 if self._stood:
                     self.outage.lost()
-            # The server being away is retried soon; a login failure, which may need a
-            # human or a restarted login service, keeps growing to 30 s (#222 review).
-            server_waits = reconnect_waits()
+            # The server being away takes reconnect.Schedule's waits; a login failure, which may
+            # need a human or a restarted login service, keeps growing to 30 s (#222 review).
             login_waits = reconnect_waits(cap=LOGIN_RECONNECT_MAX_SEC)
             failures = 0
             if not planned:
                 # A jittered moment before the first attempt: a home whose agents lost
                 # the same server must not knock in step (#222 review); a CONNECT over the
                 # server's limit waits its long pause (#1447).
-                await asyncio.sleep(_control_line_wait() if self.too_large else next(server_waits))
+                await asyncio.sleep(_control_line_wait() if self.too_large
+                                    else self._reconnect.wait(time.monotonic()))
             try:
                 while not self._stopping:
                     try:
@@ -4071,12 +4081,26 @@ class NatsBus:
                         return
                     except Exception as exc:
                         failures += 1
-                        await asyncio.sleep(self._reconnect_failed(exc, failures, login_waits, server_waits))
+                        await asyncio.sleep(self._reconnect_failed(exc, failures, login_waits))
             finally:
                 self._ready.set()
 
-    def _reconnect_failed(self, exc: Exception, failures: int, login_waits: Iterator[float],
-                          server_waits: Iterator[float]) -> float:
+    def _note_close(self, planned: bool) -> None:
+        """The standing connection ends (#1819, RT-6.36 step 2): one that lived reconnect.STEADY_SEC
+        ends the outage and its waits; a lost one closed within REJECTED_FAST_SEC of its login counts
+        as closed at once (a limiter in front of NATS), a longer one ends such a run. A brief one
+        resets neither the waits nor the outage clock."""
+        if not self._up_at:
+            return
+        now = time.monotonic()
+        lived, self._up_at = now - self._up_at, 0.0
+        if lived >= reconnect.STEADY_SEC:
+            self._reconnect.reset()
+            self.outage.connected()
+        elif not planned:
+            self._reconnect.closed(now, fast=lived < reconnect.REJECTED_FAST_SEC)
+
+    def _reconnect_failed(self, exc: Exception, failures: int, login_waits: Iterator[float]) -> float:
         """A reconnect that failed: what the bus keeps of it, its log line, and the wait before the
         next. A CONNECT over the server's max_control_line waits about five minutes and is logged
         once until its reason changes (#1447)."""
@@ -4092,7 +4116,10 @@ class NatsBus:
                 "nats bus: reconnect failed, next in %.0f s: %s", wait, connect_reason(exc))
             return wait
         login_failed = login_failure(exc)
-        wait = next(login_waits if login_failed else server_waits)
+        now = time.monotonic()
+        self._reconnect.closed(now, fast=not login_failed and reconnect.accepted_then_closed(exc)
+                               and now - self._dial_at < reconnect.REJECTED_FAST_SEC)
+        wait = next(login_waits) if login_failed else self._reconnect.wait(now)
         # The first tries are news; a long outage is not a warning a turn; a changed reason is.
         if was_large or _news(failures):
             log.warning("nats bus: reconnect failed (%s), next in %.1f s: %s",
@@ -6151,6 +6178,7 @@ class NatsBus:
         log.warning("nats bus: gap on presence (delivery %d after %d), reconnecting as lost", seq, last)
         self._cancel_presence_gap_timer()
         self._last_presence_gap = now
+        self._close_chosen = True  # the bus's own choice, no limiter's quick abort (#1819)
         self._wake.set()
 
     def _presence_gap_due(self) -> None:
@@ -6160,6 +6188,7 @@ class NatsBus:
         if self._stopping or not self._connected or (self.left_source is not None and self.left_source()):
             return
         self._last_presence_gap = time.monotonic()
+        self._close_chosen = True  # the bus's own choice, no limiter's quick abort (#1819)
         self._wake.set()
 
     async def _on_presence_msg(self, msg: Any) -> None:
