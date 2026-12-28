@@ -241,3 +241,10 @@ one refuses them, and its certificate needs no CA of ours), that Secret's ca.crt
 {}
 {{- end -}}
 {{- end -}}
+
+{{/* The number of NATS nodes (nats.replicas): 1, 3 or 5; the same check for the StatefulSet and the login service's env. */}}
+{{- define "choirbus.natsReplicas" -}}
+{{- $r := int .Values.nats.replicas -}}
+{{- if not (has $r (list 1 3 5)) }}{{ fail (printf "nats.replicas: 1, 3 or 5 (a cluster needs an odd count for a quorum); got %v" .Values.nats.replicas) }}{{ end -}}
+{{- $r -}}
+{{- end -}}

@@ -922,6 +922,56 @@ An agent's consumers are made again at its next login.
 `authd dir ls` lists the homes, and a session joins and posts. Try the restore on a throwaway
 cluster once (`deploy/helm/smoke.sh --keep`), before you need it.
 
+## Scale NATS from one node to three
+
+**Goal:** the bus's streams survive the loss of one NATS node. This is a **preview** (#1253): more
+than one node is not released until ADR-046 is built, and the chart stops until you say you accept
+that (`nats.clusterPreview: true`).
+
+Three nodes protect what is stored, not what is sent while a new leader is elected: a post sent in those seconds can be lost without an error (the sender's echo check reports it for a post to the home; direct messages, reactions and an answer from the console or the bridge are not confirmed until ADR-046 is built).
+
+**What the chart needs** ([the chart's README](../deploy/helm/README.md#more-than-one-nats-node-preview-1253)):
+`nats.replicas: 3` (or 5), a Secret `nats.cluster.tls.secretName` with `ca.crt`, `tls.crt` and
+`tls.key` for the routes (mutual TLS: one certificate from a CA of the cluster's own, SANs
+`*.<release>-nats-headless` and `*.<release>-nats-headless.<namespace>.svc`, usages `serverAuth` and
+`clientAuth`), `nats.clusterPreview: true` and `nats.cluster.backupDone: true`. The chart sets
+`CB_AUTH_JS_REPLICAS` on the login service from `nats.replicas`.
+
+**A cluster does not adopt a single node's data.** Measured: a cluster node started on a standalone
+node's store directory shows no streams (`STREAM.INFO` answers 404, error 10059); the files stay on
+disk and nothing is lost by trying, but nothing is served either. So the move is a backup and a restore
+of the streams, not a scale-up of the claim:
+
+1. Back up the streams of the running single node with the NATS CLI as a user of the `BUS` account that
+   may snapshot them (`nats stream backup <stream> <dir>`, which needs the `$JS.API.STREAM.SNAPSHOT.<stream>`
+   right; the example configurations give no user that right, make one of your own for the hour and
+   remove it after). The streams are `BUS`, `PRESENCE`, `STATS`, `GOALS`, `ASKCARDS`, `TRUST`, `KEYS`,
+   `PROMPTS` and the buckets' `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN`, `KV_BUS_DIRECTORY`, `KV_BUS_NOTICES`.
+   Keep the archive of the volume (*Back up and restore*) as well: it is the way back.
+2. Remove the old claim's data (the three nodes start empty: delete `data-<release>-nats-0`, or install
+   the cluster into a new release) and install the chart with the values above, then scale the login
+   service to 0 at once (`kubectl scale deployment/<release>-auth --replicas=0`): a login service that
+   makes the streams first leaves nothing to restore into. The three pods start in order, each ready
+   as soon as its JetStream runs.
+3. Restore each stream from its backup (`nats stream restore <stream> <dir>`, with the matching
+   `$JS.API.STREAM.RESTORE.<stream>` right), then raise its count with the same kind of user
+   (`nats stream edit <stream> --replicas 3`): a restored stream keeps the count it was backed up
+   with. The login service could do that itself with `STREAM.UPDATE`, but the 11
+   `$JS.API.STREAM.UPDATE.<name>` rights are commented out in
+   [`nats-server.example.conf`](../services/auth/nats-server.example.conf) and are enabled **only while the count
+   changes** ([the login service's README](../services/auth/README.md), RT-6.45 step 12); the chart renders
+   the file with them commented out and has no value to enable them, so the count is raised by hand.
+4. Scale the login service back to 1 and restart the bridge. The login service waits up to 2 minutes
+   for a cluster that is still starting (`JetStream is not ready yet` lines in its log) and makes
+   what is missing with `num_replicas` 3 (a stream that is still at 1 gets a warning that names the
+   stream and the right).
+
+**Check:** `nats stream ls` lists the streams with `Replicas: 3`, `nats server report jetstream` shows
+three servers and one meta leader, and a session joins and posts. Stopping one pod
+(`kubectl delete pod <release>-nats-1`) leaves the bus up, and a drain that would take a second
+node down waits for the budget. Not run from this chart on a real cluster yet: try it on a
+throwaway one (`deploy/helm/smoke.sh --keep` is a single node).
+
 ## Move an existing install onto the chart
 
 **Goal:** an installation that runs from plain manifests runs from the chart, with its data

@@ -58,6 +58,11 @@ spec:
     - from: {{- toYaml .from | nindent 8 }}
       ports: [{port: 8080, protocol: TCP}]
     {{- end }}{{ end }}
+    {{- if gt (int (include "choirbus.natsReplicas" .)) 1 }}
+    # The cluster routes (nats.replicas above 1): the NATS pods among themselves, port 6222 only.
+    - from: [{{ toJson $natsPods }}]
+      ports: [{port: 6222, protocol: TCP}]
+    {{- end }}
     {{- if .Values.nats.exporter.enabled }}
     # The metrics page has no token: only networkPolicy.nats.metricsFrom (ADR-044).
     - from:
@@ -65,7 +70,12 @@ spec:
         {{- toYaml $np.nats.metricsFrom | nindent 8 }}
       ports: [{port: 7777, protocol: TCP}]
     {{- end }}
-  egress: {{- include "choirbus.np.dns" $dns | nindent 4 }}
+  egress:
+    {{- include "choirbus.np.dns" $dns | nindent 4 }}
+    {{- if gt (int (include "choirbus.natsReplicas" .)) 1 }}
+    - to: [{{ toJson $natsPods }}]
+      ports: [{port: 6222, protocol: TCP}]
+    {{- end }}
 {{- end }}
 
 {{- /* ---- the login service ---- */}}
