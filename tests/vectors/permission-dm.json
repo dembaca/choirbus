@@ -812,59 +812,59 @@
    }
   },
   {
-   "why": "U+2424, which the web reads as a line break",
+   "why": "U+2424, which the web reads as a line break: the JSON form",
    "params": {
     "request_id": "abcde",
     "tool_name": "Bash",
     "description": "Say it",
-    "input_preview": "{\"command\": \"a␤b\", \"description\": \"Say it\"}"
+    "input_preview": "{\"command\": \"a\u2424b\", \"description\": \"Say it\"}"
    },
    "how": false,
    "pinned": true,
-   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\na␤b\n```\n\nAgent intent:\n```\nSay it\n```",
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"a\\u2424b\", \"description\": \"Say it\"}\n```",
    "shown": {
     "tool": "Bash",
     "description": "Say it",
-    "raw": "a␤b",
-    "call": "{\"command\":\"a␤b\"}",
+    "raw": "{\"command\": \"a\\u2424b\", \"description\": \"Say it\"}",
+    "call": null,
     "cut": false
    }
   },
   {
-   "why": "U+FFFC, which web and phone drop",
+   "why": "U+FFFC, which web and phone drop: the JSON form",
    "params": {
     "request_id": "abcde",
     "tool_name": "Bash",
     "description": "Say it",
-    "input_preview": "{\"command\": \"a￼b\", \"description\": \"Say it\"}"
+    "input_preview": "{\"command\": \"a\ufffcb\", \"description\": \"Say it\"}"
    },
    "how": false,
    "pinned": true,
-   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\na￼b\n```\n\nAgent intent:\n```\nSay it\n```",
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"a\\ufffcb\", \"description\": \"Say it\"}\n```",
    "shown": {
     "tool": "Bash",
     "description": "Say it",
-    "raw": "a￼b",
-    "call": "{\"command\":\"a￼b\"}",
+    "raw": "{\"command\": \"a\\ufffcb\", \"description\": \"Say it\"}",
+    "call": null,
     "cut": false
    }
   },
   {
-   "why": "a blank Hangul filler",
+   "why": "a blank Hangul filler: the JSON form",
    "params": {
     "request_id": "abcde",
     "tool_name": "Bash",
     "description": "Say it",
-    "input_preview": "{\"command\": \"aㅤb\", \"description\": \"Say it\"}"
+    "input_preview": "{\"command\": \"a\u3164b\", \"description\": \"Say it\"}"
    },
    "how": false,
    "pinned": true,
-   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\naㅤb\n```\n\nAgent intent:\n```\nSay it\n```",
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"a\\u3164b\", \"description\": \"Say it\"}\n```",
    "shown": {
     "tool": "Bash",
     "description": "Say it",
-    "raw": "aㅤb",
-    "call": "{\"command\":\"aㅤb\"}",
+    "raw": "{\"command\": \"a\\u3164b\", \"description\": \"Say it\"}",
+    "call": null,
     "cut": false
    }
   },
@@ -1235,6 +1235,44 @@
     "cut": true
    },
    "cut": 102
+  },
+  {
+   "why": "a Bash command with an invisible character: the JSON form, the character as its escape",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "List the files",
+    "input_preview": "{\"command\": \"ls\ufe0f -la\", \"description\": \"List the files\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nList the files\n```\n```\n{\"command\": \"ls\\ufe0f -la\", \"description\": \"List the files\"}\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "List the files",
+    "raw": "{\"command\": \"ls\\ufe0f -la\", \"description\": \"List the files\"}",
+    "call": null,
+    "cut": false
+   }
+  },
+  {
+   "why": "another tool: invisible characters as their escapes, in the words and in the call",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "WebFetch",
+    "description": "a\u3164b\ufffcc\u2424d ⚠\ufe0f",
+    "input_preview": "{\"url\": \"x\udb40\udd00y\u034fz\u180ew\u2800\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `WebFetch`?** · id `abcde`\n```\na\\u3164b\\ufffcc\\u2424d ⚠\\ufe0f\n```\n```\n{\"url\": \"x\\udb40\\udd00y\\u034fz\\u180ew\\u2800\"}\n```",
+   "shown": {
+    "tool": "WebFetch",
+    "description": "a\\u3164b\\ufffcc\\u2424d ⚠\\ufe0f",
+    "raw": "{\"url\": \"x\\udb40\\udd00y\\u034fz\\u180ew\\u2800\"}",
+    "call": null,
+    "cut": false
+   }
   }
  ]
 }

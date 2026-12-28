@@ -76,7 +76,10 @@ def test_a_long_description_beside_the_command_is_not_repeated() -> None:
 @pytest.mark.parametrize("args", [
     {"q": 1}, {"command": 7}, {"command": ""}, {"command": None}, '{"command": "ls', "ls -la", '["ls"]',
     {"command": "a\x01b"}, {"command": "a\rb"}, {"command": "a\x1b[2K"}, {"command": "a\x7fb"}, {"command": "a\u202eb"},
-    {"command": "a\u200bb"}, {"command": "a\u2028b"}, {"command": "a\ue000"}, {"command": "a\ud800"}])
+    {"command": "a\u200bb"}, {"command": "a\u2028b"}, {"command": "a\ue000"}, {"command": "a\ud800"},
+    {"command": "a\ufe0fb"}, {"command": "a\U000e0100b"}, {"command": "a\u034fb"}, {"command": "a\u180eb"},
+    {"command": "a\u115fb"}, {"command": "a\u3164b"}, {"command": "a\u2424b"}, {"command": "a\u2800b"},
+    {"command": "a\ufffcb"}])
 def test_what_is_no_plain_command_shows_as_json_as_before(args: Any) -> None:
     text = _bash(args)
     assert "Command:" not in text and text.split("\n")[1:4] == ["```", "Say it", "```"]
@@ -90,8 +93,7 @@ def test_a_visible_command_is_inline_code(command: str, line: str) -> None:
 
 
 @pytest.mark.parametrize("command", [
-    "a\nb", "a\tb", " a", "a ", "   ", "a" + " " * 10 + "b", "a\u00a0b", "a\u3000b", "a\u2424b", "a\ufffcb",
-    "a\u3164b", "a\u2800b", "a\u115fb", "a\u034fb", "a ``` \n ````"])
+    "a\nb", "a\tb", " a", "a ", "   ", "a" + " " * 10 + "b", "a\u00a0b", "a\u3000b", "a ``` \n ````"])
 def test_any_other_command_is_a_code_block(command: str) -> None:
     assert f"Command:\n\n{permission._fenced(command)}\n" in _bash({"command": command})
 

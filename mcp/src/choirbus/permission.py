@@ -92,8 +92,15 @@ CUT = " ⋯ cut"
 # Not shown as themselves in the DM (#1804): controls (not \n and \t), format characters with the bidi
 # and zero-width ones, line and paragraph separators, private use, unassigned and lone surrogates.
 _UNSEEN = frozenset({"Cc", "Cf", "Zl", "Zp", "Co", "Cn", "Cs"})
-# Visible by their category, but blank or rewritten by Mattermost: a command with one is no inline code.
-_BLANK = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u2424\u2800\u3164\uffa0\ufffc")
+# Nor these, whatever their category. _ODD is the bridge's list of characters that show as nothing
+# (services/bridge/internal/linkguard/odd.go, held equal by a test); _MORE adds the rest of Unicode's
+# Default_Ignorable_Code_Point (DerivedCoreProperties.txt, unassigned ranges with it) and U+2424, U+2800
+# and U+FFFC, which Mattermost rewrites, shows as a blank or drops. The page's reader holds the same set.
+_ODD = ("\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff"
+        "\ufe00-\ufe0f\U000e0100-\U000e01ef")
+_MORE = ("\u115f-\u1160\u17b4-\u17b5\u180b-\u180f\u2065-\u206f\u3164\uffa0\ufff0-\ufff8"
+         "\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff\u2424\u2800\ufffc")
+_IGNORABLE = re.compile(f"[{_ODD}{_MORE}]")
 _SPACES = " " * 10
 HASH_NOTE = "What follows # may still run."
 # The bridge refuses a longer text (permission.go MaxPromptText) and a request over 64 KiB, of which
@@ -207,7 +214,7 @@ def parse(message: str) -> tuple[str, str] | None:
 
 
 def _unseen(char: str) -> bool:
-    return char not in "\n\t" and unicodedata.category(char) in _UNSEEN
+    return char not in "\n\t" and (unicodedata.category(char) in _UNSEEN or _IGNORABLE.match(char) is not None)
 
 
 def _escape(char: str) -> str:
@@ -233,7 +240,7 @@ def _inline(command: str) -> bool:
     the edges and no run of ten, which would push the rest out of sight."""
     if command != command.strip(" ") or _SPACES in command:
         return False
-    return all(c == " " or (unicodedata.category(c)[0] in "LMNPS" and c not in _BLANK) for c in command)
+    return all(c == " " or (unicodedata.category(c)[0] in "LMNPS" and not _unseen(c)) for c in command)
 
 
 def _spanned(command: str) -> str:

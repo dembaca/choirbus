@@ -10,7 +10,7 @@ import type { Shown } from "./promptRecord"
 export const LABELLED = /^\n*Command:(?:\n|$)/
 const START = "\nCommand:\n\n"
 const HASH_NOTE = "What follows # may still run."
-const BLANK = /[\u034f\u115f\u1160\u17b4\u17b5\u2424\u2800\u3164\uffa0\ufffc]/u
+const BLANK = /[\p{Default_Ignorable_Code_Point}\u2424\u2800\ufffc]/u
 const VISIBLE = /^[\p{L}\p{M}\p{N}\p{P}\p{S} ]+$/u
 
 /** The host's test of what it writes as inline code (`permission._inline`). */

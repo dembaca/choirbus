@@ -2,9 +2,11 @@
 
 import asyncio
 import json
+import re
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 import anyio
 import pytest
@@ -99,7 +101,11 @@ def test_half_of_a_surrogate_pair_does_not_lose_the_prompt():
 @pytest.mark.parametrize("sign,shown", [
     ("\x01", "\\u0001"), ("\r", "\\u000d"), ("\x7f", "\\u007f"), ("\x85", "\\u0085"), ("\u202e", "\\u202e"),
     ("\u2066", "\\u2066"), ("\u200b", "\\u200b"), ("\u200d", "\\u200d"), ("\ufeff", "\\ufeff"), ("\u2028", "\\u2028"),
-    ("\u2029", "\\u2029"), ("\ue000", "\\ue000"), ("\u0378", "\\u0378"), ("\U000e0041", "\\udb40\\udc41")])
+    ("\u2029", "\\u2029"), ("\ue000", "\\ue000"), ("\u0378", "\\u0378"), ("\U000e0041", "\\udb40\\udc41"),
+    ("\ufe00", "\\ufe00"), ("\ufe0f", "\\ufe0f"), ("\U000e0100", "\\udb40\\udd00"), ("\U000e01ef", "\\udb40\\uddef"),
+    ("\u034f", "\\u034f"), ("\u180e", "\\u180e"), ("\u180f", "\\u180f"), ("\u115f", "\\u115f"), ("\u3164", "\\u3164"),
+    ("\uffa0", "\\uffa0"), ("\ufff0", "\\ufff0"), ("\U000e0fff", "\\udb43\\udfff"), ("\u2424", "\\u2424"),
+    ("\u2800", "\\u2800"), ("\ufffc", "\\ufffc")])
 def test_an_unseen_character_is_written_as_its_escape(sign, shown):
     """RT-6.13 step 2 (#1804): invisible and bidi characters, in the description and in the call."""
     for preview in (json.dumps({"q": f"c{sign}d"}, ensure_ascii=False), f"e{sign}f"):
@@ -107,6 +113,15 @@ def test_an_unseen_character_is_written_as_its_escape(sign, shown):
                                             "input_preview": preview}, how=False)
         assert f"a{shown}b" in text and sign not in text.replace("\n", "")
         assert shown in text.split("```")[3] or sign == "\r"  # dumped as \r already
+
+
+def test_the_hosts_list_holds_the_bridges():
+    go = (Path(__file__).resolve().parents[2] / "services/bridge/internal/linkguard/odd.go").read_text()
+    held = re.search(r"var hidden = regexp\.MustCompile\(`\[(.*)\]`\)", go)[1]
+    spans = re.findall(r"\\x\{([0-9a-f]+)\}(?:-\\x\{([0-9a-f]+)\})?", held)
+    bridges = {n for low, high in spans for n in range(int(low, 16), int(high or low, 16) + 1)}
+    odd = re.compile(f"[{permission._ODD}]")
+    assert bridges == {n for n in range(sys.maxunicode + 1) if odd.match(chr(n))}
 
 
 def test_line_breaks_tabs_and_visible_characters_stay():
