@@ -234,26 +234,14 @@ func TestACluster(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 
-	// CONSUMER.INFO reports num_replicas 0 for a consumer made without one,
-	// though it is placed as its stream is: a comparison is against what was set.
-	plain, err := js.AddConsumer(StatsStream, &nats.ConsumerConfig{Durable: "plain", DeliverSubject: "deliver.plain",
-		AckPolicy: nats.AckNonePolicy, MemoryStorage: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if plain.Config.Replicas != 0 {
-		t.Fatalf("a consumer made without a count reports %d, not 0", plain.Config.Replicas)
-	}
-	if got := peers(plain.Cluster); got != 3 {
-		t.Logf("a durable memory consumer without a count has %d nodes", got)
-	}
-
-	// Part A: the in-memory consumer has 3 nodes, reports 3, and is the same to the check.
+	// Part A: the login service gives its durable consumers no count: the
+	// in-memory metrics consumer reports 0 (CONSUMER.INFO does for a consumer made
+	// without one) and is placed on 3 nodes as its stream is (TestAPlainDurable...).
 	if err := m3.EnsureMetrics(ctx); err != nil {
 		t.Fatal(err)
 	}
 	ci, err := js.ConsumerInfo(PresenceStream, MetricsPresenceName)
-	if err != nil || ci.Config.Replicas != 3 || peers(ci.Cluster) != 3 || !ci.Config.MemoryStorage {
+	if err != nil || ci.Config.Replicas != 0 || peers(ci.Cluster) != 3 || !ci.Config.MemoryStorage {
 		t.Fatalf("metrics consumer: %+v %v", ci, err)
 	}
 	if err := m3.EnsureMetrics(ctx); err != nil || rec.count("made anew") != 0 {

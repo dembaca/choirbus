@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/nats-io/nats.go"
-
 	"github.com/dembaca/choirbus/services/auth/internal/jsready"
 	"github.com/dembaca/choirbus/services/auth/internal/kvmake"
 )
@@ -103,45 +101,10 @@ func (m *Manager) createOnce(ctx context.Context, name, cfg string) error {
 	return m.api(ctx, "$JS.API.STREAM.CREATE."+name, cfg, nil)
 }
 
-// consumerReplicas gives an in-memory or ephemeral consumer the configured
-// replica count when that is set above 1. Measured on nats-server 2.15: without
-// num_replicas an ephemeral consumer gets one node even on a replicated
-// stream, and a memory consumer on one node is silent, and never made again,
-// when its node dies, where one with 3 comes back within seconds with its
-// state. Unset or 1 the configuration is not touched (byte for byte as before).
-func (m *Manager) consumerReplicas(c *nats.ConsumerConfig) *nats.ConsumerConfig {
-	if n := m.cfg.Replicas; n > 1 && !m.noConsumerReplicas.Load() {
-		c.Replicas = n
-	}
-	return c
-}
-
-// sameReplicas says the existing consumer has the replica count wanted. Only
-// a count that was asked for counts: want 0 or 1 accepts whatever is there,
-// and have is what the consumer was made with (CONSUMER.INFO reports 0 for a
-// consumer made without one, though its placement is its stream's).
-func sameReplicas(have, want nats.ConsumerConfig) bool {
-	return want.Replicas < 2 || have.Replicas == want.Replicas
-}
-
-// addConsumer is AddConsumer for a consumer that consumerReplicas touched. A
-// server that cannot give it the count (its stream is still of one node, the
-// operator has not raised it, EnsureReplicas) gets the consumer without it and
-// a warning, and every later one is asked without it until the next start: a
-// login must not fail for the count.
-func (m *Manager) addConsumer(ctx context.Context, stream string, want *nats.ConsumerConfig) error {
-	_, err := m.js.AddConsumer(stream, want, nats.Context(ctx))
-	var api *nats.APIError
-	if err == nil || want.Replicas < 2 || !errors.As(err, &api) || api.ErrorCode == nats.JSErrCodeConsumerNameExists {
-		return err
-	}
-	m.noConsumerReplicas.Store(true)
-	m.log.Warn("consumers: replicas refused for a consumer, made with the server's default; a later start asks again",
-		"stream", stream, "consumer", want.Durable, "want", want.Replicas, "reason", err.Error())
-	want.Replicas = 0
-	_, err = m.js.AddConsumer(stream, want, nats.Context(ctx))
-	return err
-}
+// A durable consumer is given no replica count: nats-server places it on its
+// stream's nodes (only a non-durable one gets 1), CONSUMER.INFO reports
+// num_replicas 0 for it, and the service's consumers are all durable
+// (TestAPlainDurableConsumerFollowsItsStreamAndSurvivesItsLeader, file and memory).
 
 // EnsureReplicas brings each of the named streams (a bucket's is KV_<bucket>)
 // to Config.Replicas when that is set; unset it does nothing. It never fails

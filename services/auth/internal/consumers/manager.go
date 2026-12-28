@@ -135,11 +135,9 @@ type Manager struct {
 	// not open (SetNoticesOpen), a failure logged at most every
 	// notices.OffLogEvery with the number unlogged since.
 	noNotices atomic.Bool
-	// noConsumerReplicas: a server refused a consumer its replica count (addConsumer); asked without since.
-	noConsumerReplicas atomic.Bool
-	nmu                sync.Mutex
-	nlogged            time.Time
-	nquiet             int64
+	nmu       sync.Mutex
+	nlogged   time.Time
+	nquiet    int64
 
 	// The goal records (RT-6.46): off while a GoalsStarter has not made the
 	// GOALS stream; an agent's goals consumer that fails is logged at most

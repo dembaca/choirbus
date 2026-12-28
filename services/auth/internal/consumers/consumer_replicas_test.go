@@ -2,7 +2,6 @@ package consumers
 
 import (
 	"encoding/json"
-	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -13,74 +12,8 @@ import (
 	"github.com/dembaca/choirbus/services/auth/internal/jsready"
 )
 
-// RT-6.45 (#1253, part 2): the in-memory consumers follow the replica count
-// when it is set above 1, and a start in a cluster that is still starting waits.
-
-func TestConsumerReplicasOnlyWhenSetAboveOne(t *testing.T) {
-	for n, want := range map[int]int{0: 0, 1: 0, 3: 3, 5: 5} {
-		m := &Manager{cfg: Config{Replicas: n}}
-		c := &nats.ConsumerConfig{Durable: "x", MemoryStorage: true}
-		if got := m.consumerReplicas(c).Replicas; got != want {
-			t.Errorf("setting %d: consumer replicas %d, want %d", n, got, want)
-		}
-	}
-}
-
-func TestTheSameChecksSeeADifferingReplicaCountOnlyWhenSet(t *testing.T) {
-	base := nats.ConsumerConfig{Durable: "x", DeliverSubject: "d", AckPolicy: nats.AckNonePolicy,
-		DeliverPolicy: nats.DeliverLastPerSubjectPolicy, FilterSubject: "f", MemoryStorage: true,
-		InactiveThreshold: time.Minute}
-	r := func(n int) nats.ConsumerConfig { c := base; c.Replicas = n; return c }
-	for name, same := range map[string]func(have, want nats.ConsumerConfig) bool{
-		"person": samePerson, "metrics": sameMetricsConsumer,
-	} {
-		if same(r(0), r(3)) {
-			t.Errorf("%s: a consumer made without a count is the same as one wanted at 3", name)
-		}
-		if same(r(1), r(3)) {
-			t.Errorf("%s: 1 is the same as 3", name)
-		}
-		if !same(r(3), r(3)) {
-			t.Errorf("%s: 3 is not the same as 3", name)
-		}
-		// unset (want 0): whatever the existing consumer has, it is kept
-		for _, have := range []int{0, 1, 3} {
-			if !same(r(have), r(0)) {
-				t.Errorf("%s: unset recreates a consumer with %d", name, have)
-			}
-		}
-	}
-}
-
-// A server that cannot give a consumer the count (a stream of one node, the
-// operator not done raising it) must not fail the logins: the consumer is
-// made without it, once, with a warning, and the next ones are asked without.
-func TestAConsumerTheServerRefusesAtThreeIsMadeWithoutTheCount(t *testing.T) {
-	admin, _ := statsLab(t)
-	rec := &logRecorder{}
-	m, err := New(admin, Config{Bus: "bus", Presence: "presence", Stats: "stats", Log: slog.New(rec), Replicas: 3})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := m.EnsureCoreStreams(tctx(t)); err != nil { // refused at 3: made with 1
-		t.Fatal(err)
-	}
-	if err := m.EnsureMetrics(tctx(t)); err != nil {
-		t.Fatalf("EnsureMetrics: %v", err)
-	}
-	if rec.count("WARN consumers: replicas refused for a consumer") != 1 {
-		t.Fatalf("one warning: %v", rec.msgs)
-	}
-	js, _ := admin.JetStream()
-	ci, err := js.ConsumerInfo(PresenceStream, MetricsPresenceName)
-	if err != nil || ci.Config.Replicas > 1 {
-		t.Fatalf("consumer %v err %v", ci, err)
-	}
-	// and the next ensure keeps it, no remake, no second warning
-	if err := m.EnsureMetrics(tctx(t)); err != nil || rec.count("replicas refused for a consumer") != 1 || rec.count("made anew") != 0 {
-		t.Fatalf("second ensure: %v %v", err, rec.msgs)
-	}
-}
+// RT-6.45 (#1253, part 2): a start in a cluster that is still starting waits
+// (the consumers get no count of their own, see replicas.go).
 
 // scripted answers STREAM.INFO (not found) and STREAM.CREATE of a server that
 // is still starting: the first `busy` creations get 10008, then `then`.
