@@ -10480,7 +10480,10 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      host that saw it: the setting is "Changed elsewhere" until the person signs anew or a valid record with
      a higher number comes. The key list names the removed keys but keeps no public key of them, so such a
      record cannot be verified; it only locks, and only with a number at most 5 minutes after the removal
-     and at most 5 minutes ahead of now, so "Start over" and one signature always lead out. Where a subject holds 32 records, as many as the stream keeps, a missing one is "unknown",
+     by the login service's clock. The next number goes above it, up to that bound also where the browser's
+     clock is slow, so "Start over" and one signature always lead out. **The kept copy is checked whenever
+     the key list was read**, also where the records were not; a list that was not read takes no copy away.
+     Where a subject holds 32 records, as many as the stream keeps, a missing one is "unknown",
      not "none". **What the browser cannot tell:** which keys a host lets count for approvals, a fixed pin
      (`CB_OWNER_PIN`), the end of the published key list, the highest number a host has seen, a doubt a host
      has after more than eight records of one setting, and records the stream dropped by age or by its

@@ -4,7 +4,7 @@
 import type { MyAgent, Operator } from "../api/types"
 import { NUMBER_AHEAD_SEC } from "./approvalsState"
 
-/** What reading a setting back gave. The last three outlive a later reading that failed (`sideAfter`). */
+/** What reading a setting back gave. `above`, `full` and what follows outlive a later reading that failed (`sideAfter`). */
 export interface Side {
   state: "reading" | "unread" | "read"
   /** A kept copy below this number is not the newest (0: nothing says so). */
@@ -16,8 +16,12 @@ export interface Side {
   /** The highest number of the records of this setting that the hosts' rules refuse; undefined where none came. It
    * never says that a copy is old: hosts ignore such a record. */
   refused?: number
-  /** The kept copy that no key on the person's list signed any more, by its envelope: it does not count. */
-  lost?: string
+  /** The kept copy that no key on the person's list signed any more, by its envelope: it does not count. Null: the
+   * copy was checked and counts, or there is none; undefined: the key list was not read, so nothing is known anew. */
+  lost?: string | null
+  /** The highest number of a record by a key removed since, at most `NUMBER_AHEAD_SEC` after the removal by the login
+   * service's clock: the next number goes above it, also where this browser's clock is slow. */
+  ended?: number
 }
 
 export const READING: Side = { state: "reading", above: 0, full: false }
@@ -26,8 +30,15 @@ export const UNREAD: Side = { state: "unread", above: 0, full: false }
 export const NONE_FOUND: Side = { state: "read", above: 0, full: false }
 
 /** What is known of a setting once `got` came after `was`. A reading that failed or still runs takes nothing back, and
- * a complete one lowers the number only where the records it stood on (`came`) were judged again. */
+ * a complete one lowers the number only where the records it stood on (`came`) were judged again. The kept copy was
+ * checked apart from the records (`lost`). */
 export function sideAfter(was: Side, got: Side, came: ReadonlySet<string>): Side {
+  const lost = got.lost === undefined ? was.lost : got.lost
+  const ended = Math.max(was.ended ?? 0, got.ended ?? 0)
+  return { ...recordsAfter(was, got, came), lost, ended: ended || undefined }
+}
+
+function recordsAfter(was: Side, got: Side, came: ReadonlySet<string>): Side {
   if (got.state !== "read") return got.state === "reading" && was.state === "read" ? was : { ...was, state: got.state }
   const full = got.full || (was.full && got.above === 0)
   const explained = was.from?.length ? was.from.every((e) => came.has(e)) : was.above === 0
@@ -78,8 +89,9 @@ export function standingOf(f: Facts): Standing {
 }
 
 function withoutCopy({ side, mine }: Facts, newest: number): Standing {
+  if (typeof side.lost === "string") return "elsewhere" // whatever became of the records
   if (side.state === "unread") return "unread"
-  if (newest > 0 || side.full || side.refused !== undefined || side.lost !== undefined) return "elsewhere"
+  if (newest > 0 || side.full || side.refused !== undefined) return "elsewhere"
   return mine === undefined ? "reading" : "unset" // the agents may still state one
 }
 

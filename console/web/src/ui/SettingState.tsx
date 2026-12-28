@@ -55,6 +55,7 @@ function Elsewhere({ s, label }: { s: Stated; label: string }) {
   return (
     <div className="approvals-buttons">
       <span className="approvals-ends" role="status">{ELSEWHERE_TEXT}</span>
+      {s.own.side.state === "unread" && <span className="homes-note">{UNREAD_TEXT}</span>}
       {s.own.side.state === "unread" && <TryAgain label={label} busy={s.busy} own={s.own} />}
       <StartOver label={label} busy={s.busy} go={s.startOver} />
       <Later own={s.own} />

@@ -861,6 +861,113 @@ describe("RT-6.52 step 1f what was known stays known", () => {
     expect([pressed(FOREIGN), shut(FOREIGN)]).toEqual([["People I approve"], false])
   })
 
+  /** What may become of the records while the key list can be read. */
+  const UNREADABLE: [string, () => void][] = [
+    ["the server says unreadable, as over an older login service", () => { answer = { state: "unreadable", records: [] } }],
+    ["the console has no such route", () => { answer = null }],
+    ["the call failed", () => { answer = FAILED }],
+    ["a record cannot be judged", () => { answer = { state: "complete", records: [{ home: "garden", envelope: "%" }] } }],
+  ]
+  it.each(UNREADABLE)("a copy whose key was removed does not count after a reload either where %s", async (_what, fails) => {
+    saveApprovals("ann", await keptApprovals(NOW - 9, { default: "none", envelope: text(await approvals(NOW - 9, { default: "none" })) }))
+    saveForeign("ann", await kept(NOW - 9, { default: "members", envelope: text(await requests(NOW - 9, { default: "members", homes: [] })) }))
+    const rows = await older()
+    for (const open of [() => {}, reopen]) {
+      open()
+      fails()
+      await settled()
+      elsewhere()
+      for (const label of [APPROVALS, FOREIGN]) {
+        for (const said of [UNREAD_TEXT, `Try again: ${label}`, `Start over: ${label}`]) expect(row(label)).toContain(said)
+      }
+    }
+    // one home changed: nothing of the lost copy goes along
+    await poll()
+    page().approvals.pickHome("garden", "host")
+    page().foreign.pickHome("garden", "nobody")
+    expect([await page().approvals.go("picked"), await page().foreign.sign("picked"), trustSend.mock.calls.length]).toEqual([false, false, 0])
+    page().approvals.startOver()
+    page().foreign.startOver()
+    page().approvals.pickHome("garden", "host")
+    page().foreign.pickHome("garden", "nobody")
+    expect([page().approvals.draft.def, page().foreign.draft.def]).toEqual(["all", "approved"])
+    expect([await page().approvals.go("picked"), await page().foreign.sign("picked")]).toEqual([true, true])
+    expect([loadApprovals("ann")?.default, loadForeign("ann")?.default]).toEqual(["all", "approved"])
+    await poll()
+    expect([shut(APPROVALS), shut(FOREIGN)]).toEqual([false, false])
+    answer = came(...rows)
+    await poll()
+    expect([pressed(APPROVALS), pressed(FOREIGN)]).toEqual([["All"], ["People I approve"]])
+  })
+
+  it("a lost copy stays lost over a later poll that reads neither records nor key list, and while the server reads anew", async () => {
+    saveForeign("ann", await kept(NOW - 9))
+    await older()
+    await settled()
+    expect(shut(FOREIGN)).toBe(true)
+    answer = FAILED
+    const list = api.keysList
+    api.keysList = async () => { throw FAILED }
+    await poll()
+    expect([row(FOREIGN).includes(ELSEWHERE_TEXT), shut(FOREIGN)]).toEqual([true, true])
+    answer = { state: "reading", records: [] }
+    await poll()
+    expect([pressed(FOREIGN), shut(FOREIGN)]).toEqual([[], true])
+    api.keysList = list
+    answer = FAILED
+    saveForeign("ann", await kept(NOW - 5, { envelope: text(await requests(NOW - 5, { default: "nobody", homes: [], signerKey: keys.keys[0].credential_id })) }))
+    await poll()
+    expect([pressed(FOREIGN), shut(FOREIGN)]).toEqual([["Nobody"], false])
+  })
+
+  it("a key removed while the server still reads ends the copy that was shown", async () => {
+    saveForeign("ann", await kept(NOW - 9))
+    await settled()
+    expect(shut(FOREIGN)).toBe(false)
+    await older()
+    answer = { state: "reading", records: [] }
+    await poll()
+    expect([row(FOREIGN).includes(ELSEWHERE_TEXT), shut(FOREIGN)]).toEqual([true, true])
+  })
+
+  it("a copy signed by a new key while the key list was asked is not judged by that list", async () => {
+    const [second, first] = [await newKey(), keys]
+    saveForeign("ann", await kept(NOW - 9))
+    answer = FAILED
+    api.keysList = async () => {
+      saveForeign("ann", await kept(NOW - 5, { envelope: text(await requests(NOW - 5, { default: "nobody", homes: [], signerKey: second.credential_id })) }))
+      return first
+    }
+    await settled()
+    expect([loadForeign("ann")?.iat, pressed(FOREIGN), shut(FOREIGN)]).toEqual([NOW - 5, ["Nobody"], false])
+  })
+
+  it("with this browser's clock slow, a record by a removed key locks as well, and one signature leads out for good", async () => {
+    const ahead = NOW + 2_000 // the login service's time at the removal
+    const newer: [string, Bytes][] = [["garden", await approvals(ahead - 9)], ["garden", await requests(ahead - 9)]]
+    const rows = [...await older(), ...newer]
+    keys = { ...keys, removed: keys.removed.map((r) => ({ ...r, at: ahead })) }
+    answer = came(...rows)
+    await settled()
+    elsewhere()
+    await signAnew()
+    expect([loadApprovals("ann")?.iat, loadForeign("ann")?.iat]).toEqual([ahead - 8, ahead - 8])
+    await settledAgain(rows)
+  })
+
+  it("a number beyond the removal's bound drives no number", async () => {
+    const ahead = NOW + 2_000
+    const rows = [...await older(), ["garden", await requests(ahead + 301)], ["garden", await requests(2 ** 40)]] as [string, Bytes][]
+    keys = { ...keys, removed: keys.removed.map((r) => ({ ...r, at: ahead })) }
+    answer = came(...rows)
+    await settled()
+    expect([pressed(FOREIGN), shut(FOREIGN)]).toEqual([["People I approve"], false])
+    await poll()
+    page().foreign.pick("nobody")
+    expect(await page().foreign.sign("picked")).toBe(true)
+    expect(loadForeign("ann")?.iat).toBeLessThan(NOW + 300)
+  })
+
   it("a key list that cannot be read takes no copy away", async () => {
     saveForeign("ann", await kept(NOW - 9))
     api.keysList = async () => { throw FAILED }
@@ -991,5 +1098,16 @@ describe("RT-6.63 step 7 the Asks page reads the person's record first", () => {
         if (want === "a plan") expect(signRecord(got as Plan, me, NOW * 1000, { ...NONE_FOUND, above: NOW - 5 })).toEqual({ text: WHY.newer })
       }
     } finally { vi.useRealTimers() }
+  })
+
+  it("offers nothing over a card older than a copy whose key was removed, where the records could not be read", async () => {
+    saveForeign("ann", await kept(NOW - 5))
+    const second = await newKey(), record = await requests(NOW - 9, { signerKey: second.credential_id })
+    keys = { ...keys, keys: [second], removed: [{ credential_id: cred, at: NOW }] }
+    answer = FAILED
+    const foreign: ForeignInfo = { from: "person", who: "erin", home: "recipes", post: "p", iat: NOW - 9, known: NOW - 9, record: b64u(record) }
+    const { requests: own } = await readOwn(api, "ann")
+    expect(own).toMatchObject({ state: "unread", lost: loadForeign("ann")?.envelope })
+    expect(await prepare(foreign, me, { homes: { ...data, names: { "s-erin": "erin" } } as HomesAnswer, keys, own }, NOW)).toBe(WHY.newer)
   })
 })

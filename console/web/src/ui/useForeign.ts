@@ -184,7 +184,7 @@ function nextRecord(at: Acting, picks: ForeignPicks, asked?: Asked): Promise<Sen
   return signForeign({
     api: input.api, anchor, signerKey: signer.key, rp: signer.rp, now: nowSec(), targets: targets(input),
     setting: foreignBox(known ? last : null, picks).draft, last,
-    stated: statedForeign(input.mine, nowSec(), side.above, side.refused ?? 0), waiting: signing.waiting(input.me), asked: askedOf(at, asked),
+    stated: Math.max(statedForeign(input.mine, nowSec(), side.above, side.refused ?? 0), side.ended ?? 0), waiting: signing.waiting(input.me), asked: askedOf(at, asked),
   })
 }
 

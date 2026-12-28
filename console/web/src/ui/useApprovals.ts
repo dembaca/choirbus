@@ -63,6 +63,10 @@ export function signerNow(me: Operator, view: KeysView | null): { key: string; r
 
 const targets = ({ data, mine, me }: Signing) => targetsFor(data, mine, me.anchor ?? "")
 
+/** The number the next record goes above. */
+const toPass = ({ mine, own: { side } }: Signing): number =>
+  Math.max(statedNumber(mine, nowSec(), side.above, side.refused ?? 0), side.ended ?? 0)
+
 /** A record of `setting`, signed now. */
 function signNew(props: Signing, setting: Setting, last: SavedApprovals | null): Promise<SignResult> | Note {
   const signer = signerNow(props.me, props.view)
@@ -70,7 +74,7 @@ function signNew(props: Signing, setting: Setting, last: SavedApprovals | null):
   return signApprovals({
     api: props.api, anchor: props.me.anchor ?? "", signerKey: signer.key, rp: signer.rp, now: nowSec(), last,
     level: setting.def, homes: Object.entries(setting.homes).map(([home, level]) => ({ home, level })),
-    targets: targets(props), stated: statedNumber(props.mine, nowSec(), props.own.side.above, props.own.side.refused ?? 0), waiting: props.waiting,
+    targets: targets(props), stated: toPass(props), waiting: props.waiting,
     check: () => { if (sameNow(props) === null) throw new Error(CHANGED_TEXT) },
   })
 }

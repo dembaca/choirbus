@@ -9,7 +9,7 @@ import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignSto
 import { checkSigner, parseEnvelope } from "../trust/envelope"
 import { ownSettings, type Delivered, type FollowRecord, type Found, type OwnSettings } from "../trust/ownSettings"
 import {
-  APPROVAL_HOMES_MAX, APPROVAL_LEVELS, FOREIGN_LEVELS, LIFE, normalAnchor, SignedObjectError, TERM_MAX, unb64u, type ApprovalLevel, type ForeignLevel,
+  APPROVAL_HOMES_MAX, APPROVAL_LEVELS, b64u, FOREIGN_LEVELS, LIFE, normalAnchor, SignedObjectError, TERM_MAX, unb64u, type ApprovalLevel, type ForeignLevel,
 } from "../trust/signedobj"
 import { keyState } from "../trust/unsigned"
 import { held, type Delivery } from "./approvalsSign"
@@ -25,19 +25,29 @@ export const ALL_UNREAD: OwnRead = { approvals: UNREAD, requests: UNREAD }
 type Whole = Found<{ iat: number }>
 
 /** A found record is kept, so a copy below its number says it could not be; one in doubt has no copy at all, not even
- * one of the same number. */
-function sideOf(found: Whole, got: TrustOwn): Side {
+ * one of the same number. Only a record of the future that is the kept `copy` itself is no doubt here: this browser
+ * signed or judged it before, above a number ahead of its own clock. */
+function sideOf(found: Whole, got: TrustOwn, copy: Copy): Side {
   const from = (places: readonly number[]): string[] => places.map((at) => got.records[at].envelope)
   if ("record" in found) return { state: "read", above: found.record.iat, full: false, from: from([found.at]) }
-  if (found.state === "doubt") return { state: "read", above: found.iat + 1, full: false, from: from(found.among ?? []) }
+  if (found.state === "doubt") {
+    const came = from(found.among ?? []), kept = copy === null ? "" : b64u(new TextEncoder().encode(copy.envelope))
+    const itself = found.why === "future" && came.every((e) => e === kept)
+    return { state: "read", above: found.iat + (itself ? 0 : 1), full: false, from: came }
+  }
   return { state: "read", above: 0, full: found.state === "unknown" }
 }
 
+type Copy = { envelope: string; unsigned?: true } | null
+const signed = (copy: Copy): copy is NonNullable<Copy> => copy !== null && !copy.unsigned
+
 type Numbered = { at: number; iat: number }
+
+const highest = (of: readonly Numbered[]): number => Math.max(0, ...of.map((o) => o.iat))
 
 /** The same where one of `others`, which the page cannot show, is newer. */
 function raised(side: Side, others: readonly Numbered[], got: TrustOwn): Side {
-  const above = Math.max(0, ...others.map((o) => o.iat))
+  const above = highest(others)
   if (above <= side.above) return side
   return { ...side, above, from: others.filter((o) => o.iat === above).map((o) => got.records[o.at].envelope) }
 }
@@ -46,10 +56,10 @@ type WholeKind = "chat-approvals" | "foreign-requests"
 
 /** The records of a kind that a key of the person's signed which they removed since. A host that saw one remembers its
  * number, so no older record holds there (`approvallevel._unlike`), and none is shown here. Nothing but the key's id
- * tells that it was theirs: one numbered after the removal, or further ahead than a stated number may be, is not. So
- * the next signature is always above them. */
+ * tells that it was theirs: one numbered after the removal is not. The removal's time is the login service's, not this
+ * browser's, whose clock may be slow; the next number goes above every such record (`Side.ended`). */
 const endedByRemoval = (own: OwnSettings, kind: WholeKind): Numbered[] => own.refused.flatMap(({ at, iat, gone, kind: of }) =>
-  of === kind && iat !== null && gone !== undefined && iat <= Math.min(gone, nowSec()) + NUMBER_AHEAD_SEC ? [{ at, iat }] : [])
+  of === kind && iat !== null && gone !== undefined && iat <= gone + NUMBER_AHEAD_SEC ? [{ at, iat }] : [])
 
 /** The highest number of the refused records of a kind, where none of it counts; nothing where none came. */
 function refusedOf(own: OwnSettings, kind: WholeKind, found: Whole): { refused?: number } {
@@ -57,19 +67,15 @@ function refusedOf(own: OwnSettings, kind: WholeKind, found: Whole): { refused?:
   return iats.length === 0 || "record" in found || found.state === "doubt" ? {} : { refused: Math.max(...iats) }
 }
 
-type Copy = { envelope: string; unsigned?: true } | null
 
 /** Whether the kept copy still verifies against the key list, by its own envelope; one without a signature has none
- * to check (RT-6.64). Throws where the list cannot tell. */
-async function lostOf(copy: Copy, anchor: string, keys: KeysView): Promise<{ lost?: string }> {
-  if (copy === null || copy.unsigned) return {}
+ * to check (RT-6.64). Its envelope where it does not, null where it counts, undefined where that cannot be told. */
+async function lostOf(copy: Copy, anchor: string, keys: KeysView): Promise<Side["lost"]> {
+  if (!signed(copy)) return null
   try {
     await checkSigner(parseEnvelope(new TextEncoder().encode(copy.envelope)), anchor, keys)
-    return {}
-  } catch (e) {
-    if (e instanceof SignedObjectError) return { lost: copy.envelope }
-    throw e
-  }
+    return null
+  } catch (e) { return e instanceof SignedObjectError ? copy.envelope : undefined }
 }
 
 /** What a kept copy says of its delivery: the homes whose subject has this very record, and of the homes that ran the
@@ -133,26 +139,25 @@ function keepFollows(anchor: string, follow: OwnSettings["follow"]): void {
   }
 }
 
-/** Judges a complete answer, and the copies kept here, and keeps what is newer. While the person never had a passkey a
+interface Copies { approvals: Copy; requests: Copy }
+
+/** Judges a complete answer against the key list and keeps what is newer than the copies here. While the person never had a passkey a
  * setting without a signature holds (RT-6.64): one sent in another browser is not shown, but it is not "nothing set"
  * either. Throws where a record cannot be judged: nothing is known then. */
-async function judged(api: ConsoleApi, anchor: string, got: TrustOwn): Promise<OwnRead> {
-  // before the list is asked for: a copy signed meanwhile may be by a key that this list does not hold yet
-  const copies = { approvals: loadApprovals(anchor), requests: loadForeign(anchor) }
-  const keys = await api.keysList()
+async function judged(anchor: string, got: TrustOwn, keys: KeysView, copies: Copies): Promise<OwnRead> {
   const records = got.records.map((r) => ({ home: r.home, raw: unb64u(r.envelope) }))
   const own = await ownSettings(records, anchor, keys, nowSec())
-  const [a, r] = [await lostOf(copies.approvals, anchor, keys), await lostOf(copies.requests, anchor, keys)]
   // one without a signature holds only while there never was a passkey
   const bare = keyState(keys, loadKey(anchor)?.cred ?? null) === "never" ? own.unsigned.filter((u) => u.kind === "foreign-requests") : []
-  const approvals = raised(sideOf(own.approvals, got), endedByRemoval(own, "chat-approvals"), got)
-  const requests = raised(sideOf(own.requests, got), [...bare, ...endedByRemoval(own, "foreign-requests")], got)
+  const gone = { approvals: endedByRemoval(own, "chat-approvals"), requests: endedByRemoval(own, "foreign-requests") }
+  const approvals = raised(sideOf(own.approvals, got, copies.approvals), gone.approvals, got)
+  const requests = raised(sideOf(own.requests, got, copies.requests), [...bare, ...gone.requests], got)
   keepApprovals(anchor, records, own.approvals, approvals)
   keepRequests(anchor, records, own.requests, requests)
   keepFollows(anchor, own.follow)
   return {
-    approvals: { ...approvals, ...a, ...refusedOf(own, "chat-approvals", own.approvals) },
-    requests: { ...requests, ...r, ...refusedOf(own, "foreign-requests", own.requests) },
+    approvals: { ...approvals, ended: highest(gone.approvals), ...refusedOf(own, "chat-approvals", own.approvals) },
+    requests: { ...requests, ended: highest(gone.requests), ...refusedOf(own, "foreign-requests", own.requests) },
   }
 }
 
@@ -178,16 +183,27 @@ export async function readOwn(api: ConsoleApi, anchor: string): Promise<OwnRead>
 
 /** The same; `reads`: the server still reads. */
 async function looked(api: ConsoleApi, anchor: string): Promise<{ read: OwnRead; reads: boolean }> {
-  let got = ALL_UNREAD, came: string[] = []
+  const answer = await api.trustOwn().catch(() => null)
+  // before the list is asked for: a copy signed meanwhile may be by a key that this list does not hold yet
+  const copies = { approvals: loadApprovals(anchor), requests: loadForeign(anchor) }
+  const wanted = answer?.state === "complete" || signed(copies.approvals) || signed(copies.requests)
+  const keys = wanted ? await api.keysList().catch(() => null) : null
+  // whatever became of the records; without the list nothing is said of a copy
+  const lost = keys && { approvals: await lostOf(copies.approvals, anchor, keys), requests: await lostOf(copies.requests, anchor, keys) }
+  const { got, came } = await recordsOf(anchor, answer, keys, copies)
+  const next = {
+    approvals: { ...got.approvals, lost: lost?.approvals }, requests: { ...got.requests, lost: lost?.requests },
+  }
+  return { read: remember(api, anchor, next, new Set(came)), reads: got === ALL_READING }
+}
+
+/** What the server's answer says of the records; `came`: those that were judged. */
+async function recordsOf(anchor: string, answer: TrustOwn | null, keys: KeysView | null, copies: Copies): Promise<{ got: OwnRead; came: string[] }> {
+  if (answer?.state === "reading") return { got: ALL_READING, came: [] }
+  if (answer?.state !== "complete" || keys === null) return { got: ALL_UNREAD, came: [] }
   try {
-    const answer = await api.trustOwn()
-    if (answer?.state === "reading") got = ALL_READING
-    else if (answer?.state === "complete") {
-      got = await judged(api, anchor, answer)
-      came = answer.records.map((r) => r.envelope)
-    }
-  } catch { got = ALL_UNREAD }
-  return { read: remember(api, anchor, got, new Set(came)), reads: got === ALL_READING }
+    return { got: await judged(anchor, answer, keys, copies), came: answer.records.map((r) => r.envelope) }
+  } catch { return { got: ALL_UNREAD, came: [] } }
 }
 
 const EVERY_MS = 30_000    // as the person's agents
