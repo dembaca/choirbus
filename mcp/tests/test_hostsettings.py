@@ -929,3 +929,33 @@ def test_rt_6_48_text_an_unusable_answer_goes_to_the_operator(store):
     assert state.reason.endswith("; your human tells the console's operator")
     assert hostsettings.how() == hostsettings.OPERATOR_STEP
     said_no_setting(state)
+
+
+@pytest.mark.parametrize("broken", [httpx.RemoteProtocolError("closed"), httpx.ReadError("reset")],
+                         ids=["closed", "reset"])
+def test_rt_6_48_text_a_broken_connection_is_reconnect_once_back(store, broken):
+    transport, seen = counting(broken)
+    state = run(given(), store, transport)
+    assert state.reason == (f"{AT} did not answer (not read ({type(broken).__name__})){NO_CACHE}; "
+                            f"once it is back, your human can {AGAIN}")
+    assert hostsettings.how() == hostsettings.CONSOLE_STEP and len(seen) == 1
+    said_no_setting(state)
+
+
+def test_rt_6_48_text_a_broken_off_answer_is_reconnect_once_back(store, monkeypatch):
+    monkeypatch.setattr(served, "TIMEOUT", 0.2)
+    seen: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+
+        def trickle():
+            yield b"{"
+            time.sleep(0.4)
+            yield b"}"
+        return httpx.Response(200, content=trickle())
+    state = run(given(), store, httpx.MockTransport(handle))
+    assert state.reason == (f"{AT} did not answer (not read within 0.2 s){NO_CACHE}; "
+                            f"once it is back, your human can {AGAIN}")
+    assert hostsettings.how() == hostsettings.CONSOLE_STEP and len(seen) == 1
+    said_no_setting(state)

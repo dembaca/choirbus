@@ -76,7 +76,9 @@ class Refused(ValueError):
 
 
 class Unavailable(Refused):
-    """No settings, and waiting may help: nothing answered (NoAnswer) or the answer was a 5xx."""
+    """No settings, and waiting may help: nothing answered (NoAnswer), the connection broke, a
+    begun answer did not finish in time, or the answer was a 5xx. Never a TLS or certificate
+    failure (RT-6.48 step 10)."""
 
 
 class NoAnswer(Unavailable):
@@ -253,7 +255,7 @@ def _get(url: str, timeout: float, transport: httpx.BaseTransport | None, proxy:
         # an encoding was refused above, so these are the bytes as sent
         for chunk in resp.iter_bytes():
             if time.monotonic() > deadline:
-                raise Refused(f"not read within {timeout:g} s")
+                raise Unavailable(f"not read within {timeout:g} s")
             body += chunk
             if len(body) > ANSWER_MAX:
                 raise Refused(f"answer over {ANSWER_MAX} bytes")
@@ -296,11 +298,13 @@ def fetch(url: str, timeout: float | None = None, transport: httpx.BaseTransport
         deadline = time.monotonic() + timeout
         return pool.submit(_get, url, timeout, transport, proxy, verify, deadline, heard).result(timeout=timeout)
     except concurrent.futures.TimeoutError:
-        raise (Refused if heard.is_set() else NoAnswer)(f"not read within {timeout:g} s") from None
+        raise (Unavailable if heard.is_set() else NoAnswer)(f"not read within {timeout:g} s") from None
     except httpx.HTTPError as exc:
         why = _tls_cause(exc)
-        silent = isinstance(exc, httpx.ConnectError | httpx.TimeoutException) and not why and not heard.is_set()
-        raise (NoAnswer if silent else Refused)(
-            f"not read ({type(exc).__name__}{': ' + why if why else ''})") from None
+        kind: type[Refused] = Refused  # a TLS or certificate failure, or no transport error
+        if not why and isinstance(exc, httpx.TransportError):
+            silent = isinstance(exc, httpx.ConnectError | httpx.TimeoutException) and not heard.is_set()
+            kind = NoAnswer if silent else Unavailable
+        raise kind(f"not read ({type(exc).__name__}{': ' + why if why else ''})") from None
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
