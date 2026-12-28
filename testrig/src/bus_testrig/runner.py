@@ -81,8 +81,8 @@ class Run:
     #: the bus's own stderr when the target was a process: a failure is read
     #: with what the server said, not guessed from a missing frame
     tail: list[str] = field(default_factory=list)
-    #: what the run saw that is not a delivery result (a stub call it could not
-    #: answer), so the report says where its numbers came from
+    #: what the run saw that is not a delivery result (an aborted
+    #: CONNECT, say), so the report says where its numbers came from
     notes: list[str] = field(default_factory=list)
     #: set when the run never observed the path under test at all (the inbox
     #: never opened): `loss` then says "everything", not "the channel lost
@@ -91,10 +91,6 @@ class Run:
     #: the proxy's own counters when a fault sat in front of the socket
     #: (received, forwarded, altered): the frames it saw, passed and changed
     relay: dict[str, int] = field(default_factory=dict)
-    #: calls the stand-in could not answer, HTTP or WebSocket. Not in the
-    #: report's JSON (it stays what it was) but on the run, because the exit
-    #: code is decided from it (review point 2).
-    unknown: list[tuple[str, str]] = field(default_factory=list, repr=False)
     #: seconds from a coordinator's hard stop to a survivor holding the crown,
     #: one per stop that had a take-over (`coord.coord_run`); empty elsewhere
     takeovers: list[float] = field(default_factory=list)
