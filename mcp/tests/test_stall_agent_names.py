@@ -78,3 +78,24 @@ async def test_only_the_coordinator_closes_a_task_somebody_else_posted(home: Any
     assert bool(home.woken) == (closer != NAME_ME)
     [row] = await server._tasks(home, home.posts, home.names)
     assert row["status"] == ("done" if closer == NAME_ME else "active")
+
+
+@pytest.mark.parametrize("named", [NAME_B, PREFIX + NAME_A, NAME_A])
+@pytest.mark.parametrize("closer", [NAME_ME, NAME_A])
+async def test_the_overview_reads_the_tasks_as_the_home_does(
+        home: Any, monkeypatch: pytest.MonkeyPatch, named: str, closer: str) -> None:
+    """RT-6.14 step 9 (#1830): with scope="all" too the crown holder closes any task by its NATS name, where the
+    roster shows its bridge bot; a task names its agent by either name."""
+    async def own(_client: Any) -> list[dict[str, str]]:
+        return [{"name": HOME, "id": await home.work_channel_id(), "role": "home"}]
+
+    monkeypatch.setattr(server, "_own_channels", own)
+    taker = NAME_A if named.endswith(NAME_A) else NAME_B
+    home.posts = [post(1, HUMAN, f"TASK · Fix it · @{named}", 60), post(2, taker, "ACK · on it", 55, root=1),
+                  post(3, closer, "DONE · merged", 50, root=1)]
+    home.guest_posts = home.posts  # what the double answers when it is asked with a channel id
+    [channel] = (await server._overview(home, "tasks"))["channels"]
+    assert channel["crown"] == PREFIX + NAME_ME
+    [row] = channel["tasks"]
+    assert [row] == await server._tasks(home, home.posts, home.names)
+    assert (row["agent"], row["status"]) == (taker, "done" if closer in (NAME_ME, taker) else "active")

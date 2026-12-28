@@ -1333,7 +1333,7 @@ async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
                 # as an approval would be - never by a post's time (#438).
                 foreign = (await owners.foreign(client, tasks.ask_closers(posts))
                            if await gate.active(client) else {})
-                row["tasks"] = await _tasks(client, posts, names, {crown} - {""},
+                row["tasks"] = await _tasks(client, posts, names, tasks.coordinators(agents),
                                             home=ch["role"] == "home")
                 row["asks"], gone = await _live_asks(client, posts, names, trusted, set(foreign), agents,
                                                      _guest_id(ch))
