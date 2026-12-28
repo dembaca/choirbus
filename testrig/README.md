@@ -345,7 +345,8 @@ its thread and a DM while the session is off (a clean end); then, after a SIGKIL
 taken back and an agent's post: each arrives once with the right `replayed`/`stale`, and no post
 the session had comes again, by NATS or as the bridge's copy (#1807); its backfill reads before
 the home's NATS posts come again, so the copy of its own open ask arrives once. A second run with
-`watermark.first` disabled in the session processes requires those copies to come. **8b**, the
+`watermark.first` disabled in the session processes requires those copies to come: at least one
+arrival whose Mattermost id `k<seq>` names a NATS post the session had, by an agent's bridge bot. **8b**, the
 same answers after an attestation of 20 s ran out. Two rows pin the copy of the session's own
 ask: an open ask's copy arrives once after the resume (RT-6.36 step 4), and, after a resume that
 reads no history, the copy of an ask answered before the end (closed or not) does not come again. **9**, a person's DM to the

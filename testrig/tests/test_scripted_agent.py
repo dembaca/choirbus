@@ -151,6 +151,15 @@ def _had_again(arrivals: list[Arrival], had: dict[str, str]) -> list[str]:
             if a.post_id in had or a.post_id in copies or (a.text and a.text in texts)]
 
 
+def _copies_of_had(arrivals: list[Arrival], had: dict[str, str]) -> list[str]:
+    """Arrivals that are the bridge's copy of a NATS post the session had: a Mattermost id `k<seq>` that names
+    that post's sequence (BridgeStandIn's copy of it, `x_nats_id`), by an agent's bridge bot (`agent-<name>`).
+    Neither the same text nor the NATS id coming again is a copy."""
+    copies = {scripted.mm_id("k", _seq(pid)) for pid in had if _NATS_POST.fullmatch(pid)}
+    return [f"{a.process}:{a.post_id}:{a.text[:40]!r}" for a in arrivals
+            if a.post_id in copies and str(a.post.get("author") or "").startswith(scripted.BOT_PREFIX)]
+
+
 def _one(arrivals: list[Arrival], what: str, test: Any) -> Arrival:
     got = [a for a in arrivals if test(a)]
     assert len(got) == 1, f"{what}: {len(got)} arrival(s), not one: {[a.item for a in arrivals]}"
@@ -286,8 +295,8 @@ async def test_lab8_catches_the_copies_without_the_guard(tmp_path):
     _live()
     async with LocalLab(["a", "b"], session_env=_no_first_post(tmp_path)) as lab:
         run = await _lab8(lab)
-    again = _had_again(run["second"], run["had"])
-    assert again, f"without @first the copies should come again: {[x.item for x in run['second']]}"
+    copies = _copies_of_had(run["second"], run["had"])
+    assert copies, f"without @first the copies of what a had come again: {[x.item for x in run['second']]}"
     with pytest.raises(AssertionError):
         _check_second(run)
 
@@ -813,9 +822,23 @@ def _asks_of(tap: _Tap, y: ScriptedAgent) -> list[Any]:
     return posts + tap.of(f"askcards.{natsrig.HOME}.{y.name}.")
 
 
-async def _until_asked(tap: _Tap, y: ScriptedAgent, wait_sec: float = 30) -> None:
+#: how long a row waits for y's ask about a held request, and how long one that must raise none watches for it
+ASK_WAIT_SEC = 30.0
+
+
+async def _until_asked(tap: _Tap, y: ScriptedAgent, wait_sec: float = ASK_WAIT_SEC) -> None:
     end = time.monotonic() + wait_sec
     while len(_asks_of(tap, y)) < 2 and time.monotonic() < end:
+        await asyncio.sleep(0.25)
+
+
+async def _none_asked(tap: _Tap, x: ScriptedAgent, y: ScriptedAgent, wait_sec: float = ASK_WAIT_SEC) -> None:
+    """For as long as the asking row waits for an ask: y posts no ask and no card, and no system reply to x, the
+    requester (RT-6.63 steps 5 and 6: "Nobody" asks nobody)."""
+    end = time.monotonic() + wait_sec
+    while time.monotonic() < end:
+        told = [b for s, b in tap.heard if s == f"bus.dm.{x.name}.{y.name}"]
+        assert not (_asks_of(tap, y) or told), f"y asked or told the requester: {_asks_of(tap, y)} {told}"
         await asyncio.sleep(0.25)
 
 
@@ -892,7 +915,6 @@ async def _rejudged(tap: _Tap, x: ScriptedAgent, y: ScriptedAgent, ask: int, wai
 async def _never_reaches(y: ScriptedAgent, tap: _Tap, x: ScriptedAgent, dm: Arrival, marker: str) -> None:
     """The held DM's text reaches y in no way (RT-6.63 step 5): no arrival of its first process, none after it
     ends and resumes, not get_thread on the DM nor bus_info; and nothing y publishes carries it."""
-    first = len(y.arrivals)
     await y.end()
     await y.resume()
     later = await y.drain(quiet_sec=6)
@@ -907,7 +929,9 @@ async def _never_reaches(y: ScriptedAgent, tap: _Tap, x: ScriptedAgent, dm: Arri
     assert not [r for r in reads if _carries(marker, r)], reads
     own = [(s, b) for s, b in tap.heard if s != f"bus.dm.{y.name}.{x.name}" and _carries(marker, b)]
     assert not own, own
-    assert y.processes == 2 and len(y.arrivals) == first + len(later)
+    assert y.processes == 2, y.processes
+    # RT-6.63 step 7: the new process judges the held DM again but hands it to the agent no second time
+    assert not [a.item for a in later if a.post_id == dm.post_id], [a.item for a in later]
 
 
 @pytest.mark.bus
@@ -942,8 +966,7 @@ async def test_lab17_a_dm_to_another_person_s_agent_is_judged_by_that_person_s_s
                 await _rejudged(tap, x, y, ask)
                 assert _the_ask(tap, y, dm, marker) == ask  # no new ask: the held DM is not read again
             else:  # "Nobody" asks nobody
-                await asyncio.sleep(3)
-                assert not _asks_of(tap, y), _asks_of(tap, y)
+                await _none_asked(tap, x, y)
                 await x.drain(quiet_sec=2)
                 assert not [a.item for a in x.arrivals if a.post.get("author") == y.name], "the requester was told"
                 await _never_reaches(y, tap, x, dm, marker)
