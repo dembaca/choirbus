@@ -23,7 +23,7 @@ MAX_THREADS = 1000  # as the bridge keeps for its answer card (mirror.MaxAnswerT
 WORK = frozenset({"ACK", "PROGRESS", "WAITING", "HELLO", "IDLE", "BYE", "TASK", "DELEGATE", "HANDOVER",
                   "ASSIGNMENTS", "CANCEL"})
 # A post that starts, after a 👑 and its bus word, with an @-mention (mirror.leadingMention).
-_LEADING_MENTION = re.compile(r"\s*(?:👑\s*)?(?:`?[A-Z]{2,11}`?[\s:·—–-]*)?@([A-Za-z0-9][A-Za-z0-9._-]*)")
+_LEADING_MENTION = re.compile(r"\s*(?:\U0001F451\s*)?(?:`?[A-Z]{2,11}`?[\s:·—–-]*)?@([A-Za-z0-9][A-Za-z0-9._-]*)")
 
 
 @dataclass
