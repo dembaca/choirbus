@@ -67,6 +67,34 @@ describe("an ask of an agent whose session ended (#1547)", () => {
     expect(answerStep(done, { type: "pick", at: 1, again: true }).picked).toBe(1)
   })
 
+  it("an open card gets its buttons back once the server says sent no more", () => {
+    const box = (state: typeof ANSWER_START, sent?: "go") => renderToStaticMarkup(
+      <AnswerView answers={["Yes", "No"]} away sent={sent} state={state} onPick={noop} onSend={noop} onCancel={noop} />)
+    const off = '<button type="button" disabled=""'
+    // the same open card, step by step: it sends, the asks are read again with `sent`, then without it
+    let state = answerStep(ANSWER_START, { type: "done", outcome: { kind: "sent" } })
+    state = answerStep(state, { type: "server", sent: false })   // not read yet: nothing to forget
+    expect(box(state)).toContain(off)
+    state = answerStep(state, { type: "server", sent: true })
+    state = answerStep(state, { type: "server", sent: false })   // the signature's exp, or a newer record
+    expect(box(state)).not.toContain(off)
+    expect(answerStep(state, { type: "pick", at: 1 }).picked).toBe(1)
+  })
+
+  it("remembers the server's sent over a no sent after it", () => {
+    let state = answerStep({ ...ANSWER_START, serverSent: true }, { type: "done", outcome: { kind: "sent" } })
+    state = answerStep(state, { type: "server", sent: false })
+    expect(state).toEqual(ANSWER_START)
+  })
+
+  it("a login too old for the no after a yes shows the way to a fresh one", () => {
+    const stale = (ask: Ask) => renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onThread={noop}
+      login={{ stale: true, href: "/login?fresh=1" }} />)
+    expect(stale({ ...away, sent: "go" })).toContain("Log in again")
+    expect(stale({ ...away, sent: "go" })).toContain('aria-pressed="true"')
+    expect(stale({ ...away, sent: "no" })).not.toContain("Log in again")
+  })
+
   it("a sent ask waits on nobody: no count takes it", () => {
     expect(isOpen(away)).toBe(true)
     expect(isOpen({ ...away, sent: "go" })).toBe(false)

@@ -47,6 +47,7 @@ import base64
 import contextlib
 import json
 import logging
+import math
 import os
 import re
 import ssl
@@ -273,14 +274,20 @@ def decode_record(data: bytes, now: float | None = None) -> OwnRecord | None:
     return OwnRecord(name, anchor, exp, until, iat, doc.get("answer_grace", 0))
 
 
-def _signed_until(proof: str) -> float:
-    """The `exp` of a signed approval the page sent: past it the host takes it for no approval (RT-6.56
-    step 5a), so "sent" ends there. Without one, or for an envelope that does not parse, no end."""
-    if proof:
-        with contextlib.suppress(ValueError, KeyError, TypeError):
-            env = json.loads(signedobj.unb64u(proof))
-            return float(json.loads(signedobj.unb64u(env["object"]))["exp"])
-    return float("inf")
+def _signed_until(proof: str, now: float) -> float:
+    """When "sent" ends for an answer (#1547): without a proof never; with a signed approval at its `exp`,
+    past which the host takes it for no approval (RT-6.56 step 5a), and at the latest the longest life an
+    approval has from `now` (the server's time), which also stands for an `exp` that does not read. Never
+    raises: the proof is the page's own bytes."""
+    if not proof:
+        return float("inf")
+    latest = now + signedobj.APPROVAL_LIFE + signedobj.SKEW_SEC
+    try:
+        env = json.loads(signedobj.unb64u(proof))
+        exp = float(json.loads(signedobj.unb64u(env["object"]))["exp"])
+    except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
+        return latest
+    return latest if math.isnan(exp) else min(exp, latest)
 
 
 class View:
@@ -616,6 +623,7 @@ class View:
 
         before = shown()
         mark = self.fleet.record_mark(agent)   # the record the person answered, not one that lands meanwhile
+        until = _signed_until(req.proof, self.fleet.server_now)   # read before the answer is out
         if self.reader is None:
             return "unavailable"
         out = await self.reader.answer(req, name)
@@ -623,7 +631,7 @@ class View:
             # an ended agent's record shows nothing before its host runs again (#1547): `sent` at
             # once, kept for the page; a refusal shows on the button, which stays
             if out == "sent":
-                self.fleet.sent_answers[req.ask] = Sent(req.choice, mark, _signed_until(req.proof))
+                self.fleet.sent_answers[req.ask] = Sent(req.choice, mark, until)
             return out
         if out != "sent":
             return out   # refused (403 login_stale) or unavailable: nothing reached the agent

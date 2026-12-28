@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from choirbus import foreignmark
-from choirbus.signedobj import b64u
+from choirbus.signedobj import APPROVAL_LIFE, SKEW_SEC, b64u
 from choirbus.natsbus import (OpenAsk, PresenceCard, agent_name, encode_ask_record,
                               encode_presence)
 
@@ -104,7 +104,7 @@ class Reader:
         return "sent"
 
 
-def proof(exp: int) -> str:
+def proof(exp: Any) -> str:
     """A signed approval's envelope as far as the console reads it: its `exp`."""
     return b64u(json.dumps({"object": b64u(json.dumps({"exp": exp}).encode())}).encode())
 
@@ -338,6 +338,43 @@ async def test_sent_ends_with_the_signed_approvals_exp() -> None:
     f._see(until)
     (row,) = view.asks()
     assert "sent" not in row and row["card"]["console_answer"] is True and view.sent_answers == {}
+
+
+@pytest.mark.parametrize("exp", [float("nan"), float("inf"), 10**400, "soon", None])
+async def test_an_exp_that_does_not_read_or_reaches_too_far_ends_with_an_approvals_longest_life(exp: Any) -> None:
+    f, _ = ended()
+    view, _reader = view_of(f)
+    _state, target = view.answer_check(req())
+    assert target is not None
+    start = f.server_now
+    assert await view.answer_ask(Request(GO, "dev", 2105, "go", req().card, proof(exp)), target, "dion") == "sent"
+    assert view.sent_answers[GO].until <= f.server_now + APPROVAL_LIFE + SKEW_SEC
+    assert view.sent_answers[GO].until >= start + APPROVAL_LIFE
+
+
+@pytest.mark.parametrize("bad", ["!!", b64u(b"[" * 100_000), b64u(b'{"object": 3}'), b64u(b"[]")])
+async def test_a_proof_that_does_not_parse_never_fails_an_answer_that_went_out(bad: str) -> None:
+    f, _ = ended()
+    view, _reader = view_of(f)
+    _state, target = view.answer_check(req())
+    assert target is not None
+    assert await view.answer_ask(Request(GO, "dev", 2105, "go", req().card, bad), target, "dion") == "sent"
+    assert view.sent_answers[GO].until <= f.server_now + APPROVAL_LIFE + SKEW_SEC
+
+
+def test_a_cut_question_of_an_ended_agent_is_not_taken_for_free_text() -> None:
+    """A record too large for its answers lists none and says `cut`: without the full card that is unknown,
+    so the row stays; with the card its answers decide."""
+    cut = go_ask(kind="question", answers=(), decision="", cut=True)
+    f, _ = ended(asks=[cut])
+    f.card_lookup = None
+    (row,) = f.asks("dion")
+    assert row["agent_gone"] is True and row["card"]["console_answer"] is False   # no card: cut
+    carded(f, go_ask(kind="question", answers=("A1", "B1"), decision=""))
+    (row,) = f.asks("dion")
+    assert row["card"]["console_answer"] is True
+    carded(f, go_ask(kind="question", answers=(), decision=""))   # the card says: free text
+    assert f.asks("dion") == []
 
 
 async def test_a_sent_ask_counts_as_waiting_on_nobody() -> None:

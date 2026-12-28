@@ -718,7 +718,13 @@ function AnswerArea({ api, ask, answers, onAnswered, who, login, onLoginStale }:
     return <AnswerHere api={api} ask={ask} answers={answers} onAnswered={onAnswered} who={who}
       onLoginStale={onLoginStale} />
   }
-  if (ask.sent) return <SentButtons answers={answers} sent={ask.sent} />
+  if (ask.sent) {
+    // after a yes the "no" still goes: with a login too old for it, the way to a fresh one stands below
+    return (<>
+      <SentButtons answers={answers} sent={ask.sent} />
+      {here && stillGoes(answers, ask.sent, 1) && <LoginAgain href={login.href} />}
+    </>)
+  }
   return here ? <LoginAgain href={login.href} /> : <AnswerButtons answers={answers} why={whyNotHere(ask)} />
 }
 
@@ -846,10 +852,14 @@ export type Outcome =
 
 /** What the answer buttons hold: the picked answer's position and the card hash it was
  * picked on, a send under way, and what the last send came to. */
-export interface AnswerState { picked: number | null; card: string | null; busy: boolean; outcome: Outcome | null }
+export interface AnswerState {
+  picked: number | null; card: string | null; busy: boolean; outcome: Outcome | null
+  /** The server has said `sent` for this ask (#1547, serverSays). */
+  serverSent?: boolean
+}
 export type AnswerAction =
   | { type: "pick"; at: number; card?: string; again?: boolean } | { type: "cancel" } | { type: "sending" }
-  | { type: "card"; card: string } | { type: "done"; outcome: Outcome }
+  | { type: "card"; card: string } | { type: "server"; sent: boolean } | { type: "done"; outcome: Outcome }
 export const ANSWER_START: AnswerState = { picked: null, card: null, busy: false, outcome: null }
 
 const sentAlready = (s: AnswerState): boolean =>
@@ -864,13 +874,21 @@ const sentAlready = (s: AnswerState): boolean =>
  * still takes one (#1547). */
 const noPick = (s: AnswerState, again = false): boolean => s.busy || (sentAlready(s) && !again)
 
+/** The server's word on an ended agent's ask (#1547): once it said "sent" and says it no more (a signed
+ * approval's `exp` passed, or the agent published a newer record), the open card forgets what it sent. */
+function serverSays(s: AnswerState, sent: boolean): AnswerState {
+  if (sent) return s.serverSent ? s : { ...s, serverSent: true }
+  return s.serverSent ? ANSWER_START : s
+}
+
 export function answerStep(s: AnswerState, a: AnswerAction): AnswerState {
   switch (a.type) {
     case "pick": return noPick(s, a.again) ? s : { ...s, picked: a.at, card: a.card ?? null, outcome: null }
     case "cancel": return s.busy ? s : { ...s, picked: null, card: null }
     case "card": return s.picked === null || s.busy || s.card === a.card ? s : { ...s, picked: null, card: null }
     case "sending": return s.picked === null || s.busy ? s : { ...s, busy: true }
-    case "done": return { picked: null, card: null, busy: false, outcome: a.outcome }
+    case "done": return { picked: null, card: null, busy: false, outcome: a.outcome, serverSent: s.serverSent }
+    case "server": return serverSays(s, a.sent)
   }
 }
 
@@ -969,6 +987,10 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
   const [andFollow, setAndFollow] = useState(false)
   const { sign, pick } = useAnswerSign(ask)
   useEffect(() => { dispatch({ type: "card", card }) }, [card])
+  useEffect(() => {
+    if (ask.sent === undefined) last.current = null   // buttons that come back take no focus
+    dispatch({ type: "server", sent: ask.sent !== undefined })
+  }, [ask.sent])
   useAnswerFocus(state, { buttons, sendButton, status, last })
   const send = async (at: number, pickedOn: string | null) => {
     dispatch({ type: "sending" })
