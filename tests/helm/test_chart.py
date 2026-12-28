@@ -7,6 +7,7 @@ Needs `helm` on the path; without it every test is skipped.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -304,7 +305,7 @@ def _nkey(prefix: int) -> str:
     return base64.b32encode(raw + crc.to_bytes(2, "little")).decode().rstrip("=")
 
 
-def _check_with_nats_server(tmp_path: Path, with_metrics: bool) -> subprocess.CompletedProcess:
+def _check_with_nats_server(tmp_path: Path, with_metrics: bool, cluster: bool = False) -> subprocess.CompletedProcess:
     cert, key = tmp_path / "tls.crt", tmp_path / "tls.key"
     subprocess.run(
         ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=nats.example.test",
@@ -319,20 +320,153 @@ def _check_with_nats_server(tmp_path: Path, with_metrics: bool) -> subprocess.Co
     ]
     if with_metrics:
         sets += ["--set", f"nats.keys.metricsUser={_nkey(20 << 3)}"]
+    if cluster:
+        sets += list(CLUSTER_SETS)
     conf = nats_conf(*sets)
+    if cluster:  # the routes' certificate files: the same made-up pair serves as CA, certificate and key
+        cdir = tmp_path / "cluster-tls"
+        cdir.mkdir()
+        (cdir / "ca.crt").write_bytes(cert.read_bytes())
+        (cdir / "tls.crt").write_bytes(cert.read_bytes())
+        (cdir / "tls.key").write_bytes(key.read_bytes())
+        conf = conf.replace("/etc/nats/cluster-tls", str(cdir))
     conf = conf.replace("/etc/nats/tls/tls.crt", str(cert)).replace("/etc/nats/tls/tls.key", str(key))
     conf = conf.replace("/data/jetstream", str(tmp_path / "js")).replace("/var/run/nats", str(tmp_path))
     path = tmp_path / "nats.conf"
     path.write_text(conf)
-    return subprocess.run([str(NATS_SERVER), "-t", "-c", str(path)], capture_output=True, text=True)
+    env = {**os.environ, "SERVER_NAME": "t-nats-0"}
+    return subprocess.run([str(NATS_SERVER), "-t", "-c", str(path)], capture_output=True, text=True, env=env)
 
 
 @pytest.mark.skipif(not NATS_SERVER.exists() or shutil.which("openssl") is None,
                     reason="nats-server (in ~/go/bin) or openssl is missing")
-@pytest.mark.parametrize("with_metrics", [False, True])
-def test_nats_server_accepts_the_rendered_conf(tmp_path, with_metrics):
-    r = _check_with_nats_server(tmp_path, with_metrics)
+@pytest.mark.parametrize("with_metrics, cluster", [(False, False), (True, False), (False, True)])
+def test_nats_server_accepts_the_rendered_conf(tmp_path, with_metrics, cluster):
+    r = _check_with_nats_server(tmp_path, with_metrics, cluster)
     assert r.returncode == 0, r.stderr + r.stdout
+
+
+# --- more than one NATS node (#1253) -------------------------------------------------------
+
+CLUSTER_VALUES = CHART / "ci" / "cluster-values.yaml"
+CLUSTER_SETS = (
+    "--set", "nats.replicas=3", "--set", "nats.clusterPreview=true",
+    "--set", "nats.cluster.tls.secretName=t-cluster-tls", "--set", "nats.cluster.backupDone=true",
+)
+
+
+def _without(*names: str) -> list[str]:
+    """CLUSTER_SETS with the guard values named (the part after `nats.`) turned off."""
+    off = {"clusterPreview": "false", "cluster.tls.secretName": "", "cluster.backupDone": "false"}
+    sets = list(CLUSTER_SETS)
+    for n in names:
+        sets += ["--set", f"nats.{n}={off[n]}"]
+    return sets
+
+
+def test_one_node_is_the_default_and_renders_no_cluster():
+    docs = render()
+    assert of_kind(docs, "StatefulSet", "nats")["spec"]["replicas"] == 1
+    assert "cluster {" not in nats_conf() and "server_name" not in nats_conf()
+    assert not [d for d in docs if d["kind"] == "PodDisruptionBudget"]
+    assert "CB_AUTH_JS_REPLICAS" not in auth_env(docs)
+    svc = [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"].endswith("-headless")][0]
+    assert [p["port"] for p in svc["spec"]["ports"]] == [4222] and "publishNotReadyAddresses" not in svc["spec"]
+    np = of_kind(docs, "NetworkPolicy", "nats")
+    assert "6222" not in json.dumps(np)
+
+
+@pytest.mark.parametrize("n", ["2", "4", "0", "-1", "abc"])
+def test_only_1_3_or_5_nodes(n):
+    assert "nats.replicas: 1, 3 or 5" in fails("--set", f"nats.replicas={n}")
+
+
+def test_replicas_needs_the_bundled_nats():
+    assert "nats.bundled" in fails("--set", "nats.bundled=false", "--set", "nats.replicas=3")
+
+
+def test_three_nodes_need_the_preview_flag():
+    err = fails(*_without("clusterPreview"))
+    assert "more than one NATS node is not released yet" in err and "ADR-046" in err and "clusterPreview" in err
+
+
+def test_three_nodes_need_the_certificate_secret():
+    assert "nats.cluster.tls.secretName" in fails(*_without("cluster.tls.secretName"))
+
+
+def test_three_nodes_need_the_backup_flag():
+    err = fails(*_without("cluster.backupDone"))
+    assert "back up and restore the streams first" in err and "does not adopt" in err
+
+
+def test_the_guards_are_never_one_flag():
+    # any one of the three left out stops the render, whatever the other two say
+    for n in ("clusterPreview", "cluster.tls.secretName", "cluster.backupDone"):
+        fails(*_without(n))
+
+
+def test_three_nodes_render_the_cluster():
+    docs = render(*CLUSTER_SETS)
+    s = of_kind(docs, "StatefulSet", "nats")
+    assert s["spec"]["replicas"] == 3
+    conf = nats_conf(*CLUSTER_SETS)
+    assert "server_name: $SERVER_NAME" in conf and 'name: "t-nats"' in conf and 'listen: "0.0.0.0:6222"' in conf
+    for i in range(3):
+        assert f'"nats://t-nats-{i}.t-nats-headless:6222"' in conf
+    assert '"nats://t-nats-3.' not in conf
+    assert "verify: true" in conf and 'ca_file: "/etc/nats/cluster-tls/ca.crt"' in conf
+    pod = s["spec"]["template"]["spec"]
+    nats = pod["containers"][0]
+    assert {"name": "SERVER_NAME", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}} in nats["env"]
+    assert {"name": "cluster", "containerPort": 6222} in nats["ports"]
+    vols = {v["name"]: v for v in pod["volumes"]}
+    assert vols["cluster-tls"]["secret"]["secretName"] == "t-cluster-tls"
+    assert "js-enabled-only" in nats["readinessProbe"]["exec"]["command"][-1]
+    assert pod["affinity"]["podAntiAffinity"]["preferredDuringSchedulingIgnoredDuringExecution"]
+    head = [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"] == "t-nats-headless"][0]["spec"]
+    assert {"name": "cluster", "port": 6222, "targetPort": "cluster"} in head["ports"]
+    assert head["publishNotReadyAddresses"] is True
+    # the public Service and the external one never carry 6222
+    for d in docs:
+        if d["kind"] == "Service" and not d["metadata"]["name"].endswith("-headless"):
+            assert 6222 not in [p["port"] for p in d["spec"]["ports"]]
+
+
+def test_three_nodes_have_a_budget_and_a_network_rule():
+    docs = render(*CLUSTER_SETS)
+    (pdb,) = [d for d in docs if d["kind"] == "PodDisruptionBudget"]
+    assert pdb["spec"]["maxUnavailable"] == 1
+    assert pdb["spec"]["selector"]["matchLabels"]["app.kubernetes.io/name"] == "choirbus-nats"
+    np = of_kind(docs, "NetworkPolicy", "nats")["spec"]
+    sel = {"podSelector": {"matchLabels": {"app.kubernetes.io/instance": "t", "app.kubernetes.io/name": "choirbus-nats"}}}
+    assert {"from": [sel], "ports": [{"port": 6222, "protocol": "TCP"}]} in np["ingress"]
+    assert {"to": [sel], "ports": [{"port": 6222, "protocol": "TCP"}]} in np["egress"]
+    # 6222 is open to nobody else, in no other policy
+    for d in docs:
+        if d["kind"] == "NetworkPolicy":
+            for rule in d["spec"].get("ingress", []) + d["spec"].get("egress", []):
+                if any(p["port"] == 6222 for p in rule["ports"]):
+                    assert d["metadata"]["labels"]["app.kubernetes.io/name"] == "choirbus-nats"
+                    assert list(rule)[0] in ("from", "to") and rule.get("from", rule.get("to")) == [sel]
+
+
+def test_three_nodes_tell_the_login_service_the_count():
+    assert auth_env(render(*CLUSTER_SETS))["CB_AUTH_JS_REPLICAS"] == "3"
+    assert auth_env(render(*CLUSTER_SETS, "--set", "nats.replicas=5"))["CB_AUTH_JS_REPLICAS"] == "5"
+    assert "CB_AUTH_JS_REPLICAS" in fails(*CLUSTER_SETS, "--set", "auth.extraEnv.CB_AUTH_JS_REPLICAS=1")
+
+
+def test_with_another_nats_extra_env_may_set_the_count():
+    env = auth_env(render("--set", "nats.bundled=false", "--set", "auth.extraEnv.CB_AUTH_JS_REPLICAS=3"))
+    assert env["CB_AUTH_JS_REPLICAS"] == "3"
+
+
+def test_the_cluster_values_file_lints_and_renders():
+    docs = render("-f", str(CLUSTER_VALUES))
+    assert of_kind(docs, "StatefulSet", "nats")["spec"]["replicas"] == 3
+    r = subprocess.run(["helm", "lint", str(CHART), "-f", str(LINT_VALUES), "-f", str(CLUSTER_VALUES)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 # --- the bridge (slice 3) ---------------------------------------------------------------

@@ -1,0 +1,10 @@
+# What `helm lint` and `helm template` in CI are given for the three-node NATS (#1253): on top
+# of lint-values.yaml (helm lint -f ci/lint-values.yaml -f ci/cluster-values.yaml). The three
+# guards are answered; the Secret named here is made by the operator (README, "More than one NATS node").
+nats:
+  replicas: 3
+  clusterPreview: true
+  cluster:
+    tls:
+      secretName: choirbus-nats-cluster-tls
+    backupDone: true

@@ -51,3 +51,29 @@ the secret mounts, the TLS settings and the auth callout work together on a real
 does not prove a login, Keycloak or Mattermost. A CI job for it has to be added by the
 repository's owner (a workflow change): one job on the release branch's checks, with `kind`
 from a pinned action, running `deploy/helm/smoke.sh`.
+
+## More than one NATS node (preview, #1253)
+
+`nats.replicas` is `1` (the default: the render is what it always was), `3` or `5`; any other
+number stops the render. Above 1 the chart renders a NATS cluster: the same configuration on every
+node, `server_name` from the pod's name, a `cluster {}` block with the routes
+`nats://<release>-nats-{0..N-1}.<release>-nats-headless:6222`, port 6222 on the headless Service
+only (never on the Service agents dial, nor the external one), a network policy rule that lets the
+NATS pods reach each other on 6222 and nobody else, a PodDisruptionBudget (`maxUnavailable: 1`), a
+soft pod anti-affinity (one node each when the cluster has the room), and
+`CB_AUTH_JS_REPLICAS` on the login service (from `nats.replicas`; the setting takes 1, 3 or 5).
+The readiness probe asks `/healthz?js-enabled-only=true`: a node is ready when its JetStream runs,
+not when the cluster has a leader, or the first node would never be ready alone and the ordered
+start would stop there. Above 1 the render stops until three values answer three guards:
+
+| Guard | Value | Why |
+|---|---|---|
+| The routes' certificate | `nats.cluster.tls.secretName` | Whoever can open a route joins as a server and sees everything, so the routes use mutual TLS (`verify: true`). An existing Secret of its own with `ca.crt`, `tls.crt` and `tls.key`: one certificate for every node, from a CA only the cluster trusts, with the SANs `*.<release>-nats-headless` and `*.<release>-nats-headless.<namespace>.svc` (the routes name the pods by `<pod>.<release>-nats-headless`) and both key usages, `serverAuth` and `clientAuth` (a node is the server and the client of a route). The chart does not make it. |
+| Not released | `nats.clusterPreview: true` | A person's answer is confirmed stored only once ADR-046 is built in the console and the bridge; the lab says it accepts that. |
+| One node to three | `nats.cluster.backupDone: true` | A cluster does not adopt a single node's data: a node started on a standalone's store directory shows no streams, and the files stay on disk. Back up and restore the streams first ([scale NATS from one node to three](../../docs/operator-guide.md#scale-nats-from-one-node-to-three)). |
+
+Three nodes protect what is stored, not what is sent while a new leader is elected: a post sent in those seconds can be lost without an error (the sender's echo check reports it for a post to the home; direct messages, reactions and an answer from the console or the bridge are not confirmed until ADR-046 is built).
+
+`ci/cluster-values.yaml` answers the guards for `helm lint`; the steps and the checks of the
+move are in the [setup guide](../../docs/operator-guide.md#scale-nats-from-one-node-to-three), the
+design in [the deployment view](../../docs/arc42/07-deployment-view.md).
