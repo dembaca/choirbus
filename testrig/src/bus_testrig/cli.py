@@ -243,10 +243,8 @@ def _untrustworthy(run: runner.Run, *, expect_loss: bool = False) -> bool:
     """Whether a run's numbers describe a broken rig, not the bus (review
     point 2).
 
-    Six cases, each the run's own evidence:
+    Five cases, each the run's own evidence:
 
-    * a call the stand-in could not answer — the bus asked something this rig
-      does not model, so a number from the run is about the stand-in;
     * a CONNECT whose consumer reconcile failed and none later reconciled — the
       connection was aborted, so that session ran without its consumers (and
       one line says why, never only the count). Since #218 a later connection
