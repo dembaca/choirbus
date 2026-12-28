@@ -15,7 +15,7 @@ from test_two_people_marks import _wired
 
 from choirbus import asks, backlog
 
-GO, LAPSED = ["go", "no-go"], ["ask_lapsed"]
+GO, PICK, LAPSED = ["go", "no-go"], ["keep it", "delete it"], ["ask_lapsed"]
 
 
 @pytest.mark.parametrize(("answers", "given", "emoji", "told"), [
@@ -23,6 +23,7 @@ GO, LAPSED = ["go", "no-go"], ["ask_lapsed"]
     *((GO, ["+1"], e, []) for e in ("+1", "white_check_mark")),
     (GO, ["+1"], TWO, ["choice 2"]), (GO, [], TWO, ["choice 2"]), (GO, ["+1"], "-1", ["no"]),
     ([], [], ONE, []), ([], ["+1"], TWO, ["choice 2"]),
+    (PICK, [], TWO, []), (PICK, ["+1"], TWO, LAPSED),
     (CHOICES, [], TWO, []), (CHOICES, [THREE], TWO, LAPSED), (CHOICES, [THREE], ONE, LAPSED),
     (CHOICES, [THREE], "+1", LAPSED), (CHOICES, [THREE], "-1", ["no"]),
 ])
