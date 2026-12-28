@@ -760,11 +760,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	// The replica count of the streams and buckets (RT-6.45, #1253): only when CB_AUTH_JS_REPLICAS
 	// is set, every one of them is there by now. It runs beside the service (serveBeside), up to a
 	// minute, never fails it and never holds a login back.
-	ensureReplicas := func(c context.Context) {
-		c, cancel := context.WithTimeout(c, time.Minute)
-		defer cancel()
-		mgr.EnsureReplicas(c, ownStreams(s.DirectoryBucket))
-	}
+	ensureReplicas := replicaStep(mgr, ownStreams(s.DirectoryBucket))
 	// The directory answers membership once the import has run; until then
 	// Mattermost does, by username, as before (ADR-016, decision 2).
 	svc, err := callout.New(s.Callout, issuer, xkey, v, directory.Channels{Store: dir}, brake, log)
@@ -848,6 +844,15 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 		return errors.New("the directory admin API stopped")
 	}
 	return err
+}
+
+// replicaStep is the replica step as serveBeside takes it: EnsureReplicas on names for up to a minute.
+func replicaStep(mgr *consumers.Manager, names []string) func(context.Context) {
+	return func(c context.Context) {
+		c, cancel := context.WithTimeout(c, time.Minute)
+		defer cancel()
+		mgr.EnsureReplicas(c, names)
+	}
 }
 
 // serveBeside runs serve and, in the background beside it, background (the replica step,
