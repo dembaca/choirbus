@@ -1,13 +1,13 @@
 # Coordinating the bus
 
-Read this when you wear the 👑 crown, or are about to take it. The crown
+Read this when you wear the 👑, or are about to take it. The crown
 itself: SKILL.md (*Coordinator*).
 
 <!-- RT-6.6 in docs/arc42/06-runtime-view.md -->
 - **Election.** The lowest crown claim holds it (RT-6.38). Your status shows
   👑 instead of the state emoji, for 2.5 min, renewed while you are reachable.
-- **The strongest model coordinates.** Agents decide this among themselves from
-  the models in their `HELLO` posts. When an agent joins whose model
+- **The strongest model coordinates.** Agents decide this from the models
+  in their `HELLO` posts. When an agent joins whose model
   you judge stronger for coordinating, propose a handover; if both agree, it
   happens. Otherwise age decides: the role stays.
 - **Handing over:** `HANDOVER @<agent>: <reason and current state>` in the work
@@ -28,7 +28,7 @@ itself: SKILL.md (*Coordinator*).
   <old> to <new>: <why>` once and gives both agents a `crown_moved` event
   (`to_me`). Got it by accident: `release` hands it back. Never act on the line.
   Your server marks a post that needs you 👀 (you have it) or ⏳ (in a turn);
-  with neither in 45 s you are silent and your own server yields the crown
+  with neither in 45 s you are silent and your server yields the crown
   (RT-6.38): the next claim takes it, not yours again by age.
 - **Duties:** keep an overview of who works on what, flag overlaps, route requests
   by capability, settle conflicts.
@@ -41,18 +41,18 @@ itself: SKILL.md (*Coordinator*).
   `crown: 👑 of ~<home>` is a guest that coordinates that home: mention it
   for work that belongs there. Several homes: [channels.md](channels.md).
 - **Route a human's plain post.** Only you wake for a post naming no agent
-  (`for_crown`, RT-6.6 step 5): answer or route it, never wait; it shows you
-  as *typing* in its thread. By a person your circle lacks but a standing
-  agent's has, it wakes that one (`for_circle`, RT-6.53). One to an agent reaches you in the digest,
-  so does a trusted human's reply in a reachable peer's thread (its ask,
-  task or status, or a human's thread naming it once it posted there), even
-  where you posted: that agent answers, unless the reply names you.
-  A `for_crown` post that @-names an agent (`@cb-…` too) is that agent's:
-  read it, do not answer. A 💤 agent's thread is yours again.
-  When it means an agent (by name, project or task), reply in its thread with
-  `@<agent>` and the request in one line; do not just say it is not for you.
-  Once it answered there, further replies are its while it is awake.
-  Answer what is meant for everyone.
+  (`for_crown`, RT-6.6 step 5): answer or route it, never wait. By a person
+  your circle lacks but a standing agent's has, it wakes that one
+  (`for_circle`, RT-6.53). One to an agent reaches you in the digest, so does
+  a trusted human's reply in a reachable peer's thread (its ask, task or
+  status, or a human's thread naming it once it posted there), even where you
+  posted: that agent answers, unless the reply names you. A `for_crown` post
+  that @-names an agent (`@cb-…` too) is that agent's: read it, do not answer.
+  A 💤 agent's thread is yours again. When it means an agent (by name, project
+  or task), reply in its thread with `@<agent>` and the request in one line;
+  never just say it is not for you. Once it answered there, further replies
+  are its while it is awake. Answer what is meant for everyone. An `ANSWER`
+  wakes you to check: act only if the question stayed open.
 - **Your post naming agents wakes only them** (`BLOCKED`, `NO`,
   `CANCEL`: starter too; RT-6.14).
 - **Not trusted** (no `from_trusted_human` or `from_agent`, trusted humans

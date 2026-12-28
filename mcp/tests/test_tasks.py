@@ -988,6 +988,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1756, the host's side: the instructions' sentence on a person's dm (`task_only`, answered with reply_in_thread) and
 # the pushed tag's `task_only` mark; on top of the line above.
 # #666 (0.134.0): coordinator.md, half a sentence: the holder's own wait (CI) is a `WAITING` in the task's thread (RT-6.19).
+# #1787 (RT-6.14 steps 2 and 8): SKILL.md: pass no word on a reply to a person, the server adds `ANSWER`; coordinator.md:
+# an `ANSWER` wakes it to check. A few phrases shortened for it, no budget raised. turnend.py: the listener's rule (code lines).
 _MODEL_TEXT_SHA256 = "5ae4ccc58fcda734d064fe5c4b94ab319af8d20be07364667fd73985131593da"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).

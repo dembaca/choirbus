@@ -303,8 +303,8 @@ function AskBlock({ ask, by, onShow }: {
 
 /** The bus's words (protocol.md): only these become a chip. */
 export const BUS_WORDS: ReadonlySet<string> = new Set([
-  "ACK", "NO", "PROGRESS", "RESULT", "DONE", "WAITING", "IDLE", "BYE", "TASK",
-  "ASSIGNMENTS", "HELLO", "BLOCKED", "DELEGATE", "HANDOVER",
+  "ACK", "NO", "PROGRESS", "RESULT", "ANSWER", "DONE", "WAITING", "IDLE", "BYE", "TASK",
+  "ASSIGNMENTS", "HELLO", "BLOCKED", "DELEGATE", "HANDOVER", "CANCEL",
 ])
 
 /** The bus word a post starts with, bare or in backticks as the agents

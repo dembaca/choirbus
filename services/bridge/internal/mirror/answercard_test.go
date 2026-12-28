@@ -262,6 +262,7 @@ func TestTheBusWordsAreTheServers(t *testing.T) {
 	}
 	var vector struct {
 		Words []string `json:"words"`
+		Work  []string `json:"work"`
 	}
 	if err := json.Unmarshal(raw, &vector); err != nil {
 		t.Fatal(err)
@@ -272,6 +273,36 @@ func TestTheBusWordsAreTheServers(t *testing.T) {
 	for _, w := range vector.Words {
 		if !busWords[w] {
 			t.Fatalf("%s is no bus word of the bridge", w)
+		}
+	}
+	// RT-6.14 step 2: the words that use no answer up are the server's too (questions.WORK).
+	if len(vector.Work) != len(noAnswer) {
+		t.Fatalf("the vector has %d words of work, the bridge %d", len(vector.Work), len(noAnswer))
+	}
+	for _, w := range vector.Work {
+		if !noAnswer[w] {
+			t.Fatalf("%s uses a card up at the bridge", w)
+		}
+	}
+}
+
+// RT-6.36 step 10, RT-6.14 step 2 (#1787): the host's `ANSWER` is left out of the card, and
+// whether a post gets one never depends on the word.
+func TestTheHostsAnswerWordIsLeftOutOfTheCard(t *testing.T) {
+	for text, want := range map[string]string{
+		"`ANSWER` · half done":     "half done",
+		"👑 `ANSWER` · half done":   "👑 half done",
+		"`ANSWER`\n\n- one\n- two": "- one\n- two",
+		"half done":                "half done",
+	} {
+		m, sink := cardMirror(t)
+		r := cardRig{t, m, sink}
+		_, cards := r.answer("agent-a", text, map[string]any{"a2a.a2a_kind": "answer"})
+		if v := fieldOf(t, answerCardOf(t, cards)); v != want {
+			t.Fatalf("%q: field %q, want %q", text, v, want)
+		}
+		if _, cards := r.answer("agent-a", "`ANSWER` · more", nil); cards != nil {
+			t.Fatalf("%q: a second card", text)
 		}
 	}
 }
