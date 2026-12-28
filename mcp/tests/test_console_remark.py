@@ -498,7 +498,7 @@ def _digests() -> dict[str, str]:
     return {"tests/vectors/console-remark.json": file_digest(VECTORS_PATH)}
 
 
-@pytest.mark.parametrize("host", (*OLDER_HOSTS, *RENAMED_HOSTS))
+@pytest.mark.parametrize("host", (*OLDER_HOSTS, *RENAMED_HOSTS, "v0.133.0"))
 async def test_an_older_host_drops_a_remark(host: str, monkeypatch: pytest.MonkeyPatch,
                                             caplog: pytest.LogCaptureFixture) -> None:
     """The login service gives the filter only to a host that says it reads remarks; one before this one
