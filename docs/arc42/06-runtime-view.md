@@ -3613,6 +3613,7 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 | 7 | The note that a post was asked about again cannot be posted | Logged, not tried again; the new ask is out and counts all the same |
 | 7 | The store's lock is not free, or its write fails, for an owner's answer, a hand-over or an ask | Nothing counts; tried again, then judged again in 30 seconds; never passed as today |
 | 7 | The path that judges a waiting post fails, is cancelled or finds the store locked | The path that waited for it judges the post, else its timer 30 seconds later and the sweep: once |
+| 7 | The old ask of a post that changed after its release cannot be taken off its entry | Tried again every 30 seconds until it is; the changed text stays held back meanwhile, then it is asked about |
 | 7 | The owner answers twice before the store can be read or its lock is free ("Once", then "No"; or "Once" on the old ask, then on the new one), or the ask lapses while the answer waits | The owner's newest answer counts, once, also where the older one is taken anew later or its write is under way (decided under the store's lock); another person's reaction or another emoji displaces nothing; a lapsed ask releases nothing |
 | 7 | The process ends or the connect is cancelled while a release is handed over | The hand-over runs on; a new process before the agent collected it hands it over again |
 | 7 | The gated mark cannot be taken away at a release | The post is delivered all the same |

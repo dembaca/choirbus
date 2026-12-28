@@ -819,6 +819,50 @@ async def test_an_edit_that_waited_while_the_post_was_released_is_asked_about(on
     assert await one.gets() == ["held back"]
 
 
+async def _released_and_edited(one: One) -> None:
+    """The agent has the released post; then its text changes, and the arrival is to ask about it anew."""
+    await one.waits("mention")
+    one.cancel_timer()  # it fired: the first path is it
+    await one.path("timer")
+    await one.answer("two")
+    assert await one.gets() == ["request ok"]
+    one.memory[one.post] = dataclasses.replace(one.memory[one.post], message=f"@{one.p.me} {TEXT} today", edit_at=5)
+
+
+async def _timer(one: One, key: str) -> None:
+    before, (_, handle) = set(one.g._tasks), one.g._timers[key]
+    run = handle._callback
+    handle.cancel()
+    run()
+    await asyncio.wait_for(asyncio.gather(*(one.g._tasks - before)), 10)
+
+
+@pytest.mark.parametrize("error", [RuntimeError("no"), foreignhold.Busy("locked")], ids=["error", "locked"])
+async def test_asking_anew_is_tried_until_the_old_ask_is_off_the_entry(one: One, error: Exception) -> None:
+    """Answered and handed over, the entry has no other work left: nothing else would ask about the text of now."""
+    await _released_and_edited(one)
+    for nth in (1, 2):
+        one.steps.stop("clear_ask", nth, error).go.set()
+    await one.path("live")
+    await until(lambda: one.steps.count.get("clear_ask") == 1 and not one.g._tasks, 10, "the first try")
+    await _timer(one, foreigngate._ANEW + one.post)
+    assert len(one.asked) == 1 and await one.gets() == ["held back"]
+    await _timer(one, foreigngate._ANEW + one.post)
+    assert len(one.asked) == 2 and one.entry().ask == one.asked[-1] and not one.entry().answer
+    assert foreigngate._ANEW + one.post not in one.g._timers
+
+
+async def test_an_old_ask_that_cannot_be_closed_keeps_no_new_one_from_going_out(one: One) -> None:
+    await _released_and_edited(one)
+
+    async def fails(*a: Any) -> str:
+        raise RuntimeError("no")
+    one.mp.setattr(foreignsweep, "close_ask", fails)
+    await one.path("live")
+    await until(lambda: len(one.asked) == 2, 10, "asked about the text of now")
+    assert await one.gets() == ["held back"] and one.entry().ask == one.asked[-1]
+
+
 # --- a way that broke off -------------------------------------------------------------------------------------------
 
 def _pinned(one: One) -> tuple[_Position, Any]:

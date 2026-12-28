@@ -544,15 +544,21 @@ class Gate:
     async def ask_anew(self, held: Held) -> None:
         """The post changed since it was held: the old ask closed, the answer void, asked again about it as it
         is now (`foreignsweep.ask` keeps that read with the slot); by the one path that takes the ask the caller saw
-        off the entry (`foreignopenask.clear_ask`)."""
+        off the entry (`foreignopenask.clear_ask`). Not taken off: this very step again in RETRY_SEC, since an entry
+        answered and handed over is `closed` and `rejudge` leaves it alone. No caller hears of an error."""
         try:
             if not await _off_loop(foreignopenask.clear_ask, held.key, held.ask, answer="", pending=False,
                                    wants_ask=True):
                 return
-        except foreignhold.Busy:  # not written: judged again, which comes back here
-            self.once_in(held.post, foreignsweep.RETRY_SEC, lambda: self.safely(held.post))
+        except Exception as exc:  # noqa: BLE001 — Busy or not: not written, tried again
+            log.info("foreign request %s not asked about anew yet: %s", held.post, type(exc).__name__)
+            self.once_in(_ANEW + held.post, foreignsweep.RETRY_SEC, lambda: self.ask_anew(held))
             return
-        await foreignsweep.close_to_ask_anew(self, held)
+        self.keep_sweeping()  # it waits for a slot now: asked about by the sweep where this path fails below
+        try:
+            await foreignsweep.close_to_ask_anew(self, held)
+        except Exception as exc:  # noqa: BLE001 — the old ask stays open; its answer releases nothing
+            log.info("the ask %s of a changed post not closed: %s", held.ask, type(exc).__name__)
         await self.ask_waiting()
 
     ask_waiting = foreignsweep.ask_waiting  # the posts that wait for a slot asked about
@@ -689,6 +695,7 @@ def _lane_type(post: str) -> str | None:
 
 _LAST_MAX = 4096  # `Gate._last`: only paths that meet need it, so the oldest may go
 _EDIT = "edit "  # `Gate._pins`: the pins of a post's edits that wait for the path before them (`Gate.behind`)
+_ANEW = "anew "  # the timer that asks about a changed post anew (Gate.ask_anew)
 _UNKEPT = " unkept"  # the timer of the posts that wait with no entry (Gate._wait_unkept)
 _ENDED: set[str] = set()  # the agents whose session ended in this process, before their next one connected
 
