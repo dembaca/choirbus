@@ -361,7 +361,7 @@ async def test_an_unchanged_list_is_never_silent_for_good(bus, monkeypatch):
     monkeypatch.setenv("CB_REMIND_MAX_SEC", "3600")
     _open(bus, "task")
     at = await _wakes_with_activity(bus, 600, 30, lambda m: bus.posts.append(post(100 + m, EVE, "PROGRESS · x", -m)))
-    gaps = [b - a for a, b in zip(at, at[1:])]
+    gaps = [b - a for a, b in zip(at, at[1:], strict=False)]
     assert at[0] == 0 and at[-1] > 520 and max(gaps) <= 60 + 10  # the cap and CB_STALL_SEC of quiet
 
 
