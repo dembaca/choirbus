@@ -843,6 +843,9 @@ class WebSocketInbox:
                 await self._receipt(event, event.kind, channel_type)
             self._foreign.queued(event)  # RT-6.63 step 7: a post handed on counts once it is in the queue
             await self._put(event)
+        except BaseException:
+            self._foreign.broken_off(event, channel_type)  # RT-6.63 step 7: a cancel too, the post is looked at again
+            raise
         finally:
             self._foreign.done(event)
             backlog.let_go(event.mark)
