@@ -1926,7 +1926,25 @@ async def handoff(client: ChatPort, query: Mapping[str, str],
         skill = release.SKILL_FILE.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         skill = ""
-    return 200, {"context": turnend.handoff(got["posts"], uid, skill=skill, runtime=runtime)}
+    return 200, {"context": turnend.handoff(got["posts"], uid, skill=skill, runtime=runtime,
+                                            crown=crown_note(uid, runtime))}
+
+
+def crown_note(uid: str, runtime: str) -> str:
+    """turnend.crown_note for this session: its own asks to a person, never the server's ask
+    for a held stranger's post (RT-6.63)."""
+    if not (word := lease.crown_word(uid)):
+        return ""
+    open_ = [(pid, title, done) for pid, _, _, title, _, done, _ in asks.records(uid)
+             if not asks.is_foreign(uid, pid)]
+    return turnend.crown_note(word, open_, runtime=runtime)
+
+
+async def own_latest(client: ChatPort) -> str:
+    """The own latest posts for the context after `/clear` (RT-6.60 step 6)."""
+    uid = await _uid(client)
+    _, got = await posts(client, {"limit": str(MAX_POSTS)}, {})
+    return turnend.own_posts(got["posts"], uid)
 
 
 async def instructions(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
