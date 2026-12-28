@@ -678,8 +678,8 @@ ASKS_UNREAD_NOTE = ("the file that keeps your open asks cannot be read now: ask_
 
 def backlog_notes() -> list[str]:
     """bus_info's notes on the people's backlog (RT-6.65 step 4, #1749): that the same post or answer cannot be
-    handed on, time after time, what was skipped, one per channel, each open ask that lapsed, and that the asks file
-    cannot be read (RT-6.11). Never a text, an author or an error's message."""
+    handed on, time after time, what was skipped, one per channel, each open ask that lapsed, that the asks file
+    cannot be read (RT-6.11), and each lane of which posts may be missing (RT-6.35 step 3a). Never a text, an author or an error's message."""
     stuck = _of_source("backlog_stuck", None)
     out = [f"{s.number} of the posts and answers people wrote {_where(s.channel)} while this session was off, or since, "
            f"could not be handed on since {_rfc3339(int(s.since))} ({s.error}) and were skipped; "
@@ -690,7 +690,18 @@ def backlog_notes() -> list[str]:
     waits = [f"what people write to this session is not handed on since {_rfc3339(int(late))}: it has no name yet; "
              "it arrives once the session has one, tell your human (RT-6.65)"] if late else []
     unread = [ASKS_UNREAD_NOTE] if _of_source("asks_unread", False) else []
-    return waits + unread + ([_stuck_note(stuck)] if stuck is not None else []) + gone + out
+    return waits + unread + ([_stuck_note(stuck)] if stuck is not None else []) + gone + out + _gap_notes()
+
+
+def _gap_notes() -> list[str]:
+    """A lane is a channel's agents' (its name), its people's (`hu.` + name) or the direct messages'."""
+    out = []
+    for lane, since in sorted(_of_source("gaps_left", {}).items()):
+        channel = lane.removeprefix("hu.")
+        who = "people" if channel != lane else "agents and people" if lane.startswith("@") else "agents"
+        do = "ask those you expect one from" if lane.startswith("@") else "look there with list_recent"
+        out.append(f"posts {who} wrote {_where(channel)} may be missing since {_rfc3339(int(since))}: {do} (RT-6.35)")
+    return out
 
 
 def _where(channel: str) -> str:

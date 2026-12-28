@@ -4425,6 +4425,11 @@ class NatsPort:
         read = getattr(self._bus, "backlog_skipped", None)  # a stand-in of a test has none
         return read() if read is not None else ()
 
+    def gaps_left(self) -> dict[str, float]:
+        """The lanes of which events may be missing (`NatsBus.gaps_left`), for bus_info."""
+        read = getattr(self._bus, "gaps_left", None)  # a stand-in of a test has none
+        return read() if read is not None else {}
+
     def _bears_on_ask(self, ch: str, i: backlog.Item) -> bool:
         """RT-6.65 step 4: whether the entry `i` of `ch` is on an ask of this session that is open and under 24 h now
         (a reaction or its withdrawal, a console answer, a reply); in doubt it is."""
