@@ -657,10 +657,16 @@ func nativeMsgIdsAreStreamWide(t *testing.T, over listener) {
 		n := newNative(t, over, c[1])
 		// pub publishes one post and says how many the stream took. A flush says only that
 		// the server has the post, JetStream stores it from a queue of its own: where one is
-		// wanted, pub waits (up to 3 s) until the stream holds it; where none is, a stored
-		// post shows in the next pub's count.
+		// wanted, pub waits (up to 3 s) until the stream holds this very post (its own body
+		// last on its subject), so an earlier post stored late counts here too; where none
+		// is, a stored post shows in the next pub's count.
+		seq := 0
 		pub := func(ag *agent, id string, want int) int {
-			m := nats.NewMsg("bus.ch.home." + ag.name)
+			seq++
+			subj := "bus.ch.home." + ag.name
+			body := fmt.Sprintf("post-%d", seq)
+			m := nats.NewMsg(subj)
+			m.Data = []byte(body)
 			if id != "" {
 				m.Header.Set("Nats-Msg-Id", id)
 			}
@@ -668,8 +674,10 @@ func nativeMsgIdsAreStreamWide(t *testing.T, over listener) {
 			_ = ag.nc.PublishMsg(m)
 			_ = ag.nc.Flush()
 			time.Sleep(30 * time.Millisecond)
-			for end := time.Now().Add(3 * time.Second); int(n.last("BUS")-b0) < want && time.Now().Before(end); {
-				time.Sleep(5 * time.Millisecond)
+			for end := time.Now().Add(3 * time.Second); want > 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+				if got, err := n.js.GetLastMsg("BUS", subj); err == nil && string(got.Data) == body {
+					break
+				}
 			}
 			return int(n.last("BUS") - b0)
 		}
