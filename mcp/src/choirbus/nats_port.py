@@ -647,10 +647,15 @@ def _before_process(upto: int, created_ms: int, born_ms: int) -> bool:
     return upto == 0 and created_ms < born_ms
 
 
-def _in_replay(upto: int | None, seq: int, created_ms: int, born_ms: int) -> bool:
+def _in_replay(mark: tuple[int, int] | None, seq: int, created_ms: int, born_ms: int) -> bool:
     """Whether a rewound consumer replays this post, which the agent had before (RT-6.63 step 7, and for the DM
-    lane RT-6.67 step 11): `upto` its lane's entry in `_rewound`, None for a lane not rewound."""
-    return upto is not None and (seq <= upto or _before_process(upto, created_ms, born_ms))
+    lane RT-6.67 step 11): `mark` its lane's entry in `_rewound`, the read mark's sequence and its post's server
+    time (ms), None for a lane not rewound. Up to both: a post newer than the mark is new also at a lower sequence
+    (a `BUS` stream made anew or restored starts its numbers again)."""
+    if mark is None:
+        return False
+    upto, at = mark
+    return _before_process(upto, created_ms, born_ms) if upto == 0 else seq <= upto and created_ms <= at
 
 
 def dm_post_id(seq: int) -> str:
@@ -1246,9 +1251,10 @@ class NatsPort:
         self._born_ms = int(time.time() * 1000)
         self._firsts: set[str] = set()  # the homes whose first post this process noted (watermark.first, #1807)
         # RT-6.63 step 7: after a restart the home's consumer starts at the oldest held post (foreignrewind.rewind);
-        # what it replays up to the read mark's sequence (0: what came before this process) is kept in the memory
-        # for the gate's release and handed to nobody: channel -> that sequence.
-        self._rewound: dict[str, int] = {}
+        # what it replays up to the read mark (0: what came before this process) is kept in the memory for the
+        # gate's release and handed to nobody: channel (or `@dm`, RT-6.67 step 11) -> the mark's sequence and the
+        # server time (ms) of its post.
+        self._rewound: dict[str, tuple[int, int]] = {}
         self._rewind_done = False  # once per process: a reconnect reads nothing again
         self._backlog_prior: dict[str, backlog.Marks] = {}  # RT-6.65: the marks the first start found, per key
         # RT-6.65 step 8 (#1645): the people's posts from while the session was off. The thread reads of this
@@ -5969,14 +5975,14 @@ class NatsPort:
         from . import foreignrewind  # late: it reads the store
 
         since, self._rewound = foreignrewind.rewind(since, key, self._s.home)
-        since, upto = persondm.rewind(since, key)
-        if upto:
-            self._rewound[DM_SINCE] = upto
+        since, mark = persondm.rewind(since, key)
+        if mark is not None:
+            self._rewound[DM_SINCE] = mark
         return since
 
     def _replayed_for_gate(self, ch: str, seq: int, created_ms: int) -> bool:
         """A post the rewound consumer replays (RT-6.63 step 7): kept in the memory, handed to nobody, since the
-        agent had it before (up to the read mark's sequence, or before this process without one)."""
+        agent had it before (up to the read mark's sequence and time, or before this process without one)."""
         if _in_replay(self._rewound.get(ch), seq, created_ms, self._born_ms):
             return True
         self._rewound.pop(ch, None)  # past the replay: from here on as always

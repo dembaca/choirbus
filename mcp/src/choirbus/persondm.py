@@ -195,20 +195,22 @@ def held(agent: str, anchor: str) -> bool:
                for h in foreignhold.held_for(agent).values())
 
 
-def rewind(since: dict[str, tuple[int, int]], key: str, now: float | None = None) -> tuple[dict[str, tuple[int, int]], int]:
+def rewind(since: dict[str, tuple[int, int]], key: str,
+           now: float | None = None) -> tuple[dict[str, tuple[int, int]], tuple[int, int] | None]:
     """Where a new process's DM consumer starts (RT-6.67 step 11, #1770): at the oldest person's direct message
-    a reply may still answer (`watermark.reply_from`), when the `@dm` read mark in `since` lies
-    past it and the newest of them is within REPLY_SEC. Returns the cursors and the read mark's sequence, up to
-    which the replay is handed to nobody; 0: no rewind (no such post, or no read mark: nothing is known handed)."""
+    a reply may still answer (`watermark.reply_from`), when the `@dm` read mark in `since` lies past it and the
+    newest of them is within REPLY_SEC. Returns the cursors and the read mark (its sequence and its post's server
+    time), up to which the replay is handed to nobody; None: no rewind (no such post, or no read mark: nothing is
+    known handed)."""
     mark = watermark.read(key).get(watermark.REPLY_FROM) if key else None
     seq = dm_seq(mark.post_id) if mark is not None else None
     at = time.time() if now is None else now
     if mark is None or seq is None or at * 1000 - mark.at > REPLY_SEC * 1000:
-        return since, 0
-    upto = since[DM_SINCE][0] if DM_SINCE in since else 0
-    if seq <= 1 or upto < seq:
-        return since, 0  # nothing handed there yet: the consumer reads it anyway
-    return {**since, DM_SINCE: (seq - 1, mark.at)}, upto
+        return since, None
+    read = since.get(DM_SINCE, (0, 0))
+    if seq <= 1 or read[0] < seq:
+        return since, None  # nothing handed there yet: the consumer reads it anyway
+    return {**since, DM_SINCE: (seq - 1, mark.at)}, read
 
 
 def too_late(last_ms: int, now_ms: int) -> bool:
