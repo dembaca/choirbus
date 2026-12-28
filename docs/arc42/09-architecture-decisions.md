@@ -8391,15 +8391,33 @@ Open points for this decision:
   same core for both, so Kubernetes takes it over. Before it is used: the host outside the
   agent's sandbox, the sandbox's reach checked before a run, the permission answer signed,
   and the real NATS connection with TLS and a login.
-- **Starts within limits the person set when starting the host,** planned from the beginning,
-  since a dispatcher that may only stop is of little use. The person starts the host outside
-  corral in a directory, with a fixed start command and a highest number of sessions at once;
-  the host is static code no agent can change. A `start` over NATS then needs no gesture of its
-  own: the host starts at most that many sessions, each with the fixed command under corral,
-  in that directory. The person's own act of starting the host is the approval, so no signed
-  record is needed. This changes point 6 for `start`, which asks for a fresh gesture today.
-  Whoever may publish on the host's control subject can still fill those places up to the limit;
-  every prompt keeps its signature, and `stop` stays as point 9 says.
+- **A dispatcher that scales within guardrails, like a horizontal autoscaler,** since the
+  aim is autonomy for tasks: an agent whose context is full is replaced, and a task that
+  suddenly needs more or other agents gets them. The host is the deployment with its limits,
+  the crown of the person's own home is the autoscaler.
+  - **The guardrails** are a local file the person gives the host when they start it, outside
+    corral, in a directory: the templates allowed (a fixed start command each, so also other
+    agents such as reviewers or testers, and a fixed start prompt), a highest number per
+    template and in all, a lowest number, a highest number of starts per hour (no replacing
+    in circles), and the file's term. The host is static code; no agent can change it or the
+    file, and starting the host with it is the person's approval, so no signed record is
+    needed. This changes point 6 for `start`, which asks for a fresh gesture today.
+  - **Who may start and stop within them:** the person and the crown of their own home, by
+    the NATS rights on the host's control subject; another person's agent never (RT-6.53).
+  - **Tasks come over the bus,** not through signed ACP prompts: a started agent is an agent
+    of the home like any other, the crown gives it `TASK`s, mandates (ADR-025) and follows
+    (RT-6.54) count as today, and what is risky still goes to the person by `ask_human`. The
+    signature stays for what the person sends into a session directly: a prompt and the
+    answer to a permission request.
+  - **Replacing an agent:** the crown asks it for its handover, stops it and starts a fresh
+    one from the same template with the handover's post id as data; the new one reads it and
+    goes on. The handover takes the place of the record of the state left open above.
+  - **Several dispatchers on one machine,** each for its own directory in its own terminal:
+    each is a host of its own, with its own name and control subject, its own guardrails
+    file, its own state directory and nonce store; the limits hold per dispatcher.
+  - **What is left:** a crown gone wrong can fill the places up to the limits and give tasks,
+    the same bound as today with more agents; the local file is the person's cap. `stop`
+    stays as point 9 says.
 
 ## ADR-035: A member's own view in the console: asks, agents and progress of her own sphere
 
