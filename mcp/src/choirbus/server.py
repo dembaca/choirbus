@@ -1190,7 +1190,7 @@ async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
     coordinators: set[str] = set(crown or ())
     try:  # who may close any task: the crown holder (RT-6.14 step 3)
         if crown is None:
-            coordinators = {r.username for r in await lease.roster(client) if r.coordinator}
+            coordinators = tasks.coordinators(await lease.roster(client))
     except Exception as exc:  # noqa: BLE001
         log.info("task rows without the roster: %s", exc)
     follows = await _followed_roots(client, roots, untrusted, home)

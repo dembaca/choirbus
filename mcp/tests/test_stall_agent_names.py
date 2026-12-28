@@ -9,7 +9,7 @@ import pytest
 from test_crown_nats import HOME, NAME_A, NAME_B, NAME_ME, PREFIX, World, _two, claimant, w  # noqa: F401 — w is the fixture
 from test_stall import HUMAN, NOW, Client, post
 
-from choirbus import a2a, lease, mandate, natsbus, stall
+from choirbus import a2a, lease, mandate, natsbus, server, stall
 
 
 @pytest.fixture
@@ -66,3 +66,15 @@ async def test_an_ask_of_an_agent_with_a_bridge_bot_is_reminded(home: Any) -> No
     home.posts = [post(1, NAME_A, "\U0001F64B @dembaca — **Merge PR #4?**", 50, kind=a2a.ASK)]
     await stall.check(home, NAME_ME, NOW)
     assert home.woken == []
+
+
+@pytest.mark.parametrize("closer", [NAME_ME, NAME_A])
+async def test_only_the_coordinator_closes_a_task_somebody_else_posted(home: Any, closer: str) -> None:
+    """RT-6.14 step 3, in the stall check and in coordinator("tasks") alike; both closers have a bridge bot, and
+    a 👑 in the text or the props is no authority."""
+    home.posts = [post(1, HUMAN, f"TASK · Fix it · @{NAME_B}", 60), post(2, NAME_B, "ACK · on it", 55, root=1),
+                  post(3, closer, a2a.with_crown("DONE · merged"), 50, root=1)]
+    await stall.check(home, NAME_ME, NOW)
+    assert bool(home.woken) == (closer != NAME_ME)
+    [row] = await server._tasks(home, home.posts, home.names)
+    assert row["status"] == ("done" if closer == NAME_ME else "active")
