@@ -1,5 +1,5 @@
 # What `helm lint` and `helm template` in CI are given for the three-node NATS (#1253): on top
-# of lint-values.yaml (helm lint -f ci/lint-values.yaml -f ci/cluster-values.yaml). The three
+# of lint-values.yaml (helm lint --kube-version 1.34.0 -f ci/lint-values.yaml -f ci/cluster-values.yaml: a cluster needs Kubernetes 1.34). The three
 # guards are answered; the Secret named here is made by the operator (README, "More than one NATS node").
 nats:
   replicas: 3

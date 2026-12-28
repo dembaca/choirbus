@@ -174,12 +174,15 @@ nats:
     # client and server usage, signed by that CA (README).
     tls:
       secretName: ""
-    # true: the streams of the single node are backed up and will be restored; a three-node
-    # cluster does not adopt a single node's data (operator guide, "Scale NATS from one node to three").
+    # true: this release is NEW (a new name, new volumes) and the old release's streams are backed
+    # up and will be restored into it (operator guide, "Scale NATS from one node to three", steps 1
+    # to 6); a three-node cluster does not adopt a single node's data. Never for a release that
+    # runs on a volume of its own already.
     backupDone: false
     # StatefulSet minReadySeconds above 1 replicas: a rolling update waits this long after a node is
     # ready before it restarts the next, because the readiness probe is green before the node has
-    # caught up. It does not cover a node that needs longer (README).
+    # caught up. It does not cover a node that needs longer (README). Holds only on Kubernetes 1.34
+    # or newer, which the render of a cluster asks for.
     minReadySeconds: 30
   # Pinned by digest (the development stack's pin).
   image: nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a

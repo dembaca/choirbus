@@ -939,14 +939,16 @@ that (`nats.clusterPreview: true`).
 Three nodes protect what is stored, not what is sent while a new leader is elected: a post sent in those seconds can be lost without an error (the sender's echo check reports it for a post to the home; direct messages, reactions and an answer from the console or the bridge are not confirmed until ADR-046 is built).
 
 **What the chart needs** ([the chart's README](../deploy/helm/README.md#more-than-one-nats-node-preview-1253)):
-`nats.replicas: 3` (or 5), a Secret `nats.cluster.tls.secretName` with `ca.crt`, `tls.crt` and
+**Kubernetes 1.34 or newer** (the render stops on an older one, the text names `--kube-version` for `helm template`:
+the cluster starts its pods in parallel, and before 1.34 a rolling update then does not wait `minReadySeconds`
+between nodes, so a stream can lose its majority), `nats.replicas: 3` (or 5), a Secret `nats.cluster.tls.secretName` with `ca.crt`, `tls.crt` and
 `tls.key` for the routes (mutual TLS: one certificate from a CA of the cluster's own, SANs
 `*.<release>-nats-headless` and `*.<release>-nats-headless.<namespace>.svc`, usages `serverAuth` and
 `clientAuth`), `nats.clusterPreview: true` and `nats.cluster.backupDone: true` (each answers only to the
 value `true`). The chart sets `CB_AUTH_JS_REPLICAS` on the login service from `nats.replicas`. The chart also
 refuses to change an existing release's NATS StatefulSet between one node and more (either way: a single
 server refuses streams with three copies, so three back to one is as broken as one to three), where Helm
-can ask the cluster (`lookup`; it also refuses a cluster where a StatefulSet scaled to 0 has no cluster claim label, or where an old single node's claim of the release's name is still there); under `helm template` and in GitOps tools that render without the
+can ask the cluster (`lookup`; a StatefulSet scaled to 0 counts as what its claim template's label says it was: a cluster at 0 is not started as one node, a single node at 0 not as a cluster; and where there is no StatefulSet an old claim of the release's name decides, a single node's for a cluster and a cluster's for one node); under `helm template` and in GitOps tools that render without the
 cluster it asks nothing and refuses nothing, so the rule below is yours to keep.
 
 **The one way: into a new release, the old one untouched.** A cluster does not adopt a single node's
@@ -973,13 +975,26 @@ the server's greeting and the connection times out.
    names, which its services dial), and **another host name for its console** (`console.ingress.host`, or
    `console.route.hostnames`) until the switch. Scale its bridge to 0 as well
    (`kubectl scale deployment/<new>-bridge --replicas=0`): two bridges post everything twice. Wait
-   until the three NATS pods are ready.
-2. **Stop the agents, then stop the old release's writers:**
+   until the three NATS pods are ready. The new release's values answer the chart's guards with
+   `nats.cluster.backupDone: true`, which here says exactly this: the release is **new** (a new name, new
+   volumes), and the old release's streams are backed up (step 4) and will be restored into it (step 6).
+   Never set it for a release that runs on a volume of its own already.
+2. **Stop the agents, then stop the old release's writers, and end their connections:**
    `kubectl scale deployment/<old>-auth deployment/<old>-bridge --replicas=0`, **before** the backup.
+   Scaling to 0 does not end a connection that is open: the login service answers only at connect, an
+   agent's login lasts 15 minutes and a person's until its expiry, and an agent that has not stopped keeps
+   writing to the old `BUS` after the backup. So **end the connections and check:** restart the old NATS
+   pod (`kubectl rollout restart statefulset/<old>-nats`, wait until it is ready), and check that no client
+   is left: `nats server report connections` shows none (it needs a user of the system account, which the
+   chart's configuration has none for), or on the pod
+   `kubectl exec <old>-nats-0 -c nats -- wget -qO- 'http://127.0.0.1:8222/connz?limit=1'` shows
+   `"num_connections": 0` (the monitoring page, on loopback; present unless `nats.probes.readiness.tcp`
+   is set without the exporter). The agents reconnect only when the login service is up again, and it is
+   not: it stays at 0 until the switch.
    A post made after the backup is lost in the new release, and the bridge's bucket `KV_BUS_BRIDGE` is
    saved after `BUS`: a bridge that runs meanwhile writes into it what `BUS` no longer has. **Do not
    `helm upgrade` the old release** until the move is done (it sets the replicas of its login service
-   and bridge again); if you must, scale them to 0 again at once.
+   and bridge again); if you must, scale them to 0 again at once and end the connections again.
 3. **A temporary backup user** on the **old** release. The chart renders the NATS configuration from a
    fixed file with three users that skip the login service (`auth_users`) and has no value for more, so
    edit the release's ConfigMap `<release>-nats` (`kubectl edit configmap <old>-nats`) in two places.
@@ -1006,10 +1021,14 @@ the server's greeting and the connection times out.
    its login service and bridge again: scale them to 0 once more, step 2): the user may snapshot every
    stream.
 4. **Back up** the twelve streams: `BUS`, `PRESENCE`, `STATS`, `GOALS`, `ASKCARDS`, `TRUST`, `KEYS`,
-   `PROMPTS` and the buckets' `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN`, `KV_BUS_DIRECTORY`,
+   `PROMPTS` (a memory stream: its snapshot needs **nats-server 2.15 or newer** on the old release's NATS and a
+   natscli of that generation, which the stream snapshot of the CLI and of the library use; the older
+   releases refuse a memory stream's snapshot) and the buckets' `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN`, `KV_BUS_DIRECTORY`,
    `KV_BUS_NOTICES`, each with `nats stream backup <stream> <dir>/<stream>` as the backup user
    (`--nkey <seed file>`, `--tlsfirst`, from a pod in the old release's namespace that reaches NATS
-   under a name its certificate carries). The command loads the stream first (`STREAM.INFO`), which the
+   under a name its certificate carries; with `networkPolicy.nats.from` set narrower than anywhere the pod needs
+   the label `app.kubernetes.io/instance: <old release name>` (the policy always lets the release's own pods
+   in, and nobody else outside `from`), or its connection is dropped and the command times out). The command loads the stream first (`STREAM.INFO`), which the
    backup user's rights include; a refused request is not an error message but a timeout. Keep the
    archive of the volume (*Back up and restore*) as well. Measured: a backup and restore of the four
    buckets keeps configuration, messages, revisions, history and `deny_delete`; only `num_replicas` differs.
@@ -1044,12 +1063,18 @@ the server's greeting and the connection times out.
    **The way back is the old release,** and it needs two things in this order: scale the **new** release's
    login service and bridge to 0 (`kubectl scale deployment/<new>-auth deployment/<new>-bridge --replicas=0`;
    two bridges post everything twice, and an agent that logs in to the new service lands on the new
-   cluster), then scale the old ones up again and move the host name back. What was posted in the new
+   cluster), **end the connections to the new cluster** the way step 2 does for the old (restart its NATS pods,
+   `kubectl rollout restart statefulset/<new>-nats`, and check `nats server report connections` or `/connz` on
+   each pod shows no client left: an agent that is still connected there keeps writing to the new release
+   after you moved the host name back, and reconnects only when a login service is up), then scale the old
+   ones up again and move the host name back. What was posted in the new
    release meanwhile stays there.
 
 **Rolling updates.** The readiness probe is green when a node's JetStream runs, not when it has caught up,
 so the next node could restart too early and a stream lose its majority. The chart sets
-`minReadySeconds` (`nats.cluster.minReadySeconds`, 30 by default) on the StatefulSet. That does **not**
+`minReadySeconds` (`nats.cluster.minReadySeconds`, 30 by default) on the StatefulSet; this holds in a rolling
+update only on **Kubernetes 1.34 or newer** (the chart starts a cluster's pods in parallel, and up to 1.33 that
+takes `minReadySeconds` out of the rolling update, so the render stops there). That does **not**
 cover a node that needs longer than that to catch up: before each update, and while it rolls, check
 `nats server report jetstream` (or `/healthz` on each node) shows every node current.
 

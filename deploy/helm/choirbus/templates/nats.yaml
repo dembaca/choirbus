@@ -45,7 +45,7 @@
 {{- fail "nats.cluster.tls.secretName: more than one NATS node needs mutual TLS on the routes: an existing Secret with ca.crt, tls.crt and tls.key (SANs *.<name>-headless; client and server usage)" -}}
 {{- end -}}
 {{- if ne (toString (default dict $n.cluster).backupDone) "true" -}}
-{{- fail "nats.cluster.backupDone: back up and restore the streams first (operator guide, \"Scale NATS from one node to three\"): a three-node cluster does not adopt a single node's data; set nats.cluster.backupDone: true when done" -}}
+{{- fail "nats.cluster.backupDone: this release must be new (another name, new volumes) and the old release's streams backed up and restored into it (operator guide, \"Scale NATS from one node to three\"): a three-node cluster does not adopt a single node's data; set nats.cluster.backupDone: true for that new release" -}}
 {{- end -}}
 {{- end -}}
 {{- $exporter := "" -}}
