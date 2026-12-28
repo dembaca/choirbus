@@ -1,6 +1,6 @@
 """Faults, injected where they can be injected honestly.
 
-A real Mattermost cannot be made to duplicate or reorder a frame on demand, so
+A real server cannot be made to duplicate or reorder a frame on demand, so
 those faults sit in a WebSocket proxy the client talks to instead of the
 server. The frames stay the server's own bytes: the proxy forwards what it
 received and only decides whether, when and how often the client sees them.
@@ -32,14 +32,9 @@ in-process. A network cut is the proxy's `cut`, because what a peer must see is
 an aborted transport, and `blackhole`/`cut`/`halfopen` need nothing from the OS.
 
 There are two proxies. `FrameProxy` speaks WebSocket only: it stands in front of
-a WebSocket endpoint. `GatewayProxy` speaks the bus's whole base URL — HTTP
-passed through unchanged, only `/api/v4/websocket` faulted — because the bus
-derives REST and WebSocket from one URL (`client.ws_url_from_http`) and cannot
-be pointed at a WebSocket-only proxy. Both share one implementation of the
-faults (`FaultRelay`), so a frame is treated the same however it got here
-(review point 2). A third, `ByteProxy`, relays a plain TCP stream (the NATS
-transport): NATS has no frames to count, so its faults are windows in time with
-the same meanings (`BYTE_KINDS`).
+a WebSocket endpoint and applies the frame faults (`FaultRelay`). `ByteProxy`
+relays a plain TCP stream (the NATS transport): NATS has no frames to count, so
+its faults are windows in time with the same meanings (`BYTE_KINDS`).
 """
 
 from __future__ import annotations
@@ -49,11 +44,6 @@ import contextlib
 import json
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
-from urllib.parse import urlsplit, urlunsplit
-
-import httpx
-
-from .gateway import Gateway, WsConn
 
 KINDS = ("drop", "duplicate", "reorder", "stall", "blackhole", "halfopen", "cut")
 
@@ -62,16 +52,6 @@ KINDS = ("drop", "duplicate", "reorder", "stall", "blackhole", "halfopen", "cut"
 Frame = Any
 Send = Callable[[Frame], Awaitable[None]]
 Abort = Callable[[], None]
-
-# Headers a proxy does not forward (RFC 7230 §6.1): they describe one hop.
-_HOP_BY_HOP = frozenset(("connection", "keep-alive", "proxy-authenticate",
-                         "proxy-authorization", "te", "trailers",
-                         "transfer-encoding", "upgrade"))
-
-# How long the proxy waits for the upstream's close handshake. A `halfopen`
-# line has stopped reading, so that handshake never completes; the wait must be
-# bounded or every frozen run would hang for the library's default 10 s.
-CLOSE_SEC = 2.0
 
 
 def _posted(frame: Frame) -> bool:
@@ -276,16 +256,6 @@ def _abort_of(target: Any) -> Abort:
     return transport.abort if transport is not None else (lambda: None)
 
 
-def _ws_url(http_url: str) -> str:
-    """The WebSocket URL a base URL implies, as `client.ws_url_from_http` does."""
-    parsed = urlsplit(http_url.strip().rstrip("/"))
-    scheme = "wss" if parsed.scheme == "https" else "ws"
-    path = (parsed.path or "").rstrip("/")
-    if not path.endswith("/api/v4"):
-        path += "/api/v4"
-    return urlunsplit((scheme, parsed.netloc, path + "/websocket", "", ""))
-
-
 class FrameProxy:
     """A WebSocket proxy in front of a WebSocket server, for frame faults.
 
@@ -426,163 +396,6 @@ def _freeze(*targets: Any) -> Abort:
             if transport is not None and not transport.is_closing():
                 transport.pause_reading()
     return freeze
-
-
-class GatewayProxy:
-    """The bus's base URL in front of Mattermost: HTTP through, WebSocket faulted.
-
-    The client is pointed at the proxy's `url`, so REST and WebSocket both go
-    through one port, exactly as they go to one Mattermost. Every HTTP request
-    is forwarded unchanged; only the upgrade is proxied frame by frame, with the
-    same `FaultRelay` as `FrameProxy`.
-    """
-
-    def __init__(self, upstream: str, fault: ProxyFault | None = None) -> None:
-        self.upstream = upstream.rstrip("/")
-        self.ws_upstream = _ws_url(upstream)
-        self.fault = fault
-        self.relay = FaultRelay(fault)
-        self.url = ""
-        self._gateway: Gateway | None = None
-        self._client: httpx.AsyncClient | None = None
-
-    @property
-    def received(self) -> int:
-        return self.relay.received
-
-    @property
-    def forwarded(self) -> int:
-        return self.relay.forwarded
-
-    @property
-    def altered(self) -> int:
-        return self.relay.altered
-
-    @property
-    def posted_seen(self) -> int:
-        return self.relay.posted_seen
-
-    @property
-    def posted_forwarded(self) -> int:
-        return self.relay.posted_forwarded
-
-    @property
-    def posted_altered(self) -> int:
-        return self.relay.posted_altered
-
-    async def __aenter__(self) -> GatewayProxy:
-        # `trust_env=False` (follow-up review point 4): both ends are loopback,
-        # and a machine with `HTTP_PROXY` set would otherwise send the run's own
-        # traffic to that proxy — refused, or worse, answered by something other
-        # than the stub the run is measuring. `urllib`'s bypass list does not
-        # cover 127.0.0.1 by default, so nothing else here turns it off.
-        self._client = httpx.AsyncClient(timeout=10.0, trust_env=False)
-        self._gateway = Gateway(self._on_http, self._on_ws)
-        await self._gateway.start()
-        self.url = self._gateway.url
-        return self
-
-    async def __aexit__(self, *_exc: Any) -> None:
-        if self._gateway is not None:
-            await self._gateway.stop()
-        if self._client is not None:
-            await self._client.aclose()
-
-    async def _on_http(self, method: str, target: str, headers: dict[str, str],
-                       body: bytes) -> tuple[int, dict[str, str], bytes]:
-        """Forward one request unchanged; the client's own pipeline decides
-        how the answer is read, so status, headers and body come back as sent.
-
-        `httpx` decodes a compressed upstream body while reading it, so
-        `content-encoding` is dropped with `content-length`: the bytes handed
-        on are already decoded, and saying otherwise would make the caller
-        decode twice."""
-        client = self._client
-        if client is None:
-            raise RuntimeError("GatewayProxy is not entered")
-        forwarded = {name: value for name, value in headers.items()
-                     if name.lower() not in _HOP_BY_HOP and name.lower() not in
-                     ("host", "content-length")}
-        try:
-            response = await client.request(method, self.upstream + target,
-                                            headers=forwarded, content=body)
-        except httpx.HTTPError as exc:
-            # An upstream that cannot be reached is an answer too (review point
-            # at proxy.py:419): closing without one left the caller with a bare
-            # read error, which reads like a bug in the client rather than the
-            # upstream being gone.
-            return 502, {"content-type": "text/plain"}, (
-                f"the proxy could not reach the backend: {type(exc).__name__}: {exc}\n"
-            ).encode()
-        out = {name: value for name, value in response.headers.items()
-               if name.lower() not in _HOP_BY_HOP and name.lower() not in
-               ("content-length", "content-encoding")}
-        return response.status_code, out, response.content
-
-    async def _on_ws(self, conn: WsConn, _headers: dict[str, str]) -> None:
-        """One upgraded connection: the same relay and close handling as
-        `FrameProxy._handle`, with the raw gateway connection downstream."""
-        from websockets.asyncio.client import connect
-
-        state = ConnState()
-        close_code: int | None = None
-        close_reason = ""
-        try:
-            # `close_timeout` bounded: a `halfopen` upstream has stopped reading,
-            # so its close handshake never completes (CLOSE_SEC). `proxy=None`
-            # as in `FrameProxy._handle` (follow-up review point 4).
-            async with connect(self.ws_upstream, close_timeout=CLOSE_SEC,
-                               proxy=None) as upstream:
-                tasks = {asyncio.create_task(self._client_to_upstream(conn, upstream)),
-                         asyncio.create_task(self._upstream_to_client(upstream, conn, state))}
-                await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                for task in tasks:
-                    if not task.done():
-                        task.cancel()
-                await asyncio.gather(*tasks, return_exceptions=True)
-                for task in tasks:
-                    if task.cancelled() or task.exception() is None:
-                        continue
-                    exc = task.exception()
-                    rcvd = getattr(exc, "rcvd", None)
-                    if rcvd is not None and getattr(rcvd, "code", None) is not None:
-                        close_code, close_reason = rcvd.code, rcvd.reason or ""
-                        continue
-                    raise exc  # type: ignore[misc]
-                if close_code is None:
-                    close_code = upstream.close_code
-                    close_reason = upstream.close_reason or ""
-        except Exception as exc:  # noqa: BLE001 — a cut ends the connection; that is the fault
-            from websockets.exceptions import ConnectionClosed
-
-            if not isinstance(exc, (ConnectionClosed, ConnectionResetError, OSError)):
-                raise
-        finally:
-            state.cancel()
-            if close_code is not None:
-                await conn.close(close_code, close_reason)
-            else:
-                # The upstream died without a close frame: abort, as FrameProxy
-                # does, so a killed server is not read as a clean goodbye.
-                conn.transport.abort()
-
-    async def _client_to_upstream(self, conn: WsConn, upstream: Any) -> None:
-        async for frame in conn:
-            await upstream.send(frame)
-
-    async def _upstream_to_client(self, upstream: Any, conn: WsConn, state: ConnState) -> None:
-        async def send(frame: Frame) -> None:
-            if isinstance(frame, bytes):
-                await conn.send_frame(0x2, frame)
-            else:
-                await conn.send_text(frame)
-
-        async for frame in upstream:
-            self.relay.received += 1
-            await self.relay.deliver(frame, state, send=send,
-                                      abort=_abort_of(conn),
-                                      freeze=_freeze(conn, upstream))
-        await self.relay.flush(state, send=send)
 
 
 # --- a byte proxy, for a transport with no frames (NATS) ---------------------------

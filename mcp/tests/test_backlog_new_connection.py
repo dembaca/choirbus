@@ -194,7 +194,7 @@ def test_a_reply_from_before_the_loss_goes_on_as_read_back(bus: Bus) -> None:
 
 # --- a real nats-server ------------------------------------------------------------------------------
 
-PAUSE = 2.0  # the stand-in's: the login service's is 10 s
+PAUSE = 2.0  # the stand-in's: the login service's is 15 s for the people's
 
 
 def _paused(off: Off, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811

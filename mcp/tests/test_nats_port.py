@@ -66,6 +66,7 @@ class FakeNats:
     def __init__(self, port: NatsPort, name: str = ME, echo: bool = True) -> None:
         self.port, self.name, self.echo = port, name, echo
         self.connected = True
+        self.people_overdue = False
         self.sent: list[tuple[Any, ...]] = []
         self.seq = 100
         self.release = "v0.131.0 plugin"  # the version every agent without a card of its own states
@@ -114,6 +115,12 @@ class FakeNats:
         self.persons: dict[str, tuple[str, str]] = {}  # account -> (anchor, name) of a fresh record
         self.cards: dict[str, natsbus.PresenceCard] = {}
         self.goals: dict[str, dict[str, Any]] = {}
+
+    def people_wait(self, bounded: bool) -> bool:
+        return False
+
+    async def people_known(self) -> bool:
+        return True  # RT-6.42 step 9a: nothing to wait for
 
     def synced_for(self) -> float | None:
         return 3600.0 if self.synced else None  # long past the grace a sender wait holds (#1420)

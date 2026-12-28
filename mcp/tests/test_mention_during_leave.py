@@ -32,7 +32,7 @@ from typing import Any
 import pytest
 from fakes import WORK
 from test_nats_port import ALICE, ME
-from test_natsbus import _unit_bus
+from test_natsbus import _unit_bus, attested
 from test_person_mention_while_off import (
     MM,
     MY_BOT,
@@ -111,7 +111,7 @@ async def join(monkeypatch: pytest.MonkeyPatch, p: Proc, history: Threads) -> Pr
         bus._on_person = port._on_person  # type: ignore[method-assign]
         bus.on_people_off = port._on_people_off
         bus.on_answer = port._on_console_answer
-        bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+        attested(bus)
         bus._presence_read = True
         now = time.time()
         b.next_cuts(now)

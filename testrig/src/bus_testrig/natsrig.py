@@ -14,8 +14,6 @@ RT-6.36). What stands in for what:
   made by an admin user (`Admin`), as `consumers/manager.go` makes them.
 * **The login** is `natsserver.FakeLogin`, installed by the shim the sessions
   run (`python -m bus_testrig.natsserver`).
-* **Mattermost** is still the stub: a NATS home's session uses Mattermost for
-  its bot, roster and status (the half that is not the home's traffic).
 * **The bridge** only with the roster from NATS (plan B piece 2, `CB_PLANB_TEST=2`):
   the admin writes what the bridge writes for the roster (`Admin.play_bridge`), its
   signal with the bot prefix, a bot record per agent and the owner's account record,
@@ -64,8 +62,10 @@ from .bus import MCP, REPO, BusProcess, McpError, _arrivals, _open_inbox
 from .proxy import BYTE_KINDS, NATS_FAULTS, ByteProxy, ReconcileFailure
 from .runner import Run
 
-#: The home every session of a run shares: the stub's only channel.
+#: The home every session of a run shares.
 HOME = "agents"
+#: the home's channel id, as the channel record names it (26 characters, Mattermost's form)
+CHANNEL = "c" * 26
 OWNER = "testrig"
 ADMIN = "admin"
 START_SEC = 45.0
@@ -89,7 +89,7 @@ NOBODY = "agent-" + "q" * 25
 #: 180 s after its write (natsbus.BOT_RECORD_MAX_SEC), an account record 900 s
 BRIDGE_REFRESH_SEC = 60.0
 #: how often the stand-in login service writes the channel records and attestations again
-#: for `coord-run --no-bot` (no plan B record since 0.123.0, #1023: nobody reads one)
+#: (no plan B record since 0.123.0, #1023: nobody reads one)
 PLANB_REFRESH_SEC = 600.0
 #: with the roster on, the sends after a fault's window and its recovery: where a roster
 #: check meets the session just back (#252)
@@ -198,13 +198,11 @@ _ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
 
 @dataclass(frozen=True)
 class Identity:
-    """One agent of a run: its Mattermost bot (token, user id, username, for the stub)
-    and its NATS key and name."""
+    """One agent of a run: its NATS key and name, and the Mattermost-style user id the
+    bridge's bot record names (`Admin.play_bridge`)."""
 
     label: str
-    token: str
     uid: str
-    username: str
     seed: str = field(repr=False)
     public_key: str = ""
     name: str = ""
@@ -219,8 +217,7 @@ def identity(label: str, owner: str = OWNER) -> Identity:
     seed = nkeys.encode_seed(os.urandom(32), nkeys.PREFIX_BYTE_USER).decode()
     public = bytes(nkeys.from_seed(seed.encode()).public_key).decode()
     uid = "".join(secrets.choice(_ID_ALPHABET) for _ in range(26))
-    return Identity(label=label, token=f"testrig-{label}-{uid[:6]}", uid=uid,
-                    username=f"agent-{label}", seed=seed, public_key=public,
+    return Identity(label=label, uid=uid, seed=seed, public_key=public,
                     name=agent_name(owner, public), owner=owner)
 
 
@@ -257,11 +254,10 @@ async def get_me_named(proc_: BusProcess, timeout: float = START_SEC) -> Any:
         await asyncio.sleep(0.5)
 
 
-def nats_session(base_url: str, who: Identity, nats_url: str, *, state_dir: str | None = None,
-                 extra: dict[str, str] | None = None, bot: bool = True) -> BusProcess:
-    """A BusProcess that runs the shim for `who`, a session whose home is over NATS; with
-    `bot=False` it has no Mattermost token (and no registrar): a session without a bot."""
-    return BusProcess(base_url, token=who.token if bot else "", module="bus_testrig.natsserver",
+def nats_session(who: Identity, nats_url: str, *, state_dir: str | None = None,
+                 extra: dict[str, str] | None = None) -> BusProcess:
+    """A BusProcess that runs the shim for `who`, a session whose home is over NATS."""
+    return BusProcess(module="bus_testrig.natsserver",
                       extra_env=session_env(who, nats_url, extra), state_dir=state_dir)
 
 
@@ -554,7 +550,7 @@ class Admin:
     async def play_bridge(self, agents: list[Identity], home: str = HOME) -> None:
         """What the bridge writes for the roster from NATS (plan B piece 2, RT-6.44 steps 2
         and 3), until cancelled: its signal for `home` with the bot prefix, a bot record per
-        agent (`<prefix><NATS name>`, the agent's stub bot, owned by a stand-in account) and,
+        agent (`<prefix><NATS name>`, a stand-in bot, owned by a stand-in account) and,
         as the login service does since 0.118.0, the owner's anchor record (`presence.anchor.*`),
         so that the roster shows `agent-<name>`. Written again every
         BRIDGE_REFRESH_SEC; a write that fails under a fault is the next one's to make."""
@@ -576,8 +572,8 @@ class Admin:
             await asyncio.sleep(BRIDGE_REFRESH_SEC)
 
     async def play_planb(self, agents: list[Identity], home: str = HOME) -> None:
-        """What the login service writes for a fully switched home (`coord-run --no-bot`, plan B
-        piece 14, RT-6.18 step 13), until cancelled: each agent's channel record naming the stub's channel id
+        """What the login service writes for a fully switched home (plan B piece 14,
+        RT-6.18 step 13), until cancelled: each agent's channel record naming `CHANNEL`
         (piece 1, RT-6.39 step 6) and its attestation (the owner, trusted as the login service
         resolves it, callout/attest.go; RT-6.41: with piece 4 on, a claimant without one does
         not stand, and every session would see only itself), so that `nobot.decide` reads no reason and a session without
@@ -591,8 +587,6 @@ class Admin:
 
     async def write_planb(self, agents: list[Identity], home: str = HOME) -> None:
         """One write of `play_planb`'s records, flushed (the streams send no ack, `no_ack`)."""
-        from .stub import CHANNEL
-
         now = int(time.time())
         records = [(f"presence.directory.{a.name}.v1",
                      {"v": 1, "agent": a.name, "channels": {home: CHANNEL}, "iat": 1,
@@ -722,8 +716,6 @@ async def nats_bus_run(count: int = 10, fault: str | None = None, *, fault_sec: 
     """
     if fault is not None and fault not in NATS_FAULTS:
         raise ValueError(f"unknown NATS fault {fault!r}; one of {NATS_FAULTS}")
-    from .stub import MattermostStub
-
     settle = settle_sec if settle_sec is not None else (fault_sec + 10.0 if fault else 1.0)
     run = Run(name="bus-run", count=count, target="bus-nats", fault=fault or "none",
               fault_params=({"window_sec": fault_sec, "at_send": count // 2}
@@ -767,16 +759,13 @@ async def nats_bus_run(count: int = 10, fault: str | None = None, *, fault_sec: 
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await bridge
             stack.push_async_callback(stop_bridge)
-        stub = await stack.enter_async_context(MattermostStub())
-        for who in (sender_id, receiver_id):
-            stub.identify(who.token, who.uid, who.username)
         relay = await stack.enter_async_context(
             ByteProxy("127.0.0.1", server.port, stall_sec=stall_sec, on_connect=admin.on_connect))
         receiver_state = tempfile.mkdtemp(prefix="bus-testrig-resume-")
         stack.callback(shutil.rmtree, receiver_state, True)
-        sender = nats_session(stub.url, sender_id, relay.url, extra=extra)
+        sender = nats_session(sender_id, relay.url, extra=extra)
         await stack.enter_async_context(sender)
-        rx = _Receiver(nats_session(stub.url, receiver_id, relay.url, state_dir=receiver_state,
+        rx = _Receiver(nats_session(receiver_id, relay.url, state_dir=receiver_state,
                                     extra=extra))
         await rx.proc.start()
         # The receiver's BUS consumer: its delivered position and pending count
@@ -864,7 +853,7 @@ async def nats_bus_run(count: int = 10, fault: str | None = None, *, fault_sec: 
                     await rx.proc.hard_stop()
                     run.consumer_at_kill = await admin.consumer_info(consumer)
                     await asyncio.sleep(fault_sec)
-                    rx.proc = nats_session(stub.url, receiver_id, relay.url, state_dir=receiver_state,
+                    rx.proc = nats_session(receiver_id, relay.url, state_dir=receiver_state,
                                            extra=extra)
                     await rx.proc.start()
                     # Its first CONNECT reconciles the consumer: poll until the
@@ -982,15 +971,6 @@ async def nats_bus_run(count: int = 10, fault: str | None = None, *, fault_sec: 
             if failed_sends:
                 run.notes.append(f"{failed_sends} post_message call(s) failed under the fault "
                                  "and are not counted as sent")
-            if stub.posts:
-                # The home's traffic belongs on NATS: a post in the stub went over
-                # Mattermost, so this run did not measure the transport it names.
-                run.notes.append(f"the Mattermost stub holds {len(stub.posts)} post(s): the home's "
-                                 "traffic did not stay on NATS")
-            if stub.unknown:
-                run.unknown = list(stub.unknown)
-                run.notes.append(f"the stub did not know {len(stub.unknown)} call(s): "
-                                 f"{stub.unknown[:5]}")
             run.tail = _nats_tail(rx.proc.errors or sender.errors)
         return run
 

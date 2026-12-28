@@ -62,6 +62,12 @@ def author_class(post: Post, trusted: Mapping[str, str], agents: set[str],
     return FOREIGN if uid in foreign else AGENT
 
 
+def refuser(client: ChatPort, event: Any) -> str:
+    """RT-6.42 step 9b: the name of the owner whose reaction only refuses while their keys are not read, "" else."""
+    said = getattr(client, "refuser", None)
+    return said(event.post.user_id, event.raw or {}) if said is not None and event.kind == "reaction" else ""
+
+
 TRUSTED_VARS = owners.TRUSTED_VARS
 
 
