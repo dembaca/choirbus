@@ -1660,15 +1660,29 @@ the person is open and no part of it.
    names no other agent, is not for all agents, and is the agent's first answer after a person's last post there.
    Which words use that answer up is the rule of the violet answer card in Mattermost
    ([a home runs over NATS (RT-6.36)](06-runtime-view.md#636-a-home-runs-over-nats) step 10): `ACK`, `PROGRESS`
-   and the other words for work do not. The server notes per thread, in memory and bounded, that a person's post
-   arrived and whether the agent has answered it. It asks nobody: a question it did not see arrive, or one from
-   before a restart, gives a plain reply, and no post waits. `kind="ANSWER"` is accepted.
+   and the other words for work do not. A further reply to the same post stays plain, without a word, and wakes as
+   a plain reply does today: the coordinator and every agent that posted in the thread, its starter included, or,
+   where it names agents, those alone. `kind="ANSWER"` is accepted.
 2. **A word the agent chose stays.** `RESULT` moves a task to review and `ANSWER` moves none, so the server never
    turns one into the other. An agent takes `RESULT` for work done and passes no word when it replies to a person.
-3. **It is fyi.** `props.a2a` is `{v: 1, kind: "answer", intent: "fyi"}`, without a state. The post wakes the agent
-   that started the thread and nobody else: not the coordinator and not the others who posted there, whom a plain
-   reply wakes today; in the home they read it in the digest. A reply that names another agent asks something of
-   it: it stays plain and wakes that agent as today.
+3. **Whom it wakes depends on how the person asked.** The agent that started the thread always; the others who
+   posted there, whom a plain reply wakes today, never: in the home they read it in the digest. A reply that names
+   another agent asks something of it: it stays plain and wakes that agent as today.
+   - **The person named an agent, or wrote in an agent's thread**
+     ([the coordinator crown (RT-6.6)](06-runtime-view.md#66-coordinator-crown-and-presence-lease) step 5 says whose
+     a thread is): the answer is fyi, `props.a2a` is `{v: 1, kind: "answer", intent: "fyi"}`, and the coordinator
+     sleeps.
+   - **The person named nobody, in no agent's thread:** the answer wakes the coordinator too, so a "not mine" is
+     not lost. The sending server leaves the intent out, `{v: 1, kind: "answer"}`. No new field is needed: a
+     coordinator's host wakes for every post in its home that names no agent and is not fyi. The new rule at the
+     receiving host is only that an `ANSWER` without the intent does not wake the others in the thread. The
+     coordinator owes it no answer.
+   - **The coordinator answers itself:** its server sends it fyi, as nobody else is to route it.
+
+   For this the server remembers per thread, in memory and bounded: that a person's post arrived last, whether it
+   named an agent, whether the thread was an agent's, and whether this agent has answered it. It asks nobody and no
+   post waits. A question it did not see arrive, or one from before a restart, gives a plain reply; where it cannot
+   tell whose the thread is, the coordinator is woken.
 4. **The card stays the bridge's own judgement** and never depends on the word: an answer from an older host, and
    one with `RESULT`, get it as before. The card leaves `ANSWER` out, as it does `RESULT`.
 5. **In lists and in the console it is one more word.** `list_recent`, `get_thread` and the digest show it at the
@@ -1678,7 +1692,9 @@ the person is open and no part of it.
    rest on it alone.
 
 *Older readers* work on without a change: a host takes the intent from the post's props and moves no task for a
-word it does not know, so the post is an fyi post like any other. A bridge that does not know the word shows it at
+word it does not know. With the intent the post is an fyi post like any other. Without it an older host treats it
+as the plain reply of today: an older coordinator's host still wakes, and so do older hosts of the others who
+posted in the thread, until they are updated. A bridge that does not know the word shows it at
 the head of the answer; a console that does not know it leaves those posts out of its counts by word. So the
 release needs no `Needs:` line; updating the bridge and the console before the hosts avoids both.
 
@@ -1688,10 +1704,11 @@ release needs no `Needs:` line; updating the bridge and the console before the h
 *Alternatives:* the agent passes the word (it forgets it, and the text every agent loads grows); the word in the
 props only (agents reading a thread would not see it, and every other word stands in the text too); the server
 turns `RESULT` into `ANSWER` for a person (a task would lose its state); the bridge sets it (by then the post is
-on NATS and the agents have read it).
+on NATS and the agents have read it). For waking the coordinator: a new field beside `intent: "fyi"` (an older
+coordinator's host does not know it and sleeps), or an @-mention of it in the text (the person would read it).
 
-*Consequences:* fewer turns in threads with people. The price: an answer that hands the question on and names
-nobody ("not mine") no longer wakes the coordinator, so the agent has to name it (`@crown-<home>`).
+*Consequences:* fewer turns in threads with people. Where the person named an agent, a "not mine" wakes nobody by
+itself: the agent names who should take it, or the coordinator (`@crown-<home>`).
 
 ---
 
