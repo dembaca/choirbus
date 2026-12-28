@@ -649,9 +649,20 @@ func samePerson(have, want nats.ConsumerConfig) bool {
 	return slices.Equal(filtersOf(have), filtersOf(want)) &&
 		have.DeliverSubject == want.DeliverSubject && have.AckPolicy == nats.AckNonePolicy &&
 		!have.FlowControl && have.Heartbeat == 0 && have.DeliverGroup == "" &&
-		have.InactiveThreshold == want.InactiveThreshold && have.DeliverPolicy == want.DeliverPolicy &&
+		have.InactiveThreshold == want.InactiveThreshold && sameReplay(have, want) &&
 		have.MemoryStorage == want.MemoryStorage &&
 		sameMeta(have.Metadata, want.Metadata, metaPersonLogin, metaChannels, metaAnchor, metaSub, metaMember)
+}
+
+// sameReplay: the existing consumer replays what is wanted, how it is wanted. The start time
+// is the login's now less the history, so a kept consumer's is earlier than the wanted one and
+// an exact match would make it anew at every login: it differs only when it starts later (it
+// would hold less history) or when only one of the two names a start.
+func sameReplay(have, want nats.ConsumerConfig) bool {
+	sameStart := have.OptStartTime == want.OptStartTime || // neither names one
+		have.OptStartTime != nil && want.OptStartTime != nil && !have.OptStartTime.After(*want.OptStartTime)
+	return sameStart && have.DeliverPolicy == want.DeliverPolicy && have.ReplayPolicy == want.ReplayPolicy &&
+		have.HeadersOnly == want.HeadersOnly && have.RateLimit == want.RateLimit
 }
 
 // capLogins refuses a new login when the person's other logins on PRESENCE
