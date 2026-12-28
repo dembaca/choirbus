@@ -1612,9 +1612,9 @@ hosts), or everything at once per tenant; rejected for a flag per channel in the
    service's backlog record and the bridge's people's events and Mattermost copies; lab Test 8 checks that what
    a person did while the session was off arrives once, marked as read back, and that no post the session had
    comes again (#1807), and fails with #1809's guard off; the copy of the session's own open ask arrives once after
-   the resume (RT-6.36 step 4), that of an ask answered before the end does not come again. Lab Test 9: a
-   person's DM while the session is ended arrives once after the resume, read back and `stale`, not trusted
-   (RT-6.67 step 10), and a DM after it as live. Lab Test 17: an agent's DM to another person's agent is judged
+   the resume (RT-6.36 step 4), and after a resume without a history read that of an ask answered before
+   the end does not come again. Lab Test 9: a person's DM while the session is ended arrives once after the
+   resume, read back and `stale`, not trusted (RT-6.67 step 10), and a DM after it as live. Lab Test 17: an agent's DM to another person's agent is judged
    by that person's unsigned setting (RT-6.64): a `foreign` request without one, `request_ok` at "Home members",
    held back with its text withheld at "Nobody" and at "People I approve", there with the server's ask to that
    person, also after the agent resumes (RT-6.63). Lab Test 14, unsigned: a person's unsigned follow of another

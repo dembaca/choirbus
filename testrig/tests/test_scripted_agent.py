@@ -11,7 +11,8 @@ posts; the third process gets the withdrawal and the post once, and nothing earl
 `test_lab8_catches_the_copies_without_the_guard` runs the first half with `watermark.first`
 disabled in the session processes and requires the copies to come: without the guard they do.
 The copy of the session's own open ask arrives once after a resume (RT-6.36 step 4, RT-6.11
-step 7); the copy of an ask answered before the end does not come again.
+step 7); after a resume that reads no history, the copy of an ask answered before the end does not
+come again.
 Lab Test 9 (`test_lab9_...`): a person's DM to the agent while it is ended (bye or SIGKILL)
 arrives once after the resume, `replayed` and `stale`, not trusted; a DM after it arrives as live.
 Lab Test 17 (`test_lab17_...`): x, P's agent and the home's crown, DMs y, Q's agent; by Q's unsigned
@@ -405,10 +406,10 @@ async def test_the_copy_of_the_own_open_ask_arrives_once_after_resume():
 
 @pytest.mark.bus
 @pytest.mark.parametrize("close", [False, True], ids=["answered", "answered-and-closed"])
-async def test_the_copy_of_an_ask_answered_before_the_end_does_not_come_again(close):
+async def test_without_a_history_read_the_copy_of_an_ask_answered_before_the_end_does_not_come_again(close):
     """An ask whose answer the session had in its first process (and, in the second row, closed
-    with resolve_ask) is no open ask the reads keep a copy of: after the resume neither its copy
-    nor the answer comes again."""
+    with resolve_ask), and a resume with nothing after the session's marks, so no history read:
+    neither the ask's copy nor the answer comes again."""
     _live()
     async with LocalLab(["a"]) as lab:
         a, bridge = lab.agent("a"), lab.bridge

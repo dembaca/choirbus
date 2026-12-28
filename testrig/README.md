@@ -347,8 +347,8 @@ the session had comes again, by NATS or as the bridge's copy (#1807); its backfi
 the home's NATS posts come again, so the copy of its own open ask arrives once. A second run with
 `watermark.first` disabled in the session processes requires those copies to come. **8b**, the
 same answers after an attestation of 20 s ran out. Two rows pin the copy of the session's own
-ask: an open ask's copy arrives once after the resume (RT-6.36 step 4), and the copy of an ask
-answered before the end (closed or not) does not come again. **9**, a person's DM to the
+ask: an open ask's copy arrives once after the resume (RT-6.36 step 4), and, after a resume that
+reads no history, the copy of an ask answered before the end (closed or not) does not come again. **9**, a person's DM to the
 session while it is ended (a clean end or a SIGKILL): after the resume it arrives once, `dm`
 with no channel, `task_only`, `replayed` and `stale`, not `from_trusted_human` (RT-6.67 step
 10); a DM after the resume arrives once, neither `stale` nor `replayed`, trusted. `LabLogin` keeps
