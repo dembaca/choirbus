@@ -1752,9 +1752,8 @@ def _anchor_of(uid: str) -> str:
 
 
 NO_BOT_ATTESTATION = "none (no fresh attestation of this session from the login service over NATS)"
-# RT-6.42 step 9a, beside either
-PEOPLE_WAIT = ("; what people post and answer waits until it, and with pinned keys the owner's key list, is there: then it "
-               "comes by itself, in order")
+# RT-6.42 step 9a
+PEOPLE_WAIT = "; what people post and answer waits until it is there: then it comes by itself, in order"
 
 
 async def _no_bot_trust(client: BusClient) -> dict[str, Any]:
@@ -5234,6 +5233,19 @@ def _foreign_marks(e: Any) -> dict[str, Any]:
     return {"held_back": True} if getattr(e, "held_back", False) else {}
 
 
+def _names_now(client: Any, e: Any, trusted: Mapping[str, str]) -> Mapping[str, str]:
+    """Who is trusted for the event `e`: also the owner whose reaction only refuses (gate.refuser, RT-6.42 step 9b)."""
+    name = gate.refuser(client, e)
+    return {**trusted, e.post.user_id: name} if name else trusted
+
+
+async def _trusted_marks(client: Any, author: str, names: Mapping[str, str], trusted: Mapping[str, str]) -> dict[str, Any]:
+    out: dict[str, Any] = {"trusted_human": names[author]}
+    if author in trusted and await client.may_approve(author) is False:
+        out["not_approver"] = True  # RT-6.42 step 9: a person over NATS without a fresh approver record
+    return out
+
+
 def _class_now(e: Any, cls: str) -> str:
     """RT-6.65 step 8 (#1645): a trusted human's post from while the session was off comes back `stale` (every
     one but a reply on an open ask) and counts as anyone's: not from_trusted_human, so it is no task, approves
@@ -5321,14 +5333,12 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         # so this, not anything a message says about itself, names a trusted
         # human or an agent. A webhook post is neither, whose account it names.
         foreign = foreign_of(e)
-        cls = _class_now(e, gate.author_class(e.post, trusted, agents, foreign))
+        names = _names_now(client, e, trusted)
+        cls = _class_now(e, gate.author_class(e.post, names, agents, foreign))
         item: dict[str, Any] = {"kind": e.kind, "from_trusted_human": cls == gate.TRUSTED,
                                 "from_agent": cls in gate.AGENTS}
         if cls == gate.TRUSTED:
-            item["trusted_human"] = trusted[author]
-            if await client.may_approve(author) is False:
-                # RT-6.42 step 9: a person over NATS without a fresh approver record.
-                item["not_approver"] = True
+            item |= await _trusted_marks(client, author, names, trusted)
         if cls == gate.FOREIGN:
             # ADR-001: another owner's agent, or one whose owner is not known now: a request,
             # never a task, unless it routes a thread one of my trusted humans started.

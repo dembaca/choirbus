@@ -3424,14 +3424,9 @@ class NatsBus:
 
     def _unjudged(self) -> bool:
         """RT-6.42 step 9a: whether nobody can be judged now: the session's own attestation, which names whom it trusts,
-        is not there, or on a host with pinned keys the owner's key list is not read. A login service that writes no
-        attestations is waited for only until the stored presences are read."""
-        from . import trust  # as in _on_trust_msg
-
-        if self.attestation_of(self.name) is not None:
-            waits = trust.load().unread
-        else:
-            waits = self._own_attested or self._records_on or (self.synced_for() or 0.0) < PEOPLE_GRACE_SEC
+        is not there. A login service that writes none is waited for only until the stored presences are read."""
+        waits = self.attestation_of(self.name) is None and (
+            self._own_attested or self._records_on or (self.synced_for() or 0.0) < PEOPLE_GRACE_SEC)
         self._unjudged_since = (self._unjudged_since or time.monotonic()) if waits else 0.0
         return waits
 
@@ -3443,24 +3438,17 @@ class NatsBus:
         """What people send waits, and has for backlog.SETTLE_SEC (bus_info, RT-6.42 step 9a)."""
         return self._own_attested and self._unjudged() and self._unjudged_long()
 
-    def _asks_nothing(self, d: _Delivery | None) -> bool:
-        """Whether `d` can be no word on an ask: with the own attestation there it does not wait for the key list."""
-        if d is None or d.answer or self.attestation_of(self.name) is None:
-            return False
-        item = _backlog_item(d)
-        return item is None or not item.target
-
     async def people_known(self, d: _Delivery | None = None, *, bounded: bool = False) -> bool:
         """RT-6.42 step 9a: people's answers wait for the session's own attestation (`_unjudged`): the event `d`, and in
         order what its consumer brings after it. Past backlog.SETTLE_SEC an earlier yes may lapse (`on_people_overdue`),
         and only a `bounded` one (a direct message) or a session that never saw an own attestation goes on without.
         False: the connection `d` came on is gone; its cursor stays before it, and the next one brings it again."""
         nc = self._nc
-        if d is not None and self._unjudged() and not self._asks_nothing(d):
+        if d is not None and self._unjudged():
             self._last_seq.setdefault(d.key, d.ack.stream_seq - 1)  # the next hello starts at it, whatever other lanes got
             if self.backlog is not None and not bounded:
                 self.backlog.begin(d.channel, d.ack.stream_seq - 1, d.at / 1000)  # and so does the next process
-        while self._unjudged() and not self._asks_nothing(d):
+        while self._unjudged():
             if self._unjudged_long():
                 if d is not None and not bounded:
                     self._overdue(d.channel, [_backlog_item(d), *self._queued_behind(d)])

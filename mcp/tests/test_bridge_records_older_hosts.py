@@ -305,9 +305,9 @@ PROVEN = {
         # the digest is drawn on the tree that merges the #1756 chain with dev f6ef5e9d7: the tags pass
         # RT-6.65 step 4: a choice also replaces an answer that only the asks file names (`Backlog.heard`,
         # `asks.heard_answer`), which this walk reaches; no reader of a bridge record changed: the tags pass again
-        # RT-6.42 step 9a: what people send waits for the session's own attestation (`NatsBus.people_known`), which this
+        # RT-6.42 steps 9a, 9b: what people send waits for the own attestation (`NatsBus.people_known`), which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
-        "651a83b730b458dc5a29bc5d449ed1b44e728143f50438a9d476da55d248b017",
+        "949602d558eba8262de946e7e712fa77131379fcdb53cb59ddf262cf3d8507c5",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

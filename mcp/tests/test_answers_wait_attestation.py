@@ -1,5 +1,5 @@
-"""RT-6.42 step 9a: people's answers wait for the session's own attestation. What a person sends while it is not there, or
-on a host with pinned keys while the owner's key list is not read, is kept, not judged, and comes in order once it is.
+"""RT-6.42 step 9a: people's answers wait for the session's own attestation. What a person sends while it is not there
+is kept, not judged, and comes in order once it is. With pinned keys whose list is not read a no counts at once (step 9b).
 
 The rule alone on a bus without a server, then a real nats-server (CB_TEST_NATS=1) with the stand-ins of
 test_leave_rejoin_live: the login and its service, the bridge.
@@ -25,12 +25,11 @@ from test_natsbus import _reply, _unit_bus, attested, until
 from test_ownerkeys import _entry, _rec, make_host
 from test_pinning import OWN
 from test_renewal_drain import _renew
-from test_signed_approval_answer import OWNER as SIGNER, SEQ, TYPED, _approval, _pin
-from test_signed_approval_answer import _world as _signed_world
+from test_signed_approval_answer import TYPED, _approval
 
 from choirbus import asks, backlog, compose, nats_port, natsbus, ownerkeys, server, stall, trust
 from choirbus.nats_port import person_id
-from choirbus.natsbus import DM_SINCE, AnswerEvent, ConsoleAnswer, NatsBus, PersonEvent
+from choirbus.natsbus import DM_SINCE, NatsBus, PersonEvent
 from choirbus.signedobj import b64u
 
 OWNER, TRUSTED, STRANGER = "alice", "dembaca", "mallory"
@@ -271,36 +270,16 @@ def _keys_ran_out(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ownerkeys, "time", ahead)
 
 
-@pytest.mark.parametrize("missing", ["attestation", "key list"])
-async def test_a_signed_no_after_a_signed_yes_comes_and_counts(pinned: Lane, monkeypatch: pytest.MonkeyPatch,
-                                                               missing: str) -> None:
-    if missing == "attestation":
-        await pinned.gone()
-    else:  # its record ran out by the host's clock, and the next login's is not here yet
-        _keys_ran_out(monkeypatch)
-    assert trust.load().unread
+async def test_a_signed_no_after_a_signed_yes_comes_and_counts(pinned: Lane) -> None:
+    await pinned.gone()
     await pinned.signs("go", 1)
     await pinned.signs("no", 2)
     await pinned.waits()
-    if missing == "attestation":
-        await pinned.back()
-    else:
-        ownerkeys.offer(_rec(_entry(OWN), anchor=OWNER, iat=int(time.time()) + 8 * 86400), OWNER, 2)
+    await pinned.back()
     got = await pinned.read(count=2)
     assert [(i["answer"], i.get("signed"), _woken(i)) for i in got] == [("yes", True, True), ("no", True, True)]
     assert pinned.counted(OWNER) == "no"
     await pinned.nothing_more()
-
-
-async def test_only_a_word_on_an_ask_waits_for_the_key_list(pinned: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
-    """With the own attestation there the owner's other posts go on (RT-6.63), what bears on an ask does not."""
-    _keys_ran_out(monkeypatch)
-    await pinned.says("mention", OWNER, "first")
-    assert ["first" in i["post"]["message"] for i in await pinned.read(count=1)] == [True]
-    await pinned.says("no", OWNER)
-    await pinned.waits()
-    ownerkeys.offer(_rec(_entry(OWN), anchor=OWNER, iat=int(time.time()) + 8 * 86400), OWNER, 2)
-    assert [i["answer"] for i in await pinned.read(count=1)] == ["no"] and pinned.counted(OWNER) == "no"
 
 
 async def test_every_check_of_a_signed_yes_holds_after_the_wait(pinned: Lane) -> None:
@@ -328,31 +307,75 @@ async def test_every_check_of_a_signed_yes_holds_after_the_wait(pinned: Lane) ->
     assert [i["answer"] for i in await pinned.read(1.5)] == ["no"] and pinned.counted(OWNER) == "no"
 
 
-async def test_a_signed_answer_is_checked_again_while_the_keys_are_not_read(
-        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """The keys go between the wait and the check: the answer is neither dropped nor handed on before they are back."""
-    w = _signed_world(monkeypatch, tmp_path)
-    card, proof = _approval(w)
-    monkeypatch.setattr(trust, "load", lambda: trust.State(True, (), problem="not read", unread=True))
-    looks: list[int] = []
-    real = w.port._verify_proof
+# --- the owner's key list is not read, the own attestation is there (step 9b) -------------------------------------------
 
-    def verify(*a: Any) -> Any:
-        looks.append(1)
-        return real(*a)
+async def _says(lane: Lane, how: str, nonce: int = 7) -> int:
+    return await (lane.signs(how.split()[1], nonce) if how.startswith("signed") else lane.says(how, OWNER))
 
-    monkeypatch.setattr(w.port, "_verify_proof", verify)
-    try:
-        await w.inbox.ensure_connected()
-        task = asyncio.create_task(w.port._console_answer(
-            AnswerEvent("home", SIGNER, 900, time.time(), ConsoleAnswer(SEQ, "go", card, proof))))
-        await until(lambda: len(looks) > 1 or task.done(), what="a second look")
-        assert not task.done()
-        _pin(monkeypatch)
-        assert await asyncio.wait_for(task, 5) == ""
-        assert [item["signed"] for _e, item in await w.items()] == [True]
-    finally:
-        await w.inbox.close()
+
+def _keys_back() -> None:
+    ownerkeys.offer(_rec(_entry(OWN), anchor=OWNER, iat=int(time.time()) + 8 * 86400), OWNER, 2)
+
+
+@pytest.mark.parametrize("before", [False, True])
+@pytest.mark.parametrize("how", ["no", "console no", "signed no"])
+async def test_a_no_never_waits_for_the_key_list(pinned: Lane, monkeypatch: pytest.MonkeyPatch, how: str, before: bool) -> None:
+    monkeypatch.setattr(backlog, "SETTLE_SEC", SOON)
+    if before:
+        await pinned.signs("go", 1)
+        assert [i["signed"] for i in await pinned.read(count=1)] == [True] and pinned.answered()
+    _keys_ran_out(monkeypatch)
+    assert trust.load().unread
+    await _says(pinned, how)
+    (got,) = await pinned.read(count=1)
+    assert got["answer"] == "no" and _woken(got) and not got.get("signed") and not got.get("not_approver")
+    assert await server._push_addressed(got) and pinned.counted(OWNER) == "no" and pinned.answered()
+    await pinned.nothing_more()
+
+
+async def test_what_else_needs_no_signature_does_not_wait_for_the_key_list(pinned: Lane,
+                                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    await pinned.says("yes", OWNER)
+    await pinned.read(count=1)
+    _keys_ran_out(monkeypatch)
+    await pinned.says("back", OWNER)
+    (got,) = await pinned.read(count=1)
+    assert got["withdrawn"] and got["withdrawn_hint"] == server.WITHDRAWN_HINT and _woken(got)
+    assert await server._push_addressed(got)
+    await pinned.says("reply", OWNER, "yes, go")
+    (got,) = await pinned.read(count=1)
+    assert got["post"]["root_id"] == pinned.pid and await server._push_addressed(got) and not got["from_trusted_human"]
+    await pinned.says("yes", OWNER)
+    await pinned.says("no", TRUSTED)
+    assert [(i["answer"], i["from_trusted_human"]) for i in await pinned.read(count=2)] == [("yes", False), ("no", False)]
+    assert not pinned.answered() and not pinned.counted(OWNER)
+
+
+async def test_only_a_plain_no_of_the_owner_counts_without_the_keys(pinned: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second of two alternatives is a choice, which is signed (RT-6.52)."""
+    def says(emoji: str, who: str = OWNER, **kw: Any) -> str:
+        return pinned.w.port.refuser(person_id(who), {"ask": pinned.pid, "emoji": emoji, **kw})
+
+    assert not says("-1")
+    _keys_ran_out(monkeypatch)
+    assert says("-1") == OWNER and says("+1", withdrawn=True) == OWNER
+    assert not says("+1") and not says("one") and not says("eyes") and not says("-1", TRUSTED)
+    monkeypatch.setattr(asks, "answers_of", lambda *_a: ["blue", "green"])
+    assert not says("-1")
+    monkeypatch.setattr(asks, "answers_of", lambda *_a: [])
+    assert says("-1") == OWNER
+    await pinned.gone()
+    assert not says("-1")
+
+
+async def test_a_signed_yes_without_the_keys_is_refused_and_holds_nothing_up(pinned: Lane,
+                                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    _keys_ran_out(monkeypatch)
+    await pinned.signs("go", 1)
+    await _says(pinned, "signed no", 2)
+    assert [i["answer"] for i in await pinned.read(count=1)] == ["no"]
+    _keys_back()
+    await pinned.nothing_more()
 
 
 # --- the connection and the process end while something waits ----------------------------------------------------------

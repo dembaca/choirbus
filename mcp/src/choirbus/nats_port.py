@@ -4832,6 +4832,23 @@ class NatsPort:
             log.info("nats: the open asks were not read (%s)", type(exc).__name__)
             return None
 
+    def refuser(self, user_id: str, raw: Mapping[str, Any]) -> str:
+        """RT-6.42 step 9b: the owner's name where the reaction `raw` can only refuse and the owner's keys are not read:
+        a plain no (RT-6.52: it needs no signature) or an answer taken back, of the owner the session's own fresh
+        attestation names. It counts then; "" for anything else, which is judged by the keys."""
+        bus, ask = self._live(), str(raw.get("ask") or "")
+        att = bus.attestation_of(bus.name) if bus is not None else None
+        if att is None or user_id != person_id(att.owner_anchor) or not trust.load().unread:
+            return ""
+        posted = asks.answers_of(identity.key_now(self), ask)
+        plain = asks.answer_of(str(raw.get("emoji") or "")) == "no" and (not posted or asks.go_no_go_of(posted))
+        return (att.owner_name or att.owner_anchor) if raw.get("withdrawn") or plain else ""
+
+    def _unread_why(self, ev: natsbus.AnswerEvent, why: str, emoji: str) -> str:
+        """RT-6.42 step 9b: `why` the proof of an answer does not hold; a plain no needs none while the keys are not read."""
+        no = self.refuser(person_id(ev.anchor), {"ask": post_id(ev.where, ev.answer.ask), "emoji": emoji})
+        return "" if no else why
+
     async def _on_console_answer(self, ev: natsbus.AnswerEvent) -> None:
         """A person's answer from the operator console (RT-6.11 step 8): the reaction a chat
         answer would be, never more (_console_answer). Anything else is dropped, logged with the
@@ -4880,9 +4897,7 @@ class NatsPort:
         bound = approvals.Binding(self.own_name(), ask.mm, ev.anchor, ev.stream_seq, int(ev.time * 1000))
         why, nonce = (await asyncio.to_thread(self._verify_proof, ask, got, ev.anchor, full, bound)
                       if got.proof else ("", None))
-        while why and trust.load().unread:  # RT-6.42 step 9a: the keys are not read now: checked once they are
-            await asyncio.sleep(natsbus.PEOPLE_POLL_SEC)
-            why, nonce = await asyncio.to_thread(self._verify_proof, ask, got, ev.anchor, full, bound)
+        why = why and self._unread_why(ev, why, emoji)
         if why == RAN_OUT:
             return self._tell_ran_out(ev, ask, emoji, cid)
         if why:
