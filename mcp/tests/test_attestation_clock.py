@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -126,6 +127,39 @@ def test_an_older_message_sets_the_clock_not_back(clock: list[float]) -> None:
     bus._see(1300.0)
     clock[0] += 5
     assert bus._passed() == 1305.0
+
+
+def _echo(bus: natsbus.NatsBus, header: dict[str, str], stamp: float) -> None:
+    """The own presence comes back, stamped by the server at `stamp`."""
+    bus._note_echo(SimpleNamespace(headers=header, subject=bus._presence_subject), SimpleNamespace(time=stamp))
+    bus._see(stamp)
+
+
+@pytest.mark.parametrize("took", [0.0, 0.2, 60.0])
+def test_the_own_echo_brings_a_clock_that_is_ahead_back(clock: list[float], took: float) -> None:
+    """The server's clock ran 1200 s ahead and was set right; the real time has caught up with the newest stamp."""
+    bus = _ends(1100.0)
+    bus._see(2200.0)
+    clock[0] += 1300
+    sent = bus._sending()
+    assert bus._passed() == 3500.0
+    clock[0] += took
+    _echo(bus, sent, 2300.0 + took / 2)  # the server's time is 2300 + took
+    for _ in range(2):
+        assert 2300.0 + took <= bus._passed() - (clock[0] - 6300.0 - took) <= 2300.0 + took * 1.5
+        clock[0] += 10
+
+
+def test_an_own_echo_never_sets_the_clock_behind_the_server(clock: list[float]) -> None:
+    """An echo stamped late, after a wait in the send buffer, and one that is delivered late."""
+    bus = _ends(1100.0)
+    late, slow = bus._sending(), bus._sending()
+    clock[0] += 100
+    assert bus.attestation_of(bus.name) is None
+    _echo(bus, late, 1100.0)  # stamped only now
+    assert bus._passed() == 1100.0
+    _echo(bus, slow, 1000.0)  # stamped at once, here only now
+    assert bus._passed() == 1100.0 and bus.attestation_of(bus.name) is None
 
 
 @pytest.mark.parametrize("by", [-86400.0, 86400.0])

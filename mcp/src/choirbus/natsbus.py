@@ -3178,8 +3178,8 @@ class NatsBus:
         self._server_now_mono = 0.0  # the monotonic clock when it was seen (for _iat)
         self._newest_stamp = (0.0, 0.0)  # RT-6.42 step 9a: the stamp that says best how late it is, and `steady()` with it
         # RT-6.13 step 7: the own presences this connection sent and whose echo is not here yet: the id in
-        # their header -> the host's monotonic and wall clock just before the sending
-        self._sendings: OrderedDict[str, tuple[float, float]] = OrderedDict()
+        # their header -> the host's monotonic, wall and steady (`steady`) clock just before the sending
+        self._sendings: OrderedDict[str, tuple[float, float, float]] = OrderedDict()
         # ... and the last echo of one: the server's stamp, those two clocks of its sending, and the wall
         # clock when it came; a stamp of 0.0: none on this connection
         self._echo = (0.0, 0.0, 0.0, 0.0)
@@ -5144,10 +5144,18 @@ class NatsBus:
         if not stamp or server_time > stamp + now - at:
             self._newest_stamp = (server_time, now)
 
+    def _not_ahead(self, server_time: float, sent: float) -> None:
+        """An own presence, sent at `sent` (`steady`) and stamped `server_time`: the server stamps after the sending, so
+        its time is at most that stamp and what has passed since the sending. `_passed` ahead of that (the server's
+        clock was set back, the host's runs faster) comes back to it, never behind the server."""
+        stamp, at = self._newest_stamp
+        if stamp + sent - at > server_time:
+            self._newest_stamp = (server_time, sent)
+
     def _passed(self) -> float:
-        """The server's time that has passed for sure, for the end of an attestation: it goes on while nothing comes
-        (an outage, the machine asleep), so none outlives its time. Never ahead of the server but by the two clocks'
-        drift since that stamp, and the host's wall clock has no part in it."""
+        """The server's time that has passed for sure, for the end of an attestation: it goes on while nothing comes,
+        in an outage and while the machine sleeps, as far as `steady` does. Ahead of the server only until the next own
+        echo (`_not_ahead`), and the host's wall clock has no part in it."""
         stamp, at = self._newest_stamp
         return max(self._server_now, stamp + steady() - at if stamp else 0.0)
 
@@ -5176,7 +5184,7 @@ class NatsBus:
         """The header for an own presence that goes out now, and the host's clocks of this moment kept
         under its id. At most SENDINGS_MAX wait for their echo."""
         sent = secrets.token_hex(8)
-        self._sendings[sent] = (time.monotonic(), time.time())
+        self._sendings[sent] = (time.monotonic(), time.time(), steady())
         while len(self._sendings) > SENDINGS_MAX:
             self._sendings.popitem(last=False)
         return {SEND_HEADER: sent}
@@ -5186,13 +5194,14 @@ class NatsBus:
         on the agent's own subject and its header names a sending that still waits. The id is used up
         then. Stored or live, it was stamped after that sending. Any other delivery (another agent's, one
         without the header, an id of an older connection or one already used) says nothing of the clock,
-        and neither does an echo that took more than ECHO_MAX_SEC."""
+        and an echo that took more than ECHO_MAX_SEC says only what `_not_ahead` takes from it."""
         sent = (getattr(msg, "headers", None) or {}).get(SEND_HEADER)
         if not isinstance(sent, str) or msg.subject != self._presence_subject:
             return
         clocks = self._sendings.pop(sent, None)
         if clocks is None:
             return
+        self._not_ahead(ack.time, clocks[2])
         came = time.time()
         # One that took long may have waited in the send buffer (a line that hung, a machine that slept) and
         # was stamped late; so may the wall clock have jumped. The time since the sending on top of that
