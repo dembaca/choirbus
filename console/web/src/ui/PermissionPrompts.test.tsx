@@ -16,6 +16,7 @@ import { PasskeyError, sign } from "../trust/passkey"
 import { loads, unb64u, type Json } from "../trust/signedobj"
 import { CALM, Drawn, pieces, RAW } from "./Drawn"
 import { allowProof, answerPrompt, CHANGED, offerOf, openPrompts, PermissionPrompts, whereOf } from "./PermissionPrompts"
+import { DOUBT } from "./PromptCard"
 import { NOTE } from "./promptDraw"
 import { changedSince, LineWatch, LOCK_MS, ordered, ShiftLock, signatureOf, type Shown } from "./promptGuards"
 import { failedOf, GONE, listIsOld, saidOf, shownSaid } from "./promptSaid"
@@ -37,7 +38,7 @@ const row = (over: Partial<PermissionPrompt> = {}): PermissionPrompt => ({
   agent: "agent1", name: "Agent One", home: "web-app", id: "abcde", text: "Bash: ls", cut: false,
   asked: NOW / 1000 - 120, state: "open", closed: 0, where: "answer in the DM or the terminal",
   tool: "Bash", allow: "signed", salt: SALT, call: '{"command":"ls"}', description: "List the files",
-  answerable: true, last: null, outcome: null, ...over })
+  answerable: true, doubt: false, last: null, outcome: null, ...over })
 
 const fakeApi = (keys = V.chains.pins.keys.map((k) => k.cred)) => {
   const sent: PromptAnswer[] = []
@@ -197,6 +198,41 @@ describe("RT-6.13 in doubt no button, only the terminal", () => {
     expect(offerOf(old)).toBeNull()
     expect(promptOf({ ...row(), answerable: "true" as unknown as boolean }).answerable).toBe(false)
     expect(promptOf({ ...row(), allow: "Signed" as "signed" }).allow).toBeNull()
+  })
+})
+
+describe("#1696 a prompt that may already be answered at the terminal", () => {
+  const cards = (html: string) => html.split('<li ').slice(1)
+
+  it("the card in doubt asks, next to one that does not; only its \"Allow\" steps back, and both buttons stay", () => {
+    const [sure, doubt] = cards(render([row(), row({ id: "abcdf", asked: NOW / 1000 - 60, doubt: true })]))
+    expect(sure).not.toContain(DOUBT)
+    expect(sure).not.toContain("prompts__allow--back")
+    const head = doubt!.slice(doubt!.indexOf("prompts__head"), doubt!.indexOf("prompts__answer"))
+    expect(head).toContain(`<span class="prompts__end"><span class="chip prompts__maybe">${DOUBT}</span><span class="prompts__age`)
+    expect(doubt!.split(DOUBT)).toHaveLength(2)   // once, in the head
+    expect(doubt).toContain('class="prompts__allow prompts__allow--back"')
+    for (const card of [sure!, doubt!]) expect([card.includes(">Allow<"), card.includes(">Deny<")]).toEqual([true, true])
+    expect(offerOf(row({ doubt: true }))).toEqual(offerOf(row()))   // what is signed is the same
+  })
+
+  it("asks on a card without buttons too, and never on one that is over", () => {
+    expect(render([row({ allow: "terminal", answerable: false, doubt: true })])).toContain(DOUBT)
+    expect(render([row({ state: "closed", outcome: "terminal", doubt: true })])).not.toContain(DOUBT)
+  })
+
+  it("locks the buttons when it appears, and is no change of the prompt", () => {
+    expect(signatureOf([row({ doubt: true })])).not.toBe(signatureOf([row()]))
+    const shown: Shown = new Map()
+    expect(changedSince(shown, row())).toBe(false)
+    expect(changedSince(shown, row({ doubt: true }))).toBe(false)
+  })
+
+  it("is off for a row of an older server and for any value but true", () => {
+    const { doubt: _doubt, ...old } = row()
+    expect(promptOf(old).doubt).toBe(false)
+    expect(promptOf({ ...row(), doubt: "true" as unknown as boolean }).doubt).toBe(false)
+    expect(promptOf(row({ doubt: true })).doubt).toBe(true)
   })
 })
 

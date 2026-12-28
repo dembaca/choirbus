@@ -2529,6 +2529,17 @@ The rule that an operator reads the guest channels of agents that trust them onl
     home, call or description than it showed first under its agent and id gets no button any more ("Changed.
     Answer at the terminal."); and a refusal that follows "sent" is shown, while without any confirmation the
     buttons come back after ten seconds.
+    **A prompt that may already be answered (#1696).** The console reads a third message on the same stream,
+    `<prompt>.<owner token>.<agent>~<request id>~doubt`: `{"v":1,"kind":"doubt","asked","iat","exp"}`, those keys
+    and no others, `exp` at most 30 minutes after `iat`; it counts as the text messages do. **The bridge does not
+    publish it yet**, so no card shows it today. A row is `doubt: true` only where the message names its agent, its
+    request id and its `asked` (Claude Code's ids recur), and neither the record nor a text message calls the prompt
+    over, in whatever order they arrived. Such an open card carries the chip "answered at the terminal?" in its head
+    beside the age, and its "Allow" loses its fill; "Allow" and "Deny" stay clickable, the buttons locking for a
+    second when the chip appears. What
+    is signed, the `prompt_ref`, the route and the host's checks are unchanged. A message outside these rules is
+    dropped and leaves record and texts standing. A console without this reading refuses the subject, logs and
+    counts it, and loses only the hint (the contract: the part `doubts` of `tests/vectors/permission-prompt.json`).
     **When the bus is not read (0.133.0, #1520).** `/v1/prompts` also says in `reads` whether this login's
     records arrive (`reading.py`), never why: `yes`, also while a renewal fails and the connection
     before it still stands; `wait` for a login or a reconnect under way; `no` once connects or renewals have

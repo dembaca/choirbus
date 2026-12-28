@@ -625,11 +625,11 @@ const mockCommandDm = (id: string, command: string, words: string): string =>
  * the passkey (the comment with characters that are not what they look like), a file write that stays at
  * the terminal, and one closed a while ago, of which only the direct message's text is left. */
 function mockPrompts(at: number): PermissionPrompt[] {
-  const base = { agent: LIVE_ASKER, name: "nats-dion-web-app-7c2d", home: "web-app", closed: 0, last: null, outcome: null,
+  const base = { agent: LIVE_ASKER, name: "nats-dion-web-app-7c2d", home: "web-app", closed: 0, last: null, outcome: null, doubt: false,
                  where: "answer in the DM or the terminal; it may already be answered there" }
   const whole = { ...base, state: "open", cut: false, allow: "signed", answerable: true } as const
   return [
-    { ...whole, id: "abcde", asked: at - 60, tool: "Bash", salt: "AAECAwQFBgcICQoLDA0ODw", text: mockCommandDm("abcde", "git push --force-with-lease origin feat/helm-chart", "Push the rebased chart branch"),
+    { ...whole, id: "abcde", doubt: true, asked: at - 60, tool: "Bash", salt: "AAECAwQFBgcICQoLDA0ODw", text: mockCommandDm("abcde", "git push --force-with-lease origin feat/helm-chart", "Push the rebased chart branch"),
       call: JSON.stringify({ command: "git push --force-with-lease origin feat/helm-chart", timeout: 120000 }),
       description: "Push the rebased chart branch" },
     { ...whole, id: "abcdf", asked: at - 4 * 60, tool: "mcp__jira__add_comment", salt: "EBESExQVFhcYGRobHB0eHw",

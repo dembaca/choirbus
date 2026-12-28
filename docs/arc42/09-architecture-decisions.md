@@ -2307,6 +2307,7 @@ Added while the contract was written, and confirmed: the row's `closed`, the `pr
 | `text`, `cut` | As today, from the record; `""` and `false` for a prompt the record does not list (it names 8, an agent may have 16 open) |
 | `state` | `open` while a text message says so, whatever the record says; `closed` once a `closed` message does; without either the record's `open`, `answered` or `expired` |
 | `asked`, `closed` | As today, from the record; for a prompt it does not list, `asked` from the text message, and once closed the time it closed. `closed` is that time as the `closed` message has it |
+| `doubt` | A boolean (added for #1696): a doubt message says this open prompt may already be answered at the terminal ([RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 15). A hint for the card; no state, no verdict, and the bridge does not publish the message yet |
 | `tool`, `allow` | From the text message; `null` without one, for a `closed` prompt and where two parts differ in it, `tool` also when the bridge left it out |
 | `salt`, `call`, `description` | Texts, unchanged, never through `prompts.visible`, when the messages are whole; else all three `null` |
 | `answerable` | `true` when the row is `open` and whole, `allow` is `signed`, the call is not `{}`, and the agent is reachable and states release 0.132.0 or later. Both buttons need it. A hint: the route checks again |

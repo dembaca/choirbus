@@ -18,6 +18,10 @@ them, and overwrites them with ``closed`` ones once the prompt is over
 (tests/vectors/permission-prompt.json). A message outside the rules counts as not there; a text is
 passed on unchanged, and only when its messages are whole. The page's answer is
 ``console_server.verdicts``; nothing here judges a signature.
+
+A third kind, ``prompt.<owner token>.<agent>~<id>~doubt`` (#1696; no bridge publishes it yet), says
+that an open prompt may already be answered at the terminal. It is matched on the agent, the id and
+``asked`` (Claude Code's ids recur), it is a hint for the card alone, and a closed prompt wins over it.
 """
 from __future__ import annotations
 
@@ -61,6 +65,10 @@ _TEXT_KEYS = frozenset({"v", "kind", "parts", "salt", "allow", "asked", "size", 
 _TEXT_MORE = frozenset({"tool", "last"})
 _CLOSED_KEYS = frozenset({"v", "kind", "closed", "iat", "exp"})
 _SAME = ("parts", "salt", "tool", "allow", "asked", "size", "call_size")   # what a prompt's parts share
+
+# --- the doubt message (#1696) ---
+_DOUBT_SUBJECT = re.compile(PROMPTS_PREFIX + r"\.([^.]+)\.([^.~]+)~([a-km-z]{5})~doubt")
+_DOUBT_KEYS = frozenset({"v", "kind", "asked", "iat", "exp"})
 
 
 def warn_prefix(environ: Mapping[str, str]) -> bool:
@@ -194,24 +202,30 @@ def _check_closed(obj: Mapping[str, Any]) -> None:
     _need(_int(obj["closed"]), "the closing time")
 
 
-def _text_key(subject: str) -> tuple[str, str, str, int]:
-    m = _TEXT_SUBJECT.fullmatch(subject)
+def _subject_match(pattern: re.Pattern[str], subject: str) -> re.Match[str]:
+    """The subject of a message about one prompt: owner token, agent, request id."""
+    m = pattern.fullmatch(subject)
     _need(m, "not a prompt message's subject")
     assert m is not None
     _need(natsbus.owner_of_token(m[1]), "the subject's owner")
     _need(natsbus.agent_ok(m[2]), "the subject's agent")
+    return m
+
+
+def _text_key(subject: str) -> tuple[str, str, str, int]:
+    m = _subject_match(_TEXT_SUBJECT, subject)
     return m[1], m[2], m[3], int(m[4])
 
 
-def _object(data: bytes) -> dict[str, Any]:
-    """The message as an object of v 1 and a known kind, read strictly."""
+def _object(data: bytes, kinds: tuple[str, ...] = ("text", "closed")) -> dict[str, Any]:
+    """The message as an object of v 1 and one of the kinds, read strictly."""
     try:
         obj = signedobj.loads(data, MESSAGE_MAX)
     except signedobj.SignedObjectError as exc:
         raise Refused(f"not strict JSON ({exc.rule})") from None
     _need(isinstance(obj, dict), "not an object")
     _need(type(obj.get("v")) is int and obj["v"] == 1, "not v 1")
-    _need(obj.get("kind") in ("text", "closed"), "the kind")
+    _need(obj.get("kind") in kinds, "the kind")
     return dict(obj)
 
 
@@ -229,6 +243,16 @@ def decode_text(subject: str, data: bytes) -> tuple[tuple[str, str, str, int], d
         _check_closed(obj)
     _check_times(obj)
     return key, obj
+
+
+def decode_doubt(subject: str, data: bytes) -> tuple[tuple[str, str, str], dict[str, Any]]:
+    """((owner token, agent, request id), the doubt message) of one delivery, or Refused."""
+    m = _subject_match(_DOUBT_SUBJECT, subject)
+    obj = _object(data, ("doubt",))
+    _need(set(obj) == _DOUBT_KEYS, "a doubt message's keys")
+    _need(_int(obj["asked"]), "the asking's time")
+    _check_times(obj)
+    return (m[1], m[2], m[3]), obj
 
 
 @dataclass(frozen=True)
@@ -296,9 +320,23 @@ def _counts(held: tuple[Stamp, dict[str, Any]], now: float) -> bool:
     return held[1]["exp"] > now and now - held[0][0] <= LIFE_SEC
 
 
+def _keep(held: dict[Any, tuple[Stamp, dict[str, Any]]], key: Any, obj: dict[str, Any],
+          stamp: Stamp) -> bool:
+    """Takes a message into one of the book's bounded maps, unless a newer one is there."""
+    old = held.get(key)
+    if old is not None and old[0] >= stamp:
+        return False
+    held.pop(key, None)                 # written anew: it goes last, the oldest is first
+    if len(held) >= TEXTS_MAX:
+        del held[next(iter(held))]
+    held[key] = (stamp, obj)
+    return True
+
+
 class PromptBook:
-    """One session's prompt records by (owner token, agent) and text messages by (owner token,
-    agent, request id, part): the newest delivery of each."""
+    """One session's prompt records by (owner token, agent), text messages by (owner token,
+    agent, request id, part) and doubt messages by (owner token, agent, request id): the newest
+    delivery of each."""
 
     def __init__(self, stream: str = PROMPTS_STREAM, count: Callable[[], None] | None = None) -> None:
         self.stream = stream
@@ -307,27 +345,34 @@ class PromptBook:
         # restart the sequence starts at 1 again, as Fleet orders its deliveries
         self._records: dict[tuple[str, str], tuple[Stamp, dict[str, Any]]] = {}
         self._texts: dict[tuple[str, str, str, int], tuple[Stamp, dict[str, Any]]] = {}
+        self._doubts: dict[tuple[str, str, str], tuple[Stamp, dict[str, Any]]] = {}
         self.newest: Stamp = (0.0, 0)   # the newest stamp of a text message taken
         self.refused = 0
 
     def on_delivery(self, subject: str, data: bytes, reply: str | None, consumer: str) -> bool:
-        """One delivery of this login's prompts consumer; True when a record or a text message was
+        """One delivery of this login's prompts consumer; True when a record or a message was
         taken. It is stamped with the stream's own timestamp (the delivery's reply), never a clock
         the console has not read yet."""
         ack = parse_ack(reply, self.stream, consumer)
         if ack is None:
             return False
         try:
-            if "~" in subject.rsplit(".", 1)[-1]:
-                key, message = decode_text(subject, data)
-                return self._take_text(key, message, (ack.time, ack.stream_seq))
-            return self._take_record(*decode_record(subject, data), (ack.time, ack.stream_seq))
+            return self._take(subject, data, (ack.time, ack.stream_seq))
         except Refused as exc:
             self.refused += 1
             if self.count is not None:
                 self.count()
             log.warning("console: a prompt record dropped: %s", exc)
             return False
+
+    def _take(self, subject: str, data: bytes, stamp: Stamp) -> bool:
+        """Decodes by the subject's last token and keeps what is newer, or Refused."""
+        last = subject.rsplit(".", 1)[-1]
+        if last.endswith("~doubt"):
+            return _keep(self._doubts, *decode_doubt(subject, data), stamp)
+        if "~" in last:
+            return self._take_text(*decode_text(subject, data), stamp)
+        return self._take_record(*decode_record(subject, data), stamp)
 
     def _take_record(self, token: str, agent: str, rec: dict[str, Any], stamp: Stamp) -> bool:
         old = self._records.get((token, agent))
@@ -339,13 +384,8 @@ class PromptBook:
         return True
 
     def _take_text(self, key: tuple[str, str, str, int], obj: dict[str, Any], stamp: Stamp) -> bool:
-        old = self._texts.get(key)
-        if old is not None and old[0] >= stamp:
+        if not _keep(self._texts, key, obj, stamp):
             return False
-        self._texts.pop(key, None)          # written anew: it goes last, the oldest is first
-        if len(self._texts) >= TEXTS_MAX:
-            del self._texts[next(iter(self._texts))]
-        self._texts[key] = (stamp, obj)
         self.newest = max(self.newest, stamp)
         return True
 
@@ -383,6 +423,11 @@ class PromptBook:
         return any(stamp > since and o.get("last") == "refused"
                    for stamp, o in self._counting((token, agent, rid), now))
 
+    def doubted(self, token: str, agent: str, rid: str, asked: int, now: float) -> bool:
+        """A doubt message that counts names this asking of the id."""
+        held = self._doubts.get((token, agent, rid))
+        return held is not None and _counts(held, now) and held[1]["asked"] == asked
+
     def texts_of(self, token: str) -> set[tuple[str, str]]:
         """(agent, request id) of every prompt with a text message under the owner token."""
         return {(agent, rid) for tok, agent, rid, _part in self._texts if tok == token}
@@ -409,6 +454,16 @@ def _row(listed: Mapping[str, Any], text: Joined | None, offered: bool) -> dict[
     }
 
 
+def _doubted(book: PromptBook, key: tuple[str, str, str], listed: Mapping[str, Any],
+             row: Mapping[str, Any], text: Joined | None, now: float) -> bool:
+    """Whether the row's card asks "answered at the terminal?". Never for a prompt that the record or
+    the messages call over, whatever order they arrived in; ``asked`` is that of the text shown,
+    the record's where there is none."""
+    if row["state"] != "open" or listed.get("state", "open") != "open":
+        return False
+    return book.doubted(*key, row["asked"] if text is None else text.asked, now)
+
+
 def rows(book: PromptBook, *, token: str, now: float, owner_of: Callable[[str], str],
          home_of: Callable[[str], str], name_of: Callable[[str], str],
          offers: Callable[[str], bool] = lambda agent: False) -> list[dict[str, Any]]:
@@ -425,7 +480,8 @@ def rows(book: PromptBook, *, token: str, now: float, owner_of: Callable[[str], 
             continue
         entry, text = listed.get((agent, rid), {}), book.joined(token, agent, rid, now)
         if entry or text is not None:
-            out.append({"agent": agent, "name": name_of(agent), "home": home_of(agent), "id": rid,
-                        **_row(entry, text, offers(agent))})
+            row = _row(entry, text, offers(agent))
+            out.append({"agent": agent, "name": name_of(agent), "home": home_of(agent), "id": rid, **row,
+                        "doubt": _doubted(book, (token, agent, rid), entry, row, text, now)})
     out.sort(key=lambda r: (r["state"] != "open", -r["asked"]))
     return out
