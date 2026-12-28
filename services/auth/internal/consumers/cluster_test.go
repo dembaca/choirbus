@@ -16,10 +16,29 @@ import (
 )
 
 // RT-6.45 (#1253): the replica count against a real three-node cluster of
-// embedded servers, all on 127.0.0.1 (cluster ports 24701 to 24703), the
-// store in t.TempDir(); every server is shut down and its ports checked closed at the end.
+// embedded servers, all on 127.0.0.1 (three free cluster ports picked per test,
+// so two runs side by side do not collide), the store in t.TempDir(); every
+// server is shut down and its ports checked closed at the end.
 
-const clusterBase = 24701
+// freePorts picks n free ports on 127.0.0.1: listens on port 0 for all of them
+// at once (so they differ), then releases them for the servers.
+func freePorts(t *testing.T, n int) []int {
+	t.Helper()
+	var ls []net.Listener
+	var ports []int
+	for range n {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ls = append(ls, l)
+		ports = append(ports, l.Addr().(*net.TCPAddr).Port)
+	}
+	for _, l := range ls {
+		_ = l.Close()
+	}
+	return ports
+}
 
 type threeNodes struct {
 	mu    sync.Mutex
@@ -35,8 +54,9 @@ type threeNodes struct {
 func startThree(t *testing.T, late time.Duration) *threeNodes {
 	t.Helper()
 	var routes []string
-	for i := range 3 {
-		routes = append(routes, fmt.Sprintf("nats://127.0.0.1:%d", clusterBase+i))
+	cports := freePorts(t, 3)
+	for _, p := range cports {
+		routes = append(routes, fmt.Sprintf("nats://127.0.0.1:%d", p))
 	}
 	c := &threeNodes{}
 	var third sync.WaitGroup
@@ -44,7 +64,7 @@ func startThree(t *testing.T, late time.Duration) *threeNodes {
 		opts := &server.Options{
 			ServerName: fmt.Sprintf("n%d", i+1), Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: t.TempDir(),
 			NoLog: true, NoSigs: true,
-			Cluster: server.ClusterOpts{Name: "cbtest", Host: "127.0.0.1", Port: clusterBase + i},
+			Cluster: server.ClusterOpts{Name: "cbtest", Host: "127.0.0.1", Port: cports[i]},
 			Routes:  server.RoutesFromStr(strings.Join(routes, ",")),
 		}
 		srv, err := server.NewServer(opts)
@@ -54,7 +74,7 @@ func startThree(t *testing.T, late time.Duration) *threeNodes {
 		}
 		c.mu.Lock()
 		c.srvs = append(c.srvs, srv)
-		c.ports = append(c.ports, clusterBase+i)
+		c.ports = append(c.ports, cports[i])
 		c.mu.Unlock()
 		go srv.Start()
 	}
