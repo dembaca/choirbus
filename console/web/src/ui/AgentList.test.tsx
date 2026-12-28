@@ -5,7 +5,7 @@ import { mockApi, mockGroups } from "../api/mock"
 import { DEFAULT_PREFS, type Prefs } from "../prefs"
 import { AgentList, EMPTY, STATE_ORDER, StateBar, foldPatch, HOLD_IDLE_MS, holdOrder, matches, orderHold, quietLabel, rankOf, type Shown } from "./AgentList"
 import { LiveContext } from "./BusReading"
-import { NO_AGENT_ROW, NO_LAST_POST, NO_STATS_ROW, statsByAgent } from "./agents"
+import { NO_LAST_POST, NO_STATS_ROW, statsByAgent } from "./agents"
 import { Detail } from "./Detail"
 import { sourceText } from "../sourceText"
 
@@ -364,10 +364,25 @@ describe("the detail", () => {
     expect(quiet).toContain("<dt>Tokens (input-token equivalents)</dt><dd>n/a</dd>")
     expect(quiet).toContain("<dt>Posts</dt><dd>21</dd>")
     const other = cards.find((c) => !stats!.has(c.name))!
-    // #367: the drawer never says "other owners" of an own agent that has no row yet
-    expect(detail(other, stats)).toContain(NO_AGENT_ROW)
-    expect(detail(other, stats)).not.toContain(NO_STATS_ROW)
     expect(detail(other, null)).toContain("Not read yet.")
+  })
+
+  it("says only what is missing for an agent without a row, nothing for an offline one (#311 point 10)", async () => {
+    const { cards, asks } = await fleet()
+    const detail = (card: AgentCard) => renderToStaticMarkup(
+      <Detail api={mockApi()} card={card} ask={null} asks={asks} stats={new Map()} onClose={noop} onFail={noop} />)
+    const card: AgentCard = { ...cards[0], state: "working", ctx: null, lastPostAt: null }
+    // #367: it could be an own agent before its first STATS part or another owner's: it says both
+    expect(detail(card)).toContain('<p class="muted small">No numbers yet, or not yours to see</p>')
+    expect(detail(card)).not.toContain(NO_STATS_ROW)
+    // ctx and the last post go only on own or trusted agents' cards: the numbers are still to come
+    for (const own of [{ ...card, ctx: 12 }, { ...card, lastPostAt: Date.now() }]) {
+      expect(detail(own)).toContain('<p class="muted small">No numbers yet</p>')
+    }
+    const offline = detail({ ...card, state: "offline", ctx: 12 })
+    expect(offline).toContain("pill--offline")
+    expect(offline).not.toContain('aria-label="Today"')
+    expect(offline).not.toContain("No numbers")
   })
 
   it("says plainly why a card shows no last post, never as silence (#201)", async () => {
