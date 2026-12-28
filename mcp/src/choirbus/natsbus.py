@@ -2474,6 +2474,7 @@ class GapTracker:
 
     def __init__(self) -> None:
         self._last: dict[str, int] = {}
+        self._before: dict[str, int] = {}  # the last number that came over the connections before
 
     def observe(self, key: str, consumer_seq: int) -> bool:
         """Record consumer_seq; True when it is more than one past the last."""
@@ -2485,7 +2486,16 @@ class GapTracker:
         """Whether this connection got a delivery of `key` already."""
         return key in self._last
 
-    def reset(self) -> None:
+    def goes_on(self, key: str, consumer_seq: int) -> bool:
+        """Whether this is the first number of this connection and follows the last one that came before it: the
+        consumer was kept, as the marker UNHANDLED_KEY leaves one that has no start by sequence."""
+        return key not in self._last and key in self._before and consumer_seq == self._before[key] + 1
+
+    def reset(self, anew: Iterable[str] = ()) -> None:
+        """A new connection; the consumers of `anew` count from 1 again."""
+        self._before |= self._last
+        for key in anew:
+            self._before.pop(key, None)
         self._last.clear()
 
 
@@ -3205,7 +3215,8 @@ class NatsBus:
         self._cut_for: str | None = None  # that id, once a record echoed it; "" the newest has none, None not known yet
         self._cut_known = asyncio.Event()  # `_cut_for` is known
         self._no_record = False  # no record came within RECORD_WAIT_SEC: nothing waits for one again
-        self._gaps_owed: set[str] = set()  # channels whose people's gap stayed before this login's record came
+        self._gaps_owed: set[str] = set()  # lanes whose gap stayed before this login's record came
+        self._gaps_left: dict[str, float] = {}  # lane -> since when (epoch s) events of it may be missing for good
         # channel (or "@dm") -> last stream sequence handed to the agent: the host's read mark
         # at the start (#213), and this process's own hand-overs since (a reconnect)
         self._last_seq: dict[str, int] = {}
@@ -3523,6 +3534,10 @@ class NatsBus:
         """For bus_info (RT-6.65 step 4): what this bus skipped, live events too, per channel."""
         return self._backlog_skips
 
+    def gaps_left(self) -> dict[str, float]:
+        """For bus_info (RT-6.35 step 3a): the lanes of which events may be missing -> since when, epoch s."""
+        return dict(self._gaps_left)
+
     async def _knows_asks(self) -> None:
         """Waits until the session has its name and can read its asks (RT-6.65 step 4). Until then nothing a person
         sent is judged or counts as handed; a `stop` before it leaves the durable position before it."""
@@ -3677,7 +3692,7 @@ class NatsBus:
         """RT-6.65 step 4: where it is certain that people's events of `ch` are missing (`Backlog.gap`), a no or a
         withdrawal may be among them: the asks the agent holds an answer to lapse. Else they are noted, for a gap that
         is certain only later (`_late_gaps`)."""
-        held = self.answered_asks(ch) if self.answered_asks is not None else []
+        held = self._answered(ch)
         if b.gap(ch):
             self._gap_lapses(ch, held)
         else:
@@ -3688,11 +3703,20 @@ class NatsBus:
         whose answers the agent held then and holds still."""
         late = self.backlog.late_gaps() if self.backlog is not None else []
         if self._cut_for in ("", self._cuts):  # the record is there: this login's, or an older login service's
-            late += self._gaps_owed if self._cut_for else ()
-            self._gaps_owed = set()
+            owed, self._gaps_owed = self._gaps_owed, set()
+            if self._cut_for:
+                late += [lane[3:] for lane in owed if lane.startswith("hu.") and not self._backlog_has(lane[3:])]
+            else:  # it kept its numbers: nothing is missing
+                self._gaps_left = {lane: at for lane, at in self._gaps_left.items() if lane not in owed}
         for ch in dict.fromkeys(late):
-            then, now = self._gap_asks.pop(ch, None), self.answered_asks(ch) if self.answered_asks is not None else []
+            then, now = self._gap_asks.pop(ch, None), self._answered(ch)
             self._gap_lapses(ch, now if then is None or now is None else [a for a in now if a in then])
+
+    def _answered(self, ch: str) -> list[int] | None:
+        return self.answered_asks(ch) if self.answered_asks is not None else []
+
+    def _backlog_has(self, ch: str) -> bool:
+        return self.backlog is not None and self.backlog.holds(ch)
 
     def _gap_lapses(self, ch: str, held: list[int] | None) -> None:
         """The asks `held` lapse; while nobody can tell which they are (None) they are looked for again (`_lapses_again`)."""
@@ -3705,7 +3729,7 @@ class NatsBus:
 
     def _gap_again(self, ch: str) -> bool:
         """Whether it is known now which asks lapse by a gap in `ch`; then they do."""
-        held = self.answered_asks(ch) if self.answered_asks is not None else []
+        held = self._answered(ch)
         if held is None:
             return False
         self._gap_lapses(ch, held)
@@ -3851,8 +3875,9 @@ class NatsBus:
         the start of its own configuration, and a post it pushed to a connection that dropped it at
         a renewal's unsubscribe comes again. One marker, not a key per lane: the hello stays small
         (#1447). A lane granted only now has no consumer yet and starts at the stream's next
-        message. An older login service ignores the key. A lane without a cursor that is read again after a gap
-        (step 3a) starts where the consumer with the gap did, not after `_bus_handed`."""
+        message. An older login service ignores the key. While a gap is read again (step 3a) no lane without a
+        cursor starts after `_bus_handed`: that one starts where its consumer with the gap did, any other where the
+        last hello started it, by the marker where that named no sequence."""
         out = self.since()
         people = {HU_SINCE + ch: f"hu.{ch}" for ch in self.channels}
         for key, mark in people.items():
@@ -3862,9 +3887,11 @@ class NatsBus:
                 out[key] = (t.d.ack.stream_seq - 1, 0)  # its first event is not handed on yet (RT-6.65 step 4)
         lanes = self._since_keys()
         if self._lost and self._bus_handed:
+            again = self._still_to_read()
             for key in lanes:
                 tried = self._gap_tries.get(_lane(key))
-                if start := self._bus_handed if tried is None else tried.start:
+                last = self._named.get(_lane(key), 0) if again else self._bus_handed
+                if start := last if tried is None else tried.start:
                     out.setdefault(key, (start, 0))
         if self._presence_read and any(key not in out for key in lanes):
             out[UNHANDLED_KEY] = (1, 0)
@@ -3914,6 +3941,7 @@ class NatsBus:
         self._last_seq.pop(where, None)
         self._last_time.pop(where, None)
         self._gap_tries.pop(where, None)
+        self._named.pop(where, None)
         if where.startswith("hu.") and self.backlog is not None:
             self.backlog.reset(where[3:])
 
@@ -4029,6 +4057,7 @@ class NatsBus:
         self._before_login()
         token = await self._login.access_token()
         key = self._login.nkey()
+        self._cancel_gap_timer()  # this connection starts from `since`: the held-back gap is covered
         cuts = self._backlog_cuts() or backlog.new_cuts_id()  # always one: the record tells what the login service does
         asked = [key.removeprefix(HU_SINCE) for key in self._backlog_since()]
         since = self._hello_since()
@@ -4049,10 +4078,9 @@ class NatsBus:
         self._opened_at = time.monotonic()  # not before: the login may have waited for its approval
         self._watch_read_loop(nc)
         self._note_address(nc.client_ip)
-        self._gaps.reset()
         self._named, self._cuts = self._starts_named(since), cuts
+        self._gaps.reset(lane for lane, start in self._named.items() if start)
         self._stale.clear()
-        self._cancel_gap_timer()  # this connection starts from `since`: the held-back gap is covered
         self._cancel_flush_timer()  # a held-back flush reconnect was for the old connection
         name = self.name
         try:
@@ -4286,6 +4314,7 @@ class NatsBus:
             self._wake.clear()
             if self._stopping:
                 return
+            self._cancel_gap_timer()  # the login that comes now covers it
             planned = self._planned
             self._lost |= not planned  # a lost connection (a gap, an echo, a flush, a dead socket)
             if planned:
@@ -4736,6 +4765,7 @@ class NatsBus:
                     self._last_seq.pop(key, None)
                     self._last_time.pop(key, None)
                     self._gap_tries.pop(key, None)
+                    self._named.pop(key, None)
 
     def closed_homes(self) -> tuple[ClosedHome, ...]:
         """The homes of this agent the login service closed (RT-6.50 step 8), from its newest
@@ -5912,9 +5942,8 @@ class NatsBus:
             log.warning("nats bus: dropped a message on %s without this consumer's JetStream metadata", where)
             return
         self._see(ack.time)
-        await self._record_known(where, ack.consumer_seq)
-        if self._gap_drops(where, ack.consumer_seq):  # every delivery counts, dropped or not
-            return
+        if await self._gap_skips(where, ack.consumer_seq):
+            return  # every delivery of this connection counts, dropped or not
         tokens = subject.split(".")
         if where == DM_SINCE and tokens[:4] == [self._s.bus, "hu", "dm", self.name]:
             # Plan B piece 10 (RT-6.13): a person's direct message to this very agent, which the
@@ -6078,8 +6107,7 @@ class NatsBus:
                         channel)
             return
         self._see(ack.time)
-        await self._record_known(key, ack.consumer_seq)
-        if self._gap_drops(key, ack.consumer_seq):
+        if await self._gap_skips(key, ack.consumer_seq):
             return
         if self.backlog is not None:  # before a repeat or a message without a sender is dropped: it is its number 1 too
             self.backlog.delivered(channel, ack.consumer_seq)
@@ -6225,34 +6253,49 @@ class NatsBus:
         except Exception as exc:  # noqa: BLE001 — a failed DM is logged, the bus goes on
             log.warning("nats bus: the notice callback failed: %s", type(exc).__name__)
 
-    async def _record_known(self, lane: str, consumer_seq: int) -> None:
+    async def _gap_skips(self, lane: str, consumer_seq: int) -> bool:
+        """Whether a delivery is not handed on: of a connection before this one, or by a gap (`_gap_drops`)."""
+        return not await self._record_known(lane, consumer_seq) or self._gap_drops(lane, consumer_seq)
+
+    async def _record_known(self, lane: str, consumer_seq: int) -> bool:
         """Before a first number other than 1 is judged: waits for the first record of this process, once and at most
-        RECORD_WAIT_SEC. A login service that keeps the consumer would not send again what is dropped for a new try."""
+        RECORD_WAIT_SEC. A login service that keeps the consumer would not send again what is dropped for a new try.
+        False: there was another login meanwhile, whose numbers the delivery does not belong to."""
+        login = self._cuts
         if self._cut_for is not None or self._no_record or not self._not_first(lane, consumer_seq):
-            return
+            return True
         try:
             await asyncio.wait_for(self._cut_known.wait(), RECORD_WAIT_SEC)
         except TimeoutError:
             self._no_record = True
+        return login == self._cuts
 
     def _not_first(self, lane: str, consumer_seq: int) -> bool:
-        """The first delivery of a consumer whose start this login's hello named, and not its number 1."""
-        return consumer_seq != 1 and lane in self._named and not self._gaps.begun(lane)
+        """The first delivery of a consumer this login's hello asked to make anew, and not its number 1."""
+        return (consumer_seq != 1 and lane in self._named and not self._gaps.begun(lane)
+                and not self._gaps.goes_on(lane, consumer_seq))
 
     def _gap_drops(self, lane: str, consumer_seq: int) -> bool:
         """RT-6.35 step 3a, for a delivery of a channel, its people or the direct messages: whether it is dropped, since
         something before it is missing and the lane is read again from its cursor. Something is missing where the number
         jumps, or where the first one of a consumer made anew is not 1; a login service whose record does not echo the
         login's id (before 0.133.0) may have kept the consumer and its numbers, so there a first number says nothing.
-        One try per cursor: a gap that is still there after it stays, and the lane goes on."""
+        One try per cursor: a gap that is still there after it stays, and the lane goes on. So it does where the
+        consumer was kept: a try brings nothing there."""
+        tried = self._gap_tried(lane)
+        if tried and consumer_seq == 1:
+            self._gaps_left.pop(lane, None)  # all from the cursor on comes now
+        kept = self._gaps.goes_on(lane, consumer_seq)
         first = self._not_first(lane, consumer_seq) and self._cut_for != ""
         jumped = self._gaps.observe(lane, consumer_seq)
+        if kept and tried:
+            self._gap_stays(lane, certain=True)
         if not (first or jumped):
             return lane in self._stale
         if lane not in self._stale:
             if lane.startswith("hu.") and self.on_person_gap is not None:
                 self.on_person_gap(lane[3:])
-            if self._gap_tried(lane) or not self._read_again(lane, jumped):
+            if tried or not self._read_again(lane, jumped):
                 self._gap_stays(lane, certain=jumped)
                 return False
             self._gap_begins(lane)
@@ -6266,8 +6309,9 @@ class NatsBus:
 
     def _still_to_read(self) -> bool:
         """Whether a lane read again after a gap has got nothing yet: the next login, a planned renewal too, is part of
-        that try and says `lost`, so that its consumers wait for its subscriptions."""
-        return bool(self._stale) or any(map(self._gap_tried, self._gap_tries))
+        that try and says `lost`, so that its consumers wait for its subscriptions. Not once the try is over
+        (`_gaps_silent`)."""
+        return bool(self._stale) or any(self._gap_tried(lane) and not t.silent for lane, t in self._gap_tries.items())
 
     def _read_again(self, lane: str, jumped: bool) -> bool:
         """Whether the next login brings again what is dropped now: any login service starts the agents' lanes at the
@@ -6290,24 +6334,29 @@ class NatsBus:
                 self._gap_stays(lane, certain=True)
 
     def _gap_stays(self, lane: str, certain: bool) -> None:
-        """What is missing does not come. The lane goes on; of a channel's people the asks lapse that the agent
-        holds an answer to (RT-6.65 step 4), at once where the gap is `certain` or this login's record is read, else
-        once it is (`_late_gaps`). While the channel's backlog is held, its verdict says so."""
+        """What is missing does not come. The lane goes on, and bus_info says so (`gaps_left`); of a channel's people
+        the asks lapse that the agent holds an answer to (RT-6.65 step 4), at once where the gap is `certain` or this
+        login's record is read, else once it is (`_late_gaps`). While the channel's backlog is held, its verdict says
+        so of a gap that is not `certain`."""
         log.warning("nats bus: events of %s may be missing and are not read again, going on", lane)
+        self._gaps_left.setdefault(lane, time.time())
+        known = certain or self._cut_for == self._cuts
+        if not known:
+            self._gaps_owed.add(lane)
         ch = lane.removeprefix("hu.")
-        if ch == lane or (self.backlog is not None and self.backlog.holds(ch)):
+        if ch == lane or (not certain and self._backlog_has(ch)):
             return
-        held = self.answered_asks(ch) if self.answered_asks is not None else []
-        if certain or self._cut_for == self._cuts:
-            self._gap_lapses(ch, held)
+        if known:
+            self._gap_lapses(ch, self._answered(ch))
         else:
-            self._gap_asks[ch] = held
-            self._gaps_owed.add(ch)
+            self._gap_asks[ch] = self._answered(ch)
 
     def _gap(self, where: str) -> None:
         """A gap on `where`: it is dropped (stale) until a reconnect restarts it from
         `since`. At most one reconnect per gap interval: within it, the reconnect is
-        scheduled for when the interval is over, so the gap is never lost for good."""
+        scheduled for when the interval is over, so the gap is never lost for good. A no may be among
+        what waits: the asks answered in a channel whose people it is lapse then at once (RT-6.65 step 4)."""
+        again = where in self._stale
         self._stale.add(where)
         now = time.monotonic()
         wait = self._gap_sec - (now - self._last_gap_reconnect)
@@ -6317,6 +6366,8 @@ class NatsBus:
             self._wake.set()
             return
         log.warning("nats bus: gap on %s, reconnect held back %.0f s", where, wait)
+        if where.startswith("hu.") and not again:
+            self._gap_lapses(where[3:], self._answered(where[3:]))
         if self._gap_task is None or self._gap_task.done():
             self._gap_task = asyncio.create_task(self._gap_reconnect_after(wait))
 
