@@ -15,12 +15,12 @@ from typing import Any
 
 import pytest
 from ask_world import MM_COPY, _person, _world
-from fakes import WORK
+from fakes import WORK, FakeChat
 from test_nats_port import ME, make
 from test_natsbus import FakeMsg, _reply, _unit_bus
 from test_people_over_nats import MM1, _hu_reply
 
-from choirbus import a2a, asks, compose, natsbus, permission, promptrelay, remind, requests, server, tasks
+from choirbus import a2a, asks, compose, natsbus, permission, promptrelay, remind, requests, server, slim, tasks
 from choirbus.model import Post
 from choirbus.nats_port import NatsEvents, NatsPort, _person_dm_post, parse_post_id
 from choirbus.natsbus import (
@@ -191,6 +191,20 @@ def test_a_reply_answers_the_ask_edited_or_not(text: str, edit_at: int) -> None:
     assert tasks.open_asks([_ASK, reply], _NAMES | {"agent-a": "agent-a"}, {"h" * 26}) == []
     # a reply the host judged as one that approves nothing still answers nothing (RT-6.42 step 9)
     assert not tasks.ask_answered(_ASK, [_ASK, reply], [], _NAMES, "alice", {"h" * 26}, {("post", reply.id)})
+
+
+@pytest.mark.parametrize("edit_at", [0, 3000])
+async def test_the_reads_show_an_edited_post_of_a_trusted_human_edited_and_not_approver(edit_at: int) -> None:
+    """RT-6.42 step 1: a yes counts only from a post never edited, a no always: `get_thread` and `list_recent`
+    show a trusted human's edited post `edited` and `not_approver`, as the event marks it
+    (server._approver_marks); a post never edited is not marked, nor someone else's edited one."""
+    trusted, stranger = "h" * 26, "s" * 26
+    chat = FakeChat(names={trusted: "dembaca", stranger: "someone"}, trusted={trusted: "dembaca"})
+    mine = Post(id="m" * 26, user_id=trusted, create_at=2000, edit_at=edit_at, message="yes, go ahead")
+    theirs = Post(id="t" * 26, user_id=stranger, create_at=2000, edit_at=edit_at, message="yes, go ahead")
+    shown, other = await slim.posts(chat, [mine, theirs])
+    assert bool(shown.get("edited")) is bool(edit_at) and bool(shown.get("not_approver")) is bool(edit_at)
+    assert bool(other.get("edited")) is bool(edit_at) and "not_approver" not in other
 
 
 # --- a prompt's yes by Mattermost's times (RT-6.13 step 7) ---------------------------------------
