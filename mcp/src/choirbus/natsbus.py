@@ -5174,21 +5174,21 @@ class NatsBus:
         wall = time.time() - self._own_echo_wall
         return float("inf") if wall < 0 else max(self.own_echo_age(), wall)
 
-    def claim_times(self, channel: str) -> dict[str, float]:
-        return {a: self._claim_at.get((channel, a), 0.0) for a in self._live_claims(channel)}
+    def claim_times(self, channel: str, now: float | None = None) -> dict[str, float]:
+        return {a: self._claim_at.get((channel, a), 0.0) for a in self._live_claims(channel, now)}
 
     def candidates(self, channel: str, now: float | None = None) -> list[str]:
         """The agents that may hold the channel's crown, in claim order: fresh presence and
         a membership of the channel (RT-6.38); the standing-peer rule is the port's."""
         return crown_candidates(self._live_claims(channel, now), self._presence,
                                 self._server_now if now is None else now,
-                                lambda a: self.is_member(channel, a), at=self.claim_times(channel))
+                                lambda a: self.is_member(channel, a), at=self.claim_times(channel, now))
 
     def holder(self, channel: str, now: float | None = None) -> str | None:
         """The crown of a channel. "Now" is the newest server timestamp this host has seen,
         never its own clock (which may be wrong)."""
         return crown_holder(self._live_claims(channel, now), self._presence,
-                            self._server_now if now is None else now, at=self.claim_times(channel))
+                            self._server_now if now is None else now, at=self.claim_times(channel, now))
 
     # --- people over NATS (RT-6.42) ------------------------------------------------------
     def people_switched(self, channel: str) -> bool:

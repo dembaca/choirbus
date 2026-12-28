@@ -933,6 +933,20 @@ async def test_a_refused_membership_does_not_stop_the_others() -> None:
     assert sent == ["g2", "lobby"]
 
 
+async def test_a_holder_asked_for_an_earlier_time_keeps_the_claim_order_of_that_time() -> None:
+    """RT-6.38 step 1: `holder` and `candidates` with a `now` read the claim times at it too,
+    not at the newest server time, where the claims may be out of view (#1687)."""
+    bus, _ = _unit_bus()
+    for seq, who in ((1, "agent-b"), (2, "agent-a")):  # the delivery numbers only rise
+        await _presence(bus, who, seq, T0 + 20)
+        await _crown_msg(bus, "member", who, seq + 2, T0 + 20, encode_claim())
+    await _crown_msg(bus, "crown", "agent-b", 5, T0 + 10, encode_claim())
+    await _crown_msg(bus, "crown", "agent-a", 6, T0, encode_claim())  # the older claim, the later sequence
+    bus._server_now = T0 + 25 * 3600
+    assert bus.candidates("home", T0 + 60) == ["agent-a", "agent-b"]
+    assert bus.holder("home", T0 + 60) == "agent-a"
+
+
 async def test_claims_and_presence_age_out_after_24_hours() -> None:
     bus, _ = _unit_bus()
     await _presence(bus, "agent-old", 1, T0)
