@@ -7832,7 +7832,8 @@ differs from the decision above in these points:
   memory; `list_recent` and the other reads do not (point 4 had every read return it). So no check
   that reads a thread's replies can take a remark for one.
 - **After a restart** a remark is read back with the people's backlog as a reply to its ask
-  (RT-6.65), so only as far as that backlog reaches.
+  (RT-6.65), so only as far as that backlog reaches; where the backlog is not known to be whole it
+  comes `stale`, so the agent asks the person before acting on it.
 - **It is its person's last post in the thread** for the word `ANSWER` (RT-6.14 step 2, added 2026-12-28):
   the agent's next reply there answers that person, and it approves nothing for that.
 

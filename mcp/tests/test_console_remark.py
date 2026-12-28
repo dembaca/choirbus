@@ -352,7 +352,7 @@ async def test_a_dropped_remark_is_no_question(world: World, at: dict[str, Any])
 
 async def test_the_backlog_judges_it_as_a_reply_to_its_ask(tmp_path: Path) -> None:
     """Read back while no session ran: held with the backlog, handed on as `replayed`; with an older
-    login service (no `cut`) it lapses, as a reply does."""
+    login service (no `cut`) the backlog is not known to be whole, and it goes on all the same, marked for it."""
     for cut in (True, False):
         got: list[RemarkEvent] = []
         people: list[PersonEvent] = []
@@ -376,7 +376,23 @@ async def test_the_backlog_judges_it_as_a_reply_to_its_ask(tmp_path: Path) -> No
         if not cut:
             b.login_at = time.time() - backlog.SETTLE_SEC
         await bus._backlog_tick()
-        assert [(e.remark.text, e.replayed) for e in got] == ([(TEXT, True)] if cut else [])
+        assert [(e.remark.text, e.replayed, e.off) for e in got] == [(TEXT, True, "" if cut else backlog.CUT)]
+
+
+@pytest.mark.parametrize("text", [TEXT, "yes, go"])
+async def test_one_of_a_backlog_that_is_not_whole_comes_stale_and_approves_nothing(
+        monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    """It is in no history a session reads, so a drop would lose it. Not even a question counts as answered by it."""
+    for kind in ("question", "approval"):
+        async with _open(monkeypatch, kind=kind) as w:
+            w._seq += 1
+            await w.port._on_console_remark(RemarkEvent("home", "dembaca", w._seq, time.time(), ConsoleRemark(SEQ, text),
+                                                        True, backlog.CUT))
+            [(event, item)] = await w.items()
+            assert (item["kind"], item["replayed"], item["stale"]) == ("remark", True, True) and item["stale_hint"]
+            assert item["from_trusted_human"] is False and not server._ask_answer(event, item)
+            assert channel.notification(item)["meta"]["stale"] == "true"
+            assert not _answered() and ASK_ID in asks.open_asks(ME)
 
 
 # --- a real nats-server ----------------------------------------------------------------------------

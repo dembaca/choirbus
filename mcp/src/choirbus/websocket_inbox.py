@@ -904,7 +904,8 @@ class WebSocketInbox:
             return
         self._seen_ids.add(post.id)
         held = {"held": not self._remark_wakes.take((post.user_id, post.channel_id))}
-        await self._put(ClassifiedEvent(kind=REMARK, post=post, raw=held, replayed=event.replayed, mark=event.mark))
+        await self._put(ClassifiedEvent(kind=REMARK, post=post, raw=held, replayed=event.replayed, stale=event.stale,
+                                        mark=event.mark))
 
     async def _on_reaction(self, event: ReactionEvent) -> None:
         if event.withdrawn:

@@ -2991,6 +2991,7 @@ class RemarkEvent:
     time: float
     remark: ConsoleRemark
     replayed: bool = False
+    off: str = ""  # backlog.CUT: read back from a backlog that was not whole (RT-6.65 step 4)
 
 
 @dataclass(frozen=True)
@@ -3103,7 +3104,7 @@ def _backlog_item(d: _Delivery) -> backlog.Item | None:
             return _answer_item(d)
         if d.remark:  # judged as a thread reply to its ask (RT-6.65)
             return backlog.Item(seq, d.anchor, backlog.POST, decode_console_remark(d.data).ask, payload=d,
-                                at=d.ack.time)
+                                at=d.ack.time, remark=True)
         m = decode_person(d.data)
     except MessageError:
         return None
@@ -5988,7 +5989,7 @@ class NatsBus:
         """A person's event, console answer or remark past the checks of _on_person_deliver, handed on
         (`unheard`: backlog.Item)."""
         if d.remark:
-            await self._on_remark_deliver(d, replayed)
+            await self._on_remark_deliver(d, replayed, off)
             return
         if d.answer:
             await self._on_answer_deliver(d.channel, d.key, d.anchor, d.ack, d.at, d.data, replayed)
@@ -6035,7 +6036,7 @@ class NatsBus:
             return None
         return anchor, kind
 
-    async def _on_remark_deliver(self, d: _Delivery, replayed: bool) -> None:
+    async def _on_remark_deliver(self, d: _Delivery, replayed: bool, off: str) -> None:
         """A console remark (RT-6.11 step 14): decoded strictly and handed to `on_remark`; a body that
         does not decode is dropped with its reason and the home, never its content, once a minute."""
         try:
@@ -6047,7 +6048,7 @@ class NatsBus:
             return
         if self.on_remark is not None:
             try:
-                await self.on_remark(RemarkEvent(d.channel, d.anchor, d.ack.stream_seq, d.ack.time, got, replayed))
+                await self.on_remark(RemarkEvent(d.channel, d.anchor, d.ack.stream_seq, d.ack.time, got, replayed, off))
             except Exception as exc:
                 log.warning("nats bus: console remark callback failed: %s", type(exc).__name__)
                 return  # not handed: a repeat is handed again

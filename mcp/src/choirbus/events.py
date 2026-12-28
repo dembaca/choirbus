@@ -69,6 +69,7 @@ class RemarkEvent:
     post: Post
     channel_id: str
     replayed: bool = False  # read back after a restart, not live
+    stale: str = ""  # read back from a backlog that was not whole: why it is `stale` (comeback.AWAY)
     # RT-6.65: a backlog.Pin, as of PostEvent.mark
     mark: Any = field(default=None, compare=False, repr=False)
 

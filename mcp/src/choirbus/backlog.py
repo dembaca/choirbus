@@ -202,6 +202,7 @@ class Item:
     at: float = 0.0
     signed: bool = False
     done: bool = False
+    remark: bool = False  # a console remark (RT-6.11 step 14), a POST that no other path brings
     # Of a withdrawal (_undone): when the unheard answer it takes back was given, and the person's latest unheard
     # one that said something else (0: none).
     unheard: tuple[float, float] = (0.0, 0.0)
@@ -746,13 +747,14 @@ class Backlog:
 
     def _lapsed(self, ch: str, processed: int, today: int) -> list[Item]:
         """`lapsed`, and in stream order with it the posts on no open ask from while no process ran (`_while_off`):
-        marked CUT, of which the port keeps a mention alone (#1645); nothing on an open ask, as before. A live
+        marked CUT, of which the port keeps a mention alone (#1645); nothing on an open ask but a console remark,
+        which approves nothing and is in no history (it goes on `stale`). A live
         answer that is not sure lapses too (`_doubtful`), and a reply of which that holds goes on as
         read back (`replayed`)."""
         c = self._chans[ch]
         keep = [replace(i, live=False) if i.kind == POST and i.target and i.seq in c.broke else i
                 for i in lapsed(c.items, today) if not _doubtful(c, i, processed, self.heard(ch, i) if i.answer else Heard())]
-        cut = [i for i in _others(c.items, keep) if _while_off(i, processed) and i.target not in c.asks]
+        cut = [i for i in _others(c.items, keep) if _while_off(i, processed) and (i.remark or i.target not in c.asks)]
         c.off.update({i.seq: CUT for i in cut})
         return sorted([*keep, *cut], key=lambda i: i.seq)
 

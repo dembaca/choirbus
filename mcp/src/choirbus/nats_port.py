@@ -5100,7 +5100,8 @@ class NatsPort:
             self._remarks.popitem(last=False)
         # RT-6.14 step 2: what the agent answers next in the thread; it went to this agent alone
         self.questions.arrived(post, questions.Question(asker, to_agent=True))
-        self._tell_person(RemarkEvent(post, cid, replayed=ev.replayed, mark=self._pin(ch, ev.stream_seq)))
+        self._tell_person(RemarkEvent(post, cid, replayed=ev.replayed, stale=comeback.AWAY if ev.off else "",
+                                      mark=self._pin(ch, ev.stream_seq)))
         return ""
 
     def remarks_of(self, root: str) -> list[Post]:

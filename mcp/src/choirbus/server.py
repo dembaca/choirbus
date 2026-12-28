@@ -5415,13 +5415,14 @@ def _remark_marks(event: Any, trusted: Mapping[str, str]) -> dict[str, Any]:
     return {"kind": event.kind, "from_trusted_human": False, "from_agent": False,
             "remark_by_trusted": event.post.user_id in trusted,
             **({"replayed": True} if event.replayed else {}),
-            **({"remark_held": True} if event.raw and event.raw["held"] else {})}
+            **({"remark_held": True} if event.raw and event.raw["held"] else {}), **_stale_marks(event)}
 
 
 def _remark_item(uid: str, event: Any, trusted: Mapping[str, str], questions: Mapping[str, str]) -> dict[str, Any]:
-    """A console remark handed over: its marks. A trusted person's ends the wait of a question ask alone."""
+    """A console remark handed over: its marks. A trusted person's ends the wait of a question ask alone, one
+    read back `stale` none: the agent asks again first."""
     item, root = _remark_marks(event, trusted), event.post.root_id
-    if item["remark_by_trusted"] and asks.takes_remark_answer(uid, root):
+    if item["remark_by_trusted"] and not event.stale and asks.takes_remark_answer(uid, root):
         _note_answer(uid, root, event.post.create_at, thread=False, questions=questions)
     return item
 
