@@ -468,6 +468,31 @@ async def test_posts_that_take_too_long_leave_the_context(monkeypatch: pytest.Mo
     assert "n1:home:9" in text and " POSTS" not in text and "crown" not in text
 
 
+@pytest.mark.parametrize(("came", "limit"), [("resume", "REBIND_PROMPT_SEC"), ("clear", "REBIND_CLEAR_SEC")])
+async def test_slow_tasks_leave_the_crown_note(monkeypatch: pytest.MonkeyPatch, came: str, limit: str):
+    """RT-6.60 step 6: the crown's note is read first, so it goes out when the time runs out on
+    the TASKs, at a prompt and after /clear."""
+    _handover(monkeypatch, reads=30.0)
+
+    async def key(_client: object) -> str:
+        return "me"
+
+    monkeypatch.setattr(identity, "self_key", key)
+    monkeypatch.setattr(lease, "crown_word", lambda uid: "held")
+    monkeypatch.setattr(server, limit, 0.05)
+    _bound_and_armed(came)
+    source = "clear" if came == "clear" else rebind.PROMPT
+    out = await asyncio.wait_for(_call(NEW, source), 3)
+    text = out["hookSpecificOutput"]["additionalContext"]
+    assert "You hold the crown" in text and "could not be read" in text
+
+
+def test_the_clear_cap_stays_below_the_hooks_timeout():
+    hooks = json.loads((Path(__file__).resolve().parents[2] / "hooks" / "hooks.json").read_text())["hooks"]
+    assert [h["timeout"] for h in _mcp_tool_hooks(hooks, "SessionStart")] == [10]
+    assert server.REBIND_POSTS_SEC < server.REBIND_CLEAR_SEC <= 8
+
+
 def test_the_line_and_the_context_words():
     assert rebind.line("clear", []) == "context cleared · open: –"
     assert rebind.line("resume", ["a", "b"]) == "conversation resumed · open: a, b"

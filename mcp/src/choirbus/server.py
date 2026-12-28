@@ -4262,7 +4262,8 @@ async def rebind_session(session_id: str = "", source: str = "") -> str:
 # The prompt's `mcp_tool` hook has 5 s (hooks.json), and Claude Code drops the answer of a later
 # one: what the hand-over reads and posts at a prompt ends before.
 REBIND_PROMPT_SEC = 3.0
-# After `/clear` the hook has 10 s; the own posts take at most this much of it.
+# After `/clear` the hook has 10 s: the whole hand-over ends before, the own posts within their part.
+REBIND_CLEAR_SEC = 8.0
 REBIND_POSTS_SEC = 3.0
 
 
@@ -4289,21 +4290,23 @@ async def _rebind(new: str, source: str) -> dict[str, Any]:
 
 async def _rebind_handover(came: str, *, at_prompt: bool) -> dict[str, Any]:
     """RT-6.60 step 6, after the move: the HELLO line and the answer to the hook that called,
-    under its own event name (Claude Code drops another). At a prompt within REBIND_PROMPT_SEC."""
+    under its own event name (Claude Code drops another). Within REBIND_PROMPT_SEC at a prompt,
+    else REBIND_CLEAR_SEC: what was read by then goes out, the crown's note first (local data)."""
     hello, rows, crown, own = "", None, "", ""
+    limit = REBIND_PROMPT_SEC if at_prompt else REBIND_CLEAR_SEC
     try:
-        async with asyncio.timeout(REBIND_PROMPT_SEC if at_prompt else None):
+        async with asyncio.timeout(limit):
             client = await _bus_client()
             if client is None:
                 return {}
-            hello, rows = await _rebind_state(client)
             crown = await _rebind_crown(client)
+            hello, rows = await _rebind_state(client)
             ids = None if rows is None else [str(r.get("task")) for r in rows]
             await lease.hello_line(client, rebind.line(came, ids))
             if came == "clear":
                 own = await _rebind_posts(client)
     except TimeoutError:
-        log.info("rebind: the hand-over took longer than %s s", REBIND_PROMPT_SEC)
+        log.info("rebind: the hand-over took longer than %s s", limit)
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit" if at_prompt else "SessionStart",
                                    "additionalContext": rebind.context(came, hello, rows, own + crown)}}
 
