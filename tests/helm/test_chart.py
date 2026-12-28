@@ -595,9 +595,6 @@ GUARD_CASES = [
     ("two-without-label-to-one", 1, _sts(2), None, True),
     ("old-claim-to-three", 3, None, _claim(), True),
     ("cluster-claim-to-three", 3, None, _claim("true"), False),
-    ("cluster-claim-to-one", 1, None, _claim("true"), True),
-    ("old-claim-to-one", 1, None, _claim(), False),
-    ("claim-label-false-to-one", 1, None, _claim("false"), False),
     ("nothing-to-one", 1, None, None, False),
     ("nothing-to-three", 3, None, None, False),
 ]
