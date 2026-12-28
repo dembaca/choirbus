@@ -252,7 +252,8 @@ func TestACreationRequestTakesTheCount(t *testing.T) {
 	}
 }
 
-// The step ends with one line: how many streams it got to and how many are still below the count
+// The step ends with one line: how many streams it got to and how many are not at the count (below it, or above it
+// when the lowering was refused)
 // (also when its time ran out).
 func TestReplicaCheckEndsWithOneSummaryLine(t *testing.T) {
 	names := []string{"BUS", "KV_BUS_DIRECTORY", "PRESENCE"}
@@ -260,7 +261,7 @@ func TestReplicaCheckEndsWithOneSummaryLine(t *testing.T) {
 		_, nc := newFakeJS(t, map[string]int{"BUS": 1, "KV_BUS_DIRECTORY": 3, "PRESENCE": 3})
 		rec := &logRecorder{}
 		replicaManager(t, nc, rec, 3).EnsureReplicas(tctx(t), names)
-		if rec.count("3 of 3 checked, 0 below the count") != 1 {
+		if rec.count("3 of 3 checked, 0 not at the count") != 1 {
 			t.Fatalf("%v", rec.msgs)
 		}
 	})
@@ -269,7 +270,7 @@ func TestReplicaCheckEndsWithOneSummaryLine(t *testing.T) {
 		f.refuse["BUS"] = true
 		rec := &logRecorder{}
 		replicaManager(t, nc, rec, 3).EnsureReplicas(tctx(t), names)
-		if rec.count("3 of 3 checked, 1 below the count") != 1 {
+		if rec.count("3 of 3 checked, 1 not at the count") != 1 {
 			t.Fatalf("%v", rec.msgs)
 		}
 	})
@@ -279,8 +280,23 @@ func TestReplicaCheckEndsWithOneSummaryLine(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		replicaManager(t, nc, rec, 3).EnsureReplicas(ctx, names)
-		if rec.count("0 of 3 checked, 0 below the count") != 1 {
+		if rec.count("0 of 3 checked, 0 not at the count") != 1 {
 			t.Fatalf("%v", rec.msgs)
 		}
 	})
+}
+
+// A refused LOWERING (3 to 1) is a stream that is not at the count: the line says so at Warn and
+// never reports "0 below the count" for it.
+func TestARefusedLoweringIsReportedAsNotAtTheCount(t *testing.T) {
+	f, nc := newFakeJS(t, map[string]int{"BUS": 3, "PRESENCE": 3})
+	f.refuse["BUS"] = true
+	rec := &logRecorder{}
+	replicaManager(t, nc, rec, 1).EnsureReplicas(tctx(t), []string{"BUS", "PRESENCE"})
+	if rec.count("WARN consumers: replica check: 2 of 2 checked, 1 not at the count") != 1 || rec.count("below the count") != 0 {
+		t.Fatalf("%v", rec.msgs)
+	}
+	if rec.count("INFO consumers: replica check") != 0 {
+		t.Fatalf("an Info line although a lowering was refused: %v", rec.msgs)
+	}
 }

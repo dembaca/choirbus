@@ -235,3 +235,48 @@ func TestAContextEndAfterAnOfflinePeerIsNoOneCopyFallback(t *testing.T) {
 		t.Fatalf("creations %v, want the one try before the pause", creates)
 	}
 }
+
+// When the caller's time ended after a 10005, the error that returns carries the context's error
+// and the last JetStream answer, so the log does not blame missing rights.
+func TestAContextEndKeepsTheLastJetStreamAnswer(t *testing.T) {
+	waitSettings(t, time.Minute)
+	jsready.First, jsready.Max = 2*time.Second, 2*time.Second
+	f, nc := scriptedJS(t, []int{errStreamNotFound}, []int{0})
+	f.offline = true
+	err := ensureBus(replicaManager(t, nc, &logRecorder{}, 3), timed(t, 400*time.Millisecond))
+	var api *apiError
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &api) || api.ErrCode != 10005 {
+		t.Fatalf("err %v: want the context's error and the 10005 answer", err)
+	}
+	if strings.Contains(streamErr("BUS", err).Error(), "needs publish") {
+		t.Fatalf("the log blames the rights for a peer that is offline: %v", streamErr("BUS", err))
+	}
+}
+
+// The "created with 1 copy" warning is logged after the creation worked, so it is true when read.
+func TestTheOneCopyWarningComesAfterTheCreationWorked(t *testing.T) {
+	waitSettings(t, 60*time.Millisecond)
+	f, nc := scriptedJS(t, []int{errStreamNotFound}, []int{10074}) // the one-copy creation fails too
+	f.offline = true
+	rec := &logRecorder{}
+	if err := ensureBus(replicaManager(t, nc, rec, 3), timed(t, 10*time.Second)); err == nil {
+		t.Fatal("no error")
+	}
+	if rec.count("1 copy") != 0 {
+		t.Fatalf("a warning for a stream that was not made: %v", rec.msgs)
+	}
+	// a refusal at the count with another answer: the same
+	_, nc2 := scriptedJS(t, []int{errStreamNotFound}, []int{10074, 10074})
+	rec2 := &logRecorder{}
+	if err := ensureBus(replicaManager(t, nc2, rec2, 3), timed(t, 10*time.Second)); err == nil {
+		t.Fatal("no error")
+	}
+	if rec2.count("made with 1") != 0 {
+		t.Fatalf("a warning for a stream that was not made: %v", rec2.msgs)
+	}
+	_, nc3 := scriptedJS(t, []int{errStreamNotFound}, []int{10074, 0})
+	rec3 := &logRecorder{}
+	if err := ensureBus(replicaManager(t, nc3, rec3, 3), timed(t, 10*time.Second)); err != nil || rec3.count("made with 1") != 1 {
+		t.Fatalf("err %v, %v", err, rec3.msgs)
+	}
+}

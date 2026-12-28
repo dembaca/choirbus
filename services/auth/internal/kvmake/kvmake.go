@@ -5,6 +5,7 @@ package kvmake
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -36,14 +37,21 @@ func Create(ctx context.Context, js jetstream.JetStream, cfg jetstream.KeyValueC
 		return kv, err
 	}
 	if cerr := ctx.Err(); cerr != nil {
-		return kv, cerr // the caller's time ended in a pause: no spent budget, no fallback
+		// the caller's time ended in a pause: no spent budget, no fallback; both errors return,
+		// so the cause shows in the log
+		return kv, fmt.Errorf("%w; the last JetStream answer: %w", cerr, err)
 	}
 	if log == nil {
 		log = slog.Default()
 	}
-	log.Warn(OneCopyWarning("KV_"+cfg.Bucket), "stream", "KV_"+cfg.Bucket, "want", replicas, "reason", err.Error())
 	cfg.Replicas = 1
-	return js.CreateKeyValue(ctx, cfg)
+	kv, ferr := js.CreateKeyValue(ctx, cfg)
+	if ferr != nil {
+		return kv, ferr
+	}
+	// the warning says the bucket was created with 1 copy: only after it was
+	log.Warn(OneCopyWarning("KV_"+cfg.Bucket), "stream", "KV_"+cfg.Bucket, "want", replicas, "reason", err.Error())
+	return kv, nil
 }
 
 // OneCopyWarning is the warning for a stream made with 1 copy because not all nodes were up.
@@ -66,8 +74,12 @@ func createOnce(ctx context.Context, js jetstream.JetStream, cfg jetstream.KeyVa
 	if log == nil {
 		log = slog.Default()
 	}
+	cfg.Replicas = 1
+	kv, ferr := js.CreateKeyValue(ctx, cfg)
+	if ferr != nil {
+		return kv, ferr
+	}
 	log.Warn("consumers: replicas refused at creation, made with 1; a later start raises it", "stream", "KV_"+cfg.Bucket,
 		"want", replicas, "reason", err.Error())
-	cfg.Replicas = 1
-	return js.CreateKeyValue(ctx, cfg)
+	return kv, nil
 }

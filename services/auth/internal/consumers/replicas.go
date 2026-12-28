@@ -61,10 +61,16 @@ func (m *Manager) create(ctx context.Context, name, cfg string) error {
 		return err
 	}
 	if cerr := ctx.Err(); cerr != nil {
-		return cerr // the caller's time ended in a pause: no spent budget, no fallback
+		// the caller's time ended in a pause: no spent budget, no fallback; both errors return,
+		// so the cause (the peer that is offline) shows and the log does not blame the rights
+		return fmt.Errorf("%w; the last JetStream answer: %w", cerr, err)
+	}
+	// the warning says the stream was created with 1 copy: only after it was
+	if ferr := m.api(ctx, "$JS.API.STREAM.CREATE."+name, cfg, nil); ferr != nil {
+		return ferr
 	}
 	m.log.Warn(kvmake.OneCopyWarning(name), "stream", name, "want", m.cfg.Replicas, "reason", err.Error())
-	return m.api(ctx, "$JS.API.STREAM.CREATE."+name, cfg, nil)
+	return nil
 }
 
 // apiReady is a request with no body that waits for a cluster that is still starting.
@@ -110,9 +116,12 @@ func (m *Manager) createOnce(ctx context.Context, name, cfg string) error {
 	if n < 2 || err == nil || isAPI(err, errStreamNameInUse) || clusterNotReady(err) || !errors.As(err, &refused) {
 		return err
 	}
+	if ferr := m.api(ctx, "$JS.API.STREAM.CREATE."+name, cfg, nil); ferr != nil {
+		return ferr
+	}
 	m.log.Warn("consumers: replicas refused at creation, made with 1; a later start raises it", "stream", name,
 		"want", n, "reason", err.Error())
-	return m.api(ctx, "$JS.API.STREAM.CREATE."+name, cfg, nil)
+	return nil
 }
 
 // A durable consumer is given no replica count: nats-server places it on its
@@ -132,10 +141,10 @@ func (m *Manager) EnsureReplicas(ctx context.Context, names []string) {
 	if want == 0 {
 		return
 	}
-	checked, below := 0, 0
+	checked, off := 0, 0
 	defer func() {
-		line := fmt.Sprintf("consumers: replica check: %d of %d checked, %d below the count", checked, len(names), below)
-		if below > 0 || checked < len(names) {
+		line := fmt.Sprintf("consumers: replica check: %d of %d checked, %d not at the count", checked, len(names), off)
+		if off > 0 || checked < len(names) {
 			m.log.Warn(line, "want", want)
 			return
 		}
@@ -145,19 +154,20 @@ func (m *Manager) EnsureReplicas(ctx context.Context, names []string) {
 		if ctx.Err() != nil {
 			return
 		}
-		ok, low := m.ensureReplicas(ctx, name, want)
+		ok, notAt := m.ensureReplicas(ctx, name, want)
 		if ok {
 			checked++
 		}
-		if low {
-			below++
+		if notAt {
+			off++
 		}
 	}
 }
 
 // ensureReplicas brings one stream to want. checked says the stream's INFO was answered (a stream
-// that is not there counts: it was looked at), below that it is still under the count afterwards.
-func (m *Manager) ensureReplicas(ctx context.Context, name string, want int) (checked, below bool) {
+// that is not there counts: it was looked at), notAt that it is not at the count afterwards
+// (under it, or over it when a lowering was refused).
+func (m *Manager) ensureReplicas(ctx context.Context, name string, want int) (checked, notAt bool) {
 	warn := func(what string, err error) {
 		m.log.Warn("consumers: replica count of a stream not changed", "stream", name, "want", want, "what", what,
 			"reason", err.Error(), "right", "$JS.API.STREAM.UPDATE."+name)
@@ -181,14 +191,14 @@ func (m *Manager) ensureReplicas(ctx context.Context, name string, want int) (ch
 		}
 	}
 	if have == want || info.Config == nil {
-		return true, have < want
+		return true, have != want
 	}
 	info.Config["num_replicas"] = json.RawMessage(strconv.Itoa(want))
 	c2, cancel2 := context.WithTimeout(ctx, replicasWait)
 	defer cancel2()
 	if err := m.api(c2, "$JS.API.STREAM.UPDATE."+name, info.Config, nil); err != nil {
 		warn("update", fmt.Errorf("the login service's JetStream user needs publish on $JS.API.STREAM.UPDATE.%s while the count changes: %w", name, err))
-		return true, have < want
+		return true, true
 	}
 	m.log.Info("consumers: replica count of a stream changed", "stream", name, "was", have, "now", want)
 	return true, false

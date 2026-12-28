@@ -72,8 +72,9 @@ func TestAPlainDurableConsumerFollowsItsStreamAndSurvivesItsLeader(t *testing.T)
 	}
 }
 
-// RT-6.45 (#1253): a stream whose count changes (EnsureReplicas) takes its plain durable consumers
-// along: made at 1 and raised to 3 the consumer sits on three nodes and survives its leader; made
+// RT-6.45 (#1253): a stream whose count changes takes its plain durable consumers along (the test
+// sends the STREAM.UPDATE that EnsureReplicas sends, with js.UpdateStream; EnsureReplicas itself is
+// tested against a fake JetStream in replicas_test.go): made at 1 and raised to 3 the consumer sits on three nodes and survives its leader; made
 // at 3 and lowered to 1 it follows back to one node.
 func TestAPlainDurableConsumerFollowsAStreamsCountChange(t *testing.T) {
 	retry := func(t *testing.T, what string, f func() error) {
@@ -104,6 +105,23 @@ func TestAPlainDurableConsumerFollowsAStreamsCountChange(t *testing.T) {
 		})
 		cfg.Replicas = to
 		retry(t, "update stream", func() error { _, err := js.UpdateStream(cfg); return err })
+		retry(t, fmt.Sprintf("stream on %d node(s), all current", to), func() error {
+			si, err := js.StreamInfo("S")
+			if err != nil {
+				return err
+			}
+			if got := peers(si.Cluster); got != to {
+				return fmt.Errorf("%d nodes, want %d: %+v", got, to, si.Cluster)
+			}
+			if si.Cluster != nil {
+				for _, r := range si.Cluster.Replicas {
+					if !r.Current || r.Offline {
+						return fmt.Errorf("stream replica %s not current yet: %+v", r.Name, r)
+					}
+				}
+			}
+			return nil
+		})
 		retry(t, fmt.Sprintf("consumer on %d node(s)", to), func() error {
 			ci, err := js.ConsumerInfo("S", "plain")
 			if err != nil {

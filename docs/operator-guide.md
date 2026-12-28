@@ -1039,7 +1039,7 @@ the server's greeting and the connection times out.
    configuration has those rights commented out, [section 8.3](arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights)).
    **Not in that budget:** the streams `GOALS`, `ASKCARDS`, `TRUST`, `KEYS` and `PROMPTS`, the bridge's
    buckets and the notices bucket each get a context of 5 s. With a node down on an empty cluster they stay
-   unmade until it is back (the bridge's buckets until the bridge's next start); restore all twelve before
+   unmade until it is back (the bridge's buckets until the login service's next start: the login service makes them, once at its own start, and restarting the bridge does not); restore all twelve before
    you start the new release, so none of them is made empty.
    **The way back is the old release,** and it needs two things in this order: scale the **new** release's
    login service and bridge to 0 (`kubectl scale deployment/<new>-auth deployment/<new>-bridge --replicas=0`;

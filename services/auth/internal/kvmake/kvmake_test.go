@@ -42,6 +42,7 @@ func fakeCreate(t *testing.T, script ...int) (jetstream.JetStream, *[]int) {
 	var mu sync.Mutex
 	var seen []int
 	var made []byte
+	oneOK := oneCopyWorks
 	if _, err := nc.Subscribe("$JS.API.INFO", func(m *nats.Msg) {
 		_ = m.Respond([]byte(`{"memory":0,"storage":0,"api":{"total":0,"errors":0,"level":4},"limits":{}}`))
 	}); err != nil {
@@ -54,6 +55,9 @@ func fakeCreate(t *testing.T, script ...int) (jetstream.JetStream, *[]int) {
 		_ = json.Unmarshal(m.Data, &c)
 		mu.Lock()
 		code := script[min(len(seen), len(script)-1)]
+		if oneOK && c.Replicas == 1 {
+			code = 0
+		}
 		seen = append(seen, c.Replicas)
 		made = m.Data
 		mu.Unlock()
@@ -84,6 +88,9 @@ func fakeCreate(t *testing.T, script ...int) (jetstream.JetStream, *[]int) {
 	}
 	return js, &seen
 }
+
+// oneCopyWorks makes the fake answer a creation with 1 copy with success, whatever the script says.
+var oneCopyWorks bool
 
 func fastWait(t *testing.T) {
 	t.Helper()
@@ -169,10 +176,13 @@ func TestABucketWaitsForAnOfflinePeer(t *testing.T) {
 func TestABucketWithAnOfflinePeerAfterTheBudgetHasOneCopyAndAWarning(t *testing.T) {
 	fastWait(t)
 	jsready.Budget = 60 * time.Millisecond
+	oneCopyWorks = true
+	t.Cleanup(func() { oneCopyWorks = false })
 	js, seen := fakeCreate(t, 10005)
 	var buf bytes.Buffer
-	_, err := Create(context.Background(), js, jetstream.KeyValueConfig{Bucket: "B"}, 3, slog.New(slog.NewTextHandler(&buf, nil)))
-	_ = err // the fake keeps refusing: the one-copy try is refused too
+	if _, err := Create(context.Background(), js, jetstream.KeyValueConfig{Bucket: "B"}, 3, slog.New(slog.NewTextHandler(&buf, nil))); err != nil {
+		t.Fatal(err)
+	}
 	if n := len(*seen); n < 3 || (*seen)[n-1] != 1 {
 		t.Fatalf("tries at 3, then one at 1: %v", *seen)
 	}
@@ -195,5 +205,42 @@ func TestABucketWhoseContextEndsInAPauseHasNoOneCopyFallback(t *testing.T) {
 	_, err := Create(ctx, js, jetstream.KeyValueConfig{Bucket: "B"}, 3, slog.New(slog.NewTextHandler(&buf, nil)))
 	if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(buf.String(), "1 copy") || len(*seen) != 1 {
 		t.Fatalf("err %v, tries %v, log:\n%s", err, *seen, buf.String())
+	}
+}
+
+// The "1 copy" warnings are logged after the creation with 1 worked, not before: a bucket that
+// was not made gets none.
+func TestNoOneCopyWarningForABucketThatWasNotMade(t *testing.T) {
+	fastWait(t)
+	jsready.Budget = 60 * time.Millisecond
+	js, _ := fakeCreate(t, 10005) // the one-copy creation is refused too
+	var buf bytes.Buffer
+	if _, err := Create(context.Background(), js, jetstream.KeyValueConfig{Bucket: "B"}, 3, slog.New(slog.NewTextHandler(&buf, nil))); err == nil {
+		t.Fatal("no error")
+	}
+	if strings.Contains(buf.String(), "1 copy") {
+		t.Fatalf("a warning for a bucket that was not made:\n%s", buf.String())
+	}
+	js, _ = fakeCreate(t, 10074, 10074) // refused at the count, refused at 1
+	buf.Reset()
+	if _, err := Create(context.Background(), js, jetstream.KeyValueConfig{Bucket: "B"}, 3, slog.New(slog.NewTextHandler(&buf, nil))); err == nil {
+		t.Fatal("no error")
+	}
+	if strings.Contains(buf.String(), "made with 1") {
+		t.Fatalf("a warning for a bucket that was not made:\n%s", buf.String())
+	}
+}
+
+// The error after the caller's context ended carries the last JetStream answer too.
+func TestAContextEndKeepsTheLastAnswerOfABucket(t *testing.T) {
+	fastWait(t)
+	jsready.First, jsready.Max = 2*time.Second, 2*time.Second
+	js, _ := fakeCreate(t, 10005)
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	_, err := Create(ctx, js, jetstream.KeyValueConfig{Bucket: "B"}, 3, nil)
+	var api *jetstream.APIError
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &api) || api.ErrorCode != 10005 {
+		t.Fatalf("err %v: want the context's error and the 10005 answer", err)
 	}
 }
