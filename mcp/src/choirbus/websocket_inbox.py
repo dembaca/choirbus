@@ -661,7 +661,7 @@ class WebSocketInbox:
         # handed over, or a kill before anything follows loses it (#238).
         seeded: set[str] = set()
         for e in list(self._waiting()):
-            if e.gated or e.edited or e.kind == "reaction" or not e.post.channel_id or latepost.under_mark(e):
+            if e.edited or not e.post.channel_id or not _holds_mark(e):
                 continue
             lane = _lane(e.post)
             if (lane in seeded or not lane.endswith(watermark.NATS_LANE)
@@ -1446,7 +1446,7 @@ class WebSocketInbox:
         best = (post.create_at, post.id)
         for e in self._waiting():
             other = e.post
-            if _lane(other) != lane or e.gated or e.kind == "reaction" or latepost.under_mark(e):
+            if _lane(other) != lane or not _holds_mark(e):
                 continue
             if other.create_at < best[0]:
                 best = (other.create_at, other.id)
@@ -1467,7 +1467,7 @@ class WebSocketInbox:
         mark: int | None = None
         for e in self._waiting():
             post = e.post
-            if _lane(post) != key or e.gated or e.kind == "reaction" or latepost.under_mark(e):
+            if _lane(post) != key or not _holds_mark(e):
                 continue
             if e.edited:
                 if post.id in behind:
@@ -1538,6 +1538,21 @@ class WebSocketInbox:
         if mark is not None and mark.at > created:
             self._behind[lane] = {mark.post_id: mark.at}
 
+    def _hold(self, lane: str, post: Post) -> None:
+        """The lane's mark stays before `post`, which waits."""
+        if lane.endswith(watermark.NATS_LANE) and lane not in watermark.read(self._bot_user_id):
+            # A lane without a mark is seeded from the OLDEST unhanded post
+            # of the lane, and only once the backfill has read its snapshot:
+            # a live post queued before it would put the mark past an older
+            # one the snapshot still brings, and after a kill that one would
+            # never be asked for again (#224, #233 review).
+            if self._unqueued is not None and self._seedable(lane):
+                pid, at = self._oldest_unhanded(lane, post)
+                watermark.hold(self._bot_user_id, lane, at, pid)
+            return
+        self._returns_to(lane, post.create_at)
+        watermark.hold(self._bot_user_id, lane, post.create_at, post.id)
+
     async def _stands_for(self, event: ClassifiedEvent) -> bool:
         """The bridge's copy of a post that was missing (`NatsPort.late_copy`) stands for it: the range ends once the
         agent has the copy, and the post itself is dropped as seen where it still comes. False: it came before."""
@@ -1558,25 +1573,11 @@ class WebSocketInbox:
         holds nothing: its post is behind the mark, and pulling the mark back
         would count again what was handed over after it. Nor does a post that was missing
         (latepost.under_mark): its range on disk brings it again."""
-        post = event.post
         if not await self._stands_for(event):
             return
-        if not latepost.under_mark(event) and not event.gated and not event.edited and event.kind != "reaction" and post.channel_id:
-            lane = _lane(post)
+        if _holds_mark(event) and not event.edited and event.post.channel_id:
             try:
-                if lane.endswith(watermark.NATS_LANE) and lane not in watermark.read(
-                        self._bot_user_id):
-                    # A lane without a mark is seeded from the OLDEST unhanded post
-                    # of the lane, and only once the backfill has read its snapshot:
-                    # a live post queued before it would put the mark past an older
-                    # one the snapshot still brings, and after a kill that one would
-                    # never be asked for again (#224, #233 review).
-                    if self._unqueued is not None and self._seedable(lane):
-                        pid, at = self._oldest_unhanded(lane, post)
-                        watermark.hold(self._bot_user_id, lane, at, pid)
-                else:
-                    self._returns_to(lane, post.create_at)
-                    watermark.hold(self._bot_user_id, lane, post.create_at, post.id)
+                self._hold(_lane(event.post), event.post)
             except Exception as exc:  # noqa: BLE001
                 log.warning("read watermark not held: %s", exc)
         backlog.queued(event.mark)  # RT-6.65: until it is handed over
@@ -1783,6 +1784,11 @@ class WebSocketInbox:
                 comeback.told(self.client, event.post)  # RT-6.65 step 8: named in the port's marks file
                 if not latepost.under_mark(event):
                     self.handled(event.post)
+
+
+def _holds_mark(e: ClassifiedEvent) -> bool:
+    """Whether the lane's mark waits for the post: not gated, no reaction, and not one the mark is past (latepost)."""
+    return not (e.gated or e.kind == "reaction" or latepost.under_mark(e))
 
 
 def _later(a: asks.Word | None, b: asks.Word | None) -> asks.Word | None:

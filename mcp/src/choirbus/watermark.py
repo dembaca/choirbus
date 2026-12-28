@@ -154,6 +154,11 @@ def gaps(marks: dict[str, Mark]) -> list[Gap]:
     return sorted(g for k, m in marks.items() if (g := _gap_of(k, m)) is not None)
 
 
+def _of_lane(marks: dict[str, Mark], lane: str) -> dict[str, Gap]:
+    """The lane's ranges in `marks` by their line's key."""
+    return {k: g for k, m in marks.items() if (g := _gap_of(k, m)) is not None and g.lane == lane}
+
+
 def missing(uid: str, lane: str) -> tuple[tuple[int, int], ...]:
     """The stream sequences of `lane` that count not as had (RT-6.36 step 4), ends included; ALL where a line cannot
     be read."""
@@ -162,7 +167,7 @@ def missing(uid: str, lane: str) -> tuple[tuple[int, int], ...]:
 
 def noted(uid: str, lane: str) -> tuple[tuple[int, int], ...]:
     """The ranges of `lane` whose lines can be read, whatever another line may say: what a replay hands on (RT-6.63 step 7)."""
-    return tuple((g.low, g.high) for g in gaps(read(uid)) if g.lane == lane)
+    return tuple((g.low, g.high) for g in sorted(_of_lane(read(uid), lane).values()))
 
 
 def within(ranges: Iterable[tuple[int, int]], seq: int) -> bool:
@@ -176,8 +181,19 @@ def gap(uid: str, lane: str, ranges: Iterable[tuple[int, int]], at: int) -> None
     if not uid:
         return
     marks = read(uid)
+    was = _of_lane(marks, lane)
+    kept = _fewest([*was.values(), *(Gap(lane, low, high, at) for low, high in ranges)])
+    marks = {k: m for k, m in marks.items() if k not in was} | _lines(kept)
+    if _lines_in(path(uid)) is None:
+        _unwritten[path(uid)] = {k: m for k, m in marks.items() if _gap_of(k, m) is not None}
+    else:
+        _write(uid, marks)
+
+
+def _fewest(ranges: Iterable[Gap]) -> list[Gap]:
+    """The ranges of one lane as gap() leaves them."""
     kept: list[Gap] = []
-    for g in sorted([*(g for g in gaps(marks) if g.lane == lane), *(Gap(lane, low, high, at) for low, high in ranges)]):
+    for g in sorted(ranges):
         if kept and g.low <= kept[-1].high + 1:
             kept[-1:] = [_joined(kept[-1], g)]
         else:
@@ -185,11 +201,7 @@ def gap(uid: str, lane: str, ranges: Iterable[tuple[int, int]], at: int) -> None
     while len(kept) > GAPS_MAX:
         i = min(range(len(kept) - 1), key=lambda i: kept[i + 1].low - kept[i].high)
         kept[i:i + 2] = [_joined(kept[i], kept[i + 1])]
-    marks = {k: m for k, m in marks.items() if (was := _gap_of(k, m)) is None or was.lane != lane} | _lines(kept)
-    if _lines_in(path(uid)) is None:
-        _unwritten[path(uid)] = {k: m for k, m in marks.items() if _gap_of(k, m) is not None}
-    else:
-        _write(uid, marks)
+    return kept
 
 
 def _lines(ranges: Iterable[Gap]) -> dict[str, Mark]:
@@ -204,13 +216,18 @@ def gap_over(uid: str, lane: str, after: int, upto: int) -> bool:
     """Nothing of `lane` is missing after `after` up to `upto`: so much of its ranges ends. Whether something past
     `upto` is left."""
     marks = read(uid)
-    cut = {k: g for k, m in marks.items() if (g := _gap_of(k, m)) is not None and g.lane == lane
-           and max(g.low, after + 1) <= min(g.high, upto)}
-    left = [Gap(lane, low, high, g.at) for g in cut.values()
-            for low, high in ((g.low, min(g.high, after)), (max(g.low, upto + 1), g.high)) if low <= high]
+    was = _of_lane(marks, lane)
+    cut = {k: g for k, g in was.items() if max(g.low, after + 1) <= min(g.high, upto)}
     if cut:
+        left = [part for g in cut.values() for part in _outside(g, after, upto)]
         _write(uid, {k: m for k, m in marks.items() if k not in cut} | _lines(left))
-    return any(g.lane == lane and g.high > upto for g in gaps(marks))
+    return any(g.high > upto for g in was.values())
+
+
+def _outside(g: Gap, after: int, upto: int) -> list[Gap]:
+    """What is left of `g` up to `after` and past `upto`."""
+    parts = g._replace(high=min(g.high, after)), g._replace(low=max(g.low, upto + 1))
+    return [p for p in parts if p.low <= p.high]
 
 
 def at(uid: str, channel_id: str) -> int:

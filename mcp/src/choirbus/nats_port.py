@@ -2959,13 +2959,17 @@ class NatsPort:
             name = await self.nats_name(post.channel_id)
             if handed is not None and name is not None and seq in self._doubted.get(name, ()):
                 return False
-            if name is not None and (seq in self._posts.get(name, {}) or (
-                    seq <= self._highest.get(name, -1) and not watermark.within(missing, seq))):
+            if name is not None and self._came(name, seq, missing):
                 return True
         if handed is None:
             return False
         home = await self.nats_name(post.channel_id)
         return home is not None and await self._had_before(post, home, handed, missing)
+
+    def _came(self, home: str, seq: int, missing: tuple[tuple[int, int], ...]) -> bool:
+        """Whether this session has the post: in its memory, or not above the highest it received and not `missing`."""
+        return seq in self._posts.get(home, {}) or (
+            seq <= self._highest.get(home, -1) and not watermark.within(missing, seq))
 
     async def mirrored_reaction(self, reaction: Reaction, channel_id: str) -> bool:
         """A reaction in this session's NATS home of the bridge bot, or of the bot

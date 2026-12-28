@@ -3738,14 +3738,18 @@ class NatsBus:
         whose answers the agent held then and holds still."""
         late = self.backlog.late_gaps() if self.backlog is not None else []
         if self._cut_for in ("", self._cuts):  # the record is there: this login's, or an older login service's
-            owed, self._gaps_owed = self._gaps_owed, {}
-            if self._cut_for:
-                late += [lane[3:] for lane in owed if lane.startswith("hu.") and not self._backlog_has(lane[3:])]
-            else:  # it kept its numbers: nothing is missing
-                self._gaps_were_none(owed)
+            late += self._gaps_told()
         for ch in dict.fromkeys(late):
             then, now = self._gap_asks.pop(ch, None), self._answered(ch)
             self._gap_lapses(ch, now if then is None or now is None else [a for a in now if a in then])
+
+    def _gaps_told(self) -> list[str]:
+        """What the record says of the gaps that stayed before it came: the channels whose people's gap is certain now."""
+        owed, self._gaps_owed = self._gaps_owed, {}
+        if not self._cut_for:  # it kept its numbers: nothing is missing
+            self._gaps_were_none(owed)
+            return []
+        return [lane[3:] for lane in owed if lane.startswith("hu.") and not self._backlog_has(lane[3:])]
 
     def _gaps_were_none(self, owed: Mapping[str, list[tuple[int, int]]]) -> None:
         for lane, ranges in owed.items():
@@ -4817,11 +4821,17 @@ class NatsBus:
         The newest of each by server time counts; a record that does not decode raises
         MessageError, which the caller logs and drops."""
         if kind == "homestate":
-            hseq, hat = (self._home_state[0], self._home_state[1]) if self._home_state else (0, 0.0)
-            if (ack.time, ack.stream_seq) > (hat, hseq):
-                homes, hexp = decode_home_state(data, self.name)
-                self._home_state = (ack.stream_seq, ack.time, homes, hexp)
-            return
+            self._on_home_state(data, ack)
+        else:
+            self._on_channel_record(data, ack)
+
+    def _on_home_state(self, data: bytes, ack: Any) -> None:
+        hseq, hat = (self._home_state[0], self._home_state[1]) if self._home_state else (0, 0.0)
+        if (ack.time, ack.stream_seq) > (hat, hseq):
+            homes, hexp = decode_home_state(data, self.name)
+            self._home_state = (ack.stream_seq, ack.time, homes, hexp)
+
+    def _on_channel_record(self, data: bytes, ack: Any) -> None:
         seq0, at0 = (self._chan_record[0], self._chan_record[1]) if self._chan_record else (0, 0.0)
         if (ack.time, ack.stream_seq) > (at0, seq0):
             chans, exp = decode_channel_record_full(data, self.name)
@@ -6045,15 +6055,7 @@ class NatsBus:
     async def _deliver_agents(self, where: str, subject: str, ack: Ack, data: bytes) -> None:
         """A delivery of a channel's agents or the direct messages past the check for a gap."""
         tokens = subject.split(".")
-        if where == DM_SINCE and tokens[:4] == [self._s.bus, "hu", "dm", self.name]:
-            # Plan B piece 10 (RT-6.13): a person's direct message to this very agent, which the
-            # bridge carries on the DM consumer's second filter, `<bus>.hu.dm.<name>.<anchor>`.
-            await self._on_person_dm_deliver(tokens, ack, data)
-            return
-        if where == DM_SINCE and tokens[:4] == [self._s.bus, "relay", "dm", self.name]:
-            # RT-6.47: another agent's DM, relayed by the bridge from that agent's Mattermost
-            # bot on the DM consumer's third filter, `<bus>.relay.dm.<name>.<bot id>`.
-            await self._on_relay_dm_deliver(tokens, ack, data)
+        if where == DM_SINCE and await self._deliver_carried(tokens, ack, data):
             return
         sender = tokens[-1]
         expect = [self._s.bus, "ch", where] if where != DM_SINCE else [self._s.bus, "dm", self.name]
@@ -6071,7 +6073,25 @@ class NatsBus:
             log.warning("nats bus: dropped a malformed message on %s (seq %d): %s", where, ack.stream_seq, exc)
             self._handed(where, ack.stream_seq, at)  # never readable: no replay on every reconnect
             return
-        event = Event(where, sender, ack.stream_seq, ack.time, message)
+        if await self._hands_event(Event(where, sender, ack.stream_seq, ack.time, message)):
+            self._handed(where, ack.stream_seq, at)
+
+    async def _deliver_carried(self, tokens: list[str], ack: Any, data: bytes) -> bool:
+        """What the bridge carries on the DM consumer's other two filters; False for an agent's own direct message."""
+        if tokens[:4] == [self._s.bus, "hu", "dm", self.name]:
+            # Plan B piece 10 (RT-6.13): a person's direct message to this very agent, which the
+            # bridge carries on the DM consumer's second filter, `<bus>.hu.dm.<name>.<anchor>`.
+            await self._on_person_dm_deliver(tokens, ack, data)
+            return True
+        if tokens[:4] == [self._s.bus, "relay", "dm", self.name]:
+            # RT-6.47: another agent's DM, relayed by the bridge from that agent's Mattermost
+            # bot on the DM consumer's third filter, `<bus>.relay.dm.<name>.<bot id>`.
+            await self._on_relay_dm_deliver(tokens, ack, data)
+            return True
+        return False
+
+    async def _hands_event(self, event: Event) -> bool:
+        """Whether the callback took the event; False: the cursor stays before it."""
         try:
             res = self._on_event(event)
             if inspect.isawaitable(res):
@@ -6082,8 +6102,8 @@ class NatsBus:
             raise
         except Exception as exc:
             log.warning("nats bus: event callback failed: %s", type(exc).__name__)
-            return  # not handed: the cursor stays before it
-        self._handed(where, ack.stream_seq, at)
+            return False
+        return True
 
     async def _on_person_dm_deliver(self, tokens: list[str], ack: Any, data: bytes) -> None:
         """A person's direct message to this agent (plan B piece 10, RT-6.13) from `<name>_dm`:
@@ -6367,25 +6387,46 @@ class NatsBus:
             return True
         self._gap_shown.discard(lane)
         if self._gap_drops(lane, d.ack.consumer_seq):
-            if seq > self._last_seq.get(lane, 0):
-                held = self._gap_held.setdefault(lane, {})
-                held[seq] = d
-                if len(held) > GAP_HELD_MAX:
-                    del held[min(held)]
+            self._gap_holds(lane, d)
             return True
         held = self._gap_held.get(lane, {})
         held.pop(seq, None)  # it came itself
         left_out = any(n < seq for n in held)
-        if first and 0 < (start := self._named.get(lane, 0)) < seq and self._read_again(lane, jumped=True):
-            self._gap_rereads[lane] = seq - 1 if left_out else start  # whole from here on alone, or from the start
+        if first:
+            self._gap_reads_whole(lane, seq, left_out)
         if lane in self._gap_shown or left_out:
             await self._gap_hands(lane, d)
             return self._stopping  # a session that ends passes nothing that is still held
         return False
 
+    def _gap_reads_whole(self, lane: str, seq: int, left_out: bool) -> None:
+        """The lane's number 1 came, with `seq`: it is read again whole from its start, or, where that left out what is
+        held, from `seq` on alone."""
+        if 0 < (start := self._named.get(lane, 0)) < seq and self._read_again(lane, jumped=True):
+            self._gap_rereads[lane] = seq - 1 if left_out else start
+
+    def _gap_holds(self, lane: str, d: _Held) -> None:
+        if d.ack.stream_seq <= self._last_seq.get(lane, 0):
+            return
+        held = self._gap_held.setdefault(lane, {})
+        held[d.ack.stream_seq] = d
+        if len(held) > GAP_HELD_MAX:
+            del held[min(held)]
+
     async def _gap_hands(self, lane: str, upto: _Held) -> None:
         """The try of `lane` did not bring all: where something may be missing is noted (`on_gap`), then what is held from
         before `upto` goes on in stream order, each the way of any delivery."""
+        for d in self._gap_noted(lane, upto):
+            if self._stopping:
+                return
+            if lane.startswith("hu."):
+                await self._deliver_people(lane[3:], d.subject, d.ack, d.data, held=True)
+            else:
+                await self._deliver_agents(lane, d.subject, d.ack, d.data)
+            self._gap_held.get(lane, {}).pop(d.ack.stream_seq, None)
+
+    def _gap_noted(self, lane: str, upto: _Held) -> list[_Held]:
+        """What is held from before `upto`, in stream order, once the ranges between are noted."""
         t = self._gap_tries.get(lane)
         start = self._last_seq.get(lane, 0) or self._named.get(lane, 0) or (t.start if t is not None else 0)
         held = [d for seq, d in sorted(self._gap_held.get(lane, {}).items()) if start < seq < upto.ack.stream_seq]
@@ -6394,14 +6435,7 @@ class NatsBus:
             self.on_gap(lane, ranges)
         if lane in self._gaps_owed:
             self._gaps_owed[lane] += ranges
-        for d in held:
-            if self._stopping:
-                return
-            if lane.startswith("hu."):
-                await self._deliver_people(lane[3:], d.subject, d.ack, d.data, held=True)
-            else:
-                await self._deliver_agents(lane, d.subject, d.ack, d.data)
-            self._gap_held.get(lane, {}).pop(d.ack.stream_seq, None)
+        return held
 
     async def _record_known(self, lane: str, consumer_seq: int) -> bool:
         """Before a first number other than 1 is judged: waits for the first record of this process, once and at most
@@ -6440,15 +6474,20 @@ class NatsBus:
         if not (first or jumped):
             return lane in self._stale
         self._gap_rereads.pop(lane, None)  # not whole
-        if lane not in self._stale:
-            if lane.startswith("hu.") and self.on_person_gap is not None:
-                self.on_person_gap(lane[3:])
-            if tried or not self._read_again(lane, jumped):
-                self._gap_shown.add(lane)
-                self._gap_stays(lane, certain=jumped)
-                return False
-            self._gap_begins(lane)
+        if lane not in self._stale and not self._gap_tries_anew(lane, tried, jumped):
+            return False
         self._gap(lane)
+        return True
+
+    def _gap_tries_anew(self, lane: str, tried: bool, jumped: bool) -> bool:
+        """A gap no drop is under way for: whether the lane is read again; False: the gap stays."""
+        if lane.startswith("hu.") and self.on_person_gap is not None:
+            self.on_person_gap(lane[3:])
+        if tried or not self._read_again(lane, jumped):
+            self._gap_shown.add(lane)
+            self._gap_stays(lane, certain=jumped)
+            return False
+        self._gap_begins(lane)
         return True
 
     def _gap_tried(self, lane: str) -> bool:
