@@ -5,6 +5,8 @@
 # file's content. Starts no Claude Code.
 set -u
 . "$(dirname "$0")/env.sh"
+# corral reads .corral.yml from the directory it starts in, not from --project: start it in <T>/work
+cd "$T/work" || exit 1
 inside() {  # runs one sh command inside the sandbox; its exit code. --yes skips only the confirmation corral asks
   # when a launch raises warnings (the tui one at least): with the output hidden it would wait for a key, and a key
   # aborts the launch, so every probe would read "no". It approves no repository config (that was step 1).

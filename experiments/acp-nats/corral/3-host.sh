@@ -3,6 +3,8 @@
 # Code. Only the template claude (no --fake-root). Ctrl-C ends it.
 set -eu
 . "$(dirname "$0")/env.sh"
+# corral reads .corral.yml from the directory it starts in, not from --project: start it in <T>/work
+cd "$T/work"
 # --yes: skips only corral's confirmation of launch warnings (the tui one concerns an interactive Claude Code, which
 # this is not); a config to approve would still stop the launch
 exec corral run claude --yes --project "$T/work" --command "$R/experiments/acp-nats/corral/run-host.sh" -- \
