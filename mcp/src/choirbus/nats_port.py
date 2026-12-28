@@ -5095,6 +5095,8 @@ class NatsPort:
         asker = (await self.trusted_humans()).get(uid)
         if asker is None:
             return self._untrusted_remark(ev, mark)
+        # the name the agent reads and answers to, "@<name> …": the bridge's where it showed one
+        asker = self._person_names.setdefault(uid, asker)
         target, root = post_id(ch, ev.stream_seq), post_id(ch, got.ask)
         ms = int(ev.time * 1000)
         raw = {"id": target, "channel_id": cid, "root_id": root, "user_id": uid, "create_at": ms,

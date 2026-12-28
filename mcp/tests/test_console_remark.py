@@ -6,6 +6,7 @@ when it wakes, and the hosts before it."""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import logging
 import time
@@ -321,6 +322,22 @@ async def test_the_answer_goes_to_the_remarks_person_not_to_who_wrote_before(wor
     await mallory("b" * 26)
     question = world.port.questions.of(ASK_ID)
     assert question is not None and question.asker == "mallory"  # the last post counts, whoever's it is
+
+
+@pytest.mark.parametrize("shown", ["", "ann.mm"], ids=["no name before", "the bridge's name"])
+async def test_the_agent_answers_the_name_it_reads(world: World, shown: str) -> None:
+    """The person's anchor is no name of theirs: the agent reads the attested one, or the one the bridge showed
+    before, and a reply that starts with it is the `ANSWER`."""
+    person = person_id("ann.k1")
+    if shown:
+        world.port._person_names[person] = shown
+    att = world.fake.attestations[ME]
+    world.fake.attestations[ME] = dataclasses.replace(att, trusted=(*att.trusted, ("ann.k1", "ann")))
+    await _remark(world, anchor="ann.k1")
+    [(_e, item)] = await world.items()
+    name = item["post"]["author"]
+    assert name == (shown or "ann")
+    assert (await _reply(world, f"@{name} Then Tuesday."))[0] == f"`ANSWER` · {name} Then Tuesday."  # a mention goes out plain
 
 
 @pytest.mark.parametrize("at", [{"anchor": "mallory"}, {"ask": SEQ + 1}, {"where": "other"}],
