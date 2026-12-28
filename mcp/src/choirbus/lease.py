@@ -2960,23 +2960,34 @@ def _nats_arm_due(uid: str) -> bool:
     return bool(_arm_why(uid))
 
 
+def _ok_view(state: NatsState | None) -> CrownView | None:
+    """The NATS view of a state read without error, None without one (RT-6.38)."""
+    if state is None or state.kind != "ok":
+        return None
+    return state.view
+
+
+def _mirror_ran_out(coord: dict[str, int]) -> bool:
+    """Neither this agent's armed crown nor its yield is still running."""
+    return coord.get("CROWN_UNTIL", 0) <= time.time() and coord.get("YIELD_UNTIL", 0) <= time.time()
+
+
 def _arm_why(uid: str) -> str:
     """Why _nats_arm_due ticks now: 'aside' (the step aside), 'back' (the hand-back), 'arm' (the
     mirror of a crown the view gives this agent), '' for none; the heartbeat's wait compares it
     before and after (#1806)."""
-    state = nats_state() if _nats_home else None
-    if state is None or state.kind != "ok" or state.view is None:
+    view = _ok_view(nats_state() if _nats_home else None)
+    if view is None:
         return ""
-    if _step_aside_due(state.view):
+    if _step_aside_due(view):
         return "aside"
-    if _hand_back_due_nats(state.view):
+    if _hand_back_due_nats(view):
         return "back"
-    if not state.view.held:
+    if not view.held:
         return ""
     coord = _coord(uid)
     judged, _ = _judged(uid)
-    due = (coord.get("CROWN_UNTIL", 0) <= time.time() and coord.get("YIELD_UNTIL", 0) <= time.time()
-           and judged and not _silent(uid))
+    due = _mirror_ran_out(coord) and judged and not _silent(uid)
     return "arm" if due else ""
 
 
@@ -3024,6 +3035,11 @@ def _yield_left(uid: str) -> float:
     return left if left > 0 else float("inf")
 
 
+def _new_reason(now_due: str, due: str) -> bool:
+    """_arm_why gives a reason to tick that the last check did not (#1806)."""
+    return bool(now_due) and now_due != due
+
+
 async def _pause(sec: float) -> None:
     """The heartbeat's wait (#1806): it ends early when _nats_arm_due turns true for a new reason,
     the crown having passed to this agent over NATS (a claim or a presence came in, or its yield ran
@@ -3036,7 +3052,8 @@ async def _pause(sec: float) -> None:
     moved, due = _input_event(), _beat_due
     while True:
         now_due = _arm_due(_beat_uid)
-        if now_due and now_due != due or (left := end - time.monotonic()) <= 0:
+        left = end - time.monotonic()
+        if _new_reason(now_due, due) or left <= 0:
             return
         due = now_due
         moved.clear()  # no wait since the check above: nothing set in between is lost

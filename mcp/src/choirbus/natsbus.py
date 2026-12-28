@@ -6224,7 +6224,9 @@ class NatsBus:
         """The window's end for a gap held back by _presence_gap. Nothing to do when the connection
         went meanwhile (its successor says lost) or the session is leaving (RT-6.59 step 2)."""
         self._presence_gap_timer = None
-        if self._stopping or not self._connected or (self.left_source is not None and self.left_source()):
+        if self._stopping or not self._connected:
+            return
+        if self.left_source is not None and self.left_source():
             return
         self._last_presence_gap = time.monotonic()
         self._close_chosen = True  # the bus's own choice, no limiter's quick abort (#1819)
