@@ -1073,6 +1073,7 @@ def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
           mine: Mapping[str, tuple[bool, bool]] | None = None,
           joined_open: Collection[str] = (), home: bool = True) -> dict[str, Any]:
     intent = post.intent or ""
+    my_thread, my_root = (mine or {}).get(post.id, (False, False))
     out: dict[str, Any] = {
         "id": post.id,
         "user_id": post.user_id,
@@ -1099,8 +1100,8 @@ def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
         "absent": post.id in absent,
         # RT-6.2 step 4: a reply in a thread this agent posted in / started, read from
         # the whole thread (?since= only), so also beyond the listener's last 200 posts.
-        "my_thread": (mine or {}).get(post.id, (False, False))[0],
-        "my_root": (mine or {}).get(post.id, (False, False))[1],
+        "my_thread": my_thread,
+        "my_root": my_root,
     }
     if post.user_id in agents and channel.answers_person(post):
         out[channel.ANSWERS_PERSON] = True  # RT-6.14 step 8: it wakes its thread's starter and the coordinator
