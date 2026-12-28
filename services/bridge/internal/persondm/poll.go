@@ -299,32 +299,45 @@ func (h *Handler) dropUnlisted(b *botState, listed map[string]bool) bool {
 	return changed
 }
 
-// boundRests gives up the oldest resting DMs past MaxRests, each with a log line
+// boundRests gives up resting DMs past MaxRests (nextGivenUp), each with a log line
 // and, as a give-up by age, the notice `full` to who may write. None at the
 // bridge's end: the record keeps them for the next start.
 func (h *Handler) boundRests(ctx context.Context, b *botState) bool {
 	changed := false
 	for len(b.rests) > MaxRests && ctx.Err() == nil {
-		oldest := ""
-		for ch, r := range b.rests {
-			if oldest == "" || r.mark < b.rests[oldest].mark || r.mark == b.rests[oldest].mark && ch < oldest {
-				oldest = ch
-			}
-		}
-		r := b.rests[oldest]
+		ch := h.nextGivenUp(b)
+		r := b.rests[ch]
 		var posts any = r.posts
 		if r.posts == 0 {
 			posts = "unknown" // never read
 		} else {
-			h.leave(ctx, b, oldest, r.first, reasonFull)
+			h.leave(ctx, b, ch, r.first, reasonFull)
 		}
-		h.Log.Warn("persondm: too many DMs rest; the oldest is given up", "agent", b.agent, "channel", oldest,
+		h.Log.Warn("persondm: too many DMs rest; one is given up", "agent", b.agent, "channel", ch,
 			"posts", posts)
-		b.floors.set(oldest, r.mark+1) // its first waiting post is given up
-		delete(b.rests, oldest)
+		b.floors.set(ch, r.mark+1) // its first waiting post is given up
+		delete(b.rests, ch)
 		changed = true
 	}
 	return changed
+}
+
+// nextGivenUp is the resting DM to give up next: the oldest whose first waiting
+// post has no yes of writer (none read yet counts so), else the oldest. A restart
+// loses the yeses, but the first poll reads every DM again before boundRests.
+func (h *Handler) nextGivenUp(b *botState) string {
+	oldest := map[bool]string{} // by writer's yes
+	for ch, r := range b.rests {
+		yes := h.mayWriteSaid(r.first.ID)
+		o := b.rests[oldest[yes]]
+		if o == nil || r.mark < o.mark || r.mark == o.mark && ch < oldest[yes] {
+			oldest[yes] = ch
+		}
+	}
+	if ch, ok := oldest[false]; ok {
+		return ch
+	}
+	return oldest[true]
 }
 
 // pollChannel reads one DM's posts from since and judges each in order. It

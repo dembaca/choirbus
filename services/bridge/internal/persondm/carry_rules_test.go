@@ -240,6 +240,51 @@ func TestRT667ADMGivenUpPastTheBoundTellsNobodyElse(t *testing.T) {
 	}
 }
 
+// RT-6.67 step 1: checked DMs are given up last: past MaxRests the oldest DM
+// without a yes of step 5 goes, an older one with a yes stays, also over a restart,
+// and is carried once the publish works.
+func TestRT667CheckedDMsAreGivenUpLast(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.pub.fail = errors.New("nats: timeout")
+	r.prover.always = map[string]error{carol: &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}}
+	fullOfRests(t, r, dmA, alice, "checked")
+	if r.logs.count("channel="+id("dm000x")+" posts=1") != 1 {
+		t.Fatalf("the oldest unchecked DM was not given up; the checked one: %d", r.logs.count("channel="+dmA))
+	}
+	r.h = r.handler() // a restart: the yes is read again before one is given up
+	r.bot.write(id("dm999x"), carol, "waiting", r.c.Now())
+	r.untilGivenUp(t, 2)
+	if r.logs.count("channel="+id("dm001x")+" posts=1") != 1 {
+		t.Fatalf("after a restart the checked DM was given up: %d", r.logs.count("channel="+dmA))
+	}
+	r.pub.fail = nil
+	r.fresh(agent)
+	r.run(2 * time.Minute)
+	if got := r.carried()["checked"]; got != 1 || len(r.bot.texts()) != 0 {
+		t.Fatalf("carried %d times, notices %v", got, r.bot.texts())
+	}
+}
+
+// RT-6.67 step 1: with MaxRests checked DMs resting, a new DM without a yes is the
+// one given up, though it is the newest; its post is not carried later.
+func TestRT667ANewUncheckedDMGoesBeforeCheckedOnes(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.pub.fail = errors.New("nats: timeout")
+	fullOfRests(t, r, dmA, alice, "first") // leaves MaxRests checked ones
+	r.prover.always = map[string]error{eve: &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}}
+	r.c.add(time.Second)
+	p := r.bot.write(dmE, eve, "unchecked", r.c.Now())
+	r.untilGivenUp(t, 2)
+	if r.logs.count("channel="+dmE+" posts=1") != 1 || len(r.noticesIn(dmE)) != 0 {
+		t.Fatalf("the unchecked DM was not the one given up; notices %v", r.noticesIn(dmE))
+	}
+	if !r.h.isDone(p.ID) || r.h.bots[agent].rests[dmE] != nil {
+		t.Fatal("the given-up post is still to judge")
+	}
+}
+
 // RT-6.67 step 1: a resting DM that cannot be read keeps what its last read found,
 // so its give-up still tells the person and counts the posts; one never read is
 // given up with the count unknown and no notice.
