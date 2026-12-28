@@ -8424,6 +8424,19 @@ Open points for this decision:
     file there). Each belongs to one home, and only that home's crown and the person steer it.
   - **The crown sees the dispatchers** that run and their free places, by a presence per
     dispatcher; without it the autoscaler does not know where it can scale.
+  - **The permission mode belongs to the template.** Step 2 requires `default`, where the
+    agent waits for the person at each tool; an agent started at night would stop at the first
+    question. The modes the person's file may allow are open, the owner's to decide.
+  - **What sets the limits is out of the agent's reach:** the guardrails file, the lock (in
+    the host's state, per directory by its real path) and the nonces lie outside the working
+    directory. corral reads `.corral.yml` in the working directory and the next agent starts
+    with it, so the host compares it before each start with what it had when the person
+    started it, and starts nothing after a change.
+  - **The host itself keeps the lowest number,** within the starts per hour: with no agent
+    running there is no crown to start the first. The crown scales only above it.
+  - **An agent that does not answer, or wears the crown itself,** is stopped after a term
+    without a handover anyway, and the new one reads the old one's last posts; a crown gives
+    the crown up first.
   - **What is left:** a crown gone wrong can fill the places up to the limits and give tasks,
     the same bound as today with more agents; the local file is the person's cap. `stop`
     stays as point 9 says.
