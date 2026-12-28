@@ -1,14 +1,13 @@
 import type { HomesAnswer } from "../api/types"
 import type { ForeignLevel } from "../trust/signedobj"
 import { approvalHomes } from "./approvalsSign"
-import { SAVE } from "./ApprovalsHome"
 import { NotSigned } from "./NotSigned"
 import {
   anchorNames, approvalLines, cellOf, type ApprovalLine, type Mark, foreignLevelIn, FOREIGN_NAMES, offeredLevels, publicHome, readLevel, type ForeignSetting,
 } from "./foreignState"
 import { CheckIcon, CrossIcon } from "./icons"
 import type { Foreign } from "./useForeign"
-import type { Flow, SettingsSigning } from "./useSettingsSigning"
+import type { Flow } from "./useSettingsSigning"
 
 const COLUMN = "Foreign requests"
 export const FOREIGN_LABEL = "Accept foreign requests from"
@@ -158,61 +157,21 @@ export function MarkedPeople({ line, name }: { line: Pick<ApprovalLine, "members
 }
 
 /** A line's home as the question names it: the default's line is "Other homes". */
-export const homeOf = (line: ApprovalLine, prefix = ""): string => (line.home === null ? "Other homes" : `${prefix}${line.home}`)
+export const homeOf = (line: Pick<ApprovalLine, "home">, prefix = ""): string => (line.home === null ? "Other homes" : `${prefix}${line.home}`)
 
 /** What the next record drops or cannot keep, for the question before its gesture. */
-function lostText({ dropped, saved }: Foreign): string | null {
+export function lostText({ dropped, saved }: Foreign): string | null {
   if (dropped) return DROPPED_TEXT
   return saved === null ? UNKNOWN_EARLIER : null
 }
 
 /** What the record signed now holds: the draft, or for "Renew" what was signed. */
-const signedNow = (f: Foreign, wanted: Flow["wanted"]): ForeignSetting => (wanted === "renew" ? f.base : f.draft)
-const linesOf = (f: Foreign, wanted: Flow["wanted"], data: HomesAnswer) =>
+export const signedNow = (f: Foreign, wanted: Flow["wanted"]): ForeignSetting => (wanted === "renew" ? f.base : f.draft)
+export const linesOf = (f: Foreign, wanted: Flow["wanted"], data: HomesAnswer) =>
   approvalLines({ before: f.base, after: signedNow(f, wanted) }, { homes: approvalHomes(data), open: (home) => publicHome(data, home) })
 
 /** Whether the question before a gesture would show nobody and lose nothing (ADR-045 point 2): then it is left
  * out. A record signed elsewhere that the next one drops, or none known here, is something to lose. */
 export function quietGesture(f: Foreign, wanted: Flow["wanted"], data: HomesAnswer): boolean {
   return lostText(f) === null && linesOf(f, wanted, data).length === 0
-}
-
-/** The homes where someone is approved after signing or lost, one line each, everyone in them (#1594). */
-function After({ f, wanted, data }: { f: Foreign; wanted: Flow["wanted"]; data: HomesAnswer }) {
-  const name = anchorNames(data)
-  return (
-    <ul className="foreign-after">
-      {linesOf(f, wanted, data).map((l) => (
-        <li key={homeOf(l)}>
-          <span className="foreign-after__home">{homeOf(l)}:</span> <span><MarkedPeople line={l} name={name} /></span>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-/** Which record a gesture signs, and which of how many it is. */
-function stepText({ steps, at }: Flow): string {
-  const what = steps[at] === "foreign" ? "Foreign requests" : "Signed approvals"
-  return steps.length > 1 ? `${what} · ${at + 1} of ${steps.length}` : what
-}
-
-/** Before a gesture, or before a setting goes out without one: who will be approved after it, home by home. */
-export function GestureDialog({ f, s, data }: { f: Foreign; s: SettingsSigning; data: HomesAnswer }) {
-  const flow = s.flow
-  if (flow === null) return null
-  return (
-    <div className="approvals-scrim" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); s.cancel() } }}>
-      <section className="approvals-ask" role="alertdialog" aria-modal="true" aria-labelledby="foreign-ask">
-        <h3 id="foreign-ask">Approved after {f.unsigned ? "saving" : "signing"}</h3>
-        <After f={f} wanted={flow.wanted} data={data} />
-        {lostText(f) && <p className="approvals-ends">{lostText(f)}</p>}
-        <div className="approvals-buttons">
-          <span className="homes-note">{stepText(flow)}</span>
-          <button type="button" autoFocus onClick={s.cancel}>Cancel</button>
-          <button type="button" className="homes-primary" disabled={s.busy} onClick={s.gesture}>{f.unsigned ? SAVE : "Sign"}</button>
-        </div>
-      </section>
-    </div>
-  )
 }

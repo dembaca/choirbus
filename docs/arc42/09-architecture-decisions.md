@@ -5528,7 +5528,8 @@ the host tells them apart.
    merge, a release or a deployment; **at "Off" every approval, a secret or a change at the person's own machine too.** At any
    level a captured console could also have a looser record signed while showing another (ADR-022's limits).
 10. **Rights and older parties.** No new subject or right: the person's own console login writes `<trust>.<home>.<anchor>`, once
-   per home of their agents (one joined later signs until the record is sent there too). That home's agents, other members'
+   per home of their agents (one joined later signs until the record is sent there too; a home the console has seen as retired gets none
+   and is not named as lacking it, #1797, RT-6.52 step 1b). That home's agents, other members'
    too, read it and so the names and levels of the homes listed. It shares the follow record's limits (8 KiB, 90 days, 32
    messages). **An older host** drops the unknown kind and asks for a signature at every level, "Off" too, without the line of
    point 6; an older bridge carries the line as text.
@@ -10473,6 +10474,8 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      page's one "Sign" over the box signs each record that changed, one gesture after the other, and says
      "1 of 2"; "Renew" renews both the same way. Where the second gesture fails, the first stays signed and
      the page marks the other row unsigned.
+     Before each of these gestures the question names what that gesture signs: its setting home by home,
+     old and new value, the default included, and for this setting the approved persons (#1801).
 3. **Held back, by the server.** A held post wakes nobody. The addressed agent sees it only as "held
    back, from <who>", without its text, in the digest, `wait_for_events`, the push, the hooks' reads
    (`/v1/posts`) and `get_thread` and `list_recent`, `raw` included. The promise is for that agent; other

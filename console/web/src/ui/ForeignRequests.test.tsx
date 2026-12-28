@@ -7,15 +7,16 @@ import type { HomesAnswer, MyAgent, Operator } from "../api/types"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { foreignRequestLevel, loads, normalAnchor, parse, unb64u, type ForeignRequests } from "../trust/signedobj"
 import {
-  ANSWERS_TO, DROPPED_TEXT, homeOf, MarkedPeople, quietGesture, ELSEWHERE_TEXT, ForeignCell, ForeignDefault, ForeignSelect, GestureDialog, ONLY_YOU, OTHERS_LABEL,
+  ANSWERS_TO, DROPPED_TEXT, homeOf, MarkedPeople, quietGesture, ELSEWHERE_TEXT, ForeignCell, ForeignDefault, ForeignSelect, ONLY_YOU, OTHERS_LABEL,
   OthersGet, UNKNOWN_EARLIER,
 } from "./ForeignRequests"
+import { GestureDialog } from "./GestureDialog"
 import {
   anchorNames, approvalLines, approvedAfter, earliestEnd, entriesOf, foreignBox, foreignElsewhere, foreignInForce, NO_FOREIGN_PICKS,
   publicHome, settingOfRecord, statedForeign, type ForeignPicks,
 } from "./foreignState"
 import { SignedApprovals } from "./SignedApprovals"
-import { useApprovals } from "./useApprovals"
+import { useApprovals, type Approvals } from "./useApprovals"
 import { signForeign, useForeign, type Foreign } from "./useForeign"
 import { pairOf, useSettingsSigning, type SettingsSigning } from "./useSettingsSigning"
 
@@ -51,14 +52,14 @@ function storage(): void {
 afterEach(() => { vi.unstubAllGlobals() })
 
 function Page({ mine = null, show }: {
-  mine?: readonly MyAgent[] | null; show?: (f: Foreign, s: SettingsSigning) => React.ReactNode
+  mine?: readonly MyAgent[] | null; show?: (f: Foreign, s: SettingsSigning, a: Approvals) => React.ReactNode
 }) {
   const a = useApprovals({ api: mockApi(), me, data, mine, now: NOW * 1000 })
   const f = useForeign({ api: mockApi(), me, data, mine, view: null, now: NOW * 1000 })
   const s = useSettingsSigning(a, f)
-  return <>{show ? show(f, s) : <SignedApprovals a={a} f={f} s={s} api={mockApi()} me={me} data={data} />}</>
+  return <>{show ? show(f, s, a) : <SignedApprovals a={a} f={f} s={s} api={mockApi()} me={me} data={data} />}</>
 }
-const html = (show?: (f: Foreign, s: SettingsSigning) => React.ReactNode, mine: readonly MyAgent[] | null = null): string =>
+const html = (show?: (f: Foreign, s: SettingsSigning, a: Approvals) => React.ReactNode, mine: readonly MyAgent[] | null = null): string =>
   renderToStaticMarkup(<Page mine={mine} show={show} />)
 
 describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
@@ -152,12 +153,12 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     const row = (open: boolean | undefined): string => {
       const homes = { ...data, member: [{ name: "acme", state: "active", public: open }] } as unknown as HomesAnswer
       const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: 0 }
-      return html((f, s) => (
+      return html((f, s, a) => (
         <>
           <span>{f.pending ? "pending" : "as signed"}</span>
           <ForeignCell f={f} home="acme" open={publicHome(homes, "acme")} />
           <ForeignSelect f={f} home="acme" open={publicHome(homes, "acme")} data={homes} />
-          <GestureDialog f={f} s={{ ...s, flow }} data={homes} />
+          <GestureDialog a={a} f={f} s={{ ...s, flow }} data={homes} />
         </>
       ))
     }
@@ -166,14 +167,14 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     expect(shown).not.toContain("→")
     expect(shown).toMatch(/home-row__value--own">People I approve</)
     expect(shown).toContain('<option value="approved" selected="">People I approve</option>')
-    // nobody approved in acme as signed: #1594's lists show no line for a home with nobody
-    expect(shown).toContain('<ul class="foreign-after"></ul>')
+    // the dialog names acme's own level as the page reads it (#1801)
+    expect(shown).toContain('acme</span><div class="sign__says"><div>People I approve</div></div>')
     expect(shown).toContain(">as signed<")
     expect(loadForeign("ann")?.homes[0]?.level).toBe("members")
     // without an explicit true, as before: a private home and a login service that says nothing
     for (const open of [false, undefined]) {
       expect(row(open)).toContain('<option value="members" selected="">Home members</option>')
-      expect(row(open)).toContain('<span class="foreign-after__home">acme:</span> <span><span>Home members</span></span>')
+      expect(row(open)).toContain('acme</span><div class="sign__says"><div>Home members</div></div>')
     }
   })
 
@@ -203,7 +204,7 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     })
     expect(got.saved).toMatchObject({ iat: NOW + 51, homes: [], default: "approved" })
     const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: 0 }
-    const dialog = html((f, s) => <GestureDialog f={{ ...f, dropped: true }} s={{ ...s, flow }} data={data} />)
+    const dialog = html((f, s, a) => <GestureDialog a={a} f={{ ...f, dropped: true }} s={{ ...s, flow }} data={data} />)
     expect(dialog).toContain(DROPPED_TEXT)
   })
 
@@ -230,19 +231,19 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     // nobody before or after: no line
     saveForeign("ann", saved({ default: "approved", homes: [{ home: "shop", level: "nobody", people: [] }] }))
     const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: 0 }
-    const dialog = html((f, s) => <GestureDialog f={f} s={{ ...s, flow }} data={data} />)
-    expect(dialog).not.toContain("foreign-after__home")
-    expect(dialog).not.toContain(">—<")
+    const dialog = html((f, s, a) => <GestureDialog a={a} f={f} s={{ ...s, flow }} data={data} />)
+    expect(dialog).toContain('shop</span><div class="sign__says"><div>Nobody</div></div>') // nobody there: no names
+    expect(dialog).toContain('Other homes</span><div class="sign__says"><div>People I approve</div></div>')
     // approved and unchanged: shown plainly
     saveForeign("ann", saved())
-    const same = html((f, s) => <GestureDialog f={f} s={{ ...s, flow }} data={data} />)
-    expect(same.match(/foreign-after__home/g)).toHaveLength(1)
-    expect(same).toContain(">shop:</span> <span><span>Erin</span><span>, carl</span></span>")
+    const same = html((f, s, a) => <GestureDialog a={a} f={f} s={{ ...s, flow }} data={data} />)
+    expect(same.match(/foreign-after__home/g)).toHaveLength(2) // shop and the default
+    expect(same).toContain("<div>People I approve</div><div><span>Erin</span><span>, carl</span></div>")
     // carl taken back with his ×: the dialog shows him lost, Erin plainly
     let took = false
-    const lost = html((f, s) => {
+    const lost = html((f, s, a) => {
       if (!took) { took = true; f.take("shop", "carl") }
-      return <GestureDialog f={f} s={{ ...s, flow }} data={data} />
+      return <GestureDialog a={a} f={f} s={{ ...s, flow }} data={data} />
     })
     expect(lost).toContain("<span>Erin</span><span>, <strong>−carl</strong></span>")
     // one new, one lost, one unchanged; a home whose level turns Nobody loses its persons
@@ -283,9 +284,9 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     saveForeign("ann", saved({ default: "approved", homes: [{ home: "old-lab", level: "members", people: [] }], own: ["old-lab"] }))
     const flow = { steps: ["foreign" as const], at: 0, wanted: "renew" as const, seen: 0 }
     let quiet: boolean | null = null
-    const dialog = html((f, s) => { quiet = quietGesture(f, "renew", data); return <GestureDialog f={f} s={{ ...s, flow }} data={data} /> })
+    const dialog = html((f, s, a) => { quiet = quietGesture(f, "renew", data); return <GestureDialog a={a} f={f} s={{ ...s, flow }} data={data} /> })
     expect(quiet).toBe(false)
-    expect(dialog).toContain(">old-lab:</span> <span><span>Home members</span></span>")
+    expect(dialog).toContain('old-lab</span><div class="sign__says"><div>Home members</div></div>')
   })
 
   it("asks before a gesture that gives or takes Home members (#1594)", () => {
@@ -294,13 +295,13 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     let quiet: boolean[] = []
     let picked = false
     const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: 0 }
-    const dialog = html((f, s) => {
+    const dialog = html((f, s, a) => {
       if (!picked) { picked = true; f.pickHome("shop", "members") }
       quiet = [quietGesture(f, "picked", data)]
-      return <GestureDialog f={f} s={{ ...s, flow }} data={data} />
+      return <GestureDialog a={a} f={f} s={{ ...s, flow }} data={data} />
     })
     expect(quiet).toEqual([false])
-    expect(dialog).toContain(">shop:</span> <span><span><strong>+Home members</strong></span></span>")
+    expect(dialog).toContain('shop</span><div class="sign__says"><div><strong>Default (Nobody) → Home members</strong></div></div>')
   })
 
   it("signs at the click itself where the question is left out, else opens it", () => {
@@ -343,12 +344,15 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
   it("shows before a gesture who will be approved, home by home, and where this browser knows no record", () => {
     storage()
     const flow = { steps: ["approvals", "foreign"] as const, at: 0, wanted: "picked" as const, seen: 0 }
-    const dialog = () => html((f, s) => <GestureDialog f={f} s={{ ...s, flow: { ...flow, steps: [...flow.steps] } }} data={data} />)
+    const dialog = (at = 1) => html((f, s, a) => <GestureDialog a={a} f={f} s={{ ...s, flow: { ...flow, at, steps: [...flow.steps] } }} data={data} />)
     expect(dialog()).toContain(UNKNOWN_EARLIER)
-    expect(dialog()).toContain("1 of 2")
+    expect(dialog()).toContain("2 of 2")
+    expect(dialog(0)).toContain("1 of 2")
+    expect(dialog(0)).not.toContain(UNKNOWN_EARLIER) // the approvals' gesture signs no foreign requests
     saveForeign("ann", saved())
     expect(dialog()).toContain("<span>Erin</span><span>, carl</span>")
-    expect(dialog()).not.toContain(">acme:<") // nobody approved there
+    expect(dialog()).not.toContain(">acme<") // no entry there
+    expect(dialog(0)).not.toContain("Erin")
     expect(dialog()).not.toContain(UNKNOWN_EARLIER)
   })
 
