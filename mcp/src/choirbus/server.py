@@ -1884,7 +1884,7 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
         **({"key_store": ks} if (ks := keystore.info()) else {}),
         **await _no_bot_trust(client),
         **_joined_warning(_hook_warning().get("warning", ""), *hookapi.standing_notes(),  # #1458
-                          sandbox.old_host_warning(), attest.keys_warning(),
+                          sandbox.old_host_warning(), attest.keys_warning(), hostsettings.certificate_warning(),
                           *lease.nats_notes()),  # incl. the closed homes
     }
     out.update(_own_home_reason(client))
@@ -2213,7 +2213,7 @@ async def bus_info_dict() -> dict[str, Any]:
         **await _trust_line(),  # RT-6.52: the pins, or the warning on a host without one
         **({"key_store": ks} if (ks := keystore.info()) else {}),  # RT-6.34 step 8
         **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
-                          sandbox.old_host_warning(), attest.keys_warning()),
+                          sandbox.old_host_warning(), attest.keys_warning(), hostsettings.certificate_warning()),
     }
 
 

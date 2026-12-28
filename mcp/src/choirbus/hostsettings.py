@@ -42,7 +42,7 @@ import os
 import re
 import time
 from collections.abc import Mapping, MutableMapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
@@ -72,6 +72,9 @@ RECONNECT = f"; once it is back, your human can {_AGAIN}"
 OPERATOR = "; your human tells the console's operator"
 OPERATOR_STEP = "tell the console's operator what the reason says came instead of the settings"
 LATE_STEP = _AGAIN
+CERT_KEY = "served:certificate"  # what POST /v1/notice/shown takes back for the line below
+CERT_WARNING = ("the certificate of the console at {console} could not be verified, so this session runs "
+                "on its cached settings; your human tells the console's operator")
 CONSOLE_STEP = f"{_AGAIN} once the console answers again"
 LOOKUP_STEP = (f"{_AGAIN} once DNS answers; the lookup is tried 3 times at each start; an operator "
                "can check the TXT record")
@@ -109,6 +112,8 @@ class State:
     unanswered: str = ""          # why the console did not answer (the cache was read)
     reason: str = ""              # not empty: the gate is closed
     silent: str = ""              # console or dns: it did not answer, so the gate is closed
+    untrusted: bool = False       # the cache was read after a TLS or certificate failure
+    cert_shown: bool = False      # the turn end showed certificate_warning()
     step: str = ""                # the next step where no settings were fetched or confirmed for another cause than a mismatch
     fingerprint_source: str = ""  # hand, dns, tls-only, none (ADR-028 point 2); '' without a console
     tls_from: str = ""            # under tls-only: hand or dns
@@ -169,6 +174,7 @@ class _Got:
     at: int = 0
     unanswered: str = ""
     away: bool = True             # the cache is read because waiting may bring an answer (no answer, a 5xx)
+    untrusted: bool = False       # after a TLS or certificate failure
 
 
 class _Unfetched(served.Refused):
@@ -325,7 +331,7 @@ def _obtain(url: str, env: Mapping[str, str], store: keystore.HostFile, corral: 
             try:
                 if cache:
                     raise served.Refused(cache)
-                return _from_cache(url, store, corral, why, away)
+                return replace(_from_cache(url, store, corral, why, away), untrusted=isinstance(exc, served.Untrusted))
             except served.Refused as no_cache:
                 pause = next(pauses, None)
                 if (not isinstance(exc, served.NoAnswer) or pause is None
@@ -695,6 +701,7 @@ def _follow(state: State, env: MutableMapping[str, str], store: keystore.HostFil
         got = _obtain(url, env, store, corral, transport, deadline, cache=_cache_read(state, corral),
                       dns=_silent_dns(state))
         state.source, state.cached_at, state.unanswered = got.source, got.at, got.unanswered
+        state.untrusted = got.untrusted
         _compare(state, got, store, env, corral, why_none)
     except _Unfetched as exc:
         state.reason, state.step, state.silent = str(exc), exc.step, exc.silent
@@ -756,6 +763,26 @@ def nats_hint() -> str:
     (`reason`), which is the cause then. The failed stages `nats` and `home`, bus_info's `settings` and
     the session start's notices carry it."""
     return NATS_HINT if not _state.reason and "dropped" in (_state.nats or {}) else ""
+
+
+def certificate_warning() -> str:
+    """For bus_info and the turn-end notice of a session that runs on cached settings while
+    the console's certificate could not be verified (RT-6.48 step 12); else ''."""
+    if not _state.untrusted or _state.reason:
+        return ""
+    return CERT_WARNING.format(console=served.shown(_state.console))
+
+
+def certificate_notice() -> str:
+    """certificate_warning() until the turn end showed it once in this server process."""
+    return "" if _state.cert_shown else certificate_warning()
+
+
+def certificate_shown() -> bool:
+    """The harness put the line into its terminal; whether there was one to mark."""
+    marked = bool(certificate_notice())
+    _state.cert_shown = True
+    return marked
 
 
 def external_servers() -> str:

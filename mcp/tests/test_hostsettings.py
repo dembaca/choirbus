@@ -959,3 +959,27 @@ def test_rt_6_48_text_a_broken_off_answer_is_reconnect_once_back(store, monkeypa
                             f"once it is back, your human can {AGAIN}")
     assert hostsettings.how() == hostsettings.CONSOLE_STEP and len(seen) == 1
     said_no_setting(state)
+
+
+# --- an unverified console certificate (RT-6.48 step 12) ------------------------------
+
+async def test_rt_6_48_an_unverified_console_certificate_is_warned_about(store):
+    assert run(given(), store, answering()).reason == ""
+    state = run(given(), store, counting(tls_failure(bad_certificate()))[0])
+    assert state.source == "cache" and state.reason == "" and hostsettings.gate() == ""
+    line = (f"the certificate of the console at {FETCHED} could not be verified, so this session runs on its "
+            "cached settings; your human tells the console's operator")
+    assert line in (await server.bus_info_dict())["warning"]
+    assert "theft" not in hookapi.theft_fields(start=True)  # the turn end says it, not the start
+    assert hookapi.theft_fields() == {"theft": line, "theft_keys": [hostsettings.CERT_KEY]}
+    _, marked = await hookapi.notice_shown(None, {}, {"keys": [hostsettings.CERT_KEY]})
+    assert marked == {"marked": 1} and hookapi.theft_fields() == {}
+    assert line in (await server.bus_info_dict())["warning"]  # bus_info keeps saying it
+
+
+@pytest.mark.parametrize("transport", [silent(), answering(b"x", 503), answering(b"x", 404)],
+                         ids=["no-answer", "5xx", "4xx"])
+def test_rt_6_48_no_certificate_warning_without_a_tls_error(store, transport):
+    assert run(given(), store, answering()).reason == ""
+    assert run(given(), store, transport).source == "cache"
+    assert hostsettings.certificate_warning() == ""

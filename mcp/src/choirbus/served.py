@@ -86,6 +86,10 @@ class NoAnswer(Unavailable):
     status, a refused answer or a TLS or certificate failure (RT-6.48 step 8)."""
 
 
+class Untrusted(Refused):
+    """The TLS connection or the console's certificate failed (RT-6.48 step 12)."""
+
+
 def has_control(value: str) -> bool:
     """A control character: C0, DEL or C1 (Unicode category Cc), or a lone
     surrogate (Cs), which no UTF-8 can carry and JSON can still spell."""
@@ -301,7 +305,7 @@ def fetch(url: str, timeout: float | None = None, transport: httpx.BaseTransport
         raise (Unavailable if heard.is_set() else NoAnswer)(f"not read within {timeout:g} s") from None
     except httpx.HTTPError as exc:
         why = _tls_cause(exc)
-        kind: type[Refused] = Refused  # a TLS or certificate failure, or no transport error
+        kind: type[Refused] = Untrusted if why else Refused  # Refused: no transport error
         if not why and isinstance(exc, httpx.TransportError):
             silent = isinstance(exc, httpx.ConnectError | httpx.TimeoutException) and not heard.is_set()
             kind = NoAnswer if silent else Unavailable
