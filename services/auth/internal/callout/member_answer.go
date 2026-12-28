@@ -19,7 +19,7 @@ import (
 
 // memberAnswer is a member's answer right at one issue: the homes she may answer in, the
 // credential's end and the right's (answerRight: the end with a home, else 0), which the login's
-// own record names as answer_until, no new field: a console of 0.130.0 takes exactly its fields.
+// own record names as answer_until (and, from it, answer_grace, #1547).
 type memberAnswer struct {
 	homes      []string
 	exp, until int64

@@ -24,7 +24,9 @@ import (
 // owner is a member of. Nothing an agent publishes about itself goes in. A
 // record counts until the credential it was written with expires; the next
 // issue for the same agent replaces it, so a trust the host dropped is gone
-// with the next credential at the latest.
+// with the next credential at the latest. Only the answers to the agent's asks
+// in its home count for AnswerGrace longer (AgentTrust.answers, #1547), so a
+// person may answer an agent that went offline; the record is kept that long.
 //
 // Key:
 //
@@ -60,6 +62,12 @@ type AgentTrust struct {
 	Alias string `json:"alias,omitempty"`
 }
 
+// AnswerGrace is how long past its expiry a record still takes the answers to the agent's asks in
+// its home (Store.AnswerHomes, RT-6.43, #1547): as long as ASKCARDS keeps a card. An operator's
+// remark (<bus>.remark.<home>.<anchor>, #770) hangs on the same homes and lasts as long (RISK-56);
+// nothing else opens longer, and the prune keeps the record until then.
+const AnswerGrace = 24 * time.Hour
+
 func agentTrustKey(agent string) string {
 	return agentTrustPrefix + hex.EncodeToString([]byte(agent))
 }
@@ -67,8 +75,30 @@ func agentTrustKey(agent string) string {
 // opens says whether the record, unexpired at now, opens its channels to the
 // person with anchor: the agent is theirs or trusts them directly.
 func (r AgentTrust) opens(anchor string, now time.Time) bool {
-	return anchor != "" && r.Exp > now.Unix() && (r.Owner == anchor || slices.Contains(r.Trusted, anchor))
+	return r.running(now) && r.names(anchor)
 }
+
+// answers is opens for the answers to the agent's asks: it counts AnswerGrace past the record's
+// expiry (#1547).
+func (r AgentTrust) answers(anchor string, now time.Time) bool {
+	return r.inGrace(now) && r.names(anchor)
+}
+
+// names: the agent is the person's with anchor or trusts them directly.
+func (r AgentTrust) names(anchor string) bool {
+	return anchor != "" && (r.Owner == anchor || slices.Contains(r.Trusted, anchor))
+}
+
+// running: the credential the record was written with has not expired at now.
+func (r AgentTrust) running(now time.Time) bool { return r.Exp > now.Unix() }
+
+// inGrace: now is before the record's expiry plus AnswerGrace.
+func (r AgentTrust) inGrace(now time.Time) bool {
+	return r.Exp+int64(AnswerGrace/time.Second) > now.Unix()
+}
+
+// ended: the credential expired, but within AnswerGrace.
+func (r AgentTrust) ended(now time.Time) bool { return !r.running(now) && r.inGrace(now) }
 
 // PutAgentTrust writes an agent's record, replacing the one before. An owner
 // or a trusted anchor that is no anchor (anchorRE) refuses the record; channels
@@ -122,10 +152,18 @@ func (s *Store) agentTrust(ctx context.Context, key string) (AgentTrust, uint64,
 	if err != nil {
 		return r, 0, false, err
 	}
-	if err := json.Unmarshal(e.Value(), &r); err != nil || r.Agent == "" || agentTrustKey(r.Agent) != key {
-		return AgentTrust{}, e.Revision(), true, errUnreadable
+	r, err = parseAgentTrust(key, e.Value())
+	return r, e.Revision(), true, err
+}
+
+// parseAgentTrust reads the record stored at key; errUnreadable for a value that is no record or
+// names another agent.
+func parseAgentTrust(key string, value []byte) (AgentTrust, error) {
+	var r AgentTrust
+	if err := json.Unmarshal(value, &r); err != nil || r.Agent == "" || agentTrustKey(r.Agent) != key {
+		return AgentTrust{}, errUnreadable
 	}
-	return r, e.Revision(), true, nil
+	return r, nil
 }
 
 // TrustOpened lists the channels of the unexpired records that open to the
@@ -133,7 +171,7 @@ func (s *Store) agentTrust(ctx context.Context, key string) (AgentTrust, uint64,
 // nothing: its key is in unreadable, never its content. A failed listing or
 // read of the bucket is an error: no partial answer.
 func (s *Store) TrustOpened(ctx context.Context, anchor string, now time.Time) (channels, unreadable []string, err error) {
-	return s.trustScan(ctx, anchor, now, func(r AgentTrust) []string { return r.Channels })
+	return s.trustScan(ctx, anchor, func(r AgentTrust) bool { return r.opens(anchor, now) }, func(r AgentTrust) []string { return r.Channels })
 }
 
 // TrustHomes lists the homes of the unexpired records that open to the person
@@ -144,34 +182,37 @@ func (s *Store) TrustOpened(ctx context.Context, anchor string, now time.Time) (
 // membership: a channel the person may only read takes no answer. Read like
 // TrustOpened, fail closed.
 func (s *Store) TrustHomes(ctx context.Context, anchor string, now time.Time) (homes, unreadable []string, err error) {
-	return s.trustScan(ctx, anchor, now, func(r AgentTrust) []string {
-		if r.Home == "" {
-			return nil
-		}
-		return []string{r.Home}
-	})
+	return s.trustScan(ctx, anchor, func(r AgentTrust) bool { return r.opens(anchor, now) }, homeOf)
 }
 
-// trustScan collects pick of every unexpired record that opens to anchor,
-// sorted, each a channel token.
-func (s *Store) trustScan(ctx context.Context, anchor string, now time.Time, pick func(AgentTrust) []string) (out, unreadable []string, err error) {
+// AnswerHomes is TrustHomes for the answers to the agents' asks alone (RT-6.43, #1547): a record
+// counts AnswerGrace past its expiry (AgentTrust.answers), so a person may answer an agent that
+// went offline while its ask card stands. Only Persons.Answerable reads it; nothing else opens
+// longer. Read like TrustOpened, fail closed.
+func (s *Store) AnswerHomes(ctx context.Context, anchor string, now time.Time) (homes, unreadable []string, err error) {
+	return s.trustScan(ctx, anchor, func(r AgentTrust) bool { return r.answers(anchor, now) }, homeOf)
+}
+
+// homeOf is a record's home as a list: none when it names none.
+func homeOf(r AgentTrust) []string {
+	if r.Home == "" {
+		return nil
+	}
+	return []string{r.Home}
+}
+
+// trustScan collects pick of every record keep takes, sorted, each a channel token; none for an
+// empty anchor.
+func (s *Store) trustScan(ctx context.Context, anchor string, keep func(AgentTrust) bool, pick func(AgentTrust) []string) (out, unreadable []string, err error) {
 	if anchor == "" {
 		return nil, nil, nil
 	}
-	keys, err := s.keysWith(ctx, agentTrustPrefix)
+	recs, unreadable, err := s.trustRecords(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, k := range keys {
-		r, _, ok, err := s.agentTrust(ctx, k)
-		if errors.Is(err, errUnreadable) {
-			unreadable = append(unreadable, k)
-			continue
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-		if ok && r.opens(anchor, now) {
+	for _, r := range recs {
+		if keep(r) {
 			for _, c := range pick(r) {
 				if checkChannel(c) == nil {
 					out = append(out, c)
@@ -192,25 +233,7 @@ func (s *Store) AgentsOf(ctx context.Context, anchor string, now time.Time) ([]A
 	if anchor == "" {
 		return nil, nil
 	}
-	keys, err := s.keysWith(ctx, agentTrustPrefix)
-	if err != nil {
-		return nil, err
-	}
-	var out []AgentTrust
-	for _, k := range keys {
-		r, _, ok, err := s.agentTrust(ctx, k)
-		if errors.Is(err, errUnreadable) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if ok && r.Owner == anchor && r.Exp > now.Unix() {
-			out = append(out, r)
-		}
-	}
-	slices.SortFunc(out, newestFirst)
-	return out, nil
+	return s.agentsWhere(ctx, func(r AgentTrust) bool { return r.Owner == anchor && r.running(now) })
 }
 
 // AgentsIn lists the unexpired records whose attested home is one of homes, newest credential
@@ -221,20 +244,36 @@ func (s *Store) AgentsIn(ctx context.Context, homes []string, now time.Time) ([]
 	if len(homes) == 0 {
 		return nil, nil
 	}
-	keys, err := s.keysWith(ctx, agentTrustPrefix)
+	return s.agentsWhere(ctx, func(r AgentTrust) bool { return r.running(now) && inHomes(r, homes) })
+}
+
+// EndedAgents lists the records whose credential expired within AnswerGrace (#1547) and whose
+// owner is anchor or whose attested home is one of homes, newest credential first: the agents of a
+// member's sphere that went offline but whose asks may still be answered. Read like AgentsOf.
+func (s *Store) EndedAgents(ctx context.Context, anchor string, homes []string, now time.Time) ([]AgentTrust, error) {
+	return s.agentsWhere(ctx, func(r AgentTrust) bool {
+		return r.ended(now) && (r.ownedBy(anchor) || inHomes(r, homes))
+	})
+}
+
+// ownedBy: the agent is the person's with anchor, never for an empty one.
+func (r AgentTrust) ownedBy(anchor string) bool { return anchor != "" && r.Owner == anchor }
+
+// inHomes: the record's attested home is one of homes.
+func inHomes(r AgentTrust, homes []string) bool {
+	return r.Home != "" && slices.Contains(homes, r.Home)
+}
+
+// agentsWhere lists the readable records keep takes, newest credential first. A record that cannot
+// be read is left out; a failed read of the bucket is an error.
+func (s *Store) agentsWhere(ctx context.Context, keep func(AgentTrust) bool) ([]AgentTrust, error) {
+	recs, _, err := s.trustRecords(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var out []AgentTrust
-	for _, k := range keys {
-		r, _, ok, err := s.agentTrust(ctx, k)
-		if errors.Is(err, errUnreadable) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if ok && r.Home != "" && r.Exp > now.Unix() && slices.Contains(homes, r.Home) {
+	for _, r := range recs {
+		if keep(r) {
 			out = append(out, r)
 		}
 	}
@@ -250,8 +289,8 @@ func newestFirst(a, b AgentTrust) int {
 	return strings.Compare(a.Agent, b.Agent)
 }
 
-// PruneAgentTrust purges the records expired before now and those that
-// cannot be read, their history with them, so the names of ended agents
+// PruneAgentTrust purges the records expired AnswerGrace before now (#1547)
+// and those that cannot be read, their history with them, so the names of ended agents
 // leave one marker each, not their records; a record written again
 // meanwhile stays (the purge names the revision it read).
 func (s *Store) PruneAgentTrust(ctx context.Context, now time.Time) error {
@@ -264,7 +303,7 @@ func (s *Store) PruneAgentTrust(ctx context.Context, now time.Time) error {
 		if err != nil && !errors.Is(err, errUnreadable) {
 			return err
 		}
-		if !ok || (err == nil && r.Exp > now.Unix()) {
+		if !ok || (err == nil && r.inGrace(now)) {
 			continue
 		}
 		if err := s.purgeAt(ctx, k, rev); err != nil {
@@ -293,8 +332,8 @@ const (
 
 // TrustIndex is callout.TrustIndex over the directory: Index writes an
 // agent's record at each issue, and nothing else, within the login; Sweep,
-// in the background, purges the expired records so the names of ended
-// agents do not fill the bucket.
+// in the background, purges the records past AnswerGrace so the names of
+// ended agents do not fill the bucket.
 type TrustIndex struct {
 	Store *Store
 	// Now is the clock; nil is time.Now.
@@ -310,8 +349,8 @@ func (t *TrustIndex) Index(ctx context.Context, r AgentTrust) error {
 	return t.Store.PutAgentTrust(ctx, r)
 }
 
-// Sweep purges the expired records every Every until ctx ends; each round has its own timeout. A failed round
-// only leaves expired records, which count for nothing; the next takes them.
+// Sweep purges the records past AnswerGrace every Every until ctx ends; each round has its own timeout. A failed round
+// only leaves records past AnswerGrace, which count for nothing; the next takes them.
 func (t *TrustIndex) Sweep(ctx context.Context) {
 	every := t.Every
 	if every <= 0 {

@@ -203,14 +203,14 @@ func TestTheAnswerRightFollowsTheTrustIndexAtRenewal(t *testing.T) {
 	if c.published(t, a, "bus.ans.bobhome.ann~k", answerBody(0)) || !c.published(t, a, "bus.ans.cathome.ann~k", answerBody(0)) {
 		t.Fatal("after the renewal")
 	}
-	// cat's record expires: nothing left
+	// cat's record expired a day ago, past the answer grace (#1547): nothing left
 	if err := dir.PutAgentTrust(ctx5(t), directory.AgentTrust{Agent: "agent-cat1", Owner: "cat.k", Trusted: []string{"ann.k"},
-		Channels: []string{"cathome"}, Home: "cathome", Exp: time.Now().Add(-time.Second).Unix()}); err != nil {
+		Channels: []string{"cathome"}, Home: "cathome", Exp: time.Now().Add(-directory.AnswerGrace - time.Second).Unix()}); err != nil {
 		t.Fatal(err)
 	}
 	a = login()
 	if c.published(t, a, "bus.ans.cathome.ann~k", answerBody(0)) {
-		t.Fatal("an expired record still opens its home")
+		t.Fatal("a record a day past its expiry still opens its home")
 	}
 	if uc := c.personClaims(t, key); !slices.Equal(uc.Permissions.Pub.Allow, natsjwt.StringList{notices.ConfirmSubject("ann~k", loginToken(key))}) {
 		t.Fatalf("permissions %+v", uc.Permissions.Pub)

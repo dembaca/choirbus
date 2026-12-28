@@ -77,6 +77,71 @@ func TestAMemberWhoLeftAHomeAnswersThereNoMoreWithTheNextCredential(t *testing.T
 	deniedEach(t, a, []string{"bus.ans.memberhome.ann~k"}) // a home she left
 }
 
+// memberEndedLab is memberLab with agents of x.k that trust ann and whose credential ended (#1547):
+// agent-e1 an hour ago in memberhome, agent-e2 a day ago in pubmember, agent-e3 an hour ago in the
+// halted home.
+func memberEndedLab(t *testing.T) (*cl, *directory.Store) {
+	t.Helper()
+	c, dir := memberLab(t)
+	now := time.Now()
+	for _, r := range []directory.AgentTrust{
+		{Agent: "agent-e1", Owner: "x.k", Trusted: []string{"ann.k"}, Channels: []string{"memberhome"}, Home: "memberhome", Exp: now.Add(-time.Hour).Unix(), Iat: 4},
+		{Agent: "agent-e2", Owner: "x.k", Trusted: []string{"ann.k"}, Channels: []string{"pubmember"}, Home: "pubmember", Exp: now.Add(-24*time.Hour - time.Minute).Unix(), Iat: 4},
+		{Agent: "agent-e3", Owner: "x.k", Trusted: []string{"ann.k"}, Channels: []string{"halted"}, Home: "halted", Exp: now.Add(-time.Hour).Unix(), Iat: 4},
+	} {
+		if err := dir.PutAgentTrust(ctx5(t), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return c, dir
+}
+
+// #1547 (RT-6.43): the right to answer an agent's ask lasts a day past the agent's last
+// credential: a member answers in the home of an agent that ended an hour ago, not in one a day
+// past nor in a halted home.
+func TestAMemberAnswersAnEndedAgentForADay(t *testing.T) {
+	c, _ := memberEndedLab(t)
+	a, err := c.reader(c.memberTok(nil), MemberReadKind, newHost())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.published(t, a, "bus.ans.memberhome.ann~k", answerBody(0)) {
+		t.Error("an hour past the agent's expiry: answer refused")
+	}
+	deniedEach(t, a, []string{"bus.ans.pubmember.ann~k", "bus.ans.halted.ann~k"})
+}
+
+// #1547: a halted home and a removed member end the longer right at the next credential.
+func TestAHaltOrARemovalEndsTheEndedAgentsAnswerRight(t *testing.T) {
+	for name, change := range map[string]func(*directory.Channel){
+		"halted": func(ch *directory.Channel) { ch.Halt = &directory.Halt{By: "sub-x", At: time.Now()} },
+		"removed": func(ch *directory.Channel) {
+			ch.Members = slices.DeleteFunc(ch.Members, func(m string) bool { return m == "sub-ann" })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, dir := memberEndedLab(t)
+			a, err := c.reader(c.memberTok(nil), MemberReadKind, newHost())
+			if err != nil || !c.published(t, a, "bus.ans.memberhome.ann~k", answerBody(0)) {
+				t.Fatalf("before: answer refused, %v", err)
+			}
+			ch, rev, ok, err := dir.Channel(ctx5(t), "memberhome")
+			if err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+			change(&ch)
+			if _, err := dir.PutChannel(ctx5(t), ch, rev); err != nil {
+				t.Fatal(err)
+			}
+			b, err := c.reader(c.memberTok(nil), MemberReadKind, newHost())
+			if err != nil {
+				t.Fatal(err)
+			}
+			deniedEach(t, b, []string{"bus.ans.memberhome.ann~k"})
+		})
+	}
+}
+
 // deniedEach fails for each subject whose publish the server takes.
 func deniedEach(t *testing.T, a *agent, subjects []string) {
 	t.Helper()
