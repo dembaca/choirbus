@@ -588,6 +588,11 @@ GUARD_CASES = [
     ("single-without-claim-templates-at-0-to-three", 3, _sts(0, claims=False), None, True),
     ("label-false-is-no-cluster-to-three", 3, _sts(0, "false"), None, True),
     ("label-false-is-no-cluster-to-one", 1, _sts(0, "false"), None, False),
+    # a cluster scaled down to 1 by hand is still a cluster: the label says what it was
+    ("cluster-scaled-to-one-to-three", 3, _sts(1, "true"), None, False),
+    ("cluster-scaled-to-one-to-one", 1, _sts(1, "true"), None, True),
+    ("cluster-of-two-to-three", 3, _sts(2, "true"), None, False),
+    ("two-without-label-to-one", 1, _sts(2), None, True),
     ("old-claim-to-three", 3, None, _claim(), True),
     ("cluster-claim-to-three", 3, None, _claim("true"), False),
     ("cluster-claim-to-one", 1, None, _claim("true"), True),
@@ -625,6 +630,14 @@ def test_the_chart_fails_with_the_refusal_text():
     # to ask, so what stays untested offline is only the two `lookup` calls themselves
     src = (CHART / "templates" / "nats.yaml").read_text()
     assert 'include "choirbus.natsChangeRefusal"' in src and src.count('lookup "') == 2
+
+
+def test_a_one_node_install_looks_up_no_claim():
+    # no new RBAC right for a one-node install: the claim is read only when a cluster is asked for
+    src = (CHART / "templates" / "nats.yaml").read_text()
+    i = src.index('lookup "v1" "PersistentVolumeClaim"')
+    guard = src[:i].rsplit("{{- if ", 1)[1].split(" -}}", 1)[0]
+    assert guard == "and $cluster (not $existing)", guard
 
 
 def test_the_routes_are_not_advertised_to_clients():

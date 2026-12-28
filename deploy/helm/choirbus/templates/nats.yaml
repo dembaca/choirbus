@@ -22,10 +22,11 @@
 {{- $existing := lookup "apps/v1" "StatefulSet" .Release.Namespace $name -}}
 {{- /* No StatefulSet, but the single node's (or a cluster's) claim of an uninstalled release may still
   be there (helm uninstall keeps it): a cluster node would attach a single node's and delete its
-  streams after about 30 s, a single server would start on a cluster's volume. A cluster's own
-  claims carry the label. */ -}}
+  streams after about 30 s. Only a cluster is asked: a one-node install looks up no claim and
+  needs no right to read PersistentVolumeClaims (a cluster's leftover claim goes before a one-node
+  install: operator guide). A cluster's own claims carry the label. */ -}}
 {{- $claim := dict -}}
-{{- if not $existing -}}
+{{- if and $cluster (not $existing) -}}
 {{- $claim = lookup "v1" "PersistentVolumeClaim" .Release.Namespace (printf "data-%s-0" $name) -}}
 {{- end -}}
 {{- $refusal := include "choirbus.natsChangeRefusal" (dict "name" $name "replicas" $replicas "existing" $existing "claim" $claim) -}}

@@ -266,8 +266,10 @@ one refuses them, and its certificate needs no CA of ours), that Secret's ca.crt
 {{- if $vcts -}}
 {{- $labels = default dict (default dict (first $vcts).metadata).labels -}}
 {{- end -}}
-{{- $wasCluster := eq (toString (index $labels $key)) "true" -}}
-{{- if or (and $cluster (or (eq $was 1) (and (eq $was 0) (not $wasCluster)))) (and (not $cluster) (or (gt $was 1) $wasCluster)) -}}
+{{- /* More than one node was a cluster; a count of 1 or 0 is what its claim template's label says
+  (a cluster scaled down by hand still carries it; a StatefulSet without a template was single). */ -}}
+{{- $wasCluster := or (gt $was 1) (eq (toString (index $labels $key)) "true") -}}
+{{- if ne $cluster $wasCluster -}}
 {{- printf "nats.replicas: the StatefulSet %s runs %d node(s)%s and nats.replicas is %d: a change between one node and more is not made in place, in either direction (a cluster does not adopt a single node's data, and a single server refuses streams with several copies; a StatefulSet's claim templates cannot change either); install a new release (operator guide, \"Scale NATS from one node to three\")" .name $was (ternary " that were a cluster's" "" $wasCluster) (int .replicas) -}}
 {{- end -}}
 {{- else if .claim -}}
