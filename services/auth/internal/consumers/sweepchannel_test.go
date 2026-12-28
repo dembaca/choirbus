@@ -590,9 +590,13 @@ func TestSweepChannelDeletesUnderTheLockWhenTheUpdateFails(t *testing.T) {
 }
 
 // RT-6.50 step 8 (#1813): the update fails while a login waits to make the consumer anew without
-// the closed home; the consumer the login made stays, since the delete was done before it.
+// the closed home; the consumer the login made stays, since the delete was done before it, under
+// the lock. Before #1813 the delete came right after the lock was let go and mostly won the race
+// against this test's login too, so the behaviour alone does not tell the two apart: the log line
+// does (`under_lock=true`), and the subtest "made anew without the closed home" of
+// TestSweepChannelReadsAConsumerAgainWithoutTheLock fails on the old code every time.
 func TestSweepChannelKeepsTheConsumerALoginMadeAfterAFailedUpdate(t *testing.T) {
-	all, m, _ := deniedLab(t, noUpdate)
+	all, m, logs := deniedLab(t, noUpdate)
 	ensureGoals(t, all, ann1, "dev", "devops")
 	var made time.Time
 	sweepAheadOfALogin(t, m, ann1, func() { made = ensureGoals(t, all, ann1, "devops") })
@@ -600,6 +604,7 @@ func TestSweepChannelKeepsTheConsumerALoginMadeAfterAFailedUpdate(t *testing.T) 
 	if !madeAt(t, m, ann1.goals()).Equal(made) {
 		t.Error("the login's consumer was not kept")
 	}
+	wantLog(t, logs, `event="home not removed from the filters, consumer deleted"`, "under_lock=true")
 }
 
 // RT-6.50 step 8 (#1813): where the time under the lock runs out (the lock came late, the stream
