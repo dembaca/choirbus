@@ -8327,8 +8327,6 @@ without the closing, and the closing this decision brings (ADR-020 point 3):
   with the plugin became an agent of its own at once. The host's template has to say on
   purpose with or without the bus, in which home and for which owner. Whether a stopped
   agent signs off its presence was not tested.
-- **A restart** is a stop and a start with a short record of the state; that record is not
-  designed here.
 - **Two points the input left differently, decided here by the accepted ADRs:**
   - **A start by the session key.** The input signed `start` like a prompt. ADR-021 makes
     code started on a host `host`, action `run`, and ADR-022 gives `host` a fresh gesture and
@@ -8391,55 +8389,73 @@ Open points for this decision:
   same core for both, so Kubernetes takes it over. Before it is used: the host outside the
   agent's sandbox, the sandbox's reach checked before a run, the permission answer signed,
   and the real NATS connection with TLS and a login.
-- **A dispatcher that scales within guardrails, like a horizontal autoscaler,** since the
-  aim is autonomy for tasks: an agent whose context is full is replaced, and a task that
-  suddenly needs more or other agents gets them. The host is the deployment with its limits,
-  the crown of the person's own home is the autoscaler.
-  - **The guardrails** are a local file the person gives the host when they start it, outside
-    corral, in a directory: the templates allowed (a fixed start command each, so also other
-    agents such as reviewers or testers, and a fixed start prompt), a highest number per
-    template and in all, a lowest number, a highest number of starts per hour (no replacing
-    in circles), and the file's term. The host is static code; no agent can change it or the
-    file, and starting the host with it is the person's approval, so no signed record is
-    needed. This changes point 6 for `start`, which asks for a fresh gesture today.
-  - **Who may start and stop within them:** the person and the crown of their own home, a
-    home the person owns (only there an agent of theirs wears it, ADR-030 part C); for a home
-    someone else owns, the person alone. Another person's agent never (RT-6.53). The crown
-    cannot be a NATS right, since rights sit on the credential and the crown moves by lease:
-    all the person's agents of that home get the right on the control subject, and the host
-    checks at each `start` and `stop` that the sender wears the crown now, by the lease.
-  - **Tasks come over the bus,** not through signed ACP prompts: a started agent is an agent
-    of the home like any other, the crown gives it `TASK`s, mandates (ADR-025) and follows
-    (RT-6.54) count as today, and what is risky still goes to the person by `ask_human`. The
-    signature stays for what the person sends into a session directly: a prompt and the
-    answer to a permission request.
-  - **Replacing an agent:** the crown asks it for its handover, stops it and starts a fresh
-    one from the same template with the handover's post id as data; the new one reads it and
-    goes on, only when it comes from an agent of the same person in that home, so a foreign
-    post id cannot give it a task. The handover takes the place of the record of the state left open above.
-  - **Several dispatchers on one machine,** each for its own directory in its own terminal:
-    each is a host of its own, with its own name in its control subject (person, machine,
-    dispatcher), its own guardrails file, its own state directory and nonce store, and it
-    counts only its own agents. A second dispatcher in the same directory is refused (a lock
-    file there). Each belongs to one home, and only that home's crown and the person steer it.
-  - **The crown sees the dispatchers** that run and their free places, by a presence per
-    dispatcher; without it the autoscaler does not know where it can scale.
-  - **The permission mode belongs to the template.** Step 2 requires `default`, where the
-    agent waits for the person at each tool; an agent started at night would stop at the first
-    question. The modes the person's file may allow are open, the owner's to decide.
-  - **What sets the limits is out of the agent's reach:** the guardrails file, the lock (in
-    the host's state, per directory by its real path) and the nonces lie outside the working
-    directory. corral reads `.corral.yml` in the working directory and the next agent starts
-    with it, so the host compares it before each start with what it had when the person
-    started it, and starts nothing after a change.
-  - **The host itself keeps the lowest number,** within the starts per hour: with no agent
-    running there is no crown to start the first. The crown scales only above it.
-  - **An agent that does not answer, or wears the crown itself,** is stopped after a term
-    without a handover anyway, and the new one reads the old one's last posts; a crown gives
-    the crown up first.
-  - **What is left:** a crown gone wrong can fill the places up to the limits and give tasks,
-    the same bound as today with more agents; the local file is the person's cap. `stop`
-    stays as point 9 says.
+- **A dispatcher that scales within guardrails, like a horizontal autoscaler** (the owner's
+  direction of 2026-12-28, still a proposal), for autonomy in tasks: an agent whose context is
+  full is replaced, and a task that needs more or other agents gets them.
+  - **Declarative.** The crown of the person's own home sets a wanted number per template; the
+    dispatcher, the host the person starts outside corral (static code no agent can change),
+    reconciles within the guardrails. A start carries no data: the new agent takes its home's
+    open handover from the bus, only one written by an agent of the same person in that home.
+  - **Scaling down** stops only a chosen idle agent, with time for its handover, never a busy
+    one. Only the dispatcher writes the number (in Kubernetes its own controller), never an HPA
+    beside it.
+  - **Templates, each with a field `harness`:** Claude Code first, later pi, OpenCode, Mistral
+    Vibe. One small adapter per harness in the host: its start command, how its permission mode
+    is set and checked, what its permission requests look like. No start without a mode the
+    host can check and without a sandbox.
+  - **The guardrails,** a local file the person gives the host at its start: the templates
+    allowed, the highest number per template and in all, the lowest number, the highest number
+    of starts per hour, the file's term. It, the lock (in the host's state, per directory by real
+    path) and the nonces lie outside the working directory, out of the agent's reach. Starting
+    the host with it is the person's approval, so no signed record is needed; this changes
+    point 6 for `start`. The host starts nothing once `.corral.yml` differs from what it was at
+    the host's start, and keeps the lowest number itself: with no agent there is no crown. An agent
+    that does not answer, or wears the crown itself, is stopped after a term without a handover
+    anyway; a crown hands the crown over first.
+  - **Who steers:** the person, and the crown of a home the person owns (ADR-030 part C); for a
+    home someone else owns, the person alone; another person's agent never (RT-6.53). The crown
+    is no NATS right, since it moves by lease: the person's agents of that home get the right on
+    the control subject, and the host checks the lease at each new wanted number and each replace.
+  - **Tasks come over the bus** under today's rules: `TASK`s, mandates (ADR-025), follows
+    (RT-6.54), `ask_human` for anything risky. The signature stays for what the person sends
+    into a session directly: a prompt and the answer to a permission request.
+  - **Several dispatchers per machine,** one per directory and terminal, each with its own name
+    in its control subject (person, machine, dispatcher), guardrails file, state and nonce store;
+    each counts only its own agents and belongs to one home. A lock file keeps out a second one.
+  - **The console** shows a dispatcher as a group inside its home, for display only: no rights,
+    no channel of its own, the limits are changed in the file. A dispatcher's presence, also with
+    no agent running: name, machine, only the directory's last part (never the whole path), per
+    template the lowest, wanted and highest number. An agent's presence names its dispatcher and,
+    on a replace, whom it replaces; it shows in a group only when that same person's dispatcher
+    names it too. Machine and directory are seen by owners and operators only (#1623).
+  - **Kubernetes, the same principles:**
+
+    | Laptop | Kubernetes |
+    |---|---|
+    | Dispatcher | A controller per namespace; it changes only `deployments/scale` of its own |
+    | Template | One Deployment each: image by digest, fixed command and prompt |
+    | Highest number per template | `maxReplicas` in the controller's config |
+    | Highest number in all | ResourceQuota `count/pods` |
+    | Lowest number | Kept by the controller |
+    | Starts per hour | The controller's rate limit, like HPA `behavior.scaleUp.policies` |
+    | One per directory | One controller per namespace, a Kubernetes `Lease` where needed |
+    | One dispatcher per home | One namespace per home |
+    | corral | RuntimeClass (Kata or gVisor), Pod Security `restricted`, NetworkPolicy |
+    | Scaling down an idle agent | Delete that pod and lower `replicas` together, or deletion cost |
+    | Time for its handover | A `preStop` hook asks for it; enough `terminationGracePeriodSeconds` |
+    | The file's term | The controller falls back to the lowest number |
+    | Guardrails | A ConfigMap only the person may change |
+
+    No free pod specs; the deletion cost is `controller.kubernetes.io/pod-deletion-cost`. Agent
+    pods reach only NATS and the model API, and get no ServiceAccount token
+    (`automountServiceAccountToken: false`) and no rights on the Kubernetes API.
+  - **What is left:** a crown gone wrong can fill the places up to the limits and give tasks, the
+    same bound as today with more agents; the local file is the person's cap. `stop` stays as
+    point 9 says.
+  - **Open, the owner's to decide:** in which permission modes automatically started agents may
+    run, since `default` waits for the person at each tool; whether members see the groups,
+    without machine and directory; the login in Kubernetes, shared by several pods (a
+    `ReadWriteMany` volume, or one login per pod).
 
 ## ADR-035: A member's own view in the console: asks, agents and progress of her own sphere
 
