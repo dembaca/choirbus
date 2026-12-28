@@ -5147,7 +5147,7 @@ class NatsBus:
     def _not_ahead(self, server_time: float, sent: float) -> None:
         """An own presence, sent at `sent` (`steady`) and stamped `server_time`: the server stamps after the sending, so
         its time is at most that stamp and what has passed since the sending. `_passed` ahead of that (the server's
-        clock was set back, the host's runs faster) comes back to it, never behind the server."""
+        clock was set back, the host's runs faster) comes back to it, but not below `_server_now`."""
         stamp, at = self._newest_stamp
         if stamp + sent - at > server_time:
             self._newest_stamp = (server_time, sent)
