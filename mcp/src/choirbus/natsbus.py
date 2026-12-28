@@ -3440,6 +3440,15 @@ class NatsBus:
         """What people send waits, and has for backlog.SETTLE_SEC (bus_info, RT-6.42 step 9a)."""
         return self._unjudged() and self._unjudged_long()
 
+    def people_wait(self, bounded: bool) -> bool:
+        """RT-6.42 step 9a in the inbox: what people sent stays queued, but for a `bounded` one past the bound."""
+        return self._unjudged() and not (bounded and self._unjudged_long())
+
+    def people_queued(self, channel: str, items: list[BacklogItem]) -> None:
+        """What stays queued in the inbox: past the bound an earlier yes lapses, as `people_known` has it."""
+        if self.people_overdue:
+            self._overdue(channel, lambda: items, "queued")
+
     async def people_known(self, d: _Delivery | None = None, *, bounded: bool = False) -> bool:
         """RT-6.42 step 9a: people's answers wait for the session's own attestation (`_unjudged`): the event `d`, and in
         order what its consumer brings after it. Past backlog.SETTLE_SEC an earlier yes may lapse (`on_people_overdue`),
@@ -3461,13 +3470,13 @@ class NatsBus:
                 return False
         return True
 
-    def _overdue(self, channel: str, items: Callable[[], Iterable[BacklogItem | None]]) -> None:
+    def _overdue(self, channel: str, items: Callable[[], Iterable[BacklogItem | None]], where: str = "") -> None:
         """Tells `on_people_overdue` what waits, every BACKLOG_TICK_SEC. An error there never ends the wait: it is logged,
         and the next look tries again."""
         now = time.monotonic()
-        if self.on_people_overdue is None or now < self._overdue_at.get(channel, 0.0) + BACKLOG_TICK_SEC:
+        if self.on_people_overdue is None or now < self._overdue_at.get(channel + where, 0.0) + BACKLOG_TICK_SEC:
             return
-        self._overdue_at[channel] = now
+        self._overdue_at[channel + where] = now
         try:
             self.on_people_overdue(channel, [i for i in items() if i is not None])
         except Exception as exc:  # noqa: BLE001

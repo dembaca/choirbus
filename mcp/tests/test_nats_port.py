@@ -116,6 +116,9 @@ class FakeNats:
         self.cards: dict[str, natsbus.PresenceCard] = {}
         self.goals: dict[str, dict[str, Any]] = {}
 
+    def people_wait(self, bounded: bool) -> bool:
+        return False
+
     async def people_known(self) -> bool:
         return True  # RT-6.42 step 9a: nothing to wait for
 

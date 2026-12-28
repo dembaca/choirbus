@@ -147,6 +147,7 @@ def _forgets(exc: Exception) -> bool:
 # A call joins a connect under way for at least this long (RT-6.2 step 1): a one-second check on a
 # reconnect gets through a short backfill instead of always answering "catching up".
 CONNECT_JOIN_MIN_SEC = 5.0
+PEOPLE_POLL_SEC = 0.1  # how often a read looks whether what people sent can be judged now (RT-6.42 step 9a)
 
 # An older ask's question, `🙋 @<human> — **<need>**`, as client.ask_title
 # reads it from a post without props (RT-6.11 step 1).
@@ -1611,9 +1612,9 @@ class WebSocketInbox:
         one); None when all it took were dropped (`_batch`)."""
         if self._getter is not None and not self._getter.done():
             self._getter.cancel()
-        if not self._queue.empty():  # what is queued now goes first, also while the backfill goes on
+        if self._ready():  # what is queued now goes first, also while the backfill goes on
             return self._batch(self._queue.get_nowait(), max_events) or None
-        getter = asyncio.ensure_future(self._queue.get())
+        getter = asyncio.ensure_future(self._get())
         self._getter = getter
         try:
             await asyncio.wait({getter}, timeout=timeout_sec)
@@ -1632,6 +1633,29 @@ class WebSocketInbox:
             # as the timeout ran out is used: the event is not dropped.)
             return []
         return self._batch(getter.result(), max_events) or None
+
+    def unjudged(self, event: ClassifiedEvent) -> bool:
+        """RT-6.42 step 9a: a person's event that cannot be judged now, the session's own attestation being gone. It stays
+        in the queue, not handed over: withdrawals, the read watermark and the counts see it there."""
+        waits = getattr(self.client, "people_wait", None)
+        return waits is not None and event.kind not in OWN_EVENTS and waits(event.post.user_id, event.kind == "dm") is True
+
+    @property
+    def people_wait(self) -> bool:
+        """Whether a queued event waits for the own attestation, for the result's hint."""
+        return any(self.unjudged(e) for e in self._waiting())
+
+    def _ready(self) -> bool:
+        """Whether a queued event can go to the agent now; those that cannot may end an earlier answer."""
+        queued = list(self._queue._queue)  # type: ignore[attr-defined]  # see waits()
+        if held := [e for e in queued if self.unjudged(e)]:
+            self.client.people_queued(held)  # type: ignore[attr-defined]  # a client with `people_wait` has it
+        return len(held) < len(queued)
+
+    async def _get(self) -> ClassifiedEvent:
+        while not self._queue.empty() and not self._ready():
+            await asyncio.sleep(PEOPLE_POLL_SEC)
+        return await self._queue.get()
 
     def superseded(self, event: ClassifiedEvent) -> bool:
         """RT-6.63, #1613: a held_back event a later release of its post superseded (foreigngate.Gate.superseded)."""
@@ -1658,6 +1682,8 @@ class WebSocketInbox:
         for e in dropped:
             backlog.handed(e.mark)
         queued = [e for e in queued if not any(e is d for d in dropped)]
+        held = [e for e in queued if self.unjudged(e)]  # RT-6.42 step 9a: back into the queue, in their order
+        queued = [e for e in queued if not any(e is h for h in held)]
         # Mentions and DMs first: a backlog of channel posts must never push the
         # one message that wants an answer past max_events. Gated posts, data
         # only, come last (RT-6.16). The note that the session is back goes before all: the
@@ -1665,7 +1691,7 @@ class WebSocketInbox:
         queued.sort(key=lambda e: (e.kind != a2a.SESSION_BACK, bool(e.gated),
                                    e.kind not in ("mention", "dm", "reaction", "stall")))
         events, rest = queued[:max(1, max_events)], queued[max(1, max_events):]
-        for e in rest:
+        for e in [*held, *rest]:
             self._queue.put_nowait(e)
         self.pending = len(rest)
         return events

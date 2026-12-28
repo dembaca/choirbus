@@ -1073,7 +1073,8 @@ async def _wake_waiting() -> tuple[list[str], list[dict[str, Any]]] | None:
     while there is no inbox to judge (not connected, nothing queued). Only looks."""
     if _inbox is None:
         return None
-    events = [e for e in _inbox.unhanded() if e.kind not in OWN_EVENTS]  # counted apart
+    # the own events are counted apart; what cannot be judged yet wakes once it can (RT-6.42 step 9a)
+    events = [e for e in _inbox.unhanded() if e.kind not in OWN_EVENTS and not _inbox.unjudged(e)]
     if not events:
         return ([], []) if _inbox.connected else None
     return await _judged(await _wake_items(events))
@@ -4648,11 +4649,22 @@ async def _handing_over(inbox: Any, events: list[Any]) -> AsyncIterator[None]:
     await inbox.ack(events)
 
 
+async def _items_judged(inbox: Any, events: list[Any], raw: bool = False) -> list[dict[str, Any]]:
+    """The taken events' items. Where the own attestation ran out meanwhile, a person's among them was perhaps judged
+    without it (RT-6.42 step 9a): all go back into the inbox, and `events` is empty."""
+    items = await _event_items(events, raw)
+    if any(inbox.unjudged(e) for e in events):
+        inbox.nack(events)
+        events.clear()
+        return []
+    return items
+
+
 async def _waited_result(inbox: Any, events: list[Any], raw: bool) -> str:
     """The result of wait_for_events for its claimed events. Everything that waits on the network
     comes before what books a hand-over (👀, the post to answer, the counters), so a cancel books
     nothing."""
-    payload = await _event_items(events, raw)
+    payload = await _items_judged(inbox, events, raw)
     await _view_before_judging(events)
     await _typing_for_task(events, payload)
     await _crown_events(events, payload)
@@ -4676,6 +4688,8 @@ async def _waited_result(inbox: Any, events: list[Any], raw: bool) -> str:
     except Exception as exc:  # noqa: BLE001 — a counter never fails the call
         log.warning("poll not counted: %s", type(exc).__name__)
     payload.extend(_catching_up_item(inbox, events))
+    if inbox.people_wait:  # RT-6.42 step 9a
+        payload.append({"kind": "hint", "text": "This session's attestation is missing" + PEOPLE_WAIT})
     more = getattr(inbox, "pending", 0)
     if events and more:
         # More than max_events were queued; mentions and DMs came first.
@@ -5715,7 +5729,7 @@ async def _push_wait(timeout: float) -> list[dict[str, Any]]:
     inbox = _get_inbox()
     events = await inbox.take(timeout_sec=timeout, max_events=10)
     try:
-        items = await _event_items(events)
+        items = await _items_judged(inbox, events)
     except BaseException:
         inbox.nack(events)
         raise
