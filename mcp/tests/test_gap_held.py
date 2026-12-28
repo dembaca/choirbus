@@ -10,14 +10,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_first_event_gap import CH, DM, HU, LANES, Alice, Service, _at, _held, _logs_in, _record
+from test_first_event_gap import CH, HU, LANES, Alice, Service, _at, _held, _logs_in, _record
 from test_natsbus import Rig, _reply, _unit_bus, rig, until  # noqa: F401 — the fixture
 from test_people_over_nats import _hu_reply
 
 from choirbus import backlog, natsbus
 from choirbus.natsbus import Message, encode
-
-AGENTS = pytest.mark.parametrize("lane", [CH, DM], ids=["agents", "dms"])
 
 
 class Lane:
@@ -164,87 +162,73 @@ async def test_a_forgotten_cursor_takes_it_along(why: str) -> None:
 
 # --- nothing comes after the try --------------------------------------------------------------------------------------
 
-@AGENTS
-async def test_it_goes_on_without_a_next_event_and_a_later_login_still_brings_the_rest(
-        rig: Rig, monkeypatch: pytest.MonkeyPatch, lane: str) -> None:  # noqa: F811
-    monkeypatch.setattr(backlog, "SETTLE_SEC", 0.6)
+async def _silent(rig: Rig, monkeypatch: pytest.MonkeyPatch, lane: str, cursor: bool = True) -> Alice:  # noqa: F811
+    """b is missing, c is held, and nothing came of the lane within SETTLE_SEC of the new try's login."""
+    monkeypatch.setattr(backlog, "SETTLE_SEC", 0.4)
     service = Service(rig, monkeypatch)
     alice = await Alice(rig, service).up()
-    noted: list[Any] = []
-    alice.bus.on_gap = lambda *a: noted.append(a)
-    await alice.says(lane, "a")
-    await alice.hears(lane, "a")
+    other = HU if lane == CH else CH
+    first = lane if cursor else other
+    await alice.says(first, "a")
+    await alice.hears(first, "a")
     service.misses, service.between = 2, lambda: alice.says(lane, "b")
     await alice.next_login()
     await alice.says(lane, "c")
-    await alice.hears(lane, "a", "c")
-    assert alice.logins == 3 and len(noted) == 1 and list(alice.bus.gaps_left()) == [lane]
+    await until(lambda: alice.logins == 3 and list(alice.bus.gaps_left()) == [lane], timeout=10, what="the silent try")
+    await asyncio.sleep(0.3)  # one more heartbeat
+    assert alice.got[lane] == ["a"] * cursor and len(alice.bus._gap_held[lane]) == 1
+    return alice
+
+
+@LANES
+async def test_what_is_held_waits_for_the_next_event(rig: Rig, monkeypatch: pytest.MonkeyPatch, lane: str) -> None:  # noqa: F811
+    alice = await _silent(rig, monkeypatch, lane)
+    noted: list[list[str]] = []
+    alice.bus.on_gap = lambda _lane, _ranges: noted.append(list(alice.got[lane]))
+    await alice.says(lane, "d", "e")
+    await alice.hears(lane, "e")
     await alice.next_login(renewal=True)
-    await alice.hears(lane, "a", "c", "b")
+    await alice.says(lane, "f")
+    await alice.hears(lane, "f")
+    assert alice.got[lane] == ["a", "c", "d", "e", "f"] and noted == [["a"]] and alice.logins == 4
+
+
+@LANES
+@pytest.mark.parametrize("renewal", [True, False], ids=["renewal", "lost"])
+@pytest.mark.parametrize("cursor", [True, False], ids=["cursor", "none handed yet"])
+async def test_or_for_the_next_login_which_reads_from_the_same_start(  # noqa: PLR0913
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, lane: str, renewal: bool, cursor: bool) -> None:  # noqa: F811
+    alice = await _silent(rig, monkeypatch, lane, cursor)
+    await alice.next_login(renewal)
+    await alice.hears(lane, "b", "c")
     await alice.says(lane, "d")
     await alice.hears(lane, "d")
-    assert alice.got[lane] == ["a", "c", "b", "d"] and alice.bus.gaps_left() == {}
+    assert alice.got[lane] == ["a"] * cursor + ["b", "c", "d"]
+    assert alice.bus.gaps_left() == {} and not alice.bus._gap_held[lane]
 
 
-async def _silence(one: Lane) -> None:
-    one.bus._connected, one.bus._opened_at = True, time.monotonic() - backlog.SETTLE_SEC - 1
-    one.bus._gaps_silent()
-    await asyncio.sleep(0.02)
-
-
-async def test_the_next_event_after_that_leaves_nothing_out() -> None:
-    one = Lane()
-    await one.twice((8, 2))
-    await _silence(one)
-    await _silence(one)
-    assert one.got == ["8"] and one.bus.since()[CH][0] == 5
-    await one.comes(12, 4)
-    assert one.got == ["8", "12"] and [r for _, r, _ in one.noted] == [[(6, 7)], [(9, 11)]]
-
-
-async def test_a_persons_events_wait_for_the_next_one() -> None:
-    one = Lane(HU)
-    await one.twice((8, 2))
-    await _silence(one)
-    assert one.got == [] and one.noted == [] and one.bus._hello_since()[natsbus.HU_SINCE + "home"][0] == 5
-    await one.comes(12, 4)
-    assert one.got == ["8", "12"]
-
-
-async def test_an_event_that_comes_meanwhile_waits_its_turn() -> None:
-    one, slow = Lane(), asyncio.Event()
+@LANES
+async def test_silence_moves_no_cursor_and_the_next_event_leaves_nothing_out(lane: str) -> None:
+    one = Lane(lane)
     await one.twice((8, 2), (9, 3))
-
-    async def hands(ev: Any) -> None:
-        await slow.wait()
-        one.got.append(ev.message.text)
-
-    one.bus._on_event = hands
-    await _silence(one)
-    later = asyncio.create_task(one.comes(12, 6))
-    await asyncio.sleep(0.02)
-    slow.set()
-    await later
-    assert one.got == ["8", "9", "12"] and one.bus.since()[CH][0] == 12
-
-
-async def test_nothing_goes_on_by_itself_once_something_comes() -> None:
-    """The event came just before: what is held past it waits for the lane."""
-    one = Lane()
-    await one.twice((8, 2), (9, 3))
-
-    async def hands(ev: Any) -> None:
+    for _ in range(2):
+        one.bus._connected, one.bus._opened_at = True, time.monotonic() - backlog.SETTLE_SEC - 1
+        one.bus._gaps_silent()
         await asyncio.sleep(0.02)
-        one.got.append(ev.message.text)
+    assert one.got == [] == one.noted and list(one.bus.gaps_left()) == [lane]
+    assert one.bus._hello_since()[natsbus.HU_SINCE + "home" if lane == HU else lane][0] == 5
+    await one.comes(12, 5)
+    assert one.got == ["8", "9", "12"] and [r for _, r, _ in one.noted] == [[(6, 7), (10, 11)]]
 
-    one.bus._on_event = hands
-    one.bus._connected, one.bus._opened_at = True, time.monotonic() - backlog.SETTLE_SEC - 1
-    one.bus._gaps_silent()
-    await one.comes(8, 2)
-    await asyncio.sleep(0.05)
-    assert one.got == ["8"] and one.bus.since()[CH][0] == 8
-    await one.comes(9, 3)
-    assert one.got == ["8", "9"]
+
+@LANES
+async def test_what_a_lane_read_again_whole_leaves_out_goes_on_too(lane: str) -> None:
+    """Its numbers show no gap, but what is held from before the event did not come."""
+    one = Lane(lane)
+    await one.twice((8, 2), (9, 3))
+    await one.comes(9, 1)
+    await one.comes(12, 2)
+    assert one.got == ["8", "9", "12"]
 
 
 # --- the end meanwhile ------------------------------------------------------------------------------------------------
@@ -267,17 +251,44 @@ async def test_a_session_that_ends_during_the_try_hands_on_nothing(
     assert alice.got[lane] == ["a"] and not alice.bus._gap_held
 
 
-async def test_nor_does_one_that_ends_while_it_is_handed_on() -> None:
-    one = Lane()
+@LANES
+async def test_nor_does_one_that_ends_while_it_is_handed_on(lane: str) -> None:
+    """The event that goes on neither: the cursor would pass what is still held."""
+    one = Lane(lane)
     await one.twice((8, 2), (9, 3))
 
     def last(ev: Any) -> None:
         one.got.append(ev.message.text)
         one.bus._stopping = True
 
-    one.bus._on_event = last
-    await one.bus._gap_hands(CH)
-    assert one.got == ["8"]
+    one.bus._on_event = one.bus._on_person = last
+    await one.comes(12, 5)
+    assert one.got == ["8"] and one.bus._last_seq[lane] == 8
+
+
+@LANES
+async def test_a_hand_over_under_way_ends_with_its_connection(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, lane: str) -> None:  # noqa: F811
+    """So two connections never hand on what is held side by side."""
+    alice, waits = await _silent(rig, monkeypatch, lane), asyncio.Event()
+    hands, ended = (alice.bus._on_event, alice.bus._on_person), []
+
+    async def stuck(_ev: Any) -> None:
+        try:
+            await waits.wait()
+        except asyncio.CancelledError:
+            ended.append(alice.logins)
+            raise
+
+    alice.bus._on_event = alice.bus._on_person = stuck
+    await alice.says(lane, "d")
+    await until(lambda: bool(alice.bus._gap_held[lane]) and lane in alice.bus._gap_shown, timeout=10, what="the hand-over")
+    alice.bus._on_event, alice.bus._on_person = hands
+    await alice.next_login()
+    assert ended == [3]  # before the next login
+    waits.set()
+    await alice.hears(lane, "b", "c", "d")
+    assert alice.got[lane] == ["a", "b", "c", "d"]
 
 
 @LANES
@@ -375,6 +386,48 @@ async def test_while_the_backlog_is_held_it_joins_it_and_counts_as_from_before_t
     assert one.got == [] and [i.seq for i in c.items] == [48, 49, 52] and c.broke == {48, 49} and c.missed
     ((_ch, keep, dropped),) = b.due(one.at + backlog.SETTLE_SEC + 1, True)
     assert [i.seq for i in keep] == [49, 52] and [(i.seq, i.unsure) for i in dropped] == [(48, True)]
+
+
+async def test_what_came_itself_is_held_no_longer_while_the_backlog_waits(tmp_path: Path) -> None:
+    """The cursor stays before the backlog's verdict; what the lane brought again counts as from now, and once."""
+    one = Lane(HU, cursor=0)
+    one.bus.backlog = b = _held(tmp_path)
+    one.logs_in()
+    b.live_from = one.at - 60
+    await one.comes(48, 2, YES | {"ref": 40})
+    b.lost()
+    b.next_cuts(one.at)
+    b.logged_in(one.at, ["home"])
+    one.logs_in()
+    await one.comes(48, 1, YES | {"ref": 40})
+    await one.comes(49, 2)
+    c = b._chans["home"]
+    assert [i.seq for i in c.items] == [48, 49] and not c.broke and one.noted == [] and not one.bus._gap_held[HU]
+
+
+@LANES
+async def test_a_delivery_that_ends_early_leaves_nothing_for_the_next_login(lane: str) -> None:
+    """The gap was seen at a delivery whose hand-over was cut off; the next login reads whole."""
+    one, lapsed = Lane(lane), []  # type: ignore[var-annotated]
+    await one.twice((8, 2))
+    hands = one.bus._on_event, one.bus._on_person
+
+    async def stuck(_ev: Any) -> None:
+        await asyncio.sleep(60)
+
+    one.bus._on_event = one.bus._on_person = stuck
+    coming = asyncio.create_task(one.comes(12, 5))
+    await asyncio.sleep(0.02)
+    coming.cancel()
+    await asyncio.gather(coming, return_exceptions=True)
+    one.bus._on_event, one.bus._on_person = hands
+    one.bus.answered_asks = lambda _ch: [7]
+    one.bus.lapse_ask = lambda _ch, i, _at: not lapsed.append(i.target)  # type: ignore[func-returns-value]
+    one.noted.clear()
+    one.logs_in()
+    for n, seq in enumerate((7, 8, 12), 1):
+        await one.comes(seq, n)
+    assert one.got == ["7", "8", "12"] and one.noted == [] and lapsed == []
 
 
 # --- a gap that was none ------------------------------------------------------------------------------------------------
