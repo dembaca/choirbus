@@ -12,10 +12,12 @@ The agent does not know how NATS and the login are provided: it gets a `spawn` c
 makes the (unstarted) `BusProcess` for a state directory. `LocalLab` is one provider: a
 nats-server on 127.0.0.1 started through `natsproc.popen`, the login service's part as a
 stand-in on the admin connection (`LabLogin`: consumers from the hello's `since`, the people
-consumer from `@hu.<channel>`, the channel record with the backlog's `cut`, the attestation at
-each login), the Mattermost stub, and the bridge's part (`BridgeStandIn`: its records, the
-people's posts and reactions on `<bus>.hu`, a person's DM on `<bus>.hu.dm`, and the history
-read with its Mattermost copies of the home's NATS posts under each agent's bridge bot). A
+consumer from `@hu.<channel>`, the trust consumer anew at each login, the channel record with
+the backlog's `cut`, the attestation at each login with each agent's own owner), the Mattermost
+stub, the bridge's part (`BridgeStandIn`: its records, the people's posts and reactions on
+`<bus>.hu`, a person's DM on `<bus>.hu.dm`, and the history read with its Mattermost copies of
+the home's NATS posts under each agent's bridge bot), and the console's (`ConsoleStandIn`: a
+person's unsigned "Accept foreign requests from" on the trust carrier, RT-6.64). A
 `dev/compose` provider would hand the agent a `spawn` for its own login and NATS instead.
 
 What the stand-ins are copied from, and what they leave out, is in testrig/README.md
@@ -42,6 +44,7 @@ from .natsrig import (
     OWNER,
     SINCE_DM,
     SINCE_PRESENCE,
+    TRUST_STREAM,
     Admin,
     Identity,
     NatsServer,
@@ -200,20 +203,35 @@ def people_consumer(agent: str, ch: str, start: int = 0) -> dict[str, Any]:
     return cfg
 
 
+def trust_consumer(agent: str, home: str) -> dict[str, Any]:
+    """`<agent>_trust` as consumers/manager.go makes it: the home's trust objects (`trust.<home>.*`), all of
+    them from the stream's start (DeliverAll), made anew at every login."""
+    return {"durable_name": f"{agent}_trust", "deliver_subject": f"deliver.{agent}.trust", "ack_policy": "none",
+            "deliver_policy": "all", "inactive_threshold": HOUR_NS, "filter_subject": f"trust.{home}.*",
+            "metadata": {"agent": agent}}
+
+
 class LabLogin(Admin):
     """`Admin` with the parts of the login service a resumed session reads: the people consumer
     made anew from the hello's `@hu.<channel>` (RT-6.35 step 3), the channel record with `cut`
-    for the hello's `cuts` (RT-6.65 step 2: nothing moved, so `[]`), and the session's
-    attestation written at each login with `attest_sec` validity (callout/attest.go; the login
-    service writes it with the credential's `Lifetime`).
+    for the hello's `cuts` (RT-6.65 step 2: nothing moved, so `[]`), the TRUST stream and the
+    consumer `<agent>_trust` made anew at every login from the stream's start (manager.go,
+    `trust.<home>.*`), and the session's attestation written at each login with `attest_sec`
+    validity (callout/attest.go; the login service writes it with the credential's `Lifetime`):
+    the agent's owner, trusting that owner alone, the home's owner `home_owner`, the home not
+    public, and `owner_key_list` where `key_lists` names a word for the owner (RT-6.41 step 3).
 
     `attest_delay_sec` above 0 writes a login's attestation that much after the login instead of
     before its answer: a row's way to have a session's events arrive before its new attestation.
     `attested` notes each attestation written: (agent, `time.monotonic()`, its `exp`)."""
 
-    def __init__(self, server: NatsServer, agents: list[Identity], attest_sec: int = ATTEST_SEC) -> None:
+    def __init__(self, server: NatsServer, agents: list[Identity], attest_sec: int = ATTEST_SEC, *,
+                 home_owner: str = OWNER, key_lists: dict[str, str] | None = None) -> None:
         super().__init__(server, agents)
         self.attest_sec = attest_sec
+        self.owner_of = {a.name: a.owner for a in agents}
+        self.home_owner = home_owner
+        self.key_lists = dict(key_lists or {})
         self.attest_delay_sec = 0.0
         self.attested: list[tuple[str, float, int]] = []
         self.hellos: list[dict[str, Any]] = []
@@ -236,9 +254,15 @@ class LabLogin(Admin):
         if code not in (None, CONSUMER_EXISTS):  # one kept with another start goes on from there
             raise RuntimeError(f"consumer {name} not made: {code}")
 
+    async def streams(self) -> None:
+        await super().streams()
+        await self.api("$JS.API.STREAM.CREATE.TRUST", TRUST_STREAM)
+
     async def consumers(self, agent: str, channels: list[str] | None = None,
                         since: dict[str, int] | None = None) -> None:
         since = since or {}
+        home = (channels or [HOME])[0]
+        await self._recreate("TRUST", f"{agent}_trust", trust_consumer(agent, home), True)
         for stream, name, cfg in consumer_specs(agent, channels or [HOME], since):
             if "_hu_" in name:
                 ch = name.split("_hu_", 1)[1]
@@ -290,9 +314,13 @@ class LabLogin(Admin):
 
     async def _attest(self, agent: str, home: str) -> None:
         now = int(time.time())
-        attest = {"v": 1, "agent": agent, "home": home, "home_owner": OWNER,
-                  "owner": {"anchor": OWNER, "name": OWNER}, "trusted": [{"anchor": OWNER, "name": OWNER}],
-                  "cut": False, "iat": now, "exp": now + self.attest_sec}
+        owner = self.owner_of.get(agent, OWNER)
+        attest: dict[str, Any] = {
+            "v": 1, "agent": agent, "home": home, "home_owner": self.home_owner, "home_public": False,
+            "owner": {"anchor": owner, "name": owner}, "trusted": [{"anchor": owner, "name": owner}],
+            "cut": False, "iat": now, "exp": now + self.attest_sec}
+        if owner in self.key_lists:
+            attest["owner_key_list"] = self.key_lists[owner]
         await self.nc.publish(f"presence.attest.{agent}.v1", json.dumps(attest).encode())
         self.attested.append((agent, time.monotonic(), attest["exp"]))
 
@@ -335,6 +363,8 @@ class BridgeStandIn:
     home: str = HOME
     anchor: str = OWNER
     copies: bool = True
+    #: more persons whose anchor record the login service writes (the agents' owners besides `anchor`)
+    persons: tuple[str, ...] = ()
     people: list[PersonPost] = field(default_factory=list)
     #: what each history request asked, and the Mattermost ids of the copies it answered
     asked: list[dict[str, Any]] = field(default_factory=list)
@@ -361,15 +391,16 @@ class BridgeStandIn:
                 await self.write_records()
 
     async def write_records(self) -> None:
-        """The bridge's signal with its bot prefix and pieces, the owner's anchor record and
-        account record (the login service's), and a bot record per agent (RT-6.44 steps 2, 3)."""
+        """The bridge's signal with its bot prefix and pieces, the anchor records of the person and of
+        the agents' owners (the login service's), and a bot record per agent (RT-6.44 steps 2, 3)."""
         now = int(time.time())
-        records = [(f"presence.bridge.{self.home}.v1",
-                    {"v": 1, "home": self.home, "people": True, "iat": now, "exp": now + 180,
-                     "bot_prefix": BOT_PREFIX, "pieces": list(BRIDGE_PIECES)}),
-                   (f"presence.anchor.{self.anchor}.v1",
-                    {"v": 1, "anchor": self.anchor, "approver": True, "token_iat": now, "iat": now,
-                     "exp": now + 900})]
+        records: list[tuple[str, dict[str, Any]]] = [
+            (f"presence.bridge.{self.home}.v1",
+             {"v": 1, "home": self.home, "people": True, "iat": now, "exp": now + 180,
+              "bot_prefix": BOT_PREFIX, "pieces": list(BRIDGE_PIECES)})]
+        records += [(f"presence.anchor.{who}.v1",
+                     {"v": 1, "anchor": who, "approver": True, "token_iat": now, "iat": now, "exp": now + 900})
+                    for who in dict.fromkeys((self.anchor, *self.persons))]
         records += [(f"presence.bot.{a.name}.v1",
                      {"v": 1, "agent": a.name, "bot": a.uid, "username": BOT_PREFIX + a.name,
                       "owner_account": self._account, "iat": now, "exp": now + 600}) for a in self.agents]
@@ -546,6 +577,64 @@ def _ms(stamp: str) -> int:
     return int(whole * 1000) + int((frac + "000")[:3] or 0)
 
 
+# --- the console's part -------------------------------------------------------------------
+
+
+def canonical(obj: Any) -> bytes:
+    """signedobj.canonical for the plain values a record holds: sorted keys, no spaces, UTF-8 not escaped."""
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
+
+
+def _b64u(data: bytes) -> str:
+    import base64
+
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def envelope(obj: dict[str, Any], proofs: dict[str, Any]) -> bytes:
+    """pinning.make_envelope: the canonical bytes of the envelope around the object's canonical bytes."""
+    return canonical({"v": 1, "kind": "envelope", "object": _b64u(canonical(obj)), "proofs": dict(proofs)})
+
+
+def unsigned_requests(signer: str, level: str, people: tuple[str, ...] = (), *, home: str = HOME,
+                      now: int | None = None) -> dict[str, Any]:
+    """A person's "Accept foreign requests from" without a signature (RT-6.64 step 1, `unsigned.py`): kind
+    `foreign-requests` with the empty `signer_key`, `level` for `home` and as the default, a term of 30 days
+    (a copy of mcp/tests/unsigned_world.py `requests_obj` with the times of test_pinning.py `_times`)."""
+    now = int(time.time()) if now is None else now
+    return {"v": 1, "kind": "foreign-requests", "signer": signer, "signer_key": "", "default": level,
+            "homes": [{"home": home, "level": level, "people": list(people)}], "until": now + 30 * 86400,
+            "iat": now, "exp": now + 3600, "nonce": _b64u(os.urandom(16))}
+
+
+@dataclass
+class ConsoleStandIn:
+    """What the console's server publishes for a person's Manage page (RT-6.64 step 1a): their setting on the
+    trust carrier, `trust.<home>.<anchor>`, on the admin connection. `sent` keeps each (subject, bytes)."""
+
+    admin: Admin
+    sent: list[tuple[str, bytes]] = field(default_factory=list)
+
+    async def foreign_requests(self, signer: str, level: str, people: tuple[str, ...] = (), *,
+                               home: str = HOME) -> bytes:
+        """The unsigned record (`bare` of mcp/tests/unsigned_world.py: empty `proofs`), once TRUST holds it."""
+        raw = envelope(unsigned_requests(signer, level, people, home=home), {})
+        subject = f"trust.{home}.{signer.replace('.', '~')}"
+        await self.admin.nc.publish(subject, raw)
+        await self.admin.nc.flush(timeout=5)
+        end = time.monotonic() + 5
+        while True:
+            with contextlib.suppress(RuntimeError):
+                got = await self.admin.api("$JS.API.STREAM.MSG.GET.TRUST", {"last_by_subj": subject})
+                if _b64(got["message"]["data"]) == raw:
+                    break
+            if time.monotonic() > end:
+                raise RuntimeError(f"TRUST stored nothing of {subject}")
+            await asyncio.sleep(0.05)
+        self.sent.append((subject, raw))
+        return raw
+
+
 # --- the local provider -------------------------------------------------------------------
 
 
@@ -554,8 +643,12 @@ class LocalLab:
     with the lab (an async context manager). `labels` names the agents of the run."""
 
     def __init__(self, labels: list[str], *, attest_sec: int = ATTEST_SEC, copies: bool = True,
-                 session_env: dict[str, str] | None = None) -> None:
-        self.ids = {label: identity(label) for label in labels}
+                 session_env: dict[str, str] | None = None, owners: dict[str, str] | None = None,
+                 home_owner: str = OWNER, key_lists: dict[str, str] | None = None) -> None:
+        #: each agent's owner (`owners`, by label; OWNER for one it does not name)
+        self.ids = {label: identity(label, (owners or {}).get(label, OWNER)) for label in labels}
+        self.home_owner = home_owner
+        self.key_lists = dict(key_lists or {})
         #: added to each session process's environment (a row's switch, a test's hook)
         self.session_env = dict(session_env or {})
         self.attest_sec = attest_sec
@@ -565,6 +658,7 @@ class LocalLab:
         self.server: NatsServer | None = None
         self.login: LabLogin | None = None
         self.bridge: BridgeStandIn | None = None
+        self.console: ConsoleStandIn | None = None
         self.stub: Any = None
         self.relay: ByteProxy | None = None
 
@@ -589,7 +683,8 @@ class LocalLab:
         self.server = server = NatsServer(ids)
         st.push_async_callback(server.stop)
         await server.start()
-        self.login = login = LabLogin(server, ids, self.attest_sec)
+        self.login = login = LabLogin(server, ids, self.attest_sec, home_owner=self.home_owner,
+                                      key_lists=self.key_lists)
         st.push_async_callback(login.close)
         await login.connect()
         await login.streams()
@@ -601,7 +696,8 @@ class LocalLab:
         await login.nc.flush(timeout=5)
         for who in ids:  # what a session reads before its first login (play_planb's records)
             await login.records(who.name, HOME, "")
-        self.bridge = BridgeStandIn(login, ids, copies=self.copies)
+        self.bridge = BridgeStandIn(login, ids, copies=self.copies, persons=tuple(a.owner for a in ids))
+        self.console = ConsoleStandIn(login)
         refresh = await self.bridge.start()
         st.push_async_callback(_cancel, refresh)
         self.stub = await st.enter_async_context(MattermostStub())
@@ -652,4 +748,4 @@ async def _cancel(task: asyncio.Task[None]) -> None:
         await task
 
 
-__all__ = ["Arrival", "BridgeStandIn", "LabLogin", "LocalLab", "McpError", "ScriptedAgent", "alive"]
+__all__ = ["Arrival", "BridgeStandIn", "ConsoleStandIn", "LabLogin", "LocalLab", "McpError", "ScriptedAgent", "alive"]
