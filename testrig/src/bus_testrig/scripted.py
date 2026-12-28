@@ -657,23 +657,36 @@ class BridgeStandIn:
         """The bridge's history read (RT-6.42 step 11): the copies and the people's posts from
         `since` on, oldest first, `limit` of them; a `thread` read gives the root and its replies."""
         self.asked.append(dict(payload))
+        thread = str(payload.get("thread") or "")
+        rows = _picked(await self._rows(), thread, int(payload.get("since") or 0))
+        rows, more = _page(rows, max(1, int(payload.get("limit") or 200)))
+        self.answered_copies.update(r["id"] for r in rows if r.get("bot"))
+        return self._result(rows, thread, more)
+
+    async def _rows(self) -> list[dict[str, Any]]:
+        """Every row a read may give: the people's posts and, unless `copies` is off, the copies."""
         rows = [self._person_row(p) for p in self.people]
         if self.copies:
             rows += [c for c in (self._copy(*p) for p in await self._home_posts()) if c is not None]
-        thread = str(payload.get("thread") or "")
-        if thread:
-            rows = [r for r in rows if thread in (r["id"], r["root_id"])]
-        else:
-            rows = [r for r in rows if r["create_at"] >= int(payload.get("since") or 0)]
-        rows.sort(key=lambda r: r["create_at"])
-        rows, more = _page(rows, max(1, int(payload.get("limit") or 200)))
-        self.answered_copies.update(r["id"] for r in rows if r.get("bot"))
+        return rows
+
+    def _result(self, rows: list[dict[str, Any]], thread: str, more: bool) -> dict[str, Any]:
+        """The answer around one page of rows: `thread` for a thread read, `more` and `next` past the page."""
         out: dict[str, Any] = {"v": 1, "channel": self.home, "channel_id": CHANNEL, "posts": rows}
         if thread:
             out["thread"] = thread
         if more:
             out["more"], out["next"] = True, rows[-1]["create_at"] + 1
         return out
+
+
+def _picked(rows: list[dict[str, Any]], thread: str, since: int) -> list[dict[str, Any]]:
+    """A thread read's root and replies, else the rows from `since` (ms) on; oldest first."""
+    if thread:
+        rows = [r for r in rows if thread in (r["id"], r["root_id"])]
+    else:
+        rows = [r for r in rows if r["create_at"] >= since]
+    return sorted(rows, key=lambda r: r["create_at"])
 
 
 def _page(rows: list[dict[str, Any]], limit: int) -> tuple[list[dict[str, Any]], bool]:
