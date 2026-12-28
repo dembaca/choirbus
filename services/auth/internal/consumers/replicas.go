@@ -60,6 +60,9 @@ func (m *Manager) create(ctx context.Context, name, cfg string) error {
 	if !isAPI(err, errPeersDown) {
 		return err
 	}
+	if cerr := ctx.Err(); cerr != nil {
+		return cerr // the caller's time ended in a pause: no spent budget, no fallback
+	}
 	m.log.Warn(kvmake.OneCopyWarning(name), "stream", name, "want", m.cfg.Replicas, "reason", err.Error())
 	return m.api(ctx, "$JS.API.STREAM.CREATE."+name, cfg, nil)
 }
@@ -129,15 +132,32 @@ func (m *Manager) EnsureReplicas(ctx context.Context, names []string) {
 	if want == 0 {
 		return
 	}
+	checked, below := 0, 0
+	defer func() {
+		line := fmt.Sprintf("consumers: replica check: %d of %d checked, %d below the count", checked, len(names), below)
+		if below > 0 || checked < len(names) {
+			m.log.Warn(line, "want", want)
+			return
+		}
+		m.log.Info(line, "want", want)
+	}()
 	for _, name := range names {
 		if ctx.Err() != nil {
 			return
 		}
-		m.ensureReplicas(ctx, name, want)
+		ok, low := m.ensureReplicas(ctx, name, want)
+		if ok {
+			checked++
+		}
+		if low {
+			below++
+		}
 	}
 }
 
-func (m *Manager) ensureReplicas(ctx context.Context, name string, want int) {
+// ensureReplicas brings one stream to want. checked says the stream's INFO was answered (a stream
+// that is not there counts: it was looked at), below that it is still under the count afterwards.
+func (m *Manager) ensureReplicas(ctx context.Context, name string, want int) (checked, below bool) {
 	warn := func(what string, err error) {
 		m.log.Warn("consumers: replica count of a stream not changed", "stream", name, "want", want, "what", what,
 			"reason", err.Error(), "right", "$JS.API.STREAM.UPDATE."+name)
@@ -150,8 +170,9 @@ func (m *Manager) ensureReplicas(ctx context.Context, name string, want int) {
 	if err := m.api(c, "$JS.API.STREAM.INFO."+name, nil, &info); err != nil {
 		if !isAPI(err, errStreamNotFound) {
 			warn("info", err)
+			return false, false
 		}
-		return
+		return true, false
 	}
 	have := 1 // a configuration without the field has 1
 	if raw, ok := info.Config["num_replicas"]; ok {
@@ -160,14 +181,15 @@ func (m *Manager) ensureReplicas(ctx context.Context, name string, want int) {
 		}
 	}
 	if have == want || info.Config == nil {
-		return
+		return true, have < want
 	}
 	info.Config["num_replicas"] = json.RawMessage(strconv.Itoa(want))
 	c2, cancel2 := context.WithTimeout(ctx, replicasWait)
 	defer cancel2()
 	if err := m.api(c2, "$JS.API.STREAM.UPDATE."+name, info.Config, nil); err != nil {
 		warn("update", fmt.Errorf("the login service's JetStream user needs publish on $JS.API.STREAM.UPDATE.%s while the count changes: %w", name, err))
-		return
+		return true, have < want
 	}
 	m.log.Info("consumers: replica count of a stream changed", "stream", name, "was", have, "now", want)
+	return true, false
 }

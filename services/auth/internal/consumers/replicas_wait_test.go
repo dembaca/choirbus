@@ -3,6 +3,7 @@ package consumers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -31,6 +32,13 @@ type scriptedStream struct {
 	infos   int
 	creates []int // num_replicas of every creation request
 	offline bool  // a creation with more than one copy is answered 10005
+}
+
+// snapshot reads the counters the handlers write, under their lock.
+func (f *scriptedStream) snapshot() (infos int, creates []int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.infos, append([]int(nil), f.creates...)
 }
 
 func scriptedJS(t *testing.T, info, create []int) (*scriptedStream, *nats.Conn) {
@@ -130,8 +138,8 @@ func TestNoAnswerWaitsInAClusterStart(t *testing.T) {
 	if err := ensureBus(m, timed(t, 10*time.Second)); err != nil {
 		t.Fatalf("%v; log %v", err, rec.msgs)
 	}
-	if len(f.creates) != 2 || f.creates[0] != 3 || f.creates[1] != 3 {
-		t.Fatalf("creations: %v", f.creates)
+	if _, creates := f.snapshot(); len(creates) != 2 || creates[0] != 3 || creates[1] != 3 {
+		t.Fatalf("creations: %v", creates)
 	}
 	if rec.count("JetStream is not ready yet") != 3 {
 		t.Fatalf("one line per attempt (2 infos + 1 create): %v", rec.msgs)
@@ -147,8 +155,8 @@ func TestNoAnswerIsOneTryWithoutTheSetting(t *testing.T) {
 		if err := ensureBus(m, timed(t, 600*time.Millisecond)); err == nil {
 			t.Fatalf("%d: no error", n)
 		}
-		if f.infos != 1 {
-			t.Fatalf("%d: %d requests, want 1", n, f.infos)
+		if infos, _ := f.snapshot(); infos != 1 {
+			t.Fatalf("%d: %d requests, want 1", n, infos)
 		}
 	}
 }
@@ -162,8 +170,8 @@ func TestOfflinePeerIsWaitedFor(t *testing.T) {
 	if err := ensureBus(m, timed(t, 10*time.Second)); err != nil {
 		t.Fatalf("%v; log %v", err, rec.msgs)
 	}
-	if len(f.creates) != 3 || f.creates[0] != 3 || f.creates[2] != 3 || rec.count("refused") != 0 {
-		t.Fatalf("creations %v, log %v", f.creates, rec.msgs)
+	if _, creates := f.snapshot(); len(creates) != 3 || creates[0] != 3 || creates[2] != 3 || rec.count("refused") != 0 {
+		t.Fatalf("creations %v, log %v", creates, rec.msgs)
 	}
 }
 
@@ -179,9 +187,10 @@ func TestOfflinePeerAfterTheBudgetMakesOneCopyAndSaysWhatToDo(t *testing.T) {
 	if err := ensureBus(m, timed(t, 10*time.Second)); err != nil {
 		t.Fatalf("%v; log %v", err, rec.msgs)
 	}
-	n := len(f.creates)
-	if n < 3 || f.creates[n-1] != 1 || f.creates[n-2] != 3 {
-		t.Fatalf("tries at 3, then one at 1: %v", f.creates)
+	_, creates := f.snapshot()
+	n := len(creates)
+	if n < 3 || creates[n-1] != 1 || creates[n-2] != 3 {
+		t.Fatalf("tries at 3, then one at 1: %v", creates)
 	}
 	if rec.count("not ready yet") < 1 {
 		t.Fatalf("a line per wait: %v", rec.msgs)
@@ -201,7 +210,28 @@ func TestOtherRefusalFallsBackAtOnce(t *testing.T) {
 	if err := ensureBus(replicaManager(t, nc, &logRecorder{}, 3), timed(t, 10*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.creates) != 2 || f.creates[1] != 1 {
-		t.Fatalf("%v", f.creates)
+	if _, creates := f.snapshot(); len(creates) != 2 || creates[1] != 1 {
+		t.Fatalf("%v", creates)
+	}
+}
+
+// The caller's context ends in the pause after a 10005: that is no spent budget. No false
+// "created with 1 copy" warning, no request on an ended context; the context's error returns.
+func TestAContextEndAfterAnOfflinePeerIsNoOneCopyFallback(t *testing.T) {
+	waitSettings(t, time.Minute)
+	jsready.First, jsready.Max = 2*time.Second, 2*time.Second // a long pause
+	f, nc := scriptedJS(t, []int{errStreamNotFound}, []int{0})
+	f.offline = true
+	rec := &logRecorder{}
+	m := replicaManager(t, nc, rec, 3)
+	err := ensureBus(m, timed(t, 400*time.Millisecond))
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err %v, want the context's", err)
+	}
+	if rec.count("1 copy") != 0 {
+		t.Fatalf("a false warning: %v", rec.msgs)
+	}
+	if _, creates := f.snapshot(); len(creates) != 1 {
+		t.Fatalf("creations %v, want the one try before the pause", creates)
 	}
 }

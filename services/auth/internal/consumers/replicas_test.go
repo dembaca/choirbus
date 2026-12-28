@@ -251,3 +251,36 @@ func TestACreationRequestTakesTheCount(t *testing.T) {
 		t.Fatalf("checkStream with 3 replicas: %v", err)
 	}
 }
+
+// The step ends with one line: how many streams it got to and how many are still below the count
+// (also when its time ran out).
+func TestReplicaCheckEndsWithOneSummaryLine(t *testing.T) {
+	names := []string{"BUS", "KV_BUS_DIRECTORY", "PRESENCE"}
+	t.Run("all fine", func(t *testing.T) {
+		_, nc := newFakeJS(t, map[string]int{"BUS": 1, "KV_BUS_DIRECTORY": 3, "PRESENCE": 3})
+		rec := &logRecorder{}
+		replicaManager(t, nc, rec, 3).EnsureReplicas(tctx(t), names)
+		if rec.count("3 of 3 checked, 0 below the count") != 1 {
+			t.Fatalf("%v", rec.msgs)
+		}
+	})
+	t.Run("one stays below", func(t *testing.T) {
+		f, nc := newFakeJS(t, map[string]int{"BUS": 1, "KV_BUS_DIRECTORY": 3, "PRESENCE": 3})
+		f.refuse["BUS"] = true
+		rec := &logRecorder{}
+		replicaManager(t, nc, rec, 3).EnsureReplicas(tctx(t), names)
+		if rec.count("3 of 3 checked, 1 below the count") != 1 {
+			t.Fatalf("%v", rec.msgs)
+		}
+	})
+	t.Run("time ran out", func(t *testing.T) {
+		_, nc := newFakeJS(t, map[string]int{"BUS": 1, "KV_BUS_DIRECTORY": 3, "PRESENCE": 3})
+		rec := &logRecorder{}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		replicaManager(t, nc, rec, 3).EnsureReplicas(ctx, names)
+		if rec.count("0 of 3 checked, 0 below the count") != 1 {
+			t.Fatalf("%v", rec.msgs)
+		}
+	})
+}

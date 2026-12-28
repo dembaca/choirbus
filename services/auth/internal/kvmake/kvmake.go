@@ -35,6 +35,9 @@ func Create(ctx context.Context, js jetstream.JetStream, cfg jetstream.KeyValueC
 	if !jsready.PeersDown(err) {
 		return kv, err
 	}
+	if cerr := ctx.Err(); cerr != nil {
+		return kv, cerr // the caller's time ended in a pause: no spent budget, no fallback
+	}
 	if log == nil {
 		log = slog.Default()
 	}

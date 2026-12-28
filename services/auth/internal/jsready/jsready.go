@@ -99,6 +99,7 @@ func wait(ctx context.Context, log *slog.Logger, what string, step func(context.
 		log = slog.Default()
 	}
 	end := deadline(ctx)
+	began := time.Now()
 	pause := First
 	for {
 		err := try(ctx, step, attempt)
@@ -106,7 +107,7 @@ func wait(ctx context.Context, log *slog.Logger, what string, step func(context.
 			return err
 		}
 		if time.Now().Add(pause).After(end) {
-			return fmt.Errorf("JetStream still not ready after %s: %w", Budget, err)
+			return fmt.Errorf("JetStream still not ready after %s: %w", time.Since(began).Round(time.Millisecond), err)
 		}
 		log.Warn(fmt.Sprintf("JetStream is not ready yet: %v; trying again", err), "stream", what, "in", pause.String())
 		select {

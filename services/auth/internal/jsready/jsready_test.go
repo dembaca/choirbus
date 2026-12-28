@@ -175,3 +175,16 @@ func TestWithoutWithBudgetEachWaitHasItsOwn(t *testing.T) {
 		}
 	}
 }
+
+// The sentence names the time the wait took, not the configured Budget: a wait that began late
+// in a shared budget (#1253) had only a rest of it.
+func TestTheGiveUpSentenceNamesTheTimeActuallyWaited(t *testing.T) {
+	fast(t, 80*time.Millisecond)
+	ctx, cancel := WithBudget(context.Background()) // the shared deadline: 80 ms from now
+	defer cancel()
+	Budget = 2 * time.Hour // what the sentence must not claim
+	err := Wait(ctx, nil, "BUS", func(context.Context) error { return errBusy }, busy)
+	if err == nil || strings.Contains(err.Error(), "2h0m0s") || !strings.Contains(err.Error(), "still not ready after") {
+		t.Fatalf("err %v", err)
+	}
+}

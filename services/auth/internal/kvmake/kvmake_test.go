@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -179,5 +180,20 @@ func TestABucketWithAnOfflinePeerAfterTheBudgetHasOneCopyAndAWarning(t *testing.
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("the warning lacks %q:\n%s", want, buf.String())
 		}
+	}
+}
+
+// The caller's context ends in the pause after a 10005: that is no spent budget; the context's
+// error returns, with no false "1 copy" warning and no request on the ended context.
+func TestABucketWhoseContextEndsInAPauseHasNoOneCopyFallback(t *testing.T) {
+	fastWait(t)
+	jsready.First, jsready.Max = 2*time.Second, 2*time.Second
+	js, seen := fakeCreate(t, 10005)
+	var buf bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	_, err := Create(ctx, js, jetstream.KeyValueConfig{Bucket: "B"}, 3, slog.New(slog.NewTextHandler(&buf, nil)))
+	if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(buf.String(), "1 copy") || len(*seen) != 1 {
+		t.Fatalf("err %v, tries %v, log:\n%s", err, *seen, buf.String())
 	}
 }
