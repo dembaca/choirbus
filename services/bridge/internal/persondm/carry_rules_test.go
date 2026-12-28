@@ -313,3 +313,83 @@ func TestRT667AnUnreadableDMGivenUpPastTheBound(t *testing.T) {
 		}
 	}
 }
+
+// RT-6.67 step 1: several DMs past the bound in one round: each goes in its turn,
+// one without a yes first, then the oldest, each with its own line and notice.
+func TestRT667SeveralDMsGivenUpInOneRound(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.pub.fail = errors.New("nats: timeout")
+	r.prover.always = map[string]error{eve: &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}}
+	at := func(i int) time.Time { return r.c.Now().Add(time.Duration(i) * time.Millisecond) }
+	r.bot.write(dmA, alice, "oldest", at(0))
+	for i := 1; i <= MaxRests+1; i++ {
+		r.bot.write(id(fmt.Sprintf("dm%03dx", i)), carol, "waiting", at(i))
+	}
+	r.bot.write(dmE, eve, "newest", at(MaxRests+2))
+	r.c.add(time.Second)
+	r.untilGivenUp(t, 1)
+	if n := len(r.h.bots[agent].rests); n != MaxRests || r.logs.count("too many DMs rest") != 3 {
+		t.Fatalf("%d DMs rest, %d given up in the round", n, r.logs.count("too many DMs rest"))
+	}
+	for dm, notices := range map[string]int{dmE: 0, dmA: 1, id("dm001x"): 1} {
+		if r.logs.count("channel="+dm+" posts=1") != 1 || len(r.noticesIn(dm)) != notices {
+			t.Fatalf("%s: notices %v", dm, r.noticesIn(dm))
+		}
+	}
+}
+
+// RT-6.67 step 1: the yes of step 5 stays with the resting DM, whatever the
+// bridge's memory of the yeses dropped since.
+func TestRT667ARestingDMKeepsItsYes(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.pub.fail = errors.New("nats: timeout")
+	r.bot.write(dmA, alice, "first", r.c.Now())
+	r.run(FreshEvery)
+	for i := range MemoryDone {
+		r.h.wroteYes(fmt.Sprint("later", i))
+	}
+	b := r.h.bots[agent]
+	first := b.rests[dmA].first.ID
+	if r.h.mayWriteSaid(first) {
+		t.Fatal("the yes is still in the bridge's memory")
+	}
+	r.prover.always = map[string]error{alice: &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}}
+	for range 2 { // as it rests, and after it was judged again without an answer
+		if !b.rests[dmA].said || b.rests[dmA].first.ID != first {
+			t.Fatalf("the rest %+v", b.rests[dmA])
+		}
+		r.fresh(agent)
+		r.run(RestFor + FreshEvery)
+	}
+	for i := range MaxRests { // newer ones, never checked
+		b.rests[id(fmt.Sprintf("dm%03dx", i))] = &dmRest{mark: r.c.Now().UnixMilli() + int64(i)}
+	}
+	if ch := r.h.nextGivenUp(b); ch == dmA {
+		t.Fatal("the checked DM goes first")
+	}
+	b.rests = map[string]*dmRest{dmA: b.rests[dmA]}
+	r.h.leave(context.Background(), b, dmA, b.rests[dmA].first, reasonFull, b.rests[dmA].said)
+	if got := r.noticesIn(dmA); len(got) != 1 || got[0] != TextFull {
+		t.Fatalf("notices %v", got)
+	}
+}
+
+// RT-6.67 step 12: a give-up does not wait for its notice: one that fails is logged
+// on a line of its own and not tried again.
+func TestRT667AFailedNoticeOfAGiveUpIsLogged(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.pub.fail = errors.New("nats: timeout")
+	r.bot.createErr = &mm.StatusError{Status: http.StatusBadGateway, Err: errors.New("502")}
+	fullOfRests(t, r, dmA, alice, "first")
+	r.fresh(agent)
+	r.run(RestFor + FreshEvery)
+	if n := r.logs.count("the notice of a DM given up was not posted"); n != 1 || len(r.noticesIn(dmA)) != 0 {
+		t.Fatalf("%d lines, notices %v", n, r.noticesIn(dmA))
+	}
+	if r.logs.count("channel="+dmA+" posts=1") != 1 {
+		t.Fatal("the give-up itself is not logged")
+	}
+}
