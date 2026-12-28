@@ -9,6 +9,7 @@ import { KeysChanged, keyState, stillNever, UNSIGNED, unsignedMark, type KeyStat
 import { FOLLOW_MAX, FOLLOW_REPO_MAX, TERM_MAX } from "../trust/signedobj"
 import { Chip, RowButton } from "./Homes"
 import { CHANGED_TEXT } from "./standing"
+import { useLeft } from "./useLeft"
 import { Field, failureText, loadKey, nowSec, sender } from "./TrustParts"
 
 export { loadFollows, saveFollow, type FollowChoice, type SavedFollow } from "../trust/followStore"
@@ -162,14 +163,22 @@ export async function signFollow(i: {
 }
 
 /** What a follow form needs of its row. */
-interface FollowTo { api: ConsoleApi; anchor: string; home: MemberHome; keys: KeyState; onSaved: (s: SavedFollow) => void; onKeys?: (view: KeysView) => void }
+interface FollowTo {
+  api: ConsoleApi; anchor: string; home: MemberHome; keys: KeyState
+  /** The person's own records are being read: a newer follow than the kept one may still come, so none is saved yet. */
+  reads?: boolean
+  onSaved: (s: SavedFollow) => void; onKeys?: (view: KeysView) => void
+}
 
 const sentText = (on: boolean): string => on
   ? "Sent. Your agents accept tasks from this coordinator from their next look."
   : "Sent. Your agents no longer accept tasks from this coordinator."
 
 /** The follow's sending: the signer from the key list, one passkey request at a time, the outcome as a line. */
-export function useFollowSave({ api, anchor, home, keys, onSaved, onKeys }: FollowTo) {
+export function useFollowSave(to: FollowTo) {
+  const { api, anchor, home, keys, reads = false, onSaved, onKeys } = to
+  const left = useLeft(), latest = useRef(to)
+  latest.current = to
   const [state, setState] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [signer, setSigner] = useFollowSigner(api, anchor, keys)
@@ -180,31 +189,33 @@ export function useFollowSave({ api, anchor, home, keys, onSaved, onKeys }: Foll
     if (view !== null) onKeys?.(view)
   }
   // the follow the form was drawn from, by its end: a newer one that came since is shown before it is replaced
-  const drawn = useRef(loadFollows(anchor)[home.name]?.until ?? 0)
-  /** False where nothing was asked, since a newer follow is known here than the form was drawn from. */
+  const kept = (): number => loadFollows(anchor)[home.name]?.until ?? 0
+  const drawn = useRef(kept())
+  const same = (): boolean => !left() && kept() === drawn.current
+    && latest.current.anchor === anchor && latest.current.home.owner_anchor === home.owner_anchor
+  /** False where nothing was sent, since the follow, the home's owner or the person is another one than the form was
+   * drawn from: asked at the click and again after the gesture. */
   const save = async (c: FollowChoice): Promise<boolean> => {
-    if (signerKey === null || busy) return true
-    const now = loadFollows(anchor)[home.name]?.until ?? 0
-    if (now !== drawn.current) {
-      drawn.current = now
-      setState(CHANGED_TEXT)
-      return false
-    }
+    if (signerKey === null || busy || reads) return true
+    const changedNow = (): boolean => { drawn.current = kept(); setState(CHANGED_TEXT); return false }
+    if (!same()) return changedNow()
+    let holds = true
+    const check = (): void => { holds = same(); if (!holds) throw new Error(CHANGED_TEXT) }
     setBusy(true) // one gesture at a time: a second click starts no second passkey request
     setState(unsigned ? null : "Waiting for your passkey…")
     try {
-      const sent = await signFollow({ api, anchor, signerKey, home, choice: c, now: nowSec(), rp: signer?.rp ?? location.hostname })
+      const sent = await signFollow({ api, anchor, signerKey, home, choice: c, now: nowSec(), rp: signer?.rp ?? location.hostname, check })
       onSaved(loadFollows(anchor)[home.name] ?? sent) // another tab may have kept a newer one
-      drawn.current = loadFollows(anchor)[home.name]?.until ?? sent.until
+      drawn.current = kept()
       setState(sentText(c.on))
     } catch (e: unknown) {
       if (e instanceof KeysChanged) changed(e.view)
       setState(failureText(e))
     }
     setBusy(false)
-    return true
+    return holds || changedNow()
   }
-  return { state, busy, save, unsigned, ready: signerKey !== null, why: unsigned ? null : signer?.why }
+  return { state, busy, save, unsigned, ready: signerKey !== null && !reads, why: unsigned ? null : signer?.why }
 }
 
 /** Whether a condition differs from what a new follow has: then the folded conditions stand open. */
@@ -311,7 +322,7 @@ export function agentsText(agents: readonly MyAgent[] | null | undefined, home: 
     + `${of(known.filter((a) => a.follows).length)} accepting its coordinator's tasks.`
 }
 
-export function OtherHomes({ member, names, api, me, now = Date.now(), agents, open, onAddAgent, approvals, keys = "unread", onKeys }: {
+export function OtherHomes({ member, names, api, me, now = Date.now(), agents, open, onAddAgent, approvals, keys = "unread", reads, onKeys }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now?: number
   /** Her own agents signed in now (`GET /v1/my-agents`), for each home's count. */
   agents?: readonly MyAgent[] | null
@@ -323,12 +334,14 @@ export function OtherHomes({ member, names, api, me, now = Date.now(), agents, o
   approvals?: (home: string) => MemberParts
   /** What the key list says of the person: what a follow without a signature counts for now (RT-6.64). */
   keys?: KeyState
+  /** The person's own records are being read. */
+  reads?: boolean
   /** Takes a key list that says something else than `keys` did. */
   onKeys?: (view: KeysView) => void
 }) {
   // keyed by the anchor: it arrives after the first paint (`/v1/me`) and again on a reconnect, and rows read
   // before it would show "requests only" with the switch off, one click from signing an end by mistake
-  return <OtherHomesOf key={me?.anchor ?? ""} member={member} names={names} api={api} me={me} now={now} agents={agents} first={open} onAddAgent={onAddAgent} approvals={approvals} keys={keys} onKeys={onKeys} />
+  return <OtherHomesOf key={me?.anchor ?? ""} member={member} names={names} api={api} me={me} now={now} agents={agents} first={open} onAddAgent={onAddAgent} approvals={approvals} keys={keys} reads={reads} onKeys={onKeys} />
 }
 
 /** The row's "Add agent": none for a retired home or where the page cannot open the drawer. */
@@ -444,10 +457,10 @@ export function useFollows(anchor: string) {
   return [saved, setSaved] as const
 }
 
-function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, approvals, keys, onKeys }: {
+function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, approvals, keys, reads, onKeys }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now: number
   agents?: readonly MyAgent[] | null; first?: string; onAddAgent?: (home: string) => void
-  approvals?: (home: string) => MemberParts; keys: KeyState; onKeys?: (view: KeysView) => void
+  approvals?: (home: string) => MemberParts; keys: KeyState; reads?: boolean; onKeys?: (view: KeysView) => void
 }) {
   const anchor = me?.anchor ?? ""
   const [open, setOpen] = useState<string | null>(first ?? null)
@@ -478,7 +491,7 @@ function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, 
           <MemberRow key={m.name} m={m} owner={names[m.owner] ?? "unknown"} stated={can ? agentsText(agents, m.name) : null} followed={followsIn(agents, m.name)}
             now={sec} open={open === m.name} onToggle={() => { show(m, open === m.name ? null : m.name) }}
             onAddAgent={onAddAgent} parts={liveParts(m, approvals)}
-            follow={can ? { api, anchor, keys, onKeys, saved: saved[m.name], onSaved: (s) => { setSaved((was) => ({ ...was, [m.name]: s })) } } : null} />
+            follow={can ? { api, anchor, keys, reads, onKeys, saved: saved[m.name], onSaved: (s) => { setSaved((was) => ({ ...was, [m.name]: s })) } } : null} />
         ))}
       </ul>
     </section>

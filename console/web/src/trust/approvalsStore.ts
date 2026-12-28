@@ -57,10 +57,8 @@ export function loadApprovals(anchor: string): SavedApprovals | null {
   } catch { return null }
 }
 
-/** Keeps `s`, unless this browser has meanwhile kept a newer record (another tab). `lost`: the envelope of a kept copy
- * that no longer verifies, whose place `s` takes whatever its number. */
-export function saveApprovals(anchor: string, s: SavedApprovals, lost?: string): void {
-  const last = loadApprovals(anchor)
-  if (last !== null && last.iat > s.iat && last.envelope !== lost) return
+/** Keeps `s`, unless this browser has meanwhile kept a newer record (another tab). */
+export function saveApprovals(anchor: string, s: SavedApprovals): void {
+  if ((loadApprovals(anchor)?.iat ?? 0) > s.iat) return
   writeKept(KEY(anchor), JSON.stringify(s))
 }

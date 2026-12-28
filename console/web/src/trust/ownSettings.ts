@@ -38,8 +38,10 @@ export type Found<R> =
   | { state: "doubt"; why: Doubt; iat: number; among?: number[] }
   | { state: "none" | "unknown" }
 
-/** A record that counts for nothing: `reason` is the short word of the rule it breaks. */
-export interface Refused { at: number; home: string; kind: Kind | null; iat: number | null; reason: string }
+/** A record that counts for nothing: `reason` is the short word of the rule it breaks. `gone`: when the key it names
+ * was removed from the person's list, for one of the two whole settings that names them and such a key. Its signature
+ * cannot be checked any more, since the list keeps no public key of a removed one. */
+export interface Refused { at: number; home: string; kind: Kind | null; iat: number | null; reason: string; gone?: number }
 /** A record without a signature (RT-6.64): never a setting here. */
 export interface Bare { at: number; home: string; kind: UnsignedKind; iat: number }
 
@@ -122,11 +124,18 @@ class Reading {
     this.refused.push({ at, home, kind: c?.kind ?? null, iat: c?.obj.iat ?? null, reason })
   }
 
+  /** `signer-key` says that the record names the person themselves and a key that is not on their list. */
+  private gone(c: Claim | null, reason: string | null): { gone?: number } {
+    const key = reason === "signer-key" ? this.keys.removed.find((k) => k.credential_id === c?.obj.signer_key) : undefined
+    return key === undefined ? {} : { gone: key.at }
+  }
+
   private async unparsed(d: Delivered, at: number, reason: string): Promise<void> {
     if (this.bare(d, at)) return
     const u = unreadable(d.raw)
-    this.refused.push({ at, home: d.home, kind: u?.kind ?? null, iat: u?.iat ?? null, reason })
-    if (u !== null && await broken(() => checkSigner(u, this.me, this.keys)) === null) {
+    const signer = u === null ? null : await broken(() => checkSigner(u, this.me, this.keys))
+    this.refused.push({ at, home: d.home, kind: u?.kind ?? null, iat: u?.iat ?? null, reason, ...this.gone(u, signer) })
+    if (u !== null && signer === null) {
       this.kept[u.kind].push({ at, iat: u.iat, digest: await digest(u.raw), record: null })
     }
   }
@@ -152,7 +161,7 @@ class Reading {
 
   private async whole(c: Checked, home: string, at: number): Promise<void> {
     const reason = await broken(() => checkSigner(c, this.me, this.keys))
-    if (reason !== null) this.refuse(home, at, c, reason)
+    if (reason !== null) this.refused.push({ at, home, kind: c.kind, iat: c.obj.iat, reason, ...this.gone(c, reason) })
     else this.kept[c.kind as Whole].push({ at, iat: c.obj.iat, digest: await digest(c.raw), record: c.obj as unknown as Signed })
   }
 

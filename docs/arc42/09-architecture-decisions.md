@@ -10475,7 +10475,12 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      ended record is shown as ended; a record without a signature (RT-6.64) is listed as such and never as
      a setting. A record the hosts refuse is never shown either, but where nothing else is known of a
      setting the page says "Changed elsewhere", not "not set"; beside a record or a kept copy that counts
-     it changes nothing, so a forged one cannot lock the setting. Where a subject holds 32 records, as many as the stream keeps, a missing one is "unknown",
+     it changes nothing, so a forged one cannot lock the setting. **One exception: a newer record by a key
+     removed since**, read back or kept here. It ends what it signed and no older record comes back, as at a
+     host that saw it: the setting is "Changed elsewhere" until the person signs anew or a valid record with
+     a higher number comes. The key list names the removed keys but keeps no public key of them, so such a
+     record cannot be verified; it only locks, and only with a number at most 5 minutes after the removal
+     and at most 5 minutes ahead of now, so "Start over" and one signature always lead out. Where a subject holds 32 records, as many as the stream keeps, a missing one is "unknown",
      not "none". **What the browser cannot tell:** which keys a host lets count for approvals, a fixed pin
      (`CB_OWNER_PIN`), the end of the published key list, the highest number a host has seen, a doubt a host
      has after more than eight records of one setting, and records the stream dropped by age or by its

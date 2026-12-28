@@ -48,10 +48,8 @@ export function loadForeign(anchor: string): SavedForeign | null {
   } catch { return null }
 }
 
-/** Keeps `s`, unless this browser has meanwhile kept a newer record (another tab). `lost`: the envelope of a kept copy
- * that no longer verifies, whose place `s` takes whatever its number. */
-export function saveForeign(anchor: string, s: SavedForeign, lost?: string): void {
-  const last = loadForeign(anchor)
-  if (last !== null && last.iat > s.iat && last.envelope !== lost) return
+/** Keeps `s`, unless this browser has meanwhile kept a newer record (another tab). */
+export function saveForeign(anchor: string, s: SavedForeign): void {
+  if ((loadForeign(anchor)?.iat ?? 0) > s.iat) return
   writeKept(KEY(anchor), JSON.stringify(s))
 }

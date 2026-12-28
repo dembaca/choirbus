@@ -7,6 +7,7 @@ import { boxState, approvalNumbers, endedOf, NO_PICKS, pairHome, settingOf, stat
 import { followSignerOf } from "./TrustFollow"
 import { useWaiting, type Waiting } from "./rateWait"
 import { failureText, loadKey } from "./TrustParts"
+import { useLeft } from "./useLeft"
 import { loginOld, thenFresh } from "./freshLogin"
 import type { Own } from "./ownRead"
 import { basisOf, CHANGED_TEXT, copyOf, locked, newestKnown, standingOf, statedTop, type Standing } from "./standing"
@@ -35,8 +36,8 @@ export const settlesPick = (wanted: Wanted): boolean => wanted !== "again"
 
 type Page = ApprovalsIn & { view: KeysView | null }
 /** `basis`: what the page showed at the click (`basisOf`). `latest`: the page as it is now; the click's own `me` may be
- * newer, by the fresh login of the pop-up. */
-type Signing = Page & { draft: Setting; over: number | null; basis: string; latest: () => Page; waiting?: Waiting }
+ * newer, by the fresh login of the pop-up. `left`: the page is gone. */
+type Signing = Page & { draft: Setting; over: number | null; basis: string; latest: () => Page; left: () => boolean; waiting?: Waiting }
 
 const nowSec = (): number => Math.floor(Date.now() / 1000)
 
@@ -70,6 +71,7 @@ function signNew(props: Signing, setting: Setting, last: SavedApprovals | null):
     api: props.api, anchor: props.me.anchor ?? "", signerKey: signer.key, rp: signer.rp, now: nowSec(), last,
     level: setting.def, homes: Object.entries(setting.homes).map(([home, level]) => ({ home, level })),
     targets: targets(props), stated: statedNumber(props.mine, nowSec(), props.own.side.above, props.own.side.refused ?? 0), waiting: props.waiting,
+    check: () => { if (sameNow(props) === null) throw new Error(CHANGED_TEXT) },
   })
 }
 
@@ -77,6 +79,14 @@ const stated = ({ mine, own }: ApprovalsIn, now: number): number => statedTop(ap
 
 const standing = (i: ApprovalsIn & { over: number | null }, saved: SavedApprovals | null, now = nowSec()): Standing =>
   standingOf({ saved: copyOf(saved, i.own.side), stated: stated(i, now), mine: i.mine, side: i.own.side, over: i.over })
+
+/** The copy in storage while the setting and the person are still those the page showed at the click, else null: asked at
+ * the click, after the pop-up and again after the gesture (RT-6.52 step 1b). */
+function sameNow({ latest, left, me, over, basis }: Signing): { last: SavedApprovals | null } | null {
+  const page = latest(), last = loadApprovals(me.anchor ?? "")
+  const stands = standing({ ...page, over }, last)
+  return left() || locked(stands) || basisOf(page.me, stands, last) !== basis ? null : { last }
+}
 
 /** Whether the signed record itself may still be sent. */
 const resendable = (last: SavedApprovals | null): last is SavedApprovals => last !== null && nowSec() < last.exp
@@ -103,14 +113,14 @@ type Run = (job: Promise<SignResult>, settled: () => void) => Promise<boolean>
 function begin(clicked: Signing, wanted: Wanted, { run, done, setSaved, setNote }: {
   run: Run; done: () => void; setSaved: (s: SavedApprovals | null) => void; setNote: (n: Note | null) => void
 }): Promise<boolean> {
-  const page = clicked.latest(), props = { ...clicked, ...page, me: clicked.me }
-  const last = loadApprovals(props.me.anchor ?? ""), stands = standing(props, last)
-  if (locked(stands) || basisOf(page.me, stands, last) !== clicked.basis) {
-    setSaved(last)
+  const props = { ...clicked, ...clicked.latest(), me: clicked.me }
+  const same = sameNow(clicked)
+  if (same === null) {
+    setSaved(loadApprovals(props.me.anchor ?? ""))
     setNote({ text: CHANGED_TEXT, login: null })
     return Promise.resolve(false)
   }
-  const job = start(props, wanted, last)
+  const { last } = same, job = start(props, wanted, last)
   if (job instanceof Promise) return run(job, settlesPick(wanted) ? done : keepPick)
   if (job === null) setSaved(last)
   else setNote(job)
@@ -119,7 +129,7 @@ function begin(clicked: Signing, wanted: Wanted, { run, done, setSaved, setNote 
 
 /** One signing or sending at a time. Read from storage at the click, so a tab that was left open never signs
  * what another has replaced. */
-function useSigning(setSaved: (s: SavedApprovals | null) => void, done: () => void) {
+function useSigning(setSaved: (s: SavedApprovals | null) => void, reread: () => void, done: () => void) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
   const waiting = useWaiting(setNote)
@@ -133,7 +143,7 @@ function useSigning(setSaved: (s: SavedApprovals | null) => void, done: () => vo
       if (got.saved) { setSaved(got.saved); settled() }
       setNote(got.problem === null ? null : { text: got.problem, login: got.login })
       return got.saved !== null
-    } catch (e: unknown) { setNote({ text: failureText(e), login: null }); return false }
+    } catch (e: unknown) { reread(); setNote({ text: failureText(e), login: null }); return false }
     finally { setBusy(false) }
   }
   /** Whether a record was signed or sent and kept. A login older than 10 minutes first gets a fresh one in a
@@ -177,13 +187,14 @@ export function useApprovals(input: ApprovalsIn) {
   const [asking, setAsking] = useState<string | null>(null) // the basis of the question before "Off"
   const [view, setView] = useState<KeysView | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
-  const signing = useSigning(setSaved, useCallback(() => { setPicks(NO_PICKS); setOver(null) }, []))
+  const signing = useSigning(setSaved, () => { setSaved(loadApprovals(anchor)) }, useCallback(() => { setPicks(NO_PICKS); setOver(null) }, []))
   const now = Math.floor((input.now ?? Date.now()) / 1000)
   const state = shown(saved, picks, { ...input, over }, now)
+  const left = useLeft()
   const page = useRef({ ...input, view })
   page.current = { ...input, view }
   const go = (wanted: Wanted): Promise<boolean> =>
-    signing.sign({ ...input, view, draft: state.draft, over, basis: state.basis, latest: () => page.current }, wanted)
+    signing.sign({ ...input, view, draft: state.draft, over, basis: state.basis, latest: () => page.current, left }, wanted)
   if (asking !== null && (state.locked || asking !== state.basis)) setAsking(null)
   const pick = (next: (was: Picks) => Picks): void => { setPicks(next); signing.clear() }
   return {

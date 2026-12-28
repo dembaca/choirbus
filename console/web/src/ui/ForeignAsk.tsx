@@ -9,7 +9,9 @@ import {
   heldRecord, namesByAnchor, requester, unsignedRecord, type HeldRecord, type Requester,
 } from "../trust/foreign"
 import { pollOwn } from "./ownRead"
-import { copyOf, READING, type Side } from "./standing"
+import { CHANGED_TEXT, READING, type Side } from "./standing"
+import { otherPerson } from "./freshLogin"
+import { useLeft } from "./useLeft"
 import { approveHere, RENEW_SEC, yesHereOffered, type Approved } from "../trust/foreignRequests"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { LIFE, normalAnchor, type ForeignLevel, type ForeignRequests } from "../trust/signedobj"
@@ -103,10 +105,9 @@ export interface Plan {
   old: HeldRecord; home: string; person: string; signerKey: string; rp: string; lines: PreviewLine[]
 }
 
-/** The highest number the page knows of the person's record: of the copy kept here, where it counts, and of what was
- * read back; 0 for none. */
-const newestHere = (me: Operator, own: Side): number =>
-  Math.max(copyOf(loadForeign(me.anchor ?? ""), own)?.iat ?? 0, own.above)
+/** The highest number the page knows of the person's record: of the copy kept here, also one whose key was removed
+ * since (nothing older holds again), and of what was read back; 0 for none. */
+const newestHere = (me: Operator, own: Side): number => Math.max(loadForeign(me.anchor ?? "")?.iat ?? 0, own.above)
 
 /** The passkey to sign with and the key list it stands on, null where either is missing. */
 function passkey(me: Operator, keys: KeysView | null): { key: string; rp: string; keys: KeysView } | null {
@@ -217,8 +218,15 @@ export function deliverRecord(api: ConsoleApi, { rec, here, others, anchor, gone
   })
 }
 
+/** Whether the page still knows the plan's record as the newest, by all it goes by (`f.known`: the agents' numbers). */
+const stillNewest = (plan: Plan, { ask, me, data }: Pick<ForeignBoxProps, "ask" | "me" | "data">): boolean =>
+  Math.max(ask.foreign.known, newestHere(me, data?.own ?? READING)) <= plan.old.iat
+
 /** The three buttons' state: one send at a time, and one signature, sent again without a new gesture. */
-function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBoxProps) {
+export function useForeignAnswer(props: ForeignBoxProps) {
+  const { api, ask, me, data, answer, onAnswered } = props
+  const left = useLeft(), latest = useRef(props)
+  latest.current = props
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
@@ -259,8 +267,13 @@ function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBox
     if (kept && newestHere(me, own) <= kept.iat) { run(() => deliver(kept)); return }
     const got = signRecord(plan, me, Date.now(), own)
     if ("text" in got) { setNote(got); return }
+    const copy = loadForeign(anchor)?.envelope
     run(async () => {
-      signed.current = await got.record
+      const rec = await got.record
+      // the prompt may have stood open for long: nothing goes out over another record or for another person
+      const same = !left() && !otherPerson(me, latest.current.me) && loadForeign(anchor)?.envelope === copy
+      if (!same || !stillNewest(plan, latest.current)) throw new Error(CHANGED_TEXT)
+      signed.current = rec
       await deliver(signed.current)
     })
   }

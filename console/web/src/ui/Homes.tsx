@@ -982,7 +982,7 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
   }, [])
 
   const openHome = useOpenHome(data, drafts, agentsDrafts, now)
-  const { approvals, foreign, settings, signAll, keys, inRow, notesInRow, cells, selects, pair, memberParts } =
+  const { approvals, foreign, settings, signAll, keys, reads, inRow, notesInRow, cells, selects, pair, memberParts } =
     useHomeSettings({ api, me, data, mine, open: openHome.open, onMe })
 
   const count = agentCounts(cards)
@@ -1019,7 +1019,7 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
             )} />
           </YourHomes>
           {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine} open={follow} onAddAgent={onAddAgent}
-            approvals={memberParts} keys={keys} onKeys={approvals.setView} />}
+            approvals={memberParts} keys={keys} reads={reads} onKeys={approvals.setView} />}
         </div>
       )}
     </>

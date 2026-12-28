@@ -17,8 +17,9 @@ import { useWaiting, type Waiting } from "./rateWait"
 import { basisOf, CHANGED_TEXT, copyOf, locked, newestKnown, standingOf, statedTop, type Standing } from "./standing"
 import { followSignerOf, ownSignerKey } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
+import { useLeft } from "./useLeft"
 import type { Note } from "./useApprovals"
-import { loginOld, thenFresh } from "./freshLogin"
+import { loginOld, otherPerson, thenFresh } from "./freshLogin"
 
 export interface ForeignIn {
   api: ConsoleApi; me: Operator; data: HomesAnswer | null
@@ -44,7 +45,7 @@ const mayGo = async (api: ConsoleApi, anchor: string, unsigned: boolean | undefi
   if (unsigned) await stillNever(api, storedKey(anchor))
 }
 
-/** What a signature of the dialog asks (RT-6.64 step 8), each throws: `check` once, between the gesture and the sending,
+/** What a signature asks (RT-6.52 step 1b, RT-6.64 step 8), each throws: `check` once, between the gesture and the sending,
  * where the setting is not the one shown any more; `person` then too and after each wait at the console's limit, where
  * the page is another person's. Not between two homes of one round: a host takes only what its sender signed. */
 export interface Asked { check: () => void; person: () => void }
@@ -79,6 +80,7 @@ export async function signForeign(i: {
   const still = async (): Promise<void> => {
     i.asked?.person()
     await mayGo(i.api, i.anchor, record.unsigned)
+    i.asked?.person()
   }
   return sendRecord({
     api: i.api, record, homes: to, required: i.targets.required, keep: keep(i.anchor), patient: patient(i.anchor, i.waiting, still),
@@ -139,6 +141,8 @@ interface Acting {
   basis: string
   /** The page as it is now. */
   latest: () => ForeignIn
+  /** Whether the page is gone. */
+  left: () => boolean
 }
 
 const stated = ({ mine, own }: ForeignIn, now: number): number => statedTop(foreignNumbers(mine), own.side, now)
@@ -146,18 +150,25 @@ const stated = ({ mine, own }: ForeignIn, now: number): number => statedTop(fore
 const standsAt = (i: ForeignIn, over: number | null, saved: SavedForeign | null, now = nowSec()): Standing =>
   standingOf({ saved: copyOf(saved, i.own.side), stated: stated(i, now), mine: i.mine, side: i.own.side, over })
 
-/** The record kept last as storage holds it now, with the page as it is now, or null where the click shall sign or send
- * nothing: the copy, the reading, the agents' numbers or the person changed since (RT-6.52 step 1b). */
-function atClick(at: Acting): { last: SavedForeign | null; known: boolean; input: ForeignIn } | null {
+/** The record kept last as storage holds it now, with the page as it is now, or null where nothing may be signed, sent or
+ * kept: the copy, the reading, the agents' numbers or the person changed since the click (RT-6.52 step 1b). Asked at
+ * the click, after the pop-up and again after the gesture. */
+function sameNow(at: Acting): { last: SavedForeign | null; known: boolean; input: ForeignIn } | null {
   const page = at.latest(), last = loadForeign(at.anchor)
   const stands = standsAt(page, at.over, last)
+  if (at.left() || locked(stands) || basisOf(page.me, stands, last) !== at.basis) return null
   // the click's own `me` may be newer, by the fresh login of the pop-up
-  if (!locked(stands) && basisOf(page.me, stands, last) === at.basis) return { last, known: stands === "known", input: { ...page, me: at.input.me } }
-  at.setSaved(last)
-  return null
+  return { last, known: stands === "known", input: { ...page, me: at.input.me } }
 }
 
 const CHANGED: Note = { text: CHANGED_TEXT, login: null }
+const mustHold = (holds: boolean): void => { if (!holds) throw new Error(CHANGED_TEXT) }
+
+/** What is asked after the gesture: the dialog's own questions first, then the page's. */
+const askedOf = (at: Acting, asked: Asked | undefined): Asked => ({
+  check: () => { asked?.check(); mustHold(sameNow(at) !== null) },
+  person: () => { asked?.person(); mustHold(!at.left() && !otherPerson(at.input.me, at.latest().me)) },
+})
 
 /** One gesture: the last record with `picks` applied, signed and sent. After "Start over", where a record
  * signed elsewhere stands, `picks` apply to nothing. Nothing is awaited before it. A note says why it cannot
@@ -165,15 +176,15 @@ const CHANGED: Note = { text: CHANGED_TEXT, login: null }
 function nextRecord(at: Acting, picks: ForeignPicks, asked?: Asked): Promise<Sent<SavedForeign>> | Note | null {
   const { anchor, signing } = at
   if (signing.busy) return null
-  const now = atClick(at)
-  if (now === null) return CHANGED
+  const now = sameNow(at)
+  if (now === null) { at.setSaved(loadForeign(anchor)); return CHANGED }
   const { last, known, input } = now, { side } = input.own
   const signer = signerOr(input)
   if (!("key" in signer)) return signer
   return signForeign({
     api: input.api, anchor, signerKey: signer.key, rp: signer.rp, now: nowSec(), targets: targets(input),
     setting: foreignBox(known ? last : null, picks).draft, last,
-    stated: statedForeign(input.mine, nowSec(), side.above, side.refused ?? 0), waiting: signing.waiting(input.me), ...(asked ? { asked } : {}),
+    stated: statedForeign(input.mine, nowSec(), side.above, side.refused ?? 0), waiting: signing.waiting(input.me), asked: askedOf(at, asked),
   })
 }
 
@@ -213,13 +224,15 @@ const NEWER = "A newer setting is known here."
  * still never had a passkey. */
 function sendMissing(at: Acting): void {
   const { anchor, signing } = at
-  const now = atClick(at)
-  if (now === null) { signing.setNote(CHANGED); return }
+  const now = sameNow(at)
+  if (now === null) { at.setSaved(loadForeign(anchor)); signing.setNote(CHANGED); return }
   const { last, input } = now
   if (!now.known || last === null || nowSec() >= last.exp) return
-  const still = (): Promise<void> => mayGo(input.api, anchor, last.unsigned)
+  const asked = askedOf(at, undefined)
+  const still = async (): Promise<void> => { await mayGo(input.api, anchor, last.unsigned); asked.person() }
   const send = async (): Promise<Sent<SavedForeign>> => {
     await still()
+    asked.check()
     const { required, gone } = targets(input)
     return sendRecord({
       api: input.api, record: last, homes: stillLacking(last, nowSec(), gone), required, keep: keep(anchor),
@@ -278,6 +291,7 @@ export function useForeign(input: ForeignIn) {
     return basisOf(input.me, standsAt(input, over, last, now), last)
   }
   const signing = useRun(setSaved, reload, input.onView)
+  const left = useLeft()
   const page = useRef(input)
   page.current = input
   const view = shownFrom(saved, picks, { ...input, over }, now)
@@ -288,7 +302,7 @@ export function useForeign(input: ForeignIn) {
   // a record without a signature goes nowhere any more once there was a passkey
   const stopped = mark !== null && keys !== "never"
 
-  const at: Acting = { input, anchor, signing, setSaved, over, basis: view.basis, latest: () => page.current }
+  const at: Acting = { input, anchor, signing, setSaved, over, basis: view.basis, latest: () => page.current, left }
   const reset = (): void => { setPicks(NO_FOREIGN_PICKS); setOver(null) }
   /** Signs `draft`, or with "renew" what was signed last. Read from storage at the click. */
   const sign = (wanted: "picked" | "renew"): Promise<boolean> =>

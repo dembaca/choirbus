@@ -13,6 +13,7 @@ import {
 } from "../trust/signedobj"
 import { keyState } from "../trust/unsigned"
 import { held, type Delivery } from "./approvalsSign"
+import { NUMBER_AHEAD_SEC } from "./approvalsState"
 import { READING, sideAfter, UNREAD, type Side } from "./standing"
 import { loadKey, nowSec } from "./TrustParts"
 
@@ -32,15 +33,26 @@ function sideOf(found: Whole, got: TrustOwn): Side {
   return { state: "read", above: 0, full: found.state === "unknown" }
 }
 
-/** The same with the foreign requests that came without a signature, where those hold. */
-function withBare(side: Side, unsigned: OwnSettings["unsigned"], got: TrustOwn): Side {
-  const bare = unsigned.filter((u) => u.kind === "foreign-requests"), above = Math.max(0, ...bare.map((u) => u.iat))
+type Numbered = { at: number; iat: number }
+
+/** The same where one of `others`, which the page cannot show, is newer. */
+function raised(side: Side, others: readonly Numbered[], got: TrustOwn): Side {
+  const above = Math.max(0, ...others.map((o) => o.iat))
   if (above <= side.above) return side
-  return { ...side, above, from: bare.filter((u) => u.iat === above).map((u) => got.records[u.at].envelope) }
+  return { ...side, above, from: others.filter((o) => o.iat === above).map((o) => got.records[o.at].envelope) }
 }
 
+type WholeKind = "chat-approvals" | "foreign-requests"
+
+/** The records of a kind that a key of the person's signed which they removed since. A host that saw one remembers its
+ * number, so no older record holds there (`approvallevel._unlike`), and none is shown here. Nothing but the key's id
+ * tells that it was theirs: one numbered after the removal, or further ahead than a stated number may be, is not. So
+ * the next signature is always above them. */
+const endedByRemoval = (own: OwnSettings, kind: WholeKind): Numbered[] => own.refused.flatMap(({ at, iat, gone, kind: of }) =>
+  of === kind && iat !== null && gone !== undefined && iat <= Math.min(gone, nowSec()) + NUMBER_AHEAD_SEC ? [{ at, iat }] : [])
+
 /** The highest number of the refused records of a kind, where none of it counts; nothing where none came. */
-function refusedOf(own: OwnSettings, kind: "chat-approvals" | "foreign-requests", found: Whole): { refused?: number } {
+function refusedOf(own: OwnSettings, kind: WholeKind, found: Whole): { refused?: number } {
   const iats = own.refused.filter((r) => r.kind === kind).map((r) => r.iat ?? 0)
   return iats.length === 0 || "record" in found || found.state === "doubt" ? {} : { refused: Math.max(...iats) }
 }
@@ -72,34 +84,35 @@ function delivery(records: Delivered[], at: number, last: Delivery | null, iat: 
 const levels = <L extends string>(known: readonly L[], r: { default: string; homes: { level: string }[] }): boolean =>
   [r.default, ...r.homes.map((h) => h.level)].every((l) => known.some((k) => k === l))
 
-/** Whether a found record takes the copy's place: a newer one, or any where the copy no longer verifies. */
-const newer = (r: { iat: number }, last: { iat: number; envelope: string } | null, lost: string | undefined): boolean =>
-  last === null || last.envelope === lost || r.iat > last.iat
+/** Whether a found record takes the copy's place: only a newer one, also where the copy no longer verifies, and none
+ * that something newer stands above (`side`). */
+const newer = (r: { iat: number }, last: { iat: number } | null, side: Side): boolean =>
+  r.iat > (last?.iat ?? 0) && r.iat >= side.above
 
 /** Keeps the approvals found where they are newer than the copy here. One with a level this release does not know is
  * not kept: the page cannot show it. */
-function keepApprovals(anchor: string, records: Delivered[], found: OwnSettings["approvals"], lost?: string): void {
+function keepApprovals(anchor: string, records: Delivered[], found: OwnSettings["approvals"], side: Side): void {
   if (!("record" in found)) return
   const { record: r, at } = found, last = loadApprovals(anchor)
-  if (!newer(r, last, lost) || !levels(APPROVAL_LEVELS, r) || r.homes.length > APPROVAL_HOMES_MAX) return
+  if (!newer(r, last, side) || !levels(APPROVAL_LEVELS, r) || r.homes.length > APPROVAL_HOMES_MAX) return
   saveApprovals(anchor, {
     default: r.default as ApprovalLevel, homes: r.homes as SavedApprovals["homes"], until: r.until,
     ...delivery(records, at, last, r.iat, LIFE["chat-approvals"]),
-  }, lost)
+  })
 }
 
 /** The same for the foreign requests. The record does not say which homes have a level of their own: one that differs
  * from the default, or that stands there for nobody, has. */
-function keepRequests(anchor: string, records: Delivered[], found: OwnSettings["requests"], lost?: string): void {
+function keepRequests(anchor: string, records: Delivered[], found: OwnSettings["requests"], side: Side): void {
   if (!("record" in found)) return
   const { record: r, at } = found, last = loadForeign(anchor)
-  if (!newer(r, last, lost) || !levels(FOREIGN_LEVELS, r)) return
+  if (!newer(r, last, side) || !levels(FOREIGN_LEVELS, r)) return
   const homes: SavedForeign["homes"] = r.homes.map((h) => ({ home: h.home, level: h.level as ForeignLevel, people: h.people.map(normalAnchor) }))
   saveForeign(anchor, {
     default: r.default as ForeignLevel, homes, until: r.until,
     own: homes.filter((h) => h.level !== r.default || h.people.length === 0).map((h) => h.home),
     ...delivery(records, at, last, r.iat, LIFE["foreign-requests"]),
-  }, lost)
+  })
 }
 
 /** A follow as this browser keeps one; null for one that no page made, which the form could not show. */
@@ -130,13 +143,16 @@ async function judged(api: ConsoleApi, anchor: string, got: TrustOwn): Promise<O
   const records = got.records.map((r) => ({ home: r.home, raw: unb64u(r.envelope) }))
   const own = await ownSettings(records, anchor, keys, nowSec())
   const [a, r] = [await lostOf(copies.approvals, anchor, keys), await lostOf(copies.requests, anchor, keys)]
-  keepApprovals(anchor, records, own.approvals, a.lost)
-  keepRequests(anchor, records, own.requests, r.lost)
+  // one without a signature holds only while there never was a passkey
+  const bare = keyState(keys, loadKey(anchor)?.cred ?? null) === "never" ? own.unsigned.filter((u) => u.kind === "foreign-requests") : []
+  const approvals = raised(sideOf(own.approvals, got), endedByRemoval(own, "chat-approvals"), got)
+  const requests = raised(sideOf(own.requests, got), [...bare, ...endedByRemoval(own, "foreign-requests")], got)
+  keepApprovals(anchor, records, own.approvals, approvals)
+  keepRequests(anchor, records, own.requests, requests)
   keepFollows(anchor, own.follow)
-  const bare = keyState(keys, loadKey(anchor)?.cred ?? null) === "never" ? own.unsigned : []
   return {
-    approvals: { ...sideOf(own.approvals, got), ...a, ...refusedOf(own, "chat-approvals", own.approvals) },
-    requests: { ...withBare(sideOf(own.requests, got), bare, got), ...r, ...refusedOf(own, "foreign-requests", own.requests) },
+    approvals: { ...approvals, ...a, ...refusedOf(own, "chat-approvals", own.approvals) },
+    requests: { ...requests, ...r, ...refusedOf(own, "foreign-requests", own.requests) },
   }
 }
 

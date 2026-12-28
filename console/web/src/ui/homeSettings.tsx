@@ -69,7 +69,8 @@ export function useHomeSettings({ api, me, data, mine, open, onMe }: In) {
   useEffect(() => { setListed(word) }, [word])
   const keys = keyState(approvals.view, loadKey(anchor)?.cred ?? null)
   const [follows] = useFollows(anchor)
-  const signAll = useSignAll({ api, me, data, view: approvals.view, keys, follows, foreign, onMe })
+  const reads = read.requests.state === "reading"
+  const signAll = useSignAll({ api, reads, me, data, view: approvals.view, keys, follows, foreign, onMe })
   const settings = useSettingsSigning(approvals, foreign, (wanted) => data !== null && quietGesture(foreign, wanted, data))
   const { pair, boxed, inRow, notesInRow } = usePair(settings, [approvals.note, foreign.note], open, approvals.editing)
 
@@ -93,7 +94,7 @@ export function useHomeSettings({ api, me, data, mine, open, onMe }: In) {
     approvals: { ...approvals, again: boxed(approvals.again) },
     foreign: { ...foreign, again: boxed(foreign.again) },
     settings: { ...settings, sign: boxed(settings.sign), renew: boxed(settings.renew) },
-    signAll, keys,
+    signAll, keys, reads,
     inRow, notesInRow, cells, selects, pair, memberParts,
   }
 }

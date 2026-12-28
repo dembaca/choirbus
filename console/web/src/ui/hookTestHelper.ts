@@ -4,6 +4,8 @@
 // one array a page: what a closed page still sets reaches no later one
 let slots: unknown[] = []
 const effects: (() => void)[] = []
+// the effects of the open page, to end with it
+const ends = new Set<{ end?: (() => void) | undefined }>()
 let at = 0
 
 function slot(first: () => unknown): number {
@@ -25,15 +27,21 @@ export const hooksOver = (react: object): object => ({
   useRef: (first: unknown) => slots[slot(() => ({ current: first }))],
   useCallback: (f: unknown) => f,
   useMemo: (make: () => unknown) => make(),
-  useEffect: (run: () => void, deps?: unknown[]) => {
-    const i = slot(() => null)
-    if (!same(slots[i], deps)) effects.push(run)
-    slots[i] = deps
+  useEffect: (run: () => (() => void) | undefined, deps?: unknown[]) => {
+    const own = slots[slot(() => ({}))] as { deps?: unknown[]; end?: (() => void) | undefined }
+    if (!same(own.deps, deps)) effects.push(() => { own.end?.(); own.end = run() ?? undefined; ends.add(own) })
+    own.deps = deps
   },
 })
 
 /** A page opened anew. */
-export const forget = (): void => { slots = []; effects.length = 0 }
+export const forget = (): void => { slots = []; effects.length = 0; ends.clear() }
+
+/** The open page is left: its effects end, as when React takes it away. What it still waits for goes on. */
+export const leave = (): void => {
+  for (const own of ends) own.end?.()
+  ends.clear()
+}
 
 export function render<T>(hook: () => T): T {
   at = 0
