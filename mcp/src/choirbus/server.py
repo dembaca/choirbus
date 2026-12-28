@@ -3222,6 +3222,13 @@ async def _to_crown(client: ChatPort, question: questions.Question | None, messa
     return questions.to_crown(question, message, here, await identity.self_name(client), identity.own_names(client))
 
 
+def _crown_mark(message: str, uid: str, here: bool) -> tuple[str, bool]:
+    """The text as it goes out and the `crown` of its props, from one check (RT-6.6 step 3): `here` is
+    `lease.crown_here` from before the files were taken, and the crown may have moved since."""
+    here = here and lease.crown_shown(uid)
+    return a2a.with_crown(message) if here else message, here
+
+
 async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "",
                       root_id: str = "", to: str = "", kind: str = "", *,
                       channel_name: str = "", props: dict[str, Any] | None = None,
@@ -3290,7 +3297,7 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
     ups, bad = await _take_files(client, files, channel_id, root_id)
     if bad:
         return _refusal(bad)
-    body = lease.with_crown(message, uid, here=here)
+    body, here = _crown_mark(message, uid, here)
     props_final: dict[str, Any] | None = a2a.with_user(
         a2a.props(message, a2a.ALL if everyone else "", crown=here,
                   home=client.work_channel_name if guest else "",
@@ -3446,9 +3453,10 @@ async def reply_as_bot(client: ChatPort | None, root_id: str, message: str,
     if bad:
         return _refusal(bad)
     stats.record("post", chars=len(message), w=_post_word(message))
+    body, here = _crown_mark(message, uid, here)
     try:
         post = await client.post(
-            lease.with_crown(message, uid, here=here),
+            body,
             channel_id=channel_id or None,
             root_id=root_id,
             props=await _with_debug(

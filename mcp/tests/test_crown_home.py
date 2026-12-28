@@ -17,7 +17,7 @@ from test_ask_route import _Client, _switch
 from test_homes import Home
 from test_mandate_signed import _pinned_post, chat, pinned  # noqa: F401 — fixtures
 
-from choirbus import askroute, departed, lease, mandate, server
+from choirbus import askroute, attach, departed, lease, mandate, server
 from choirbus.lease import crown_held as real_crown_held
 
 A = "a" * 26       # the home, ~chat-next
@@ -89,6 +89,30 @@ async def test_posts_outside_the_home_carry_no_crown(home):
     in_b, reply_b, at_home = home.posted
     assert not _crowned(in_b) and not _crowned(reply_b)
     assert at_home["message"].startswith(CROWN + " ") and at_home["props"]["a2a"]["crown"]
+
+
+@pytest.mark.parametrize("lost", [True, False])
+@pytest.mark.parametrize("reply", [False, True])
+async def test_a_crown_lost_during_the_upload_marks_neither_text_nor_props(home, monkeypatch, reply, lost):
+    """RT-6.6 step 3 (#1830): the 👑 in the text and `props.a2a.crown` come from one check, after the files are taken."""
+    _claim()
+    home.posts = [{"id": "r" * 26, "channel_id": WORK}]
+    take = attach.take
+
+    def taken(files, target):
+        if lost:
+            lease._save_coord(BOT, 0, 0, 0, WORK)
+        return take(files, target)
+
+    monkeypatch.setattr(attach, "take", taken)
+    monkeypatch.setitem(attach._pending, "f" * 26, attach.Upload("f" * 26, "a.txt", WORK, 1, time.time()))
+    if reply:
+        await server.reply_as_bot(home, "r" * 26, "STATUS · building", files=["f" * 26])
+    else:
+        await server.post_as_bot(home, "STATUS · building", files=["f" * 26])
+    [post] = home.posted
+    assert post["message"].startswith(CROWN) == (not lost)
+    assert bool(((post["props"] or {}).get("a2a") or {}).get("crown")) == (not lost)
 
 
 async def test_a_crown_recorded_for_another_channel_is_none_here(home):
