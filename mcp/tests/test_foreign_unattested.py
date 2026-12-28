@@ -151,6 +151,13 @@ async def _settled() -> None:
     await asyncio.sleep(0.3)
 
 
+async def _there(done: Callable[[], Any], what: str, last: Callable[[], Any] | None = None) -> None:
+    """What is to come (`what`), waited for up to 10 s on a slow machine; then `_settled`, in which one too many
+    would show. A test that expects nothing to come has only `_settled`."""
+    await until(done, 10, what, last)
+    await _settled()
+
+
 def _clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     """The monotonic clock the record's waits go by."""
     clock = [1000.0]
