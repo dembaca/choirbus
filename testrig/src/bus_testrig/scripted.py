@@ -370,7 +370,8 @@ class LabLogin(Admin):
                                      + ", ".join(n for n, i in infos.items() if not ok(i)))
             await asyncio.sleep(0.1)
 
-    async def on_connect(self, connect: bytes) -> str | None:
+    def _hello(self, connect: bytes) -> tuple[str, dict[str, Any]] | None:
+        """The agent of a CONNECT (by its nkey) and its hello (the `auth_token`); None for neither."""
         try:
             fields = json.loads(connect)
             hello = json.loads(fields.get("auth_token") or "{}")
@@ -379,9 +380,15 @@ class LabLogin(Admin):
         agent = self.names.get(str(fields.get("nkey") or ""))
         if agent is None or not isinstance(hello, dict):
             return None
+        return agent, hello
+
+    async def on_connect(self, connect: bytes) -> str | None:
+        got = self._hello(connect)
+        if got is None:
+            return None
+        agent, hello = got
         self.hellos.append({k: v for k, v in hello.items() if k != "token"} | {"agent": agent})
-        since = {str(k): int(v) for k, v in (hello.get("since") or {}).items() if isinstance(v, int)}
-        home = str(hello.get("home") or HOME)
+        since, home = _since_of(hello), str(hello.get("home") or HOME)
         self.logins += 1
         try:
             await self.consumers(agent, [home], since)
@@ -428,6 +435,11 @@ class LabLogin(Admin):
         with contextlib.suppress(Exception):  # the lab may be ending
             await self._attest(agent, home)
             await self.nc.flush(timeout=5)
+
+
+def _since_of(hello: dict[str, Any]) -> dict[str, int]:
+    """The hello's `since`: each key's position, integers only."""
+    return {str(k): int(v) for k, v in (hello.get("since") or {}).items() if isinstance(v, int)}
 
 
 # --- the bridge's part --------------------------------------------------------------------
