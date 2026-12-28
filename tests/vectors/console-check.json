@@ -1,0 +1,45 @@
+{
+  "ids": [
+    ["https://Console.Example.org/join/home?owner=x", "https://console.example.org:443"],
+    ["  https://console.example.org:443/x  ", "https://console.example.org:443"],
+    ["HTTPS://console.example.org", "https://console.example.org:443"],
+    ["https://console.example.org:0443", "https://console.example.org:443"],
+    ["http://h.example:80/", "http://h.example:80"],
+    ["http://h.example", "http://h.example:80"],
+    ["https://h.example:8443/a/join", "https://h.example:8443"],
+    ["https://u:p@h.example/join", "https://h.example:443"],
+    ["https://[FE80::1]:9/join", "https://[fe80::1]:9"],
+    ["https://[::1]", "https://[::1]:443"],
+    ["https://h.example:/join", "https://h.example:443"],
+    ["https://h.example#frag", "https://h.example:443"],
+    ["https://h.example?owner=a@b", "https://h.example:443"],
+    ["ftp://h.example", ""],
+    ["h.example/join", ""],
+    ["https://", ""],
+    ["https://bad host/join", ""],
+    ["", ""],
+    ["${CB_JOIN_URL}", ""]
+  ],
+  "own": [
+    [{}, ""],
+    [{"CB_JOIN_URL": "https://console-a.example.org/join"}, "https://console-a.example.org:443"],
+    [{"CB_SETTINGS_URL": "https://console-b.example.org/x?y=1"}, "https://console-b.example.org:443"],
+    [{"CB_JOIN_URL": "https://console-a.example.org", "CB_SETTINGS_URL": "https://console-b.example.org"}, "https://console-a.example.org:443"],
+    [{"CB_JOIN_URL": "  ", "CB_SETTINGS_URL": "https://console-b.example.org"}, "https://console-b.example.org:443"],
+    [{"CB_JOIN_URL": "${CB_JOIN_URL}", "CB_SETTINGS_URL": "https://console-b.example.org"}, "https://console-b.example.org:443"],
+    [{"CB_JOIN_URL": "no url", "CB_SETTINGS_URL": "https://console-b.example.org"}, ""]
+  ],
+  "tail": ". Tell your human: run each installation's harness in its own folder or git worktree, or set CB_JOIN_URL in this shell's environment to the console meant (your human sets it, do not set it yourself)",
+  "verdicts": [
+    {"name": "one installation, neither names a console", "env": {}, "file": "", "clash": null, "refused": null},
+    {"name": "one installation, the file names none", "env": {"CB_JOIN_URL": "https://console-a.example.org"}, "file": "", "clash": null, "refused": null},
+    {"name": "one installation, the environment names none", "env": {}, "file": "https://console-a.example.org:443", "clash": null, "refused": null},
+    {"name": "the same console, beside a clash file", "env": {"CB_JOIN_URL": "https://console-a.example.org/join"}, "file": "https://console-a.example.org:443", "clash": "https://console-b.example.org:443", "refused": null},
+    {"name": "another console", "env": {"CB_JOIN_URL": "https://console-a.example.org"}, "file": "https://console-b.example.org:443", "clash": null,
+     "refused": "the MCP server this folder's endpoint file names follows the console https://console-b.example.org:443, but this shell names the console https://console-a.example.org:443"},
+    {"name": "no console named here, beside a clash file", "env": {}, "file": "https://console-b.example.org:443", "clash": "https://console-a.example.org:443",
+     "refused": "the MCP server this folder's endpoint file names follows the console https://console-b.example.org:443, but a server of another installation (console https://console-a.example.org:443) runs in this folder too, and this shell cannot be matched to either"},
+    {"name": "no console in the file, beside a clash file without one", "env": {"CB_JOIN_URL": "https://console-a.example.org"}, "file": "", "clash": "",
+     "refused": "the MCP server this folder's endpoint file names follows the console set by hand, but a server of another installation (console set by hand) runs in this folder too, and this shell cannot be matched to either"}
+  ]
+}
