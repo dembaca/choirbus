@@ -45,37 +45,51 @@ function Says({ line: { was, value, people }, name }: { line: SignedLine; name: 
   )
 }
 
+/** The row of the gesture's setting: its lines, and what the next foreign requests' record drops or cannot keep. */
+function GestureRow({ gesture, foreign, busy }: { gesture: Gesture; foreign: boolean; busy: boolean }) {
+  const name = anchorNames(gesture.data)
+  const lost = foreign ? lostText(gesture.f) : null
+  return (
+    <RowFrame state={busy ? "now" : "open"} what={foreign ? FOREIGN_LABEL : "Signed approvals"}>
+      <ul className="foreign-after">
+        {(foreign ? foreignLines(gesture) : approvalsLines(gesture)).map((l) => (
+          <li key={homeOf(l)}>
+            <span className="foreign-after__home">{homeOf(l)}</span>
+            <Says line={l} name={name} />
+          </li>
+        ))}
+        {lost && <li><span className="approvals-ends">{lost}</span></li>}
+      </ul>
+    </RowFrame>
+  )
+}
+
+/** Which of how many gestures this is, and its buttons. */
+function Foot({ flow, s, go }: { flow: Flow; s: SettingsSigning; go: string }) {
+  return (
+    <div className="sign__foot">
+      {flow.steps.length > 1 && <span className="sign__count">{flow.at + 1} of {flow.steps.length}</span>}
+      <button type="button" autoFocus onClick={s.cancel}>Cancel</button>
+      <button type="button" className="homes-primary" disabled={s.busy} onClick={s.gesture}>{go}</button>
+    </div>
+  )
+}
+
 /** Before a gesture, or before a setting goes out without one: the setting it signs, home by home. */
 export function GestureDialog({ a, f, s, data }: { a: Approvals; f: Foreign; s: SettingsSigning; data: HomesAnswer }) {
   const flow = s.flow
   if (flow === null) return null
   const foreign = flow.steps[flow.at] === "foreign"
-  const gesture = { a, f, wanted: flow.wanted, data }
-  const lost = foreign ? lostText(f) : null
-  const unsigned = foreign && f.unsigned
-  const title = `${unsigned ? SAVE : "Sign"} 1 setting`
+  const go = foreign && f.unsigned ? SAVE : "Sign"
+  const title = `${go} 1 setting`
   return (
     <div className="approvals-scrim" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); s.cancel() } }}>
       <section className="approvals-ask sign" role="alertdialog" aria-modal="true" aria-label={title}>
         <h3>{title}</h3>
         <ul className="sign__list">
-          <RowFrame state={s.busy ? "now" : "open"} what={foreign ? FOREIGN_LABEL : "Signed approvals"}>
-            <ul className="foreign-after">
-              {(foreign ? foreignLines(gesture) : approvalsLines(gesture)).map((l) => (
-                <li key={homeOf(l)}>
-                  <span className="foreign-after__home">{homeOf(l)}</span>
-                  <Says line={l} name={anchorNames(data)} />
-                </li>
-              ))}
-              {lost && <li><span className="approvals-ends">{lost}</span></li>}
-            </ul>
-          </RowFrame>
+          <GestureRow gesture={{ a, f, wanted: flow.wanted, data }} foreign={foreign} busy={s.busy} />
         </ul>
-        <div className="sign__foot">
-          {flow.steps.length > 1 && <span className="sign__count">{flow.at + 1} of {flow.steps.length}</span>}
-          <button type="button" autoFocus onClick={s.cancel}>Cancel</button>
-          <button type="button" className="homes-primary" disabled={s.busy} onClick={s.gesture}>{unsigned ? SAVE : "Sign"}</button>
-        </div>
+        <Foot flow={flow} s={s} go={go} />
       </section>
     </div>
   )
