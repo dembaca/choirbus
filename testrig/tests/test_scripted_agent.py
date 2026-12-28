@@ -14,6 +14,9 @@ The copy of the session's own open ask arrives once after a resume (RT-6.36 step
 step 7); the copy of an ask answered before the end does not come again.
 Lab Test 9 (`test_lab9_...`): a person's DM to the agent while it is ended (bye or SIGKILL)
 arrives once after the resume, `replayed` and `stale`, not trusted; a DM after it arrives as live.
+Lab Test 17 (`test_lab17_...`): x, P's agent and the home's crown, DMs y, Q's agent; by Q's unsigned
+setting (RT-6.64) it comes as a foreign request (no record), `request_ok` ("Home members"), or held back
+with its text withheld ("Nobody"; "People I approve" with the server's ask to Q), also after y resumes (RT-6.63).
 
 The bridge here is `scripted.BridgeStandIn`: it carries the person's events onto NATS as the
 bridge does and answers the history read with copies of the home's NATS posts under each
@@ -539,4 +542,220 @@ async def test_lab8c_a_person_s_event_after_an_outage_longer_than_the_attestatio
     if after:  # the row met its situation: the events were stored before the new attestation
         assert new[0][1] > sent, (new, sent)
     _check_8c(got, kind, wanted, entry)
+    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
+
+
+# --- lab Test 17: a DM to another person's agent -------------------------------------------
+
+#: the two persons of lab Test 17: x is P's agent, y is Q's; the home is P's, so only P's agent may wear its
+#: crown (lease.standing: a claimant stands only where its owner is the home's owner, ADR-030 part C)
+P, Q = "paula", "quentin"
+#: Q's "Accept foreign requests from" for the home, unsigned (RT-6.64): None for no record (today's rule)
+LEVELS_17 = {"no-record": None, "home-members": "members", "nobody": "nobody", "people-i-approve": "approved"}
+
+
+async def _crown_of(a: ScriptedAgent, wait_sec: float = 90) -> Any:
+    """`bus_info`'s crown once it names the home, or as it stands after `wait_sec` (smoke_rows_foreign.py
+    `_row24_first_agent`: the first session of a home takes its crown within a tick)."""
+    end = time.monotonic() + wait_sec
+    while (crown := (await a.call("bus_info")).get("crown")) != f"~{natsrig.HOME}" and time.monotonic() < end:
+        await asyncio.sleep(1)
+    return crown
+
+
+async def _setting_of(a: ScriptedAgent, level: str, wait_sec: float = 30) -> dict[str, Any]:
+    """`bus_info`'s `foreign_requests` once it names `level`, or as it stands after `wait_sec`."""
+    end = time.monotonic() + wait_sec
+    while (got := (await a.call("bus_info")).get("foreign_requests") or {}).get("level") != level \
+            and time.monotonic() < end:
+        await asyncio.sleep(0.5)
+    return got
+
+
+#: the answers of the server's ask about a held request, in their order (foreignmark.ANSWERS)
+ASK_ANSWERS = ["Yes, and here", "Once", "No"]
+#: the card's last context line before the mark's JSON, and the card's scope (foreignmark.MARK_PREFIX, MARK_SCOPE)
+MARK_PREFIX, MARK_SCOPE = "foreign_request: ", "foreign_request/1"
+#: the system reply to the requester (foreignask.ASKED_TEXT)
+ASKED_TEXT = "This agent asked its person about this request."
+
+
+class _Tap:
+    """Every message the agents publish on the bus, the ask records and the ask cards, as the admin hears them:
+    (subject, body)."""
+
+    def __init__(self) -> None:
+        self.heard: list[tuple[str, Any]] = []
+
+    async def on(self, login: scripted.LabLogin) -> None:
+        for subject in ("bus.>", "askcards.>", "presence.ask.>"):
+            await login.nc.subscribe(subject, cb=self._take)
+        await login.nc.flush(timeout=5)
+
+    async def _take(self, msg: Any) -> None:
+        try:
+            self.heard.append((msg.subject, json.loads(msg.data)))
+        except ValueError:
+            self.heard.append((msg.subject, msg.data.decode(errors="replace")))
+
+    def of(self, prefix: str) -> list[Any]:
+        return [body for subject, body in self.heard if subject.startswith(prefix)]
+
+
+async def _lab17_up(lab: LocalLab, level: str | None, tap: _Tap) -> tuple[ScriptedAgent, ScriptedAgent]:
+    """Q's setting on the carrier (none for no record), then x, which takes the home's crown, then y: y never
+    wears it (a coordinator is not gated, RT-6.16 step 2). y's bus_info names the level the record sets."""
+    x, y, console, login = lab.agent("x"), lab.agent("y"), lab.console, lab.login
+    assert console is not None and login is not None
+    await tap.on(login)
+    if level:
+        await console.foreign_requests(Q, level)
+    await x.start()
+    await x.call("wait_for_events", timeout_sec=0.5)
+    assert await _crown_of(x) == f"~{natsrig.HOME}", "x, the first session of the home, holds no crown"
+    await y.start()
+    await y.call("wait_for_events", timeout_sec=0.5)
+    setting = await _setting_of(y, level or "as-today")
+    assert setting.get("level") == (level or "as-today"), setting
+    if level:  # RT-6.64 step 3: bus_info says that an unsigned record counts
+        assert setting.get("unsigned") == "not signed: no passkey yet", setting
+    assert (await y.call("bus_info")).get("crown") is False, "y wears the crown"
+    assert (await x.call("bus_info")).get("crown") == f"~{natsrig.HOME}", "x lost the crown"
+    return x, y
+
+
+def _carries(marker: str, what: Any) -> bool:
+    return marker in (what if isinstance(what, str) else json.dumps(what, ensure_ascii=False))
+
+
+async def _dm_from_x(x: ScriptedAgent, y: ScriptedAgent, marker: str) -> list[Arrival]:
+    """x DMs y a text with `marker`; what y's wait_for_events hands over until it is quiet."""
+    sent = await x.call("post_message", message=f"{marker}: what is in it?", to=y.name)
+    assert isinstance(sent, dict) and sent.get("posted") is True, sent
+    return await y.drain(quiet_sec=6)
+
+
+def _the_dm(got: list[Arrival], x: ScriptedAgent) -> Arrival:
+    """The one arrival of x's DM: kind `dm`, a NATS DM's id, by x, of a foreign agent whose owner is P (RT-6.16
+    step 1: P is not among the humans y trusts)."""
+    dm = _one(got, "x's DM", lambda a: a.item.get("kind") == "dm" and a.post.get("author") == x.name)
+    assert dm.post_id.startswith("n1:@dm:"), dm.item
+    assert dm.flag("foreign") and dm.flag("from_agent") and dm.item.get("owner") == P, dm.item
+    assert not (dm.flag("from_trusted_human") or dm.item.get("mandated") or dm.item.get("followed")), dm.item
+    return dm
+
+
+def _delivered(dm: Arrival, marker: str, *, request_ok: bool) -> None:
+    """Handed over with its text, as a request (RT-6.16 step 5), `request_ok` where the setting accepts it
+    (RT-6.63 step 5), never held back or gated."""
+    assert _carries(marker, dm.text), dm.item
+    assert dm.flag("request_ok") is request_ok, dm.item
+    assert not (dm.item.get("held_back") or dm.item.get("gated")), dm.item
+
+
+def _held(dm: Arrival, marker: str, x: ScriptedAgent) -> None:
+    """RT-6.63 step 5: held back, `held_back` and `gated`, the post reads only "held back, from <who>"."""
+    assert dm.flag("held_back") and dm.item.get("gated"), dm.item
+    assert dm.text == f"held back, from {x.name}", dm.item
+    assert not (dm.flag("request_ok") or _carries(marker, dm.item)), dm.item
+
+
+def _asks_of(tap: _Tap, y: ScriptedAgent) -> list[Any]:
+    """y's asks: its posts in the home marked as an ask, and its ask cards."""
+    posts = [b for b in tap.of(f"bus.ch.{natsrig.HOME}.{y.name}")
+             if isinstance(b, dict) and (b.get("props") or {}).get("x_a2a_kind") == "ask"]
+    return posts + tap.of(f"askcards.{natsrig.HOME}.{y.name}.")
+
+
+async def _until_asked(tap: _Tap, y: ScriptedAgent, wait_sec: float = 30) -> None:
+    end = time.monotonic() + wait_sec
+    while len(_asks_of(tap, y)) < 2 and time.monotonic() < end:
+        await asyncio.sleep(0.25)
+
+
+def _the_ask(tap: _Tap, y: ScriptedAgent, dm: Arrival, marker: str) -> None:
+    """RT-6.63 step 6: one ask of kind question, class approach, to y's attested owner Q, in the home; its card
+    has scope foreign_request/1, the held post as its object, the three answers and the mark as its context's last
+    line, which for a DM carries no text; neither the post, the card nor the ask record holds the DM's text, and
+    the post has no `ask_request` (none for a DM)."""
+    posts = [b for b in _asks_of(tap, y) if "props" in b]
+    cards = tap.of(f"askcards.{natsrig.HOME}.{y.name}.")
+    assert len(posts) == 1 and len(cards) == 1, (posts, cards)
+    post, card = posts[0], cards[0]
+    assert post["text"].startswith("🙋 @" + Q), post
+    assert json.loads(post["props"]["x_ask_answers"]) == ASK_ANSWERS, post
+    assert not any(k.endswith("ask_request") for k in post["props"]), post
+    assert (card.get("kind"), card.get("class"), card.get("scope"), card.get("object")) == \
+        ("question", "approach", MARK_SCOPE, dm.post_id), card
+    assert card.get("answers") == ASK_ANSWERS, card
+    last = str(card.get("context") or "").rsplit("\n", 1)[-1]
+    assert last.startswith(MARK_PREFIX), card
+    mark = json.loads(last[len(MARK_PREFIX):])
+    assert (mark.get("post"), mark.get("home"), mark.get("text")) == (dm.post_id, natsrig.HOME, ""), mark
+    records = [a for r in tap.of(f"presence.ask.{natsrig.HOME}.{y.name}") for a in r.get("asks") or ()]
+    assert {a.get("human") for a in records} == {Q}, records
+    assert not _carries(marker, [post, card, records]), "the ask holds the DM's text"
+
+
+async def _told_asked(x: ScriptedAgent, y: ScriptedAgent) -> None:
+    """RT-6.63 step 6: one system reply to the requester, for a DM as a DM back."""
+    got = await x.drain(quiet_sec=4)
+    told = [a for a in x.arrivals if a.item.get("kind") == "dm" and a.post.get("author") == y.name]
+    assert len(told) == 1 and told[0].text == ASKED_TEXT, [a.item for a in got]
+
+
+async def _never_reaches(y: ScriptedAgent, tap: _Tap, x: ScriptedAgent, dm: Arrival, marker: str) -> None:
+    """The held DM's text reaches y in no way (RT-6.63 step 5): no arrival of its first process, none after it
+    ends and resumes, not get_thread on the DM nor bus_info; and nothing y publishes carries it."""
+    first = len(y.arrivals)
+    await y.end()
+    await y.resume()
+    later = await y.drain(quiet_sec=6)
+    reads: list[Any] = [await y.call("bus_info")]
+    for raw in (False, True):
+        try:
+            reads.append(await y.call("get_thread", post_id=dm.post_id, raw=raw))
+        except scripted.McpError as exc:
+            reads.append(str(exc))
+    seen = [a.item for a in y.arrivals if _carries(marker, a.item)]
+    assert not seen, f"y got the held DM's text: {seen}"
+    assert not [r for r in reads if _carries(marker, r)], reads
+    own = [(s, b) for s, b in tap.heard if s != f"bus.dm.{y.name}.{x.name}" and _carries(marker, b)]
+    assert not own, own
+    assert y.processes == 2 and len(y.arrivals) == first + len(later)
+
+
+@pytest.mark.bus
+@pytest.mark.parametrize("level", list(LEVELS_17.values()), ids=list(LEVELS_17))
+async def test_lab17_a_dm_to_another_person_s_agent_is_judged_by_that_person_s_setting(level: str | None) -> None:
+    """x (P's agent) DMs y (Q's agent) in P's home, where x wears the crown. Q never had a passkey (the
+    attestation's `owner_key_list` "never"), so Q's setting comes unsigned (RT-6.64). Without a record the DM
+    wakes y as a foreign request, today's rule (RT-6.16 steps 1, 2 and 5); "Home members" hands it over marked
+    `foreign` and `request_ok`; "Nobody" holds it back, `held_back` and `gated`, with no ask; "People I approve"
+    holds it back and the server asks Q, with the requester told (RT-6.63 steps 5 and 6). A held DM's text reaches
+    y in no way, also after y ends and resumes."""
+    _live()
+    tap = _Tap()
+    marker = f"lab17-{os.urandom(6).hex()}"
+    async with LocalLab(["x", "y"], owners={"x": P, "y": Q}, home_owner=P, key_lists={Q: "never"}) as lab:
+        x, y = await _lab17_up(lab, level, tap)
+        dm = _the_dm(await _dm_from_x(x, y, marker), x)
+        if level in (None, "members"):
+            _delivered(dm, marker, request_ok=level == "members")
+            await y.drain(quiet_sec=3)
+            assert [a.post_id for a in y.arrivals if _carries(marker, a.item)] == [dm.post_id], "not handed over once"
+            assert not _asks_of(tap, y), _asks_of(tap, y)
+        else:
+            _held(dm, marker, x)
+            if level == "approved":
+                await _until_asked(tap, y)
+                _the_ask(tap, y, dm, marker)
+                await _told_asked(x, y)
+            else:  # "Nobody" asks nobody
+                await asyncio.sleep(3)
+                assert not _asks_of(tap, y), _asks_of(tap, y)
+                await x.drain(quiet_sec=2)
+                assert not [a.item for a in x.arrivals if a.post.get("author") == y.name], "the requester was told"
+            await _never_reaches(y, tap, x, dm, marker)
+        pids = [*x.pids, *y.pids, lab.server.pid]  # type: ignore[union-attr]
     assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"

@@ -373,7 +373,13 @@ session while it is ended (a clean end or a SIGKILL): after the resume it arrive
 with no channel, `task_only`, `replayed` and `stale`, not `from_trusted_human` (RT-6.67 step
 10); a DM after the resume arrives once, neither `stale` nor `replayed`, trusted. `LabLogin` keeps
 the DM consumer on the new session where the login service remakes it after what it delivered
-(`restartOf`). **8c**, the same process all along:
+(`restartOf`). **17**, a DM from x (P's agent, wearing the home's crown) to y (Q's agent), one row
+per level of Q's unsigned "Accept foreign requests from" (RT-6.64): without a record it wakes y
+as a `foreign` request, "Home members" hands it over `foreign` and `request_ok`, "Nobody" holds it
+back (`held_back`, `gated`, "held back, from <who>"), and "People I approve" holds it back with the
+server's ask to Q in the home (card scope `foreign_request/1`, no text of a DM) and a system DM
+back to x (RT-6.63 steps 5 and 6); a held DM's text reaches y in no way, also after y ends and
+resumes. **8c**, the same process all along:
 after a yes, the NATS connection is gone longer than the attestation holds (12 s, the server
 away 14 s); as it comes back the person answers the ask again (no), takes the yes back,
 writes in its thread, or answers a new ask (asked after the first was closed, with two
