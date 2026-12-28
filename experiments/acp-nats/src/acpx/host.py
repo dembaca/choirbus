@@ -435,7 +435,10 @@ def claude_template(args: argparse.Namespace) -> Template:
     if args.claude_config_dir is not None:
         env["CLAUDE_CONFIG_DIR"] = _abs_existing(args.claude_config_dir, "--claude-config-dir",
                                                  os.path.isdir, "directory")
-    env.update(claude_env(args.claude_env or []))
+    own = claude_env(args.claude_env or [])
+    if clash := sorted(set(own) & {"CLAUDE_AGENT_ACP_PROTOCOL", "CLAUDE_CODE_EXECUTABLE", "CLAUDE_CONFIG_DIR"}):
+        raise TemplateError(f"--claude-env: {', '.join(clash)} is the template's own (--claude-exe, --claude-config-dir)")
+    env.update(own)
     return Template((cmd, *(args.claude_arg or [])), env)
 
 

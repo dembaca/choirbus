@@ -14,4 +14,5 @@ exec corral run claude --yes --project "$T/work" --command "$R/experiments/acp-n
   --machine "$MACHINE" --state-dir "$T/state" --signer-file "$T/signers" \
   --claude-cmd "$(command -v node)" --claude-arg "$ADAPTER" --claude-root "$T/work" \
   --claude-exe "$(readlink -f "$(command -v claude)")" --claude-config-dir "$T/claude-config" \
-  --claude-env CLAUDE_CODE_TMPDIR --claude-env CORRAL_SANDBOX --claude-env CORRAL_SIDECAR_SOCKET
+  --claude-env CLAUDE_CODE_TMPDIR --claude-env CORRAL_SANDBOX --claude-env CORRAL_SIDECAR_SOCKET \
+  --claude-env CORRAL_AUDIT_PATH

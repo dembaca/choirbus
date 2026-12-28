@@ -201,6 +201,9 @@ def test_claude_env_copies_the_named_variables_and_no_credential(tmp_path: Path,
         with pytest.raises(TemplateError, match="--claude-env"):
             templates_from(_args(*base, "--claude-env", name, fake_root=work))
     assert claude_env([], {"X": "1"}) == {}
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/elsewhere")
+    with pytest.raises(TemplateError, match="the template's own"):                  # never overrides a switch
+        templates_from(_args(*base, "--claude-env", "CLAUDE_CONFIG_DIR", fake_root=work))
 
 
 def test_the_host_refuses_a_bad_switch_before_it_connects(tmp_path: Path) -> None:
