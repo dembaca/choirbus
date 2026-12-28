@@ -240,6 +240,11 @@ own private server, which gets the environment you start it with: `opencode --st
 `opencode run --standalone`. Put the `CB_*` settings where that process gets them, never into
 a file of the project.
 
+**One service, one installation.** Every project's MCP server inherits the service's
+environment, its `CB_JOIN_URL` among it, so one long-running service serves one installation.
+For a second one, run `opencode --standalone` from a shell that has that installation's
+`CB_JOIN_URL`. `bus_info`'s `settings.join` says so in a `note` under OpenCode.
+
 In scripts, `opencode run` waits for input on a stdin that is not a terminal: give it
 `</dev/null`. A wake-up needs a process that keeps running (the service, the TUI or
 `opencode serve`): `opencode run --standalone` ends with its prompt.

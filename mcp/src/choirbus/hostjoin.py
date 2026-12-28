@@ -39,6 +39,11 @@ HOME = "CB_AGENT_HOMES"
 WHERE = ("your human sets CB_JOIN_URL, the join URL from the console's \"Add agent\" (its Homes or Agents "
          "page), in this project's environment, and, to have it checked, CB_SETTINGS_FINGERPRINT and "
          "CB_OWNER_PIN beside it; an agent never sets it (ADR-028, RT-6.57)")
+# bus_info's note under OpenCode (#1335): its long-running service hands its own environment, the
+# join URL with it, to every project's MCP server (adapters/opencode.md).
+ONE_SERVICE = ("one OpenCode service serves one installation: every project's MCP server gets the "
+               "service's CB_JOIN_URL; for a second installation your human runs `opencode "
+               "--standalone` from a shell that has its URL")
 # the start's notice where a join file is there (ADR-038 point 1)
 FILE_NOTE = "join.json is no longer read (0.130.0): set CB_JOIN_URL in this project"
 
@@ -254,6 +259,9 @@ def info(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
                 "home_used": s.home_applied}
     if s.source == "env":
         out |= {"owner": s.owner or None, "owner_from": s.owner_from or None}
+        from . import stats
+        if _label(stats.client_name()) == "opencode":
+            out["note"] = ONE_SERVICE
     if s.reason:
         out["reason"] = s.reason
     if s.notices:

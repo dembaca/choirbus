@@ -232,6 +232,14 @@ def test_the_urls_owner_is_the_expected_owner_on_the_environment_path(tmp_path):
     assert hostjoin.info(env)["owner"] == "alice" and hostjoin.info(env)["owner_from"] == "url"
 
 
+@pytest.mark.parametrize(("client", "noted"), [("opencode", True), ("claude-code", False), ("pi", False), ("", False)])
+def test_bus_info_says_one_opencode_service_serves_one_installation(tmp_path, monkeypatch, client, noted):
+    """#1335: under OpenCode every project's MCP server gets the service's CB_JOIN_URL."""
+    monkeypatch.setattr(stats, "_client_name", client)
+    boot({"CB_JOIN_URL": URL}, tmp_path)
+    assert (hostjoin.info({}).get("note") == hostjoin.ONE_SERVICE) is noted
+
+
 def test_the_urls_owner_goes_first_among_the_trusted_humans(tmp_path):
     env = {"CB_JOIN_URL": URL, "CB_TRUSTED_HUMANS": "bob"}
     assert boot(env, tmp_path).reason == ""
