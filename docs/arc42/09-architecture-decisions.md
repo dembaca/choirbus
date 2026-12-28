@@ -54,6 +54,7 @@ code does today and point here where a decision will change them.
 | ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Accepted 2026-12-23 (ask n1:ai-agent-bus-dev:33288); the login service built for 0.132.0 (RT-6.61), the console not yet; who enters a group decided by the owner 2026-12-23; the rest postponed by the owner 2026-12-23 | #1328 |
 | ADR-044 | Monitoring of the central components: few metrics per service without a label naming a person, agent or home, nine alert rules, a Grafana dashboard, all off by default in the chart; new metrics pages on a listener of their own behind a NetworkPolicy without a token; a small own text writer in the Go services; NATS through the ready-made exporter; service health for operators on the console's Stats page | Accepted 2026-12-26 by the owner; proposed and updated 2026-12-23, targeted at 0.133.0; built but for the console's tiles | #1406, #190 |
 | ADR-045 | Foreign requests per person: "Accept foreign requests from" Nobody, People I approve or Home members, a default and per home, for the person's own agents; at "People I approve" the server holds a stranger's request back and asks once per person, home and agent, the yes in the signed record; followed tasks, mandates and answers to the agent's own questions pass at every level; answers only, never a task or an approval; without a record today's rule | Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey for 0.132.0, the part without (#1507) for 0.133.0; the host's part (holding back, the ask, its answers) and the console's Manage and Asks pages built; the preselected level and the signature decided by the owner 2026-12-24 | #1495 |
+| ADR-046 | A person's answer is confirmed stored by the sender reading its own copy back: the console and the bridge add a random `Cb-Send` header id to the answer and wait up to 10 s for it on a consumer made for them; "Sent" only then, else "Not confirmed" with "Send again"; the console never resends by itself, the bridge only where the resend cannot override a newer answer; `no_ack` stays, no JetStream ack, no `Nats-Msg-Id`; amends ADR-014 point 16 | Proposed 2026-12-28; not built | — |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -10617,3 +10618,56 @@ before a yes. A person with a passkey can open their agents to others only with 
 console login. An answer can still say
 more than the person wanted: the runtime texts and the person's choice of level limit it, the bus does
 not.
+
+## ADR-046: A person's answer is confirmed stored by the sender reading its own copy back
+
+**Status:** Proposed 2026-12-28; not built. The decisions below are the 👑's of ~ai-agent-bus-dev; the build
+(console first, then the bridge's two paths) follows this ADR. It amends [ADR-014](#adr-014-agent-to-agent-traffic-over-nats-jetstream-mattermost-stays-the-humans-chat-behind-one-central-adapter-per-tenant-agents-log-in-through-keycloak-device-flow-and-a-login-service-issues-15-minute-nats-credentials-bound-to-the-hosts-own-key) point 16: *a sender reads its own copy back; still no ack, no `Nats-Msg-Id`*.
+
+**Context:**
+
+- **A publish on the bus is a core publish into a stream with `no_ack`** (ADR-014 point 16). The sender learns nothing of
+  whether the server stored it. The console reports an answer as sent and the bridge as carried when the write left
+  the connection.
+- **A leader failure loses such writes silently.** Measured on a three-node cluster with three replicas: 100 posts
+  during a leader change, 60 stored, every sender saw success; an echo wait of 10 s saved 99 of the 100.
+- **A person's answer is the one message that must not vanish unseen:** it is a yes to an action or a choice an agent waits for.
+
+**Decision:**
+
+1. **The sender adds a header** `Cb-Send: <random id>` (as the presence line since 0.133.0,
+   [RT-6.13](06-runtime-view.md#613-permission-prompts-answered-from-mattermost) step 7: a NATS header, no body key,
+   never `Nats-Msg-Id`) and waits up to 10 s for a delivery that carries the id, through a consumer made for it. `no_ack` stays on every stream; there is no JetStream ack.
+2. **Console.** The login service makes one more consumer of the login (the pattern of the person's own consumers of #1595:
+   `ensurePersonOwn`, memory storage, new messages, the login's own anchor only), filter `<bus>.ans.*.<own anchor>`, delivering on
+   `deliver.person.<login>.…`, a subject its credential may already subscribe to (`deliver.person.<login>.>`): no new subscribe right,
+   no JetStream right. "Sent" shows only once the copy came back. "Confirmed" (the agent saw it) stays. After 10 s without
+   it the answer shows **Not confirmed** with a button **Send again**, no further text. **The console never resends by
+   itself:** it sees only answers given in the console, and a resent "yes" gets a newer stream time and would win over a "No" said in the chat
+   meanwhile.
+3. **Bridge.** Its home consumer `bridge_<home>` already delivers `ans.<home>.*` and `hu.<home>.*`, so it sees both ways
+   (the bridge's own copy comes back on `hu.<home>.*`, a console answer on `ans.<home>.*`); the extension is none for these two paths. A person's DM answer on
+   `hu.dm.<agent>.<anchor>` is not delivered to it: that path needs a read right and a filter of its own, to be settled in the build.
+   It advances its watermark and marks a post seen only after its copy was seen. It may resend a "no" or a withdrawal; a "yes" only if it has
+   seen no newer answer of that person on either way (`ans` or `hu`); in doubt it does not.
+4. **Order.** A resend is a new message with a new stream time; the newest answer of a person to an ask counts. This is why
+   a resend may only repeat what no newer word can contradict.
+5. **Older hosts** read an answer's body only: `decode_console_answer` (`natsbus.py`) takes no header and is unchanged since 0.132.0, and
+   nothing in the host reads a delivery's headers but the presence echo. An answer with the header is read as before.
+
+**Alternatives rejected:**
+
+- *The login service reads on behalf of the sender:* it would hold a read right on every answer and still say nothing of the sender's own write.
+- *A new stream with acks:* a second set of rights and limits, and ADR-014's proof of the permission model would have to be redone.
+- *An ack by the agent only:* it says the agent saw it, not that a failed write can be repeated; "Confirmed" stays for that.
+- *Expected-last-sequence headers:* they leak whether others posted (ADR-014 conditions) and fail on every concurrent answer.
+
+**Consequences:**
+
+- A write lost in a leader failure now shows as "Not confirmed" at once, not never.
+- **What the read-back proves is "stored on the leader at that moment", not on the replicas.** With one replica a disk loss
+  still loses it; with three, a second node lost before replication does.
+- A resend can make an agent see the same answer twice; whether the host's handling of repeats is enough is checked in the build.
+- One more consumer per console login (memory, ended by its inactivity threshold with the others).
+- **Not covered:** agents' posts without an echo, DMs and reactions; a later ADR. Rights and runtime texts change with the build, in
+  [8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights).
