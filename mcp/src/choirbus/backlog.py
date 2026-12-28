@@ -663,6 +663,10 @@ class Backlog:
         """A reconnect's repeat, done by the previous process, or at or before the start (`_before`)."""
         return item.seq in c.seen or item.seq in c.skip or self._before(c, item)
 
+    def held(self) -> dict[str, list[Item]]:
+        """What waits for its verdict, per channel."""
+        return {ch: list(self._chans[ch].items) for ch in self._waiting()}
+
     def holds(self, ch: str) -> bool:
         c = self._chans.get(ch)
         return c is not None and not c.done

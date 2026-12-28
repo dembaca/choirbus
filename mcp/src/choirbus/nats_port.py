@@ -1099,6 +1099,14 @@ def _repeats(last: tuple[str, str, bool], answer: str, via: str, signed: bool) -
     return same and (last[2] or not signed)
 
 
+def _ends_answer(i: backlog.Item, known: bool, counted: bool) -> bool:
+    """RT-6.42 step 9a: whether what waits, unjudged, ends the answer its ask has. A withdrawal does of who gave one that
+    `counted`; a no, another choice or a reply (it may say either) also of somebody trusted before (`known`)."""
+    if i.kind == backlog.UNREACTION:
+        return i.answer and counted
+    return (known or counted) and (i.kind == backlog.POST or (i.answer and asks.answer_of(i.emoji) != "yes"))
+
+
 class NatsPort:
     """The chat port of a session with a home over NATS (module docstring). No member is
     handed on to a Mattermost adapter: none stands behind it (ADR-032)."""
@@ -1465,6 +1473,7 @@ class NatsPort:
                 bus.backlog = _backlog_of(key, self._backlog_prior, getattr(bus, "channels", None),
                                           self._heard)  # RT-6.65: the people's backlog of its open asks
                 bus.on_people_off = self._on_people_off  # RT-6.65 step 8: judged before any is handed on
+                bus.on_people_overdue = self._on_people_overdue  # RT-6.42 step 9a
                 self._back_reads, self._back_floor = None, None  # a new start: its own thread reads
                 self._earlier(key)  # before this process posts or reads anything: what an earlier one left
                 bus.on_person_gap = self._person_gap
@@ -4475,6 +4484,25 @@ class NatsPort:
         elif len(asks.answers_of(me, ask)) > 2:
             rule = backlog.QUESTION if asks.kinds(me).get(ask) == "question" else backlog.APPROVAL
         return backlog.Heard(asks.heard_answer(me, ask, person_id(i.anchor)), rule)
+
+    # RT-6.42 step 9a: the server ends the answer that open ask has, and tells the agent
+    on_lapse: Callable[[str], None] | None = None
+
+    def _on_people_overdue(self, ch: str, items: list[backlog.Item]) -> None:
+        """RT-6.42 step 9a: what people sent waits for the own attestation past its bound. A no, another choice, a reply
+        or a withdrawal among it ends the answer its open ask has, where it is of somebody this session trusted by its
+        last attestation (on a host with pinned keys: its owner), or whose own answer counted. It approves nothing."""
+        bus, answered = self._live(), {a.mm for a in self._asks() if a.answered}
+        if bus is None or not answered or self.on_lapse is None:
+            return
+        known: set[str] = set()
+        for last in bus.attestations_of(bus.name)[:1]:
+            known = {last.owner_anchor} if trust.load().pinned else {last.owner_anchor, *dict(last.trusted)}
+        counted = asks.last_words(identity.key_now(self), asks.COUNTED)
+        for i in items:
+            ask = post_id(ch, i.target)
+            if ask in answered and _ends_answer(i, i.anchor in known, (ask, person_id(i.anchor)) in counted):
+                self.on_lapse(ask)
 
     async def _on_people_off(self, events: list[natsbus.PersonEvent]) -> None:
         """The bus's posts from while no process ran, all of a channel's verdict before any is handed on

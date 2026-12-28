@@ -3419,6 +3419,9 @@ class NatsBus:
         if self.asks_known is not None:
             await self.asks_known.wait()
 
+    # RT-6.42 step 9a: a channel's people's events that wait past backlog.SETTLE_SEC; an earlier yes may lapse
+    on_people_overdue: Callable[[str, list[BacklogItem]], None] | None = None
+
     def _unjudged(self) -> bool:
         """RT-6.42 step 9a: whether nobody can be judged now: the session's own attestation, which names whom it trusts,
         is not there, or on a host with pinned keys the owner's key list is not read. A login service that writes no
@@ -3449,8 +3452,8 @@ class NatsBus:
 
     async def people_known(self, d: _Delivery | None = None, *, bounded: bool = False) -> bool:
         """RT-6.42 step 9a: people's answers wait for the session's own attestation (`_unjudged`): the event `d`, and in
-        order what its consumer brings after it. Past backlog.SETTLE_SEC
-        only a `bounded` one (a direct message) or a session that never saw an own attestation goes on without.
+        order what its consumer brings after it. Past backlog.SETTLE_SEC an earlier yes may lapse (`on_people_overdue`),
+        and only a `bounded` one (a direct message) or a session that never saw an own attestation goes on without.
         False: the connection `d` came on is gone; its cursor stays before it, and the next one brings it again."""
         nc = self._nc
         if d is not None and self._unjudged() and not self._asks_nothing(d):
@@ -3459,6 +3462,8 @@ class NatsBus:
                 self.backlog.begin(d.channel, d.ack.stream_seq - 1, d.at / 1000)  # and so does the next process
         while self._unjudged() and not self._asks_nothing(d):
             if self._unjudged_long():
+                if d is not None and not bounded:
+                    self._overdue(d.channel, [_backlog_item(d), *self._queued_behind(d)])
                 if bounded or not self._own_attested:
                     return True
             await asyncio.sleep(PEOPLE_POLL_SEC)
@@ -3466,10 +3471,28 @@ class NatsBus:
                 return False
         return True
 
-    def _backlog_unjudged(self) -> bool:
+    def _overdue(self, channel: str, items: Iterable[BacklogItem | None]) -> None:
+        if self.on_people_overdue is not None:
+            self.on_people_overdue(channel, [i for i in items if i is not None])
+
+    def _queued_behind(self, d: _Delivery) -> list[BacklogItem | None]:
+        """What nats-py holds of the people of `d`'s channel while `d` waits, only looked at: checked at its turn."""
+        out = []
+        for msg in [m for s in self._feeds() if s.subject == f"{DELIVER}.{self.name}.{d.key}"
+                    for m in s._pending_queue._queue]:
+            ack, tokens = parse_ack(msg.reply, BUS_STREAM, f"{self.name}_hu_{d.channel}"), msg.subject.split(".")
+            if ack is not None:
+                out.append(_backlog_item(_Delivery(d.channel, d.key, owner_of_token(tokens[-1]), ack, msg.data,
+                                                   tokens[1] == "ans")))
+        return out
+
+    def _backlog_unjudged(self, b: Backlog) -> bool:
         """RT-6.42 step 9a for the backlog: no verdict, not at SETTLE_SEC either, while the own attestation is gone."""
         if not (self._connected and self._unjudged()):
             return False
+        if self._unjudged_long():
+            for ch, items in b.held().items():
+                self._overdue(ch, items)
         return self._own_attested
 
     async def _backlog_tick(self) -> None:
@@ -3486,7 +3509,7 @@ class NatsBus:
             if (clock := self.server_clock()) > 0:  # RT-6.65 step 3: live by the server's clock, not the host's
                 b.offset = clock - time.time()
             between = self._stood and not self._connected  # none between two logins
-            due = [] if between or self._backlog_unjudged() else b.due(time.time(), ready)
+            due = [] if between or self._backlog_unjudged(b) else b.due(time.time(), ready)
             left = self._backlog_left = [*(self._backlog_left or ()), *due]
             while left:
                 await self._backlog_hand(left)

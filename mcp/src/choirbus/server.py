@@ -482,11 +482,27 @@ def wire_nats(port: Any) -> None:
     port.on_permission = promptrelay._permission_answer  # plan B piece 10: the verdict over NATS (RT-6.13)
     port.on_permission_verdict = promptrelay._permission_verdict  # and from the console (RT-6.13 step 11)
     port.permission_claims = promptrelay.claims  # RT-6.67 step 9: a reply under a prompt is no `dm`
+    port.on_lapse = _answer_lapses  # RT-6.42 step 9a
     asks.on_change = port.asks_changed
     port.hint_source = askhint.BOOK.items  # #1265, RT-6.11 step 11
     askhint.BOOK.on_change = port.asks_changed
     port.waived_source = _waived_asks
     stats.nats_publish = port.publish_stats
+
+
+LAPSED = ("The answer to your ask {ask} ({title}) approves nothing any more: a later one there cannot be judged yet, since "
+          "the login service's attestation of this session is missing. Stop what it approved and tell your human what was "
+          "already done. The later answer comes by itself once it can be judged: go by that one, or ask again.")
+
+
+def _answer_lapses(ask: str) -> None:
+    """RT-6.42 step 9a: the answer the open `ask` has ends, since a later one there waits unjudged: the ask is open
+    again, with its reminders, and the agent is told by an event that wakes it."""
+    uid = stats.bot_id()
+    if uid and takenback.lapse(uid, ask):
+        remind.resume(uid, ask)
+        askhint.BOOK.drop(ask)
+        _stall_event(LAPSED.format(ask=ask, title=asks.titles(uid).get(ask, "")))
 
 
 def _waived_asks(level: approvallevel.Level) -> list[str]:

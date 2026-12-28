@@ -28,7 +28,7 @@ from test_renewal_drain import _renew
 from test_signed_approval_answer import OWNER as SIGNER, SEQ, TYPED, _approval, _pin
 from test_signed_approval_answer import _world as _signed_world
 
-from choirbus import asks, backlog, compose, nats_port, natsbus, ownerkeys, server, trust
+from choirbus import asks, backlog, compose, nats_port, natsbus, ownerkeys, server, stall, trust
 from choirbus.nats_port import person_id
 from choirbus.natsbus import DM_SINCE, AnswerEvent, ConsoleAnswer, NatsBus, PersonEvent
 from choirbus.signedobj import b64u
@@ -44,6 +44,7 @@ class Lane:
         self.w, self.ask, self.pid, self.n = w, 0, "", 0
         self.items: list[dict[str, Any]] = []
         self.public: list[str] = []
+        self.overdue = 0
 
     @property
     def bus(self) -> NatsBus:
@@ -141,6 +142,21 @@ class Lane:
 
     def answered(self) -> bool:
         return self.pid in asks._read_answered(self.w.me)
+
+    def looked(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Past the bound within SOON; `overdue` counts how often the waiting events were looked at."""
+        real = self.w.port._on_people_overdue
+
+        def look(ch: str, items: list[backlog.Item]) -> None:
+            real(ch, items)
+            self.overdue += 1
+
+        monkeypatch.setattr(backlog, "SETTLE_SEC", SOON)
+        self.bus.on_people_overdue = look
+
+    async def past_the_bound(self) -> None:
+        seen = self.overdue
+        await until(lambda: self.overdue >= seen + 2, what="the bound passed")
 
 
 @pytest.fixture
@@ -380,10 +396,10 @@ async def test_the_next_process_reads_what_waited_and_waits_as_well(lane: Lane, 
     assert marks.seq[HOME] == seq - 1 and seq not in marks.done.get(HOME, [])
     server._start_nats()
     await lane.w.up()
-    monkeypatch.setattr(backlog, "SETTLE_SEC", SOON)
+    lane.looked(monkeypatch)
     held = lane.bus.backlog
     assert held is not None
-    await until(lambda: lane.bus.people_overdue, what="the bound passed")
+    await lane.past_the_bound()
     assert [i.seq for i in held._chans[HOME].items] == [seq] and lane.bus.attestation_known(lane.w.me)
     await lane.back()
     got = await lane.read(5.0, count=1)
@@ -404,6 +420,97 @@ async def test_more_than_the_client_holds_is_read_again(lane: Lane) -> None:
     got = await lane.read(5.0, count=6)
     assert [i["post"]["message"].split()[-1] for i in got] == texts
     await lane.nothing_more()
+
+
+# --- past the bound ----------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("behind", [False, True])
+@pytest.mark.parametrize(("how", "who"), [("no", TRUSTED), ("no", OWNER), ("back", TRUSTED), ("reply", TRUSTED),
+                                          ("console no", TRUSTED)])
+async def test_a_yes_lapses_while_a_later_word_waits(lane: Lane, monkeypatch: pytest.MonkeyPatch, how: str, who: str,
+                                                     behind: bool) -> None:
+    """The agent has the yes: it is told by an event that wakes it, and what waited comes once it can be judged."""
+    lane.looked(monkeypatch)
+    await lane.says("yes")
+    assert [i["answer"] for i in await lane.read(count=1)] == ["yes"] and lane.answered()
+    await lane.gone()
+    if behind:
+        await lane.says("post")
+    await lane.says(how, who)
+    (told,) = await lane.read(count=1)
+    assert told["kind"] == stall.KIND and lane.pid in told["post"]["message"] and "approves nothing" in told["post"]["message"]
+    assert await server._push_addressed(told) and not lane.answered() and not lane.counted()
+    await lane.past_the_bound()
+    assert await lane.read(0.3) == [], "told once, and nothing judged"
+    assert server.PEOPLE_WAIT in (await server._no_bot_trust(server._get_client()))["attestation"]
+    await lane.back()
+    got = await lane.read(count=2 if behind else 1)
+    is_ = {"back": lambda i: i.get("withdrawn"), "reply": lambda i: i["post"].get("root_id") == lane.pid}.get(
+        how, lambda i: i.get("answer") == "no")
+    assert len([i for i in got if is_(i)]) == 1 and all(map(_woken, got))
+    assert server.PEOPLE_WAIT not in (await server._no_bot_trust(server._get_client()))["attestation"]
+    assert not lane.answered() or lane.counted(who) == "no" or how == "reply"
+
+
+async def test_a_yes_in_words_lapses_too(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
+    lane.looked(monkeypatch)
+    await lane.says("reply", text="yes, go")
+    await lane.read(count=1)
+    assert lane.answered() and not lane.counted()
+    await lane.gone()
+    await lane.says("no")
+    assert [i["kind"] for i in await lane.read(count=1)] == [stall.KIND] and not lane.answered()
+
+
+@pytest.mark.parametrize(("how", "who"), [("no", STRANGER), ("reply", STRANGER), ("back", OWNER), ("yes", TRUSTED),
+                                          ("post", TRUSTED)])
+async def test_a_yes_stands_whatever_else_waits(lane: Lane, monkeypatch: pytest.MonkeyPatch, how: str, who: str) -> None:
+    """A stranger's word, another person's withdrawal of what they never said, the same yes, a post on no ask."""
+    lane.looked(monkeypatch)
+    await lane.says("yes")
+    await lane.read(count=1)
+    await lane.gone()
+    await lane.says(how, who)
+    await lane.past_the_bound()
+    assert lane.answered() and lane.counted() == "yes" and await lane.read(0.3) == []
+
+
+async def test_nothing_that_waits_approves(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
+    lane.looked(monkeypatch)
+    await lane.gone()
+    await lane.says("yes")
+    await lane.says("console go")
+    await lane.past_the_bound()
+    assert not lane.answered() and not lane.counted() and await lane.read(0.3) == []
+
+
+async def test_a_no_that_counted_does_not_lapse(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
+    lane.looked(monkeypatch)
+    await lane.says("no")
+    await lane.read(count=1)
+    await lane.gone()
+    await lane.says("reply")
+    await lane.past_the_bound()
+    assert lane.answered() and lane.counted() == "no" and await lane.read(0.3) == []
+
+
+async def test_a_yes_the_process_before_handed_on_lapses(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.65: what waits is the backlog of the next process."""
+    await lane.says("yes")
+    await lane.read(count=1)
+    await server._stop_nats_start()
+    await compose.stop_nats(server._client)
+    now = int(time.time())
+    await lane.w.rig.admin.publish(f"presence.attest.{lane.w.me}.v1", json.dumps({
+        "v": 1, "agent": lane.w.me, "home": HOME, "owner": {"anchor": OWNER, "name": OWNER}, "iat": now - 60, "exp": now - 1,
+        "cut": False, "trusted": [{"anchor": TRUSTED, "name": TRUSTED}]}).encode())
+    await lane.says("no")
+    monkeypatch.setattr(backlog, "SETTLE_SEC", SOON)
+    server._start_nats()
+    await lane.w.up()
+    assert [i["kind"] for i in await lane.read(15.0, count=1)] == [stall.KIND] and not lane.answered()
+    await lane.back()
+    assert [i["answer"] for i in await lane.read(5.0, count=1)] == ["no"]
 
 
 # --- the rule alone ----------------------------------------------------------------------------------------------------
