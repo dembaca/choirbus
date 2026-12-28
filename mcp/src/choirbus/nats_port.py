@@ -2863,7 +2863,8 @@ class NatsPort:
         """RT-6.36 step 4, #1807: a copy of a post the session had by its marks on disk (`handed`), by an
         author only the bridge posts under: an agent's bot of the bridge's records (fresh, or kept 24 h for one
         that left, `_agent_bot`), whichever agent it is (the sender of a post before this process is not known).
-        The prop alone hides nothing: a person's post, or any account no bot record names, is no such copy. An open ask's copy stays (RT-6.11 step 7)."""
+        The prop alone hides nothing: a person's post, or any account no bot record names, is no such copy.
+        An open ask's copy stays (RT-6.11 step 7)."""
         got = parse_post_id(str(post.props.get(f"{self._s.props_prefix}{_NATS_ID}", "")))
         if got is None or got[0] != home or not handed[0] <= got[1] <= handed[1]:
             return False
