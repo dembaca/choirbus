@@ -13,7 +13,8 @@ from fakes import WORK
 from test_nats_port import ALICE, BOB, ME, OTHER, FakeNats, arrive
 from test_people_over_nats import _make
 
-from choirbus import a2a, lease, owners, questions, server, tasks
+from choirbus import a2a, channel, gate, hookapi, lease, owners, questions, server, tasks, turnend
+from choirbus.mmjson import post_of
 from choirbus.model import Post
 from choirbus.nats_port import NatsPort
 from choirbus.natsbus import Message, PersonEvent, PersonMessage
@@ -56,6 +57,17 @@ class World:
         return sent[2], {k: v for k, v in (sent[4] or {}).items() if k.startswith("x_a2a_") and k != "x_a2a_crown"}
 
 
+def _coordinator_wakes(sent: tuple[str, dict[str, Any]]) -> tuple[bool, bool]:
+    """What the coordinator's host makes of the post as it was sent: the push, the listener."""
+    text, props = sent
+    post = post_of({"id": "z" * 26, "user_id": ME, "root_id": Q, "channel_id": WORK, "message": text, "create_at": 1_000,
+                    "props": {"a2a": {k.removeprefix("x_a2a_"): v for k, v in props.items()}}})
+    item = {"kind": "watched_channel", "post": {"message": text, "root_id": Q}, **server._agent_marks(gate.AGENT, post)}
+    row = hookapi._slim(post, {ME}, set(), set())
+    heard = turnend.wake([row], [], me=ALICE, username=ALICE, since_ms=0, coordinator=True, digest_sec=10 ** 9, now=1)
+    return bool(channel.wake_reason(item, coordinator=True, in_my_thread=False)), heard["wake"]
+
+
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
     port, _, fake = _make()
@@ -76,6 +88,11 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
 
     monkeypatch.setattr(lease, "crown_here", here)
     monkeypatch.setattr(owners, "foreign", foreign)
+
+    async def trusted() -> dict[str, str]:
+        return {"hu:dembaca": "dembaca"}
+
+    monkeypatch.setattr(port, "trusted_humans", trusted)
     tasks.note_agents(NAMES)
     yield w
     tasks.note_agents({})
@@ -174,6 +191,54 @@ async def test_a_reply_that_names_another_agent_stays_plain(world: World) -> Non
     await world.person("and now?", R, mm_root=Q)
     assert await world.reply("half done, ask @alice-readable") == ("half done, ask @alice-readable", PLAIN)
     assert (await world.reply("more"))[0] == "more"  # that one was the answer, as the card has it
+
+
+@pytest.mark.parametrize("kw", [{}, {"kind": "ANSWER"}])
+@pytest.mark.parametrize("name", [ME, "me-readable"])
+async def test_an_answer_with_the_agents_own_name_wakes_the_coordinator(
+        world: World, monkeypatch: pytest.MonkeyPatch, name: str, kw: dict[str, Any]) -> None:
+    """RT-6.14 step 8: the author's own name names no agent, whoever set the word."""
+    monkeypatch.setattr(world.port, "own_alias", lambda: "me-readable")
+    await world.person("who can look?")
+    sent = await world.reply(f"I'm @{name}, not mine", **kw)
+    assert sent == (f"`ANSWER` · I'm @{name}, not mine", TO_CROWN)
+    assert _coordinator_wakes(sent) == (True, True)
+
+
+async def test_an_answer_that_names_another_agent_too_is_that_agents(world: World) -> None:
+    await world.person("who can look?")
+    sent = await world.reply(f"I'm @{ME}, ask @alice-readable", kind="ANSWER")
+    assert sent[1] == TO_CROWN and _coordinator_wakes(sent) == (False, False)
+
+
+@pytest.mark.parametrize(("trusts", "closed", "props"), [
+    ({"hu:dembaca": "dembaca"}, False, FYI),
+    ({"hu:alice": "alice"}, False, TO_CROWN),
+    ({}, True, TO_CROWN),  # trust closed: nobody is trusted
+    ({}, False, FYI),  # the gate is off: the question reaches the agent
+])
+@pytest.mark.parametrize("in_thread", [False, True])
+async def test_a_person_this_session_does_not_trust_asked_no_agent(
+        world: World, monkeypatch: pytest.MonkeyPatch, trusts: dict[str, str], closed: bool, props: dict[str, Any],
+        in_thread: bool) -> None:
+    """RT-6.16: the gate holds that question back from the agent, so the coordinator reads the answer too."""
+    async def trusted() -> dict[str, str]:
+        return trusts
+
+    async def is_closed() -> bool:
+        return closed
+
+    monkeypatch.setattr(owners, "configured", lambda: False)
+    monkeypatch.setattr(world.port, "trusted_humans", trusted)
+    monkeypatch.setattr(world.port, "trust_closed", is_closed)
+    if in_thread:
+        await world.agent(ME, 30, "`RESULT` · built")
+        await world.person("really?", R, root=30, mm_root="m" * 26)
+    else:
+        await world.person("@me-readable where are we?")
+    sent = await world.reply("half done", "n1:home:30" if in_thread else Q)
+    assert sent == ("`ANSWER` · half done", props)
+    assert _coordinator_wakes(sent) == ((props == TO_CROWN,) * 2)
 
 
 async def test_for_all_agents_and_a_thread_without_a_known_question_stay_plain(world: World) -> None:

@@ -5019,6 +5019,8 @@ def _agent_marks(cls: str, post: Any, named: bool | None = None) -> dict[str, An
             marks["starter_too"] = True
     if channel.answers_person(post):
         marks[channel.ANSWERS_PERSON] = True  # RT-6.14 step 8: the starter and the coordinator
+        if tasks.mentions(post.message) and not channel.names_agent(post):
+            marks[channel.NAMES_ITSELF] = True
     return marks
 
 

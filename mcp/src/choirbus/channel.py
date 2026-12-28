@@ -289,6 +289,23 @@ def answers_person(post: Post) -> bool:
     return (post.kind or "").upper() == a2a.ANSWER and post.intent != a2a.FYI
 
 
+# An item's mark: the agents such an `ANSWER` @-mentions are its author alone (names_agent).
+NAMES_ITSELF = "names_itself"
+
+
+def names_agent(post: Post) -> bool:
+    """RT-6.6 step 5: the text @-mentions an agent, so it is not the coordinator's to route. An `ANSWER` for
+    the coordinator (answers_person) that names its own author alone does not (RT-6.14 step 8)."""
+    if answers_person(post):
+        return tasks.names_beside(post.message, post.user_id)
+    return bool(tasks.mentions(post.message))
+
+
+def item_names_agent(item: Mapping[str, Any]) -> bool:
+    """names_agent for a delivered item, by its mark."""
+    return not item.get(NAMES_ITSELF) and bool(tasks.mentions(str((item.get("post") or {}).get("message", ""))))
+
+
 def for_the_named(item: Mapping[str, Any], my_root: bool) -> bool:
     """RT-6.14 step 8: the item is an agent's post for the agents it names (names_others), which
     leaves this thread asleep; a BLOCKED, NO or CANCEL one not where this agent started it
@@ -364,7 +381,8 @@ def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: boo
     RT-6.14 step 8) wakes only those: the rest of its thread, its starter
     included, gets it in the digest; a BLOCKED or NO one still wakes the starter.
     An agent's ANSWER without the fyi intent (item answers_person, #1787) wakes the
-    thread's starter and the coordinator, not the others in the thread.
+    thread's starter and the coordinator, not the others in the thread; its author's own
+    name in it names no agent (item names_itself).
     In a guest channel (item guest, RT-6.22) only a mention, a DM, a
     reaction or a reply in its own thread wakes it: no broadcast, no
     coordinator, and what does not wake goes into no digest either. In the
@@ -390,7 +408,7 @@ def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: boo
         coordinator = False  # RT-6.22 step 3: not the home, no routing here
     if coordinator and routes is not None and where and where not in routes:
         coordinator = False  # a guest here: this channel has its own crown
-    if coordinator and tasks.mentions(str((item.get("post") or {}).get("message", ""))):
+    if coordinator and item_names_agent(item):
         coordinator = False  # RT-6.6 step 5: for the agent it names, not to route
     if coordinator and agent_thread and not my_root:
         return ""  # RT-6.6 step 5: a human's reply in another agent's thread is that agent's

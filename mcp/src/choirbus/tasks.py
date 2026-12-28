@@ -127,6 +127,16 @@ def names_another(message: str, author: str) -> bool:
     return me not in named and bool(named - {author.lower()})
 
 
+def names_beside(message: str, author: str) -> bool:
+    """The text @-mentions an agent, awake or not, other than its author `author` (an agent's user id): none
+    of that one's names counts, readable, NATS or the bridge's bot of it."""
+    names = mentions(message)
+    if not names:
+        return False
+    here = (live_roster() or ("", {}))[1]
+    return any(author.lower() not in (n, agent_of(n).lower(), here.get(n, ""), _bot_agent.get(n, "")) for n in names)
+
+
 def person_mentions(message: str) -> list[str]:
     """The names a post @-mentions that are no agent's (`mentions` has those), each once, lower case: a
     person's username as the chat writes it. ADR-045 point 6 reads by them whom a root addressed."""

@@ -4362,8 +4362,13 @@ class NatsPort:
     async def _asked_an_agent(self, ch: str, post: Post) -> bool:
         """The person's post names an agent awake now (tasks.live_roster), or stands in the thread of one that
         is no foreign agent (RT-6.6 step 5), by what this session holds: no request, no wait. The roster is the
-        home's, so in another channel only this agent counts. In doubt False: the coordinator wakes too."""
+        home's, so in another channel only this agent counts. A person this session does not trust asked none:
+        the gate holds the question back from the agent (RT-6.16). In doubt False: the coordinator wakes too."""
+        from . import gate  # gate reads the chat through this port
+
         try:
+            if await gate.active(self) and post.user_id not in await self.trusted_humans():
+                return False
             me, here = tasks.live_roster() or ("", {})
             if ch != self._s.home:
                 here = {n: uid for n, uid in here.items() if uid == me}

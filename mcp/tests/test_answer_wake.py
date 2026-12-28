@@ -15,7 +15,7 @@ from fakes import WORK
 from test_crown_after_sleep import AGENT, OTHER, Home, _crowned, _peer
 from test_named_wake import ME, NAMED, PEER, PID, ROOT, Chat, _root
 
-from choirbus import a2a, channel, gate, hookapi, lease, receipt, server, tasks, turnend, unanswered
+from choirbus import a2a, channel, debug, gate, hookapi, lease, receipt, server, tasks, turnend, unanswered
 from choirbus.mmjson import post_of
 from choirbus.model import Post
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
@@ -78,6 +78,50 @@ def test_a_mention_and_an_answer_that_names_another_wake_the_named() -> None:
     assert channel.wakes(_item(_answer("@agent-me yours")) | {"kind": "mention"}, coordinator=False, in_my_thread=False)
     named = _item(_answer("@agent-named has it"))
     assert not channel.wakes(named, coordinator=True, in_my_thread=True, my_root=True)
+
+
+@pytest.fixture
+def _all_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The author's names: readable, NATS (its id here), the bridge's bot of it, and one the live roster has."""
+    tasks.note_agents({"agent-me": ME, "agent-peer": PEER, "agent-named": NAMED}, prefixes=("cb-",),
+                      bots={"cb-peer": PEER})
+    monkeypatch.setattr(tasks, "live_roster", lambda: (ME, {"agent-me": ME, "agent-peer": PEER, "agent-new": PEER}))
+
+
+@pytest.mark.usefixtures("_all_names")
+@pytest.mark.parametrize(("text", "crown"), [
+    ("I'm @agent-peer, not mine", True), ("I'm @cb-peer, not mine", True), ("I'm @agent-new, not mine", True),
+    ("I'm @agent-peer, that is @agent-named's", False),
+    ("I'm @agent-peer, that is @agent-asleep's", False),  # one that is not awake counts as before
+])
+def test_the_answering_agents_own_name_names_no_agent(text: str, crown: bool) -> None:
+    """RT-6.14 step 8: the coordinator wakes for it on the push and the listener."""
+    post = _answer(text)
+    item = _item(post)
+    assert channel.wake_reason(item, coordinator=True, in_my_thread=False) == ("crown" if crown else "")
+    row = hookapi._slim(post, {PEER}, set(), set())
+    assert row["names_agent"] is not crown
+    assert turnend.wake([row], [], me=ME, username="agent-me", since_ms=0, coordinator=True,
+                        digest_sec=10 ** 9, now=1)["wake"] is crown
+    assert channel.wake_reason(item, coordinator=False, in_my_thread=True) == ""
+    assert debug._wake(item, mine=False, crown=True).startswith("a plain post" if crown else "names another agent")
+
+
+def test_the_nats_name_is_the_authors_too() -> None:
+    name = "agent-" + "a" * 25
+    assert tasks.mentions(f"I'm @{name}") and not tasks.names_beside(f"I'm @{name}", name)
+    assert tasks.names_beside(f"ask @{name}", PEER)
+
+
+@pytest.mark.usefixtures("_all_names")
+def test_another_posts_own_name_counts_as_before() -> None:
+    """Only an `ANSWER` that is to wake the coordinator: a plain reply and an fyi one are as they were."""
+    plain = post_of({"id": PID, "user_id": PEER, "root_id": ROOT, "channel_id": WORK, "message": "I'm @agent-peer",
+                     "create_at": 1_000})
+    for post in (plain, _answer("I'm @agent-peer", to_crown=False)):
+        assert channel.NAMES_ITSELF not in _item(post)
+        assert channel.wake_reason(_item(post), coordinator=True, in_my_thread=False) == ""
+        assert hookapi._slim(post, {PEER}, set(), set())["names_agent"] is True
 
 
 def test_a_persons_text_with_the_word_is_no_agents_answer() -> None:

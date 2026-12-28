@@ -249,12 +249,12 @@ def _wake(item: Mapping[str, Any], *, mine: bool | None, crown: bool,
         why = "to all agents"
     elif channel.broadcast(text):
         why = "a broadcast (@channel, @here or @all)"
-    elif crown and agent_thread and not tasks.mentions(text):
+    elif crown and agent_thread and not channel.item_names_agent(item):
         why = ("a human's reply in another agent's thread (started by it, or naming it and "
                "answered by it): that agent answers it, the coordinator gets it with its digest")
     elif mine:
         why = _thread_why(item, fyi)
-    elif crown and not tasks.mentions(text):
+    elif crown and not channel.item_names_agent(item):
         why = "a plain post naming no agent: wakes only the coordinator, which routes it"
     elif tasks.mentions(text):
         why = "names another agent: for that one, here in the digest"

@@ -988,8 +988,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1756, the host's side: the instructions' sentence on a person's dm (`task_only`, answered with reply_in_thread) and
 # the pushed tag's `task_only` mark; on top of the line above.
 # #1787 (RT-6.14 steps 2 and 8): SKILL.md: pass no word on a reply to a person, the server adds `ANSWER`; coordinator.md:
-# an `ANSWER` wakes it to check. Four and two phrases cut for it, no budget raised. turnend.py: the listener's rule (code lines).
-_MODEL_TEXT_SHA256 = "e88e34352a2b9b50bea2aa84a64e67e11f0f016a2f4aa788e5800902cab51705"
+# an `ANSWER` wakes it to check. A few phrases shortened for it, no budget raised. turnend.py: the listener's rule (code lines).
+_MODEL_TEXT_SHA256 = "3a2983abe1615a781f69110bb3f36a131415d2cde62a4a0d93012e86f075a9af"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

@@ -1087,7 +1087,7 @@ def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
         # RT-6.6 step 9: another agent's context line wakes nobody, enters no digest.
         "quiet": post.kind in a2a.QUIET and post.user_id in agents,
         "gated": post.id in gated,
-        "names_agent": bool(tasks.mentions(post.message)),
+        "names_agent": channel.names_agent(post),
         # RT-6.14 step 8: an agent's post for the agents it names; BLOCKED, NO or CANCEL wakes its starter too.
         "names_others": home and post.user_id in agents and channel.names_others(post),
         "starter_too": channel.wakes_starter(post),
