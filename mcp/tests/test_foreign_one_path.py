@@ -740,6 +740,39 @@ async def test_a_path_that_cannot_read_the_thread_puts_no_post_back_that_went_on
     assert one.post not in one.g._waiting and one.entry() is None
 
 
+async def test_a_post_told_before_whose_entry_is_gone_is_told_no_second_time(one: One) -> None:
+    await one.waits("mention")
+    one.cancel_timer()  # it fired: the first path is it
+    await one.path("timer")
+    foreignhold.drop(one.key)
+    await one.path("live")
+    await one.over()
+    assert one.states() == ["held back"] and len(one.asked) == 1
+
+
+async def test_a_released_post_read_anew_with_another_text_is_held_again(one: One) -> None:
+    """After a reconnect the backfill reads it, with no edit event: told and released was the text before."""
+    await one.waits("mention")
+    one.cancel_timer()  # it fired: the first path is it
+    await one.path("timer")
+    await one.answer("two")
+    assert await one.gets() == ["request ok"]
+    one.memory[one.post] = dataclasses.replace(one.memory[one.post], message=f"@{one.p.me} {TEXT} today", edit_at=5)
+    await one.path("live")
+    await until(lambda: len(one.asked) == 2, 10, "asked about the text of now")
+    assert await one.gets() == ["held back"]
+
+
+async def test_a_text_told_before_and_waiting_anew_is_judged(one: One) -> None:
+    """Told once, then its entry waits to be judged again: a verdict is owed."""
+    await one.waits("mention")
+    await one.path("timer")
+    foreignhold._change(lambda s: s.held.__setitem__(one.key, dataclasses.replace(one.entry(), later=True, ask="")))
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [fr.REQUEST_OK] * 2
+    await one.path("sweep")
+    assert one.states() == ["held back", "request ok"] and await one.gets() != []
+
+
 async def test_an_edit_of_a_post_told_before_is_judged_from_its_timer_too(one: One) -> None:
     """The agent was told of the text before; its entry is gone, and the edit waits for a setting that is read."""
     await one.waits("mention")
@@ -762,7 +795,7 @@ async def test_the_people_position_waits_for_an_edit_while_the_text_before_it_go
     one.begin("sweep")
     await until(at.at.is_set, 10, "the first path before the queue")
     one.memory[one.post] = dataclasses.replace(one.memory[one.post], message=f"@{one.p.me} {TEXT} today", edit_at=5)
-    await one.p.inbox._classified(one.event(kind="mention", edited=True, mark=mark), None)
+    await asyncio.wait_for(one.p.inbox._classified(one.event(kind="mention", edited=True, mark=mark), None), 10)
     await one.over(fire=False)
     assert await one.gets() == ["as today"] and mark.held and position.passed == []
     one.steps.verdicts = [""] * one.steps.count["verdict"] + [fr.REQUEST_OK] * 2
@@ -780,7 +813,7 @@ async def test_an_edit_that_waited_while_the_post_was_released_is_asked_about(on
     await until(at.at.is_set, 10, "the first path before the queue")
     await one.answer("two")
     assert await one.gets() == ["request ok"]
-    await _edit(one)
+    await asyncio.wait_for(_edit(one), 10)
     await one.over()
     await until(lambda: len(one.asked) == 2, 10, "asked about the edit")
     assert await one.gets() == ["held back"]
@@ -831,14 +864,19 @@ async def test_the_next_process_gets_a_post_whose_way_broke_off(one: One, start:
     assert one.states() == ["held back"]
 
 
-@pytest.mark.parametrize("end", ["held", "passes", "skip", "too old", "lapsed", "gone"])
+@pytest.mark.parametrize("end", ["held", "passes", "skip", "not for it", "too old", "lapsed", "gone"])
 async def test_the_people_position_passes_a_post_whose_way_broke_off_once_it_is_settled(one: One, end: str) -> None:
     await one.waits("mention")
     position, mark = _pinned(one)
     await _breaks_off(one, "verdict", "cancelled", mark)
     assert mark.held and position.passed == []
-    later = {"passes": fr.REQUEST_OK, "skip": foreignarrival.SKIP, "too old": LATER}.get(end, "")
+    later = {"passes": fr.REQUEST_OK, "skip": foreignarrival.SKIP, "too old": LATER, "not for it": fr.OUTSIDE}.get(end, "")
     one.steps.verdicts = [""] * one.steps.count["verdict"] + [later] * 3
+    if end == "not for it":
+
+        async def as_written(*_a: Any) -> bool:
+            return False  # by its text as it stands it is not for this agent
+        one.mp.setattr(WebSocketInbox, "as_written", as_written)
     if end in ("too old", "lapsed"):
         one.mp.setattr(foreignentry, "HELD_SEC", -1)
     if end in ("lapsed", "gone"):
@@ -889,7 +927,7 @@ async def test_an_edit_that_goes_to_its_timer_keeps_the_people_position(one: One
     one.begin("sweep")
     await until(at.at.is_set, 10, "the first path at its write")
     one.memory[one.post] = dataclasses.replace(one.memory[one.post], message=f"@{one.p.me} {TEXT} today", edit_at=5)
-    await one.p.inbox._classified(one.event(kind="mention", edited=True, mark=mark), None)
+    await asyncio.wait_for(one.p.inbox._classified(one.event(kind="mention", edited=True, mark=mark), None), 10)
     assert mark.held and position.passed == []
     one.steps.verdicts = [""] * one.steps.count["verdict"] + [fr.REQUEST_OK] * 2
     await one.over()
@@ -905,6 +943,17 @@ async def test_a_way_that_broke_off_leaves_nothing_of_its_verdict(one: One, ends
     await _breaks_off(one, "for_named", ends)
     await one.fire()
     assert one.states() == ["held back"] and not one.queued[-1].request_ok and len(one.asked) == 1
+
+
+async def test_a_post_held_whose_ask_fails_is_told_once_and_asked_about_later(one: One) -> None:
+    await one.waits("mention")
+    one.cancel_timer()  # it fired: the first path is it
+    one.steps.stop("reserve_ask", 1, RuntimeError("no")).go.set()
+    await one.path("timer")
+    assert one.states() == ["held back"] and one.asked == [] and not one.entry().later
+    await one.g.ask_waiting()
+    await one.over()
+    assert one.states() == ["held back"] and len(one.asked) == 1
 
 
 # --- the inbox closes, and what is remembered -----------------------------------------------------------------------
@@ -924,8 +973,14 @@ async def test_a_closed_inbox_s_timer_leaves_the_post_to_the_next_session(one: O
     assert await one.gets() == ["request ok"]
 
 
-async def test_an_inbox_opened_again_goes_on_with_its_timers(one: One) -> None:
+@pytest.mark.parametrize("kept", ["in the store", "displaced", "never kept"])
+async def test_an_inbox_opened_again_goes_on_with_its_timers(one: One, kept: str) -> None:
     await one.waits("mention")
+    if kept != "in the store":
+        foreignhold.drop(one.key)
+    if kept == "never kept":
+        one.cancel_timer()
+        one.g._wait_unkept(one.event(), None)
     await one.p.inbox.close()
     await one.fire()
     assert one.states() == [] and one.post not in one.g._timers

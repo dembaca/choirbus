@@ -212,12 +212,13 @@ class Gate:
         return SKIP if gone_on or self.was_queued(event, held=False) else ""
 
     def _told(self, event: Any, kept: Held | None) -> bool:
-        """This process told the agent already that the post is held back, and no release is owed."""
-        if kept is not None and kept.pending:
+        """This process told the agent already that the post is held back, and neither a release nor a verdict is
+        owed."""
+        if kept is not None and (kept.pending or kept.later):
             return False
         if self.was_queued(event, held=True):
             return True
-        decided = kept is not None and not kept.later and not event.edited
+        decided = kept is not None and not event.edited
         return decided and self._last.get(event.post.id, ("", False))[1]
 
     async def _hushed(self, event: Any) -> bool:
