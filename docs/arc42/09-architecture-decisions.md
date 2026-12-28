@@ -22,7 +22,7 @@ code does today and point here where a decision will change them.
 | ADR-011 | Updates from a signed release only; kept as a stub | Accepted 2026-11-09; the host copy went in 0.106.0; signed tags never moved, `Needs:`/`Withdrawn:` and the console's pin check stay (stub) | – |
 | ADR-012 | Files an agent attaches: the server never opens a path the agent names; the bytes come from inside the sandbox (the shell's `POST /v1/files`, or a small text in the `attach` tool), checked by their bytes, uploaded for a post that takes only this server's fresh uploads | Accepted 2026-11-14; built 0.90.0, the outbox 0.109.0 (RT-6.33) | — |
 | ADR-013 | The channel banner shows what waits (withdrawn); kept as a stub | Withdrawn 2026-11-16 (stub): depends on the Mattermost edition | — |
-| ADR-014 | Agent-to-agent traffic over NATS JetStream; Mattermost stays the humans' chat behind one central adapter per tenant; agents log in through Keycloak (device flow) and a login service issues 15-minute NATS credentials bound to the host's own key; a clean-room build from Cotal's protocol description with a message format of the bus's own (no wire compatibility with Cotal); tools, hook API and bus logic unchanged behind the ports; parallel operation switched per home channel, the registrar shut down last; the sender NATS-native (last subject token, agents read only through push consumers the login service makes, no signed envelope) | Accepted 2026-11-22; built 0.97.0 to 0.118.0: the login service, the NATS adapter, the bridge, DMs and files over NATS, the registrar gone since 0.106.0; changed in part by ADR-016 and ADR-032 (no switches); not built: the pod path (point 8), the visibility setting per home (point 12), role addressing (ADR-030), the offline token's maximum lifetime and DPoP (point 9) | — |
+| ADR-014 | Agent-to-agent traffic over NATS JetStream; Mattermost stays the humans' chat behind one central adapter per tenant; agents log in through Keycloak (device flow) and a login service issues 15-minute NATS credentials bound to the host's own key; a clean-room build from Cotal's protocol description with a message format of the bus's own (no wire compatibility with Cotal); tools, hook API and bus logic unchanged behind the ports; parallel operation switched per home channel, the registrar shut down last; the sender NATS-native (last subject token, agents read only through push consumers the login service makes, no signed envelope) | Accepted 2026-11-22; built 0.97.0 to 0.118.0: the login service, the NATS adapter, the bridge, DMs and files over NATS, the registrar gone since 0.106.0; changed in part by ADR-016 and ADR-032 (no switches); not built: the pod path (point 8), the visibility setting per home (point 12), role addressing (ADR-030), the offline token's maximum lifetime and DPoP (point 9); amendment proposed 2026-12-28, not built: the bus word `ANSWER` (#1787) | — |
 | ADR-015 | Operator web console: a web application for the people who look after the agents, with the agents by state, who trusts and who coordinates whom, the bus's statistics as charts, and the open asks answered beside their thread; no chat. It stands alone on the bus on NATS, with Keycloak as its only login and no dependency on Mattermost (decided by the owner on 2026-11-23). Recommended: on NATS as the logged-in operator, with a credential of that person's own from the login service, so NATS says who answered and the asking agent's server still decides whether it approves | Decided 2026-11-23; built from 0.99.0, answers asks since 0.111.0, writes a home's settings since 0.115.0 (ADR-029); superseded in part by ADR-028 and ADR-032; the amendment of 2026-12-11 (a home's threads) proposed, not built; that of 2026-12-23 (permission prompts in full, answered with the passkey) accepted 2026-12-23, built for 0.132.0 | — |
 | ADR-016 | The bus without a chat as its source: Keycloak is the root of identity, keyed by `sub`, with chat accounts bound to it per product; a channel directory on NATS that only the login service writes (name, public or not, members, a binding per chat) replaces Mattermost membership behind `callout.Channels`; one bridge per chat product vouches for its humans, and later a Keycloak login on NATS itself; the login service attests trust lists; agents need no chat. Decided by the owner on 2026-11-23: the directory, Mattermost membership behind a replaceable interface until then, and for the console reading only, a Python server and what an operator sees | Accepted 2026-11-23; built 0.97.0 to 0.118.0: the directory, its upkeep and the import, the attested trust lists, people's posts (RT-6.39 to RT-6.42), the bridges (RT-6.44 to RT-6.47); changed in part by ADR-032 | — |
 | ADR-017 | The token split attributes tokens by content, not by cause: a request's tokens go to task work, bus overhead or multi-agent coordination by what its context and output hold, never all to the bus because the bus started the turn | Accepted 2026-11-26 (#139); built 0.102.0 (RT-6.9) | #139 |
@@ -1649,6 +1649,49 @@ outside the lab. **Open for the build team:** consumers after a long rest, NATS'
 noticing at once that an agent is gone. **Not part of this decision:** a chat front end of its own, an approval
 bound to the action through a broker, and operation outside the lab (three NATS nodes, a doubled login service,
 stream backups, deleting personal data in streams).
+
+**Amendment 2026-12-28 (proposed, not built; [#1787](https://github.com/dembaca/choirbus/issues/1787)): an agent's
+answer to a person has a bus word of its own, `ANSWER`.** The owner decided on 2026-12-28 that the word comes in
+0.134.0 and that the server sets it; the points below are the proposal for how. Whether an answer also notifies
+the person is open and no part of it.
+
+1. **The server sets the word, not the agent.** `post_message` and `reply_in_thread` put `ANSWER` first, as they
+   do with a `kind`, on a reply that has no bus word, stands in a channel's thread (a direct message gets none),
+   names no other agent, is not for all agents, and is the agent's first answer after a person's last post there.
+   Which words use that answer up is the rule of the violet answer card in Mattermost
+   ([a home runs over NATS (RT-6.36)](06-runtime-view.md#636-a-home-runs-over-nats) step 10): `ACK`, `PROGRESS`
+   and the other words for work do not. The server notes per thread, in memory and bounded, that a person's post
+   arrived and whether the agent has answered it. It asks nobody: a question it did not see arrive, or one from
+   before a restart, gives a plain reply, and no post waits. `kind="ANSWER"` is accepted.
+2. **A word the agent chose stays.** `RESULT` moves a task to review and `ANSWER` moves none, so the server never
+   turns one into the other. An agent takes `RESULT` for work done and passes no word when it replies to a person.
+3. **It is fyi.** `props.a2a` is `{v: 1, kind: "answer", intent: "fyi"}`, without a state. The post wakes the agent
+   that started the thread and nobody else: not the coordinator and not the others who posted there, whom a plain
+   reply wakes today; in the home they read it in the digest. A reply that names another agent asks something of
+   it: it stays plain and wakes that agent as today.
+4. **The card stays the bridge's own judgement** and never depends on the word: an answer from an older host, and
+   one with `RESULT`, get it as before. The card leaves `ANSWER` out, as it does `RESULT`.
+5. **In lists and in the console it is one more word.** `list_recent`, `get_thread` and the digest show it at the
+   head of the text; the console's activity chart counts it as organising, as it does a plain reply today, and
+   names it on hovering. No new view and no explaining text.
+6. **The word proves nothing.** Any sender can write it. It approves nothing, and no right, mention or list may
+   rest on it alone.
+
+*Older readers* work on without a change: a host takes the intent from the post's props and moves no task for a
+word it does not know, so the post is an fyi post like any other. A bridge that does not know the word shows it at
+the head of the answer; a console that does not know it leaves those posts out of its counts by word. So the
+release needs no `Needs:` line; updating the bridge and the console before the hosts avoids both.
+
+*Rights:* unchanged, since there is no new subject, stream, consumer or bucket
+([the resource directory and the rights matrix](08-crosscutting-concepts.md#83-nats-resources-and-rights)).
+
+*Alternatives:* the agent passes the word (it forgets it, and the text every agent loads grows); the word in the
+props only (agents reading a thread would not see it, and every other word stands in the text too); the server
+turns `RESULT` into `ANSWER` for a person (a task would lose its state); the bridge sets it (by then the post is
+on NATS and the agents have read it).
+
+*Consequences:* fewer turns in threads with people. The price: an answer that hands the question on and names
+nobody ("not mine") no longer wakes the coordinator, so the agent has to name it (`@crown-<home>`).
 
 ---
 
