@@ -3097,7 +3097,7 @@ class _Delivery(NamedTuple):
 
 def _backlog_item(d: _Delivery) -> backlog.Item | None:
     """The backlog's view of a delivery (RT-6.65): kind, the ask it bears on, the emoji or choice; None for
-    one that does not decode."""
+    a person's event or an answer that does not decode."""
     seq = d.ack.stream_seq
     try:
         if d.answer:
@@ -3107,7 +3107,8 @@ def _backlog_item(d: _Delivery) -> backlog.Item | None:
                                 at=d.ack.time, remark=True)
         m = decode_person(d.data)
     except MessageError:
-        return None
+        # a malformed remark is an event that says nothing: it approves nothing, so the others need not wait for it
+        return backlog.Item(seq, d.anchor, backlog.OTHER, payload=d, at=d.ack.time) if d.remark else None
     target = m.root if m.kind == "post" else m.ref
     return backlog.Item(seq, d.anchor, m.kind, target or 0, m.emoji or "", payload=d, at=d.ack.time)
 

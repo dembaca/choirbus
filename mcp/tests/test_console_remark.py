@@ -379,6 +379,32 @@ async def test_the_backlog_judges_it_as_a_reply_to_its_ask(tmp_path: Path) -> No
         assert [(e.remark.text, e.replayed, e.off) for e in got] == [(TEXT, True, "" if cut else backlog.CUT)]
 
 
+@pytest.mark.parametrize("first", [False, True])
+async def test_a_malformed_remark_leaves_the_backlog_whole(tmp_path: Path, first: bool) -> None:
+    """The no beside it goes on, before or behind it: a malformed remark counts as read and is dropped."""
+    people: list[PersonEvent] = []
+    remarks: list[RemarkEvent] = []
+    bus = NatsBus(NatsSettings(servers=("nats://127.0.0.1:1",), home="home"), FakeLogin(), "alice",
+                  lambda e: None, on_person=people.append)
+    bus.on_remark = remarks.append  # type: ignore[assignment]
+    now = time.time()
+    bus.backlog = b = backlog.Backlog(tmp_path / "m.json", {"home": [SEQ]}, now=now)
+    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    attested(bus)
+    bus._presence_read = True
+    b.logged_in(now + 60)  # the server stored both before this login: backlog, not live
+    no = json.dumps({"v": 1, "kind": "reaction", "ref": SEQ, "emoji": "-1", "name": "dembaca", "mm": "p" * 26}).encode()
+    both = [("hu", no), ("remark", b"secret words")]
+    for n, (word, body) in enumerate(reversed(both) if first else both, start=1):
+        reply = f"$JS.ACK.BUS.{bus.name}_hu_home.1.{SEQ + n}.{n}.{int((now - 60) * 1e9)}.{2 - n}"
+        await bus._on_person_deliver("home", f"bus.{word}.home.dembaca", reply, body)
+    b.cuts_id = "a" * 32
+    b.cut = (b.cuts_id, frozenset())
+    await bus._backlog_tick()
+    assert [(e.message.emoji, e.replayed) for e in people] == [("-1", True)] and remarks == [] and b.whole
+    assert bus._last_seq["hu.home"] == SEQ + 2
+
+
 @pytest.mark.parametrize("text", [TEXT, "yes, go"])
 async def test_one_of_a_backlog_that_is_not_whole_comes_stale_and_approves_nothing(
         monkeypatch: pytest.MonkeyPatch, text: str) -> None:
