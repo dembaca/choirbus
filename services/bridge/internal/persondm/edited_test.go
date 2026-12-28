@@ -333,3 +333,36 @@ func TestRT667AYesThePollCarriedBeforeItsEditGetsNoLine(t *testing.T) {
 		t.Fatalf("%d lines, published %d, seen %q", n, r.pub.n(), r.seen.m[p.ID])
 	}
 }
+
+// lateCarried is Claims whose Carried says false at the reader's first ask and true
+// from then on: a prompt's poll marks the post as carried between the reader's check
+// and its line.
+type lateCarried struct {
+	fakeClaims
+	mu    sync.Mutex
+	asked int
+}
+
+func (l *lateCarried) Carried(string, mm.Post) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.asked++
+	return l.asked > 1
+}
+
+// RT-6.13 step 7, RT-6.67 step 7: a yes counts only from a post never edited, a no
+// always. A yes the prompt's poll starts to carry, as it read it before the edit,
+// after the reader first asked Carried counted then: the reader asks again under the
+// Teller's lock right before its line, sends none and carries nothing
+// (permission.TestRT613AYesThePollIsCarryingGetsNoLineOnItsEdit for the poll's side).
+func TestRT667AYesThePollStartsToCarryBeforeTheLineGetsNoLine(t *testing.T) {
+	r := newRig(t)
+	claims := &lateCarried{fakeClaims: r.claims}
+	r.h.Claims = claims
+	r.started(t)
+	p := editedPost(r, alice, dmA, "edyes", "Yes abcde")
+	r.run(3 * FreshEvery)
+	if n := len(r.editedLines()); n != 0 || r.pub.n() != 0 || r.seen.m[p.ID] != "n" || claims.asked < 2 {
+		t.Fatalf("%d lines, published %d, seen %q, Carried asked %d times", n, r.pub.n(), r.seen.m[p.ID], claims.asked)
+	}
+}

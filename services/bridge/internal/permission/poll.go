@@ -146,12 +146,7 @@ func (h *Handler) pollOne(ctx context.Context, k key, p *prompt, posts []mm.Post
 		if !h.takes(ctx, k, re, p, post) {
 			continue
 		}
-		keep(h.carryOne(ctx, k, p, subject, "post", post.ID, func() (*nats.Msg, error) {
-			// the post's Mattermost times in the header (RT-6.13 step 7), never in the body
-			data, err := inbound.EncodePost(inbound.PostBody{Text: post.Message, Name: p.name, MM: post.ID,
-				MMRoot: post.RootID, Files: post.FileCount})
-			return &nats.Msg{Data: data, Header: inbound.DMHeader(post)}, err
-		}, false, post.ID))
+		keep(h.carryPost(ctx, k, p, subject, post))
 	}
 	if !promptSeen {
 		// Mattermost moves a post's update_at when it gets a reaction, so the since read
@@ -163,6 +158,25 @@ func (h *Handler) pollOne(ctx context.Context, k key, p *prompt, posts []mm.Post
 		}
 	}
 	return firstErr
+}
+
+// carryPost carries a post the prompt takes (carryOne), held as being carried from
+// before the account's read to the end (holdPost). A yes the poll read before its edit
+// is not carried once the person was told that the edit's yes does not count.
+func (h *Handler) carryPost(ctx context.Context, k key, p *prompt, subject string, post mm.Post) error {
+	release, held := h.holdPost(p, post)
+	if !held {
+		h.Log.Info("permission: a yes whose edit was told not to count is not carried", "agent", k.agent,
+			"post", post.ID)
+		return nil
+	}
+	defer release()
+	return h.carryOne(ctx, k, p, subject, "post", post.ID, func() (*nats.Msg, error) {
+		// the post's Mattermost times in the header (RT-6.13 step 7), never in the body
+		data, err := inbound.EncodePost(inbound.PostBody{Text: post.Message, Name: p.name, MM: post.ID,
+			MMRoot: post.RootID, Files: post.FileCount})
+		return &nats.Msg{Data: data, Header: inbound.DMHeader(post)}, err
+	}, false, post.ID)
 }
 
 // carryReactions carries the prompt's person's reactions on the prompt post, each
@@ -324,24 +338,51 @@ func (h *Handler) Claims(dm string, post mm.Post) bool {
 }
 
 // Carried says whether a prompt in the DM dm, open or closed within ClosedClaims,
-// carried post (RT-6.13 step 7): a yes counts only from a post never edited, a no
-// always, and one carried before its edit counted then, so the person-DM reader
-// sends no line on it (RT-6.67 step 7).
+// carried post or is carrying it now (RT-6.13 step 7): a yes counts only from a post
+// never edited, a no always, and one carried as the poll read it before its edit
+// counted then, so the person-DM reader sends no line on it (RT-6.67 step 7).
 func (h *Handler) Carried(dm string, post mm.Post) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, p := range h.open {
-		if p.dm == dm && p.seenPosts[post.ID] {
+		if p.dm == dm && p.carriedLocked(post.ID) {
 			return true
 		}
 	}
 	now := h.now()
 	for _, c := range h.closed {
-		if now.Sub(c.at) <= ClosedClaims && c.p.dm == dm && c.p.seenPosts[post.ID] {
+		if now.Sub(c.at) <= ClosedClaims && c.p.dm == dm && c.p.carriedLocked(post.ID) {
 			return true
 		}
 	}
 	return false
+}
+
+func (p *prompt) carriedLocked(post string) bool {
+	return p.seenPosts[post] || p.carrying[post]
+}
+
+// holdPost notes that the poll carries post from now, before the account's read and
+// the publish, so Carried holds it while the carry runs; under the Teller's lock,
+// which the person-DM reader holds while it asks Carried and sends its line
+// (Teller.TellUnless). False for a yes once a line on an edit of the post went out:
+// a yes counts only from a post never edited, and the person was told so; a no
+// always counts. The returned release drops the note once the carry ended (markSeen
+// keeps a carried one).
+func (h *Handler) holdPost(p *prompt, post mm.Post) (func(), bool) {
+	held := h.teller().Hold(post.ID, yesRE.MatchString(post.Message), func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if p.carrying == nil {
+			p.carrying = map[string]bool{}
+		}
+		p.carrying[post.ID] = true
+	})
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		delete(p.carrying, post.ID)
+	}, held
 }
 
 // noteJudged writes a carried post's judged key for the person-DM reader

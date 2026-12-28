@@ -58,18 +58,30 @@ type Teller struct {
 
 	mu   sync.Mutex // held across a line's post, so the poll and the reader never both post
 	mem  map[string]bool
-	list []string
+	ids  map[string]int // post id -> its lines in mem, for Hold
+	list []toldKey
 }
+
+type toldKey struct{ k, post string }
 
 // Tell posts EditedYesText through create unless the line for post's edit already
 // went out (in memory, or by its key). It answers whether it posted, and an error
 // when the key was not read or the post failed: nothing is recorded then, so the
 // caller's next read tries again. A key that was not written is kept in memory.
 func (t *Teller) Tell(ctx context.Context, post mm.Post, create func(ctx context.Context, text string) error) (bool, error) {
+	return t.TellUnless(ctx, post, nil, create)
+}
+
+// TellUnless is Tell, except that no line goes out when carried, asked under the
+// Teller's lock right before the post, says a prompt's poll carries or carried the
+// post (Handler.Carried): it counted as the poll read it before the edit. The
+// poll marks a post it carries under the same lock (Hold), so the two never cross.
+func (t *Teller) TellUnless(ctx context.Context, post mm.Post, carried func() bool,
+	create func(ctx context.Context, text string) error) (bool, error) {
 	k := post.ID + "." + strconv.FormatInt(post.EditAt, 10)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.mem[k] {
+	if t.mem[k] || (carried != nil && carried()) {
 		return false, nil
 	}
 	if t.Told != nil {
@@ -78,7 +90,7 @@ func (t *Teller) Tell(ctx context.Context, post mm.Post, create func(ctx context
 			return false, err
 		}
 		if told {
-			t.rememberLocked(k)
+			t.rememberLocked(k, post.ID)
 			return false, nil
 		}
 	}
@@ -91,18 +103,39 @@ func (t *Teller) Tell(ctx context.Context, post mm.Post, create func(ctx context
 				"post", post.ID, "error", err)
 		}
 	}
-	t.rememberLocked(k)
+	t.rememberLocked(k, post.ID)
 	return true, nil
 }
 
-func (t *Teller) rememberLocked(k string) {
+// Hold runs mark, the poll's note that it carries post, under the Teller's lock,
+// unless it is a yes and a line on an edit of that post went out in this process:
+// then the person was told the yes does not count, and it is not carried (false).
+func (t *Teller) Hold(post string, yes bool, mark func()) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if yes && t.ids[post] > 0 {
+		return false
+	}
+	mark()
+	return true
+}
+
+func (t *Teller) rememberLocked(k, post string) {
 	if t.mem == nil {
-		t.mem = map[string]bool{}
+		t.mem, t.ids = map[string]bool{}, map[string]int{}
+	}
+	if t.mem[k] {
+		return
 	}
 	t.mem[k] = true
-	t.list = append(t.list, k)
+	t.ids[post]++
+	t.list = append(t.list, toldKey{k, post})
 	for len(t.list) > MemoryTold {
-		delete(t.mem, t.list[0])
+		old := t.list[0]
+		delete(t.mem, old.k)
+		if t.ids[old.post]--; t.ids[old.post] <= 0 {
+			delete(t.ids, old.post)
+		}
 		t.list = t.list[1:]
 	}
 }

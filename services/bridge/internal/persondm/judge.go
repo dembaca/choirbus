@@ -102,14 +102,16 @@ func (h *Handler) claimed(channel string, p mm.Post) bool {
 // top-level, as a notice); anyone else gets `other`. A line that failed is an error:
 // the post is judged again at the next poll, NoticeTries times in all, as a notice
 // is (handled), then left. The request slot is taken before the Teller's lock, so
-// the poll never waits on it behind the reader's rate.
+// the poll never waits on it behind the reader's rate. Under that lock Carried is
+// asked again right before the line: a yes the prompt's poll is carrying as it read
+// it before the edit counted then, and gets no line.
 func (h *Handler) editedYes(ctx context.Context, b *botState, channel string, p mm.Post) error {
 	if _, ok, err := h.writer(ctx, b, channel, p); err != nil || !ok {
 		return err
 	}
 	if h.Edited != nil {
 		h.take(ctx)
-		posted, err := h.Edited.Tell(ctx, p, func(ctx context.Context, text string) error {
+		posted, err := h.Edited.TellUnless(ctx, p, h.carried(channel, p), func(ctx context.Context, text string) error {
 			_, err := b.bot.CreateQuiet(ctx, channel, text, p.RootID, h.noticeProps())
 			return ofBot(err)
 		})
@@ -127,6 +129,14 @@ func (h *Handler) editedYes(ctx context.Context, b *botState, channel string, p 
 	}
 	h.noteDone(ctx, p.ID, "n")
 	return nil
+}
+
+// carried is Claims.Carried for the post, asked under the Teller's lock; nil without Claims.
+func (h *Handler) carried(channel string, p mm.Post) func() bool {
+	if h.Claims == nil {
+		return nil
+	}
+	return func() bool { return h.Claims.Carried(channel, p) }
 }
 
 // wroteYes notes that writer said yes for the post (giveUp's `aged`).

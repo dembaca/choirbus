@@ -205,6 +205,7 @@ type prompt struct {
 	opened, next                          time.Time
 	pending                               bool // reserved, not posted yet
 	seenPosts, seenReactions              map[string]bool
+	carrying                              map[string]bool // posts carryOne is carrying now (Carried)
 	warnedAnchor                          bool
 	text                                  string // the DM text cut for the record (RT-6.43)
 	cut                                   bool

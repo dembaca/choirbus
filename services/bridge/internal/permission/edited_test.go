@@ -221,3 +221,112 @@ func TestRT613AnAnswerCarriedBeforeItsEditGetsNoLine(t *testing.T) {
 		t.Fatal("Carried past ClosedClaims")
 	}
 }
+
+// blockingUsers is a Mattermost whose user read waits for release, after it tells
+// entered: the poll holds inside the account's read (anchorOf), before its publish.
+type blockingUsers struct {
+	u       mm.User
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingUsers) GetUser(context.Context, string) (mm.User, error) {
+	select {
+	case b.entered <- struct{}{}:
+	default:
+	}
+	<-b.release
+	return b.u, nil
+}
+
+// blockedPoll starts a poll of post that holds inside the account's read, and waits
+// until it does; the returned done closes once the poll ended after release.
+func blockedPoll(t *testing.T, r *rig, post mm.Post) (release, done chan struct{}) {
+	t.Helper()
+	users := &blockingUsers{u: r.users.u, entered: make(chan struct{}, 1), release: make(chan struct{})}
+	r.h.mu.Lock()
+	r.h.Users, r.h.anchors = users, nil // the account is read again, not cached
+	r.h.mu.Unlock()
+	r.bridge.mu.Lock()
+	r.bridge.posts = []mm.Post{post}
+	r.bridge.mu.Unlock()
+	done = make(chan struct{})
+	go func() {
+		r.poll()
+		close(done)
+	}()
+	select {
+	case <-users.entered:
+	case <-time.After(2 * time.Second):
+		close(users.release)
+		t.Fatal("the poll did not read the account")
+	}
+	return users.release, done
+}
+
+// RT-6.13 step 7, RT-6.67 step 7: a yes counts only from a post never edited, a no
+// always. The poll read "yes abcde" before the person edited it and carries it: from
+// before the account's read to the end it is Carried, so the person-DM reader, which
+// reads the edited post meanwhile and asks Carried again under the Teller's lock right
+// before its line (TellUnless, as persondm's editedYes does), sends no line, and the
+// yes is carried as the poll read it.
+func TestRT613AYesThePollIsCarryingGetsNoLineOnItsEdit(t *testing.T) {
+	r := opened(t)
+	r.h.Edited = &Teller{Log: quiet}
+	dm := "dm-" + acct
+	post := mm.Post{ID: "p-yes", UserID: acct, ChannelID: dm, CreateAt: 1001, Message: "yes abcde"}
+	release, done := blockedPoll(t, r, post)
+	edited := post
+	edited.Message, edited.EditAt = "Yes abcde", 1500
+	carried := r.h.Carried(dm, edited)
+	posted, err := r.h.Edited.TellUnless(context.Background(), edited, func() bool { return r.h.Carried(dm, edited) },
+		func(context.Context, string) error { return nil })
+	close(release)
+	<-done
+	if !carried || posted || err != nil {
+		t.Fatalf("Carried %v while the poll carries it; the reader's line went out %v (%v)", carried, posted, err)
+	}
+	if s := r.subjects(); len(s) != 1 || !r.h.Carried(dm, edited) {
+		t.Fatalf("carried %v", s)
+	}
+}
+
+// RT-6.13 step 7: a carry that failed leaves the post not Carried, so the reader's line
+// goes out on its edit, and the next poll judges it again.
+func TestRT613AFailedCarryIsNotCarried(t *testing.T) {
+	r := opened(t)
+	dm := "dm-" + acct
+	r.pub.fail = true
+	post := mm.Post{ID: "p-yes", UserID: acct, ChannelID: dm, CreateAt: 1001, Message: "yes abcde"}
+	r.bridge.posts = []mm.Post{post}
+	r.poll()
+	if len(r.subjects()) != 0 || r.h.Carried(dm, post) {
+		t.Fatalf("carried %v, Carried %v", r.subjects(), r.h.Carried(dm, post))
+	}
+}
+
+// RT-6.13 step 7, RT-6.67 step 7: once the person was told that the yes of an edit
+// does not count, the poll that read the post before the edit carries that yes no
+// more; a no it read is carried all the same: a no always counts.
+func TestRT613AYesWhoseEditWasToldIsNotCarriedANoIs(t *testing.T) {
+	for _, tc := range []struct {
+		read string
+		want int
+	}{{"yes abcde", 0}, {"no abcde", 1}} {
+		r := opened(t)
+		r.h.Edited = &Teller{Log: quiet}
+		dm := "dm-" + acct
+		post := mm.Post{ID: "p-ans", UserID: acct, ChannelID: dm, CreateAt: 1001, Message: tc.read}
+		edited := post
+		edited.Message, edited.EditAt = "yes abcde", 1500
+		if posted, err := r.h.Edited.Tell(context.Background(), edited,
+			func(context.Context, string) error { return nil }); !posted || err != nil {
+			t.Fatalf("the reader's line: %v %v", posted, err)
+		}
+		r.bridge.posts = []mm.Post{post}
+		r.poll()
+		if s := r.subjects(); len(s) != tc.want {
+			t.Fatalf("%q read before its edit: carried %v", tc.read, s)
+		}
+	}
+}
