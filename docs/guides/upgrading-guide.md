@@ -121,7 +121,7 @@ clock, and the NATS server ends the wait by its own
 
 - Keep the skew well under a second (NTP keeps it in milliseconds). With the login service's clock several
   seconds behind, posts are lost after a reconnect; ahead, they arrive that much later, and a post may report
-  `the post was sent over NATS, but its own copy did not come back: its id is not known` although it was sent.
+  `the post was sent over NATS, but its own copy did not come back: it may not be stored, its id is not known` although it was sent (a late copy, or a post lost at a failing stream leader).
 - Check each node that runs NATS or the login service: `chronyc tracking` (line `System time`) or `timedatectl`
   (`System clock synchronized: yes`). In Kubernetes these are the pods' nodes (`kubectl get pod -o wide`).
 

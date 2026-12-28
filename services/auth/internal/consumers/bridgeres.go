@@ -137,7 +137,7 @@ func asList(v any) []any {
 }
 
 func (m *Manager) ensureBridgePresence(ctx context.Context) error {
-	want := m.bridgePresenceConfig()
+	want := m.consumerReplicas(m.bridgePresenceConfig())
 	ci, err := m.info(ctx, PresenceStream, BridgePresenceConsumer)
 	if err != nil {
 		return err
@@ -151,7 +151,7 @@ func (m *Manager) ensureBridgePresence(ctx context.Context) error {
 		}
 		return nil // the operator's, or an earlier start's
 	}
-	if _, err := m.js.AddConsumer(PresenceStream, want, nats.Context(ctx)); err != nil && !errors.Is(err, nats.ErrConsumerNameAlreadyInUse) {
+	if err := m.addConsumer(ctx, PresenceStream, want); err != nil && !errors.Is(err, nats.ErrConsumerNameAlreadyInUse) {
 		return fmt.Errorf("consumer %s: %w", BridgePresenceConsumer, err)
 	}
 	m.log.Info("consumers", "event", "bridge consumer made", "consumer", BridgePresenceConsumer)

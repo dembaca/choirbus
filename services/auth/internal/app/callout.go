@@ -31,6 +31,7 @@ import (
 	"github.com/dembaca/choirbus/services/auth/internal/envname"
 	"github.com/dembaca/choirbus/services/auth/internal/homegroups"
 	"github.com/dembaca/choirbus/services/auth/internal/homes"
+	"github.com/dembaca/choirbus/services/auth/internal/jsready"
 	"github.com/dembaca/choirbus/services/auth/internal/metrics"
 	"github.com/dembaca/choirbus/services/auth/internal/notices"
 	"github.com/dembaca/choirbus/services/auth/internal/passkeys"
@@ -428,6 +429,16 @@ func loadJetStream(s *Settings, get func(string) string) error {
 	return checkJSURLAndTLSName(*s)
 }
 
+// startTimeout is how long the start's JetStream work may take: 30 s, and with
+// CB_AUTH_JS_REPLICAS set also the wait for a cluster that is still starting
+// (jsready.Budget, RT-6.45); unset, a cluster not ready within 30 s fails the start.
+func startTimeout(replicas int) time.Duration {
+	if replicas > 0 {
+		return 30*time.Second + jsready.Budget
+	}
+	return 30 * time.Second
+}
+
 // openDirectory opens the directory and the realm's read right, the orphan check's and the home
 // groups' (ADR-023, ADR-043), and gives the directory the home groups.
 func openDirectory(ctx context.Context, js jetstream.JetStream, s Settings, log *slog.Logger) (*directory.Store, *realm.Client, error) {
@@ -647,7 +658,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	startCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	startCtx, cancel := context.WithTimeout(ctx, startTimeout(s.JSReplicas))
 	defer cancel()
 	tc := s.Token
 	tc.KeyFetchError = func(err error) { log.Warn("JWKS fetch failed", "reason", err.Error()) }

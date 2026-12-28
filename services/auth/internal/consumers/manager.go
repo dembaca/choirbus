@@ -135,9 +135,11 @@ type Manager struct {
 	// not open (SetNoticesOpen), a failure logged at most every
 	// notices.OffLogEvery with the number unlogged since.
 	noNotices atomic.Bool
-	nmu       sync.Mutex
-	nlogged   time.Time
-	nquiet    int64
+	// noConsumerReplicas: a server refused a consumer its replica count (addConsumer); asked without since.
+	noConsumerReplicas atomic.Bool
+	nmu                sync.Mutex
+	nlogged            time.Time
+	nquiet             int64
 
 	// The goal records (RT-6.46): off while a GoalsStarter has not made the
 	// GOALS stream; an agent's goals consumer that fails is logged at most
@@ -285,6 +287,7 @@ func (e *apiError) Error() string {
 const (
 	errStreamNameInUse  = 10058
 	errStreamNotFound   = 10059
+	errNotReady         = 10008
 	errConsumerNotFound = 10014
 )
 
@@ -370,7 +373,7 @@ func (m *Manager) ensure(ctx context.Context, name, cfg, subject string) error {
 		var info struct {
 			Config map[string]any `json:"config"`
 		}
-		err := m.api(ctx, "$JS.API.STREAM.INFO."+name, nil, &info)
+		err := m.apiReady(ctx, name, "$JS.API.STREAM.INFO."+name, &info)
 		switch {
 		case err == nil:
 			return checkStream(name, subject, info.Config)

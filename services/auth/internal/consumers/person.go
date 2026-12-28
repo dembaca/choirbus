@@ -347,7 +347,7 @@ func (m *Manager) RefreshMember(ctx context.Context, person, login string, read 
 		return false, err
 	}
 	meta := maps.Clone(ci.Config.Metadata)
-	want := m.memberPresence(login, name, sp, meta)
+	want := m.consumerReplicas(m.memberPresence(login, name, sp, meta))
 	if samePerson(ci.Config, *want) {
 		return false, nil
 	}
@@ -621,6 +621,7 @@ func (m *Manager) ensurePersonConsumerOnce(ctx context.Context, stream string, w
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	want = m.consumerReplicas(want)
 	ci, err := m.info(ctx, stream, want.Durable)
 	if err != nil {
 		return err
@@ -637,7 +638,7 @@ func (m *Manager) ensurePersonConsumerOnce(ctx context.Context, stream string, w
 		}
 		m.log.Info("consumers", "event", "person consumer made anew", "person", person, "consumer", want.Durable)
 	}
-	if _, err := m.js.AddConsumer(stream, want, nats.Context(ctx)); err != nil {
+	if err := m.addConsumer(ctx, stream, want); err != nil {
 		return fmt.Errorf("consumer %s: %w", want.Durable, err)
 	}
 	return nil
@@ -650,7 +651,7 @@ func samePerson(have, want nats.ConsumerConfig) bool {
 		have.DeliverSubject == want.DeliverSubject && have.AckPolicy == nats.AckNonePolicy &&
 		!have.FlowControl && have.Heartbeat == 0 && have.DeliverGroup == "" &&
 		have.InactiveThreshold == want.InactiveThreshold && have.DeliverPolicy == want.DeliverPolicy &&
-		have.MemoryStorage == want.MemoryStorage &&
+		have.MemoryStorage == want.MemoryStorage && sameReplicas(have, want) &&
 		sameMeta(have.Metadata, want.Metadata, metaPersonLogin, metaChannels, metaAnchor, metaSub, metaMember)
 }
 

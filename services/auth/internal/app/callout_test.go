@@ -18,6 +18,7 @@ import (
 
 	"github.com/dembaca/choirbus/services/auth/internal/callout"
 	"github.com/dembaca/choirbus/services/auth/internal/envname"
+	"github.com/dembaca/choirbus/services/auth/internal/jsready"
 )
 
 func env(over map[string]string) *envname.Env { return envname.New(envname.Map(envMap(over)), nil) }
@@ -534,5 +535,15 @@ func TestAnUnsetLobbyWarnsOnceAtTheStart(t *testing.T) {
 	WarnLobbyUnset(Settings{Callout: callout.Config{Lobby: "agents"}}, log)
 	if buf.Len() != 0 {
 		t.Errorf("a set lobby warned: %s", buf.String())
+	}
+}
+
+// RT-6.45 (#1253): with the replica count set the start may wait for a cluster that is still starting.
+func TestTheStartWaitsLongerOnlyWithAReplicaCount(t *testing.T) {
+	if got := startTimeout(0); got != 30*time.Second {
+		t.Fatalf("unset: %v", got)
+	}
+	if got := startTimeout(3); got != 30*time.Second+jsready.Budget {
+		t.Fatalf("3: %v", got)
 	}
 }

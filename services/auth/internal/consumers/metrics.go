@@ -83,6 +83,7 @@ func (m *Manager) ensureMetricsConsumer(ctx context.Context, stream string, want
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	want = m.consumerReplicas(want)
 	ci, err := m.info(ctx, stream, want.Durable)
 	if err != nil {
 		return err
@@ -99,7 +100,7 @@ func (m *Manager) ensureMetricsConsumer(ctx context.Context, stream string, want
 		}
 		m.log.Info("consumers", "event", "metrics consumer made anew", "consumer", want.Durable)
 	}
-	if _, err := m.js.AddConsumer(stream, want, nats.Context(ctx)); err != nil {
+	if err := m.addConsumer(ctx, stream, want); err != nil {
 		return fmt.Errorf("consumer %s: %w", want.Durable, err)
 	}
 	return nil
@@ -114,5 +115,5 @@ func sameMetricsConsumer(have, want nats.ConsumerConfig) bool {
 		have.DeliverSubject == want.DeliverSubject && have.AckPolicy == nats.AckNonePolicy &&
 		!have.FlowControl && have.Heartbeat == 0 && have.DeliverGroup == "" &&
 		have.InactiveThreshold == want.InactiveThreshold &&
-		have.DeliverPolicy == want.DeliverPolicy && have.MemoryStorage == want.MemoryStorage
+		have.DeliverPolicy == want.DeliverPolicy && have.MemoryStorage == want.MemoryStorage && sameReplicas(have, want)
 }
