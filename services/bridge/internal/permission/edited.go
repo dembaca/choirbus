@@ -10,9 +10,21 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 )
 
+// hostSpace is the host's `\s` (Python's re on str): every code point for which
+// str.isspace holds, where Go's `\s` takes ASCII alone and not \v
+// (tests/vectors/permission-yes.json, `space`).
+const hostSpace = `[\t\n\v\f\r\x1c-\x20\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}]`
+
+// hostIDLetter is the host's `[a-km-z]` with IGNORECASE: Go's (?i) folds in the
+// long s and the Kelvin sign as Python does, and Python also takes the capital I
+// with a dot and the dotless i (the vector's `letters`).
+const hostIDLetter = `[a-km-z\x{130}\x{131}]`
+
 // yesRE is a yes as the host reads one, in the prompt's thread or as a post of
-// its own: "yes <id>" (permission.parse).
-var yesRE = regexp.MustCompile(`(?i)^\s*(y|yes)\s+[a-km-z]{5}\s*$`)
+// its own: "yes <id>" (permission.parse, Python's re with IGNORECASE), every text
+// the host takes as a yes and no other (tests/vectors/permission-yes.json).
+var yesRE = regexp.MustCompile(`(?i)^` + hostSpace + `*(?:y|yes)` + hostSpace + `+` + hostIDLetter + `{5}` +
+	hostSpace + `*$`)
 
 // EditedYes says whether post is a yes from a post that was edited, which counts
 // for no prompt (RT-6.13 step 7, RT-6.67 step 7): the poll does not carry it,
