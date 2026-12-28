@@ -45,16 +45,17 @@ def test_reply_format(message, verdict):
     assert permission.parse(message) == verdict
 
 
-def test_the_tool_name_in_the_head_is_ascii_only():
+def test_what_is_not_ascii_in_a_tool_name_is_written_as_its_escape():
     text = permission.prompt(REQUEST | {"tool_name": "Ba\u3164s\u115fh\u00e9"})
-    assert "**Permission for `Bash`?**" in text.splitlines()[0]
+    assert "**Permission for `Ba\\u3164s\\u115fh\\u00e9`?**" in text.splitlines()[0]
+    assert "Command:" not in text  # not the Bash form: it is another tool
 
 
 def test_prompt_shows_untrusted_text_as_code():
     """RT-6.13 step 2: description and preview come from the model's tool call;
     no backtick run inside them can close the block."""
     text = permission.prompt(REQUEST | {"tool_name": "Bash**`x", "input_preview": "a ```` b"})
-    assert "`Bash**x`" not in text and "`Bashx`" in text
+    assert "`Bash**`x`" not in text and "`Bash\\u002a\\u002a\\u0060x`" in text
     assert "`````\na ```` b\n`````" in text  # not JSON: the call's text in a block, as before
     assert "yes abcde" in text and "no abcde" in text
     long = permission.prompt(REQUEST | {"input_preview": "x" * 20000})

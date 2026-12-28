@@ -227,6 +227,12 @@ def _visible(text: str) -> str:
     return "".join(_escape(c) if _unseen(c) else c for c in text)
 
 
+def _named(name: str) -> str:
+    """A tool's name for the DM's head: what is not an ASCII letter, digit, `_`, `.`, `:` or `-` stands
+    as \\uXXXX, a backtick too, so nothing is dropped and nothing closes the code it stands in."""
+    return "".join(c if re.fullmatch(r"[\w.:-]", c, re.ASCII) else _escape(c) for c in name) or "?"
+
+
 def _fenced(text: str) -> str:
     """Untrusted text as a code block no backtick run inside can close."""
     runs = [len(r) for r in re.findall(r"`+", text)]
@@ -743,10 +749,11 @@ def prompt(params: Mapping[str, Any], *, pinned: bool = False, credential: bool 
     model's tool call: shown as code, never as markdown, unseen characters as \\uXXXX. The help text
     of an MCP server's tool is left out, with its block (#1680)."""
     rid, description, name = (str(params.get(key, "")) for key in ("request_id", "description", "tool_name"))
-    tool, words = re.sub(r"[^\w.:-]", "", name, flags=re.ASCII) or "?", not of_mcp_server(name)
+    bare, words = re.sub(r"[^\w.:-]", "", name, flags=re.ASCII), not of_mcp_server(name)
+    tool = _named(name)  # never shortened: only the name `Bash` itself gets the Bash form
     description = _visible(description)
     call = _command_of(tool, params)
-    args = "" if call else _visible(preview(tool, str(params.get("input_preview", "")), credential))
+    args = "" if call else _visible(preview(bare, str(params.get("input_preview", "")), credential))
 
     def text(most: int) -> str:
         """The DM with none of its parts longer than `most`."""
