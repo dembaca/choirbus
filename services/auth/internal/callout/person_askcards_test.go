@@ -95,6 +95,63 @@ func TestAPersonReadsTheAskCardsOfTheChannelsItSees(t *testing.T) {
 	}
 }
 
+// RT-6.50 step 8 (#1803): a home is closed while a console login that sees two reads. A card
+// published in the other home right after arrives on the login's connection, without a new
+// credential; one in the closed home does not. The next credential keeps the consumer.
+func TestClosingAHomeKeepsAConsoleLoginsCardsOfTheOthers(t *testing.T) {
+	c, fp := personLab(t)
+	fp.see("closing", "home")
+	admin, ajs := c.admin()
+	key := newHost()
+	a, err := c.operator(c.consoleToken("ann", nil), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := loginToken(key)
+	sub, err := a.nc.SubscribeSync(consumers.PersonDeliver(login, "askcards"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	next := func(want string) {
+		t.Helper()
+		m, err := sub.NextMsg(5 * time.Second)
+		if err != nil {
+			t.Fatalf("no card %s: %v", want, err)
+		}
+		if m.Subject != want {
+			t.Fatalf("card %s, want %s", m.Subject, want)
+		}
+	}
+	storeCard(t, admin, ajs, "askcards.closing.agent-a.17")
+	next("askcards.closing.agent-a.17")
+	name := consumers.PersonAskCardsName("person-ann~k", login)
+	before := c.info(consumers.AskCardsStream, name)
+	if before == nil {
+		t.Fatal("no askcards consumer")
+	}
+
+	if err := c.mgr.SweepChannel(ctx5(t), "closing"); err != nil {
+		t.Fatal(err)
+	}
+	storeCard(t, admin, ajs, "askcards.closing.agent-a.18")
+	storeCard(t, admin, ajs, "askcards.home.agent-b.19")
+	next("askcards.home.agent-b.19") // the first one after the sweep: nothing of the closed home, nothing twice
+
+	fp.see("home")
+	if _, err := c.operator(c.consoleToken("ann", nil), key); err != nil {
+		t.Fatal(err)
+	}
+	after := c.info(consumers.AskCardsStream, name)
+	if after == nil || !after.Created.Equal(before.Created) {
+		t.Fatalf("the next credential made the consumer anew: %+v", after)
+	}
+	storeCard(t, admin, ajs, "askcards.home.agent-b.20")
+	next("askcards.home.agent-b.20")
+}
+
 // A person with no channel gets no consumer and may not read the subject; no login may read
 // another login's askcards subject; the same login losing its last channel has its stale
 // consumer deleted.

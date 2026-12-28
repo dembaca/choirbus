@@ -174,8 +174,8 @@ type Manager struct {
 }
 
 type agentLock struct {
-	mu   sync.Mutex
-	refs int
+	held chan struct{} // one slot, full while somebody holds the lock
+	refs int           // who holds it or waits for it
 }
 
 // New returns a Manager on nc, a connection in the tenant account with
@@ -632,22 +632,34 @@ func withIdentity(md, want map[string]string) map[string]string {
 // lock takes the agent's lock and returns the unlock. The entry of an agent
 // nobody holds or waits for is dropped, so the map does not grow.
 func (m *Manager) lock(agent string) func() {
+	unlock, _ := m.lockCtx(context.Background(), agent) // never ends, so no error
+	return unlock
+}
+
+// lockCtx is lock for a caller that waits no longer than ctx; it then holds nothing
+// and gets ctx's error.
+func (m *Manager) lockCtx(ctx context.Context, agent string) (func(), error) {
 	m.lmu.Lock()
 	e := m.locks[agent]
 	if e == nil {
-		e = &agentLock{}
+		e = &agentLock{held: make(chan struct{}, 1)}
 		m.locks[agent] = e
 	}
 	e.refs++
 	m.lmu.Unlock()
-	e.mu.Lock()
-	return func() {
-		e.mu.Unlock()
+	drop := func() {
 		m.lmu.Lock()
 		if e.refs--; e.refs == 0 {
 			delete(m.locks, agent)
 		}
 		m.lmu.Unlock()
+	}
+	select {
+	case e.held <- struct{}{}:
+		return func() { <-e.held; drop() }, nil
+	case <-ctx.Done():
+		drop()
+		return nil, ctx.Err()
 	}
 }
 
@@ -1311,13 +1323,17 @@ func (m *Manager) sweptStreams() []string {
 	return out
 }
 
-// SweepChannel removes at once every consumer of a channel that was halted or
-// retired (ADR-023 point 5, RT-6.50 step 8): an agent's `_ch_` and `_hu_`
-// consumers by name, and any consumer, an agent's goals or a console person's,
-// whose filters name the channel as a whole subject token. A person's consumer
-// that names several channels goes too: it is made again without the closed
-// channel at their next credential. A failure on one consumer does not stop
-// the others; the errors come back joined.
+// closedReason is SweepChannel's reason in the log.
+const closedReason = "home halted or retired"
+
+// SweepChannel ends at once every consumer's reading of a channel that was halted
+// or retired (ADR-023 point 5, RT-6.50 step 8). It deletes the consumers whose
+// filters name the channel as a whole subject token. Only a console login's
+// consumer that names other channels too stays: it loses the closed one's filter
+// and keeps its position (trim); when that fails it is deleted, and the login's
+// next credential makes it again. Per stream the deletes go first, since a trim may
+// wait for a login. A failure on one consumer does not stop the others; the errors
+// come back joined.
 func (m *Manager) SweepChannel(ctx context.Context, channel string) error {
 	if !channelRE.MatchString(channel) {
 		return fmt.Errorf("consumers: channel %q is not valid", channel)
@@ -1337,14 +1353,23 @@ func (m *Manager) SweepChannel(ctx context.Context, channel string) error {
 	// consumer of home `a_ch_dev` also ends in `_ch_dev` (review
 	// n1:ai-agent-bus-dev:12607). Every `_ch_` and `_hu_` consumer carries its
 	// channel's exact filter, which `named` holds.
-	return m.sweepInfo(ctx, m.sweptStreams(), func(ci *nats.ConsumerInfo) string {
-		for _, f := range append([]string{ci.Config.FilterSubject}, ci.Config.FilterSubjects...) {
-			if named[f] {
-				return "filter"
+	home := closing{channel: channel, named: named}
+	var errs []error
+	for _, st := range m.sweptStreams() {
+		var trims []*nats.ConsumerInfo
+		err := m.sweepInfo(ctx, []string{st}, func(ci *nats.ConsumerInfo) string {
+			switch {
+			case !home.names(ci.Config):
+				return ""
+			case home.trims(ci.Config): // not deleted here
+				trims = append(trims, ci)
+				return ""
 			}
-		}
-		return ""
-	}, "home halted or retired")
+			return "filter"
+		}, closedReason)
+		errs = append(errs, err, m.trimAll(ctx, st, trims, home))
+	}
+	return errors.Join(errs...)
 }
 
 // sweep deletes the consumers this service made whose metadata choose names
