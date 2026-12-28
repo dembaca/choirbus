@@ -20,7 +20,12 @@ probe() {  # $1: read|write, $2: path, $3: expected (yes/no)
 }
 bad=0
 # a launch that fails makes every probe "no": first a command that must succeed
-inside true || { echo "STOP: the sandbox did not start (run: corral run claude --project $T/work --command /bin/sh -- -c true)"; exit 1; }
+# (its own output goes to T/state/1b-start.log, shown on failure: corral's messages, no file contents)
+if ! corral run claude --yes --project "$T/work" --command /bin/sh -- -c 'echo inside-ok' </dev/null >"$T/state/1b-start.log" 2>&1 \
+   || ! grep -q '^inside-ok$' "$T/state/1b-start.log"; then
+  echo "STOP: the sandbox did not start; corral said:"; tail -n 20 "$T/state/1b-start.log"; exit 1
+fi
+echo "ok    the sandbox starts"
 probe read "$K/client.key" no
 probe read "$K/nats-client.pass" no
 probe read "$K/nats.conf" no
