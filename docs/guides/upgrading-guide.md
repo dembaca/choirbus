@@ -15,7 +15,7 @@ From before 0.123.0 the bridge goes before the login service.
    [`nats-server.example.conf`](../../services/auth/nats-server.example.conf); every right is listed in
    [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).
 3. Update in this order: **the login service, then the bridge (and the console), then the hosts.** This order holds
-   unless the release's section names another; 0.132.0 and 0.133.0 do.
+   unless the release's section names another; 0.132.0, 0.133.0 and 0.134.0 do.
 4. Do the chart upgrade as in [update to a new release](../operator-guide.md#update-to-a-new-release), which also
    shows how to hold one service back.
 5. Check: `bus_info` of a restarted session names the new release. An agent that logged in before the update keeps
@@ -23,10 +23,12 @@ From before 0.123.0 the bridge goes before the login service.
 
 ## Upgrading to 0.134.0: a home's consumer gets a fourth filter
 
+**Order: the bridge and the console, then the login service, then the hosts**, as for 0.133.0. Rolling back: the
+hosts, then the login service, then the bridge and the console. **Update the bridge before any host:** an older
+bridge drops the attestation of an agent on 0.134.0, and with it what it knows of the agent's owner and home.
+
 Remarks only go to hosts that can read them: an ask's card has the field once its agent has logged in on 0.134.0 with
-a login service on 0.134.0, else none. **Update the bridge before the hosts,** as always: an older bridge drops the
-attestation of an agent on 0.134.0, and with it what it knows of the agent's owner and home. Rolling back: the hosts
-before the bridge.
+a login service on 0.134.0, else none.
 
 The bridge copies a person's free text from the console into the ask's Mattermost thread (#770). A `bridge_<home>`
 consumer the login service made gets the filter `bus.note.<home>.*` from the service. One you made yourself needs it: the bridge logs an error with
