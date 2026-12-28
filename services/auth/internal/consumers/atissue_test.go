@@ -189,3 +189,42 @@ func TestTrimLoginDeletesEachConsumerOnceWithinOneDeadline(t *testing.T) {
 		wantNoLocks(t, m)
 	})
 }
+
+// RT-6.50 step 8: the deletes' budget counts only the time inside the deletes. Here the goals
+// consumer's read fails at once (its stream is gone) and its delete is tried; then the askcards
+// consumer's read takes the login's whole time (the service's user may not read on ASKCARDS), and
+// its delete still has the budget's time.
+func TestTrimLoginDeletesAfterAReadTookTheLoginsTime(t *testing.T) {
+	all, m, logs := refusingLab(t, "$JS.API.CONSUMER.INFO.ASKCARDS.>")
+	ensureRecords(t, all, ann1, "dev", "devops")
+	if err := all.js.DeleteStream(GoalsStream); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), trimTimeout) // the login's deadline, longer than the budget
+	defer cancel()
+	if err := m.TrimLogin(ctx, ann1.person, ann1.token, []string{"dev"}); err == nil {
+		t.Fatal("a trim that could not read its consumers did not fail")
+	}
+	if !gone(t, all, AskCardsStream, ann1.cards().name) {
+		t.Errorf("the askcards consumer still delivers the home no longer open; the log:\n%s", logs.String())
+	}
+	wantNoLocks(t, m)
+}
+
+// RT-6.50 step 8: a consumer that reads nothing but the home no longer open is deleted within the
+// deletes' budget too, never the login's deadline. Here the service's user may not delete
+// consumers, so no delete answers.
+func TestTrimLoginDeletesAConsumerOfTheHomeAloneWithinTheBudget(t *testing.T) {
+	all, m, _ := refusingLab(t, "$JS.API.CONSUMER.DELETE.>")
+	ensureRecords(t, all, ann1, "dev")
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second) // the login's deadline
+	defer cancel()
+	start := time.Now()
+	if err := m.TrimLogin(ctx, ann1.person, ann1.token, []string{"dev"}); err == nil {
+		t.Fatal("a trim that could not delete its consumers did not fail")
+	}
+	if took, most := time.Since(start), trimTimeout/4+500*time.Millisecond; took > most {
+		t.Errorf("the trim held the lock %v, want at most %v", took, most)
+	}
+	wantNoLocks(t, m)
+}
