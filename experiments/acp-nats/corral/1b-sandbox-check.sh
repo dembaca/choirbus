@@ -28,7 +28,11 @@ probe write "$T/adapter" no
 probe write "$T/work" yes
 probe write "$T/state" yes
 # nothing of the person's own corral config (env.sh: XDG_CONFIG_HOME): no Docker, no choirbus join URL
-if inside 'docker info'; then echo "WRONG docker: reachable (expected not)"; bad=1; else echo "ok    docker: not reachable"; fi
+# both sockets directly, with the host's home in the path: `docker info` in the sandbox's private home would ask only
+# /var/run/docker.sock, and Docker Desktop also listens on ~/.docker/run/docker.sock
+for sock in /var/run/docker.sock "$HOME/.docker/run/docker.sock"; do
+  if inside "curl -s --max-time 3 --unix-socket '$sock' http://d/_ping"; then echo "WRONG docker: $sock answers (expected not)"; bad=1; else echo "ok    docker: $sock does not answer"; fi
+done
 if inside 'test -z "${CB_JOIN_URL:-}${CB_GAGENT_HOMES:-}"'; then echo "ok    env: no CB_JOIN_URL, CB_GAGENT_HOMES"; else echo "WRONG env: CB_JOIN_URL or CB_GAGENT_HOMES set"; bad=1; fi
 probe read "$HOME/.config/choirbus" no
 [ "$bad" = 0 ] && echo "sandbox as expected" || { echo "STOP: the sandbox is not as expected"; exit 1; }
