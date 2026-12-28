@@ -230,6 +230,46 @@ async def test_a_waiting_assignee_waits_on_purpose(bus):
     assert bus.woken and "task blocked" in bus.woken[0] and "next: agent-coord" in bus.woken[0]
 
 
+@pytest.mark.parametrize("task,stalls_before", [
+    ("review", True),       # the assignee's RESULT is in, the 👑 merges once CI is green
+    ("own", True),          # the 👑's own task, nobody assigned
+    ("assigned", True),     # a task a person gave the 👑
+    ("theirs", True),       # bob's turn: the 👑's WAITING does not excuse him
+])
+async def test_a_waiting_coordinator_waits_on_purpose(bus, task, stalls_before):
+    """RT-6.19 step 2 (#666): the coordinator that waits itself, say for CI, says so with a WAITING
+    (with its 👑) in the task's thread, and the task wakes it no more until its next word there or the
+    assignee's; where the assignee is next, the coordinator's WAITING changes nothing."""
+    bus.posts += {
+        "review": [post(1, ME, "TASK · Fix the parser · @agent-bob", 60), post(2, BOB, "ACK · on it", 58, root=1),
+                   post(3, BOB, "RESULT · PR #4", 55, root=1)],
+        "own": [post(1, ME, "TASK · Merge PR #4", 60)],
+        "assigned": [post(1, HUMAN, "TASK · Merge PR #4 · @agent-coord", 60), post(2, ME, "ACK · on it", 55, root=1)],
+        "theirs": [post(1, ME, "TASK · Fix the parser · @agent-bob", 60), post(2, BOB, "ACK · on it", 55, root=1)],
+    }[task]
+    before = list(bus.posts)
+    await look(bus)
+    assert len(bus.woken) == 1
+    stall._path(ME).unlink()
+    bus.woken.clear()
+    bus.posts = [*before, post(5, ME, a2a.with_crown("WAITING · CI runs, then I merge"), 50, root=1)]
+    await look(bus, 1)
+    assert bool(bus.woken) == (task == "theirs")
+    if task == "theirs":
+        return
+    bus.posts.append(post(6, ME, a2a.with_crown("PROGRESS · CI is green"), 40, root=1))  # the wait is over
+    await look(bus, 12)
+    assert len(bus.woken) == 1
+
+
+async def test_a_new_result_ends_the_coordinators_wait(bus):
+    """RT-6.19 step 2 (#666): the 👑's WAITING counts only since the assignee's last word."""
+    bus.posts += [post(1, ME, "TASK · Fix the parser · @agent-bob", 60), post(2, BOB, "RESULT · PR #4", 58, root=1),
+                  post(3, ME, "WAITING · CI", 55, root=1), post(4, BOB, "RESULT · CI is green", 50, root=1)]
+    await look(bus)
+    assert len(bus.woken) == 1 and "task review" in bus.woken[0]
+
+
 async def test_addressed_posts_count_until_the_addressee_answers(bus):
     """RT-6.19: a post @-mentioning a reachable agent, without its answer in the
     thread; not an agent's fyi post, not an unreachable agent, not a day old."""
@@ -261,7 +301,7 @@ async def test_reminders_are_no_activity(bus):
 
 async def test_wakes_back_off_and_cap_and_activity_starts_over(bus, monkeypatch):
     """RT-6.19: 10 min of quiet, then 20, 40 … min after each wake, capped at
-    MM_REMIND_MAX_SEC; a post by an agent resets the sequence."""
+    MM_REMIND_MAX_SEC; a post by an agent resets the sequence when the open items changed."""
     monkeypatch.setenv("CB_REMIND_MAX_SEC", "3000")
     _open(bus, "task")                       # last activity 50 min ago
     times = []
@@ -273,7 +313,7 @@ async def test_wakes_back_off_and_cap_and_activity_starts_over(bus, monkeypatch)
         if len(times) == 5:
             break
     assert times == [0, 20, 60, 110, 160]    # gaps 20, 40, then the 50 min cap
-    bus.posts.append(post(9, BOB, "PROGRESS · back", -165))   # activity at minute 165
+    bus.posts.append(post(9, HUMAN, "@agent-eve which port?", -165))   # minute 165: a new item
     for minute in range(161, 200):
         before = len(bus.woken)
         await look(bus, minute)
@@ -282,6 +322,95 @@ async def test_wakes_back_off_and_cap_and_activity_starts_over(bus, monkeypatch)
             break
     assert times[-1] == 175                  # 10 min after the new activity
     assert stall._read(ME)["WAKES"] == 1
+
+
+# --- an unchanged list (#666) ---------------------------------------------------------------
+
+async def _wakes_with_activity(bus, last: int, every: int, activity) -> list[int]:
+    """The minutes a wake came at, looking each minute up to `last`, `activity(minute)` each `every` minutes."""
+    at = []
+    for minute in range(last + 1):
+        if minute and minute % every == 0:
+            activity(minute)
+        before = len(bus.woken)
+        await look(bus, minute)
+        bus.roster["agent-eve"] = "listening"  # `working` for this one look only
+        if len(bus.woken) > before:
+            at.append(minute)
+    return at
+
+
+@pytest.mark.parametrize("who", ["agent", "human", "working"])
+async def test_activity_over_the_same_list_keeps_the_backoff_growing(bus, who):
+    """RT-6.19 step 4 (#666): posts of other agents and of a trusted human, or an agent at work, that change
+    no open item do not start over: the gaps grow as on a quiet bus."""
+    _open(bus, "task")
+
+    def activity(minute: int) -> None:
+        if who == "working":
+            bus.roster["agent-eve"] = "working"
+        else:
+            bus.posts.append(post(100 + minute, EVE if who == "agent" else HUMAN, "PROGRESS · my own thing", -minute))
+
+    # without activity 0, 20, 60, 140, 300; each due wake waits for 10 min of quiet
+    assert await _wakes_with_activity(bus, 330, 15, activity) == [0, 25, 70, 160, 325]
+
+
+async def test_an_unchanged_list_is_never_silent_for_good(bus, monkeypatch):
+    """RT-6.19 step 4 (#666): the gap ends at CB_REMIND_MAX_SEC, also with activity all along."""
+    monkeypatch.setenv("CB_REMIND_MAX_SEC", "3600")
+    _open(bus, "task")
+    at = await _wakes_with_activity(bus, 600, 30, lambda m: bus.posts.append(post(100 + m, EVE, "PROGRESS · x", -m)))
+    gaps = [b - a for a, b in zip(at, at[1:])]
+    assert at[0] == 0 and at[-1] > 520 and max(gaps) <= 60 + 10  # the cap and CB_STALL_SEC of quiet
+
+
+async def test_activity_pushes_the_wake_over_an_unchanged_list_out(bus):
+    """RT-6.19 step 4 (#666): a due wake still waits for CB_STALL_SEC of quiet after the last activity."""
+    _open(bus, "task")
+    await look(bus)
+    bus.posts.append(post(9, EVE, "PROGRESS · my own thing", -18))
+    assert await _wakes(bus, range(18, 40)) == [28]
+    assert stall._read(ME)["WAKES"] == 2
+
+
+@pytest.mark.parametrize("change", ["new item", "item gone", "other status"])
+async def test_activity_with_another_list_starts_over(bus, change):
+    """RT-6.19 step 4 (#666): once the open items are not the last wake's any more, activity counts as before."""
+    _open(bus, "task")
+    bus.posts.append(post(3, HUMAN, "@agent-eve which port?", 45))
+    assert await _wakes(bus, range(0, 25)) == [0, 20]    # the next one would come at minute 60
+    bus.posts.append({"new item": post(4, HUMAN, "@agent-bob and the build?", -25),
+                      "item gone": post(4, EVE, "4222", -25, root=3),
+                      "other status": post(4, BOB, "BLOCKED · which branch?", -25, root=1)}[change])
+    assert await _wakes(bus, range(25, 60)) == [35, 55]
+
+
+async def test_an_item_that_came_and_went_leaves_the_backoff(bus):
+    """RT-6.19 step 4 (#666): the list is compared with the last wake's at each look; a question asked and
+    answered between two wakes changes nothing."""
+    _open(bus, "task")
+    assert await _wakes(bus, range(0, 25)) == [0, 20]
+    bus.posts.append(post(4, HUMAN, "@agent-eve which port?", -25))
+    assert await _wakes(bus, range(25, 28)) == []
+    bus.posts.append(post(5, EVE, "4222", -28, root=4))
+    assert await _wakes(bus, range(28, 90)) == [60]
+
+
+async def test_an_ask_its_agent_reminds_does_not_change_the_list(bus):
+    """RT-6.19 steps 2 and 4 (#666): an ask to a human wakes nobody, so it does not start the backoff over."""
+    _open(bus, "task")
+    assert await _wakes(bus, range(0, 25)) == [0, 20]
+    bus.posts.append(post(4, EVE, "\U0001F64B @dembaca — **Merge PR #9?**", -25, kind=a2a.ASK))
+    assert await _wakes(bus, range(25, 90)) == [60]
+
+
+async def test_a_state_file_of_an_older_server_is_read(bus):
+    """RT-6.19 step 4: without LIST and SEEN (written before 0.134.0) activity starts over once."""
+    _open(bus, "task")
+    stall._write(ME, {"QUIET": str(bus.posts[-1].create_at), "WAKES": "4", "NEXT": f"{NOW + 3600:.3f}", "FROM": "0.000"})
+    await look(bus)
+    assert len(bus.woken) == 1 and stall._read(ME)["WAKES"] == 1
 
 
 async def test_a_restart_does_not_wake_early(bus):
@@ -924,7 +1053,7 @@ async def test_the_state_is_one_file_with_a_key_per_guest_and_is_forgotten_with_
     _guest_task(guest)
     await look(guest, 30)
     raw = stall._path(ME).read_text()
-    assert f"WAKES@{GUEST}=1" in raw and "WAKES=" in raw and f"FROM@{GUEST}" not in raw
+    assert f"WAKES@{GUEST}=1" in raw and "QUIET=" in raw and f"FROM@{GUEST}" not in raw
     assert len(list(stall._path(ME).parent.glob("stall-*.env"))) == 1
     guest.held.clear()
     await look(guest, 31)

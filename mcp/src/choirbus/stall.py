@@ -5,8 +5,8 @@ sees work stall. The MCP server of the agent wearing the 👑 looks for it in it
 heartbeat (lease.heartbeat, watch()): no model, no tokens while it is quiet.
 
 A **stall** is something open — a task in open / active / blocked / review
-(tasks.build, as coordinator("tasks") gives them, not one whose assignee said
-WAITING: that wait is on purpose), an ask_human ask without its answer, or a
+(tasks.build, as coordinator("tasks") gives them, not one that waits on
+purpose: who is next said WAITING, the coordinator as well, _waits), an ask_human ask without its answer, or a
 post in the work channel that @-mentions a reachable agent and has no reply
 by that agent in its thread after it (not an agent's fyi post, not older than
 a day) — and for CB_STALL_SEC (default 600 s) no post there by an agent or a
@@ -31,14 +31,17 @@ any event: pushed as a channel tag (RT-6.12), from wait_for_events, and the
 hooks' pending count (/v1/pending) includes it for the Stop hook's drain and
 the listener.
 
-Wakes in one quiet period back off: CB_STALL_SEC after the last activity,
-then twice that after the wake, doubling, each gap capped at
-CB_REMIND_MAX_SEC (8 h); any activity starts over. The server looks at every
-heartbeat while it holds the crown (one read of the work channel, as
+Wakes back off: CB_STALL_SEC after the last activity, then twice that after
+the wake, doubling, each gap capped at CB_REMIND_MAX_SEC (8 h). Activity
+starts over only when the open items changed since the last wake (#666);
+over the same list it moves the next wake to at least CB_STALL_SEC after it,
+and the gaps go on growing up to the cap, never to silence. The server looks
+at every heartbeat while it holds the crown (one read of the work channel, as
 coordinator("tasks") makes), sooner when a wake is due. stall-<uid>.env in
-the state dir keeps QUIET (epoch ms of the activity it counts from), WAKES,
-NEXT (epoch of the next possible wake) and FROM (taking the crown, or a
-restart with it, allows no wake for CB_STALL_SEC: the previous holder's
+the state dir keeps QUIET (epoch ms of the activity it counts from), of the
+last wake WAKES (its number), NEXT (epoch of the next possible one), LIST
+(_list_key of its items) and SEEN (its QUIET), and FROM (taking the crown, or
+a restart with it, allows no wake for CB_STALL_SEC: the previous holder's
 backoff is not on the bus), so a restart does not wake early. DMs
 between other agents are theirs: the coordinator sees the work channel only.
 """
@@ -47,6 +50,7 @@ from __future__ import annotations
 
 import logging
 import time
+import zlib
 from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -150,6 +154,21 @@ def _reachable(roster: Sequence[Any]) -> set[str]:
     return tasks.reachable(roster)
 
 
+def _waits(row: Mapping[str, Any], thread: Sequence[Post], names: Mapping[str, str], me: str) -> bool:
+    """Whether the task waits on purpose (RT-6.19 step 2): its assignee's last status word is WAITING, or,
+    where the turn is not the assignee's (blocked, review, nobody assigned), the last one since by the
+    task's author or the crown holder `me` is: the coordinator itself waits, say for CI before a merge."""
+    agent = row.get("agent")
+    said = [(names.get(p.user_id, ""), p.kind) for p in sorted(thread, key=_at) if a2a.status(p.kind)]
+    last = max((n for n, (author, _) in enumerate(said) if agent and author == agent), default=-1)
+    if last >= 0 and said[last][1] == "WAITING":
+        return True
+    if agent and row.get("status") not in ("blocked", "review"):
+        return False
+    since = [word for author, word in said[last + 1:] if author and author in (row.get("by"), me)]
+    return bool(since) and since[-1] == "WAITING"
+
+
 def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
           rows: Sequence[Mapping[str, Any]], reachable: set[str], now_ms: int,
           trusted: Collection[str] = (), me: str = "",
@@ -202,10 +221,8 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
             continue
         thread = by_thread.get(r["task"], [])
         agent = r.get("agent")
-        said = [p.kind for p in sorted(thread, key=_at) if agent and who(p) == agent]
-        said = [w for w in said if w and a2a.status(w)]
-        if said and said[-1] == "WAITING":
-            continue  # the assignee waits on purpose
+        if _waits(r, thread, names, me):
+            continue
         nxt = {"open": agent or "nobody: assign it", "active": agent,
                "blocked": r.get("by"), "review": r.get("by")}[status] or "–"
         at, last = _last(thread, names)
@@ -271,7 +288,7 @@ def digest(found: Sequence[Mapping[str, Any]], quiet_ms: int, now: float,
 
 # --- the state ---------------------------------------------------------------------
 
-_KEYS = ("QUIET", "WAKES", "NEXT", "FROM")
+_KEYS = ("QUIET", "WAKES", "NEXT", "LIST", "SEEN", "FROM")
 
 
 def _path(uid: str) -> Path:
@@ -297,12 +314,11 @@ def _read(uid: str, chan: str = "") -> dict[str, float]:
     return {k: float(raw.get(k + sfx, 0.0)) for k in _KEYS}
 
 
-def _save(uid: str, quiet_ms: int, wakes: int, nxt: float, frm: float, chan: str = "") -> None:
-    raw, sfx = _raw(uid), f"@{chan}" if chan else ""
-    raw.update({"QUIET" + sfx: str(quiet_ms), "WAKES" + sfx: str(wakes), "NEXT" + sfx: f"{nxt:.3f}"})
-    if not chan:  # a guest inherits the home's FROM (a fresh crown, RT-6.19 step 4)
-        raw["FROM"] = f"{frm:.3f}"
-    _write(uid, raw)
+def _save(uid: str, chan: str = "", **values: float) -> None:
+    """Write these keys of the home, or of the guest channel `chan`; the others stay. FROM is the
+    home's alone: a guest inherits it (a fresh crown, RT-6.19 step 4)."""
+    sfx = f"@{chan}" if chan else ""
+    _write(uid, _raw(uid) | {k + sfx: str(v) if isinstance(v, int) else f"{v:.3f}" for k, v in values.items()})
 
 
 def _write(uid: str, raw: dict[str, str]) -> None:
@@ -324,8 +340,24 @@ def crowned(uid: str, now: float | None = None) -> None:
     """The server just took the crown (or restarted with it): the previous
     holder's backoff is not on the bus, so the first wake comes not before
     CB_STALL_SEC from now (FROM)."""
-    st = _read(uid)
-    _save(uid, int(st["QUIET"]), int(st["WAKES"]), st["NEXT"], (now or time.time()) + stall_sec())
+    _save(uid, FROM=(now or time.time()) + stall_sec())
+
+
+def _list_key(found: Sequence[Mapping[str, Any]]) -> int:
+    """The open items that need an agent, by what and id, as one number: whether the list is still the
+    last wake's (#666). A reminded item wakes nobody, so it does not change the list."""
+    return zlib.crc32("\n".join(sorted(f"{i['what']} {i['id']}" for i in found if not i.get("reminded"))).encode())
+
+
+def _due(st: Mapping[str, float], key: int, quiet: int) -> tuple[int, float]:
+    """(wakes so far, epoch of the next one) in the backoff (RT-6.19 step 4). Activity since the last wake
+    (SEEN) starts it over only with another list than that wake's (LIST); over the same list it moves the
+    next wake to CB_STALL_SEC after it at least. Judged anew at each look and not saved, so an item that
+    comes and goes between two wakes leaves the backoff as it was."""
+    wakes, soonest = int(st["WAKES"]), quiet / 1000 + stall_sec()
+    if wakes and (key == st["LIST"] or quiet <= st["SEEN"]):
+        return wakes, max(st["NEXT"], soonest)
+    return 0, soonest
 
 
 # --- the check -----------------------------------------------------------------------
@@ -335,12 +367,21 @@ class _Look:
     the quiet period (RT-6.19 steps 2 to 4)."""
 
     def __init__(self, uid: str, chan: str, name: str, found: list[dict[str, Any]],
-                 quiet: int, wakes: int, nxt: float, frm: float) -> None:
+                 quiet: int, wakes: int, nxt: float) -> None:
         self.uid, self.chan, self.name, self.found = uid, chan, name, found
-        self.quiet, self.wakes, self.nxt, self.frm = quiet, wakes, nxt, frm
+        self.quiet, self.wakes, self.nxt = quiet, wakes, nxt
 
     def save(self) -> None:
-        _save(self.uid, self.quiet, self.wakes, self.nxt, self.frm, self.chan)
+        """No wake at this look: what the last one left stays."""
+        _save(self.uid, self.chan, QUIET=self.quiet)
+
+    def woke(self, now: float) -> float:
+        """The agent is woken for this channel: the gap until the next wake."""
+        self.wakes += 1
+        gap = backoff(self.wakes)
+        _save(self.uid, self.chan, QUIET=self.quiet, WAKES=self.wakes, NEXT=now + gap,
+              LIST=_list_key(self.found), SEEN=self.quiet)
+        return gap
 
 
 async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: str = "",
@@ -390,14 +431,11 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
             i["channel"] = name
     if not quiet:  # nothing that counts in the window: the saved start, else the oldest open item
         quiet = int(st["QUIET"]) or min((i["at"] for i in found if i["at"]), default=now_ms)
-    wakes, nxt = int(st["WAKES"]), st["NEXT"]
-    if quiet > st["QUIET"]:
-        wakes, nxt = 0, quiet / 1000 + stall_sec()  # activity: a new quiet period
-    else:
-        quiet = int(st["QUIET"])
+    quiet = max(quiet, int(st["QUIET"]))
+    wakes, nxt = _due(st, _list_key(found), quiet)
     # Own posts and a fresh crown only push the next wake out; the backoff goes on.
     nxt = max(nxt, own / 1000 + stall_sec() if own else 0.0, frm)
-    return _Look(uid, chan, name, found, quiet, wakes, nxt, frm)
+    return _Look(uid, chan, name, found, quiet, wakes, nxt)
 
 
 async def check(client: ChatPort, uid: str, now: float | None = None) -> float | None:
@@ -443,12 +481,7 @@ async def check(client: ChatPort, uid: str, now: float | None = None) -> float |
                   [lk.name for lk in due if lk.chan])
     if not waiting() and (sink is None or not sink(text)):
         return None  # nobody to wake yet: look again at the next tick
-    for lk in due:
-        lk.wakes += 1
-        gap = backoff(lk.wakes)
-        _save(uid, lk.quiet, lk.wakes, now + gap, lk.frm, lk.chan)
-        waits.append(gap)
-    return min(waits)
+    return min(waits + [lk.woke(now) for lk in due])
 
 
 async def watch(client: ChatPort) -> float | None:
