@@ -481,6 +481,29 @@ def test_three_nodes_wait_before_the_next_node_is_restarted():
     custom = render(*CLUSTER_SETS, "--set", "nats.cluster.minReadySeconds=90")
     assert of_kind(custom, "StatefulSet", "nats")["spec"]["minReadySeconds"] == 90
     assert "minReadySeconds" not in of_kind(render(), "StatefulSet", "nats")["spec"]
+    # an explicit 0 is 0 (the default only fills an unset value)
+    zero = render(*CLUSTER_SETS, "--set", "nats.cluster.minReadySeconds=0")
+    assert of_kind(zero, "StatefulSet", "nats")["spec"]["minReadySeconds"] == 0
+
+
+def test_a_cluster_starts_its_pods_together_and_one_node_stays_as_it_was():
+    # OrderedReady plus minReadySeconds would start each pod 30 s after the previous one is ready
+    # on a fresh install: the cluster would form late. Immutable, so only the cluster sets it.
+    assert of_kind(render(*CLUSTER_SETS), "StatefulSet", "nats")["spec"]["podManagementPolicy"] == "Parallel"
+    assert "podManagementPolicy" not in of_kind(render(), "StatefulSet", "nats")["spec"]
+
+
+def test_a_cluster_marks_its_claims_and_one_node_changes_nothing():
+    # The chart's lookup refuses a cluster on an old single node's claim `data-<name>-0` that has no
+    # cluster label. volumeClaimTemplates and podManagementPolicy are immutable: only a cluster
+    # renders them new; a one-node StatefulSet is byte-for-byte what 0.132.0 rendered, or every
+    # existing release would fail at its next upgrade.
+    claim = of_kind(render(*CLUSTER_SETS), "StatefulSet", "nats")["spec"]["volumeClaimTemplates"][0]
+    assert claim["metadata"]["labels"]["choirbus.io/nats-cluster"] == "true"
+    one = of_kind(render(), "StatefulSet", "nats")
+    assert "labels" not in one["spec"]["volumeClaimTemplates"][0]["metadata"]
+    golden = ROOT / "tests" / "helm" / "golden" / "nats-statefulset-one-node.yaml"
+    assert one == yaml.safe_load(golden.read_text())  # rendered at 9ac1eb467, release name t
 
 
 def test_the_routes_are_not_advertised_to_clients():

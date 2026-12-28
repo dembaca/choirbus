@@ -22,8 +22,19 @@
 {{- $existing := lookup "apps/v1" "StatefulSet" .Release.Namespace $name -}}
 {{- if $existing -}}
 {{- $was := int $existing.spec.replicas -}}
-{{- if or (and (eq $was 1) $cluster) (and (gt $was 1) (not $cluster)) -}}
+{{- /* A StatefulSet scaled to 0 (the volume backup of a single node) is one node that was: only one
+  node may come back from it, unless its claim template says it was a cluster. */ -}}
+{{- $wasCluster := eq (toString (index (default dict (index $existing.spec.volumeClaimTemplates 0).metadata.labels) "choirbus.io/nats-cluster")) "true" -}}
+{{- if or (and (eq $was 1) $cluster) (and (gt $was 1) (not $cluster)) (and (eq $was 0) $cluster (not $wasCluster)) -}}
 {{- fail (printf "nats.replicas: the StatefulSet %s runs %d node(s) and nats.replicas is %d: a change between one node and more is not made in place (a cluster does not adopt a single node's data, and a single server refuses streams with several copies); install a new release (operator guide, \"Scale NATS from one node to three\")" $name $was $replicas) -}}
+{{- end -}}
+{{- else if $cluster -}}
+{{- /* No StatefulSet, but the single node's claim of an uninstalled release is still there (helm
+  uninstall keeps it): a cluster node would attach it and delete its streams after about 30 s.
+  A cluster's own claims carry the label. */ -}}
+{{- $claim := lookup "v1" "PersistentVolumeClaim" .Release.Namespace (printf "data-%s-0" $name) -}}
+{{- if and $claim (not (hasKey (default dict $claim.metadata.labels) "choirbus.io/nats-cluster")) -}}
+{{- fail (printf "nats.replicas: the claim data-%s-0 exists and is not a cluster's: an old volume would be attached to a cluster node and its streams deleted after about 30 s; install under a new release name, or delete the claim after a backup (operator guide, \"Scale NATS from one node to three\")" $name) -}}
 {{- end -}}
 {{- end -}}
 {{- if $cluster -}}
@@ -110,7 +121,10 @@ spec:
   {{- if $cluster }}
   # A rolling update does not wait for a node to catch up (the readiness probe is green before):
   # the next node restarts only this long after the previous one is ready.
-  minReadySeconds: {{ int (default 30 (default dict $n.cluster).minReadySeconds) }}
+  minReadySeconds: {{ ternary (int (default dict $n.cluster).minReadySeconds) 30 (hasKey (default dict $n.cluster) "minReadySeconds") }}
+  # OrderedReady plus minReadySeconds would start each pod 30 s after the previous one is ready: the
+  # cluster would form late. Only a cluster sets it (the field is immutable on an existing StatefulSet).
+  podManagementPolicy: Parallel
   {{- end }}
   serviceName: {{ $name }}-headless
   selector:
@@ -256,6 +270,10 @@ spec:
   volumeClaimTemplates:
     - metadata:
         name: data
+        {{- if $cluster }}
+        labels:
+          choirbus.io/nats-cluster: "true"
+        {{- end }}
       spec:
         accessModes: [ReadWriteOnce]
         {{- if $n.storage.storageClassName }}
