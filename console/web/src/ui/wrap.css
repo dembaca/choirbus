@@ -12,7 +12,7 @@
 .prompts__command { padding-left: 2ch; }
 div.asks__cmd, pre.prompts__text { padding-left: calc(10px + 2ch); }
 div.md pre { padding-left: calc(10px + 2ch); }
-:is(.asks__cmd, .prompts__command, .prompts__text, .md pre) .wrap-start { margin-left: -2ch; }
+:is(.asks__cmd, .prompts__command, .prompts__text, .md pre) .wrap-start, .md pre .md__info { margin-left: -2ch; }
 /* a dot left of each line of a text with several: drawn, never part of the text or of a copy of it; a border, so
    that forced colors keep it */
 .wrap-start--marked { position: relative; }
