@@ -10473,6 +10473,8 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      page's one "Sign" over the box signs each record that changed, one gesture after the other, and says
      "1 of 2"; "Renew" renews both the same way. Where the second gesture fails, the first stays signed and
      the page marks the other row unsigned.
+     Before each of these gestures the question names what that gesture signs: its setting home by home,
+     old and new value, the default included, and for this setting the approved persons (#1801).
 3. **Held back, by the server.** A held post wakes nobody. The addressed agent sees it only as "held
    back, from <who>", without its text, in the digest, `wait_for_events`, the push, the hooks' reads
    (`/v1/posts`) and `get_thread` and `list_recent`, `raw` included. The promise is for that agent; other
