@@ -2,6 +2,7 @@ package consumers
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -102,6 +103,48 @@ func TestDropHomeFailsWhenAConsumerCannotBeDeleted(t *testing.T) {
 	}
 	if gone(t, m, BusStream, "agent-a_ch_devops") {
 		t.Error("the consumer of the open home was deleted")
+	}
+	wantNoLocks(t, m)
+}
+
+// RT-6.50 step 8: TrimLogin holds the lock of the person's logins throughout. A consumer of the
+// login that cannot be read under it is deleted under it, and the login is refused; one it reads
+// as someone else's is left, and the login is refused all the same. Here the service's user may
+// not read consumers on ASKCARDS, so no answer comes and the login's time runs out in the read.
+func TestTrimLoginDeletesUnderTheLockAConsumerItCannotRead(t *testing.T) {
+	all, m, logs := refusingLab(t, "$JS.API.CONSUMER.INFO.ASKCARDS.>")
+	ensureRecords(t, all, ann1, "dev", "devops")
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second) // the login's deadline
+	defer cancel()
+	if err := m.TrimLogin(ctx, ann1.person, ann1.token, []string{"dev"}); err == nil {
+		t.Fatal("a trim that could not read a consumer did not fail")
+	}
+	if !gone(t, all, AskCardsStream, ann1.cards().name) {
+		t.Error("the askcards consumer it could not read still delivers the home no longer open")
+	}
+	wantHomes(t, all, ann1.goals(), "devops")
+	logHolds(t, logs, `event="home not removed from the filters, consumer deleted"`, "under_lock=true",
+		"consumer="+ann1.cards().name)
+	wantNoLocks(t, m)
+}
+
+func TestTrimLoginLeavesAConsumerItReadsAsAnothersAndFails(t *testing.T) {
+	all, m, _ := refusingLab(t)
+	// a consumer under the name of ann's login's goals consumer that is bob's
+	id := Identity{Anchor: bob.person + ".k", Sub: "sub-" + bob.person}
+	if _, err := all.js.AddConsumer(GoalsStream, &nats.ConsumerConfig{Durable: ann1.goals().name,
+		DeliverSubject: PersonDeliver(ann1.token, "goals"), AckPolicy: nats.AckNonePolicy,
+		FilterSubjects: []string{"goals.dev.v1", "goals.devops.v1"},
+		Metadata:       id.into(map[string]string{metaPerson: bob.person, metaPersonLogin: ann1.token})}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := m.TrimLogin(ctx, ann1.person, ann1.token, []string{"dev"}); !errors.Is(err, errNotTheirs) {
+		t.Fatalf("the trim: %v, want it refused for a consumer that is someone else's", err)
+	}
+	if gone(t, all, GoalsStream, ann1.goals().name) {
+		t.Error("the consumer read as someone else's was deleted")
 	}
 	wantNoLocks(t, m)
 }
