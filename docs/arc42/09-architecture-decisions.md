@@ -7855,7 +7855,7 @@ differs from the decision above in these points:
 - **How it is defused:** every line quoted; links written out by the link guard; @-mentions
   defused, **also in code** (point 6 has it as for the answer's note, which leaves code as
   written); the sender mark replaced; an image's `![` written `!\[`, so its source shows;
-  every backtick shown as `｀`, so the text has no code the bridge and Mattermost could read
+  every backtick shown as `｀` and a run of three or more tildes broken up, so the text has no code the bridge and Mattermost could read
   differently; a zero-width space in every `]:`, so it defines no reference link; the `&` of a
   character reference shown as `＆`. A bare address may still get Mattermost's own preview, as
   in any post.

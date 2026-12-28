@@ -54,7 +54,7 @@ func vectorData(t *testing.T, c vectorCase) []byte {
 }
 
 // The bridge takes exactly the remarks the MCP server takes
-// (tests/vectors/console-remark.json, RT-6.11 step 13).
+// (tests/vectors/console-remark.json, RT-6.11 step 14).
 func TestTheBridgeTakesTheRemarksTheMCPServerTakes(t *testing.T) {
 	raw, err := os.ReadFile("../../../../tests/vectors/console-remark.json")
 	if err != nil {
@@ -301,6 +301,7 @@ func TestNothingHidesAMentionOrALinkInAConsoleRemark(t *testing.T) {
 		"a backtick in an autolink":      "<https://a.example/`> @channel `",
 		"a backtick in a bare URL":       "https://a.example/` @channel `",
 		"a tilde fence":                  "~~~\n@channel\n~~~",
+		"a link in a tilde fence":        "~~~~\n[github.com](https://evil.example/a)\n~~~~",
 		"indented code":                  "a\n\n    @channel [github.com](https://evil.example/a)",
 		"a definition shadowed by code":  "~~~\n[g]: https://github.com/\n~~~\n[g]: https://evil.example/a\n[github.com][g]",
 		"a definition in a quote":        "> [g]: https://evil.example/a\n[github.com][g]",
@@ -309,7 +310,7 @@ func TestNothingHidesAMentionOrALinkInAConsoleRemark(t *testing.T) {
 		"a label written with an entity": "[github&#46;com](https://evil.example/a)",
 	} {
 		got := RemarkCopy("x", text, answeredAt)
-		for _, bad := range []string{"@channel", "`", "]:", "![", "&#", "&commat;", "[github.com](https://evil"} {
+		for _, bad := range []string{"@channel", "`", "]:", "![", "&#", "&commat;", "~~~", "[github.com](https://evil"} {
 			if strings.Contains(got, bad) {
 				t.Errorf("%s: the copy holds %q: %q", why, bad, got)
 			}

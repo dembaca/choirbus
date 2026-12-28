@@ -1,7 +1,7 @@
 package mirror
 
 // A person's free text from the operator console in an open ask's thread
-// (#770, ADR-031 point 6, RT-6.11 step 13): the console publishes it on
+// (#770, ADR-031 point 6, RT-6.11 step 14): the console publishes it on
 // <bus>.remark.<home>.<anchor token> under the person's own credential. The
 // bridge copies each into the ask's Mattermost thread with its own bot, so the
 // thread is complete for the people there and a person sees every text sent in
@@ -289,7 +289,7 @@ func (m *Mirror) foldRemark(ctx context.Context, in remarkIn, end time.Time) err
 // code and no markup the cut could open.
 func RemarkCopy(who, text string, at time.Time) string {
 	body := unmark(linkguard.Guard(plainText(text)))
-	body = DefuseMentions(strings.ReplaceAll(body, "![", `!\[`))
+	body = defuseAll(strings.ReplaceAll(body, "![", `!\[`))
 	body = strings.ReplaceAll(body, "\n", "\n> ")
 	return cutCopy(who + " wrote in the console at " + at.UTC().Format("2006-01-02 15:04:05") + " UTC:\n> " + body)
 }
@@ -297,15 +297,21 @@ func RemarkCopy(who, text string, at time.Time) string {
 // entityRE is what Mattermost reads as a character reference, `&#64;` an @.
 var entityRE = regexp.MustCompile(`&(#[0-9]+;|#[xX][0-9a-fA-F]+;|[a-zA-Z][a-zA-Z0-9]*;)`)
 
-// plainText takes from the text what the link guard, DefuseMentions and
-// Mattermost could read differently, before the first two read it: every
-// backtick is shown as "｀" (a symbol, no letter, so an @ after it is still
-// defused), so nothing is code and nothing is left out for being code; no line
+// tildeFenceRE is a run of tildes that could open a code block.
+var tildeFenceRE = regexp.MustCompile(`~{3,}`)
+
+// plainText takes from the text what the link guard and Mattermost could read
+// differently, before the guard reads it: every backtick is shown as "｀" and a
+// run of three or more tildes gets a zero-width space between them, so nothing
+// is code and nothing is left out for being code (RT-6.11 step 13); no line
 // defines a reference link (a zero-width space in `]:`), which Mattermost also
 // takes from quotes and lists and not from code; and no character reference is
 // decoded.
 func plainText(text string) string {
 	text = strings.ReplaceAll(text, "`", "｀")
+	text = tildeFenceRE.ReplaceAllStringFunc(text, func(run string) string {
+		return strings.TrimSuffix(strings.ReplaceAll(run, "~", "~\u200b"), "\u200b")
+	})
 	text = strings.ReplaceAll(text, "]:", "]\u200b:")
 	return entityRE.ReplaceAllString(text, "＆$1")
 }
