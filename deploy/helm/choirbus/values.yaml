@@ -176,7 +176,7 @@ nats:
       secretName: ""
     # true: this release is NEW (a new name, new volumes) and the old release's streams are backed
     # up and will be restored into it (operator guide, "Scale NATS from one node to three", steps 1
-    # to 6); a three-node cluster does not adopt a single node's data. Never for a release that
+    # to 7); a three-node cluster does not adopt a single node's data. Never for a release that
     # runs on a volume of its own already.
     backupDone: false
     # StatefulSet minReadySeconds above 1 replicas: a rolling update waits this long after a node is

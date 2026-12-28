@@ -948,8 +948,8 @@ between nodes, so a stream can lose its majority), `nats.replicas: 3` (or 5), a 
 value `true`). The chart sets `CB_AUTH_JS_REPLICAS` on the login service from `nats.replicas`. The chart also
 refuses to change an existing release's NATS StatefulSet between one node and more (either way: a single
 server refuses streams with three copies, so three back to one is as broken as one to three), where Helm
-can ask the cluster (`lookup`; a StatefulSet scaled to 0 counts as what its claim template's label says it was: a cluster at 0 is not started as one node, a single node at 0 not as a cluster; and where there is no StatefulSet an old claim of the release's name decides, a single node's for a cluster and a cluster's for one node); under `helm template` and in GitOps tools that render without the
-cluster it asks nothing and refuses nothing, so the rule below is yours to keep.
+can ask the cluster (`lookup`; a StatefulSet scaled to 0 counts as what its claim template's label says it was: a cluster at 0 is not started as one node, a single node at 0 not as a cluster; and where there is no StatefulSet and a cluster is asked for, an old claim of the release's name decides: a single node's is refused (a one-node install looks up no claim, so it needs no right to read PersistentVolumeClaims and refuses nothing: **delete a cluster's leftover claim `data-<release>-nats-0`, after its backup, before you install one node** on that name, or the server would start on a cluster's volume and refuse its streams); a StatefulSet's count is judged by its claim template's label, so a cluster scaled to 1 by hand is still a cluster); under `helm template` and in GitOps tools that render without the
+cluster it asks nothing and refuses nothing, so the rule below is yours to keep. Going from 5 nodes to 3 (or the reverse) is a change within a cluster and is allowed in place; without `nats server raft peer-remove` for the two removed servers their meta peers stay in the meta group and count as offline.
 
 **The one way: into a new release, the old one untouched.** A cluster does not adopt a single node's
 data (measured: `STREAM.INFO` answers 404, error 10059), so the move is a backup of the old streams and
@@ -977,25 +977,32 @@ the server's greeting and the connection times out.
    (`kubectl scale deployment/<new>-bridge --replicas=0`): two bridges post everything twice. Wait
    until the three NATS pods are ready. The new release's values answer the chart's guards with
    `nats.cluster.backupDone: true`, which here says exactly this: the release is **new** (a new name, new
-   volumes), and the old release's streams are backed up (step 4) and will be restored into it (step 6).
+   volumes), and the old release's streams are backed up (step 5) and will be restored into it (step 7).
    Never set it for a release that runs on a volume of its own already.
-2. **Stop the agents, then stop the old release's writers, and end their connections:**
-   `kubectl scale deployment/<old>-auth deployment/<old>-bridge --replicas=0`, **before** the backup.
-   Scaling to 0 does not end a connection that is open: the login service answers only at connect, an
-   agent's login lasts 15 minutes and a person's until its expiry, and an agent that has not stopped keeps
-   writing to the old `BUS` after the backup. So **end the connections and check:** restart the old NATS
-   pod (`kubectl rollout restart statefulset/<old>-nats`, wait until it is ready), and check that no client
+2. **Stop the agents, then stop the old release's writers:**
+   `kubectl scale deployment/<old>-auth deployment/<old>-bridge --replicas=0`, and the console of that
+   release too when it runs (`deployment/<old>-console`), **before** the backup. The console goes with them
+   because, with `nats.keys.metricsUser` set, its metrics user needs no login service: it reconnects by
+   itself, with a back-off, and would keep a client on the old NATS. Scaling to 0 does not end a
+   connection that is open: the login service answers only at connect, an agent's login lasts 15 minutes
+   and a person's until its expiry, and an agent that has not stopped keeps writing to the old `BUS`
+   after the backup. Step 3 ends those connections.
+   A post made after the backup is lost in the new release, and the bridge's bucket `KV_BUS_BRIDGE` is
+   saved after `BUS`: a bridge that runs meanwhile writes into it what `BUS` no longer has. **Do not
+   `helm upgrade` the old release** until the move is done (it sets the replicas of its login service,
+   bridge and console again); if you must, scale them to 0 again at once and end the connections again.
+3. **End the connections and check that none is left.** Restart the old NATS pod
+   (`kubectl rollout restart statefulset/<old>-nats`, wait until it is ready) and check that no client
    is left: `nats server report connections` shows none (it needs a user of the system account, which the
    chart's configuration has none for), or on the pod
    `kubectl exec <old>-nats-0 -c nats -- wget -qO- 'http://127.0.0.1:8222/connz?limit=1'` shows
    `"num_connections": 0` (the monitoring page, on loopback; present unless `nats.probes.readiness.tcp`
    is set without the exporter). The agents reconnect only when the login service is up again, and it is
-   not: it stays at 0 until the switch.
-   A post made after the backup is lost in the new release, and the bridge's bucket `KV_BUS_BRIDGE` is
-   saved after `BUS`: a bridge that runs meanwhile writes into it what `BUS` no longer has. **Do not
-   `helm upgrade` the old release** until the move is done (it sets the replicas of its login service
-   and bridge again); if you must, scale them to 0 again at once and end the connections again.
-3. **A temporary backup user** on the **old** release. The chart renders the NATS configuration from a
+   not: it stays at 0 until the switch, and so does the console. **The restart drops `PROMPTS`:** it is a
+   memory stream and lives only as long as the pod. That is why the backup does not carry it (step 5): the
+   new release's login service makes it when it starts (step 8), which loses only the prompts that were
+   waiting.
+4. **A temporary backup user** on the **old** release. The chart renders the NATS configuration from a
    fixed file with three users that skip the login service (`auth_users`) and has no value for more, so
    edit the release's ConfigMap `<release>-nats` (`kubectl edit configmap <old>-nats`) in two places.
    Make a user nkey with `nk -gen user -pubout` (keep the seed in a file only you read). In the `BUS`
@@ -1018,12 +1025,10 @@ the server's greeting and the connection times out.
    in that list only when `nats.keys.metricsUser` is set: leave it). The reloader (`nats.reloader`)
    applies it within about a minute; without it, restart the pod. **Remove both edits when the backup is
    done** (edit the ConfigMap back; a `helm upgrade` of the old release renders it again but also starts
-   its login service and bridge again: scale them to 0 once more, step 2): the user may snapshot every
+   its login service and bridge again: scale them and the console to 0 once more, step 2): the user may snapshot every
    stream.
-4. **Back up** the twelve streams: `BUS`, `PRESENCE`, `STATS`, `GOALS`, `ASKCARDS`, `TRUST`, `KEYS`,
-   `PROMPTS` (a memory stream: its snapshot needs **nats-server 2.15 or newer** on the old release's NATS and a
-   natscli of that generation, which the stream snapshot of the CLI and of the library use; the older
-   releases refuse a memory stream's snapshot) and the buckets' `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN`, `KV_BUS_DIRECTORY`,
+5. **Back up** the eleven streams that hold the bus's state: `BUS`, `PRESENCE`, `STATS`, `GOALS`, `ASKCARDS`,
+   `TRUST`, `KEYS` and the four buckets' `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN`, `KV_BUS_DIRECTORY`,
    `KV_BUS_NOTICES`, each with `nats stream backup <stream> <dir>/<stream>` as the backup user
    (`--nkey <seed file>`, `--tlsfirst`, from a pod in the old release's namespace that reaches NATS
    under a name its certificate carries; with `networkPolicy.nats.from` set narrower than anywhere the pod needs
@@ -1032,14 +1037,14 @@ the server's greeting and the connection times out.
    backup user's rights include; a refused request is not an error message but a timeout. Keep the
    archive of the volume (*Back up and restore*) as well. Measured: a backup and restore of the four
    buckets keeps configuration, messages, revisions, history and `deny_delete`; only `num_replicas` differs.
-5. **A temporary restore user** on the **new** release, made the same way (a new nkey, the same two
+6. **A temporary restore user** on the **new** release, made the same way (a new nkey, the same two
    places in `<new>-nats`), with the rights of the restore user in
    [section 8.3](arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights)
    (`nats stream restore` asks `STREAM.INFO` whether the stream exists before it sends anything, and
    stops on every answer but "not found"; a refused request is a timeout). Remove it when the restore
    is done.
-6. **Restore straight to three copies:** `nats stream restore <stream> <dir>/<stream> --replicas 3` for
-   each of the twelve (`--replicas 5` for five nodes), as the restore user. There is no second step and no
+7. **Restore straight to three copies:** `nats stream restore <stream> <dir>/<stream> --replicas 3` for
+   each of the eleven (`--replicas 5` for five nodes), as the restore user. There is no second step and no
    `STREAM.UPDATE` right: restore sets `num_replicas` itself. (The flag is read from natscli's source,
    `cli/backup_command.go`, where restore applies the stream-edit flags over the backed-up configuration;
    it was not run here, and the restore itself with `num_replicas` 3 was measured through the API. The
@@ -1047,25 +1052,25 @@ the server's greeting and the connection times out.
    in recent CLI versions and prints a hint for `nats backup restore stream`, which takes the same flags. The
    messages keep their original timestamps, so entries with a short life (`KV_BUS_BRIDGE_SEEN` keeps 1 h,
    `PRESENCE` 24 h) may be gone after the move.
-7. **Switch over.** Remove the restore user's edits. The old release's login service and bridge are
+8. **Switch over.** Remove the restore user's edits. The old release's login service, bridge and console are
    at 0 since step 2. Start the new release's (`helm upgrade <new> ... --set auth.paused=false`, then
    `kubectl scale deployment/<new>-bridge --replicas=1` if you scaled it), and move the host name agents
    dial to the new release's NATS Service. The login service waits for a cluster that is still starting
    (`JetStream is not ready yet` lines in its log), for one budget of 2 minutes in all, shared by the
    requests of the start that wait (the list in [RT-6.45 step 12](arc42/06-runtime-view.md#645-the-stats-history-a-year-of-stats-and-the-import-from-the-stats-channel)),
-   and makes what is missing with `num_replicas` 3 (a stream that is still at 1 gets a warning that names
+   and makes what is missing, `PROMPTS` too, with `num_replicas` 3 (a stream that is still at 1 gets a warning that names
    the stream and the `$JS.API.STREAM.UPDATE.<stream>` right the replica step needs; the example
    configuration has those rights commented out, [section 8.3](arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights)).
    **Not in that budget:** the streams `GOALS`, `ASKCARDS`, `TRUST`, `KEYS` and `PROMPTS`, the bridge's
    buckets and the notices bucket each get a context of 5 s. With a node down on an empty cluster they stay
-   unmade until it is back (the bridge's buckets until the login service's next start: the login service makes them, once at its own start, and restarting the bridge does not); restore all twelve before
-   you start the new release, so none of them is made empty.
+   unmade until it is back (the bridge's buckets until the login service's next start: the login service makes them, once at its own start, and restarting the bridge does not); restore the eleven before
+   you start the new release, so none of them is made empty (`PROMPTS` is made empty by design).
    **The way back is the old release,** and it needs two things in this order: scale the **new** release's
-   login service and bridge to 0 (`kubectl scale deployment/<new>-auth deployment/<new>-bridge --replicas=0`;
+   login service, bridge and console to 0 (`kubectl scale deployment/<new>-auth deployment/<new>-bridge deployment/<new>-console --replicas=0`;
    two bridges post everything twice, and an agent that logs in to the new service lands on the new
-   cluster), **end the connections to the new cluster** the way step 2 does for the old (restart its NATS pods,
+   cluster), **end the connections to the new cluster** the way step 3 does for the old (restart its NATS pods,
    `kubectl rollout restart statefulset/<new>-nats`, and check `nats server report connections` or `/connz` on
-   each pod shows no client left: an agent that is still connected there keeps writing to the new release
+   each pod shows no client left (the console is at 0, so its metrics user is none): an agent that is still connected there keeps writing to the new release
    after you moved the host name back, and reconnects only when a login service is up), then scale the old
    ones up again and move the host name back. What was posted in the new
    release meanwhile stays there.
