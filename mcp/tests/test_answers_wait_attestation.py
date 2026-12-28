@@ -12,6 +12,7 @@ import dataclasses
 import json
 import time
 from collections.abc import AsyncIterator
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -430,6 +431,27 @@ async def test_the_next_process_reads_what_waited_and_waits_as_well(lane: Lane, 
     await lane.nothing_more()
 
 
+async def test_a_new_process_without_an_own_attestation_waits_for_a_signed_no(pinned: Lane,
+                                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.65: others have their attestations, this session's comes only past the bound."""
+    await pinned.signs("go")
+    assert [i["answer"] for i in await pinned.read(count=1)] == ["yes"]
+    card, proof = _approval(pinned.w, answer="no", signer=OWNER, nonce=b64u(bytes([2] * 16)))
+    await server._stop_nats_start()
+    await compose.stop_nats(server._client)
+    await pinned.w.rig.admin.publish(f"presence.attest.{pinned.w.me}.v1", b"{}")  # none of its own; bob's is there
+    await pinned.answers("no", card, proof, OWNER)
+    monkeypatch.setattr(backlog, "SETTLE_SEC", SOON)
+    server._start_nats()
+    await pinned.w.up()
+    await until(lambda: not pinned.answered(), what="the yes of before lapsed")
+    assert pinned.bus.people_overdue and pinned.bus.records_on() and not pinned.bus._own_attested
+    await pinned.back()
+    got = await pinned.read(5.0, count=2)
+    assert [(i["answer"], i["signed"], _woken(i)) for i in got if i["kind"] == "reaction"] == [("no", True, True)]
+    assert pinned.counted(OWNER) == "no"
+
+
 async def test_more_than_the_client_holds_is_read_again(lane: Lane) -> None:
     await lane.gone()
     old = lane.bus._nc
@@ -574,15 +596,54 @@ async def test_a_login_service_without_attestations_is_not_waited_for(monkeypatc
     assert [e.stream_seq for e in got] == [5, 6]
 
 
-async def test_a_session_that_never_had_one_goes_on_past_the_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_session_that_never_had_one_waits_past_the_bound_too(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(backlog, "SETTLE_SEC", SOON)
     bus, got = _bus()
     bus._note_synced()
     bus._synced_at -= 60
     bus._records_on = True  # others have theirs
-    begin = time.monotonic()
-    await _hears(bus, 5)
-    assert time.monotonic() - begin >= SOON and [e.stream_seq for e in got] == [5] and not bus.people_overdue
+    task = asyncio.create_task(_hears(bus, 5))
+    await until(lambda: bus.people_overdue, what="the bound passed")
+    assert not got and bus._last_seq["hu.home"] == 4
+    attested(bus)
+    await asyncio.wait_for(task, 5)
+    assert [e.stream_seq for e in got] == [5] and not bus.people_overdue
+
+
+@pytest.mark.parametrize("fails", ["the lapse", "the look behind"])
+async def test_an_error_past_the_bound_does_not_end_the_wait(monkeypatch: pytest.MonkeyPatch, fails: str) -> None:
+    monkeypatch.setattr(backlog, "SETTLE_SEC", SOON)
+    monkeypatch.setattr(natsbus, "BACKLOG_TICK_SEC", 0.1)
+    bus, got = _bus()
+    bus._own_attested, looks = True, []
+
+    def fail(*_a: Any) -> Any:
+        looks.append(time.monotonic())
+        raise OSError("disk full")
+
+    bus.on_people_overdue = fail if fails == "the lapse" else lambda _ch, _items: None
+    if fails == "the look behind":
+        monkeypatch.setattr(bus, "_queued_behind", fail)
+    task = asyncio.create_task(_hears(bus, 5))
+    await until(lambda: len(looks) >= 3, what="the next looks")
+    assert not task.done() and not got and all(b - a >= 0.1 for a, b in pairwise(looks))
+    attested(bus)
+    await asyncio.wait_for(task, 5)
+    assert [e.stream_seq for e in got] == [5] and bus._last_seq["hu.home"] == 5
+
+
+async def test_without_the_clients_queue_the_first_event_alone_is_looked_at(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(backlog, "SETTLE_SEC", SOON)
+    bus, got = _bus()
+    bus._own_attested, seen = True, []
+    subject = f"{natsbus.DELIVER}.{bus.name}.hu.home"
+    monkeypatch.setattr(bus, "_feeds", lambda: [SimpleNamespace(subject=subject)])
+    bus.on_people_overdue = lambda _ch, items: seen.append([i.seq for i in items])
+    task = asyncio.create_task(_hears(bus, 5))
+    await until(lambda: seen, what="the look")
+    attested(bus)
+    await asyncio.wait_for(task, 5)
+    assert seen[0] == [5] and [e.stream_seq for e in got] == [5]
 
 
 async def test_the_events_own_time_ends_an_attestation_and_an_older_one_brings_none_back() -> None:

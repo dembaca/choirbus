@@ -44,6 +44,7 @@ import unicodedata
 from urllib.parse import urlsplit
 from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from functools import partial
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -3165,6 +3166,7 @@ class NatsBus:
                 self._last_time[key] = at
         self._own_attested = False  # this process saw an own attestation, fresh or not (RT-6.42 step 9a)
         self._unjudged_since = 0.0  # since when people's events lack it on this connection, monotonic; 0.0: they do not
+        self._overdue_at: dict[str, float] = {}  # channel -> when `_overdue` last looked, monotonic
         self._server_now = 0.0  # the newest server timestamp seen: the host's "now"
         self._server_now_mono = 0.0  # the monotonic clock when it was seen (for _iat)
         # RT-6.13 step 7: the own presences this connection sent and whose echo is not here yet: the id in
@@ -3436,12 +3438,12 @@ class NatsBus:
     @property
     def people_overdue(self) -> bool:
         """What people send waits, and has for backlog.SETTLE_SEC (bus_info, RT-6.42 step 9a)."""
-        return self._own_attested and self._unjudged() and self._unjudged_long()
+        return self._unjudged() and self._unjudged_long()
 
     async def people_known(self, d: _Delivery | None = None, *, bounded: bool = False) -> bool:
         """RT-6.42 step 9a: people's answers wait for the session's own attestation (`_unjudged`): the event `d`, and in
         order what its consumer brings after it. Past backlog.SETTLE_SEC an earlier yes may lapse (`on_people_overdue`),
-        and only a `bounded` one (a direct message) or a session that never saw an own attestation goes on without.
+        and only a `bounded` one (a direct message) goes on without.
         False: the connection `d` came on is gone; its cursor stays before it, and the next one brings it again."""
         nc = self._nc
         if d is not None and self._unjudged():
@@ -3451,23 +3453,32 @@ class NatsBus:
         while self._unjudged():
             if self._unjudged_long():
                 if d is not None and not bounded:
-                    self._overdue(d.channel, [_backlog_item(d), *self._queued_behind(d)])
-                if bounded or not self._own_attested:
+                    self._overdue(d.channel, lambda: [_backlog_item(d), *self._queued_behind(d)])
+                if bounded:
                     return True
             await asyncio.sleep(PEOPLE_POLL_SEC)
             if d is not None and self._nc is not nc:
                 return False
         return True
 
-    def _overdue(self, channel: str, items: Iterable[BacklogItem | None]) -> None:
-        if self.on_people_overdue is not None:
-            self.on_people_overdue(channel, [i for i in items if i is not None])
+    def _overdue(self, channel: str, items: Callable[[], Iterable[BacklogItem | None]]) -> None:
+        """Tells `on_people_overdue` what waits, every BACKLOG_TICK_SEC. An error there never ends the wait: it is logged,
+        and the next look tries again."""
+        now = time.monotonic()
+        if self.on_people_overdue is None or now < self._overdue_at.get(channel, 0.0) + BACKLOG_TICK_SEC:
+            return
+        self._overdue_at[channel] = now
+        try:
+            self.on_people_overdue(channel, [i for i in items() if i is not None])
+        except Exception as exc:  # noqa: BLE001
+            self._drops.warn("overdue", channel, "nats bus: an earlier answer on %s did not lapse yet: %s", channel,
+                             type(exc).__name__)
 
     def _queued_behind(self, d: _Delivery) -> list[BacklogItem | None]:
         """What nats-py holds of the people of `d`'s channel while `d` waits, only looked at: checked at its turn."""
         out = []
         for msg in [m for s in self._feeds() if s.subject == f"{DELIVER}.{self.name}.{d.key}"
-                    for m in s._pending_queue._queue]:
+                    for m in getattr(getattr(s, "_pending_queue", None), "_queue", ())]:
             ack, tokens = parse_ack(msg.reply, BUS_STREAM, f"{self.name}_hu_{d.channel}"), msg.subject.split(".")
             if ack is not None:
                 out.append(_backlog_item(_Delivery(d.channel, d.key, owner_of_token(tokens[-1]), ack, msg.data,
@@ -3475,13 +3486,14 @@ class NatsBus:
         return out
 
     def _backlog_unjudged(self, b: Backlog) -> bool:
-        """RT-6.42 step 9a for the backlog: no verdict, not at SETTLE_SEC either, while the own attestation is gone."""
+        """RT-6.42 step 9a for the backlog: no verdict, not at SETTLE_SEC either, while the own attestation is not there
+        and the login service writes some."""
         if not (self._connected and self._unjudged()):
             return False
         if self._unjudged_long():
             for ch, items in b.held().items():
-                self._overdue(ch, items)
-        return self._own_attested
+                self._overdue(ch, partial(list, items))
+        return self._own_attested or self._records_on
 
     async def _backlog_tick(self) -> None:
         """Hands on what the evaluation keeps of each channel now due, and moves the cursor past the rest

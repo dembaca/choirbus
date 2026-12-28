@@ -307,7 +307,7 @@ PROVEN = {
         # `asks.heard_answer`), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # RT-6.42 steps 9a, 9b: what people send waits for the own attestation (`NatsBus.people_known`), which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
-        "949602d558eba8262de946e7e712fa77131379fcdb53cb59ddf262cf3d8507c5",
+        "22213ae89ca971b14880cdd8cf5043a0755f08ca81202011d5d57ef8458e3577",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

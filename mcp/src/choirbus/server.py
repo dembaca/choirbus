@@ -500,9 +500,9 @@ def _answer_lapses(ask: str) -> None:
     again, with its reminders, and the agent is told by an event that wakes it."""
     uid = stats.bot_id()
     if uid and takenback.lapse(uid, ask):
+        _stall_event(LAPSED.format(ask=ask, title=asks.titles(uid).get(ask, "")))  # first: told once, whatever fails after
         remind.resume(uid, ask)
         askhint.BOOK.drop(ask)
-        _stall_event(LAPSED.format(ask=ask, title=asks.titles(uid).get(ask, "")))
 
 
 def _waived_asks(level: approvallevel.Level) -> list[str]:
