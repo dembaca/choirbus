@@ -4303,12 +4303,27 @@ the build.
    source. `permission.evaluate` sees the input after every plugin's `tool.execute.before` (plugins run in config order
    and may change `input`), so it is what runs; the tool part's `state.input` in OpenCode's API keeps the original input
    and is not used.
-2. **A yes only for a call shown whole.** The DM and the console card show what OpenCode's request holds (RT-6.13's rule).
-   They offer yes and no only when the request is the whole call: for the shell, the request's first resource is byte for
-   byte the command a last-registered `execute.before` saw, and the call has no argument the request leaves out; for an
-   edit or a write, `metadata.files` carries a patch for every resource. Otherwise they offer only no and point to the terminal.
+2. **A yes only for a shell call shown whole.** The DM and the console card show what OpenCode's request holds (RT-6.13's
+   rule) and the working directory the command runs in. They offer yes and no only when all of these hold, else only no
+   and a pointer to the terminal:
+   - **The action is `shell`.** Every other action (`edit` and `write`, an MCP tool, `webfetch`, `external_directory`
+     and the rest) gets only no until it is measured. An edit or a write shows its path and size, as with Claude Code:
+     no file content goes into a DM ([RT-6.13](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)
+     steps 2 and 10). OpenCode's request carries the full diff (`metadata.files[].patch`, measured); showing diffs on
+     the bus would need a separate decision by the owner.
+   - **No other plugin.** The request's first resource is byte for byte the command our `execute.before` saw, and
+     `ctx.plugin.list()` names no plugin but ours outside OpenCode's built-in ones. Measured: directory plugins
+     (`~/.config/opencode/plugin[s]/`, then the project's `.opencode/plugin[s]/`) run before the config's `plugins`,
+     those in config order, and the list names the config's plugins with source `local`. But a plugin may register
+     `tool.execute.before` at any time: one registered from an earlier plugin's timer ran after ours on the next call.
+     Running last cannot be proven, so any other plugin means no only. That the list names directory and npm plugins
+     too is checked in the build; where it does not, the bus offers no yes at all.
+   - **Fixed arguments.** The shell tool's schema in 2.4.0 is `command` (required), `workdir`, `timeout` and
+     `background`, with no other property. `workdir` (shown as the working directory) and `timeout` (shown) may be
+     missing from the request; `background` or any other argument, a future one too, means no only.
+   - **Shown whole:** nothing redacted and at most 4096 bytes, as for Claude Code's signed answer (RT-6.13 step 10).
 
-   | Call (measured, 2.4.0) | What the request holds | Yes on the bus |
+   | Shell call (measured, 2.4.0) | What the request holds | Yes on the bus |
    |---|---|---|
    | `echo hi > out1.txt` | the line, redirection included | yes |
    | `` echo $(whoami) `date` `` | the whole line, then `whoami` and `date` | yes |
@@ -4316,8 +4331,7 @@ the build.
    | `X=1 FOO=bar env \| grep FOO` | `X=1 FOO=bar env`, `grep FOO`: the pipe is lost | no |
    | `ls && echo a; echo b \| wc -l` | four commands; `&&`, `;` and `\|` are lost | no |
    | `ls > l.txt && rm -f a.txt \|\| echo no` | three commands; `&&` and `\|\|` are lost | no |
-   | a shell call with `workdir` or `background` | the command only; the argument is lost | no |
-   | `edit`, `write` (both action `edit`) | the path, and the full diff in `metadata.files[].patch` | yes |
+   | with `background` | the command only; the argument is lost | no |
 3. **First registration wins.** A second registration with other content for the same id leaves the prompt to the terminal.
 4. **The verdict names what the person saw.** It carries the digest of the text shown. The plugin compares it with the
    text it registered itself in-process, and right before `reply` re-reads the request (`ctx.permission.get`) and
@@ -4329,11 +4343,13 @@ the build.
    card says "No also denies the other calls of this step waiting for approval."
 6. **Answered in the terminal first:** `permission.replied` closes the DM and the card ("answered in the terminal"); a
    late bus answer gets 404 `PermissionNotFoundError` and is reported the same way. On shutdown OpenCode rejects all
-   pending requests. Two requests for one shell call (`external_directory`, then `shell`): the card says what the first
-   is for, access outside the project folder.
+   pending requests. A shell call outside the project folder asks twice (`external_directory`, then `shell`); the first
+   request is never the whole call, so it gets only no: no call outside the project folder is approved over the bus,
+   only at the terminal, and the card says what the request is for, access outside the project folder.
 7. **The hook API** gets routes for a request, a long-polled verdict and a closed prompt (names settled in the build);
    the five-letter ids map to `per_…`; only requests of the bound session and its children count. Tool names map
-   `shell` (`bash` before 2.4) to the Bash rules, and `edit`, `write` and `apply_patch` to the file-content rules.
+   `shell` (`bash` before 2.4) to the Bash rules; `edit`, `write` and `apply_patch` fall under the file-content rules
+   (path and size, no only), as point 2 says.
 8. **Versions:** events and the reply API are the same in 2.0.0 to 2.4.1; the plugin's floor `>=2.1.2 <2.5` holds; 2.5
    and later are checked before the ceiling is raised.
 
