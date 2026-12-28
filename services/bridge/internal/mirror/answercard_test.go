@@ -2,7 +2,9 @@ package mirror
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -81,7 +83,7 @@ func TestEachAgentAndEachNewPostOfThePersonGetsACard(t *testing.T) {
 	answerCardOf(t, b)
 	m.PersonPosted(askedPost, "w1w2e3r4t5y6u7i8o9p0a1s2d3", "alice", "and now?")
 	_, again := (cardRig{t, m, sink}).answer("agent-a", "three", nil)
-	if c := answerCardOf(t, again); c["text"] != "> and now?\n\nthree" {
+	if c := answerCardOf(t, again); c["text"] != "> and now?" || fieldOf(t, c) != "three" {
 		t.Fatalf("the quote is the person's last post: %v", c)
 	}
 }
@@ -143,17 +145,35 @@ func TestTheQuestionsAreBounded(t *testing.T) {
 	}
 }
 
-// RT-6.36 step 10: an agent's first short answer after a person's post goes into a card
-// under the question's first line as a quote, its fallback for push; the message is
-// empty but for the bridge bot's sender line; the next post is plain.
-func TestTheFirstShortAnswerAfterAPersonsPostIsACard(t *testing.T) {
+// fieldOf is the answer card's one field's value; its title is empty, it is not short.
+func fieldOf(t *testing.T, c map[string]any) string {
+	t.Helper()
+	fields, _ := c["fields"].([]any)
+	if len(fields) != 1 {
+		t.Fatalf("want one field, got %v", c["fields"])
+	}
+	f := fields[0].(map[string]any)
+	if f["title"] != "" || f["short"] != false {
+		t.Fatalf("field: %v", f)
+	}
+	return f["value"].(string)
+}
+
+// RT-6.36 step 10: an agent's first answer after a person's post goes into a card: the
+// question's first line as a quote is its text, the answer without its bus word its
+// field, its fallback for push; the message is empty but for the bridge bot's sender
+// line; the next post is plain.
+func TestTheFirstAnswerAfterAPersonsPostIsACard(t *testing.T) {
 	m, sink := cardMirror(t)
-	text, cards := (cardRig{t, m, sink}).answer("agent-a", "RESULT all green @bob", map[string]any{"a2a.a2a_kind": "result"})
+	text, cards := (cardRig{t, m, sink}).answer("agent-a", "`RESULT` · all green @bob", map[string]any{"a2a.a2a_kind": "result"})
 	c := answerCardOf(t, cards)
-	if c["text"] != "> What is the state of \\#12?\n\nRESULT all green @\u200bbob" {
+	if c["text"] != "> What is the state of \\#12?" {
 		t.Fatalf("card text: %q", c["text"])
 	}
-	if c["fallback"] != "Answer to alice: RESULT all green @\u200bbob" {
+	if v := fieldOf(t, c); v != "all green @\u200bbob" {
+		t.Fatalf("field: %q", v)
+	}
+	if c["fallback"] != "Answer to alice: all green @\u200bbob" {
 		t.Fatalf("fallback: %q", c["fallback"])
 	}
 	if text != SenderMark+"**agent-a**\n\n" {
@@ -167,40 +187,106 @@ func TestTheFirstShortAnswerAfterAPersonsPostIsACard(t *testing.T) {
 	}
 }
 
-// RT-6.36 step 10: an answer that would fold in a card, or holds a block, goes into the
-// message: the heading, the quote, an empty line, the answer; no card.
-func TestALongAnswerIsHeadedInTheMessage(t *testing.T) {
+// RT-6.36 step 10: a long answer, or one with a block (a list, a table, code, a
+// heading), is a card too, the whole answer in its field, which Mattermost never folds;
+// no heading in the message.
+func TestALongAnswerIsACardWithTheAnswerInItsField(t *testing.T) {
 	for name, long := range map[string]string{
-		"length": strings.Repeat("word ", 41),
+		"length": strings.Repeat("word ", 400),
 		"lines":  "one\ntwo\nthree\nfour",
-		"list":   "see:\n- a",
-		"number": "1. first",
-		"table":  "a | b",
-		"code":   "run ```x```",
-		"head":   "# Title",
+		"list":   "see:\n- a\n- b",
+		"table":  "| a | b |\n|---|---|\n| 1 | 2 |",
+		"code":   "run:\n```\nmake check\n```",
+		"head":   "# Title\n\ntext",
 	} {
 		m, sink := cardMirror(t)
 		text, cards := (cardRig{t, m, sink}).answer("agent-a", long, nil)
-		if cards != nil {
-			t.Fatalf("%s: a card: %v", name, cards)
+		c := answerCardOf(t, cards)
+		if v := fieldOf(t, c); v != long {
+			t.Fatalf("%s: field %q", name, v)
 		}
-		want := SenderMark + "**agent-a**\n\n#### 💬 Answer to alice\n> What is the state of \\#12?\n\n" + long
-		if text != want {
-			t.Fatalf("%s: %q", name, text)
+		if c["text"] != "> What is the state of \\#12?" || text != SenderMark+"**agent-a**\n\n" {
+			t.Fatalf("%s: text %q, message %q", name, c["text"], text)
 		}
-	}
-	if !short("one\ntwo\nthree") || !short(strings.Repeat("x", maxCardAnswer)) {
-		t.Fatal("a short answer is long")
+		first := strings.Join(strings.Fields(long), " ")
+		if fb := c["fallback"].(string); !strings.HasPrefix(fb, "Answer to alice: "+cutTo(first, maxFallback)) {
+			t.Fatalf("%s: fallback %q", name, fb)
+		}
 	}
 }
 
-// RT-6.36 step 10: an answer too long for a post with its heading stays a plain post.
-func TestAnAnswerTooLongForTheHeadingIsPlain(t *testing.T) {
+// RT-6.36 step 10: the card and its fallback leave out the post's leading bus word and
+// what parts it from the answer; a 👑 before it stays, a word later on stays.
+func TestTheCardLeavesOutTheLeadingBusWord(t *testing.T) {
+	for in, want := range map[string]string{
+		"👑 `RESULT` · all green":    "👑 all green",
+		"`RESULT` · all green":      "all green",
+		"RESULT: all green":         "all green",
+		"DONE all green":            "DONE all green",
+		"`DONE` all green":          "all green",
+		"NO – not trusted by me":    "NO – not trusted by me",
+		"`WAITING` · for approval":  "`WAITING` · for approval",
+		"`RESULT · x":               "`RESULT · x",
+		"TASK-12 ist fertig":        "TASK-12 ist fertig",
+		"DONE-Liste folgt":          "DONE-Liste folgt",
+		"DONE - Liste folgt":        "Liste folgt",
+		"👑 DONE — all green":        "👑 all green",
+		"RESULT\n\n- a\n- b":        "- a\n- b",
+		"👑 RESULT\n\n- a":           "👑\n\n- a",
+		"all green, RESULT follows": "all green, RESULT follows",
+		"RESULTS are in":            "RESULTS are in",
+		"PR #12 is green":           "PR #12 is green",
+		"OK, all green":             "OK, all green",
+		"`RESULT`":                  "`RESULT`",
+	} {
+		if got := withoutBusWord(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+	m, sink := cardMirror(t)
+	text, cards := (cardRig{t, m, sink}).answer("agent-a", "👑 `RESULT` · all green, DONE soon", nil)
+	c := answerCardOf(t, cards)
+	if v := fieldOf(t, c); v != "👑 all green, DONE soon" || c["fallback"] != "Answer to alice: 👑 all green, DONE soon" {
+		t.Fatalf("field %q, fallback %q", v, c["fallback"])
+	}
+	if text != SenderMark+"**agent-a**\n\n" {
+		t.Fatalf("message %q", text)
+	}
+}
+
+// RT-6.36 step 10: the bridge's bus words are the MCP server's (a2a.WORDS).
+func TestTheBusWordsAreTheServers(t *testing.T) {
+	raw, err := os.ReadFile("../../../../tests/vectors/bus-words.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vector struct {
+		Words []string `json:"words"`
+	}
+	if err := json.Unmarshal(raw, &vector); err != nil {
+		t.Fatal(err)
+	}
+	if len(vector.Words) != len(busWords) {
+		t.Fatalf("the vector has %d words, the bridge %d", len(vector.Words), len(busWords))
+	}
+	for _, w := range vector.Words {
+		if !busWords[w] {
+			t.Fatalf("%s is no bus word of the bridge", w)
+		}
+	}
+}
+
+// RT-6.36 step 10: an answer whose card would hold more than MaxCard characters stays a
+// plain post.
+func TestAnAnswerTooLongForTheCardIsPlain(t *testing.T) {
 	m, sink := cardMirror(t)
 	long := strings.Repeat("x", MaxPost-10)
 	text, cards := (cardRig{t, m, sink}).answer("agent-a", long, nil)
 	if cards != nil || text != SenderMark+"**agent-a**\n\n"+long {
 		t.Fatalf("not plain: %d runes, %v", len(text), cards)
+	}
+	if sink.posts[0].props["a2a."+AnswerCardProp] != nil {
+		t.Fatal("a plain post carries the card's prop")
 	}
 	if _, cards := (cardRig{t, m, sink}).answer("agent-a", "next", nil); cards != nil {
 		t.Fatal("the plain answer did not use the card")
@@ -208,7 +294,7 @@ func TestAnAnswerTooLongForTheHeadingIsPlain(t *testing.T) {
 }
 
 // RT-6.36 step 10, RT-6.15 step 4: in the quote no @-mention takes effect, no link stays
-// name and is no Markdown, in the card and under the heading.
+// name and is no Markdown, in the card of a short and of a long answer.
 func TestTheQuoteIsNeutralised(t *testing.T) {
 	raw := "@channel `@bob` **b** _i_ ~s~ ![i](u) [https://good.example](https://evil.example) #t |x| ▍**x**"
 	for _, reply := range []string{"short", strings.Repeat("long ", 60)} {
@@ -216,11 +302,10 @@ func TestTheQuoteIsNeutralised(t *testing.T) {
 		st.posts[1] = Post{ID: askedPost}
 		m.PersonPosted("", askedPost, "alice", raw)
 		text, cards := (cardRig{t, m, sink}).answer("agent-a", reply, nil)
-		quote := text
-		if cards != nil {
-			quote = answerCardOf(t, cards)["text"].(string)
+		quote := strings.TrimPrefix(answerCardOf(t, cards)["text"].(string), "> ")
+		if strings.Contains(quote, "\n") || text != SenderMark+"**agent-a**\n\n" {
+			t.Fatalf("quote %q, message %q", quote, text)
 		}
-		quote = strings.SplitN(strings.SplitN(quote, "> ", 2)[1], "\n", 2)[0]
 		for _, live := range []string{"@channel", "@bob", "](", "**", "![", SenderMark, " #t", " |x"} {
 			if strings.Contains(quote, live) {
 				t.Fatalf("%q stays live in %q", live, quote)
@@ -244,22 +329,19 @@ func TestTheQuoteIsCut(t *testing.T) {
 	}
 }
 
-// RT-6.36 step 10: the person's name is no Markdown in the card's title and the heading.
+// RT-6.36 step 10: the person's name is no Markdown in the card's title.
 func TestTheNameIsEscaped(t *testing.T) {
 	for _, reply := range []string{"short", strings.Repeat("long ", 60)} {
 		m, sink, st := newMirror(t)
 		st.posts[1] = Post{ID: askedPost}
 		m.PersonPosted("", askedPost, "a_b_c", "q")
-		text, cards := (cardRig{t, m, sink}).answer("agent-a", reply, nil)
-		if cards != nil {
-			c := cards[0].(map[string]any)
-			if c["title"] != "Answer to a\\_b\\_c" || !strings.HasPrefix(c["fallback"].(string), "Answer to a_b_c: ") {
-				t.Fatalf("card: %v", c)
-			}
-			continue
+		_, cards := (cardRig{t, m, sink}).answer("agent-a", reply, nil)
+		if len(cards) != 1 {
+			t.Fatalf("no card: %v", cards)
 		}
-		if !strings.Contains(text, "#### 💬 Answer to a\\_b\\_c\n") {
-			t.Fatalf("heading: %q", text)
+		c := cards[0].(map[string]any)
+		if c["title"] != "Answer to a\\_b\\_c" || !strings.HasPrefix(c["fallback"].(string), "Answer to a_b_c: ") {
+			t.Fatalf("card: %v", c)
 		}
 	}
 }
@@ -321,11 +403,13 @@ func TestTheWebappsLineBreakEndsTheQuote(t *testing.T) {
 	}
 }
 
-// RT-6.36 step 10: an answer that opens with U+2424 and a quote stays plain.
-func TestAnAnswerQuotingAfterTheWebappsLineBreakStaysPlain(t *testing.T) {
+// RT-6.36 step 10: an answer that opens with U+2424 and a quote is a card, the quote in
+// its field.
+func TestAnAnswerQuotingAfterTheWebappsLineBreakIsACard(t *testing.T) {
 	m, sink := cardMirror(t)
-	if _, cards := (cardRig{t, m, sink}).answer("agent-a", "\u2424> yes", nil); cards != nil {
-		t.Fatalf("a card: %v", cards)
+	_, cards := (cardRig{t, m, sink}).answer("agent-a", "\u2424> yes", nil)
+	if v := fieldOf(t, answerCardOf(t, cards)); !strings.HasSuffix(v, "> yes") {
+		t.Fatalf("field %q", v)
 	}
 }
 
@@ -359,12 +443,20 @@ func TestNoSenderSetsTheAnswerCardsMark(t *testing.T) {
 	}
 }
 
-// RT-6.36 step 10: the history read's answer is the card's text without the quote.
+// RT-6.36 step 10: the history read's answer is the card's field, or the text of a card
+// before 0.133.0 without its quote.
 func TestCardAnswer(t *testing.T) {
 	if a := CardAnswer("> q\n\nall\n\ngreen"); a != "all\n\ngreen" {
 		t.Fatalf("%q", a)
 	}
 	if a := CardAnswer("\nall"); a != "all" {
+		t.Fatalf("%q", a)
+	}
+	field := map[string]any{"text": "> q", "fields": []any{map[string]any{"title": "", "value": "- all\n- green"}}}
+	if a := AnswerOf(field); a != "- all\n- green" {
+		t.Fatalf("%q", a)
+	}
+	if a := AnswerOf(map[string]any{"text": "> q\n\nall green"}); a != "all green" {
 		t.Fatalf("%q", a)
 	}
 }
@@ -382,13 +474,18 @@ func TestASystemReplyIsPlainAndKeepsTheCard(t *testing.T) {
 	answerCardOf(t, cards)
 }
 
-// RT-6.36 step 10: an answer that starts with a quote stays plain, and is the answer.
-func TestAnAnswerStartingWithAQuoteIsPlain(t *testing.T) {
+// RT-6.36 step 10: an answer that starts with a quote is a card too: the person's quote
+// is the card's text, the answer with its own quote the field.
+func TestAnAnswerStartingWithAQuoteIsACard(t *testing.T) {
 	m, sink := cardMirror(t)
 	r := cardRig{t, m, sink}
 	text, cards := r.answer("agent-a", "> you said\nyes", nil)
-	if cards != nil || text != SenderMark+"**agent-a**\n\n> you said\nyes" {
-		t.Fatalf("not plain: %q %v", text, cards)
+	c := answerCardOf(t, cards)
+	if v := fieldOf(t, c); v != "> you said\nyes" {
+		t.Fatalf("field %q", v)
+	}
+	if text != SenderMark+"**agent-a**\n\n" {
+		t.Fatalf("message %q", text)
 	}
 	if _, cards := r.answer("agent-a", "next", nil); cards != nil {
 		t.Fatal("the quoting answer did not use the card")

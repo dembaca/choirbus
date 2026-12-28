@@ -2,17 +2,18 @@ package mirror
 
 // An agent's answer to a person (#1786, RT-6.36 step 10): the first post of each
 // agent in a thread after a person's last post there names the person and quotes
-// that post's first line. A short answer goes into a violet card with the quote
-// above it, the post's message left empty (the sender line of the bridge bot and a
-// line on files not attached stay there); `fallback` carries it for a push
-// notification, which appends an attachment's fallback to the message
+// that post's first line. The answer, short or long, goes into a violet card: the
+// quote is the card's text, the whole answer its one field's value, the post's
+// message left empty (the sender line of the bridge bot and a line on files not
+// attached stay there); `fallback` carries its start for a push notification, which
+// appends an attachment's fallback to the message
 // (server/channels/app/notification_push.go:952 in v12.1.1). Mattermost folds an
 // attachment's text behind "Show more" past 200 px (webapp message_attachment.tsx:486
-// in v12.1.1, :449 in v10.5.0), which the bridge cannot measure: an answer longer
-// than maxCardAnswer characters or than maxCardLines lines, or with a block of its own
-// (a list, a table, code, a heading, a quote), goes into the message under a heading
-// and the quote instead, and one too long for a post with them stays a plain post.
-// A post Mattermost refuses in either form goes once more as a plain post.
+// in v12.1.1, :449 in v10.5.0), never its fields, which render Markdown in full
+// (lists, tables, code): the answer is in a field so it is never folded. A leading
+// bus word (`RESULT` · …) is left out of the card, not of the post on NATS. A card
+// that would hold more than MaxCard characters stays a plain post, and a post
+// Mattermost refuses as a card goes once more as a plain post.
 //
 // The person's post is what the bridge itself carried onto NATS
 // (`<bus>.hu.<home>.<anchor>`, RT-6.42 step 2: never a bot's), read by the home's
@@ -43,19 +44,34 @@ const (
 	// maxAnswerAgents bounds the agents per thread that used their card; past it
 	// the thread is dropped, and its next answers go plain.
 	maxAnswerAgents = 64
-	// The 200 px of an attachment's text are 10 lines of 20 px. In a narrow
-	// column (the thread's side panel, about 55 characters a line) a quote of
-	// maxQuote takes 2 lines and the quote's margin one, the empty line one, and
-	// an answer of maxCardAnswer at most 4 wrapped lines and 2 breaks: 9 in all.
-	maxQuote      = 100
-	maxCardAnswer = 200
-	maxCardLines  = 3
-	maxFallback   = 200
+	// The quote is the card's text, which Mattermost folds past 200 px (10 lines
+	// of 20 px): maxQuote characters take 2 lines in a narrow column (the thread's
+	// side panel, about 55 characters a line).
+	maxQuote    = 100
+	maxFallback = 200
 )
 
-// blockRE finds what makes an answer a block of its own: a list item, a heading or
-// a quote at a line's start, a table's pipe, a fence, an indented code line.
-var blockRE = regexp.MustCompile("(?m)^[ \t]*(?:[-*+][ \t]|[0-9]+[.)][ \t]|#|>)|\\||```|~~~|^(?: {4}|\t)")
+// busWords are the bus's convention words (a2a.WORDS in the MCP server,
+// docs/protocol.md), which a host writes as a post's first word.
+var busWords = map[string]bool{"TASK": true, "DELEGATE": true, "ACK": true, "PROGRESS": true,
+	"BLOCKED": true, "WAITING": true, "RESULT": true, "DONE": true, "NO": true, "CANCEL": true,
+	"HELLO": true, "IDLE": true, "BYE": true, "HANDOVER": true, "ASSIGNMENTS": true}
+
+// keptWords are bus words that say something to a person ("NO – not trusted",
+// "WAITING for approval"): the card keeps them.
+var keptWords = map[string]bool{"NO": true, "BLOCKED": true, "WAITING": true, "CANCEL": true}
+
+// wordMark is what parts a leading bus word from the rest: ` · ` or a colon, a dash
+// with a space before and after it (`TASK-12` is a name), or a line break.
+const wordMark = "[ \t]*[·:][ \t]*|[ \t]+[—–-][ \t]+|[ \t]*\n\\s*"
+
+// leadingWords are a text's first word after an optional 👑 (group 1) with what
+// parts it from the rest (group 3): the word (group 2) in backticks also before a
+// space, a bare one only before a mark, since a bare word may start a sentence.
+var leadingWords = []*regexp.Regexp{
+	regexp.MustCompile("^\\s*(👑)?\\s*`([A-Z]{2,11})`(" + wordMark + "|[ \t]+)"),
+	regexp.MustCompile("^\\s*(👑)?\\s*([A-Z]{2,11})(" + wordMark + ")"),
+}
 
 // linkRE is what may be a link in a quoted line: a URL with `://`, `mailto:` or
 // `tel:`, a `www.` name, a bare domain (labels of letters, digits, `_` or `-`, the
@@ -160,32 +176,29 @@ type answerUndo struct {
 	key   string
 }
 
-// answerForm makes an agent's post in a thread an answer: a short answer moves into
-// a card, a long one gets the heading; none for a post that answers nobody, nor
-// beside a card the post has already (a debug card).
+// answerForm makes an agent's post in a thread an answer: it moves into a card; none
+// for a post that answers nobody, nor beside a card the post has already (a debug
+// card), nor for a card too long.
 func (m *Mirror) answerForm(in answerIn) *answerUndo {
 	u := &answerUndo{in: in, plain: *in.text, key: m.Prefix + AnswerCardProp}
 	q := m.asked.open(in.sender, in.root)
 	if q == nil || !m.answers(q, in.msg, *in.cards) {
 		return u
 	}
-	u.on = true
-	if short(in.msg.Text) {
-		*in.cards = []any{cardOf(q, *in.text)}
-		in.props[u.key] = "1"
-		*in.text = ""
+	card, size := cardOf(q, *in.text)
+	if size > MaxCard {
 		return u
 	}
-	*in.text = headed(q, *in.text)
+	u.on = true
+	*in.cards = []any{card}
+	in.props[u.key] = "1"
+	*in.text = ""
 	return u
 }
 
-// answers says the post can answer the person of q in an answer form. One that
-// starts with a quote stays plain: Mattermost would join it to the person's quote.
+// answers says the post can answer the person of q in a card. One that starts with a
+// quote can: the person's quote is the card's text, the answer a field of its own.
 func (m *Mirror) answers(q *question, msg message.Msg, cards []any) bool {
-	if strings.HasPrefix(strings.TrimSpace(lineEnds.Replace(msg.Text)), ">") {
-		return false
-	}
 	return cards == nil && m.askKind(msg) == "" && !m.noAnswer(msg) && !toAgent(msg.Text, q.raw)
 }
 
@@ -215,15 +228,6 @@ func (u *answerUndo) undo() {
 	}
 }
 
-// short says an answer fits a card unfolded.
-func short(text string) bool {
-	text = strings.TrimSpace(lineEnds.Replace(text))
-	if utf8.RuneCountInString(text) > maxCardAnswer || strings.Count(text, "\n") >= maxCardLines {
-		return false
-	}
-	return !blockRE.MatchString(text)
-}
-
 // toAgent says a post starts with an @-mention of someone other than the person
 // who asked. The mirror cannot tell an agent's name from a person's cheaply, so any
 // other name counts as an agent's.
@@ -233,33 +237,77 @@ func toAgent(text, person string) bool {
 	return m != nil && !strings.EqualFold(strings.TrimRight(m[1], "."), person)
 }
 
-func cardOf(q *question, text string) map[string]any {
-	body := posted(unmark(text), "")
-	fallback := cutTo(DefuseMentions(strings.Join(strings.Fields(body), " ")), maxFallback)
-	return map[string]any{"color": answerColor, "title": "Answer to " + q.name,
-		"fallback": "Answer to " + q.raw + ": " + fallback, "text": quoted(q) + body}
+// cardOf is the answer card and the characters it holds: the quote as its text, the
+// answer without its leading bus word as its field's value.
+func cardOf(q *question, text string) (map[string]any, int) {
+	body := posted(unmark(withoutBusWord(text)), "")
+	fallback := "Answer to " + q.raw + ": " + cutTo(DefuseMentions(strings.Join(strings.Fields(body), " ")), maxFallback)
+	title, quote := "Answer to "+q.name, ""
+	if q.line != "" {
+		quote = "> " + q.line
+	}
+	size := 0
+	for _, s := range []string{title, fallback, quote, body} {
+		size += utf8.RuneCountInString(s)
+	}
+	return map[string]any{"color": answerColor, "title": title, "fallback": fallback, "text": quote,
+		"fields": []any{map[string]any{"title": "", "value": body, "short": false}}}, size
 }
 
-// headed is a long answer under its heading and quote, or as it is when the two
-// would make it too long for a post.
-func headed(q *question, text string) string {
-	out := "#### 💬 Answer to " + q.name + "\n" + quoted(q) + text
-	if utf8.RuneCountInString(DefuseMentions(out)) > MaxPost {
+// withoutBusWord is text without its leading bus word and what parts it from the
+// rest; a 👑 before it stays, and a block after a line break stays on a line of its own.
+func withoutBusWord(text string) string {
+	m := leadingWord(text)
+	if m == nil {
 		return text
 	}
-	return out
-}
-
-// quoted is the quote and the empty line that parts it from the answer.
-func quoted(q *question) string {
-	if q.line == "" {
-		return "\n"
+	rest := text[len(m[0]):]
+	if !dropped(m[2], rest) {
+		return text
 	}
-	return "> " + q.line + "\n\n"
+	switch {
+	case m[1] == "":
+		return rest
+	case strings.Contains(m[3], "\n"):
+		return "👑\n\n" + rest
+	}
+	return "👑 " + rest
 }
 
-// CardAnswer is the answer in a card's text: the text after the quote and its empty
-// line (the history read's message, internal/history).
+// leadingWord is the match of the first of leadingWords that fits text, or nil.
+func leadingWord(text string) []string {
+	for _, re := range leadingWords {
+		if m := re.FindStringSubmatch(text); m != nil {
+			return m
+		}
+	}
+	return nil
+}
+
+// dropped says the card leaves out word before rest: a bus word that says nothing
+// to a person, with something after it.
+func dropped(word, rest string) bool {
+	if strings.TrimSpace(rest) == "" {
+		return false
+	}
+	return busWords[word] && !keptWords[word]
+}
+
+// AnswerOf is the answer an answer card holds (the history read's message,
+// internal/history): its field's value, or for a card before 0.133.0 the text after
+// the quote (CardAnswer).
+func AnswerOf(card map[string]any) string {
+	if fields, _ := card["fields"].([]any); len(fields) > 0 {
+		f, _ := fields[0].(map[string]any)
+		value, _ := f["value"].(string)
+		return value
+	}
+	text, _ := card["text"].(string)
+	return CardAnswer(text)
+}
+
+// CardAnswer is the answer in the text of a card before 0.133.0, which held the
+// quote, an empty line and the answer: the text after the quote and its empty line.
 func CardAnswer(text string) string {
 	if !strings.HasPrefix(text, "> ") {
 		return strings.TrimPrefix(text, "\n")

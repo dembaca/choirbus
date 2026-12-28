@@ -1534,12 +1534,18 @@ func TestTheAnswerCardsAnswerIsTheMessage(t *testing.T) {
 	r := newRig(t)
 	r.h.PropsPrefix = "cb_"
 	ctx := context.Background()
-	card := map[string]any{"title": "Answer to alice", "text": "> the question\n\nall green"}
-	props := map[string]any{"cb_" + mirror.AnswerCardProp: "1", "attachments": []any{card}}
-	got := r.h.shape(ctx, r.mm.client(), mm.Post{ID: "p1", UserID: "u-bot", ChannelID: cid, Props: props}, false)
-	if got.Message != "all green" {
-		t.Fatalf("message %q", got.Message)
+	// a card from 0.133.0 on: the answer in its field; one before: in its text
+	card := map[string]any{"title": "Answer to alice", "text": "> the question",
+		"fields": []any{map[string]any{"title": "", "value": "- all\n- green", "short": false}}}
+	old := map[string]any{"title": "Answer to alice", "text": "> the question\n\nall green"}
+	for want, c := range map[string]map[string]any{"- all\n- green": card, "all green": old} {
+		props := map[string]any{"cb_" + mirror.AnswerCardProp: "1", "attachments": []any{c}}
+		got := r.h.shape(ctx, r.mm.client(), mm.Post{ID: "p1", UserID: "u-bot", ChannelID: cid, Props: props}, false)
+		if got.Message != want {
+			t.Fatalf("message %q, want %q", got.Message, want)
+		}
 	}
+	props := map[string]any{"cb_" + mirror.AnswerCardProp: "1", "attachments": []any{card}}
 	for name, p := range map[string]mm.Post{
 		"a person's": {ID: "p2", UserID: "u-alice", Message: "m", Props: props},
 		"unmarked":   {ID: "p3", UserID: "u-bot", Message: "m", Props: map[string]any{"attachments": []any{card}}},

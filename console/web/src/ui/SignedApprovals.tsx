@@ -8,7 +8,8 @@ import { LEVEL_NAMES } from "./approvalsState"
 import { TrustPanel } from "./Trust"
 import { NoteLine } from "./TrustParts"
 import type { Approvals } from "./useApprovals"
-import { FOREIGN_LABEL, ForeignDefault, GestureDialog } from "./ForeignRequests"
+import { FOREIGN_LABEL, ForeignDefault } from "./ForeignRequests"
+import { GestureDialog } from "./GestureDialog"
 import type { Foreign } from "./useForeign"
 import { earliestEnd } from "./foreignState"
 import type { SettingsSigning } from "./useSettingsSigning"
@@ -158,7 +159,7 @@ export function SignedApprovals({ a, f, s, all, api, me, cards, data, inRow = fa
       </div>
       {a.asking && <OffDialog onCancel={a.cancelOff} onConfirm={a.confirmOff} />}
       {s.asksOff && <OffDialog onCancel={s.cancel} onConfirm={s.confirmOff} />}
-      <GestureDialog f={f} s={s} data={data} />
+      <GestureDialog a={a} f={f} s={s} data={data} />
       {all && <SignAllDialog run={all.run} act={all.act} busy={all.busy} note={all.note} />}
     </section>
   )
