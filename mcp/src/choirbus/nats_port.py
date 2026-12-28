@@ -6469,10 +6469,18 @@ class NatsPort:
     def _pinned(att: Attestation | None) -> Attestation | None:
         """The attestation as a pinned host reads it (ADR-024 point 1, RT-6.52): the pins alone
         say who is trusted, so its `trusted` is the live pins, never the login service's list,
-        and nobody when the pin file cannot be read. An unpinned host: as attested."""
+        and nobody when the pin file cannot be read. Each pinned anchor has the name the attestation
+        gives for exactly that anchor, to show (the owner's before a trusted entry's), else the pin's
+        own (#1808). The owner first, where pinned: `ask_human` without `human` asks the first one. An
+        unpinned host: as attested."""
         if att is None or not (state := trust.load()).pinned:
             return att
-        return dataclasses.replace(att, trusted=tuple(sorted(state.trusted().items())))
+        names = dict(att.trusted)
+        if att.owner_name:
+            names[att.owner_anchor] = att.owner_name
+        return dataclasses.replace(att, trusted=tuple(
+            (anchor, names.get(anchor) or name)
+            for anchor, name in sorted(state.trusted().items(), key=lambda p: (p[0] != att.owner_anchor, p[0]))))
 
     def own_attestation(self) -> Attestation | None:
         """This session's own fresh attestation by the login service (RT-6.41), None without
@@ -6503,7 +6511,7 @@ class NatsPort:
     def _attested_humans(self) -> dict[str, str]:
         """Piece 4: this session's trusted humans, {id: name}, by the anchors of its own fresh
         attestation alone: first each Mattermost account the login service's record binds to
-        one of them (RT-6.42 step 3; a stale record too, as the bridge reads it), then each
+        one of them, in their order (RT-6.42 step 3; a stale record too, as the bridge reads it), then each
         anchor as a person over NATS (hu:<anchor>), under the name it was attested with. {}
         without a fresh attestation: nobody (fail closed). Nothing from the host's ids, no
         lookup with the bot token."""
@@ -6512,8 +6520,8 @@ class NatsPort:
         if att is None or bus is None:
             return {}
         names = dict(att.trusted)
-        out = {account: names[anchor] for account, anchor in sorted(bus.bound_accounts().items())
-               if anchor in names}
+        bound = sorted(bus.bound_accounts().items())
+        out = {account: name for person, name in names.items() for account, anchor in bound if anchor == person}
         for anchor, name in att.trusted:
             out.setdefault(person_id(anchor), name)
         return out
