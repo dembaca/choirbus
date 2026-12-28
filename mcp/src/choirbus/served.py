@@ -75,7 +75,11 @@ class Refused(ValueError):
     """A value, an address or an answer that is not taken: why (no value)."""
 
 
-class NoAnswer(Refused):
+class Unavailable(Refused):
+    """No settings, and waiting may help: nothing answered (NoAnswer) or the answer was a 5xx."""
+
+
+class NoAnswer(Unavailable):
     """Nothing answered at all: no connection, or a timeout before any response. Never a
     status, a refused answer or a TLS or certificate failure (RT-6.48 step 8)."""
 
@@ -242,7 +246,7 @@ def _get(url: str, timeout: float, transport: httpx.BaseTransport | None, proxy:
                                              "Accept-Encoding": "identity"}) as resp:
         heard.set()
         if resp.status_code != 200:
-            raise Refused(f"HTTP {resp.status_code}"
+            raise (Unavailable if resp.status_code >= 500 else Refused)(f"HTTP {resp.status_code}"
                           + (" (a redirect is never followed)" if resp.is_redirect else ""))
         if resp.headers.get("content-encoding", "identity").strip().lower() not in ("", "identity"):
             raise Refused("the answer is encoded (only identity is taken)")

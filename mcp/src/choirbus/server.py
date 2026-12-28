@@ -2041,8 +2041,8 @@ def _status_off_why() -> str:
     if STALE:
         return "stale"
     if gated := hostsettings.gate():
-        # a console or DNS that did not answer is no fingerprint problem (RT-6.48 step 10)
-        return "fingerprint" if "fingerprint" in gated.lower() and not hostsettings.silent() else "settings"
+        # settings not fetched are no fingerprint problem (RT-6.48 step 10)
+        return "fingerprint" if "fingerprint" in gated.lower() and not hostsettings.unfetched() else "settings"
     return "setup"
 
 

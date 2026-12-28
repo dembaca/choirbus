@@ -15,7 +15,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from choirbus import compose, config, dnsfp, entry, hookapi, hostsettings, keystore, login, release, served, server
+from choirbus import compose, config, dnsfp, entry, hookapi, hostsettings, keystore, login, release, served, server, startstage
 
 URL = "https://console.example.org"
 FETCHED = "https://console.example.org/settings/v1"
@@ -832,16 +832,6 @@ def test_rt_6_48_one_limit_covers_the_lookups_and_the_tries(store, monkeypatch):
     assert hostsettings.START_LIMIT < 30  # below the harness's wait for the handshake
 
 
-@pytest.mark.parametrize("transport", [silent(), answering(b"x", 503)], ids=["no-connection", "503"])
-def test_rt_6_48_an_unreachable_console_names_itself_and_no_setting(store, transport):
-    state = run({**given(), "CORRAL_SANDBOX": "1"}, store, transport)
-    said = [state.reason, hostsettings.how(), hostsettings.note(), hostsettings.info()["reason"]]
-    assert "the console at" in said[0] and all("/mcp" in text for text in said)
-    assert not any("CB_SETTINGS" in text or "fingerprint" in text for text in said)
-    assert server._off_how() == hostsettings.CONSOLE_STEP
-    assert server._status_off_why() == "settings"
-
-
 def test_rt_6_51_a_corral_host_with_a_dns_fingerprint_shows_no_fingerprint_problem(store):
     def record(name: str, timeout: float) -> list[bytes]:
         return [f"v=cb1 fp={FP}".encode()]
@@ -857,3 +847,85 @@ def test_rt_6_48_unanswered_dns_names_itself_and_no_setting(store):
     assert "the lookup of _choirbus.console.example.org failed" in said[0] and "DNS" in said[2]
     assert not any("CB_SETTINGS" in text for text in said) and all("/mcp" in text for text in said)
     assert server._status_off_why() == "settings"
+
+
+@pytest.mark.parametrize("source", ["hand", "dns"])
+def test_rt_6_48_a_cache_that_does_not_match_stays_a_fingerprint_mismatch(store, source):
+    assert run(given(), store, answering()).reason == ""
+    other = "1" * 64
+
+    def record(name: str, timeout: float) -> list[bytes]:
+        return [f"v=cb1 fp={other}".encode()]
+    env = given(other) if source == "hand" else {"CB_SETTINGS_URL": URL}
+    state = hostsettings.start(env, store=store, transport=silent(), resolve=record)
+    assert state.source == "cache" and not state.silent and "CB_NATS_URL" not in env
+    assert state.reason.startswith(f"the console at {FETCHED} did not answer (not read (ConnectError)), "
+                                   "so its cached settings were compared: ")
+    assert "do not match the fingerprint given in " in state.reason
+    assert state.reason.endswith(f"computed {FP}, given {other}. {hostsettings.WHERE}")
+    assert server._status_off_why() == "fingerprint" and hostsettings.how() == hostsettings.HOW
+    assert "did not answer" not in hostsettings.note()
+
+
+def test_rt_6_48_no_time_left_before_the_first_fetch_is_said(store, monkeypatch):
+    monkeypatch.setattr(hostsettings, "START_LIMIT", 0.05)
+    monkeypatch.setattr(keystore, "under_corral", lambda env: time.sleep(0.2) or False)  # a slow store
+    state = run(given(), store, never())
+    assert state.reason == (f"the start's 0.05 s were used up before the console at {FETCHED} was asked; "
+                            "your human can reconnect the choirbus server (in Claude Code, and pi, with /mcp) or start a new session")
+    assert hostsettings.how() == hostsettings.LATE_STEP and server._status_off_why() == "settings"
+
+
+# --- the text of each case (RT-6.48 steps 8 and 10) -----------------------------------
+
+AGAIN = "reconnect the choirbus server (in Claude Code, and pi, with /mcp) or start a new session"
+AT = f"the console at {FETCHED}"
+NO_CACHE = " and no cache holds its settings"
+
+
+def said_no_setting(state: hostsettings.State) -> None:
+    said = [state.reason, hostsettings.how(), hostsettings.note()]
+    assert [startstage.sanitise(text) for text in said] == [text[:startstage.MAX_TEXT] for text in said]  # nothing redacted
+    assert not any("CB_SETTINGS" in text for text in said)
+    assert server._status_off_why() == "settings"
+
+
+@pytest.mark.parametrize(("transport", "came"), [
+    (silent(), "not read (ConnectError)"), (answering(b"x", 503), "HTTP 503"),
+], ids=["no-answer", "5xx"])
+def test_rt_6_48_text_no_answer_or_5xx_is_reconnect_once_back(store, transport, came):
+    state = run(given(), store, transport)
+    assert state.reason == f"{AT} did not answer ({came}){NO_CACHE}; once it is back, your human can {AGAIN}"
+    assert hostsettings.how() == f"{AGAIN} once the console answers again" and state.silent == "console"
+    said_no_setting(state)
+
+
+def test_rt_6_48_a_5xx_is_not_asked_again(store):
+    transport, seen = counting(httpx.Response(503))
+    run(given(), store, transport)
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize(("transport", "head"), [
+    (answering(b"x", 404), f"{AT} gave no settings (HTTP 404)"),
+    (answering(b"x", 302), f"{AT} gave no settings (HTTP 302 (a redirect is never followed))"),
+    (counting(tls_failure(tls_without_reason()))[0], f"{AT} gave no settings (not read (ConnectError: TLS failed))"),
+    (counting(tls_failure(bad_certificate()))[0],
+     f"the certificate of {AT} could not be verified, someone may be in between (not read (ConnectError: "
+     "certificate verify failed: unable to get local issuer certificate))"),
+], ids=["4xx", "redirect", "tls", "certificate"])
+def test_rt_6_48_text_what_came_and_the_operator(store, transport, head):
+    state = run(given(), store, transport)
+    assert state.reason == f"{head}{NO_CACHE}; your human tells the console's operator"
+    assert not state.silent and hostsettings.how() == hostsettings.OPERATOR_STEP == server._off_how()
+    assert not any(word in text for word in ("wait", "once", "did not answer", "/mcp")
+                   for text in (state.reason, hostsettings.how(), hostsettings.note()))
+    said_no_setting(state)
+
+
+def test_rt_6_48_text_an_unusable_answer_goes_to_the_operator(store):
+    state = run(given(), store, answering(b"{}"))
+    assert state.reason.startswith("the console's answer is refused: ")
+    assert state.reason.endswith("; your human tells the console's operator")
+    assert hostsettings.how() == hostsettings.OPERATOR_STEP
+    said_no_setting(state)
