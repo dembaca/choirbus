@@ -554,19 +554,20 @@ sent and what the host shows is [arc42 §6.47 step 13](arc42/06-runtime-view.md#
 With plan B piece 10, on in every home from 0.118.0 (tool permission prompts by DM over the bridge,
 [arc42 §6.13 step 7](arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)),
 the session asks the bridge on `<req>.permission.<agent>` with the request scaffold's
-envelope (kind `permission`), in one of two payloads, strict JSON:
+envelope (kind `permission`), in one of three payloads, strict JSON:
 
 ```json
 {"op": "prompt", "channel": "home", "id": "abcde", "to": "dembaca", "name": "dembaca",
  "text": "🔒 **Permission for `Bash`?** · id `abcde` …"}
 {"op": "note", "channel": "home", "id": "abcde", "text": "✅ allowed by dembaca …", "close": true}
+{"op": "doubt", "channel": "home", "id": "abcde"}
 ```
 
 | Field | In | Meaning |
 |-------|----|---------|
-| `op` | both | `prompt`: DM the prompt; `note`: a line under it |
-| `channel` | both | The session's home, one the bridge serves with piece 10 on |
-| `id` | both | Claude Code's request id: five letters `a`-`z` without `l` |
+| `op` | all | `prompt`: DM the prompt; `note`: a line under it; `doubt`: the open prompt may already be answered at the terminal, a hint for the console that closes nothing (`op`, `channel` and `id` alone, only to a bridge whose signal names piece 14) |
+| `channel` | all | The session's home, one the bridge serves with piece 10 on |
+| `id` | all | Claude Code's request id: five letters `a`-`z` without `l` |
 | `to` | prompt | The responsible human's anchor; the bridge DMs the one account the login service's record binds to it |
 | `name` | prompt | The anchor's attested name; the record must name the account so |
 | `text` | both | At most 16 000 characters (a note 2 000); every mention is made plain |
@@ -575,7 +576,7 @@ envelope (kind `permission`), in one of two payloads, strict JSON:
 | `call`, `description` | prompt | With them, where the console may show the call: both texts whole, together at most 4096 bytes |
 | `outcome` | note | Since 0.132.0, to such a bridge: `allowed`, `denied`, `lapsed` or `terminal` with `close` true, `refused` with `close` false |
 
-The answers are `{"v": 1, "post": "<Mattermost post id>"}` and `{"v": 1, "posted": true}`. `"posted": false` answers a
+The answers are `{"v": 1, "post": "<Mattermost post id>"}`, `{"v": 1, "posted": true}` and, to a `doubt`, `{"v": 1}`. `"posted": false` answers a
 note that was taken without a line of its own now: the prompt's DM is still being sent and the line follows it, or the
 line on a refused signature stands there already.
 The bridge takes either only from an agent whose fresh attestation states `channel` as

@@ -107,7 +107,13 @@ func (h *Handler) textSubject(tok string, k key, part int) string {
 // hasTexts says whether a prompt gets text messages: a request with the new keys, relayed to the
 // agent's attested owner, with records on.
 func (h *Handler) hasTexts(p *prompt) bool {
-	return h.recordsOn() && p.offer != nil && !p.pending && p.anchor != "" && p.anchor == p.owner
+	return p.offer != nil && h.forOwner(p)
+}
+
+// forOwner says whether the console is told about a prompt: with records on, one that is out and went to
+// the agent's attested owner.
+func (h *Handler) forOwner(p *prompt) bool {
+	return h.recordsOn() && !p.pending && p.anchor != "" && p.anchor == p.owner
 }
 
 // closeTextsLocked keeps a closed prompt's messages to be overwritten; h.mu is held.
@@ -126,11 +132,15 @@ func (h *Handler) closeTextsLocked(k key, p *prompt, outcome string) {
 	h.closing[k] = &closing{owner: p.owner, outcome: outcome, parts: parts, at: h.now()}
 }
 
-// textsDueLocked is the closing messages, then the text messages that changed or are due again; h.mu is held.
+// textsDueLocked is the closing messages, then the text and doubt messages that changed or are due again;
+// h.mu is held.
 func (h *Handler) textsDueLocked(now time.Time) []recordOut {
 	list := h.closingsDueLocked(now)
 	for k, p := range h.open {
 		if o, ok := h.openTextsLocked(k, p, now); ok {
+			list = append(list, o)
+		}
+		if o, ok := h.openDoubtLocked(k, p, now); ok {
 			list = append(list, o)
 		}
 	}
