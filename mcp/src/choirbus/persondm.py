@@ -10,7 +10,8 @@ of the post says it too: a task at most, never an approval, whoever wrote it.
 The agent answers with `reply_in_thread` on that post: a request to the bridge on `<req>.persondm.<agent>`
 (`payload`), only while the bridge's signal names `PIECE`, never while that sender's direct message is held back
 (RT-6.63, `held`) and never later than `REPLY_SEC` after the person's last carried one. A request the bridge
-answers with `retry`, or not at all, goes again under the same request id (`RETRY_MORE`, `RETRY_SEC`). What this
+answers with `retry`, or not at all, goes again under the same request id (`Resends`: after `retry` with the
+growing pauses of `BUSY_PAUSES` for up to `BUSY_FOR_SEC`, else `RETRY_MORE` times `RETRY_SEC` apart). What this
 process carried is kept here in memory only (`Lane`): after a restart a post from before it takes no reply and
 cannot be read again, and the refusal says that the person can write again. The relay's line that no prompt is
 open goes into the DM the same way, once per person in `NO_PROMPT_SEC` (`Lane.tell`).
@@ -18,6 +19,7 @@ open goes into the DM the same way, once per person in `NO_PROMPT_SEC` (`Lane.te
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -37,12 +39,52 @@ CARRIED_MAX = 256  # the direct messages, and the people, this process remembers
 FILES_MAX = 1024
 NO_PROMPT_SEC = 600  # the relay's "no open permission prompt" line goes into a person's DM this often at most
 WHOLE_SENTENCE = "To tell the agent something, write it as a whole sentence."  # what that line adds (step 9)
-RETRY_MORE = 2  # so often the host sends a reply again, under the same request id, after the bridge's `retry`
-RETRY_SEC = 2.0  # or its silence, this far apart (RT-6.67 step 11): three sends of one id at most
+RETRY_MORE = 2  # so often the host sends a reply again, under the same request id, after the bridge's silence
+RETRY_SEC = 2.0  # (or a send that never got onto the connection), this far apart (RT-6.67 step 11): three sends
+# After the bridge's `retry` (busy, or not yet ready after its start, #1816) the pauses before each send again of
+# the same request id: 45 s in all, none ending later than BUSY_FOR_SEC after the first send, so one reply is
+# sent at most 7 times, well inside the bridge's 18 attempts a minute per agent and its 15 min memory of an id.
+BUSY_PAUSES = (2.0, 3.0, 5.0, 8.0, 12.0, 15.0)
+BUSY_FOR_SEC = 55.0
 
 MARK_NOTE = ("your read mark for direct messages is older than the bus's 14 days of history: a direct message "
              "sent to you before then while this session was off may be lost, and nothing says which (RT-6.67 "
              "step 13)")
+
+
+def _clock() -> float:
+    """The clock of `Resends` (the tests' seam)."""
+    return time.monotonic()
+
+
+async def _sleep(sec: float) -> None:
+    """The pause of `Resends.wait` (the tests' seam)."""
+    await asyncio.sleep(sec)
+
+
+class Resends:
+    """When one reply's request goes again under its request id (RT-6.67 step 11): after the bridge's `retry` the
+    next of BUSY_PAUSES while it ends within BUSY_FOR_SEC of the first send, after any other doubt RETRY_SEC while
+    at most RETRY_MORE + 1 sends were made; `once`: never."""
+
+    def __init__(self, once: bool = False) -> None:
+        self._once, self._began, self._sends, self._busy = once, _clock(), 0, 0
+
+    def pause(self, busy: bool) -> float | None:
+        """The pause before the next send after one that ended so (`busy`: the bridge's `retry`); None: no more."""
+        self._sends += 1
+        if self._once:
+            return None
+        if not busy:
+            return RETRY_SEC if self._sends <= RETRY_MORE else None
+        if self._busy >= len(BUSY_PAUSES):
+            return None
+        wait = BUSY_PAUSES[self._busy]
+        self._busy += 1
+        return wait if _clock() - self._began + wait <= BUSY_FOR_SEC else None
+
+    async def wait(self, sec: float) -> None:
+        await _sleep(sec)
 
 
 @dataclass(frozen=True)

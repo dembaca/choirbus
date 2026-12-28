@@ -861,9 +861,10 @@ def _person_dm_post(ev: natsbus.PersonEvent, post_id: str, user_id: str) -> Post
 
 
 _SURE, _DOUBT, _UNSENT = "sure", "doubt", "unsent"  # how one send of a `persondm` request ended
-_MAYBE_SENT = ("the bridge could not say that it posted the reply (Mattermost paused it or failed), also when "
-               "this host sent it again: it may have been sent; look before you send it again, and not before a "
-               "minute has passed")
+_MAYBE_SENT = ("the bridge could not say that it posted the reply (it was busy or starting, or Mattermost paused "
+               "it), also when this host sent it again for about a minute: it may have been sent, and you cannot "
+               "see the DM to check. Wait a few minutes, then send it once more with reply_in_thread, starting "
+               "with a line that it may repeat an answer the person already has")
 
 
 def _connected(bus: object) -> TypeGuard[natsbus.NatsBus]:
@@ -881,6 +882,11 @@ def _send_end(exc: Exception, written: bool) -> str:
     if isinstance(exc, bridge_requests.RequestError) and exc.refused:
         return _DOUBT if exc.code == "retry" else _SURE
     return _DOUBT if written else _UNSENT
+
+
+def _busy(exc: Exception) -> bool:
+    """The bridge's code `retry` (RT-6.67 step 11): it is up, but busy or not ready yet."""
+    return isinstance(exc, bridge_requests.RequestError) and exc.refused and exc.code == "retry"
 
 
 def _send_refused(exc: Exception) -> NoReturn:
@@ -7082,7 +7088,7 @@ class NatsPort:
                                   "into their DM (RT-6.67): nothing sent; write to them with ask_human")
         await self._dm_answerable(root_id, me)
         text = for_people(message)
-        result = await self._ask_person_dm(bus, persondm.payload(dm, text), persondm.RETRY_MORE)
+        result = await self._ask_person_dm(bus, persondm.payload(dm, text))
         raw: dict[str, Any] = {"id": persondm.sent_id(result), "channel_id": "", "root_id": root_id,
                                "user_id": me, "create_at": now, "message": text, "props": {}}
         return Post(id=raw["id"], channel_id="", root_id=root_id, user_id=me, create_at=now, message=text,
@@ -7118,7 +7124,7 @@ class NatsPort:
                 raise NatsPortRefusal("that person's direct message is not let through to this agent (RT-6.63)")
             if not self._dms.tell(anchor, self._history_now_ms()):  # claimed last: only a line that goes out
                 raise NatsPortRefusal("that person got this line within the last ten minutes")
-            await self._ask_person_dm(bus, persondm.payload(dm, for_people(text)), 0)
+            await self._ask_person_dm(bus, persondm.payload(dm, for_people(text)), once=True)
         except Exception as exc:  # noqa: BLE001 — a notice: whatever keeps it from the DM ends here
             log.info("nats: no line into a person's DM that no permission prompt is open: %s",
                      exc if isinstance(exc, NatsPortRefusal) else type(exc).__name__)
@@ -7162,19 +7168,20 @@ class NatsPort:
                                   "have been asked; nothing sent")
         return bus
 
-    async def _ask_person_dm(self, bus: BusLike, payload: Mapping[str, str], more: int) -> Any:
+    async def _ask_person_dm(self, bus: BusLike, payload: Mapping[str, str], once: bool = False) -> Any:
         """The `persondm` request and the bridge's answer (RT-6.67 step 11). After the bridge's code `retry`
-        (Mattermost paused it, no slot, an error there, or the same request is still being posted) and after an
-        answer that did not come, the post may be in the DM or on its way: a new request could post it twice,
-        so this host sends the same request again, with the same request id, up to `more` times,
-        persondm.RETRY_SEC apart; the bridge answers a repeated id with the first result. Once one send ended
+        (not ready after its start, Mattermost paused it, no slot, an error there, or the same request is still
+        being posted) and after an answer that did not come, the post may be in the DM or on its way: a new
+        request could post it twice, so this host sends the same request again, with the same request id, as
+        persondm.Resends says (after `retry` with growing pauses for about a minute, #1816; `once`: never);
+        the bridge answers a repeated id with the first result. Once one send ended
         so, the caller's error is a NatsPortDoubt, which never says that nothing was sent, whatever a later
         send ends in. A doubt begins only with a send that was written to the connection (`written`): sends
         that never got there end in a refusal. A first send the bridge refuses with another code, a body over
         the bus's bound and a publish the NATS server refuses mean nothing was sent and are not repeated
         (`_send_refused`)."""
-        rid, doubt = bridge_requests.new_id(), False
-        for left in range(more, -1, -1):
+        rid, doubt, resends = bridge_requests.new_id(), False, persondm.Resends(once)
+        while True:
             out: list[bool] = []
             try:
                 return await bridge_requests.request(bus, persondm.KIND, payload,  # type: ignore[arg-type]
@@ -7184,11 +7191,12 @@ class NatsPort:
                 doubt = doubt or end == _DOUBT
                 if end == _SURE and not doubt:
                     _send_refused(exc)
-                if end == _SURE or not left:
+                pause = None if end == _SURE else resends.pause(_busy(exc))
+                if pause is None:
                     _sends_ended(exc, end, doubt)
-                log.info("nats: a post into a person's DM is sent again under its request id: %s", end)
-                await asyncio.sleep(persondm.RETRY_SEC)
-        raise NatsPortError("no request for a reply to a person's direct message was made")  # `more` below 0
+                log.info("nats: a post into a person's DM is sent again under its request id in %.0f s: %s",
+                         pause, end)
+                await resends.wait(pause)
 
     async def _on_relay_dm(self, ev: natsbus.RelayEvent) -> None:
         """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):

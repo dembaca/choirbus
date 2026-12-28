@@ -139,6 +139,7 @@ def dm(start: Callable[[], Process], monkeypatch: pytest.MonkeyPatch) -> Callabl
         return answer
     monkeypatch.setattr(requests, "request", request)
     monkeypatch.setattr(persondm, "RETRY_SEC", 0)  # the pause before a repeat
+    monkeypatch.setattr(persondm, "BUSY_PAUSES", (0.0,) * len(persondm.BUSY_PAUSES))  # and those after `retry`
 
     def begin() -> Dm:
         p = start()
@@ -760,18 +761,74 @@ async def test_after_a_retry_or_no_answer_the_same_request_goes_again_and_posts_
     _one_id(p, 2)
 
 
-async def test_three_retries_end_in_an_error_that_does_not_say_nothing_was_sent(dm: Callable[[], Dm]) -> None:
-    """At most three sends of one id; then the agent learns that the reply may have been sent: a NatsPortError,
-    never a refusal (a refusal says that nothing was sent)."""
+async def test_retry_throughout_ends_in_an_error_that_says_what_the_agent_can_do(dm: Callable[[], Dm]) -> None:
+    """RT-6.67 step 11 (#1816): after `retry` one id goes once per pause of BUSY_PAUSES, 7 sends; then the agent
+    learns that the reply may have been sent, that it cannot look, and what it can do: a NatsPortError, never a
+    refusal (a refusal says that nothing was sent)."""
     p = dm()
     post = await _heard(p)
     p.answer = RETRY
-    assert persondm.RETRY_MORE == 2
-    with pytest.raises(nats_port.NatsPortError, match="may have been sent.*look before.*minute") as err:
+    with pytest.raises(nats_port.NatsPortError, match="may have been sent, and you cannot see the DM.*"
+                       "send it once more with reply_in_thread.*may repeat") as err:
         await p.port.post("on it", root_id=post)
     assert not isinstance(err.value, nats_port.NatsPortRefusal) and "nothing sent" not in str(err.value)
+    assert "look before" not in str(err.value)  # it cannot look: get_thread shows no reply in a person's DM
     assert "details hidden" not in server._cause_text(err.value)  # it reaches the agent as written
-    _one_id(p, 3)
+    _one_id(p, 1 + len(persondm.BUSY_PAUSES))
+
+
+class _Clock:
+    """The time `persondm.Resends` reads and its pauses move on (RT-6.67 step 11): no real wait."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.now, self.slept = 1000.0, []
+
+        async def sleep(sec: float) -> None:
+            self.slept.append(sec)
+            self.now += sec
+        monkeypatch.setattr(persondm, "_clock", lambda: self.now)
+        monkeypatch.setattr(persondm, "_sleep", sleep)
+        monkeypatch.setattr(persondm, "BUSY_PAUSES", (2.0, 3.0, 5.0, 8.0, 12.0, 15.0))
+
+
+async def test_a_bridge_that_answers_retry_for_20_s_gets_the_reply_once(
+        dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.67 step 11 (#1816): a bridge that just started answers `retry` until it has read what judges a reply.
+    The host goes on with the same id and growing pauses (sends at 0, 2, 5, 10 and 18 s refused), and the send
+    at 30 s gets the one post: no further request."""
+    p = dm()
+    post = await _heard(p)
+    clock = _Clock(monkeypatch)
+    start = clock.now
+    real = requests.request
+
+    async def bridge(*a: Any, **kw: Any) -> Any:
+        p.answer = RETRY if clock.now - start < 20 else {"v": 1, "post": SENT}
+        return await real(*a, **kw)
+    monkeypatch.setattr(requests, "request", bridge)
+    sent = await p.port.post("on it", root_id=post)
+    assert (sent.id, sent.root_id) == (SENT, post)
+    assert clock.slept == [2.0, 3.0, 5.0, 8.0, 12.0]
+    _one_id(p, 6)
+
+
+async def test_no_send_after_retry_begins_past_the_minute(
+        dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.67 step 11: the pauses end within BUSY_FOR_SEC of the first send, also when each `retry` comes late
+    (the bridge's 4 s per request): the agent's tool call stays below a minute."""
+    p = dm()
+    post = await _heard(p)
+    clock = _Clock(monkeypatch)
+    real = requests.request
+
+    async def slow(*a: Any, **kw: Any) -> Any:
+        clock.now += 4.0
+        return await real(*a, **kw)
+    monkeypatch.setattr(requests, "request", slow)
+    p.answer = RETRY
+    with pytest.raises(nats_port.NatsPortDoubt, match="it may have been sent"):
+        await p.port.post("on it", root_id=post)
+    assert clock.slept == [2.0, 3.0, 5.0, 8.0, 12.0] and len(p.sent) == 6  # 15 s more would end at 74 s
 
 
 async def test_three_times_no_answer_ends_in_the_error_that_it_may_be_in_the_dm(dm: Callable[[], Dm]) -> None:
@@ -812,7 +869,7 @@ async def test_once_a_send_ended_in_doubt_no_later_end_says_nothing_sent(
     p = dm()
     post = await _heard(p)
     p.answers, p.answer = [first], later
-    with pytest.raises(nats_port.NatsPortDoubt, match="it may have been sent; look before you send it again") as err:
+    with pytest.raises(nats_port.NatsPortDoubt, match="it may have been sent, and you cannot see the DM") as err:
         await p.port.post("on it", root_id=post)
     assert "nothing sent" not in str(err.value) and not isinstance(err.value, nats_port.NatsPortRefusal)
     assert err.value.maybe_sent is True and len(p.sent) == 2 and len(set(p.ids)) == 1
@@ -881,33 +938,43 @@ async def test_a_publish_that_fails_as_a_plain_bus_error_is_unsent_or_a_doubt_by
     assert len(sends) == 3 and len(set(sends)) == 1  # the same request id each time
 
 
-@pytest.mark.parametrize("ends, pauses", [([RETRY], 1), ([RETRY, SILENCE, RETRY], 2), ([], 0)])
+@pytest.mark.parametrize("ends, pauses", [
+    ([RETRY], [2.0]),
+    ([SILENCE], [0.0123]),
+    ([RETRY, SILENCE, RETRY], [2.0, 0.0123, 3.0]),
+    ([SILENCE, SILENCE, SILENCE], [0.0123, 0.0123]),
+    ([], []),
+], ids=["retry", "no answer", "mixed", "three times no answer", "answered"])
 async def test_the_host_waits_before_each_repeat(
-        dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch, ends: list[Exception], pauses: int) -> None:
-    """`persondm.RETRY_SEC` (2 s) lies between two sends of one request, and none before the first."""
-    import asyncio
+        dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch, ends: list[Exception], pauses: list[float]) -> None:
+    """RT-6.67 step 11: after `retry` the next of BUSY_PAUSES, after no answer RETRY_SEC, three sends at most
+    unless the bridge says `retry`; none before the first."""
     assert persondm.RETRY_SEC == 0  # the fixture's; the module's own is 2 s
     p = dm()
     post = await _heard(p)
+    clock = _Clock(monkeypatch)
     monkeypatch.setattr(persondm, "RETRY_SEC", 0.0123)
-    slept: list[float] = []
-    real = asyncio.sleep
-
-    async def sleep(sec: float, *a: Any) -> Any:
-        slept.append(sec)
-        return await real(0, *a)
-    monkeypatch.setattr(asyncio, "sleep", sleep)
     p.answers = list(ends)
-    if len(ends) == 3:
+    if ends[-3:] == [SILENCE] * 3:
         with pytest.raises(nats_port.NatsPortDoubt):
             await p.port.post("on it", root_id=post)
     else:
         await p.port.post("on it", root_id=post)
-    assert slept.count(0.0123) == pauses
+    assert clock.slept == pauses
 
 
-def test_the_pause_between_two_sends_is_two_seconds() -> None:
-    assert (persondm.RETRY_SEC, persondm.RETRY_MORE) == (2.0, 2)  # the module's own: no fixture here
+def test_the_pauses_between_two_sends() -> None:
+    """The module's own (no fixture here): 2 s after no answer, three sends; 45 s of pauses after `retry`."""
+    assert (persondm.RETRY_SEC, persondm.RETRY_MORE) == (2.0, 2)
+    assert sum(persondm.BUSY_PAUSES) == 45.0 and list(persondm.BUSY_PAUSES) == sorted(persondm.BUSY_PAUSES)
+    assert persondm.BUSY_FOR_SEC < 60  # one tool call stays below Mistral Vibe's 60 s for a program
+    assert 1 + len(persondm.BUSY_PAUSES) <= 18 // 2  # two replies at once stay inside the bridge's attempts
+
+
+def test_a_line_of_the_relay_is_never_sent_again() -> None:
+    """RT-6.67 step 9: tell_in_dm's one try (`once`), whatever the send ended in."""
+    r = persondm.Resends(once=True)
+    assert r.pause(True) is None and r.pause(False) is None
 
 
 async def test_two_replies_have_two_request_ids(dm: Callable[[], Dm]) -> None:
@@ -1381,13 +1448,14 @@ async def test_a_not_woken_that_may_have_been_sent_keeps_its_claim(dm: Callable[
     await p.up()
     p.answer = end
     await p.hears(5, anchor=CAROL)
-    await _judged(p, events=1, not_woken=3)
-    assert _not_woken(p) == [CAROL] * 3  # one request, sent three times
+    sends = 1 + (len(persondm.BUSY_PAUSES) if end is RETRY else persondm.RETRY_MORE)  # RT-6.67 step 11
+    await _judged(p, events=1, not_woken=sends)
+    assert _not_woken(p) == [CAROL] * sends  # one request, sent again under its id
     assert gate.dm_claim(f"hu:{CAROL}") in gate._read(p.inbox._bot_user_id)["REPLIED"]
     p.answer = {"v": 1, "post": SENT}
     await p.hears(6, anchor=CAROL)
-    await _judged(p, events=2, not_woken=3)
-    assert _not_woken(p) == [CAROL] * 3
+    await _judged(p, events=2, not_woken=sends)
+    assert _not_woken(p) == [CAROL] * sends  # no second line that day
 
 
 def test_the_gates_claim_with_a_time_comes_again_after_it(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
