@@ -107,13 +107,17 @@ class Gate:
             await self.inbox._gate(event, channel_type)
         elif event.held_back:
             self.inbox.handled(event.post)  # held: it wakes nobody and holds no mark
-            self._pin(event)  # RT-6.65: a person's durable position waits for its ask's answer
+            self._pin(event, entry=True)  # RT-6.65: a person's durable position waits for its ask's answer
         return True
 
-    def _pin(self, event: Any) -> None:
-        """RT-6.65: a person's post held here keeps the durable people position before it until `let_go`."""
+    def _pin(self, event: Any, *, entry: bool = False) -> None:
+        """RT-6.65: a person's post held here keeps the durable people position before it until `let_go`. A post that was
+        missing keeps its range (RT-6.35 step 3a) only without an `entry`, which brings it back itself."""
         mark = getattr(event, "mark", None)
-        if mark is not None:
+        if mark is not None and entry and mark.by_entry:
+            event.mark = None
+            mark.settle()
+        elif mark is not None:
             mark.held = True
             self._pins[event.post.id] = mark
 

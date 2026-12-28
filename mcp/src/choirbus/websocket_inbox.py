@@ -18,7 +18,7 @@ from types import MappingProxyType
 from typing import Any
 
 from . import (a2a, asklapse, askroute, asks, backlog, comeback, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost, persondm,
-               receipt, remind, stats, takenback, unread, watermark, refusals)
+               latepost, receipt, remind, stats, takenback, unread, watermark, refusals)
 from .buserror import BusRuntimeError
 from .channel import broadcast, names_others
 from .compose import BusClient
@@ -661,7 +661,7 @@ class WebSocketInbox:
         # handed over, or a kill before anything follows loses it (#238).
         seeded: set[str] = set()
         for e in list(self._waiting()):
-            if e.gated or e.edited or e.kind == "reaction" or not e.post.channel_id:
+            if e.gated or e.edited or e.kind == "reaction" or not e.post.channel_id or latepost.under_mark(e):
                 continue
             lane = _lane(e.post)
             if (lane in seeded or not lane.endswith(watermark.NATS_LANE)
@@ -1446,7 +1446,7 @@ class WebSocketInbox:
         best = (post.create_at, post.id)
         for e in self._waiting():
             other = e.post
-            if _lane(other) != lane or e.gated or e.kind == "reaction":
+            if _lane(other) != lane or e.gated or e.kind == "reaction" or latepost.under_mark(e):
                 continue
             if other.create_at < best[0]:
                 best = (other.create_at, other.id)
@@ -1467,7 +1467,7 @@ class WebSocketInbox:
         mark: int | None = None
         for e in self._waiting():
             post = e.post
-            if _lane(post) != key or e.gated or e.kind == "reaction":
+            if _lane(post) != key or e.gated or e.kind == "reaction" or latepost.under_mark(e):
                 continue
             if e.edited:
                 if post.id in behind:
@@ -1530,22 +1530,38 @@ class WebSocketInbox:
 
     def _returns_to(self, lane: str, created: int) -> None:
         """The newest NATS post an earlier process handed over is remembered as one of this process is
-        (`_handled`): the mark returns to it once an older post, created at `created`, that a replay still
-        brought (RT-6.63 step 7) is handed over."""
+        (`handled`): the mark returns to it once an older post, created at `created`, that the foreign gate
+        releases (RT-6.63 step 7) is handed over."""
         if lane in self._behind or not lane.endswith(watermark.NATS_LANE):
             return
         mark = watermark.read(self._bot_user_id).get(lane)
         if mark is not None and mark.at > created:
             self._behind[lane] = {mark.post_id: mark.at}
 
+    async def _stands_for(self, event: ClassifiedEvent) -> bool:
+        """The bridge's copy of a post that was missing (`NatsPort.late_copy`) stands for it: the range ends once the
+        agent has the copy, and the post itself is dropped as seen where it still comes. False: it came before."""
+        late = getattr(self.client, "late_copy", None) if event.mark is None and event.kind != "reaction" else None
+        if late is None or (mark := await late(event.post)) is None:
+            return True
+        if (original := f"n1:{mark.ch}:{mark.seq}") in self._seen_ids:
+            self.handled(event.post)
+            return False
+        self._seen_ids.add(original)
+        event.mark, event.replayed = mark, True
+        return True
+
     async def _put(self, event: ClassifiedEvent) -> None:
         """Queue an event. A post queued behind the read watermark (it was on
         its way while the bot posted there) holds the mark back: it counts as
         pending until it is handed over (RT-6.2). An edit (RT-6.12 step 3)
         holds nothing: its post is behind the mark, and pulling the mark back
-        would count again what was handed over after it."""
+        would count again what was handed over after it. Nor does a post that was missing
+        (latepost.under_mark): its range on disk brings it again."""
         post = event.post
-        if not event.gated and not event.edited and event.kind != "reaction" and post.channel_id:
+        if not await self._stands_for(event):
+            return
+        if not latepost.under_mark(event) and not event.gated and not event.edited and event.kind != "reaction" and post.channel_id:
             lane = _lane(post)
             try:
                 if lane.endswith(watermark.NATS_LANE) and lane not in watermark.read(
@@ -1765,7 +1781,8 @@ class WebSocketInbox:
             backlog.handed(event.mark)  # RT-6.65: a post the gate still holds stays pinned
             if event.kind != "reaction" and event.kind not in OWN_EVENTS:
                 comeback.told(self.client, event.post)  # RT-6.65 step 8: named in the port's marks file
-                self.handled(event.post)
+                if not latepost.under_mark(event):
+                    self.handled(event.post)
 
 
 def _later(a: asks.Word | None, b: asks.Word | None) -> asks.Word | None:

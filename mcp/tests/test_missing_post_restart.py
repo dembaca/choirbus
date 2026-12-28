@@ -182,11 +182,20 @@ async def test_a_missing_post_and_what_follows_it(home: Home, misses: int) -> No
     assert (seq in was["memory"]) is not missing and was["logins"] == 3
     assert bool(was["notes"]) is missing and any("MISSING" in m for m in was["since"])
     await one("quit")
+    if missing:  # a process that has it back and ends before anyone asks for a post
+        early = await home.session()
+        await early("start")
+        end = time.monotonic() + 20
+        while seq not in (await early("state"))["memory"]:
+            assert time.monotonic() < end, "the post did not come again"
+            await asyncio.sleep(0.05)
+        await early.end("killed")
     two = await home.session()
     await two("start")
     now = await two("state")
     assert now["notes"] == was["notes"] and any("MISSING" in m for m in now["since"]) is missing
     await home.says("LATER-3 news")
     again = _of((await two("poll", sec=15, text="LATER-3"))["events"], *words)
-    assert sorted(again) == sorted([("LATER-3", "post"), *([("MISSING", "copy")] if missing and ("MISSING", "copy") not in found else [])])
+    # once in all, itself or its copy, whichever comes first
+    assert sorted(w for w, _ in again) == ["LATER-3", *(["MISSING"] if missing and "MISSING" not in dict(found) else [])]
     await two("quit")
