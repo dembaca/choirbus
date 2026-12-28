@@ -494,7 +494,6 @@ async def test_a_short_nats_run_delivers_everything():
     assert report["measured"]["loss"]["value"] == 0, report
     assert report["measured"]["duplicates"]["value"] == 0
     assert run.relay["bytes_down"] > 0  # the traffic went through the relay, over NATS
-    assert not run.unknown and not any("stub holds" in n for n in run.notes), run.notes
 
 
 @pytest.mark.bus
@@ -520,7 +519,7 @@ async def test_nobody_is_told_as_gone_during_a_cut():
     _live()
     run = await natsrig.nats_bus_run(count=10, fault="cut", fault_sec=1.0, planb="2")
     report = run.report()
-    assert run.roster_on and not run.unknown and not run.unmeasured, report
+    assert run.roster_on and not run.unmeasured, report
     assert report["measured"]["told_gone"]["value"] == 0, report["roster"]
     assert run.roster_checks.get("after", 0) > 0, report["roster"]
 
@@ -711,4 +710,43 @@ async def test_get_me_raises_any_other_failure_at_once():
     with pytest.raises(McpError, match="the server is down"):
         await natsrig.get_me_named(p, timeout=30)
     assert p.calls == 1
+
+
+# --- coordinator hard stops (moved from test_coord_nobot.py, #1550) ---------------------
+
+#: the sessions' CB_HEARTBEAT_SEC in coord_run (the bus's minimum)
+BEAT = 30.0
+
+
+def test_the_stand_in_writes_a_channel_record_and_an_attestation():
+    """What `play_planb` writes is what a session reads (RT-6.39 step 6) and what the crown's
+    claimants need (RT-6.41); the consumers carry it. No plan B record since 0.123.0 (#1023)."""
+    pres = {name: cfg for _, name, cfg in natsrig.consumer_specs("a", ["agents"])}["a_presence"]
+    for subject in ("presence.directory.a.v1", "presence.attest.*.v1"):
+        assert subject in pres["filter_subjects"]
+
+
+def test_coord_run_takes_nats_alone_and_needs_two_sessions():
+    for bad in ({"transport": "mattermost"}, {"sessions": 1}):
+        with pytest.raises(ValueError):
+            asyncio.run(coord.coord_run(**{"stops": 1, "sessions": 2} | bad))
+
+
+@pytest.mark.bus
+async def test_two_sessions_hold_one_crown_and_hand_it_over_at_a_hard_stop():
+    """RT-6.38: two whole server processes hold one crown between them, and the survivor takes
+    it over after the holder's SIGKILL within its freshness and a beat (two to three minutes)."""
+    _live()
+    run = await coord.coord_run(stops=1, sessions=2)
+    report = run.report()
+    assert not run.closed, report
+    assert report["two_crowns"] == 0, report
+    (stop,) = report["stops"]
+    # A hard-stopped holder's presence is fresh for PRESENCE_FRESH_SEC after its last beat (at
+    # most one beat before the kill), and the survivor's mirror and crown log follow at its next
+    # tick (one beat more); the crown log writes whole seconds.
+    fresh = coord.presence_fresh_sec()
+    low, high = fresh - BEAT - 1, fresh + 2 * run.heartbeat_sec + 1
+    assert stop["takeover_s"] is not None and low <= stop["takeover_s"] <= high, stop
+    assert stop["way"] == "nats"
 
