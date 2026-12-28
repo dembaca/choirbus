@@ -4,7 +4,7 @@ import { marksIn, WRITTEN, WRITTEN_RAW, written } from "./Drawn"
 import { Fold } from "./Fold"
 import { closesFence, fenceOf } from "./markdown"
 import { shellTokens } from "./shell"
-import { cutter, lineStarts, words } from "./wrap"
+import { boxLines, cutter, words } from "./wrap"
 
 /* The decision's wording an approval counts for (RT-6.43 step 6, ADR-015): plain text,
  * never Markdown. Only its look knows one thing, a fenced block (#1691): its body
@@ -63,13 +63,8 @@ function code(body: string, language: string | null, boxed = false, style = WRIT
     ? <Fragment key={i}>{written(piece, style)}</Fragment>
     : <span key={i} className={`asks__t-${t.kind}`}>{written(piece, style)}</span>)
   if (!boxed) return gapped(body, part)
-  const starts = lineStarts(body)
-  const marked = starts.size > 1
-  // a run of blank lines that is named takes its own room: no line starts before it or within it
-  for (const gap of gaps(body).filter((g) => g.lines)) {
-    for (let at = gap.start; at < gap.end; at++) starts.delete(at)
-  }
-  return gapped(body, (from, to) => words(body, from, to, { starts, marked }, part))
+  const lines = boxLines(body, gaps(body))
+  return gapped(body, (from, to) => words(body, from, to, lines, part))
 }
 
 /** A plain stretch before a box without the blank lines at its end, which stay in the text at no size: the box

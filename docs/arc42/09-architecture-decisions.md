@@ -2148,7 +2148,8 @@ agent.
   the margin (CSS only, no part of the text or of a copy), so a line without one always continues the line above,
   also where the text's own leading spaces look like the indent. The characters are the call's, unchanged
   (`console/web/src/ui/wrap.tsx`).
-- A code block of an ask's context or recommendation is drawn like the decision's box.
+- A code block of an ask's context or recommendation is drawn like the decision's box, and wraps by the same rule
+  (#1815).
 
 **Answering an ask from the console** (#285, the owner's go of 2026-11-29 on the design, ask n1:ai-agent-bus-dev:2341,
 built 0.111.0; [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 14). Way A's write:
