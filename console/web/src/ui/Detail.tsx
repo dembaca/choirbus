@@ -48,6 +48,11 @@ function Threads({ api, card, ask, itsAsks, onFail }: {
   )
 }
 
+/** The agent's asks nobody answered: the threads of an expired one stay too, until its agent ends it. */
+function unansweredOf(card: AgentCard | null, asks: Ask[]): Ask[] {
+  return card ? asks.filter((a) => a.by === card.name && a.end !== "answered") : []
+}
+
 /** An agent's detail, the content of the drawer from the right (#283; ADR-015
  * points 3 and 6): the full card, the task rows it holds, the session's age,
  * the time since its last post, its HELLO thread and the threads of its
@@ -73,8 +78,7 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, on
   // #199: the agent's name; its id on the bus in the title and the facts
   const named = card ? agentName(card) : ask ? askerName(ask, []) : null
   const title = named?.text ?? ""
-  // the threads of an expired ask stay too, until its agent ends it
-  const itsAsks = card ? asks.filter((a) => a.by === card.name && a.end !== "answered") : []
+  const itsAsks = unansweredOf(card, asks)
   // its other open asks, beside the one opened; tinted when one is yours
   const others = itsAsks.filter((a) => isOpen(a) && a.id !== ask?.id)
   const othersForYou = others.some((a) => a.forMe === true)
