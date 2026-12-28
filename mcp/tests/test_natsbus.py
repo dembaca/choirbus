@@ -3530,21 +3530,24 @@ async def test_a_claim_past_a_week_rotates_the_same_on_a_host_in_view_and_one_th
     """RT-6.38 step 1: one rotation a week, by one rule on both paths: a claim whose place is more
     than RENEW_SINCE_MAX_SEC older than its renewal renews as a plain claim, whether the host has
     the claim in view or reads only the renewal (the reviewer's day-8 case: both name one holder)."""
-    day8 = T0 + 7 * 86400 + 3600
-    orders = []
-    for in_view in (True, False):
-        bus, _ = _unit_bus()
-        for who, seq in (("agent-a", 1), ("agent-b", 3)):
-            await _presence(bus, who, seq, day8)
-            await _crown_msg(bus, "member", who, seq + 1, day8, encode_claim())
-        await _crown_msg(bus, "crown", "agent-b", 20, day8 - 50_000, encode_claim())  # claimed on day 6
-        if in_view:
-            await _crown_msg(bus, "crown", "agent-a", 21, T0, encode_claim())  # day 0, the holder's claim
-            for day in range(1, 8):  # renewed every 23 h, so still in view (#1687)
-                await _crown_msg(bus, "crown", "agent-a", 21 + day, T0 + day * 82_800, encode_claim(since=T0))
-        await _crown_msg(bus, "crown", "agent-a", 30, day8, encode_claim(since=T0))
-        orders.append(bus.candidates("home"))
+    orders = [await _day8_order(in_view) for in_view in (True, False)]
     assert orders[0] == orders[1] == ["agent-b", "agent-a"]
+
+
+async def _day8_order(in_view: bool) -> list[str]:
+    """The claim order on day 8 of a host that has the holder's week of claims in view, or not."""
+    day8 = T0 + 7 * 86400 + 3600
+    bus, _ = _unit_bus()
+    for who, seq in (("agent-a", 1), ("agent-b", 3)):
+        await _presence(bus, who, seq, day8)
+        await _crown_msg(bus, "member", who, seq + 1, day8, encode_claim())
+    await _crown_msg(bus, "crown", "agent-b", 20, day8 - 50_000, encode_claim())  # claimed on day 6
+    if in_view:
+        await _crown_msg(bus, "crown", "agent-a", 21, T0, encode_claim())  # day 0, the holder's claim
+        for day in range(1, 8):  # renewed every 23 h, so still in view (#1687)
+            await _crown_msg(bus, "crown", "agent-a", 21 + day, T0 + day * 82_800, encode_claim(since=T0))
+    await _crown_msg(bus, "crown", "agent-a", 30, day8, encode_claim(since=T0))
+    return bus.candidates("home")
 
 
 async def test_a_handed_to_agent_that_renews_keeps_its_place_in_front() -> None:
