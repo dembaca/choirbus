@@ -1,0 +1,20 @@
+{
+  "about": "RT-6.36 step 10: the bus's convention words (a2a.WORDS in the MCP server, docs/protocol.md), which a host writes as a post's first word. The bridge leaves a leading one out of an answer card (mirror.busWords, internal/mirror/answercard_test.go); mcp/tests/test_bus_words_vector.py holds a2a.WORDS to this list, so both sides stay the same.",
+  "words": [
+    "TASK",
+    "DELEGATE",
+    "ACK",
+    "PROGRESS",
+    "BLOCKED",
+    "WAITING",
+    "RESULT",
+    "DONE",
+    "NO",
+    "CANCEL",
+    "HELLO",
+    "IDLE",
+    "BYE",
+    "HANDOVER",
+    "ASSIGNMENTS"
+  ]
+}
