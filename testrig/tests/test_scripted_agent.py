@@ -714,19 +714,31 @@ def _check_queued_8c(events: list[Arrival], hints: list[Arrival], ask: int, atte
     and it counts; the ask record and the ask's card name the no. One message names every check that
     does not hold."""
     no = _one(events, f"the person's no ({QUEUED_8C})", _ask_answer(ask, "-1"))
+    why = _when_the_no_came(no, hints, attested) + _what_names_the_no(entry, card)
+    if len(events) != 1:
+        why.append(f"more arrived: {[x.item for x in events if x is not no]}")
+    assert not why, f"{QUEUED_8C}: " + "; ".join(why)
+
+
+def _when_the_no_came(no: Arrival, hints: list[Arrival], attested: float) -> list[str]:
+    """Why the no does not count, came before the new attestation, or had no hint before it that it waits."""
     why = [f"the no does not count: {', '.join(w)}"] if (w := _not_counted(no, "no")) else []
     if no.at < attested:
         why.append(f"the no came {attested - no.at:.1f} s before the new attestation")
     if not [x for x in hints if x.item.get("kind") == "hint" and x.at < no.at and "waits" in str(x.item.get("text"))]:
         why.append("no result before the no said in a hint that it waits")
+    return why
+
+
+def _what_names_the_no(entry: dict[str, Any], card: dict[str, Any]) -> list[str]:
+    """Why the ask record's entry or the ask's card does not name the no as the answer."""
+    why: list[str] = []
     if not (entry.get("answered") is True and entry.get("chosen") == GO_HOLD[1]):
         why.append(f"the ask record's answer is not the no: answered={entry.get('answered')!r}, "
                    f"chosen={entry.get('chosen')!r}")
     if not (card.get("answer") == "no" and card.get("chosen") == GO_HOLD[1]):
         why.append(f"the ask's card does not answer no: {card}")
-    if len(events) != 1:
-        why.append(f"more arrived: {[x.item for x in events if x is not no]}")
-    assert not why, f"{QUEUED_8C}: " + "; ".join(why)
+    return why
 
 
 # --- lab Test 17: a DM to another person's agent -------------------------------------------
