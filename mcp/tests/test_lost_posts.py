@@ -37,7 +37,7 @@ from choirbus.natsbus import HU_SINCE, NatsBus, NatsSettings, PersonEvent
 
 from test_nats_port import ME  # noqa: E402 — after choirbus, as test_console_answer imports it
 
-PAUSE_SEC = 1.0  # the stand-in's pause: the login service's is 10 s (consumers.DefaultPauseAfterLoss)
+PAUSE_SEC = 1.0  # the stand-in's pause: the login service's is 10 s, the people's and the DMs' 15 s (consumers.pauseOf)
 
 
 @dataclass(frozen=True)

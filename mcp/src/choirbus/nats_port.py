@@ -128,7 +128,7 @@ import logging
 import re
 import secrets
 import time
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from datetime import datetime, timezone
@@ -503,6 +503,11 @@ class BusLike(Protocol):
     def attestation_covering(self, agent: str, at: float) -> Attestation | None: ...
     def attestation_known(self, agent: str) -> bool: ...
     backlog: backlog.Backlog | None  # RT-6.65
+    @property
+    def people_overdue(self) -> bool: ...  # RT-6.42 step 9a
+    async def people_known(self) -> bool: ...
+    def people_wait(self, bounded: bool) -> bool: ...
+    def people_queued(self, channel: str, items: list[Any]) -> None: ...
     def attestation_outlived(self, agent: str) -> bool: ...
     def records_on(self) -> bool: ...
 
@@ -1096,6 +1101,14 @@ def _repeats(last: tuple[str, str, bool], answer: str, via: str, signed: bool) -
     return same and (last[2] or not signed)
 
 
+def _ends_answer(i: backlog.Item, known: bool, counted: bool) -> bool:
+    """RT-6.42 step 9a: whether what waits, unjudged, ends the answer its ask has. A withdrawal does of who gave one that
+    `counted`; a no, another choice or a reply (it may say either) also of somebody trusted before (`known`)."""
+    if i.kind == backlog.UNREACTION:
+        return i.answer and counted
+    return (known or counted) and (i.kind == backlog.POST or (i.answer and asks.answer_of(i.emoji) != "yes"))
+
+
 class NatsPort:
     """The chat port of a session with a home over NATS (module docstring). No member is
     handed on to a Mattermost adapter: none stands behind it (ADR-032)."""
@@ -1462,6 +1475,7 @@ class NatsPort:
                 bus.backlog = _backlog_of(key, self._backlog_prior, getattr(bus, "channels", None),
                                           self._heard)  # RT-6.65: the people's backlog of its open asks
                 bus.on_people_off = self._on_people_off  # RT-6.65 step 8: judged before any is handed on
+                bus.on_people_overdue = self._on_people_overdue  # RT-6.42 step 9a
                 self._back_reads, self._back_floor = None, None  # a new start: its own thread reads
                 self._earlier(key)  # before this process posts or reads anything: what an earlier one left
                 bus.on_person_gap = self._person_gap
@@ -4105,6 +4119,7 @@ class NatsPort:
                 if is_person(r.user_id) and r.create_at >= since and self._replay_new(rkey):
                     found.append((r.create_at, 1, rkey, r))
         found.sort(key=lambda f: (f[0], f[1]))
+        await bus.people_known()  # RT-6.42 step 9a, over a reconnect too
         told = 0
         taken: tuple[str, ...] | None = None
         try:
@@ -4472,6 +4487,41 @@ class NatsPort:
             rule = backlog.QUESTION if asks.kinds(me).get(ask) == "question" else backlog.APPROVAL
         return backlog.Heard(asks.heard_answer(me, ask, person_id(i.anchor)), rule)
 
+    # RT-6.42 step 9a: the server ends the answer that open ask has, and tells the agent
+    on_lapse: Callable[[str], None] | None = None
+
+    def _on_people_overdue(self, ch: str, items: list[backlog.Item]) -> None:
+        """RT-6.42 step 9a: what people sent waits for the own attestation past its bound. A no, another choice, a reply
+        or a withdrawal among it ends the answer its open ask has, where it is of somebody this session trusted by its
+        last attestation (on a host with pinned keys: its owner), or whose own answer counted. It approves nothing."""
+        bus, answered = self._live(), {a.mm for a in self._asks() if a.answered}
+        if bus is None or not answered or self.on_lapse is None:
+            return
+        known: set[str] = set()
+        for last in bus.attestations_of(bus.name)[:1]:
+            known = {last.owner_anchor} if trust.load().pinned else {last.owner_anchor, *dict(last.trusted)}
+        counted = asks.last_words(identity.key_now(self), asks.COUNTED)
+        for i in items:
+            ask = post_id(ch, i.target)
+            if ask in answered and _ends_answer(i, i.anchor in known, (ask, person_id(i.anchor)) in counted):
+                self.on_lapse(ask)
+
+    def people_wait(self, user_id: str, dm: bool) -> bool:
+        """RT-6.42 step 9a: whether what this person sent stays in the inbox, since it cannot be judged now."""
+        bus = self._live()
+        return bus is not None and is_person(user_id) and bus.people_wait(dm)
+
+    def people_queued(self, events: Iterable[Any]) -> None:
+        """The inbox's events that stay there: past the bound a later word among them ends an earlier answer."""
+        bus, waits = self._live(), defaultdict[str, list[backlog.Item]](list)
+        for e in events:
+            raw, (ch, target) = e.raw or {}, parse_post_id(e.post.root_id) or ("", 0)
+            kind = backlog.POST if e.kind != "reaction" else backlog.UNREACTION if raw.get("withdrawn") else backlog.REACTION
+            waits[ch].append(backlog.Item(0, e.post.user_id[len(PERSON):], kind, target, str(raw.get("emoji") or "")))
+        for ch, items in waits.items():
+            if bus is not None and ch:
+                bus.people_queued(ch, items)
+
     async def _on_people_off(self, events: list[natsbus.PersonEvent]) -> None:
         """The bus's posts from while no process ran, all of a channel's verdict before any is handed on
         (`NatsBus._backlog_off`): judged together, the threads of the newest replies read first, and kept for
@@ -4800,6 +4850,23 @@ class NatsPort:
             log.info("nats: the open asks were not read (%s)", type(exc).__name__)
             return None
 
+    def refuser(self, user_id: str, raw: Mapping[str, Any]) -> str:
+        """RT-6.42 step 9b: the owner's name where the reaction `raw` can only refuse and the owner's keys are not read:
+        a plain no (RT-6.52: it needs no signature) or an answer taken back, of the owner the session's own fresh
+        attestation names. It counts then; "" for anything else, which is judged by the keys."""
+        bus, ask = self._live(), str(raw.get("ask") or "")
+        att = bus.attestation_of(bus.name) if bus is not None else None
+        if att is None or user_id != person_id(att.owner_anchor) or not trust.load().unread:
+            return ""
+        posted = asks.answers_of(identity.key_now(self), ask)
+        plain = asks.answer_of(str(raw.get("emoji") or "")) == "no" and (not posted or asks.go_no_go_of(posted))
+        return (att.owner_name or att.owner_anchor) if raw.get("withdrawn") or plain else ""
+
+    def _unread_why(self, ev: natsbus.AnswerEvent, why: str, emoji: str) -> str:
+        """RT-6.42 step 9b: `why` the proof of an answer does not hold; a plain no needs none while the keys are not read."""
+        no = self.refuser(person_id(ev.anchor), {"ask": post_id(ev.where, ev.answer.ask), "emoji": emoji})
+        return "" if no else why
+
     async def _on_console_answer(self, ev: natsbus.AnswerEvent) -> None:
         """A person's answer from the operator console (RT-6.11 step 8): the reaction a chat
         answer would be, never more (_console_answer). Anything else is dropped, logged with the
@@ -4848,6 +4915,7 @@ class NatsPort:
         bound = approvals.Binding(self.own_name(), ask.mm, ev.anchor, ev.stream_seq, int(ev.time * 1000))
         why, nonce = (await asyncio.to_thread(self._verify_proof, ask, got, ev.anchor, full, bound)
                       if got.proof else ("", None))
+        why = why and self._unread_why(ev, why, emoji)
         if why == RAN_OUT:
             return self._tell_ran_out(ev, ask, emoji, cid)
         if why:
@@ -6390,6 +6458,11 @@ class NatsPort:
         host its trusted list is the pins' (`_pinned`)."""
         bus = self._live()
         return self._pinned(bus.attestation_of(bus.name) if bus is not None and bus.name else None)
+
+    def people_overdue(self) -> bool:
+        """What people send waits for the own attestation, past its bound (bus_info, RT-6.42 step 9a)."""
+        bus = self._live()
+        return bus is not None and bus.people_overdue
 
     def _own_attestation(self) -> Attestation | None:
         """This session's own fresh attestation (RT-6.41), None without one; with piece 4 on,

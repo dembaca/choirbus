@@ -54,6 +54,18 @@ def reopened(uid: str, ask: str, stands: asks.Word | None = None) -> None:
         asks._write(uid, open_, seen, whom, done if stands else done - {ask}, chosen={ask: chosen})
 
 
+def lapse(uid: str, ask: str) -> bool:
+    """RT-6.42 step 9a: whether the answer an open ask has lapses, since a later one there waits unjudged: the ask waits
+    again, whoever's answers had counted. A no stands: it approves nothing."""
+    words = asks.last_words(uid, asks.COUNTED)
+    said = {w.answer for (pid, _), w in words.items() if pid == ask}
+    if not asks.is_open(uid, ask) or ask not in asks._read_answered(uid) or said == {"no"}:
+        return False
+    _write(uid, ask, {who: w for who, w in words.items() if who[0] != ask})
+    reopened(uid, ask)
+    return True
+
+
 def picked(posted: list[str], answer: str) -> str:
     """Which of the ask's `posted` answers a word says (RT-6.11): `choice n` the n-th, yes the go and no the other of
     exactly two; "" for none."""

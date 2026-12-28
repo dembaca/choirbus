@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 from test_console_answer import SEQ, World
-from test_natsbus import FakeLogin, _unit_bus
+from test_natsbus import FakeLogin, _unit_bus, attested
 
 from choirbus import backlog, foreignarrival, foreignentry, natsbus
 from choirbus.backlog import POST, REACTION, Backlog, Item
@@ -42,7 +42,7 @@ def _wired(monkeypatch: pytest.MonkeyPatch, path: Path, open_asks: dict[str, lis
            ask: bool = True) -> tuple[World, NatsBus, Backlog]:
     """A process: the port and its inbox (`World`), its bus and its backlog, wired as nats_port does."""
     w = World(monkeypatch, ask=ask)
-    bus, _ = _unit_bus()
+    bus = attested(_unit_bus()[0])
     b = Backlog(path, open_asks or {})
     bus.backlog = w.fake.backlog = b
     bus._on_person = w.port._on_person
@@ -186,7 +186,7 @@ async def test_a_death_between_hand_over_and_file_hands_on_twice_but_approves_on
         await w.inbox.close()
     w2, bus2, b2 = _wired(monkeypatch, path, {"home": [SEQ]}, ask=False)
     assert b2.fresh and b2.starts() == {"home": 59}
-    bus2.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    attested(bus2)
     bus2._presence_read = True
     b2.cuts_id = "a" * 32
     b2.cut = (b2.cuts_id, frozenset())
@@ -438,7 +438,7 @@ async def test_a_signed_go_and_then_a_thumb_hand_on_the_signed_go(tmp_path: Path
     bus._on_person = lambda e: people.append(e.stream_seq)
     bus.backlog = b = Backlog(path, {"home": [ASKED]})
     assert b.starts() == {"home": 49}
-    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    attested(bus)
     bus._presence_read = True
     b.cuts_id = "a" * 32
     b.cut = (b.cuts_id, frozenset())
@@ -489,7 +489,7 @@ async def test_what_the_previous_process_did_does_not_come_at_a_reconnect(monkey
     path.write_text(json.dumps({"seq": {"home": 59}, "at": time.time(), "clean": False, "today": {"home": 60},
                                 "done": {"home": [61]}, "stamp": {"home": (NS + 61 * 10**9) / 1e9 + 1}}))
     w, bus, b = _wired(monkeypatch, path, ask=False)
-    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    attested(bus)
     bus._presence_read = True
     b.cuts_id = "a" * 32
     b.cut = (b.cuts_id, frozenset())
@@ -553,7 +553,7 @@ async def test_a_signed_go_waiting_comes_back_when_its_thumb_was_handed_over(tmp
     bus.on_answer = answers.append
     bus._on_person = lambda e: people.append(e.stream_seq)
     bus.backlog = b = _crashed(tmp_path / "m.json", [61])
-    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    attested(bus)
     bus._presence_read = True
     b.cuts_id = "a" * 32
     b.cut = (b.cuts_id, frozenset())
@@ -591,7 +591,7 @@ async def test_a_thumb_waiting_in_the_queue_and_taken_back_does_not_come_after_t
         await w.inbox.close()
     path.write_text(json.dumps(json.loads(path.read_text()) | {"seq": {"home": 59}, "done": {"home": [61]}}))
     w2, bus2, b2 = _wired(monkeypatch, path, {"home": [SEQ]}, ask=False)
-    bus2.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    attested(bus2)
     bus2._presence_read = True
     b2.cuts_id = "a" * 32
     b2.cut = (b2.cuts_id, frozenset())
@@ -643,7 +643,7 @@ async def test_a_cancelled_hand_over_loses_nothing_and_hands_nothing_twice(tmp_p
     got: list[tuple[str, int, str]] = []
     bus._on_person = lambda e: got.append((e.where, e.stream_seq, e.off))
     bus.backlog = b = Backlog(path, {})
-    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    attested(bus)
     bus._presence_read = True
     b.cuts_id = "a" * 32
     b.cut = (b.cuts_id, frozenset())
@@ -691,7 +691,7 @@ async def test_a_held_delivery_hands_nothing_on_in_the_subscriptions_callback(tm
     got: list[tuple[int, str]] = []
     bus._on_person = lambda e: got.append((e.stream_seq, e.off))
     bus.backlog = b = Backlog(path, {})
-    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    attested(bus)
     bus._presence_read = True
     hold = asyncio.Event()
 
@@ -723,7 +723,7 @@ async def test_a_tick_that_fails_ends_no_hand_over_and_is_logged_once(tmp_path: 
     got: list[tuple[int, str]] = []
     bus._on_person = lambda e: got.append((e.stream_seq, e.off))
     bus.backlog = b = Backlog(path, {})
-    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    attested(bus)
     bus._presence_read = True
     tick, fails = bus._backlog_tick, [0]
 

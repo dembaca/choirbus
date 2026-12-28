@@ -29,7 +29,8 @@ type lossKey struct{}
 
 // AfterLoss returns ctx for ReconcileGoals: when lost (the hello's `lost`, the host's previous
 // connection in its process was lost, not renewed), every consumer the reconcile makes is
-// created paused until now + Config.PauseAfterLoss. When not lost, ctx itself: a scheduled
+// created paused until now + Config.PauseAfterLoss, the people's and the direct messages' half as
+// long again (pauseOf). When not lost, ctx itself: a scheduled
 // renewal, the first login of a process and an older host's login make no consumer paused.
 func AfterLoss(ctx context.Context, lost bool) context.Context {
 	if !lost {
@@ -73,7 +74,22 @@ type pausedConfig struct {
 	PauseUntil *time.Time `json:"pause_until,omitempty"`
 }
 
-// add creates w's consumer cfg: paused until now + PauseAfterLoss when ctx is a login after a
+// pauseOf is how long w's consumer waits when it is made paused (add). A session's own attestation
+// has a lead over the people's posts, since it says whom the session trusts: the consumers that bring
+// a person's words (a channel's people, the direct messages) wait half as long again as the presence
+// consumer, whose replay ends with it, and as the key lists'. The lead is that half less the time
+// this login takes to make the consumers (ReconcileGoals ends with the presence one), which the
+// callout's timeout bounds (callout.MaxRequestTimeout, 1.8 s): at least 3.2 s of the 5 s. It is a lead,
+// no guarantee: no host may rely on it. The clocks do not change it, both pauses end by the same two.
+// A channel's agents are not among them: a session's own post waits 10 s for its copy on that consumer.
+func (m *Manager) pauseOf(w spec) time.Duration {
+	if w.hu || w.dm {
+		return m.cfg.PauseAfterLoss * 3 / 2
+	}
+	return m.cfg.PauseAfterLoss
+}
+
+// add creates w's consumer cfg: paused until now + pauseOf(w) when ctx is a login after a
 // lost connection (AfterLoss), else as it is. The presence consumer too (#1401): made anew after a
 // loss (startsOver), its replay of every presence subject, the crown claims and memberships
 // included, would else go to the dead socket alone, as the posts did (#1363). While it is paused
@@ -88,7 +104,7 @@ func (m *Manager) add(ctx context.Context, w spec, cfg *nats.ConsumerConfig) err
 		_, err := m.js.AddConsumer(stream, cfg, nats.Context(ctx))
 		return err
 	}
-	until := m.cfg.Now().Add(m.cfg.PauseAfterLoss).UTC()
+	until := m.cfg.Now().Add(m.pauseOf(w)).UTC()
 	req := struct {
 		Stream string       `json:"stream_name"`
 		Config pausedConfig `json:"config"`

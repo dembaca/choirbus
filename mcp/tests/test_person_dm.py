@@ -20,7 +20,7 @@ import pytest
 import test_foreign_unattested as unattested
 from fakes import WORK
 from test_foreign_unattested import BOB, LIFE, ME, Process, _set, _settled, _there
-from test_natsbus import FakeLogin, FakeMsg, _reply, until
+from test_natsbus import FakeLogin, FakeMsg, _reply, attested, until
 
 from choirbus import (askroute, comeback, foreignentry, foreigngate, foreignhold, gate, lease, mandate, nats_port, natsbus, natsfiles,
                       permission, persondm, promptrelay, requests, server, waiver, watermark)
@@ -557,6 +557,7 @@ async def test_the_next_processs_bus_drops_what_the_mark_has_passed(dm: Callable
     await p.end()
     since = nats_port._since_from_read_mark(p.me, {"home"})
     bus = natsbus.NatsBus(unattested._settings(), FakeLogin(), ME, lambda _e: None, since=since)
+    attested(bus)
     got: list[PersonEvent] = []
     bus.on_person_dm = got.append
     for seq in (5, 6):
@@ -689,6 +690,7 @@ async def test_later_than_24_h_after_the_persons_last_dm_the_reply_is_refused(
     with pytest.raises(nats_port.NatsPortRefusal, match="24 h.*nothing sent.*ask_human"):
         await server.reply_as_bot(None, post, "done")
     assert p.sent == []
+    attested(p.bus, (now + persondm.REPLY_SEC * 1000) / 1000)  # that day's own attestation (RT-6.42 step 9a)
     await p.hears(6, at=(now + persondm.REPLY_SEC * 1000) / 1000)
     await p.signal((now + persondm.REPLY_SEC * 1000) / 1000, PIECES)  # the bridge's word of that day
     assert (await server.reply_as_bot(None, post, "done")).get("posted") is not False and len(p.sent) == 1

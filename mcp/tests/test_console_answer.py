@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 from fakes import WORK, FakeBus, FakeRegistrar
 from test_nats_port import ME, FakeNats, _settings
-from test_natsbus import Rig, _api, _consumer_specs, _unit_bus, until
+from test_natsbus import Rig, _api, _consumer_specs, _unit_bus, attested, until
 from test_people_over_nats import all_on
 from record_rig import _record
 
@@ -266,6 +266,7 @@ async def test_the_answer_comes_on_the_people_consumer_with_the_author_from_the_
     got: list[AnswerEvent] = []
     people: list[PersonEvent] = []
     bus, _ = _unit_bus()
+    attested(bus)
     bus.on_answer = got.append
     bus._on_person = people.append
     n = bus.name
@@ -423,6 +424,7 @@ async def test_the_author_is_the_subjects_anchor_whatever_the_body_named(monkeyp
     w = World(monkeypatch)
     w.fake.approvers.add("mallory")
     bus, _ = _unit_bus()
+    attested(bus)
     bus.on_answer = w.port._on_console_answer
     try:
         await w.inbox.ensure_connected()

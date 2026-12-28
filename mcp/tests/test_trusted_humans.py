@@ -25,6 +25,11 @@ def clean_env(monkeypatch):
 async def test_flag_marks_only_trusted_authors_and_names_them(monkeypatch):
     """RT-6.8 step 3: the flag is set by author id, not by what a post says."""
     class _Inbox:
+        people_wait = False
+
+        def unjudged(self, event):
+            return False
+
         async def ack(self, events):
             pass
 
