@@ -149,17 +149,24 @@ def _busy(row: Any) -> bool:
     return row.status == "working" or bool(getattr(row, "background", ""))
 
 
-def _reachable(roster: Sequence[Any]) -> set[str]:
-    """Who is on the roster (tasks.reachable, #651)."""
-    return tasks.reachable(roster)
+def _name(row: Any) -> str:
+    """An agent's one name in the check: its NATS name, which its posts carry; the roster may show it by its
+    bridge bot's. A row without one goes by its username."""
+    return str(row.user_id or row.username)
 
 
-def _waits(row: Mapping[str, Any], thread: Sequence[Post], names: Mapping[str, str], me: str) -> bool:
+def _agents(roster: Sequence[Any]) -> dict[str, str]:
+    """Who is on the roster (tasks.reachable, #651): each name it has an agent by, lower case as
+    tasks.mentions reads them, and the agent's one name (_name)."""
+    return {n.lower(): _name(r) for r in roster for n in (r.username, r.user_id) if n}
+
+
+def _waits(row: Mapping[str, Any], thread: Sequence[Post], who: Callable[[Post], str], me: str) -> bool:
     """Whether the task waits on purpose (RT-6.19 step 2): its assignee's last status word is WAITING, or,
     where the turn is not the assignee's (blocked, review, nobody assigned), the last one since by the
     task's author or the crown holder `me` is: the coordinator itself waits, say for CI before a merge."""
     agent = row.get("agent")
-    said = [(names.get(p.user_id, ""), p.kind) for p in sorted(thread, key=_at) if a2a.status(p.kind)]
+    said = [(who(p), p.kind) for p in sorted(thread, key=_at) if a2a.status(p.kind)]
     last = max((n for n, (author, _) in enumerate(said) if agent and author == agent), default=-1)
     if last >= 0 and said[last][1] == "WAITING":
         return True
@@ -170,13 +177,13 @@ def _waits(row: Mapping[str, Any], thread: Sequence[Post], names: Mapping[str, s
 
 
 def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
-          rows: Sequence[Mapping[str, Any]], reachable: set[str], now_ms: int,
+          rows: Sequence[Mapping[str, Any]], agents: Mapping[str, str], now_ms: int,
           trusted: Collection[str] = (), me: str = "",
           foreign: Collection[str] = (), unapproved: Collection[tuple[str, ...]] = (),
           over_nats: bool = False, held: Mapping[str, bool] = tasks.NO_HELD) -> list[dict[str, Any]]:
     """The open items, longest quiet first: {what, id, title, next, last, at}; `held`: tasks.open_asks.
     An ask still within its 24 h by `me` (the crown holder) or by an agent in
-    `reachable` is marked reminded: that agent's server reminds the human
+    `agents` (_agents) is marked reminded: that agent's server reminds the human
     (remind.py), so it is listed but wakes nobody (RT-6.19 step 2). So is a
     task whose assignee has such an ask open: it waits on that human."""
     live = [p for p in posts if not p.type and not p.delete_at]
@@ -185,18 +192,19 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
         by_thread.setdefault(p.thread, []).append(p)
 
     def who(p: Post) -> str:
-        return names.get(p.user_id, "")
+        name = names.get(p.user_id, "")
+        return agents.get(name.lower(), name)
 
     out: list[dict[str, Any]] = []
     on_human: dict[str, dict[str, Any]] = {}  # agent → its reminded ask
     by_id = {p.id: p for p in live}
-    for a in tasks.actionable(tasks.open_asks(live, names, trusted, foreign, unapproved, held), by_id, reachable,
+    for a in tasks.actionable(tasks.open_asks(live, names, trusted, foreign, unapproved, held), by_id, agents,
                               me, now_ms, over_nats):
         post = by_id.get(a["ask"])
         asked = _at(post) if post else 0
         at, last = _last(by_thread.get((post.root_id if post else "") or a["ask"], []), names)
         by = a.get("by", "")
-        reminded = bool(by) and (by == me or by in reachable)
+        reminded = bool(by) and (by == me or by in agents)
         if asked and now_ms - asked >= asks.APPROVAL_SEC * 1000:
             what, nxt = "ask expired", f"{by or '–'}: resolve it, open a new ask"
         elif a.get("question"):
@@ -221,7 +229,7 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
             continue
         thread = by_thread.get(r["task"], [])
         agent = r.get("agent")
-        if _waits(r, thread, names, me):
+        if _waits(r, thread, who, me):
             continue
         nxt = {"open": agent or "nobody: assign it", "active": agent,
                "blocked": r.get("by"), "review": r.get("by")}[status] or "–"
@@ -244,8 +252,8 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
                 or (cls[pid] in gate.AGENTS and p.intent == a2a.FYI)):
             continue
         thread = by_thread.get(p.root_id or pid, [])
-        for agent in dict.fromkeys(tasks.mentions(p.message)):
-            if agent == who(p) or agent not in reachable:
+        for agent in dict.fromkeys(agents.get(name, "") for name in tasks.mentions(p.message)):
+            if agent in ("", who(p)):
                 continue
             if any(who(q) == agent and _at(q) > _at(p) for q in thread):
                 continue
@@ -410,7 +418,7 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     # RT-6.19 step 2 (0.71.33): a human's answer on an ask is activity like
     # their post: the task it shielded gets CB_STALL_SEC before it is due.
     quiet = max(quiet, answered_since(posts, names, trusted, now_ms, unapproved))
-    if any(_busy(r) and r.username != names.get(uid) for r in roster):
+    if any(_busy(r) and _name(r) not in (uid, names.get(uid)) for r in roster):
         quiet = now_ms
     untrusted: set[str] = set()
     gated = await gate.active(client)  # in doubt on (ADR-016), not "trusted resolved"
@@ -422,7 +430,7 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
                        bots=await lease.bot_agents(client, posts))
     # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001).
     foreign = await owners.foreign(client, tasks.ask_closers(posts)) if gated else {}
-    found = items(posts, names, classes, rows, _reachable(roster), now_ms, trusted,
+    found = items(posts, names, classes, rows, _agents(roster), now_ms, trusted,
                   me=names.get(uid, ""), foreign=set(foreign), unapproved=unapproved,
                   over_nats=await lease.channel_over_nats(client, chan),
                   held={**await client.held_by_askers(posts), **asks.held_asks(uid)})

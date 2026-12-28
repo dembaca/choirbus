@@ -1304,8 +1304,8 @@ def test_the_stall_check_keeps_a_held_ask_open():
     ask = post(1, BOB, "\U0001F64B @dembaca — **Merge?**", 30, kind=a2a.ASK,
                metadata={"reactions": [{"user_id": HUMAN, "emoji_name": "+1"}]})
     now = int(time.time() * 1000)
-    assert stall.items([ask], names, ["agent"], [], set(), now, {HUMAN}) == []
-    assert [i["id"] for i in stall.items([ask], names, ["agent"], [], set(), now, {HUMAN},
+    assert stall.items([ask], names, ["agent"], [], {}, now, {HUMAN}) == []
+    assert [i["id"] for i in stall.items([ask], names, ["agent"], [], {}, now, {HUMAN},
                                          held={pid(1): True})] == [pid(1)]
 
 
