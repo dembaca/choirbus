@@ -516,6 +516,7 @@ def test_the_compose_helper_finds_the_port(world: World) -> None:
 
 REPLY_YES = PersonMessage("post", ANSWER, "dembaca", text="yes abcde", mm_root=PROMPT)
 REPLY_NO = PersonMessage("post", ANSWER, "dembaca", text="no abcde", mm_root=PROMPT)
+ASK_MM = 1_700_000_000_000  # the prompt post's Mattermost time (Cb-Prompt-Written), ms
 EVERY_FORM = [(YES, "allow"), (NO, "deny"), (REPLY_YES, "allow"), (REPLY_NO, "deny"), (UP, "allow"), (DOWN, "deny")]
 FORMS = ["yes", "no", "yes in the thread", "no in the thread", "thumbs up", "thumbs down"]
 
@@ -581,6 +582,31 @@ async def test_without_a_server_time_for_the_prompt_a_yes_does_not_count_and_a_n
     (note,) = world.ops("note")
     assert note["close"] is False and note["text"] == permission.untimed_yes("abcde")
     await _hears(world, NO)
+    assert _verdicts(world) == [{"request_id": "abcde", "behavior": "deny"}]
+
+
+@pytest.mark.parametrize(("answer", "reason", "line"), [
+    (dataclasses.replace(YES, mm_at=ASK_MM + 1, edit_at=ASK_MM + 5), "the answer's post was edited",
+     permission.edited_yes),
+    (dataclasses.replace(REPLY_YES, mm_at=ASK_MM + 1, edit_at=ASK_MM + 5), "the answer's post was edited",
+     permission.edited_yes),
+    (YES, "the answer's Mattermost time is not known", permission.unwritten_yes),
+], ids=["an edited yes", "an edited yes in the thread", "a yes without its time"])
+async def test_a_yes_that_mattermosts_times_refuse_gets_its_line_once_and_a_no_still_denies(
+        world: World, answer: PersonMessage, reason: str, line: Any) -> None:
+    """RT-6.13 step 7: a yes counts only from a post never edited, and, where the bridge named the prompt's
+    Mattermost time, only from one it names its own: the person is told once why, the prompt stays open; a no
+    always counts, edited or not."""
+    await _prompted(world)
+    pending = promptrelay._relay.get("abcde")
+    assert pending is not None
+    pending.mm_at = ASK_MM
+    await _hears(world, answer)
+    await _hears(world, answer)
+    assert _verdicts(world) == [] and ("verdict refused", "abcde", reason) in world.notes
+    (note,) = world.ops("note")
+    assert note["close"] is False and note["text"] == line("abcde")
+    await _hears(world, dataclasses.replace(NO, mm_at=ASK_MM + 1, edit_at=ASK_MM + 5))
     assert _verdicts(world) == [{"request_id": "abcde", "behavior": "deny"}]
 
 

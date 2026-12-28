@@ -654,6 +654,20 @@ def unposted_yes(rid: str) -> str:
             f"Allow it at the terminal, or deny it by sending `no {rid}` as a new message.")
 
 
+def edited_yes(rid: str) -> str:
+    """The line under a prompt for a yes from a post that was edited: a yes counts only from a post never
+    edited, a no always (RT-6.13 step 7)."""
+    return (f"A yes in an edited message does not count; `{rid}` is still open. "
+            "Answer it again in a new message, or at the terminal.")
+
+
+def unwritten_yes(rid: str) -> str:
+    """The line under a prompt for a yes whose Mattermost time the bridge did not name, where it named the
+    prompt's (RT-6.13 step 7)."""
+    return (f"A yes here does not count: this host cannot tell when it was written. "
+            f"Allow `{rid}` at the terminal, or deny it by sending `no {rid}` as a new message.")
+
+
 def of_mcp_server(tool: str) -> bool:
     """Whether Claude Code gives this tool's help text as a prompt's description, not the agent's words."""
     return tool.startswith("mcp__")

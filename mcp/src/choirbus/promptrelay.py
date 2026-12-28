@@ -187,7 +187,8 @@ UNTIMED_ANSWER = "the answer's Mattermost time is not known"
 EDITED_ANSWER = "the answer's post was edited"
 # RT-6.13 step 7: the line for a yes of the person asked that did not count for one of these reasons
 _YES_LINES = {OLDER_VERDICT: permission.older_yes, UNTIMED_PROMPT: permission.untimed_yes,
-              UNPOSTED_PROMPT: permission.unposted_yes}
+              UNPOSTED_PROMPT: permission.unposted_yes, UNTIMED_ANSWER: permission.unwritten_yes,
+              EDITED_ANSWER: permission.edited_yes}
 
 
 async def _tell_refused_yes(port: Any, rid: str, pending: permission.Pending, refused: str) -> None:

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -253,5 +254,68 @@ func TestRT667ACarriedDMCarriesItsMattermostTimesInHeaders(t *testing.T) {
 	}
 	if _, ok := r.pub.got[0].body["edit_at"]; ok {
 		t.Fatalf("a time in the body: %v", r.pub.got[0].body)
+	}
+}
+
+// RT-6.67 step 7: the line on an edited yes is tried NoticeTries times, as a
+// notice is; then the post is left and the posts behind it are judged.
+func TestRT667TheLineOnAnEditedYesIsTriedAFewTimes(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.bot.createFail = &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}
+	p := editedPost(r, alice, dmA, "edyes", "yes abcde")
+	r.c.add(time.Millisecond)
+	r.bot.write(dmA, alice, "after it", r.c.Now())
+	for range 20 {
+		r.fresh(agent) // no notice `away` beside the line
+		r.run(FreshEvery)
+	}
+	if r.bot.createTries != NoticeTries || r.seen.m[p.ID] != "n" {
+		t.Fatalf("tried %d times, seen %q", r.bot.createTries, r.seen.m[p.ID])
+	}
+	if r.carried()["after it"] != 1 {
+		t.Fatalf("the post behind it was held back: carried %v", r.carried())
+	}
+}
+
+// RT-6.13 step 7, RT-6.67 step 7: the reader waits for its request slot before it
+// takes the Teller the prompts' poll shares, so the poll's line on another post
+// never waits behind the reader's rate.
+func TestRT667TheReadersRateHoldsNotThePollsLine(t *testing.T) {
+	r := newRig(t)
+	waiting, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	r.h.Sleep = func(ctx context.Context, d time.Duration) {
+		if d > 0 {
+			once.Do(func() { close(waiting) })
+			<-release
+		}
+		r.c.add(d)
+	}
+	r.h.anchors = put(r.h.anchors, alice, cached[string]{"alice", r.c.Now()})
+	r.h.pausedTill = r.c.Now().Add(time.Minute) // a 429's pause: the reader's next request waits
+	p := editedPost(r, alice, dmA, "edyes", "yes abcde")
+	done := make(chan error, 1)
+	go func() { done <- r.h.editedYes(context.Background(), &botState{agent: agent, bot: r.bot}, dmA, p) }()
+	<-waiting
+	told := make(chan bool, 1)
+	go func() {
+		other := mm.Post{ID: id("other"), EditAt: 1}
+		posted, _ := r.h.Edited.Tell(context.Background(), other, func(context.Context, string) error { return nil })
+		told <- posted
+	}()
+	select {
+	case posted := <-told:
+		if !posted {
+			t.Fatal("the poll's line did not go out")
+		}
+	case <-time.After(2 * time.Second):
+		close(release)
+		<-done
+		t.Fatal("the poll's line waited behind the reader's rate")
+	}
+	close(release)
+	if err := <-done; err != nil || len(r.editedLines()) != 1 {
+		t.Fatalf("the reader's line: %v, lines %+v", err, r.bot.created)
 	}
 }

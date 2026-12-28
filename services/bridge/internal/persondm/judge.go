@@ -94,19 +94,26 @@ func (h *Handler) claimed(channel string, p mm.Post) bool {
 // carried, with or without a prompt. One who may write gets the line, once per post
 // and edit through the Teller the prompts' poll shares (in the post's thread, else
 // top-level, as a notice); anyone else gets `other`. A line that failed is an error:
-// the post is judged again at the next poll.
+// the post is judged again at the next poll, NoticeTries times in all, as a notice
+// is (handled), then left. The request slot is taken before the Teller's lock, so
+// the poll never waits on it behind the reader's rate.
 func (h *Handler) editedYes(ctx context.Context, b *botState, channel string, p mm.Post) error {
 	if _, ok, err := h.writer(ctx, b, channel, p); err != nil || !ok {
 		return err
 	}
 	if h.Edited != nil {
+		h.take(ctx)
 		posted, err := h.Edited.Tell(ctx, p, func(ctx context.Context, text string) error {
-			h.take(ctx)
 			_, err := b.bot.CreateQuiet(ctx, channel, text, p.RootID, h.noticeProps())
 			return ofBot(err)
 		})
 		if err != nil {
-			return err
+			if h.noticeTried(p.ID) < NoticeTries {
+				return err
+			}
+			h.pauseOn(err)
+			h.Log.Warn("persondm: the line on an edited yes failed too often; the post is left", "agent", b.agent,
+				"post", p.ID, "error", err)
 		}
 		if posted {
 			h.Log.Info("persondm: a yes from an edited post was not carried", "agent", b.agent, "post", p.ID)
