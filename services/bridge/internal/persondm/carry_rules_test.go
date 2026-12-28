@@ -393,3 +393,25 @@ func TestRT667AFailedNoticeOfAGiveUpIsLogged(t *testing.T) {
 		t.Fatal("the give-up itself is not logged")
 	}
 }
+
+// RT-6.67 step 1: the yes is for the first waiting post alone: once that one is
+// judged, a later post that rests unchecked in the same DM has none.
+func TestRT667ARestingDMsYesIsForItsFirstPostAlone(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.pub.fail = errors.New("nats: timeout")
+	first := r.bot.write(dmA, alice, "first", r.c.Now())
+	r.run(FreshEvery)
+	b := r.h.bots[agent]
+	if d := b.rests[dmA]; d == nil || !d.said || d.first.ID != first.ID {
+		t.Fatalf("the rest %+v", d)
+	}
+	r.prover.always = map[string]error{alice: &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}}
+	second := r.bot.write(dmA, alice, "second", r.c.Now())
+	r.h.noteDone(context.Background(), first.ID, "n")
+	r.fresh(agent)
+	r.run(RestFor + FreshEvery)
+	if d := b.rests[dmA]; d == nil || d.said || d.first.ID != second.ID {
+		t.Fatalf("the rest %+v", d)
+	}
+}
