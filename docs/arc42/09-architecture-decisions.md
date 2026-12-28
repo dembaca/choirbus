@@ -8402,8 +8402,12 @@ Open points for this decision:
     in circles), and the file's term. The host is static code; no agent can change it or the
     file, and starting the host with it is the person's approval, so no signed record is
     needed. This changes point 6 for `start`, which asks for a fresh gesture today.
-  - **Who may start and stop within them:** the person and the crown of their own home, by
-    the NATS rights on the host's control subject; another person's agent never (RT-6.53).
+  - **Who may start and stop within them:** the person and the crown of their own home, a
+    home the person owns (only there an agent of theirs wears it, ADR-030 part C); for a home
+    someone else owns, the person alone. Another person's agent never (RT-6.53). The crown
+    cannot be a NATS right, since rights sit on the credential and the crown moves by lease:
+    all the person's agents of that home get the right on the control subject, and the host
+    checks at each `start` and `stop` that the sender wears the crown now, by the lease.
   - **Tasks come over the bus,** not through signed ACP prompts: a started agent is an agent
     of the home like any other, the crown gives it `TASK`s, mandates (ADR-025) and follows
     (RT-6.54) count as today, and what is risky still goes to the person by `ask_human`. The
@@ -8411,7 +8415,8 @@ Open points for this decision:
     answer to a permission request.
   - **Replacing an agent:** the crown asks it for its handover, stops it and starts a fresh
     one from the same template with the handover's post id as data; the new one reads it and
-    goes on. The handover takes the place of the record of the state left open above.
+    goes on, only when it comes from an agent of the same person in that home, so a foreign
+    post id cannot give it a task. The handover takes the place of the record of the state left open above.
   - **Several dispatchers on one machine,** each for its own directory in its own terminal:
     each is a host of its own, with its own name in its control subject (person, machine,
     dispatcher), its own guardrails file, its own state directory and nonce store, and it
