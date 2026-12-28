@@ -785,8 +785,8 @@ func (h *Handler) shape(ctx context.Context, bot *mm.Client, post mm.Post, ids b
 }
 
 // shownMessage is a post's message as a read shows it: for a bot's copy whose answer
-// the mirror put into its card (RT-6.36 step 10) the message and that answer,
-// without the card's quote.
+// the mirror put into its card (RT-6.36 step 10) the message and that answer:
+// the card's field, or the text of an older card without its quote.
 func shownMessage(post mm.Post, prefix string, isBot bool) string {
 	if !isBot || prefix == "" {
 		return post.Message
@@ -799,8 +799,7 @@ func shownMessage(post mm.Post, prefix string, isBot bool) string {
 		return post.Message
 	}
 	card, _ := cards[0].(map[string]any)
-	text, _ := card["text"].(string)
-	return joined(post.Message, mirror.CardAnswer(text))
+	return joined(post.Message, mirror.AnswerOf(card))
 }
 
 // joined is the message and the answer as one text, a paragraph apart (the sender
