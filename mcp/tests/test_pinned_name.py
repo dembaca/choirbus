@@ -77,6 +77,12 @@ async def test_the_name_follows_the_attestation_and_moves_no_trust(pinned: tuple
     assert await port.may_approve(person_id(ANCHOR)) is True and await port.may_approve(person_id(OTHER)) is False
 
 
+async def test_an_attestation_without_the_owners_name_keeps_the_trusted_entrys(pinned: tuple[NatsPort, FakeNats]) -> None:
+    port, fake = pinned
+    _attest(fake, fake.name, (ANCHOR, ""), ((ANCHOR, NAME),))
+    assert await port.trusted_humans() == {person_id(ANCHOR): NAME}
+
+
 async def test_without_a_pin_that_counts_or_an_attestation_a_name_makes_nobody_trusted(
         pinned: tuple[NatsPort, FakeNats]) -> None:
     port, fake = pinned

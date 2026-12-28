@@ -6384,7 +6384,9 @@ class NatsPort:
         own (#1808). An unpinned host: as attested."""
         if att is None or not (state := trust.load()).pinned:
             return att
-        names = dict((*att.trusted, (att.owner_anchor, att.owner_name)))
+        names = dict(att.trusted)
+        if att.owner_name:
+            names[att.owner_anchor] = att.owner_name
         return dataclasses.replace(att, trusted=tuple(
             (anchor, names.get(anchor) or name) for anchor, name in sorted(state.trusted().items())))
 
