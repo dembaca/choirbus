@@ -21,6 +21,24 @@ From before 0.123.0 the bridge goes before the login service.
 5. Check: `bus_info` of a restarted session names the new release. An agent that logged in before the update keeps
    its old rights until its next login or reconnect, at most 15 minutes.
 
+## Upgrading to 0.134.0: a console of 0.133.0 or later before the login service
+
+**Order: every console at 0.133.0 or later, then the login service, then the hosts.** From 0.133.0 on every console
+nothing else is needed. From an older console, hold the login service back and upgrade in two steps
+([update to a new release](../operator-guide.md#update-to-a-new-release), step 4).
+
+**Why:** the login service now writes `answer_grace` into the record it makes for a person's own login. A console
+before 0.133.0 refuses a record with a field it does not know and drops all of it. It then does not know who is
+logged in: nobody answers from it, and it shows no theft notices and no permission prompts, until it is updated.
+
+**Rolling back** the console below 0.133.0: the login service first, for the same reason.
+
+**A longer right.** Whoever may answer an agent's asks now keeps that right until 24 h after the agent's last
+credential, also after Keycloak's "Remove access" for the agent or after its host stopped trusting them; an
+operator's remark right lasts as long. Halting or retiring the home, or removing the person from it or from the bus,
+still ends it at the person's next credential, within 15 minutes
+([RISK-56](../arc42/11-risks-and-technical-debt.md#111-risk-register)).
+
 ## Upgrading to 0.133.0: the console and the bridge first
 
 **Order: the console and the bridge, then the login service, then the hosts**, as for 0.132.0. The console goes
