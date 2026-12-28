@@ -92,6 +92,10 @@ CUT = " ⋯ cut"
 # Not shown as themselves in the DM (#1804): controls (not \n and \t), format characters with the bidi
 # and zero-width ones, line and paragraph separators, private use, unassigned and lone surrogates.
 _UNSEEN = frozenset({"Cc", "Cf", "Zl", "Zp", "Co", "Cn", "Cs"})
+# Visible by their category, but blank or rewritten by Mattermost: a command with one is no inline code.
+_BLANK = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u2424\u2800\u3164\uffa0\ufffc")
+_SPACES = " " * 10
+HASH_NOTE = "What follows # may still run."
 # The bridge refuses a longer text (permission.go MaxPromptText) and a request over 64 KiB, of which
 # 2 KiB stay for all but the text.
 TEXT_CHARS = 16000
@@ -221,6 +225,22 @@ def _fenced(text: str) -> str:
     runs = [len(r) for r in re.findall(r"`+", text)]
     fence = "`" * max(3, max(runs, default=0) + 1)
     return f"{fence}\n{text}\n{fence}"
+
+
+def _inline(command: str) -> bool:
+    """Whether Mattermost shows the command as inline code just as it is (#1804): by what is allowed, so
+    web and phone agree on it: letters, marks, numbers, punctuation, symbols and single spaces, none at
+    the edges and no run of ten, which would push the rest out of sight."""
+    if command != command.strip(" ") or _SPACES in command:
+        return False
+    return all(c == " " or (unicodedata.category(c)[0] in "LMNPS" and c not in _BLANK) for c in command)
+
+
+def _spanned(command: str) -> str:
+    """Inline code no backtick run inside can close."""
+    fence = "`" * (max((len(r) for r in re.findall(r"`+", command)), default=0) + 1)
+    pad = " " if command.startswith("`") or command.endswith("`") else ""
+    return f"{fence}{pad}{command}{pad}{fence}"
 
 
 def _chars(text: str) -> int:
@@ -678,25 +698,57 @@ def of_mcp_server(tool: str) -> bool:
     return tool.startswith("mcp__")
 
 
+def _command_of(tool: str, params: Mapping[str, Any]) -> tuple[str, str] | None:
+    """A `Bash` call as its command and its other arguments as JSON ("" for none), where the DM shows the
+    command by itself (#1804). None, and the call shows as JSON as any other: a preview that is no whole
+    object, no command text, or one with a character the DM would write as its escape."""
+    args = _read(str(params.get("input_preview", ""))).args if tool == "Bash" else None
+    command = args.get("command") if args else None
+    if args is None or not isinstance(command, str) or not command or any(map(_unseen, command)):
+        return None
+    return command, _others(args, params.get("description", ""))
+
+
+def _others(args: dict[str, Any], said: object) -> str:
+    """A `Bash` call's arguments beside its command as JSON, "" for none; a `description` equal to the
+    prompt's is left out, it is shown as the agent's intent."""
+    shown = _View("Bash", content=False, credential=False).shown(_Node("", args))
+    rest = {k: v for k, v in shown.items() if k != "command" and not (k == "description" and args[k] == said)}
+    return _visible(json.dumps(rest, ensure_ascii=False)) if rest else ""
+
+
+def _command_lines(command: str, rest: str, words: str, how: list[str], most: int) -> list[str]:
+    """The DM's lines under its head for a command: agent text only as code, the labels outside."""
+    shown = _start(command, min(most, PREVIEW_CHARS))
+    lines = ["", "Command:", "", _spanned(shown) if _inline(shown) else _fenced(shown)]
+    if "#" in command:
+        lines += ["", HASH_NOTE]
+    after = [*(["Other arguments:", _fenced(_start(rest, min(most, PREVIEW_CHARS)))] if rest else []),
+             *(["Agent intent:", _fenced(_start(words, most))] if words else []), *how]
+    return [*lines, "", *after] if after else lines
+
+
 def prompt(params: Mapping[str, Any], *, pinned: bool = False, credential: bool | None = None,
            how: bool = True) -> str:
-    """The DM to the human: what wants to run, and how to answer (`pinned`: whether this host
-    pins keys, `credential`: credential_prompt's answer; `how` false: without that last line, which
-    the bridge writes then, step 11). Both texts come from the model's tool call: shown as code,
-    never as markdown, unseen characters as \\uXXXX. The help text of an MCP server's tool is left out, with its block (#1680)."""
+    """The DM to the human: what wants to run, a `Bash` command by itself (_command_of), and how to
+    answer (`pinned`: whether this host pins keys, `credential`: credential_prompt's answer; `how`
+    false: without that last line, which the bridge writes then, step 11). Both texts come from the
+    model's tool call: shown as code, never as markdown, unseen characters as \\uXXXX. The help text
+    of an MCP server's tool is left out, with its block (#1680)."""
     rid, description, name = (str(params.get(key, "")) for key in ("request_id", "description", "tool_name"))
     tool, words = re.sub(r"[^\w.:-]", "", name) or "?", not of_mcp_server(name)
     description = _visible(description)
-    args = _visible(preview(tool, str(params.get("input_preview", "")), credential))
+    call = _command_of(tool, params)
+    args = "" if call else _visible(preview(tool, str(params.get("input_preview", "")), credential))
 
     def text(most: int) -> str:
-        """The DM with none of its three parts longer than `most`."""
-        return "\n".join([
-            f"{a2a.symbol(Mark.LOCK)} **Permission for `{_start(tool, most)}`?** · id `{rid}`",
-            *([_fenced(_start(description, most))] if words else []),
-            _fenced(_start(args, min(most, PREVIEW_CHARS))),
-            *([_how_to_answer(rid, pinned)] if how else []),
-        ])
+        """The DM with none of its parts longer than `most`."""
+        head = f"{a2a.symbol(Mark.LOCK)} **Permission for `{_start(tool, most)}`?** · id `{rid}`"
+        last = [_how_to_answer(rid, pinned)] if how else []
+        if call:
+            return "\n".join([head, *_command_lines(*call, description, last, most)])
+        said = [_fenced(_start(description, most))] if words else []
+        return "\n".join([head, *said, _fenced(_start(args, min(most, PREVIEW_CHARS))), *last])
 
     whole = text(max(PREVIEW_CHARS, len(description), len(tool)))
     if _deliverable(whole):

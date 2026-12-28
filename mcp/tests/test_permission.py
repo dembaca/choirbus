@@ -48,7 +48,7 @@ def test_prompt_shows_untrusted_text_as_code():
     no backtick run inside them can close the block."""
     text = permission.prompt(REQUEST | {"tool_name": "Bash**`x", "input_preview": "a ```` b"})
     assert "`Bash**x`" not in text and "`Bashx`" in text
-    assert "`````\na ```` b\n`````" in text
+    assert "`````\na ```` b\n`````" in text  # not JSON: the call's text in a block, as before
     assert "yes abcde" in text and "no abcde" in text
     long = permission.prompt(REQUEST | {"input_preview": "x" * 20000})
     assert len(long) < 13000 and "⋯ cut" in long
@@ -85,8 +85,8 @@ def test_a_prompt_the_bridge_would_refuse_goes_out_cut_and_says_so(what):
 def test_a_cut_part_never_looks_whole():
     """Each part that is cut says so itself, the one that is not does not."""
     text = permission.prompt(REQUEST | {"description": "d" * 20000})
-    head, description, args = text.split("```\n")[0], text.split("```")[1], text.split("```")[3]
-    assert "cut" not in head and description.endswith("⋯ cut\n") and args == '\n{"command": "jira comment PROJ-1"}\n'
+    head, description = text.split("```\n")[0], text.split("```")[1]
+    assert "cut" not in head and "`jira comment PROJ-1`" in head and description.endswith("⋯ cut\n")
 
 
 def test_half_of_a_surrogate_pair_does_not_lose_the_prompt():
