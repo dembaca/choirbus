@@ -15,14 +15,25 @@
 {{- $replicas := int (include "choirbus.natsReplicas" .) -}}
 {{- $cluster := gt $replicas 1 -}}
 {{- $ct := default dict (default dict $n.cluster).tls -}}
+{{- /* An existing StatefulSet of one node does not become a cluster, nor a cluster one node: a
+  single server refuses streams with three copies, and a cluster does not adopt a single node's
+  data (operator guide, "Scale NATS from one node to three": into a new release). lookup answers
+  nothing under `helm template` and in some GitOps tools: nothing is refused there. */ -}}
+{{- $existing := lookup "apps/v1" "StatefulSet" .Release.Namespace $name -}}
+{{- if $existing -}}
+{{- $was := int $existing.spec.replicas -}}
+{{- if or (and (eq $was 1) $cluster) (and (gt $was 1) (not $cluster)) -}}
+{{- fail (printf "nats.replicas: the StatefulSet %s runs %d node(s) and nats.replicas is %d: a change between one node and more is not made in place (a cluster does not adopt a single node's data, and a single server refuses streams with several copies); install a new release (operator guide, \"Scale NATS from one node to three\")" $name $was $replicas) -}}
+{{- end -}}
+{{- end -}}
 {{- if $cluster -}}
-{{- if not $n.clusterPreview -}}
+{{- if ne (toString $n.clusterPreview) "true" -}}
 {{- fail "nats.replicas above 1: more than one NATS node is not released yet: a person's answer is confirmed stored only once ADR-046 is built in the console and the bridge (nats.clusterPreview: true accepts that)" -}}
 {{- end -}}
 {{- if not $ct.secretName -}}
 {{- fail "nats.cluster.tls.secretName: more than one NATS node needs mutual TLS on the routes: an existing Secret with ca.crt, tls.crt and tls.key (SANs *.<name>-headless; client and server usage)" -}}
 {{- end -}}
-{{- if not (default dict $n.cluster).backupDone -}}
+{{- if ne (toString (default dict $n.cluster).backupDone) "true" -}}
 {{- fail "nats.cluster.backupDone: back up and restore the streams first (operator guide, \"Scale NATS from one node to three\"): a three-node cluster does not adopt a single node's data; set nats.cluster.backupDone: true when done" -}}
 {{- end -}}
 {{- end -}}
@@ -57,7 +68,7 @@
 {{- range $i := until $replicas -}}
 {{- $routes = append $routes (printf "    \"nats://%s-%d.%s-headless:6222\"" $name $i $name) -}}
 {{- end -}}
-{{- $conf = printf "%s\n# The cluster (nats.replicas %d): routes with mutual TLS (nats.cluster.tls), pod network only.\nserver_name: $SERVER_NAME\ncluster {\n  name: %s\n  listen: \"0.0.0.0:6222\"\n  tls {\n    cert_file: \"/etc/nats/cluster-tls/tls.crt\"\n    key_file: \"/etc/nats/cluster-tls/tls.key\"\n    ca_file: \"/etc/nats/cluster-tls/ca.crt\"\n    verify: true\n    timeout: 3\n  }\n  routes: [\n%s\n  ]\n}\n" $conf $replicas ($name | quote) (join "\n" $routes) -}}
+{{- $conf = printf "%s\n# The cluster (nats.replicas %d): routes with mutual TLS (nats.cluster.tls), pod network only.\nserver_name: $SERVER_NAME\ncluster {\n  name: %s\n  listen: \"0.0.0.0:6222\"\n  no_advertise: true\n  tls {\n    cert_file: \"/etc/nats/cluster-tls/tls.crt\"\n    key_file: \"/etc/nats/cluster-tls/tls.key\"\n    ca_file: \"/etc/nats/cluster-tls/ca.crt\"\n    verify: true\n    timeout: 3\n  }\n  routes: [\n%s\n  ]\n}\n" $conf $replicas ($name | quote) (join "\n" $routes) -}}
 {{- end }}
 {{- if or (not $tcpProbe) $exporter }}
 {{- /* Monitoring for the readiness probe (#1195) and the exporter (ADR-044): on loopback, reached only inside the pod. */ -}}
@@ -96,6 +107,11 @@ metadata:
   labels: {{- include "choirbus.labels" $c | nindent 4 }}
 spec:
   replicas: {{ $replicas }}
+  {{- if $cluster }}
+  # A rolling update does not wait for a node to catch up (the readiness probe is green before):
+  # the next node restarts only this long after the previous one is ready.
+  minReadySeconds: {{ int (default 30 (default dict $n.cluster).minReadySeconds) }}
+  {{- end }}
   serviceName: {{ $name }}-headless
   selector:
     matchLabels: {{- include "choirbus.selector" $c | nindent 6 }}

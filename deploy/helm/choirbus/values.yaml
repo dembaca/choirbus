@@ -174,6 +174,10 @@ nats:
     # true: the streams of the single node are backed up and will be restored; a three-node
     # cluster does not adopt a single node's data (operator guide, "Scale NATS from one node to three").
     backupDone: false
+    # StatefulSet minReadySeconds above 1 replicas: a rolling update waits this long after a node is
+    # ready before it restarts the next, because the readiness probe is green before the node has
+    # caught up. It does not cover a node that needs longer (README).
+    minReadySeconds: 30
   # Pinned by digest (the development stack's pin).
   image: nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a
   # Public keys only (nkeys and the curve key), made before the first install with nsc or nk

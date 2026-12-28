@@ -461,6 +461,40 @@ def test_with_another_nats_extra_env_may_set_the_count():
     assert env["CB_AUTH_JS_REPLICAS"] == "3"
 
 
+def _sets_without(name: str) -> list[str]:
+    """CLUSTER_SETS minus the --set pair of one value (the part after `nats.`)."""
+    pairs = list(zip(CLUSTER_SETS[::2], CLUSTER_SETS[1::2]))
+    return [x for pair in pairs if not pair[1].startswith(f"nats.{name}=") for x in pair]
+
+
+def test_the_guards_read_a_string_false_as_false():
+    # --set-string gives "false", which a plain `if` reads as true: only "true" answers a guard
+    for n in ("clusterPreview", "cluster.backupDone"):
+        fails(*_sets_without(n), "--set-string", f"nats.{n}=false")
+    docs = render(*_sets_without("clusterPreview"), "--set-string", "nats.clusterPreview=true")
+    assert of_kind(docs, "StatefulSet", "nats")["spec"]["replicas"] == 3
+
+
+def test_three_nodes_wait_before_the_next_node_is_restarted():
+    # the readiness probe is green before a node has caught up: minReadySeconds holds the roll
+    assert of_kind(render(*CLUSTER_SETS), "StatefulSet", "nats")["spec"]["minReadySeconds"] == 30
+    custom = render(*CLUSTER_SETS, "--set", "nats.cluster.minReadySeconds=90")
+    assert of_kind(custom, "StatefulSet", "nats")["spec"]["minReadySeconds"] == 90
+    assert "minReadySeconds" not in of_kind(render(), "StatefulSet", "nats")["spec"]
+
+
+def test_the_routes_are_not_advertised_to_clients():
+    assert "no_advertise: true" in nats_conf(*CLUSTER_SETS)
+    assert "no_advertise" not in nats_conf()
+
+
+def test_the_replica_change_guard_stays_quiet_without_a_cluster_to_ask():
+    # `helm template` has no cluster: lookup answers nothing, so no change is refused (the guard
+    # itself cannot be tested offline: helm cannot fake lookup)
+    render()
+    render(*CLUSTER_SETS)
+
+
 def test_the_cluster_values_file_lints_and_renders():
     docs = render("-f", str(CLUSTER_VALUES))
     assert of_kind(docs, "StatefulSet", "nats")["spec"]["replicas"] == 3
