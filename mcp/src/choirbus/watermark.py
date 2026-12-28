@@ -34,12 +34,20 @@ session got there (first(), #1807): from it up to that lane's mark every post
 came to the session, so after a restart the bridge's copies of them are known as had
 (RT-6.36 step 4). It is kept once, and dropped when the lane starts anew (restart()):
 the consumer of a lane that came starts at its next post, nothing before it came.
+
+``@gap.<lane>.<low> n1:<lane>:<high> <time>``: the stream sequences of a lane (a channel's name, `hu.` + name for its
+people, `@dm`) of which posts may be missing (gap(), RT-6.35 step 3a), at most GAPS_MAX ranges a lane, each for the
+14 days the stream keeps a post. None of them counts as had (missing()). A line nobody can read may be one of these:
+it stays as ``@gap``, and nothing counts as had by the marks.
 """
 
 from __future__ import annotations
 
 import logging
 import re
+import sys
+import time
+from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -59,11 +67,20 @@ BORN = "@born"
 # The first post that came over a home's NATS lane, `@first.<channel id>` (first, #1807).
 FIRST = "@first."
 BORN_SLACK_MS = 60_000  # this host's clock against a post's server's: just before the start counts as after
-_KEY = re.compile(r"@dm|@born|@first\.[a-z0-9]{1,64}|[a-z0-9]{1,64}(?::nats)?")
+# Where posts of a lane may be missing, `@gap.<lane>.<low>`; alone: a line that cannot be read (read).
+GAP = "@gap"
+GAPS_MAX = 4  # ranges per lane; beyond it the two nearest become one, and what lies between them counts as missing too
+GAP_KEEP_MS = 14 * 86_400_000  # the BUS stream's history
+ALL = ((0, sys.maxsize),)  # `missing` where it cannot be told
+_KEY = re.compile(r"@dm|@born|@gap|@first\.[a-z0-9]{1,64}|[a-z0-9]{1,64}(?::nats)?")
+_GAP_KEY = re.compile(r"@gap\.(@dm|(?:hu\.)?[a-z0-9_-]+)\.([0-9]{1,19})")
+_GAP_END = re.compile(r"n1:(@dm|(?:hu\.)?[a-z0-9_-]+):([0-9]{1,19})")
 # Where a lane started anew in this process, by the marks' file and the lane (restart).
 _restarted: dict[tuple[Path, str], int] = {}
 # Where a lane's mark stops for the rest of this process, alike (pin).
 _pinned: dict[tuple[Path, str], Mark] = {}
+# The gap lines a write that failed left out, by the marks' file: every read has them, so the next write brings them.
+_unwritten: dict[Path, dict[str, Mark]] = {}
 
 
 def lane(channel_id: str, post_id: str) -> str:
@@ -80,21 +97,99 @@ class Mark(NamedTuple):
     at: int
 
 
+class Gap(NamedTuple):
+    lane: str
+    low: int
+    high: int
+    at: int  # when it was noted, ms
+
+
 def path(uid: str) -> Path:
     return session_file.state_dir() / f"read-{session_file.state_key(uid)}.env"
 
 
 def read(uid: str) -> dict[str, Mark]:
     marks: dict[str, Mark] = {}
+    if not uid:
+        return marks
     try:
-        lines = path(uid).read_text().splitlines() if uid else []
+        lines = path(uid).read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return marks
-    for line in lines:
-        parts = line.split()
-        if len(parts) == 3 and _KEY.fullmatch(parts[0]) and parts[2].isdigit():
-            marks[parts[0]] = Mark(parts[1], int(parts[2]))
-    return marks
+    for parts in filter(None, map(str.split, lines)):
+        mark = _mark_of(parts)
+        marks[GAP if mark is None else parts[0]] = mark or Mark("-", int(time.time() * 1000))
+    marks |= _unwritten.get(path(uid), {})
+    old = int(time.time() * 1000) - GAP_KEEP_MS
+    return {k: m for k, m in marks.items() if not k.startswith(GAP) or m.at > old}
+
+
+def _mark_of(parts: list[str]) -> Mark | None:
+    """What a line says; None for one that cannot be read, a range without a time in ms too: it would end at once."""
+    if len(parts) != 3 or not parts[2].isdecimal():
+        return None
+    key, mark = parts[0], Mark(parts[1], int(parts[2]))
+    if key.startswith(GAP) and mark.at < 10**12:
+        return None
+    return mark if _KEY.fullmatch(key) or _gap_of(key, mark) else None
+
+
+def _gap_of(key: str, mark: Mark) -> Gap | None:
+    """The range a line `@gap.<lane>.<low>` names; None for any other line, or one that contradicts itself."""
+    k, end = _GAP_KEY.fullmatch(key), _GAP_END.fullmatch(mark.post_id)
+    if k is None or end is None or k[1] != end[1] or int(k[2]) > int(end[2]):
+        return None
+    return Gap(k[1], int(k[2]), int(end[2]), mark.at)
+
+
+def gaps(marks: dict[str, Mark]) -> list[Gap]:
+    """The ranges of `marks` of which posts may be missing, by lane and place."""
+    return sorted(g for k, m in marks.items() if (g := _gap_of(k, m)) is not None)
+
+
+def missing(uid: str, lane: str) -> tuple[tuple[int, int], ...]:
+    """The stream sequences of `lane` that count not as had (RT-6.36 step 4), ends included; ALL where a line cannot
+    be read."""
+    marks = read(uid)
+    return ALL if GAP in marks else tuple((g.low, g.high) for g in gaps(marks) if g.lane == lane)
+
+
+def within(ranges: Iterable[tuple[int, int]], seq: int) -> bool:
+    return any(low <= seq <= high for low, high in ranges)
+
+
+def gap(uid: str, lane: str, ranges: Iterable[tuple[int, int]], at: int) -> None:
+    """Posts of `lane` may be missing in `ranges` (RT-6.35 step 3a), noted at `at` (ms). Called before a later post is
+    handed on, so that no mark passes them first. Ranges that touch become one, and beyond GAPS_MAX the two nearest."""
+    if not uid:
+        return
+    marks = read(uid)
+    kept: list[Gap] = []
+    for g in sorted([*(g for g in gaps(marks) if g.lane == lane), *(Gap(lane, low, high, at) for low, high in ranges)]):
+        if kept and g.low <= kept[-1].high + 1:
+            kept[-1:] = [_joined(kept[-1], g)]
+        else:
+            kept.append(g)
+    while len(kept) > GAPS_MAX:
+        i = min(range(len(kept) - 1), key=lambda i: kept[i + 1].low - kept[i].high)
+        kept[i:i + 2] = [_joined(kept[i], kept[i + 1])]
+    _write(uid, {k: m for k, m in marks.items() if (was := _gap_of(k, m)) is None or was.lane != lane}
+           | {f"{GAP}.{lane}.{g.low}": Mark(f"n1:{lane}:{g.high}", g.at) for g in kept})
+
+
+def _joined(a: Gap, b: Gap) -> Gap:
+    return Gap(a.lane, min(a.low, b.low), max(a.high, b.high), max(a.at, b.at))
+
+
+def gap_over(uid: str, lane: str, after: int, upto: int) -> bool:
+    """Nothing of `lane` is missing after `after` up to `upto`: the ranges inside end. Whether one after `after` is
+    left."""
+    marks = read(uid)
+    past = {k: g for k, m in marks.items() if (g := _gap_of(k, m)) is not None and g.lane == lane and g.low > after}
+    over = {k for k, g in past.items() if g.high <= upto}
+    if over:
+        _write(uid, {k: m for k, m in marks.items() if k not in over})
+    return len(over) < len(past)
 
 
 def at(uid: str, channel_id: str) -> int:
@@ -116,14 +211,16 @@ def _settled(marks: dict[str, Mark], started: int) -> bool:
     session. The connection is up before born(), so this server's own marks may be there already."""
     if BORN in marks:
         return True
-    return any(m.at < started - BORN_SLACK_MS for m in marks.values())
+    return any(m.at < started - BORN_SLACK_MS for k, m in marks.items() if not k.startswith(GAP))
 
 
 def _write(uid: str, marks: dict[str, Mark]) -> None:
     text = "".join(f"{cid} {m.post_id or '-'} {m.at}\n" for cid, m in sorted(marks.items()))
     try:
         session_file.write_private(path(uid), text)
+        _unwritten.pop(path(uid), None)
     except OSError as exc:  # the mark stays behind: posts count once more, none is lost
+        _unwritten[path(uid)] = {k: m for k, m in marks.items() if k.startswith(GAP)}
         log.info("read watermark not written: %s", exc)
 
 
@@ -148,9 +245,11 @@ def advance(uid: str, channel_id: str, post_id: str, created: int) -> bool:
     return True
 
 
-def restart(uid: str, channel_id: str, created: int) -> None:
+def restart(uid: str, channel_id: str, created: int, name: str = "") -> None:
     """The channel came or went at `created` (RT-6.10 step 8, #1423): the mark moves there, and no
-    post from before it, still on its way to the inbox, holds it back."""
+    post from before it, still on its way to the inbox, holds it back. `name`: of its lanes nothing is missing."""
+    for lane in (name, f"hu.{name}") if name else ():
+        gap_over(uid, lane, -1, sys.maxsize)
     _restarted[path(uid), channel_id] = created
     advance(uid, channel_id, "", created)
     if channel_id.endswith(NATS_LANE):  # #1807: nothing before the new start came
@@ -235,5 +334,6 @@ def hold(uid: str, channel_id: str, created: int, post_id: str = "") -> None:
 def remove(uid: str) -> None:
     """Forget the marks: under the state key and under the bot id (the copy, RT-6.2 step 9)."""
     if uid:
+        _unwritten.pop(path(uid), None)
         path(uid).unlink(missing_ok=True)
         (session_file.state_dir() / f"read-{uid}.env").unlink(missing_ok=True)
