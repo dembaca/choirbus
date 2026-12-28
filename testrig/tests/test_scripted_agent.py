@@ -1098,10 +1098,11 @@ async def test_lab14_an_unsigned_follow_counts_at_the_host(row: str) -> None:
     async with LocalLab(labels, owners=owners, home_owner=Q, key_lists={P: "never"}) as lab:
         console = lab.console
         assert console is not None
-        obj = await console.follow(P, (Q,), term=TERM_14 if row == "run-out" else 30 * 86400) \
-            if row != "no-record" else None
         q, a = await _lab14_up(lab)
         q2 = await _second_of_q(lab, q) if row == "not-the-holder" else None
+        # the record once the agents run, so TERM_14 counts from here, not from before their start
+        obj = await console.follow(P, (Q,), term=TERM_14 if row == "run-out" else 30 * 86400) \
+            if row != "no-record" else None
         if obj is None:
             info = await _follow_of(a, False, wait_sec=3)
             # RT-6.54 step 6: `why` names no record or, with no unsigned one to go by, no pinned key (step 3)
