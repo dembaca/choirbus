@@ -24,7 +24,7 @@ from test_natsbus import until
 from test_renewal_drain import _renew
 from test_two_people_marks import _wired
 
-from choirbus import backlog, natsbus, server
+from choirbus import asks, backlog, nats_port, natsbus, server
 from choirbus.backlog import ANSWER, OTHER, POST, REACTION, UNREACTION, Backlog, Item
 
 ASK, START = 40, 1000.0
@@ -222,6 +222,13 @@ def test_an_answer_that_lapsed_with_the_verdict_is_not_held(bus: Bus) -> None:
     assert _seqs(bus.due(START + backlog.SETTLE_SEC)) == []
     bus.comes(_item(42, TWO), pending=1)
     assert _seqs(bus.b.more("home")[0]) == []
+
+
+def test_a_keycap_that_is_the_asks_no_goes_on(bus: Bus) -> None:
+    bus.b.is_no = lambda ch, i: (ch, i.emoji) == ("home", TWO)
+    bus.comes(_item(41, ONE), pending=1)
+    bus.comes(_item(42, TWO), pending=1)
+    assert _seqs(bus.due(START + backlog.SETTLE_SEC)) == [42]
 
 
 def test_an_answer_is_doubtful_while_the_consumer_has_more_to_deliver(bus: Bus) -> None:
@@ -430,3 +437,25 @@ async def test_a_backlog_whose_beginning_went_elsewhere_hands_on_no_answer_from_
     await _reconnected(off, how)
     await _person(off.w.rig, HOME, {"kind": "post", "mm": "p" * 26, "text": f"@{off.w.me} hello"})
     assert await _said(off, 5) == []
+
+
+async def test_a_choice_that_would_replace_one_heard_before_the_start_lapses_the_ask(
+        off: Off, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """The process before handed on the third answer; the backlog's beginning went elsewhere."""
+    monkeypatch.setattr(backlog, "SETTLE_SEC", 2.0)
+    me, ask, person = off.w.me, nats_port.post_id(HOME, off.ask), nats_port.person_id("dembaca")
+    asks.add(me, ask, "dembaca", ask, title="Which?", answers=["wait", "stop", "delete it"], kind="question",
+             at=time.time() - 60)
+    asks.handed(me, asks.seen_key(ask, person, "three"), ask, person, asks.word_of("three", int(time.time()) * 1000))
+    await off.logged_in()
+    await _person(off.w.rig, HOME, {"kind": "reaction", "mm": "a" * 26, "emoji": ONE, "ref": off.ask})
+    await asyncio.sleep(0.3)
+    _elsewhere(off, monkeypatch, 1)
+    bus = off.w.port._bus
+    assert bus is not None and bus.backlog is not None
+    first = bus._nc
+    await _drop(bus)
+    await until(lambda: bus._nc not in (None, first) and bus._connected, timeout=10, what="a new connection")
+    await _person(off.w.rig, HOME, {"kind": "post", "mm": "p" * 26, "text": f"@{off.w.me} hello"})
+    assert await _said(off, 5) == []
+    assert asks.lapsed(me, ask) and ask not in asks.chosen_answers(me)

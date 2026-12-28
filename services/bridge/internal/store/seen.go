@@ -123,3 +123,30 @@ func (s *Seen) SetReactions(ctx context.Context, post string, kinds map[string]s
 	_, err = s.kv.Put(ctx, "r."+post, raw)
 	return err
 }
+
+// DMPost is what the person-DM reader noted of a post in an agent's bot's DM
+// (`pdm.<post>`, RT-6.67 step 2): "c <agent> <channel>" for a carried one,
+// "n" for one it handled without carrying; false when it noted none within
+// the bucket's hour.
+func (s *Seen) DMPost(ctx context.Context, post string) (string, bool, error) {
+	if !validKey(post) {
+		return "", false, fmt.Errorf("store: post id %q", post)
+	}
+	e, err := s.kv.Get(ctx, "pdm."+post)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return string(e.Value()), true, nil
+}
+
+// MarkDMPost notes a post of an agent's bot's DM (DMPost's values).
+func (s *Seen) MarkDMPost(ctx context.Context, post, value string) error {
+	if !validKey(post) {
+		return fmt.Errorf("store: post id %q", post)
+	}
+	_, err := s.kv.Put(ctx, "pdm."+post, []byte(value))
+	return err
+}

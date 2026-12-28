@@ -178,6 +178,7 @@ type Mirror struct {
 	folds         map[string]Fold // fold.<home>, read once (loadFolds)
 	foldsRead     bool
 	lookup        lookupState
+	asked         answerCards      // a person's last post per thread (answercard.go, RT-6.36 step 10)
 	clock         func() time.Time // tests: the lookup bound's and the note limit's clock
 }
 
@@ -251,6 +252,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 				props[m.Prefix+"nats_root"] = fmt.Sprintf("n1:%s:%d", m.Home, *msg.Root)
 			}
 		}
+		undo := m.answerForm(answerIn{sender, root, msg, &text, &cards, props}) // RT-6.36 step 10
 		if cards != nil {
 			props["attachments"] = cards
 		}
@@ -275,6 +277,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 			refusedFiles = refuseAll(msg.Files, WhyNoBot)
 			return m.Sink.Create(ctx, cid, attribution(shown, text, keep)+notAttached(refusedFiles), root, props)
 		}
+		create = undo.orPlain(create)
 		pid, err := create(root)
 		var refused *Refused
 		if err != nil && root != "" && msg.Root != nil && errors.As(err, &refused) &&
@@ -298,6 +301,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 			}
 			return err
 		}
+		m.answered(sender, root, msg)
 		p = Post{ID: pid, RootID: root, Answers: m.askAnswers(msg), Asker: m.askerOf(msg, sender)}
 		// Recorded before the position moves, so a copy request that sees
 		// the position past it finds its entry (internal/files).
@@ -519,7 +523,7 @@ func (m *Mirror) senderProps(in map[string]any) map[string]any {
 			continue
 		}
 		switch strings.TrimPrefix(k, m.Prefix) {
-		case "system", "nats_id", "shown_as", "nats_root", debugCard:
+		case "system", "nats_id", "shown_as", "nats_root", debugCard, AnswerCardProp:
 			continue
 		}
 		out[k] = v
@@ -553,6 +557,11 @@ func attribution(shown, text, keep string) string {
 // unmark replaces SenderMark in a mirrored text, under the bridge bot and an
 // agent's own bot alike, so no text imitates a sender line.
 func unmark(text string) string { return strings.ReplaceAll(text, SenderMark, "▏") }
+
+// Unmark is unmark for the other texts the bridge posts under an agent's own bot:
+// the DM relay (RT-6.47) and the agent's reply to a person's DM (RT-6.67 step 11),
+// so no such text carries the bridge's sender line.
+func Unmark(text string) string { return unmark(text) }
 
 // DefuseMentions makes @channel, @all and @name in a mirrored text plain text, as the MCP
 // server reads a mention (RT-6.11 step 1, server._MENTION_RE): an @ that Mattermost would read

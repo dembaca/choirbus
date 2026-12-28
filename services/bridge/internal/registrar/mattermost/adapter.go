@@ -169,9 +169,13 @@ func (m *Adapter) team(ctx context.Context) (team, error) {
 
 // FindAgent finds an account by username.
 func (m *Adapter) FindAgent(ctx context.Context, username string) (*core.Agent, error) {
-	u, err := m.user(ctx, "/api/v4/users/username/"+url.PathEscape(username))
-	if err != nil || u == nil {
-		return nil, err
+	var u User
+	err := m.do(ctx, http.MethodGet, "/api/v4/users/username/"+url.PathEscape(username), nil, m.Cfg.Token, &u)
+	if mmNotFound(err, mmMissingUsername) {
+		return nil, nil // Mattermost itself: no account of that name
+	}
+	if err != nil {
+		return nil, err // any other answer, a bare 404 too, is no answer
 	}
 	return &core.Agent{ID: u.ID, Username: u.Username}, nil
 }
@@ -200,9 +204,16 @@ func (m *Adapter) BindOwner(ctx context.Context, a core.Agent, owner core.Human)
 
 // IssueCredential mints the bot's access token.
 func (m *Adapter) IssueCredential(ctx context.Context, a core.Agent) (string, error) {
+	return m.IssueCredentialAs(ctx, a, m.Cfg.TokenDescription)
+}
+
+// IssueCredentialAs mints a bot's access token under another description, so a
+// second user of the bot (the bridge's DM reader, RT-6.67) holds a token of its
+// own that RevokeIssued leaves, as RevokeIssuedAs leaves Cfg.TokenDescription's.
+func (m *Adapter) IssueCredentialAs(ctx context.Context, a core.Agent, description string) (string, error) {
 	var tok AccessToken
 	err := m.do(ctx, http.MethodPost, "/api/v4/users/"+url.PathEscape(a.ID)+"/tokens",
-		map[string]string{"description": m.Cfg.TokenDescription}, m.Cfg.Token, &tok)
+		map[string]string{"description": description}, m.Cfg.Token, &tok)
 	if err != nil {
 		return "", err
 	}
@@ -412,14 +423,19 @@ const (
 // description is Cfg.TokenDescription); other tokens stay. It reads every
 // page first and revokes then, so no revocation shifts a page under it.
 func (m *Adapter) RevokeIssued(ctx context.Context, a core.Agent) error {
-	return m.revoke(ctx, a, false)
+	return m.revoke(ctx, a, false, m.Cfg.TokenDescription)
+}
+
+// RevokeIssuedAs revokes the agent's active tokens of this description only.
+func (m *Adapter) RevokeIssuedAs(ctx context.Context, a core.Agent, description string) error {
+	return m.revoke(ctx, a, false, description)
 }
 
 // RevokeAll revokes every active token of the agent, whoever minted it (the
 // bridge's sweep, RT-6.44 step 8), reading every page first as RevokeIssued
 // does.
 func (m *Adapter) RevokeAll(ctx context.Context, a core.Agent) error {
-	return m.revoke(ctx, a, true)
+	return m.revoke(ctx, a, true, "")
 }
 
 // Issued says whether the agent holds a token this adapter minted (its
@@ -456,15 +472,23 @@ func (m *Adapter) tokens(ctx context.Context, a core.Agent) ([]AccessToken, erro
 	}
 }
 
-func (m *Adapter) revoke(ctx context.Context, a core.Agent, all bool) error {
+func (m *Adapter) revoke(ctx context.Context, a core.Agent, all bool, description string) error {
 	tokens, err := m.tokens(ctx, a)
+	if isNotFound(err) && m.userGone(ctx, a.ID) {
+		// a 404 on the list may also be an id that is wrong: done only once the
+		// account itself answers 404, gone and its tokens with it
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, t := range tokens {
-		if t.IsActive && (all || t.Description == m.Cfg.TokenDescription) {
-			errs = append(errs, m.do(ctx, http.MethodPost, "/api/v4/users/tokens/revoke", map[string]string{"token_id": t.ID}, m.Cfg.Token, nil))
+		if t.IsActive && (all || t.Description == description) {
+			err := m.do(ctx, http.MethodPost, "/api/v4/users/tokens/revoke", map[string]string{"token_id": t.ID}, m.Cfg.Token, nil)
+			if !mmNotFound(err, mmMissingToken) { // a token Mattermost says is gone is revoked
+				errs = append(errs, err)
+			}
 		}
 	}
 	return errors.Join(errs...)
@@ -520,6 +544,39 @@ type httpError struct {
 }
 
 func (e *httpError) Error() string { return fmt.Sprintf("mm api %d: %s", e.status, e.body) }
+
+// userGone says whether Mattermost itself answers that the account is gone: a
+// 404 carrying its own error id, not any 404 (a proxy's, say).
+func (m *Adapter) userGone(ctx context.Context, id string) bool {
+	return mmNotFound(m.do(ctx, http.MethodGet, "/api/v4/users/"+url.PathEscape(id), nil, m.Cfg.Token, nil), mmMissingAccount)
+}
+
+// Mattermost's own error ids for the two 404s the revokes count as done, as its
+// source has them (mattermost/mattermost at 9af3ac39243b):
+//   - GET /api/v4/users/{id} of an account gone: server/channels/app/user.go:601
+//     (GetUser) with MissingAccountError, server/channels/app/constants.go:7;
+//   - GET /api/v4/users/username/{name} of no such account:
+//     server/channels/app/user.go (GetUserByUsername), its 404 branch;
+//   - POST /api/v4/users/tokens/revoke of a token gone:
+//     server/channels/app/session.go:1013 (GetUserAccessToken, which
+//     revokeUserAccessToken in server/channels/api4/user.go calls first).
+const (
+	mmMissingAccount  = "app.user.missing_account.const"
+	mmMissingToken    = "app.user_access_token.get_by_user.app_error"
+	mmMissingUsername = "app.user.get_by_username.app_error"
+)
+
+// mmNotFound says whether err is a 404 whose body is Mattermost's error id.
+func mmNotFound(err error, id string) bool {
+	var he *httpError
+	if !errors.As(err, &he) || he.status != http.StatusNotFound {
+		return false
+	}
+	var body struct {
+		ID string `json:"id"`
+	}
+	return json.Unmarshal([]byte(he.body), &body) == nil && body.ID == id
+}
 
 func isNotFound(err error) bool {
 	var he *httpError

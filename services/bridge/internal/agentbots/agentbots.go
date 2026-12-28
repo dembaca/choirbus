@@ -60,6 +60,11 @@ var errBotAdmin = errors.New("agent bots cannot be created with a bot admin: " +
 // revokes its own earlier tokens and no other.
 const TokenDescription = "bus bridge (RT-6.44)"
 
+// ReaderTokenDescription marks the tokens the bridge mints for its DM reader
+// (RT-6.67): the reader's and the posting path's tokens never revoke each other,
+// and the sweep revokes both.
+const ReaderTokenDescription = "bus bridge DM reader (RT-6.67)"
+
 // DefaultBackoff is how long a name posts with the bridge bot after its own
 // bot failed, before the bridge tries again.
 const DefaultBackoff = 5 * time.Minute
@@ -153,6 +158,7 @@ type Bots struct {
 	mu          sync.Mutex
 	pub         sync.Mutex // one record is published at a time
 	by          map[string]*entry
+	ownerChecks map[string]ownerCheck // owner -> the last check that they are an active person
 }
 
 type entry struct {
@@ -169,6 +175,17 @@ type entry struct {
 	noOwner    bool   // logged once that no record names the owner
 	noRecord   bool   // logged once that the agent's attestation is not read yet (#413)
 	off        bool   // logged once that an admin disabled the bot
+	// reader is the DM reader's own client of the bot (RT-6.67, Reader), with a
+	// token of its own (ReaderTokenDescription), for readerOwner; never e.client
+	rmu           ctxMutex // the reader's fields: held across its requests, never e.mu
+	reader        *mm.Client
+	readerOwner   string
+	readerAgent   core.Agent   // the bot whose reader token reader holds
+	readerChecked time.Time    // when the reader was minted
+	owed          []core.Agent // bots whose reader token is still to be revoked
+	revokeWarned  bool         // an owed revoke's failure was logged
+	cleaned       bool         // no reader, and its tokens revoked since (revokeStale)
+	checkFailed   bool         // logged that the owner check failed
 	// posted is the time of the agent's latest message (Bot), Unix
 	// nanoseconds: a sign for the sweep beside the presence (RT-6.44 step 8)
 	posted atomic.Int64

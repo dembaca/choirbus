@@ -40,7 +40,7 @@ from test_ask_reaction_once import (
 )
 from test_console_answer import ASK_ID, SEQ, World
 from test_nats_port import ME
-from test_planb_piece6 import MM_COPY
+from test_ask_over_nats import MM_COPY
 from test_signed_approval_answer import _approval as signed_approval
 from test_signed_approval_answer import _send as signed_send
 

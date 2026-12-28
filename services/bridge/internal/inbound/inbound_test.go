@@ -1504,20 +1504,27 @@ func TestARenewedIdentityRecordWakesNoSweep(t *testing.T) {
 //
 // #1629: piece 13 (the history reads a thread by its bus id) only while the
 // history handler holds the id map (ThreadByBusID), in order between 10 and 14.
+//
+// RT-6.67 step 11: piece 15 (the agent's reply to a person's DM) only while the
+// reply piece is wired (PersonDMReplies), last.
 func TestTheSignalNamesThePiecesTheBridgeRuns(t *testing.T) {
 	for _, tc := range []struct {
-		files, permission, busThread bool
-		want                         []any
+		files, permission, busThread, personDM bool
+		want                                   []any
 	}{
-		{false, false, false, []any{float64(6), float64(7)}},
-		{true, false, false, []any{float64(6), float64(7), float64(8)}},
-		{false, true, false, []any{float64(6), float64(7), float64(10), float64(14)}},
-		{true, true, false, []any{float64(6), float64(7), float64(8), float64(10), float64(14)}},
-		{false, false, true, []any{float64(6), float64(7), float64(13)}},
-		{true, true, true, []any{float64(6), float64(7), float64(8), float64(10), float64(13), float64(14)}},
+		{false, false, false, false, []any{float64(6), float64(7)}},
+		{true, false, false, false, []any{float64(6), float64(7), float64(8)}},
+		{false, true, false, false, []any{float64(6), float64(7), float64(10), float64(14)}},
+		{true, true, false, false, []any{float64(6), float64(7), float64(8), float64(10), float64(14)}},
+		{false, false, true, false, []any{float64(6), float64(7), float64(13)}},
+		{true, true, true, false, []any{float64(6), float64(7), float64(8), float64(10), float64(13), float64(14)}},
+		{false, false, false, true, []any{float64(6), float64(7), float64(15)}},
+		{true, true, true, true, []any{float64(6), float64(7), float64(8), float64(10), float64(13), float64(14),
+			float64(15)}},
 	} {
 		r := newRigWith(t, nil, func(b *Bridge) {
 			b.FileCopies, b.PermissionDMs, b.ThreadByBusID = tc.files, tc.permission, tc.busThread
+			b.PersonDMReplies = tc.personDM
 		})
 		r.connect(1)
 		var sig map[string]any
@@ -1526,7 +1533,8 @@ func TestTheSignalNamesThePiecesTheBridgeRuns(t *testing.T) {
 		}
 		got, _ := sig["pieces"].([]any)
 		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
-			t.Fatalf("files %v permission %v bus thread %v: signal %v", tc.files, tc.permission, tc.busThread, sig)
+			t.Fatalf("files %v permission %v bus thread %v person DM %v: signal %v", tc.files, tc.permission,
+				tc.busThread, tc.personDM, sig)
 		}
 	}
 }

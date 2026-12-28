@@ -735,13 +735,15 @@ _INSTRUCTION_BUDGET = {
     # + 210 each, RT-6.63 (#1495): request_ok is a request the setting accepts, held_back a stranger's: do nothing.
     # + 60 each, RT-6.65 step 8 (#1645): an event marked stale was written while the session was off: no instruction, ask again.
     # + 40 each, RT-6.14 step 8 (#1698): the instructions say a post that names agents wakes only them.
-    "self-registering": (3690, 4040, 4180),   # (1860, 2128, 2267)
+    # + 100 each, RT-6.67 (#1756): a person's dm is task_only: a task at most, never an approval, answered with reply_in_thread.
+    "self-registering": (3790, 4140, 4280),   # (1860, 2128, 2267)
     # + 60 (sandbox), RT-6.53 step 6: for_circle, a person of your circle posted in your home: yours.
     # + 50 each, RT-6.6 step 5 (0.130.0): a for_crown or for_circle post naming an agent is its: read, don't answer.
     # + 70 each, RT-6.6 step 5 (0.131.0): @crown-<home> in a post names whoever wears the crown when it is sent.
     # + 210 each, RT-6.63 (#1495): request_ok and held_back.
     # + 60 each, RT-6.65 step 8 (#1645): an event marked stale is no instruction.
-    "sandbox": (3690, 4040, 4180),            # session_start refuses inside, RT-6.18
+    # + 100 each, RT-6.67 (#1756): a person's dm is task_only.
+    "sandbox": (3790, 4140, 4280),            # session_start refuses inside, RT-6.18
 }
 
 
@@ -982,7 +984,10 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1660 (0.133.0): SKILL.md, the instructions (one phrase shorter for the bound) and a pushed tag: `withdrawn`, an answer its person took back (RT-6.11 step 3).
 # #1660 merged with #1645 (#1663, 9cfd4ae04): all texts, recomputed.
 # This chain merged with dev 707d5e29f: both sides' texts above, recomputed.
-_MODEL_TEXT_SHA256 = "d550ad59b8157421d2181ca9d9ab4f1a84fd294c4e6eb101d3c84eab7c283881"
+# #1756 (RT-6.67): SKILL.md's approval bullet names no DM (a DM is `task_only`), its DM line "No DM approves anything".
+# #1756, the host's side: the instructions' sentence on a person's dm (`task_only`, answered with reply_in_thread) and
+# the pushed tag's `task_only` mark; on top of the line above.
+_MODEL_TEXT_SHA256 = "98e4468c86b0c5a992cfdfe22f5c3c66e2170de01696902d3ea5a9b0000242fd"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

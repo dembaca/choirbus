@@ -442,6 +442,8 @@ _FLAGS = (
     "stale",  # RT-6.65 step 8: written while the session was off, not trusted; stale_hint says to ask again
     "for_crown",  # RT-6.6 step 5: the crown holder's to answer or route
     "for_circle",  # RT-6.53 step 6: the first agent of the author's circle answers
+    "task_only",  # RT-6.67 step 10: a person's direct message: a task at most, never an approval
+    "cut",  # RT-6.67 step 10: the bridge shortened that direct message's body at its bound
 )
 
 
