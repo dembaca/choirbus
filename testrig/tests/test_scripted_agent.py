@@ -9,7 +9,7 @@ in its first process comes again, neither from NATS nor as the bridge's Mattermo
 person takes the answer back while the session is off again (a SIGKILL this time) and an agent
 posts; the third process gets the withdrawal and the post once, and nothing earlier.
 `test_lab8_catches_the_copies_without_the_guard` runs the first half with `watermark.first`
-disabled in the session processes and requires the copies to come: the row sees the bug.
+disabled in the session processes and requires the copies to come: without the guard they do.
 The copy of the session's own open ask arrives once after a resume (RT-6.36 step 4, RT-6.11
 step 7); the copy of an ask answered before the end does not come again.
 Lab Test 9 (`test_lab9_...`): a person's DM to the agent while it is ended (bye or SIGKILL)
