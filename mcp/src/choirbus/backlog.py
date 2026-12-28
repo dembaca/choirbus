@@ -284,6 +284,12 @@ def _groups(items: Iterable[Item]) -> list[list[Item]]:
     return list(groups.values())
 
 
+def _last_noes(items: list[Item], processed: int) -> list[Item]:
+    """Of a backlog that is not whole the noes read back that are their person's last known word on the ask."""
+    last = [max(group, key=lambda i: i.seq) for group in _groups(i for i in items if i.answer)]
+    return [i for i in last if i.no and i.seq > processed and not (i.live or i.done)]
+
+
 def _ending(items: list[Item], processed: int) -> list[Item]:
     """Of a backlog that is not whole the noes and the withdrawals read back (a live one goes on anyway), each a
     withdrawal as in one that is whole (`_told_back`, `_undone`): either may end an answer the agent holds."""
@@ -589,6 +595,7 @@ class _Channel:
     asked: bool = False   # this login's hello named the start: the login service makes the consumer anew there
     owed: bool = False    # a verdict was given while `missed` was set and no gap was certain: a later login keeps it
     noted: bool = False   # the gap of this login is dealt with (`late_gaps`)
+    sure: bool = False    # its verdict was whole, and no connection was lost since: a withdrawal misses nothing
     judged: bool = False  # its verdict is out: what comes now goes on after the verdict's events (`more`)
     off: dict[int, str] = field(default_factory=dict)  # a kept post the port judges or marks -> how (`Backlog.off`)
     done: bool = False    # handed on: its deliveries go the usual way
@@ -629,6 +636,7 @@ class Backlog:
         # whether the agent holds an answer of its person on its ask which this no or withdrawal of a channel may end,
         # or which this answer replaces
         self.agent_has: Callable[[str, Item], bool] | None = None
+        self.may_count: Callable[[str], bool] | None = None  # whether a person may approve, in doubt yes (step 4)
         self._cursor: dict[str, int] = {}  # the bus's cursor per channel (`handled`)
         self._pins: dict[str, list[Pin]] = {}
         self._begun: dict[str, int] = {}  # the positions `begin` gave: they may go back (`_back`)
@@ -663,7 +671,7 @@ class Backlog:
         The backlog counts as read only once that consumer says so; what is held so far is noted (`_doubtful`)."""
         self.login_at, self.cuts_id, self._login_id = 0.0, "", ""
         for c in self._chans.values():
-            c.whole = False
+            c.whole = c.sure = False
             c.broke.update(i.seq for i in c.items)
 
     def again(self, ch: str, items: Iterable[Item]) -> None:
@@ -822,7 +830,7 @@ class Backlog:
             c.off.update({i.seq: how for i in keep if (how := _how_off(i, c.asks, today))})
         self._note(ch, whole)
         dropped, c.items = _others(c.items, keep), []
-        c.judged, c.noted = True, self.gap(ch)
+        c.judged, c.noted, c.sure = True, self.gap(ch), whole
         c.owed = c.missed and not c.noted
         if c.owed:
             log.info("backlog: the first people event of %s after the login was not its consumer's first, and no record of "
@@ -863,17 +871,28 @@ class Backlog:
         marked CUT, of which the port keeps a mention alone (#1645). A live
         answer that is not sure lapses too (`_doubtful`), with its ask where the agent holds an earlier one of that
         person (`_unsure`), and so does the ask of a withdrawal that finds nothing to take back (`_takes_nothing`). A reply on an open ask of which that holds, or read back, goes on marked REPLY, and its
-        ask lapses where the agent holds an answer (`_reply_in_doubt`). A no or a withdrawal
-        read back goes on where the agent holds what it ends."""
-        c, has = self._chans[ch], self.agent_has
+        ask lapses where the agent holds an answer (`_reply_in_doubt`). What ends an answer
+        goes on read back too (`_ends_read_back`)."""
+        c = self._chans[ch]
         self._note_noes(ch, c)
         c.broke.update(i.seq for i in c.items if self._from_before(i))
         replies = [replace(i, live=False, unsure=True) for i in c.items if _reply_in_doubt(c, i, processed)]
         keep = [_read_back(c, i) for i in _others(lapsed(c.items, today), replies) if not _doubtful(c, i)] + replies
-        keep += [i for i in _ending(c.items, processed) if has is not None and has(ch, i)]
+        keep += self._ends_read_back(ch, c, processed)
         cut = [i for i in _others(c.items, keep) if _while_off(i, processed) and i.target not in c.asks]
         c.off.update({i.seq: CUT for i in cut} | {i.seq: REPLY for i in replies})
-        return sorted([*_backs_marked(keep, c.items, processed), *cut], key=lambda i: i.seq)
+        if not c.sure:
+            keep = _backs_marked(keep, c.items, processed)
+        return sorted([*keep, *cut], key=lambda i: i.seq)
+
+    def _ends_read_back(self, ch: str, c: _Channel, processed: int) -> list[Item]:
+        """The withdrawals and the noes read back that go on: where the agent holds what they end, and a no that is the
+        last known word of somebody who may approve (`_last_noes`) also where it holds nothing, on an open ask."""
+        has, may = self.agent_has, self.may_count
+        out = [i for i in _ending(c.items, processed) if has is not None and has(ch, i)]
+        seqs = {i.seq for i in out}
+        noes = [i for i in _last_noes(c.items, processed) if i.target in c.asks and i.seq not in seqs]
+        return out + [i for i in noes if may is None or may(i.anchor)]
 
     def off(self, ch: str, seq: int) -> str:
         """How a kept event of `ch` goes on where it is a person's post that is not live, on no open ask (#1645),

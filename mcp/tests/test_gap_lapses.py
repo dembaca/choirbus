@@ -75,7 +75,8 @@ async def test_it_lapses_before_anything_of_the_verdict_goes_on_and_stays_so_aft
     assert asks.lapsed(ME, ASK_ID) and ASK_ID not in asks._read_answered(ME)
 
 
-@pytest.mark.parametrize("given", [[], ["-1"], ["+1", "back +1"]], ids=["no answer", "a no", "taken back"])
+@pytest.mark.parametrize("given", [[], ["-1"], ["two"], ["+1", "back +1"]],
+                         ids=["no answer", "a no", "a no-go by keycap", "taken back"])
 @pytest.mark.parametrize("how", ["missed", "cut"])
 async def test_an_ask_without_an_answer_that_stands_waits_on(begin: Begin, given: list[str], how: str) -> None:  # noqa: F811
     s = await begin(given)

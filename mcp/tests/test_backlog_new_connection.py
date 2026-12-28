@@ -194,17 +194,40 @@ def test_nor_does_one_after_what_came_while_it_was_handed_on(bus: Bus) -> None:
 @pytest.mark.parametrize("since", [[], [_item(42, NO)], [_item(42, ONE, UNREACTION)]],
                          ids=["held", "a no since", "taken back since"])
 def test_what_the_process_before_handed_on_is_not_handed_on_again(tmp_path: Path, since: list[Item]) -> None:
-    """Nor does it lapse its ask: only what comes after it is not sure."""
+    """Nor does it lapse its ask: only what comes after it is not sure. A no since was handed on by nobody."""
     backlog.save_marks(tmp_path / "m.json", backlog.Marks({"home": 41}, START - 5, True))
     bus = Bus(tmp_path)
     bus.login(START)
     for i in [_item(41, ONE), *since]:
         bus.comes(replace(i, at=START - 10), pending=1)
     [(_ch, keep, dropped)] = bus.b.due(START + backlog.SETTLE_SEC, ready=True)
-    assert keep == [] and _unsure(dropped) == []
+    assert keep == [i for i in keep if i.no] and _seqs(keep) == [i.seq for i in since if i.emoji == NO]
+    assert _unsure(dropped) == []
     bus.comes(_item(43, TWO), pending=1)
     keep, dropped = bus.b.more("home")
     assert keep == [] and _unsure(dropped) == [43]
+
+
+def test_a_no_read_back_on_no_open_ask_does_not_go_on(tmp_path: Path) -> None:
+    bus = Bus(tmp_path)
+    bus.login(START)
+    bus.comes(replace(_item(41, NO, target=39), at=START - 10), pending=1)
+    [(_ch, keep, _dropped)] = bus.b.due(START + backlog.SETTLE_SEC, ready=True)
+    assert keep == []
+
+
+@pytest.mark.parametrize(("lost", "marked"), [(False, []), (True, [43])], ids=["whole", "a connection lost since"])
+def test_taking_back_a_replaced_answer_after_a_whole_verdict_ends_nothing(bus: Bus, lost: bool,
+                                                                          marked: list[int]) -> None:
+    """The replaced one arrived and was dropped by the verdict: the withdrawal misses nothing."""
+    bus.comes(_item(41, ONE))
+    bus.comes(_item(42, "three"))
+    assert _seqs(bus.due(START + 5)) == [42]
+    if lost:
+        bus.b.lost()
+    bus.comes(_item(43, ONE, UNREACTION))
+    keep, _dropped = bus.b.more("home")
+    assert _seqs(keep) == [43] and [i.seq for i in keep if i.unsure] == marked
 
 
 def test_an_answer_before_one_that_is_sure_does_not_lapse_its_ask(bus: Bus) -> None:

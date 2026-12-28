@@ -816,7 +816,7 @@ def held_by(uid: str, ask: str, told: Mapping[str, str]) -> dict[str, bool]:
     """RT-6.65 step 4: the people whose answer to the open ask the agent holds, no refusal and not taken back, each with
     whether it counted: by the last word this process `told` of them, else as `holds` knows it. "" for one given as a
     reply, which names nobody."""
-    none, start = {WITHDRAWN} | ({"no"} if refuses(uid, ask) else set()), f"{ask}:"
+    none, start = {WITHDRAWN, *noes(uid, ask)}, f"{ask}:"
     said = {who: {w.answer} for (pid, who), w in last_words(uid).items() if pid == ask}
     seen = {s.removeprefix(start).rpartition(":")[0] for s in _read(uid)[1] if s.startswith(start)}
     said |= {who: _heard(uid, ask, who) for who in seen - said.keys()} | {who: {a} for who, a in told.items()}
@@ -911,6 +911,16 @@ def refuses(uid: str, post_id: str) -> bool:
     """Whether a no to that ask is a refusal; of exactly two answers other than go and no-go it picks the second."""
     answers = answers_of(uid, post_id)
     return len(answers) != 2 or go_no_go_of(answers)
+
+
+def noes(uid: str, post_id: str) -> frozenset[str]:
+    """The words that are a no to that ask: 👎 where it `refuses`; 3️⃣ too on the server's own for a held request, 2️⃣
+    where the ask offers go and no-go, nothing, or the file does not say what."""
+    if not refuses(uid, post_id):
+        return frozenset()
+    if is_foreign(uid, post_id):
+        return frozenset({"no", "choice 3"})
+    return frozenset({"no", "choice 2"} if len(answers_of(uid, post_id)) in (0, 2) else {"no"})
 
 
 def _plain_no(answers: list[str]) -> bool:
@@ -1098,14 +1108,18 @@ def after(last: Word | None, word: Word) -> Word:
     return dataclasses.replace(word, since=last.since if same else last.at)
 
 
+WORDS = frozenset({"yes", "no", WITHDRAWN, *(f"choice {n}" for n in range(1, 5))})  # what a `Word` says
+
+
 def last_words(uid: str, line: str = "LAST") -> dict[tuple[str, str], Word]:
     """(ask, person) -> that person's last word on the ask that reached the agent (LAST); with COUNTED the
-    answer of theirs that counted when it was handed over (takenback.counted), none on a lapsed ask."""
+    answer of theirs that counted when it was handed over (takenback.counted), none on a lapsed ask. A line whose
+    word is none of `WORDS` (a damaged one, a later version's) says nothing (#1793)."""
     out: dict[tuple[str, str], Word] = {}
     gone = lapsed_asks(uid) if line == COUNTED else set()
     for v in _lines(uid, line):
         parts = v.split(" ", 6)
-        if len(parts) == 7 and parts[0] not in gone and parts[2].isdigit() and parts[5].isdigit():
+        if len(parts) == 7 and parts[0] not in gone and parts[2].isdigit() and parts[5].isdigit() and parts[6] in WORDS:
             out[(parts[0], parts[1])] = Word(parts[6], int(parts[2]), parts[3] == "1", parts[4] == "1",
                                              int(parts[5]))
     return out
