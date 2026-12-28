@@ -583,11 +583,11 @@ func TestRT667TheAttemptsRefusalNamesTheLimitAndTheWait(t *testing.T) {
 	}
 }
 
-// wantEach asks n times and wants each answered with code ("": taken).
+// wantEach asks n times and wants each refused with code.
 func wantEach(t *testing.T, n int, code string, ask func(i int) error) {
 	t.Helper()
 	for i := range n {
-		if err := ask(i); codeOf(err) != code || (code == "" && err != nil) {
+		if err := ask(i); codeOf(err) != code {
 			t.Fatalf("ask %d: %v, want the code %q", i, err, code)
 		}
 	}
@@ -607,7 +607,11 @@ func TestRT667TriesBeforeReadyCountNoAttempt(t *testing.T) {
 	r.att.unread = true
 	wantEach(t, 8*3, "retry", reply) // before the bridge is ready
 	r.att.unread = false
-	wantEach(t, 3, "", reply)
+	for i := range 3 {
+		if err := reply(i); err != nil {
+			t.Fatalf("reply %d once ready: %v", i, err)
+		}
+	}
 	ask := func(int) error {
 		_, err := r.askID(t, "req-root", replyTo("alice", "hi", id("unknown")))
 		return err
