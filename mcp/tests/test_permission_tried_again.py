@@ -125,11 +125,28 @@ async def test_a_direct_message_that_always_fails_allows_nothing_and_the_lane_go
     fails.calls = 0
     await _dm(host, 1, f"no {ID}")  # the next connection brings it again
     assert [(s.channel, s.number) for s in host.bus.backlog_skipped()] == [(DM, 1)]
+    for seq in (2, 1, 2):  # and with it another one that fails
+        fails.calls = 0
+        await _dm(host, seq, f"no {ID}")
+    assert [(s.channel, s.number) for s in host.bus.backlog_skipped()] == [(DM, 2)]
     host.patch.setattr(lease, "_nats_source", host.bus)
-    assert any(n.startswith("1 of the posts and answers people wrote to this agent in direct messages ")
+    assert any(n.startswith("2 of the posts and answers people wrote to this agent in direct messages ")
                for n in lease.backlog_notes())
+    await _dm(host, 3, f"no {ID}")
+    assert host.claude == ["deny"] and host.bus._last_seq[DM] == 3
+
+
+async def test_a_direct_message_that_comes_again_and_is_handed_on_was_not_skipped(host: Host) -> None:
+    await host.asks()
+    fails = Fails(host.port._on_person_dm, 2 * natsbus.BACKLOG_STUCK_AFTER)
+    host.bus.on_person_dm = fails
+    for seq in (1, 2):
+        await _dm(host, seq, f"no {ID}")
+    assert [s.number for s in host.bus.backlog_skipped()] == [2]
+    await _dm(host, 1, f"no {ID}")  # the next connection brings both again
+    assert host.claude == ["deny"] and [s.number for s in host.bus.backlog_skipped()] == [1]
     await _dm(host, 2, f"no {ID}")
-    assert host.claude == ["deny"] and host.bus._last_seq[DM] == 2
+    assert host.bus.backlog_skipped() == ()
 
 
 async def test_a_close_between_two_tries_leaves_the_cursor_before_the_direct_message(host: Host) -> None:

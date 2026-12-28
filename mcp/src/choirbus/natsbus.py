@@ -3409,7 +3409,7 @@ class NatsBus:
     _backlog_fails: _BacklogFails | None = None  # None: the last tick succeeded, or none ran yet
     _backlog_tries: _Tries | None = None  # the entry whose callback failed last
     _backlog_skips: tuple[Skipped, ...] = ()  # one per channel, for as long as this bus lives
-    _dm_failed = 0  # the stream sequence of the last person's direct message whose hand-over failed at every try
+    _dm_failed: frozenset[int] = frozenset()  # people's direct messages whose hand-over failed, by stream sequence
     # RT-6.65 step 4: whether an event bears on an open ask of the session's now, asked of the port at each such try
     bears_on_ask: Callable[[str, BacklogItem], bool] | None = None
     # RT-6.65 step 4: an event was given up at that time (epoch s): the asks open then that it bears on lapse; False
@@ -3567,6 +3567,10 @@ class NatsBus:
             if id(i) not in kept:
                 self._backlog_drop(ch, i)
                 dropped.remove(i)
+                continue
+            if b.no_more(ch, i):
+                self._backlog_drop(ch, replace(i, unsure=True))
+                keep.remove(i)
                 continue
             if i.unsure:  # a reply on an open ask, or a withdrawal of what never arrived (`Backlog._lapsed`)
                 self.lapses_unsure(ch, i)
@@ -5927,7 +5931,15 @@ class NatsBus:
         callback = self.on_person_dm
         ev = PersonEvent(DM_SINCE, anchor, ack.stream_seq, ack.time, message)
         if callback is None or await self._hand_person_dm(callback, ev):
+            self._dm_came(ack.stream_seq)
             self._handed(DM_SINCE, ack.stream_seq, at)
+
+    def _dm_came(self, seq: int) -> None:
+        """A person's direct message was handed on: one that failed before counts no longer as skipped."""
+        if seq in self._dm_failed:
+            self._dm_failed -= {seq}
+            self._backlog_skips = tuple(s if s.channel != DM_SINCE else s._replace(number=s.number - 1)
+                                        for s in self._backlog_skips if s.channel != DM_SINCE or s.number > 1)
 
     async def _hand_person_dm(self, callback: PersonCallback, ev: PersonEvent) -> bool:
         """Whether the message was handed to the port, tried again in place up to BACKLOG_STUCK_AFTER times in all; then
@@ -5944,9 +5956,9 @@ class NatsBus:
                 if not left:
                     log.warning("nats bus: a person's direct message is skipped, its callback failed %d times (%s)",
                                 BACKLOG_STUCK_AFTER, exc)
-                    if ev.stream_seq != self._dm_failed:  # one that comes again counts once
+                    if ev.stream_seq not in self._dm_failed:  # one that comes again counts once
                         self._count_skip(DM_SINCE, str(exc), began)
-                    self._dm_failed = ev.stream_seq
+                    self._dm_failed |= {ev.stream_seq}
                     return False
             await asyncio.sleep(BACKLOG_TICK_SEC)
         return False
