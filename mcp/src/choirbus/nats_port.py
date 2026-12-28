@@ -7110,6 +7110,14 @@ class NatsPort:
                                {"op": "note", "channel": self._s.home, "id": request_id,
                                 "text": for_people(text), "close": close, **told})
 
+    async def permission_doubt(self, request_id: str) -> None:
+        """That the open prompt `request_id` may already be answered at the terminal (op `doubt`, #1696).
+        Closes nothing. Raises as permission_prompt does; an older bridge refuses the op."""
+        from . import requests
+
+        await requests.request(self._require(), "permission",  # type: ignore[arg-type]
+                               {"op": "doubt", "channel": self._s.home, "id": request_id})
+
     def _on_console_verdict(self, ev: natsbus.VerdictEvent) -> None:
         """A person's answer to a permission prompt from the console (RT-6.13 step 11): to the
         permission relay when it names this agent in its home. Every session of the home hears it;

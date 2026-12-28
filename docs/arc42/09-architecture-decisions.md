@@ -2404,6 +2404,7 @@ Added while the contract was written, and confirmed: the row's `closed`, the `pr
 | `text`, `cut` | As today, from the record; `""` and `false` for a prompt the record does not list (it names 8, an agent may have 16 open) |
 | `state` | `open` while a text message says so, whatever the record says; `closed` once a `closed` message does; without either the record's `open`, `answered` or `expired` |
 | `asked`, `closed` | As today, from the record; for a prompt it does not list, `asked` from the text message, and once closed the time it closed. `closed` is that time as the `closed` message has it |
+| `doubt` | A boolean (added for #1696): a doubt message says this open prompt may already be answered at the terminal ([RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 15). A hint for the card; no state, no verdict |
 | `tool`, `allow` | From the text message; `null` without one, for a `closed` prompt and where two parts differ in it, `tool` also when the bridge left it out |
 | `salt`, `call`, `description` | Texts, unchanged, never through `prompts.visible`, when the messages are whole; else all three `null` |
 | `answerable` | `true` when the row is `open` and whole, `allow` is `signed`, the call is not `{}`, and the agent is reachable and states release 0.132.0 or later. Both buttons need it. A hint: the route checks again |
@@ -4211,7 +4212,7 @@ prompt that is over. What is signed (point 2) and who may answer do not change, 
 7. **Over:** one line with the chip, the outcome, the tool, the command, the agent's name and the age; unfolded the agent's words, the id, the home and "Raw". The bridge has overwritten the call by
    then, and nothing keeps it anywhere else. So the page reads the record's copy of the direct message (at most 500 characters), strictly by the host's form of it
    (`permission.prompt`; `tests/vectors/permission-dm.json` holds both to it); a copy in any other form is shown as plain text, as before. For an MCP tool it reads two forms: the
-   call alone, and an older host's with the help text above it. A copy cut inside its only block is the call's start when it begins with `{"`, else the help text; the
+   call alone, and an older host's with the help text above it. Since 0.134.0 (#1804) a host writes a `Bash` command by itself, under "Command:", with "Other arguments:" and "Agent intent:" after it ([RT-6.13 step 2](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)); the page reads that form and the older ones, and a cut copy gives no words of the agent's for the command and no part of a command for the whole. A console of 0.133.0 does not know the new form and shows such a copy as plain text. A copy cut inside its only block is the call's start when it begins with `{"`, else the help text; the
    first is shown as text without a label and never drawn as arguments, since an older host's help text can begin so too. One cut right after that block is shown as plain text.
 8. **What the quiet letters cost:** a Latin-1 letter in the place of an ASCII one (`é` for `e`) is no longer marked in the drawing, only in "Raw".
 9. **Older and newer parts:** a console before 0.133.0 draws an empty description as none and signs the same digest; the page of 0.133.0 reads what an older host sends in the same form.

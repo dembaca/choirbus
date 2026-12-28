@@ -54,6 +54,7 @@ import os
 import re
 import threading
 import time
+import unicodedata
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -87,6 +88,21 @@ MAYBE_WAITING_MAX = 4
 # A post holds 16383 characters; Claude Code caps each field at 3,500.
 PREVIEW_CHARS = 12000
 CUT = " ⋯ cut"
+
+# Not shown as themselves in the DM (#1804): controls (not \n and \t), format characters with the bidi
+# and zero-width ones, line and paragraph separators, private use, unassigned and lone surrogates.
+_UNSEEN = frozenset({"Cc", "Cf", "Zl", "Zp", "Co", "Cn", "Cs"})
+# Nor these, whatever their category. _ODD is the bridge's list of characters that show as nothing
+# (services/bridge/internal/linkguard/odd.go, held equal by a test); _MORE adds the rest of Unicode's
+# Default_Ignorable_Code_Point (DerivedCoreProperties.txt, unassigned ranges with it) and U+2424, U+2800
+# and U+FFFC, which Mattermost rewrites, shows as a blank or drops. The page's reader holds the same set.
+_ODD = ("\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff"
+        "\ufe00-\ufe0f\U000e0100-\U000e01ef")
+_MORE = ("\u115f-\u1160\u17b4-\u17b5\u180b-\u180f\u2065-\u206f\u3164\uffa0\ufff0-\ufff8"
+         "\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff\u2424\u2800\ufffc")
+_IGNORABLE = re.compile(f"[{_ODD}{_MORE}]")
+_SPACES = " " * 10
+HASH_NOTE = "What follows # may still run."
 # The bridge refuses a longer text (permission.go MaxPromptText) and a request over 64 KiB, of which
 # 2 KiB stay for all but the text.
 TEXT_CHARS = 16000
@@ -197,11 +213,47 @@ def parse(message: str) -> tuple[str, str] | None:
     return ("allow" if m[1].lower().startswith("y") else "deny"), m[2].lower()
 
 
+def _unseen(char: str) -> bool:
+    return char not in "\n\t" and (unicodedata.category(char) in _UNSEEN or _IGNORABLE.match(char) is not None)
+
+
+def _escape(char: str) -> str:
+    units = char.encode("utf-16-be", "surrogatepass")
+    return "".join(f"\\u{units[i:i + 2].hex()}" for i in range(0, len(units), 2))
+
+
+def _visible(text: str) -> str:
+    """The text with every unseen character written as \\uXXXX, so none hides or reorders what is read."""
+    return "".join(_escape(c) if _unseen(c) else c for c in text)
+
+
+def _named(name: str) -> str:
+    """A tool's name for the DM's head: what is not an ASCII letter, digit, `_`, `.`, `:` or `-` stands
+    as \\uXXXX, a backtick too, so nothing is dropped and nothing closes the code it stands in."""
+    return "".join(c if re.fullmatch(r"[\w.:-]", c, re.ASCII) else _escape(c) for c in name) or "?"
+
+
 def _fenced(text: str) -> str:
     """Untrusted text as a code block no backtick run inside can close."""
     runs = [len(r) for r in re.findall(r"`+", text)]
     fence = "`" * max(3, max(runs, default=0) + 1)
     return f"{fence}\n{text}\n{fence}"
+
+
+def _inline(command: str) -> bool:
+    """Whether Mattermost shows the command as inline code just as it is (#1804): by what is allowed, so
+    web and phone agree on it: letters, marks, numbers, punctuation, symbols and single spaces, none at
+    the edges and no run of ten, which would push the rest out of sight."""
+    if command != command.strip(" ") or _SPACES in command:
+        return False
+    return all(c == " " or (unicodedata.category(c)[0] in "LMNPS" and not _unseen(c)) for c in command)
+
+
+def _spanned(command: str) -> str:
+    """Inline code no backtick run inside can close."""
+    fence = "`" * (max((len(r) for r in re.findall(r"`+", command)), default=0) + 1)
+    pad = " " if command.startswith("`") or command.endswith("`") else ""
+    return f"{fence}{pad}{command}{pad}{fence}"
 
 
 def _chars(text: str) -> int:
@@ -659,24 +711,59 @@ def of_mcp_server(tool: str) -> bool:
     return tool.startswith("mcp__")
 
 
+def _command_of(tool: str, params: Mapping[str, Any]) -> tuple[str, str] | None:
+    """A `Bash` call as its command and its other arguments as JSON ("" for none), where the DM shows the
+    command by itself (#1804). None, and the call shows as JSON as any other: a preview that is no whole
+    object, no command text, or one with a character the DM would write as its escape."""
+    args = _read(str(params.get("input_preview", ""))).args if tool == "Bash" else None
+    command = args.get("command") if args else None
+    if args is None or not isinstance(command, str) or not command or any(map(_unseen, command)):
+        return None
+    return command, _others(args, params.get("description", ""))
+
+
+def _others(args: dict[str, Any], said: object) -> str:
+    """A `Bash` call's arguments beside its command as JSON, "" for none; a `description` equal to the
+    prompt's is left out, it is shown as the agent's intent."""
+    shown = _View("Bash", content=False, credential=False).shown(_Node("", args))
+    rest = {k: v for k, v in shown.items() if k != "command" and not (k == "description" and args[k] == said)}
+    return _visible(json.dumps(rest, ensure_ascii=False)) if rest else ""
+
+
+def _command_lines(command: str, rest: str, words: str, how: list[str], most: int) -> list[str]:
+    """The DM's lines under its head for a command: agent text only as code, the labels outside."""
+    shown = _start(command, min(most, PREVIEW_CHARS))
+    lines = ["", "Command:", "", _spanned(shown) if _inline(shown) else _fenced(shown)]
+    if "#" in command:
+        lines += ["", HASH_NOTE]
+    after = [*(["Other arguments:", _fenced(_start(rest, min(most, PREVIEW_CHARS)))] if rest else []),
+             *(["Agent intent:", _fenced(_start(words, most))] if words else []), *how]
+    return [*lines, "", *after] if after else lines
+
+
 def prompt(params: Mapping[str, Any], *, pinned: bool = False, credential: bool | None = None,
            how: bool = True) -> str:
-    """The DM to the human: what wants to run, and how to answer (`pinned`: whether this host
-    pins keys, `credential`: credential_prompt's answer; `how` false: without that last line, which
-    the bridge writes then, step 11). Both texts come from the model's tool call: shown as code,
-    never as markdown. The help text of an MCP server's tool is left out, with its block (#1680)."""
+    """The DM to the human: what wants to run, a `Bash` command by itself (_command_of), and how to
+    answer (`pinned`: whether this host pins keys, `credential`: credential_prompt's answer; `how`
+    false: without that last line, which the bridge writes then, step 11). Both texts come from the
+    model's tool call: shown as code, never as markdown, unseen characters as \\uXXXX. The help text
+    of an MCP server's tool is left out, with its block (#1680)."""
     rid, description, name = (str(params.get(key, "")) for key in ("request_id", "description", "tool_name"))
-    tool, words = re.sub(r"[^\w.:-]", "", name) or "?", not of_mcp_server(name)
-    args = preview(tool, str(params.get("input_preview", "")), credential)
+    bare, words = re.sub(r"[^\w.:-]", "", name, flags=re.ASCII), not of_mcp_server(name)
+    tool = _named(name)  # never shortened: only the name `Bash` itself gets the Bash form
+    description = _visible(description)
+    judged = name if bare == "Bash" else bare  # filtered to `Bash` alone skips no content or credential check
+    call = _command_of(tool, params)
+    args = "" if call else _visible(preview(judged, str(params.get("input_preview", "")), credential))
 
     def text(most: int) -> str:
-        """The DM with none of its three parts longer than `most`."""
-        return "\n".join([
-            f"{a2a.symbol(Mark.LOCK)} **Permission for `{_start(tool, most)}`?** · id `{rid}`",
-            *([_fenced(_start(description, most))] if words else []),
-            _fenced(_start(args, min(most, PREVIEW_CHARS))),
-            *([_how_to_answer(rid, pinned)] if how else []),
-        ])
+        """The DM with none of its parts longer than `most`."""
+        head = f"{a2a.symbol(Mark.LOCK)} **Permission for `{_start(tool, most)}`?** · id `{rid}`"
+        last = [_how_to_answer(rid, pinned)] if how else []
+        if call:
+            return "\n".join([head, *_command_lines(*call, description, last, most)])
+        said = [_fenced(_start(description, most))] if words else []
+        return "\n".join([head, *said, _fenced(_start(args, min(most, PREVIEW_CHARS))), *last])
 
     whole = text(max(PREVIEW_CHARS, len(description), len(tool)))
     if _deliverable(whole):
@@ -723,6 +810,8 @@ class Pending:
     said: set[str] = field(default_factory=set)  # the reasons a yes did not count that the person was told
     checking: asyncio.Lock = field(default_factory=asyncio.Lock)  # one signature at a time
     crowded_out: bool = False  # closed by MAYBE_WAITING_MAX alone: it may still wait at the terminal
+    doubt: bool = False  # left standing by take_left: perhaps answered at the terminal already (#1696)
+    doubt_sent: bool = False  # the bridge was told so, once
 
     def went_out(self) -> None:
         self.out = True
@@ -816,7 +905,7 @@ class Relay:
     def take_left(self, before: float = math.inf) -> dict[str, Pending]:
         """The prompts of the main conversation asked before the person's new prompt, or all of its own at
         the turn's end, now closed (RT-6.13 step 5): it waits at none of them any more. Of those that are
-        not surely its own (promptorigin.of_main) the newest MAYBE_WAITING_MAX stay."""
+        not surely its own (promptorigin.of_main) the newest MAYBE_WAITING_MAX stay, marked `doubt`."""
         self._expire()
         old = {r: p for r, p in self.pending.items() if p.at < before}
         maybe = sorted((r for r, p in old.items() if not promptorigin.of_main(p.tool, p.at)), key=lambda r: old[r].at)
@@ -825,7 +914,14 @@ class Relay:
         taken = {r: p for r, p in old.items() if r not in maybe[-MAYBE_WAITING_MAX:]}
         for rid in taken:
             self._closed(self.pending.pop(rid))
+        for rid in maybe[-MAYBE_WAITING_MAX:]:
+            old[rid].doubt = True
         return taken
+
+    def doubted(self) -> dict[str, Pending]:
+        """The open prompts in doubt that the bridge was not told about."""
+        self._expire()
+        return {r: p for r, p in self.pending.items() if p.doubt and not p.doubt_sent}
 
     def take_all(self) -> dict[str, Pending]:
         """Every open prompt, now closed: the turn ended and no subagent runs (RT-6.13 step 5)."""

@@ -189,6 +189,9 @@ type prompt struct {
 	textsAt      time.Time  // when the text messages were last published
 	refusedNoted bool       // the line under the prompt for a refused signature is posted
 	early        *earlyNote // a closing note that came while the DM was being sent
+	doubt        bool       // the host says it may be answered at the terminal already (doubt.go)
+	doubtDirty   bool
+	doubtAt      time.Time // when the doubt message was last published
 }
 
 type payload struct {
@@ -237,8 +240,8 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 	if !idRE.MatchString(p.ID) {
 		return nil, errors.New("id is no permission request id (five letters a-z without l)")
 	}
-	if p.Op != "prompt" && p.Op != "note" {
-		return nil, fmt.Errorf("op %q is not prompt or note", p.Op)
+	if p.Op != "prompt" && p.Op != "note" && p.Op != "doubt" {
+		return nil, fmt.Errorf("op %q is not prompt, note or doubt", p.Op)
 	}
 	att, err := h.attested(agent, p.Channel)
 	if err != nil {
@@ -249,6 +252,9 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 			return nil, errors.New("a prompt has no close")
 		}
 		return h.prompt(ctx, agent, r, att)
+	}
+	if p.Op == "doubt" {
+		return h.doubt(agent, r)
 	}
 	if p.To != nil || p.Name != nil {
 		return nil, errors.New("a note has no to or name")
