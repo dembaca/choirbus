@@ -3,6 +3,7 @@ import type { Edge, Node } from "@xyflow/react"
 import type { AgentCard, AgentState, GraphData } from "../../api/types"
 import { agentName } from "../agents"
 import { matches } from "../AgentList"
+import { agentLight, homeLights, type Light, type Lit } from "../../live"
 
 /** What the graph strip is drawn from (#353, restored from the graph view of
  * #145): the graph endpoint over the list's scope (people, channels, agents and
@@ -17,6 +18,8 @@ export type GraphInput = {
   query?: string
   /** The agent whose detail is open: its node is marked. */
   selected?: string | null
+  /** The agents that are lit (#1644). */
+  lit?: Lit
 }
 
 export type FlowKind = "person" | "agent" | "channel"
@@ -37,6 +40,8 @@ export type FlowData = {
   selected?: boolean
   /** channel: some shown agent's home, else a guest channel */
   role?: "home" | "guest"
+  /** agent, channel: its light; absent where it has none (#1644) */
+  light?: Light
 }
 
 export type FlowEdgeKind = "trusts" | "coordinates" | "guest"
@@ -75,6 +80,25 @@ const NODE_GAP = 14
  * without one reads them as plain words and is hidden by them. */
 const holds = (text: string, query: string): boolean =>
   query.trim().toLowerCase().split(/\s+/).filter(Boolean).every((w) => text.toLowerCase().includes(w))
+
+/** The lights over the drawn graph (#1644): on the agents, on the homes of own and trusted agents, and on the
+ * line from a lit agent to its home. */
+function lightUp(nodes: Node[], edges: Edge[], cards: readonly AgentCard[], lit: Lit | undefined): { nodes: Node[]; edges: Edge[] } {
+  const homes = homeLights(cards, lit)
+  const lights = new Map<string, Light>([
+    ...cards.map((c): [string, Light] => [agentId(c.name), agentLight(c, lit)]),
+    ...[...homes].map(([home, light]): [string, Light] => [channelId(home), light]),
+  ])
+  const on = (id: unknown): boolean => lights.get(String(id)) === "lit"
+  return {
+    nodes: nodes.map((n) => {
+      const light = lights.get(n.id) ?? "none"
+      return light === "none" ? n : { ...n, data: { ...n.data, light } }
+    }),
+    edges: edges.map((e) => e.data?.kind === "coordinates" && on(e.data.from)
+      ? { ...e, className: `${e.className} graph__edge--lit` } : e),
+  }
+}
 
 /** The strip's nodes and edges. The agents are the graph endpoint's, which holds
  * the list's scope (the server filters it); their state, crown and name come
@@ -154,7 +178,7 @@ export function toFlow(input: GraphInput): { nodes: Node[]; edges: Edge[] } {
   }
 
   const order = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-  return { nodes: [...nodes.values()].sort(order), edges: [...edges.values()].sort(order) }
+  return lightUp([...nodes.values()].sort(order), [...edges.values()].sort(order), cards, input.lit)
 }
 
 /** Places the nodes in three columns, left to right: people, agents, channels.

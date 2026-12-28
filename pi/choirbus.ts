@@ -630,7 +630,8 @@ const CATS = [TASK, OVERHEAD, COORDINATION]
 // (before 0.111.0) and `mattermost-agent-bus` (before 0.96.0) stay here alone (#356's last step).
 const BUS_KEYS = ["ai-agent-bus", "mattermost-agent-bus", "choirbus"]
 // a2a.WORDS; HELLO, IDLE and BYE are overhead (overhead.OVERHEAD_WORDS).
-const BUS_WORDS = new Set(["TASK", "DELEGATE", "ACK", "PROGRESS", "BLOCKED", "WAITING", "RESULT", "DONE", "NO",
+const BUS_WORDS = new Set(["TASK", "DELEGATE", "ACK", "PROGRESS", "BLOCKED", "WAITING", "RESULT", "ANSWER", "DONE",
+  "NO",
   "CANCEL", "HELLO", "IDLE", "BYE", "HANDOVER", "ASSIGNMENTS"])
 const OVERHEAD_WORDS = new Set(["HELLO", "IDLE", "BYE"])
 const POSTING = new Set(["post_message", "reply_in_thread"])
