@@ -319,15 +319,7 @@ class LabLogin(Admin):
         home = (channels or [HOME])[0]
         await self._recreate("TRUST", f"{agent}_trust", trust_consumer(agent, home), True)
         for stream, name, cfg in consumer_specs(agent, channels or [HOME], since):
-            if "_hu_" in name:
-                ch = name.split("_hu_", 1)[1]
-                start = since.get(SINCE_HU + ch, 0)
-                await self._recreate(stream, name, people_consumer(agent, ch, start), bool(start))
-                continue
-            fresh = (stream == "BUS" and "_ch_" in name and bool(since.get(name.split("_ch_", 1)[1]))) \
-                or (name == f"{agent}_dm" and bool(since.get(SINCE_DM))) \
-                or (stream == "PRESENCE" and bool(since.get(SINCE_PRESENCE)))
-            await self._recreate(stream, name, cfg, fresh)
+            await self._recreate(stream, name, *_wanted(agent, stream, name, cfg, since))
         if agent in self._hold:
             self._hold.discard(agent)
             until = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + HOLD_SEC))
@@ -435,6 +427,25 @@ class LabLogin(Admin):
         with contextlib.suppress(Exception):  # the lab may be ending
             await self._attest(agent, home)
             await self.nc.flush(timeout=5)
+
+
+def _wanted(agent: str, stream: str, name: str, cfg: dict[str, Any],
+            since: dict[str, int]) -> tuple[dict[str, Any], bool]:
+    """A login's consumer `name` as the stand-in makes it, and whether it is made anew: a people consumer
+    from the hello's `@hu.<channel>` (anew when it names one), any other as `consumer_specs` has it, anew
+    where the hello names its position (`_fresh`)."""
+    if "_hu_" in name:
+        ch = name.split("_hu_", 1)[1]
+        start = since.get(SINCE_HU + ch, 0)
+        return people_consumer(agent, ch, start), bool(start)
+    return cfg, _fresh(agent, stream, name, since)
+
+
+def _fresh(agent: str, stream: str, name: str, since: dict[str, int]) -> bool:
+    """Whether the hello names the position of the consumer `name`: its channel's, the DMs' or the presences'."""
+    return (stream == "BUS" and "_ch_" in name and bool(since.get(name.split("_ch_", 1)[1]))) \
+        or (name == f"{agent}_dm" and bool(since.get(SINCE_DM))) \
+        or (stream == "PRESENCE" and bool(since.get(SINCE_PRESENCE)))
 
 
 def _since_of(hello: dict[str, Any]) -> dict[str, int]:
