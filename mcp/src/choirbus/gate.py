@@ -384,6 +384,16 @@ async def left_to_named(client: ChatPort, post: Post, uid: str, named: bool | No
     return got is not None and not got[1]
 
 
+async def left_to_crown(client: ChatPort, post: Post, uid: str) -> bool:
+    """RT-6.14 step 8 (#1787): an agent's post (the caller knows the author) is an `ANSWER` that wakes the
+    coordinator and its thread's starter, and `uid` did not start the thread. An unreadable thread: not
+    left, it wakes as before."""
+    if not (post.root_id and channel.answers_person(post)):
+        return False
+    got = await in_thread(client, post.root_id, uid)
+    return got is not None and not got[1]
+
+
 def wake_reason(kind: str, post: Post, in_my_thread: bool) -> str:
     """Why the post would wake a worker (RT-6.2 step 4): mention, dm, thread or
     broadcast (@channel in the text, or props to="all"); '' for a post that

@@ -753,6 +753,7 @@ test("RT-6.9 step 2: a bus tool by its word, kind or first word; other bus tools
     [BUS + "post_message", { kind: "bogus", message: "IDLE x" }, OVERHEAD],
     [BUS + "post_message", { message: "PR #12 merged" }, COORDINATION],
     [BUS + "post_message", { message: "no word" }, COORDINATION],
+    [BUS + "reply_in_thread", { kind: "ANSWER", message: "IDLE since noon" }, COORDINATION],
     ["mcp__mattermost-agent-bus__ask_human", {}, COORDINATION],
     [BUS + "coordinator", {}, COORDINATION],
     [BUS + "wait_for_events", {}, OVERHEAD],

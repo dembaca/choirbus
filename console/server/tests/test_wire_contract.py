@@ -51,6 +51,7 @@ def fleet_scenario():
              task=FIXTURE["card"]["task"], branch=FIXTURE["card"]["branch"],
              asks=FIXTURE["card"]["openAsks"], state=FIXTURE["card"]["state"],
              last_post=FIXTURE["card"]["lastPostAt"] // 1000,
+             posts=FIXTURE["card"]["posts24h"], post_curve="0000120z0001",
              # the bus's start (#367): the card's helloAt, never the presence's time
              since=FIXTURE["card"]["helloAt"] // 1000)),
          ack(1, 1, 1763980760.0)),
@@ -148,7 +149,8 @@ def test_the_last_post_follows_the_anchor_that_arrives_after_the_snapshot(fleet_
     assert wave == [{"type": "card", "card": FIXTURE["card"]}]
     assert wave[0]["card"]["lastPostAt"] == FIXTURE["card"]["lastPostAt"]
     assert first["asksForOperator"] is None
-    anchored = ("lastPostAt", "asksForOperator")
+    assert (first["ownOrTrusted"], first["postMark"]) == (False, None)
+    anchored = ("lastPostAt", "asksForOperator", "ownOrTrusted", "postMark", "posts24h", "postCurve")
     assert {k: v for k, v in first.items() if k not in anchored} == \
         {k: v for k, v in FIXTURE["card"].items() if k not in anchored}
     assert stream.snapshot() == []  # sent once

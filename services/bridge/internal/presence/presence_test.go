@@ -113,10 +113,11 @@ func TestMembershipsAndTheirServerClock(t *testing.T) {
 // #367 (RT-6.37 step 6): the MCP server's card gains `since`, when its bus
 // started. The bridge's presence readers take only the keys they know and
 // ignore the others (no DisallowUnknownFields), so a body with the whole card,
-// `since` among it, still reads its status, bot and shown status.
+// `since` among it, still reads its status, bot and shown status. So do the posts
+// of the last 24 hours and the last hour's curve (#1644).
 func TestAPresenceWithTheCardsSinceStillDecodes(t *testing.T) {
 	body := []byte(`{"v":1,"status":"online","bot":"bot-1","name":"agent-x","harness":"pi",` +
-		`"last_post":1763980700,"since":1763980000,` +
+		`"last_post":1763980700,"since":1763980000,"posts":37,"post_curve":"0000120z0001",` +
 		`"shown":{"home":"home","emoji":"ear","text":"listening","until":1900000000}}`)
 	st, bot, err := Decode(body)
 	if err != nil || st != Online || bot != "bot-1" {

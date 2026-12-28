@@ -35,6 +35,7 @@ from choirbus.natsbus import NatsBus, encode_claim, encode_presence
 
 PAUSE_SEC = 1.0  # the stand-in's pause: the login service's is 10 s (consumers.DefaultPauseAfterLoss)
 LOGIN_PAUSE_SEC = 10.0  # consumers.DefaultPauseAfterLoss
+WINDOW_SEC = 0.2  # PRESENCE_GAP_SEC in the window-end tests
 
 
 async def _deliver(bus: NatsBus, cseq: int, sseq: int | None = None, pending: int = 0) -> None:
@@ -123,6 +124,67 @@ async def test_two_gap_reconnects_are_at_least_the_interval_apart(monkeypatch: p
     mono[0] += 2
     await _deliver(bus, 7)
     assert bus._wake.is_set() and bus._lost
+
+
+async def _held_back_gap(monkeypatch: pytest.MonkeyPatch) -> NatsBus:
+    """A connected bus with a second jump within the window (WINDOW_SEC) of a gap reconnect."""
+    monkeypatch.setattr(natsbus, "PRESENCE_GAP_SEC", WINDOW_SEC)
+    bus, _ = _unit_bus()
+    bus._connected = True
+    await _deliver(bus, 1)
+    await _deliver(bus, 3)
+    bus._wake.clear()  # that reconnect logged in
+    bus._lost = False
+    await _deliver(bus, 5)
+    assert not bus._wake.is_set() and bus._lost
+    return bus
+
+
+async def test_a_gap_within_the_window_reconnects_at_its_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1690: not at the next renewal, and once per window only: further jumps add no reconnect, and
+    one after the window-end reconnect waits for the end of the next window."""
+    bus = await _held_back_gap(monkeypatch)
+    timer = bus._presence_gap_timer
+    await _deliver(bus, 7)
+    assert bus._presence_gap_timer is timer and not bus._wake.is_set()
+    await asyncio.wait_for(bus._wake.wait(), WINDOW_SEC * 4)
+    assert time.monotonic() - bus._last_presence_gap < WINDOW_SEC  # it opened the next window
+    bus._wake.clear()
+    bus._lost = False
+    await _deliver(bus, 9)
+    assert not bus._wake.is_set() and bus._lost
+    await asyncio.wait_for(bus._wake.wait(), WINDOW_SEC * 4)
+
+
+@pytest.mark.parametrize("end", ["stop", "leave", "lost", "login"])
+async def test_no_window_end_reconnect_once_the_connection_or_session_ends(
+        end: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1690: a planned sign-off (stop, or a leave before it, RT-6.59 step 2), a connection gone
+    meanwhile, or one already replaced, gets no login from the window's timer."""
+    bus = await _held_back_gap(monkeypatch)
+    if end == "stop":
+        await bus.stop()
+        assert bus._presence_gap_timer is None
+        bus._stopping = False  # the timer alone is judged here
+    elif end == "leave":
+        bus.left_source = lambda: True
+    elif end == "lost":
+        bus._connected = False
+    else:
+        bus._cancel_presence_gap_timer()  # as _open does
+    bus._wake.clear()
+    await asyncio.sleep(WINDOW_SEC * 2)
+    assert not bus._wake.is_set()
+
+
+async def test_a_new_connection_cancels_the_window_end_reconnect(rig: Rig) -> None:
+    """#1690: _open covers the gap (its hello said lost), so it drops the timer."""
+    bus, _ = await rig.agent("alice")
+    bus._last_presence_gap = time.monotonic()
+    bus._presence_gap(3, 5)
+    assert bus._presence_gap_timer is not None
+    bus._wake.set()  # a lost connection: a reconnect
+    await until(lambda: bus._presence_gap_timer is None and bus.connected)
 
 
 async def test_a_late_start_of_the_replay_is_a_gap(monkeypatch: pytest.MonkeyPatch) -> None:

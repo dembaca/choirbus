@@ -292,6 +292,43 @@
         "b"
       ],
       "holder": "a"
+    },
+    {
+      "name": "shortly past 24 h a withdrawal is out of view: a renewal with an older since counts again",
+      "events": [
+        {
+          "at": 3000,
+          "seq": 3,
+          "name": "b"
+        },
+        {
+          "at": 1000,
+          "seq": 1,
+          "name": "a"
+        },
+        {
+          "at": 1010,
+          "seq": 2,
+          "name": "a",
+          "withdrawn": true
+        },
+        {
+          "at": 87400,
+          "name": "c"
+        },
+        {
+          "at": 87440,
+          "name": "a",
+          "since": 910
+        }
+      ],
+      "now": 87441,
+      "order": [
+        "a",
+        "b",
+        "c"
+      ],
+      "holder": "a"
     }
   ]
 }
