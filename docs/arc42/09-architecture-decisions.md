@@ -8543,7 +8543,13 @@ who are no operators see more in the console (#927).
    operator's reader). The member group is the login service's check alone (amended in the
    build: the console holds no setting of it, `CB_AUTH_MEMBER_GROUP` is the login service's):
    a token without it gets no credential at the next issue, and the reading shows the refusal
-   as an operator's does. The login service decides each
+   as an operator's does. **Amended 2026-12-28 (#1818, from 0.134.0):** a first login the bus
+   refuses is tried for 15 minutes, as an operator's, no longer for two: NATS says the same for
+   too many logins, a login service that is down and a person who is no member, so a member's page
+   comes back by itself. A person who is no member costs the login service 21 refused tries a login
+   at most (8 before), after the first six one a minute, only while a page is open, and each weighs
+   on their own bucket (point 3's limits), one request on the console's address
+   ([RT-6.43 step 4](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)). The login service decides each
    issue by the token's groups as well, so a renewal of a member's reader never yields the
    operator's. A person whom the brake holds gets no credential and the session ends, as an
    operator's does (RT-6.43 step 4). A sphere that changed (a home joined or left, an agent
