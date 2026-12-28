@@ -57,9 +57,14 @@ var busWords = map[string]bool{"TASK": true, "DELEGATE": true, "ACK": true, "PRO
 	"BLOCKED": true, "WAITING": true, "RESULT": true, "DONE": true, "NO": true, "CANCEL": true,
 	"HELLO": true, "IDLE": true, "BYE": true, "HANDOVER": true, "ASSIGNMENTS": true}
 
+// keptWords are bus words that say something to a person ("NO – not trusted",
+// "WAITING for approval"): the card keeps them.
+var keptWords = map[string]bool{"NO": true, "BLOCKED": true, "WAITING": true, "CANCEL": true}
+
 // leadingWord is a text's first word after an optional 👑, in backticks or not, with
-// what parts it from the rest: ` · `, a colon or a dash, a line break or spaces.
-var leadingWord = regexp.MustCompile("^\\s*(👑)?\\s*`?([A-Z]{2,11})`?([ \t]*[·:—–-][ \t]*|[ \t]*\n\\s*|[ \t]+)")
+// what parts it from the rest: ` · `, a colon or a dash, a line break, or spaces
+// (these only after a word in backticks: a bare word may start a sentence).
+var leadingWord = regexp.MustCompile("^\\s*(👑)?\\s*(`?)([A-Z]{2,11})(`?)([ \t]*[·:—–-][ \t]*|[ \t]*\n\\s*|[ \t]+)")
 
 // linkRE is what may be a link in a quoted line: a URL with `://`, `mailto:` or
 // `tel:`, a `www.` name, a bare domain (labels of letters, digits, `_` or `-`, the
@@ -248,18 +253,28 @@ func cardOf(q *question, text string) (map[string]any, int) {
 // withoutBusWord is text without its leading bus word and what parts it from the
 // rest; a 👑 before it stays, and a block after a line break stays on a line of its own.
 func withoutBusWord(text string) string {
-	m := leadingWord.FindStringSubmatchIndex(text)
-	if m == nil || !busWords[text[m[4]:m[5]]] || strings.TrimSpace(text[m[1]:]) == "" {
+	m := leadingWord.FindStringSubmatch(text)
+	if m == nil || strings.TrimSpace(text[len(m[0]):]) == "" || !dropped(m[3], m[2]+m[4], m[5]) {
 		return text
 	}
-	rest := text[m[1]:]
-	if m[2] < 0 {
+	rest := text[len(m[0]):]
+	if m[1] == "" {
 		return rest
 	}
-	if strings.Contains(text[m[6]:m[7]], "\n") {
+	if strings.Contains(m[5], "\n") {
 		return "👑\n\n" + rest
 	}
 	return "👑 " + rest
+}
+
+// dropped says the card leaves out word with its backticks ticks and separator sep:
+// a bus word that says nothing to a person, in both backticks or none, and bare only
+// before a mark or a line break.
+func dropped(word, ticks, sep string) bool {
+	if !busWords[word] || keptWords[word] || (ticks != "" && ticks != "``") {
+		return false
+	}
+	return ticks != "" || strings.TrimSpace(sep) != "" || strings.Contains(sep, "\n")
 }
 
 // AnswerOf is the answer an answer card holds (the history read's message,

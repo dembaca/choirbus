@@ -165,7 +165,7 @@ func fieldOf(t *testing.T, c map[string]any) string {
 // line; the next post is plain.
 func TestTheFirstAnswerAfterAPersonsPostIsACard(t *testing.T) {
 	m, sink := cardMirror(t)
-	text, cards := (cardRig{t, m, sink}).answer("agent-a", "RESULT all green @bob", map[string]any{"a2a.a2a_kind": "result"})
+	text, cards := (cardRig{t, m, sink}).answer("agent-a", "`RESULT` · all green @bob", map[string]any{"a2a.a2a_kind": "result"})
 	c := answerCardOf(t, cards)
 	if c["text"] != "> What is the state of \\#12?" {
 		t.Fatalf("card text: %q", c["text"])
@@ -222,7 +222,11 @@ func TestTheCardLeavesOutTheLeadingBusWord(t *testing.T) {
 		"👑 `RESULT` · all green":    "👑 all green",
 		"`RESULT` · all green":      "all green",
 		"RESULT: all green":         "all green",
-		"DONE all green":            "all green",
+		"DONE all green":            "DONE all green",
+		"`DONE` all green":          "all green",
+		"NO – not trusted by me":    "NO – not trusted by me",
+		"`WAITING` · for approval":  "`WAITING` · for approval",
+		"`RESULT · x":               "`RESULT · x",
 		"👑 DONE — all green":        "👑 all green",
 		"RESULT\n\n- a\n- b":        "- a\n- b",
 		"👑 RESULT\n\n- a":           "👑\n\n- a",
