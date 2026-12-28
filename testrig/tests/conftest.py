@@ -36,7 +36,7 @@ def pytest_configure(config: pytest.Config) -> None:
     # Every connection here is loopback. An ambient HTTP(S)_PROXY would send it
     # to a proxy host that does not exist, and both `httpx` (trust_env) and
     # `websockets` (proxy=True) honour those variables by default: on a machine
-    # that sets one, 25 of 29 tests in test_gateway_and_stub.py failed here with
+    # that sets one, 25 of 29 of the rig's proxy tests failed here with
     # `Connect call failed ('127.0.0.1', 9)`. Cleared once for the session
     # rather than at twenty call sites, so a new test cannot forget it.
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",

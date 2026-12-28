@@ -9,17 +9,16 @@ receives with `wait_for_events` — with their home over NATS, against a real
 nats-server behind a byte proxy (ADR-014 phase 1), and `coord-run` hard-stops
 the coordinator and measures the take-over. Every number it prints is about that
 path: frames the sender handed to the server, frames the receiver's tool
-returned, the time between, and what the stub and the relay saw. It is the same
+returned, the time between, and what the relay saw. It is the same
 bookkeeping (`runner.Run`) and the same formulas the echo run uses, so the two
 runs' numbers compare directly. See [The NATS transport](#the-nats-transport)
 below.
 
 **NATS only.** Since 0.118.0 the server has no Mattermost path (ADR-032): a session
-without a NATS side (`CB_NATS_URL` and a login) refuses every tool. The rig's Mattermost transport, which ran
-the servers against the Mattermost stand-in (`stub.MattermostStub`) through the frame
-proxy (`proxy.GatewayProxy`), went with it: `--transport` takes `nats` alone, the
-default, and `--transport mattermost` exits 2. The stand-in still answers the HTTP
-calls a NATS-home session's tooling may make.
+without a NATS side (`CB_NATS_URL` and a login) refuses every tool. `--transport` takes
+`nats` alone, the default, and `--transport mattermost` exits 2. The rig's stand-in for
+Mattermost, and the proxy that passed HTTP through to it, are gone too (#1550): no host
+has a chat URL.
 
 **What it does not measure:** the 100 human posts under fault of the coordinator
 row, and whether an event was handled twice or not at all across a take-over:
@@ -43,7 +42,7 @@ Two kinds of fault, deliberately in two different places:
 |---|---|---|
 | Server killed (`SIGKILL`) | the operating system, on a process the harness started (`proc.kill_child`) | a fake kill leaves the victim running; the point is that the process is **gone** |
 | Network cut | the proxy aborts the transport with no close frame (`--fault cut`) | a socket the harness merely stops reading still accepts writes, and a clean close is not a cut; the peer must see the connection drop |
-| Frame dropped, duplicated, reordered, stalled, blackholed, half-open, cut (`echo-run`) | a WebSocket proxy in front of the endpoint (`proxy.FrameProxy`; `proxy.GatewayProxy` only in the rig's own tests since the Mattermost transport is gone) | a real endpoint cannot be made to duplicate or reorder a frame on demand. The proxy relays **the server's own bytes** and only decides whether, when and how often the client sees them: the message stays real, its delivery does not |
+| Frame dropped, duplicated, reordered, stalled, blackholed, half-open, cut (`echo-run`) | a WebSocket proxy in front of the endpoint (`proxy.FrameProxy`) | a real endpoint cannot be made to duplicate or reorder a frame on demand. The proxy relays **the server's own bytes** and only decides whether, when and how often the client sees them: the message stays real, its delivery does not |
 | NATS line cut, blackholed, stalled, half-open; server restarted or hung; client killed (`bus-run`) | a byte proxy in front of nats-server (`proxy.ByteProxy`), the operating system for the rest | NATS has no frames to count, so each fault is a window in time; see [The NATS transport](#the-nats-transport) |
 
 `stall` delays **application** frames. Control frames (ping/pong) are handled
@@ -61,12 +60,9 @@ line is not a close: nothing gets an error, the client only notices when its
 own heartbeat gives up. Accepted by a test that dials through the proxy with
 `ping_interval=0.5, ping_timeout=0.5` and sees the connection fail.
 
-The proxy is why "duplicated" and "reordered" are measurable at all. Until
-0.118.0 the bus was pointed at `proxy.GatewayProxy`, which forwarded every HTTP
-request unchanged to the stub and proxied only `/api/v4/websocket` frame by
-frame; with the Mattermost transport gone, the frame faults run in `echo-run`
-alone. `FrameProxy` serves that bare WebSocket endpoint. Both proxies share one
-implementation of the faults (`proxy.FaultRelay`).
+The proxy is why "duplicated" and "reordered" are measurable at all. `FrameProxy`
+serves a bare WebSocket endpoint; its faults are one implementation
+(`proxy.FaultRelay`). The frame faults run in `echo-run` alone.
 
 Invariant: a frame goes out **at most once** unless the fault is `duplicate`.
 Drop, reorder and stall change whether or when, never how often, which is what
@@ -112,19 +108,8 @@ round trip. `bus-run` needs `uv sync --directory mcp` and a nats-server: it runs
 the real server as a subprocess, found by asking each candidate interpreter
 whether it imports the package (this project's own venv does not, by design).
 
-The stub and the HTTP-passing proxy are exercised by the testrig's own tests. The scripts that ran
-the bus's Mattermost adapter against the stub (`stub_roundtrip.py`, `probe_status_shape.py`,
-`probe_bus_calls.py`, `probe_bus_frames.py`) are gone with that adapter (0.118.0, ADR-032): no host
-talks to Mattermost any more, so the stub only answers the calls a NATS-home session's
-tooling may still make.
-
-The stub's `KNOWN` table lists the calls it answers. A run reports any *other*
-call that reached it in `notes`, and `bus-run` exits 1 on it (a new gap is a
-broken rig, not a delivery number).
-
 `bus-run`'s exit code says whether its numbers can be compared: 0 for a run
-whose baseline lost nothing and whose stand-in answered every call, 1 when the
-stub did not know a call, when the receiver's inbox never opened, when the run
+whose baseline lost nothing, 1 when the receiver's inbox never opened, when the run
 sent no frame at all, when a baseline lost a frame, when a fault run whose
 session must come back never did (a send after the window under `restart`,
 `hang`, `cut` and `blackhole`; a post after the resume under `kill-client`: the
@@ -198,7 +183,6 @@ does. What stands in for what (`natsrig.py`):
 | the login service's credential | a static nkey user per agent with the rights `services/auth/internal/callout/perms.go` grants for the home |
 | the login service's streams and consumers | an admin user makes them, and remakes an agent's consumers from the `since` of its CONNECT, which the byte proxy hands it before the server sees it (the callout's part) |
 | the Keycloak login | `natsserver.py`, a shim that installs a stand-in login with the agent's nkey and then runs the server's normal entry point; product code unchanged |
-| Mattermost | the stub, for the half of a NATS-home session that still uses it (bot, roster, status) |
 | the bridge's records (only with `CB_PLANB_TEST=2`) | the admin writes the bridge's signal with the bot prefix `agent-`, a bot record per agent and the owner's account record, again every 60 s (`Admin.play_bridge`) |
 
 The config, the streams and the consumers copy the `rig` fixture and
@@ -300,24 +284,14 @@ holder's presence turned stale, a lower bound. A hard-stopped holder sends no
 old: three stops on 2026-11-26 measured 89, 90 and 120 s (the rig's `CB_HEARTBEAT_SEC=30` — the bus minimum, the default is 300 — adds the second beat), against the phase-4
 target of 30 s. The run exits 1 when any hard stop was not taken over within `--deadline-sec` (fewer take-overs than stops, #822), and when none was; the 30 s target at p95 is a reported number (`takeover_p95`), not an exit code, since today's NATS crown cannot meet it (90 to 150 s, above).
 
-`coord-run --no-bot` runs the same stops with sessions that have no Mattermost bot (plan B
-piece 14, RT-6.18 step 13): no token, no registrar, and the admin writes what the login
-service writes for a fully switched home (`Admin.play_planb`, again every 600 s): each
-agent's channel record and its attestation (no plan B record since 0.123.0, #1023)
-(with piece 4 on, a claimant without one does not stand, and every session would see only
-itself as the holder). Each session's `session_start` decides no bot from those records
-(`CB_PLANB_TEST` would not do, the decision ignores it), and its crown log is keyed by its
-NATS name. `--mixed` gives every other session its bot (the first has one). The report adds
-`bots`, `two_crowns` (samples in which two live sessions' crown logs both held the crown),
-`mattermost_calls` (what reached the stub) and each stop's `killed_bot`/`successor_bot`;
-the run exits 1 on two crowns, and with `--no-bot` on any request to the stub. The consumers
-follow `consumers/manager.go` here too: the attestations, the people's lanes and the channel
-record. `tests/test_coord_nobot.py` runs one stop of each against a real nats-server.
-
-```
-uv run --directory testrig bus-testrig coord-run --no-bot --stops 1 --sessions 2 --summary
-uv run --directory testrig bus-testrig coord-run --mixed --stops 1 --sessions 2 --summary
-```
+The login service's records every session reads (RT-6.18 step 13) the admin writes too
+(`Admin.play_planb`, again every 600 s): each agent's channel record and its attestation
+(no plan B record since 0.123.0, #1023; with piece 4 on, a claimant without one does not
+stand, and every session would see only itself as the holder). The consumers follow
+`consumers/manager.go`: the attestations, the people's lanes and the channel record.
+The report adds `two_crowns` (samples in which two live sessions' crown logs both held
+the crown), and the run exits 1 on any. `tests/test_natsrig.py` runs one stop against a
+real nats-server.
 
 CI (`.github/workflows/testrig.yml`): the `harness` job runs `--fault all --count
 10`, one hard stop and, with `CB_PLANB_TEST=2`, a cut of 20 posts on every PR; the
@@ -338,11 +312,9 @@ testrig/
   measurands.toml       the names, their acceptance row, their status
   src/bus_testrig/
     cli.py              bus-testrig measurands | echo-run | bus-run | coord-run
-    gateway.py          one port speaking HTTP and the WebSocket upgrade
-    stub.py             MattermostStub: the measured REST answers and a scripted socket
     bus.py              the MCP server as a subprocess
     measurands.py       reads measurands.toml; a run cannot report an undeclared name
-    proxy.py            the proxies (WebSocket-only, HTTP-passing, bytes for NATS) and the faults
+    proxy.py            the proxies (WebSocket frames, bytes for NATS) and the faults
     proc.py             the operating-system faults, and where they cannot be produced
     runner.py           a run's bookkeeping, the percentiles, the report, the summary
     natsrig.py          the NATS transport: nats-server, the login service's part, the run

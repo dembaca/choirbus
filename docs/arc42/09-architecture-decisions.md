@@ -1602,7 +1602,8 @@ hosts), or everything at once per tenant; rejected for a flag per channel in the
    rights and injects faults (server restart or hang, a receiver killed and resumed, the line cut, blackholed,
    stalled or frozen; its nats-server, as the tests' servers, ends with the process that started it, also after
    SIGKILL, and listens on 127.0.0.1 only, #1377); `coord-run` hard-stops the crown holder and fails when a stop is not taken over (#822),
-   reporting `takeover_p95`. CI runs it. Findings: no loss under server faults once the sender reconnects quickly
+   reporting `takeover_p95`. It has no Mattermost stand-in any more (#1550): no host has a chat URL since 0.118.0.
+   CI runs it. Findings: no loss under server faults once the sender reconnects quickly
    (#222); a killed receiver loses the post in flight (#213, now mostly caught by the read mark); a holder killed
    without `bye` keeps the crown until its presence is 90 s old, so the 30 s take-over target is not met by the
    NATS crown (first runs: 89 to 120 s). Not run: human posts under fault, runs in the lab with several harnesses
