@@ -21,6 +21,7 @@ store's calls run in a thread (`foreignpost.off_loop`): its lock may wait.
 from __future__ import annotations
 
 import asyncio
+import functools
 import itertools
 import logging
 import time
@@ -31,7 +32,7 @@ from typing import Any
 from . import (a2a, asks, foreignanswer, foreignarrival, foreignask, foreignentry, foreignhandover, foreignhold, foreignjudge,
                foreignnames, foreignopenask, foreignrequests as fr, foreignsweep, gate)
 from .backlog import Retry
-from .foreignarrival import ADDRESSED, DECIDED, LATER, PASS, SKIP, _Arrival, _Author, _Verdict
+from .foreignarrival import ADDRESSED, DECIDED, LATER, PASS, SKIP, TOLD, _Arrival, _Author, _Verdict
 from .foreignask import PERSON
 from .foreignentry import Held
 from .foreignmark import anchor
@@ -77,8 +78,9 @@ class Gate:
     _pins: dict[str, list[Any]] = field(default_factory=dict, repr=False)  # post id -> its backlog.Pins held here (RT-6.65)
     _waiting: dict[str, Held] = field(default_factory=dict, repr=False)  # not judged yet, until its event is queued
     _acting: dict[str, foreignsweep.Turn] = field(default_factory=dict, repr=False)  # post -> the path that has it now
-    _told: set[str] = field(default_factory=set, repr=False)  # posts whose held_back event this process queued
-    _sent: dict[str, str] = field(default_factory=dict, repr=False)  # post handed on -> the digest of what was queued
+    # post that waited or was handed on -> what of it was queued last here: the digest of its text, and whether held back
+    _last: dict[str, tuple[str, bool]] = field(default_factory=dict, repr=False)
+    over: bool = field(default=False, repr=False)  # the inbox is closed (`ended`) and not connected again
     answers: dict[str, Any] = field(default_factory=dict, repr=False)  # post -> the owner's answer waiting for the lock
     _reacted: dict[str, Any] = field(default_factory=dict, repr=False)  # server's ask -> its newest answer not read yet
     _handed_at: dict[str, int] = field(default_factory=dict, repr=False)  # post -> the stamp of its last hand-over here
@@ -97,16 +99,24 @@ class Gate:
         got = await self._foreign(event, channel_type)
         if got in (DECIDED, LATER):
             self.keep_sweeping()  # after each post judged: an entry may be open now (RT-6.63 step 7)
-        if got == SKIP:
+        if got in (SKIP, TOLD):
             self._waiting.pop(event.post.id, None)
+            if got == TOLD:
+                self._pin(event)  # RT-6.65: held, its ask not answered yet
+            else:
+                self.let_go(event.post.id)
             self.inbox.handled(event.post)  # its NATS post is the one delivered, or held; or hidden
             return False
         if got == LATER:
-            self._pin(event)  # RT-6.65: judged again later
+            if _too_old(event.post):
+                self.let_go(event.post.id)  # judged no more (`wait`)
+            else:
+                self._pin(event)  # RT-6.65: judged again later
             return False
         if got != DECIDED:
             if not await self.inbox.as_written(event, channel_type):
                 self._waiting.pop(event.post.id, None)
+                self.let_go(event.post.id)
                 return False
             await self.inbox._gate(event, channel_type)
         elif event.held_back:
@@ -116,18 +126,29 @@ class Gate:
 
     def _pin(self, event: Any) -> None:
         """RT-6.65: a person's post held here keeps the durable people position before it until `let_go`."""
-        mark = getattr(event, "mark", None)
+        mark, pid = getattr(event, "mark", None), event.post.id
         if mark is not None:
             mark.held = True
-            pins = self._pins.setdefault(event.post.id, [])
-            if not any(m is mark for m in pins):  # an edit has a mark of its own
+            pins = self._pins.setdefault(pid, [])
+            if not any(m is mark for m in (*pins, *self._pins.get(_EDIT + pid, ()))):  # an edit has a mark of its own
                 pins.append(mark)
 
-    def let_go(self, pid: str) -> None:
-        """RT-6.65: the held post `pid` is settled (its ask answered, or handed on before): its pins may go."""
-        for mark in self._pins.pop(pid, []):
+    def let_go(self, pid: str, *, edits: bool = False) -> None:
+        """RT-6.65: the held post `pid` is settled (its ask answered, or handed on before): its pins may go; that of
+        an edit still to be judged (`behind`) only with `edits`."""
+        for mark in self._pins.pop(pid, []) + (self._pins.pop(_EDIT + pid, []) if edits else []):
             mark.held = False
             mark.settle()
+
+    def behind(self, event: Any, channel_type: str | None) -> str:
+        """The post is in another path's hands: judged after it, from its timer. An edit's pin stays until the edit
+        itself is judged, whatever becomes of the text before it."""
+        if event.edited and event.mark is not None:
+            event.mark.held, pid = True, event.post.id
+            self._pins[pid] = [m for m in self._pins.get(pid, ()) if m is not event.mark]
+            self._pins.setdefault(_EDIT + pid, []).append(event.mark)
+        self.look_again(event, channel_type)
+        return LATER
 
     def pins_queued(self, event: Any) -> None:
         """RT-6.65: `event` is queued for the agent, whichever path judged the post before: the oldest pin held for
@@ -145,20 +166,52 @@ class Gate:
         if not foreignarrival.judged_here(event, self.me):
             return PASS
         if not await foreignsweep.turn(self, event):  # one path at a time judges and writes a post
-            self.look_again(event, channel_type)
-            return LATER
+            return self.behind(event, channel_type)
+        pid = event.post.id
+        waited = pid in self._waiting
+        if event.edited and (pins := self._pins.pop(_EDIT + pid, [])):
+            self._pins.setdefault(pid, []).extend(pins)  # its turn now
         try:
+            if left := self._left(event):
+                return left
+            self._waiting.setdefault(pid, replace(self._entry_of(event), later=True))  # until its event is queued
             mine = await self.inbox._in_own_thread(event.post, event.kind, copies_unsure=True)
-            return await arrive(_Arrival(self, event, mine is not False, channel_type))  # None, unsure: held
+            got = await arrive(_Arrival(self, event, mine is not False, channel_type))  # None, unsure: held
         except foreignhold.Busy:  # the store: judged again, never passed as today (its entry may be a release)
             await self.wait(event, channel_type)
             return LATER
         except Exception as exc:  # noqa: BLE001 — with a record in force: held, judged again; never passed
             log.info("foreign request %s not judged: %s", event.post.id or None, type(exc).__name__)
-            if await foreignarrival._no_record():
-                return PASS
-            await self.wait(event, channel_type)
-            return LATER
+            if event.held_back:
+                return DECIDED  # held, and only its ask failed: the sweep asks
+            if not await foreignarrival._no_record():
+                await self.wait(event, channel_type)
+                return LATER
+            got = PASS
+        if got == PASS and not waited:
+            self._waiting.pop(pid, None)  # a post as today, which never waited
+        return got
+
+    def _left(self, event: Any) -> str:
+        """What the path before this one left of the post: SKIP or TOLD where it ended there, "" where this one is
+        to judge it. The same text comes to the agent once; an edit is a post of its own."""
+        key = foreignentry.key(self.me, event.post.id)
+        if self.flying(key, event):
+            return ""
+        kept = foreignhold.held_for(self.me).get(event.post.id)
+        if self._told(event, kept):
+            return TOLD if kept is not None and not kept.answer else SKIP
+        gone_on = event.rejudged and kept is None and event.post.id not in self._waiting
+        return SKIP if gone_on or self.was_queued(event, held=False) else ""
+
+    def _told(self, event: Any, kept: Held | None) -> bool:
+        """This process told the agent already that the post is held back, and no release is owed."""
+        if kept is not None and kept.pending:
+            return False
+        if self.was_queued(event, held=True):
+            return True
+        decided = kept is not None and not kept.later and not event.edited
+        return decided and self._last.get(event.post.id, ("", False))[1]
 
     async def _hushed(self, event: Any) -> bool:
         """A system reply (the prop `<prefix>system`, which anyone's client can set) by someone of another circle
@@ -172,23 +225,26 @@ class Gate:
 
     async def wait(self, event: Any, channel_type: str | None) -> None:
         """Judged again in RETRY_SEC; kept in the store as not judged yet, so a restart judges it again too."""
-        post = event.post
-        who = str(post.user_id or "").removeprefix(PERSON)
-        h = Held(post=post.id, root=post.root_id, channel=post.channel_id, kind=event.kind, source="", who=who,
-                 anchor="", home="", agent=self.me, at=int(time.time()), post_at=int(post.create_at or 0),
-                 **foreignentry.as_read(post))
+        post, h = event.post, self._entry_of(event)
         self._waiting[post.id] = replace(h, later=True)  # before the write: an entry displaced is still waited for
         try:
             kept = await _off_loop(foreignhold.wait, h, handed_on=self.flying(h.key, event))
         except foreignhold.Busy:
             kept = False  # not written: judged straight from its timer
-        if time.time() * 1000 - (post.create_at or 0) >= foreignentry.HELD_SEC * 1000:
+        if _too_old(post):
             self._waiting.pop(post.id, None)
             return  # past 24 h: never released
         if kept:
             self.look_again(event, channel_type)
         else:  # beyond LATER_MAX, or not written: no entry, so one timer judges these posts, as the inbox does
             self._wait_unkept(event, channel_type)
+
+    def _entry_of(self, event: Any) -> Held:
+        post = event.post
+        who = str(post.user_id or "").removeprefix(PERSON)
+        return Held(post=post.id, root=post.root_id, channel=post.channel_id, kind=event.kind, source="", who=who,
+                    anchor="", home="", agent=self.me, at=int(time.time()), post_at=int(post.create_at or 0),
+                    **foreignentry.as_read(post))
 
     def look_again(self, event: Any, channel_type: str | None, pid: str = "") -> None:
         """The post judged again in RETRY_SEC, by its one timer; an edit takes the place of the text before it."""
@@ -207,10 +263,13 @@ class Gate:
             gone = next(iter(self._unkept))
             del self._unkept[gone]
             self._waiting.pop(gone, None)
+            self.let_go(gone)
             log.info("foreign requests: post %s is judged no more: more than %d wait unkept", gone, foreignsweep.UNKEPT_MAX)
         self.once_in(_UNKEPT, foreignsweep.RETRY_SEC, self._judge_unkept)
 
     async def _judge_unkept(self) -> None:
+        if self.over:
+            return  # `connected` sets the timer again
         waiting, self._unkept = self._unkept, {}
         for event, channel_type in waiting.values():
             try:
@@ -226,9 +285,9 @@ class Gate:
         pid = event.post.id
         if foreignhandover.settled_here(foreignentry.key(self.me, pid)) and not foreignsweep.newer(self, event):
             self._waiting.pop(pid, None)
-            self.let_go(pid)
+            self.let_go(pid, edits=True)
             return
-        if pid in foreignhold.held_for(self.me):
+        if _open_entry(self.me, pid) is not None:
             await self.safely(pid, event=event, channel_type=channel_type)
             return
         await self.inbox._classified(replace(event), channel_type)  # an event of its own: its turn is told by it
@@ -269,7 +328,10 @@ class Gate:
 
     async def safely(self, pid: str, **kw: Any) -> str:
         """`rejudge` on a timer or for a freed slot: an error judges it again in RETRY_SEC while it may still come
-        through, and never ends the timer or blocks the next entry."""
+        through, and never ends the timer or blocks the next entry. Nothing once the session ended (`over`): the next
+        one judges the post."""
+        if self.over:
+            return LATER
         try:
             return await self.rejudge(pid, **kw)
         except Exception as exc:  # noqa: BLE001 — judged again
@@ -282,6 +344,7 @@ class Gate:
     async def _not_read(self, held: Held, post: Any, start: bool) -> str:
         if post is None:
             self._waiting.pop(held.post, None)
+            self.let_go(held.post, edits=True)
             await lost(self.client, held)  # read, and not there: the requester writes anew (where asked)
             return ""
         if held.releasable(time.time()):  # the read failed: tried again
@@ -433,7 +496,8 @@ class Gate:
         """RT-6.63, #1613: this process hands the post over now (a release, or a hand-on): a held_back event of it
         from before supersedes this, one held after it (an edit held again) does not (`superseded`)."""
         self._handed_at[pid] = stamp()
-        self._told.discard(pid)  # one held after it is told anew
+        if self._last.get(pid, ("", False))[1]:
+            del self._last[pid]  # one held after it is told anew
 
     def superseded(self, event: Any) -> bool:
         """RT-6.63, #1613: a held_back event whose post this process handed over after it was held: one request
@@ -441,10 +505,15 @@ class Gate:
         so one put back (`nack`) is checked again; dropped there, it wakes nobody and moves no mark."""
         return bool(event.held_back) and self._handed_at.get(event.post.id, 0) > event.held_stamp
 
-    def told(self, event: Any) -> bool:
-        """This process told the agent already that the post is held back; an edit is a post of its own, but not a
-        second time when it is judged again."""
-        return event.post.id in self._told and (event.rejudged or not event.edited)
+    def note_queued(self, pid: str, text: str, held: bool) -> None:
+        self._last.pop(pid, None)
+        self._last[pid] = (text, held)
+        while len(self._last) > _LAST_MAX:
+            del self._last[next(iter(self._last))]
+
+    def was_queued(self, event: Any, *, held: bool) -> bool:
+        """The very text of `event` is what of its post was queued last here, held back or handed on."""
+        return self._last.get(event.post.id) == (foreignentry.digest(event.post), held)
 
     fly, flying, queued, done = foreignsweep.fly, foreignsweep.flying, foreignsweep.queued, foreignsweep.done
     broken_off = foreignsweep.broken_off
@@ -489,16 +558,30 @@ class Gate:
         task.add_done_callback(self._tasks.discard)
 
     async def connected(self) -> None:
-        """After each connect: the sweep (RT-6.63 step 7). A new session of the agent in this process hands over
-        again what the earlier one handed over and its agent did not collect, and judges its entries again."""
+        """After each connect: the sweep (RT-6.63 step 7)."""
+        self.begins()
+        await self.sweep()
+
+    def begins(self) -> None:
+        """A connect begins, before the first event. A new session of the agent in this process hands over again what
+        the earlier one handed over and its agent did not collect, and judges its entries again."""
         if self.me in _ENDED:
             _ENDED.discard(self.me)  # an earlier session of the agent ended in this process: this one is new
             foreignhandover.new_session(self.me)
             foreignsweep._SWEPT.discard(self.me)
-        await self.sweep()
+        if self.over:  # this gate's inbox opened again: its timers that ran out while it was closed
+            self.over = False
+            self._timers_again()
+
+    def _timers_again(self) -> None:
+        for pid in set(self._waiting) - set(self._unkept):
+            self.once_in(pid, foreignsweep.RETRY_SEC, functools.partial(self.safely, pid))
+        if self._unkept:
+            self.once_in(_UNKEPT, foreignsweep.RETRY_SEC, self._judge_unkept)
 
     def ended(self) -> None:
         """The session ended (session_end): the agent's next session in this process starts anew (`connected`)."""
+        self.over = True
         if self.me:
             _ENDED.add(self.me)
 
@@ -568,6 +651,11 @@ def _retry_waits(again: Any) -> None:
         again.wait()
 
 
+def _too_old(post: Any) -> bool:
+    """Past HELD_SEC a post not judged is never released."""
+    return bool(time.time() * 1000 - (post.create_at or 0) >= foreignentry.HELD_SEC * 1000)
+
+
 def _open_entry(me: str, pid: str) -> Held | None:
     """The entry of `pid` while something is left to do for it."""
     held = foreignhold.held_for(me).get(pid)
@@ -591,6 +679,8 @@ def _lane_type(post: str) -> str | None:
     return "D" if dm_seq(post) is not None else None
 
 
+_LAST_MAX = 4096  # `Gate._last`: only paths that meet need it, so the oldest may go
+_EDIT = "edit "  # `Gate._pins`: the pins of a post's edits that wait for the path before them (`Gate.behind`)
 _UNKEPT = " unkept"  # the timer of the posts that wait with no entry (Gate._wait_unkept)
 _ENDED: set[str] = set()  # the agents whose session ended in this process, before their next one connected
 
@@ -598,20 +688,13 @@ _ENDED: set[str] = set()  # the agents whose session ended in this process, befo
 async def arrive(a: _Arrival) -> str:
     """RT-6.63 for one post: PASS (the gate of RT-6.16 judges it as today), DECIDED (held back: event.gated, the
     post blanked; or a request ok: event.request_ok), LATER (judged again in RETRY_SEC, kept as not judged yet),
-    SKIP (a bridge's copy of a kept NATS post, or a post another path brought to its end). The arrival has the
-    post's turn (`_foreign`) and reads what the path before it left."""
+    SKIP (a bridge's copy of a kept NATS post). The arrival has the post's turn (`Gate._foreign`)."""
     copy = foreignnames.copy_of(a)
     if got := _taken_elsewhere(a, copy):
         return got
     kept = foreignhold.held_for(a.me).get(a.event.post.id)
-    if a.gate.told(a.event) and not (kept is not None and kept.pending):
-        if kept is not None and not kept.answer:
-            a.gate._pin(a.event)  # RT-6.65: held, its ask not answered yet
-        return SKIP
     if kept is not None and not kept.later:  # judged before (a restart, a backfill, an edit): as it was decided
         return await _as_kept(a, kept)
-    if kept is None and a.event.rejudged and a.event.post.id not in a.gate._waiting:
-        return SKIP  # judged again, and the post waits no more: another path judged it first and acted alone
     return await _judged_now(a, kept, copy)
 
 
@@ -624,12 +707,9 @@ def _taken_elsewhere(a: _Arrival, copy: str) -> str:
 
 
 async def _judged_now(a: _Arrival, kept: Held | None, copy: str) -> str:
-    """`arrive` for a post not decided yet: judged now, then acted on. It counts as waiting until its event is queued
-    (`foreignsweep.queued`), so an error or a cancel before leaves it to the next path."""
-    if kept is not None:
-        a.gate._waiting.setdefault(kept.post, kept)
-        if kept.kind in ADDRESSED:
-            a.event.kind = kept.kind  # it addressed the agent when it came; a name not read now does not undo that
+    """`arrive` for a post not decided yet: judged now, then acted on."""
+    if kept is not None and kept.kind in ADDRESSED:
+        a.event.kind = kept.kind  # it addressed the agent when it came; a name not read now does not undo that
     v = await (foreignnames.copy_verdict(a) if copy else foreignjudge.verdict(a))
     if v.got == SKIP:
         if kept is not None:
@@ -655,8 +735,7 @@ async def _as_kept(a: _Arrival, kept: Held) -> str:
         return DECIDED
     if foreignentry.changed(kept, post):
         _blank(a.event, kept)
-        foreignsweep.give_back(a.gate, a.event)  # decided: asking about the waiting ones may hand a post on
-        await a.gate.ask_anew(kept)
+        a.gate.shielded(a.gate.ask_anew(kept))  # not waited for: it may hand on this very post, after this turn
         return DECIDED
     if kept.pending and not foreignhandover.handed_here(kept.key):
         await a.gate.shielded(a.gate._hand(kept, post))  # queued there, marked request_ok, once

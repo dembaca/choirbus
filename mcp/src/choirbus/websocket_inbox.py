@@ -523,6 +523,7 @@ class WebSocketInbox:
         self._catch_left = 0
         self._told = comeback.Told()
         self._seen_ids |= self._told.earlier(self.client)  # RT-6.65 step 8: handed over before, by either path
+        self._foreign.begins()  # RT-6.63 step 7: before the first event, so nothing this session hands on comes twice
         await self._before_backfill()
         self._reader = asyncio.create_task(self._read_loop())
         await self._backfill()

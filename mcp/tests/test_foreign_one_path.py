@@ -16,7 +16,7 @@ import test_foreign_unattested as unattested
 from test_foreign_unattested import BOB, ME, STRANGER, TEXT, Process, _set
 from test_natsbus import until
 
-from choirbus import (backlog, foreignarrival, foreignentry, foreigngate, foreignhandover, foreignhold, foreignjudge,
+from choirbus import (a2a, asks, backlog, foreignarrival, foreignentry, foreigngate, foreignhandover, foreignhold, foreignjudge,
                       foreignrecord, foreignrequests as fr, foreignsweep, foreignview, gate)
 from choirbus.foreignarrival import LATER, _Verdict
 from choirbus.model import FileInfo, Post
@@ -48,6 +48,12 @@ class Steps:
         for module, name in ((foreigngate, "_off_loop"), (foreignsweep, "off_loop")):
             monkeypatch.setattr(module, name, self._off(getattr(module, name)))
         real_verdict, real_turn = foreignjudge.verdict, getattr(foreignsweep, "turn", None)
+        real_named = WebSocketInbox._for_named
+
+        async def for_named(inbox: Any, event: Any) -> bool:
+            await self._step("for_named")  # judged and written, not queued yet
+            return await real_named(inbox, event)
+        monkeypatch.setattr(WebSocketInbox, "_for_named", for_named)
 
         async def verdict(a: Any) -> _Verdict:
             n = self.count.get("verdict", 0)
@@ -58,7 +64,9 @@ class Steps:
 
         async def turn(g: Any, event: Any) -> bool:
             assert real_turn is not None
-            self.waiting += (waits := event.post.id in g._acting)
+            own = event.rejudged or g.flying(foreignentry.key(g.me, event.post.id), event)
+            waits = event.post.id in g._acting and own  # one from the inbox's reader goes to its timer
+            self.waiting += waits
             try:
                 return bool(await real_turn(g, event))
             finally:
@@ -167,10 +175,21 @@ class One:
         await until(lambda: two.done() or self.steps.waiting or any(s.at.is_set() for s in late), 10, "the second path")
         return one, two
 
-    async def over(self) -> None:
+    async def over(self, *, fire: bool = True) -> None:
         for stop in self.steps.stops:
             stop.go.set()
         await asyncio.wait_for(asyncio.gather(*self.tasks, return_exceptions=True), 10)
+        if fire:
+            await self.fire()
+
+    async def fire(self) -> None:
+        """The timers of the post, and of the posts with no entry, run out now."""
+        for key in (self.post, foreigngate._UNKEPT):
+            if (timer := self.g._timers.get(key)) is not None:
+                before, run = set(self.g._tasks), timer[1]._callback
+                timer[1].cancel()
+                run()
+                await asyncio.wait_for(asyncio.gather(*(self.g._tasks - before), return_exceptions=True), 10)
 
     async def answer(self, emoji: str) -> None:
         assert self.asked
@@ -284,6 +303,7 @@ async def test_a_post_let_through_comes_once(one: One, first: str, second: str, 
 async def test_the_setting_changes_between_two_verdicts(one: One, first: str, second: str, order: str) -> None:
     """The post keeps the state the first path gave it."""
     await one.waits("mention")
+    one.cancel_timer()  # it fired: one of the two is it
     passes = order.startswith("passes")
     verdicts = [fr.REQUEST_OK, ""] if passes else ["", fr.REQUEST_OK]
     one.steps.verdicts = [""] * one.steps.count["verdict"] + verdicts
@@ -360,10 +380,9 @@ async def test_a_post_from_before_this_process_is_looked_at_again_too(one: One) 
 async def test_a_path_that_gives_up_waiting_ends_no_other_s_turn(one: One) -> None:
     """Two tries with one kept event: the turn is the first one's until it is through."""
     await one.waits("mention")
-    e = one.event()
-    one.forget()
     at = one.steps.stop("hold")
-    one.tasks += [asyncio.ensure_future(one.g._judge_again(e, None)) for _ in range(2)]
+    e = one.event()
+    one.tasks += [asyncio.ensure_future(one.g.safely(one.post, event=e, channel_type=None)) for _ in range(2)]
     await until(lambda: at.at.is_set() and one.steps.waiting, 10, "one at its write, one waiting")
     one.tasks[1].cancel()
     await asyncio.wait([one.tasks[1]], timeout=10)
@@ -435,7 +454,7 @@ async def test_an_edit_while_the_post_is_let_through_is_judged_after_it(one: One
     assert one.states() == ["as today"] and one.asked == []
     assert [h.post for h in foreignhandover.out_for(one.p.me)] == [one.post]
     assert await one.gets() == ["as today"]
-    await one.g._judge_unkept()  # its timer
+    await one.fire()
     assert await one.gets() == ["held back"] and len(one.asked) == 1 and one.entry().ask
 
 
@@ -524,6 +543,7 @@ async def test_a_released_post_edited_and_let_through_meanwhile_waits_for_nobody
     one.p.inbox._addressed.discard(one.post)
     one.steps.verdicts = [""] * one.steps.count["verdict"] + [fr.REQUEST_OK] * 4
     await asyncio.wait_for(_edit(one), 10)
+    await until(lambda: all(t.done() for t in one.g._tasks), 10, "asked anew")
     assert await one.gets() == ["request ok"] and one.free()
 
 
@@ -539,7 +559,7 @@ async def test_a_restart_in_the_middle(one: One, start: Callable[[], Process], w
     if when == "before the write":
         done.cancel()
         second.cancel()
-    await one.over()
+    await one.over(fire=False)
     asked_before, at_ms = len(one.asked), one.memory[one.post].create_at
     assert asked_before == (when != "before the write") and len(one.states()) == asked_before
     await one.p.end()
@@ -557,6 +577,7 @@ async def test_a_restart_in_the_middle(one: One, start: Callable[[], Process], w
 async def test_a_post_another_process_held_is_told_here_too(one: One) -> None:
     """Only this process's own hold is told already: the other's agent session has an inbox of its own."""
     await one.waits("mention")
+    one.cancel_timer()  # it fired: this path is it
     at = one.steps.stop("verdict")
     done = one.begin("timer")
     await until(at.at.is_set, 10, "the path at its verdict")
@@ -595,7 +616,8 @@ class _Position:
         self.passed: list[Any] = []
 
     def _unpin(self, pin: Any) -> None:
-        self.passed.append(pin)
+        if pin not in self.passed:
+            self.passed.append(pin)
 
 
 async def test_the_people_position_waits_for_the_ask_whichever_path_held_the_post(one: One) -> None:
@@ -626,3 +648,348 @@ async def test_a_mark_goes_with_the_post_another_path_let_through(one: One) -> N
     await one.path("sweep")
     assert one.states() == ["request ok"] and position.passed == []
     assert await one.gets() == ["request ok"] and position.passed == [mark]
+
+
+# --- the turn lasts to the end of the way ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("then", [fr.REQUEST_OK, fr.OUTSIDE, ""], ids=["a request ok", "a task", "held"])
+@pytest.mark.parametrize("got", [fr.REQUEST_OK, fr.OUTSIDE], ids=["request ok first", "a task first"])
+@pytest.mark.parametrize(("first", "second"), PATHS[:2])
+async def test_a_displaced_post_let_through_is_the_first_path_s_to_the_end(one: One, first: str, second: str, got: str,
+                                                                           then: str) -> None:
+    """The store's bound drops the entry during the verdict; the second path has it from its own read before."""
+    await one.waits("mention")
+    one.cancel_timer()  # it fired: the first path is it, or none
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [got] + [then] * 3
+    judged, on_its_way = one.steps.stop("verdict"), one.steps.stop("for_named")
+    late = one.steps.stop("for_named", 2)
+    late.go.set()
+    one.begin(first)
+    await until(judged.at.is_set, 10, "the first path at its verdict")
+    two = one.begin(second)
+    await until(lambda: one.steps.waiting, 10, "the second path waits")
+    foreignhold.drop(one.key)
+    judged.go.set()
+    await until(on_its_way.at.is_set, 10, "the first path before the queue")
+    await until(lambda: two.done() or one.steps.waiting or late.at.is_set(), 10, "the second path")
+    await one.over()
+    want = ["request ok" if got == fr.REQUEST_OK else "as today"]
+    assert one.states() == want and await one.gets() == want and one.asked == [] and one.free()
+
+
+async def test_an_edit_waits_for_the_path_before_it_outside_the_inbox_s_reader(one: One) -> None:
+    """The reader brings the next event at once; the edit is judged from its timer."""
+    await _channel_post(one)
+    at = one.steps.stop("verdict")
+    one.begin("sweep")
+    await until(at.at.is_set, 10, "the first path at its verdict")
+    await asyncio.wait_for(_edit(one), 10)
+    assert one.states() == [] and one.post in one.g._timers
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [fr.REQUEST_OK] * 2
+    await one.over()
+    assert "request ok" in one.states() and one.queued[-1].kind == "mention"
+
+
+# --- a post with no entry -------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("overlap", [True, False], ids=["at once", "one after the other"])
+@pytest.mark.parametrize("got", [fr.REQUEST_OK, fr.OUTSIDE, ""], ids=["a request ok", "a task", "held"])
+async def test_a_post_with_no_entry_judged_twice_comes_once(one: One, got: str, overlap: bool) -> None:
+    await one.waits("mention")
+    foreignhold.drop(one.key)
+    one.cancel_timer()
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [got] * 4
+    at = one.steps.stop("for_named")
+    one.tasks.append(asyncio.ensure_future(one.g._judge_again(one.event(), None)))
+    await until(at.at.is_set, 10, "the first before the queue")
+    if not overlap:
+        at.go.set()
+        await one.tasks[0]
+        one.g._waiting.pop(one.post, None)
+    one.tasks.append(asyncio.ensure_future(one.g._judge_again(one.event(), None)))
+    await until(lambda: one.tasks[1].done() or one.steps.waiting or one.post in one.g._acting, 10, "the second")
+    await one.over()
+    want = {fr.REQUEST_OK: "request ok", fr.OUTSIDE: "as today", "": "held back"}[got]
+    assert one.states() == [want] and len(one.asked) == (not got)
+
+
+@pytest.mark.parametrize("got", [fr.REQUEST_OK, fr.OUTSIDE], ids=["a request ok", "a task"])
+async def test_a_path_that_cannot_read_the_thread_puts_no_post_back_that_went_on(one: One, got: str) -> None:
+    await one.waits("mention")
+    foreignhold.drop(one.key)
+    one.cancel_timer()
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [got] * 4
+    real, reads = WebSocketInbox._in_own_thread, [0]
+
+    async def in_own_thread(inbox: Any, *a: Any, **k: Any) -> Any:
+        if k:  # the gate's read
+            reads[0] += 1
+            if reads[0] > 1:
+                raise RuntimeError("the thread is not read")
+        return await real(inbox, *a, **k)
+    one.mp.setattr(WebSocketInbox, "_in_own_thread", in_own_thread)
+    at = one.steps.stop("for_named")
+    one.tasks.append(asyncio.ensure_future(one.g._judge_again(one.event(), None)))
+    await until(at.at.is_set, 10, "the first before the queue")
+    one.tasks.append(asyncio.ensure_future(one.g._judge_again(one.event(), None)))
+    await until(lambda: one.tasks[1].done() or one.steps.waiting or one.post in one.g._acting, 10, "the second")
+    await one.over()
+    reads[0] = -10
+    await one.fire()
+    assert one.states() == ["request ok" if got == fr.REQUEST_OK else "as today"]
+    assert one.post not in one.g._waiting and one.entry() is None
+
+
+async def test_an_edit_of_a_post_told_before_is_judged_from_its_timer_too(one: One) -> None:
+    """The agent was told of the text before; its entry is gone, and the edit waits for a setting that is read."""
+    await one.waits("mention")
+    await one.path("timer")
+    one.cancel_timer()
+    foreignhold.drop(one.key)
+    one.p.inbox._addressed.discard(one.post)
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [LATER, fr.REQUEST_OK]
+    await _edit(one)
+    assert one.states() == ["held back"] and one.entry().later
+    await one.fire()
+    assert one.states() == ["held back", "request ok"]
+
+
+async def test_the_people_position_waits_for_an_edit_while_the_text_before_it_goes_on(one: One) -> None:
+    """RT-6.65: the path before the edit is through and the agent has that text; the edit still waits for its timer."""
+    await _channel_post(one)
+    position, mark = _pinned(one)
+    at = one.steps.stop("for_named")
+    one.begin("sweep")
+    await until(at.at.is_set, 10, "the first path before the queue")
+    one.memory[one.post] = dataclasses.replace(one.memory[one.post], message=f"@{one.p.me} {TEXT} today", edit_at=5)
+    await one.p.inbox._classified(one.event(kind="mention", edited=True, mark=mark), None)
+    await one.over(fire=False)
+    assert await one.gets() == ["as today"] and mark.held and position.passed == []
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [fr.REQUEST_OK] * 2
+    await one.fire()
+    assert await one.gets() == ["request ok"] and position.passed == [mark] and one.g._pins == {}
+
+
+async def test_an_edit_that_waited_while_the_post_was_released_is_asked_about(one: One) -> None:
+    """"Once" released the text before; the edit came while the path that asked was still on its way."""
+    await one.waits("mention")
+    one.cancel_timer()  # it fired: the first path is it
+    one.p.inbox._addressed.discard(one.post)
+    at = one.steps.stop("for_named")
+    one.begin("timer")
+    await until(at.at.is_set, 10, "the first path before the queue")
+    await one.answer("two")
+    assert await one.gets() == ["request ok"]
+    await _edit(one)
+    await one.over()
+    await until(lambda: len(one.asked) == 2, 10, "asked about the edit")
+    assert await one.gets() == ["held back"]
+
+
+# --- a way that broke off -------------------------------------------------------------------------------------------
+
+def _pinned(one: One) -> tuple[_Position, Any]:
+    position = _Position()
+    return position, backlog.Pin(position, "home", 5)  # type: ignore[arg-type]
+
+
+async def _breaks_off(one: One, step: str, ends: str, mark: Any = None, name: str = "live") -> None:
+    """A post that never came before; its way ends at `step`."""
+    one.forget()
+    error = {"store locked": foreignhold.Busy("locked"), "an error": RuntimeError("no")}.get(ends)
+    at = one.steps.stop(step, 1, error)
+    task = asyncio.ensure_future(one.p.inbox._classified(one.event(mark=mark), None))
+    one.tasks.append(task)
+    await until(at.at.is_set, 10, f"the path at {step}")
+    if ends == "cancelled":
+        task.cancel()
+    at.go.set()
+    await asyncio.wait([task], timeout=10)
+
+
+@pytest.mark.parametrize("ends", ["cancelled", "an error"])
+@pytest.mark.parametrize("step", ["verdict", "hold", "for_named"])
+async def test_the_next_process_gets_a_post_whose_way_broke_off(one: One, start: Callable[[], Process],  # noqa: F811
+                                                                tmp_path: Any, step: str, ends: str) -> None:
+    """RT-6.65: the people position waits for the post, so the next process starts before it."""
+    await one.waits("mention")
+    raw, at_ms = (await foreignarrival.current()).record, one.memory[one.post].create_at
+    path = tmp_path / "marks.json"
+    marks = backlog.Backlog(path, {})
+    marks.begin("home", 4, 100.0)
+    await _breaks_off(one, step, ends, marks.pin("home", 5))
+    marks.handled("home", 5)
+    assert backlog.load_marks(path).seq == {"home": 4}
+    assert backlog.Backlog(path, {}).starts() == {"home": 4}
+    await one.p.end()  # before the timer
+    one.queued.clear()
+    one.p, one.memory = start(), {}
+    await one.p.replayed(time.time(), raw)
+    await one.p.inbox.ensure_connected()
+    assert await one.p.mention(5, at_ms / 1000) == one.post
+    await until(lambda: one.states() and not one.g._acting, 10, "the agent is told")
+    assert one.states() == ["held back"]
+
+
+@pytest.mark.parametrize("end", ["held", "passes", "skip", "too old", "lapsed", "gone"])
+async def test_the_people_position_passes_a_post_whose_way_broke_off_once_it_is_settled(one: One, end: str) -> None:
+    await one.waits("mention")
+    position, mark = _pinned(one)
+    await _breaks_off(one, "verdict", "cancelled", mark)
+    assert mark.held and position.passed == []
+    later = {"passes": fr.REQUEST_OK, "skip": foreignarrival.SKIP, "too old": LATER}.get(end, "")
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [later] * 3
+    if end in ("too old", "lapsed"):
+        one.mp.setattr(foreignentry, "HELD_SEC", -1)
+    if end in ("lapsed", "gone"):
+        one.cancel_timer()
+
+        async def no_post(*_a: Any) -> None:
+            return None
+        if end == "gone":
+            one.mp.setattr(foreigngate, "_post_of", no_post)
+        await one.g.safely(one.post)
+    await one.fire()
+    if end == "held":
+        assert one.states() == ["held back"] and position.passed == []
+        await one.answer("three")
+    await one.gets()
+    assert position.passed == [mark] and one.post not in one.g._pins
+
+
+async def test_the_people_position_passes_a_post_past_the_bounds(one: One) -> None:
+    """Beyond LATER_MAX and UNKEPT_MAX a post is judged no more: no pin of it stands for ever."""
+    await one.waits("mention")
+    position, mark = _pinned(one)
+    one.forget()
+    one.mp.setattr(foreignhold, "LATER_MAX", 0)
+    one.mp.setattr(foreignsweep, "UNKEPT_MAX", 1)
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [LATER]
+    await one.p.inbox._classified(one.event(mark=mark), None)
+    assert mark.held and one.entry() is None and one.post in one.g._unkept
+    other = dataclasses.replace(one.memory[one.post], id="n1:home:6")
+    one.g._wait_unkept(ClassifiedEvent(kind="mention", post=other), None)
+    assert position.passed == [mark] and one.post not in one.g._waiting
+
+
+async def test_the_people_position_passes_a_post_too_old_to_wait(one: One) -> None:
+    await one.waits("mention")
+    position, mark = _pinned(one)
+    one.forget()
+    one.memory[one.post] = dataclasses.replace(one.memory[one.post], create_at=1)
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [LATER]
+    await one.p.inbox._classified(one.event(mark=mark), None)
+    assert position.passed == [mark] and one.states() == []
+
+
+async def test_an_edit_that_goes_to_its_timer_keeps_the_people_position(one: One) -> None:
+    await _channel_post(one)
+    position, mark = _pinned(one)
+    at = one.steps.stop("verdict")
+    one.begin("sweep")
+    await until(at.at.is_set, 10, "the first path at its write")
+    one.memory[one.post] = dataclasses.replace(one.memory[one.post], message=f"@{one.p.me} {TEXT} today", edit_at=5)
+    await one.p.inbox._classified(one.event(kind="mention", edited=True, mark=mark), None)
+    assert mark.held and position.passed == []
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [fr.REQUEST_OK] * 2
+    await one.over()
+    await one.gets()
+    assert position.passed == [mark]
+
+
+@pytest.mark.parametrize("ends", ["cancelled", "an error"])
+async def test_a_way_that_broke_off_leaves_nothing_of_its_verdict(one: One, ends: str) -> None:
+    """Judged a request ok, not queued; then the setting holds it."""
+    await one.waits("mention")
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [fr.REQUEST_OK]
+    await _breaks_off(one, "for_named", ends)
+    await one.fire()
+    assert one.states() == ["held back"] and not one.queued[-1].request_ok and len(one.asked) == 1
+
+
+# --- the inbox closes, and what is remembered -----------------------------------------------------------------------
+
+async def test_a_closed_inbox_s_timer_leaves_the_post_to_the_next_session(one: One) -> None:
+    """A leave and a join in one process: the inbox of the join hands the post on, not the one before."""
+    await one.waits("mention")
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [fr.REQUEST_OK] * 4
+    one.memory[one.post] = dataclasses.replace(one.memory[one.post], files=())  # as the join's backfill reads it
+    foreignhold.update(one.key, **foreignentry.as_read(one.memory[one.post]))
+    before, old = one.g, one.p.inbox
+    await old.close()
+    assert await before.safely(one.post, event=one.event(), channel_type=None) == LATER and one.states() == []
+    one.p.inbox = WebSocketInbox(client=old.client, watched_channel_ids=old.watched_channel_ids, source=old._source)
+    await one.p.inbox.ensure_connected()
+    await until(one.states, 10, "the next session has it")
+    assert await one.gets() == ["request ok"]
+
+
+async def test_an_inbox_opened_again_goes_on_with_its_timers(one: One) -> None:
+    await one.waits("mention")
+    await one.p.inbox.close()
+    await one.fire()
+    assert one.states() == [] and one.post not in one.g._timers
+    one.mp.setattr(foreignsweep, "RETRY_SEC", 0.05)
+    await one.p.inbox.ensure_connected()
+    await until(lambda: one.states() and not one.g._acting, 10, "judged")
+    assert one.states() == ["held back"]
+
+
+async def test_what_was_queued_is_remembered_up_to_a_bound(one: One) -> None:
+    one.mp.setattr(foreigngate, "_LAST_MAX", 2)
+    for n in range(4):
+        one.g.note_queued(str(n), "digest", True)
+    assert list(one.g._last) == ["2", "3"]
+
+
+# --- paths that have no turn ----------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("answer", ["two", "three"], ids=["once", "no"])
+@pytest.mark.parametrize(("first", "second"), PATHS[:2])
+async def test_an_answer_while_the_path_that_asked_is_still_on_its_way(one: One, first: str, second: str,
+                                                                       answer: str) -> None:
+    """The ask is out, the held_back event not queued yet: the answer decides, and nothing empty follows it."""
+    await one.waits("mention")
+    at = one.steps.stop("for_named")
+    await one.overlap(first, second, at)
+    await one.answer(answer)
+    await one.over()
+    assert await one.gets() == ["request ok" if answer == "two" else "held back"]
+    assert len(one.asked) == 1 and one.free() is (answer == "two")
+
+
+@pytest.mark.parametrize("step", ["asked", "for_named"])
+async def test_a_held_post_judged_again_while_the_path_that_holds_it_asks(one: One, step: str) -> None:
+    """The setting lets it through meanwhile: handed on once, and no ask stays open."""
+    await one.waits("mention")
+    at = one.steps.stop(step)
+    one.begin("timer")
+    await until(at.at.is_set, 10, "the first path")
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [fr.REQUEST_OK] * 4
+    one.tasks.append(asyncio.ensure_future(one.g.rejudge(one.post)))
+    await until(lambda: one.tasks[-1].done() or one.steps.waiting, 10, "judged again")
+    await one.over()
+    await until(lambda: all(t.done() for t in one.g._tasks), 10, "through")
+    assert await one.gets() == ["request ok"] and one.free()
+    assert len(one.asked) == 1 and one.asked[0] not in asks.open_asks(one.p.me)
+
+
+@pytest.mark.parametrize("first", ["the post", "the copy"])
+async def test_a_bridge_s_copy_and_its_post_give_one_event_and_one_ask(one: One, first: str) -> None:
+    """Each has an id, and a turn, of its own; a copy is never held or asked about itself."""
+    await one.waits("mention")
+    post = one.memory[one.post]
+    copy = dataclasses.replace(post, id="m" * 26, user_id="b" * 26, files=(),
+                               props={f"{a2a.user_prefix()}nats_id": one.post})
+    assert foreignview.mirrored(one.g.client, copy) == one.post
+    at = one.steps.stop("verdict" if first == "the post" else "for_named")
+    paths = [one.path("timer"), one.p.inbox._classified(ClassifiedEvent(kind="mention", post=copy), None)]
+    if first == "the copy":
+        foreignhold.drop(one.key)
+        paths.reverse()
+    one.tasks.append(asyncio.ensure_future(paths[0]))
+    await until(lambda: at.at.is_set() or one.tasks[0].done(), 10, "the first on its way")
+    one.tasks.append(asyncio.ensure_future(paths[1]))
+    await until(lambda: at.at.is_set() or one.tasks[1].done(), 10, "the second")
+    await one.over()
+    assert [_state(e) for e in one.queued] == ["held back"] and len(one.asked) == 1

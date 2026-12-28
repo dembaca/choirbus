@@ -306,8 +306,7 @@ def handed_on_here(a: Any) -> str:
     if not newer(a.gate, a.event):
         return foreignarrival.SKIP
     if flying:
-        a.gate.look_again(a.event, a.channel_type)
-        return foreignarrival.LATER
+        return str(a.gate.behind(a.event, a.channel_type))
     return ""
 
 
@@ -319,30 +318,35 @@ def anothers(a: Any) -> bool:
 
 def newer(g: Any, event: Any) -> bool:
     """An edit of a post this process handed on that is not the text it handed on: it may name the agent anew."""
-    return event is not None and event.edited and g._sent.get(event.post.id) != foreignentry.digest(event.post)
+    return event is not None and event.edited and not g.was_queued(event, held=False)
 
 
 # --- one path at a time judges and writes a post ----------------------------------------------------------------
 
 @dataclass(frozen=True)
 class Turn:
-    """The one path that judges and writes a post now; `over` once it is at the end of its way."""
+    """The one path that judges and writes a post now, `text` the digest of what it judges; `over` once it is at the
+    end of its way."""
 
     event: Any
+    text: str
     over: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 async def turn(g: Any, event: Any) -> bool:
-    """The post is this arrival's alone from here to the end of its way (`give_back`), before it reads the store: it
-    waits for the path that has it, however that one ends, then judges by what that one left. False after RETRY_SEC:
-    judged again later. Whoever has a turn waits for no other (`Gate.ask_anew` comes after `give_back`)."""
-    pid, end = event.post.id, time.monotonic() + RETRY_SEC
+    """The post is this arrival's alone from here to the end of its way (`give_back`), before it reads the store: a
+    path of the gate's own (judged again, or a hand-on) waits for the one that has it, however that one ends, then
+    judges by what that one left. False after RETRY_SEC, and at once for one from the inbox's reader, which holds up
+    no other event: judged again by its timer. Whoever has a turn waits for no other."""
+    pid = event.post.id
+    waits = event.rejudged or g.flying(foreignentry.key(g.me, pid), event)
+    end = time.monotonic() + (RETRY_SEC if waits else 0.0)
     while (other := g._acting.get(pid)) is not None:
         try:
             await asyncio.wait_for(other.over.wait(), max(end - time.monotonic(), 0.0))
         except TimeoutError:
             return False
-    g._acting[pid] = Turn(event)
+    g._acting[pid] = Turn(event, foreignentry.digest(event.post))
     return True
 
 
@@ -358,6 +362,7 @@ def due(g: Any, held: Held) -> bool:
     if held.releasable(time.time()):
         return True
     g._waiting.pop(held.post, None)
+    g.let_go(held.post, edits=True)
     return False
 
 
@@ -365,9 +370,10 @@ async def recall(g: Any, pid: str, event: Any, channel_type: str | None) -> Held
     """No open entry of `pid`, and none in the store: its waiting one may be displaced. With its event it is
     judged from the timer; without one, the entry this process waits for stands in, unless it handed the post on
     (an edit since is judged all the same, `newer`)."""
-    settled = foreignhandover.settled_here(foreignentry.key(g.me, pid)) and not newer(g, event)
-    if settled or pid in foreignhold.held_for(g.me):
+    settled = foreignhandover.settled_here(foreignentry.key(g.me, pid)) or pid in foreignhold.held_for(g.me)
+    if settled and not newer(g, event):
         g._waiting.pop(pid, None)
+        g.let_go(pid, edits=True)
         return None
     if event is None:
         waiting: Held | None = g._waiting.get(pid)
@@ -394,7 +400,7 @@ async def taken_first(a: Any, kept: Held | None, v: Any, passes: bool) -> bool:
         took = await off_loop(foreignhandover.settle, kept.key, later=True)
     finally:
         if not took:
-            a.gate.done(a.event)  # not marked (another path's, displaced, or not written): not in flight
+            land(a.gate, a.event)  # not marked (another process's, displaced, or not written): not in flight
     return not (took or _displaced(a.me, kept))
 
 
@@ -415,29 +421,37 @@ def queued(g: Any, event: Any) -> None:
     """The inbox puts `event` in the agent's queue: the post waits no more. Where it hands on an entry marked `out`,
     that entry counts as handed on in this process from now (`foreignhandover.queued`), never before; one held back
     is told to the agent from now (`Gate.told`)."""
+    if g.over:
+        return  # the session ended meanwhile: its queue reaches nobody, the next one judges the post
     pid = event.post.id
     entry = foreignentry.key(g.me, pid)
-    g._waiting.pop(pid, None)
-    if event.held_back and not g.superseded(event):
-        g._told.add(pid)
+    flying, mine = g.flying(entry, event), g._acting.get(pid)
+    if (g._waiting.pop(pid, None) is not None or flying) and mine is not None and not g.superseded(event):
+        g.note_queued(pid, mine.text, event.held_back)
     if not event.held_back:
         g.pins_queued(event)
-    if g.flying(entry, event) and not event.held_back:
-        g._sent[pid] = foreignentry.digest(event.post)
+    if flying and not event.held_back:
         foreignhandover.queued(entry)
 
 
 def broken_off(g: Any, event: Any, channel_type: str | None) -> None:
     """An error or a cancel ended `event`'s way: a post that still waits, or that it was handing on, is looked at
-    again, from its timer and by the sweep."""
+    again, from its timer and by the sweep, with nothing of the verdict it had; the people position waits for it."""
     if event.post.id in g._waiting or g.flying(foreignentry.key(g.me, event.post.id), event):
-        g.look_again(None if event.held_back else event, channel_type, event.post.id)
+        g._pin(event)
+        again = None if event.held_back else replace(event, request_ok=False, gated="", unaddressed=False)
+        g.look_again(again, channel_type, event.post.id)
         keep_sweeping(g)
 
 
 def done(g: Any, event: Any) -> None:
     """`event` went the inbox's way to its end, or was cancelled: no longer in flight, its turn over."""
     give_back(g, event)
+    land(g, event)
+
+
+def land(g: Any, event: Any) -> None:
+    """`event` hands on no entry any more; its turn goes on."""
     entry = foreignentry.key(g.me, event.post.id)
     events = [e for e in g._handing.get(entry, []) if e is not event]
     if events:
