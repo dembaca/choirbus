@@ -28,8 +28,6 @@ open question to ADR-034. With the server's users (below) only the user `client`
 
 ## The nats-server's users
 
-A session of `claude` counts only in the permission mode `default`, where Claude Code asks before it writes or runs anything not read-only (`methods.REQUIRED_MODE`): the adapter starts in `auto` without a setting, and there Claude Code decides alone. The host refuses a `session/new` or `session/load` the agent answers in another mode, or without one (`agent-mode`, -32013), and ends a session whose agent reports `current_mode_update` away from it. `corral/0-prepare.sh` also sets `permissions.defaultMode` in the test's `claude-config`, but the agent can write that file, so the host's check is the guard.
-
 Only start and prompt are signed; a permission answer is not. So the server decides who may send on
 `.in`: it has exactly two users and lets no one in without a password (`src/acpx/natsconf.py`, no
 `no_auth_user`), `<m>` the machine:
@@ -95,6 +93,14 @@ An agent's stderr goes to `<state-dir>/agent-logs/<session>.stderr.log` (0600, n
 cannot be opened (a link, a directory) costs the log, never the agent: its stderr is read and dropped. A real adapter may log prompt text there.
 The gate drops notifications the list does not have (the adapter's `_auth/status_update`,
 `auth/status_update`, `quota/status_update`); the host logs each such method once per session.
+
+## The permission mode of `claude`
+
+A session of `claude` counts only in the permission mode `default`, where Claude Code asks before it writes or runs anything not read-only (`methods.REQUIRED_MODE`): the adapter starts in `auto` without a setting, and there Claude Code decides alone. The host refuses a `session/new` or `session/load` the agent answers in another mode, or without one (`agent-mode`, -32013), and ends a session whose agent reports `current_mode_update` away from it. `corral/0-prepare.sh` also sets `permissions.defaultMode` in the test's `claude-config`, but the agent can write that file, so the host's check is the guard.
+
+Open for ADR-034: `plan`, stricter than `default`, ends a session too (a list of allowed modes is needed),
+and a switch is noticed only when the agent reports it, so what it does before that the host does not stop:
+the hard limit stays corral's sandbox, the client's permission question comes on top.
 
 ## The terminal client against `fake`
 
