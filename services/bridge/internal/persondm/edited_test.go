@@ -319,3 +319,17 @@ func TestRT667TheReadersRateHoldsNotThePollsLine(t *testing.T) {
 		t.Fatalf("the reader's line: %v, lines %+v", err, r.bot.created)
 	}
 }
+
+// RT-6.13 step 7, RT-6.67 step 7: a yes counts only from a post never edited, a no
+// always. A yes the prompt's poll carried before the person edited it counted then:
+// the reader that first reads it after the edit sends no line and carries nothing.
+func TestRT667AYesThePollCarriedBeforeItsEditGetsNoLine(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	p := editedPost(r, alice, dmA, "edyes", "Yes abcde")
+	r.claims["carried "+p.ID] = true
+	r.run(3 * FreshEvery)
+	if n := len(r.editedLines()); n != 0 || r.pub.n() != 0 || r.seen.m[p.ID] != "n" {
+		t.Fatalf("%d lines, published %d, seen %q", n, r.pub.n(), r.seen.m[p.ID])
+	}
+}

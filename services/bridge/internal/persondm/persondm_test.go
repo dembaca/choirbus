@@ -322,6 +322,9 @@ type fakeClaims map[string]bool
 
 func (f fakeClaims) Claims(_ string, p mm.Post) bool { return f[p.ID] }
 
+// Carried reads the key "carried <post>": a post a prompt's poll carried.
+func (f fakeClaims) Carried(_ string, p mm.Post) bool { return f["carried "+p.ID] }
+
 type fakePresence struct {
 	mu     sync.Mutex
 	c      *clock

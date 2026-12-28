@@ -323,6 +323,40 @@ func (h *Handler) Claims(dm string, post mm.Post) bool {
 	return false
 }
 
+// Carried says whether a prompt in the DM dm, open or closed within ClosedClaims,
+// carried post (RT-6.13 step 7): a yes counts only from a post never edited, a no
+// always, and one carried before its edit counted then, so the person-DM reader
+// sends no line on it (RT-6.67 step 7).
+func (h *Handler) Carried(dm string, post mm.Post) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, p := range h.open {
+		if p.dm == dm && p.seenPosts[post.ID] {
+			return true
+		}
+	}
+	now := h.now()
+	for _, c := range h.closed {
+		if now.Sub(c.at) <= ClosedClaims && c.p.dm == dm && c.p.seenPosts[post.ID] {
+			return true
+		}
+	}
+	return false
+}
+
+// noteJudged writes a carried post's judged key for the person-DM reader
+// (Judged), which then leaves it whatever an edit makes of it later; a key that
+// was not written is logged, and Carried still holds it in memory.
+func (h *Handler) noteJudged(ctx context.Context, k key, post string) {
+	if h.Judged == nil {
+		return
+	}
+	if err := h.Judged.MarkDMPost(ctx, post, "n"); err != nil {
+		h.Log.Warn("permission: a carried answer's judged key was not written; kept in memory",
+			"agent", k.agent, "post", post, "error", err)
+	}
+}
+
 func isWebhook(p mm.Post) bool {
 	_, a := p.Props["from_webhook"]
 	_, b := p.Props["override_username"]
@@ -357,6 +391,9 @@ func (h *Handler) carryOne(ctx context.Context, k key, p *prompt, subject, what,
 		return err
 	}
 	h.markSeen(p, reaction, seenKey)
+	if !reaction {
+		h.noteJudged(ctx, k, mmID)
+	}
 	h.mu.Lock()
 	p.answered = true
 	if p.anchor == p.owner {

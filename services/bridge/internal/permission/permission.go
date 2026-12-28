@@ -132,6 +132,11 @@ type Publisher interface {
 	PublishMsg(m *nats.Msg) error // with headers (inbound.DMHeader)
 }
 
+// Judged is the person-DM reader's note of a judged post (store.Seen.MarkDMPost).
+type Judged interface {
+	MarkDMPost(ctx context.Context, post, value string) error
+}
+
 // Handler answers the permission requests and carries the answers.
 type Handler struct {
 	Log       *slog.Logger
@@ -153,6 +158,10 @@ type Handler struct {
 	// Edited sends the line on a yes from an edited post, shared with the person-DM
 	// reader (RT-6.13 step 7); nil: one of the handler's own, in memory only.
 	Edited *Teller
+	// Judged notes a post the poll carried as judged for the person-DM reader
+	// (store.Seen's `pdm.<post>` `n`), so a later edit of it gets no line, also
+	// after a restart (RT-6.67 step 7); nil: in memory only (Carried).
+	Judged Judged
 
 	mu      sync.Mutex
 	open    map[key]*prompt

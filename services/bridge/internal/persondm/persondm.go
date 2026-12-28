@@ -128,6 +128,9 @@ type Prover interface {
 // takes with or without one.
 type Claimer interface {
 	Claims(dm string, post mm.Post) bool
+	// Carried says whether a prompt's poll carried the post (permission.Handler.Carried):
+	// it counted as it was then, and an edit after it gets no line.
+	Carried(dm string, post mm.Post) bool
 }
 
 // Presence is the agents' presences (presence.Snapshot).

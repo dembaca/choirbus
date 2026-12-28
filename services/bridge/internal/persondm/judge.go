@@ -50,6 +50,12 @@ func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.P
 	if err != nil || !ok {
 		return err
 	}
+	if h.Claims != nil && h.Claims.Carried(channel, p) {
+		// the prompt's poll carried it before any edit: it counted then, so no line,
+		// noted as a prompt's answer (step 7)
+		h.noteDone(ctx, p.ID, "n")
+		return nil
+	}
 	if permission.EditedYes(p) {
 		return h.editedYes(ctx, b, channel, p)
 	}

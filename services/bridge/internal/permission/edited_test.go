@@ -160,3 +160,64 @@ func TestRT667OneTellerPostsOneLineForThePollAndTheReader(t *testing.T) {
 		t.Fatalf("%d lines", posted)
 	}
 }
+
+// fakeJudged is the person-DM reader's judged keys (`pdm.<post>`) in the seen bucket.
+type fakeJudged struct {
+	mu sync.Mutex
+	m  map[string]string
+}
+
+func (f *fakeJudged) MarkDMPost(_ context.Context, post, value string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.m == nil {
+		f.m = map[string]string{}
+	}
+	f.m[post] = value
+	return nil
+}
+
+func (f *fakeJudged) get(post string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.m[post]
+}
+
+// RT-6.13 step 7, RT-6.67 step 7: a yes counts only from a post never edited, a no
+// always; one the poll carried before its edit counted then. The poll sends no line
+// on it at a later poll, it is Carried while the prompt is open and ClosedClaims
+// after its close, and its judged key tells the person-DM reader, also after a
+// restart, to leave it without a line.
+func TestRT613AnAnswerCarriedBeforeItsEditGetsNoLine(t *testing.T) {
+	r := opened(t)
+	judged := &fakeJudged{}
+	r.h.Judged = judged
+	dm := "dm-" + acct
+	post := mm.Post{ID: "p-yes", UserID: acct, ChannelID: dm, CreateAt: 1001, Message: "yes abcde"}
+	r.bridge.posts = []mm.Post{post}
+	r.poll()
+	if s := r.subjects(); len(s) != 1 || judged.get(post.ID) != "n" {
+		t.Fatalf("carried %v, judged %q", s, judged.get(post.ID))
+	}
+	edited := post
+	edited.Message, edited.EditAt = "Yes abcde", 1500
+	r.bridge.posts = []mm.Post{edited}
+	r.now = r.now.Add(FastEvery)
+	r.poll()
+	if n := r.lines(EditedYesText); n != 0 || len(r.subjects()) != 1 {
+		t.Fatalf("%d lines, carried %v", n, r.subjects())
+	}
+	if !r.h.Carried(dm, edited) || r.h.Carried("dm-other", edited) || r.h.Carried(dm, mm.Post{ID: "p-other"}) {
+		t.Fatal("Carried names another post or DM, or not the carried one")
+	}
+	if _, err := r.do("coder", note10(rid, "done", true)); err != nil {
+		t.Fatal(err)
+	}
+	if !r.h.Carried(dm, edited) {
+		t.Fatal("not Carried after the prompt's close")
+	}
+	r.now = r.now.Add(ClosedClaims + time.Second)
+	if r.h.Carried(dm, edited) {
+		t.Fatal("Carried past ClosedClaims")
+	}
+}

@@ -100,6 +100,9 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 		// the line on a yes from an edited post, once per post and edit in the seen
 		// bucket, shared with the person-DM reader (RT-6.13 step 7, RT-6.67 step 7)
 		perm.Edited = &permission.Teller{Told: d.seen, Log: log}
+		// an answer the poll carried is judged for the person-DM reader, which then
+		// sends no line on a later edit of it (RT-6.67 step 7)
+		perm.Judged = d.seen
 	}
 	if bots != nil {
 		perm.Bots = permissionBots{bots}
