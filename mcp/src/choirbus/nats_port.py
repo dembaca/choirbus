@@ -652,6 +652,20 @@ def _before_process(upto: int, created_ms: int, born_ms: int) -> bool:
     return upto == 0 and created_ms < born_ms
 
 
+def _in_replay(mark: tuple[int, int] | None, seq: int, created_ms: int, born_ms: int) -> bool:
+    """Whether a rewound consumer replays this post, which the agent had before (RT-6.63 step 7, and for the DM
+    lane RT-6.67 step 11): `mark` its lane's entry in `_rewound`, the read mark's sequence and its post's server
+    time (ms), None for a lane not rewound. Up to both: a post newer than the mark is new also at a lower sequence
+    (a `BUS` stream made anew numbers again from 1), and an old post a stream restored from a backup brings again
+    keeps its old time."""
+    if mark is None:
+        return False
+    upto, at = mark
+    # +1: a mark held before a waiting post (`watermark.hold`, `watermark.pin`) names the sequence before it with
+    # that post's time minus 1 ms, and the handed post at that sequence may share the waiting one's millisecond.
+    return _before_process(upto, created_ms, born_ms) if upto == 0 else seq <= upto and created_ms <= at + 1
+
+
 def dm_post_id(seq: int) -> str:
     """A direct message's id (plan B piece 3): a DM has no channel, so its id says so
     (`n1:@dm:<stream sequence>`) and no channel's post can carry it."""
@@ -1253,9 +1267,10 @@ class NatsPort:
         self._born_ms = int(time.time() * 1000)
         self._firsts: set[str] = set()  # the homes whose first post this process noted (watermark.first, #1807)
         # RT-6.63 step 7: after a restart the home's consumer starts at the oldest held post (foreignrewind.rewind);
-        # what it replays up to the read mark's sequence (0: what came before this process) is kept in the memory
-        # for the gate's release and handed to nobody: channel -> that sequence.
-        self._rewound: dict[str, int] = {}
+        # what it replays up to the read mark (0: what came before this process) is kept in the memory for the
+        # gate's release and handed to nobody: channel (or `@dm`, RT-6.67 step 11) -> the mark's sequence and the
+        # server time (ms) of its post.
+        self._rewound: dict[str, tuple[int, int]] = {}
         self._rewind_done = False  # once per process: a reconnect reads nothing again
         self._backlog_prior: dict[str, backlog.Marks] = {}  # RT-6.65: the marks the first start found, per key
         # RT-6.65 step 8 (#1645): the people's posts from while the session was off. The thread reads of this
@@ -1464,10 +1479,8 @@ class NatsPort:
                 since = (_since_from_read_mark(key, {self._s.home, *self._asked_extra()} - {""})
                          if key else {})
                 if key and not self._rewind_done:  # RT-6.63 step 7: the held posts read again, handed to nobody
-                    from . import foreignrewind  # late: it reads the store
-
                     self._rewind_done = True
-                    since, self._rewound = foreignrewind.rewind(since, key, self._s.home)
+                    since = self._rewind(since, key)
                 bus = NatsBus(self._s, login, owner, self._on_event, on_fatal=self._on_fatal,
                               on_person=self._on_person, on_notice=self._on_notice,
                               session=self._session, since=since, **self._bus_options)
@@ -6026,13 +6039,22 @@ class NatsPort:
         post = held.get(got[1]) if held is not None else None
         return self.with_links(post) if post is not None else None
 
+    def _rewind(self, since: dict[str, tuple[int, int]], key: str) -> dict[str, tuple[int, int]]:
+        """The first login's cursors, rewound once per process: the home's to its oldest held post (RT-6.63 step 7),
+        the DM lane's to the oldest DM a reply may answer (RT-6.67 step 11, #1770); `_rewound` says how far the
+        replay is handed to nobody."""
+        from . import foreignrewind  # late: it reads the store
+
+        since, self._rewound = foreignrewind.rewind(since, key, self._s.home)
+        since, mark = persondm.rewind(since, key)
+        if mark is not None:
+            self._rewound[DM_SINCE] = mark
+        return since
+
     def _replayed_for_gate(self, ch: str, seq: int, created_ms: int) -> bool:
         """A post the rewound consumer replays (RT-6.63 step 7): kept in the memory, handed to nobody, since the
-        agent had it before (up to the read mark's sequence, or before this process without one)."""
-        upto = self._rewound.get(ch)
-        if upto is None:
-            return False
-        if seq <= upto or _before_process(upto, created_ms, self._born_ms):
+        agent had it before (up to the read mark's sequence and time, or before this process without one)."""
+        if _in_replay(self._rewound.get(ch), seq, created_ms, self._born_ms):
             return True
         self._rewound.pop(ch, None)  # past the replay: from here on as always
         return False
@@ -7033,6 +7055,8 @@ class NatsPort:
         if not await self._for_relay(ev):
             await self._on_person_direct(ev)
             return
+        if _in_replay(self._rewound.get(DM_SINCE), ev.stream_seq, int(ev.time * 1000), self._born_ms):
+            return  # read again for a reply (RT-6.67 step 11): what the relay had before goes to it no second time
         if ev.message.kind == "post":
             self._dms.relayed(ev.message.mm, ev.stream_seq)  # RT-6.67 step 9: what `tell_in_dm` judges it by
         if not self.piece10():
@@ -7079,6 +7103,8 @@ class NatsPort:
         if m.cut:
             log.info("nats: a person's direct message was cut by the bridge at its bound")
         self._dms.carried(seq, persondm.Carried(ev.anchor, m.mm, m.mm_root or "", ms), m.files)
+        if (me := identity.key_now(self)) and (first := self._dms.reply_start(ms)) is not None:
+            watermark.reply_from(me, dm_post_id(first), ms)  # RT-6.67 step 11: where the next process reads again
         self._keep_dm_post(seq, post)
         if self._replayed_for_gate(DM_SINCE, seq, ms):
             await self._hold_replayed(post)

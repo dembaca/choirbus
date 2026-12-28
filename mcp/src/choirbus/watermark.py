@@ -34,6 +34,11 @@ session got there (first(), #1807): from it up to that lane's mark every post
 came to the session, so after a restart the bridge's copies of them are known as had
 (RT-6.36 step 4). It is kept once, and dropped when the lane starts anew (restart()):
 the consumer of a lane that came starts at its next post, nothing before it came.
+
+``@dmreply`` (reply_from(), #1770) names the stream sequence of the oldest person's direct
+message the session carried within 24 h of its newest one, with that newest one's time: the
+next server reads the DM lane again from there, so a reply can still answer them (RT-6.67
+step 11). An older version's server drops the line when it writes the marks.
 """
 
 from __future__ import annotations
@@ -58,8 +63,12 @@ DM_LANE = "@dm"
 BORN = "@born"
 # The first post that came over a home's NATS lane, `@first.<channel id>` (first, #1807).
 FIRST = "@first."
+# Where the next server process reads the DM lane again so a reply can still answer a person's DM (RT-6.67
+# step 11, #1770): the stream sequence of the oldest one this process carried within 24 h, with the newest's time
+# (reply_from). A sequence and a time, never a text, a name or a Mattermost id.
+REPLY_FROM = "@dmreply"
 BORN_SLACK_MS = 60_000  # this host's clock against a post's server's: just before the start counts as after
-_KEY = re.compile(r"@dm|@born|@first\.[a-z0-9]{1,64}|[a-z0-9]{1,64}(?::nats)?")
+_KEY = re.compile(r"@dmreply|@dm|@born|@first\.[a-z0-9]{1,64}|[a-z0-9]{1,64}(?::nats)?")
 # Where a lane started anew in this process, by the marks' file and the lane (restart).
 _restarted: dict[tuple[Path, str], int] = {}
 # Where a lane's mark stops for the rest of this process, alike (pin).
@@ -168,6 +177,20 @@ def first(uid: str, channel_id: str, post_id: str, created: int) -> None:
     marks = read(uid)
     if key not in marks:
         marks[key] = Mark(post_id, created)
+        _write(uid, marks)
+
+
+def reply_from(uid: str, post_id: str, newest: int) -> None:
+    """The person's direct messages a reply may still answer begin at `post_id` (`n1:@dm:<seq>`), the newest of
+    them at `newest` (ms; RT-6.67 step 11, #1770). Written only when it changed, and never for an older newest: a
+    replay of old DMs that a process does not see to its end leaves the mark of what came later."""
+    if not (uid and NATS_DM.fullmatch(post_id or "") and newest > 0):
+        return
+    marks = read(uid)
+    if newest < marks.get(REPLY_FROM, Mark("", 0)).at:
+        return
+    if marks.get(REPLY_FROM) != (mark := Mark(post_id, newest)):
+        marks[REPLY_FROM] = mark
         _write(uid, marks)
 
 
