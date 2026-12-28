@@ -1143,7 +1143,7 @@ class WebSocketInbox:
         me = self._bot_user_id
         try:
             if (not me or await lease.coordinates_in(self.client, me, event.post.channel_id)
-                    or not await gate.active(self.client)):
+                    or not await gate.active(self.client) or gate.refuser(self.client, event)):
                 return
             if (await gate.author_classes(self.client, [event.post]))[0] != gate.OTHER:
                 return

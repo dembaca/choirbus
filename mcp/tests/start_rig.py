@@ -27,6 +27,7 @@ class Bus:
     has read the presence replay, and the plan B pieces of each channel's record (as the bus
     holds them: a stale record reads as none)."""
 
+    people_overdue = False
     pieces: dict[str, frozenset[int]] = field(default_factory=lambda: {c: ALL for c in CHANNELS})
     channels: list[str] = field(default_factory=lambda: list(CHANNELS))
     connected: bool = True

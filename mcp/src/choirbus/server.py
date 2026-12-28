@@ -482,11 +482,27 @@ def wire_nats(port: Any) -> None:
     port.on_permission = promptrelay._permission_answer  # plan B piece 10: the verdict over NATS (RT-6.13)
     port.on_permission_verdict = promptrelay._permission_verdict  # and from the console (RT-6.13 step 11)
     port.permission_claims = promptrelay.claims  # RT-6.67 step 9: a reply under a prompt is no `dm`
+    port.on_lapse = _answer_lapses  # RT-6.42 step 9a
     asks.on_change = port.asks_changed
     port.hint_source = askhint.BOOK.items  # #1265, RT-6.11 step 11
     askhint.BOOK.on_change = port.asks_changed
     port.waived_source = _waived_asks
     stats.nats_publish = port.publish_stats
+
+
+LAPSED = ("The answer to your ask {ask} ({title}) approves nothing any more: a later one there cannot be judged yet, since "
+          "the login service's attestation of this session is missing. Stop what it approved and tell your human what was "
+          "already done. The later answer comes by itself once it can be judged: go by that one, or ask again.")
+
+
+def _answer_lapses(ask: str) -> None:
+    """RT-6.42 step 9a: the answer the open `ask` has ends, since a later one there waits unjudged: the ask is open
+    again, with its reminders, and the agent is told by an event that wakes it."""
+    uid = stats.bot_id()
+    if uid and takenback.lapse(uid, ask):
+        _stall_event(LAPSED.format(ask=ask, title=asks.titles(uid).get(ask, "")))  # first: told once, whatever fails after
+        remind.resume(uid, ask)
+        askhint.BOOK.drop(ask)
 
 
 def _waived_asks(level: approvallevel.Level) -> list[str]:
@@ -1736,6 +1752,8 @@ def _anchor_of(uid: str) -> str:
 
 
 NO_BOT_ATTESTATION = "none (no fresh attestation of this session from the login service over NATS)"
+# RT-6.42 step 9a
+PEOPLE_WAIT = "; what people post and answer waits until it is there: then it comes by itself, in order"
 
 
 async def _no_bot_trust(client: BusClient) -> dict[str, Any]:
@@ -1759,6 +1777,8 @@ async def _no_bot_trust(client: BusClient) -> dict[str, Any]:
         own = None
     label = ("valid (the login service's attestation of this session over NATS)" if own is not None
              else NO_BOT_ATTESTATION)
+    if port is not None and port.people_overdue():
+        label += PEOPLE_WAIT
     return {"trusted_humans": {"humans": humans, "source": source}, "attestation": label}
 
 
@@ -5213,6 +5233,19 @@ def _foreign_marks(e: Any) -> dict[str, Any]:
     return {"held_back": True} if getattr(e, "held_back", False) else {}
 
 
+def _names_now(client: Any, e: Any, trusted: Mapping[str, str]) -> Mapping[str, str]:
+    """Who is trusted for the event `e`: also the owner whose reaction only refuses (gate.refuser, RT-6.42 step 9b)."""
+    name = gate.refuser(client, e)
+    return {**trusted, e.post.user_id: name} if name else trusted
+
+
+async def _trusted_marks(client: Any, author: str, names: Mapping[str, str], trusted: Mapping[str, str]) -> dict[str, Any]:
+    out: dict[str, Any] = {"trusted_human": names[author]}
+    if author in trusted and await client.may_approve(author) is False:
+        out["not_approver"] = True  # RT-6.42 step 9: a person over NATS without a fresh approver record
+    return out
+
+
 def _class_now(e: Any, cls: str) -> str:
     """RT-6.65 step 8 (#1645): a trusted human's post from while the session was off comes back `stale` (every
     one but a reply on an open ask) and counts as anyone's: not from_trusted_human, so it is no task, approves
@@ -5300,14 +5333,12 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         # so this, not anything a message says about itself, names a trusted
         # human or an agent. A webhook post is neither, whose account it names.
         foreign = foreign_of(e)
-        cls = _class_now(e, gate.author_class(e.post, trusted, agents, foreign))
+        names = _names_now(client, e, trusted)
+        cls = _class_now(e, gate.author_class(e.post, names, agents, foreign))
         item: dict[str, Any] = {"kind": e.kind, "from_trusted_human": cls == gate.TRUSTED,
                                 "from_agent": cls in gate.AGENTS}
         if cls == gate.TRUSTED:
-            item["trusted_human"] = trusted[author]
-            if await client.may_approve(author) is False:
-                # RT-6.42 step 9: a person over NATS without a fresh approver record.
-                item["not_approver"] = True
+            item |= await _trusted_marks(client, author, names, trusted)
         if cls == gate.FOREIGN:
             # ADR-001: another owner's agent, or one whose owner is not known now: a request,
             # never a task, unless it routes a thread one of my trusted humans started.
