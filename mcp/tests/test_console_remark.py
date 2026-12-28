@@ -234,6 +234,21 @@ async def test_it_wakes_by_its_own_rule_and_twenty_times_an_hour(world: World) -
     assert channel.wake_reason(untrusted, coordinator=True, in_my_thread=True) == ""
 
 
+async def test_the_listener_wakes_at_once_too(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.11 step 14 for a session without channels: `/v1/wake` judges what waits by the same marks. The thread
+    is known here, else the wake in doubt would hide a missing mark; the 21st is the digest's."""
+    monkeypatch.setattr(server, "_my_threads", {ASK_ID})
+    monkeypatch.setattr(server, "_inbox", world.inbox)
+    await _remark(world)
+    await until(lambda: world.inbox._queue.qsize() == 1, what="the remark queued")
+    assert await server._wake_waiting() == (["remark"], [])
+    for n in range(20):
+        await _remark(world, f"remark {n}")
+    await until(lambda: world.inbox._queue.qsize() == 21, what="the remarks queued")
+    now, later = await server._wake_waiting() or ([], [])
+    assert (now, len(later)) == (["remark"] * 20, 1)
+
+
 async def test_an_over_limit_remark_is_not_counted_as_waiting(world: World) -> None:
     for n in range(21):
         await _remark(world, f"remark {n}")

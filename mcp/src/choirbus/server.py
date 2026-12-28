@@ -1045,6 +1045,11 @@ hookapi.queued = _inbox_queued
 hookapi.back_waits = lambda: _inbox is not None and _inbox.waits(a2a.SESSION_BACK)
 
 
+def _looked_at(post: Post) -> dict[str, Any]:
+    """What the wake rules read of a post."""
+    return {"id": post.id, "root_id": post.root_id, "type": post.type, "message": post.text}
+
+
 async def _wake_items(events: list[Any]) -> list[_PushItem]:
     """The events as far as the wake rules read them, for a look that repeats (/v1/wake): none
     of _event_items' marks of a hand-over (an ask answered, stats, the debug log)."""
@@ -1058,12 +1063,15 @@ async def _wake_items(events: list[Any]) -> list[_PushItem]:
     foreign_of = await _foreign_by_event(client, events, agents)
     items = []
     for e in events:
+        if e.kind == REMARK:  # RT-6.11 step 14: by its own rule
+            items.append(item := _PushItem(_remark_marks(e, trusted) | {"post": _looked_at(e.post)}))
+            item.event = e
+            continue
         cls = gate.author_class(e.post, trusted, agents, foreign_of(e))
         item = _PushItem({"kind": e.kind, "from_trusted_human": cls == gate.TRUSTED,
                           "from_agent": cls in gate.AGENTS, **_routing_marks(e, cls), **_foreign_marks(e),
                           **({"foreign": True} if cls == gate.FOREIGN else {}),  # RT-6.6 step 15: the wake budget
-                          "post": {"id": e.post.id, "root_id": e.post.root_id, "type": e.post.type,
-                                   "message": e.post.text}})
+                          "post": _looked_at(e.post)})
         item.event = e
         item[channel.CHANNEL_ID] = e.post.channel_id
         items.append(item)
@@ -5401,19 +5409,19 @@ def _apart_item(uid: str, event: Any, trusted: Mapping[str, str], questions: Map
             **_own_fields(event)}
 
 
+def _remark_marks(event: Any, trusted: Mapping[str, str]) -> dict[str, Any]:
+    """RT-6.11 step 14, ADR-031 point 4: a console remark's marks. Never from_trusted_human, and no via, answer
+    or choice, so no path that approves reads it; only the wake rules read remark_by_trusted and remark_held."""
+    return {"kind": event.kind, "from_trusted_human": False, "from_agent": False,
+            "remark_by_trusted": event.post.user_id in trusted,
+            **({"replayed": True} if event.replayed else {}),
+            **({"remark_held": True} if event.raw and event.raw["held"] else {})}
+
+
 def _remark_item(uid: str, event: Any, trusted: Mapping[str, str], questions: Mapping[str, str]) -> dict[str, Any]:
-    """RT-6.11 step 14, ADR-031 point 4: a console remark. Never from_trusted_human, and no via, answer
-    or choice, so no path that approves reads it; only the wake rules read remark_by_trusted. A trusted
-    person's ends the wait of a question ask alone."""
-    by_trusted = event.post.user_id in trusted
-    item: dict[str, Any] = {"kind": event.kind, "from_trusted_human": False, "from_agent": False,
-                            "remark_by_trusted": by_trusted}
-    if event.replayed:
-        item["replayed"] = True
-    if event.raw and event.raw["held"]:
-        item["remark_held"] = True
-    root = event.post.root_id
-    if by_trusted and asks.takes_remark_answer(uid, root):
+    """A console remark handed over: its marks. A trusted person's ends the wait of a question ask alone."""
+    item, root = _remark_marks(event, trusted), event.post.root_id
+    if item["remark_by_trusted"] and asks.takes_remark_answer(uid, root):
         _note_answer(uid, root, event.post.create_at, thread=False, questions=questions)
     return item
 
