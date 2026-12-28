@@ -3585,7 +3585,7 @@ class NatsBus:
             ack, tokens = parse_ack(msg.reply, BUS_STREAM, f"{self.name}_hu_{d.channel}"), msg.subject.split(".")
             if ack is not None:
                 out.append(_backlog_item(_Delivery(d.channel, d.key, owner_of_token(tokens[-1]), ack, msg.data,
-                                                   tokens[1] == "ans")))
+                                                   tokens[1] == "ans", tokens[1] == "remark")))
         return out
 
     def _backlog_unjudged(self, b: Backlog) -> bool:
