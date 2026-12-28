@@ -403,7 +403,7 @@ def test_three_nodes_need_the_certificate_secret():
 
 def test_three_nodes_need_the_backup_flag():
     err = fails(*_without("cluster.backupDone"))
-    assert "back up and restore the streams first" in err and "does not adopt" in err
+    assert "this release must be new" in err and "backed up and restored into it" in err and "does not adopt" in err
 
 
 def test_the_guards_are_never_one_flag():

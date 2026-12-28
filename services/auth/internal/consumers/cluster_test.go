@@ -60,9 +60,12 @@ func startThree(t *testing.T, late time.Duration) *threeNodes {
 	}
 	c := &threeNodes{}
 	var third sync.WaitGroup
+	// made before the cleanup below is registered, so their removal runs after the servers are down
+	// (a T.TempDir made inside node() was removed first, while a server still wrote to it)
+	dirs := []string{t.TempDir(), t.TempDir(), t.TempDir()}
 	node := func(i int) {
 		opts := &server.Options{
-			ServerName: fmt.Sprintf("n%d", i+1), Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: t.TempDir(),
+			ServerName: fmt.Sprintf("n%d", i+1), Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: dirs[i],
 			NoLog: true, NoSigs: true,
 			Cluster: server.ClusterOpts{Name: "cbtest", Host: "127.0.0.1", Port: cports[i]},
 			Routes:  server.RoutesFromStr(strings.Join(routes, ",")),
@@ -109,7 +112,10 @@ func startThree(t *testing.T, late time.Duration) *threeNodes {
 		}()
 	}
 	var urls []string
-	for _, s := range c.srvs {
+	c.mu.Lock()
+	started := append([]*server.Server(nil), c.srvs...) // the late third node appends meanwhile
+	c.mu.Unlock()
+	for _, s := range started {
 		if !s.ReadyForConnections(10 * time.Second) {
 			t.Fatal("a node is not ready")
 		}
