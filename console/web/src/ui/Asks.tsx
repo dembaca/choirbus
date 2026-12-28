@@ -384,6 +384,19 @@ function AskGroupBy({ prefs, onPrefs }: { prefs: Prefs; onPrefs: (patch: Partial
 
 const NONE: Record<AskState, string> = { open: "No ask is open.", answered: "No ask is answered.", all: "No ask." }
 
+/** Whether a page without rows shows no panel at all, instead of one that says there is none. */
+function noPanel({ expired, prompts, loaded, state }: {
+  expired: number
+  prompts: number
+  loaded: boolean
+  state: AskState
+}): boolean {
+  if (!loaded) return true   // nothing is known: neither rows nor "none"
+  // an open prompt stands above as an open ask: no panel then says there is none
+  if (prompts > 0 && state !== "answered") return true
+  return expired > 0 && state === "all"
+}
+
 /** The asks in their groups (#800), each folding, with its count and how many wait on the
  * operator; a group with one that waits on them stays open. */
 function AskGroups({ groups, prefs, onPrefs, focusKey, empty, expired, prompts = 0, loaded, state, row }: {
@@ -399,10 +412,7 @@ function AskGroups({ groups, prefs, onPrefs, focusKey, empty, expired, prompts =
   state: AskState
   row: (ask: Ask) => ReactNode
 }) {
-  if (empty && !loaded) return null   // nothing is known: neither rows nor "none"
-  // an open prompt stands above as an open ask: no panel then says there is none
-  if (empty && prompts > 0 && state !== "answered") return null
-  if (empty && expired > 0 && state === "all") return null
+  if (empty && noPanel({ expired, prompts, loaded, state })) return null
   return (
     <section className="panel asks" aria-label="Asks">
       {groups.map((group) => {
