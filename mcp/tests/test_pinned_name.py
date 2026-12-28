@@ -106,6 +106,26 @@ async def test_ask_human_without_human_asks_the_owner(
     assert await server._responsible_and_trusted(port) == (NAME, [NAME])
 
 
+@pytest.mark.parametrize(("bound", "owner", "first"), [
+    ({}, ANCHOR, NAME), ({"a" * 26: "aaron", "b" * 26: ANCHOR}, ANCHOR, NAME), ({}, "gone", "aaron.jones"),
+], ids=["over NATS", "with accounts bound to them", "an owner no pin names"])
+async def test_ask_human_without_human_asks_the_owner_among_several_pinned(
+        pinned: tuple[NatsPort, FakeNats], monkeypatch: pytest.MonkeyPatch, bound: dict[str, str], owner: str,
+        first: str) -> None:
+    """RT-6.11 step 1: the owner before a pinned person whose anchor sorts before theirs; an owner without a pin is not added."""
+    port, fake = pinned
+    pins = tuple(trust.Pin(a, "", (), 4_000_000_000, 1) for a in ("aaron", ANCHOR))
+    monkeypatch.setattr(trust, "load", lambda: trust.State(True, pins))
+    fake.accounts = bound
+    _attest(fake, fake.name, (owner, NAME if owner == ANCHOR else "gone.away"), (("aaron", "aaron.jones"), (ANCHOR, NAME)))
+    chat = AskClient()
+    monkeypatch.setattr(chat, "trusted_humans", port.trusted_humans)
+    monkeypatch.setattr(server, "_get_client", lambda: chat)
+    out = json.loads(await server.ask_human(need="Which name for the branch?", kind="question"))
+    assert "refused" not in out and chat.posted[0]["message"].endswith(f"@{first}")
+    assert await port.own_anchors() == {"aaron", ANCHOR}
+
+
 async def test_the_owners_name_is_known_in_a_plain_post(pinned: tuple[NatsPort, FakeNats]) -> None:
     """RT-6.11 step 3: a mention becomes the bare name, and a post that waits on them without an ask says so."""
     port, _fake = pinned
