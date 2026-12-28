@@ -11,7 +11,7 @@ import {
 import { approveHere, RENEW_SEC, yesHereOffered, type Approved } from "../trust/foreignRequests"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { LIFE, normalAnchor, type ForeignLevel, type ForeignRequests } from "../trust/signedobj"
-import { approvalHomes, held, sendRecord } from "./approvalsSign"
+import { approvalHomes, goneHomes, held, homesFor, sendRecord, type Gone } from "./approvalsSign"
 import { Sending, useSendingFocus } from "./Sending"
 import { Markdown } from "./markdown"
 import type { ShownName } from "./agents"
@@ -194,10 +194,10 @@ export function signRecord(plan: Plan, me: Operator, nowMs: number): Note | { re
 
 /** Sends the record to the asked agent's home first, then to the person's other homes, and keeps it for the
  * Manage page. */
-export function deliverRecord(api: ConsoleApi, { rec, here, others, anchor }: {
-  rec: SavedForeign; here: string; others: string[]; anchor: string
+export function deliverRecord(api: ConsoleApi, { rec, here, others, anchor, gone }: {
+  rec: SavedForeign; here: string; others: string[]; anchor: string; gone?: Gone
 }) {
-  const homes = [...new Set([here, ...others, ...Object.keys(rec.old)])].filter((h) => !rec.took.includes(h))
+  const homes = homesFor({ required: [here], other: others, gone }, rec.old).filter((h) => !rec.took.includes(h))
   return sendRecord({
     api, record: rec, homes, required: [here], keep: (r) => { saveForeign(anchor, r) },
   })
@@ -210,6 +210,8 @@ function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBox
   const [note, setNote] = useState<Note | null>(null)
   const signed = useRef<SavedForeign | null>(null)
   const anchor = me.anchor ?? ""
+  // at every paint, not only at a send: this page too remembers a home it has seen as retired
+  const gone = goneHomes(data?.homes ?? null, anchor)
 
   const send = async (at: number, before: string[] = []): Promise<void> => {
     const got = await answer(at)
@@ -231,7 +233,7 @@ function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBox
   const deliver = async (rec: SavedForeign): Promise<void> => {
     if (!rec.took.includes(ask.home)) {
       const others = data?.homes ? approvalHomes(data.homes) : []
-      const got = await deliverRecord(api, { rec, here: ask.home, others, anchor })
+      const got = await deliverRecord(api, { rec, here: ask.home, others, anchor, gone })
       signed.current = got.saved ?? rec
       if (!got.saved?.took.includes(ask.home)) { setNote({ text: got.problem ?? "Nothing was sent.", login: got.login }); return }
     }

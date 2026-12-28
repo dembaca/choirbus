@@ -9,6 +9,7 @@ at all, where the copy wakes nobody and its original does.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from collections.abc import Callable
@@ -23,7 +24,7 @@ from test_mandate import HOLDER_NAME, _event, _items, _nats_post, chat  # noqa: 
 from test_natsbus import FakeMsg, _reply
 from test_people_over_nats import _hu_reply
 
-from choirbus import a2a, asks, follow, foreignhold, foreignview, gate, hookapi, lease, ownpost, receipt, server, session_file, turnend, watermark
+from choirbus import a2a, asks, follow, foreignhold, foreignview, gate, hookapi, lease, ownpost, receipt, server, session_file, stats, turnend, watermark
 from choirbus.foreignentry import Held
 from choirbus.model import Post
 from choirbus.events import PostEvent
@@ -64,6 +65,7 @@ COPIES = {
 }
 every_copy = pytest.mark.parametrize("by", COPIES.values(), ids=COPIES.keys())
 OWN = {"user": SIBLINGS_BOT}  # another agent of the same owner
+LEFT_AGENT, LEFTS_BOT = "agent-7jdioaymoy77vybfzcvze3fc6", "l" * 26  # an agent of alice's that left (#1807)
 
 
 @dataclass
@@ -150,7 +152,7 @@ def restarted(start: Callable[[], Process], asked: list[str],  # noqa: F811
     monkeypatch.setattr(session_file, "_alias", [])  # the readable name latched here stays out of other tests
 
     async def begin(*history: dict[str, Any], record: tuple[str, ...] | None = None, alias: bool = True,
-                    entry: int = 0) -> Host:
+                    entry: int = 0, left: bool = False) -> Host:
         p, now, records = start(), time.time(), ()
         # RT-6.65 step 8: the HELLO an earlier process kept; without a trace of one this were a new agent, which
         # gets no person's post from before its start (a copy whose author's look-up failed reads as one)
@@ -162,6 +164,10 @@ def restarted(start: Callable[[], Process], asked: list[str],  # noqa: F811
             p = start()
         await p.replayed(now, *records)
         await _records(p, now, alias)
+        if left:  # #1807: the bridge's record of the bot of an agent that left, run out an hour ago
+            await p.presence(f"bot.{LEFT_AGENT}.v1", {"v": 1, "agent": LEFT_AGENT, "bot": LEFTS_BOT, "username": PREFIX + LEFT_AGENT,
+                                                "owner_account": OWNER_ACCOUNT, "iat": int(now) - 7200,
+                                                "exp": int(now) - 3600}, now)
         h = Host(p, list(history))
         _serve(h, monkeypatch)
         if entry:
@@ -733,3 +739,106 @@ async def test_a_copy_classified_before_the_name_was_read_wakes_nobody(restarted
 def _post_of(raw: dict[str, Any]) -> Post:
     return Post(id=raw["id"], channel_id=raw["channel_id"], root_id="", user_id=raw["user_id"],
                 create_at=raw["create_at"], message=raw["message"])
+
+
+# --- #1807: the copies of what the session had before its restart (RT-6.36 step 4) -------------------------------
+
+async def _had_before(restarted: Any) -> str:
+    """A process that came to posts 3 to 6 of the home, its own 3 first, handed them and ended: the marks on disk
+    say it had 3 to 6. Its session's name."""
+    h = await restarted()
+    for seq, sender in ((3, h.p.me), (4, SIBLING), (5, SIBLING), (6, SIBLING)):
+        await h.remembers(sender, seq, f"post {seq}")
+        await asyncio.sleep(0.005)  # each its own millisecond: the mark moves by the time
+    await _settled()
+    got = await _collected(h)
+    assert watermark.handed(h.p.me, WORK, "home") == (3, 6), (got, watermark.read(h.p.me))
+    await h.p.end()
+    return h.p.me
+
+
+def _plain(n: int, text: str = "a plain word") -> dict[str, Any]:
+    return copy(n, user=OWNER_ACCOUNT, text=text, bot=False, anchor=ME, props={})
+
+
+async def _after(after: Host) -> list[str]:
+    """What the restarted session is handed in the home, and what the read after a mark shows of it."""
+    shown = [p.id for p in await after.p.port.channel_posts(WORK, since_ms=0)]
+    assert sorted(shown) == sorted({*shown}), shown
+    return sorted(i["post"]["id"] for i in await after.items())
+
+
+async def test_after_a_restart_the_copies_below_the_mark_are_had_and_those_above_come(restarted: Any) -> None:
+    """RT-6.36 step 4: copies of 4 and 5 (an own agent's, under its bot) are had by the marks on disk; the copy of
+    8, which the session never had, comes as before, and the person's post between comes once."""
+    await _had_before(restarted)
+    after = await restarted(copy(4, SIBLINGS_BOT, "post 4"), copy(5, SIBLINGS_BOT, "post 5"), _plain(7),
+                            copy(8, SIBLINGS_BOT, "post 8"))
+    assert await _after(after) == [mm(7), mm(8)]
+    assert [p.id for p in await after.p.port.channel_posts(WORK, since_ms=0)] == [mm(8), mm(7)]
+
+
+async def test_after_a_restart_the_own_post_s_copy_is_had(restarted: Any) -> None:
+    await _had_before(restarted)
+    after = await restarted(copy(3, MY_BOT, "post 3"))
+    assert await _after(after) == []
+
+
+async def test_after_a_restart_a_left_agent_s_copy_is_had_by_its_kept_record(restarted: Any) -> None:
+    """The bridge's record of the bot of an agent that left has run out; it is kept 24 h, and the copy is known by it."""
+    await _had_before(restarted)
+    after = await restarted(copy(6, LEFTS_BOT, "post 6"), left=True)
+    assert await _after(after) == []
+
+
+async def test_after_a_restart_a_forged_prop_hides_nothing(restarted: Any) -> None:
+    """A person's post with a `nats_id` of a post the session had, and a bot no record of the bridge names: no copy."""
+    await _had_before(restarted)
+    forged = _plain(4, "not a copy") | {"props": {f"{a2a.user_prefix()}nats_id": "n1:home:4"}}
+    other = copy(6, BRIDGE_BOT, "a bot no record names")  # no session knows the one bridge bot (ADR-032)
+    after = await restarted(forged, other)
+    assert await _after(after) == [mm(4), mm(6)]
+
+
+async def test_after_a_restart_an_open_ask_s_copy_stays(restarted: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.11 step 7: the copy of the session's open ask is read as before, below the mark too."""
+    me = await _had_before(restarted)
+    after = await restarted(copy(3, MY_BOT, "post 3"))
+    assert mm(3) not in [p.id for p in await after.p.port.channel_posts(WORK, since_ms=0)]  # no ask: had
+    asks.add(me, "n1:home:3", ME, title="may I deploy?")
+    monkeypatch.setattr(stats, "bot_id", lambda: me)
+    after.p.port.ask_source = server._open_asks  # as server.py wires it (RT-6.43 step 5)
+    assert mm(3) in [p.id for p in await after.p.port.channel_posts(WORK, since_ms=0)]
+
+
+async def test_without_a_first_post_on_disk_the_copies_come_as_before(restarted: Any) -> None:
+    """A mark an older version left, without `@first`, says nothing about what came before it: the copy comes."""
+    me = await _had_before(restarted)
+    marks = watermark.read(me)
+    marks.pop(f"{watermark.FIRST}{WORK}")
+    watermark._write(me, marks)
+    after = await restarted(copy(4, SIBLINGS_BOT, "post 4"))
+    assert await _after(after) == [mm(4)]
+
+
+async def test_the_mattermost_lane_passes_the_had_copies_up_to_a_person_s_post(
+        restarted: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.36 step 4: `copies_through` passes the copies had before the restart, never a person's post."""
+    from choirbus import nats_port
+    monkeypatch.setattr(nats_port, "COPY_SETTLE_SEC", 0)
+    await _had_before(restarted)
+    after = await restarted(copy(4, SIBLINGS_BOT, "post 4"), copy(5, SIBLINGS_BOT, "post 5"), _plain(7),
+                            copy(6, SIBLINGS_BOT, "post 6") | {"create_at": copy(8)["create_at"]})
+    assert await after.p.port.copies_through(WORK, 0) == after.history[1]["create_at"]
+
+
+async def test_a_lane_that_starts_anew_forgets_its_first_post(start: Any) -> None:  # noqa: F811
+    """watermark.restart: the consumer of a lane that came starts at its next post, nothing before it came."""
+    me = "agent-7jdioaymoy77vybfzcvze3fc9"
+    watermark.first(me, WORK, "n1:home:3", 1000)
+    watermark.first(me, WORK, "n1:home:2", 900)  # kept once
+    watermark.advance(me, f"{WORK}{watermark.NATS_LANE}", "n1:home:9", 2000)
+    assert watermark.handed(me, WORK, "home") == (3, 9)
+    assert watermark.handed(me, WORK, "other") is None
+    watermark.restart(me, f"{WORK}{watermark.NATS_LANE}", 3000)
+    assert watermark.handed(me, WORK, "home") is None
