@@ -90,11 +90,29 @@ def test_a_cut_part_never_looks_whole():
 
 
 def test_half_of_a_surrogate_pair_does_not_lose_the_prompt():
-    """UTF-8 has no form for one: the bridge reads U+FFFD, and a pair's two halves as their character,
-    as it read the escapes before."""
+    """UTF-8 has no form for one: it is written as its escape, as every unseen character is."""
     text = permission.prompt(REQUEST | {"description": "a\ud800b\udc00", "input_preview": "\ud83d\ude00\ud83d"})
     got = _sent(text)
-    assert "a\ufffdb\ufffd" in got and "😀\ufffd" in got and "`abcde`" in got
+    assert "a\\ud800b\\udc00" in got and "\\ud83d\\ude00\\ud83d" in got and "`abcde`" in got
+
+
+@pytest.mark.parametrize("sign,shown", [
+    ("\x01", "\\u0001"), ("\r", "\\u000d"), ("\x7f", "\\u007f"), ("\x85", "\\u0085"), ("\u202e", "\\u202e"),
+    ("\u2066", "\\u2066"), ("\u200b", "\\u200b"), ("\u200d", "\\u200d"), ("\ufeff", "\\ufeff"), ("\u2028", "\\u2028"),
+    ("\u2029", "\\u2029"), ("\ue000", "\\ue000"), ("\u0378", "\\u0378"), ("\U000e0041", "\\udb40\\udc41")])
+def test_an_unseen_character_is_written_as_its_escape(sign, shown):
+    """RT-6.13 step 2 (#1804): invisible and bidi characters, in the description and in the call."""
+    for preview in (json.dumps({"q": f"c{sign}d"}, ensure_ascii=False), f"e{sign}f"):
+        text = permission.prompt(REQUEST | {"tool_name": "WebFetch", "description": f"a{sign}b",
+                                            "input_preview": preview}, how=False)
+        assert f"a{shown}b" in text and sign not in text.replace("\n", "")
+        assert shown in text.split("```")[3] or sign == "\r"  # dumped as \r already
+
+
+def test_line_breaks_tabs_and_visible_characters_stay():
+    words = "a\n\tb ä 漢 😀 \u00a0 \u0301"
+    text = permission.prompt(REQUEST | {"tool_name": "WebFetch", "description": words, "input_preview": words})
+    assert text.count(words) == 2
 
 
 @pytest.mark.parametrize("kind", requests.KINDS)

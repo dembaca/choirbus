@@ -54,6 +54,7 @@ import os
 import re
 import threading
 import time
+import unicodedata
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -87,6 +88,10 @@ MAYBE_WAITING_MAX = 4
 # A post holds 16383 characters; Claude Code caps each field at 3,500.
 PREVIEW_CHARS = 12000
 CUT = " ⋯ cut"
+
+# Not shown as themselves in the DM (#1804): controls (not \n and \t), format characters with the bidi
+# and zero-width ones, line and paragraph separators, private use, unassigned and lone surrogates.
+_UNSEEN = frozenset({"Cc", "Cf", "Zl", "Zp", "Co", "Cn", "Cs"})
 # The bridge refuses a longer text (permission.go MaxPromptText) and a request over 64 KiB, of which
 # 2 KiB stay for all but the text.
 TEXT_CHARS = 16000
@@ -195,6 +200,20 @@ def parse(message: str) -> tuple[str, str] | None:
     if not m:
         return None
     return ("allow" if m[1].lower().startswith("y") else "deny"), m[2].lower()
+
+
+def _unseen(char: str) -> bool:
+    return char not in "\n\t" and unicodedata.category(char) in _UNSEEN
+
+
+def _escape(char: str) -> str:
+    units = char.encode("utf-16-be", "surrogatepass")
+    return "".join(f"\\u{units[i:i + 2].hex()}" for i in range(0, len(units), 2))
+
+
+def _visible(text: str) -> str:
+    """The text with every unseen character written as \\uXXXX, so none hides or reorders what is read."""
+    return "".join(_escape(c) if _unseen(c) else c for c in text)
 
 
 def _fenced(text: str) -> str:
@@ -664,10 +683,11 @@ def prompt(params: Mapping[str, Any], *, pinned: bool = False, credential: bool 
     """The DM to the human: what wants to run, and how to answer (`pinned`: whether this host
     pins keys, `credential`: credential_prompt's answer; `how` false: without that last line, which
     the bridge writes then, step 11). Both texts come from the model's tool call: shown as code,
-    never as markdown. The help text of an MCP server's tool is left out, with its block (#1680)."""
+    never as markdown, unseen characters as \\uXXXX. The help text of an MCP server's tool is left out, with its block (#1680)."""
     rid, description, name = (str(params.get(key, "")) for key in ("request_id", "description", "tool_name"))
     tool, words = re.sub(r"[^\w.:-]", "", name) or "?", not of_mcp_server(name)
-    args = preview(tool, str(params.get("input_preview", "")), credential)
+    description = _visible(description)
+    args = _visible(preview(tool, str(params.get("input_preview", "")), credential))
 
     def text(most: int) -> str:
         """The DM with none of its three parts longer than `most`."""
