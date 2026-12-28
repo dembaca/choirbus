@@ -36,9 +36,10 @@ came to the session, so after a restart the bridge's copies of them are known as
 the consumer of a lane that came starts at its next post, nothing before it came.
 
 ``@gap.<lane>.<low> n1:<lane>:<high> <time>``: the stream sequences of a lane (a channel's name, `hu.` + name for its
-people, `@dm`) of which posts may be missing (gap(), RT-6.35 step 3a), at most GAPS_MAX ranges a lane, each for the
-14 days the stream keeps a post. None of them counts as had (missing()). A line nobody can read may be one of these:
-it stays as ``@gap``, and nothing counts as had by the marks.
+people, `@dm`) of which posts may be missing (gap(), RT-6.35 step 3a), each for the 14 days the stream keeps a post, one
+joined of several from the youngest on. gap() leaves at most GAPS_MAX a lane; what the agent collects may split one until the
+rest is collected too (latepost.Owed). None of them counts as had (missing()). A line nobody can read may be one of these: it
+stays as ``@gap``, and nothing counts as had by the marks; so it is with a file that cannot be read.
 """
 
 from __future__ import annotations
@@ -109,19 +110,25 @@ def path(uid: str) -> Path:
 
 
 def read(uid: str) -> dict[str, Mark]:
-    marks: dict[str, Mark] = {}
     if not uid:
-        return marks
-    try:
-        lines = path(uid).read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return marks
-    for parts in filter(None, map(str.split, lines)):
+        return {}
+    marks, lines = {}, _lines_in(path(uid))
+    for parts in filter(None, map(str.split, [GAP] if lines is None else lines)):
         mark = _mark_of(parts)
         marks[GAP if mark is None else parts[0]] = mark or Mark("-", int(time.time() * 1000))
     marks |= _unwritten.get(path(uid), {})
     old = int(time.time() * 1000) - GAP_KEEP_MS
     return {k: m for k, m in marks.items() if not k.startswith(GAP) or m.at > old}
+
+
+def _lines_in(file: Path) -> list[str] | None:
+    """None for a file that is there and cannot be read: any line may be in it."""
+    try:
+        return file.read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return None
 
 
 def _mark_of(parts: list[str]) -> Mark | None:
@@ -150,8 +157,12 @@ def gaps(marks: dict[str, Mark]) -> list[Gap]:
 def missing(uid: str, lane: str) -> tuple[tuple[int, int], ...]:
     """The stream sequences of `lane` that count not as had (RT-6.36 step 4), ends included; ALL where a line cannot
     be read."""
-    marks = read(uid)
-    return ALL if GAP in marks else tuple((g.low, g.high) for g in gaps(marks) if g.lane == lane)
+    return ALL if GAP in read(uid) else noted(uid, lane)
+
+
+def noted(uid: str, lane: str) -> tuple[tuple[int, int], ...]:
+    """The ranges of `lane` whose lines can be read, whatever another line may say: what a replay hands on (RT-6.63 step 7)."""
+    return tuple((g.low, g.high) for g in gaps(read(uid)) if g.lane == lane)
 
 
 def within(ranges: Iterable[tuple[int, int]], seq: int) -> bool:
@@ -160,7 +171,8 @@ def within(ranges: Iterable[tuple[int, int]], seq: int) -> bool:
 
 def gap(uid: str, lane: str, ranges: Iterable[tuple[int, int]], at: int) -> None:
     """Posts of `lane` may be missing in `ranges` (RT-6.35 step 3a), noted at `at` (ms). Called before a later post is
-    handed on, so that no mark passes them first. Ranges that touch become one, and beyond GAPS_MAX the two nearest."""
+    handed on, so that no mark passes them first. Ranges that touch become one, and beyond GAPS_MAX the two nearest. A file
+    that cannot be read now is left as it is, with the marks in it: the next write brings them."""
     if not uid:
         return
     marks = read(uid)
@@ -173,8 +185,11 @@ def gap(uid: str, lane: str, ranges: Iterable[tuple[int, int]], at: int) -> None
     while len(kept) > GAPS_MAX:
         i = min(range(len(kept) - 1), key=lambda i: kept[i + 1].low - kept[i].high)
         kept[i:i + 2] = [_joined(kept[i], kept[i + 1])]
-    _write(uid, {k: m for k, m in marks.items() if (was := _gap_of(k, m)) is None or was.lane != lane}
-           | _lines(kept))
+    marks = {k: m for k, m in marks.items() if (was := _gap_of(k, m)) is None or was.lane != lane} | _lines(kept)
+    if _lines_in(path(uid)) is None:
+        _unwritten[path(uid)] = {k: m for k, m in marks.items() if _gap_of(k, m) is not None}
+    else:
+        _write(uid, marks)
 
 
 def _lines(ranges: Iterable[Gap]) -> dict[str, Mark]:
@@ -190,7 +205,7 @@ def gap_over(uid: str, lane: str, after: int, upto: int) -> bool:
     `upto` is left."""
     marks = read(uid)
     cut = {k: g for k, m in marks.items() if (g := _gap_of(k, m)) is not None and g.lane == lane
-           and g.high > after and g.low <= upto}
+           and max(g.low, after + 1) <= min(g.high, upto)}
     left = [Gap(lane, low, high, g.at) for g in cut.values()
             for low, high in ((g.low, min(g.high, after)), (max(g.low, upto + 1), g.high)) if low <= high]
     if cut:
