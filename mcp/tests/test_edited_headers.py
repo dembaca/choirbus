@@ -20,7 +20,8 @@ from test_nats_port import ME, make
 from test_natsbus import FakeMsg, _reply, _unit_bus
 from test_people_over_nats import MM1, _hu_reply
 
-from choirbus import asks, compose, natsbus, permission, promptrelay, remind, requests, server
+from choirbus import a2a, asks, compose, natsbus, permission, promptrelay, remind, requests, server, tasks
+from choirbus.model import Post
 from choirbus.nats_port import NatsEvents, NatsPort, _person_dm_post, parse_post_id
 from choirbus.natsbus import (
     DM_SINCE,
@@ -141,8 +142,8 @@ async def _ask(port: NatsPort) -> str:
 async def test_an_edited_reply_in_an_asks_thread_approves_nothing_and_shows_edited(
         monkeypatch: pytest.MonkeyPatch, edited: bool) -> None:
     """RT-6.11, RT-6.42 step 1: a trusted human's reply read after it was edited comes as a new post (no edit
-    event: RT-6.12 step 3), shows `edited` and is marked `not_approver`: it approves nothing and leaves the ask
-    waiting, reminded on. The same reply never edited answers it."""
+    event: RT-6.12 step 3), shows `edited` and is marked `not_approver`: a yes in it approves nothing (the host
+    notes no answer), a no in it still counts. Edited or not, the reply ends the reminders (RT-6.19)."""
     port, _inner, _fake = _world(monkeypatch)
     ask = await _ask(port)
     seq = parse_post_id(ask)[1]  # type: ignore[index]
@@ -165,8 +166,31 @@ async def test_an_edited_reply_in_an_asks_thread_approves_nothing_and_shows_edit
     assert bool(item.get("edited")) is edited and bool(item.get("not_approver")) is edited
     assert bool(item["post"].get("edited")) is edited
     answered, _ = await remind._answered(port, ME, ask, "", "dembaca")  # type: ignore[arg-type]
-    assert answered is not edited
+    assert answered is True  # a reply says the human answered, never what
     assert asks.open_asks(ME) == [ask]
+    assert bool(asks.waiting(ME)) is edited  # the yes in an edited reply is noted as no answer
+
+
+_ASK = Post(id="a" * 26, user_id="agent-a", create_at=1000, kind=a2a.ASK, message="\U0001F64B @alice — **Merge #42?**")
+_NAMES = {"h" * 26: "alice"}
+
+
+def _answer(text: str, edit_at: int = 0) -> Post:
+    return Post(id="r" * 26, root_id=_ASK.id, user_id="h" * 26, create_at=2000, edit_at=edit_at, message=text)
+
+
+@pytest.mark.parametrize("text", ["yes, go ahead", "no, not now"])
+@pytest.mark.parametrize("edit_at", [0, 3000])
+def test_a_reply_answers_the_ask_edited_or_not(text: str, edit_at: int) -> None:
+    """RT-6.19, RT-6.42 step 1: whether an ask waits is read from the chat, and a reply by the human asked
+    answers it edited or not: a no always counts, and a reply that counted stays an answer when its typo is
+    fixed. What a yes approves is judged on the event and the reads (`edited`, `not_approver`), never here."""
+    reply = _answer(text, edit_at)
+    assert tasks.ask_answered(_ASK, [_ASK, reply], [], _NAMES, "alice", {"h" * 26})
+    assert tasks.open_asks([_ASK], _NAMES | {"agent-a": "agent-a"}, {"h" * 26}) != []  # waits without it
+    assert tasks.open_asks([_ASK, reply], _NAMES | {"agent-a": "agent-a"}, {"h" * 26}) == []
+    # a reply the host judged as one that approves nothing still answers nothing (RT-6.42 step 9)
+    assert not tasks.ask_answered(_ASK, [_ASK, reply], [], _NAMES, "alice", {"h" * 26}, {("post", reply.id)})
 
 
 # --- a prompt's yes by Mattermost's times (RT-6.13 step 7) ---------------------------------------

@@ -5365,7 +5365,8 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         if _may_approve(uid, root, cls, item) and (
                 e.kind != "reaction" or item.get("answer") or item.get("choice")):
             # RT-6.42 step 9: a not_approver answer leaves the ask waiting (reminded, queue held); so does the
-            # notice of a signed approval that ran out (RT-6.56 step 5a).
+            # notice of a signed approval that ran out (RT-6.56 step 5a). An edited reply is noted as no answer
+            # either, though its reminders end as for any reply (tasks.ask_answered).
             _note_answer(uid, root, e.post.create_at, thread=e.kind != "reaction", questions=questions,
                          chosen="" if item.get("expired") else str(item.get("chosen") or ""))
         if raw:
