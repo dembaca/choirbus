@@ -5154,8 +5154,10 @@ class NatsBus:
 
     def _passed(self) -> float:
         """The server's time that has passed for sure, for the end of an attestation: it goes on while nothing comes,
-        in an outage and while the machine sleeps, as far as `steady` does. Ahead of the server only until the next own
-        echo (`_not_ahead`), and the host's wall clock has no part in it."""
+        in an outage and while the machine sleeps, as far as `steady` does. The next own echo takes back what the host's
+        clock runs ahead (`_not_ahead`); after the server's clock was set back by X it is ahead for up to X, as
+        `_server_now` is. Behind the server, until the next newer stamp, only where the server's clock was behind at
+        an echo or `steady` stood still before it. The host's wall clock has no part in it."""
         stamp, at = self._newest_stamp
         return max(self._server_now, stamp + steady() - at if stamp else 0.0)
 
