@@ -666,7 +666,8 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	who = append(who, "channels", channels)
 	// Read at every issue, so the right follows the trust index at each
 	// renewal (15 minutes at most): a trust an agent's host dropped is gone
-	// with the person's next credential.
+	// with the person's next credential. Not for an ended agent: its record, with
+	// the trust its last credential had, counts until AnswerGrace past that one.
 	homes, err := h.dir.Answerable(ctx, id.Subject)
 	if err != nil {
 		return "", who, fmt.Errorf("%w: answerable homes: %v", token.ErrDirectory, err)

@@ -46,11 +46,11 @@ type AgentTrust struct {
 	Channels []string `json:"channels"`
 	// Home is the credential's home as granted and attested (one of
 	// Channels), "" when the hello named none. Only the home takes answers to
-	// the agent's asks from the console (TrustHomes, RT-6.43): its asks live
+	// the agent's asks from the console (AnswerHomes, RT-6.43): its asks live
 	// there alone. A record written before this field opens no home.
 	Home string `json:"home,omitempty"`
-	// Exp is the credential's expiry (Unix seconds): after it the record
-	// counts for nothing.
+	// Exp is the credential's expiry (Unix seconds): after it the record counts, until
+	// AnswerGrace later, for the answer right and a member's sphere alone.
 	Exp int64 `json:"exp"`
 	// Iat is when that credential was issued (Unix seconds), 0 for a record written before
 	// this field (#927): the person's own list of agents shows it as the last credential.

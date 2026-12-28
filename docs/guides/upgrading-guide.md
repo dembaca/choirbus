@@ -15,7 +15,7 @@ From before 0.123.0 the bridge goes before the login service.
    [`nats-server.example.conf`](../../services/auth/nats-server.example.conf); every right is listed in
    [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).
 3. Update in this order: **the login service, then the bridge (and the console), then the hosts.** This order holds
-   unless the release's section names another; 0.132.0 and 0.133.0 do.
+   unless the release's section names another; 0.132.0, 0.133.0 and 0.134.0 do.
 4. Do the chart upgrade as in [update to a new release](../operator-guide.md#update-to-a-new-release), which also
    shows how to hold one service back.
 5. Check: `bus_info` of a restarted session names the new release. An agent that logged in before the update keeps
@@ -23,7 +23,7 @@ From before 0.123.0 the bridge goes before the login service.
 
 ## Upgrading to 0.134.0: a console of 0.133.0 or later before the login service
 
-**Order: every console at 0.133.0 or later, then the login service, then the hosts.** From 0.133.0 on every console
+**Order: every console at 0.133.0 or later, then the login service, then the hosts; the bridge in any order.** From 0.133.0 on every console
 nothing else is needed. From an older console, hold the login service back and upgrade in two steps
 ([update to a new release](../operator-guide.md#update-to-a-new-release), step 4).
 

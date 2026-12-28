@@ -180,7 +180,7 @@ func (s *Service) trustIndexHook() TrustIndex {
 // record before, possibly with a trust the host has dropped, would stay.
 func (s *Service) indexTrust(ctx context.Context, ix TrustIndex, a Attestation, channels []string) error {
 	// The home as attested (granted in this credential, RT-6.41): only it
-	// takes the console's answers to this agent's asks (TrustHomes).
+	// takes the console's answers to this agent's asks (AnswerHomes).
 	r := directory.AgentTrust{Agent: a.Agent, Owner: a.Owner.Anchor, Trusted: []string{}, Home: a.Home, Exp: a.Exp, Iat: a.Iat, Alias: a.Alias}
 	for _, t := range a.Trusted {
 		if t.Anchor != "" {
