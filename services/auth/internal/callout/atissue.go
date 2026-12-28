@@ -40,11 +40,13 @@ type AgentHomes interface {
 var ErrHomeClosed = errors.New("login: a home granted to this login is no longer open at issue; log in again")
 
 // personGrant is what a console login's credential grants: the homes its consumers read, its
-// rights and the end of its answer right.
+// rights and the end of its answer right; noRecord are the homes its first read kept for want of
+// a record (directory.WithNoRecord).
 type personGrant struct {
 	channels, readable []string
 	rights             personRights
 	answerUntil        int64
+	noRecord           []string
 }
 
 // personLogin names one console login's consumers and its subject token.
@@ -87,6 +89,36 @@ func (s *Service) personIssue(ctx context.Context, uc *jwt.UserClaims, dir Perso
 // consumers (trimAtIssue).
 func (s *Service) personAtIssue(ctx context.Context, uc *jwt.UserClaims, dir Persons, id token.Identity, pl personLogin,
 	g personGrant) (personGrant, error) {
+	next, err := personAgain(ctx, dir, id, g)
+	if err != nil {
+		return g, err
+	}
+	next.answerUntil = untilOf(next.rights.homes, g.answerUntil)
+	uc.Permissions.Pub = personPermissions(s.cfg.Subjects.Prefix, pl.tok, pl.login, next.rights).Pub
+	gone := slices.Concat(dropped(g.channels, next.channels), dropped(g.readable, next.readable))
+	return next, s.trimAtIssue(ctx, pl.person, pl.login, gone)
+}
+
+// HomesAgain is what a Persons offers for the second read by each home's record
+// (directory.Persons.Again).
+type HomesAgain interface {
+	Again(ctx context.Context, who directory.Who, first directory.LoginHomes) (directory.LoginHomes, error)
+}
+
+// personAgain is an operator's second read: by each home's record where the directory offers it
+// (HomesAgain), else the first read's reads again; either keeps of the first read only what the
+// second still gives.
+func personAgain(ctx context.Context, dir Persons, id token.Identity, g personGrant) (personGrant, error) {
+	next := g
+	if a, ok := dir.(HomesAgain); ok {
+		h, err := a.Again(ctx, whoOf(id), directory.LoginHomes{Visible: g.channels, Readable: g.readable,
+			Answerable: g.rights.homes, Trust: g.rights.trust.owned, NoRecord: g.noRecord})
+		if err != nil {
+			return g, fmt.Errorf("%w: homes again: %v", token.ErrDirectory, err)
+		}
+		next.channels, next.readable, next.rights.homes, next.rights.trust.owned = h.Visible, h.Readable, h.Answerable, h.Trust
+		return next, nil
+	}
 	channels, readable, err := visibleAndReadable(ctx, dir, whoOf(id))
 	if err != nil {
 		return g, err
@@ -99,14 +131,10 @@ func (s *Service) personAtIssue(ctx context.Context, uc *jwt.UserClaims, dir Per
 	if err != nil {
 		return g, err
 	}
-	next := g
 	next.channels, next.readable = kept(g.channels, channels), kept(g.readable, readable)
 	next.rights.homes = kept(g.rights.homes, answerable)
 	next.rights.trust.owned = kept(g.rights.trust.owned, owned)
-	next.answerUntil = untilOf(next.rights.homes, g.answerUntil)
-	uc.Permissions.Pub = personPermissions(s.cfg.Subjects.Prefix, pl.tok, pl.login, next.rights).Pub
-	gone := slices.Concat(dropped(g.channels, next.channels), dropped(g.readable, next.readable))
-	return next, s.trimAtIssue(ctx, pl.person, pl.login, gone)
+	return next, nil
 }
 
 // trustHomesAgain reads the person's own agents' homes again when the first read gave a trust
@@ -125,16 +153,35 @@ func trustHomesAgain(ctx context.Context, dir Persons, id token.Identity, owned 
 
 // memberAtIssue is a member's second read (memberScope again): the answer right keeps the homes
 // both reads hold, and the sphere's homes the second no longer holds leave the login's consumers.
-func (s *Service) memberAtIssue(ctx context.Context, uc *jwt.UserClaims, dir memberDirectory, who directory.Who,
+func (s *Service) memberAtIssue(ctx context.Context, uc *jwt.UserClaims, dir memberDir, who directory.Who,
 	now time.Time, pl personLogin, sp directory.Sphere, ans memberAnswer) (memberAnswer, error) {
-	again, ansAgain, err := memberScope(ctx, dir, who, now)
+	homes, answer, err := memberAgain(ctx, dir, who, now, sp, ans)
 	if err != nil {
 		return ans, err
 	}
-	ans.homes = kept(ans.homes, ansAgain.homes)
+	ans.homes = answer
 	ans.until = untilOf(ans.homes, ans.until)
 	uc.Permissions.Pub = memberPermissions(s.cfg.Subjects.Prefix, pl.tok, pl.login, ans).Pub
-	return ans, s.trimAtIssue(ctx, pl.person, pl.login, dropped(sp.Homes, again.Homes))
+	return ans, s.trimAtIssue(ctx, pl.person, pl.login, dropped(sp.Homes, homes))
+}
+
+// memberAgain is a member's second read: the sphere's homes still the person's and the answer
+// homes still open and of the sphere, by each home's record where the directory offers it
+// (HomesAgain), else memberScope again.
+func memberAgain(ctx context.Context, dir memberDir, who directory.Who, now time.Time, sp directory.Sphere,
+	ans memberAnswer) (homes, answer []string, err error) {
+	if a, ok := dir.Persons.(HomesAgain); ok {
+		h, err := a.Again(ctx, who, directory.LoginHomes{Sphere: sp.Homes, Answerable: ans.homes, NoRecord: ans.noRecord})
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: homes again: %v", token.ErrDirectory, err)
+		}
+		return h.Sphere, kept(h.Answerable, h.Sphere), nil
+	}
+	again, ansAgain, err := memberScope(ctx, dir, who, now)
+	if err != nil {
+		return nil, nil, err
+	}
+	return again.Homes, kept(ans.homes, ansAgain.homes), nil
 }
 
 // trimAtIssue takes the homes out of the consumers the console login made; when that fails the

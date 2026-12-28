@@ -260,18 +260,25 @@ func (p Persons) sphereAgents(ctx context.Context, anchor string, homes []string
 // open drops, from names the trust index gave, the channels that are halted
 // or retired (ADR-023 point 5, RT-6.50 step 8); a channel the directory has no
 // record of stays, as before the import. A read that fails is an error.
+//
+// "As before the import": the trust index names an agent's home as the agent's
+// host gave it, and a home from before the directory's import (RT-6.40) has no
+// record yet; it stays until it gets one. Each name kept for want of a record is
+// noted for a login's second read (WithNoRecord).
 func (p Persons) open(ctx context.Context, names []string) ([]string, error) {
 	var out []string
 	for _, name := range names {
 		if checkChannel(name) != nil {
-			out = append(out, name)
+			out = append(out, noteNoRecord(ctx, name))
 			continue
 		}
 		c, _, ok, err := p.Store.Channel(ctx, name)
 		if err != nil {
 			return nil, err
 		}
-		if !ok || openHome(c) {
+		if !ok {
+			out = append(out, noteNoRecord(ctx, name))
+		} else if openHome(c) {
 			out = append(out, name)
 		}
 	}

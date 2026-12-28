@@ -643,6 +643,7 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	}
 	person, login := s.cfg.Console.PersonPrefix+tok, loginOf(key)
 	who = append(who, "person", person, "login", login)
+	ctx, noRecord := directory.WithNoRecord(ctx) // for the second read (RT-6.50 step 8)
 	channels, readable, err := visibleAndReadable(ctx, h.dir, whoOf(id))
 	if err != nil {
 		return "", who, err
@@ -673,7 +674,8 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
 	uc.Expires = exp
-	g := personGrant{channels: channels, readable: readable, rights: personRights{homes: homes, trust: trust}, answerUntil: answerUntil}
+	g := personGrant{channels: channels, readable: readable, rights: personRights{homes: homes, trust: trust}, answerUntil: answerUntil,
+		noRecord: noRecord.Homes()}
 	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login, g.rights)
 	uc.Limits.Subs = maxPersonSubs
 	// It publishes a confirmation of at most notices.MaxRequest bytes, an

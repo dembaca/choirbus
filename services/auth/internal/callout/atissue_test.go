@@ -24,7 +24,7 @@ import (
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
 )
 
-// atIssueSteps counts a login's directory reads by name ("VisibleOf2" is the second VisibleOf)
+// atIssueSteps counts a login's directory reads by name ("Again1" is the first Again)
 // and runs a step before or after one of them, or fails it.
 type atIssueSteps struct {
 	mu     sync.Mutex
@@ -76,40 +76,14 @@ type atIssuePersons struct {
 	*atIssueSteps
 }
 
-func (d atIssuePersons) VisibleOf(ctx context.Context, who directory.Who) ([]string, error) {
-	k, err := d.enter("VisibleOf")
+// Again is the console login's second read.
+func (d atIssuePersons) Again(ctx context.Context, who directory.Who, first directory.LoginHomes) (directory.LoginHomes, error) {
+	k, err := d.enter("Again")
 	if err != nil {
-		return nil, err
+		return directory.LoginHomes{}, err
 	}
 	defer d.leave(k)
-	return d.Persons.VisibleOf(ctx, who)
-}
-
-func (d atIssuePersons) SphereOf(ctx context.Context, who directory.Who) (directory.Sphere, error) {
-	k, err := d.enter("SphereOf")
-	if err != nil {
-		return directory.Sphere{}, err
-	}
-	defer d.leave(k)
-	return d.Persons.SphereOf(ctx, who)
-}
-
-func (d atIssuePersons) Answerable(ctx context.Context, sub string) ([]string, error) {
-	k, err := d.enter("Answerable")
-	if err != nil {
-		return nil, err
-	}
-	defer d.leave(k)
-	return d.Persons.Answerable(ctx, sub)
-}
-
-func (d atIssuePersons) TrustHomes(ctx context.Context, sub string) ([]string, error) {
-	k, err := d.enter("TrustHomes")
-	if err != nil {
-		return nil, err
-	}
-	defer d.leave(k)
-	return d.Persons.TrustHomes(ctx, sub)
+	return d.Persons.Again(ctx, who, first)
 }
 
 // atIssueChannels is the directory's Channels with the steps around its membership reads.
@@ -184,14 +158,14 @@ const annown = "annown"
 
 func TestAnOperatorLoginSeesOnlyHomesOpenAtIssueWhenAHomeClosesBeforeTheSecondRead(t *testing.T) {
 	c, dir, steps := consoleAtIssueLab(t)
-	steps.before["VisibleOf2"] = func() { halt(t, dir, annown) }
+	steps.before["Again1"] = func() { halt(t, dir, annown) }
 	key := newHost()
 	a, err := c.operator(c.consoleToken("ann", nil), key)
 	if err != nil {
 		t.Fatalf("the login: %v", err)
 	}
-	if steps.count("VisibleOf") != 2 {
-		t.Fatalf("%d reads of the channels, want 2", steps.count("VisibleOf"))
+	if steps.count("Again") != 1 {
+		t.Fatalf("%d second reads, want 1", steps.count("Again"))
 	}
 	pres, goals, cards := c.loginFilters(loginToken(key))
 	for what, f := range map[string][]string{"presence": pres, "goals": goals, "askcards": cards} {
@@ -209,14 +183,13 @@ func TestAnOperatorLoginSeesOnlyHomesOpenAtIssueWhenAHomeClosesBeforeTheSecondRe
 
 func TestAnOperatorLoginSeesOnlyHomesOpenAtIssueWhenAHomeClosesAfterTheSecondRead(t *testing.T) {
 	c, dir, steps := consoleAtIssueLab(t)
-	// the second read's last step is the person's own agents' homes (a fresh login with TRUST on)
-	steps.after["TrustHomes2"] = func() { halt(t, dir, annown); c.sweep(t, annown) }
+	steps.after["Again1"] = func() { halt(t, dir, annown); c.sweep(t, annown) }
 	key := newHost()
 	if _, err := c.operator(c.consoleToken("ann", nil), key); err != nil {
 		t.Fatalf("the login: %v", err)
 	}
-	if steps.count("TrustHomes") != 2 {
-		t.Fatalf("%d reads of the trust homes, want 2", steps.count("TrustHomes"))
+	if steps.count("Again") != 1 {
+		t.Fatalf("%d second reads, want 1", steps.count("Again"))
 	}
 	_, goals, cards := c.loginFilters(loginToken(key))
 	for what, f := range map[string][]string{"goals": goals, "askcards": cards} {
@@ -228,14 +201,14 @@ func TestAnOperatorLoginSeesOnlyHomesOpenAtIssueWhenAHomeClosesAfterTheSecondRea
 
 func TestAMemberLoginSeesOnlyHomesOpenAtIssueWhenAHomeClosesBeforeTheSecondRead(t *testing.T) {
 	c, dir, steps := consoleAtIssueLab(t)
-	steps.before["SphereOf2"] = func() { halt(t, dir, annown) }
+	steps.before["Again1"] = func() { halt(t, dir, annown) }
 	key := newHost()
 	a, err := c.reader(c.memberTok(nil), MemberReadKind, key)
 	if err != nil {
 		t.Fatalf("the login: %v", err)
 	}
-	if steps.count("SphereOf") != 2 {
-		t.Fatalf("%d reads of the sphere, want 2", steps.count("SphereOf"))
+	if steps.count("Again") != 1 {
+		t.Fatalf("%d second reads, want 1", steps.count("Again"))
 	}
 	pres, goals, cards := c.loginFilters(loginToken(key))
 	for what, f := range map[string][]string{"presence": pres, "goals": goals, "askcards": cards} {
@@ -250,14 +223,14 @@ func TestAMemberLoginSeesOnlyHomesOpenAtIssueWhenAHomeClosesBeforeTheSecondRead(
 
 func TestAMemberLoginSeesOnlyHomesOpenAtIssueWhenAHomeClosesAfterTheSecondRead(t *testing.T) {
 	c, dir, steps := consoleAtIssueLab(t)
-	steps.after["Answerable2"] = func() { halt(t, dir, annown); c.sweep(t, annown) }
+	steps.after["Again1"] = func() { halt(t, dir, annown); c.sweep(t, annown) }
 	key := newHost()
 	a, err := c.reader(c.memberTok(nil), MemberReadKind, key)
 	if err != nil {
 		t.Fatalf("the login: %v", err)
 	}
-	if steps.count("Answerable") != 2 {
-		t.Fatalf("%d reads of the answerable homes, want 2", steps.count("Answerable"))
+	if steps.count("Again") != 1 {
+		t.Fatalf("%d second reads, want 1", steps.count("Again"))
 	}
 	_, goals, cards := c.loginFilters(loginToken(key))
 	for what, f := range map[string][]string{"goals": goals, "askcards": cards} {
@@ -278,11 +251,11 @@ func TestAConsoleLoginWhoseSecondReadFailsTrimsNothingAndIsRefused(t *testing.T)
 		kind, fail string
 		login      func(c *cl, key nkeys.KeyPair) error
 	}{
-		{"operator", "VisibleOf2", func(c *cl, key nkeys.KeyPair) error {
+		{"operator", "Again1", func(c *cl, key nkeys.KeyPair) error {
 			_, err := c.operator(c.consoleToken("ann", nil), key)
 			return err
 		}},
-		{"member", "SphereOf2", func(c *cl, key nkeys.KeyPair) error {
+		{"member", "Again1", func(c *cl, key nkeys.KeyPair) error {
 			_, err := c.reader(c.memberTok(nil), MemberReadKind, key)
 			return err
 		}},
