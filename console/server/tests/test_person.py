@@ -654,19 +654,19 @@ def test_the_own_record_is_decoded_strictly() -> None:
 
 def test_the_own_record_may_carry_answer_grace() -> None:
     """#1547: a login service from 0.134.0 adds ``answer_grace`` (seconds); the console from
-    0.133.0 accepts it as an integer from 0 to 7 days and ignores it, any other value drops
-    the record as before."""
+    0.133.0 accepts it as an integer from 0 to 7 days, the console from 0.134.0 reads it, any
+    other value drops the record as before."""
     now = 1_800_000_000
     good = {"v": 1, "name": "person-ann", "anchor": "ann", "iat": now, "exp": now + 900,
             "answer_until": now + 600}
-    want = ("person-ann", "ann", now + 900, now + 600, now)
+    want = ("person-ann", "ann", now + 900, now + 600, now)   # and the grace, 0 when absent
     for grace in (86400, 0, 7 * 86400):
         doc = json.dumps({**good, "answer_grace": grace}).encode()
-        assert nats_read.decode_record(doc, now=now) == want, grace
+        assert nats_read.decode_record(doc, now=now) == (*want, grace), grace
     no_until = {k: v for k, v in good.items() if k != "answer_until"}
     assert nats_read.decode_record(json.dumps({**no_until, "answer_grace": 86400}).encode(),
-                                   now=now) == ("person-ann", "ann", now + 900, None, now)
-    assert nats_read.decode_record(json.dumps(good).encode(), now=now) == want
+                                   now=now) == ("person-ann", "ann", now + 900, None, now, 86400)
+    assert nats_read.decode_record(json.dumps(good).encode(), now=now) == (*want, 0)
     for bad in (-1, "86400", 86400.0, True, None, 7 * 86400 + 1, 10**18):
         doc = json.dumps({**good, "answer_grace": bad}).encode()
         assert nats_read.decode_record(doc, now=now) is None, bad

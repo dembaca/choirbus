@@ -11,11 +11,12 @@ import json
 import time
 from typing import Any
 
-from choirbus.natsbus import (OpenAsk, PresenceCard, agent_name, ask_card_sha256, encode_ask_record,
+from choirbus import foreignmark
+from choirbus.natsbus import (OpenAsk, PresenceCard, agent_name, encode_ask_record,
                               encode_presence)
 
-from console_server import prompt_answer
-from console_server.answers import Request, decode_request
+from console_server import foreign, prompt_answer
+from console_server.answers import Request, card_sha256, decode_request
 from console_server.fleet import Fleet
 from console_server.nats_read import View, decode_record
 
@@ -50,9 +51,15 @@ class Feed:
     def __init__(self, fleet: Fleet) -> None:
         self.fleet, self.seq = fleet, 0
 
-    def __call__(self, subject: str, data: bytes, at: float, pending: int = 0) -> bool:
+    def __call__(self, subject: str, data: bytes, at: float, pending: int = 0, anew: bool = False) -> bool:
         self.seq += 1
-        return self.fleet.on_delivery(subject, data, ack(self.seq, at, pending), "PRESENCE", "console")
+        return self.fleet.on_delivery(subject, data, ack(self.seq, at, pending), "PRESENCE", "console", anew)
+
+
+def carded(f: Fleet, *asks: OpenAsk) -> None:
+    """The full cards the console read from ASKCARDS: without one a classing release's yes is held (#1767)."""
+    f.card_lookup = lambda home, agent, n: next(
+        (a for a in asks if agent == A and a.mm == f"n1:{home}:{n}"), None)
 
 
 def ended(release: str = "v0.134.0 unchecked", asks: list[OpenAsk] | None = None,
@@ -61,6 +68,7 @@ def ended(release: str = "v0.134.0 unchecked", asks: list[OpenAsk] | None = None
     agent's presence now keeps the server's clock current. `grace`: the login's `answer_grace`."""
     f = Fleet()
     f.answer_grace = grace
+    carded(f, *(asks if asks is not None else [go_ask()]))
     feed = Feed(f)
     feed(f"presence.attest.{A}.v1", attestation(["carol"], ENDED + 300), ENDED - 600)
     feed(f"presence.ask.dev.{A}", encode_ask_record(asks if asks is not None else [go_ask()],
@@ -73,7 +81,7 @@ def ended(release: str = "v0.134.0 unchecked", asks: list[OpenAsk] | None = None
 
 def req(ask: str = GO, choice: str = "go", of: OpenAsk | None = None) -> Request:
     return decode_request(json.dumps({"ask": ask, "choice": choice,
-                                      "card": ask_card_sha256(of or go_ask(ask))}).encode())
+                                      "card": card_sha256(of or go_ask(ask), of or go_ask(ask))}).encode())
 
 
 class Reader:
@@ -173,13 +181,15 @@ def test_a_re_read_after_the_first_sync_keeps_a_running_agent_running() -> None:
     f = Fleet()
     feed = Feed(f)
     live = go_ask(asked=int(NOW) - 120)
+    carded(f, live)
     feed(f"presence.attest.{A}.v1", attestation(["carol"], NOW + 300), NOW - 60)
     feed(f"presence.ask.dev.{A}", encode_ask_record([live], int(NOW) - 60, home="dev"), NOW - 60)
     feed(f"presence.dion.{A}", encode_presence("online", "", "agent-a", PresenceCard(release="v0.133.0 unchecked")), NOW)
     feed("presence.person.x.v1", b"{}", NOW)          # the first complete read
     assert f.state_of(A) != "offline"
     feed.seq = 0                                      # the consumer begins anew (a renewal, a reconnect)
-    feed(f"presence.ask.dev.{A}", encode_ask_record([live], int(NOW) - 60, home="dev"), NOW - 60, pending=3)
+    feed(f"presence.ask.dev.{A}", encode_ask_record([live], int(NOW) - 60, home="dev"), NOW - 60, pending=3,
+         anew=True)
     assert not f.synced
     assert f.state_of(A) != "offline"
     (row,) = f.asks("dion")
@@ -312,3 +322,33 @@ def test_a_permission_prompt_of_an_ended_agent_stays_refused() -> None:
     assert f.state_of(A) == "offline"
     assert prompt_answer.agent_refusal(f, A) == "agent_gone"
     assert prompt_answer.offers(f, "dion", A) is False
+
+
+def test_a_bye_ends_the_running_state_at_once_also_for_an_agent_alone_that_still_waits() -> None:
+    f = Fleet()
+    feed = Feed(f)
+    card = PresenceCard(release="v0.134.0 x", state="working")
+    ask = encode_ask_record([go_ask(asked=int(NOW) - 60)], int(NOW) - 30, home="dev")
+    feed(f"presence.dion.{A}", encode_presence("online", "", "agent-a", card), NOW - 5)
+    assert f.state_of(A) == "working"
+    feed(f"presence.ask.dev.{A}", ask, NOW - 2)   # the record at the bye, before the bye itself
+    feed(f"presence.dion.{A}", encode_presence("bye", "", "agent-a", card), NOW - 1)
+    assert f.state_of(A) == "offline"
+    assert [c["state"] for c in f.cards("dion")] == ["offline"]
+
+
+def test_an_ended_agents_held_foreign_request_takes_no_answer() -> None:
+    """ADR-045 and #1547: the host keeps none at its bye; a crash's last record may still list one."""
+    held = go_ask(kind="question", answers=foreignmark.ANSWERS)
+    assert foreign.is_marked(held)
+    f, _ = ended(asks=[held])
+    assert not f.reachable(A, held)
+
+
+def test_an_ended_agents_yes_waits_for_the_asks_full_card() -> None:
+    """#1767 holds for an ended agent too: the record names no class, only the card from ASKCARDS does."""
+    f, _ = ended()
+    f.card_lookup = None
+    view, _reader = view_of(f)
+    plain = Request(GO, "dev", 2105, "go", card_sha256(go_ask(), None))
+    assert view.answer_check(plain)[0] == "class_unknown"

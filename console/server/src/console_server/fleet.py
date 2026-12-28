@@ -785,11 +785,13 @@ class Fleet:
 
     def reachable(self, agent: str, ask: natsbus.OpenAsk) -> bool:
         """An answer to `ask` reaches `agent`: it runs, or it is `away` (#1547) and the ask takes
-        a choice, never free text (answers.free_text), and the login's own record grants an
-        `answer_grace` (none or 0: no answer to an ended agent)."""
+        a choice, never free text (answers.free_text), is no held foreign request's (ADR-045; the
+        host keeps none at its bye), and the login's own record grants an `answer_grace` (none or
+        0: no answer to an ended agent)."""
         if not self._offline(agent):
             return True
-        return self.answer_grace > 0 and self.away(agent) and not answers.free_text(ask)
+        return (self.answer_grace > 0 and self.away(agent) and not answers.free_text(ask)
+                and not foreign.is_marked(ask))
 
     def own(self, anchor: str | None) -> set[str]:
         """The agents whose fresh attestation names `anchor` as owner: the "Mine" of the
