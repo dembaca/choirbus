@@ -167,6 +167,10 @@ def _check_second(run: dict[str, Any]) -> None:
     assert reply.flag("replayed") and not reply.flag("stale"), reply.item  # an open ask's own rules (RT-6.65 step 8)
     dm = _one(second, "the person's DM", lambda x: x.item.get("kind") == "dm")
     assert dm.text == run["dm"] and dm.flag("replayed") and dm.flag("stale"), dm.item  # RT-6.67 step 10
+    # The copy of the own open ask is not among them: the resumed process reads the ask itself again
+    # from its NATS mark (the mark is on a's own post before it), and the reads drop the copy of a
+    # post the session holds (RT-6.36 step 4); an open ask's copy stays only where the session holds
+    # no original (test_the_copy_of_the_own_open_ask_arrives_once_after_resume).
     assert len(second) == 3, [x.item for x in second]
 
 
@@ -268,8 +272,9 @@ async def test_lab8b_answers_after_the_attestation_ran_out_arrive_once_and_count
 @pytest.mark.bus
 async def test_the_copy_of_the_own_open_ask_arrives_once_after_resume():
     """RT-6.36 step 4 keeps the copy of an open ask of the session in the reads (RT-6.11 step 7):
-    a session that handed nothing over before its ask (no NATS mark on disk) gets the bridge's
-    copy of its own open ask after the resume, once."""
+    a session that handed nothing over before its ask (no NATS mark on disk) holds no original of
+    it after the resume and gets the bridge's copy of its own open ask, once. With a mark before
+    the ask the process reads the original again and the copy is dropped (lab Test 8)."""
     _live()
     async with LocalLab(["a"]) as lab:
         got, ask, _reply = await _asked_then_off(lab, 0.5)
