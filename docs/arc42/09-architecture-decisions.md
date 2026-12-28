@@ -8391,12 +8391,15 @@ Open points for this decision:
   same core for both, so Kubernetes takes it over. Before it is used: the host outside the
   agent's sandbox, the sandbox's reach checked before a run, the permission answer signed,
   and the real NATS connection with TLS and a login.
-- **A standing rule for starts,** planned from the beginning, since a dispatcher that may only
-  stop is of little use: the owner signs once a pre-approved start (template and working
-  directory fixed) with a limit on how many sessions run at once and a term, and a
-  coordinator's `start` within it needs no gesture of its own. It is a new signed record
-  beside ADR-025's, which answers `effect` only; until it exists each start keeps the owner's
-  gesture (point 6), and `stop` stays as point 9 says.
+- **Starts within limits the person set when starting the host,** planned from the beginning,
+  since a dispatcher that may only stop is of little use. The person starts the host outside
+  corral in a directory, with a fixed start command and a highest number of sessions at once;
+  the host is static code no agent can change. A `start` over NATS then needs no gesture of its
+  own: the host starts at most that many sessions, each with the fixed command under corral,
+  in that directory. The person's own act of starting the host is the approval, so no signed
+  record is needed. This changes point 6 for `start`, which asks for a fresh gesture today.
+  Whoever may publish on the host's control subject can still fill those places up to the limit;
+  every prompt keeps its signature, and `stop` stays as point 9 says.
 
 ## ADR-035: A member's own view in the console: asks, agents and progress of her own sphere
 
