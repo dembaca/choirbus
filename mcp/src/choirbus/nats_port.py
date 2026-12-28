@@ -1457,13 +1457,8 @@ class NatsPort:
                 since = (_since_from_read_mark(key, {self._s.home, *self._asked_extra()} - {""})
                          if key else {})
                 if key and not self._rewind_done:  # RT-6.63 step 7: the held posts read again, handed to nobody
-                    from . import foreignrewind  # late: it reads the store
-
                     self._rewind_done = True
-                    since, self._rewound = foreignrewind.rewind(since, key, self._s.home)
-                    since, upto = persondm.rewind(since, key)  # RT-6.67 step 11 (#1770): the DMs a reply may answer
-                    if upto:
-                        self._rewound[DM_SINCE] = upto
+                    since = self._rewind(since, key)
                 bus = NatsBus(self._s, login, owner, self._on_event, on_fatal=self._on_fatal,
                               on_person=self._on_person, on_notice=self._on_notice,
                               session=self._session, since=since, **self._bus_options)
@@ -5966,6 +5961,18 @@ class NatsPort:
         held = self._posts.get(got[0])
         post = held.get(got[1]) if held is not None else None
         return self.with_links(post) if post is not None else None
+
+    def _rewind(self, since: dict[str, tuple[int, int]], key: str) -> dict[str, tuple[int, int]]:
+        """The first login's cursors, rewound once per process: the home's to its oldest held post (RT-6.63 step 7),
+        the DM lane's to the oldest DM a reply may answer (RT-6.67 step 11, #1770); `_rewound` says how far the
+        replay is handed to nobody."""
+        from . import foreignrewind  # late: it reads the store
+
+        since, self._rewound = foreignrewind.rewind(since, key, self._s.home)
+        since, upto = persondm.rewind(since, key)
+        if upto:
+            self._rewound[DM_SINCE] = upto
+        return since
 
     def _replayed_for_gate(self, ch: str, seq: int, created_ms: int) -> bool:
         """A post the rewound consumer replays (RT-6.63 step 7): kept in the memory, handed to nobody, since the

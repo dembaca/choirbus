@@ -1567,17 +1567,52 @@ async def test_a_dm_read_again_for_a_held_posts_release_is_handed_to_nobody(dm: 
     assert known is not None and known.message == "please look at the build" and p.port.person_dm("n1:@dm:5")
 
 
-async def _restarted(dm: Callable[[], Dm], me: str) -> tuple[Dm, dict[str, tuple[int, int]]]:
+async def _restarted(dm: Callable[[], Dm], me: str, *records: bytes) -> tuple[Dm, dict[str, tuple[int, int]]]:
     """The session's next process as its first login starts it (`NatsPort.start`): the read mark's cursors, the
-    DM lane rewound for a reply (#1770), the bus's cursor where the hello's since names it."""
+    DM lane rewound for a reply (#1770), the bus's cursor where the hello's since names it; the trust carrier
+    brings `records` (the owner's setting) again."""
     since, upto = persondm.rewind(nats_port._since_from_read_mark(me, {"home"}), me)
     q = dm()
     if upto:
         q.port._rewound[DM_SINCE] = upto
     if DM_SINCE in since:
         q.bus._last_seq[DM_SINCE], q.bus._last_time[DM_SINCE] = since[DM_SINCE]
+    await q.replayed(time.time(), *records)
     await q.up()
     return q, since
+
+
+async def test_after_a_restart_held_dms_read_again_are_released_asked_and_counted_no_second_time(
+        dm: Callable[[], Dm], asked: list[str]) -> None:  # noqa: F811
+    """RT-6.63 step 7, RT-6.67 step 11 (#1770): the rewound DM lane brings a stranger's held DMs again, handed to
+    nobody. One released and handed on before the restart is not handed on again, one still held stays held and
+    shows no text, no ask goes out for them beside the new start's own, and the store holds each entry once."""
+    p = dm()
+    await p.replayed(time.time())
+    setting = await _set("approved", people=(BOB,))
+    await p.up()
+    out = await p.hears(5, "let me in", anchor=CAROL)
+    kept = await p.hears(6, "and me too", anchor=CAROL)
+    await until(lambda: len(asked) >= 1, what="the server's ask")
+    await p.comes(2)
+    foreignhold.update(p.kept(out).key, answer=foreignentry.ONCE, pending=True)  # the owner's "Once"
+    assert await p.inbox._foreign.release(p.kept(out))
+    await _there(lambda: [e for e in p.events() if e.post.id == out and e.request_ok], "the released DM", p.shown)
+    while p.events():
+        await p.inbox.ack(await p.inbox.take(timeout_sec=1))
+    await p.end()
+    before = {k: (h.released, h.answer) for k, h in foreignhold.held_for(p.me).items()}
+    q, since = await _restarted(dm, p.me, setting)
+    assert since[DM_SINCE][0] == 4 and q.port._rewound.get(DM_SINCE)  # the lane is read again from the first
+    await _settled()
+    asks = len(asked)  # the new start's own (an open ask is asked anew once, RT-6.63)
+    await q.hears(5, "let me in", anchor=CAROL)
+    await q.hears(6, "and me too", anchor=CAROL)
+    await until(lambda: q.port.person_dm(kept), what="the held DM read again")
+    await _settled()
+    assert q.events() == [] and len(asked) == asks
+    assert {k: (h.released, h.answer) for k, h in foreignhold.held_for(q.me).items()} == before
+    assert not q.kept(kept).released and "and me too" not in await server.get_thread(kept)
 
 
 async def test_after_a_restart_a_reply_answers_a_dm_of_the_last_24_h(dm: Callable[[], Dm]) -> None:
