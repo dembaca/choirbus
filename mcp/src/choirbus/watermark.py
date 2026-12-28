@@ -308,17 +308,25 @@ def first(uid: str, channel_id: str, post_id: str, created: int) -> None:
         _write(uid, marks)
 
 
+def _seq_at(mark: Mark | None, channel: str) -> int | None:
+    """The stream sequence of the post of `channel` that a line names; None for no line and for another channel's."""
+    got = NATS_POST.fullmatch(mark.post_id) if mark is not None else None
+    return int(got.group("seq")) if got is not None and got.group("channel") == channel else None
+
+
+def began(uid: str, channel_id: str, channel: str) -> int | None:
+    """The stream sequence of the first NATS post of the home that came to the session (first()); None while it is
+    not on disk or names another channel."""
+    return _seq_at(read(uid).get(f"{FIRST}{channel_id}"), channel)
+
+
 def handed(uid: str, channel_id: str, channel: str) -> tuple[int, int] | None:
     """The stream sequences of the home's NATS posts that came to the session (#1807): from the
     first (first()) up to its NATS lane's mark, both on disk; None while either is missing or
     names another channel."""
     marks = read(uid)
-    ends = [NATS_POST.fullmatch(m.post_id) if (m := marks.get(k)) is not None else None
-            for k in (f"{FIRST}{channel_id}", f"{channel_id}{NATS_LANE}")]
-    if not all(e is not None and e.group("channel") == channel for e in ends):
-        return None
-    low, high = (int(e.group("seq")) for e in ends if e is not None)
-    return (low, high) if low <= high else None
+    low, high = (_seq_at(marks.get(k), channel) for k in (f"{FIRST}{channel_id}", f"{channel_id}{NATS_LANE}"))
+    return (low, high) if low is not None and high is not None and low <= high else None
 
 
 def pin(uid: str, post_id: str, created: int) -> bool:

@@ -28,7 +28,7 @@ import nkeys  # noqa: E402
 import test_leave_rejoin_live as live  # noqa: E402
 from test_natsbus import FakeLogin, _api, until  # noqa: E402
 
-from choirbus import compose, dnsfp, hookapi, keystore, lease, natsbus, server  # noqa: E402
+from choirbus import compose, dnsfp, hookapi, keystore, lease, natsbus, server, watermark  # noqa: E402
 from choirbus.natsbus import HU_SINCE, UNHANDLED_KEY, NatsBus  # noqa: E402
 
 HOME = live.HOME
@@ -70,7 +70,7 @@ class Host:
             out = await real_items(events, raw)
             for plain in out:
                 post = plain.get("post") or {}
-                host.events.append({"id": post.get("id"), "text": post.get("message")})
+                host.events.append({"id": post.get("id"), "text": post.get("message"), "answer": plain.get("answer")})
             return out
 
         mp.setattr(NatsBus, "_dial", dial)
@@ -147,6 +147,27 @@ class Host:
         return {"memory": sorted(port._posts.get(HOME, {})), "logins": len(self.hellos),
                 "since": [p.get("message", "") for p in since["posts"]],  # GET /v1/posts?since=
                 "notes": lease.backlog_notes()}
+
+    async def ask(self, need: str) -> dict[str, Any]:
+        """ask_human, and the ask's place in the stream."""
+        got = json.loads(await server.ask_human(need=need, decision=need, human="dembaca", answers=["go", "no-go"]))
+        return {"seq": int(got["ask"].rpartition(":")[2])}
+
+    async def answer(self, sec: float = 15.0) -> dict[str, Any]:
+        """wait_for_events until an answer came."""
+        end = time.monotonic() + sec
+        while not (got := [e["answer"] for e in self.events if e["answer"]]):
+            assert time.monotonic() < end, self.events
+            await server.wait_for_events(timeout_sec=0.5)
+        return {"answers": got}
+
+    async def resolve(self, seq: int) -> dict[str, Any]:
+        out: dict[str, Any] = json.loads(await server.resolve_ask(f"n1:{HOME}:{seq}"))
+        return out
+
+    async def marks(self) -> dict[str, Any]:
+        return {"handed": watermark.handed(self.me, live.WORK, HOME), "lines": sorted(watermark.read(self.me)),
+                "queued": [e.post.id for e in server._get_inbox()._waiting()]}
 
     async def quit(self) -> dict[str, Any]:
         await server._get_inbox().close()
