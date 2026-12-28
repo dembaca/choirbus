@@ -1,0 +1,105 @@
+package consumers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+)
+
+// A login sees only homes that are open when its credential is issued (RT-6.50 step 8). The
+// login service reads a login's homes again once it has made the login's consumers, before the
+// credential is encoded; a home that is no longer open then is taken out of what that login just
+// made, here.
+
+// TrimLogin takes homes out of the consumers one console login just made: its presence consumer
+// (the homes' crown claims, memberships and ask records), its goals and its askcards consumer.
+// Each is updated in place under the person's lock, as the sweep's trim does, so it keeps its
+// position and never goes missing from a list: the sweep of a home that closes meanwhile still
+// finds it. One that reads nothing else is deleted. Every failure comes back joined.
+func (m *Manager) TrimLogin(ctx context.Context, person, login string, homes []string) error {
+	if !personRE.MatchString(person) || !personLoginRE.MatchString(login) {
+		return fmt.Errorf("consumers: person %q or login %q is not valid", person, login)
+	}
+	unlock, err := m.lockCtx(ctx, "person\x00"+person)
+	if err != nil {
+		return fmt.Errorf("the person's logins are busy: %w", err)
+	}
+	defer unlock()
+	pres, _ := PersonConsumerNames(person, login)
+	cs := []loginConsumer{{PresenceStream, pres, person}}
+	if m.GoalsOn() {
+		cs = append(cs, loginConsumer{GoalsStream, PersonGoalsName(person, login), person})
+	}
+	if m.AskCardsOn() {
+		cs = append(cs, loginConsumer{AskCardsStream, PersonAskCardsName(person, login), person})
+	}
+	var errs []error
+	for _, ch := range homes {
+		if !channelRE.MatchString(ch) {
+			errs = append(errs, fmt.Errorf("consumers: channel %q is not valid", ch))
+			continue
+		}
+		home := m.closingOf(ch)
+		for _, f := range m.homePresence(ch) {
+			home.named[f] = true
+		}
+		for _, c := range cs {
+			errs = append(errs, m.dropLoginHome(ctx, c, home))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// dropLoginHome takes one home out of one of a login's consumers, the person's lock held.
+func (m *Manager) dropLoginHome(ctx context.Context, c loginConsumer, home closing) error {
+	ci, err := m.info(ctx, c.stream, c.name)
+	if err != nil || ci == nil || !home.names(ci.Config) {
+		return err
+	}
+	if ci.Config.Metadata[metaPerson] != c.person || ci.Config.Metadata[metaAgent] != "" {
+		return fmt.Errorf("consumer %s %w", c.name, errNotTheirs)
+	}
+	if !home.trims(ci.Config) {
+		return m.delete(ctx, c.stream, c.name)
+	}
+	if err := m.updateOnly(ctx, c, home.without(ci.Config)); err != nil {
+		return err
+	}
+	m.log.Info("consumers", "event", "home removed from the filters", "person", c.person, "consumer", c.name,
+		"home", home.channel, "reason", "not open when the credential was issued")
+	return nil
+}
+
+// DropHome deletes an agent's consumers of one home: its channel and people consumers, and its
+// goals and trust consumers when their filter names the home. The login service calls it for a
+// granted home that is no longer open when the agent's credential would be issued, and then
+// refuses that login.
+func (m *Manager) DropHome(ctx context.Context, agent, home string) error {
+	if !agentRE.MatchString(agent) || !channelRE.MatchString(home) {
+		return fmt.Errorf("consumers: agent or home %.64q is not valid", home)
+	}
+	unlock, err := m.lockCtx(ctx, agent) // within the login's deadline
+	if err != nil {
+		return fmt.Errorf("the agent's logins are busy: %w", err)
+	}
+	defer unlock()
+	h := m.closingOf(home)
+	cs := []named{{BusStream, agent + "_ch_" + home}, {BusStream, agent + "_hu_" + home}}
+	if m.GoalsOn() {
+		cs = append(cs, named{GoalsStream, agent + "_goals"})
+	}
+	if m.TrustOn() {
+		cs = append(cs, named{TrustStream, agent + "_trust"})
+	}
+	var errs []error
+	for _, c := range cs {
+		ci, err := m.info(ctx, c.stream, c.name)
+		switch {
+		case err != nil:
+			errs = append(errs, err)
+		case ci != nil && ci.Config.Metadata[metaAgent] == agent && h.names(ci.Config):
+			errs = append(errs, m.delete(ctx, c.stream, c.name))
+		}
+	}
+	return errors.Join(errs...)
+}

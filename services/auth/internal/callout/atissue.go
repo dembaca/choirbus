@@ -1,15 +1,43 @@
 package callout
 
-// The steps of a login between its first read and its credential's encoding.
+// A login sees only homes that are open when its credential is issued (RT-6.50 step 8): every
+// login reads its homes again once it has made its consumers, before its credential is encoded.
+// A home of the first read that the second no longer holds loses its rights in the credential and
+// its place in the consumers this login made (a console login), or refuses the login once that
+// home's consumers are gone (an agent's). A home closed after the second read is the sweep's: it
+// starts after the home's record is written, so it finds the consumers this login made.
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
 
 	"github.com/nats-io/jwt/v2"
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
+
+// LoginTrimmer takes homes out of the consumers a console login just made
+// (consumers.Manager.TrimLogin).
+type LoginTrimmer interface {
+	TrimLogin(ctx context.Context, person, login string, homes []string) error
+}
+
+// AgentHomes deletes an agent's consumers of one home (consumers.Manager.DropHome).
+type AgentHomes interface {
+	DropHome(ctx context.Context, agent, home string) error
+}
+
+// ErrHomeClosed refuses an agent's login when a home granted to it is no longer open at the
+// second read: its consumers of that home are gone, and the next login is granted without it. A
+// console login gets it when such a home could not be taken out of its consumers. A second read
+// that fails is no such home: it refuses as the first read does (token.ErrDirectory, the deadline),
+// with nothing trimmed or deleted.
+var ErrHomeClosed = errors.New("login: a home granted to this login is no longer open at issue; log in again")
 
 // personGrant is what a console login's credential grants: the homes its consumers read, its
 // rights and the end of its answer right.
@@ -25,14 +53,137 @@ type personLogin struct {
 	id                 consumers.Identity
 }
 
-// personIssue makes an operator's login consumers (personConsumers).
-func (s *Service) personIssue(ctx context.Context, uc *jwt.UserClaims, _ Persons, _ token.Identity, pl personLogin,
-	g personGrant) (personGrant, error) {
-	return g, s.personConsumers(ctx, uc, pl.person, pl.id, pl.login, g.channels, g.readable)
+// kept is old without what fresh no longer holds; a home only in fresh is not added, since the
+// login made no consumer for it.
+func kept(old, fresh []string) []string {
+	return slices.DeleteFunc(slices.Clone(old), func(h string) bool { return !slices.Contains(fresh, h) })
 }
 
-// agentConsumers makes the agent's consumers (reconcile).
+// dropped is what old holds and now does not.
+func dropped(old, now []string) []string {
+	return slices.DeleteFunc(slices.Clone(old), func(h string) bool { return slices.Contains(now, h) })
+}
+
+// untilOf is the answer right's end: 0 once no home is left.
+func untilOf(homes []string, until int64) int64 {
+	if len(homes) == 0 {
+		return 0
+	}
+	return until
+}
+
+// personIssue makes an operator's login consumers and then reads its homes again (personAtIssue).
+func (s *Service) personIssue(ctx context.Context, uc *jwt.UserClaims, dir Persons, id token.Identity, pl personLogin,
+	g personGrant) (personGrant, error) {
+	if err := s.personConsumers(ctx, uc, pl.person, pl.id, pl.login, g.channels, g.readable); err != nil {
+		return g, err
+	}
+	return s.personAtIssue(ctx, uc, dir, id, pl, g)
+}
+
+// personAtIssue is an operator's second read: the channels, the readable ones, the answerable
+// homes and the person's own agents' homes, as at the first. The credential's publish rights are
+// made anew from what both reads hold, and the homes the second no longer holds leave the login's
+// consumers (trimAtIssue).
+func (s *Service) personAtIssue(ctx context.Context, uc *jwt.UserClaims, dir Persons, id token.Identity, pl personLogin,
+	g personGrant) (personGrant, error) {
+	channels, readable, err := visibleAndReadable(ctx, dir, whoOf(id))
+	if err != nil {
+		return g, err
+	}
+	answerable, err := dir.Answerable(ctx, id.Subject)
+	if err != nil {
+		return g, fmt.Errorf("%w: answerable homes: %v", token.ErrDirectory, err)
+	}
+	owned, err := trustHomesAgain(ctx, dir, id, g.rights.trust.owned)
+	if err != nil {
+		return g, err
+	}
+	next := g
+	next.channels, next.readable = kept(g.channels, channels), kept(g.readable, readable)
+	next.rights.homes = kept(g.rights.homes, answerable)
+	next.rights.trust.owned = kept(g.rights.trust.owned, owned)
+	next.answerUntil = untilOf(next.rights.homes, g.answerUntil)
+	uc.Permissions.Pub = personPermissions(s.cfg.Subjects.Prefix, pl.tok, pl.login, next.rights).Pub
+	gone := slices.Concat(dropped(g.channels, next.channels), dropped(g.readable, next.readable))
+	return next, s.trimAtIssue(ctx, pl.person, pl.login, gone)
+}
+
+// trustHomesAgain reads the person's own agents' homes again when the first read gave a trust
+// right.
+func trustHomesAgain(ctx context.Context, dir Persons, id token.Identity, owned []string) ([]string, error) {
+	th, ok := dir.(PersonTrustHomes)
+	if len(owned) == 0 || !ok {
+		return nil, nil
+	}
+	now, err := th.TrustHomes(ctx, id.Subject)
+	if err != nil {
+		return nil, fmt.Errorf("%w: trust homes: %v", token.ErrDirectory, err)
+	}
+	return now, nil
+}
+
+// memberAtIssue is a member's second read (memberScope again): the answer right keeps the homes
+// both reads hold, and the sphere's homes the second no longer holds leave the login's consumers.
+func (s *Service) memberAtIssue(ctx context.Context, uc *jwt.UserClaims, dir memberDirectory, who directory.Who,
+	now time.Time, pl personLogin, sp directory.Sphere, ans memberAnswer) (memberAnswer, error) {
+	again, ansAgain, err := memberScope(ctx, dir, who, now)
+	if err != nil {
+		return ans, err
+	}
+	ans.homes = kept(ans.homes, ansAgain.homes)
+	ans.until = untilOf(ans.homes, ans.until)
+	uc.Permissions.Pub = memberPermissions(s.cfg.Subjects.Prefix, pl.tok, pl.login, ans).Pub
+	return ans, s.trimAtIssue(ctx, pl.person, pl.login, dropped(sp.Homes, again.Homes))
+}
+
+// trimAtIssue takes the homes out of the consumers the console login made; when that fails the
+// login is refused with ErrHomeClosed, which the client retries.
+func (s *Service) trimAtIssue(ctx context.Context, person, login string, gone []string) error {
+	if len(gone) == 0 {
+		return nil
+	}
+	gone = slices.Compact(slices.Sorted(slices.Values(gone)))
+	s.log.Info("auth callout", "event", "homes not open at issue", "person", person, "login", login, "homes", gone)
+	c := s.consumerHook()
+	if c == nil {
+		return nil
+	}
+	lt, ok := c.(LoginTrimmer)
+	if !ok {
+		return fmt.Errorf("homes not open at issue: %w", ErrPersonPath)
+	}
+	if err := lt.TrimLogin(ctx, person, login, gone); err != nil {
+		return fmt.Errorf("%w; its consumers could not all be trimmed: %v", ErrHomeClosed, err)
+	}
+	return nil
+}
+
+// agentConsumers makes the agent's consumers (reconcile) and then asks the memberships of its
+// granted channels again. A channel no longer granted loses this login's consumers of it
+// (AgentHomes) and refuses the login with ErrHomeClosed.
 func (s *Service) agentConsumers(ctx context.Context, uc *jwt.UserClaims, agent string, id token.Identity,
 	cid consumers.Identity, channels []string, home string, hello Hello) error {
-	return s.reconcile(consumers.AfterLoss(ctx, hello.Lost), uc, agent, id.Owner, cid, channels, home, hello.Since)
+	if err := s.reconcile(consumers.AfterLoss(ctx, hello.Lost), uc, agent, id.Owner, cid, channels, home, hello.Since); err != nil {
+		return err
+	}
+	member, err := s.memberships(ctx, id, channels)
+	if err != nil {
+		return fmt.Errorf("%w: membership: %v", token.ErrDirectory, err)
+	}
+	gone := slices.DeleteFunc(slices.Clone(channels), func(ch string) bool { return member[ch] })
+	if len(gone) == 0 {
+		return nil
+	}
+	s.log.Info("auth callout", "event", "homes not open at issue", "agent", agent, "homes", gone)
+	if d, ok := s.consumerHook().(AgentHomes); ok {
+		var errs []error
+		for _, h := range gone {
+			errs = append(errs, d.DropHome(ctx, agent, h))
+		}
+		if err := errors.Join(errs...); err != nil {
+			return fmt.Errorf("%w; its consumers of the home could not all be removed: %v", ErrHomeClosed, err)
+		}
+	}
+	return ErrHomeClosed
 }

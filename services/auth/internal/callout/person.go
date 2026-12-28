@@ -689,6 +689,7 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Limits.Payload = MaxPersonPayload
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
 	uc.Tags.Add("person")
+	// the consumers, then the homes read again before the credential is encoded (RT-6.50 step 8)
 	if g, err = s.personIssue(ctx, uc, h.dir, id, personLogin{person, login, tok, consumers.Identity{Anchor: anchor, Sub: id.Subject}},
 		g); err != nil {
 		return "", who, err
@@ -903,7 +904,12 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Limits.Payload = MaxPersonPayload
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
 	uc.Tags.Add("person-member")
-	if err := s.memberConsumers(ctx, mc, uc, person, consumers.Identity{Anchor: anchor, Sub: id.Subject}, login, sp); err != nil {
+	pl := personLogin{person, login, tok, consumers.Identity{Anchor: anchor, Sub: id.Subject}}
+	if err := s.memberConsumers(ctx, mc, uc, person, pl.id, login, sp); err != nil {
+		return "", who, chargedToPerson{err}
+	}
+	// the sphere read again before the credential is encoded (RT-6.50 step 8)
+	if ans, err = s.memberAtIssue(ctx, uc, memberDir{sd, dir}, whoOf(id), now, pl, sp, ans); err != nil {
 		return "", who, chargedToPerson{err}
 	}
 	vr := jwt.CreateValidationResults()
