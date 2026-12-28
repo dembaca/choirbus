@@ -457,7 +457,7 @@ def test_the_stall_check_wakes_the_crown_for_a_question():
     now_ms = 10_000_000
     q = post_of({"id": ASK, "user_id": BOT, "message": "\u2753 @agent-coord — **A or B?**",
                  "create_at": now_ms - 60_000, "props": {"a2a": {"kind": "ask"}}})
-    found = stall.items([q], {BOT: "agent-worker"}, ["agent"], [], {"agent-worker"}, now_ms,
+    found = stall.items([q], {BOT: "agent-worker"}, ["agent"], [], {"agent-worker": "agent-worker"}, now_ms,
                         me="agent-coord")
     assert [(i["what"], i["next"].split(" ")[0]) for i in found] == [("question", "agent-coord")]
     assert "reminded" not in found[0]

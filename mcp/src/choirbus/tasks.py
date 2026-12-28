@@ -208,8 +208,8 @@ def build(
     their threads, newest change last. Only the task's own thread moves it:
     an agent's HELLO thread speaks of whatever it does next, too. Rows leave
     out what is unknown. A root in `untrusted` (post ids by someone the
-    agent does not trust, RT-6.16) is no task. `coordinators`: usernames of
-    the crown holder now (lease.roster), who may close any task; an agent's
+    agent does not trust, RT-6.16) is no task. `coordinators`: the names of
+    the crown holder now (`coordinators`, lease.roster), who may close any task; an agent's
     close written while it held the crown (props.a2a.crown) counts too.
     `mandated`: root id -> the mandate post that covers it (RT-6.26 step 5). `followed`: root id
     -> the follow record that covered it (RT-6.54 step 5). `bots`: the bridge's bot records, bot
@@ -541,6 +541,12 @@ def reachable(roster: Sequence[Any]) -> set[str]:
     """Who is on the roster: a row names an agent by its bot record's username and by its
     NATS name (its user id), and an ask's author over NATS is the NATS name (#651)."""
     return {r.username for r in roster} | {r.user_id for r in roster if r.user_id}
+
+
+def coordinators(roster: Sequence[Any]) -> set[str]:
+    """Who may close any task (`build`): the crown holder by each name the roster has it by; its posts over
+    NATS carry the NATS name, also where the roster shows its bridge bot."""
+    return reachable([r for r in roster if r.coordinator])
 
 
 def gone(ask: Mapping[str, Any], by_id: Mapping[str, Post], reachable: Collection[str], me: str,

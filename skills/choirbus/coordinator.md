@@ -103,8 +103,9 @@ attention and tokens.
   @-mention (reassign if it stays silent). A human's ask reminds them by
   itself and wakes you not, nor does a task whose agent waits on one; an
   expired one, or one whose agent left, needs a new ask. No broadcast; if
-  the wait is fine, do nothing. Close a finished task with `DONE` in its
-  thread, so stalls list only live items.
+  the wait is fine, do nothing; if it is yours (CI), say `WAITING` in its
+  thread. Close a finished task with `DONE` in its thread, so stalls list
+  only live items.
 <!-- RT-6.6 step 12 in docs/arc42/06-runtime-view.md -->
 - **Hourly check** while you hold the crown. Claude Code: its cron, a
   recurring prompt each hour. OpenCode, pi, Cursor, Codex: at the first stall
