@@ -55,8 +55,6 @@ RECONNECTS = 40
 RETRY_SEC = 0.25
 
 PROTOCOL = "2025-06-18"
-# Two tokens, two bots: the stub answers `users/me` with the one the bearer
-# names. The ids are well-formed Mattermost ids and belong to no real bot.
 _ERROR = re.compile(r"Traceback|Error|Exception|failed|refused|raised")
 
 
