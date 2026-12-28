@@ -17,7 +17,9 @@ import (
 // position and never goes missing from a list: the sweep of a home that closes meanwhile still
 // finds it. One that reads nothing else is deleted, and so is one that cannot be read or updated,
 // under the same lock (deleteAtIssue): the login is refused all the same, and its next credential
-// makes the consumer again. Every failure comes back joined.
+// makes the consumer again. Each consumer is deleted at most once, and all of the login's deletes
+// share one deadline (atIssueDeletes), so many homes at once hold the lock no longer than one. Every
+// failure comes back joined.
 func (m *Manager) TrimLogin(ctx context.Context, person, login string, homes []string) error {
 	if !personRE.MatchString(person) || !personLoginRE.MatchString(login) {
 		return fmt.Errorf("consumers: person %q or login %q is not valid", person, login)
@@ -35,6 +37,8 @@ func (m *Manager) TrimLogin(ctx context.Context, person, login string, homes []s
 	if m.AskCardsOn() {
 		cs = append(cs, loginConsumer{AskCardsStream, PersonAskCardsName(person, login), person})
 	}
+	dels := &atIssueDeletes{login: ctx, done: map[loginConsumer]bool{}}
+	defer dels.stop()
 	var errs []error
 	for _, ch := range homes {
 		if !channelRE.MatchString(ch) {
@@ -46,7 +50,9 @@ func (m *Manager) TrimLogin(ctx context.Context, person, login string, homes []s
 			home.named[f] = true
 		}
 		for _, c := range cs {
-			errs = append(errs, m.dropLoginHome(ctx, c, home))
+			if !dels.done[c] {
+				errs = append(errs, m.dropLoginHome(ctx, c, home, dels))
+			}
 		}
 	}
 	return errors.Join(errs...)
@@ -55,12 +61,36 @@ func (m *Manager) TrimLogin(ctx context.Context, person, login string, homes []s
 // atIssueReason is TrimLogin's reason in the log.
 const atIssueReason = "not open when the credential was issued"
 
+// atIssueDeletes are the deletes of one TrimLogin: the consumers done with (deleted, or whose
+// delete failed) and the deadline they share, a quarter of trimTimeout from the first delete, of
+// their own beyond the login's, so a login whose time ran out in the update still deletes.
+type atIssueDeletes struct {
+	login  context.Context
+	ctx    context.Context
+	cancel context.CancelFunc
+	done   map[loginConsumer]bool
+}
+
+// context is the deletes' shared deadline, started by the first.
+func (d *atIssueDeletes) context() context.Context {
+	if d.ctx == nil {
+		d.ctx, d.cancel = context.WithTimeout(context.WithoutCancel(d.login), trimTimeout/4)
+	}
+	return d.ctx
+}
+
+func (d *atIssueDeletes) stop() {
+	if d.cancel != nil {
+		d.cancel()
+	}
+}
+
 // dropLoginHome takes one home out of one of a login's consumers, the person's lock held. One it
 // cannot read or update is deleted (deleteAtIssue); the error says so, and the login is refused.
-func (m *Manager) dropLoginHome(ctx context.Context, c loginConsumer, home closing) error {
+func (m *Manager) dropLoginHome(ctx context.Context, c loginConsumer, home closing, dels *atIssueDeletes) error {
 	ci, err := m.info(ctx, c.stream, c.name)
 	if err != nil {
-		return m.deleteAtIssue(ctx, c, home, err)
+		return m.deleteAtIssue(c, home, err, dels)
 	}
 	if ci == nil || !home.names(ci.Config) {
 		return nil
@@ -69,10 +99,11 @@ func (m *Manager) dropLoginHome(ctx context.Context, c loginConsumer, home closi
 		return fmt.Errorf("consumer %s %w", c.name, errNotTheirs)
 	}
 	if !home.trims(ci.Config) {
+		dels.done[c] = true
 		return m.delete(ctx, c.stream, c.name)
 	}
 	if err := m.updateOnly(ctx, c, home.without(ci.Config)); err != nil {
-		return m.deleteAtIssue(ctx, c, home, err)
+		return m.deleteAtIssue(c, home, err, dels)
 	}
 	m.log.Info("consumers", "event", "home removed from the filters", "person", c.person, "consumer", c.name,
 		"home", home.channel, "reason", atIssueReason)
@@ -80,13 +111,12 @@ func (m *Manager) dropLoginHome(ctx context.Context, c loginConsumer, home closi
 }
 
 // deleteAtIssue deletes a login's consumer the trim could not trim, still under the person's lock,
-// within a quarter of trimTimeout of its own, so a login whose time ran out in the update still
-// deletes it. It returns why, with the delete's failure when there is one: the login is refused
-// either way.
-func (m *Manager) deleteAtIssue(ctx context.Context, c loginConsumer, home closing, why error) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), trimTimeout/4)
-	defer cancel()
-	if err := m.delete(ctx, c.stream, c.name); err != nil {
+// within the deadline the login's deletes share (atIssueDeletes), and marks it done: the login's
+// other homes do not try it again. It returns why, with the delete's failure when there is one:
+// the login is refused either way.
+func (m *Manager) deleteAtIssue(c loginConsumer, home closing, why error, dels *atIssueDeletes) error {
+	dels.done[c] = true
+	if err := m.delete(dels.context(), c.stream, c.name); err != nil {
 		return fmt.Errorf("%w; the delete under the lock failed: %w", why, err)
 	}
 	m.log.Warn("consumers", "event", "home not removed from the filters, consumer deleted", "person", c.person,

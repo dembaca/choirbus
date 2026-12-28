@@ -148,3 +148,44 @@ func TestTrimLoginLeavesAConsumerItReadsAsAnothersAndFails(t *testing.T) {
 	}
 	wantNoLocks(t, m)
 }
+
+// RT-6.50 step 8: many homes of one login no longer open at once (a group's) delete each of its
+// consumers at most once, and all of its deletes share one deadline under the person's lock. Here
+// the service's user may not read consumers, so the login's time runs out in the first read and
+// every consumer is deleted; where it may not delete them either, no delete answers.
+func TestTrimLoginDeletesEachConsumerOnceWithinOneDeadline(t *testing.T) {
+	homes := []string{"dev", "devops", "qa", "ops", "web", "api"}
+	t.Run("each consumer once", func(t *testing.T) {
+		all, m, logs := refusingLab(t, "$JS.API.CONSUMER.INFO.>")
+		ensureRecords(t, all, ann1, homes...)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second) // the login's deadline
+		defer cancel()
+		if err := m.TrimLogin(ctx, ann1.person, ann1.token, homes); err == nil {
+			t.Fatal("a trim that could not read its consumers did not fail")
+		}
+		pres, _ := PersonConsumerNames(ann1.person, ann1.token)
+		for _, name := range []string{pres, ann1.goals().name, ann1.cards().name} {
+			if n := strings.Count(logs.String(), `event="home not removed from the filters, consumer deleted"`+
+				` person=`+ann1.person+` consumer=`+name+` `); n != 1 {
+				t.Errorf("%s deleted %d times, want once; the log:\n%s", name, n, logs.String())
+			}
+		}
+		wantBothGone(t, all, ann1)
+		wantNoLocks(t, m)
+	})
+	t.Run("one deadline", func(t *testing.T) {
+		all, m, _ := refusingLab(t, "$JS.API.CONSUMER.INFO.>", "$JS.API.CONSUMER.DELETE.>")
+		ensureRecords(t, all, ann1, homes...)
+		login := time.Second
+		ctx, cancel := context.WithTimeout(t.Context(), login)
+		defer cancel()
+		start := time.Now()
+		if err := m.TrimLogin(ctx, ann1.person, ann1.token, homes); err == nil {
+			t.Fatal("a trim that could neither read nor delete its consumers did not fail")
+		}
+		if took, most := time.Since(start), login+trimTimeout/4+500*time.Millisecond; took > most {
+			t.Errorf("the trim held the lock %v, want at most %v", took, most)
+		}
+		wantNoLocks(t, m)
+	})
+}
