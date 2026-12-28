@@ -861,10 +861,11 @@ def _person_dm_post(ev: natsbus.PersonEvent, post_id: str, user_id: str) -> Post
 
 
 _SURE, _DOUBT, _UNSENT = "sure", "doubt", "unsent"  # how one send of a `persondm` request ended
+_SEND_ONCE_MORE = ("you cannot see the DM to check. Wait a few minutes, then send it once more with "
+                   "reply_in_thread, starting with a line that it may repeat an answer the person already has")
 _MAYBE_SENT = ("the bridge could not say that it posted the reply (it was busy or starting, or Mattermost paused "
-               "it), also when this host sent it again for about a minute: it may have been sent, and you cannot "
-               "see the DM to check. Wait a few minutes, then send it once more with reply_in_thread, starting "
-               "with a line that it may repeat an answer the person already has")
+               "it), also when this host sent it again for about a minute: it may have been sent, and "
+               + _SEND_ONCE_MORE)
 
 
 def _connected(bus: object) -> TypeGuard[natsbus.NatsBus]:
@@ -905,14 +906,14 @@ def _send_refused(exc: Exception) -> NoReturn:
 def _sends_ended(exc: Exception, end: str, doubt: bool) -> NoReturn:
     """The error after the last send (RT-6.67 step 11). No send was ever written to the connection: nothing was
     sent. Else the reply may be in the DM: after no answer to the last send the text says so with what failed,
-    after anything else that it may have been sent."""
+    after anything else that it may have been sent; both say what the agent can do, since it cannot look."""
     if not doubt:
         raise NatsPortRefusal("the request for a reply to a person's direct message did not get onto the bus "
                               "(no connection), also when this host tried again: nothing sent; try again "
                               "in a minute") from None
     if end == _DOUBT and not getattr(exc, "refused", False):
         raise NatsPortDoubt(f"the reply went to the bridge, but its answer did not come ({exc}): it may "
-                            "be in the person's DM; do not send it again unseen") from None
+                            f"be in the person's DM, and {_SEND_ONCE_MORE}") from None
     raise NatsPortDoubt(_MAYBE_SENT) from None
 
 
@@ -7173,7 +7174,8 @@ class NatsPort:
         (not ready after its start, Mattermost paused it, no slot, an error there, or the same request is still
         being posted) and after an answer that did not come, the post may be in the DM or on its way: a new
         request could post it twice, so this host sends the same request again, with the same request id, as
-        persondm.Resends says (after `retry` with growing pauses for about a minute, #1816; `once`: never);
+        persondm.Resends says (after `retry` with growing pauses until 50 s after the first send, its answer
+        due by 55 s, #1816; after no answer three sends; `once`: never);
         the bridge answers a repeated id with the first result. Once one send ended
         so, the caller's error is a NatsPortDoubt, which never says that nothing was sent, whatever a later
         send ends in. A doubt begins only with a send that was written to the connection (`written`): sends
