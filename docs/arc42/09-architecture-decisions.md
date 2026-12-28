@@ -7859,6 +7859,9 @@ differs from the decision above in these points:
   differently; a zero-width space in every `]:`, so it defines no reference link; the `&` of a
   character reference shown as `＆`. A bare address may still get Mattermost's own preview, as
   in any post.
+- **The violet answer card** of the agent's reply after it (RT-6.36 step 10) names the remark's
+  person (added 2026-12-29): the bound account, else the body's `name` with the anchor behind it.
+  That is the one place the unchecked `name` is shown.
 - **Not tested:** whether Mattermost's mention keywords or first-name mentions fire on a bot's
   post (point 6). No lab test has been made; it is due before the console's endpoint ships.
 

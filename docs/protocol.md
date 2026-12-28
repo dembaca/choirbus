@@ -500,7 +500,7 @@ The person is the subject's last token, never the body. The body, format v1, at 
 | `kind` | `remark` |
 | `ask` | The ask's stream sequence, the thread's root: `n1:<home>:<ask>` |
 | `text` | 1 to 3000 bytes of UTF-8, not of white space alone, no control character but the line break, no direction or zero-width character |
-| `name` | Display only, 1 to 64 characters on one line, checked and dropped |
+| `name` | Display only, 1 to 64 characters on one line, checked; a host drops it, the bridge shows it only on the answer card of a person without a bound account, beside the anchor |
 
 It is never an answer: it carries no choice and no card, and approves nothing. The
 shared cases are `tests/vectors/console-remark.json`. A host that has no fresh attestation of

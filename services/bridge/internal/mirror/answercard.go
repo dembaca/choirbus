@@ -17,7 +17,8 @@ package mirror
 //
 // The person's post is what the bridge itself carried onto NATS
 // (`<bus>.hu.<home>.<anchor>`, RT-6.42 step 2: never a bot's), read by the home's
-// reader in stream order before the agent's answer. What the reader did not see
+// reader in stream order before the agent's answer, or their console remark
+// (remarkAsked). What the reader did not see
 // (a restart, a thread evicted) gives a plain post. The name and the quote are a
 // person's text: links and domains become the word "link", Markdown is escaped,
 // no @-mention takes effect.
@@ -31,6 +32,7 @@ import (
 
 	"github.com/dembaca/choirbus/services/bridge/internal/linkguard"
 	"github.com/dembaca/choirbus/services/bridge/internal/message"
+	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 )
 
 const (
@@ -99,7 +101,7 @@ var noAnswer = map[string]bool{"ACK": true, "PROGRESS": true, "WAITING": true, "
 	"ASSIGNMENTS": true, "CANCEL": true}
 
 // question is a person's last post in a thread: the username as it is and
-// escaped, and the quoted line.
+// escaped (for a remark without one, remarkAsked), and the quoted line.
 type question struct {
 	raw, name, line string
 	at              uint64
@@ -122,7 +124,31 @@ func (m *Mirror) PersonPosted(root, post, name, text string) {
 	if root == "" || !usernameRE.MatchString(name) {
 		return
 	}
-	a := &m.asked
+	m.asked.keep(root, &question{raw: name, name: markdown.Replace(name), line: quoteLine(text)})
+}
+
+// remarkAsked keeps a person's console remark (RT-6.42 step 16) as the last post of the
+// Mattermost thread root, always over the one before, so no answer names the person of an
+// earlier post. who is the copy's name: `@username`, or the anchor where no account is
+// bound or none was found in time. Then the card shows the name the console wrote into the
+// body, which nobody checked, never without the anchor, which NATS did.
+func (m *Mirror) remarkAsked(root, who string, in remarkIn) {
+	if root == "" {
+		return
+	}
+	q := &question{line: quoteLine(in.Text)}
+	if name := strings.TrimPrefix(who, "@"); usernameRE.MatchString(name) {
+		q.raw, q.name = name, markdown.Replace(name)
+	} else {
+		anchor := presence.OwnerAnchor(in.token)
+		q.raw = defuseAll(unlinked(in.Name)) + " (" + anchor + ")"
+		q.name = quoteLine(in.Name) + " (`" + anchor + "`)"
+	}
+	m.asked.keep(root, q)
+}
+
+// keep makes q the thread's question, which every agent may answer with a card.
+func (a *answerCards) keep(root string, q *question) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.threads == nil {
@@ -132,8 +158,8 @@ func (m *Mirror) PersonPosted(root, post, name, text string) {
 	if _, ok := a.threads[root]; !ok && len(a.threads) >= MaxAnswerThreads {
 		a.evict()
 	}
-	a.threads[root] = &question{raw: name, name: markdown.Replace(name), line: quoteLine(text),
-		at: a.tick, answered: map[string]bool{}}
+	q.at, q.answered = a.tick, map[string]bool{}
+	a.threads[root] = q
 }
 
 // evict drops the thread whose person's post is the oldest.

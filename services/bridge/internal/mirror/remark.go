@@ -7,7 +7,8 @@ package mirror
 // thread is complete for the people there and a person sees every text sent in
 // their name (RISK-12). The copy approves nothing and claims no delivery: a
 // text the hosts drop is copied too. The name is the account's the subject's
-// anchor is bound to, never the body's, and the text is defused: a line quote,
+// anchor is bound to, never the body's (the answer card's exception:
+// remarkAsked), and the text is defused: a line quote,
 // no mention, no sender mark, links checked, no image.
 //
 // ConsoleRemark runs on the home's reader goroutine alone, as ConsoleAnswer.
@@ -37,7 +38,7 @@ const (
 	// minute of the stream's time, apart from the answers' notes: texts beyond
 	// it are not copied, one note names their asks.
 	RemarkCopiesPerMinute = 10
-	// remarkNameMax bounds the body's `name` in characters (never shown).
+	// remarkNameMax bounds the body's `name` in characters.
 	remarkNameMax = 64
 	// remarkFold starts the key of a person's list of texts not copied in
 	// fold.<home>, beside their list of answers; no anchor token holds a ':'.
@@ -48,6 +49,7 @@ const (
 type ConsoleRemark struct {
 	Ask  uint64 // the ask's stream sequence: n1:<home>:<ask>
 	Text string
+	Name string // the body's display name, unchecked: only for the answer card (remarkAsked)
 }
 
 // RemarkMark is what the bridge keeps of one person's copies on one ask: Post
@@ -76,14 +78,15 @@ func DecodeRemark(data []byte) (ConsoleRemark, string) {
 	if !ok {
 		return ConsoleRemark{}, "ask is not a sequence"
 	}
-	if name, ok := jsonString(fields["name"]); !ok || !remarkName(name) {
+	name, ok := jsonString(fields["name"])
+	if !ok || !remarkName(name) {
 		return ConsoleRemark{}, "name is not one line of display text"
 	}
 	text, ok := jsonString(fields["text"])
 	if !ok || !remarkText(text) {
 		return ConsoleRemark{}, "text is not a remark's text"
 	}
-	return ConsoleRemark{Ask: ask, Text: text}, ""
+	return ConsoleRemark{Ask: ask, Text: text, Name: name}, ""
 }
 
 // remarkFields is the keys of a body of the remark's size, encoding, version
@@ -195,6 +198,8 @@ func (m *Mirror) takeRemark(ctx context.Context, channelID func(context.Context)
 	if err != nil {
 		return err
 	}
+	// before the copy: the host told the agent, also where no copy is posted
+	m.remarkAsked(c.thread, c.who, in)
 	posted, err := m.copiedBefore(ctx, channelID, in, c.last)
 	if err != nil {
 		return err
