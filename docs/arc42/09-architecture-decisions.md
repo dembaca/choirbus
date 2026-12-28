@@ -8373,8 +8373,9 @@ Open points for this decision:
 - **Options that switch the mode:** the client should not offer them, as the host already
   holds back `allow_always`.
 - **Where the host runs.** In step 2 it ran inside the agent's sandbox, so the agent can read
-  the host's NATS password and write the host's state. A host outside the agent's sandbox is
-  open.
+  the host's NATS password and write the host's state: it could log in as the host and speak
+  to the client as the host, with its own updates and questions, and empty the nonce store. A
+  host outside the agent's sandbox is open.
 - **The sandbox's reach:** before a run, the host or its start script should check that the
   sandbox reaches only what its grants allow.
 - **The permission answer is not signed** in the experiment, against point 6's fresh gesture
