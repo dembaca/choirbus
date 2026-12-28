@@ -8342,6 +8342,44 @@ without the closing, and the closing this decision brings (ADR-020 point 3):
   once, Kata isolation, the route through a model gateway, load, the keyboard's feel in
   longer logins, the laptop's real connection to NATS with TLS and a login.
 
+**Step 2 of the experiment, 2026-12-28 (#1473; `experiments/acp-nats/README.md`):** passed. A
+real Claude Code (adapter `@agentclientprotocol/claude-agent-acp` 0.120.1) ran inside a corral
+sandbox, driven only through a private nats-server. The text answer, a permission question
+answered no and yes, a cancel and a clean end all worked, and nothing stayed running.
+
+- **The permission mode.** Without a setting the adapter starts Claude Code in the mode `auto`,
+  and there a Write ran with no permission question to the client. So the host requires
+  `default` for the template `claude` (`methods.REQUIRED_MODE`): it refuses a `session/new` or
+  `session/load` answered in another mode or without one (rule `agent-mode`, -32013), and ends
+  a session whose agent reports `current_mode_update` away from it. `0-prepare.sh` also sets
+  `permissions.defaultMode` and `disableAutoMode` in the test's Claude configuration; the agent
+  can write that file, so the host's check is the guard. The client was offered only
+  `allow_once` and `reject_once`, since the host holds back `allow_always` (point 8).
+- **The agent's environment.** Under corral Claude Code needs `CLAUDE_CODE_TMPDIR` and corral's
+  hook variables. The host copies named variables into the template `claude` only
+  (`--claude-env`) and refuses credential-like names, loader names and the template's own.
+- **Operating corral.** corral reads `.corral.yml` from the directory it starts in and above,
+  not from `--project`, so the scripts change into the project directory first. A project
+  configuration cannot remove lists from a person's global corral configuration, so the scripts
+  give corral an empty global configuration of their own.
+- **The nonce store** needs a state directory of mode 0700.
+
+Open points for this decision:
+
+- **A list of allowed modes** instead of `default` only: `plan` is stricter, but today it ends a
+  session.
+- **A mode switch is noticed only once the agent reports it;** what the agent does before that,
+  the host does not stop. The sandbox stays the hard limit, the person's question comes on top.
+- **Options that switch the mode:** the client should not offer them, as the host already
+  holds back `allow_always`.
+- **Where the host runs.** In step 2 it ran inside the agent's sandbox, so the agent can read
+  the host's NATS password and write the host's state. A host outside the agent's sandbox is
+  open.
+- **The sandbox's reach:** before a run, the host or its start script should check that the
+  sandbox reaches only what its grants allow.
+- **An unusable nonce store** should be logged by the host at its start; today only the client
+  sees `nonce-store`.
+
 ## ADR-035: A member's own view in the console: asks, agents and progress of her own sphere
 
 **Status:** Accepted 2026-12-15 (the owner's go, ask n1:ai-agent-bus-dev:23416, with the
