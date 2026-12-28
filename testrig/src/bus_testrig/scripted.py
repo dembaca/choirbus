@@ -81,10 +81,12 @@ NO_CONSUMER, CONSUMER_EXISTS = 10014, 10148
 
 @dataclass
 class Arrival:
-    """One event a `wait_for_events` handed over, and the process (1, 2, ...) that got it."""
+    """One event a `wait_for_events` handed over, the process (1, 2, ...) that got it, and when
+    (`time.monotonic()`, as the call returned)."""
 
     process: int
     item: dict[str, Any]
+    at: float = field(default_factory=time.monotonic)
 
     @property
     def post(self) -> dict[str, Any]:
@@ -306,12 +308,17 @@ class LabLogin(Admin):
             record["cut"] = {"for": cuts, "channels": []}
         await self.nc.publish(f"presence.directory.{agent}.v1", json.dumps(record).encode())
         if attest_after > 0:
-            task = asyncio.create_task(self._attest_later(agent, home, attest_after))
-            self._later.add(task)
-            task.add_done_callback(self._later.discard)
+            self.attest_later(agent, home, attest_after)
         else:
             await self._attest(agent, home)
         await self.nc.flush(timeout=5)
+
+    def attest_later(self, agent: str, home: str, after: float) -> None:
+        """A new attestation of the agent `after` s from now, without a login (and without waiting
+        for it): a row's way to let the session's attestation run out with the connection up."""
+        task = asyncio.create_task(self._attest_later(agent, home, after))
+        self._later.add(task)
+        task.add_done_callback(self._later.discard)
 
     async def _attest(self, agent: str, home: str) -> None:
         now = int(time.time())

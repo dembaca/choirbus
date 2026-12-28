@@ -390,7 +390,12 @@ writes in its thread, or answers a new ask (asked after the first was closed, wi
 alternatives) yes and then no; the reconnect's login attests the session before its answer or
 8 s after it. Each event arrives once, in the order sent, by `wait_for_events`, and counts as
 the trusted human's (`from_trusted_human`, nothing `expired`, `unsigned`, `not_approver` or
-`gated`); after the yes and the no the session's ask record names the no as `chosen`. 8c runs
+`gated`); after the yes and the no the session's ask record names the no as `chosen`. A row of
+its own keeps the connection up (RT-6.42 step 9a): the session takes a yes, the person's no on
+the same ask reaches its process while the attestation holds, the agent reads only once the
+attestation ran out, and a new one is written 8 s later (`LabLogin.attest_later`); a result
+before the no says in a hint that people's events wait, and the no arrives once, after the new
+attestation, and counts; the ask record and the ask's card in `get_thread` name the no. 8c runs
 only with `LAB_REPEAT=<n>`, n runs per variant (event × attestation timing, about 35 s each),
 and the summary tallies the runs per variant with each failure's message:
 

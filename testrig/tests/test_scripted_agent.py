@@ -423,6 +423,10 @@ GO_HOLD = ["deploy now", "hold off"]
 #: LAB_REPEAT=<n> runs lab Test 8c n times per variant, and conftest tallies the runs per variant
 REPEAT = int(os.environ.get("LAB_REPEAT") or 0)
 
+#: lab Test 8c's row without an outage: a yes the session took, then a no that reaches its inbox while
+#: the attestation holds and is read only after it ran out (RT-6.42 step 9a)
+QUEUED_8C = "yes-then-queued-no"
+
 #: one event the row waits for: what it is (a no, a yes, ...) and the test that finds it
 Wanted = tuple[str, Callable[[Arrival], bool]]
 
@@ -546,6 +550,111 @@ async def test_lab8c_a_person_s_event_after_an_outage_longer_than_the_attestatio
         assert new[0][1] > sent, (new, sent)
     _check_8c(got, kind, wanted, entry)
     assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
+
+
+async def _attestation(a: ScriptedAgent, valid: bool, wait_sec: float) -> str:
+    """`bus_info`'s `attestation` once it says valid (`valid`) or not, or as it stands after `wait_sec`."""
+    deadline = time.monotonic() + wait_sec
+    while (label := str((await a.call("bus_info")).get("attestation") or "")).startswith("valid") != valid \
+            and time.monotonic() < deadline:
+        await asyncio.sleep(0.5)
+    return label
+
+
+async def _people_delivered(lab: LocalLab, agent: str, seq: int, wait_sec: float = 5.0) -> int:
+    """The newest BUS sequence the agent's people consumer of the home delivered to its process, once it
+    reaches `seq` or after `wait_sec`."""
+    login = lab.login
+    assert login is not None
+    deadline = time.monotonic() + wait_sec
+    while True:
+        info = await login.api(f"$JS.API.CONSUMER.INFO.BUS.{agent}_hu_{natsrig.HOME}")
+        got = int((info.get("delivered") or {}).get("stream_seq") or 0)
+        if got >= seq or time.monotonic() > deadline:
+            return got
+        await asyncio.sleep(0.25)
+
+
+def _card(thread: Any) -> dict[str, Any]:
+    """The `ask_card` get_thread shows on the ask, {} for none."""
+    posts = thread.get("posts") if isinstance(thread, dict) else thread
+    for post in posts if isinstance(posts, list) else [thread]:
+        if isinstance(post, dict) and isinstance(post.get("ask_card"), dict):
+            return post["ask_card"]
+    return {}
+
+
+@pytest.mark.bus
+@pytest.mark.skipif(not REPEAT, reason="lab Test 8c runs with LAB_REPEAT=<n>: n runs per variant, about 35 s each")
+@pytest.mark.parametrize("run", range(1, max(REPEAT, 1) + 1), ids=lambda n: f"run{n}")
+@pytest.mark.parametrize("after", [ATTEST_AFTER["attest-8s-later"]], ids=["attest-8s-later"])
+@pytest.mark.parametrize("kind", [QUEUED_8C])
+async def test_lab8c_a_no_queued_unread_as_the_attestation_runs_out_counts_once_the_new_one_is_there(
+        kind: str, after: float, run: int) -> None:
+    """RT-6.42 step 9a, the connection up all along: the person answers yes and the session takes it;
+    then the person says no on the same ask, and the no reaches the session's process while its
+    attestation holds, but the agent reads nothing. The attestation runs out; only then does the agent
+    read, and the login service attests the session anew 8 s later. What is queued in the inbox, not
+    read, when the attestation runs out stays there: a result says in a hint that it waits, and the no
+    comes once the new attestation is there, once, as the trusted human's (from_trusted_human, not
+    expired, unsigned, not_approver or gated). The yes no longer holds: the ask record names the no as
+    `chosen`, and the ask's card in get_thread answers no."""
+    _live()
+    async with LocalLab(["a"], attest_sec=ATTEST_OUTAGE) as lab:
+        a, bridge, login = lab.agent("a"), lab.bridge, lab.login
+        assert bridge is not None and login is not None
+        await a.start()
+        await a.call("wait_for_events", timeout_sec=0.5)
+        ask = _seq((await a.call("ask_human", need="may I deploy lab8c?", context="lab Test 8c",
+                                 answers=GO_HOLD))["id"])
+        await bridge.react(ask, "+1")
+        yes = _one(await a.drain(quiet_sec=2), "the yes while the attestation holds", _ask_answer(ask))
+        took = await _chosen_after(lab, a.name, ask, GO_HOLD[0])
+        no_seq = await bridge.react(ask, "-1")
+        delivered = await _people_delivered(lab, a.name, no_seq)
+        held = await _attestation(a, True, 0)
+        written = len(login.attested)
+        gone = await _attestation(a, False, 60)
+        login.attest_later(a.name, natsrig.HOME, after)
+
+        def attested_a_while_ago(_got: list[Arrival]) -> bool:
+            return len(login.attested) > written and time.monotonic() - login.attested[-1][1] >= 4
+
+        got = await a.drain(quiet_sec=4, most_sec=60, until=attested_a_while_ago)
+        entry = await _chosen_after(lab, a.name, ask, GO_HOLD[1])
+        card = _card(await a.call("get_thread", post_id=f"n1:{natsrig.HOME}:{ask}"))
+        new = login.attested[written:]
+        pids = [*a.pids, lab.server.pid]  # type: ignore[union-attr]
+    # the row met its situation: the yes counted, the no reached the process while the attestation
+    # held, the agent read only once it had run out, and a new one came after that
+    assert not _not_counted(yes, "yes") and took.get("chosen") == GO_HOLD[0], (yes.item, took)
+    assert delivered >= no_seq and held.startswith("valid"), (delivered, no_seq, held)
+    assert not gone.startswith("valid"), f"the attestation did not run out: {gone}"
+    assert a.processes == 1 and new, ("one process all along, a new attestation", a.processes, new)
+    _check_queued_8c(got, ask, new[0][1], entry, card)
+    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
+
+
+def _check_queued_8c(got: list[Arrival], ask: int, attested: float, entry: dict[str, Any],
+                     card: dict[str, Any]) -> None:
+    """The no arrives once, after the new attestation (`attested`, monotonic), a result before it said
+    that people's events wait, nothing else arrives, and it counts; the ask record and the ask's card
+    name the no. One message names every check that does not hold."""
+    events = [x for x in got if x.item.get("kind") != "hint"]
+    no = _one(events, f"the person's no ({QUEUED_8C})", _ask_answer(ask, "-1"))
+    why = [f"the no does not count: {', '.join(w)}"] if (w := _not_counted(no, "no")) else []
+    if no.at < attested:
+        why.append(f"the no came {attested - no.at:.1f} s before the new attestation")
+    if not [x for x in got if x.item.get("kind") == "hint" and x.at < no.at and "waits" in str(x.item.get("text"))]:
+        why.append("no result before the no said in a hint that it waits")
+    if not (entry.get("answered") is True and entry.get("chosen") == GO_HOLD[1]):
+        why.append(f"the ask record's answer is not the no: answered={entry.get('answered')!r}, "
+                   f"chosen={entry.get('chosen')!r}")
+    if not (card.get("answer") == "no" and card.get("chosen") == GO_HOLD[1]):
+        why.append(f"the ask's card does not answer no: {card}")
+    if len(events) != 1:
+        why.append(f"more arrived: {[x.item for x in events if x is not no]}")
+    assert not why, f"{QUEUED_8C}: " + "; ".join(why)
 
 
 # --- lab Test 17: a DM to another person's agent -------------------------------------------
