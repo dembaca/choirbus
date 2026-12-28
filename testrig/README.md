@@ -367,7 +367,12 @@ the session had comes again, by NATS or as the bridge's copy (#1807). A second r
 `watermark.first` disabled in the session processes requires those copies to come. **8b**, the
 same answers after an attestation of 20 s ran out. Two rows pin the copy of the session's own
 ask: an open ask's copy arrives once after the resume (RT-6.36 step 4), and the copy of an ask
-answered before the end (closed or not) does not come again. **8c**, the same process all along:
+answered before the end (closed or not) does not come again. **9**, a person's DM to the
+session while it is ended (a clean end or a SIGKILL): after the resume it arrives once, `dm`
+with no channel, `task_only`, `replayed` and `stale`, not `from_trusted_human` (RT-6.67 step
+10); a DM after the resume arrives once, neither `stale` nor `replayed`, trusted. `LabLogin` keeps
+the DM consumer on the new session where the login service remakes it after what it delivered
+(`restartOf`). **8c**, the same process all along:
 after a yes, the NATS connection is gone longer than the attestation holds (12 s, the server
 away 14 s); as it comes back the person answers the ask again (no), takes the yes back,
 writes in its thread, or answers a new ask (asked after the first was closed, with two

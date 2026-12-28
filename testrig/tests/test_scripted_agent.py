@@ -12,6 +12,8 @@ posts; the third process gets the withdrawal and the post once, and nothing earl
 disabled in the session processes and requires the copies to come: the row sees the bug.
 The copy of the session's own open ask arrives once after a resume (RT-6.36 step 4, RT-6.11
 step 7); the copy of an ask answered before the end does not come again.
+Lab Test 9 (`test_lab9_...`): a person's DM to the agent while it is ended (bye or SIGKILL)
+arrives once after the resume, `replayed` and `stale`, not trusted; a DM after it arrives as live.
 
 The bridge here is `scripted.BridgeStandIn`: it carries the person's events onto NATS as the
 bridge does and answers the history read with copies of the home's NATS posts under each
@@ -256,6 +258,55 @@ async def test_lab8_catches_the_copies_without_the_guard(tmp_path):
     assert again, f"without @first the copies should come again: {[x.item for x in run['second']]}"
     with pytest.raises(AssertionError):
         _check_second(run)
+
+
+# --- lab Test 9: a DM to an ended agent ----------------------------------------------------
+
+
+def _a_dm(text: str) -> Callable[[Arrival], bool]:
+    return lambda x: x.item.get("kind") == "dm" and x.text == text
+
+
+def _dm_shape(dm: Arrival) -> None:
+    """RT-6.67 step 10: a person's DM is kind `dm` with its channel empty (no `channel_id` on the
+    item, `""` on its post), `task_only`, and never `mandated` or `followed`."""
+    assert not dm.item.get("channel_id") and dm.post.get("channel") == "" and dm.flag("task_only"), dm.item
+    assert not (dm.item.get("mandated") or dm.item.get("followed")), dm.item
+
+
+@pytest.mark.bus
+@pytest.mark.parametrize("stop", ["end", "kill"], ids=["bye", "kill"])
+async def test_lab9_a_dm_while_ended_arrives_once_stale_and_a_live_dm_after_once_as_live(stop):
+    """The person DMs agent a while a is ended (a clean end with `bye`, or a SIGKILL). After the
+    resume the DM arrives once, read back and marked down: `replayed` and `stale`, no
+    `from_trusted_human` (RT-6.67 step 10, RT-6.65 step 8, RT-6.16 step 1), and nothing a had
+    comes again. A DM after the resume arrives once as live: neither `stale` nor `replayed`, and
+    trusted as a mention is (`from_trusted_human` by the anchor, RT-6.67 step 10)."""
+    _live()
+    async with LocalLab(["a", "b"]) as lab:
+        a, b, had, _ask = await _first_process(lab)
+        bridge = lab.bridge
+        assert bridge is not None
+        await getattr(a, stop)()
+        # LabLogin keeps a's DM consumer on the new session; the login service remakes it after what it delivered (restartOf).
+        off = await bridge.person_dm(a.name, "lab9 while you were off: check the logs")
+        await asyncio.sleep(SKEW_SEC + 1)
+        await a.resume()
+        second = await a.drain(quiet_sec=5)
+        assert not _had_again(second, had), _had_again(second, had)
+        assert len(second) == 1, [x.item for x in second]
+        dm = _one(second, "the DM from while a was ended", _a_dm(off.text))
+        _dm_shape(dm)
+        assert dm.flag("replayed") and dm.flag("stale") and not dm.flag("from_trusted_human"), dm.item
+        live = await bridge.person_dm(a.name, "lab9 now that you are back: check the logs again")
+        third = await a.drain(quiet_sec=4)
+        now = _one(third, "the DM after the resume", _a_dm(live.text))
+        _dm_shape(now)
+        assert not (now.flag("stale") or now.flag("replayed")) and now.flag("from_trusted_human"), now.item
+        assert len(third) == 1, [x.item for x in third]
+        pids = [*a.pids, *b.pids, lab.server.pid]  # type: ignore[union-attr]
+        assert len(a.pids) == 2
+    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
 
 
 # --- longer off than the attestation holds -------------------------------------------------

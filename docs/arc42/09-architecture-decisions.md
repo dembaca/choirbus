@@ -1611,7 +1611,9 @@ hosts), or everything at once per tenant; rejected for a flag per channel in the
    service's backlog record and the bridge's people's events and Mattermost copies; lab Test 8 checks that what
    a person did while the session was off arrives once, marked as read back, and that no post the session had
    comes again (#1807), and fails with #1809's guard off; the copy of the session's own open ask arrives once after
-   the resume (RT-6.36 step 4), that of an ask answered before the end does not come again. Lab Test 8c (run with
+   the resume (RT-6.36 step 4), that of an ask answered before the end does not come again. Lab Test 9: a
+   person's DM while the session is ended arrives once after the resume, read back and `stale`, not trusted
+   (RT-6.67 step 10), and a DM after it as live. Lab Test 8c (run with
    `LAB_REPEAT`, n runs per variant): with the process running and its connection gone longer than its
    attestation holds, a person's answer, withdrawal or post, or a yes and then a no on a new ask, as the connection
    comes back arrives once and counts as the trusted human's (after the yes and the no the ask's answer is the no),
