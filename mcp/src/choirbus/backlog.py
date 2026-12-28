@@ -718,6 +718,10 @@ class Backlog:
         c.missed = c.missed or consumer_seq > c.last + 1
         c.last, c.again = consumer_seq, False
 
+    def broken(self, ch: str, seq: int) -> None:
+        """The connection that brought `seq` of `ch` is gone: what its person said after it may be missing (`_doubtful`)."""
+        self._chans[ch].broke.add(seq)
+
     def reads_again(self, ch: str) -> None:
         """A delivery of `ch` is dropped, and the next login reads the channel from its start (RT-6.35 step 3a): a
         verdict before anything of it came misses that delivery."""
