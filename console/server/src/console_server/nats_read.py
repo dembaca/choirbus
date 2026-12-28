@@ -319,9 +319,9 @@ class View:
         # the login service as the person (RT-6.50); dropped with the session
         self.keys: Any = None
         self.stats_lines = 0          # STATS deliveries read; the book keeps the valid ones
-        # #1547: answers sent to an ended agent's asks (ask id -> choice), in this server's memory
-        # alone, until the card ends
-        self.sent_answers: dict[str, str] = {}
+        # #1547: answers sent to an ended agent's asks (ask id -> choice and record mark), in this server's memory
+        # alone, until the card ends or a newer record of the agent comes
+        self.sent_answers: dict[str, tuple[str, tuple[int, float] | None]] = {}   # choice, record mark
 
     def fire(self) -> None:
         for wake in list(self.wakes):
@@ -377,9 +377,15 @@ class View:
 
     def _away_row(self, row: dict[str, Any]) -> None:
         """An ended agent's row (#1547): `sent` with the choice this login sent it, where one went
-        out."""
-        if row["agent_gone"] and row["id"] in self.sent_answers:
-            row["sent"] = self.sent_answers[row["id"]]
+        out. It holds for the record it was sent for alone: a newer one (the agent ran again and the
+        ask stayed open) voids it, so the person may answer anew."""
+        sent = self.sent_answers.get(row["id"])
+        if sent is None:
+            return
+        if sent[1] != self.fleet.record_mark(row["by"]):
+            del self.sent_answers[row["id"]]
+        elif row["agent_gone"]:
+            row["sent"] = sent[0]
 
     def notices(self) -> list[dict[str, Any]]:
         """`/v1/notices`: the login service's theft notices about the operator's own anchor
@@ -611,6 +617,7 @@ class View:
             return now is not None and now.answered and now.chosen == want
 
         before = shown()
+        mark = self.fleet.record_mark(agent)   # the record the person answered, not one that lands meanwhile
         if self.reader is None:
             return "unavailable"
         out = await self.reader.answer(req, name)
@@ -618,7 +625,7 @@ class View:
             # an ended agent's record shows nothing before its host runs again (#1547): `sent` at
             # once, kept for the page; a refusal shows on the button, which stays
             if out == "sent":
-                self.sent_answers[req.ask] = req.choice
+                self.sent_answers[req.ask] = (req.choice, mark)
             return out
         if out != "sent":
             return out   # refused (403 login_stale) or unavailable: nothing reached the agent

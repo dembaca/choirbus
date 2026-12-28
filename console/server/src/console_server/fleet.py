@@ -752,6 +752,11 @@ class Fleet:
         newest = max(ask.asked for ask in row[3].asks)
         return max(live, min(float(newest), row[1]) + ASK_EXPIRED_SEC)
 
+    def record_mark(self, agent: str) -> tuple[int, float] | None:
+        """Which ask record of `agent` is held, by its stream sequence and server time; None for none."""
+        row = self._asks.get(agent)
+        return None if row is None else (row[0], row[1])
+
     def _shown_asks(self, agent: str, row: tuple[int, float, str, AskRecord]
                     ) -> tuple[natsbus.OpenAsk, ...]:
         """The record's asks; of a record kept past its live `exp` (#1547) the open ones under

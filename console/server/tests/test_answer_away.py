@@ -290,6 +290,24 @@ async def test_sent_ends_with_the_card() -> None:
     assert view.sent_answers == {}
 
 
+async def test_sent_is_void_once_the_agent_published_a_newer_record() -> None:
+    """The agent restarts, the answer does not count there, the ask stays open, the agent ends again: the
+    person may answer anew, also when nobody read the asks in between (the page closed)."""
+    f, feed = ended()
+    view, _reader = view_of(f)
+    _state, target = view.answer_check(req())
+    assert target is not None
+    await view.answer_ask(req(), target, "dion")
+    assert view.asks()[0]["sent"] == "go"
+    card = PresenceCard(release="v0.134.0 unchecked")
+    feed(f"presence.dion.{A}", encode_presence("online", "", "agent-a", card), NOW - 30)
+    feed(f"presence.ask.dev.{A}", encode_ask_record([go_ask()], int(NOW) - 20, home="dev"), NOW - 20)
+    feed(f"presence.dion.{A}", encode_presence("bye", "", "agent-a", card), NOW - 10)
+    (row,) = view.asks()
+    assert "sent" not in row and row["card"]["console_answer"] is True
+    assert view.sent_answers == {}
+
+
 # --- point 8: the agent_gone refusal ----------------------------------------------------------------
 
 def test_agent_gone_goes_within_the_window_and_stays_for_all_else() -> None:
