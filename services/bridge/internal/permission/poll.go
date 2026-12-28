@@ -195,45 +195,29 @@ func (h *Handler) takes(ctx context.Context, k key, re *regexp.Regexp, p *prompt
 	case !answers(re, p, post):
 		h.Log.Debug("permission: a post in the DM is no answer; left in Mattermost", "agent", k.agent)
 		return false
-	case post.EditAt != 0 && yesRE.MatchString(post.Message):
+	case EditedYes(post):
 		h.editedYesLine(ctx, k, p, post)
 		return false
 	}
 	return true
 }
 
-// yesRE is a yes as the host reads one, in the prompt's thread or as a post of
-// its own: "yes <id>" (permission.parse).
-var yesRE = regexp.MustCompile(`(?i)^\s*(y|yes)\s+[a-km-z]{5}\s*$`)
-
-// editedYesText is the line under the prompt for a yes from an edited post
-// (RT-6.13 step 7).
-func editedYesText(id string) string {
-	return "A yes in an edited message does not count; `" + id + "` is still open. " +
-		"Answer again in a new message, or at the terminal."
-}
-
-// editedYesLine posts editedYesText under the prompt, once per post and edit; one
-// that failed is tried again at the next poll.
+// editedYesLine sends the person EditedYesText under the prompt, through the
+// Teller the person-DM reader shares, so once per post and edit across both and a
+// restart; one that failed is tried again at the next poll.
 func (h *Handler) editedYesLine(ctx context.Context, k key, p *prompt, post mm.Post) {
-	h.mu.Lock()
-	told := p.editedYes[post.ID] == post.EditAt
-	h.mu.Unlock()
-	if told {
-		return
-	}
-	if _, err := p.poster.Create(ctx, p.dm, editedYesText(k.id), p.post, nil); err != nil {
+	posted, err := h.teller().Tell(ctx, post, func(ctx context.Context, text string) error {
+		_, err := p.poster.Create(ctx, p.dm, text, p.post, nil)
+		return err
+	})
+	if err != nil {
 		h.warn("edited "+k.agent, "permission: the line on an edited yes was not posted; retrying",
 			"agent", k.agent, "error", err)
 		return
 	}
-	h.mu.Lock()
-	if p.editedYes == nil {
-		p.editedYes = map[string]int64{}
+	if posted {
+		h.Log.Info("permission: a yes from an edited post was not carried", "agent", k.agent, "post", post.ID)
 	}
-	p.editedYes[post.ID] = post.EditAt
-	h.mu.Unlock()
-	h.Log.Info("permission: a yes from an edited post was not carried", "agent", k.agent, "post", post.ID)
 }
 
 // answers is the predicate of a prompt's answer, shared by the poll and Claims
@@ -307,8 +291,13 @@ func (h *Handler) OpenIDs(agent string) []string {
 // Claims says whether a prompt in the DM dm claims post as its answer, so the
 // person-DM reader leaves it to this handler, which carries it once (RT-6.67
 // step 7): an open prompt, or one closed within ClosedClaims for a post written
-// before its close. A prompt still being posted claims nothing yet.
+// before its close. A prompt still being posted claims nothing yet. A yes from an
+// edited post (EditedYes) is claimed with or without a prompt, also after a
+// restart, and carried by none.
 func (h *Handler) Claims(dm string, post mm.Post) bool {
+	if EditedYes(post) {
+		return true
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for k, p := range h.open {

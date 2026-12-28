@@ -96,6 +96,11 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 	if cfg.AdminToken != "" {
 		perm.Users = mm.New(cfg.MMURL, cfg.AdminToken)
 	}
+	if d.seen != nil {
+		// the line on a yes from an edited post, once per post and edit in the seen
+		// bucket, shared with the person-DM reader (RT-6.13 step 7, RT-6.67 step 7)
+		perm.Edited = &permission.Teller{Told: d.seen, Log: log}
+	}
 	if bots != nil {
 		perm.Bots = permissionBots{bots}
 	}
@@ -197,7 +202,7 @@ func wirePersonDM(ctx context.Context, d requestDeps, perm *permission.Handler) 
 			"the admin token and both buckets")
 		return nil
 	}
-	pdm := &persondm.Handler{Log: d.log, Bots: readerBots{d.bots}, Prover: perm, Claims: perm, Prompts: perm,
+	pdm := &persondm.Handler{Log: d.log, Bots: readerBots{d.bots}, Prover: perm, Claims: perm, Prompts: perm, Edited: perm.Edited,
 		Presence: d.snapshot, Attest: d.attests, Members: mm.New(d.cfg.MMURL, d.cfg.AdminToken), Homes: d.set,
 		Publisher: inbound.Confirmed{NC: d.nc}, State: d.kv, Seen: d.seen, BusPrefix: d.cfg.BusPrefix,
 		PropsPrefix: d.cfg.Prefix, Keep: d.cfg.BotKeep}

@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/permission"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/store"
 )
@@ -122,7 +123,8 @@ type Prover interface {
 }
 
 // Claimer says whether an open permission prompt in the DM takes the post as its
-// answer (permission.Handler.Claims, RT-6.67 step 7).
+// answer (permission.Handler.Claims, RT-6.67 step 7); a yes from an edited post it
+// takes with or without one.
 type Claimer interface {
 	Claims(dm string, post mm.Post) bool
 }
@@ -178,10 +180,13 @@ type Seen interface {
 
 // Handler is the person-DM reader. Every field is set once before Run.
 type Handler struct {
-	Log         *slog.Logger
-	Bots        Bots
-	Prover      Prover      // nil: nobody is proven, nothing is carried
-	Claims      Claimer     // nil: no prompt claims a post
+	Log    *slog.Logger
+	Bots   Bots
+	Prover Prover  // nil: nobody is proven, nothing is carried
+	Claims Claimer // nil: no prompt claims a post (a yes from an edited post is never carried)
+	// Edited sends the line on a yes from an edited post, the Teller the prompts'
+	// poll shares (step 7); nil: the reader posts no such line.
+	Edited      *permission.Teller
 	Prompts     OpenPrompts // nil: no reply names an open prompt (RT-6.67 step 11)
 	Presence    Presence    // required
 	Attest      Attest      // required

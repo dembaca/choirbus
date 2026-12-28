@@ -11,6 +11,7 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/permission"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/store"
 )
@@ -48,7 +49,10 @@ func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.P
 	if err != nil || !ok {
 		return err
 	}
-	if h.Claims != nil && h.Claims.Claims(channel, p) {
+	if permission.EditedYes(p) {
+		return h.editedYes(ctx, b, channel, p)
+	}
+	if h.claimed(channel, p) {
 		// a prompt's answer: the permission handler carries it once (step 7); noted,
 		// so a later read (the overlap, a prompt's close passed) leaves it too
 		h.noteDone(ctx, p.ID, "n")
@@ -77,6 +81,38 @@ func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.P
 		return h.answerLine(ctx, b, channel, p, line)
 	}
 	return h.carry(ctx, b, channel, p, u, anchor)
+}
+
+// claimed says whether the post is an open or lately closed prompt's answer, which
+// the permission handler carries once (step 7).
+func (h *Handler) claimed(channel string, p mm.Post) bool {
+	return h.Claims != nil && h.Claims.Claims(channel, p)
+}
+
+// editedYes handles a yes from an edited post (step 7, permission.EditedYes): never
+// carried, with or without a prompt. One who may write gets the line, once per post
+// and edit through the Teller the prompts' poll shares (in the post's thread, else
+// top-level, as a notice); anyone else gets `other`. A line that failed is an error:
+// the post is judged again at the next poll.
+func (h *Handler) editedYes(ctx context.Context, b *botState, channel string, p mm.Post) error {
+	if _, ok, err := h.writer(ctx, b, channel, p); err != nil || !ok {
+		return err
+	}
+	if h.Edited != nil {
+		posted, err := h.Edited.Tell(ctx, p, func(ctx context.Context, text string) error {
+			h.take(ctx)
+			_, err := b.bot.CreateQuiet(ctx, channel, text, p.RootID, h.noticeProps())
+			return ofBot(err)
+		})
+		if err != nil {
+			return err
+		}
+		if posted {
+			h.Log.Info("persondm: a yes from an edited post was not carried", "agent", b.agent, "post", p.ID)
+		}
+	}
+	h.noteDone(ctx, p.ID, "n")
+	return nil
 }
 
 // wroteYes notes that writer said yes for the post (giveUp's `aged`).

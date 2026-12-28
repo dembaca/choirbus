@@ -26,7 +26,8 @@ import (
 // RT-6.67 step 11: with the agents' own bots, the admin token and both buckets the
 // wiring runs the kind "persondm" (the request table answers it through the
 // person-DM handler, here with its coded refusal) and the signal names piece 15;
-// without the buckets neither.
+// without the buckets neither. The reader shares the prompts' Teller over the seen
+// bucket.
 func TestRT667TheReplyIsWiredAndAnswersThroughTheRequestTable(t *testing.T) {
 	srv, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: -1, JetStream: true,
 		StoreDir: t.TempDir(), NoLog: true, NoSigs: true})
@@ -82,6 +83,11 @@ func TestRT667TheReplyIsWiredAndAnswersThroughTheRequestTable(t *testing.T) {
 	t.Cleanup(func() { cancel(); wg.Wait() })
 	if !rw.personDMs || rw.rq.Handlers["persondm"] == nil || rw.personDM == nil || rw.personDM.Prompts == nil {
 		t.Fatalf("not wired: %+v %v", rw, pieces(rw))
+	}
+	if rw.personDM.Edited == nil || rw.personDM.Edited.Told == nil {
+		// RT-6.13 step 7, RT-6.67 step 7: the reader and the prompts' poll share the
+		// line on an edited yes, its key in the seen bucket
+		t.Fatal("the reader has no Teller over the seen bucket")
 	}
 	var in inbound.Bridge
 	rw.signalPieces(&in)

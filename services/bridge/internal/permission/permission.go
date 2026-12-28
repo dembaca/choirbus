@@ -148,6 +148,9 @@ type Handler struct {
 	PromptsPrefix string
 	Now           func() time.Time // time.Now when nil
 	Tick          time.Duration    // how often Run looks for due polls; 1 s when zero
+	// Edited sends the line on a yes from an edited post, shared with the person-DM
+	// reader (RT-6.13 step 7); nil: one of the handler's own, in memory only.
+	Edited *Teller
 
 	mu      sync.Mutex
 	open    map[key]*prompt
@@ -159,6 +162,20 @@ type Handler struct {
 	// closed is the prompts closed within ClosedClaims, whose answers written before
 	// the close Claims still takes (RT-6.67 step 7)
 	closed map[key]closedPrompt
+	own    *Teller // Edited's stand-in while it is nil
+}
+
+// teller is Edited, else the handler's own Teller.
+func (h *Handler) teller() *Teller {
+	if h.Edited != nil {
+		return h.Edited
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.own == nil {
+		h.own = &Teller{Log: h.Log}
+	}
+	return h.own
 }
 
 type key struct{ agent, id string }
@@ -178,8 +195,7 @@ type prompt struct {
 	pending                               bool // reserved, not posted yet
 	seenPosts, seenReactions              map[string]bool
 	warnedAnchor                          bool
-	editedYes                             map[string]int64 // post id → the edit_at whose line went out
-	text                                  string           // the DM text cut for the record (RT-6.43)
+	text                                  string // the DM text cut for the record (RT-6.43)
 	cut                                   bool
 	answered                              bool // an answer was carried
 	// offer is what the host's new keys say (nil: a request without them); the text messages

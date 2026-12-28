@@ -273,7 +273,7 @@ func TestRT613PollAYesCountsOnlyFromAPostThatWasNeverEdited(t *testing.T) {
 			if s := r.subjects(); len(s) != 0 {
 				t.Fatalf("carried %v", s)
 			}
-			if n := r.lines(editedYesText(rid)); n != 1 {
+			if n := r.lines(EditedYesText); n != 1 {
 				t.Fatalf("%d lines on the edited yes", n)
 			}
 			edited := tc.post
@@ -287,7 +287,7 @@ func TestRT613PollAYesCountsOnlyFromAPostThatWasNeverEdited(t *testing.T) {
 			if m := decode(t, r.pub.data[0]); m["mm"] != "p1" || m["text"] != "no abcde" {
 				t.Fatalf("carried %v", m)
 			}
-			if n := r.lines(editedYesText(rid)); n != 1 {
+			if n := r.lines(EditedYesText); n != 1 {
 				t.Fatalf("%d lines", n)
 			}
 		})
@@ -305,7 +305,7 @@ func TestRT613PollTheLineOnAnEditedYesIsTriedAgain(t *testing.T) {
 	r.poll()
 	r.now = r.now.Add(FastEvery)
 	r.poll()
-	if n := r.lines(editedYesText(rid)); n != 1 || len(r.subjects()) != 0 {
+	if n := r.lines(EditedYesText); n != 1 || len(r.subjects()) != 0 {
 		t.Fatalf("%d lines, carried %v", n, r.subjects())
 	}
 }
@@ -318,7 +318,7 @@ func TestRT613PollANoCountsAlsoAfterAnEdit(t *testing.T) {
 	if s := r.subjects(); len(s) != 1 || s[0] != wantSubject {
 		t.Fatalf("carried %v", s)
 	}
-	if n := r.lines(editedYesText(rid)); n != 0 {
+	if n := r.lines(EditedYesText); n != 0 {
 		t.Fatalf("%d lines", n)
 	}
 }
@@ -331,7 +331,7 @@ func TestRT613PollAYesFromAPostNeverEditedCounts(t *testing.T) {
 	if s := r.subjects(); len(s) != 1 || s[0] != wantSubject {
 		t.Fatalf("carried %v", s)
 	}
-	if n := r.lines(editedYesText(rid)); n != 0 {
+	if n := r.lines(EditedYesText); n != 0 {
 		t.Fatalf("%d lines", n)
 	}
 }
@@ -345,7 +345,7 @@ func TestRT613PollAPostFromBeforeThePromptEditedIntoAYesIsNoAnswer(t *testing.T)
 	if s := r.subjects(); len(s) != 0 {
 		t.Fatalf("carried %v", s)
 	}
-	if n := r.lines(editedYesText(rid)); n != 0 {
+	if n := r.lines(EditedYesText); n != 0 {
 		t.Fatalf("%d lines", n)
 	}
 }

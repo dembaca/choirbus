@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/permission"
 )
 
 func asStatus(err error, st **mm.StatusError) bool { return errors.As(err, st) }
@@ -345,13 +346,11 @@ func (h *Handler) pollChannel(ctx context.Context, b *botState, ch mm.Channel, s
 }
 
 // claimBehind notes the prompt answers among the posts waiting behind a resting
-// one as judged now: the prompt's claim on them may have lapsed by their turn.
+// one as judged now: the prompt's claim on them may have lapsed by their turn. A
+// yes from an edited post waits for its turn, which tells the person.
 func (h *Handler) claimBehind(ctx context.Context, channel string, waiting []mm.Post) {
-	if h.Claims == nil {
-		return
-	}
 	for _, p := range waiting {
-		if h.Claims.Claims(channel, p) {
+		if !permission.EditedYes(p) && h.claimed(channel, p) {
 			h.noteDone(ctx, p.ID, "n")
 		}
 	}
