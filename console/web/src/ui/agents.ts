@@ -86,9 +86,9 @@ export function harnessAndModel(card: Pick<AgentCard, "harness" | "model">): str
   return `${label} · ${model || "model n/a"}`
 }
 
-/** An ask still waiting: open, or past 24 h (a hint, the asking server decides). */
+/** An ask still waiting on a human, by the server's word: neither answered nor expired (#1820). */
 export function isOpen(ask: Ask): boolean {
-  return ask.end === "open" || ask.end === "expired"
+  return ask.end === "open"
 }
 
 /** Why an agent has no per-agent numbers (#201, decided 2026-11-27): `GET

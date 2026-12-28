@@ -6,7 +6,7 @@ import { since } from "../clock"
 import { termHolds } from "./agentSearch"
 import { DEFAULT_PREFS, isFolded, type Prefs } from "../prefs"
 import {
-  NO_LAST_POST, agentName, harnessAndModel, harnessLabel, readableName, rowTokensToday,
+  NO_LAST_POST, agentName, harnessAndModel, harnessLabel, isOpen, readableName, rowTokensToday,
   stateClass, stateText, todayText, tokenCount, tokensToday,
   type ShownName,
 } from "./agents"
@@ -223,7 +223,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
   const hold = useMemo(() => orderHold(setHeld, () => lastRank.current), [])
   useEffect(() => hold.stop, [hold])
   const waiting = useMemo(
-    () => new Set(asks.filter((a) => a.forMe === true && a.end !== "answered").map((a) => a.by)), [asks])
+    () => new Set(asks.filter((a) => a.forMe === true && isOpen(a)).map((a) => a.by)), [asks])
 
   let shown: Shown[] = []
   let quiet: Shown[] = []

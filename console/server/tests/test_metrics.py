@@ -349,7 +349,7 @@ def _asking(*asks: tuple[int, bool]) -> View:
 
 @pytest.mark.parametrize(("asks", "age"), [
     (((30, False), (600, True)), 30.0),
-    (((30, False), (90000, True)), 30.0),     # answered, though /v1/asks says "expired"
+    (((30, False), (90000, True)), 30.0),     # answered, long ago
     (((30, False), (90000, False)), 90000.0),
     (((600, True),), None)])
 def test_the_oldest_age_counts_unanswered_asks_alone(

@@ -12,6 +12,7 @@ import pytest
 from choirbus import stats
 from choirbus.natsbus import OpenAsk, PresenceCard, agent_name, ask_card_sha256, encode_ask_record, encode_presence
 
+from console_server import groups
 from console_server.fleet import ASK_EXPIRED_SEC, Fleet
 from console_server.stats_view import StatsBook
 
@@ -328,12 +329,39 @@ def test_a_consumer_made_anew_forgets_the_held_asks() -> None:
     assert [r["id"] for r in f.asks()] == [mm(3)]
 
 
+def test_an_answered_ask_stays_answered_past_24_hours() -> None:
+    """#1820, RT-6.43 step 6: `expired` is an ask nobody answered in time; one answered before its
+    agent ended it says `answered` at any age."""
+    rec = encode_ask_record([OpenAsk(mm(1), "approval", "-", "a", int(NOW) - ASK_EXPIRED_SEC - 60, answered=True)],
+                            int(NOW))
+    assert fleet_with((A, "dev", rec, NOW)).asks()[0]["end"] == "answered"
+
+
+def test_the_groups_and_the_panel_count_no_expired_ask() -> None:
+    """#1820, RT-6.43 step 11: an expired ask waits on nobody: it counts in no group, not as open,
+    not as "for you" and not as "may answer"."""
+    ask = {"by": A, "for_me": True, "may_answer": True}
+    card = {"name": A, "state": "idle", "home": "~dev", "guests": []}
+
+    def counted(*ends: str) -> tuple[list[int], dict[str, int]]:
+        got = groups.groups([card], [{**ask, "end": end} for end in ends], [], by="home", scope="everyone",
+                            own=[A], own_or_trusted=[A])
+        (group,) = got["groups"]
+        return [group[k] for k in ("asksOpen", "asksForYou", "asksMayAnswer")], got["glance"]["asks"]
+
+    assert counted("expired", "answered") == ([0, 0, 0], {"forYou": 0, "mayAnswer": 0, "open": 0})
+    assert counted("open", "expired") == ([1, 1, 1], {"forYou": 1, "mayAnswer": 0, "open": 1})
+
+
 def test_expired_after_24_hours_and_agent_gone() -> None:
     """RT-6.43 step 6: an ask older than 24 h is marked expired (a hint); the asks of an agent
     without fresh presence are marked "agent gone"."""
     rec = encode_ask_record([OpenAsk(mm(1), "approval", "-", "a", int(NOW) - ASK_EXPIRED_SEC)], int(NOW))
     f = fleet_with((A, "dev", rec, NOW))
     assert f.asks()[0]["end"] == "expired"
+    # a second younger can still be answered: open
+    young = encode_ask_record([OpenAsk(mm(1), "approval", "-", "a", int(NOW) - ASK_EXPIRED_SEC + 1)], int(NOW))
+    assert fleet_with((A, "dev", young, NOW)).asks()[0]["end"] == "open"
     f2 = Fleet()
     f2.on_delivery(f"presence.ask.dev.{A}", rec, ack("PRESENCE", "console", 1, NOW), "PRESENCE", "console")
     assert f2.asks()[0]["agent_gone"] is True

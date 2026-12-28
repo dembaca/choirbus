@@ -2616,6 +2616,12 @@ signed, sent or checked changes.
 answer ended its reading unseen; now it counts as a lost one
 ([RT-6.43 step 4](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
 
+**Note 2026-12-28 (#1820, approved by the owner): an expired ask waits on nobody.** An ask past its 24 h stood among the
+open ones and counted in the tab until its agent ended it, for days when that agent hung, though a yes to it approves
+nothing. Now it stands in a folded section "Expired" below the open asks and counts nowhere; it is never removed there,
+and nobody can put it away, since only its agent ends an ask
+([RT-6.43 step 6](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
+
 ## ADR-016: The bus without a chat as its source
 
 **Status:** Accepted 2026-11-23 by the owner (ask `mfbre617hj8f9p3p81855waukr`, 👍) after deciding the nine points
