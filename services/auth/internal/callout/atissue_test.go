@@ -86,6 +86,16 @@ func (d atIssuePersons) Again(ctx context.Context, who directory.Who, first dire
 	return d.Persons.Again(ctx, who, first)
 }
 
+// TrustHomes is the first read of the person's own homes (trustRightOf).
+func (d atIssuePersons) TrustHomes(ctx context.Context, sub string) ([]string, error) {
+	k, err := d.enter("TrustHomes")
+	if err != nil {
+		return nil, err
+	}
+	defer d.leave(k)
+	return d.Persons.TrustHomes(ctx, sub)
+}
+
 // atIssueChannels is the directory's Channels with the steps around its membership reads.
 type atIssueChannels struct {
 	directory.Channels
@@ -426,4 +436,57 @@ func TestAnAgentLoginWhoseSecondReadFailsDeletesNothingAndIsRefused(t *testing.T
 	if _, err := c.login("alice", host, aliceHello); err != nil {
 		t.Fatalf("the next login: %v", err)
 	}
+}
+
+// senderAtIssueLab is trustLab with two homes of ann's own agents that have a record, annhome and
+// annhome2, and the steps around ann's directory reads.
+func senderAtIssueLab(t *testing.T) (*cl, *directory.Store, *atIssueSteps) {
+	t.Helper()
+	c, dir := trustLab(t)
+	exp := time.Now().Add(Lifetime).Unix()
+	if err := dir.PutAgentTrust(ctx5(t), directory.AgentTrust{Agent: "agent-ann2", Owner: "ann.k",
+		Channels: []string{"annhome2"}, Home: "annhome2", Exp: exp}); err != nil {
+		t.Fatal(err)
+	}
+	for _, home := range []string{"annhome", "annhome2"} {
+		if _, err := dir.PutChannel(ctx5(t), directory.Channel{Name: home, Owner: "sub-ann", Members: []string{"sub-ann"}}, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	steps := newSteps()
+	c.svc.SetPersons(c.svc.personHooks().verifier, atIssuePersons{directory.Persons{Store: dir, Log: slogTo(c.logs)}, steps})
+	return c, dir, steps
+}
+
+// The send-only credential (RT-6.52) reads the person's own homes again after it has written the
+// person's directory entry: a home closed after the first read is not in the credential, and with
+// none left the login is refused as one without a right to send.
+func TestASendOnlyLoginSeesOnlyHomesOpenAtIssue(t *testing.T) {
+	t.Run("one home closes", func(t *testing.T) {
+		c, dir, steps := senderAtIssueLab(t)
+		steps.after["TrustHomes1"] = func() { halt(t, dir, "annhome") }
+		uc := c.personClaimsAt(t, newHost(), c.sendTok("ann", nil), time.Now())
+		if steps.count("TrustHomes") != 1 {
+			t.Fatalf("%d first reads of the trust homes, want 1", steps.count("TrustHomes"))
+		}
+		if got := uc.Permissions.Pub.Allow; !slices.Equal(got, []string{"trust.annhome2.ann~k"}) {
+			t.Errorf("publish %v, want the open home's trust subject alone", got)
+		}
+	})
+	t.Run("all homes close", func(t *testing.T) {
+		c, dir, steps := senderAtIssueLab(t)
+		steps.after["TrustHomes1"] = func() { halt(t, dir, "annhome"); halt(t, dir, "annhome2") }
+		if _, err := c.operator(c.sendTok("ann", nil), newHost()); err == nil ||
+			!strings.Contains(c.logs.String(), ErrNotOperator.Error()) {
+			t.Fatalf("the login: %v, want it refused as one without a right to send:\n%s", err, c.logs.String())
+		}
+	})
+	t.Run("the second read fails", func(t *testing.T) {
+		c, _, steps := senderAtIssueLab(t)
+		steps.fail = "Again1"
+		if _, err := c.operator(c.sendTok("ann", nil), newHost()); err == nil ||
+			!strings.Contains(c.logs.String(), "the directory does not answer") {
+			t.Fatalf("the login: %v, want it refused for the failed read:\n%s", err, c.logs.String())
+		}
+	})
 }

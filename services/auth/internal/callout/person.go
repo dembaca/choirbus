@@ -785,6 +785,7 @@ func (s *Service) authorizeSender(ctx context.Context, req *jwt.AuthorizationReq
 		return "", who, errNoSendRight
 	}
 	// the right before anything is written (enrolPerson writes the directory entry)
+	ctx, noRecord := directory.WithNoRecord(ctx) // for the second read (RT-6.50 step 8)
 	tr, exp, err := s.trustRightOf(ctx, dir, id, now, now.Add(Lifetime).Unix(), true)
 	if err != nil {
 		return "", who, chargedToPerson{err}
@@ -797,6 +798,13 @@ func (s *Service) authorizeSender(ctx context.Context, req *jwt.AuthorizationReq
 		// the brake, the member group, a held name, an unbound anchor: all after the verified token and the
 		// person's bucket, so the person's to bear and never the console gateway's address's
 		return "", append(who, "anchor", anchor), chargedToPerson{err}
+	}
+	// the homes read again before the credential is encoded (RT-6.50 step 8)
+	if tr.owned, err = trustAgain(ctx, dir, id, tr.owned, noRecord.Homes()); err != nil {
+		return "", append(who, "anchor", anchor), chargedToPerson{err}
+	}
+	if len(tr.owned) == 0 {
+		return "", append(who, "anchor", anchor), errNoSendRight
 	}
 	who = append(who, "path", "person-send", "anchor", anchor, "trust_owned", tr.owned)
 	exp = min(exp, now.Add(SendCredentialLife).Unix())

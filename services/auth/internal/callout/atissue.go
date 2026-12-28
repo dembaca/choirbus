@@ -1,7 +1,8 @@
 package callout
 
 // A login sees only homes that are open when its credential is issued (RT-6.50 step 8): every
-// login reads its homes again once it has made its consumers, before its credential is encoded.
+// login reads its homes again once it has made its consumers (a send-only login, which makes none,
+// once it has written the person's directory entry), before its credential is encoded.
 // A home of the first read that the second no longer holds loses its rights in the credential and
 // its place in the consumers this login made (a console login); a member's login is then refused,
 // since its sphere's agents are those of its homes. An agent's login is refused once that home's
@@ -137,6 +138,24 @@ func personAgain(ctx context.Context, dir Persons, id token.Identity, g personGr
 	next.rights.homes = kept(g.rights.homes, answerable)
 	next.rights.trust.owned = kept(g.rights.trust.owned, owned)
 	return next, nil
+}
+
+// trustAgain is a send-only login's second read: its trust right keeps the person's own homes
+// both reads hold, by each home's record where the directory offers it (HomesAgain), else by the
+// trust homes read again.
+func trustAgain(ctx context.Context, dir Persons, id token.Identity, owned, noRecord []string) ([]string, error) {
+	if a, ok := dir.(HomesAgain); ok {
+		h, err := a.Again(ctx, whoOf(id), directory.LoginHomes{Trust: owned, NoRecord: noRecord})
+		if err != nil {
+			return nil, fmt.Errorf("%w: homes again: %v", token.ErrDirectory, err)
+		}
+		return h.Trust, nil
+	}
+	now, err := trustHomesAgain(ctx, dir, id, owned)
+	if err != nil {
+		return nil, err
+	}
+	return kept(owned, now), nil
 }
 
 // trustHomesAgain reads the person's own agents' homes again when the first read gave a trust
