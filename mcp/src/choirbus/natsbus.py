@@ -6452,6 +6452,8 @@ class NatsBus:
 
     def _not_first(self, lane: str, consumer_seq: int) -> bool:
         """The first delivery of a consumer this login's hello asked to make anew, and not its number 1."""
+        if self._cut_for == "":
+            return False  # an older login service, which may have kept it
         return (consumer_seq != 1 and lane in self._named and not self._gaps.begun(lane)
                 and not self._gaps.goes_on(lane, consumer_seq))
 
@@ -6466,7 +6468,7 @@ class NatsBus:
         if tried and consumer_seq == 1:
             self._gaps_left.pop(lane, None)  # all from the cursor on comes now
         kept = self._gaps.goes_on(lane, consumer_seq)
-        first = self._not_first(lane, consumer_seq) and self._cut_for != ""
+        first = self._not_first(lane, consumer_seq)
         jumped = self._gaps.observe(lane, consumer_seq)
         if kept and tried:
             self._gap_shown.add(lane)
