@@ -2,9 +2,9 @@ package mirror
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -256,23 +256,22 @@ func TestTheCardLeavesOutTheLeadingBusWord(t *testing.T) {
 
 // RT-6.36 step 10: the bridge's bus words are the MCP server's (a2a.WORDS).
 func TestTheBusWordsAreTheServers(t *testing.T) {
-	raw, err := os.ReadFile("../../../../mcp/src/choirbus/a2a.py")
-	if os.IsNotExist(err) {
-		t.Skip("no mcp/ beside the bridge")
-	}
+	raw, err := os.ReadFile("../../../../tests/vectors/bus-words.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := string(raw)
-	block := src[strings.Index(src, "WORDS: dict"):]
-	block = block[:strings.Index(block, "\n}\n")]
-	words := regexp.MustCompile(`(?m)^    "([A-Z]+)": \(`).FindAllStringSubmatch(block, -1)
-	if len(words) != len(busWords) {
-		t.Fatalf("the server has %d words, the bridge %d", len(words), len(busWords))
+	var vector struct {
+		Words []string `json:"words"`
 	}
-	for _, w := range words {
-		if !busWords[w[1]] {
-			t.Fatalf("%s is no bus word of the bridge", w[1])
+	if err := json.Unmarshal(raw, &vector); err != nil {
+		t.Fatal(err)
+	}
+	if len(vector.Words) != len(busWords) {
+		t.Fatalf("the vector has %d words, the bridge %d", len(vector.Words), len(busWords))
+	}
+	for _, w := range vector.Words {
+		if !busWords[w] {
+			t.Fatalf("%s is no bus word of the bridge", w)
 		}
 	}
 }
