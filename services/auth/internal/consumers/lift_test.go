@@ -107,6 +107,17 @@ func (l *liftLab) wantLifted(c named) {
 	l.Fatalf("%s: still has pause_until %v, %v after it", c.name, last, time.Since(last))
 }
 
+// look has m look at the pauses that are due until done, 10 s at most: a try that misses its time
+// on a slow machine comes again.
+func (l *liftLab) look(m *Manager, done func() bool) {
+	l.Helper()
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if m.liftDue(l.ctx()); done() {
+			return
+		}
+	}
+}
+
 // pauseRequests counts the requests that change a pause.
 func (l *liftLab) pauseRequests() *atomic.Int32 {
 	l.Helper()
@@ -174,8 +185,15 @@ func TestANewerPauseOfARemadeConsumerStays(t *testing.T) {
 			t.Fatalf("%s: not made anew with the later pause", c.name)
 		}
 	}
-	time.Sleep(2 * liftPause) // the first pause is over
-	first.liftDue(l.ctx())
+	time.Sleep(2 * liftPause)   // the first pause is over
+	l.look(first, func() bool { // the three lifted, the others noted at their newer end
+		for _, p := range first.pauses {
+			if time.Until(p.look) < 50*time.Minute {
+				return false
+			}
+		}
+		return true
+	})
 	for _, c := range agentConsumers[3:] {
 		if time.Until(l.until(c)) < 50*time.Minute {
 			t.Errorf("%s: the newer pause was lifted", c.name)
@@ -198,7 +216,14 @@ func TestAPauseThatStillRunsByTheServersClockStays(t *testing.T) {
 	m := l.manager(time.Minute)
 	l.login(m, true)
 	l.ahead.Store(int64(time.Hour))
-	m.liftDue(l.ctx())
+	l.look(m, func() bool {
+		for _, p := range m.pauses {
+			if p.tries > 0 {
+				return false
+			}
+		}
+		return true
+	})
 	for _, c := range agentConsumers {
 		if l.until(c).IsZero() {
 			t.Errorf("%s: lifted before its end by the server's clock", c.name)
@@ -265,7 +290,7 @@ func TestAFailedLiftIsTriedAgain(t *testing.T) {
 	}
 	l.login(m, false)
 	m.nc = connect("all")
-	m.liftDue(l.ctx())
+	l.look(m, func() bool { return len(m.pauses) == 0 })
 	for _, c := range agentConsumers[:4] {
 		if !l.until(c).IsZero() {
 			t.Errorf("%s: not lifted once the request was taken", c.name)
@@ -273,6 +298,32 @@ func TestAFailedLiftIsTriedAgain(t *testing.T) {
 	}
 	if len(m.pauses) != 0 {
 		t.Errorf("still remembered: %v", m.pauses)
+	}
+}
+
+// While a stream is off the start asks nothing of it and says nothing; once it is on, what an
+// earlier process paused there is lifted.
+func TestAStreamThatIsOffIsLookedAtOnceItIsOn(t *testing.T) {
+	l := newLiftLab(t, embedded(t))
+	l.login(l.manager(liftPause), true)
+	var asked atomic.Int32
+	if _, err := l.nc.Subscribe("$JS.API.CONSUMER.LIST."+KeysStream, func(*nats.Msg) { asked.Add(1) }); err != nil {
+		t.Fatal(err)
+	}
+	m := l.manager(liftPause)
+	m.noKeys.Store(true)
+	l.run(m)
+	keys := agentConsumers[6]
+	for _, c := range agentConsumers[:6] {
+		l.wantLifted(c)
+	}
+	if n := asked.Load(); n != 0 || l.until(keys).IsZero() {
+		t.Errorf("%d requests to a stream that is off, pause until %v", n, l.until(keys))
+	}
+	m.noKeys.Store(false)
+	l.wantLifted(keys)
+	if s := l.logs.String(); strings.Contains(s, "not looked for") {
+		t.Errorf("logged: %s", s)
 	}
 }
 

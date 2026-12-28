@@ -63,8 +63,10 @@ type pauseState struct {
 func (m *Manager) LiftPauses(ctx context.Context) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	for _, st := range agentStreams(true, true, true) {
-		wg.Go(func() { m.findPauses(ctx, st) })
+	always := func() bool { return true }
+	for st, on := range map[string]func() bool{BusStream: always, PresenceStream: always,
+		GoalsStream: m.GoalsOn, TrustStream: m.TrustOn, KeysStream: m.KeysOn} {
+		wg.Go(func() { m.findPauses(ctx, st, on) })
 	}
 	t := time.NewTicker(liftEvery)
 	defer t.Stop()
@@ -79,16 +81,20 @@ func (m *Manager) LiftPauses(ctx context.Context) {
 }
 
 // findPauses remembers every pause of the stream's agents' consumers, over or not. A listing that
-// fails is tried again, liftTries times in all, then logged.
-func (m *Manager) findPauses(ctx context.Context, stream string) {
-	for tries := 1; ; tries++ {
-		err := m.listPauses(ctx, stream)
-		if err == nil || ctx.Err() != nil {
-			return
-		}
-		if tries == liftTries {
-			m.log.Warn("consumers", "event", "an earlier process's pauses not looked for", "stream", stream, "reason", err.Error())
-			return
+// fails is tried again, liftTries times in all, then logged. While the stream is off (its starter's
+// own line says why) nothing is asked: the look comes once it is on.
+func (m *Manager) findPauses(ctx context.Context, stream string, on func() bool) {
+	for tries := 1; ; {
+		if on() {
+			err := m.listPauses(ctx, stream)
+			if err == nil || ctx.Err() != nil {
+				return
+			}
+			if on() && tries >= liftTries {
+				m.log.Warn("consumers", "event", "an earlier process's pauses not looked for", "stream", stream, "reason", err.Error())
+				return
+			}
+			tries++
 		}
 		select {
 		case <-ctx.Done():
