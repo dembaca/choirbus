@@ -13,8 +13,12 @@ The agent answers with `reply_in_thread` on that post: a request to the bridge o
 answers with `retry`, or not at all, goes again under the same request id (`Resends`: after `retry` with the
 growing pauses of `BUSY_PAUSES`, the last one again, until `SEND_BY`; after no answer `RETRY_MORE` times
 `RETRY_SEC` apart), so the last answer is due within `BUSY_FOR_SEC` of the first send. What this
-process carried is kept here in memory only (`Lane`): after a restart a post from before it takes no reply and
-cannot be read again, and the refusal says that the person can write again. The relay's line that no prompt is
+process carried is kept in memory (`Lane`), with no text, name or Mattermost id on disk: the marks file keeps
+only where the posts a reply may still answer begin, a stream sequence (`watermark.reply_from`, #1770). A new
+process's first login starts the DM lane there (`rewind`), and the posts up to the `@dm` read mark come again
+handed to nobody: they fill the `Lane` and the memory, so a reply and `get_thread` answer them as before the
+restart, held-back senders still refused (RT-6.63). One older than REPLY_SEC at the start, or past the memory's
+bound, takes no reply, and the refusal says that the person can write again. The relay's line that no prompt is
 open goes into the DM the same way, once per person in `NO_PROMPT_SEC` (`Lane.tell`).
 """
 
@@ -28,8 +32,8 @@ from typing import Any
 
 from . import foreignhold, permission, watermark
 from .foreignmark import anchor as _anchor
-from .ids import _ID
-from .natsbus import PersonMessage
+from .ids import _ID, dm_seq
+from .natsbus import DM_SINCE, PersonMessage
 from .requests import REQUEST_SEC
 
 PIECE = 15  # the bridge's signal names it while it takes the `reply` op (RT-6.67 step 11)
@@ -132,6 +136,10 @@ class Lane:
     def of(self, seq: int | None) -> Carried | None:
         return self._posts.get(seq) if seq is not None else None
 
+    def reply_start(self, now_ms: int) -> int | None:
+        """The stream sequence of the oldest carried post no older than REPLY_SEC at `now_ms`, None for none."""
+        return min((seq for seq, dm in self._posts.items() if now_ms - dm.at <= REPLY_SEC * 1000), default=None)
+
     def last(self, anchor: str) -> int:
         """The server's time (ms) of the person's last carried direct message, 0 for none known."""
         return self._last.get(anchor, 0)
@@ -185,6 +193,22 @@ def held(agent: str, anchor: str) -> bool:
     who = _anchor(anchor) or anchor
     return any(h.kind == "dm" and not h.released and (_anchor(h.person()) or h.person()) == who
                for h in foreignhold.held_for(agent).values())
+
+
+def rewind(since: dict[str, tuple[int, int]], key: str, now: float | None = None) -> tuple[dict[str, tuple[int, int]], int]:
+    """Where a new process's DM consumer starts (RT-6.67 step 11, #1770): at the oldest person's direct message
+    a reply may still answer (`watermark.reply_from`), when the `@dm` read mark in `since` lies
+    past it and the newest of them is within REPLY_SEC. Returns the cursors and the read mark's sequence, up to
+    which the replay is handed to nobody; 0: no rewind (no such post, or no read mark: nothing is known handed)."""
+    mark = watermark.read(key).get(watermark.REPLY_FROM) if key else None
+    seq = dm_seq(mark.post_id) if mark is not None else None
+    at = time.time() if now is None else now
+    if mark is None or seq is None or at * 1000 - mark.at > REPLY_SEC * 1000:
+        return since, 0
+    upto = since[DM_SINCE][0] if DM_SINCE in since else 0
+    if seq <= 1 or upto < seq:
+        return since, 0  # nothing handed there yet: the consumer reads it anyway
+    return {**since, DM_SINCE: (seq - 1, mark.at)}, upto
 
 
 def too_late(last_ms: int, now_ms: int) -> bool:

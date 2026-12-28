@@ -647,6 +647,12 @@ def _before_process(upto: int, created_ms: int, born_ms: int) -> bool:
     return upto == 0 and created_ms < born_ms
 
 
+def _in_replay(upto: int | None, seq: int, created_ms: int, born_ms: int) -> bool:
+    """Whether a rewound consumer replays this post, which the agent had before (RT-6.63 step 7, and for the DM
+    lane RT-6.67 step 11): `upto` its lane's entry in `_rewound`, None for a lane not rewound."""
+    return upto is not None and (seq <= upto or _before_process(upto, created_ms, born_ms))
+
+
 def dm_post_id(seq: int) -> str:
     """A direct message's id (plan B piece 3): a DM has no channel, so its id says so
     (`n1:@dm:<stream sequence>`) and no channel's post can carry it."""
@@ -1455,6 +1461,9 @@ class NatsPort:
 
                     self._rewind_done = True
                     since, self._rewound = foreignrewind.rewind(since, key, self._s.home)
+                    since, upto = persondm.rewind(since, key)  # RT-6.67 step 11 (#1770): the DMs a reply may answer
+                    if upto:
+                        self._rewound[DM_SINCE] = upto
                 bus = NatsBus(self._s, login, owner, self._on_event, on_fatal=self._on_fatal,
                               on_person=self._on_person, on_notice=self._on_notice,
                               session=self._session, since=since, **self._bus_options)
@@ -5961,10 +5970,7 @@ class NatsPort:
     def _replayed_for_gate(self, ch: str, seq: int, created_ms: int) -> bool:
         """A post the rewound consumer replays (RT-6.63 step 7): kept in the memory, handed to nobody, since the
         agent had it before (up to the read mark's sequence, or before this process without one)."""
-        upto = self._rewound.get(ch)
-        if upto is None:
-            return False
-        if seq <= upto or _before_process(upto, created_ms, self._born_ms):
+        if _in_replay(self._rewound.get(ch), seq, created_ms, self._born_ms):
             return True
         self._rewound.pop(ch, None)  # past the replay: from here on as always
         return False
@@ -6960,6 +6966,8 @@ class NatsPort:
         if not await self._for_relay(ev):
             await self._on_person_direct(ev)
             return
+        if _in_replay(self._rewound.get(DM_SINCE), ev.stream_seq, int(ev.time * 1000), self._born_ms):
+            return  # read again for a reply (RT-6.67 step 11): what the relay had before goes to it no second time
         if ev.message.kind == "post":
             self._dms.relayed(ev.message.mm, ev.stream_seq)  # RT-6.67 step 9: what `tell_in_dm` judges it by
         if not self.piece10():
@@ -7006,6 +7014,8 @@ class NatsPort:
         if m.cut:
             log.info("nats: a person's direct message was cut by the bridge at its bound")
         self._dms.carried(seq, persondm.Carried(ev.anchor, m.mm, m.mm_root or "", ms), m.files)
+        if (me := identity.key_now(self)) and (first := self._dms.reply_start(ms)) is not None:
+            watermark.reply_from(me, dm_post_id(first), ms)  # RT-6.67 step 11: where the next process reads again
         self._keep_dm_post(seq, post)
         if self._replayed_for_gate(DM_SINCE, seq, ms):
             await self._hold_replayed(post)
