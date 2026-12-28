@@ -22,7 +22,8 @@ import (
 // paused, so only a reconnect after a loss waits that long. A host that takes longer, while its
 // old connection still counts alive, loses the replay to the dead socket again, as before the
 // pause. The time is the login service's clock, read by the NATS server's: a skew between them
-// shortens or lengthens the pause by as much.
+// shortens or lengthens the pause by as much. Its end does not rest on the server's timer
+// alone: LiftPauses lifts the pause right after it (lift.go).
 const DefaultPauseAfterLoss = 10 * time.Second
 
 type lossKey struct{}
@@ -97,7 +98,8 @@ func (m *Manager) pauseOf(w spec) time.Duration {
 // the host decides nothing about the crown for those seconds (RT-6.38 step 2). The pause is set at
 // the creation, never by a pause request after it: between the two the consumer would already deliver.
 // A consumer read back keeps comparing as the one wanted (same): the client's config has no
-// pause_until, so the pause never makes a later login make it anew.
+// pause_until, so neither the pause nor its lifting makes a later login make it anew. It is the
+// only place that makes a consumer paused, and LiftPauses lifts each pause at its end.
 func (m *Manager) add(ctx context.Context, w spec, cfg *nats.ConsumerConfig) error {
 	stream := w.stream
 	if !lostOf(ctx) {
@@ -105,6 +107,8 @@ func (m *Manager) add(ctx context.Context, w spec, cfg *nats.ConsumerConfig) err
 		return err
 	}
 	until := m.cfg.Now().Add(m.pauseOf(w)).UTC()
+	// Remembered before the request: one whose answer is lost may have made the consumer.
+	m.notePause(named{stream, w.name}, cfg.Metadata[metaAgent], until)
 	req := struct {
 		Stream string       `json:"stream_name"`
 		Config pausedConfig `json:"config"`

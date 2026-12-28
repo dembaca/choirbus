@@ -708,6 +708,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	}
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
+	defer startLifts(runCtx, stop, mgr)()
 	// The theft notices for the console (RT-6.34): their bucket, which only
 	// this service writes; a person's consumers read from it. The owners'
 	// "Seen" on them is taken on notice.confirm.*.*, checked against the
@@ -905,6 +906,18 @@ func boolValue(b bool) float64 {
 		return 1
 	}
 	return 0
+}
+
+// startLifts has the consumers a login makes paused lifted at their pause's end (RT-6.35 step
+// 3a), also those of an earlier process. It returns the wait for its goroutines, which end with
+// ctx (stop ends it).
+func startLifts(ctx context.Context, stop func(), mgr *consumers.Manager) (wait func()) {
+	lifted := make(chan struct{})
+	go func() {
+		defer close(lifted)
+		mgr.LiftPauses(ctx)
+	}()
+	return func() { stop(); <-lifted }
 }
 
 // startHomes follows the directory for the bridge (#318, RT-6.50 step 12): each
