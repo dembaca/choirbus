@@ -74,7 +74,7 @@ describe("a post in a thread (#1464)", () => {
     const html = row("`RESULT` · **done**\n\n- one\n\n```sh\nls *.py\n```\n| a | b |\n|---|---|\n| 1 | 2 |\n> q")
     expect(html).toContain(">RESULT</span>")
     expect(html).toContain('<div class="md thread__message"><p><strong>done</strong></p><ul>')
-    expect(html).toContain("<code>ls *.py</code></pre><div class=\"md__table\"")
+    expect(html).toContain('<code><span class="wrap-start"></span>ls <span class="wrap-word">*.py</span></code></pre><div class="md__table"')
     expect(html).toContain("<blockquote><p>q</p></blockquote>")
     expect(html).not.toContain("truncated")
   })
@@ -88,7 +88,8 @@ describe("a post in a thread (#1464)", () => {
   const MARK = '<span class="thread__cut">truncated</span></div></li>'
 
   it("closes a code block the cut left open and marks the cut outside it", () => {
-    expect(row("Run:\n```sh\nrm -r bui", true)).toContain("<code>rm -r bui</code></pre></div>" + MARK)
+    expect(row("Run:\n```sh\nrm -r bui", true)).toContain(
+      '<code><span class="wrap-start"></span>rm <span class="wrap-word">-r</span> bui</code></pre></div>' + MARK)
   })
 
   it("closes a table the cut left open and marks the cut outside it", () => {
