@@ -430,8 +430,6 @@ function RowMark({ card, guest }: { card: AgentCard; guest: boolean }) {
   return card.crown ? <span className="crown"><CrownIcon label="coordinator" /></span> : null
 }
 
-/** The last column: the posts, and with the panel folded the tool calls and the human. The posts of the
- * statistics stand in where the presence states none (an older MCP server). */
 /** The statistics state the posts or the tool calls of the last 24 hours. */
 function statsStated(row: AgentStatsRow | null): row is AgentStatsRow {
   return row !== null && (row.posts24h !== null || row.tools24h !== null)
@@ -445,6 +443,8 @@ function StatsLine({ posts, row }: { posts: Posts | null; row: AgentStatsRow }) 
   )
 }
 
+/** The last column: the posts, and with the panel folded the tool calls and the human. The posts of the
+ * statistics stand in where the presence states none (an older MCP server). */
 function TodayCell({ card, row, wide, owner }: { card: AgentCard; row: AgentStatsRow | null; wide: boolean; owner: boolean }) {
   // without the bus the presence's number is hidden (PostCount): then the statistics' one stands
   const posts = useContext(LiveContext) ? agentPosts(card) : null
