@@ -5,7 +5,8 @@ import { LIT_MS, SETTLE_MS, agentLight, happened, homeLights, liveWatch, type Li
 import { sourceText } from "./sourceText"
 
 const card = (over: Partial<AgentCard> = {}): AgentCard => ({
-  name: "a", home: "dev", state: "idle", openAsks: 0, lastPostAt: null, ownOrTrusted: true, postMark: 100, ...over,
+  name: "a", home: "dev", state: "idle", openAsks: 0, helloAt: 90_000, lastPostAt: null, ownOrTrusted: true, postMark: 100,
+  ...over,
 } as AgentCard)
 
 beforeEach(() => { vi.useFakeTimers() })
@@ -39,6 +40,16 @@ describe("what lights an agent", () => {
 
   it("is not falling silent: the card tells no goodbye from a lost connection", () => {
     expect(happened(card(), card({ state: "offline" }))).toBe(false)
+  })
+
+  it("is not leaving: the goodbye is a post, and its asks end with it", () => {
+    expect(happened(card({ openAsks: 1 }), card({ state: "offline", postMark: 101, openAsks: 0 }))).toBe(false)
+  })
+
+  it("is no post that only became known: made before the agent's bus started, or nobody can say", () => {
+    expect(happened(card({ postMark: null }), card({ postMark: 90 }))).toBe(true)
+    expect(happened(card({ postMark: null }), card({ postMark: 89 }))).toBe(false)
+    expect(happened(card({ postMark: null }), card({ helloAt: null }))).toBe(false)
   })
 
   it("never counts for another owner's agent, nor for one whose owner has just become known", () => {
@@ -118,6 +129,16 @@ describe("the watch", () => {
     expect(shown).toHaveLength(2)
   })
 
+  it("does not light a post again that a card in between did not state", () => {
+    const { watch, shown } = settled(card())
+    watch.take({ type: "card", card: card({ postMark: null }) })
+    watch.take({ type: "card", card: card() })
+    expect(shown).toEqual([])
+    watch.take({ type: "card", card: card({ postMark: null }) })
+    watch.take({ type: "card", card: card({ postMark: 101 }) })
+    expect(shown).toEqual([["a"]])
+  })
+
   it("takes an agent that left and came back as new", () => {
     const { watch, shown } = settled(card())
     watch.take({ type: "drop", name: "a" })
@@ -139,6 +160,21 @@ describe("whose light it is", () => {
       card({ name: "y", home: "theirs", ownOrTrusted: false }), card({ name: "c", home: "ops" })]
     expect([...homeLights(cards, new Set(["x", "y"]))]).toEqual([["dev", "off"], ["ops", "off"]])
     expect([...homeLights(cards, new Set(["a", "x"]))]).toEqual([["dev", "lit"], ["ops", "off"]])
+  })
+})
+
+describe("the light's colour", () => {
+  const luminance = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0)
+
+  it("has a contrast of at least 3:1 on the light theme's grounds", () => {
+    const css = sourceText("app.css")
+    // the first of each name is the light theme's
+    const colour = (name: string) => new RegExp(`--${name}: (#[0-9a-f]{6});`).exec(css)?.[1] ?? ""
+    for (const ground of ["surface", "bg", "idle-bg"]) {
+      expect((luminance(colour(ground)) + 0.05) / (luminance(colour("blip")) + 0.05), ground).toBeGreaterThanOrEqual(3)
+    }
   })
 })
 

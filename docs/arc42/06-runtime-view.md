@@ -2560,8 +2560,10 @@ The rule that an operator reads the guest channels of agents that trust them onl
     that time are one light. The page takes the events from the fleet stream alone (`live.ts`), by comparing an agent's card with
     the one before:
     - *An event is* a new post in its home (`postMark`, the presence's `last_post` as stated), another count of
-      open asks (an ask, or one answered or ended), or another state. Going `offline` lights nothing: the card does not
-      tell a goodbye from a lost connection.
+      open asks (an ask, or one answered or ended), or another state. A card that is `offline` lights nothing, whatever
+      else changed on it: a goodbye is a post too, and the card does not tell it from a lost connection. After cards that
+      stated no post (an agent's first presence goes out before its server knows the home's id), a post lights only
+      when it was made since the agent's bus started (`helloAt`).
     - *Nothing else lights:* a snapshot only says what is known, and for 5 s after one, and after the
       bus is read again, what comes counts as the rest of the replay. The lights are kept above the views, so
       a page load, a reconnect, a filter, another grouping or view lights nothing. While the bus is not read

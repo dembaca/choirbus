@@ -19,12 +19,22 @@ export type Light = "lit" | "off" | "none"
 /** States an agent also gets by saying nothing: no event of its own brings them for sure. */
 const QUIET: readonly string[] = ["offline", "silent"]
 
+/** Whether the newer card states a post the one before did not have. An agent's first presences may state no
+ * post although it has one (its server does not know the home's id yet): after none, only a post made since
+ * its bus started is new. */
+function posted(was: AgentCard, now: AgentCard): boolean {
+  const [before, post] = [was.postMark ?? null, now.postMark ?? null]
+  if (post === null || post === before) return false
+  return before !== null || (now.helloAt !== null && post * 1000 >= now.helloAt)
+}
+
 /** Whether the change from one card to the next of an own or trusted agent says that something happened:
- * a post in its home, an ask or an answer (its count of open asks), or another state. */
+ * a post in its home, an ask or an answer (its count of open asks), or another state. Nothing on a card
+ * that is offline: an agent that leaves says goodbye with a post. */
 export function happened(was: AgentCard, now: AgentCard): boolean {
-  if (was.ownOrTrusted !== true || now.ownOrTrusted !== true) return false
-  const [post, asks] = [now.postMark ?? null, now.openAsks]
-  return (post !== null && post !== (was.postMark ?? null))
+  if (was.ownOrTrusted !== true || now.ownOrTrusted !== true || now.state === "offline") return false
+  const asks = now.openAsks
+  return posted(was, now)
     || (asks !== null && was.openAsks !== null && asks !== was.openAsks)
     || (now.state !== was.state && !QUIET.includes(now.state))
 }
@@ -50,6 +60,9 @@ export function liveWatch(show: (lit: Lit) => void) {
     clearTimeout(timer)
     if (until.size > 0) timer = setTimeout(putOut, Math.max(0, Math.min(...until.values()) - Date.now()))
   }
+  /** The card as the next one is compared with it: a post once stated stays known while a card states none. */
+  const marked = (card: AgentCard): AgentCard =>
+    ({ ...card, postMark: card.postMark ?? known.get(card.name)?.postMark })
   const light = (name: string) => {
     const lit = until.has(name)
     until.set(name, Date.now() + LIT_MS)
@@ -60,13 +73,13 @@ export function liveWatch(show: (lit: Lit) => void) {
   return {
     take(event: FleetEvent): void {
       if (event.type === "snapshot") {
-        known = new Map(event.cards.map((c) => [c.name, c]))
+        known = new Map(event.cards.map((c) => [c.name, marked(c)]))
         settle()
       } else if (event.type === "drop") {
         known.delete(event.name)
       } else if (event.type === "card") {
         const was = known.get(event.card.name)
-        known.set(event.card.name, event.card)
+        known.set(event.card.name, marked(event.card))
         if (reading && Date.now() >= settled && was && happened(was, event.card)) light(event.card.name)
       }
     },
