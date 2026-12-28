@@ -979,6 +979,10 @@ class Fleet:
                     self._foreign(agent, ask, rows[-1], me)
         return sorted(rows, key=lambda r: (not r["for_me"], r["at"]))
 
+    def remark_in_time(self, ask: natsbus.OpenAsk) -> bool:
+        """Whether the age of `ask` lets it take a remark (remarks.EXPIRED_TAKES_REMARK)."""
+        return remarks.EXPIRED_TAKES_REMARK or not self._too_late(ask)
+
     def _too_late(self, ask: natsbus.OpenAsk) -> bool:
         """Whether `ask` is past its 24 h, answered or not: no answer to it approves anything."""
         return self.server_now - ask.asked >= ASK_EXPIRED_SEC
@@ -1042,6 +1046,7 @@ class Fleet:
         `console_answer`, without what only an answer needs (the whole wording, 24 h), and never
         on an ask the agent's server posted itself."""
         return (self.answers_in(agent, home) and ask.mm.startswith(f"n1:{home}:") and not gone
+                and self.remark_in_time(ask)
                 and remarks.release_remarks(self.release_of(agent))
                 and not remarks.host_ask(whole or ask) and self.holders(ask.mm) == [agent])
 

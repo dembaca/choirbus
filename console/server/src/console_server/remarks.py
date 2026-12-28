@@ -34,6 +34,10 @@ PER_HOUR = 30                 # remarks a person publishes within HOUR_SEC
 HOUR_SEC = 3600.0
 # The first release whose MCP server reads a console remark (#1558): an older agent drops it.
 REMARK_RELEASE = (0, 134, 0)
+# Whether an ask past its 24 h still takes a remark while its agent holds it open: a remark
+# approves nothing, so the age that bounds an approval need not bound it. The one place of this
+# rule for the card's field and the route alike (Fleet.remark_in_time); False ends both.
+EXPIRED_TAKES_REMARK = True
 _KEYS = {"ask", "text"}
 
 
@@ -118,8 +122,8 @@ def host_ask(ask: natsbus.OpenAsk) -> bool:
 def check(fleet: Fleet, anchor: str | None, req: Request) -> tuple[str, str | None]:
     """Whether the person with `anchor` may write `req` now (RT-6.43 step 14, ADR-031 point 7):
     ("ok", the asking agent), or an answer's refusals that hold for a text too: `unknown` (also an
-    ask the agent's server posted itself), `ambiguous`, `agent_gone`, `agent_release`. No age,
-    card or choice: a remark approves nothing."""
+    ask the agent's server posted itself), `ambiguous`, `expired` (only with EXPIRED_TAKES_REMARK
+    off), `agent_gone`, `agent_release`. No card or choice: a remark approves nothing."""
     target = fleet.answer_target(anchor, req.ask)
     if target is None:
         return "unknown", None
@@ -128,6 +132,8 @@ def check(fleet: Fleet, anchor: str | None, req: Request) -> tuple[str, str | No
         return "ambiguous", None
     if host_ask(fleet.full_card(agent, ask) or ask):
         return "unknown", None
+    if not fleet.remark_in_time(ask):
+        return "expired", None
     if fleet.state_of(agent) == "offline":
         return "agent_gone", None
     if not release_remarks(fleet.release_of(agent)):

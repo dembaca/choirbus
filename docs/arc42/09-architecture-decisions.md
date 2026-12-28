@@ -7878,6 +7878,8 @@ step 14).** They differ from the decision above in these points:
 - **No card, choice or age.** The checks of an answer that bound an approval (24 h, the card's
   whole wording and hash) are not made; an ask the agent's server posted itself (a held foreign
   request, a login approval) takes no remark, as the host takes none.
+- **An expired ask takes one** until its agent ends it (confirmed 2026-12-29): the card still says "Expired" and
+  gets no answer button back. The rule stands in one place, `remarks.EXPIRED_TAKES_REMARK`.
 - **The refusals** are counted with the answers' on `/metrics`
   (`choirbus_console_answers_refused_total`); members have no field and no right.
 - **Still not tested:** Mattermost's mention keywords and first-name mentions on the bridge's copy

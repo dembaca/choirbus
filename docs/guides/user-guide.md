@@ -79,7 +79,7 @@ Under corral, a pin file (`CB_OWNER_PIN_FILE`) that the agent could make writabl
 - From 0.133.0 you can write to your agent in a direct message; it can answer for 24 hours, and a direct message is
   never an approval ([RT-6.67](../arc42/06-runtime-view.md#667-a-persons-dm-to-an-agent)).
 - Answer asks on the console's **Asks** page, or in the chat where that counts ([asks](trust-model.md#asks)).
-- Write to an agent in the field on its ask's card: the text approves nothing, and where the home shows in Mattermost a copy appears in the ask's thread under your name.
+- Write to an agent in the field on its ask's card, also on an expired one until the agent ends it: the text approves nothing, and where the home shows in Mattermost a copy appears in the ask's thread under your name.
 - If the agent rests, its question about a stranger's request may come only when it works next
   ([foreign requests](../arc42/06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting), step 7).
 - Register a passkey in the console to sign your approvals ([passkeys](trust-model.md#passkeys)). With none yet, you

@@ -100,10 +100,10 @@ class _open:
     """A World with its inbox connected; `kind`, `cls` and `scope` shape the open ask."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch, *, kind: str = "", cls: str = "", scope: str = "",
-                 title: str = "Merge PR 118?") -> None:
+                 title: str = "Merge PR 118?", at: float = 0) -> None:
         self.w = World(monkeypatch, ask=False)
         typed = {"class": cls, "action": "", "object": "", "scope": scope} if cls else None
-        asks.add(ME, ASK_ID, "dembaca", ASK_ID, title=title, kind=kind, card=CARD, typed=typed)
+        asks.add(ME, ASK_ID, "dembaca", ASK_ID, title=title, kind=kind, card=CARD, typed=typed, at=at)
 
     async def __aenter__(self) -> World:
         await self.w.inbox.ensure_connected()
@@ -138,6 +138,24 @@ async def test_a_remark_is_a_remark_and_never_a_trusted_humans_word(world: World
     assert event.post.user_id == person_id("dembaca") and event.post.kind is None
     assert not _answered() and ASK_ID in asks.open_asks(ME)
     assert not server._ask_answer(event, item)
+
+
+@pytest.mark.parametrize("text", ["go", "👍"])
+@pytest.mark.parametrize("kind", ["", "approval"])
+async def test_a_yes_as_a_remark_on_an_expired_ask_approves_nothing(monkeypatch: pytest.MonkeyPatch, kind: str,
+                                                                    text: str) -> None:
+    """An ask past its 24 h takes a remark until its agent ends it; the text is no answer, whatever it says."""
+    async with _open(monkeypatch, kind=kind, at=time.time() - 25 * 3600) as w:
+        await _remark(w, text)
+        [(event, item)] = await w.items()
+        assert (item["kind"], item["post"]["message"]) == ("remark", text)
+        assert item["from_trusted_human"] is False and item["from_agent"] is False
+        assert not {"via", "answer", "choice", "chosen", "signed", "ask", "trusted_human"} & set(item)
+        assert not server._ask_answer(event, item)
+        assert not _answered() and ASK_ID in asks.open_asks(ME)
+        asks.resolve(ME, ASK_ID)  # the agent ended it: no further remark
+        await _remark(w, text)
+        assert await w.items() == []
 
 
 async def test_a_text_that_reads_as_a_command_or_a_task_is_neither(world: World) -> None:

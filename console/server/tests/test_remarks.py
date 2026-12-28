@@ -17,7 +17,7 @@ from choirbus.natsbus import (MessageError, decode_console_answer, decode_consol
 
 import test_nats_live as live
 import test_answers
-from test_answers import B_ASK, GO_ASK, abc_ask, fleet_of, go_ask, view_of
+from test_answers import ABC_ASK, B_ASK, GO_ASK, abc_ask, fleet_of, go_ask, view_of
 
 from console_server import answers, auth, remark_send, remarks
 
@@ -119,7 +119,26 @@ async def test_an_old_ask_takes_a_remark_though_no_answer(console: Any, monkeypa
     view, sent, _out = view_with(monkeypatch, console, asks_a=[old, abc_ask()])
     row = next(r for r in view.asks() if r["id"] == GO_ASK)
     assert (row["card"]["console_answer"], row["card"]["console_remark"]) == (False, True)
+    assert row["end"] == "expired"
     assert (await post(console, remark()))[0] == 200 and len(sent) == 1
+
+
+async def test_the_rule_for_an_expired_ask_stands_in_one_place(console: Any, monkeypatch: Any) -> None:
+    """remarks.EXPIRED_TAKES_REMARK off: the card has no field and the route says `expired`; an ask
+    within its 24 h takes remarks as before."""
+    monkeypatch.setattr(remarks, "EXPIRED_TAKES_REMARK", False)
+    old = go_ask(asked=go_ask().asked - 90_000)
+    view, sent, _out = view_with(monkeypatch, console, asks_a=[old, abc_ask()])
+    assert {r["id"]: r["card"]["console_remark"] for r in view.asks() if "card" in r} == {GO_ASK: False, ABC_ASK: True}
+    assert await post(console, remark()) == (410, {"state": "expired"}) and sent == []
+    assert (await post(console, remark(ask=ABC_ASK)))[0] == 200
+
+
+async def test_an_ask_its_agent_ended_takes_none(console: Any, monkeypatch: Any) -> None:
+    """The agent's record no longer lists it: no card, no field, and the route knows no such ask."""
+    view, sent, _out = view_with(monkeypatch, console, asks_a=[abc_ask()])
+    assert GO_ASK not in [r["id"] for r in view.asks()]
+    assert await post(console, remark()) == (404, {"state": "unknown"}) and sent == []
 
 
 async def test_a_remark_goes_out_once_and_is_bounded(console: Any, monkeypatch: Any,

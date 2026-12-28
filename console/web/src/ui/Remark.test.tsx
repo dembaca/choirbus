@@ -23,9 +23,10 @@ vi.mock("react", async (orig) => {
 import { AnswerRefused, type Ask, type ConsoleApi } from "../api/types"
 import { httpApi } from "../api/http"
 import { mockApi } from "../api/mock"
-import { Unfolded } from "./Asks"
+import { Asks, Unfolded } from "./Asks"
 import { remarkFailure, RemarkBox } from "./RemarkBox"
 import { cleanRemark, remarkBytes } from "./remarkText"
+import { DEFAULT_PREFS } from "../prefs"
 
 const ask = (over: Partial<Ask> = {}): Ask => ({
   id: "n1:dev:2105", home: "dev", by: "a", need: "Deploy?", kind: "approval", human: "dion", at: 0, end: "open",
@@ -53,6 +54,28 @@ describe("the free-text field on an ask's card (RT-6.43 step 14, ADR-031)", () =
     expect(card(ask({ consoleRemark: undefined }))).not.toContain(FIELD)
     expect(card(ask({ forMe: false, mayAnswer: false }))).not.toContain(FIELD)
     expect(card(ask(), null)).not.toContain(FIELD)   // a member's view
+  })
+
+  it("keeps an expired ask expired: the line, the field, and no answer button (#1820)", () => {
+    const html = card(ask({ end: "expired", consoleAnswer: false }))
+    expect(html).toContain("Expired: older than 24 hours, an answer approves nothing.")
+    expect(html).toContain("It asked for approval of:")
+    expect(html).toContain(FIELD)
+    expect(html).toContain("approves nothing</span>")
+    expect(html).not.toContain("asks__answers")
+    // Send and the chat are its only buttons
+    expect([...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]*>/g, "")))
+      .toEqual(["Send", expect.stringContaining("Chat with agent")])
+  })
+
+  it("shows on an expired ask only once its section and its row are unfolded", () => {
+    const late = ask({ end: "expired", consoleAnswer: false, need: "Too late?" })
+    const other = ask({ id: "n1:dev:2106", threadId: "n1:dev:2106", end: "expired", consoleAnswer: false })
+    const page = (focus: { id: string } | null) => renderToStaticMarkup(<Asks api={mockApi()} asks={[late, other]}
+      onThread={() => {}} focus={focus} prefs={DEFAULT_PREFS} />)
+    expect(page(null)).toContain(">Expired<")
+    expect(page(null)).not.toContain(FIELD)
+    expect(page({ id: late.id }).split(FIELD)).toHaveLength(2)   // the unfolded row's alone
   })
 
   it("cleans the text as the server does and counts its bytes", () => {
