@@ -486,3 +486,14 @@ async def test_nor_where_they_jump_and_the_lane_goes_on_at_once() -> None:
     one.bus._on_event = hands
     await one.comes(12, 5)
     assert one.got == ["9", "12"] and over == [] and one.noted == [(CH, [(6, 8), (10, 11)], [])]
+
+
+@LANES
+async def test_nor_where_the_new_read_begins_past_what_is_held(lane: str) -> None:
+    """Number 1 comes past an event the lane had before it: something between the cursor and it did not come."""
+    one, over = Lane(lane), []  # type: ignore[var-annotated]
+    one.bus.on_gap_over = lambda *a: not over.append(a)  # type: ignore[func-returns-value]
+    await one.twice((8, 4), (9, 5))
+    await one.comes(9, 1)
+    assert one.got == ["8", "9"] and [r for _, r, _ in one.noted] == [[(6, 7)]]
+    assert all(after >= 8 for _, after, _ in over)

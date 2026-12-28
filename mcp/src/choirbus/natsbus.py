@@ -6373,11 +6373,12 @@ class NatsBus:
                 if len(held) > GAP_HELD_MAX:
                     del held[min(held)]
             return True
-        if first and 0 < (start := self._named.get(lane, 0)) < seq and self._read_again(lane, jumped=True):
-            self._gap_rereads[lane] = start
         held = self._gap_held.get(lane, {})
         held.pop(seq, None)  # it came itself
-        if lane in self._gap_shown or any(n < seq for n in held):
+        left_out = any(n < seq for n in held)
+        if first and 0 < (start := self._named.get(lane, 0)) < seq and self._read_again(lane, jumped=True):
+            self._gap_rereads[lane] = seq - 1 if left_out else start  # whole from here on alone, or from the start
+        if lane in self._gap_shown or left_out:
             await self._gap_hands(lane, d)
             return self._stopping  # a session that ends passes nothing that is still held
         return False
