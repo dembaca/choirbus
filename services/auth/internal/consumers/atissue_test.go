@@ -82,3 +82,26 @@ func TestTrimLoginDeletesAConsumerItCannotUpdateAndFails(t *testing.T) {
 		"consumer="+ann1.cards().name)
 	wantNoLocks(t, m)
 }
+
+// RT-6.50 step 8: an agent's consumer of a home no longer open at the second read that cannot be
+// deleted is DropHome's error, so the login is refused; a consumer of another home stays. Here the service's user may not delete consumers on BUS.
+func TestDropHomeFailsWhenAConsumerCannotBeDeleted(t *testing.T) {
+	all, m, _ := refusingLab(t, "$JS.API.CONSUMER.DELETE.BUS.>")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := all.EnsureGoals(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := all.Reconcile(ctx, "agent-a", "alice", "alice", []string{"dev", "devops"}, "dev", nil); err != nil {
+		t.Fatal(err)
+	}
+	login, cancelLogin := context.WithTimeout(t.Context(), time.Second) // the login's deadline
+	defer cancelLogin()
+	if err := m.DropHome(login, "agent-a", "dev"); err == nil {
+		t.Fatal("a DropHome that could not delete a consumer did not fail")
+	}
+	if gone(t, m, BusStream, "agent-a_ch_devops") {
+		t.Error("the consumer of the open home was deleted")
+	}
+	wantNoLocks(t, m)
+}

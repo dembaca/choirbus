@@ -265,6 +265,74 @@ func TestAMemberLoginSeesOnlyHomesOpenAtIssueWhenAHomeClosesAfterTheSecondRead(t
 	}
 }
 
+// edit changes a home's record as an administrator's update does, with its revision.
+func edit(t *testing.T, dir *directory.Store, home string, change func(*directory.Channel)) {
+	t.Helper()
+	c, rev, ok, err := dir.Channel(context.Background(), home)
+	if err != nil || !ok {
+		t.Errorf("home %s: %v", home, err)
+		return
+	}
+	change(&c)
+	if _, err := dir.PutChannel(context.Background(), c, rev); err != nil {
+		t.Errorf("update %s: %v", home, err)
+	}
+}
+
+// A home the person was removed from between the reads counts as a closed one.
+func TestAnOperatorLoginSeesOnlyHomesOpenAtIssueWhenThePersonLeavesAHomeBeforeTheSecondRead(t *testing.T) {
+	c, dir, steps := consoleAtIssueLab(t)
+	steps.before["Again1"] = func() {
+		edit(t, dir, "memberhome", func(ch *directory.Channel) { ch.Members = []string{"sub-x"} })
+	}
+	key := newHost()
+	if _, err := c.operator(c.consoleToken("ann", nil), key); err != nil {
+		t.Fatalf("the login: %v", err)
+	}
+	pres, goals, cards := c.loginFilters(loginToken(key))
+	for what, f := range map[string][]string{"presence": pres, "goals": goals, "askcards": cards} {
+		if namesHome(f, "memberhome") || !namesHome(f, annown) {
+			t.Errorf("the %s consumer: %v, want %s and not memberhome", what, f, annown)
+		}
+	}
+}
+
+// Every home of the first read closes before the second: the login's consumers name none of
+// them, those that read nothing else are gone, and the credential answers nowhere.
+func TestAnOperatorLoginSeesOnlyHomesOpenAtIssueWhenAllItsHomesCloseBeforeTheSecondRead(t *testing.T) {
+	c, dir, steps := consoleAtIssueLab(t)
+	// bob's agent's guest channel, which ann sees by its trust, gets a record: a home without one
+	// stays where the first read kept it without one
+	if _, err := dir.PutChannel(ctx5(t), directory.Channel{Name: "guestx", Owner: "sub-bob", Members: []string{"sub-bob"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	homes := []string{"open", annown, "memberhome", "pubmember", "bobhome", "guestg", "foreignhome", "guestx"}
+	steps.before["Again1"] = func() {
+		for _, h := range homes {
+			halt(t, dir, h)
+		}
+	}
+	key := newHost()
+	a, err := c.operator(c.consoleToken("ann", nil), key)
+	if err != nil {
+		t.Fatalf("the login: %v", err)
+	}
+	pres, goals, cards := c.loginFilters(loginToken(key))
+	for _, h := range homes {
+		if namesHome(pres, h) {
+			t.Errorf("the presence consumer names %s: %v", h, pres)
+		}
+	}
+	if goals != nil || cards != nil {
+		t.Errorf("the goals and askcards consumers stand: %v %v", goals, cards)
+	}
+	for _, h := range []string{annown, "bobhome"} {
+		if c.published(t, a, AnswerSubject("bus", h, "ann~k"), answerBody(0)) {
+			t.Errorf("the credential answers in %s, closed before it was issued", h)
+		}
+	}
+}
+
 // A second read that fails is no closed home: nothing is trimmed, the login is refused as the
 // first read's failure refuses it, and the next login is issued.
 func TestAConsoleLoginWhoseSecondReadFailsTrimsNothingAndIsRefused(t *testing.T) {
