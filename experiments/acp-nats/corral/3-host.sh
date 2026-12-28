@@ -3,7 +3,9 @@
 # Code. Only the template claude (no --fake-root). Ctrl-C ends it.
 set -eu
 . "$(dirname "$0")/env.sh"
-exec corral run claude --project "$T/work" --command "$R/experiments/acp-nats/corral/run-host.sh" -- \
+# --yes: skips only corral's confirmation of launch warnings (the tui one concerns an interactive Claude Code, which
+# this is not); a config to approve would still stop the launch
+exec corral run claude --yes --project "$T/work" --command "$R/experiments/acp-nats/corral/run-host.sh" -- \
   --nats "$NATS" --nats-user host --nats-password-file "$T/nats-host.pass" \
   --machine "$MACHINE" --state-dir "$T/state" --signer-file "$T/signers" \
   --claude-cmd "$(command -v node)" --claude-arg "$ADAPTER" --claude-root "$T/work" \

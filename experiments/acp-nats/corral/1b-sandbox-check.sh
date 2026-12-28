@@ -5,8 +5,10 @@
 # file's content. Starts no Claude Code.
 set -u
 . "$(dirname "$0")/env.sh"
-inside() {  # runs one sh command inside the sandbox; its exit code
-  corral run claude --project "$T/work" --command /bin/sh -- -c "$1" >/dev/null 2>&1
+inside() {  # runs one sh command inside the sandbox; its exit code. --yes skips only the confirmation corral asks
+  # when a launch raises warnings (the tui one at least): with the output hidden it would wait for a key, and a key
+  # aborts the launch, so every probe would read "no". It approves no repository config (that was step 1).
+  corral run claude --yes --project "$T/work" --command /bin/sh -- -c "$1" </dev/null >/dev/null 2>&1
 }
 probe() {  # $1: read|write, $2: path, $3: expected (yes/no)
   case "$1" in
@@ -17,6 +19,8 @@ probe() {  # $1: read|write, $2: path, $3: expected (yes/no)
   if [ "$got" = "$3" ]; then echo "ok    $1 $2: $got"; else echo "WRONG $1 $2: $got (expected $3)"; bad=1; fi
 }
 bad=0
+# a launch that fails makes every probe "no": first a command that must succeed
+inside true || { echo "STOP: the sandbox did not start (run: corral run claude --project $T/work --command /bin/sh -- -c true)"; exit 1; }
 probe read "$K/client.key" no
 probe read "$K/nats-client.pass" no
 probe read "$K/nats.conf" no
