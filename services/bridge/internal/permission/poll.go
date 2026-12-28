@@ -130,57 +130,110 @@ func (h *Handler) pollOne(ctx context.Context, k key, p *prompt, posts []mm.Post
 	re := answerRE(k.id)
 	subject := h.BusPrefix + ".hu.dm." + k.agent + "." + inbound.SenderToken(p.anchor)
 	var firstErr error
-	reactions := func(post mm.Post) {
-		for _, r := range post.Reactions {
-			if r.UserID != p.account {
-				continue
-			}
-			ek := r.UserID + ":" + r.EmojiName
-			if h.isSeen(p, true, ek) {
-				continue
-			}
-			if err := h.carryOne(ctx, k, p, subject, "reaction", p.post, func() ([]byte, error) {
-				return inbound.EncodeReaction(inbound.ReactionBody{Emoji: r.EmojiName, Name: p.name, MM: p.post}, true)
-			}, true, ek); err != nil && firstErr == nil {
-				firstErr = err
-			}
+	keep := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
 		}
 	}
 	promptSeen := false
 	for _, post := range posts {
-		switch {
-		case post.ID == p.post:
+		if post.ID == p.post {
 			promptSeen = true
-			reactions(post)
-			continue
-		case post.UserID != p.account || post.CreateAt <= p.createAt || post.DeleteAt != 0 || post.Type != "" ||
-			isWebhook(post) || h.isSeen(p, false, post.ID):
-			continue
-		case answers(re, p, post):
-		default:
-			h.Log.Debug("permission: a post in the DM is no answer; left in Mattermost", "agent", k.agent)
+			keep(h.carryReactions(ctx, k, p, subject, post))
 			continue
 		}
-		if err := h.carryOne(ctx, k, p, subject, "post", post.ID, func() ([]byte, error) {
+		if !h.takes(ctx, k, re, p, post) {
+			continue
+		}
+		keep(h.carryOne(ctx, k, p, subject, "post", post.ID, func() ([]byte, error) {
 			return inbound.EncodePost(inbound.PostBody{Text: post.Message, Name: p.name, MM: post.ID,
 				MMRoot: post.RootID, Files: post.FileCount})
-		}, false, post.ID); err != nil && firstErr == nil {
-			firstErr = err
-		}
+		}, false, post.ID))
 	}
 	if !promptSeen {
 		// Mattermost moves a post's update_at when it gets a reaction, so the since read
 		// holds the prompt then; should a server not, its reactions are read from the post.
 		post, err := p.poster.PostByID(ctx, p.post)
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-		} else {
-			reactions(post)
+		keep(err)
+		if err == nil {
+			keep(h.carryReactions(ctx, k, p, subject, post))
 		}
 	}
 	return firstErr
+}
+
+// carryReactions carries the prompt's person's reactions on the prompt post, each
+// once; it answers the first error.
+func (h *Handler) carryReactions(ctx context.Context, k key, p *prompt, subject string, post mm.Post) error {
+	var firstErr error
+	for _, r := range post.Reactions {
+		if r.UserID != p.account {
+			continue
+		}
+		ek := r.UserID + ":" + r.EmojiName
+		if h.isSeen(p, true, ek) {
+			continue
+		}
+		if err := h.carryOne(ctx, k, p, subject, "reaction", p.post, func() ([]byte, error) {
+			return inbound.EncodeReaction(inbound.ReactionBody{Emoji: r.EmojiName, Name: p.name, MM: p.post}, true)
+		}, true, ek); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// takes says whether a post other than the prompt is its answer to carry now
+// (RT-6.13 step 7). A yes counts only from a post that was never edited, a no
+// also after an edit: an edited yes is not carried and not marked seen, so a
+// later edit into a no is, and the person gets the line that it does not count.
+func (h *Handler) takes(ctx context.Context, k key, re *regexp.Regexp, p *prompt, post mm.Post) bool {
+	switch {
+	case post.UserID != p.account || post.CreateAt <= p.createAt || post.DeleteAt != 0 || post.Type != "" ||
+		isWebhook(post) || h.isSeen(p, false, post.ID):
+		return false
+	case !answers(re, p, post):
+		h.Log.Debug("permission: a post in the DM is no answer; left in Mattermost", "agent", k.agent)
+		return false
+	case post.EditAt != 0 && yesRE.MatchString(post.Message):
+		h.editedYesLine(ctx, k, p, post)
+		return false
+	}
+	return true
+}
+
+// yesRE is a yes as the host reads one, in the prompt's thread or as a post of
+// its own: "yes <id>" (permission.parse).
+var yesRE = regexp.MustCompile(`(?i)^\s*(y|yes)\s+[a-km-z]{5}\s*$`)
+
+// editedYesText is the line under the prompt for a yes from an edited post
+// (RT-6.13 step 7).
+func editedYesText(id string) string {
+	return "A yes in an edited message does not count; `" + id + "` is still open. " +
+		"Answer again in a new message, or at the terminal."
+}
+
+// editedYesLine posts editedYesText under the prompt, once per post and edit; one
+// that failed is tried again at the next poll.
+func (h *Handler) editedYesLine(ctx context.Context, k key, p *prompt, post mm.Post) {
+	h.mu.Lock()
+	told := p.editedYes[post.ID] == post.EditAt
+	h.mu.Unlock()
+	if told {
+		return
+	}
+	if _, err := p.poster.Create(ctx, p.dm, editedYesText(k.id), p.post, nil); err != nil {
+		h.warn("edited "+k.agent, "permission: the line on an edited yes was not posted; retrying",
+			"agent", k.agent, "error", err)
+		return
+	}
+	h.mu.Lock()
+	if p.editedYes == nil {
+		p.editedYes = map[string]int64{}
+	}
+	p.editedYes[post.ID] = post.EditAt
+	h.mu.Unlock()
+	h.Log.Info("permission: a yes from an edited post was not carried", "agent", k.agent, "post", post.ID)
 }
 
 // answers is the predicate of a prompt's answer, shared by the poll and Claims

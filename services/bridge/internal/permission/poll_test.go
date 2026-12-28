@@ -238,3 +238,114 @@ func TestRT613PlanBPiece10PromptWhoseTimeIsNotReadStaysOpen(t *testing.T) {
 		t.Fatalf("carried %v", s)
 	}
 }
+
+// lines are the bridge's posts under the prompt with text.
+func (r *rig) lines(text string) int {
+	r.bridge.mu.Lock()
+	defer r.bridge.mu.Unlock()
+	n := 0
+	for _, c := range r.bridge.created {
+		if c.text == text && c.root == promptPost && c.dm == "dm-"+acct {
+			n++
+		}
+	}
+	return n
+}
+
+// RT-6.13 step 7: a yes counts only from a post that was never edited; the person
+// gets one line under the prompt per post and edit, and a later edit into a no is
+// carried.
+func TestRT613PollAYesCountsOnlyFromAPostThatWasNeverEdited(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		post mm.Post
+	}{
+		{"top-level", mm.Post{ID: "p1", UserID: acct, CreateAt: 1001, EditAt: 1500, Message: "yes abcde"}},
+		{"in the thread", mm.Post{ID: "p1", UserID: acct, CreateAt: 1001, EditAt: 1500, RootID: promptPost,
+			Message: "Y ABCDE"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := opened(t)
+			r.bridge.posts = []mm.Post{tc.post}
+			r.poll()
+			r.now = r.now.Add(FastEvery)
+			r.poll()
+			if s := r.subjects(); len(s) != 0 {
+				t.Fatalf("carried %v", s)
+			}
+			if n := r.lines(editedYesText(rid)); n != 1 {
+				t.Fatalf("%d lines on the edited yes", n)
+			}
+			edited := tc.post
+			edited.EditAt, edited.Message = 1600, "no abcde"
+			r.bridge.posts = []mm.Post{edited}
+			r.now = r.now.Add(FastEvery)
+			r.poll()
+			if s := r.subjects(); len(s) != 1 || s[0] != wantSubject {
+				t.Fatalf("the no after the edit not carried: %v", s)
+			}
+			if m := decode(t, r.pub.data[0]); m["mm"] != "p1" || m["text"] != "no abcde" {
+				t.Fatalf("carried %v", m)
+			}
+			if n := r.lines(editedYesText(rid)); n != 1 {
+				t.Fatalf("%d lines", n)
+			}
+		})
+	}
+}
+
+// RT-6.13 step 7: a line on an edited yes that failed is posted at a later poll.
+func TestRT613PollTheLineOnAnEditedYesIsTriedAgain(t *testing.T) {
+	r := opened(t)
+	r.bridge.posts = []mm.Post{{ID: "p1", UserID: acct, CreateAt: 1001, EditAt: 1500, Message: "yes abcde"}}
+	r.bridge.failMake = context.DeadlineExceeded
+	r.poll()
+	r.bridge.failMake = nil
+	r.now = r.now.Add(FastEvery)
+	r.poll()
+	r.now = r.now.Add(FastEvery)
+	r.poll()
+	if n := r.lines(editedYesText(rid)); n != 1 || len(r.subjects()) != 0 {
+		t.Fatalf("%d lines, carried %v", n, r.subjects())
+	}
+}
+
+// RT-6.13 step 7: a no counts also after an edit.
+func TestRT613PollANoCountsAlsoAfterAnEdit(t *testing.T) {
+	r := opened(t)
+	r.bridge.posts = []mm.Post{{ID: "p1", UserID: acct, CreateAt: 1001, EditAt: 1500, Message: "no abcde"}}
+	r.poll()
+	if s := r.subjects(); len(s) != 1 || s[0] != wantSubject {
+		t.Fatalf("carried %v", s)
+	}
+	if n := r.lines(editedYesText(rid)); n != 0 {
+		t.Fatalf("%d lines", n)
+	}
+}
+
+// RT-6.13 step 7: a yes from a post that was never edited counts.
+func TestRT613PollAYesFromAPostNeverEditedCounts(t *testing.T) {
+	r := opened(t)
+	r.bridge.posts = []mm.Post{{ID: "p1", UserID: acct, CreateAt: 1001, Message: "yes abcde"}}
+	r.poll()
+	if s := r.subjects(); len(s) != 1 || s[0] != wantSubject {
+		t.Fatalf("carried %v", s)
+	}
+	if n := r.lines(editedYesText(rid)); n != 0 {
+		t.Fatalf("%d lines", n)
+	}
+}
+
+// RT-6.13 step 7: a post written before the prompt and edited into a yes is no
+// answer: not carried, and no line.
+func TestRT613PollAPostFromBeforeThePromptEditedIntoAYesIsNoAnswer(t *testing.T) {
+	r := opened(t)
+	r.bridge.posts = []mm.Post{{ID: "p1", UserID: acct, CreateAt: 999, EditAt: 1500, Message: "yes abcde"}}
+	r.poll()
+	if s := r.subjects(); len(s) != 0 {
+		t.Fatalf("carried %v", s)
+	}
+	if n := r.lines(editedYesText(rid)); n != 0 {
+		t.Fatalf("%d lines", n)
+	}
+}

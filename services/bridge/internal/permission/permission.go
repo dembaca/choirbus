@@ -178,7 +178,8 @@ type prompt struct {
 	pending                               bool // reserved, not posted yet
 	seenPosts, seenReactions              map[string]bool
 	warnedAnchor                          bool
-	text                                  string // the DM text cut for the record (RT-6.43)
+	editedYes                             map[string]int64 // post id → the edit_at whose line went out
+	text                                  string           // the DM text cut for the record (RT-6.43)
 	cut                                   bool
 	answered                              bool // an answer was carried
 	// offer is what the host's new keys say (nil: a request without them); the text messages
