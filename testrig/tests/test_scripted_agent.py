@@ -10,6 +10,8 @@ person takes the answer back while the session is off again (a SIGKILL this time
 posts; the third process gets the withdrawal and the post once, and nothing earlier.
 `test_lab8_catches_the_copies_without_the_guard` runs the first half with `watermark.first`
 disabled in the session processes and requires the copies to come: the row sees the bug.
+The copy of the session's own open ask arrives once after a resume (RT-6.36 step 4, RT-6.11
+step 7); the copy of an ask answered before the end does not come again.
 
 The bridge here is `scripted.BridgeStandIn`: it carries the person's events onto NATS as the
 bridge does and answers the history read with copies of the home's NATS posts under each
@@ -256,16 +258,45 @@ async def test_lab8b_answers_after_the_attestation_ran_out_arrive_once_and_count
     assert not (yes.flag("expired") or yes.flag("stale")), yes.item
     answer = _one(got, "the reply", lambda x: x.post_id == reply)
     assert answer.flag("replayed") and answer.flag("from_trusted_human") and not answer.flag("stale"), answer.item
-    # the own ask's copy may come too: test_the_own_open_ask_s_copy_does_not_come_again
-    assert [x.item for x in got if x not in (yes, answer) and not _own_ask_copy(ask)(x)] == []
+    _one(got, "the copy of the own open ask", _own_ask_copy(ask))  # RT-6.36 step 4, RT-6.11 step 7
+    assert len(got) == 3, [x.item for x in got]
 
 
 @pytest.mark.bus
-@pytest.mark.xfail(strict=True, reason="open question (#1810): with no NATS mark on disk (the session handed "
-                   "nothing over before its ask) the bridge's copy of its own open ask reaches the resumed "
-                   "session as a watched_channel event; RT-6.36 step 4 keeps an open ask's copy in the reads")
-async def test_the_own_open_ask_s_copy_does_not_come_again():
+async def test_the_copy_of_the_own_open_ask_arrives_once_after_resume():
+    """RT-6.36 step 4 keeps the copy of an open ask of the session in the reads (RT-6.11 step 7):
+    a session that handed nothing over before its ask (no NATS mark on disk) gets the bridge's
+    copy of its own open ask after the resume, once."""
     _live()
     async with LocalLab(["a"]) as lab:
         got, ask, _reply = await _asked_then_off(lab, 0.5)
-    assert not [x.item for x in got if _own_ask_copy(ask)(x)]
+    _one(got, "the copy of the own open ask", _own_ask_copy(ask))
+
+
+@pytest.mark.bus
+@pytest.mark.parametrize("close", [False, True], ids=["answered", "answered-and-closed"])
+async def test_the_copy_of_an_ask_answered_before_the_end_does_not_come_again(close):
+    """An ask whose answer the session had in its first process (and, in the second row, closed
+    with resolve_ask) is no open ask the reads keep a copy of: after the resume neither its copy
+    nor the answer comes again."""
+    _live()
+    async with LocalLab(["a"]) as lab:
+        a, bridge = lab.agent("a"), lab.bridge
+        assert bridge is not None
+        await a.start()
+        await a.call("wait_for_events", timeout_sec=0.5)
+        ask = _seq((await a.call("ask_human", need="may I deploy lab8c?", context="lab Test 8"))["id"])
+        await bridge.react(ask, "+1")
+        first = await a.drain(quiet_sec=3)
+        yes = _one(first, "the yes", _ask_answer(ask))
+        assert yes.flag("from_trusted_human") and not yes.flag("replayed"), yes.item
+        if close:
+            assert (await a.call("resolve_ask", post_id=f"n1:{natsrig.HOME}:{ask}"))["was_open"] is True
+        await a.end()
+        await asyncio.sleep(SKEW_SEC + 1)
+        await a.resume()
+        second = await a.drain(quiet_sec=5)
+        pids = [*a.pids, lab.server.pid]  # type: ignore[union-attr]
+    assert [x.item for x in second if _own_ask_copy(ask)(x)] == [], [x.item for x in second]
+    assert second == [], [x.item for x in second]
+    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"

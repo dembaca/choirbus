@@ -1610,8 +1610,8 @@ hosts), or everything at once per tenant; rejected for a flag per channel in the
    servers driven without a model and ended and resumed as the same session, beside stand-ins for the login
    service's backlog record and the bridge's people's events and Mattermost copies; lab Test 8 checks that what
    a person did while the session was off arrives once, marked as read back, and that no post the session had
-   comes again (#1807), and fails with #1809's guard off. Open: the copy of a session's own open ask reaches the
-   resumed session where its NATS lane had no mark yet (an `xfail` row).
+   comes again (#1807), and fails with #1809's guard off; the copy of the session's own open ask arrives once after
+   the resume (RT-6.36 step 4), that of an ask answered before the end does not come again.
 2. **Entry points on the ports**, no change of behaviour (PRs #237–#256, accepted 2026-11-22, Section 5.2).
 3. **NATS, the login service and the NATS adapter** with inbox, presence, roster and crown, a home switched by
    `CB_NATS_HOMES` (0.97.0, RT-6.34 to RT-6.38).

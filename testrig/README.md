@@ -364,8 +364,9 @@ its thread and a DM while the session is off (a clean end); then, after a SIGKIL
 taken back and an agent's post: each arrives once with the right `replayed`/`stale`, and no post
 the session had comes again, by NATS or as the bridge's copy (#1807). A second run with
 `watermark.first` disabled in the session processes requires those copies to come. **8b**, the
-same answers after an attestation of 20 s ran out. An `xfail` row holds the open question of
-the session's own open ask's copy. What the compose version adds: the real bridge's copies and
+same answers after an attestation of 20 s ran out. Two rows pin the copy of the session's own
+ask: an open ask's copy arrives once after the resume (RT-6.36 step 4), and the copy of an ask
+answered before the end (closed or not) does not come again. What the compose version adds: the real bridge's copies and
 history, the real login service's records, Mattermost people; the login service's `Lifetime` is
 a constant there, so 8b needs a setting first.
 
