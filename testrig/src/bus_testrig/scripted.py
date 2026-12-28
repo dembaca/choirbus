@@ -17,7 +17,8 @@ the backlog's `cut`, the attestation at each login with each agent's own owner),
 stub, the bridge's part (`BridgeStandIn`: its records, the people's posts and reactions on
 `<bus>.hu`, a person's DM on `<bus>.hu.dm`, and the history read with its Mattermost copies of
 the home's NATS posts under each agent's bridge bot), and the console's (`ConsoleStandIn`: a
-person's unsigned "Accept foreign requests from" on the trust carrier, RT-6.64). A
+person's unsigned "Accept foreign requests from" and "Accept tasks from" on the trust carrier,
+RT-6.64 and RT-6.54). A
 `dev/compose` provider would hand the agent a `spawn` for its own login and NATS instead.
 
 What the stand-ins are copied from, and what they leave out, is in testrig/README.md
@@ -607,6 +608,26 @@ def unsigned_requests(signer: str, level: str, people: tuple[str, ...] = (), *, 
             "iat": now, "exp": now + 3600, "nonce": _b64u(os.urandom(16))}
 
 
+def unsigned_follow(signer: str, persons: tuple[str, ...], *, home: str = HOME, now: int | None = None,
+                    term: int = 30 * 86400) -> dict[str, Any]:
+    """A person's "Accept tasks from" without a signature (RT-6.64 step 1, RT-6.54 step 1): kind `follow` with the
+    empty `signer_key`, following the crown of `persons` (their anchors, `owner` `named`) in `home`, not only
+    sandboxed, no repo or host condition, `until` `term` s after `iat` (a copy of mcp/tests/unsigned_world.py
+    `follow_obj` with the times of test_pinning.py `_times`)."""
+    now = int(time.time()) if now is None else now
+    return {"v": 1, "kind": "follow", "signer": signer, "signer_key": "", "home": home, "persons": list(persons),
+            "owner": "named", "sandboxed": "no", "repo": "", "hosts": [], "until": now + term,
+            "iat": now, "exp": now + 3600, "nonce": _b64u(os.urandom(16))}
+
+
+def follow_id(obj: dict[str, Any]) -> str:
+    """The id a host gives a follow record (follow.Record.id): `follow-` and the first 16 hex characters of the
+    SHA-256 of the object's canonical bytes (signedobj.digest)."""
+    import hashlib
+
+    return "follow-" + hashlib.sha256(canonical(obj)).hexdigest()[:16]
+
+
 @dataclass
 class ConsoleStandIn:
     """What the console's server publishes for a person's Manage page (RT-6.64 step 1a): their setting on the
@@ -619,7 +640,19 @@ class ConsoleStandIn:
                                home: str = HOME) -> bytes:
         """The unsigned record (`bare` of mcp/tests/unsigned_world.py: empty `proofs`), once TRUST holds it."""
         raw = envelope(unsigned_requests(signer, level, people, home=home), {})
-        subject = f"trust.{home}.{signer.replace('.', '~')}"
+        await self._send(f"trust.{home}.{signer.replace('.', '~')}", raw)
+        return raw
+
+    async def follow(self, signer: str, persons: tuple[str, ...], *, home: str = HOME,
+                     term: int = 30 * 86400) -> dict[str, Any]:
+        """The signer's unsigned "Accept tasks from" for `home` (`unsigned_follow` in an envelope with empty
+        `proofs`), on the signer's own subject `trust.<home>.<signer>` (RT-6.54 step 2), once TRUST holds it.
+        Returns the object."""
+        obj = unsigned_follow(signer, persons, home=home, term=term)
+        await self._send(f"trust.{home}.{signer.replace('.', '~')}", envelope(obj, {}))
+        return obj
+
+    async def _send(self, subject: str, raw: bytes) -> None:
         await self.admin.nc.publish(subject, raw)
         await self.admin.nc.flush(timeout=5)
         end = time.monotonic() + 5
@@ -632,7 +665,6 @@ class ConsoleStandIn:
                 raise RuntimeError(f"TRUST stored nothing of {subject}")
             await asyncio.sleep(0.05)
         self.sent.append((subject, raw))
-        return raw
 
 
 # --- the local provider -------------------------------------------------------------------

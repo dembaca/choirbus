@@ -1616,7 +1616,10 @@ hosts), or everything at once per tenant; rejected for a flag per channel in the
    (RT-6.67 step 10), and a DM after it as live. Lab Test 17: an agent's DM to another person's agent is judged
    by that person's unsigned setting (RT-6.64): a `foreign` request without one, `request_ok` at "Home members",
    held back with its text withheld at "Nobody" and at "People I approve", there with the server's ask to that
-   person, also after the agent resumes (RT-6.63). Lab Test 8c (run with
+   person, also after the agent resumes (RT-6.63). Lab Test 14, unsigned: a person's unsigned follow of another
+   person's crown (RT-6.64) makes the crown holder's `TASK` root and its replies in that thread `followed` at the
+   person's agent, still `foreign` (RT-6.54 steps 4 and 5), and nothing else, nor after the record ran out or
+   with none. Lab Test 8c (run with
    `LAB_REPEAT`, n runs per variant): with the process running and its connection gone longer than its
    attestation holds, a person's answer, withdrawal or post, or a yes and then a no on a new ask, as the connection
    comes back arrives once and counts as the trusted human's (after the yes and the no the ask's answer is the no),

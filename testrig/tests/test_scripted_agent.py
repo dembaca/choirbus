@@ -17,6 +17,9 @@ arrives once after the resume, `replayed` and `stale`, not trusted; a DM after i
 Lab Test 17 (`test_lab17_...`): x, P's agent and the home's crown, DMs y, Q's agent; by Q's unsigned
 setting (RT-6.64) it comes as a foreign request (no record), `request_ok` ("Home members"), or held back
 with its text withheld ("Nobody"; "People I approve" with the server's ask to Q), also after y resumes (RT-6.63).
+Lab Test 14, unsigned (`test_lab14_...`): q, Q's agent, wears the crown of Q's home; by P's unsigned follow (RT-6.64)
+q's TASK root and its replies in that thread arrive at a, P's agent, `followed` and still `foreign` (RT-6.54), and
+no other post of q's, nor one after the record ran out or with no record.
 
 The bridge here is `scripted.BridgeStandIn`: it carries the person's events onto NATS as the
 bridge does and answers the history read with copies of the home's NATS posts under each
@@ -758,4 +761,113 @@ async def test_lab17_a_dm_to_another_person_s_agent_is_judged_by_that_person_s_s
                 assert not [a.item for a in x.arrivals if a.post.get("author") == y.name], "the requester was told"
             await _never_reaches(y, tap, x, dm, marker)
         pids = [*x.pids, *y.pids, lab.server.pid]  # type: ignore[union-attr]
+    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
+
+
+# --- lab Test 14, unsigned: a follow counts at the host -------------------------------------
+
+#: lab Test 14's rows: P's unsigned follow of Q's crown in force, the holder's posts that are no TASK root (or a
+#: reply in no task's thread), the record run out before the post, and no record at all
+ROWS_14 = ("follows", "not-a-task-root", "run-out", "no-record")
+#: the term of the record in the row "run-out" (`until` - `iat`, s): it runs out before the holder posts
+TERM_14 = 12
+#: the marks a followed task's event carries, and those of one not judged yet (RT-6.54 steps 4 and 4a)
+FOLLOW_MARKS = ("followed", "followed_by")
+PENDING_MARKS = ("follow_pending", "not_followed")
+
+
+async def _follow_of(a: ScriptedAgent, counts: bool, wait_sec: float = 30) -> dict[str, Any]:
+    """`bus_info`'s `follow` once its `counts` is `counts`, or as it stands after `wait_sec`."""
+    end = time.monotonic() + wait_sec
+    while bool((got := (await a.call("bus_info")).get("follow") or {}).get("counts")) is not counts \
+            and time.monotonic() < end:
+        await asyncio.sleep(0.5)
+    return got
+
+
+async def _lab14_up(lab: LocalLab) -> tuple[ScriptedAgent, ScriptedAgent]:
+    """q, Q's agent, starts first in Q's home and takes its crown (Q is the home's owner, so it stands); then a,
+    P's agent, for which q is another person's agent (RT-6.53 step 2)."""
+    q, a = lab.agent("q"), lab.agent("a")
+    await q.start()
+    await q.call("wait_for_events", timeout_sec=0.5)
+    assert await _crown_of(q) == f"~{natsrig.HOME}", "q, the first session of Q's home, holds no crown"
+    await a.start()
+    await a.call("wait_for_events", timeout_sec=0.5)
+    assert (await a.call("bus_info")).get("crown") is False, "a wears the crown"
+    return q, a
+
+
+def _counts(info: dict[str, Any], obj: dict[str, Any], q: ScriptedAgent) -> None:
+    """RT-6.54 step 6 and RT-6.64 step 3: bus_info names the record, by P, whose crown it follows, unsigned, and
+    that it counts now with q as the holder."""
+    assert info.get("counts") is True and info.get("holder") == q.name, info
+    assert (info.get("record"), info.get("by"), info.get("whose_crown")) == (scripted.follow_id(obj), P, [Q]), info
+    assert info.get("unsigned") == "not signed: no passkey yet", info
+
+
+async def _from_q(q: ScriptedAgent, a: ScriptedAgent, text: str, *, kind: str = "", root: str = "") -> Arrival:
+    """q posts `text` in the home (a reply under `root` when given); its one arrival at a, an agent's post of the
+    foreign person Q: `foreign` and `from_agent`, never `from_trusted_human` or `mandated` (RT-6.53 step 2)."""
+    if root:
+        sent = await q.call("reply_in_thread", root_id=root, message=text, kind=kind)
+    else:
+        sent = await q.call("post_message", message=text, kind=kind)
+    assert isinstance(sent, dict) and sent.get("id"), sent
+    got = await a.drain(quiet_sec=4, until=lambda g: any(x.post_id == sent["id"] for x in g))
+    event = _one(got, f"q's post {text!r}", lambda x: x.post_id == sent["id"])
+    assert event.flag("foreign") and event.flag("from_agent") and event.item.get("owner") == Q, event.item
+    assert not (event.flag("from_trusted_human") or event.item.get("mandated")), event.item
+    return event
+
+
+def _followed(event: Arrival, obj: dict[str, Any]) -> None:
+    """RT-6.54 steps 4 and 5: marked `followed` with the record's id and `followed_by` P (the signer, no pin's name
+    for an unsigned record), and still another person's agent's (checked by `_from_q`): never an approval."""
+    assert (event.item.get("followed"), event.item.get("followed_by")) == (scripted.follow_id(obj), P), event.item
+    assert not any(event.item.get(k) for k in PENDING_MARKS), event.item
+
+
+def _not_followed(event: Arrival) -> None:
+    """A request, as without a follow (RT-6.53 step 2): no follow mark, and none of a judgement still open."""
+    assert not any(event.item.get(k) for k in (*FOLLOW_MARKS, *PENDING_MARKS)), event.item
+
+
+@pytest.mark.bus
+@pytest.mark.parametrize("row", ROWS_14)
+async def test_lab14_an_unsigned_follow_counts_at_the_host(row: str) -> None:
+    """q, Q's agent, wears the crown of Q's home; a is P's agent there. P never had a passkey (the attestation's
+    `owner_key_list` "never"), so P's "Accept tasks from" Q's coordinator comes unsigned (RT-6.64) on P's own
+    subject of the trust carrier and counts (RT-6.54 steps 2 to 4). q's `TASK` root within the record's time is a
+    followed task at a: `followed` with the record's id, `followed_by` P, and still `foreign`, never
+    `from_trusted_human` (step 5); so is q's reply in that task's thread (step 4). A root that is no `TASK`, a reply
+    under it, a `TASK` after the record ran out, and a `TASK` with no record stay requests."""
+    _live()
+    async with LocalLab(["q", "a"], owners={"q": Q, "a": P}, home_owner=Q, key_lists={P: "never"}) as lab:
+        console = lab.console
+        assert console is not None
+        obj = await console.follow(P, (Q,), term=TERM_14 if row == "run-out" else 30 * 86400) \
+            if row != "no-record" else None
+        q, a = await _lab14_up(lab)
+        if obj is None:
+            info = await _follow_of(a, False, wait_sec=3)
+            # RT-6.54 step 6: `why` names no record or, with no unsigned one to go by, no pinned key (step 3)
+            assert not info.get("counts") and re.search(r"no follow record|no pinned key", str(info.get("why"))), info
+            _not_followed(await _from_q(q, a, "lab14 deploy the docs", kind="TASK"))
+        else:
+            _counts(await _follow_of(a, True), obj, q)
+            if row == "run-out":
+                await asyncio.sleep(max(0.0, obj["until"] + 1 - time.time()))
+                info = await _follow_of(a, False, wait_sec=3)
+                assert not info.get("counts") and "run out" in str(info.get("why")), info
+                _not_followed(await _from_q(q, a, "lab14 deploy the docs", kind="TASK"))
+            if row == "not-a-task-root":
+                plain = await _from_q(q, a, "lab14 the docs build is green")
+                _not_followed(plain)
+                _not_followed(await _from_q(q, a, "lab14 and the site too", root=plain.post_id))
+            if row in ("follows", "not-a-task-root"):
+                task = await _from_q(q, a, "lab14 deploy the docs", kind="TASK")
+                _followed(task, obj)
+                _followed(await _from_q(q, a, "lab14 the site as well", root=task.post_id), obj)
+        pids = [*q.pids, *a.pids, lab.server.pid]  # type: ignore[union-attr]
     assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"

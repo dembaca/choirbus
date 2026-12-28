@@ -353,7 +353,7 @@ stand-in first, the stub, and two stand-ins on the admin connection:
 |---|---|
 | the login service at each login | `LabLogin`: the consumers from the hello's `since`, the people consumer anew from `@hu.<channel>` (with `bus.ans`/`bus.remark`, as `consumers/manager.go`), the TRUST stream (`TrustStreamJSON`) and `<agent>_trust` (`trust.<home>.*`, from the stream's start) anew at every login, the channel record with `cut: {"for": <cuts>, "channels": []}` (nothing moved), and the attestation with `attest_sec` validity (`callout.Lifetime`, 15 min, unless a row shortens it), written before the login's answer or, with `attest_delay_sec`, that long after it: the agent's own owner (`LocalLab(owners=...)`, `testrig` by default), trusting that owner alone, `home_owner`, `home_public: false`, and `owner_key_list` where `key_lists` names a word for the owner |
 | the bridge | `BridgeStandIn`: its signal (bot prefix `agent-`, pieces 5, 6, 7, 15), the anchor records of the person and of every agent's owner, and a bot record per agent; a person's post, reaction, unreaction and DM onto `<bus>.hu` / `<bus>.hu.dm`; the history read with each home NATS post's Mattermost copy under its agent's bridge bot (`x_nats_id`), the person's posts beside them; every other request refused |
-| the console | `ConsoleStandIn`: a person's "Accept foreign requests from" without a signature (RT-6.64: empty `signer_key` and `proofs`, the canonical bytes copied from `signedobj.py` and `pinning.make_envelope`) on `trust.<home>.<anchor>` |
+| the console | `ConsoleStandIn`: a person's "Accept foreign requests from" and "Accept tasks from" (the `follow` record, RT-6.54 step 1) without a signature (RT-6.64: empty `signer_key` and `proofs`, the canonical bytes copied from `signedobj.py` and `pinning.make_envelope`) on `trust.<home>.<anchor>` |
 
 `BUS` gets one message in a channel no session has before the run, so a session's first post
 is never sequence 1 (no mark names sequence 0). A row waits `backlog.SKEW_SEC` (5 s) and one
@@ -379,7 +379,11 @@ as a `foreign` request, "Home members" hands it over `foreign` and `request_ok`,
 back (`held_back`, `gated`, "held back, from <who>"), and "People I approve" holds it back with the
 server's ask to Q in the home (card scope `foreign_request/1`, no text of a DM) and a system DM
 back to x (RT-6.63 steps 5 and 6); a held DM's text reaches y in no way, also after y ends and
-resumes. **8c**, the same process all along:
+resumes. **14**, unsigned: q (Q's agent) wears the crown of Q's home, and P's unsigned "Accept tasks
+from" Q's coordinator counts at a (P's agent; RT-6.64, RT-6.54 steps 2 to 4): q's `TASK` root and
+its reply in that thread arrive at a `followed` with the record's id and `followed_by` P, still
+`foreign` and never `from_trusted_human` (step 5), while a root that is no `TASK`, a reply under it,
+a `TASK` after the record ran out and a `TASK` with no record carry no follow mark. **8c**, the same process all along:
 after a yes, the NATS connection is gone longer than the attestation holds (12 s, the server
 away 14 s); as it comes back the person answers the ask again (no), takes the yes back,
 writes in its thread, or answers a new ask (asked after the first was closed, with two
