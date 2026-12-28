@@ -45,6 +45,11 @@ def test_reply_format(message, verdict):
     assert permission.parse(message) == verdict
 
 
+def test_the_tool_name_in_the_head_is_ascii_only():
+    text = permission.prompt(REQUEST | {"tool_name": "Ba\u3164s\u115fh\u00e9"})
+    assert "**Permission for `Bash`?**" in text.splitlines()[0]
+
+
 def test_prompt_shows_untrusted_text_as_code():
     """RT-6.13 step 2: description and preview come from the model's tool call;
     no backtick run inside them can close the block."""

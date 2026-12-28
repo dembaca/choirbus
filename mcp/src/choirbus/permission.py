@@ -743,7 +743,7 @@ def prompt(params: Mapping[str, Any], *, pinned: bool = False, credential: bool 
     model's tool call: shown as code, never as markdown, unseen characters as \\uXXXX. The help text
     of an MCP server's tool is left out, with its block (#1680)."""
     rid, description, name = (str(params.get(key, "")) for key in ("request_id", "description", "tool_name"))
-    tool, words = re.sub(r"[^\w.:-]", "", name) or "?", not of_mcp_server(name)
+    tool, words = re.sub(r"[^\w.:-]", "", name, flags=re.ASCII) or "?", not of_mcp_server(name)
     description = _visible(description)
     call = _command_of(tool, params)
     args = "" if call else _visible(preview(tool, str(params.get("input_preview", "")), credential))
