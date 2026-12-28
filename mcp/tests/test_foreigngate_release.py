@@ -437,7 +437,8 @@ def test_the_home_s_consumer_starts_at_the_oldest_open_entry_and_hands_over_noth
     assert seen(port, HOME, 12, 0) and seen(port, HOME, 40, 1_000)          # kept in memory, handed to nobody
     assert not seen(port, HOME, 41, 0) and not port._rewound                # past the mark: as always
     port._rewound = {HOME: (40, 1_000)}
-    assert not seen(port, HOME, 3, 1_001) and not port._rewound             # newer than the mark: a stream made anew
+    assert seen(port, HOME, 3, 1_001)                                       # the mark held 1 ms before a waiting post
+    assert not seen(port, HOME, 3, 1_002) and not port._rewound             # newer than the mark: a stream made anew
     port._rewound = {HOME: (0, 0)}
     assert seen(port, HOME, 3, 9_999) and not seen(port, HOME, 4, 10_001)
 

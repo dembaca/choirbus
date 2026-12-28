@@ -1679,6 +1679,53 @@ async def test_after_a_restart_a_new_stream_s_low_sequence_is_new_on_the_dm_lane
     assert [e.post.id for e in q.events()] == ["n1:@dm:2"] and q.port.person_dm("n1:@dm:6")
 
 
+async def test_after_a_restart_a_dm_handed_in_the_same_millisecond_as_a_waiting_one_comes_once(
+        dm: Callable[[], Dm]) -> None:
+    """RT-6.67 step 11 (#1770): two DMs in one millisecond, the first handed before the second comes and waits:
+    the mark held before the waiting one names the first's sequence with their time minus 1 ms (`watermark.hold`;
+    `watermark.pin` alike). After a restart the first is the replay's all the same, the second the agent's."""
+    p = dm()
+    await p.up()
+    t = round(time.time()) - 60 + 0.5  # a time whole in ms
+    await p.hears(5, at=t)
+    await p.comes()
+    await p.inbox.ack(await p.inbox.take(timeout_sec=1))
+    await p.hears(6, "and the tests too", at=t)  # it waits: never handed
+    await p.comes()
+    await p.end()
+    assert watermark.read(p.me)[watermark.DM_LANE] == watermark.Mark("n1:@dm:5", int(t * 1000) - 1)
+    q, _since = await _restarted(dm, p.me)
+    assert q.port._rewound[DM_SINCE] == (5, int(t * 1000) - 1)
+    await q.hears(5, at=t)
+    await q.hears(6, "and the tests too", at=t)
+    await q.comes()
+    await _settled()
+    assert [e.post.id for e in q.events()] == ["n1:@dm:6"]
+
+
+async def test_a_process_that_ends_during_the_replay_leaves_the_reply_mark_of_the_newer_dm(
+        dm: Callable[[], Dm]) -> None:
+    """RT-6.67 step 11 (#1770): DM 5 is 25 h old, DM 7 two hours; a process that ends after the replay brought only
+    DM 5 keeps the mark's time of DM 7, so the next start still reads the lane again for a reply to DM 7."""
+    p = dm()
+    await p.up()
+    now = time.time()
+    await p.hears(5, at=now - 25 * 3600)
+    await p.hears(7, "and the tests too", at=now - 2 * 3600)
+    await p.comes(2)
+    await p.inbox.ack(await p.inbox.take(timeout_sec=1))
+    await p.end()
+    kept = watermark.read(p.me)[watermark.REPLY_FROM]
+    assert kept == watermark.Mark("n1:@dm:5", int((now - 2 * 3600) * 1000))
+    q, _since = await _restarted(dm, p.me)
+    await q.hears(5, at=now - 25 * 3600)  # the replay's first, and the process ends
+    await until(lambda: q.port.person_dm("n1:@dm:5"), what="DM 5 read again")
+    await q.end()
+    assert watermark.read(q.me)[watermark.REPLY_FROM] == kept
+    since, mark = persondm.rewind(nats_port._since_from_read_mark(q.me, {"home"}), q.me)
+    assert since[DM_SINCE][0] == 4 and mark is not None
+
+
 async def test_after_a_restart_a_new_stream_s_low_sequence_is_new_in_the_home(dm: Callable[[], Dm]) -> None:
     """RT-6.63 step 7: the home's rewound consumer ends its replay alike, at the read mark's sequence and time."""
     p = dm()

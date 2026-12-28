@@ -182,10 +182,13 @@ def first(uid: str, channel_id: str, post_id: str, created: int) -> None:
 
 def reply_from(uid: str, post_id: str, newest: int) -> None:
     """The person's direct messages a reply may still answer begin at `post_id` (`n1:@dm:<seq>`), the newest of
-    them at `newest` (ms; RT-6.67 step 11, #1770). Written only when it changed."""
+    them at `newest` (ms; RT-6.67 step 11, #1770). Written only when it changed, and never for an older newest: a
+    replay of old DMs that a process does not see to its end leaves the mark of what came later."""
     if not (uid and NATS_DM.fullmatch(post_id or "") and newest > 0):
         return
     marks = read(uid)
+    if newest < marks.get(REPLY_FROM, Mark("", 0)).at:
+        return
     if marks.get(REPLY_FROM) != (mark := Mark(post_id, newest)):
         marks[REPLY_FROM] = mark
         _write(uid, marks)

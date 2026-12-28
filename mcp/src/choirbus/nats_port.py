@@ -651,11 +651,14 @@ def _in_replay(mark: tuple[int, int] | None, seq: int, created_ms: int, born_ms:
     """Whether a rewound consumer replays this post, which the agent had before (RT-6.63 step 7, and for the DM
     lane RT-6.67 step 11): `mark` its lane's entry in `_rewound`, the read mark's sequence and its post's server
     time (ms), None for a lane not rewound. Up to both: a post newer than the mark is new also at a lower sequence
-    (a `BUS` stream made anew or restored starts its numbers again)."""
+    (a `BUS` stream made anew numbers again from 1), and an old post a stream restored from a backup brings again
+    keeps its old time."""
     if mark is None:
         return False
     upto, at = mark
-    return _before_process(upto, created_ms, born_ms) if upto == 0 else seq <= upto and created_ms <= at
+    # +1: a mark held before a waiting post (`watermark.hold`, `watermark.pin`) names the sequence before it with
+    # that post's time minus 1 ms, and the handed post at that sequence may share the waiting one's millisecond.
+    return _before_process(upto, created_ms, born_ms) if upto == 0 else seq <= upto and created_ms <= at + 1
 
 
 def dm_post_id(seq: int) -> str:
