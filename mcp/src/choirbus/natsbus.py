@@ -3180,6 +3180,7 @@ class NatsBus:
         self.too_large = False  # the last connect's CONNECT was over the server's max_control_line (#1447)
         self.outage = outage.Outage()  # #1419: since when this running bus has no connection
         self._wake = asyncio.Event()
+        self._login_comes = False  # the supervisor took the wake, and the new connection is not there yet
         self._ready = asyncio.Event()  # cleared during a planned reconnect: sends wait for it
         self._ready.set()
         self._planned = False
@@ -3948,6 +3949,7 @@ class NatsBus:
         self._named, self._cuts = self._starts_named(since), cuts
         self._gaps.reset(lane for lane, start in self._named.items() if start)
         self._stale.clear()
+        self._login_comes = False
 
     def _forget_cursor(self, where: str) -> None:
         """The cursor of `where` is another stream's (`BUS` made anew), and so the people's mark (RT-6.65)."""
@@ -4325,6 +4327,7 @@ class NatsBus:
             self._wake.clear()
             if self._stopping:
                 return
+            self._login_comes = True
             self._cancel_gap_timer()  # the login that comes now covers it
             planned = self._planned
             self._lost |= not planned  # a lost connection (a gap, an echo, a flush, a dead socket)
@@ -6368,9 +6371,12 @@ class NatsBus:
         """A gap on `where`: it is dropped (stale) until a reconnect restarts it from
         `since`. At most one reconnect per gap interval: within it, the reconnect is
         scheduled for when the interval is over, so the gap is never lost for good. A no may be among
-        what waits: the asks answered in a channel whose people it is lapse then at once (RT-6.65 step 4)."""
+        what waits: the asks answered in a channel whose people it is lapse then at once (RT-6.65 step 4).
+        Nothing waits where a login comes already: it reads this lane again too."""
         again = where in self._stale
         self._stale.add(where)
+        if self._wake.is_set() or self._login_comes:
+            return
         now = time.monotonic()
         wait = self._gap_sec - (now - self._last_gap_reconnect)
         if wait <= 0:
