@@ -367,7 +367,7 @@ async def test_a_live_post_on_no_ask_after_a_short_loss_is_never(begin: Begin) -
 
 
 async def test_nor_is_a_reply_after_a_loss_once_the_backlog_is_settled(begin: Begin) -> None:  # noqa: F811
-    """Whatever the consumer's number: it goes on from the bus's cursor."""
+    """Whatever the consumer's number where the login's hello named no start: it goes on from the bus's cursor."""
     s = await begin(["+1"])
     s.logs_in(whole=True)
     await s.comes(61, "eyes", READ_BACK)
