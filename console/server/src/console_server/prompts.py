@@ -19,8 +19,8 @@ them, and overwrites them with ``closed`` ones once the prompt is over
 passed on unchanged, and only when its messages are whole. The page's answer is
 ``console_server.verdicts``; nothing here judges a signature.
 
-A third kind, ``prompt.<owner token>.<agent>~<id>~doubt`` (#1696; no bridge publishes it yet), says
-that an open prompt may already be answered at the terminal. It is matched on the agent, the id and
+A third kind, ``prompt.<owner token>.<agent>~<id>~doubt`` (#1696; the bridge writes it when the host
+says so), says that an open prompt may already be answered at the terminal. It is matched on the agent, the id and
 ``asked`` (Claude Code's ids recur), it is a hint for the card alone, and a closed prompt wins over it.
 """
 from __future__ import annotations
