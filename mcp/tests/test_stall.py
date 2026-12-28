@@ -987,17 +987,17 @@ def guest(bus, monkeypatch):
     async def fake_held(_client, now=None):
         return list(held), set(unsure)
 
-    async def fake_roster_in(_client, channel_id, name):
-        assert (channel_id, name) == (GUEST, "proj-b")
+    def fake_guest_roster(name):  # both from the bus: test_stall_guest_crown.py
+        assert name == "proj-b"
         return [RosterEntry(username="agent-bob", status="listening")]
 
-    def fake_guest_crown(name):  # from the claims on the bus: test_stall_guest_crown.py
+    def fake_guest_crown(name):
         assert name == "proj-b"
         looked.append(GUEST)
         return "agent-pm" if crowned["agent-pm"] else ""
 
     monkeypatch.setattr(mandate, "held", fake_held)
-    monkeypatch.setattr(lease, "roster_in", fake_roster_in)
+    monkeypatch.setattr(lease, "guest_roster", fake_guest_roster)
     monkeypatch.setattr(lease, "guest_crown", fake_guest_crown)
     bus.held, bus.unsure, bus.crowned, bus.looked = held, unsure, crowned, looked
     return bus
@@ -1101,10 +1101,10 @@ async def test_a_guest_that_cannot_be_read_leaves_the_home_and_keeps_its_state(g
     await look(guest, 30)
     before = stall._read(ME, GUEST)
 
-    async def denied(_client, channel_id, name):
+    def denied(name):
         raise PermissionError("403")
 
-    monkeypatch.setattr(lease, "roster_in", denied)
+    monkeypatch.setattr(lease, "guest_roster", denied)
     _open(guest, "task")
     guest.woken.clear()
     await look(guest, 45)      # the home's own quiet period, begun at the first look, is due

@@ -1603,6 +1603,16 @@ def guest_crown(channel: str) -> str:
     return got
 
 
+def guest_roster(channel: str) -> list[RosterEntry]:
+    """The reachable agents whose home is the guest channel `channel`, for the stall check (RT-6.19 step 6),
+    from the bus as roster() has the home's; the crown is guest_crown's. Raises while the bus cannot be read:
+    an empty roster would tell its agents as gone."""
+    source, name = _nats_source, channel.lower()
+    if source is None or source.down() or not source.readable():
+        raise RuntimeError("the agents there cannot be read now")
+    return [entry(r) for r in _coordinator_first(_at_home(source.roster_rows(name), name))]
+
+
 def crown_in(rows: list[RosterEntry]) -> str:
     """The crown holder in roster_in's rows, as coordinator_of reads it: the
     live 👑 of the home ('' none); an ambassador's is its own home's."""

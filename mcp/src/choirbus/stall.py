@@ -392,7 +392,7 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     if chan and lease.guest_crown(name):
         return None
     now_ms = int(now * 1000)
-    roster = await lease.roster_in(client, chan, name) if chan else await lease.roster(client)
+    roster = lease.guest_roster(name) if chan else await lease.roster(client)
     st = _read(uid, chan)
     posts = await (client.posts_after(tasks.since_ms(now), channel_id=chan) if chan
                    else client.posts_after(tasks.since_ms(now)))

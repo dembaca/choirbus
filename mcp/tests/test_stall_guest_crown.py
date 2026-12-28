@@ -1,5 +1,6 @@
-"""RT-6.19 step 6: the stall check and a guest channel of the mandate whose home has a coordinator of its own. The
-crown there comes from the claims on the bus, through the session's real port; nothing of lease is patched."""
+"""RT-6.19 step 6: the stall check and a guest channel of the mandate: its own coordinator, its agents at work and
+the posts to them. The crown and the agents there come from the bus, through the session's real port; nothing of
+lease is patched."""
 
 from __future__ import annotations
 
@@ -96,3 +97,67 @@ async def test_a_guest_whose_crown_cannot_be_read_is_not_judged(w: World, chat: 
         lease.guest_crown(CHANNEL)
     assert not await _woken(chat, 300)
     assert stall._read(NAME_ME, GUEST) == before
+
+
+# --- its agents, as at the home --------------------------------------------------------------------
+
+@pytest.fixture
+def agent(w: World, chat: Any) -> str:  # noqa: F811
+    """agent-a has proj-b as its home and is no coordinator there: its owner is not the home's (RT-6.53 step 1)."""
+    _coordinator(w, NAME_A)
+    w.fake.attestations[NAME_A] = natsbus.Attestation("carol", "carol", (("carol", "carol"),), False,
+                                                      w.fake.server_now + 3600, home_owner="alice")
+    w.fake.owners[NAME_A] = "carol"
+    chat.names |= {NAME_A: NAME_A, NAME_B: NAME_B}
+    assert lease.guest_crown(CHANNEL) == "" and [r.user_id for r in lease.guest_roster(CHANNEL)] == [NAME_A]
+    return NAME_A
+
+
+@pytest.mark.parametrize("busy", [{"state": "working"}, {"state": "idle", "background": (1, 0)}])
+async def test_an_agent_at_work_there_is_activity(w: World, chat: Any, agent: str, busy: dict[str, Any]) -> None:  # noqa: F811
+    w.fake.cards[agent] = natsbus.PresenceCard(**busy)
+    assert not await _woken(chat, 0)
+    w.fake.cards[agent] = natsbus.PresenceCard(state="idle")
+    assert not await _woken(chat, 9)
+    assert await _woken(chat, 11)
+
+
+async def test_a_visitor_at_work_is_no_activity_there(w: World, chat: Any, agent: str) -> None:  # noqa: F811
+    """This session and any other guest work for their own homes."""
+    w.fake.presence[NAME_B] = "online"
+    w.fake.members.add((CHANNEL, NAME_B))
+    w.fake.homes[NAME_B] = HOME
+    w.fake.cards |= {NAME_ME: natsbus.PresenceCard(state="working"), NAME_B: natsbus.PresenceCard(state="working")}
+    assert await _woken(chat, 0)
+
+
+async def test_an_unanswered_post_to_an_agent_there_is_listed(w: World, chat: Any, agent: str) -> None:  # noqa: F811
+    chat.guest_posts = [post(31, HUMAN, f"@{agent} which port?", 50)]
+    await _woken(chat, 0)
+    [text] = chat.woken
+    assert f"- ~{CHANNEL}: post " in text and f"next: {agent}" in text
+    chat.guest_posts.append(post(32, agent, "4222", -1, root=31))
+    await _woken(chat, 60)
+    assert chat.woken == []
+
+
+@pytest.mark.parametrize("cut", ["connected", "synced", "echo"])
+async def test_an_agent_there_is_not_gone_while_the_bus_cannot_be_read(
+        w: World, chat: Any, agent: str, cut: str) -> None:  # noqa: F811
+    """No read, no judgement: its post is neither dropped nor told, and the backoff stands."""
+    chat.guest_posts = [post(31, HUMAN, f"@{agent} which port?", 50)]
+    await _woken(chat, 0)
+    before = stall._read(NAME_ME, GUEST)
+    assert before["WAKES"] == 1
+    if cut == "echo":
+        w.fake.echo_age = natsbus.OWN_ECHO_SEC + 1
+    else:
+        setattr(w.fake, cut, False)
+        with pytest.raises(RuntimeError):
+            lease.guest_roster(CHANNEL)
+    await _woken(chat, 300)
+    assert chat.woken == [] and stall._read(NAME_ME, GUEST) == before
+    w.fake.connected = w.fake.synced = True
+    w.fake.echo_age = 0.0
+    await _woken(chat, 301)
+    assert len(chat.woken) == 1 and f"next: {agent}" in chat.woken[0]
