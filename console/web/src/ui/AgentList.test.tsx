@@ -130,11 +130,12 @@ describe("the agents list (#283)", () => {
     const dev = cards.filter((c) => c.home === "~web-app")
     expect(html).toContain(`${dev.filter((c) => c.state !== "offline").length} of ${dev.length} reachable`)
     expect(html).toContain("for you")  // the group with the operator's ask
-    // the row's three columns
+    // the row's four columns
     expect((html.match(/class="agents__who"/g) ?? []).length).toBe(cards.length + guestRows)
     expect((html.match(/class="agents__status"/g) ?? []).length).toBe(cards.length + guestRows)
     expect((html.match(/class="agents__work"/g) ?? []).length).toBe(cards.length + guestRows)
-    expect(html).not.toContain("agents__today")  // no fourth column with the panel open
+    expect((html.match(/class="agents__today/g) ?? []).length).toBe(cards.length + guestRows)
+    expect(html).not.toContain("tool calls")  // only with the panel folded
     expect(asks.length).toBeGreaterThan(0)
   })
 
@@ -253,11 +254,28 @@ describe("the agents list (#283)", () => {
     expect(foldPatch(prefs, "~a", false, false)).toEqual({ folded: { "home:~a": false } })
   })
 
-  it("gives each row a fourth column with the panel folded (posts, tool calls, owner)", async () => {
+  it("adds the tool calls and the owner to the last column with the panel folded", async () => {
     const html = await list({ scope: "mine", panelFolded: true })
     expect(html).toContain("agents__row--wide")
-    expect(html).toContain("12 posts · 61 tool calls")
+    expect(html).toContain('<span title="tool calls of the last 24 hours">61 tool calls</span>')
     expect(html).toContain('title="the responsible human">dion<')
+    // an agent whose presence states no posts (an older MCP server): those of the statistics
+    const cards = (await fleet()).cards.map((c) => ({ ...c, posts24h: null, postCurve: null }))
+    expect(await list({ cards, scope: "mine", panelFolded: true })).toContain("12 posts · 61 tool calls")
+  })
+
+  it("shows the posts of own and trusted agents and of their home, whatever is searched (#1644)", async () => {
+    const own = { ...(await fleet()).cards.find((c) => c.ownOrTrusted && c.state !== "offline")!, guests: [] }
+    const curve = Array<number>(12).fill(1)
+    const cards: AgentCard[] = [{ ...own, name: "one", posts24h: 5, postCurve: curve },
+      { ...own, name: "two", posts24h: 7, postCurve: curve }, { ...own, name: "off", state: "offline", posts24h: null },
+      { ...own, name: "strange", ownOrTrusted: false, posts24h: null, postCurve: null }]
+    const numbers = (html: string) => [...html.matchAll(/<b>(\d+)<\/b> today/g)].map((m) => Number(m[1]))
+    const at = { cards, asks: [], prefs: { folded: { [`home:${own.home}`]: false } } }
+    expect(numbers(await list(at))).toEqual([12, 5, 7])
+    expect(numbers(await list({ ...at, query: "two" }))).toEqual([12, 7])
+    expect(numbers(await list({ ...at, by: "none" }))).toEqual([5, 7])  // no header, no home's number
+    expect(numbers(await list({ ...at, by: "owner", prefs: { folded: { [`owner:${own.for}`]: false } } }))).toEqual([5, 7])
   })
 
   it("marks the open agent and shows 'waits on you' from the asks", async () => {

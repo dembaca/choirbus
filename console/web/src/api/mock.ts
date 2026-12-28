@@ -183,6 +183,14 @@ const asks = (): AskWire[] => [
  * derives it where the server sends it. */
 const short = (name: string): string => name.replace(/^agent-mac-ai-agent-|^agent-mac-/, "")
 
+/** The posts a card states: made up from its name, always the same. */
+function postsOf(card: CardWire): Pick<AgentCard, "posts24h" | "postCurve"> {
+  if (card.state === "offline" || !(card.for === "dion" || card.trusts.includes("dion"))) return { posts24h: null, postCurve: null }
+  const seed = [...card.name].reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) % 9973, 7)
+  const postCurve = Array.from({ length: 12 }, (_, i) => Math.floor(seed / (i + 3)) % 5)
+  return { posts24h: postCurve.reduce((sum, n) => sum + n, seed % 20), postCurve }
+}
+
 /** The task rows a card carries (detail only), plus the short display
  * name and the HELLO post id the server sends on the wire
  * (`display_name`, `hello_post_id`). */
@@ -196,6 +204,7 @@ const withTasks = (all: CardWire[]): AgentCard[] =>
     // the mock's operator is dion
     ownOrTrusted: card.for === "dion" || card.trusts.includes("dion"),
     postMark: card.lastPostAt === null ? null : Math.floor(card.lastPostAt / 1000),
+    ...postsOf(card),
     helloPostId: `hello-${card.name}`,
     tasks: tasksOf(card.name),
   }))

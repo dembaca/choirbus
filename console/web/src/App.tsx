@@ -17,7 +17,7 @@ import { JoinHint, JoinPendingView, useJoinPending } from "./ui/JoinPending"
 import { Asks } from "./ui/Asks"
 import { NoticeBanner, Notices, openNotices } from "./ui/Notices"
 import { PermissionPrompts, openPrompts } from "./ui/PermissionPrompts"
-import { BusNotice, ReadingContext, answerShown, type Read } from "./ui/BusReading"
+import { BusNotice, LiveContext, ReadingContext, answerShown, type Read } from "./ui/BusReading"
 import { Detail } from "./ui/Detail"
 import { ThreadDrawer } from "./ui/ThreadDrawer"
 import { loadReads, saveReads, type Reads } from "./reads"
@@ -181,7 +181,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   }, [])
 
   // the lights (#1644): kept here, so no view, filter or grouping that comes or goes lights one
-  const { lit, take } = useLive(busLive(reading, conn))
+  const live = busLive(reading, conn)
+  const { lit, take } = useLive(live)
   const onEvent = useCallback((event: FleetEvent) => {
     take(event)
     if (event.type === "snapshot") {
@@ -440,7 +441,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   const warnings = openNotices(notices).length
 
   return (
-    <ReadingContext.Provider value={reading}><div className="app">
+    <ReadingContext.Provider value={reading}><LiveContext.Provider value={live}><div className="app">
       <TopBar
         view={view} setView={setView}
         openAsks={open} asksLoaded={asksLoaded} forMe={forMe} warnings={warnings} joins={joins.count}
@@ -502,7 +503,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
       )}
       <AddAgentDrawer state={addAgent} me={me} cards={cards} reads={counts} />
       <Footer build={me?.build ?? null} />
-    </div></ReadingContext.Provider>
+    </div></LiveContext.Provider></ReadingContext.Provider>
   )
 }
 

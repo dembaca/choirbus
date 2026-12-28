@@ -12,6 +12,7 @@ const { App } = await import("./App")
 const { AgentList } = await import("./ui/AgentList")
 const { GraphStrip } = await import("./ui/GraphStrip")
 const { TopBar } = await import("./ui/TopBar")
+const { LiveContext } = await import("./ui/BusReading")
 
 type Props = Record<string, unknown> & { children?: unknown }
 function propsOf(tree: unknown, type: unknown): Props | null {
@@ -96,4 +97,19 @@ it("lights nothing while the stream or the bus is away, nor for what it missed",
   bus.says = "yes"
   await over(12_000)
   expect([...seen]).toEqual([])
+})
+
+it("hides the counters while the stream or the bus is away", async () => {
+  const { bus, part, over } = await page()
+  const live = () => part(LiveContext.Provider)?.value
+  expect(live()).toBe(true)
+  bus.state("reconnecting")
+  await over(500)
+  expect(live()).toBe(false)
+  bus.state("live")
+  await over(500)
+  expect(live()).toBe(true)
+  bus.says = "no"
+  await over(31_000)
+  expect(live()).toBe(false)
 })

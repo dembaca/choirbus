@@ -431,6 +431,12 @@ button, input, select { font: inherit; color: inherit; }
   .stage { padding: 14px 16px 28px; }
 }
 
+/* The posts of an agent or a home, and the last hour's curve (#1644): no motion of their own. */
+.count { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.count b { color: var(--ink); font-weight: 600; }
+.count svg { flex: none; vertical-align: -2px; }
+.spark { display: block; color: var(--accent); }
+
 /* The light of an agent or a home (#1644). Transitions only, never a keyframe animation: a transition does
    not run when an element appears, so a page load, a filter or another grouping moves nothing. */
 .led {

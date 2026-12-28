@@ -105,6 +105,15 @@ def _light_marks(stated: natsbus.PresenceCard, mine: bool) -> dict[str, Any]:
     return {"ownOrTrusted": mine, "postMark": stated.last_post if mine else None}
 
 
+def _posts(stated: natsbus.PresenceCard, mine: bool, state: str) -> dict[str, Any]:
+    """The agent's posts of the last 24 hours and the last hour's curve (#1644, RT-6.43 step 17), for an own
+    or trusted agent that is on the bus: an offline one's number would only grow older."""
+    if not mine or state == "offline" or stated.posts is None:
+        return {"posts24h": None, "postCurve": None}
+    # posts without a curve: none in the last hour (RT-6.37 step 6)
+    return {"posts24h": stated.posts, "postCurve": [int(digit, 36) for digit in stated.post_curve or "0" * 12]}
+
+
 def _limits_text(stated: dict[str, Any]) -> str | None:
     """The 5-hour window and the cost as one line for the card (#473, ADR-015 point 8):
     ``5h 40%`` and ``$3.41`` from the usage the agent's presence states, `` · `` between
@@ -625,6 +634,7 @@ class Fleet:
             "lastPostAt": (last_post_at(stated.last_post, presence[0])
                            if agent in mine else None),
             **_light_marks(stated, agent in mine),
+            **_posts(stated, agent in mine, self.state_of(agent)),
             # background work that outlives a turn, as the presence states it (#664): counts
             # only, null when none runs or an older MCP server states none
             "background": ({"subagents": stated.background[0], "jobs": stated.background[1]}

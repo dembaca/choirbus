@@ -10,6 +10,7 @@ import { AgentLabel, Context, NameSub, SharedMark, nameTitle } from "./AgentList
 import { AskLink } from "./AskLink"
 import { CrownIcon } from "./icons"
 import { Led } from "./Led"
+import { PostCount, agentPosts } from "./PostCount"
 import type { Light } from "../live"
 import { running } from "./gaps"
 import { MarkdownInline } from "./markdown"
@@ -108,6 +109,7 @@ export function Detail({ api, card, ask, asks, stats = null, light, onClose, onF
             </span>
           )}
           {!card && ask?.agentGone && <span className="pill pill--offline">agent gone</span>}
+          <PostCount of={agentPosts(card)} />
         </div>
         {card && (
           <span className="detail__sub">

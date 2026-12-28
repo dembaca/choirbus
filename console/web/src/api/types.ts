@@ -344,6 +344,11 @@ export interface AgentCard {
   /** Changes with each post in its home the presence states; null for none yet, and on every card that is
    * not `ownOrTrusted`. The agent's own clock, unbounded: to compare with the one before, never to show. */
   postMark?: number | null
+  /** Its own posts in its home of the last 24 hours and those of the last hour in twelve parts of five minutes,
+   * oldest first (#1644): null when the presence states none, on an offline card and on every card that is not
+   * `ownOrTrusted`. */
+  posts24h?: number | null
+  postCurve?: number[] | null
   /** Background work that outlives a turn, as its presence states it (#664): counts only,
    * `null` when none runs or an older MCP server states none. */
   background: { subagents: number; jobs: number } | null
