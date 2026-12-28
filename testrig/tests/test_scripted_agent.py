@@ -11,12 +11,14 @@ posts; the third process gets the withdrawal and the post once, and nothing earl
 `test_lab8_catches_the_copies_without_the_guard` runs the first half with `watermark.first`
 disabled in the session processes and requires the copies to come: without the guard they do.
 The copy of the session's own open ask arrives once after a resume (RT-6.36 step 4, RT-6.11
-step 7); the copy of an ask answered before the end does not come again.
+step 7); after a resume that reads no history, the copy of an ask answered before the end does not
+come again.
 Lab Test 9 (`test_lab9_...`): a person's DM to the agent while it is ended (bye or SIGKILL)
 arrives once after the resume, `replayed` and `stale`, not trusted; a DM after it arrives as live.
 Lab Test 17 (`test_lab17_...`): x, P's agent and the home's crown, DMs y, Q's agent; by Q's unsigned
 setting (RT-6.64) it comes as a foreign request (no record), `request_ok` ("Home members"), or held back
-with its text withheld ("Nobody"; "People I approve" with the server's ask to Q), also after y resumes (RT-6.63).
+with its text withheld ("Nobody"; "People I approve" with the server's ask to Q), also after y resumes, whose new
+process closes the old ask and tells x to write anew (RT-6.63 step 7).
 Lab Test 14, unsigned (`test_lab14_...`): q, Q's agent, wears the crown of Q's home; by P's unsigned follow (RT-6.64)
 q's TASK root and its replies in that thread arrive at a, P's agent, `followed` and still `foreign` (RT-6.54), and
 no other post of q's, nor a TASK of q2, Q's agent without the crown, nor one after the record ran out or with no record.
@@ -49,6 +51,23 @@ from bus_testrig.scripted import Arrival, LocalLab, ScriptedAgent
 #: backlog.SKEW_SEC: an event stored within this before a login counts as new (a local clock
 #: ahead), so the rows wait it out after what happens while the session is off
 SKEW_SEC = 5.0
+
+
+@pytest.fixture(autouse=True)
+def _nothing_outlives_the_row(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """After every row, passed or failed: each process a lab of the row started (its agents' processes, its
+    nats-servers) is gone. Checked in the teardown, so a row's own failure is not masked."""
+    labs: list[LocalLab] = []
+    enter = LocalLab.__aenter__
+
+    async def noted(self: LocalLab) -> LocalLab:
+        labs.append(self)
+        return await enter(self)
+
+    monkeypatch.setattr(LocalLab, "__aenter__", noted)
+    yield
+    left = [p for lab in labs for p in lab.pids() if scripted.alive(p)]
+    assert not left, f"processes outlived the row: {left}"
 
 
 def _live() -> None:
@@ -112,6 +131,32 @@ async def test_the_history_pages_a_millisecond_s_posts_whole():
     assert seen == ["p1", "p2", "p3", "p4", "p5", "p6"] and pages == 2  # the first page carries the run of 20 whole: four rows
 
 
+async def test_each_person_and_each_owner_has_an_account_of_its_own():
+    """The bridge stand-in's bot records name each agent's own owner's account (`owner_account`), and a person's
+    history row their own account: two owners never share one, so a row with two owners (lab Tests 14 and 17)
+    would notice a check by account."""
+    from types import SimpleNamespace
+
+    sent: dict[str, dict[str, Any]] = {}
+
+    async def publish(subject: str, data: bytes) -> None:
+        sent[subject] = json.loads(data)
+
+    async def flush(timeout: float = 0) -> None:
+        return None
+
+    p, q = natsrig.identity("p", "paula"), natsrig.identity("q", "quentin")
+    admin = SimpleNamespace(nc=SimpleNamespace(publish=publish, flush=flush))
+    bridge = scripted.BridgeStandIn(admin=admin, agents=[p, q], anchor="paula",  # type: ignore[arg-type]
+                                    persons=("paula", "quentin"))
+    await bridge.write_records()
+    owners = {who.owner: sent[f"presence.bot.{who.name}.v1"]["owner_account"] for who in (p, q)}
+    assert owners == bridge.accounts and len(set(owners.values())) == 2, owners
+    assert all(len(a) == 26 for a in owners.values()), owners
+    row = bridge._person_row(scripted.PersonPost(scripted.mm_id("h", 1), 2, "hi", 10))
+    assert row["user_id"] == row["account"]["account"] == owners["paula"], row
+
+
 def test_the_lab_repeat_tally_counts_each_run_once():
     """A passed call with an error in its teardown is one run with an error, not a pass and one."""
     from types import SimpleNamespace
@@ -149,6 +194,15 @@ def _had_again(arrivals: list[Arrival], had: dict[str, str]) -> list[str]:
             if a.post_id in had or a.post_id in copies or (a.text and a.text in texts)]
 
 
+def _copies_of_had(arrivals: list[Arrival], had: dict[str, str]) -> list[str]:
+    """Arrivals that are the bridge's copy of a NATS post the session had: a Mattermost id `k<seq>` that names
+    that post's sequence (BridgeStandIn's copy of it, `x_nats_id`), by an agent's bridge bot (`agent-<name>`).
+    Neither the same text nor the NATS id coming again is a copy."""
+    copies = {scripted.mm_id("k", _seq(pid)) for pid in had if _NATS_POST.fullmatch(pid)}
+    return [f"{a.process}:{a.post_id}:{a.text[:40]!r}" for a in arrivals
+            if a.post_id in copies and str(a.post.get("author") or "").startswith(scripted.BOT_PREFIX)]
+
+
 def _one(arrivals: list[Arrival], what: str, test: Any) -> Arrival:
     got = [a for a in arrivals if test(a)]
     assert len(got) == 1, f"{what}: {len(got)} arrival(s), not one: {[a.item for a in arrivals]}"
@@ -156,8 +210,9 @@ def _one(arrivals: list[Arrival], what: str, test: Any) -> Arrival:
 
 
 async def _first_process(lab: LocalLab) -> tuple[ScriptedAgent, ScriptedAgent, dict[str, str], int]:
-    """Process 1 of agent a: b posts three, a posts one and asks its person; a reads b's posts.
-    Returns both agents, what a had (post id -> text) and its ask's sequence."""
+    """Process 1 of agent a: b posts three, a posts one and asks its person, b posts once more; a
+    reads b's posts, so the marks on disk pass the ask. Returns both agents, what a had (post id ->
+    text) and its ask's sequence."""
     a, b = lab.agent("a"), lab.agent("b")
     await a.start()
     await b.start()
@@ -169,8 +224,11 @@ async def _first_process(lab: LocalLab) -> tuple[ScriptedAgent, ScriptedAgent, d
     own = await a.call("post_message", message="lab8 from a")
     had[own["id"]] = "lab8 from a"
     ask = await a.call("ask_human", need="may I deploy lab8?", context="lab Test 8")
-    got = await a.drain(quiet_sec=3)
-    assert sorted(x.post_id for x in got) == sorted(p for p in had if p != own["id"]), [x.item for x in got]
+    after = await b.call("post_message", message="lab8 from b after the ask")  # the marks pass the ask
+    had[after["id"]] = "lab8 from b after the ask"
+    bs = {p for p in had if p != own["id"]}
+    got = await a.drain(quiet_sec=3, until=lambda g: bs <= {x.post_id for x in g})
+    assert sorted(x.post_id for x in got) == sorted(bs), [x.item for x in got]
     return a, b, had, _seq(ask["id"])
 
 
@@ -186,6 +244,15 @@ async def _off_events(lab: LocalLab, a: ScriptedAgent, ask: int) -> tuple[str, s
     return reply.mm, dm.text
 
 
+def _answered(bridge: scripted.BridgeStandIn, since: float,
+              copies: set[str] | None = None) -> tuple[str, Callable[[], float | None]]:
+    """For `ScriptedAgent.drain(after=...)`: the bridge's answer to a history read after `since`
+    (`time.monotonic()`) whose answers hold `copies` (the Mattermost ids of the copies)."""
+    what = f"the bridge's answer to a history read with the copies {sorted(copies)}" if copies \
+        else "the bridge's answer to a history read"
+    return what, lambda: bridge.answered(since, copies or ())
+
+
 def _ask_answer(ask: int, emoji: str = "+1") -> Any:
     return lambda x: x.item.get("kind") == "reaction" and x.item.get("ask") == f"n1:{natsrig.HOME}:{ask}" \
         and x.item.get("emoji") == emoji
@@ -195,8 +262,15 @@ async def _lab8(lab: LocalLab) -> dict[str, Any]:
     a, b, had, ask = await _first_process(lab)
     await a.end()  # a clean end: `bye`
     reply_mm, dm_text = await _off_events(lab, a, ask)
+    bridge, login = lab.bridge, lab.login
+    assert bridge is not None and login is not None
+    login.hold_channel(a.name)
+    since = time.monotonic()
     await a.resume()
-    second = await a.drain(quiet_sec=5)
+    # what a had comes back in the history read as the bridge's copies: the quiet counts from the answer
+    second = await a.drain(quiet_sec=5, after=_answered(bridge, since, {scripted.mm_id("k", _seq(p)) for p in had}))
+    await login.lift(a.name)  # the home's NATS posts after the mark come again now: nothing for a
+    second += await a.drain(quiet_sec=3)
     return {"a": a, "b": b, "had": had, "ask": ask, "second": second, "reply": reply_mm, "dm": dm_text}
 
 
@@ -211,11 +285,12 @@ def _check_second(run: dict[str, Any]) -> None:
     assert reply.flag("replayed") and not reply.flag("stale"), reply.item  # an open ask's own rules (RT-6.65 step 8)
     dm = _one(second, "the person's DM", lambda x: x.item.get("kind") == "dm")
     assert dm.text == run["dm"] and dm.flag("replayed") and dm.flag("stale"), dm.item  # RT-6.67 step 10
-    # The copy of the own open ask is not among them: the resumed process reads the ask itself again
-    # from its NATS mark (the mark is on a's own post before it), and the reads drop the copy of a
-    # post the session holds (RT-6.36 step 4); an open ask's copy stays only where the session holds
-    # no original (test_the_copy_of_the_own_open_ask_arrives_once_after_resume).
-    assert len(second) == 3, [x.item for x in second]
+    # The copy of the own open ask arrives once: the backfill reads the history before the home's NATS
+    # posts come again (LabLogin.hold_channel), and of the copies of posts the session had by its marks
+    # the reads keep an open ask's alone (RT-6.36 step 4, RT-6.11 step 7); once the ask itself comes
+    # again from NATS it is not handed over a second time.
+    _one(second, "the copy of the own open ask", _own_ask_copy(ask))
+    assert len(second) == 4, [x.item for x in second]
 
 
 @pytest.mark.bus
@@ -231,19 +306,20 @@ async def test_lab8_what_came_while_off_arrives_once_and_nothing_had_comes_again
         had = run["had"] | {x.post_id: x.text for x in run["second"]}
         # off again, hard this time: the person takes the yes back, b posts
         await a.kill()
+        assert lab.login is not None
+        await lab.login.unbound(a.name, [f"hu_{natsrig.HOME}", f"ch_{natsrig.HOME}"])
         await bridge.react(run["ask"], "+1", undo=True)
         late = await b.call("post_message", message="lab8 from b while a was killed")
         await asyncio.sleep(SKEW_SEC + 1)
+        since = time.monotonic()
         await a.resume()
-        third = await a.drain(quiet_sec=5)
+        third = await a.drain(quiet_sec=5, after=_answered(bridge, since))  # b's post makes the read
         assert not _had_again(third, had), _had_again(third, had)
         back = _one(third, "the withdrawal", _ask_answer(run["ask"]))
         assert back.flag("withdrawn") and back.flag("from_trusted_human"), back.item
         _one(third, "b's post while a was off", lambda x: x.post_id == late["id"])
         assert len(third) == 2, [x.item for x in third]
-        pids = [*a.pids, *b.pids, lab.server.pid]  # type: ignore[union-attr]
         assert len(a.pids) == 3
-    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
 
 
 def _no_first_post(tmp_path: Path) -> dict[str, str]:
@@ -260,8 +336,8 @@ async def test_lab8_catches_the_copies_without_the_guard(tmp_path):
     _live()
     async with LocalLab(["a", "b"], session_env=_no_first_post(tmp_path)) as lab:
         run = await _lab8(lab)
-    again = _had_again(run["second"], run["had"])
-    assert again, f"without @first the copies should come again: {[x.item for x in run['second']]}"
+    copies = _copies_of_had(run["second"], run["had"])
+    assert copies, f"without @first the copies of what a had come again: {[x.item for x in run['second']]}"
     with pytest.raises(AssertionError):
         _check_second(run)
 
@@ -294,6 +370,8 @@ async def test_lab9_a_dm_while_ended_arrives_once_stale_and_a_live_dm_after_once
         bridge = lab.bridge
         assert bridge is not None
         await getattr(a, stop)()
+        assert lab.login is not None
+        await lab.login.unbound(a.name, ["dm"])  # the DM is pushed once nothing holds the ended process's interest
         # LabLogin keeps a's DM consumer on the new session; the login service remakes it after what it delivered (restartOf).
         off = await bridge.person_dm(a.name, "lab9 while you were off: check the logs")
         await asyncio.sleep(SKEW_SEC + 1)
@@ -310,9 +388,7 @@ async def test_lab9_a_dm_while_ended_arrives_once_stale_and_a_live_dm_after_once
         _dm_shape(now)
         assert not (now.flag("stale") or now.flag("replayed")) and now.flag("from_trusted_human"), now.item
         assert len(third) == 1, [x.item for x in third]
-        pids = [*a.pids, *b.pids, lab.server.pid]  # type: ignore[union-attr]
         assert len(a.pids) == 2
-    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
 
 
 # --- longer off than the attestation holds -------------------------------------------------
@@ -379,10 +455,10 @@ async def test_the_copy_of_the_own_open_ask_arrives_once_after_resume():
 
 @pytest.mark.bus
 @pytest.mark.parametrize("close", [False, True], ids=["answered", "answered-and-closed"])
-async def test_the_copy_of_an_ask_answered_before_the_end_does_not_come_again(close):
+async def test_without_a_history_read_the_copy_of_an_ask_answered_before_the_end_does_not_come_again(close):
     """An ask whose answer the session had in its first process (and, in the second row, closed
-    with resolve_ask) is no open ask the reads keep a copy of: after the resume neither its copy
-    nor the answer comes again."""
+    with resolve_ask), and a resume with nothing after the session's marks, so no history read:
+    neither the ask's copy nor the answer comes again."""
     _live()
     async with LocalLab(["a"]) as lab:
         a, bridge = lab.agent("a"), lab.bridge
@@ -400,10 +476,8 @@ async def test_the_copy_of_an_ask_answered_before_the_end_does_not_come_again(cl
         await asyncio.sleep(SKEW_SEC + 1)
         await a.resume()
         second = await a.drain(quiet_sec=5)
-        pids = [*a.pids, lab.server.pid]  # type: ignore[union-attr]
     assert [x.item for x in second if _own_ask_copy(ask)(x)] == [], [x.item for x in second]
     assert second == [], [x.item for x in second]
-    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
 
 
 # --- the connection gone longer than the attestation holds, the process running ------------
@@ -543,13 +617,11 @@ async def test_lab8c_a_person_s_event_after_an_outage_longer_than_the_attestatio
         got = await a.drain(quiet_sec=4, most_sec=60, until=attested_a_while_ago)
         entry = await _chosen_after(lab, a.name, ask, GO_HOLD[1]) if kind == "yes-then-no" else {}
         new = login.attested[written:]
-        pids = [*a.pids, lab.server.pid]  # type: ignore[union-attr]
     assert a.processes == 1, "the session's process was not to end"
     assert new, "the stand-in login service wrote no attestation after the outage"
     if after:  # the row met its situation: the events were stored before the new attestation
         assert new[0][1] > sent, (new, sent)
     _check_8c(got, kind, wanted, entry)
-    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
 
 
 async def _attestation(a: ScriptedAgent, valid: bool, wait_sec: float) -> str:
@@ -620,41 +692,53 @@ async def test_lab8c_a_no_queued_unread_as_the_attestation_runs_out_counts_once_
         def attested_a_while_ago(_got: list[Arrival]) -> bool:
             return len(login.attested) > written and time.monotonic() - login.attested[-1][1] >= 4
 
+        controls = len(a.controls)
         got = await a.drain(quiet_sec=4, most_sec=60, until=attested_a_while_ago)
+        hints = a.controls[controls:]
         entry = await _chosen_after(lab, a.name, ask, GO_HOLD[1])
         card = _card(await a.call("get_thread", post_id=f"n1:{natsrig.HOME}:{ask}"))
         new = login.attested[written:]
-        pids = [*a.pids, lab.server.pid]  # type: ignore[union-attr]
     # the row met its situation: the yes counted, the no reached the process while the attestation
     # held, the agent read only once it had run out, and a new one came after that
     assert not _not_counted(yes, "yes") and took.get("chosen") == GO_HOLD[0], (yes.item, took)
     assert delivered >= no_seq and held.startswith("valid"), (delivered, no_seq, held)
     assert not gone.startswith("valid"), f"the attestation did not run out: {gone}"
     assert a.processes == 1 and new, ("one process all along, a new attestation", a.processes, new)
-    _check_queued_8c(got, ask, new[0][1], entry, card)
-    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
+    _check_queued_8c(got, hints, ask, new[0][1], entry, card)
 
 
-def _check_queued_8c(got: list[Arrival], ask: int, attested: float, entry: dict[str, Any],
-                     card: dict[str, Any]) -> None:
+def _check_queued_8c(events: list[Arrival], hints: list[Arrival], ask: int, attested: float,
+                     entry: dict[str, Any], card: dict[str, Any]) -> None:
     """The no arrives once, after the new attestation (`attested`, monotonic), a result before it said
-    that people's events wait, nothing else arrives, and it counts; the ask record and the ask's card
-    name the no. One message names every check that does not hold."""
-    events = [x for x in got if x.item.get("kind") != "hint"]
+    that people's events wait (`hints`, the drain's items that are no event), nothing else arrives,
+    and it counts; the ask record and the ask's card name the no. One message names every check that
+    does not hold."""
     no = _one(events, f"the person's no ({QUEUED_8C})", _ask_answer(ask, "-1"))
+    why = _when_the_no_came(no, hints, attested) + _what_names_the_no(entry, card)
+    if len(events) != 1:
+        why.append(f"more arrived: {[x.item for x in events if x is not no]}")
+    assert not why, f"{QUEUED_8C}: " + "; ".join(why)
+
+
+def _when_the_no_came(no: Arrival, hints: list[Arrival], attested: float) -> list[str]:
+    """Why the no does not count, came before the new attestation, or had no hint before it that it waits."""
     why = [f"the no does not count: {', '.join(w)}"] if (w := _not_counted(no, "no")) else []
     if no.at < attested:
         why.append(f"the no came {attested - no.at:.1f} s before the new attestation")
-    if not [x for x in got if x.item.get("kind") == "hint" and x.at < no.at and "waits" in str(x.item.get("text"))]:
+    if not [x for x in hints if x.item.get("kind") == "hint" and x.at < no.at and "waits" in str(x.item.get("text"))]:
         why.append("no result before the no said in a hint that it waits")
+    return why
+
+
+def _what_names_the_no(entry: dict[str, Any], card: dict[str, Any]) -> list[str]:
+    """Why the ask record's entry or the ask's card does not name the no as the answer."""
+    why: list[str] = []
     if not (entry.get("answered") is True and entry.get("chosen") == GO_HOLD[1]):
         why.append(f"the ask record's answer is not the no: answered={entry.get('answered')!r}, "
                    f"chosen={entry.get('chosen')!r}")
     if not (card.get("answer") == "no" and card.get("chosen") == GO_HOLD[1]):
         why.append(f"the ask's card does not answer no: {card}")
-    if len(events) != 1:
-        why.append(f"more arrived: {[x.item for x in events if x is not no]}")
-    assert not why, f"{QUEUED_8C}: " + "; ".join(why)
+    return why
 
 
 # --- lab Test 17: a DM to another person's agent -------------------------------------------
@@ -688,8 +772,12 @@ async def _setting_of(a: ScriptedAgent, level: str, wait_sec: float = 30) -> dic
 ASK_ANSWERS = ["Yes, and here", "Once", "No"]
 #: the card's last context line before the mark's JSON, and the card's scope (foreignmark.MARK_PREFIX, MARK_SCOPE)
 MARK_PREFIX, MARK_SCOPE = "foreign_request: ", "foreign_request/1"
-#: the system reply to the requester (foreignask.ASKED_TEXT)
+#: the system reply to the requester (foreignask.ASKED_TEXT), and the one when a new process cannot read the held
+#: post again (foreignask.WRITE_AGAIN_TEXT)
 ASKED_TEXT = "This agent asked its person about this request."
+WRITE_AGAIN_TEXT = "This agent could not read your request again after a restart: please write it again."
+#: the server's mark on an ask it closed (a2a.done_reaction)
+DONE = "white_check_mark"
 
 
 class _Tap:
@@ -779,23 +867,54 @@ def _asks_of(tap: _Tap, y: ScriptedAgent) -> list[Any]:
     return posts + tap.of(f"askcards.{natsrig.HOME}.{y.name}.")
 
 
-async def _until_asked(tap: _Tap, y: ScriptedAgent, wait_sec: float = 30) -> None:
+#: how long a row waits for y's ask about a held request, and how long one that must raise none watches for it
+ASK_WAIT_SEC = 30.0
+
+
+async def _until_asked(tap: _Tap, y: ScriptedAgent, wait_sec: float = ASK_WAIT_SEC) -> None:
     end = time.monotonic() + wait_sec
     while len(_asks_of(tap, y)) < 2 and time.monotonic() < end:
         await asyncio.sleep(0.25)
 
 
-def _the_ask(tap: _Tap, y: ScriptedAgent, dm: Arrival, marker: str) -> None:
+async def _none_asked(tap: _Tap, x: ScriptedAgent, y: ScriptedAgent, wait_sec: float = ASK_WAIT_SEC) -> None:
+    """For as long as the asking row waits for an ask: y posts no ask and no card, and no system reply to x, the
+    requester (RT-6.63 steps 5 and 6: "Nobody" asks nobody)."""
+    end = time.monotonic() + wait_sec
+    while time.monotonic() < end:
+        told = [b for s, b in tap.heard if s == f"bus.dm.{x.name}.{y.name}"]
+        assert not (_asks_of(tap, y) or told), f"y asked or told the requester: {_asks_of(tap, y)} {told}"
+        await asyncio.sleep(0.25)
+
+
+def _cards_of(tap: _Tap, y: ScriptedAgent) -> dict[str, list[Any]]:
+    """y's ask cards by subject (`askcards.<home>.<agent>.<ask's sequence>`), each with every body heard on it."""
+    out: dict[str, list[Any]] = {}
+    for subject, body in tap.heard:
+        if subject.startswith(f"askcards.{natsrig.HOME}.{y.name}."):
+            out.setdefault(subject, []).append(body)
+    return out
+
+
+def _one_card(tap: _Tap, y: ScriptedAgent) -> tuple[str, Any]:
+    """y's one ask card, (subject, body): one subject, every body on it the same (a later process of y may
+    publish that same card again, never another)."""
+    cards = _cards_of(tap, y)
+    assert len(cards) == 1, f"one ask card expected, {len(cards)}: {cards}"
+    (subject, bodies), = cards.items()
+    assert all(b == bodies[0] for b in bodies), f"the card {subject} changed: {bodies}"
+    return subject, bodies[0]
+
+
+def _the_ask(tap: _Tap, y: ScriptedAgent, dm: Arrival, marker: str) -> int:
     """RT-6.63 step 6: one ask of kind question, class approach, to y's attested owner Q, in the home; its card
     has scope foreign_request/1, the held post as its object, the three answers and the mark as its context's last
     line, which for a DM carries no text; neither the post, the card nor the ask record holds the DM's text, and
-    the post has no `ask_request` (none for a DM)."""
+    the post has no `ask_request` (none for a DM). Returns the ask's sequence."""
     posts = [b for b in _asks_of(tap, y) if "props" in b]
-    cards = tap.of(f"askcards.{natsrig.HOME}.{y.name}.")
-    # exactly one each: a second post or card (the ask sent again, say after y's resume) fails here on purpose
-    assert len(posts) == 1, f"one ask post expected, {len(posts)}: a repeated ask? {posts}"
-    assert len(cards) == 1, f"one ask card expected, {len(cards)}: a repeated card? {cards}"
-    post, card = posts[0], cards[0]
+    assert len(posts) == 1, f"one ask post expected, {len(posts)}: {posts}"
+    subject, card = _one_card(tap, y)
+    post = posts[0]
     assert post["text"].startswith("🙋 @" + Q), post
     assert json.loads(post["props"]["x_ask_answers"]) == ASK_ANSWERS, post
     assert not any(k.endswith("ask_request") for k in post["props"]), post
@@ -809,6 +928,7 @@ def _the_ask(tap: _Tap, y: ScriptedAgent, dm: Arrival, marker: str) -> None:
     records = [a for r in tap.of(f"presence.ask.{natsrig.HOME}.{y.name}") for a in r.get("asks") or ()]
     assert {a.get("human") for a in records} == {Q}, records
     assert not _carries(marker, [post, card, records]), "the ask holds the DM's text"
+    return int(subject.rsplit(".", 1)[-1])
 
 
 async def _told_asked(x: ScriptedAgent, y: ScriptedAgent) -> None:
@@ -818,25 +938,66 @@ async def _told_asked(x: ScriptedAgent, y: ScriptedAgent) -> None:
     assert len(told) == 1 and told[0].text == ASKED_TEXT, [a.item for a in got]
 
 
-async def _never_reaches(y: ScriptedAgent, tap: _Tap, x: ScriptedAgent, dm: Arrival, marker: str) -> None:
-    """The held DM's text reaches y in no way (RT-6.63 step 5): no arrival of its first process, none after it
-    ends and resumes, not get_thread on the DM nor bus_info; and nothing y publishes carries it."""
-    first = len(y.arrivals)
-    await y.end()
-    await y.resume()
-    later = await y.drain(quiet_sec=6)
+def _bodies(tap: _Tap, subject: str) -> list[dict[str, Any]]:
+    """The bodies heard on exactly `subject` that are JSON objects."""
+    return [b for s, b in tap.heard if s == subject and isinstance(b, dict)]
+
+
+def _published_by(tap: _Tap, y: ScriptedAgent) -> list[tuple[str, Any, str]]:
+    """In short, what y published in a channel or as a DM: (subject, kind, emoji or the text's start)."""
+    return [(s, b.get("kind"), b.get("emoji") or str(b.get("text"))[:60]) for s, b in tap.heard
+            if s.startswith(("bus.ch.", "bus.dm.")) and s.endswith(y.name) and isinstance(b, dict)]
+
+
+async def _rejudged(tap: _Tap, x: ScriptedAgent, y: ScriptedAgent, ask: int, wait_sec: float = 60) -> None:
+    """RT-6.63 step 7, after y's resume: the new process judges the held entry once more. The ask the earlier
+    process sent is closed with the server's ✅ (only the process that asked knows what its card carries, so an
+    answer counts there alone). A held DM is not in the new process's memory and has no thread to read it from,
+    so it is not asked about again: the requester is told once to write anew, and y's newest ask record names no
+    ask. Waits for both, at most `wait_sec`."""
+    def closed() -> list[Any]:
+        return [b for b in _bodies(tap, f"bus.ch.{natsrig.HOME}.{y.name}")
+                if (b.get("kind"), b.get("ref"), b.get("emoji")) == ("reaction", ask, DONE)]
+
+    def write_again() -> list[Any]:
+        return [b for b in _bodies(tap, f"bus.dm.{x.name}.{y.name}") if b.get("text") == WRITE_AGAIN_TEXT]
+
+    end = time.monotonic() + wait_sec
+    while not (closed() and write_again()) and time.monotonic() < end:
+        await asyncio.sleep(0.25)
+    mine = _published_by(tap, y)
+    assert len(closed()) == 1, f"the old ask closed {len(closed())} times, not once; y published {mine}"
+    assert len(write_again()) == 1, f"the requester told {len(write_again())} times to write anew; y published {mine}"
+    records = tap.of(f"presence.ask.{natsrig.HOME}.{y.name}")
+    assert records and records[-1].get("asks") == [], records[-1:]
+
+
+async def _reads_of(y: ScriptedAgent, dm: Arrival) -> list[Any]:
+    """What y reads of the held DM: bus_info, and get_thread on it, plain and raw (a refusal as its text)."""
     reads: list[Any] = [await y.call("bus_info")]
     for raw in (False, True):
         try:
             reads.append(await y.call("get_thread", post_id=dm.post_id, raw=raw))
         except scripted.McpError as exc:
             reads.append(str(exc))
+    return reads
+
+
+async def _never_reaches(y: ScriptedAgent, tap: _Tap, x: ScriptedAgent, dm: Arrival, marker: str) -> None:
+    """The held DM's text reaches y in no way (RT-6.63 step 5): no arrival of its first process, none after it
+    ends and resumes, not get_thread on the DM nor bus_info; and nothing y publishes carries it."""
+    await y.end()
+    await y.resume()
+    later = await y.drain(quiet_sec=6)
+    reads = await _reads_of(y, dm)
     seen = [a.item for a in y.arrivals if _carries(marker, a.item)]
     assert not seen, f"y got the held DM's text: {seen}"
     assert not [r for r in reads if _carries(marker, r)], reads
     own = [(s, b) for s, b in tap.heard if s != f"bus.dm.{y.name}.{x.name}" and _carries(marker, b)]
     assert not own, own
-    assert y.processes == 2 and len(y.arrivals) == first + len(later)
+    assert y.processes == 2, y.processes
+    # RT-6.63 step 7: the new process judges the held DM again but hands it to the agent no second time
+    assert not [a.item for a in later if a.post_id == dm.post_id], [a.item for a in later]
 
 
 @pytest.mark.bus
@@ -847,7 +1008,9 @@ async def test_lab17_a_dm_to_another_person_s_agent_is_judged_by_that_person_s_s
     wakes y as a foreign request, today's rule (RT-6.16 steps 1, 2 and 5); "Home members" hands it over marked
     `foreign` and `request_ok`; "Nobody" holds it back, `held_back` and `gated`, with no ask; "People I approve"
     holds it back and the server asks Q, with the requester told (RT-6.63 steps 5 and 6). A held DM's text reaches
-    y in no way, also after y ends and resumes."""
+    y in no way, also after y ends and resumes. After the resume y's new process closes the earlier process's ask
+    with its ✅ and, as a held DM cannot be read again, asks no new one and tells the requester to write anew
+    (RT-6.63 step 7)."""
     _live()
     tap = _Tap()
     marker = f"lab17-{os.urandom(6).hex()}"
@@ -863,16 +1026,17 @@ async def test_lab17_a_dm_to_another_person_s_agent_is_judged_by_that_person_s_s
             _held(dm, marker, x)
             if level == "approved":
                 await _until_asked(tap, y)
-                _the_ask(tap, y, dm, marker)
+                ask = _the_ask(tap, y, dm, marker)
                 await _told_asked(x, y)
+                await _never_reaches(y, tap, x, dm, marker)
+                await _rejudged(tap, x, y, ask)
+                assert _the_ask(tap, y, dm, marker) == ask  # no new ask: the held DM is not read again
             else:  # "Nobody" asks nobody
-                await asyncio.sleep(3)
-                assert not _asks_of(tap, y), _asks_of(tap, y)
+                await _none_asked(tap, x, y)
                 await x.drain(quiet_sec=2)
                 assert not [a.item for a in x.arrivals if a.post.get("author") == y.name], "the requester was told"
-            await _never_reaches(y, tap, x, dm, marker)
-        pids = [*x.pids, *y.pids, lab.server.pid]  # type: ignore[union-attr]
-    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
+                await _never_reaches(y, tap, x, dm, marker)
+                assert not _asks_of(tap, y), _asks_of(tap, y)  # nor after the resume
 
 
 # --- lab Test 14, unsigned: a follow counts at the host -------------------------------------
@@ -955,6 +1119,36 @@ def _not_followed(event: Arrival) -> None:
     assert not any(event.item.get(k) for k in (*FOLLOW_MARKS, *PENDING_MARKS)), event.item
 
 
+async def _lab14_without_a_record(q: ScriptedAgent, a: ScriptedAgent) -> None:
+    """No record: a's bus_info says why no follow counts, and q's TASK stays a request."""
+    info = await _follow_of(a, False, wait_sec=3)
+    # RT-6.54 step 6: `why` names no record or, with no unsigned one to go by, no pinned key (step 3)
+    assert not info.get("counts") and re.search(r"no follow record|no pinned key", str(info.get("why"))), info
+    _not_followed(await _from_q(q, a, "lab14 deploy the docs", kind="TASK"))
+
+
+async def _lab14_with_the_record(row: str, obj: dict[str, Any], q: ScriptedAgent, a: ScriptedAgent,
+                                 q2: ScriptedAgent | None) -> None:
+    """P's record counts at a; then the row's posts: after it ran out, no TASK root, q2's TASK, and q's TASK
+    root with its reply, which alone are followed."""
+    _counts(await _follow_of(a, True), obj, q)
+    if row == "run-out":
+        await asyncio.sleep(max(0.0, obj["until"] + 1 - time.time()))
+        info = await _follow_of(a, False, wait_sec=3)
+        assert not info.get("counts") and "run out" in str(info.get("why")), info
+        _not_followed(await _from_q(q, a, "lab14 deploy the docs", kind="TASK"))
+    if row == "not-a-task-root":
+        plain = await _from_q(q, a, "lab14 the docs build is green")
+        _not_followed(plain)
+        _not_followed(await _from_q(q, a, "lab14 and the site too", root=plain.post_id))
+    if q2 is not None:  # RT-6.54 step 4: only the holder's post is followed; the crown known, nothing pending
+        _not_followed(await _from_q(q2, a, "lab14 q2 deploys the docs", kind="TASK"))
+    if row in ("follows", "not-a-task-root", "not-the-holder"):
+        task = await _from_q(q, a, "lab14 deploy the docs", kind="TASK")
+        _followed(task, obj)
+        _followed(await _from_q(q, a, "lab14 the site as well", root=task.post_id), obj)
+
+
 @pytest.mark.bus
 @pytest.mark.parametrize("row", ROWS_14)
 async def test_lab14_an_unsigned_follow_counts_at_the_host(row: str) -> None:
@@ -972,31 +1166,12 @@ async def test_lab14_an_unsigned_follow_counts_at_the_host(row: str) -> None:
     async with LocalLab(labels, owners=owners, home_owner=Q, key_lists={P: "never"}) as lab:
         console = lab.console
         assert console is not None
-        obj = await console.follow(P, (Q,), term=TERM_14 if row == "run-out" else 30 * 86400) \
-            if row != "no-record" else None
         q, a = await _lab14_up(lab)
         q2 = await _second_of_q(lab, q) if row == "not-the-holder" else None
+        # the record once the agents run, so TERM_14 counts from here, not from before their start
+        obj = await console.follow(P, (Q,), term=TERM_14 if row == "run-out" else 30 * 86400) \
+            if row != "no-record" else None
         if obj is None:
-            info = await _follow_of(a, False, wait_sec=3)
-            # RT-6.54 step 6: `why` names no record or, with no unsigned one to go by, no pinned key (step 3)
-            assert not info.get("counts") and re.search(r"no follow record|no pinned key", str(info.get("why"))), info
-            _not_followed(await _from_q(q, a, "lab14 deploy the docs", kind="TASK"))
+            await _lab14_without_a_record(q, a)
         else:
-            _counts(await _follow_of(a, True), obj, q)
-            if row == "run-out":
-                await asyncio.sleep(max(0.0, obj["until"] + 1 - time.time()))
-                info = await _follow_of(a, False, wait_sec=3)
-                assert not info.get("counts") and "run out" in str(info.get("why")), info
-                _not_followed(await _from_q(q, a, "lab14 deploy the docs", kind="TASK"))
-            if row == "not-a-task-root":
-                plain = await _from_q(q, a, "lab14 the docs build is green")
-                _not_followed(plain)
-                _not_followed(await _from_q(q, a, "lab14 and the site too", root=plain.post_id))
-            if q2 is not None:  # RT-6.54 step 4: only the holder's post is followed; the crown known, nothing pending
-                _not_followed(await _from_q(q2, a, "lab14 q2 deploys the docs", kind="TASK"))
-            if row in ("follows", "not-a-task-root", "not-the-holder"):
-                task = await _from_q(q, a, "lab14 deploy the docs", kind="TASK")
-                _followed(task, obj)
-                _followed(await _from_q(q, a, "lab14 the site as well", root=task.post_id), obj)
-        pids = [*q.pids, *a.pids, *(q2.pids if q2 else []), lab.server.pid]  # type: ignore[union-attr]
-    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
+            await _lab14_with_the_record(row, obj, q, a, q2)
