@@ -64,9 +64,10 @@ SINCE_HU = "@hu."
 BOT_PREFIX = "agent-"
 #: the props prefix of a copy's `nats_id` (CB_PROPS_PREFIX's default, a2a.DEFAULT_PREFIX)
 PROPS_PREFIX = "x_"
-#: the plan B pieces the stand-in bridge's signal names: 5 the history read, 6 asks, 7 replies
-#: to people's posts, 15 a person's DM (nats_port ASK_PIECE, REPLY_PIECE; persondm)
-BRIDGE_PIECES = (5, 6, 7, 15)
+#: the plan B pieces the stand-in bridge's signal names: 6 asks, 7 replies and reactions to people's posts
+#: (nats_port ASK_PIECE, REPLY_PIECE), the two the bridge always names (inbound.go `pieces`). Not 15, the
+#: agent's reply to a person's DM (persondm.PIECE): the stand-in answers no such request. The bridge names no 5
+BRIDGE_PIECES = (6, 7)
 #: how long the stand-in login service's attestation holds: the login service's `Lifetime`
 #: (callout/service.go, 15 min); a row may shorten it (`LocalLab(attest_sec=...)`)
 ATTEST_SEC = 900
