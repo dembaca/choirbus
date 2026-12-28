@@ -896,19 +896,25 @@ def _cards_of(tap: _Tap, y: ScriptedAgent) -> dict[str, list[Any]]:
     return out
 
 
+def _one_card(tap: _Tap, y: ScriptedAgent) -> tuple[str, Any]:
+    """y's one ask card, (subject, body): one subject, every body on it the same (a later process of y may
+    publish that same card again, never another)."""
+    cards = _cards_of(tap, y)
+    assert len(cards) == 1, f"one ask card expected, {len(cards)}: {cards}"
+    (subject, bodies), = cards.items()
+    assert all(b == bodies[0] for b in bodies), f"the card {subject} changed: {bodies}"
+    return subject, bodies[0]
+
+
 def _the_ask(tap: _Tap, y: ScriptedAgent, dm: Arrival, marker: str) -> int:
     """RT-6.63 step 6: one ask of kind question, class approach, to y's attested owner Q, in the home; its card
     has scope foreign_request/1, the held post as its object, the three answers and the mark as its context's last
     line, which for a DM carries no text; neither the post, the card nor the ask record holds the DM's text, and
     the post has no `ask_request` (none for a DM). Returns the ask's sequence."""
     posts = [b for b in _asks_of(tap, y) if "props" in b]
-    cards = _cards_of(tap, y)
-    # one ask: one post, one card subject; a later process of y may publish that same card again, never another
     assert len(posts) == 1, f"one ask post expected, {len(posts)}: {posts}"
-    assert len(cards) == 1, f"one ask card expected, {len(cards)}: {cards}"
-    (subject, bodies), = cards.items()
-    assert all(b == bodies[0] for b in bodies), f"the card {subject} changed: {bodies}"
-    post, card = posts[0], bodies[0]
+    subject, card = _one_card(tap, y)
+    post = posts[0]
     assert post["text"].startswith("🙋 @" + Q), post
     assert json.loads(post["props"]["x_ask_answers"]) == ASK_ANSWERS, post
     assert not any(k.endswith("ask_request") for k in post["props"]), post
@@ -932,6 +938,17 @@ async def _told_asked(x: ScriptedAgent, y: ScriptedAgent) -> None:
     assert len(told) == 1 and told[0].text == ASKED_TEXT, [a.item for a in got]
 
 
+def _bodies(tap: _Tap, subject: str) -> list[dict[str, Any]]:
+    """The bodies heard on exactly `subject` that are JSON objects."""
+    return [b for s, b in tap.heard if s == subject and isinstance(b, dict)]
+
+
+def _published_by(tap: _Tap, y: ScriptedAgent) -> list[tuple[str, Any, str]]:
+    """In short, what y published in a channel or as a DM: (subject, kind, emoji or the text's start)."""
+    return [(s, b.get("kind"), b.get("emoji") or str(b.get("text"))[:60]) for s, b in tap.heard
+            if s.startswith(("bus.ch.", "bus.dm.")) and s.endswith(y.name) and isinstance(b, dict)]
+
+
 async def _rejudged(tap: _Tap, x: ScriptedAgent, y: ScriptedAgent, ask: int, wait_sec: float = 60) -> None:
     """RT-6.63 step 7, after y's resume: the new process judges the held entry once more. The ask the earlier
     process sent is closed with the server's ✅ (only the process that asked knows what its card carries, so an
@@ -939,22 +956,31 @@ async def _rejudged(tap: _Tap, x: ScriptedAgent, y: ScriptedAgent, ask: int, wai
     so it is not asked about again: the requester is told once to write anew, and y's newest ask record names no
     ask. Waits for both, at most `wait_sec`."""
     def closed() -> list[Any]:
-        return [b for s, b in tap.heard if s == f"bus.ch.{natsrig.HOME}.{y.name}" and isinstance(b, dict)
-                and (b.get("kind"), b.get("ref"), b.get("emoji")) == ("reaction", ask, DONE)]
+        return [b for b in _bodies(tap, f"bus.ch.{natsrig.HOME}.{y.name}")
+                if (b.get("kind"), b.get("ref"), b.get("emoji")) == ("reaction", ask, DONE)]
 
     def write_again() -> list[Any]:
-        return [b for s, b in tap.heard if s == f"bus.dm.{x.name}.{y.name}" and isinstance(b, dict)
-                and b.get("text") == WRITE_AGAIN_TEXT]
+        return [b for b in _bodies(tap, f"bus.dm.{x.name}.{y.name}") if b.get("text") == WRITE_AGAIN_TEXT]
 
     end = time.monotonic() + wait_sec
     while not (closed() and write_again()) and time.monotonic() < end:
         await asyncio.sleep(0.25)
-    mine = [(s, b.get("kind"), b.get("emoji") or str(b.get("text"))[:60]) for s, b in tap.heard
-            if s.startswith(("bus.ch.", "bus.dm.")) and s.endswith(y.name) and isinstance(b, dict)]
+    mine = _published_by(tap, y)
     assert len(closed()) == 1, f"the old ask closed {len(closed())} times, not once; y published {mine}"
     assert len(write_again()) == 1, f"the requester told {len(write_again())} times to write anew; y published {mine}"
     records = tap.of(f"presence.ask.{natsrig.HOME}.{y.name}")
     assert records and records[-1].get("asks") == [], records[-1:]
+
+
+async def _reads_of(y: ScriptedAgent, dm: Arrival) -> list[Any]:
+    """What y reads of the held DM: bus_info, and get_thread on it, plain and raw (a refusal as its text)."""
+    reads: list[Any] = [await y.call("bus_info")]
+    for raw in (False, True):
+        try:
+            reads.append(await y.call("get_thread", post_id=dm.post_id, raw=raw))
+        except scripted.McpError as exc:
+            reads.append(str(exc))
+    return reads
 
 
 async def _never_reaches(y: ScriptedAgent, tap: _Tap, x: ScriptedAgent, dm: Arrival, marker: str) -> None:
@@ -963,12 +989,7 @@ async def _never_reaches(y: ScriptedAgent, tap: _Tap, x: ScriptedAgent, dm: Arri
     await y.end()
     await y.resume()
     later = await y.drain(quiet_sec=6)
-    reads: list[Any] = [await y.call("bus_info")]
-    for raw in (False, True):
-        try:
-            reads.append(await y.call("get_thread", post_id=dm.post_id, raw=raw))
-        except scripted.McpError as exc:
-            reads.append(str(exc))
+    reads = await _reads_of(y, dm)
     seen = [a.item for a in y.arrivals if _carries(marker, a.item)]
     assert not seen, f"y got the held DM's text: {seen}"
     assert not [r for r in reads if _carries(marker, r)], reads
