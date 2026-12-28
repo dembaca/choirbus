@@ -115,8 +115,8 @@ attention and tokens.
   2. `roster`, `tasks`; anything more to read goes to one subagent, so you
      stay free for bus events.
   3. Every agent on its task, with `ACK`, `PROGRESS` or `PR` in the last hour?
-     Nudge a silent one in its task thread by @-mention; one waiting on a
-     human or a review is fine, don't nudge it. Give a free one a `TASK`;
+     Nudge a silent one in its task thread by @-mention, never one waiting on a
+     human or a review. Give a free one a `TASK`;
      remind those that can to use subagents and work in parallel.
   4. One `ASSIGNMENTS` post only if an assignment changed. No broadcast, no
      post when nothing changed.

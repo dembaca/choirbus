@@ -50,7 +50,7 @@ PROVEN = {
     # tags pass with it, v0.131.0 and v0.132.0 too. RT-6.37 step 6 (#1644): the card gained `posts` and
     # `post_curve`, keys an older reader ignores: the tags pass again
     "natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card":
-        "4b7c0583d7a5f6c2d825e7e64076b222703d19464f3465bbb366a3412c4fee6a",
+        "e8063be231f11e7cd08b408e732eb6b3c8bf3a94ef0dc8275f07df3ff93e0d14",
     # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
     # which this walk reaches; no reader of a bridge record changed: the tags pass again
     "requests.py _decode_answer":
@@ -316,7 +316,9 @@ PROVEN = {
         # reaches; no reader of a bridge record changed: the tags pass again
         # RT-6.37 (#1644): the presence states the agent's posts (postcount.py) and the gap after an early presence
         # grows with the agents, which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "38dbe247adfcc91307540fc9f22e5ed2b05c0111241fe9a0e8b849b37f981120",
+        # the digest is drawn on chain/0134-host, the tree that merges #1687, #1690, #1819, #1806, #666, #1787,
+        # #1644 and #311 on dev 01c840808: the tags pass
+        "6936785942fa288db19a56a0f86791c2c46f53217df644b43dc6c0d27830f9ce",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

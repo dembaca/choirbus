@@ -990,7 +990,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #666 (0.134.0): coordinator.md, half a sentence: the holder's own wait (CI) is a `WAITING` in the task's thread (RT-6.19).
 # #1787 (RT-6.14 steps 2 and 8): SKILL.md: pass no word on a reply to a person, the server adds `ANSWER`; coordinator.md:
 # an `ANSWER` wakes it to check. A few phrases shortened for it, no budget raised. turnend.py: the listener's rule (code lines).
-_MODEL_TEXT_SHA256 = "5ae4ccc58fcda734d064fe5c4b94ab319af8d20be07364667fd73985131593da"
+# chain/0134-host (#1687, #1690, #1819, #1806, #666, #1787, #1644, #311): both sides above, and coordinator.md
+# point 3 of the hourly check cut to "never one waiting on a human or a review" (the budget); recomputed.
+_MODEL_TEXT_SHA256 = "d9043dffc7fbfca49e341247f639536bd0ad40a0741ccaae0011e505a316af89"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
