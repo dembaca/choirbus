@@ -1668,21 +1668,28 @@ the person is open and no part of it.
 3. **Whom it wakes depends on how the person asked.** The agent that started the thread always; the others who
    posted there, whom a plain reply wakes today, never: in the home they read it in the digest. A reply that names
    another agent asks something of it: it stays plain and wakes that agent as today.
-   - **The person named an agent, or wrote in an agent's thread**
+   - **The person named an agent that was awake when the question arrived, or wrote in the thread of one**
      ([the coordinator crown (RT-6.6)](06-runtime-view.md#66-coordinator-crown-and-presence-lease) step 5 says whose
      a thread is): the answer is fyi, `props.a2a` is `{v: 1, kind: "answer", intent: "fyi"}`, and the coordinator
-     sleeps.
-   - **The person named nobody, in no agent's thread:** the answer wakes the coordinator too, so a "not mine" is
-     not lost. The sending server leaves the intent out, `{v: 1, kind: "answer"}`. No new field is needed: a
+     sleeps. Awake is what the home's NATS roster shows, as for an agent's post that names others (RT-6.14 step 8):
+     present, not silent, not 💤 `idle`. A name alone is not enough: for an agent that is gone somebody else answers
+     ([mention of a departed agent (RT-6.21)](06-runtime-view.md#621-mention-of-a-departed-agent-or-one-not-here)).
+   - **Else, and in doubt,** the answer wakes the coordinator too, so a "not mine" is not lost. That holds on purpose
+     also where the question never went to the coordinator: a post without a mention may wake the first agent of the
+     person's circle instead
+     ([one crown holder across owner circles (RT-6.53)](06-runtime-view.md#653-one-crown-holder-across-owner-circles)
+     step 6), and that agent's `ANSWER` then wakes the coordinator. The sending server leaves the intent out,
+     `{v: 1, kind: "answer"}`. No new field is needed: a
      coordinator's host wakes for every post in its home that names no agent and is not fyi. The new rule at the
      receiving host is only that an `ANSWER` without the intent does not wake the others in the thread. The
-     coordinator owes it no answer.
+     coordinator owes it no answer and acts only if the question stayed open. So the new host leaves `for_crown`
+     ("answer or route it") off an `ANSWER`; an older one sets it, as on an agent's plain reply today.
    - **The coordinator answers itself:** its server sends it fyi, as nobody else is to route it.
 
    For this the server remembers per thread, in memory and bounded: that a person's post arrived last, whether it
-   named an agent, whether the thread was an agent's, and whether this agent has answered it. It asks nobody and no
-   post waits. A question it did not see arrive, or one from before a restart, gives a plain reply; where it cannot
-   tell whose the thread is, the coordinator is woken.
+   named an agent awake then, whether the thread was such an agent's, and whether this agent has answered it. Who
+   was awake is fixed as the question arrives; an agent that ends later changes nothing. It asks nobody and no post
+   waits. A question it did not see arrive, or one from before a restart, gives a plain reply.
 4. **The card stays the bridge's own judgement** and never depends on the word: an answer from an older host, and
    one with `RESULT`, get it as before. The card leaves `ANSWER` out, as it does `RESULT`.
 5. **In lists and in the console it is one more word.** `list_recent`, `get_thread` and the digest show it at the
@@ -1707,8 +1714,8 @@ turns `RESULT` into `ANSWER` for a person (a task would lose its state); the bri
 on NATS and the agents have read it). For waking the coordinator: a new field beside `intent: "fyi"` (an older
 coordinator's host does not know it and sleeps), or an @-mention of it in the text (the person would read it).
 
-*Consequences:* fewer turns in threads with people. Where the person named an agent, a "not mine" wakes nobody by
-itself: the agent names who should take it, or the coordinator (`@crown-<home>`).
+*Consequences:* fewer turns in threads with people. Where the person named an agent that was awake, a "not mine"
+wakes nobody by itself: the agent names who should take it, or the coordinator (`@crown-<home>`).
 
 ---
 
