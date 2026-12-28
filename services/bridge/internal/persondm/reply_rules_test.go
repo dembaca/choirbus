@@ -583,6 +583,41 @@ func TestRT667TheAttemptsRefusalNamesTheLimitAndTheWait(t *testing.T) {
 	}
 }
 
+// RT-6.67 step 11: a try refused because the bridge is not ready yet asks nothing
+// of Mattermost and counts no attempt: three replies resent through a start all go
+// out once it is ready, and the bound holds from then on.
+func TestRT667TriesBeforeReadyCountNoAttempt(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	r.att.unread = true
+	for range 8 {
+		for i := range 3 {
+			if _, err := r.askID(t, fmt.Sprint("req-start-", i), replyTo("alice", "hi", "")); codeOf(err) != "retry" {
+				t.Fatalf("before the bridge is ready: %v", err)
+			}
+		}
+	}
+	r.att.unread = false
+	for i := range 3 {
+		if _, err := r.askID(t, fmt.Sprint("req-start-", i), replyTo("alice", "hi", "")); err != nil {
+			t.Fatalf("reply %d once ready: %v", i, err)
+		}
+	}
+	ask := func() error {
+		_, err := r.askID(t, "req-root", replyTo("alice", "hi", id("unknown")))
+		return err
+	}
+	for range AttemptsPerMinute - 3 {
+		if err := ask(); codeOf(err) != "root" {
+			t.Fatal(err)
+		}
+	}
+	if err := ask(); codeOf(err) != "retry" || !strings.Contains(err.Error(), "reply attempts a minute") {
+		t.Fatalf("past the bound: %v", err)
+	}
+}
+
 // RT-6.67 step 11: six replies of three tries each all go through.
 func TestRT667SixRepliesOfThreeTriesGoThrough(t *testing.T) {
 	r := newRig(t)

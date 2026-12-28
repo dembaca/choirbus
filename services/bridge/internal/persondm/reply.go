@@ -229,18 +229,19 @@ func replyResult(post string) ([]requests.Reply, error) {
 // reply checks the rules and posts. Until the reader has read the presences, the
 // attestations and Mattermost's clock after a start it answers `retry`. A request
 // id stays with the DM of its first try (the key's account and DM then): a later
-// try names that DM, whatever its `to` and text. Unless this process already looked
-// and found none, it first looks in that DM for a post of this request id, and one
-// found is the answer before any other check. Every attempt counts first against
-// AttemptsPerMinute per agent (beyond them `retry` with no request). An id whose post began
+// try names that DM, whatever its `to` and text. Unless this process already
+// looked and found none, it first looks in that DM for a post of this request id,
+// and one found is the answer before any other check. An attempt then counts,
+// before any request, against AttemptsPerMinute per agent (beyond them `retry`
+// with no request); one refused as not ready counts none. An id whose post began
 // gets no final refusal before that lookup ran: only `retry`. Then: the minute's
-// limit (a request id counts once, whatever its resends, refused ones too: counted
-// at the start, refused only here), the key still naming that DM and account, no
-// open prompt's id in the text, the 24 h on Mattermost's clock, the account still
-// binding the anchor and still allowed to write to the agent (owner or home member,
-// read as for a carry), the root in that DM. It waits at most ReplyWait for the
-// request bound (a request worker serves every agent's requests) and never through
-// a 429's pause.
+// limit (a request id counts once, whatever its resends, refused ones too:
+// counted at the start, refused only here), the key still naming that DM and
+// account, no open prompt's id in the text, the 24 h on Mattermost's clock, the
+// account still binding the anchor and still allowed to write to the agent (owner
+// or home member, read as for a carry), the root in that DM. It waits at most
+// ReplyWait for the request bound (a request worker serves every agent's
+// requests) and never through a 429's pause.
 func (h *Handler) reply(ctx context.Context, agent, request string, p replyRequest, body, key string,
 	d *replyDone) (post string, err error) {
 	posting := false
@@ -249,11 +250,11 @@ func (h *Handler) reply(ctx context.Context, agent, request string, p replyReque
 			h.settleReply(key, d, post, err) // a post running settles itself
 		}
 	}()
+	if !h.Presence.PresencesRead() || !h.Attest.Read() || !h.clockMeasured() {
+		return "", errRetry // not ready: no request to Mattermost, so no attempt counted
+	}
 	if wait := h.allowAttempt(agent); wait > 0 {
 		return "", errAttempts(wait) // no request to Mattermost
-	}
-	if !h.Presence.PresencesRead() || !h.Attest.Read() || !h.clockMeasured() {
-		return "", errRetry
 	}
 	allowed := h.allowReply(agent, request) // counted here, refused only after the lookup
 	ctx, cancel := context.WithTimeout(ctx, h.deadline())
