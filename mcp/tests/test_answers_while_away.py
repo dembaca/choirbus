@@ -333,12 +333,47 @@ async def test_a_login_retried_after_the_people_consumer_was_made_anew_asks_for_
 
 # --- against a real nats-server ---------------------------------------------------------------------
 
-async def _seq_of(rig: Rig, subject: str, body: bytes) -> int:
-    """Published, and its stream sequence: BUS takes no acks (`no_ack`), so the stream's last one."""
-    await rig.admin.publish(subject, body)
-    await rig.admin.flush()
+async def _last_of_bus(rig: Rig) -> int:
     r = await rig.admin.request("$JS.API.STREAM.INFO.BUS", b"", timeout=5)
     return int(json.loads(r.data)["state"]["last_seq"])
+
+
+async def _seq_of(rig: Rig, subject: str, body: bytes, timeout: float = 5.0) -> int:
+    """Published, and its stream sequence. BUS takes no acks (`no_ack`): a flush says that the server has the
+    message, not that the stream stored it, so this waits until the stream's last number has moved (#1795)."""
+    before = await _last_of_bus(rig)
+    await rig.admin.publish(subject, body)
+    await rig.admin.flush()
+    end = time.monotonic() + timeout
+    while (last := await _last_of_bus(rig)) <= before:
+        if time.monotonic() > end:
+            raise AssertionError(f"BUS stored nothing within {timeout} s of the publish to {subject}: "
+                                 f"its last number is still {before}")
+        await asyncio.sleep(0.02)
+    return last
+
+
+class _LateStore:
+    """A rig whose BUS, at number 5, stores a published message only after the first read that follows it."""
+
+    def __init__(self) -> None:
+        self.admin, self.reads_since_publish = self, -1
+
+    async def publish(self, subject: str, body: bytes) -> None:
+        self.reads_since_publish = 0
+
+    async def flush(self) -> None:
+        pass
+
+    async def request(self, subject: str, body: bytes, timeout: float) -> Any:
+        stored = self.reads_since_publish > 0
+        if self.reads_since_publish >= 0:
+            self.reads_since_publish += 1
+        return SimpleNamespace(data=json.dumps({"state": {"last_seq": 6 if stored else 5}}).encode())
+
+
+async def test_the_number_of_a_message_the_stream_stores_late_is_waited_for() -> None:
+    assert await _seq_of(_LateStore(), "bus.ch.home.someone", b"{}") == 6  # type: ignore[arg-type]
 
 
 async def _ask(rig: Rig) -> int:
@@ -380,6 +415,7 @@ async def test_the_first_hello_carries_the_backlogs_start_and_cuts_and_no_lost(
     ask = await _ask(rig)
     bus = await _away_bus(rig, tmp_path, ask, [])
     first = hellos[0]
+    assert "@hu.home" in first.get("since", {}), f"no start for @hu.home in the first HELLO, ask={ask}: {first!r}"
     assert first["since"]["@hu.home"] == ask - 1 and "lost" not in first
     assert natsbus.CUTS_ID_RE.fullmatch(first["cuts"]) and bus.backlog and first["cuts"] == bus.backlog.cuts_id
 

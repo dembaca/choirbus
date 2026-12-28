@@ -31,7 +31,7 @@ func TestThePeopleRecordsAndTheSignalAreTheHostFixtures(t *testing.T) {
 	checkBridgeRecord(t, "person_reaction.json", reaction)
 	// the signal as Run publishes it: without bot_prefix (what every
 	// host reads), and with both (the agents' own bots) and every piece a wired
-	// bridge names, 14 among them (#1380)
+	// bridge names, 14 (#1380) and 15 (RT-6.67 step 11) among them
 	for _, tc := range []struct {
 		file string
 		set  func(*Bridge)
@@ -40,7 +40,7 @@ func TestThePeopleRecordsAndTheSignalAreTheHostFixtures(t *testing.T) {
 		{"bridge_signal_prefix_pieces.json", func(b *Bridge) {
 			b.Now = func() time.Time { return fixtureNow }
 			b.BotPrefix = "ab-"
-			b.FileCopies, b.PermissionDMs, b.ThreadByBusID = true, true, true
+			b.FileCopies, b.PermissionDMs, b.ThreadByBusID, b.PersonDMReplies = true, true, true, true
 		}},
 	} {
 		r := newRigWith(t, nil, tc.set)

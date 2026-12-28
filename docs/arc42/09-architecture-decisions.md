@@ -1506,7 +1506,7 @@ service, not first for bot accounts the move removes; the action-bound approval 
     | replies and reactions to a person's post, the BYE at exit | RT-6.42 |
     | files: posting with files and `get_file` | RT-6.23, RT-6.33 |
     | bot status, Mattermost presence, the crown's mirror, the channel header | RT-6.5, RT-6.6, RT-6.38 step 11, RT-6.44 step 9 |
-    | permission prompts by DM to the responsible human, a person's other DMs | RT-6.13, RT-6.47 |
+    | permission prompts by DM to the responsible human, a person's other DMs | RT-6.13, RT-6.47, RT-6.67 |
     | people's events without a fresh bridge signal | RT-6.42 step 12 |
     | guest channels and the lobby | RT-6.22 |
     | STATS and the shell clients | RT-6.43 step 7 |
@@ -1519,6 +1519,16 @@ service, not first for bot accounts the move removes; the action-bound approval 
       goes only to its responsible human (RT-6.44 step 2). In a DM another person opened with the agent's bot the
       agent may answer and react, never open a DM to anyone else (owner, 2026-11-27, ask
       `i1wy6gb8ijfpuceuq3ptbz6s8y`), so a steered agent reaches nobody who did not write to it first (RISK-29).
+    - **A person's DM to an agent is carried** (amendment of 2026-12-27, #1756; piece 10 carried only a prompt's
+      answer). The bridge reads the DMs of every enabled agent bot with that bot's token and publishes a person's
+      post on `<bus>.hu.dm.<agent>.<anchor>`, only for the agent's attested owner and its home's members (all others
+      get one neutral notice), the account proved as for a prompt's answer. The host makes it the event `dm` with
+      `task_only`: a task, never an approval, never `mandated` or `followed`. The agent answers with
+      `reply_in_thread` on that post (`<req>.persondm.<agent>`, piece 15), within 24 h, by its own bot. No new NATS
+      right. The bridge **polls** each bot's channel list (every 10 s while its agent runs, 60 s while it is away,
+      at most 5 requests a second in all). Rejected: a WebSocket per bot, since in compose (Mattermost 12.1.1) an
+      open socket set the bot's status itself and after a reconnect left it `offline` while the bridge held it
+      `online`; outgoing webhooks (none in DMs); a Mattermost plugin (a component of its own). [RT-6.67](06-runtime-view.md#667-a-persons-dm-to-an-agent).
     - **Requests to the bridge that are no channel message** (history, file parts, header, permission prompts)
       go on `<req>.<kind>.<agent>`, the sender last, under a prefix of its own (`CB_AUTH_REQ_PREFIX`,
       `CB_BRIDGE_REQ_PREFIX`, default `req`) that no stream covers (owner, 2026-11-27, ask

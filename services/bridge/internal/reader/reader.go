@@ -345,6 +345,8 @@ func (r *Reader) person(ctx context.Context, m *nats.Msg, token string) error {
 		Kind   string `json:"kind"`
 		MM     string `json:"mm"`
 		MMRoot string `json:"mm_root"`
+		Text   string `json:"text"`
+		Name   string `json:"name"`
 		Emoji  string `json:"emoji"`
 		Ref    uint64 `json:"ref"`
 	}
@@ -360,6 +362,8 @@ func (r *Reader) person(ctx context.Context, m *nats.Msg, token string) error {
 		// a reaction, or nothing the bridge wrote: only the position moves
 		return r.save(ctx, seq, mirror.Post{})
 	}
+	// RT-6.36 step 10: the question an agent's next answer in the thread quotes
+	r.Mirror.PersonPosted(body.MMRoot, body.MM, body.Name, body.Text)
 	return r.save(ctx, seq, mirror.Post{ID: body.MM, RootID: body.MMRoot})
 }
 

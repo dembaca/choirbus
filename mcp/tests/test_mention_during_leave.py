@@ -49,7 +49,7 @@ from test_person_mention_while_off import (
     post_body,
     process,
 )
-from test_planb_piece6 import MM_COPY, MM_REPLY
+from test_ask_over_nats import MM_COPY, MM_REPLY
 
 from choirbus import backlog, lease, nats_port, server
 from choirbus.nats_port import NatsEvents

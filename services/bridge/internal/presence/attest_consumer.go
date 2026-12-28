@@ -199,6 +199,7 @@ func (r *AttestReader) one(m *nats.Msg, seq uint64) {
 	a, err := DecodeAttestation(agent, m.Data)
 	if err != nil {
 		r.Log.Warn("attestations: a record that does not decode", "subject", m.Subject, "error", err)
+		r.Into.Unreadable(agent, seq)
 		return
 	}
 	r.Into.Observed(agent, a, seq)

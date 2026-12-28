@@ -55,7 +55,7 @@ class Session:
         bus.answered_asks = port._answered_asks
         bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
         bus._presence_read = True
-        b.offset = 0.0
+        b.offset, b.is_no = 0.0, port._is_no
         self.logs_in()
         await self.w.inbox.ensure_connected()
 

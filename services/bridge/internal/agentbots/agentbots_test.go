@@ -46,6 +46,19 @@ type fakeMM struct {
 	failPatch   string          // a bot id whose description cannot be changed
 	private     map[string]bool // channels whose type is P
 	noChannel   map[string]bool // channels the team does not have (a 404 join)
+	failRevoke  bool            // token revocations answer 500
+	loseIssue   bool            // a token is minted, its answer a 500
+	calls       int             // requests served
+	tokenCalls  int             // token lists and revocations
+	failRevokes int             // the next revocations that answer 500
+	onCall      func()          // run at each request, under mu
+	revokeCode  int             // every revocation's answer, when set
+	onKey       func(string)    // run at each request with its method and path, under mu
+	failTokens  map[string]bool // users whose token list answers 500
+	noTokens    map[string]bool // users whose token list answers 404
+	bare404     bool            // a 404 without Mattermost's error id (a proxy's)
+	bareNames   map[string]bool // usernames whose lookup answers such a 404
+	userReads   map[string]int  // GET users/<id> by id
 }
 
 func newFake(t *testing.T) *fakeMM {
@@ -75,6 +88,10 @@ func patch(bot, body map[string]any) {
 func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls++
+	if f.onCall != nil {
+		f.onCall()
+	}
 	caller := f.byToken[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]
 	if caller == "" {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -85,15 +102,29 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 	p := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v4/"), "/")
 	out := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 	key := r.Method + " " + strings.Join(p, "/")
+	if f.onKey != nil {
+		f.onKey(key)
+	}
 	switch {
 	case key == "GET users/me":
 		out(f.users[caller])
 	case r.Method == "GET" && len(p) == 2 && p[0] == "users":
+		if f.userReads == nil {
+			f.userReads = map[string]int{}
+		}
+		f.userReads[p[1]]++
+		if u, ok := f.users[p[1]]; ok && u["fail"] == true {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		if u, ok := f.users[p[1]]; ok {
 			out(u)
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
+		if !f.bare404 {
+			out(map[string]any{"id": "app.user.missing_account.const", "status_code": 404})
+		}
 	case key == "POST reactions":
 		f.reactions[caller+"/"+body["post_id"].(string)+"/"+body["emoji_name"].(string)] = true
 		out(map[string]any{})
@@ -112,12 +143,15 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 		out(map[string]any{})
 	case r.Method == "GET" && len(p) == 3 && p[0] == "users" && p[1] == "username":
 		for _, u := range f.users {
-			if u["username"] == p[2] {
+			if u["username"] == p[2] && !f.bareNames[p[2]] {
 				out(u)
 				return
 			}
 		}
 		w.WriteHeader(http.StatusNotFound)
+		if !f.bare404 && !f.bareNames[p[2]] {
+			out(map[string]any{"id": "app.user.get_by_username.app_error", "status_code": 404})
+		}
 	case key == "POST bots":
 		f.tried++
 		if f.users[caller]["is_bot"] == true { // Mattermost's createBot refuses a bot's session (#366)
@@ -186,6 +220,21 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "POST" && len(p) == 4 && p[0] == "bots" && p[2] == "assign":
 		f.bots[p[1]]["owner_id"] = p[3]
 		out(f.bots[p[1]])
+	case (key == "POST users/tokens/revoke" || len(p) == 3 && p[0] == "users" && p[2] == "tokens" && r.Method == "GET") && f.count():
+	case key == "POST users/tokens/revoke" && f.revokeCode != 0:
+		w.WriteHeader(f.revokeCode)
+		if f.revokeCode == http.StatusNotFound && !f.bare404 {
+			out(map[string]any{"id": "app.user_access_token.get_by_user.app_error", "status_code": 404})
+		}
+	case len(p) == 3 && p[0] == "users" && p[2] == "tokens" && r.Method == "GET" && f.noTokens[p[1]]:
+		w.WriteHeader(http.StatusNotFound)
+	case len(p) == 3 && p[0] == "users" && p[2] == "tokens" && r.Method == "GET" && f.failTokens[p[1]]:
+		w.WriteHeader(http.StatusInternalServerError)
+	case key == "POST users/tokens/revoke" && f.failRevokes > 0:
+		f.failRevokes--
+		w.WriteHeader(http.StatusInternalServerError)
+	case key == "POST users/tokens/revoke" && f.failRevoke:
+		w.WriteHeader(http.StatusInternalServerError)
 	case key == "POST users/tokens/revoke":
 		id := body["token_id"].(string)
 		f.revoked = append(f.revoked, id)
@@ -216,6 +265,10 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 			"description": body["description"], "is_active": true}
 		f.tokens[p[1]] = append(f.tokens[p[1]], tok)
 		f.byToken[tok["token"].(string)] = p[1]
+		if f.loseIssue {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		out(tok)
 	case key == "GET teams/name/team":
 		out(map[string]any{"id": "tid"})
@@ -258,6 +311,9 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotImplemented)
 	}
 }
+
+// count counts a token request; never true, so the request is served on.
+func (f *fakeMM) count() bool { f.tokenCalls++; return false }
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 

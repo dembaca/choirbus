@@ -448,7 +448,8 @@ def _read_back(c: _Channel, i: Item) -> Item:
 
 def _doubtful(c: _Channel, i: Item) -> bool:
     """An answer of a backlog that is not whole which is not sure to be its person's last word: the connection was
-    lost since it came, or its consumer has more to deliver. Never a no nor a withdrawal."""
+    lost since it came, or its consumer has more to deliver. Never a no nor a withdrawal (a keycap that is the ask's
+    no: `Backlog.is_no`)."""
     return i.answer and not _ends(i) and not (c.whole and i.seq not in c.broke)
 
 
@@ -610,6 +611,7 @@ class Backlog:
         self._chans = {ch: _Channel(start, asks.get(ch, frozenset()), skip=set(self.prior.done.get(ch, ())),
                                     handled=self.prior.seq.get(ch, 0))
                        for ch, start in begins.items()}
+        self.is_no: Callable[[str, Item], bool] = lambda _ch, _i: False  # whether a keycap is its ask's no (step 4)
         self.cuts_id = ""  # the id of the login the record must name; "" once no hello asks any more
         self.cut: tuple[str, frozenset[str]] | None = None  # the record's `cut` as read last
         self._login_id = ""  # `cuts_id`, kept past the last verdict: a record may come after it (`late_gaps`)
@@ -852,6 +854,10 @@ class Backlog:
             return False
         return self.offset is None or i.at < self._began + self.offset
 
+    def _goes_on(self, ch: str, i: Item) -> bool:
+        """Whether a live event of a backlog that is not whole is sure, or the no of its ask."""
+        return not _doubtful(self._chans[ch], i) or self.is_no(ch, i)
+
     def _lapsed(self, ch: str, processed: int, today: int) -> list[Item]:
         """`lapsed`, and in stream order with it the posts on no open ask from while no process ran (`_while_off`):
         marked CUT, of which the port keeps a mention alone (#1645). A live
@@ -862,7 +868,7 @@ class Backlog:
         c, has = self._chans[ch], self.agent_has
         c.broke.update(i.seq for i in c.items if self._from_before(i))
         replies = [replace(i, live=False, unsure=True) for i in c.items if _reply_in_doubt(c, i, processed)]
-        keep = [_read_back(c, i) for i in _others(lapsed(c.items, today), replies) if not _doubtful(c, i)] + replies
+        keep = [_read_back(c, i) for i in _others(lapsed(c.items, today), replies) if self._goes_on(ch, i)] + replies
         keep += [i for i in _ending(c.items, processed) if has is not None and has(ch, i)]
         cut = [i for i in _others(c.items, keep) if _while_off(i, processed) and i.target not in c.asks]
         c.off.update({i.seq: CUT for i in cut} | {i.seq: REPLY for i in replies})

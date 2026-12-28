@@ -307,7 +307,9 @@ func TestAPersonsEventIsRememberedNeverMirroredBack(t *testing.T) {
 	mustPublish(t, nc, "bus.hu.home.alice", `{"v":1,"kind":"post","text":"go","name":"alice","mm":"`+person+`","files":0}`)
 	mustPublish(t, nc, "bus.hu.home.alice", `{"v":1,"kind":"reaction","emoji":"+1","name":"alice","mm":"`+person+`"}`)
 	mustPublish(t, nc, "bus.ch.home.agent-b", `{"v":1,"kind":"post","text":"on it","root":1}`)
-	reply := until(t, s, mirror.SenderMark+"**agent-b**\n\non it")
+	// RT-6.36 step 10: the reader handed the person's post to the mirror, so the
+	// agent's short answer is a card and its message holds the sender line alone
+	reply := until(t, s, mirror.SenderMark+"**agent-b**\n\n")
 	if reply[1] != person {
 		t.Fatalf("the agent's reply threads on %q, want the person's post", reply[1])
 	}
