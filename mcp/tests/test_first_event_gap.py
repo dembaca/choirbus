@@ -429,6 +429,37 @@ async def test_they_lapse_at_once_where_the_new_try_has_to_wait(rig: Rig, monkey
     assert alice.lapsed == [7] and alice.logins == 4
 
 
+async def test_nothing_lapses_where_the_login_for_another_lane_comes_already(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """The people's gap shows while the old connection closes for the gap of the agents' lane."""
+    service = Service(rig, monkeypatch)
+    alice = await Alice(rig, service).up()  # at most one reconnect in 30 s
+    for lane in (CH, HU):
+        await alice.says(lane, "a")
+        await alice.hears(lane, "a")
+
+    async def both() -> None:
+        await alice.says(CH, "b")
+        await alice.says(HU, "b")
+
+    service.misses, service.between = 1, both
+    await alice.next_login()
+    real = alice.bus._close_old
+
+    async def close() -> None:
+        monkeypatch.setattr(alice.bus, "_close_old", real)
+        await alice.says(HU, "c")
+        await until(lambda: HU in alice.bus._stale, timeout=5, what="the people's gap")
+        await real()
+
+    monkeypatch.setattr(alice.bus, "_close_old", close)
+    await alice.says(CH, "c")
+    for lane in (CH, HU):
+        await alice.hears(lane, "a", "b", "c")
+    await asyncio.sleep(0.3)
+    assert alice.lapsed == [] and alice.logins == 3 and alice.bus._gap_task is None
+
+
 @pytest.mark.parametrize("echo", [True, False], ids=["with the id", "without it"])
 async def test_a_record_that_comes_after_the_wait_says_what_lapses(
         rig: Rig, monkeypatch: pytest.MonkeyPatch, echo: bool) -> None:  # noqa: F811
@@ -734,6 +765,14 @@ async def test_nothing_lapses_where_the_new_try_starts_at_once() -> None:
     bus, lapsed = _asking_bus()
     _logs_in(bus)
     assert bus._gap_drops(HU, 2) and bus._gap_drops(HU, 4) and bus._wake.is_set() and lapsed == []
+
+
+async def test_nor_where_another_lanes_gap_just_asked_for_the_login() -> None:
+    bus, lapsed = _asking_bus()
+    _at(bus, CH, 5)
+    _logs_in(bus)
+    assert bus._gap_drops(CH, 2) and bus._wake.is_set()
+    assert bus._gap_drops(HU, 2) and lapsed == [] and bus._gap_task is None and bus._stale == {CH, HU}
 
 
 async def test_where_it_has_to_wait_they_lapse_whatever_the_backlog(tmp_path: Path) -> None:
