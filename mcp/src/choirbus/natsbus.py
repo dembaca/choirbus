@@ -4927,7 +4927,20 @@ class NatsBus:
 
     def claimed(self, channel: str, agent: str) -> bool:
         """Whether the agent holds a crown claim in the channel (not its membership)."""
-        return agent in self._claims.get(channel, {})
+        return agent in self._live_claims(channel)
+
+    def _in_view(self, channel: str, agent: str, at: float) -> bool:
+        """Whether the agent's claim is in view at server time `at`: its newest claim or renewal is
+        younger than MAX_AGE_SEC, as the bridge's ClaimKeep. Computed on each read, never left to
+        the prune of _see, which runs at most once a minute (#1687, RT-6.38 step 1)."""
+        key = (channel, agent)
+        seen = max(self._claim_at.get(key, 0.0), self._claim_seen.get(key, 0.0))
+        return agent in self._claims.get(channel, {}) and at - seen < MAX_AGE_SEC
+
+    def _live_claims(self, channel: str, now: float | None = None) -> dict[str, int]:
+        """agent -> stream sequence of the channel's claims in view (_in_view)."""
+        at = self._server_now if now is None else now
+        return {a: seq for a, seq in self._claims.get(channel, {}).items() if self._in_view(channel, a, at)}
 
     def is_member(self, channel: str, agent: str) -> bool:
         """Whether the agent announced its membership of the channel within the last 24 h."""
@@ -5211,7 +5224,7 @@ class NatsBus:
     def claim_info(self, channel: str) -> dict[str, tuple[int, float]]:
         """agent -> (stream sequence, server time) of its crown claim in the channel."""
         return {a: (seq, self._claim_at.get((channel, a), 0.0))
-                for a, seq in self._claims.get(channel, {}).items()}
+                for a, seq in self._live_claims(channel).items()}
 
     def claim_seen(self, channel: str) -> dict[str, float]:
         """agent -> server time of its newest claim or renewal in the channel: what the claim's
@@ -5221,7 +5234,7 @@ class NatsBus:
 
     def claim_flags(self, channel: str) -> dict[str, tuple[bool, str]]:
         """agent -> (take, to) of its latest crown claim in the channel (RT-6.38 step 12)."""
-        return {a: self._claim_flags.get((channel, a), (False, "")) for a in self._claims.get(channel, {})}
+        return {a: self._claim_flags.get((channel, a), (False, "")) for a in self._live_claims(channel)}
 
     def _spend_handover(self, channel: str, agent: str, take: bool, at: float) -> None:
         """#618 (the read of #604): a handover counts for its taker's first take after it; once
@@ -5256,19 +5269,19 @@ class NatsBus:
         return float("inf") if wall < 0 else max(self.own_echo_age(), wall)
 
     def claim_times(self, channel: str) -> dict[str, float]:
-        return {a: self._claim_at.get((channel, a), 0.0) for a in self._claims.get(channel, {})}
+        return {a: self._claim_at.get((channel, a), 0.0) for a in self._live_claims(channel)}
 
     def candidates(self, channel: str, now: float | None = None) -> list[str]:
         """The agents that may hold the channel's crown, in claim order: fresh presence and
         a membership of the channel (RT-6.38); the standing-peer rule is the port's."""
-        return crown_candidates(self._claims.get(channel, {}), self._presence,
+        return crown_candidates(self._live_claims(channel, now), self._presence,
                                 self._server_now if now is None else now,
                                 lambda a: self.is_member(channel, a), at=self.claim_times(channel))
 
     def holder(self, channel: str, now: float | None = None) -> str | None:
         """The crown of a channel. "Now" is the newest server timestamp this host has seen,
         never its own clock (which may be wrong)."""
-        return crown_holder(self._claims.get(channel, {}), self._presence,
+        return crown_holder(self._live_claims(channel, now), self._presence,
                             self._server_now if now is None else now, at=self.claim_times(channel))
 
     # --- people over NATS (RT-6.42) ------------------------------------------------------
@@ -5589,6 +5602,12 @@ class NatsBus:
         self._forget_claim(channel, agent)
         self._drop_handover(channel, agent)
 
+    def _withdrawal_in_view(self, key: tuple[str, str]) -> tuple[float, int] | None:
+        """The (channel, agent)'s withdrawal while younger than MAX_AGE_SEC, computed on read as
+        _in_view (#1687)."""
+        mark = self._withdrawn.get(key)
+        return mark if mark is not None and self._server_now - mark[0] < MAX_AGE_SEC else None
+
     def _on_claim(self, channel: str, agent: str, data: bytes, ack: Any) -> None:
         """A crown claim (RT-6.38): a renewal keeps the place it names (_on_renewal), any other
         claim counts when it is newer than the one in view and moves behind; a withdrawal drops it
@@ -5597,7 +5616,7 @@ class NatsBus:
             self._on_withdrawal(channel, agent, ack)
             return
         take, to = decode_claim(data)
-        if withdrawn_before(self._withdrawn.get((channel, agent)), ack.time, ack.stream_seq,
+        if withdrawn_before(self._withdrawal_in_view((channel, agent)), ack.time, ack.stream_seq,
                             decode_claim_since(data)):
             return
         if self._on_renewal(channel, agent, decode_claim_since(data), ack):
@@ -5627,7 +5646,7 @@ class NatsBus:
         A renewal carries no flags: a pending take does not survive it. False: a plain claim."""
         claims = self._claims.setdefault(channel, {})
         key = (channel, agent)
-        in_view = agent in claims
+        in_view = self._in_view(channel, agent, ack.time)
         if renewal_place(since, ack.time, self._claim_at.get(key, 0.0) if in_view else None) is None:
             return False
         if in_view:

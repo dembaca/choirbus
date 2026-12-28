@@ -3420,16 +3420,18 @@ async def test_a_claim_past_a_week_rotates_the_same_on_a_host_in_view_and_one_th
     """RT-6.38 step 1: one rotation a week, by one rule on both paths: a claim whose place is more
     than RENEW_SINCE_MAX_SEC older than its renewal renews as a plain claim, whether the host has
     the claim in view or reads only the renewal (the reviewer's day-8 case: both name one holder)."""
-    day8 = T0 + 8 * 86400
+    day8 = T0 + 7 * 86400 + 3600
     orders = []
     for in_view in (True, False):
         bus, _ = _unit_bus()
         for who, seq in (("agent-a", 1), ("agent-b", 3)):
             await _presence(bus, who, seq, day8)
             await _crown_msg(bus, "member", who, seq + 1, day8, encode_claim())
-        await _crown_msg(bus, "crown", "agent-b", 20, day8 - 100_000, encode_claim())  # claimed on day 7
+        await _crown_msg(bus, "crown", "agent-b", 20, day8 - 50_000, encode_claim())  # claimed on day 6
         if in_view:
             await _crown_msg(bus, "crown", "agent-a", 21, T0, encode_claim())  # day 0, the holder's claim
+            for day in range(1, 8):  # renewed every 23 h, so still in view (#1687)
+                await _crown_msg(bus, "crown", "agent-a", 21 + day, T0 + day * 82_800, encode_claim(since=T0))
         await _crown_msg(bus, "crown", "agent-a", 30, day8, encode_claim(since=T0))
         orders.append(bus.candidates("home"))
     assert orders[0] == orders[1] == ["agent-b", "agent-a"]
@@ -3744,5 +3746,5 @@ async def test_the_renewal_vectors_order_as_on_the_bridge(case: dict[str, Any]) 
     now, n = float(case["now"]), len(case["events"])
     for i, name in enumerate(sorted({ev["name"] for ev in case["events"]})):
         await _presence(bus, name, n + 1 + i, now)
-    assert crown_candidates(bus._claims.get("home", {}), bus.presence_snapshot(), now,
-                            at=bus.claim_times("home")) == case["order"]
+    claims = {agent: seq for agent, (seq, _) in bus.claim_info("home").items()}
+    assert crown_candidates(claims, bus.presence_snapshot(), now, at=bus.claim_times("home")) == case["order"]

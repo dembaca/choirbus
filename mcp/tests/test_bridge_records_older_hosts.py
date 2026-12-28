@@ -50,6 +50,8 @@ PROVEN = {
     # tags pass with it, v0.131.0 and v0.132.0 too
     "natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card":
         "4b7c0583d7a5f6c2d825e7e64076b222703d19464f3465bbb366a3412c4fee6a",
+    # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
+    # which this walk reaches; no reader of a bridge record changed: the tags pass again
     "requests.py _decode_answer":
         # #352: natsbus's presence card gained `hello` and `capabilities`, which the walk reaches
         # from here; the older readers pass with the tags, so only the digest moves. #831: planb.py

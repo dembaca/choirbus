@@ -286,6 +286,107 @@
         "b",
         "a"
       ]
+    },
+    {
+      "name": "a second before 24 h a claim is in view: the renewal keeps its place",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a"
+        },
+        {
+          "at": 2000,
+          "name": "c"
+        },
+        {
+          "at": 87390,
+          "name": "b"
+        },
+        {
+          "at": 87399,
+          "name": "a",
+          "since": 3000
+        }
+      ],
+      "now": 87400,
+      "order": [
+        "a",
+        "c",
+        "b"
+      ]
+    },
+    {
+      "name": "at 24 h a claim is out of view: the renewal takes the place its since names",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a"
+        },
+        {
+          "at": 2000,
+          "name": "c"
+        },
+        {
+          "at": 87390,
+          "name": "b"
+        },
+        {
+          "at": 87400,
+          "name": "a",
+          "since": 3000
+        }
+      ],
+      "now": 87401,
+      "order": [
+        "c",
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "shortly past 24 h a claim is out of view, whenever the last prune ran",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a"
+        },
+        {
+          "at": 2000,
+          "name": "c"
+        },
+        {
+          "at": 87390,
+          "name": "b"
+        },
+        {
+          "at": 87430,
+          "name": "a",
+          "since": 3000
+        }
+      ],
+      "now": 87431,
+      "order": [
+        "c",
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "shortly past 24 h a claim not renewed stands no more",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a"
+        },
+        {
+          "at": 87390,
+          "name": "b"
+        }
+      ],
+      "now": 87430,
+      "order": [
+        "b"
+      ]
     }
   ]
 }
