@@ -583,6 +583,16 @@ func TestRT667TheAttemptsRefusalNamesTheLimitAndTheWait(t *testing.T) {
 	}
 }
 
+// wantEach asks n times and wants each answered with code ("": taken).
+func wantEach(t *testing.T, n int, code string, ask func(i int) error) {
+	t.Helper()
+	for i := range n {
+		if err := ask(i); codeOf(err) != code || (code == "" && err != nil) {
+			t.Fatalf("ask %d: %v, want the code %q", i, err, code)
+		}
+	}
+}
+
 // RT-6.67 step 11: a try refused because the bridge is not ready yet asks nothing
 // of Mattermost and counts no attempt: three replies resent through a start all go
 // out once it is ready, and the bound holds from then on.
@@ -590,30 +600,20 @@ func TestRT667TriesBeforeReadyCountNoAttempt(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
 	r.carriedDM(t, dmA, alice, "please look")
+	reply := func(i int) error { // three replies, resent in turn
+		_, err := r.askID(t, fmt.Sprint("req-start-", i%3), replyTo("alice", "hi", ""))
+		return err
+	}
 	r.att.unread = true
-	for range 8 {
-		for i := range 3 {
-			if _, err := r.askID(t, fmt.Sprint("req-start-", i), replyTo("alice", "hi", "")); codeOf(err) != "retry" {
-				t.Fatalf("before the bridge is ready: %v", err)
-			}
-		}
-	}
+	wantEach(t, 8*3, "retry", reply) // before the bridge is ready
 	r.att.unread = false
-	for i := range 3 {
-		if _, err := r.askID(t, fmt.Sprint("req-start-", i), replyTo("alice", "hi", "")); err != nil {
-			t.Fatalf("reply %d once ready: %v", i, err)
-		}
-	}
-	ask := func() error {
+	wantEach(t, 3, "", reply)
+	ask := func(int) error {
 		_, err := r.askID(t, "req-root", replyTo("alice", "hi", id("unknown")))
 		return err
 	}
-	for range AttemptsPerMinute - 3 {
-		if err := ask(); codeOf(err) != "root" {
-			t.Fatal(err)
-		}
-	}
-	if err := ask(); codeOf(err) != "retry" || !strings.Contains(err.Error(), "reply attempts a minute") {
+	wantEach(t, AttemptsPerMinute-3, "root", ask)
+	if err := ask(0); codeOf(err) != "retry" || !strings.Contains(err.Error(), "reply attempts a minute") {
 		t.Fatalf("past the bound: %v", err)
 	}
 }
