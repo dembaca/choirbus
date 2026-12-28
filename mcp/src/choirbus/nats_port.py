@@ -150,6 +150,7 @@ from . import (
     hostsettings,
     outage,
     identity,
+    latepost,
     lease,
     links,
     natsbus,
@@ -1254,6 +1255,10 @@ class NatsPort:
         # what it replays up to the read mark's sequence (0: what came before this process) is kept in the memory
         # for the gate's release and handed to nobody: channel -> that sequence.
         self._rewound: dict[str, int] = {}
+        # RT-6.35 step 3a: what of it was missing (latepost), and what of it nobody can tell (channel -> sequences)
+        self._lates = latepost.Owed(lambda lane, after, upto: watermark.gap_over(identity.key_now(self), lane, after, upto))
+        self._unheard_late: dict[str, PostEvent] = {}  # those no inbox listened for yet, by post id
+        self._doubted: dict[str, set[int]] = {}
         self._rewind_done = False  # once per process: a reconnect reads nothing again
         self._backlog_prior: dict[str, backlog.Marks] = {}  # RT-6.65: the marks the first start found, per key
         # RT-6.65 step 8 (#1645): the people's posts from while the session was off. The thread reads of this
@@ -1470,7 +1475,9 @@ class NatsPort:
                     from . import foreignrewind  # late: it reads the store
 
                     self._rewind_done = True
+                    marks = since
                     since, self._rewound = foreignrewind.rewind(since, key, self._s.home)
+                    since, self._rewound = latepost.rewind(since, self._rewound, key, marks)
                 bus = NatsBus(self._s, login, owner, self._on_event, on_fatal=self._on_fatal,
                               on_person=self._on_person, on_notice=self._on_notice,
                               session=self._session, since=since, **self._bus_options)
@@ -2098,8 +2105,10 @@ class NatsPort:
             if ev.mark is not None and _event_ms(ev) < _unheard_floor(ev, now):
                 ev.mark.settle()  # RT-6.65: older than the backfill reads: dropped, as the inbox would
         # By time; the inbox drops what its backfill read too (_seen_ids).
-        for ev in heapq.merge(people, self._unheard_dms.values(), key=_event_ms):
+        late = sorted(self._unheard_late.values(), key=_event_ms)
+        for ev in heapq.merge(people, self._unheard_dms.values(), late, key=_event_ms):
             q.put_nowait(ev)
+        self._unheard_late.clear()
         self._unheard_people.clear()
         self._unheard_dms.clear()
         self._subs.append(q)
@@ -2116,7 +2125,9 @@ class NatsPort:
             unread: list[PostEvent | ReactionEvent] = []
             while not q.empty():
                 ev = q.get_nowait()
-                if _of_person(ev):
+                if isinstance(ev, PostEvent) and isinstance(ev.mark, latepost.Late):
+                    self._keep_late(ev)
+                elif _of_person(ev):
                     unread.append(ev)
                 elif isinstance(ev, PostEvent) and parse_dm_id(ev.post.id) is not None:
                     self._keep_dm(ev)
@@ -2133,6 +2144,17 @@ class NatsPort:
             del self._unheard_people[:-MAX_UNHEARD_PEOPLE]
         self._tell(event)
         handover.told()
+
+    def _tell_late(self, event: PostEvent) -> None:
+        """A post that was missing (RT-6.35 step 3a): to the subscribers, or kept for the next one while none listens.
+        No read mark moves: until the agent has it, its range on disk brings it again in the next server process."""
+        if not self._subs:
+            self._keep_late(event)
+        self._tell(event)
+
+    def _keep_late(self, event: PostEvent) -> None:
+        if len(self._unheard_late) < MAX_UNHEARD_DMS:  # the later ones are left to the next server process
+            self._unheard_late[event.post.id] = event
 
     def _tell_dm(self, event: PostEvent) -> None:
         """A direct message (RT-6.36 step 7): to the subscribers, or kept for the next one while none listens.
@@ -2931,10 +2953,12 @@ class NatsPort:
         """A copy the reads drop: of a NATS post this session has (in its memory, or at or
         below the highest sequence it received and not `missing`), or, with `handed` (the reads of what came after a
         mark), one it had by its marks on disk (`_had_before`, #1807). A copy of one it never had
-        stays visible."""
+        stays visible, and with `handed` one of which it cannot be told (`_late`)."""
         seq = await self._copy_of(post)
         if seq is not None:
             name = await self.nats_name(post.channel_id)
+            if handed is not None and name is not None and seq in self._doubted.get(name, ()):
+                return False
             if name is not None and (seq in self._posts.get(name, {}) or (
                     seq <= self._highest.get(name, -1) and not watermark.within(missing, seq))):
                 return True
@@ -3828,6 +3852,9 @@ class NatsPort:
         if ch != DM_SINCE:
             self._start_dm_mark(seq, post.create_at)
         if self._replayed_for_gate(ch, seq, post.create_at):
+            if (late := self._late(ch, seq)) is not None:
+                self._tell_late(PostEvent(post=self.with_links(post), channel_type="D" if ch == DM_SINCE else None,
+                                          edited=False, replayed=True, mark=late))
             return
         self._note_first(ch, seq, post.create_at)
         tell = self._tell_dm if ch == DM_SINCE else self._tell
@@ -4509,11 +4536,20 @@ class NatsPort:
         return out
 
     def _gap_kept(self, lane: str, ranges: list[tuple[int, int]]) -> None:
-        """Posts of `lane` in `ranges` may be missing: on disk before a later one is handed on (RT-6.35 step 3a)."""
-        watermark.gap(identity.key_now(self), lane, ranges, int(time.time() * 1000))
+        """Posts of `lane` in `ranges` may be missing: on disk before a later one is handed on (RT-6.35 step 3a). Of a
+        replay up to the read mark only what was missing before is, and that is on disk."""
+        upto = self._rewound.get(lane, 0)
+        ranges = [(max(low, upto + 1), high) for low, high in ranges if high > upto]
+        if ranges:
+            watermark.gap(identity.key_now(self), lane, ranges, int(time.time() * 1000))
 
     def _gap_ended(self, lane: str, after: int, upto: int) -> bool:
-        return watermark.gap_over(identity.key_now(self), lane, after, upto)
+        """So much of the lane's ranges ends, as far as the agent has what came (latepost.Owed). Of a channel's people
+        nothing up to the position the last process left: what is read again there is handed to nobody (RT-6.65)."""
+        prior = self._backlog_prior.get(identity.key_now(self))
+        if lane.startswith("hu.") and prior is not None:
+            after = max(after, prior.seq.get(lane[3:], 0))
+        return self._lates.passed(lane, after, upto)
 
     def _bears_on_ask(self, ch: str, i: backlog.Item) -> bool:
         """RT-6.65 step 4: whether the entry `i` of `ch` is on an ask of this session that is open and under 24 h now
@@ -6206,15 +6242,37 @@ class NatsPort:
     def _replayed_for_gate(self, ch: str, seq: int, created_ms: int) -> bool:
         """A post the rewound consumer replays (RT-6.63 step 7): kept in the memory, handed to nobody, since the
         agent had it before (up to the read mark's sequence, or before this process without one), but one that was
-        missing then (RT-6.35 step 3a)."""
+        missing then (`_late`)."""
         upto = self._rewound.get(ch)
         if upto is None:
             return False
         if seq <= upto or _before_process(upto, created_ms, self._born_ms):
-            missing = watermark.missing(identity.key_now(self), ch)
-            return missing == watermark.ALL or not watermark.within(missing, seq)
+            return True
         self._rewound.pop(ch, None)  # past the replay: from here on as always
         return False
+
+    def _late(self, ch: str, seq: int) -> latepost.Late | None:
+        """What keeps the place of a post of the replay that was missing (RT-6.35 step 3a); None for any other. Where a
+        line of the marks cannot be read, one outside the lines that can may have been missing too: it is not handed
+        on, which would be the whole replay, but its copy counts not as had (`_doubted`)."""
+        me = identity.key_now(self)
+        if watermark.within(watermark.noted(me, ch), seq):
+            return self._lates.pin(ch, seq)
+        if watermark.missing(me, ch) == watermark.ALL:
+            self._doubted.setdefault(ch, set()).add(seq)
+        return None
+
+    async def late_copy(self, post: Post) -> latepost.Late | None:
+        """What keeps the place of a missing post whose copy `post` is, by an author only the bridge posts under
+        (`_had_before`); None for any other post."""
+        got = parse_post_id(str(post.props.get(f"{self._s.props_prefix}{_NATS_ID}", "")))
+        if got is None or not watermark.within(watermark.noted(identity.key_now(self), got[0]), got[1]):
+            return None
+        if await self.nats_name(post.channel_id) != got[0]:
+            return None
+        agent = self._recorded_agent(post.user_id)
+        ours = bool(agent) and await self._agent_bot(post.user_id, got[0], {agent})
+        return self._lates.pin(*got) if ours else None
 
     async def post_channel_id(self, post_id: str) -> str:
         got = parse_post_id(post_id)
@@ -7255,6 +7313,10 @@ class NatsPort:
         self._dms.carried(seq, persondm.Carried(ev.anchor, m.mm, m.mm_root or "", ms), m.files)
         self._keep_dm_post(seq, post)
         if self._replayed_for_gate(DM_SINCE, seq, ms):
+            if (late := self._late(DM_SINCE, seq)) is not None:
+                self._tell_late(PostEvent(post=self.with_links(post), channel_type="D", edited=False, mark=late,
+                                          **({"replayed": True} | self.dm_read_back(post))))
+                return
             await self._hold_replayed(post)
             return  # RT-6.63 step 7: read again for a held post's release, handed to nobody
         self._tell_dm(PostEvent(post=self.with_links(post), channel_type="D", edited=False,

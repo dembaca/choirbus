@@ -140,7 +140,8 @@ class Host:
 def restarted(start: Callable[[], Process], asked: list[str],  # noqa: F811
               monkeypatch: pytest.MonkeyPatch) -> Callable[..., Any]:
     """A new process of a host with trusted humans and the history the bridge answers: `record` the levels' people,
-    None for no record; `alias` False: this process has not read the agent's readable name."""
+    None for no record; `alias` False: this process has not read the agent's readable name; `opens` False: nobody took
+    anything or checked for a wake yet, so no inbox listens."""
     monkeypatch.setenv("CB_OWNER", ME)
     monkeypatch.setenv("CB_TRUSTED_HUMANS", ME)
 
@@ -152,7 +153,7 @@ def restarted(start: Callable[[], Process], asked: list[str],  # noqa: F811
     monkeypatch.setattr(session_file, "_alias", [])  # the readable name latched here stays out of other tests
 
     async def begin(*history: dict[str, Any], record: tuple[str, ...] | None = None, alias: bool = True,
-                    entry: int = 0, left: bool = False) -> Host:
+                    entry: int = 0, left: bool = False, opens: bool = True) -> Host:
         p, now, records = start(), time.time(), ()
         # RT-6.65 step 8: the HELLO an earlier process kept; without a trace of one this were a new agent, which
         # gets no person's post from before its start (a copy whose author's look-up failed reads as one)
@@ -173,7 +174,8 @@ def restarted(start: Callable[[], Process], asked: list[str],  # noqa: F811
         if entry:
             foreignhold.hold(Held(post=f"n1:home:{entry}", root="", channel=WORK, kind="mention", source="agent",
                                   who=STRANGER, anchor=BOB, home="home", agent=p.me, at=int(now)))
-        await p.inbox.ensure_connected()
+        if opens:
+            await p.inbox.ensure_connected()
         await _settled()
         return h
     return begin

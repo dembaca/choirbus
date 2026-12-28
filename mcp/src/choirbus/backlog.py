@@ -58,7 +58,7 @@ import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, Protocol
 
 from . import a2a, session_file
 from .model import Answer
@@ -522,14 +522,19 @@ def _without(d: dict[str, Any], ch: str) -> dict[str, Any]:
     return {k: v for k, v in d.items() if k != ch}
 
 
+class _Owner(Protocol):
+    def _unpin(self, p: Pin) -> None: ...
+
+
 class Pin:
     """A person's event of `ch` at `seq` on its way to the agent (RT-6.65): the durable position stays before it
     while the inbox's queue (`queued`) or the foreign gate (`held`, RT-6.63) keeps it. `settle` after every step
     lets it go once neither does: handed over, or dropped by a verdict."""
 
     __slots__ = ("_owner", "ch", "held", "queued", "seq")
+    by_entry = False  # whether the foreign gate's entry stands for the event, once it is held there (latepost.Late)
 
-    def __init__(self, owner: Backlog, ch: str, seq: int) -> None:
+    def __init__(self, owner: _Owner, ch: str, seq: int) -> None:
         self._owner, self.ch, self.seq = owner, ch, seq
         self.queued = self.held = False
 
