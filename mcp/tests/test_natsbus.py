@@ -1401,11 +1401,13 @@ async def wss_rig(tmp_path: Path) -> AsyncIterator[tuple[Rig, Path]]:
         proc.wait(10)
 
 
-async def until(pred: Callable[[], bool], timeout: float = 5.0, what: str = "") -> None:
+async def until(pred: Callable[[], Any], timeout: float = 5.0, what: str = "",
+                last: Callable[[], Any] | None = None) -> None:
+    """Waits until `pred` holds; past `timeout` it fails, naming `what` stayed away and what `last` shows by then."""
     end = time.monotonic() + timeout
     while not pred():
         if time.monotonic() > end:
-            raise AssertionError("timed out" + (f": {what}" if what else ""))
+            raise AssertionError("timed out" + (f": {what}" if what else "") + (f"; by then: {last()!r}" if last else ""))
         await asyncio.sleep(0.02)
 
 
