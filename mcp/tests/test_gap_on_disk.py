@@ -6,6 +6,7 @@ from __future__ import annotations
 import sys
 import time
 from collections.abc import Callable
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -110,20 +111,62 @@ def test_none_is_older_than_what_the_stream_keeps() -> None:
     assert watermark.missing(UID, "home") == ((9, 9),)
 
 
-def test_a_write_that_failed_is_made_up_by_the_next(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No mark passes a range that is not on disk."""
-    watermark.advance(UID, MARK, "n1:home:5", 1000)
+def _full(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
+    """No file can be written, until what this returns is called."""
     real = session_file.write_private
 
     def full(*_a: Any) -> None:
         raise OSError("no space left")
-
     monkeypatch.setattr(session_file, "write_private", full)
+    return lambda: monkeypatch.setattr(session_file, "write_private", real)
+
+
+def test_a_write_that_failed_is_made_up_by_the_next(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No mark passes a range that is not on disk."""
+    watermark.advance(UID, MARK, "n1:home:5", 1000)
+    room = _full(monkeypatch)
     _add((6, 7))
     assert watermark.missing(UID, "home") == ((6, 7),)
-    monkeypatch.setattr(session_file, "write_private", real)
+    room()
     watermark.advance(UID, MARK, "n1:home:8", 2000)
     assert "@gap.home.6 n1:home:7" in watermark.path(UID).read_text() and not watermark._unwritten
+
+
+def test_so_it_is_where_there_is_no_file_yet(monkeypatch: pytest.MonkeyPatch) -> None:
+    room = _full(monkeypatch)
+    _add((6, 7))
+    assert watermark.missing(UID, "home") == ((6, 7),)
+    room()
+    watermark.advance(UID, MARK, "n1:home:8", 2000)
+    watermark._unwritten.clear()  # the next process
+    assert watermark.missing(UID, "home") == ((6, 7),) and MARK in watermark.read(UID)
+
+
+@pytest.fixture
+def unreadable(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The marks' file is there and cannot be read, until what this returns is called."""
+    real, broken = Path.read_text, [True]
+
+    def read_text(self: Path, *a: Any, **kw: Any) -> str:
+        if broken[0] and self == watermark.path(UID):
+            raise PermissionError(13, "Permission denied")
+        return real(self, *a, **kw)
+    monkeypatch.setattr(Path, "read_text", read_text)
+    return lambda: broken.__setitem__(0, False)
+
+
+def test_a_file_that_cannot_be_read_keeps_its_marks(request: pytest.FixtureRequest) -> None:
+    watermark.advance(UID, MARK, "n1:home:9", 2000)
+    _add((2, 3))
+    readable = request.getfixturevalue("unreadable")
+    _add((6, 7))
+    assert watermark.missing(UID, "home") == ALL  # what else is in it is not known
+    readable()
+    assert watermark.read(UID)[MARK] == watermark.Mark("n1:home:9", 2000)
+    assert watermark.missing(UID, "home") == ((2, 3), (6, 7))
+    watermark.advance(UID, MARK, "n1:home:10", 3000)
+    watermark._unwritten.clear()  # the next process
+    assert watermark.missing(UID, "home") == ((2, 3), (6, 7)) and GAP not in watermark.read(UID)
 
 
 @pytest.mark.parametrize("line", ["@gap.home.6 n1:other:7 {now}", "@gap.home.9 n1:home:7 {now}", "@gap.home.6 n1:home:7",
