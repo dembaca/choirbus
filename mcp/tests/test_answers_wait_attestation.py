@@ -308,6 +308,109 @@ async def test_every_check_of_a_signed_yes_holds_after_the_wait(pinned: Lane) ->
     assert [i["answer"] for i in await pinned.read(1.5)] == ["no"] and pinned.counted(OWNER) == "no"
 
 
+# --- queued already, not read yet, when the attestation runs out -------------------------------------------------------
+
+async def _queued(lane: Lane, how: str, who: str = OWNER) -> None:
+    """What `who` said waits in the inbox, and then the attestation runs out."""
+    await (lane.signs(how.split()[1], 2) if how.startswith("signed") else lane.says(how, who))
+    await until(lambda: server._get_inbox()._waiting(), what="the event queued")
+    await lane.gone()
+
+
+async def _pushed(seconds: float) -> list[dict[str, Any]]:
+    """The other way to read, the channel's pusher."""
+    items = await server._push_wait(seconds)
+    for item in items:
+        await server._push_delivered(item)
+    return items
+
+
+@pytest.mark.parametrize("push", [False, True])
+@pytest.mark.parametrize("how", ["no", "console no", "signed no", "reply", "mention"])
+async def test_what_is_queued_waits_there_and_others_go_on(pinned: Lane, how: str, push: bool) -> None:
+    async def read(seconds: float) -> list[dict[str, Any]]:
+        return await (_pushed(seconds) if push else pinned.read(seconds, count=1))
+
+    await pinned.signs("go", 1)
+    assert [i["answer"] for i in await pinned.read(count=1)] == ["yes"]
+    await _queued(pinned, how)
+    assert [i for i in await read(0.4) if i["kind"] != "hint"] == []
+    await pinned.w.mention("meanwhile")
+    assert [i["from_agent"] for i in await read(3.0) if i["kind"] != "hint"] == [True]
+    assert server._get_inbox().people_wait and pinned.answered()
+    await pinned.back()
+    (got,) = await read(3.0)
+    assert _woken(got) and not server._get_inbox().people_wait
+    if "no" in how.split():
+        assert got["answer"] == "no" and (push or pinned.counted(OWNER) == "no")
+    await pinned.nothing_more()
+
+
+@pytest.mark.parametrize("push", [False, True])
+async def test_a_queued_withdrawal_waits_there_too(lane: Lane, push: bool) -> None:
+    await lane.says("yes")
+    assert [i["answer"] for i in await lane.read(count=1)] == ["yes"] and lane.counted() == "yes"
+    await _queued(lane, "back", TRUSTED)
+    assert [i for i in await (_pushed(0.4) if push else lane.read(0.4)) if i["kind"] != "hint"] == []
+    await lane.back()
+    (got,) = await (_pushed(3.0) if push else lane.read(count=1))
+    assert got["withdrawn"] and _woken(got) and not lane.answered() and not lane.counted()
+
+
+async def test_the_result_says_that_people_wait_and_a_cancelled_call_takes_nothing(lane: Lane) -> None:
+    await _queued(lane, "no", TRUSTED)
+    assert await server._wake_waiting() == ([], [])
+    assert [(i["kind"], server.PEOPLE_WAIT in i["text"]) for i in json.loads(await server.wait_for_events(0.2))] == [
+        ("hint", True)]
+    call = asyncio.create_task(server.wait_for_events(30))
+    await asyncio.sleep(0.3)
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    await lane.back()
+    assert await server._wake_waiting() == (["reaction"], [])
+    assert [i["answer"] for i in await lane.read(count=1)] == ["no"] and lane.counted() == "no"
+    await lane.nothing_more()
+
+
+@pytest.mark.parametrize("push", [False, True])
+async def test_an_attestation_that_runs_out_while_it_is_read_puts_it_back(lane: Lane, monkeypatch: pytest.MonkeyPatch,
+                                                                          push: bool) -> None:
+    real, calls = server._event_items, []
+
+    async def items(events: list[Any], raw: bool = False) -> list[dict[str, Any]]:
+        calls.append(len(events))
+        if len(calls) == 1:
+            await lane.gone()
+        return await real(events, raw)
+
+    await lane.says("no")
+    await until(lambda: server._get_inbox()._waiting(), what="the event queued")
+    monkeypatch.setattr(server, "_event_items", items)
+    got = await (_pushed(0.3) if push else lane.read(0.3))
+    assert calls[0] == 1 and [i for i in got if i["kind"] != "hint"] == [] and server._get_inbox().people_wait
+    await lane.back()
+    got = await (_pushed(3.0) if push else lane.read(count=1))
+    assert [(i["answer"], _woken(i)) for i in got] == [("no", True)]
+
+
+async def test_past_the_bound_what_is_queued_ends_a_yes_and_a_direct_message_goes_on(
+        lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
+    await lane.says("yes")
+    assert [i["answer"] for i in await lane.read(count=1)] == ["yes"] and lane.answered()
+    await lane.says("post")
+    await _queued(lane, "no", TRUSTED)
+    monkeypatch.setattr(backlog, "SETTLE_SEC", SOON)
+    told = [i for i in await lane.read(3.0, count=1) if i["kind"] != "hint"]
+    assert [i["kind"] for i in told] == [stall.KIND] and not lane.answered() and not lane.counted()
+    await lane.back()
+    got = await lane.read(count=2)
+    assert [i["answer"] for i in got if i["kind"] == "reaction"] == ["no"] and all(map(_woken, got))
+    await _queued(lane, "dm", TRUSTED)
+    (dm,) = [i for i in await lane.read(3.0, count=1) if i["kind"] != "hint"]
+    assert dm["kind"] == "dm" and dm["from_trusted_human"] is False
+
+
 # --- the owner's key list is not read, the own attestation is there (step 9b) -------------------------------------------
 
 async def _says(lane: Lane, how: str, nonce: int = 7) -> int:

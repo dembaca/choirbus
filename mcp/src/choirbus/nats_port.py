@@ -128,7 +128,7 @@ import logging
 import re
 import secrets
 import time
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from datetime import datetime, timezone
@@ -506,6 +506,8 @@ class BusLike(Protocol):
     @property
     def people_overdue(self) -> bool: ...  # RT-6.42 step 9a
     async def people_known(self) -> bool: ...
+    def people_wait(self, bounded: bool) -> bool: ...
+    def people_queued(self, channel: str, items: list[Any]) -> None: ...
     def attestation_outlived(self, agent: str) -> bool: ...
     def records_on(self) -> bool: ...
 
@@ -4503,6 +4505,22 @@ class NatsPort:
             ask = post_id(ch, i.target)
             if ask in answered and _ends_answer(i, i.anchor in known, (ask, person_id(i.anchor)) in counted):
                 self.on_lapse(ask)
+
+    def people_wait(self, user_id: str, dm: bool) -> bool:
+        """RT-6.42 step 9a: whether what this person sent stays in the inbox, since it cannot be judged now."""
+        bus = self._live()
+        return bus is not None and is_person(user_id) and bus.people_wait(dm)
+
+    def people_queued(self, events: Iterable[Any]) -> None:
+        """The inbox's events that stay there: past the bound a later word among them ends an earlier answer."""
+        bus, waits = self._live(), defaultdict[str, list[backlog.Item]](list)
+        for e in events:
+            raw, (ch, target) = e.raw or {}, parse_post_id(e.post.root_id) or ("", 0)
+            kind = backlog.POST if e.kind != "reaction" else backlog.UNREACTION if raw.get("withdrawn") else backlog.REACTION
+            waits[ch].append(backlog.Item(0, e.post.user_id[len(PERSON):], kind, target, str(raw.get("emoji") or "")))
+        for ch, items in waits.items():
+            if bus is not None and ch:
+                bus.people_queued(ch, items)
 
     async def _on_people_off(self, events: list[natsbus.PersonEvent]) -> None:
         """The bus's posts from while no process ran, all of a channel's verdict before any is handed on
