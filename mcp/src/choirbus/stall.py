@@ -167,12 +167,22 @@ def _waits(row: Mapping[str, Any], thread: Sequence[Post], who: Callable[[Post],
     task's author or the crown holder `me` is: the coordinator itself waits, say for CI before a merge."""
     agent = row.get("agent")
     said = [(who(p), p.kind) for p in sorted(thread, key=_at) if a2a.status(p.kind)]
-    last = max((n for n, (author, _) in enumerate(said) if agent and author == agent), default=-1)
+    last = _last_by(said, agent)
     if last >= 0 and said[last][1] == "WAITING":
         return True
     if agent and row.get("status") not in ("blocked", "review"):
         return False
-    since = [word for author, word in said[last + 1:] if author and author in (row.get("by"), me)]
+    return _last_waits(said[last + 1:], (row.get("by"), me))
+
+
+def _last_by(said: Sequence[tuple[str, str | None]], agent: Any) -> int:
+    """The index of the assignee's last status word in `said`, -1 for none (or no assignee)."""
+    return max((n for n, (author, _) in enumerate(said) if agent and author == agent), default=-1)
+
+
+def _last_waits(said: Sequence[tuple[str, str | None]], whose: tuple[Any, str]) -> bool:
+    """Whether the last status word by one of `whose` (the task's author, the crown holder) is WAITING."""
+    since = [word for author, word in said if author and author in whose]
     return bool(since) and since[-1] == "WAITING"
 
 
