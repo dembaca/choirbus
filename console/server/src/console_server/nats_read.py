@@ -317,6 +317,7 @@ class View:
         # a reader that is to replace this session's, until it reads (RT-6.52 step 10d, #1595)
         self._next: PersonReader | None = None
         self._replaced = owntrust.Replaced()
+        self._replacing = False       # set before the first await, so two retries at once start one reader
         self.stats_lines = 0          # STATS deliveries read; the book keeps the valid ones
 
     def fire(self) -> None:
@@ -654,21 +655,25 @@ class View:
 
     def own_trust(self) -> dict[str, Any]:
         """`GET /v1/trust/own`: what this session's own reader got of the person's signed settings."""
-        return owntrust.answer(self.reader, reading.reads(self.reader), self._next is not None)
+        return owntrust.answer(self.reader, reading.reads(self.reader), self._replacing)
 
     async def own_trust_retry(self) -> str:
         """"Try again" on the Manage page: `waiting` waits anew for a heartbeat; where some came and name more records
         than this reader got, only a new login's consumer reads from the start again: `replaced`, or `failed` with the
         reader kept; `later` once REPLACE_MAX readers were replaced in REPLACE_WINDOW_SEC."""
         old = self.reader
-        if old is None or self._next is not None or old.own_trust.state() != "unreadable":
+        if old is None or self._replacing or old.own_trust.state() != "unreadable":
             return "waiting"                      # nothing failed (yet): what runs goes on
         if not old.own_trust.gap:
             old.own_trust.wait_again()
             return "waiting"
         if not self._replaced.allowed():
             return "later"
-        return "replaced" if await self._replace(old) else "failed"
+        self._replacing = True
+        try:
+            return "replaced" if await self._replace(old) else "failed"
+        finally:
+            self._replacing = False
 
     async def _replace(self, old: PersonReader) -> bool:
         """A second reader of the same person beside `old`, with a key of its own; it takes `old`'s place only once its

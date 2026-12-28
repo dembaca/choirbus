@@ -316,6 +316,31 @@ async def test_a_replacement_that_fails_leaves_the_reader_and_the_session(consol
     assert not dialer.conns[0].is_closed
 
 
+async def test_two_retries_at_once_start_one_reader(console: Console) -> None:  # noqa: F811
+    """The access token may take a while: a second click or tab in that time starts no second login."""
+    dialer = Dialer()
+    cookie = await logged_in(console, dialer)
+    view = console.sessions.view(cookie.split("=", 1)[1])
+    await gap(view, dialer.conns[0])
+    asked = asyncio.Event()
+
+    async def access() -> str:
+        await asked.wait()
+        return "fresh"
+
+    dialer.script = ["down"]
+    with mock.patch.object(PersonReader, "dial", lambda self, *a: dialer(self, *a)), \
+            mock.patch.object(view.keys, "access", access):
+        first = asyncio.create_task(view.own_trust_retry())
+        await asyncio.sleep(0)
+        assert view.own_trust()["state"] == "reading"
+        second = asyncio.create_task(view.own_trust_retry())
+        await asyncio.sleep(0)
+        asked.set()
+        assert await asyncio.gather(first, second) == ["failed", "waiting"]
+    assert len(dialer.tokens) == 2 and view.own_trust()["state"] == "unreadable"
+
+
 async def test_a_logout_during_the_replacement_stops_both(console: Console) -> None:  # noqa: F811
     dialer = Dialer()
     cookie = await logged_in(console, dialer)
