@@ -15,7 +15,9 @@ import (
 // (the homes' crown claims, memberships and ask records), its goals and its askcards consumer.
 // Each is updated in place under the person's lock, as the sweep's trim does, so it keeps its
 // position and never goes missing from a list: the sweep of a home that closes meanwhile still
-// finds it. One that reads nothing else is deleted. Every failure comes back joined.
+// finds it. One that reads nothing else is deleted, and so is one that cannot be read or updated,
+// under the same lock (deleteAtIssue): the login is refused all the same, and its next credential
+// makes the consumer again. Every failure comes back joined.
 func (m *Manager) TrimLogin(ctx context.Context, person, login string, homes []string) error {
 	if !personRE.MatchString(person) || !personLoginRE.MatchString(login) {
 		return fmt.Errorf("consumers: person %q or login %q is not valid", person, login)
@@ -50,11 +52,18 @@ func (m *Manager) TrimLogin(ctx context.Context, person, login string, homes []s
 	return errors.Join(errs...)
 }
 
-// dropLoginHome takes one home out of one of a login's consumers, the person's lock held.
+// atIssueReason is TrimLogin's reason in the log.
+const atIssueReason = "not open when the credential was issued"
+
+// dropLoginHome takes one home out of one of a login's consumers, the person's lock held. One it
+// cannot read or update is deleted (deleteAtIssue); the error says so, and the login is refused.
 func (m *Manager) dropLoginHome(ctx context.Context, c loginConsumer, home closing) error {
 	ci, err := m.info(ctx, c.stream, c.name)
-	if err != nil || ci == nil || !home.names(ci.Config) {
-		return err
+	if err != nil {
+		return m.deleteAtIssue(ctx, c, home, err)
+	}
+	if ci == nil || !home.names(ci.Config) {
+		return nil
 	}
 	if ci.Config.Metadata[metaPerson] != c.person || ci.Config.Metadata[metaAgent] != "" {
 		return fmt.Errorf("consumer %s %w", c.name, errNotTheirs)
@@ -63,11 +72,27 @@ func (m *Manager) dropLoginHome(ctx context.Context, c loginConsumer, home closi
 		return m.delete(ctx, c.stream, c.name)
 	}
 	if err := m.updateOnly(ctx, c, home.without(ci.Config)); err != nil {
-		return err
+		return m.deleteAtIssue(ctx, c, home, err)
 	}
 	m.log.Info("consumers", "event", "home removed from the filters", "person", c.person, "consumer", c.name,
-		"home", home.channel, "reason", "not open when the credential was issued")
+		"home", home.channel, "reason", atIssueReason)
 	return nil
+}
+
+// deleteAtIssue deletes a login's consumer the trim could not trim, still under the person's lock,
+// within a quarter of trimTimeout of its own, so a login whose time ran out in the update still
+// deletes it. It returns why, with the delete's failure when there is one: the login is refused
+// either way.
+func (m *Manager) deleteAtIssue(ctx context.Context, c loginConsumer, home closing, why error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), trimTimeout/4)
+	defer cancel()
+	if err := m.delete(ctx, c.stream, c.name); err != nil {
+		return fmt.Errorf("%w; the delete under the lock failed: %w", why, err)
+	}
+	m.log.Warn("consumers", "event", "home not removed from the filters, consumer deleted", "person", c.person,
+		"consumer", c.name, "home", home.channel, "under_lock", true, "reason", why.Error())
+	m.log.Info("consumers", "event", "removed", "person", c.person, "consumer", c.name, "reason", atIssueReason, "by", "filter")
+	return fmt.Errorf("%w; consumer %s deleted", why, c.name)
 }
 
 // DropHome deletes an agent's consumers of one home: its channel and people consumers, and its

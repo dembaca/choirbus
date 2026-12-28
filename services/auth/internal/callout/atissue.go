@@ -184,8 +184,9 @@ func memberAgain(ctx context.Context, dir memberDir, who directory.Who, now time
 	return again.Homes, kept(ans.homes, ansAgain.homes), nil
 }
 
-// trimAtIssue takes the homes out of the consumers the console login made; when that fails the
-// login is refused with ErrHomeClosed, which the client retries.
+// trimAtIssue takes the homes out of the consumers the console login made; when that fails (a
+// consumer that cannot be trimmed is deleted, TrimLogin) the login is refused with ErrHomeClosed,
+// which the client retries.
 func (s *Service) trimAtIssue(ctx context.Context, person, login string, gone []string) error {
 	if len(gone) == 0 {
 		return nil
