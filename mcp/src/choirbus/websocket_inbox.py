@@ -523,6 +523,7 @@ class WebSocketInbox:
         self._catch_left = 0
         self._told = comeback.Told()
         self._seen_ids |= self._told.earlier(self.client)  # RT-6.65 step 8: handed over before, by either path
+        self._foreign.begins()  # RT-6.63 step 7: before the first event, so nothing this session hands on comes twice
         await self._before_backfill()
         self._reader = asyncio.create_task(self._read_loop())
         await self._backfill()
@@ -843,6 +844,9 @@ class WebSocketInbox:
                 await self._receipt(event, event.kind, channel_type)
             self._foreign.queued(event)  # RT-6.63 step 7: a post handed on counts once it is in the queue
             await self._put(event)
+        except BaseException:
+            self._foreign.broken_off(event, channel_type)  # RT-6.63 step 7: a cancel too, the post is looked at again
+            raise
         finally:
             self._foreign.done(event)
             backlog.let_go(event.mark)

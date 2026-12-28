@@ -14,9 +14,8 @@ import pytest
 import test_copy_after_restart as copies
 from test_copy_after_restart import (ALIAS, BOB, BRIDGE_BOT, HELD_COPY, MY_BOT, OWNER_ACCOUNT, PREFIX, SECRET,
                                      SIBLING, SIBLINGS_BOT, STRANGER, STRANGERS_BOT, TASK, Host, copy, mm)
-from test_foreign_unattested import _settled, _there
+from test_foreign_unattested import _there
 from test_mandate import chat  # noqa: F401 — the fixture `chat`
-from test_natsbus import until
 
 from choirbus import foreignarrival, foreignentry, foreignhold, foreignnames, foreignopenask, foreignrecord, foreignsweep, foreignview, server, tasks
 from choirbus.model import Refused
@@ -151,12 +150,12 @@ async def test_an_own_copy_s_file_is_free_before_it_is_read_and_held_once_edited
 # --- #1610: named by the bridge's bot name, no bot record -----------------------------------------------------------
 
 async def handed(h: Host, post: str, *, held: bool = True) -> dict[str, Any]:
-    """What the inbox hands on of `post`, waited for; `held` False: only once it is no longer held back."""
+    """What the inbox hands on of `post`, waited for and then given time to settle, so a second event of it shows;
+    `held` False: only once it is no longer held back."""
     def there() -> bool:
         return any(e.post.id == post and (held or not e.held_back) for e in h.events())
-    await _settled()
-    await until(there, 10, f"{post} handed on" + ("" if held else ", no longer held back"),
-                lambda: [(e.post.id, e.held_back) for e in h.events()])
+    await _there(there, f"{post} handed on" + ("" if held else ", no longer held back"),
+                 lambda: [(e.post.id, e.held_back) for e in h.events()])
     [item] = [i for i in await h.items() if i["post"]["id"] == post and (held or not i.get("held_back"))]
     return item
 
