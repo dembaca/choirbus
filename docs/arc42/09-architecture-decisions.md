@@ -8413,8 +8413,12 @@ Open points for this decision:
     one from the same template with the handover's post id as data; the new one reads it and
     goes on. The handover takes the place of the record of the state left open above.
   - **Several dispatchers on one machine,** each for its own directory in its own terminal:
-    each is a host of its own, with its own name and control subject, its own guardrails
-    file, its own state directory and nonce store; the limits hold per dispatcher.
+    each is a host of its own, with its own name in its control subject (person, machine,
+    dispatcher), its own guardrails file, its own state directory and nonce store, and it
+    counts only its own agents. A second dispatcher in the same directory is refused (a lock
+    file there). Each belongs to one home, and only that home's crown and the person steer it.
+  - **The crown sees the dispatchers** that run and their free places, by a presence per
+    dispatcher; without it the autoscaler does not know where it can scale.
   - **What is left:** a crown gone wrong can fill the places up to the limits and give tasks,
     the same bound as today with more agents; the local file is the person's cap. `stop`
     stays as point 9 says.
