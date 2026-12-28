@@ -1319,3 +1319,97 @@ test("RT-6.17: a state folder that cannot be listed holds no clash file, as for 
     chmodSync(dir, 0o700)
   }
 })
+
+// RT-6.17: a pi session speaks only with its own server. The folder's endpoint file names the
+// session its server serves (CB_TIE, `pi:` and the hash of the pi session's id).
+const piFile = () => join(tmp, "pi-state", "choirbus", `endpoint-${sha16(ws)}.env`)
+const writePiFile = (tie: string, pid: string | number = process.pid) => {
+  mkdirSync(dirname(piFile()), { recursive: true, mode: 0o700 })
+  writeFileSync(piFile(), `CB_BUS_ENDPOINT=${endpoint}\nCB_BUS_KEY=${KEY}\nCB_BUS_PID=${pid}\n${tie ? `CB_TIE=${tie}\n` : ""}`)
+}
+const piSession = (id: string) => {
+  const f = fakePi({ XDG_STATE_HOME: join(tmp, "pi-state") })
+  if (id) f.ctx.sessionManager = { getSessionId: () => id }
+  return f
+}
+const turn = async (f: ReturnType<typeof fakePi>) => {
+  await f.emit("agent_start")
+  await f.emit("agent_settled")
+  await settle(100)
+}
+const notices = (f: ReturnType<typeof fakePi>) => f.box.notes.filter((n) => n.includes("belongs to another session"))
+
+test("RT-6.17: a pi session speaks only with its own server: a second session in the folder is told once", async () => {
+  writePiFile(`pi:${sha16("first")}`)
+  try {
+    const f = piSession("second")
+    await f.emit("session_start", { reason: "startup" })
+    await settle(100)
+    await turn(f)
+    await turn(f)
+    assert.equal(calls.length, 0)
+    assert.equal(notices(f).length, 1)
+    assert.match(notices(f)[0], /^choirbus: this workspace's MCP server belongs to another session \(pi\); .*its own folder or git worktree, or restart it after the other session ends \(RT-6\.17\)$/)
+    await f.commands[LOGIN_COMMAND].handler("", f.ctx)
+    assert.equal(f.box.notes.at(-1), `${LOGIN_NO_SERVER}\nCause: ${notices(f)[0].slice("choirbus: ".length)}`)
+  } finally {
+    rmSync(join(tmp, "pi-state"), { recursive: true, force: true })
+  }
+})
+
+test("RT-6.17: another pi session's file whose server is gone is left alone without a notice", async () => {
+  writePiFile(`pi:${sha16("first")}`, execFileSync("sh", ["-c", "echo $$"]).toString().trim())
+  try {
+    const f = piSession("second")
+    await f.emit("session_start", { reason: "startup" })
+    await settle(100)
+    await turn(f)
+    assert.equal(calls.length, 0)
+    assert.equal(notices(f).length, 0)
+  } finally {
+    rmSync(join(tmp, "pi-state"), { recursive: true, force: true })
+  }
+})
+
+for (const reason of ["new", "resume"] as const) {
+  test(`RT-6.17: after /${reason} the pi session finds its new server, with no notice in between`, async () => {
+    writePiFile(`pi:${sha16("first")}`)
+    try {
+      const old = piSession("first")
+      await old.emit("session_start", { reason: "startup" })
+      await until(() => calls.length > 0, "the first session speaks with its server")
+      // pi ends the old server, which removes its file, then builds the new session's runtime
+      await old.emit("session_shutdown", { reason })
+      rmSync(piFile())
+      await settle(50)
+      const f = piSession("next")
+      await f.emit("session_start", { reason })
+      await turn(f)
+      calls = []
+      writePiFile(`pi:${sha16("next")}`)
+      await turn(f)
+      assert.ok(calls.some((c) => c.path.startsWith("/v1/turn-end")), "the new server is found")
+      assert.equal(notices(f).length, 0)
+    } finally {
+      rmSync(join(tmp, "pi-state"), { recursive: true, force: true })
+    }
+  })
+}
+
+for (const [how, tie, id] of [["the workspace's", "workspace:0123456789abcdef", "second"],
+                              ["one that names no session", "", "second"],
+                              ["an OpenCode session's", "opencode:0123456789abcdef", "second"],
+                              ["another pi session's, where pi gives no id", `pi:${sha16("first")}`, ""]] as const) {
+  test(`RT-6.17: a pi session still speaks with a server: ${how}`, async () => {
+    writePiFile(tie)
+    try {
+      const f = piSession(id)
+      await f.emit("session_start", { reason: "startup" })
+      await turn(f)
+      assert.ok(calls.some((c) => c.path.startsWith("/v1/turn-end")))
+      assert.equal(notices(f).length, 0)
+    } finally {
+      rmSync(join(tmp, "pi-state"), { recursive: true, force: true })
+    }
+  })
+}

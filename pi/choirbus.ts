@@ -434,10 +434,33 @@ export async function consoleRefusal(env: Env, file: string, text: string): Prom
   return `the MCP server this folder's endpoint file names follows the console ${theirs || "set by hand"}, but ${why}. Tell your human: run each installation's harness in its own folder or git worktree, or set CB_JOIN_URL in this shell's environment to the console meant (your human sets it, do not set it yourself)`
 }
 
+function readText(file: string): string | null {
+  try {
+    return readFileSync(file, "utf8")
+  } catch {
+    return null
+  }
+}
+
 // Whether the server an endpoint file names surely runs no more; a file that names no pid says nothing.
 function ownerGone(text: string): boolean {
   const pid = fileFirst(text, ["CB_BUS_PID"])
   return pid !== "" && pidGone(pid)
+}
+
+// Why the file's server is another pi session's, else null: a pi session speaks only with its own
+// server. Only a CB_TIE `pi:<hash>` of another id says so; `session` is "" where none is known.
+function sessionRefusal(text: string, session: string): string | null {
+  const tie = fileFirst(text, ["CB_TIE"])
+  if (!session || !tie.startsWith("pi:") || tie === `pi:${sha16(session)}`) return null
+  return `${SERVER}: this workspace's MCP server belongs to another session (pi); use the bus tools of your session. ` +
+    "Wakes are off in this session: run it in its own folder or git worktree, or restart it after the other session ends (RT-6.17)"
+}
+
+// Why the file is not this environment's and session's to use, as the whole line, else null.
+async function fileRefusal(env: Env, file: string, text: string, session: string): Promise<string | null> {
+  const why = await consoleRefusal(env, file, text)
+  return why ? `${SERVER}: refused: ${why} (RT-6.17)` : sessionRefusal(text, session)
 }
 
 // The environment's relay variables as a server: undefined without both, null (reported) for a
@@ -461,22 +484,17 @@ function relayTarget(env: Env): { endpoint: string; key: string } | null | undef
 // and they name a dead endpoint. Endpoint and key always come from one place. null: no server
 // (missing() is called when there is no file either), or a conflict in the environment's names.
 // A file of another installation counts as none (consoleRefusal with consoleEnv, the environment
-// the plugin's server gets); refused() then gets the reason, when nothing else answers, and whether
+// the plugin's server gets), as does one of another pi session (piSession, pi's own id); refused() then gets the reason, when nothing else answers, and whether
 // the file's server is surely gone (an old file, as before a new server has written its own).
 export async function busTarget(env: Env, directory: string, missing: () => void = () => {},
                                 refused: (reason: string, gone: boolean) => void = () => {},
-                                consoleEnv: Env = env): Promise<{ endpoint: string; key: string } | null> {
+                                consoleEnv: Env = env, piSession = ""): Promise<{ endpoint: string; key: string } | null> {
   let f = busFile(env, directory)
   let why: string | null = null
   let gone = false
   if (f) {
-    let text: string | null = null
-    try {
-      text = readFileSync(f, "utf8")
-    } catch {
-      // judged below; an unreadable file of ours ends the lookup
-    }
-    why = await consoleRefusal(consoleEnv, f, text ?? "")
+    const text = readText(f) // judged below; an unreadable file of ours ends the lookup
+    why = await fileRefusal(consoleEnv, f, text ?? "", piSession)
     if (why) [f, gone] = [null, ownerGone(text ?? "")]
     else if (text === null) return null
     else {
@@ -487,14 +505,15 @@ export async function busTarget(env: Env, directory: string, missing: () => void
   }
   const relay = relayTarget(env)
   if (relay !== undefined) return relay
-  if (why) refused(`${SERVER}: refused: ${why} (RT-6.17)`, gone)
+  if (why) refused(why, gone)
   else if (!f) missing()
   return null
 }
 
 export function hookApi(env: Env, directory: string, missing: () => void = () => {},
                         client: { session?: () => string; forbidden?: () => void;
-                                  refused?: (reason: string) => void; consoleEnv?: () => Env } = {}) {
+                                  refused?: (reason: string) => void; consoleEnv?: () => Env;
+                                  piSession?: string } = {}) {
   // signal: ends the call when it aborts (an unload, a shutdown), as the timeout does.
   let refusal = "" // why the last lookup found no server of this installation, else ""
   const call = async (method: "GET" | "POST", path: string, body?: Json, ms = QUICK_MS, signal?: AbortSignal): Promise<Json | null> => {
@@ -503,7 +522,7 @@ export function hookApi(env: Env, directory: string, missing: () => void = () =>
       why = reason
       // an old file uses up no notice: the person is told of a server that runs
       if (!gone) client.refused?.(reason)
-    }, client.consoleEnv?.() ?? env)
+    }, client.consoleEnv?.() ?? env, client.piSession)
     refusal = why
     if (!target) return null
     const { endpoint, key } = target
@@ -1455,7 +1474,7 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     ctx = c
     const dir = real(c.cwd) || c.cwd
     label = basename(dir).slice(0, 64) // the presence label's limit (RT-6.17)
-    bus = hookApi(env, dir, undefined, { refused: showRefusal })
+    bus = hookApi(env, dir, undefined, { refused: showRefusal, piSession: sessionId(c) })
     uiReported = false
     void loginLine() // a grant that is already waiting reaches the terminal (#198)
     // A new session reads the served text again: a reload may meet another mode (RT-6.12),
