@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from "react"
 import type { ConsoleApi, HomesAnswer, KeysView, MyAgent, Operator } from "../api/types"
-import { lacking, APPROVALS_TERM } from "../trust/approvalsStore"
+import { APPROVALS_TERM } from "../trust/approvalsStore"
 import { foreignRequestsEnvelope } from "../trust/build"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { LIFE, type ForeignLevel } from "../trust/signedobj"
 import { KeysChanged, keyState, stillNever, UNSIGNED, unsignedMark, type SignerKey } from "../trust/unsigned"
-import { approvalHomes, held, sendRecord, targetsOf, type Sent, type Targets } from "./approvalsSign"
+import {
+  goneHomes, held, homesFor, sendRecord, stillLacking, targetsFor, type Gone, type Sent, type Targets,
+} from "./approvalsSign"
 import {
   entriesOf, foreignBox, foreignElsewhere, highestStated, NO_FOREIGN_PICKS, statedForeign, type ForeignPicks,
   type ForeignSetting,
@@ -69,7 +71,7 @@ export async function signForeign(i: {
     exp: iat + LIFE["foreign-requests"], took: [], old: held(i.last, i.now), failed: [],
     ...(i.signerKey === UNSIGNED ? { unsigned: true } : {}),
   }
-  const to = [...new Set([...i.targets.required, ...i.targets.other, ...Object.keys(record.old)])]
+  const to = homesFor(i.targets, record.old)
   const still = async (): Promise<void> => {
     i.asked?.person()
     await mayGo(i.api, i.anchor, record.unsigned)
@@ -79,7 +81,7 @@ export async function signForeign(i: {
   })
 }
 
-const targets = ({ data, mine }: ForeignIn): Targets => targetsOf(data === null ? [] : approvalHomes(data), mine ?? null)
+const targets = ({ data, mine, me }: ForeignIn): Targets => targetsFor(data, mine, me.anchor ?? "")
 
 const storedKey = (anchor: string): string | null => loadKey(anchor)?.cred ?? null
 
@@ -186,8 +188,9 @@ function sendMissing(at: Acting): void {
   const still = (): Promise<void> => mayGo(input.api, anchor, last.unsigned)
   const send = async (): Promise<Sent<SavedForeign>> => {
     await still()
+    const { required, gone } = targets(input)
     return sendRecord({
-      api: input.api, record: last, homes: lacking(last, nowSec()), required: targets(input).required, keep: keep(anchor),
+      api: input.api, record: last, homes: stillLacking(last, nowSec(), gone), required, keep: keep(anchor),
       patient: patient(anchor, signing.waiting(input.me), still),
     })
   }
@@ -198,21 +201,21 @@ function sendMissing(at: Acting): void {
  * "Renew" or "Send again" before the agents' list was read, which alone tells that. `dropped`: such a record
  * exists and the person started over, so what they pick replaces it. */
 function shownFrom(
-  last: SavedForeign | null, picks: ForeignPicks, { mine, over }: { mine: ForeignIn["mine"]; over: number }, now: number,
+  last: SavedForeign | null, picks: ForeignPicks, { data, mine, me, over }: ForeignIn & { over: number }, now: number,
 ) {
   const elsewhere = foreignElsewhere(last, mine)
   const newer = foreignElsewhere(last, mine, over)
   const saved = elsewhere ? null : last
   const state = foreignBox(saved, newer ? NO_FOREIGN_PICKS : picks)
-  const offered = offers(mine === undefined ? null : saved, state.pending, now)
+  const offered = offers(mine === undefined ? null : saved, state.pending, { now, gone: goneHomes(data, me.anchor ?? "") })
   return { ...state, saved, newer, dropped: elsewhere && !newer, ...offered }
 }
 
 /** What may be done with the record without a new pick. */
-function offers(sure: SavedForeign | null, pending: boolean, now: number): { renewable: boolean; missing: string[] } {
+function offers(sure: SavedForeign | null, pending: boolean, { now, gone }: { now: number; gone: Gone }): { renewable: boolean; missing: string[] } {
   if (sure === null) return { renewable: false, missing: [] }
   // an expired record is renewed too: picking what it says would be no change
-  return { renewable: !pending, missing: now < sure.exp ? lacking(sure, now) : [] }
+  return { renewable: !pending, missing: now < sure.exp ? stillLacking(sure, now, gone) : [] }
 }
 
 /** The page's foreign requests (ADR-045): what this browser signed, what is picked and not yet signed, and what
@@ -226,7 +229,7 @@ export function useForeign(input: ForeignIn) {
   const signing = useRun(setSaved, reload, input.onView)
   const [over, setOver] = useState(0)
   const now = Math.floor((input.now ?? Date.now()) / 1000)
-  const view = shownFrom(saved, picks, { mine: input.mine, over }, now)
+  const view = shownFrom(saved, picks, { ...input, over }, now)
   const pick = (next: (was: ForeignPicks) => ForeignPicks): void => { setPicks(next); signing.setNote(null) }
 
   const keys = keyState(input.view, storedKey(anchor))

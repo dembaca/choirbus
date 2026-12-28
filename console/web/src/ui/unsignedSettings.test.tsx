@@ -14,7 +14,8 @@ import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignSto
 import { sign } from "../trust/passkey"
 import { loads, unb64u } from "../trust/signedobj"
 import { KEYS_UNREAD, NEEDS_KEY, parseUnsigned, UNSIGNED } from "../trust/unsigned"
-import { ForeignCell, ForeignDefault, GestureDialog } from "./ForeignRequests"
+import { ForeignCell, ForeignDefault } from "./ForeignRequests"
+import { GestureDialog } from "./GestureDialog"
 import { earliestEnd, foreignInForce } from "./foreignState"
 import { FRESH_MESSAGE, FRESH_NOTES } from "./freshLogin"
 import { forget, pageGlobals, render } from "./hookTestHelper"
@@ -237,11 +238,11 @@ describe("RT-6.64 step 1: \"Accept foreign requests from\" without a passkey", (
     expect(html(NONE).match(/class="unsigned"/g)).toHaveLength(2)
     expect(html(LISTED).match(/unsigned--due/g)).toHaveLength(2)
     const dialog = (view: KeysView) => {
-      const { f, s } = page(view)
-      return renderToStaticMarkup(<GestureDialog f={f} s={{ ...s, flow: { steps: ["foreign"], at: 0, wanted: "renew", seen: NOW } }} data={data} />)
+      const { a, f, s } = page(view)
+      return renderToStaticMarkup(<GestureDialog a={a} f={f} s={{ ...s, flow: { steps: ["foreign"], at: 0, wanted: "renew", seen: NOW } }} data={data} />)
     }
-    expect(dialog(NONE)).toMatch(/Approved after saving<.*>Save</)
-    expect(dialog(LISTED)).toMatch(/Approved after signing<.*>Sign</)
+    expect(dialog(NONE)).toMatch(/Save 1 setting<.*>Save</)
+    expect(dialog(LISTED)).toMatch(/Sign 1 setting<.*>Sign</)
   })
 })
 

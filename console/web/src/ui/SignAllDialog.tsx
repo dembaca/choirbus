@@ -1,3 +1,4 @@
+import type { ReactNode } from "react"
 import { day } from "./ForeignRequests"
 import { CheckIcon, CrossIcon, KeyIcon, SignIcon } from "./icons"
 import { footOf, titleOf, type Foot, type RowState, type SignRow, type SignRun } from "./signRun"
@@ -41,19 +42,28 @@ function Line({ line: { home, text, more = [] } }: { line: SignRow["item"]["line
   )
 }
 
-function Row({ row }: { row: SignRow }) {
-  const { item, state } = row
+/** One setting's row: its mark, its name, what stands beside it and what it says home by home. */
+export function RowFrame({ state, what, side, children }: { state: RowState; what: string; side?: ReactNode; children: ReactNode }) {
   const now = state === "now"
   const { label, icon: Icon } = MARKS[state]
   return (
     <li className={now ? "sign__row sign__row--now" : "sign__row"} aria-current={now ? "step" : undefined}>
       <span className={`sign__mark sign__mark--${state}`} role="img" aria-label={label}><Icon /></span>
-      <span className="sign__what">{item.what}</span>
-      <State row={row} />
+      <span className="sign__what">{what}</span>
+      {side}
+      {children}
+    </li>
+  )
+}
+
+function Row({ row }: { row: SignRow }) {
+  const { item, state } = row
+  return (
+    <RowFrame state={state} what={item.what} side={<State row={row} />}>
       <ul className="foreign-after">
         {item.lines.map((l) => <Line key={l.home} line={l} />)}
       </ul>
-    </li>
+    </RowFrame>
   )
 }
 

@@ -1,6 +1,6 @@
 """The device flow against a real Keycloak (RT-6.34): no fake of the flow. The test plays the
-human by driving Keycloak's own HTML forms. Needs docker: skipped unless MM_TEST_KEYCLOAK=1 (keycloak.yml
-sets it), and with it, no docker or a container that does not start is a failure, not a skip.
+human by driving Keycloak's own HTML forms. Needs docker: skipped unless CB_TEST_KEYCLOAK=1 (keycloak.yml
+sets it; MM_TEST_KEYCLOAK, its old name, was read until 0.132.0), and with it, no docker or a container that does not start is a failure, not a skip.
 
 Image pinned exactly, realm from tests/keycloak/realm.json (public client `agent-bus`, the device
 grant and, since ADR-040, the authorization code to a loopback redirect (PKCE optional at the client,
@@ -52,10 +52,10 @@ def _docker_ok() -> bool:
 def issuer() -> Iterator[str]:
     # Only in their own workflow (keycloak.yml): a runner with docker would
     # otherwise start Keycloak in every test job too.
-    if os.environ.get("MM_TEST_KEYCLOAK") != "1":
-        pytest.skip("MM_TEST_KEYCLOAK=1 is not set (keycloak.yml sets it)")
+    if os.environ.get("CB_TEST_KEYCLOAK") != "1":
+        pytest.skip("CB_TEST_KEYCLOAK=1 is not set (keycloak.yml sets it)")
     if not _docker_ok():
-        pytest.fail("MM_TEST_KEYCLOAK=1 is set but docker is not available")
+        pytest.fail("CB_TEST_KEYCLOAK=1 is set but docker is not available")
     name = f"mm-login-kc-{uuid.uuid4().hex[:8]}"
     run = subprocess.run(
         ["docker", "run", "-d", "--rm", "--name", name, "-p", "127.0.0.1::8080",
