@@ -6,6 +6,7 @@ Needs `helm` on the path; without it every test is skipped.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -23,11 +24,17 @@ LINT_VALUES = CHART / "ci" / "lint-values.yaml"
 pytestmark = pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
 
 
+def _kube(extra: tuple[str, ...]) -> list[str]:
+    """A cluster render needs Kubernetes 1.34 (minReadySeconds with Parallel): helm template's own
+    default KubeVersion depends on the Helm release, so the tests say it unless a test sets it."""
+    return [] if "--kube-version" in extra else ["--kube-version", "1.34.0"]
+
+
 def render(*extra: str, values: Path | None = LINT_VALUES) -> list[dict]:
     cmd = ["helm", "template", "t", str(CHART)]
     if values is not None:
         cmd += ["-f", str(values)]
-    cmd += list(extra)
+    cmd += list(extra) + _kube(extra)
     out = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
     return [d for d in yaml.safe_load_all(out) if d]
 
@@ -36,7 +43,7 @@ def fails(*extra: str, values: Path | None = LINT_VALUES) -> str:
     cmd = ["helm", "template", "t", str(CHART)]
     if values is not None:
         cmd += ["-f", str(values)]
-    r = subprocess.run(cmd + list(extra), capture_output=True, text=True)
+    r = subprocess.run(cmd + list(extra) + _kube(extra), capture_output=True, text=True)
     assert r.returncode != 0
     return r.stderr
 
@@ -493,17 +500,131 @@ def test_a_cluster_starts_its_pods_together_and_one_node_stays_as_it_was():
     assert "podManagementPolicy" not in of_kind(render(), "StatefulSet", "nats")["spec"]
 
 
+def _immutable_fields(sts: dict) -> dict:
+    """What Kubernetes does not let an upgrade change on an existing StatefulSet (the selector, the
+    service name, the pod management policy, the claim templates): no version label, no image."""
+    spec = sts["spec"]
+    return {k: spec.get(k) for k in ("serviceName", "selector", "podManagementPolicy", "volumeClaimTemplates")}
+
+
 def test_a_cluster_marks_its_claims_and_one_node_changes_nothing():
     # The chart's lookup refuses a cluster on an old single node's claim `data-<name>-0` that has no
     # cluster label. volumeClaimTemplates and podManagementPolicy are immutable: only a cluster
-    # renders them new; a one-node StatefulSet is byte-for-byte what 0.132.0 rendered, or every
-    # existing release would fail at its next upgrade.
+    # renders them new; a one-node StatefulSet keeps what 0.132.0 rendered in those fields, or every
+    # existing release would fail at its next upgrade. The golden file is compared in those fields
+    # only, so a version bump (labels, image) does not turn it red.
     claim = of_kind(render(*CLUSTER_SETS), "StatefulSet", "nats")["spec"]["volumeClaimTemplates"][0]
     assert claim["metadata"]["labels"]["choirbus.io/nats-cluster"] == "true"
     one = of_kind(render(), "StatefulSet", "nats")
     assert "labels" not in one["spec"]["volumeClaimTemplates"][0]["metadata"]
     golden = ROOT / "tests" / "helm" / "golden" / "nats-statefulset-one-node.yaml"
-    assert one == yaml.safe_load(golden.read_text())  # rendered at 9ac1eb467, release name t
+    assert _immutable_fields(one) == _immutable_fields(yaml.safe_load(golden.read_text()))  # release name t
+
+
+def test_the_golden_comparison_turns_red_for_a_policy_or_a_claim_label():
+    golden = _immutable_fields(yaml.safe_load(
+        (ROOT / "tests" / "helm" / "golden" / "nats-statefulset-one-node.yaml").read_text()))
+    one = of_kind(render(), "StatefulSet", "nats")
+    assert _immutable_fields(one) == golden
+    policy = copy.deepcopy(one)
+    policy["spec"]["podManagementPolicy"] = "Parallel"
+    assert _immutable_fields(policy) != golden
+    labelled = copy.deepcopy(one)
+    labelled["spec"]["volumeClaimTemplates"][0]["metadata"]["labels"] = {"choirbus.io/nats-cluster": "true"}
+    assert _immutable_fields(labelled) != golden
+    bumped = copy.deepcopy(one)
+    bumped["metadata"]["labels"]["app.kubernetes.io/version"] = "9.9.9"
+    bumped["spec"]["template"]["spec"]["containers"][0]["image"] = "x@sha256:0"
+    assert _immutable_fields(bumped) == golden  # a bump alone changes nothing compared
+
+
+def test_a_cluster_needs_kubernetes_1_34_and_one_node_asks_no_version():
+    # Parallel pod management takes minReadySeconds out of the rolling update before 1.34
+    err = fails(*CLUSTER_SETS, "--kube-version", "1.33.5")
+    assert "needs Kubernetes 1.34 or later for minReadySeconds to hold in a rolling update" in err
+    assert "--kube-version" in err
+    for ok in ("1.34.0", "v1.35.2-gke.1000"):
+        assert of_kind(render(*CLUSTER_SETS, "--kube-version", ok), "StatefulSet", "nats")["spec"]["replicas"] == 3
+    # one node: no version check, the same objects at any version
+    old = render("--kube-version", "1.28.0")
+    assert old == render("--kube-version", "1.34.0")
+
+
+# `lookup` answers nothing under helm template, so the refusal is a named template that takes what
+# lookup would have returned; the test renders it through a copy of the chart with one more file.
+GUARD_TEMPLATE = (
+    '{{- $r := include "choirbus.natsChangeRefusal" (dict "name" "t-nats" "replicas" (int .Values.gt.replicas)'
+    ' "existing" (default dict .Values.gt.existing) "claim" (default dict .Values.gt.claim)) -}}\n'
+    'refusal: {{ $r | quote }}\n'
+)
+
+
+def _sts(was: int, labelled: object = None, claims: bool = True) -> dict:
+    spec: dict = {"replicas": was}
+    if claims:
+        meta: dict = {"name": "data"}
+        if labelled is not None:
+            meta["labels"] = {"choirbus.io/nats-cluster": labelled}
+        spec["volumeClaimTemplates"] = [{"metadata": meta}]
+    return {"spec": spec}
+
+
+def _claim(labelled: object = None) -> dict:
+    return {"metadata": {"name": "data-t-nats-0", **({"labels": {"choirbus.io/nats-cluster": labelled}} if labelled is not None else {})}}
+
+
+GUARD_CASES = [
+    # (id, requested, existing StatefulSet, claim, refused)
+    ("one-on-one", 1, _sts(1), None, False),
+    ("one-to-three", 3, _sts(1), None, True),
+    ("three-to-one", 1, _sts(3, "true"), None, True),
+    ("three-on-three", 3, _sts(3, "true"), None, False),
+    ("single-at-0-to-three", 3, _sts(0), None, True),
+    ("cluster-at-0-to-three", 3, _sts(0, "true"), None, False),
+    ("single-at-0-to-one", 1, _sts(0), None, False),
+    ("cluster-at-0-to-one", 1, _sts(0, "true"), None, True),
+    ("single-without-claim-templates-to-one", 1, _sts(1, claims=False), None, False),
+    ("single-without-claim-templates-at-0-to-one", 1, _sts(0, claims=False), None, False),
+    ("single-without-claim-templates-at-0-to-three", 3, _sts(0, claims=False), None, True),
+    ("label-false-is-no-cluster-to-three", 3, _sts(0, "false"), None, True),
+    ("label-false-is-no-cluster-to-one", 1, _sts(0, "false"), None, False),
+    ("old-claim-to-three", 3, None, _claim(), True),
+    ("cluster-claim-to-three", 3, None, _claim("true"), False),
+    ("cluster-claim-to-one", 1, None, _claim("true"), True),
+    ("old-claim-to-one", 1, None, _claim(), False),
+    ("claim-label-false-to-one", 1, None, _claim("false"), False),
+    ("nothing-to-one", 1, None, None, False),
+    ("nothing-to-three", 3, None, None, False),
+]
+
+
+@pytest.fixture(scope="module")
+def guard_chart(tmp_path_factory) -> Path:
+    dst = tmp_path_factory.mktemp("guard") / "choirbus"
+    shutil.copytree(CHART, dst)
+    (dst / "templates" / "zz-guard.yaml").write_text(GUARD_TEMPLATE)
+    return dst
+
+
+@pytest.mark.parametrize("name, replicas, existing, claim, refused", GUARD_CASES, ids=[c[0] for c in GUARD_CASES])
+def test_the_replica_change_refusal_for_what_lookup_would_return(guard_chart, tmp_path, name, replicas, existing, claim, refused):
+    vals = tmp_path / "gt.json"
+    vals.write_text(json.dumps({"gt": {"replicas": replicas, "existing": existing, "claim": claim}}))
+    cmd = ["helm", "template", "t", str(guard_chart), "-f", str(LINT_VALUES), "-f", str(vals),
+           "--show-only", "templates/zz-guard.yaml"]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    said = yaml.safe_load(r.stdout)["refusal"]
+    assert bool(said) == refused, said
+    if refused:
+        assert "operator guide" in said and "nats" in said
+
+
+def test_the_chart_fails_with_the_refusal_text():
+    # nats.yaml turns the template's answer into the render's failure; helm template has no cluster
+    # to ask, so what stays untested offline is only the two `lookup` calls themselves
+    src = (CHART / "templates" / "nats.yaml").read_text()
+    assert 'include "choirbus.natsChangeRefusal"' in src and src.count('lookup "') == 2
 
 
 def test_the_routes_are_not_advertised_to_clients():
@@ -528,7 +649,8 @@ def test_the_login_service_can_be_paused_for_a_restore():
 def test_the_cluster_values_file_lints_and_renders():
     docs = render("-f", str(CLUSTER_VALUES))
     assert of_kind(docs, "StatefulSet", "nats")["spec"]["replicas"] == 3
-    r = subprocess.run(["helm", "lint", str(CHART), "-f", str(LINT_VALUES), "-f", str(CLUSTER_VALUES)],
+    r = subprocess.run(["helm", "lint", str(CHART), "-f", str(LINT_VALUES), "-f", str(CLUSTER_VALUES),
+                        "--kube-version", "1.34.0"],
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
 

@@ -20,24 +20,24 @@
   data (operator guide, "Scale NATS from one node to three": into a new release). lookup answers
   nothing under `helm template` and in some GitOps tools: nothing is refused there. */ -}}
 {{- $existing := lookup "apps/v1" "StatefulSet" .Release.Namespace $name -}}
-{{- if $existing -}}
-{{- $was := int $existing.spec.replicas -}}
-{{- /* A StatefulSet scaled to 0 (the volume backup of a single node) is one node that was: only one
-  node may come back from it, unless its claim template says it was a cluster. */ -}}
-{{- $wasCluster := eq (toString (index (default dict (index $existing.spec.volumeClaimTemplates 0).metadata.labels) "choirbus.io/nats-cluster")) "true" -}}
-{{- if or (and (eq $was 1) $cluster) (and (gt $was 1) (not $cluster)) (and (eq $was 0) $cluster (not $wasCluster)) -}}
-{{- fail (printf "nats.replicas: the StatefulSet %s runs %d node(s) and nats.replicas is %d: a change between one node and more is not made in place (a cluster does not adopt a single node's data, and a single server refuses streams with several copies); install a new release (operator guide, \"Scale NATS from one node to three\")" $name $was $replicas) -}}
+{{- /* No StatefulSet, but the single node's (or a cluster's) claim of an uninstalled release may still
+  be there (helm uninstall keeps it): a cluster node would attach a single node's and delete its
+  streams after about 30 s, a single server would start on a cluster's volume. A cluster's own
+  claims carry the label. */ -}}
+{{- $claim := dict -}}
+{{- if not $existing -}}
+{{- $claim = lookup "v1" "PersistentVolumeClaim" .Release.Namespace (printf "data-%s-0" $name) -}}
 {{- end -}}
-{{- else if $cluster -}}
-{{- /* No StatefulSet, but the single node's claim of an uninstalled release is still there (helm
-  uninstall keeps it): a cluster node would attach it and delete its streams after about 30 s.
-  A cluster's own claims carry the label. */ -}}
-{{- $claim := lookup "v1" "PersistentVolumeClaim" .Release.Namespace (printf "data-%s-0" $name) -}}
-{{- if and $claim (not (hasKey (default dict $claim.metadata.labels) "choirbus.io/nats-cluster")) -}}
-{{- fail (printf "nats.replicas: the claim data-%s-0 exists and is not a cluster's: an old volume would be attached to a cluster node and its streams deleted after about 30 s; install under a new release name, or delete the claim after a backup (operator guide, \"Scale NATS from one node to three\")" $name) -}}
-{{- end -}}
+{{- $refusal := include "choirbus.natsChangeRefusal" (dict "name" $name "replicas" $replicas "existing" $existing "claim" $claim) -}}
+{{- if $refusal -}}
+{{- fail $refusal -}}
 {{- end -}}
 {{- if $cluster -}}
+{{- /* Parallel pod management (below) takes minReadySeconds out of the rolling update on Kubernetes
+  up to 1.33 (the loop waits only for readiness there); from 1.34 it counts. */ -}}
+{{- if semverCompare "<1.34-0" .Capabilities.KubeVersion.Version -}}
+{{- fail (printf "nats.replicas above 1 needs Kubernetes 1.34 or later for minReadySeconds to hold in a rolling update (this cluster says %s): with Parallel pod management an older Kubernetes restarts the next node as soon as the previous one is ready, and a stream can lose its majority; helm template without a cluster takes --kube-version" .Capabilities.KubeVersion.Version) -}}
+{{- end -}}
 {{- if ne (toString $n.clusterPreview) "true" -}}
 {{- fail "nats.replicas above 1: more than one NATS node is not released yet: a person's answer is confirmed stored only once ADR-046 is built in the console and the bridge (nats.clusterPreview: true accepts that)" -}}
 {{- end -}}

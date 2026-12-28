@@ -248,3 +248,35 @@ one refuses them, and its certificate needs no CA of ours), that Secret's ca.crt
 {{- if not (has $r (list 1 3 5)) }}{{ fail (printf "nats.replicas: 1, 3 or 5 (a cluster needs an odd count for a quorum); got %v" .Values.nats.replicas) }}{{ end -}}
 {{- $r -}}
 {{- end -}}
+
+{{/* Why the NATS StatefulSet of a release may not take nats.replicas, or "" when it may. The input is
+  what `lookup` returned (an empty map for nothing): the release's StatefulSet, or, when there is none, the
+  claim data-<name>-0 an uninstalled release left. A change between one node and more is not made in place
+  in either direction: a cluster does not adopt a single node's data, and a single server refuses streams
+  with several copies. A StatefulSet at 0 (the volume backup of a single node) is what its claim template's
+  label says it was; without a claim template it was a single node. Read by tests/helm with values for lookup. */}}
+{{- define "choirbus.natsChangeRefusal" -}}
+{{- $key := "choirbus.io/nats-cluster" -}}
+{{- $cluster := gt (int .replicas) 1 -}}
+{{- if .existing -}}
+{{- $sp := default dict .existing.spec -}}
+{{- $was := int $sp.replicas -}}
+{{- $labels := dict -}}
+{{- $vcts := default list $sp.volumeClaimTemplates -}}
+{{- if $vcts -}}
+{{- $labels = default dict (default dict (first $vcts).metadata).labels -}}
+{{- end -}}
+{{- $wasCluster := eq (toString (index $labels $key)) "true" -}}
+{{- if or (and $cluster (or (eq $was 1) (and (eq $was 0) (not $wasCluster)))) (and (not $cluster) (or (gt $was 1) $wasCluster)) -}}
+{{- printf "nats.replicas: the StatefulSet %s runs %d node(s)%s and nats.replicas is %d: a change between one node and more is not made in place, in either direction (a cluster does not adopt a single node's data, and a single server refuses streams with several copies; a StatefulSet's claim templates cannot change either); install a new release (operator guide, \"Scale NATS from one node to three\")" .name $was (ternary " that were a cluster's" "" $wasCluster) (int .replicas) -}}
+{{- end -}}
+{{- else if .claim -}}
+{{- $labels := default dict (default dict .claim.metadata).labels -}}
+{{- $claimCluster := eq (toString (index $labels $key)) "true" -}}
+{{- if and $cluster (not $claimCluster) -}}
+{{- printf "nats.replicas: the claim data-%s-0 exists and is not a cluster's: an old volume would be attached to a cluster node and its streams deleted after about 30 s; install under a new release name, or delete the claim after a backup (operator guide, \"Scale NATS from one node to three\")" .name -}}
+{{- else if and (not $cluster) $claimCluster -}}
+{{- printf "nats.replicas: the claim data-%s-0 is a cluster's (it carries the label %s): a single server refuses its streams with several copies; install under a new release name, or delete the claim after a backup (operator guide, \"Scale NATS from one node to three\")" .name $key -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
