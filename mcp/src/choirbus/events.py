@@ -64,7 +64,7 @@ class ReactionEvent:
 @dataclass(frozen=True)
 class RemarkEvent:
     """A person's remark from the operator console in the thread of an own open ask, its sender
-    trusted (RT-6.11 step 13, ADR-031). Never a post or a reply: no command, approval or answer by words."""
+    trusted (RT-6.11 step 14, ADR-031). Never a post or a reply: no command, approval or answer by words."""
 
     post: Post
     channel_id: str

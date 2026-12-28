@@ -59,7 +59,7 @@ class Pending(NamedTuple):
 
 def counts_waiting(event: Any, own: Collection[str]) -> bool:
     """Whether a queued event counts as waiting: not gated, none of the server's `own`, and no
-    console remark over its hourly bound (RT-6.11 step 13)."""
+    console remark over its hourly bound (RT-6.11 step 14)."""
     if event.gated or event.kind in own:
         return False
     return not (event.kind == "remark" and event.raw and event.raw["held"])

@@ -992,7 +992,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # an `ANSWER` wakes it to check. A few phrases shortened for it, no budget raised. turnend.py: the listener's rule (code lines).
 # chain/0134-host (#1687, #1690, #1819, #1806, #666, #1787, #1644, #311): both sides above, and coordinator.md
 # point 3 of the hourly check cut to "never one waiting on a human or a review" (the budget); recomputed.
-# #770: the instructions and SKILL.md say a console remark approves nothing (RT-6.11 step 13), other words
+# #770: the instructions and SKILL.md say a console remark approves nothing (RT-6.11 step 14), other words
 # shortened for room; a pushed tag of a remark carries `remark_by_trusted`.
 _MODEL_TEXT_SHA256 = "fbd2e1abdc8811597be4ded1e36a4802e9f9373a49b3c5c2ae6203aef65c53ef"
 # 0.119.0 (the version in the instructions, the bump).

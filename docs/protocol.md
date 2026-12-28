@@ -480,7 +480,7 @@ is dropped there.
 ## Over NATS: a person's remark from the operator console
 
 [ADR-031](arc42/09-architecture-decisions.md#adr-031-the-consoles-free-text-answer-to-a-question-ask-and-a-remark-in-an-asks-thread),
-[arc42 §6.11 step 13](arc42/06-runtime-view.md#611-asking-a-human) (#770). A free text in an open ask's
+[arc42 §6.11 step 14](arc42/06-runtime-view.md#611-asking-a-human) (#770). A free text in an open ask's
 thread, under the person's own NATS credential:
 
 ```

@@ -1,4 +1,4 @@
-"""A person's remark from the operator console in an open ask's thread (RT-6.11 step 13, ADR-031, #770):
+"""A person's remark from the operator console in an open ask's thread (RT-6.11 step 14, ADR-031, #770):
 the strict decoder of `<bus>.remark.<home>.<anchor>`, the people consumer's third filter, the event the
 asking session makes of it (never a trusted human's word, no answer, no verdict), what it marks answered,
 when it wakes, and the hosts before it."""
@@ -46,7 +46,7 @@ def _body(text: str = TEXT, ask: int = SEQ, **kw: Any) -> bytes:
 
 @pytest.mark.parametrize("case", VECTORS, ids=[c["why"] for c in VECTORS])
 def test_the_shared_vectors_hold_for_this_decoder(case: dict[str, Any]) -> None:
-    """RT-6.11 step 13: each shared case decodes or is refused exactly as the file says; a refusal's
+    """RT-6.11 step 14: each shared case decodes or is refused exactly as the file says; a refusal's
     text holds none of the body."""
     try:
         decode_console_remark(case["body"].encode("utf-8"))
@@ -301,7 +301,7 @@ async def test_against_a_real_server_a_remark_comes_on_the_people_consumer(rig: 
 
 
 async def test_a_remark_before_the_attestation_is_held_and_told_once(world: World) -> None:
-    """RT-6.11 step 13: shortly after a reconnect the session has no fresh attestation and can judge no
+    """RT-6.11 step 14: shortly after a reconnect the session has no fresh attestation and can judge no
     sender; the text waits in memory and is told once, when the attestation is there."""
     att = world.fake.attestations.pop(ME)
     await _remark(world)

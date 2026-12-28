@@ -241,7 +241,7 @@ PERSON = "hu:"  # the author id of a person over NATS: PERSON + anchor (RT-6.42)
 PEOPLE_KEY_SEC = 3600.0  # how long a person's event key drops its repeat (RT-6.42 step 9)
 PEOPLE_KEYS_MAX = 100_000  # keys held at most; the oldest go first
 PEOPLE_CHECK_SEC = 10.0  # how often the bridge's signals are looked at (RT-6.42 step 9)
-# RT-6.11 step 13: console remarks kept while this session has no fresh attestation to judge their
+# RT-6.11 step 14: console remarks kept while this session has no fresh attestation to judge their
 # sender by (after a reconnect), and for how long.
 REMARK_HOLD, REMARK_HOLD_SEC = 20, 900.0
 UNAPPROVED_SEC = 86400.0  # how long the reads remember an event without approver: an ask's 24 h
@@ -687,7 +687,7 @@ def parse_dm_id(value: str) -> int | None:
 
 
 def _host_ask(ask: natsbus.OpenAsk) -> bool:
-    """An ask the server posted itself, which takes no remark (RT-6.11 step 13): for a held foreign
+    """An ask the server posted itself, which takes no remark (RT-6.11 step 14): for a held foreign
     request (ADR-045), or a login approval."""
     return ask.scope == foreignmark.MARK_SCOPE or ask.title == login_notice.ASK_TITLE
 
@@ -1238,7 +1238,7 @@ class NatsPort:
         # Plan B piece 6: people's replies in the thread of a NATS post (an ask's), by Mattermost id
         self._person_replies: OrderedDict[str, Post] = OrderedDict()
         self.questions = questions.Questions()  # a person's last post per thread, for `ANSWER` (RT-6.14 step 2)
-        # RT-6.11 step 13: console remarks, for get_thread alone. Never among the replies, which
+        # RT-6.11 step 14: console remarks, for get_thread alone. Never among the replies, which
         # the answered checks count.
         self._remarks: OrderedDict[str, Post] = OrderedDict()
         # (channel, sequence) -> (until when, the event, its backlog.Pin): senders not yet judged (REMARK_HOLD)
@@ -1524,7 +1524,7 @@ class NatsPort:
                 refusals.reports.keyed(key)
                 bus.on_mirror_refused = refusals.reports.report  # RT-6.47 step 13
                 bus.on_answer = self._on_console_answer  # a person's answer from the console (RT-6.11 step 8)
-                bus.on_remark = self._on_console_remark  # and their remark (RT-6.11 step 13)
+                bus.on_remark = self._on_console_remark  # and their remark (RT-6.11 step 14)
                 bus.on_verdict = self._on_console_verdict  # and one to a permission prompt (RT-6.13 step 11)
                 bus.card_source = self._card
                 bus.dm_source = self._dm_on  # plan B piece 3: stated in every presence
@@ -4081,7 +4081,7 @@ class NatsPort:
 
     async def check_people(self) -> None:
         """Look at the bridge's signals of every channel of the bus (RT-6.42 step 9), and judge the console
-        remarks that waited for this session's attestation (RT-6.11 step 13)."""
+        remarks that waited for this session's attestation (RT-6.11 step 14)."""
         await self._judge_held_remarks()
         for ch in self._people_channels():
             self._note_switch(ch)
@@ -5066,7 +5066,7 @@ class NatsPort:
         return True
 
     async def _on_console_remark(self, ev: natsbus.RemarkEvent, mark: backlog.Pin | None = None) -> None:
-        """A person's remark from the console (RT-6.11 step 13, ADR-031): told to the asking session
+        """A person's remark from the console (RT-6.11 step 14, ADR-031): told to the asking session
         alone. Anything else is dropped, logged with the reason and the home alone, once a minute."""
         why = await self._console_remark(ev, mark)
         if why:
@@ -5141,7 +5141,7 @@ class NatsPort:
                 await self._on_console_remark(ev, mark)
 
     def remarks_of(self, root: str) -> list[Post]:
-        """The console remarks held for the thread `root`, oldest first (RT-6.11 step 13)."""
+        """The console remarks held for the thread `root`, oldest first (RT-6.11 step 14)."""
         return sorted((p for p in self._remarks.values() if p.root_id == root), key=lambda p: p.create_at)
 
     def _keep_foreign(self, ev: natsbus.AnswerEvent) -> None:

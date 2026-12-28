@@ -2043,7 +2043,7 @@ def decode_console_answer(data: bytes) -> ConsoleAnswer:
     return ConsoleAnswer(ask, choice, card, raw)
 
 
-# --- a person's remark from the operator console (RT-6.11 step 13, #770, ADR-031) ------------
+# --- a person's remark from the operator console (RT-6.11 step 14, #770, ADR-031) ------------
 # `<bus>.remark.<home>.<anchor>`, under the person's own credential: a free text in the thread of
 # an open ask. Never an answer: no choice and no card. The person is the subject's, never the body's.
 REMARK_MAX = 8 * 1024  # bytes of a remark's body: the person's payload limit (callout.MaxPersonPayload)
@@ -2983,7 +2983,7 @@ class AnswerEvent:
 
 @dataclass(frozen=True)
 class RemarkEvent:
-    """A person's remark from the console, from `<bus>.remark.<where>.<anchor>` (RT-6.11 step 13)."""
+    """A person's remark from the console, from `<bus>.remark.<where>.<anchor>` (RT-6.11 step 14)."""
 
     where: str  # the channel name
     anchor: str  # the subject's last token as a person: always an anchor, never UNBOUND
@@ -3181,7 +3181,7 @@ class NatsBus:
         self.on_mirror_refused: Callable[[refusals.Refusal], None] | None = None
         # A person's answer from the console on the people consumer (RT-6.11 step 8).
         self.on_answer: AnswerCallback | None = None
-        self.on_remark: Callable[[RemarkEvent], Awaitable[None]] | None = None  # RT-6.11 step 13
+        self.on_remark: Callable[[RemarkEvent], Awaitable[None]] | None = None  # RT-6.11 step 14
         # A person's answer to a permission prompt, on the same subject (RT-6.13 step 11).
         self.on_verdict: VerdictCallback | None = None
         self._drops = DropLog(log)  # console answers' drops: once a minute per reason and home
@@ -6021,7 +6021,7 @@ class NatsBus:
         """The sender of a message on the people consumer of `channel` and its kind of subject:
         `<bus>.hu.<channel>.<anchor>` (`hu`, or UNBOUND, an account bound to nobody),
         `<bus>.ans.<channel>.<anchor>` (`ans`, RT-6.11 step 8) or `<bus>.remark.<channel>.<anchor>`
-        (`remark`, step 13), the last two under the person's own credential: an anchor, never
+        (`remark`, step 14), the last two under the person's own credential: an anchor, never
         UNBOUND. None, logged, for any other subject."""
         tokens = subject.split(".")
         kind = tokens[1] if len(tokens) == 4 else ""
@@ -6036,7 +6036,7 @@ class NatsBus:
         return anchor, kind
 
     async def _on_remark_deliver(self, d: _Delivery, replayed: bool) -> None:
-        """A console remark (RT-6.11 step 13): decoded strictly and handed to `on_remark`; a body that
+        """A console remark (RT-6.11 step 14): decoded strictly and handed to `on_remark`; a body that
         does not decode is dropped with its reason and the home, never its content, once a minute."""
         try:
             got = decode_console_remark(d.data)

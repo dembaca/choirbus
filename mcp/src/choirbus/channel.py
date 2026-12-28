@@ -361,7 +361,7 @@ REMARK_WAKES, REMARK_WINDOW_SEC = 20, 3600.0
 
 
 class RemarkWakes:
-    """The hourly bound of a session's wakes by console remarks (RT-6.11 step 13)."""
+    """The hourly bound of a session's wakes by console remarks (RT-6.11 step 14)."""
 
     def __init__(self) -> None:
         self._woke: dict[tuple[str, str], deque[float]] = {}
@@ -383,7 +383,7 @@ def _own_rules(item: Mapping[str, Any], in_my_thread: bool, my_root: bool) -> st
     back, a console remark, a post in a guest channel."""
     if _held(item):
         return ""
-    if item.get("kind") == "remark":  # RT-6.11 step 13: a trusted person's, within the hourly bound
+    if item.get("kind") == "remark":  # RT-6.11 step 14: a trusted person's, within the hourly bound
         return ADDRESSED if item.get("remark_by_trusted") and not item.get("remark_held") else ""
     return _guest_reason(item, in_my_thread, my_root) if item.get("guest") else None
 
@@ -477,7 +477,7 @@ def digest(items: Sequence[Mapping[str, Any]], since: float) -> dict[str, Any]:
         text = inert(" ".join(tasks.compact(str(post.get("message", ""))).split()))
         where = f"post {post.get('id', '')}" + (f", thread {post['root_id']}" if post.get("root_id") else "")
         mark = "(not trusted) " if item.get("gated") else ""
-        mark = "(remark) " if item.get("kind") == "remark" else mark  # RT-6.11 step 13
+        mark = "(remark) " if item.get("kind") == "remark" else mark  # RT-6.11 step 14
         line = (f"- {item.get('kind')}: {text[:300]}" if not post.get("id") else  # the server's own (RT-6.25)
                 f"- {mark}[{post.get('at', '')}] {post.get('author', '')} ({where}): {text[:300]}")
         if attached := files.attribute(post.get("files")):
@@ -518,7 +518,7 @@ _FLAGS = (
     "for_circle",  # RT-6.53 step 6: the first agent of the author's circle answers
     "task_only",  # RT-6.67 step 10: a person's direct message: a task at most, never an approval
     "cut",  # RT-6.67 step 10: the bridge shortened that direct message's body at its bound
-    "remark_by_trusted",  # RT-6.11 step 13: a console remark's writer is trusted; it approves nothing
+    "remark_by_trusted",  # RT-6.11 step 14: a console remark's writer is trusted; it approves nothing
 )
 
 

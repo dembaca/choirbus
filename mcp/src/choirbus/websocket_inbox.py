@@ -29,7 +29,7 @@ from .model import Channel, Post, Reaction, UnreadChannel
 log = logging.getLogger(__name__)
 
 
-# RT-6.11 step 13: a console remark. Like a reaction no post of the channel: it moves no read mark.
+# RT-6.11 step 14: a console remark. Like a reaction no post of the channel: it moves no read mark.
 REMARK = "remark"
 NOT_POSTS = ("reaction", REMARK)
 # Events the server raises itself, with no post behind them: a stall (RT-6.19),
@@ -297,7 +297,7 @@ class WebSocketInbox:
     _words: dict[tuple[str, str], asks.Word] = field(default_factory=dict, repr=False, init=False)
     # RT-6.11 step 3: a reaction's key -> when its person took it back (ms): an older copy of it is not told.
     _taken_back: dict[str, int] = field(default_factory=dict, repr=False, init=False)
-    # RT-6.11 step 13: (person, channel) -> when their remarks woke (REMARK_WAKES).
+    # RT-6.11 step 14: (person, channel) -> when their remarks woke (REMARK_WAKES).
     _remark_wakes: RemarkWakes = field(default_factory=RemarkWakes, repr=False, init=False)
     # Epoch s of the newest post seen in the home, for the status line (RT-6.10 step 3); None: none.
     last_home_at: int | None = field(default=None, repr=False, init=False)
@@ -897,7 +897,7 @@ class WebSocketInbox:
                     and post.create_at > time.time() * 1000 - unread.DAY_MS)
 
     async def _on_remark(self, event: RemarkEvent) -> None:
-        """Queue a console remark (RT-6.11 step 13): none of a post's rules apply to it (no command,
+        """Queue a console remark (RT-6.11 step 14): none of a post's rules apply to it (no command,
         gate, receipt or departed check). Its sender the port checked."""
         post = event.post
         if post.id in self._seen_ids:

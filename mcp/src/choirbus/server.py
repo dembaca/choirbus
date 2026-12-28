@@ -4543,7 +4543,7 @@ async def _dm_thread(client: ChatPort, post_id: str, raw: bool) -> str:
 
 
 async def _thread_remarks(client: ChatPort, root: str) -> dict[str, list[dict[str, Any]]]:
-    """RT-6.11 step 13: the thread's console remarks, beside its posts, never among them (no read or
+    """RT-6.11 step 14: the thread's console remarks, beside its posts, never among them (no read or
     check takes one for a reply), with a remark's marks."""
     got = client.remarks_of(root)
     if not got:
@@ -5016,7 +5016,7 @@ def _ask_answer(event: Any, item: dict[str, Any]) -> bool:
 
 
 def _remark_woke(event: Any, item: dict[str, Any]) -> bool:
-    """RT-6.11 step 13: a console remark that wakes the agent."""
+    """RT-6.11 step 14: a console remark that wakes the agent."""
     return bool(event.kind == REMARK and item.get("remark_by_trusted") and not item.get("remark_held"))
 
 
@@ -5402,7 +5402,7 @@ def _apart_item(uid: str, event: Any, trusted: Mapping[str, str], questions: Map
 
 
 def _remark_item(uid: str, event: Any, trusted: Mapping[str, str], questions: Mapping[str, str]) -> dict[str, Any]:
-    """RT-6.11 step 13, ADR-031 point 4: a console remark. Never from_trusted_human, and no via, answer
+    """RT-6.11 step 14, ADR-031 point 4: a console remark. Never from_trusted_human, and no via, answer
     or choice, so no path that approves reads it; only the wake rules read remark_by_trusted. A trusted
     person's ends the wait of a question ask alone."""
     by_trusted = event.post.user_id in trusted

@@ -713,7 +713,7 @@ def _approval(pid: str, ks: dict[str, str], cards: dict[str, str]) -> bool:
 
 
 def takes_remark_answer(uid: str, post_id: str) -> bool:
-    """Whether a console remark ends the wait of `post_id` (RT-6.11 step 13): a question ask of class
+    """Whether a console remark ends the wait of `post_id` (RT-6.11 step 14): a question ask of class
     approach or none. An ask for an approval stays open."""
     if not uid or kinds(uid).get(post_id) != "question":
         return False

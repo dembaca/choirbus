@@ -7815,7 +7815,7 @@ fails):
 4. Remarks on an ask older than 24 h while the agent still lists it (recommended: yes,
    point 1).
 
-**Addition of 2026-12-24: the agent's side as built (0.134.0, #770; RT-6.11 step 13).** It
+**Addition of 2026-12-24: the agent's side as built (0.134.0, #770; RT-6.11 step 14).** It
 differs from the decision above in these points:
 
 - **Only the asking session takes a remark** (point 3 also gave it to another session of the home
