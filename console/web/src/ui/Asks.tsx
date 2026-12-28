@@ -2,7 +2,7 @@ import { useEffect, useReducer, useRef, useState, type KeyboardEvent, type Mouse
 import { AnswerRefused, isNatsPostId, type AgentCard, type AnswerChoice, type Ask, type ConsoleApi, type GoalBy,
   type MemberAnswers, type Operator } from "../api/types"
 import { loginHref, SignedOutError } from "../api/http"
-import { askerName } from "./agents"
+import { askerName, isOpen } from "./agents"
 import { AgentLabel } from "./AgentList"
 import { loadThread } from "./threadPosts"
 import { answerDisabled, overNats } from "./ThreadDrawer"
@@ -39,14 +39,24 @@ export function askGroup(ask: Pick<Ask, "home" | "repo" | "owner">, by: GoalBy):
 const freshOf = (count: Counts | undefined, reads: Reads, id: string): number =>
   count === undefined ? 0 : unread(count.others, reads, id)
 
-/** Whether an ask is on the page under the filter (the Asks page's open / answered / all): an
- * expired ask is still open, as in the count in the tab; a link's ask is always shown. */
+/** Whether an ask is in the filter's state (the Asks page's open / answered / all). An expired
+ * one is not open: it stands in a section of its own below the open ones (ExpiredAsks). */
 export function inState(ask: Pick<Ask, "end">, state: AskState): boolean {
-  return state === "all" || (state === "answered") === (ask.end === "answered")
+  return state === "all" || ask.end === state
+}
+
+/** The asks on the page: the rows of the groups, and the expired ones, newest first (#1820),
+ * under every filter but "answered". The ask a link points at is always among them. */
+export function shownAsks(all: readonly Ask[], state: AskState, focusKey: string | null): { rows: Ask[]; expired: Ask[] } {
+  const linked = (a: Ask) => askKey(a) === focusKey
+  return {
+    rows: all.filter((a) => a.end !== "expired" && (inState(a, state) || linked(a))),
+    expired: all.filter((a) => a.end === "expired" && (state !== "answered" || linked(a))).sort((a, b) => b.at - a.at),
+  }
 }
 
 /** Whether an ask waits on the operator now: open and asked of them. */
-const waitsOnYou = (a: Ask): boolean => a.forMe === true && a.end === "open"
+const waitsOnYou = (a: Ask): boolean => a.forMe === true && isOpen(a)
 
 export interface AskGroup { key: string; label: string; asks: Ask[] }
 
@@ -179,8 +189,8 @@ export function answeredText(ask: Ask): string {
  * thread button with its post count and the red count of replies by others since
  * the operator last opened the thread. A click on the
  * row unfolds it: the need's decision, the answer box and "Chat with agent". Asks
- * older than 24 h are expired; those of an agent without fresh presence "agent
- * gone" (RT-6.43 step 6). The answer buttons send (RT-6.43 step 14) only where the server
+ * the server calls expired (24 h without an answer) stand in a folded section below
+ * (ExpiredAsks); those of an agent without fresh presence are "agent gone" (RT-6.43 step 6). The answer buttons send (RT-6.43 step 14) only where the server
  * says the console may answer (`consoleAnswer`: an ask over NATS, whole, open, of a
  * reachable agent on 0.111.0 or later); elsewhere they are disabled and say where to
  * answer (whyNotHere). The need is plain text, never markup. */
@@ -234,7 +244,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   const focused = focusedAsk(all, focus)
   const focusKey = focused ? askKey(focused) : null
   // the filter hides what it does not name, but never the ask a link points at
-  const rows = all.filter((a) => inState(a, prefs.asksState) || askKey(a) === focusKey)
+  const { rows, expired } = shownAsks(all, prefs.asksState, focusKey)
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(
     () => (focusKey ? new Set([focusKey]) : new Set()))
   const toggle = (key: string) => setUnfolded((was) => toggled(was, key))
@@ -253,6 +263,24 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
     return () => { window.cancelAnimationFrame(frame); shown.current = null }
   }, [focusKey])
   const missing = focus !== null && loaded && focused === null
+  const row = (ask: Ask) => {
+    const key = askKey(ask)
+    const count = counts[key]
+    const fresh = freshOf(count, reads, ask.id)
+    return (
+      <AskRow {...foreignRow({ ask, api, cards, me: operator, data: foreign, threads: thread !== null,
+        onAnswered, onLoginStale: loginStale })} key={key} ask={ask} cards={cards} open={unfolded.has(key)} onToggle={() => toggle(key)}
+        waived={waived(ask)}
+        onManage={onManage}
+        onThread={thread}
+        total={count?.total} fresh={fresh} item={itemProps(key === focusKey, focusRow)}>
+        <Unfolded api={api} ask={ask} fresh={fresh}
+          onThread={thread} onAnswered={onAnswered} who={operator?.username ?? null}
+          memberAnswers={operator?.memberAnswers}
+          login={login} onLoginStale={loginStale} />
+      </AskRow>
+    )
+  }
   return (
     <FollowOffersContext.Provider value={offers}><SignerContext.Provider value={signer}>
       <AsksHead rows={all} prompts={waitingPrompts} loaded={loaded} prefs={prefs} onPrefs={onPrefs} />
@@ -265,25 +293,9 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
         </div>
       )}
       <AskGroups groups={groupAsks(rows, prefs.asksBy)} prefs={prefs} onPrefs={onPrefs} focusKey={focusKey}
-        empty={rows.length === 0} prompts={waitingPrompts} loaded={loaded} state={prefs.asksState}
-        row={(ask) => {
-          const key = askKey(ask)
-          const count = counts[key]
-          const fresh = freshOf(count, reads, ask.id)
-          return (
-            <AskRow {...foreignRow({ ask, api, cards, me: operator, data: foreign, threads: thread !== null,
-              onAnswered, onLoginStale: loginStale })} key={key} ask={ask} cards={cards} open={unfolded.has(key)} onToggle={() => toggle(key)}
-              waived={waived(ask)}
-              onManage={onManage}
-              onThread={thread}
-              total={count?.total} fresh={fresh} item={itemProps(key === focusKey, focusRow)}>
-              <Unfolded api={api} ask={ask} fresh={fresh}
-                onThread={thread} onAnswered={onAnswered} who={operator?.username ?? null}
-                memberAnswers={operator?.memberAnswers}
-                login={login} onLoginStale={loginStale} />
-            </AskRow>
-          )
-        }} />
+        empty={rows.length === 0} expired={expired.length} prompts={waitingPrompts} loaded={loaded} state={prefs.asksState}
+        row={row} />
+      <ExpiredAsks asks={expired} focusKey={focusKey} row={row} />
     </SignerContext.Provider></FollowOffersContext.Provider>
   )
 }
@@ -321,7 +333,7 @@ function AsksHead({ rows, prompts = 0, loaded, prefs, onPrefs }: {
 }) {
   // No operator anchor yet (RT-6.43 step 6): "for you" is n/a, never guessed from a name.
   const unmarked = rows.some((a) => a.forMe === null)
-  const open = rows.filter((a) => a.end === "open" || a.end === "expired").length + prompts
+  const open = rows.filter(isOpen).length + prompts
   return (
     <div className="page-head">
       <div className="page-head__title">
@@ -374,12 +386,14 @@ const NONE: Record<AskState, string> = { open: "No ask is open.", answered: "No 
 
 /** The asks in their groups (#800), each folding, with its count and how many wait on the
  * operator; a group with one that waits on them stays open. */
-function AskGroups({ groups, prefs, onPrefs, focusKey, empty, prompts = 0, loaded, state, row }: {
+function AskGroups({ groups, prefs, onPrefs, focusKey, empty, expired, prompts = 0, loaded, state, row }: {
   groups: AskGroup[]
   prefs: Prefs
   onPrefs: (patch: Partial<Prefs>) => void
   focusKey: string | null
   empty: boolean
+  /** How many expired asks stand below: "all" then never says there is none. */
+  expired: number
   prompts?: number
   loaded: boolean
   state: AskState
@@ -388,6 +402,7 @@ function AskGroups({ groups, prefs, onPrefs, focusKey, empty, prompts = 0, loade
   if (empty && !loaded) return null   // nothing is known: neither rows nor "none"
   // an open prompt stands above as an open ask: no panel then says there is none
   if (empty && prompts > 0 && state !== "answered") return null
+  if (empty && expired > 0 && state === "all") return null
   return (
     <section className="panel asks" aria-label="Asks">
       {groups.map((group) => {
@@ -418,6 +433,39 @@ function AskGroups({ groups, prefs, onPrefs, focusKey, empty, prompts = 0, loade
   )
 }
 
+/** The fold of the expired section: what the person last set, and the link's ask it was set under. */
+export interface ExpiredFold { open: boolean; link: string | null }
+
+/** Whether the expired section is open: folded until the person opens it; a link to an ask in it
+ * (`link`, its key, #669) opens it, until they fold it under that link. */
+export function expiredOpen(fold: ExpiredFold, link: string | null): boolean {
+  return (link !== null && fold.link !== link) || fold.open
+}
+
+/** The expired asks (#1820), below the open ones: one folded section without groups, nothing
+ * without one. They wait on nobody and count nowhere, but stay until their agent ends them. */
+function ExpiredAsks({ asks, focusKey, row }: {
+  asks: readonly Ask[]
+  focusKey: string | null
+  row: (ask: Ask) => ReactNode
+}) {
+  const [fold, setFold] = useState<ExpiredFold>({ open: false, link: null })
+  if (asks.length === 0) return null
+  const link = asks.some((a) => askKey(a) === focusKey) ? focusKey : null
+  const open = expiredOpen(fold, link)
+  return (
+    <section className="panel asks asks--expired" aria-label="Expired asks">
+      <button type="button" className="asks__group-head" aria-expanded={open}
+        onClick={() => setFold({ open: !open, link })}>
+        <span className={"asks__chev" + (open ? " asks__chev--open" : "")} aria-hidden="true">›</span>
+        <span className="asks__group-name">Expired</span>
+        <span className="num muted small">{asks.length}</span>
+      </button>
+      {open && <ul className="asks__list">{asks.map(row)}</ul>}
+    </section>
+  )
+}
+
 /** What makes a row unfold its ask: a click, Enter or the space bar. */
 function toggling(open: boolean, onToggle: () => void) {
   return {
@@ -431,11 +479,13 @@ function toggling(open: boolean, onToggle: () => void) {
   }
 }
 
-/** Whose the ask is to answer, and whether it is a foreign request's (ADR-045). */
+/** Whose the ask is to answer, nobody's once it expired, and whether it is a foreign request's (ADR-045). */
 function RowChips({ ask }: { ask: Ask }) {
+  const request = ask.foreign && <span className="chip">request</span>
+  if (ask.end === "expired") return <span className="asks__chip">{request}</span>
   return (
     <span className="asks__chip">
-      {ask.foreign && <span className="chip">request</span>}
+      {request}
       {ask.forMe === null && <span className="muted" title="no operator anchor until the login's own record has arrived">n/a</span>}
       {ask.forMe && <span className="chip chip--for-me" title="asked human: you">for you</span>}
       {!ask.forMe && ask.mayAnswer &&
@@ -478,10 +528,8 @@ function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, chil
         </span>
         <span className="asks__age num muted">{since(ask.at)}</span>
         <span className="asks__state">
-          {ask.end === "expired"
-            ? <span className="chip chip--expired" title="older than 24 h, a yes approves nothing">expired</span>
-            : ask.end === "open" ? <span className="chip chip--open">open</span>
-            : answeredText(ask)}
+          {ask.end === "open" && <span className="chip chip--open">open</span>}
+          {ask.end === "answered" && answeredText(ask)}
           {ask.agentGone && <span className="chip chip--expired" title="no fresh presence of the asking agent">agent gone</span>}
           <UnsignedChip ask={ask} />
         </span>

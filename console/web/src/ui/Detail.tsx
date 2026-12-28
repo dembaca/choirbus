@@ -58,8 +58,8 @@ function TitleLed({ light }: { light?: Light }) {
 
 /** An agent's detail, the content of the drawer from the right (#283; ADR-015
  * points 3 and 6): the full card, the task rows it holds, the session's age,
- * the time since its last post, its HELLO thread and the threads of its open
- * asks. An ask opened from a list shows on top of its agent's detail, or alone
+ * the time since its last post, its HELLO thread and the threads of its
+ * unanswered asks. An ask opened from a list shows on top of its agent's detail, or alone
  * when its agent is gone. Read-only: no answer button (stage 1). The cross
  * closes it; the drawer around it handles Esc and the arrow keys (App). */
 export function Detail({ api, card, ask, asks, stats = null, light, onClose, onFail, onShowAsk, threads = true }: {
@@ -83,9 +83,10 @@ export function Detail({ api, card, ask, asks, stats = null, light, onClose, onF
   // #199: the agent's name; its id on the bus in the title and the facts
   const named = card ? agentName(card) : ask ? askerName(ask, []) : null
   const title = named?.text ?? ""
-  const itsAsks = card ? asks.filter((a) => a.by === card.name && isOpen(a)) : []
+  // the threads of an expired ask stay too, until its agent ends it
+  const itsAsks = card ? asks.filter((a) => a.by === card.name && a.end !== "answered") : []
   // its other open asks, beside the one opened; tinted when one is yours
-  const others = itsAsks.filter((a) => a.id !== ask?.id)
+  const others = itsAsks.filter((a) => isOpen(a) && a.id !== ask?.id)
   const othersForYou = others.some((a) => a.forMe === true)
   return (
     <div className="detail">
@@ -290,10 +291,11 @@ function AskBlock({ ask, by, onShow }: {
   by: { text: string; shared: boolean; id: string }
   onShow?: (ask: Pick<Ask, "id" | "by">) => void
 }) {
+  const expired = ask.end === "expired"
   return (
     <section className="detail__ask" aria-label="The ask">
       <h2 className="section-title detail__ask-title">
-        {ask.forMe ? "Waiting on you" : "Open ask"}
+        {expired ? "Expired ask" : ask.forMe ? "Waiting on you" : "Open ask"}
       </h2>
       <strong className="detail__ask-need"><MarkdownInline text={ask.need} /></strong>
       <span className="muted">
@@ -301,18 +303,17 @@ function AskBlock({ ask, by, onShow }: {
         {ask.human && <> to {ask.human}</>} · asked {since(ask.at)} ago
       </span>
       <span className="detail__ask-marks">
-        {ask.forMe && <span className="chip chip--for-me">for you</span>}
-        {!ask.forMe && ask.mayAnswer && <span className="chip chip--may-answer">may answer</span>}
-        {ask.end === "expired" && <span className="chip chip--expired">expired</span>}
+        {!expired && ask.forMe && <span className="chip chip--for-me">for you</span>}
+        {!expired && !ask.forMe && ask.mayAnswer && <span className="chip chip--may-answer">may answer</span>}
         {ask.agentGone && <span className="chip chip--expired">agent gone</span>}
       </span>
-      <span className="detail__ask-note">
+      {!expired && <span className="detail__ask-note">
         {ask.forMe === null
           ? "Read-only; whether it is yours is n/a until your own credential gives your anchor."
           : ask.forMe
           ? "Answer it in its thread in the chat; the console shows it until the agent ends it."
           : "Another human's ask, shown read-only."}
-      </span>
+      </span>}
       <AskLink ask={ask} onShow={onShow} className="detail__ask-open">Open on the Asks page</AskLink>
     </section>
   )
