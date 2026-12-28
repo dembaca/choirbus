@@ -1873,3 +1873,12 @@ for (const [how, names] of [["the `choirbus` entry, wherever it is listed", [SER
     assert.equal(fx.sent.filter((m) => String(m.text).includes("refused: ")).length, 0)
   })
 }
+
+test("RT-6.17: the pi session rule is pi's: OpenCode still speaks with a server whose file names a pi session", async () => {
+  writeFileSync(join(tmp, "state", "choirbus", `endpoint-${sha16(ws)}.env`),
+                `CB_BUS_ENDPOINT=${endpoint}\nCB_BUS_KEY=${KEY}\nCB_BUS_PID=${process.pid}\nCB_TIE=pi:0123456789abcdef\n`)
+  const fx = await start()
+  await fx.prompt()
+  assert.ok(calls.some((c) => c.path === "/v1/presence"))
+  assert.equal(fx.sent.filter((m) => String(m.text).includes("belongs to another session")).length, 0)
+})

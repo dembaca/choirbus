@@ -484,8 +484,9 @@ function relayTarget(env: Env): { endpoint: string; key: string } | null | undef
 // and they name a dead endpoint. Endpoint and key always come from one place. null: no server
 // (missing() is called when there is no file either), or a conflict in the environment's names.
 // A file of another installation counts as none (consoleRefusal with consoleEnv, the environment
-// the plugin's server gets), as does one of another pi session (piSession, pi's own id); refused() then gets the reason, when nothing else answers, and whether
-// the file's server is surely gone (an old file, as before a new server has written its own).
+// the plugin's server gets), as does one of another pi session (piSession, pi's own id); refused()
+// then gets the reason, when nothing else answers, and whether the file's server is surely gone
+// (an old file, as before a new server has written its own).
 export async function busTarget(env: Env, directory: string, missing: () => void = () => {},
                                 refused: (reason: string, gone: boolean) => void = () => {},
                                 consoleEnv: Env = env, piSession = ""): Promise<{ endpoint: string; key: string } | null> {
