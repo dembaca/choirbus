@@ -157,6 +157,7 @@ from . import (
     permission,
     persondm,
     promptoffer,
+    questions,
     records,
     refusals,
     release,
@@ -164,6 +165,7 @@ from . import (
     session_file,
     signedobj,
     startstage,
+    tasks,
     trust,
     unread,
     watermark,
@@ -1204,6 +1206,7 @@ class NatsPort:
         self._mm_post_channel: OrderedDict[str, str] = OrderedDict()  # Mattermost post id -> channel name
         # Plan B piece 6: people's replies in the thread of a NATS post (an ask's), by Mattermost id
         self._person_replies: OrderedDict[str, Post] = OrderedDict()
+        self.questions = questions.Questions()  # a person's last post per thread, for `ANSWER` (RT-6.14 step 2)
         # Plan B piece 7: the channel of a Mattermost post the session saw (a person's post over
         # NATS, or any post from Mattermost), "" for a channel not over NATS; and per channel the
         # NATS senders of reactions on Mattermost posts, whose own bots' copies are the bridge's
@@ -4343,10 +4346,39 @@ class NatsPort:
                 self._person_replies[post.id] = post
                 while len(self._person_replies) > self._memory:
                     self._person_replies.popitem(last=False)
+            await self._note_question(ev, post)
             self._tell_person(PostEvent(post=post, channel_type=None, edited=False, replayed=ev.replayed,
                                         stale=back.stale, mark=self._pin(ch, ev.stream_seq)))
             return
         self._on_person_reaction(ev, cid)
+
+    async def _note_question(self, ev: natsbus.PersonEvent, post: Post) -> None:
+        """RT-6.14 step 2: a person's post is what this agent answers next in its thread. One from while the
+        session was off was not seen arriving; one read back after an outage was, but who was awake then is
+        not known, so its answer wakes the coordinator too."""
+        to_agent = not (ev.off or ev.replayed) and await self._asked_an_agent(ev.where, post)
+        self.questions.arrived(post, None if ev.off else questions.Question(ev.message.name, to_agent))
+
+    async def _asked_an_agent(self, ch: str, post: Post) -> bool:
+        """The person's post names an agent awake now (tasks.live_roster), or stands in the thread of one that
+        is no foreign agent (RT-6.6 step 5), by what this session holds: no request, no wait. The roster is the
+        home's, so in another channel only this agent counts. In doubt False: the coordinator wakes too."""
+        try:
+            me, here = tasks.live_roster() or ("", {})
+            if ch != self._s.home:
+                here = {n: uid for n, uid in here.items() if uid == me}
+            if questions.named_awake(post.message, here):
+                return True
+            if not post.root_id:
+                return False
+            root = self.known_post(post.root_id) or self.questions.root(post.root_id)
+            found = questions.thread_agents(
+                root, [p for p in self._memory_thread(ch, post.root_id) if p.root_id], here)
+            with owners.no_wait():
+                return me in found or bool(found - set(await owners.foreign(self, found)))
+        except Exception as exc:  # noqa: BLE001 — in doubt the coordinator wakes too
+            log.info("nats: whom a person's post asks is not known: %s", type(exc).__name__)
+            return False
 
     # --- a person's post from while the session was off (RT-6.65 step 8, #1645) -------------------
 

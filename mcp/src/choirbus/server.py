@@ -36,7 +36,7 @@ from . import config
 from . import (
     __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, comeback, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
     hookapi,
-    follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
+    follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, questions, remnants,
     owners, ownpost, permission, persondm, promptrelay, rebind,
     identity, joined, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, takenback, tasks, threadread, trust,
     unanswered, unread, usage, waiver, workspace_project,
@@ -3187,6 +3187,31 @@ async def _join_named(client: ChatPort, channel_id: str, channel_name: str, to: 
                             f"{type(exc).__name__}; channels are never created")
 
 
+async def _as_answer(client: ChatPort, message: str, root_id: str, to: str,
+                     notes: list[str]) -> tuple[str, questions.Question | None]:
+    """RT-6.14 step 2 (#1787): the reply with `ANSWER` first where it is this agent's first answer to a person's
+    last post in the thread, and that post; (message, None) for a direct message and where no person's post is
+    known. One for all agents keeps its text. After `_crown_alias` and `_unmention`: whom it names is final."""
+    everyone = to.strip().lower() == a2a.ALL
+    port = compose.nats_port_of(client)
+    question = port.questions.of(root_id) if port is not None and (everyone or not to.strip()) else None
+    if question is None or everyone:
+        return message, question
+    if questions.takes_word(question, message, await identity.self_name(client), identity.own_names(client)):
+        message = a2a.lead(message, a2a.ANSWER)
+        notes.append(f"kind {a2a.ANSWER} put first")
+    return message, question
+
+
+async def _to_crown(client: ChatPort, question: questions.Question | None, message: str, to: str,
+                    here: bool) -> bool:
+    """RT-6.14 step 2: whether this `ANSWER` leaves its intent out and so wakes the coordinator too; never a
+    direct message or a post for all agents."""
+    if to.strip() or a2a.word(message) != a2a.ANSWER:
+        return False
+    return questions.to_crown(question, message, here, await identity.self_name(client), identity.own_names(client))
+
+
 async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "",
                       root_id: str = "", to: str = "", kind: str = "", *,
                       channel_name: str = "", props: dict[str, Any] | None = None,
@@ -3247,6 +3272,7 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
     guest = await _guest_target(client, channel_id, root_id)
     if not guest and a2a.word(message) == "BYE":
         message = ownpost.with_guest_threads(message, uid)  # RT-6.22
+    message, asked_by = await _as_answer(client, message, root_id, to, notes)
     message = a2a.styled(message)  # `IDLE` and a blank line after it (RT-6.14 step 2)
     here = await lease.crown_here(client, uid, channel_id, root_id)
     if removed:
@@ -3257,7 +3283,8 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
     body = lease.with_crown(message, uid, here=here)
     props_final: dict[str, Any] | None = a2a.with_user(
         a2a.props(message, a2a.ALL if everyone else "", crown=here,
-                  home=client.work_channel_name if guest else ""), extra)
+                  home=client.work_channel_name if guest else "",
+                  to_crown=await _to_crown(client, asked_by, message, to, here)), extra)
     if not nats_dm:  # a DM over NATS has no Mattermost post to carry the debug card
         props_final = await _with_debug(
             client, uid, props_final, channel_id=channel_id, root_id=root_id,
@@ -3322,6 +3349,7 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
     except BaseException:
         attach.give_back(ups)
         raise
+    questions.used(asked_by, message)
     await _posted(client, post)
     gate.saw(post)  # RT-6.6 step 5, RT-6.2 step 4: its own post counts in the thread record at once
     await _as_guest(client, uid, guest, post)
@@ -3399,6 +3427,7 @@ async def reply_as_bot(client: ChatPort | None, root_id: str, message: str,
     message, removed = await _unmention(client, message)
     uid = await _my_id(client)
     guest = await _guest_target(client, channel_id, root_id)
+    message, asked_by = await _as_answer(client, message, root_id, to, notes)
     message = a2a.styled(message)  # `IDLE` and a blank line after it (RT-6.14 step 2)
     here = await lease.crown_here(client, uid, channel_id, root_id)
     if removed:
@@ -3414,7 +3443,9 @@ async def reply_as_bot(client: ChatPort | None, root_id: str, message: str,
             root_id=root_id,
             props=await _with_debug(
                 client, uid, a2a.with_user(a2a.props(message, a2a.ALL if everyone else "", crown=here,
-                                                     home=client.work_channel_name if guest else ""), extra),
+                                                     home=client.work_channel_name if guest else "",
+                                                     to_crown=await _to_crown(client, asked_by, message, to, here)),
+                                           extra),
                 channel_id=channel_id, root_id=root_id, call=_changed(debug.call_line("reply_in_thread", notes, **given), notes)),
             **_file_ids(ups),
         )
@@ -3424,6 +3455,7 @@ async def reply_as_bot(client: ChatPort | None, root_id: str, message: str,
     except BaseException:
         attach.give_back(ups)
         raise
+    questions.used(asked_by, message)
     await _posted(client, post)
     gate.saw(post)  # RT-6.6 step 5, RT-6.2 step 4: its own post counts in the thread record at once
     await _as_guest(client, uid, guest, post)
