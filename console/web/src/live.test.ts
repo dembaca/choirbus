@@ -172,7 +172,7 @@ describe("the light's colour", () => {
     const css = sourceText("app.css")
     // the first of each name is the light theme's
     const colour = (name: string) => new RegExp(`--${name}: (#[0-9a-f]{6});`).exec(css)?.[1] ?? ""
-    for (const ground of ["surface", "bg", "idle-bg"]) {
+    for (const ground of ["surface", "bg", "idle-bg", "accent-soft"]) {
       expect((luminance(colour(ground)) + 0.05) / (luminance(colour("blip")) + 0.05), ground).toBeGreaterThanOrEqual(3)
     }
   })
