@@ -271,7 +271,11 @@ class LabLogin(Admin):
     public, and `owner_key_list` where `key_lists` names a word for the owner (RT-6.41 step 3).
 
     `attest_delay_sec` above 0 writes a login's attestation that much after the login instead of
-    before its answer: a row's way to have a session's events arrive before its new attestation.
+    before its answer: a row's way to have a session's events arrive before its new attestation. The
+    login service produces no such delay: it refuses a login whose attestation it cannot write
+    (callout/attest.go, `NATSAttester.Publish`). Nor does this stand-in read the hello's `lost`: the
+    login service creates the consumers of a login after the connection broke off paused (consumers/pause.go,
+    10 s, the people's and the DMs' 15 s), this one only where a row asks (`hold_channel`).
     `attested` notes each attestation written: (agent, `time.monotonic()`, its `exp`)."""
 
     def __init__(self, server: NatsServer, agents: list[Identity], attest_sec: int = ATTEST_SEC, *,

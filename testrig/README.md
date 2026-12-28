@@ -386,6 +386,17 @@ LAB_REPEAT=10 CB_NATS_SERVER=/path/to/nats-server uv run --directory testrig --w
     pytest -q -n 3 tests/test_scripted_agent.py -k lab8c
 ```
 
+Where the login service itself (`services/auth`) would differ in 8c: after a lost connection
+(the hello's `lost`) it creates every consumer it makes anew paused, 10 s
+(`consumers.DefaultPauseAfterLoss`) and the people's and the direct messages' 15 s (`pauseOf`,
+RT-6.35 step 3a), so a person's event reaches the host only that long after the reconnect's
+login; `LabLogin` reads no `lost` and makes no consumer paused, and `hold_channel` (the channel
+consumer paused until the row lifts it) is the closest it comes. And the login service refuses
+a login whose attestation it cannot write (`callout.NATSAttester.Publish`: written only once
+PRESENCE returns exactly those bytes as the last message on its subject, else the login fails),
+so the variant `attest-8s-later` (`attest_delay_sec`) models a delay the login service does not
+produce: it stands for a host that reads the new attestation after the events.
+
 What the compose version adds: the real bridge's copies and history, the real login service's
 records, Mattermost people; the login service's `Lifetime` is a constant there, so 8b and 8c
 need a setting first.
