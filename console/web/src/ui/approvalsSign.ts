@@ -1,6 +1,7 @@
 import { TrustRefused, type ConsoleApi, type HomesAnswer, type MyAgent } from "../api/types"
 import { APPROVALS_TERM, lacking, loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { chatApprovalsEnvelope } from "../trust/build"
+import { loadRetired, noteRetired } from "../trust/retiredStore"
 import { LIFE } from "../trust/signedobj"
 import { pause, RATE_TRIES, type Waiting } from "./rateWait"
 import { failureText, sender } from "./TrustParts"
@@ -8,7 +9,7 @@ import { failureText, sender } from "./TrustParts"
 /** Where one record goes (point 10: once per home of the person's agents). `required`: an agent of theirs
  * runs there, by the login service's list; `other`: the further homes they own or belong to, where the
  * login service refuses the publish if no agent of theirs runs. */
-export interface Targets { required: string[]; other: string[] }
+export interface Targets { required: string[]; other: string[]; gone?: Gone }
 
 export function targetsOf(homes: string[], mine: readonly MyAgent[] | null): Targets {
   const required = [...new Set((mine ?? []).map((a) => a.home))].filter((h) => homes.includes(h))
@@ -19,6 +20,53 @@ export function targetsOf(homes: string[], mine: readonly MyAgent[] | null): Tar
 export function approvalHomes(data: HomesAnswer): string[] {
   const live = [...data.owned.filter((h) => !h.retired), ...(data.member ?? []).filter((h) => h.state !== "retired")]
   return [...new Set(live.map((h) => h.name))]
+}
+
+/** A home no record goes to and none is missed from (RT-6.52 step 1b, #1797). */
+export type Gone = (home: string) => boolean
+
+const noneGone: Gone = () => false
+
+/** What one answer of `GET /v1/homes` says about each home it lists; a home both ways counts as retired. */
+function statesOf(data: HomesAnswer | null): { retired: Set<string>; live: Set<string> } {
+  const rows = data === null ? [] : [
+    ...[...data.owned, ...data.offered].map((h) => ({ name: h.name, retired: Boolean(h.retired) })),
+    ...(data.member ?? []).map((h) => ({ name: h.name, retired: h.state === "retired" })),
+  ]
+  const names = (retired: boolean) => new Set(rows.filter((h) => h.retired === retired).map((h) => h.name))
+  return { retired: names(true), live: names(false) }
+}
+
+/** The answers already written down, each with the anchor. Once per answer: two tabs that read at different times
+ * would else undo each other's mark at every render. */
+const noted = new WeakMap<HomesAnswer, string>()
+
+/** Gone: a home the answer lists as retired, and one this browser has seen listed so (`retiredStore.ts`) that the
+ * answer does not list as active again. A home that is merely in no list is not gone. */
+export function goneHomes(data: HomesAnswer | null, anchor: string): Gone {
+  const { retired, live } = statesOf(data)
+  if (data !== null && noted.get(data) !== anchor) {
+    noteRetired(anchor, { retired, live })
+    noted.set(data, anchor)
+  }
+  const seen = new Set(loadRetired(anchor))
+  return (home) => retired.has(home) || (seen.has(home) && !live.has(home))
+}
+
+/** Where the next record of either kind goes. */
+export function targetsFor(data: HomesAnswer | null, mine: readonly MyAgent[] | null | undefined, anchor: string): Targets {
+  return { ...targetsOf(data === null ? [] : approvalHomes(data), mine ?? null), gone: goneHomes(data, anchor) }
+}
+
+/** The record's targets, then every other home that still runs an earlier one and is not gone. */
+export function homesFor(targets: Targets, old: Delivery["old"]): string[] {
+  const behind = Object.keys(old).filter((home) => !targets.gone?.(home))
+  return [...new Set([...targets.required, ...targets.other, ...behind])]
+}
+
+/** The homes that lack the record and are not gone. */
+export function stillLacking(s: Parameters<typeof lacking>[0], now: number, gone: Gone = noneGone): string[] {
+  return lacking(s, now).filter((home) => !gone(home))
 }
 
 export type SignResult = Sent<SavedApprovals>
@@ -158,7 +206,7 @@ export async function signApprovals(i: {
     default: i.level, homes: i.homes, until, iat, envelope: new TextDecoder().decode(raw),
     exp: iat + LIFE["chat-approvals"], took: [], old: held(i.last, i.now), failed: [],
   }
-  const homes = [...new Set([...i.targets.required, ...i.targets.other, ...Object.keys(record.old)])]
+  const homes = homesFor(i.targets, record.old)
   return sendRecord({
     api: i.api, record, homes, required: i.targets.required, keep: keepApprovals(i.anchor),
     patient: patientApprovals(i.anchor, i.waiting),
@@ -170,7 +218,7 @@ export function sendAgain(i: {
   api: ConsoleApi; anchor: string; last: SavedApprovals; now: number; targets: Targets; waiting?: Waiting
 }): Promise<SignResult> {
   return sendRecord({
-    api: i.api, record: i.last, homes: lacking(i.last, i.now), required: i.targets.required, keep: keepApprovals(i.anchor),
+    api: i.api, record: i.last, homes: stillLacking(i.last, i.now, i.targets.gone), required: i.targets.required, keep: keepApprovals(i.anchor),
     patient: patientApprovals(i.anchor, i.waiting),
   })
 }
