@@ -4588,7 +4588,9 @@ class NatsPort:
         me, ask, choice = identity.key_now(self), post_id(ch, i.target), a2a.choice_of(i.emoji)
         if i.kind == backlog.UNREACTION or choice is None:
             return False
-        return choice == 3 if asks.is_foreign(me, ask) else choice == 2 and len(asks.answers_of(me, ask)) <= 2
+        if asks.is_foreign(me, ask):
+            return choice == 3
+        return choice == 2 and len(asks.answers_of(me, ask)) <= 2 and asks.refuses(me, ask)
 
     async def _on_people_off(self, events: list[natsbus.PersonEvent]) -> None:
         """The bus's posts from while no process ran, all of a channel's verdict before any is handed on
