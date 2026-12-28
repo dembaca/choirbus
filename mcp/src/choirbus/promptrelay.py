@@ -119,10 +119,12 @@ async def _ask_bridge(port: Any, rid: str, pending: permission.Pending, text: st
 
 async def _prompt_request(port: Any, rid: str, pending: permission.Pending, text: str) -> Exception | None:
     """The request itself, over when this returns: what failed, None with the prompt's post known."""
+    times: dict[str, int] = {}
     try:
         pending.post_id = await port.permission_prompt(rid, pending.to, pending.name, text, pending.offer,
-                                                       written=pending.went_out)
+                                                       written=pending.went_out, times=times)
         pending.named = port.permission_now()  # RT-6.13 step 7: no message of its own before this is an answer
+        pending.mm_at = times.get("mm_at", 0)  # and no yes written before the post, on Mattermost's clock
         _relay.named(rid, pending)  # RT-6.67 step 9: closed before its post was known: known as closed now
     except Exception as exc:  # noqa: BLE001 — the caller raises it again
         return exc
@@ -181,6 +183,8 @@ UNSIGNED_VERDICT = "an unsigned verdict approves nothing on a host that pins key
 OLDER_VERDICT = "older than the prompt"
 UNTIMED_PROMPT = "the prompt's time is not known"
 UNPOSTED_PROMPT = "the prompt's post is not known"
+UNTIMED_ANSWER = "the answer's Mattermost time is not known"
+EDITED_ANSWER = "the answer's post was edited"
 # RT-6.13 step 7: the line for a yes of the person asked that did not count for one of these reasons
 _YES_LINES = {OLDER_VERDICT: permission.older_yes, UNTIMED_PROMPT: permission.untimed_yes,
               UNPOSTED_PROMPT: permission.unposted_yes}
@@ -274,11 +278,14 @@ def _not_for_this_prompt(answer: tuple[natsbus.PersonMessage, float], behavior: 
                          pending: permission.Pending) -> str:
     """Why an answer (the message and the server's time of it) is none to this prompt, "" when it may be
     (RT-6.13 step 7). A verdict counts only for a prompt that was asked before it: Claude Code's ids come
-    again, so the id alone says not which prompt was meant. Both times are the NATS server's. The prompt's
+    again, so the id alone says not which prompt was meant. A yes in a post must first pass Mattermost's times
+    (`_not_written_after`); the times here are both the NATS server's, never compared with Mattermost's. The prompt's
     is the one of its add; for a yes as a message of its own, which names the id alone, the one of the
     bridge's answer that names the post, since the person saw no DM before. Where that time is not known,
     or the post is not, a yes does not count; a no still denies."""
     message, at = answer
+    if behavior == "allow" and (not_after := _not_written_after(message, pending)):
+        return not_after
     asked = pending.since
     if behavior == "allow" and message.kind == "post" and message.mm_root is None:
         if not pending.post_id:
@@ -287,6 +294,23 @@ def _not_for_this_prompt(answer: tuple[natsbus.PersonMessage, float], behavior: 
     if asked and not at > asked:
         return OLDER_VERDICT
     return "" if asked or behavior == "deny" else UNTIMED_PROMPT
+
+
+def _not_written_after(message: natsbus.PersonMessage, pending: permission.Pending) -> str:
+    """Why a yes in a post is none to this prompt by Mattermost's times, "" when it may be (RT-6.13 step 7): a
+    post the bridge read after it was edited (Cb-Edited) approves nothing; with the prompt post's time
+    (Cb-Prompt-Written) the yes must carry its own (Cb-Written) and be written after it, Mattermost's clock against
+    Mattermost's alone. Without the prompt's time the bridge is older: the NATS times alone, as
+    `_not_for_this_prompt` judges them besides. A reaction hangs on the prompt's post itself (`_elsewhere`)."""
+    if message.kind != "post":
+        return ""
+    if message.edit_at:
+        return EDITED_ANSWER
+    if not pending.mm_at:
+        return ""
+    if not message.mm_at:
+        return UNTIMED_ANSWER
+    return "" if message.mm_at > pending.mm_at else OLDER_VERDICT
 
 
 def _elsewhere(message: natsbus.PersonMessage, behavior: str, pending: permission.Pending) -> bool:

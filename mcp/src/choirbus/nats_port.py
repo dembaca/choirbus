@@ -855,9 +855,11 @@ def _person_dm_post(ev: natsbus.PersonEvent, post_id: str, user_id: str) -> Post
         raw["file_count"] = m.file_count
     if m.cut:
         raw["cut"] = True
+    if m.edit_at:
+        raw["edit_at"] = m.edit_at  # RT-6.67 step 7: read after it was edited (Cb-Edited): shown edited
     return Post(id=post_id, channel_id="", root_id="", user_id=user_id, create_at=raw["create_at"],
-                message=m.text, kind=a2a.kind_of(raw), pr=a2a.pr_of(raw), branch=a2a.branch_of(raw), files=ids,
-                raw=MappingProxyType(raw))
+                edit_at=m.edit_at, message=m.text, kind=a2a.kind_of(raw), pr=a2a.pr_of(raw),
+                branch=a2a.branch_of(raw), files=ids, raw=MappingProxyType(raw))
 
 
 _SURE, _DOUBT, _UNSENT = "sure", "doubt", "unsent"  # how one send of a `persondm` request ended
@@ -5142,8 +5144,12 @@ class NatsPort:
             raw["file_count"] = m.file_count  # an older bridge names only the count
         if m.cut:
             raw["cut"] = True
+        if m.edit_at:
+            # RT-6.42 step 1: the bridge's catch-up read it after it was edited (Cb-Edited): shown edited, and a
+            # yes in it approves nothing (server._edited)
+            raw["edit_at"] = m.edit_at
         return Post(id=m.mm, channel_id=channel_id, root_id=root, user_id=raw["user_id"],
-                    create_at=raw["create_at"], message=m.text, kind=a2a.kind_of(raw),
+                    create_at=raw["create_at"], edit_at=m.edit_at, message=m.text, kind=a2a.kind_of(raw),
                     pr=a2a.pr_of(raw), branch=a2a.branch_of(raw), files=ids,
                     raw=MappingProxyType(raw))
 
@@ -6904,14 +6910,16 @@ class NatsPort:
 
     async def permission_prompt(self, request_id: str, anchor: str, name: str, text: str,
                                 offer: promptoffer.Offer | None = None, *,
-                                written: Callable[[], None] = natsbus._nothing) -> str:
+                                written: Callable[[], None] = natsbus._nothing,
+                                times: dict[str, int] | None = None) -> str:
         """The prompt as a request to the bridge, `<req>.permission.<agent>` (op `prompt`): it
         DMs `text` to the Mattermost account the login service's record binds to `anchor`
         (named `name`), under this agent's own bot or the bridge bot, and answers the
         prompt post's Mattermost id. `offer` adds what the console gets (step 11). No Mattermost
         call here; raises NatsPortError without a bridge for piece 10, RequestError when it
         refused (`refused`) or did not answer. `written` is called once the request is on its way:
-        after a failure without it the bridge has no prompt."""
+        after a failure without it the bridge has no prompt. `times` gets `mm_at`, the prompt post's create_at on
+        Mattermost's clock from the answer's header Cb-Prompt-Written, 0 when it names none (RT-6.13 step 7)."""
         from . import requests
 
         if why := self.alone():
@@ -6920,11 +6928,14 @@ class NatsPort:
             raise NatsPortError("no fresh word from the bridge says it relays permission prompts "
                                 f"in ~{self._s.home} (plan B piece 10): the prompt stays in the terminal")
         payload = self.permission_body(request_id, anchor, name, text) | (offer.keys() if offer is not None else {})
+        heads: dict[str, str] = {}
         result = await requests.request(self._require(), "permission", payload,  # type: ignore[arg-type]
-                                        written=written)
+                                        written=written, headers=heads)
         post = result.get("post") if isinstance(result, dict) else None
         if not isinstance(post, str) or not _ID.fullmatch(post):
             raise NatsPortRefusal("the bridge's answer to a permission prompt names no Mattermost post")
+        if times is not None:
+            times["mm_at"] = natsbus.header_ms(heads, natsbus.PROMPT_WRITTEN_HEADER)
         return post
 
     async def permission_note(self, request_id: str, text: str, *, close: bool, outcome: str = "") -> None:

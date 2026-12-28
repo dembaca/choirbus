@@ -35,6 +35,7 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/permission"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/store"
+	"github.com/nats-io/nats.go"
 )
 
 // The cadence and the bounds (RT-6.67 steps 1, 3, 5, 6 and 8).
@@ -160,6 +161,7 @@ type HomeIDs interface {
 // Publisher publishes and returns once the server took the message (inbound.Confirmed).
 type Publisher interface {
 	Publish(subject string, data []byte) error
+	PublishMsg(m *nats.Msg) error // with headers (inbound.DMHeader)
 }
 
 // State is the reader's keys in the bridge's bucket (store.KV's PDM methods).

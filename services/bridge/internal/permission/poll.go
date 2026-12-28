@@ -8,6 +8,7 @@ import (
 
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/nats-io/nats.go"
 )
 
 // Run polls the open prompts' DMs until ctx ends. One prompt's failure is
@@ -145,9 +146,11 @@ func (h *Handler) pollOne(ctx context.Context, k key, p *prompt, posts []mm.Post
 		if !h.takes(ctx, k, re, p, post) {
 			continue
 		}
-		keep(h.carryOne(ctx, k, p, subject, "post", post.ID, func() ([]byte, error) {
-			return inbound.EncodePost(inbound.PostBody{Text: post.Message, Name: p.name, MM: post.ID,
+		keep(h.carryOne(ctx, k, p, subject, "post", post.ID, func() (*nats.Msg, error) {
+			// the post's Mattermost times in the header (RT-6.13 step 7), never in the body
+			data, err := inbound.EncodePost(inbound.PostBody{Text: post.Message, Name: p.name, MM: post.ID,
 				MMRoot: post.RootID, Files: post.FileCount})
+			return &nats.Msg{Data: data, Header: inbound.DMHeader(post)}, err
 		}, false, post.ID))
 	}
 	if !promptSeen {
@@ -174,8 +177,9 @@ func (h *Handler) carryReactions(ctx context.Context, k key, p *prompt, subject 
 		if h.isSeen(p, true, ek) {
 			continue
 		}
-		if err := h.carryOne(ctx, k, p, subject, "reaction", p.post, func() ([]byte, error) {
-			return inbound.EncodeReaction(inbound.ReactionBody{Emoji: r.EmojiName, Name: p.name, MM: p.post}, true)
+		if err := h.carryOne(ctx, k, p, subject, "reaction", p.post, func() (*nats.Msg, error) {
+			data, err := inbound.EncodeReaction(inbound.ReactionBody{Emoji: r.EmojiName, Name: p.name, MM: p.post}, true)
+			return &nats.Msg{Data: data}, err
 		}, true, ek); err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -328,7 +332,7 @@ func isWebhook(p mm.Post) bool {
 // carryOne publishes one answer, once its account still binds the prompt's
 // anchor, and marks it carried only after the publish succeeded.
 func (h *Handler) carryOne(ctx context.Context, k key, p *prompt, subject, what, mmID string,
-	encode func() ([]byte, error), reaction bool, seenKey string) error {
+	encode func() (*nats.Msg, error), reaction bool, seenKey string) error {
 	anchor, err := h.anchorOf(ctx, p.home, p.account, true)
 	if err != nil {
 		return fmt.Errorf("the account was not read: %w", err)
@@ -344,11 +348,12 @@ func (h *Handler) carryOne(ctx context.Context, k key, p *prompt, subject, what,
 		}
 		return nil
 	}
-	data, err := encode()
+	msg, err := encode()
 	if err != nil {
 		return err
 	}
-	if err := h.Publisher.Publish(subject, data); err != nil {
+	msg.Subject = subject
+	if err := h.Publisher.PublishMsg(msg); err != nil {
 		return err
 	}
 	h.markSeen(p, reaction, seenKey)

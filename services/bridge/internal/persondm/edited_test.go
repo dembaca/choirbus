@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/permission"
 )
@@ -231,5 +233,25 @@ func TestRT667AnEditedYesBehindARestingPostGetsTheLine(t *testing.T) {
 	r.run(RestFor + 3*FreshEvery)
 	if r.carried()["first"] != 1 || len(r.editedLines()) != 1 || r.seen.m[first.ID] == "" {
 		t.Fatalf("carried %v, lines %+v", r.carried(), r.bot.created)
+	}
+}
+
+// RT-6.67 step 7: a carried DM names its Mattermost create_at in the header
+// Cb-Written, an edited one its edit_at in Cb-Edited too, never in the body.
+func TestRT667ACarriedDMCarriesItsMattermostTimesInHeaders(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	p := editedPost(r, alice, dmA, "edno", "no abcde")
+	r.run(3 * FreshEvery)
+	if r.pub.n() != 1 {
+		t.Fatalf("published %+v", r.pub.got)
+	}
+	h := r.pub.got[0].header
+	if h.Get(inbound.HeaderWritten) != strconv.FormatInt(p.CreateAt, 10) ||
+		h.Get(inbound.HeaderEdited) != strconv.FormatInt(p.EditAt, 10) {
+		t.Fatalf("the headers of an edited DM: %v", h)
+	}
+	if _, ok := r.pub.got[0].body["edit_at"]; ok {
+		t.Fatalf("a time in the body: %v", r.pub.got[0].body)
 	}
 }

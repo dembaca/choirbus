@@ -56,6 +56,7 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
+	"github.com/nats-io/nats.go"
 )
 
 // The bounds: text in runes, open prompts, and how long one stays open.
@@ -128,6 +129,7 @@ type Attest interface {
 // (inbound.Confirmed).
 type Publisher interface {
 	Publish(subject string, data []byte) error
+	PublishMsg(m *nats.Msg) error // with headers (inbound.DMHeader)
 }
 
 // Handler answers the permission requests and carries the answers.
@@ -359,7 +361,7 @@ func (h *Handler) prompt(ctx context.Context, agent string, r request, att prese
 		body = "From agent `" + agent + "`:\n\n" + body
 	}
 	body += h.answerLine(agent, r, to == att.Owner)
-	post, createAt, dm, err := h.send(ctx, poster, account, body)
+	post, createAt, dm, written, err := h.send(ctx, poster, account, body)
 	if err != nil {
 		h.forget(k, pr)
 		// ids only: neither the prompt's text nor the person (RT-6.13 step 7)
@@ -374,10 +376,22 @@ func (h *Handler) prompt(ctx context.Context, agent string, r request, att prese
 	early := takeOfferLocked(pr, o)
 	h.mu.Unlock()
 	h.closeEarly(ctx, k, pr, early)
-	return result(struct {
+	return promptResult(post, written)
+}
+
+// promptResult is the answer that names the prompt's post, with the post's
+// Mattermost time in the header Cb-Prompt-Written, which a host compares with an
+// answer's Cb-Written (RT-6.13 step 7); none when it was not read (0).
+func promptResult(post string, written int64) ([]requests.Reply, error) {
+	out, err := result(struct {
 		V    int    `json:"v"`
 		Post string `json:"post"`
 	}{1, post})
+	if err != nil {
+		return nil, err
+	}
+	out[0].Header = inbound.Header(map[string]int64{inbound.HeaderPromptWritten: written})
+	return out, nil
 }
 
 // poster is the agent's own bot, or the bridge bot (own false).
@@ -393,16 +407,20 @@ func (h *Handler) poster(ctx context.Context, agent, home string) (poster Poster
 	return h.Bridge, false
 }
 
-func (h *Handler) send(ctx context.Context, poster Poster, account, body string) (post string, createAt int64, dm string, err error) {
+// send posts the prompt in the person's DM: its post, the bound the poll reads
+// from, the DM, and the post's create_at as Mattermost wrote it (0 when it was
+// not read).
+func (h *Handler) send(ctx context.Context, poster Poster, account, body string) (
+	post string, createAt int64, dm string, written int64, err error) {
 	// one open at a time per bot and person, and one retry after a 403: two prompts
 	// to a person without a DM do not race over its creation (RT-6.13 step 7, #1740)
 	dm, err = directdm.Open(ctx, poster, account)
 	if err != nil {
-		return "", 0, "", fmt.Errorf("the direct channel: %w", err)
+		return "", 0, "", 0, fmt.Errorf("the direct channel: %w", err)
 	}
 	post, err = directdm.PostOpened(ctx, func() (string, error) { return poster.Create(ctx, dm, body, "", nil) })
 	if err != nil {
-		return "", 0, "", fmt.Errorf("the post: %w", err)
+		return "", 0, "", 0, fmt.Errorf("the post: %w", err)
 	}
 	p, err := poster.PostByID(ctx, post)
 	if err != nil || p.CreateAt <= 0 {
@@ -412,9 +430,9 @@ func (h *Handler) send(ctx context.Context, poster Poster, account, body string)
 		// other post.
 		h.warn("time "+post, "permission: the prompt's time was not read; polling from the bridge's clock",
 			"error", err)
-		return post, h.now().Add(-clockSlack).UnixMilli(), dm, nil
+		return post, h.now().Add(-clockSlack).UnixMilli(), dm, 0, nil
 	}
-	return post, p.CreateAt, dm, nil
+	return post, p.CreateAt, dm, p.CreateAt, nil
 }
 
 // reserve takes the (agent, id) slot before anything is posted, within the

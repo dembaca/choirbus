@@ -390,7 +390,8 @@ def ask_answered(ask: Post, thread: Collection[Post],
                  unapproved: Collection[tuple[str, ...]] = ()) -> bool:
     """Whether an ask to `human` is answered on Mattermost (RT-6.11, RT-6.19): a
     yes/no reaction by that human or a trusted human (ids in `trusted`), or a
-    reply by that human in the ask's thread after it. A reaction by an agent or
+    reply by that human in the ask's thread after it, never edited (RT-6.42 step 1:
+    a yes counts only from a post never edited). A reaction by an agent or
     anyone else changes nothing, nor an answer in `unapproved` (port.unapproved,
     RT-6.42: the human is still waited for). `names` maps user ids, the reacting
     accounts included, to usernames."""
@@ -403,7 +404,7 @@ def ask_answered(ask: Post, thread: Collection[Post],
         return True
     root, at = ask.thread, ask.create_at
     return any(p.thread == root and p.create_at > at and ("post", p.id) not in unapproved
-               and not p.delete_at and by_human(p.user_id) for p in thread)
+               and not p.delete_at and not p.edit_at and by_human(p.user_id) for p in thread)
 
 
 def resolved(reactions: Collection[Reaction], names: Mapping[str, str],

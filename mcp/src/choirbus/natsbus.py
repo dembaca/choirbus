@@ -1844,6 +1844,41 @@ class PersonMessage:
     cut: bool = False  # post: the bridge cut the text
     emoji: str | None = None
     ref: int | None = None  # reaction: the reacted post's stream sequence, when it is on NATS
+    # post: Mattermost's times (ms) from the bridge's headers, never from the body (with_times): `edit_at` of a post
+    # read after it was edited (Cb-Edited, RT-6.42 step 1), `mm_at` its create_at (Cb-Written, a DM's, RT-6.67
+    # step 7); 0 for none
+    edit_at: int = 0
+    mm_at: int = 0
+
+
+# --- the bridge's headers on a person's post (RT-6.42 step 1, RT-6.13 step 7, RT-6.67 step 7) -----------
+# Mattermost's times in ms, as NATS headers and never in the body, which every host decodes strictly
+# (decode_person) and would drop with a new field; an older host reads only the body. A host reads them only
+# past the subject check of `<bus>.hu.<home>.*` and `<bus>.hu.dm.<name>.*`, where the bridge alone may publish
+# (section 8.3), never on `<bus>.ans`, an agent's DM or another agent's post, and the prompt's on the bridge's
+# answer to the prompt's request. Names are case-sensitive, as the bridge writes them.
+EDITED_HEADER = "Cb-Edited"
+WRITTEN_HEADER = "Cb-Written"
+PROMPT_WRITTEN_HEADER = "Cb-Prompt-Written"
+_MS_RE = re.compile(r"[1-9][0-9]{0,15}")
+
+
+def header_ms(headers: Mapping[str, str] | None, name: str) -> int:
+    """A header's time in ms: a positive decimal of at most 16 digits, else 0 (none, or one not of that form)."""
+    value = headers.get(name) if isinstance(headers, Mapping) else None
+    return int(value) if isinstance(value, str) and _MS_RE.fullmatch(value) else 0
+
+
+def person_times(headers: Mapping[str, str] | None) -> tuple[int, int]:
+    """(edit_at, mm_at) from a person's message's headers (Cb-Edited, Cb-Written), (0, 0) for none."""
+    return header_ms(headers, EDITED_HEADER), header_ms(headers, WRITTEN_HEADER)
+
+
+def with_times(message: PersonMessage, times: tuple[int, int]) -> PersonMessage:
+    """A person's post with the times its headers named (person_times); a reaction takes none."""
+    if message.kind != "post" or times == (0, 0):
+        return message
+    return dataclasses.replace(message, edit_at=times[0], mm_at=times[1])
 
 
 def _exact(obj: dict[str, Any], required: set[str], optional: Iterable[str] = ()) -> None:
@@ -3002,10 +3037,18 @@ class _Delivery(NamedTuple):
     ack: Ack
     data: bytes
     answer: bool  # a console answer (`<bus>.ans`), not a person's event
+    # a person's event: the bridge's headers' times (person_times), kept for a replay, a wait and a read-back
+    # (RT-6.65); (0, 0) for a console answer, whose headers are never read
+    times: tuple[int, int] = (0, 0)
 
     @property
     def at(self) -> int:
         return int(self.ack.time * 1000)  # ms, as `_last_time` holds server time
+
+
+def _person_of(d: _Delivery) -> PersonMessage:
+    """A person's event of a delivery, decoded strictly, with its headers' times (with_times)."""
+    return with_times(decode_person(d.data), d.times)
 
 
 def _backlog_item(d: _Delivery) -> backlog.Item | None:
@@ -3015,7 +3058,7 @@ def _backlog_item(d: _Delivery) -> backlog.Item | None:
     try:
         if d.answer:
             return _answer_item(d)
-        m = decode_person(d.data)
+        m = _person_of(d)
     except MessageError:
         return None
     target = m.root if m.kind == "post" else m.ref
@@ -3026,7 +3069,7 @@ def _off_event(d: _Delivery, off: str) -> PersonEvent | None:
     """A held post from while no process ran as the port is handed it (RT-6.65 step 8); None for one that does
     not decode, which the hand-over drops."""
     try:
-        return PersonEvent(d.channel, d.anchor, d.ack.stream_seq, d.ack.time, decode_person(d.data), True, off)
+        return PersonEvent(d.channel, d.anchor, d.ack.stream_seq, d.ack.time, _person_of(d), True, off)
     except MessageError:
         return None
 
@@ -5421,7 +5464,7 @@ class NatsBus:
     # --- receiving ----------------------------------------------------------------------
     def _handler(self, where: str) -> Callable[[Any], Awaitable[None]]:
         async def handle(msg: Any) -> None:
-            await self._on_deliver(where, msg.subject, msg.reply, msg.data)
+            await self._on_deliver(where, msg.subject, msg.reply, msg.data, getattr(msg, "headers", None))
         return handle
 
     def _see(self, server_time: float) -> None:
@@ -5545,7 +5588,8 @@ class NatsBus:
         self._claim_flags[key] = (False, "")
         return True
 
-    async def _on_deliver(self, where: str, subject: str, reply: str | None, data: bytes) -> None:
+    async def _on_deliver(self, where: str, subject: str, reply: str | None, data: bytes,
+                          headers: Mapping[str, str] | None = None) -> None:
         consumer = f"{self.name}_dm" if where == DM_SINCE else f"{self.name}_ch_{where}"
         ack = parse_ack(reply, BUS_STREAM, consumer)
         if ack is None:
@@ -5556,8 +5600,9 @@ class NatsBus:
         tokens = subject.split(".")
         if where == DM_SINCE and tokens[:4] == [self._s.bus, "hu", "dm", self.name]:
             # Plan B piece 10 (RT-6.13): a person's direct message to this very agent, which the
-            # bridge carries on the DM consumer's second filter, `<bus>.hu.dm.<name>.<anchor>`.
-            await self._on_person_dm_deliver(tokens, ack, data, gap)
+            # bridge carries on the DM consumer's second filter, `<bus>.hu.dm.<name>.<anchor>`. Only here its
+            # headers are read: an agent's DM on the same consumer has none that count.
+            await self._on_person_dm_deliver(tokens, ack, data, gap, person_times(headers))
             return
         if where == DM_SINCE and tokens[:4] == [self._s.bus, "relay", "dm", self.name]:
             # RT-6.47: another agent's DM, relayed by the bridge from that agent's Mattermost
@@ -5598,12 +5643,14 @@ class NatsBus:
             return  # not handed: the cursor stays before it
         self._handed(where, ack.stream_seq, at)
 
-    async def _on_person_dm_deliver(self, tokens: list[str], ack: Any, data: bytes, gap: bool) -> None:
+    async def _on_person_dm_deliver(self, tokens: list[str], ack: Any, data: bytes, gap: bool,
+                                    times: tuple[int, int] = (0, 0)) -> None:
         """A person's direct message to this agent (plan B piece 10, RT-6.13) from `<name>_dm`:
         the subject is `<bus>.hu.dm.<name>.<anchor>`, the person its last token, never the
         body's; the body is a person's event of format v1 (decode_person, strict). It shares
         the DM consumer's sequence: a gap is the DMs' gap, a repeat after a restart from `since`
-        is dropped, and it is handed like a DM so the cursor passes it."""
+        is dropped, and it is handed like a DM so the cursor passes it. `times`: the bridge's headers' Mattermost
+        times (person_times), on the post (with_times)."""
         at = int(ack.time * 1000)
         if len(tokens) != 5:
             log.warning("nats bus: dropped a person's direct message with an unexpected subject")
@@ -5620,7 +5667,7 @@ class NatsBus:
         if ack.stream_seq <= self._last_seq.get(DM_SINCE, 0):
             return  # a repeat after a restart from `since`
         try:
-            message = decode_person(data)
+            message = with_times(decode_person(data), times)
         except MessageError as exc:
             log.warning("nats bus: dropped a malformed person's direct message (seq %d): %s", ack.stream_seq, exc)
             self._handed(DM_SINCE, ack.stream_seq, at)
@@ -5640,7 +5687,7 @@ class NatsBus:
 
     def _person_handler(self, channel: str) -> Callable[[Any], Awaitable[None]]:
         async def handle(msg: Any) -> None:
-            await self._on_person_deliver(channel, msg.subject, msg.reply, msg.data)
+            await self._on_person_deliver(channel, msg.subject, msg.reply, msg.data, getattr(msg, "headers", None))
         return handle
 
     async def _on_relay_dm_deliver(self, tokens: list[str], ack: Any, data: bytes, gap: bool) -> None:
@@ -5684,12 +5731,14 @@ class NatsBus:
                 return  # not handed: the cursor stays before it
         self._handed(DM_SINCE, ack.stream_seq, at)
 
-    async def _on_person_deliver(self, channel: str, subject: str, reply: str | None, data: bytes) -> None:
+    async def _on_person_deliver(self, channel: str, subject: str, reply: str | None, data: bytes,
+                                 headers: Mapping[str, str] | None = None) -> None:
         """A person's event (RT-6.42) from `<name>_hu_<channel>`: the subject is
         `<bus>.hu.<channel>.<anchor>`, the person its last token, never the body's. The same
         consumer's second filter, `<bus>.ans.<channel>.*`, brings a person's answer from the
         console (RT-6.11 step 8): the anchor its last token too, never `-`, the body strict
-        (decode_console_answer), handed to `on_answer`; it shares the people's gaps and repeats."""
+        (decode_console_answer), handed to `on_answer`; it shares the people's gaps and repeats. The bridge's
+        headers (person_times) are read for `<bus>.hu` alone, never for a console answer."""
         key = f"hu.{channel}"  # its gaps and repeats, apart from the channel's agents
         ack = parse_ack(reply, BUS_STREAM, f"{self.name}_hu_{channel}")
         if ack is None:
@@ -5721,7 +5770,7 @@ class NatsBus:
                 self._forget_cursor(key)
             else:
                 return  # a repeat
-        d = _Delivery(channel, key, anchor, ack, data, answer)
+        d = _Delivery(channel, key, anchor, ack, data, answer, (0, 0) if answer else person_times(headers))
         if self._backlog_holds(d):
             if self._backlog_kick is not None:  # RT-6.65 step 4: handed on by `_backlog_wait`, never in this
                 self._backlog_kick.set()  # callback, which nats-py cancels at the connection's close
@@ -5737,7 +5786,7 @@ class NatsBus:
             await self._on_answer_deliver(d.channel, d.key, d.anchor, d.ack, d.at, d.data, replayed)
             return
         try:
-            message = decode_person(d.data)
+            message = _person_of(d)
         except MessageError as exc:
             log.warning("nats bus: dropped a malformed person's message on %s (seq %d): %s",
                         d.channel, d.ack.stream_seq, exc)

@@ -14,6 +14,7 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/permission"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/store"
+	"github.com/nats-io/nats.go"
 )
 
 // mmID is a Mattermost id: 26 characters of a-z and 0-9.
@@ -197,7 +198,8 @@ func (h *Handler) carry(ctx context.Context, b *botState, channel string, p mm.P
 		return err
 	}
 	subject := h.BusPrefix + ".hu.dm." + b.agent + "." + inbound.SenderToken(anchor)
-	if err := h.Publisher.Publish(subject, data); err != nil {
+	// the post's Mattermost times in the header (RT-6.67 step 7), never in the body
+	if err := h.Publisher.PublishMsg(&nats.Msg{Subject: subject, Data: data, Header: inbound.DMHeader(p)}); err != nil {
 		return err
 	}
 	h.noteDone(ctx, p.ID, carriedValue(b.agent, channel))

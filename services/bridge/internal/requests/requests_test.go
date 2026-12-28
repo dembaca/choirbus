@@ -227,6 +227,26 @@ func TestTheBridgeNumbersAPiecesParts(t *testing.T) {
 	none(t, ch, 100*time.Millisecond)
 }
 
+// A part's Header goes out as the answer's NATS headers, never in its body
+// (RT-6.13 step 7: the prompt post's time); a part without one has none.
+func TestAPartsHeaderGoesOutAsTheAnswersHeaders(t *testing.T) {
+	srv, nc := start(t)
+	ch := watch(t, nc)
+	startHandler(t, srv, nc, &Handler{Log: quiet, Prefix: "req",
+		Handlers: map[string]Piece{"file": func(context.Context, string, Request) ([]Reply, error) {
+			return []Reply{{Result: json.RawMessage(`{"part":1}`), Header: nats.Header{"Cb-Prompt-Written": {"1000"}}},
+				{Result: json.RawMessage(`{"part":2}`)}}, nil
+		}}})
+	publish(t, nc, "req.file.alice", body("file", goodID))
+	m := want(t, ch, time.Second)
+	if got := m.Header.Get("Cb-Prompt-Written"); got != "1000" || strings.Contains(string(m.Data), "1000") {
+		t.Fatalf("part 1: %v %s", m.Header, m.Data)
+	}
+	if m = want(t, ch, time.Second); len(m.Header) != 0 {
+		t.Fatalf("part 2: %v", m.Header)
+	}
+}
+
 // A piece's error is the answer's error, and there is no result beside it.
 func TestAPiecesErrorIsTheAnswer(t *testing.T) {
 	srv, nc := start(t)

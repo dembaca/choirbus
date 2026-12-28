@@ -20,6 +20,7 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/permission"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/store"
+	"github.com/nats-io/nats.go"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -388,6 +389,7 @@ func (f *fakeHomes) ChannelID(_ context.Context, name string) (string, error) {
 type published struct {
 	subject string
 	body    map[string]any
+	header  nats.Header
 }
 
 type fakePub struct {
@@ -397,6 +399,11 @@ type fakePub struct {
 }
 
 func (f *fakePub) Publish(subject string, data []byte) error {
+	return f.PublishMsg(&nats.Msg{Subject: subject, Data: data})
+}
+
+func (f *fakePub) PublishMsg(msg *nats.Msg) error {
+	subject, data := msg.Subject, msg.Data
 	var m map[string]any
 	if err := json.Unmarshal(data, &m); err != nil {
 		return err
@@ -406,7 +413,7 @@ func (f *fakePub) Publish(subject string, data []byte) error {
 	if f.fail != nil {
 		return f.fail
 	}
-	f.got = append(f.got, published{subject, m})
+	f.got = append(f.got, published{subject, m, msg.Header})
 	return nil
 }
 func (f *fakePub) n() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.got) }

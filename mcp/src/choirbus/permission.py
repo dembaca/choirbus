@@ -720,6 +720,10 @@ class Pending:
     # The same when the bridge's answer came that names the post: a `yes <id>` as a message of its own is
     # one to this prompt only when it is newer than that, since the person saw no DM before. 0.0: not known.
     named: float = 0.0
+    # The prompt post's create_at on Mattermost's clock (ms), from the bridge's answer that names the post
+    # (Cb-Prompt-Written): a yes counts only from a post written after it, by the answer's Cb-Written. 0: the
+    # bridge named none (an older bridge: the NATS times alone).
+    mm_at: int = 0
     said: set[str] = field(default_factory=set)  # the reasons a yes did not count that the person was told
     checking: asyncio.Lock = field(default_factory=asyncio.Lock)  # one signature at a time
     crowded_out: bool = False  # closed by MAYBE_WAITING_MAX alone: it may still wait at the terminal
