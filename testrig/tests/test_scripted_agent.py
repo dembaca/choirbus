@@ -53,6 +53,23 @@ from bus_testrig.scripted import Arrival, LocalLab, ScriptedAgent
 SKEW_SEC = 5.0
 
 
+@pytest.fixture(autouse=True)
+def _nothing_outlives_the_row(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """After every row, passed or failed: each process a lab of the row started (its agents' processes, its
+    nats-servers) is gone. Checked in the teardown, so a row's own failure is not masked."""
+    labs: list[LocalLab] = []
+    enter = LocalLab.__aenter__
+
+    async def noted(self: LocalLab) -> LocalLab:
+        labs.append(self)
+        return await enter(self)
+
+    monkeypatch.setattr(LocalLab, "__aenter__", noted)
+    yield
+    left = [p for lab in labs for p in lab.pids() if scripted.alive(p)]
+    assert not left, f"processes outlived the row: {left}"
+
+
 def _live() -> None:
     if natsrig.server_binary() is None:
         pytest.skip("no nats-server: set CB_NATS_SERVER to run scripted agents live")
@@ -302,9 +319,7 @@ async def test_lab8_what_came_while_off_arrives_once_and_nothing_had_comes_again
         assert back.flag("withdrawn") and back.flag("from_trusted_human"), back.item
         _one(third, "b's post while a was off", lambda x: x.post_id == late["id"])
         assert len(third) == 2, [x.item for x in third]
-        pids = [*a.pids, *b.pids, lab.server.pid]  # type: ignore[union-attr]
         assert len(a.pids) == 3
-    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
 
 
 def _no_first_post(tmp_path: Path) -> dict[str, str]:
@@ -373,9 +388,7 @@ async def test_lab9_a_dm_while_ended_arrives_once_stale_and_a_live_dm_after_once
         _dm_shape(now)
         assert not (now.flag("stale") or now.flag("replayed")) and now.flag("from_trusted_human"), now.item
         assert len(third) == 1, [x.item for x in third]
-        pids = [*a.pids, *b.pids, lab.server.pid]  # type: ignore[union-attr]
         assert len(a.pids) == 2
-    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
 
 
 # --- longer off than the attestation holds -------------------------------------------------
@@ -463,10 +476,8 @@ async def test_without_a_history_read_the_copy_of_an_ask_answered_before_the_end
         await asyncio.sleep(SKEW_SEC + 1)
         await a.resume()
         second = await a.drain(quiet_sec=5)
-        pids = [*a.pids, lab.server.pid]  # type: ignore[union-attr]
     assert [x.item for x in second if _own_ask_copy(ask)(x)] == [], [x.item for x in second]
     assert second == [], [x.item for x in second]
-    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
 
 
 # --- the connection gone longer than the attestation holds, the process running ------------
@@ -606,13 +617,11 @@ async def test_lab8c_a_person_s_event_after_an_outage_longer_than_the_attestatio
         got = await a.drain(quiet_sec=4, most_sec=60, until=attested_a_while_ago)
         entry = await _chosen_after(lab, a.name, ask, GO_HOLD[1]) if kind == "yes-then-no" else {}
         new = login.attested[written:]
-        pids = [*a.pids, lab.server.pid]  # type: ignore[union-attr]
     assert a.processes == 1, "the session's process was not to end"
     assert new, "the stand-in login service wrote no attestation after the outage"
     if after:  # the row met its situation: the events were stored before the new attestation
         assert new[0][1] > sent, (new, sent)
     _check_8c(got, kind, wanted, entry)
-    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
 
 
 async def _attestation(a: ScriptedAgent, valid: bool, wait_sec: float) -> str:
@@ -689,7 +698,6 @@ async def test_lab8c_a_no_queued_unread_as_the_attestation_runs_out_counts_once_
         entry = await _chosen_after(lab, a.name, ask, GO_HOLD[1])
         card = _card(await a.call("get_thread", post_id=f"n1:{natsrig.HOME}:{ask}"))
         new = login.attested[written:]
-        pids = [*a.pids, lab.server.pid]  # type: ignore[union-attr]
     # the row met its situation: the yes counted, the no reached the process while the attestation
     # held, the agent read only once it had run out, and a new one came after that
     assert not _not_counted(yes, "yes") and took.get("chosen") == GO_HOLD[0], (yes.item, took)
@@ -697,7 +705,6 @@ async def test_lab8c_a_no_queued_unread_as_the_attestation_runs_out_counts_once_
     assert not gone.startswith("valid"), f"the attestation did not run out: {gone}"
     assert a.processes == 1 and new, ("one process all along, a new attestation", a.processes, new)
     _check_queued_8c(got, hints, ask, new[0][1], entry, card)
-    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
 
 
 def _check_queued_8c(events: list[Arrival], hints: list[Arrival], ask: int, attested: float,
@@ -997,8 +1004,6 @@ async def test_lab17_a_dm_to_another_person_s_agent_is_judged_by_that_person_s_s
                 assert not [a.item for a in x.arrivals if a.post.get("author") == y.name], "the requester was told"
                 await _never_reaches(y, tap, x, dm, marker)
                 assert not _asks_of(tap, y), _asks_of(tap, y)  # nor after the resume
-        pids = [*x.pids, *y.pids, lab.server.pid]  # type: ignore[union-attr]
-    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"
 
 
 # --- lab Test 14, unsigned: a follow counts at the host -------------------------------------
@@ -1125,5 +1130,3 @@ async def test_lab14_an_unsigned_follow_counts_at_the_host(row: str) -> None:
                 task = await _from_q(q, a, "lab14 deploy the docs", kind="TASK")
                 _followed(task, obj)
                 _followed(await _from_q(q, a, "lab14 the site as well", root=task.post_id), obj)
-        pids = [*q.pids, *a.pids, *(q2.pids if q2 else []), lab.server.pid]  # type: ignore[union-attr]
-    assert not [p for p in pids if p and scripted.alive(p)], "a process outlived the lab"

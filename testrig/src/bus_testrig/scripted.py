@@ -815,6 +815,12 @@ class LocalLab:
         self.bridge: BridgeStandIn | None = None
         self.console: ConsoleStandIn | None = None
         self.relay: ByteProxy | None = None
+        #: every nats-server process the lab started (a restart starts a new one)
+        self.server_pids: list[int] = []
+
+    def pids(self) -> list[int]:
+        """Every process the lab started: each agent's processes and each nats-server."""
+        return [*(p for agent in self.agents.values() for p in agent.pids), *self.server_pids]
 
     async def __aenter__(self) -> LocalLab:
         try:
@@ -826,15 +832,25 @@ class LocalLab:
 
     async def __aexit__(self, exc_type: Any, *_exc: Any) -> None:
         await self._stack.aclose()
-        failures = self.bridge.failures if self.bridge is not None else []
-        if failures and exc_type is None:  # an exception already on its way is not masked
-            raise AssertionError("the bridge stand-in's request handler failed:\n" + "\n".join(failures))
+        failed = self.failed()
+        if failed and exc_type is None:  # an exception already on its way is not masked
+            raise AssertionError("\n".join(failed))
+
+    def failed(self) -> list[str]:
+        """What failed in the stand-ins without failing a call of the row: the bridge's request handler
+        (`BridgeStandIn.failures`), and each agent whose last login the login stand-in refused
+        (`ByteProxy.failures`: a later login of the agent that got its consumers clears it)."""
+        out = [f"the bridge stand-in's request handler failed: {f}" for f in (self.bridge.failures if self.bridge else [])]
+        refused = self.relay.failures if self.relay is not None else {}
+        return out + [f"the login stand-in refused the last login of {agent or 'an unnamed agent'}: {why}"
+                      for agent, why in refused.items()]
 
     async def _up(self) -> None:
         st, ids = self._stack, list(self.ids.values())
         self.server = server = NatsServer(ids)
         st.push_async_callback(server.stop)
         await server.start()
+        self._note_server()
         self.login = login = LabLogin(server, ids, self.attest_sec, home_owner=self.home_owner,
                                       key_lists=self.key_lists)
         st.push_async_callback(login.close)
@@ -862,6 +878,7 @@ class LocalLab:
         server, login = self.server, self.login
         assert server is not None and login is not None
         await server.restart(down_sec)
+        self._note_server()
         deadline = time.monotonic() + 30
         while True:
             try:
@@ -871,6 +888,11 @@ class LocalLab:
                 if time.monotonic() > deadline:
                     raise
                 await asyncio.sleep(0.1)
+
+    def _note_server(self) -> None:
+        server = self.server
+        if server is not None and server.proc is not None:
+            self.server_pids.append(server.proc.pid)
 
     def agent(self, label: str) -> ScriptedAgent:
         """The scripted agent of `label`, with a state directory of its own that the lab removes;

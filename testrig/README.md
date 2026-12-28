@@ -428,8 +428,12 @@ What the compose version adds: the real bridge's copies and history, the real lo
 records, Mattermost people; the login service's `Lifetime` is a constant there, so 8b and 8c
 need a setting first.
 
-The lab removes what it made: state directories, the nats-server, the session processes; the
-rows check every pid they started is gone after the lab.
+The lab removes what it made: state directories, the nats-server, the session processes. After
+every row, passed or failed, a fixture checks that each process its labs started (`LocalLab.pids`:
+the agents' processes and every nats-server, a restarted one too) is gone, in the teardown, so a
+row's own failure is not masked. A lab's end fails, when the row has not failed already, where a
+stand-in failed without failing a call: the bridge's request handler, or an agent whose last login
+the login stand-in refused (`ByteProxy.failures`).
 
 ## Layout
 
