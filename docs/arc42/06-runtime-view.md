@@ -2523,7 +2523,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
     the first result. It goes out on `<bus>.remark.<home>.<anchor>` and is `sent` (200) as an
     answer is: NATS refused nothing by the flush (no ack: the streams are made with `no_ack`); a
     refusal is the answer's, an unclear outcome 503. `/v1/asks` says `console_remark` where the card shows the
-    field. A remark approves nothing (RT-6.11 step 13). The log names home, ask, the text's
+    field. A remark approves nothing (RT-6.11 step 14). The log names home, ask, the text's
     length and the anchor, never the text.
 
 15. **The permission prompts and the answer to them** (ADR-015's amendments of 2026-12-13, the list, ask

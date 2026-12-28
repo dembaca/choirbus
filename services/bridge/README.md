@@ -105,7 +105,7 @@ everyone sees each answer given in their name ([RT-6.42 step 14](../../docs/arc4
 as a line quote under the writer's name, with mentions, links and images defused, at most 10 a
 minute per person by the stream's time; beyond that one note names the asks and says the texts
 were not copied ([RT-6.42 step 16](../../docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats)).
-No console publishes such a text yet. A bridge before 0.134.0 copies none and warns for each.
+The console publishes such a text from 0.134.0. A bridge before 0.134.0 copies none and warns for each.
 It checks the last two filters at its start and hourly with the info of its own home's consumer
 (`$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>`, under its one consumer-info right `$JS.API.CONSUMER.INFO.BUS.*`): a consumer
 without it is an error in the log with the `nats consumer edit` command and a line

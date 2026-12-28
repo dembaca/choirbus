@@ -1,4 +1,4 @@
-"""A person's free text on an agent's open ask from the console (RT-6.43 step 14, RT-6.11 step 13,
+"""A person's free text on an agent's open ask from the console (RT-6.43 step 14, RT-6.11 step 14,
 ADR-031 point 7, #770): `POST /v1/asks/remark`, its checks, bounds and log, the body the MCP
 server decodes, and, against a real nats-server (CB_TEST_NATS=1), `sent` on the BUS stream as the
 login service makes it. A remark approves nothing: no body of one is an answer or a verdict."""

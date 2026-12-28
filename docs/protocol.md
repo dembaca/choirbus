@@ -506,7 +506,8 @@ It is never an answer: it carries no choice and no card, and approves nothing. T
 shared cases are `tests/vectors/console-remark.json`. A host that has no fresh attestation of
 itself yet, as shortly after a reconnect, holds the remark (20 at most, 15 minutes, in memory)
 until it can judge the sender. A host before 0.134.0 drops it
-as a message on an unexpected subject, with a warning. No console publishes it yet.
+as a message on an unexpected subject, with a warning. The operator console publishes it from 0.134.0
+([arc42 §6.43 step 14](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
 
 The bridge (from 0.134.0) copies each into the ask's Mattermost thread under the writer's name,
 as a line quote with mentions, links and images defused, at most 10 a minute per person and home

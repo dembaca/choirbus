@@ -1,5 +1,5 @@
 """A person's free text on an agent's open ask from the console, a remark (RT-6.43 step 14, RT-6.11
-step 13, ADR-031 point 7, #770).
+step 14, ADR-031 point 7, #770).
 
 The browser posts ``{"ask":"n1:<home>:<n>","text":…}`` to ``POST /v1/asks/remark``; the server
 publishes ``{"v":1,"kind":"remark","ask":<n>,"text":…,"name":…}`` on ``<bus>.remark.<home>.<anchor>``
@@ -110,7 +110,7 @@ def release_remarks(version: str) -> bool:
 
 
 def host_ask(ask: natsbus.OpenAsk) -> bool:
-    """An ask the agent's server posted itself, which takes no remark (RT-6.11 step 13): for a held
+    """An ask the agent's server posted itself, which takes no remark (RT-6.11 step 14): for a held
     foreign request (ADR-045), or a login approval."""
     return ask.scope == foreignmark.MARK_SCOPE or ask.title == login_notice.ASK_TITLE
 
