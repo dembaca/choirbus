@@ -6379,10 +6379,14 @@ class NatsPort:
     def _pinned(att: Attestation | None) -> Attestation | None:
         """The attestation as a pinned host reads it (ADR-024 point 1, RT-6.52): the pins alone
         say who is trusted, so its `trusted` is the live pins, never the login service's list,
-        and nobody when the pin file cannot be read. An unpinned host: as attested."""
+        and nobody when the pin file cannot be read. Each pinned anchor has the name the attestation
+        gives for exactly that anchor, to show (the owner's before a trusted entry's), else the pin's
+        own (#1808). An unpinned host: as attested."""
         if att is None or not (state := trust.load()).pinned:
             return att
-        return dataclasses.replace(att, trusted=tuple(sorted(state.trusted().items())))
+        names = dict((*att.trusted, (att.owner_anchor, att.owner_name)))
+        return dataclasses.replace(att, trusted=tuple(
+            (anchor, names.get(anchor) or name) for anchor, name in sorted(state.trusted().items())))
 
     def own_attestation(self) -> Attestation | None:
         """This session's own fresh attestation by the login service (RT-6.41), None without
