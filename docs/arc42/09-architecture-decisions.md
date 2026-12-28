@@ -1900,7 +1900,9 @@ that front end: it is the operators' view of the bus itself.
      name the cards show: the graph hands out no anchor the list does not. Two anchors with one name stay two nodes.
      The operator's own node is marked `you` from the login's own record, never from a value the browser sends.
    - **Live:** a changed state recolours a node; only a node that comes or goes lays the graph out again, with the
-     others left in place.
+     others left in place. Since #1644 an agent, its home and the line between them light up for a moment when
+     something happens there, only for own and trusted agents, and nothing moves without an event
+     ([RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 16).
    - Not back from the old Graph view: asks as nodes, edges to trusted humans and between agents (coordination,
      tasks, mandates) and transitive edges.
 

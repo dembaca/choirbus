@@ -97,6 +97,14 @@ def last_post_at(stated: int | None, presence_at: float) -> int | None:
     return int(min(float(stated), presence_at) * 1000)
 
 
+def _light_marks(stated: natsbus.PresenceCard, mine: bool) -> dict[str, Any]:
+    """What the agent's light on the page goes by (#1644, RT-6.43 step 16): whether the agent is
+    the operator's own or trusts them, and for such an agent the presence's ``last_post`` as
+    stated. ``lastPostAt`` is no mark: while an agent's clock runs ahead, its bound moves with
+    every presence, without a post."""
+    return {"ownOrTrusted": mine, "postMark": stated.last_post if mine else None}
+
+
 def _limits_text(stated: dict[str, Any]) -> str | None:
     """The 5-hour window and the cost as one line for the card (#473, ADR-015 point 8):
     ``5h 40%`` and ``$3.41`` from the usage the agent's presence states, `` · `` between
@@ -616,6 +624,7 @@ class Fleet:
             # null for every other agent and from an older MCP server
             "lastPostAt": (last_post_at(stated.last_post, presence[0])
                            if agent in mine else None),
+            **_light_marks(stated, agent in mine),
             # background work that outlives a turn, as the presence states it (#664): counts
             # only, null when none runs or an older MCP server states none
             "background": ({"subagents": stated.background[0], "jobs": stated.background[1]}

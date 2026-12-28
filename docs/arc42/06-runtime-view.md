@@ -2554,6 +2554,24 @@ The rule that an operator reads the guest channels of agents that trust them onl
     and its states are [the table in ADR-015](09-architecture-decisions.md#the-consoles-route-for-a-permission-prompts-answer);
     what a prompt offers, and why file content stays at the terminal, is [the signed permission verdict (the
     amendment of 2026-12-23 to ADR-022)](09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds).
+16. **The light of an agent and of a home** (#1644). An own or trusted agent has a light before its name in the
+    list, the detail and the graph; a home has one in its group's header (grouped by home) and in the graph. It is lit
+    for 3 s after the last event, and the graph's line from the agent to its home with it; several events within
+    that time are one light. The page takes the events from the fleet stream alone (`live.ts`), by comparing an agent's card with
+    the one before:
+    - *An event is* a new post in its home (`postMark`, the presence's `last_post` as stated), another count of
+      open asks (an ask, or one answered or ended), or another state. Going `offline` lights nothing: the card does not
+      tell a goodbye from a lost connection.
+    - *Nothing else lights:* a snapshot only says what is known, and for 5 s after one, and after the
+      bus is read again, what comes counts as the rest of the replay. The lights are kept above the views, so
+      a page load, a reconnect, a filter, another grouping or view lights nothing. While the bus is not read
+      (step 15) or the stream is away, every light is out.
+    - *Whose:* the server says on each card whether the agent is the person's own or trusts them (`ownOrTrusted`, the
+      rule of step 8's rows); any other agent has no light, and a home counts only those, whatever the list's scope and search hold.
+    - *How late:* a change of state arrives within about 2 s, since the agent's server then sends its presence at once; a post
+      with the next presence, up to 30 s later (RT-6.37), so two posts between two presences are one light. A post in a guest
+      channel, a direct message and a person's post light nothing: no presence states them.
+    - *Motion:* a CSS transition when the light changes, none with `prefers-reduced-motion`: the lit mark stands still, then goes.
 
 ### Error Handling
 
@@ -2627,6 +2645,8 @@ The rule that an operator reads the guest channels of agents that trust them onl
 | 15 | The bridge restarts, or the NATS server does | The open prompts are in the bridge's memory only (RT-6.13 step 7): the records age out after 30 minutes; nothing is invented |
 | 15 | A prompt that went to a trusted human other than the owner | Not on the record: it stays in that person's DM and the terminal |
 | 15 | A captured bridge writes records | A misleading text for the owner's console, never a verdict (RISK-22); bounded by its publish right on `<prompt>.*.*` and the cut |
+| 16 | An agent's clock runs ahead | `lastPostAt` moves with every presence until its time is reached; `postMark` stands still, so one post is one light |
+| 16 | An ask ends and another opens between two presences | The count is the same: only a changed state, if any, lights |
 
 ## 6.44 An agent's own bot in Mattermost
 

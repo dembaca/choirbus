@@ -23,7 +23,7 @@ const noop = () => {}
 
 async function list(opts: {
   cards?: AgentCard[]; asks?: Ask[]; by?: GroupBy; scope?: Scope; prefs?: Partial<Prefs>
-  stats?: boolean; query?: string; panelFolded?: boolean; selected?: string
+  lit?: string[]; stats?: boolean; query?: string; panelFolded?: boolean; selected?: string
   patch?: (answer: GroupsAnswer) => GroupsAnswer
   rows?: (rows: AgentStatsRow[]) => AgentStatsRow[]
 } = {}): Promise<string> {
@@ -38,7 +38,7 @@ async function list(opts: {
     <AgentList answer={answer} cards={cards} asks={asks}
       stats={opts.stats === false ? null : statsByAgent(rows)}
       prefs={{ ...DEFAULT_PREFS, by, scope, ...opts.prefs }} query={opts.query ?? ""}
-      onQuery={noop} panelFolded={opts.panelFolded} selected={opts.selected}
+      onQuery={noop} panelFolded={opts.panelFolded} selected={opts.selected} lit={new Set(opts.lit)}
       onOpenAgent={noop} />)
 }
 
@@ -453,5 +453,41 @@ describe("grouped by version (#1409)", () => {
     const html = await list({ by: "version", patch: (answer) => ({ ...answer,
       groups: answer.groups.map((g) => ({ ...g, olderThan: "v0.131.0" })) }) })
     expect(html).toContain("older than v0.131.0")
+  })
+})
+
+describe("the lights in the list (#1644)", () => {
+  const count = (html: string, what: string) => html.split(what).length - 1
+  const LIT = 'class="led led--lit"'
+
+  it("shows a lit agent and its home, and a home's light only when grouped by home", async () => {
+    const { cards } = await fleet()
+    const own = cards.find((c) => c.ownOrTrusted)!
+    const folded = { [`home:${own.home}`]: false, "none:": false }
+    const byHome = await list({ cards, lit: [own.name], prefs: { folded } })
+    expect(count(byHome, LIT)).toBe(2)
+    const head = byHome.slice(byHome.lastIndexOf('class="group__head"', byHome.indexOf(LIT)), byHome.indexOf(LIT))
+    expect(byHome.slice(byHome.indexOf(LIT)).indexOf(`>${own.home}<`)).toBeLessThan(200)
+    expect(head).not.toContain("</button>")
+    expect(count(await list({ cards, lit: [own.name], by: "none" }), LIT)).toBe(1)
+  })
+
+  it("shows no light in any grouping without an event, and none at all for others' agents", async () => {
+    const { cards } = await fleet()
+    for (const by of ["home", "repo", "owner", "status", "version", "none"] as const) {
+      expect(await list({ cards, by })).not.toContain(LIT)
+    }
+    const theirs = cards.map((c) => ({ ...c, ownOrTrusted: false }))
+    const html = await list({ cards: theirs, lit: cards.map((c) => c.name), by: "none" })
+    expect(html).not.toContain(LIT)
+    expect(count(html, 'class="led led--none"')).toBe(theirs.length)
+  })
+
+  it("stands before the name in the detail, and is absent for others' agents", async () => {
+    const { cards } = await fleet()
+    const detail = (light: "lit" | "none") => renderToStaticMarkup(
+      <Detail api={mockApi()} card={cards[0]} ask={null} asks={[]} light={light} onClose={noop} onFail={noop} />)
+    expect(detail("lit")).toMatch(/class="detail__title"><span class="led led--lit" role="img" aria-label="activity just now"/)
+    expect(detail("none")).not.toContain('class="led')
   })
 })

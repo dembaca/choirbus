@@ -32,6 +32,8 @@
     "asksForOperator": 0,
     "helloAt": 1763980000000,
     "lastPostAt": 1763980700000,
+    "ownOrTrusted": true,
+    "postMark": 1763980700,
     "background": null,
     "helloPostId": "",
     "tasks": []
@@ -75,6 +77,8 @@
         "asksForOperator": 0,
         "helloAt": 1763980000000,
         "lastPostAt": 1763980700000,
+        "ownOrTrusted": true,
+        "postMark": 1763980700,
         "background": null,
         "helloPostId": "",
         "tasks": []

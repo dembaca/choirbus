@@ -9,6 +9,8 @@ import {
 import { AgentLabel, Context, NameSub, SharedMark, nameTitle } from "./AgentList"
 import { AskLink } from "./AskLink"
 import { CrownIcon } from "./icons"
+import { Led } from "./Led"
+import type { Light } from "../live"
 import { running } from "./gaps"
 import { MarkdownInline } from "./markdown"
 import "./Detail.css"
@@ -48,13 +50,18 @@ function Threads({ api, card, ask, itsAsks, onFail }: {
   )
 }
 
+/** The light before the title; no gap for an agent without one. */
+function TitleLed({ light }: { light?: Light }) {
+  return light === undefined || light === "none" ? null : <Led light={light} />
+}
+
 /** An agent's detail, the content of the drawer from the right (#283; ADR-015
  * points 3 and 6): the full card, the task rows it holds, the session's age,
  * the time since its last post, its HELLO thread and the threads of its open
  * asks. An ask opened from a list shows on top of its agent's detail, or alone
  * when its agent is gone. Read-only: no answer button (stage 1). The cross
  * closes it; the drawer around it handles Esc and the arrow keys (App). */
-export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, onShowAsk, threads = true }: {
+export function Detail({ api, card, ask, asks, stats = null, light, onClose, onFail, onShowAsk, threads = true }: {
   api: ConsoleApi
   card: AgentCard | null
   ask: Ask | null
@@ -62,6 +69,8 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, on
   /** The per-agent rows of `GET /v1/agent-stats` by agent (#201); null
    * while none was read. */
   stats?: ReadonlyMap<string, AgentStatsRow> | null
+  /** The agent's light (#1644). */
+  light?: Light
   onClose: () => void
   onFail: Fail
   /** A click on an ask here: the Asks page with that ask unfolded (#669); without
@@ -88,6 +97,7 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, on
       </div>
       <div className="detail__head">
         <div className="detail__title">
+          <TitleLed light={light} />
           <h1 className="mono" title={card ? nameTitle(card) : named?.id}>{title}</h1>
           <NameSub name={named} />
           {named?.shared && <SharedMark />}

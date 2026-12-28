@@ -338,6 +338,12 @@ export interface AgentCard {
    * never the presence's own time. */
   helloAt: number | null
   lastPostAt: number | null
+  /** The agent is the person's own or trusts them, by its fresh attestation (the server's word): only
+   * such an agent has a light (#1644). Absent from an older server: no light. */
+  ownOrTrusted?: boolean
+  /** Changes with each post in its home the presence states; null for none yet, and on every card that is
+   * not `ownOrTrusted`. The agent's own clock, unbounded: to compare with the one before, never to show. */
+  postMark?: number | null
   /** Background work that outlives a turn, as its presence states it (#664): counts only,
    * `null` when none runs or an older MCP server states none. */
   background: { subagents: number; jobs: number } | null

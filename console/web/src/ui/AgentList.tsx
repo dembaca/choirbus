@@ -12,6 +12,8 @@ import {
 } from "./agents"
 import { CrownIcon, GuestIcon, SearchIcon } from "./icons"
 import { stopped, useReading } from "./BusReading"
+import { Led } from "./Led"
+import { agentLight, homeLights, type Light, type Lit } from "../live"
 import "./AgentList.css"
 
 /** An empty value in the list: a dash, quieter than "n/a" in a dense table. */
@@ -191,7 +193,7 @@ function Empty({ searching, scope }: { searching: boolean; scope: Scope }) {
  * drawer. Read-only (ADR-015 stage 1). */
 export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_PREFS,
                             onPrefs, query, onQuery, selected = null, panelFolded = false,
-                            onOpenAgent, onVisible, onAddAgent }: {
+                            lit, onOpenAgent, onVisible, onAddAgent }: {
   /** The groups of `GET /v1/groups`; null until the first answer. */
   answer: GroupsAnswer | null
   cards: AgentCard[]
@@ -207,6 +209,8 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
   onQuery: (query: string) => void
   /** The agent whose drawer is open. */
   selected?: string | null
+  /** The agents that are lit (#1644). */
+  lit?: Lit
   /** The "At a glance" panel is folded: each row gains a fourth column. */
   panelFolded?: boolean
   onOpenAgent: (card: AgentCard) => void
@@ -214,6 +218,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
   onVisible?: (names: string[]) => void
 }) {
   const byName = useMemo(() => new Map(cards.map((c) => [c.name, c])), [cards])
+  const homes = useMemo(() => homeLights(cards, lit), [cards, lit])
   const searching = query.trim() !== ""
   const reading = useReading()
   const [quietOpen, setQuietOpen] = useState(false)
@@ -292,7 +297,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
       <section className="agents" aria-label="Agents"
         onPointerEnter={hold.onPointerEnter} onPointerMove={hold.onPointerMove} onPointerLeave={hold.onPointerLeave}>
         {shown.map((s) => (
-          <GroupBlock key={s.group.key} item={s} by={prefs.by} stats={stats} waiting={waiting}
+          <GroupBlock key={s.group.key} item={s} by={prefs.by} stats={stats} waiting={waiting} lit={lit} homes={homes}
             selected={selected} panelFolded={panelFolded}
             onFold={(f) => fold(s.group, f)} onOpenAgent={onOpenAgent} />
         ))}
@@ -305,7 +310,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
           </button>
         )}
         {quietOpen && quiet.map((s) => (
-          <GroupBlock key={s.group.key} item={s} by={prefs.by} stats={stats} waiting={waiting}
+          <GroupBlock key={s.group.key} item={s} by={prefs.by} stats={stats} waiting={waiting} lit={lit} homes={homes}
             selected={selected} panelFolded={panelFolded}
             onFold={(f) => fold(s.group, f)} onOpenAgent={onOpenAgent} />
         ))}
@@ -339,11 +344,18 @@ function OlderNote({ than }: { than?: string }) {
   return than ? <span className="chip">older than {than}</span> : null
 }
 
-function GroupBlock({ item, by, stats, waiting, selected, panelFolded, onFold, onOpenAgent }: {
+/** A home's light in its group's header, whatever the search holds; no other grouping has one. */
+function HomeLed({ by, home, homes }: { by: GroupBy; home: string; homes: ReadonlyMap<string, Light> }) {
+  return by === "home" ? <Led light={homes.get(home) ?? "none"} /> : null
+}
+
+function GroupBlock({ item, by, stats, waiting, lit, homes, selected, panelFolded, onFold, onOpenAgent }: {
   item: Shown
   by: GroupBy
   stats: ReadonlyMap<string, AgentStatsRow> | null
   waiting: ReadonlySet<string>
+  lit: Lit | undefined
+  homes: ReadonlyMap<string, Light>
   selected: string | null
   panelFolded: boolean
   onFold: (folded: boolean) => void
@@ -365,6 +377,7 @@ function GroupBlock({ item, by, stats, waiting, selected, panelFolded, onFold, o
           <span className="group__chev" aria-hidden="true">
             {folded ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
           </span>
+          <HomeLed by={by} home={g.key} homes={homes} />
           <span className="group__name mono" title={g.label}>{g.label}</span>
           <OlderNote than={g.olderThan} />
           <StateBar states={g.states} total={g.total} />
@@ -382,12 +395,12 @@ function GroupBlock({ item, by, stats, waiting, selected, panelFolded, onFold, o
       {(!folded || by === "none") && (
         <ul className="rows">
           {cards.map((card) => (
-            <AgentRow key={card.name} card={card} by={by} stats={stats}
+            <AgentRow key={card.name} card={card} by={by} stats={stats} light={agentLight(card, lit)}
               waits={waiting.has(card.name) || (card.asksForOperator ?? 0) > 0}
               panelFolded={panelFolded} selected={card.name === selected} onOpen={onOpenAgent} />
           ))}
           {guests.map((card) => (
-            <AgentRow key={`guest:${card.name}`} card={card} by={by} stats={stats} guestOf={g.label}
+            <AgentRow key={`guest:${card.name}`} card={card} by={by} stats={stats} guestOf={g.label} light={agentLight(card, lit)}
               waits={waiting.has(card.name) || (card.asksForOperator ?? 0) > 0}
               panelFolded={panelFolded} selected={card.name === selected} onOpen={onOpenAgent} />
           ))}
@@ -407,10 +420,11 @@ function RowMark({ card, guest }: { card: AgentCard; guest: boolean }) {
 /** One agent: three columns of three lines (a fourth with the panel folded).
  * What the list is grouped by is not repeated in the row. A field the API does
  * not carry is left out, never invented. */
-function AgentRow({ card, by, stats, waits, panelFolded, selected, onOpen, guestOf }: {
+function AgentRow({ card, by, stats, light, waits, panelFolded, selected, onOpen, guestOf }: {
   card: AgentCard
   by: GroupBy
   stats: ReadonlyMap<string, AgentStatsRow> | null
+  light: Light
   waits: boolean
   panelFolded: boolean
   selected: boolean
@@ -430,6 +444,7 @@ function AgentRow({ card, by, stats, waits, panelFolded, selected, onOpen, guest
       data-agent={card.name} onClick={() => onOpen(card)}>
       <div className="agents__who">
         <span className="agents__name">
+          <Led light={light} />
           <button type="button" className="linkish mono agents__clip" title={nameTitle(card)}
             aria-current={selected ? "true" : undefined}
             onClick={(e) => { e.stopPropagation(); onOpen(card) }}>

@@ -3,6 +3,7 @@ import { keepAnchor } from "./anchorWait"
 import { useLaterMe } from "./laterMe"
 import { usePolled, useWhile } from "./polled"
 import { useAsks } from "./useAsks"
+import { agentLight, useLive } from "./live"
 import { readEvery, usePrompts } from "./usePrompts"
 import type {
   AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, Reading, ServicesAnswer, TheftNotice,
@@ -133,6 +134,9 @@ function PageNotice({ notice, onDismiss }: { notice: string | null; onDismiss: (
   )
 }
 
+/** The bus is read and the fleet stream stands: only then is anything lit (#1644). */
+const busLive = (reading: Reading, conn: ConnState): boolean => reading === "yes" && conn === "live"
+
 /** `initialMe`: null in the app; for tests, the person as if `/v1/me` had answered. */
 export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator | null }) {
   const [cards, setCards] = useState<AgentCard[]>([])
@@ -176,7 +180,10 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     return true
   }, [])
 
+  // the lights (#1644): kept here, so no view, filter or grouping that comes or goes lights one
+  const { lit, take } = useLive(busLive(reading, conn))
   const onEvent = useCallback((event: FleetEvent) => {
+    take(event)
     if (event.type === "snapshot") {
       setCards(inColumnOrder(event.cards))
       setFleetSeen(true)
@@ -185,7 +192,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     } else if (event.type === "drop") {
       setCards((all) => all.filter((c) => c.name !== event.name))
     }
-  }, [])
+  }, [take])
   const onState = useCallback((state: ConnState) => {
     if (state !== "error") {
       setConn(state)
@@ -458,7 +465,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                   <JoinHint count={joins.count} onShow={() => setView("asks")} />
                   <AgentList answer={answer} cards={cards} asks={asks} stats={agentStats}
                     prefs={prefs} onPrefs={setPrefs} query={listQuery} onQuery={setListQuery}
-                    selected={agent?.name ?? null} panelFolded={panelFolded}
+                    selected={agent?.name ?? null} panelFolded={panelFolded} lit={lit}
                     onOpenAgent={openAgent} onVisible={onVisible} onAddAgent={() => { openAddAgent("") }} />
                 </div>
                 {/* #353: the graph of the list's scope and search, folded at
@@ -467,7 +474,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                   height={prefs.graphHeight} onHeight={(px) => setPrefs(graphHeightPatch(px))}
                   api={api} scope={prefs.scope} query={listQuery} listed={listedMark(answer)}
                   cards={cards} fleetSeen={fleetSeen}
-                  selected={agent?.name ?? null} theme={theme} onOpenAgent={openAgent} onFail={fail} />
+                  selected={agent?.name ?? null} lit={lit} theme={theme} onOpenAgent={openAgent} onFail={fail} />
               </div>
             )}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
@@ -489,7 +496,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
         <aside className="drawer drawer--detail" aria-label="Detail">
           {threadRow
             ? <ThreadDrawer api={api} ask={threadRow} operator={me} onClose={closeDetail} onRead={onRead} onFail={fail} />
-            : <Detail api={api} card={agent} ask={askRow} asks={asks} stats={agentStats}
+            : <Detail api={api} card={agent} ask={askRow} asks={asks} stats={agentStats} light={agentLight(agent, lit)}
                 onClose={closeDetail} onFail={fail} onShowAsk={showAsk} threads={!member} />}
         </aside>
       )}

@@ -148,7 +148,8 @@ def test_the_last_post_follows_the_anchor_that_arrives_after_the_snapshot(fleet_
     assert wave == [{"type": "card", "card": FIXTURE["card"]}]
     assert wave[0]["card"]["lastPostAt"] == FIXTURE["card"]["lastPostAt"]
     assert first["asksForOperator"] is None
-    anchored = ("lastPostAt", "asksForOperator")
+    assert (first["ownOrTrusted"], first["postMark"]) == (False, None)
+    anchored = ("lastPostAt", "asksForOperator", "ownOrTrusted", "postMark")
     assert {k: v for k, v in first.items() if k not in anchored} == \
         {k: v for k, v in FIXTURE["card"].items() if k not in anchored}
     assert stream.snapshot() == []  # sent once

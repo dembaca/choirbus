@@ -193,6 +193,9 @@ const withTasks = (all: CardWire[]): AgentCard[] =>
     // the mock's names are the bots' usernames, each stated once
     statedName: card.name,
     nameShared: false,
+    // the mock's operator is dion
+    ownOrTrusted: card.for === "dion" || card.trusts.includes("dion"),
+    postMark: card.lastPostAt === null ? null : Math.floor(card.lastPostAt / 1000),
     helloPostId: `hello-${card.name}`,
     tasks: tasksOf(card.name),
   }))

@@ -543,6 +543,21 @@ def test_an_idle_agents_renewed_empty_record_keeps_its_home() -> None:
     assert f.home_of(AGENT_A) == "alpha"
 
 
+def test_the_post_mark_stands_still_while_the_agents_clock_runs_ahead() -> None:
+    """#1644, RT-6.43 step 16: one post, stated 60 s ahead of the server's clock. `lastPostAt` moves with
+    each presence until the clock is there; the mark, which lights the agent, does not."""
+    f = Fleet()
+    feed(f, (*attestation_of(AGENT_A, "dion", "dion"), ack("PRESENCE", "console", 1, 1, 1763980700.0)))
+    seen = []
+    for i, at in enumerate((1763980710.0, 1763980740.0)):
+        feed(f, (*presence_with(AGENT_A, PresenceCard(last_post=1763980770)),
+                 ack("PRESENCE", "console", 2 + i, 2 + i, at)))
+        card = f.card(AGENT_A, "dion")
+        assert card is not None
+        seen.append((card["lastPostAt"], card["postMark"]))
+    assert seen == [(1763980710_000, 1763980770), (1763980740_000, 1763980770)]
+
+
 def test_the_last_post_shows_only_on_own_or_trusted_cards() -> None:
     """RT-6.37 step 6, ADR-015 point 6 (the owner's decision of 2026-11-27, #201): the
     presence carries the last post for every reader, but the console puts it only on the
@@ -563,8 +578,12 @@ def test_the_last_post_shows_only_on_own_or_trusted_cards() -> None:
     assert shown == {own: 1_600_000_000_000, trusting: 1_600_000_000_000, other: None, bare: None}
     for anchor in (None, "", "-", "dion-not"):
         assert {c["lastPostAt"] for c in f.cards(anchor)} == {None}, anchor
+    # the light's marks (#1644) go with it: another owner's agent has none
+    marks = {c["name"]: (c["ownOrTrusted"], c["postMark"]) for c in f.cards("dion")}
+    assert marks == {own: (True, 1_600_000_000), trusting: (True, 1_600_000_000), other: (False, None), bare: (False, None)}
+    assert {(c["ownOrTrusted"], c["postMark"]) for c in f.cards()} == {(False, None)}
     # nothing else on the card depends on the anchor, but the count of the operator's asks (#201)
-    anchored = ("lastPostAt", "asksForOperator")
+    anchored = ("lastPostAt", "asksForOperator", "ownOrTrusted", "postMark")
     strip = [{k: v for k, v in c.items() if k not in anchored} for c in f.cards("dion")]
     assert strip == [{k: v for k, v in c.items() if k not in anchored} for c in f.cards()]
 
