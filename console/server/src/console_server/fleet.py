@@ -28,7 +28,7 @@ import logging
 import secrets
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Collection, Iterable
+from typing import Any, Callable, Collection, Iterable, NamedTuple
 
 from choirbus import askhint, ids, natsbus, release, usage
 from choirbus.natsbus import (
@@ -134,6 +134,13 @@ def _count_for(counts: dict[str, int] | None, agent: str) -> int | None:
     return None if counts is None else counts.get(agent, 0)
 
 
+class Sent(NamedTuple):
+    """An answer this login sent to an ended agent's ask (#1547)."""
+    choice: str
+    mark: tuple[int, float] | None    # the ask record it was sent for (Fleet.record_mark)
+    until: float                      # a signed approval's `exp`; inf for none
+
+
 @dataclass
 class Fleet:
     """The whole tenant as one read-only view over presence deliveries."""
@@ -194,6 +201,8 @@ class Fleet:
     # person may still answer it; 0 (none named, a login service before 0.134.0): no answer to an
     # ended agent
     answer_grace: int = 0
+    # #1547: the answers this login sent to ended agents' asks, by ask id
+    sent_answers: dict[str, Sent] = field(default_factory=dict)
 
     @property
     def server_now(self) -> float:
@@ -605,7 +614,7 @@ class Fleet:
             return None
         counts: dict[str, int] = {}
         for row in self.asks(anchor):
-            if row["for_me"] is True and row["end"] == "open":
+            if row["for_me"] is True and row["end"] == "open" and "sent" not in row:
                 counts[row["by"]] = counts.get(row["by"], 0) + 1
         return counts
 
@@ -759,12 +768,17 @@ class Fleet:
 
     def _shown_asks(self, agent: str, row: tuple[int, float, str, AskRecord]
                     ) -> tuple[natsbus.OpenAsk, ...]:
-        """The record's asks; of a record kept past its live `exp` (#1547) the open ones under
-        24 h alone: only the host's last record says which asks are open, never ASKCARDS."""
+        """The record's asks; of a record kept past its live `exp` (#1547) only the open ones under 24 h
+        that somebody can still answer here (not free text, not a held foreign request's, none without an
+        `answer_grace` and a last attestation): only the host's last record says which asks are open,
+        never ASKCARDS."""
         if self._live_exp(row) > self.server_now:
             return tuple(row[3].asks)
         now = self.server_now
-        return tuple(a for a in row[3].asks if not a.answered and now - a.asked < ASK_EXPIRED_SEC)
+        if self._answer_attestation(agent) is None:
+            return ()
+        return tuple(a for a in row[3].asks
+                     if not a.answered and now - a.asked < ASK_EXPIRED_SEC and self.reachable(agent, a))
 
     def _fresh_attestation(self, agent: str) -> Attestation | None:
         att = self._attests.get(agent)
@@ -1048,7 +1062,25 @@ class Fleet:
                 if rows[-1]["for_me"] is True or rows[-1]["may_answer"] is True:
                     rows[-1]["card"] = self._answer_card(agent, home, ask, rows[-1])
                     self._foreign(agent, ask, rows[-1], me)
+        return self._ranked(rows)
+
+    def _ranked(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The rows as the page lists them, "for me" first and then by age, each with its `sent`."""
+        for row in rows:
+            self._mark_sent(row)
         return sorted(rows, key=lambda r: (not r["for_me"], r["at"]))
+
+    def _mark_sent(self, row: dict[str, Any]) -> None:
+        """An ended agent's row (#1547): `sent` with the choice this login sent it. It holds for the record it
+        was sent for alone (a newer one: the agent ran again and the ask stayed open) and, for a signed
+        approval, until its `exp`; after either the person may answer anew."""
+        sent = self.sent_answers.get(row["id"])
+        if sent is None:
+            return
+        if sent.mark != self.record_mark(row["by"]) or self.server_now >= sent.until:
+            del self.sent_answers[row["id"]]
+        elif row["agent_gone"]:
+            row["sent"] = sent.choice
 
     def _too_late(self, ask: natsbus.OpenAsk) -> bool:
         """Whether `ask` is past its 24 h, answered or not: no answer to it approves anything."""

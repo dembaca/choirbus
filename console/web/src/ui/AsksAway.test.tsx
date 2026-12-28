@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
 import type { Ask } from "../api/types"
-import { ANSWER_START, AnswerView, Asks, canAnswer, Unfolded } from "./Asks"
+import { ANSWER_START, AnswerView, answerStep, Asks, canAnswer, Unfolded } from "./Asks"
+import { isOpen } from "./agents"
 import { Detail } from "./Detail"
 
 const noop = () => {}
@@ -40,16 +41,35 @@ describe("an ask of an agent whose session ended (#1547)", () => {
     expect(unfolded(off)).toMatch(/<button type="button" disabled=""[^>]*>Yes/)
   })
 
-  it("once sent: the chips sent and away, the sent answer pressed, nothing to click, no text", () => {
+  it("once sent: the chips sent and away, the sent answer pressed, after a yes only the no still goes", () => {
     const sent: Ask = { ...away, sent: "go" }
     expect(row(sent)).toContain('<span class="chip chip--sent">sent</span><span class="chip chip--away">away</span>')
     expect(row(sent)).not.toContain("chip--open")
     const html = unfolded(sent)
     expect(html).toContain('<button type="button" disabled="" aria-pressed="true"><span>Yes</span></button>')
-    expect(html).toContain('<button type="button" disabled="" aria-pressed="false"><span>No</span></button>')
+    expect(html).toContain('<button type="button" aria-pressed="false"><span>No</span></button>')
+    // the box that sends stays, with its live region: after a send the focus has a place to go
+    expect(html).toContain('<div role="status" tabindex="-1">')
     expect(html).not.toContain("Sent as")
     expect(html).not.toContain("waiting")
     expect(html).not.toContain("Disabled:")
+  })
+
+  it("once a no was sent, nothing is left to click", () => {
+    const html = unfolded({ ...away, sent: "no" })
+    expect(html).toContain('<button type="button" disabled="" aria-pressed="false"><span>Yes</span></button>')
+    expect(html).toContain('<button type="button" disabled="" aria-pressed="true"><span>No</span></button>')
+  })
+
+  it("the no is picked though an answer went out from this box", () => {
+    const done = { ...ANSWER_START, outcome: { kind: "sent" as const } }
+    expect(answerStep(done, { type: "pick", at: 1 })).toBe(done)
+    expect(answerStep(done, { type: "pick", at: 1, again: true }).picked).toBe(1)
+  })
+
+  it("a sent ask waits on nobody: no count takes it", () => {
+    expect(isOpen(away)).toBe(true)
+    expect(isOpen({ ...away, sent: "go" })).toBe(false)
   })
 
   it("a send to an ended agent leaves no Sent as line under the buttons", () => {
@@ -57,6 +77,7 @@ describe("an ask of an agent whose session ended (#1547)", () => {
     const html = renderToStaticMarkup(<AnswerView answers={["Yes", "No"]} who="ann" away
       state={state} onPick={noop} onSend={noop} onCancel={noop} />)
     expect(html).not.toContain("Sent as")
+    expect(html).toContain('<p class="sr-only">Sent</p>')   // said to a screen reader alone
     const live = renderToStaticMarkup(<AnswerView answers={["Yes", "No"]} who="ann"
       state={state} onPick={noop} onSend={noop} onCancel={noop} />)
     expect(live).toContain("Sent as ann.")

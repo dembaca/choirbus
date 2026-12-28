@@ -579,7 +579,7 @@ export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow
 // mock moves one agent every few seconds, so the list visibly lives. The states
 // are the console server's (ADR-015 point 5): an agent with an ask no human
 // answered yet is `waiting` (164534, 6d2afc, b7ccf7), one gone `offline`
-// (716d72, 3b92c9 whose ask is marked agent gone), and 831e38 runs 0.97.0,
+// (716d72, 3b92c9 whose ask is marked away), and 831e38 runs 0.97.0,
 // before presence stated a state word, so it is `online`.
 const cycle: Record<string, AgentState[]> = {
   "agent-mac-ai-agent-bb8f09": ["working", "idle", "working"],

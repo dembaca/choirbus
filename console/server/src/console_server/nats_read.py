@@ -62,14 +62,14 @@ from nats.errors import Error as NatsError
 
 import hmac
 
-from choirbus import natsbus
+from choirbus import natsbus, signedobj
 from choirbus.natsbus import NO_OWNER
 from choirbus.natsbus import connect_reason as _connect_reason
 
 from . import answers, askcards, config, early, goals, groups, notices, prompt_answer, prompts, reading, service_health, trustsend, verdicts
 from .auth import Refused, Tokens
 from .dedupe import Dedupe
-from .fleet import ASK_EXPIRED_SEC, Fleet
+from .fleet import ASK_EXPIRED_SEC, Fleet, Sent
 from .stats_view import StatsBook
 
 T = TypeVar("T")
@@ -273,6 +273,16 @@ def decode_record(data: bytes, now: float | None = None) -> OwnRecord | None:
     return OwnRecord(name, anchor, exp, until, iat, doc.get("answer_grace", 0))
 
 
+def _signed_until(proof: str) -> float:
+    """The `exp` of a signed approval the page sent: past it the host takes it for no approval (RT-6.56
+    step 5a), so "sent" ends there. Without one, or for an envelope that does not parse, no end."""
+    if proof:
+        with contextlib.suppress(ValueError, KeyError, TypeError):
+            env = json.loads(signedobj.unb64u(proof))
+            return float(json.loads(signedobj.unb64u(env["object"]))["exp"])
+    return float("inf")
+
+
 class View:
     """What one session shows: its own fleet, fed by its own reader (or by
     nobody, without NATS), and one wake per live fleet stream.
@@ -319,9 +329,6 @@ class View:
         # the login service as the person (RT-6.50); dropped with the session
         self.keys: Any = None
         self.stats_lines = 0          # STATS deliveries read; the book keeps the valid ones
-        # #1547: answers sent to an ended agent's asks (ask id -> choice and record mark), in this server's memory
-        # alone, until the card ends or a newer record of the agent comes
-        self.sent_answers: dict[str, tuple[str, tuple[int, float] | None]] = {}   # choice, record mark
 
     def fire(self) -> None:
         for wake in list(self.wakes):
@@ -370,22 +377,13 @@ class View:
         rows = self.fleet.asks(self.anchor())
         if self.fleet.synced:
             shown = {row["id"] for row in rows}
-            self.sent_answers = {k: v for k, v in self.sent_answers.items() if k in shown}
-        for row in rows:
-            self._away_row(row)
+            self.fleet.sent_answers = {k: v for k, v in self.fleet.sent_answers.items() if k in shown}
         return rows
 
-    def _away_row(self, row: dict[str, Any]) -> None:
-        """An ended agent's row (#1547): `sent` with the choice this login sent it, where one went
-        out. It holds for the record it was sent for alone: a newer one (the agent ran again and the
-        ask stayed open) voids it, so the person may answer anew."""
-        sent = self.sent_answers.get(row["id"])
-        if sent is None:
-            return
-        if sent[1] != self.fleet.record_mark(row["by"]):
-            del self.sent_answers[row["id"]]
-        elif row["agent_gone"]:
-            row["sent"] = sent[0]
+    @property
+    def sent_answers(self) -> dict[str, Sent]:
+        """The answers this login sent to ended agents' asks (#1547), in this server's memory alone."""
+        return self.fleet.sent_answers
 
     def notices(self) -> list[dict[str, Any]]:
         """`/v1/notices`: the login service's theft notices about the operator's own anchor
@@ -625,7 +623,7 @@ class View:
             # an ended agent's record shows nothing before its host runs again (#1547): `sent` at
             # once, kept for the page; a refusal shows on the button, which stays
             if out == "sent":
-                self.sent_answers[req.ask] = (req.choice, mark)
+                self.fleet.sent_answers[req.ask] = Sent(req.choice, mark, _signed_until(req.proof))
             return out
         if out != "sent":
             return out   # refused (403 login_stale) or unavailable: nothing reached the agent
