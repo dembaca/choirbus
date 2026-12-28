@@ -584,9 +584,13 @@ async def test_the_agents_counted_for_the_gap_are_those_on_the_bus() -> None:
 async def test_two_posts_in_a_row_send_two_presences_and_the_gap_delays_no_heartbeat(
         monkeypatch: pytest.MonkeyPatch, gap: float, heartbeat: float, most: float) -> None:
     """#1644, RT-6.37 step 1: the first post's presence goes out at once, the second's after the gap; the
-    heartbeat after them comes a heartbeat after the last presence, the gap not added to it."""
-    monkeypatch.setattr(natsbus, "presence_gap", lambda agents: gap)
+    heartbeat after them comes a heartbeat after the last presence, the gap not added to it. The gap is the
+    one for the agents on the bus."""
+    counted: list[int] = []
+    monkeypatch.setattr(natsbus, "presence_gap", lambda agents: counted.append(agents) or gap)
     bus, _ = _unit_bus(heartbeat_sec=heartbeat)
+    for i, status in enumerate(("online", "away", "online", "bye"), 1):
+        await _presence(bus, f"agent-{i}", i, T0, status=status)
     sent: list[float] = []
 
     class Nc:
@@ -607,6 +611,7 @@ async def test_two_posts_in_a_row_send_two_presences_and_the_gap_delays_no_heart
         bus.presence_soon()
         await asyncio.sleep(gap + 0.1)
         assert len(sent) == 2 and sent[1] - sent[0] >= most
+        assert counted == [3, 3]
         if heartbeat < 1:
             await asyncio.sleep(heartbeat)
             assert len(sent) == 3 and heartbeat - 0.05 <= sent[2] - sent[1] < gap + heartbeat - 0.05

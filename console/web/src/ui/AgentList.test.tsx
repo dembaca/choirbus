@@ -4,6 +4,7 @@ import type { AgentCard, AgentStatsRow, Ask, GroupBy, GroupsAnswer, Scope } from
 import { mockApi, mockGroups } from "../api/mock"
 import { DEFAULT_PREFS, type Prefs } from "../prefs"
 import { AgentList, EMPTY, STATE_ORDER, StateBar, foldPatch, HOLD_IDLE_MS, holdOrder, matches, orderHold, quietLabel, rankOf, type Shown } from "./AgentList"
+import { LiveContext } from "./BusReading"
 import { NO_AGENT_ROW, NO_LAST_POST, NO_STATS_ROW, statsByAgent } from "./agents"
 import { Detail } from "./Detail"
 import { sourceText } from "../sourceText"
@@ -23,7 +24,7 @@ const noop = () => {}
 
 async function list(opts: {
   cards?: AgentCard[]; asks?: Ask[]; by?: GroupBy; scope?: Scope; prefs?: Partial<Prefs>
-  lit?: string[]; stats?: boolean; query?: string; panelFolded?: boolean; selected?: string
+  lit?: string[]; stats?: boolean; query?: string; panelFolded?: boolean; selected?: string; live?: boolean
   patch?: (answer: GroupsAnswer) => GroupsAnswer
   rows?: (rows: AgentStatsRow[]) => AgentStatsRow[]
 } = {}): Promise<string> {
@@ -35,11 +36,11 @@ async function list(opts: {
   const rows = (opts.rows ?? ((r) => r))(await mockApi().agentStats())
   const answer = (opts.patch ?? ((a) => a))(mockGroups(cards, asks, rows, by, scope))
   return renderToStaticMarkup(
-    <AgentList answer={answer} cards={cards} asks={asks}
+    <LiveContext.Provider value={opts.live ?? true}><AgentList answer={answer} cards={cards} asks={asks}
       stats={opts.stats === false ? null : statsByAgent(rows)}
       prefs={{ ...DEFAULT_PREFS, by, scope, ...opts.prefs }} query={opts.query ?? ""}
       onQuery={noop} panelFolded={opts.panelFolded} selected={opts.selected} lit={new Set(opts.lit)}
-      onOpenAgent={noop} />)
+      onOpenAgent={noop} /></LiveContext.Provider>)
 }
 
 describe("the agents list (#283)", () => {
@@ -262,6 +263,8 @@ describe("the agents list (#283)", () => {
     // an agent whose presence states no posts (an older MCP server): those of the statistics
     const cards = (await fleet()).cards.map((c) => ({ ...c, posts24h: null, postCurve: null }))
     expect(await list({ cards, scope: "mine", panelFolded: true })).toContain("12 posts · 61 tool calls")
+    // and without the bus, which hides the presence's number
+    expect(await list({ scope: "mine", panelFolded: true, live: false })).toContain("12 posts · 61 tool calls")
   })
 
   it("shows the posts of own and trusted agents and of their home, whatever is searched (#1644)", async () => {

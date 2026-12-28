@@ -21,11 +21,12 @@ const QUIET: readonly string[] = ["offline", "silent"]
 
 /** Whether the newer card states a post the one before did not have. An agent's first presences may state no
  * post although it has one (its server does not know the home's id yet): after none, only a post made since
- * its bus started is new. */
+ * its bus started is new. The post's time is the stream's, `helloAt` the host's, which may run ahead: that of the
+ * card before is then the time of the presence without a post, and what was made after it is new. Whole seconds. */
 function posted(was: AgentCard, now: AgentCard): boolean {
   const [before, post] = [was.postMark ?? null, now.postMark ?? null]
   if (post === null || post === before) return false
-  return before !== null || (now.helloAt !== null && post * 1000 >= now.helloAt)
+  return before !== null || (was.helloAt !== null && post * 1000 + 999 >= was.helloAt)
 }
 
 /** Whether the change from one card to the next of an own or trusted agent says that something happened:

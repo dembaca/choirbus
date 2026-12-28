@@ -342,7 +342,7 @@ export interface AgentCard {
    * such an agent has a light (#1644). Absent from an older server: no light. */
   ownOrTrusted?: boolean
   /** Changes with each post in its home the presence states; null for none yet, and on every card that is
-   * not `ownOrTrusted`. The agent's own clock, unbounded: to compare with the one before, never to show. */
+   * not `ownOrTrusted`. The post's time in the stream as the agent states it, unbounded: to compare, never to show. */
   postMark?: number | null
   /** Its own posts in its home of the last 24 hours and those of the last hour in twelve parts of five minutes,
    * oldest first (#1644): null when the presence states none, on an offline card and on every card that is not

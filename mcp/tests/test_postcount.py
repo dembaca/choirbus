@@ -28,12 +28,16 @@ def _fresh(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class _Clock:
-    """The host's clock, for the counter alone."""
+    """The host's clocks, for the counter alone."""
 
     now: float = T
+    wrong: float = 0  # how far somebody set the wall clock ahead
 
     def time(self) -> float:
-        return self.now
+        return self.now + self.wrong
+
+    def clock_gettime(self, _which: int) -> float:
+        return self.now - T
 
 
 @pytest.fixture
@@ -172,6 +176,53 @@ def test_the_day_that_began_anew_goes_on_after_another_restart(clock: _Clock, mo
     _restart(monkeypatch)
     clock.now += DAY
     assert _stated() == (0, None)
+
+
+def test_two_servers_under_one_name_state_no_part_as_the_whole(
+        clock: _Clock, monkeypatch: pytest.MonkeyPatch) -> None:
+    _post(clock)
+    first = postcount._kept
+    _restart(monkeypatch)  # the second server; the first one lives on
+    clock.now += 60
+    _post(clock)
+    assert _stated() == (2, "000000000002")  # it took the file over and has seen every post
+    second = postcount._kept
+    monkeypatch.setattr(postcount, "_kept", first)
+    clock.now += 60
+    assert _stated() is None  # one post of the other's is not in its count
+    _post(clock)
+    monkeypatch.setattr(postcount, "_kept", second)
+    assert _stated() is None
+    _restart(monkeypatch)
+    clock.now += DAY - 1
+    assert _stated() is None  # nor does the server after them take a part for the whole
+    clock.now += 1
+    assert _stated() is not None
+
+
+@pytest.mark.parametrize("wrong", [2 * DAY, 3600, -3600])
+def test_a_clock_set_and_set_right_again_is_no_day_without_posts(clock: _Clock, wrong: int) -> None:
+    _post(clock)
+    assert _stated() == (1, "000000000001")
+    clock.now += 60
+    clock.wrong = wrong
+    assert _stated() is None
+    clock.now += 60
+    clock.wrong = 0
+    assert _stated() is None
+    clock.now += DAY
+    assert _stated() == (0, None)
+
+
+def test_a_clock_corrected_by_seconds_and_a_host_asleep_keep_the_count(clock: _Clock) -> None:
+    _post(clock)
+    clock.now += 60
+    clock.wrong = -20
+    assert _stated() == (1, "000000000001")
+    clock.now += 8 * 3600  # both clocks run on while the host sleeps
+    assert _stated() == (1, None)
+    # time.monotonic() would not: the steady clock is the one that does
+    assert postcount._STEADY == getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)
 
 
 def test_the_count_is_of_one_home(clock: _Clock, monkeypatch: pytest.MonkeyPatch) -> None:

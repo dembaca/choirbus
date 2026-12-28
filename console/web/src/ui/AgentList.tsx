@@ -1,6 +1,6 @@
 import type { AgentCard, AgentStatsRow, Ask, Group, GroupBy, GroupsAnswer, Scope } from "../api/types"
 import { AddAgentButton } from "./AddAgent"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useContext, useEffect, useMemo, useRef, useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
 import { since } from "../clock"
 import { termHolds } from "./agentSearch"
@@ -11,7 +11,7 @@ import {
   type ShownName,
 } from "./agents"
 import { CrownIcon, GuestIcon, SearchIcon } from "./icons"
-import { stopped, useReading } from "./BusReading"
+import { LiveContext, stopped, useReading } from "./BusReading"
 import { Led } from "./Led"
 import { PostCount, agentPosts, homePosts, type Posts } from "./PostCount"
 import { agentLight, homeLights, type Light, type Lit } from "../live"
@@ -424,7 +424,8 @@ function RowMark({ card, guest }: { card: AgentCard; guest: boolean }) {
 /** The last column: the posts, and with the panel folded the tool calls and the human. The posts of the
  * statistics stand in where the presence states none (an older MCP server). */
 function TodayCell({ card, row, wide, owner }: { card: AgentCard; row: AgentStatsRow | null; wide: boolean; owner: boolean }) {
-  const posts = agentPosts(card)
+  // without the bus the presence's number is hidden (PostCount): then the statistics' one stands
+  const posts = useContext(LiveContext) ? agentPosts(card) : null
   const stated = row !== null && (row.posts24h !== null || row.tools24h !== null)
   return (
     <div className="agents__today small muted">

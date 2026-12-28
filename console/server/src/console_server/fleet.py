@@ -100,8 +100,8 @@ def last_post_at(stated: int | None, presence_at: float) -> int | None:
 def _light_marks(stated: natsbus.PresenceCard, mine: bool) -> dict[str, Any]:
     """What the agent's light on the page goes by (#1644, RT-6.43 step 16): whether the agent is
     the operator's own or trusts them, and for such an agent the presence's ``last_post`` as
-    stated. ``lastPostAt`` is no mark: while an agent's clock runs ahead, its bound moves with
-    every presence, without a post."""
+    stated. ``lastPostAt`` is no mark: while the stated time is ahead of the server's clock, its
+    bound moves with every presence, without a post."""
     return {"ownOrTrusted": mine, "postMark": stated.last_post if mine else None}
 
 

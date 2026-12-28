@@ -49,7 +49,14 @@ describe("what lights an agent", () => {
   it("is no post that only became known: made before the agent's bus started, or nobody can say", () => {
     expect(happened(card({ postMark: null }), card({ postMark: 90 }))).toBe(true)
     expect(happened(card({ postMark: null }), card({ postMark: 89 }))).toBe(false)
-    expect(happened(card({ postMark: null }), card({ helloAt: null }))).toBe(false)
+    expect(happened(card({ postMark: null, helloAt: null }), card())).toBe(false)
+  })
+
+  it("is the first post also of an agent whose host's clock runs ahead", () => {
+    // its bus start is bounded by each presence's own time, so it moves past the post with the one that states it
+    const before = card({ postMark: null, helloAt: 100_300 })
+    expect(happened(before, card({ postMark: 100, helloAt: 100_900 }))).toBe(true)
+    expect(happened(before, card({ postMark: 99, helloAt: 100_900 }))).toBe(false)
   })
 
   it("never counts for another owner's agent, nor for one whose owner has just become known", () => {
