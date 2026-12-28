@@ -59,6 +59,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/directdm"
 	"github.com/dembaca/choirbus/services/bridge/internal/linkguard"
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
@@ -276,7 +277,8 @@ func (h *Handler) relay(ctx context.Context, agent, to, body string,
 	if err != nil {
 		return "", "", err
 	}
-	dm, err = poster.DirectChannel(ctx, u.ID)
+	// one open at a time per bot and person, and one retry after a 403 (RT-6.47, as RT-6.13 step 7, #1740)
+	dm, err = directdm.Open(ctx, poster, u.ID)
 	if err != nil {
 		return "", "", fmt.Errorf("the direct channel: %w", err)
 	}
@@ -285,7 +287,7 @@ func (h *Handler) relay(ctx context.Context, agent, to, body string,
 	if err != nil {
 		return "", "", err
 	}
-	post, err = poster.Create(ctx, dm, body, "", props)
+	post, err = directdm.PostOpened(ctx, func() (string, error) { return poster.Create(ctx, dm, body, "", props) })
 	if err != nil {
 		if reserved {
 			h.release(k)
@@ -352,7 +354,8 @@ func text(s string) (string, error) {
 	if strings.TrimSpace(s) == "" {
 		return "", errors.New("text is empty")
 	}
-	out := mirror.DefuseMentions(linkguard.Guard(s)) // RT-6.15 step 4 (#627)
+	// RT-6.15 step 4 (#627); no sender line of the bridge's (mirror.SenderMark)
+	out := mirror.DefuseMentions(linkguard.Guard(mirror.Unmark(s)))
 	if utf8.RuneCountInString(out) > MaxText {
 		return "", fmt.Errorf("text is longer than %d characters", MaxText)
 	}

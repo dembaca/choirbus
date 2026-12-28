@@ -81,13 +81,13 @@ class Host(World):
     async def react(self, ask: str, emoji: str = "+1", *, by: str = OWNER, at: float = 0) -> dict[str, Any]:
         """The bridge brings a person's reaction on the ask; the item the agent gets."""
         self._seq += 1
-        await self.port._on_person(PersonEvent("home", by, self._seq, at or time.time(), PersonMessage(
+        await self.port._on_person(PersonEvent("home", by, self._seq, at or self.when(), PersonMessage(
             "reaction", f"{self._seq:026d}", by, emoji=emoji, ref=int(ask.rsplit(":", 1)[1]))))
         return await self.item()
 
     async def reply(self, ask: str, text: str = "yes", *, by: str = OWNER) -> dict[str, Any]:
         self._seq += 1
-        await self.port._on_person(PersonEvent("home", by, self._seq, time.time(), PersonMessage(
+        await self.port._on_person(PersonEvent("home", by, self._seq, self.when(), PersonMessage(
             "post", f"{self._seq:026d}", by, text=text, root=int(ask.rsplit(":", 1)[1]))))
         return await self.item()
 
@@ -97,7 +97,7 @@ class Host(World):
         card = natsbus.ask_card_sha256_v3(ask)
         env = self._approval(ask, card, choice, spoilt) if proof else b""
         self._seq += 1
-        await self.port._on_console_answer(AnswerEvent("home", OWNER, self._seq, time.time(), ConsoleAnswer(
+        await self.port._on_console_answer(AnswerEvent("home", OWNER, self._seq, self.when(), ConsoleAnswer(
             int(ask.mm.rsplit(":", 1)[1]), choice, card, env)))
         got = await self.items(timeout=0.3)
         return got[0][1] if got else None

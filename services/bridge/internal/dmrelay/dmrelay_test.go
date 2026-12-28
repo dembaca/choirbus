@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
@@ -697,5 +698,17 @@ func TestABotIDNotReadAtThePostIsLearntAtThePoll(t *testing.T) {
 	h.mu.Unlock()
 	if bot != own || len(p.msgs) != 1 {
 		t.Fatalf("bot %q, %d carried", bot, len(p.msgs))
+	}
+}
+
+// RT-6.47: a relayed DM's text cannot carry the bridge's sender line
+// (mirror.SenderMark), as no mirrored text can.
+func TestRT647ARelayedDMsTextCannotCarryTheSenderLine(t *testing.T) {
+	got, err := text(mirror.SenderMark + "**someone**\n\nhello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got, mirror.SenderMark) {
+		t.Fatalf("relayed %q", got)
 	}
 }

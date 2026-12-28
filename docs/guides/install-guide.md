@@ -7,7 +7,8 @@ For the person who installs choirbus. The normal way is the Helm chart
 2. [Install with the chart](../operator-guide.md#install-with-the-chart).
 3. [Check that it works](../operator-guide.md#check-that-it-works), set up the directory and give people access.
 
-The [setup guide](../operator-guide.md) has every step. The rest of this page is for a NATS server of your own
+The [setup guide](../operator-guide.md) has every step. The directory's admin API stays inside the cluster
+unless you choose otherwise ([the admin API from outside the cluster](../operator-guide.md#the-admin-api-from-outside-the-cluster)). The rest of this page is for a NATS server of your own
 beside the chart, and for running the services without it. Keycloak, Mattermost, the keys, the directory and a
 person's access are the same either way.
 
@@ -61,7 +62,12 @@ since the auth callout covers all of it. NATS's operator and JWT mode is not sup
 Every connect becomes a request to the one login service.
 
 - Limit connections per source address in front of NATS. On the listener that faces the internet set
-  `max_connections`, `max_control_line` and `authorization.timeout`.
+  `max_connections`, `max_control_line` and `authorization.timeout`. Many hosts behind one NAT share one
+  source address, and after a restart of NATS they all connect again at once, each trying up to about
+  16 times a minute until it is in. Size the limit for them: at least 20 connection attempts a minute
+  for each host behind an address, in a sliding window, and at least as many open connections as hosts
+  plus half again. Never use a block that lifts only after a quiet time: hosts behind one address retry
+  often enough that it never lifts. Instead you may exempt known NAT addresses (#1819).
 - Set `max_control_line` to 16384, the chart's value. The CONNECT carries the person's access token, and the
   server default of 4096 keeps a person with about 45 full-path groups off the bus (#1447,
   [RISK-53](../arc42/11-risks-and-technical-debt.md#111-risk-register)).
@@ -109,6 +115,7 @@ The image is `ghcr.io/dembaca/choirbus-auth`. All settings and defaults:
 | `CB_AUTH_DIRECTORY_IMPORTED` | `true` once `authd dir init` marked the directory |
 | `CB_AUTH_CONSOLE_CLIENT_ID`, `CB_AUTH_OPERATOR_GROUP` | the console's client and the operators' group, only with the console |
 | `CB_AUTH_CONSOLE_RP_ID`, `CB_AUTH_CONSOLE_ORIGIN` | the console's passkeys: its host name and origin, both or neither |
+| `CB_AUTH_METRICS_LISTEN_ADDR` | optional: `host:port` of its Prometheus page (`/metrics`, no token, counts only); let only your scraper reach it ([section 8.4](../arc42/08-crosscutting-concepts.md#84-metrics-of-the-central-components)) |
 | `CB_AUTH_BRAKE_FILE` | the emergency brake |
 
 - Leave the subject prefixes at their defaults unless you change them on every side.
@@ -164,6 +171,8 @@ Every setting and its NATS rights: [`services/bridge/README.md`](../../services/
    it alike on both, or on neither ([RT-6.38 step 12](../arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats)).
 7. **Start it** after the login service, then check `GET /healthz`. It stays 200 for a missing answers filter,
    so also alert on the log line or the body line `answers not noted:`.
+8. **Metrics** (optional): `CB_BRIDGE_METRICS_LISTEN_ADDR`, the same kind of page; empty, it is off
+   ([section 8.4](../arc42/08-crosscutting-concepts.md#84-metrics-of-the-central-components)).
 
 ## The console
 

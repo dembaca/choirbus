@@ -16,22 +16,17 @@ from fakes import BOT, WORK, FakeChat
 HUMAN = "h" * 26
 SWITCH = "s" * 26
 CROWN = "\U0001F451"
-TODAY = "\U0001F68C agent bus · plain post → \U0001F451 routes it · @agent → that agent · " \
-        "\U0001F64B = a question for you"
 BUS_MARK = "\U0001F68C"  # the custom emoji's stand-in while it is missing
 HUB_UNTIL = f"{CROWN} of ~hub until 2026-12-01 00:00Z"
 DAY_MS = mandate.DAY_MS
 END = 1_796_083_200_000  # 2026-12-01T00:00Z
 
 
-def _line(mode: str = "direct", delegation: str = "none", mark: str = BUS_MARK, link: str = "") -> str:
-    """The bus line since #541 (RT-6.6 step 7)."""
-    words = f"[Choirbus enabled Channel]({link})" if link else "Choirbus enabled Channel"
-    return f"{mark} {words}. Ask mode: {mode}, Delegation: {delegation}"
+def _line(mode: str = "direct", delegation: str = "none", mark: str = BUS_MARK) -> str:
+    """The bus line since #541 (RT-6.6 step 7), as this server sends it: no link."""
+    return f"{mark} Choirbus enabled Channel. Ask mode: {mode}, Delegation: {delegation}"
 
 
-DIRECT = _line()
-COORD = _line("coordinator")
 SENT = _line(mark=":choirbus:")  # what the bridge is sent: it sets mark and link itself
 SENT_COORD = _line("coordinator", mark=":choirbus:")
 
@@ -101,21 +96,6 @@ def test_the_line_per_mode_and_mandate():
     assert lease.bus_line(mandate=("hub", END)) == _line(delegation=HUB_UNTIL, mark=":choirbus:")
     assert lease.bus_line(mandate=("hub", 0)) == _line(delegation=f"{CROWN} of ~hub", mark=":choirbus:")
     assert lease.bus_line(True, ("hub", END)) == _line("coordinator", HUB_UNTIL, ":choirbus:")
-
-
-def test_the_old_form_of_a_line_has_the_same_facts():
-    """RT-6.6 step 7, one release: the line a bridge before #541 accepts, for the
-    same facts; none for a line with a link or of another form."""
-    assert lease.old_line_of(DIRECT) == TODAY
-    assert lease.old_line_of(_line(mark=":choirbus:")) == TODAY
-    assert lease.old_line_of(COORD) == f"{TODAY} · asks → {CROWN} first"
-    assert lease.old_line_of(_line("coordinator", HUB_UNTIL)) == (
-        f"{TODAY} · asks → {CROWN} first · tasks here from {CROWN} of ~hub ends 2026-12-01 00:00Z")
-    assert lease.old_line_of(_line(delegation=f"{CROWN} of ~hub")) == f"{TODAY} · tasks here from {CROWN} of ~hub"
-    assert lease.old_line_of(_line(link="https://console.example.com/")) is None
-    assert lease.old_line_of(TODAY) is None
-    for facts in [(False, None), (True, None), (False, ("hub", END)), (True, ("team-a_2", 0))]:
-        assert lease.old_line_of(lease.bus_line(*facts)) == lease.old_bus_line(*facts)
 
 
 async def test_a_mode_change_on_the_heartbeat_sends_once(holder, monkeypatch):

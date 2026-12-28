@@ -1,8 +1,12 @@
+import { Info } from "./Info"
 import { Fragment, useEffect, useState } from "react"
-import type { Activity, ConsoleApi, RangeKey, Report, ReportStack, TokenCategory } from "../api/types"
+import type { Activity, ConsoleApi, RangeKey, Report, ReportStack, ServicesAnswer, TokenCategory } from "../api/types"
+import { Services } from "./Services"
 import "./Stats.css"
 import { WaitHistogram } from "./WaitHistogram"
-import { cap } from "./text"
+import { cap, wait } from "./text"
+export { wait }
+import { useReading } from "./BusReading"
 
 type Fail = (what: string, error: unknown) => void
 
@@ -19,11 +23,17 @@ export const RANGES: readonly { key: RangeKey; label: string; named: string }[] 
  * them — counts and seconds only, no names, no post ids, no text — over one
  * time range for the whole page. A field a source line does not have shows
  * as "n/a", never as 0. */
-export function Stats({ api, onFail, range, onRange }: {
+export function Stats({ api, onFail, range, onRange, unread = false, services = null }: {
   api: ConsoleApi; onFail: Fail; range: RangeKey; onRange: (range: RangeKey) => void
+  /** Nothing was read from the bus: no card, its zeros would say nothing. */
+  unread?: boolean
+  /** The service tiles (ADR-044), read by the app for this page and its tab. */
+  services?: ServicesAnswer | null
 }) {
   const [reports, setReports] = useState<Report[]>([])
+  const reading = useReading()
   useEffect(() => {
+    if (unread) return   // zeros that say nothing would stand until the first read after it
     let gone = false
     const load = async () => {
       try {
@@ -36,7 +46,7 @@ export function Stats({ api, onFail, range, onRange }: {
     void load()
     const timer = setInterval(load, 30_000)
     return () => { gone = true; clearInterval(timer) }
-  }, [api, onFail, range])
+  }, [api, onFail, range, reading, unread])
 
   const named = RANGES.find((r) => r.key === range)?.named ?? ""
   return (
@@ -48,14 +58,19 @@ export function Stats({ api, onFail, range, onRange }: {
           {named}
         </span>
       </div>
-      <div className="stats-range" role="group" aria-label="Time range">
-        {RANGES.map((r) => (
-          <button key={r.key} type="button" className="stats-range__btn"
-            aria-pressed={range === r.key} onClick={() => onRange(r.key)}>{r.label}</button>
-        ))}
+      <div className="stats-head__end">
+        {services?.grafana && <a className="stats-grafana" href={services.grafana} target="_blank" rel="noreferrer">
+          Open in Grafana <span aria-hidden="true">↗</span></a>}
+        <div className="stats-range" role="group" aria-label="Time range">
+          {RANGES.map((r) => (
+            <button key={r.key} type="button" className="stats-range__btn"
+              aria-pressed={range === r.key} onClick={() => onRange(r.key)}>{r.label}</button>
+          ))}
+        </div>
       </div>
     </div>
-    <Cards reports={reports} />
+    {services && <Services tiles={services.services} />}
+    {!unread && <Cards reports={reports} />}
     </>
   )
 }
@@ -92,14 +107,6 @@ const value = (report: Report | undefined, label: string): number | null =>
 /** A count with thousands separators, or "n/a": a missing value is never 0. */
 export const count = (n: number | null): string => n === null ? "n/a" : n.toLocaleString("en-US")
 export const percent = (n: number | null): string => n === null ? "n/a" : `${n}%`
-
-/** A wait in the unit that reads best: seconds, minutes, or hours and minutes. */
-export function wait(s: number | null): string {
-  if (s === null) return "n/a"
-  if (s < 60) return `${s} s`
-  if (s < 3600) return `${Math.round(s / 60)} min`
-  return `${Math.floor(s / 3600)} h ${String(Math.round((s % 3600) / 60)).padStart(2, "0")} min`
-}
 
 /** A card's n/a reason, when the whole card is n/a (a range the stream does not hold). */
 function Unavailable({ report }: { report: Report }) {
@@ -149,9 +156,7 @@ export function ShareCard({ report }: { report: Report }) {
       </div>
       {rows.length === 0 && !report.unavailable && <p className="stats-card__note" role="status">n/a: no version sent token counts</p>}
       <Facts items={[{ label: "Lines", text: count(value(report, "lines")) }, age(report)]} />
-      <p className="stats-card__note">
-        The bar's full width is 20%. Sessions that sent no token counts are left out, not counted as zero.
-      </p>
+      <Info text="The bar's full width is 20%. Sessions that sent no token counts are left out, not counted as zero." />
     </section>
   )
 }
@@ -195,7 +200,7 @@ export function AsksCard({ now, before }: { now: Report; before?: Report }) {
       </table>
       </div>
       <WaitHistogram now={now} before={before} />
-      <p className="stats-card__note">An ask that expired without an answer counts as asked, not as answered.</p>
+      <Info text="An ask that expired without an answer counts as asked, not as answered." />
     </section>
   )
 }
@@ -242,7 +247,7 @@ export function TrafficCard({ report }: { report: Report }) {
         { label: "Lines", text: count(value(report, "lines")) },
         age(report),
       ]} />
-      <p className="stats-card__note">Counted from the STATS lines every session publishes.</p>
+      <Info text="Counted from the STATS lines every session publishes." />
     </section>
   )
 }
@@ -257,7 +262,7 @@ function FigureCard({ report }: { report: Report }) {
         label: cap(f.label),
         text: f.unit === "s" ? wait(f.value) : f.unit === "%" ? percent(f.value) : count(f.value),
       }))} />
-      {report.note && <p className="stats-card__note">{report.note}</p>}
+      {report.note && <Info text={report.note} />}
     </section>
   )
 }
@@ -291,7 +296,9 @@ export function ActivityChart({ activity }: { activity: Activity }) {
     <div className="stats-activity">
       <span className="stats-activity__legend">
         {groups.map((g) => (
-          <span key={g.id} className={`stats-activity__key stats-activity__seg--${g.id}`}>{g.label}</span>
+          <span key={g.id} className={`stats-activity__key stats-activity__seg--${g.id}`} title={GROUP_WORDS[g.id]}>
+            {g.label}<span className="sr-only"> ({GROUP_WORDS[g.id] ?? ""})</span>
+          </span>
         ))}
       </span>
       {activity.unavailable ? (
@@ -324,22 +331,13 @@ export function ActivityChart({ activity }: { activity: Activity }) {
           </div>
         </div>
       )}
-      <ul className="stats-activity__words">
-        {groups.map((g) => (
-          <li key={g.id}><span className={`stats-activity__key stats-activity__seg--${g.id}`}>{g.label}</span>
-            {" "}({GROUP_WORDS[g.id] ?? ""})</li>
-        ))}
-      </ul>
       {activity.hours && (
         <p className="stats-card__note stats-activity__hours" role="status">
           Hours from {activity.hours.lines} of {activity.hours.of} lines. Running sessions are still to come:
           their hours arrive only with their next daily part.
         </p>
       )}
-      <p className="stats-card__note">
-        Every post of an agent starts with a bus word. A bar counts the agents' own posts by that word;
-        people's posts are not in it.
-      </p>
+      <Info text="Every post of an agent starts with a bus word. A bar counts the agents' own posts by that word; people's posts are not in it." />
     </div>
   )
 }
@@ -404,9 +402,7 @@ export function TokensCard({ report }: { report: Report }) {
         { label: "Requests driven by coordination", text: count(value(report, "requests driven by coordination")) },
         age(report),
       ]} />
-      <p className="stats-card__note">
-        A request's tokens are split by what its context and output hold, not by what started the turn.
-      </p>
+      <Info text="A request's tokens are split by what its context and output hold, not by what started the turn." />
     </section>
   )
 }

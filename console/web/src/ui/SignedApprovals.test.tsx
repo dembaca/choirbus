@@ -79,17 +79,19 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     expect(late).not.toContain("Renew")
   })
 
-  it("says in the last 5 days how many are left, and nothing where All holds (#1493)", () => {
+  it("marks its end and Renew amber in the last 7 days, and nothing where All holds (#1493)", () => {
     storage()
     const day = 86400
-    saveApprovals("ann", saved({ until: NOW + 6 * day, exp: NOW + 6 * day }))
+    saveApprovals("ann", saved({ until: NOW + 8 * day, exp: NOW + 8 * day }))
     expect(box()).toContain("until ")
-    expect(box()).not.toContain("ends in")
-    expect(box(NOW + day)).toContain("ends in 5 days")
-    expect(box(NOW + 3 * day)).toContain("ends in 3 days")
-    expect(box(NOW + 6 * day - 100)).toContain("ends in 1 day<")
+    expect(box()).not.toContain("term-soon")
+    expect(box()).not.toContain("approvals-renew--soon")
+    expect(box(NOW + day)).toContain("term-soon")
+    expect(box(NOW + day)).toContain("approvals-renew--soon")
+    expect(box(NOW + day)).not.toContain("ends in")
     saveApprovals("ann", saved({ default: "all", until: NOW + day, exp: NOW + day }))
-    expect(box()).not.toContain("ends in")
+    expect(box()).not.toContain("term-soon")
+    expect(box()).not.toContain("approvals-renew--soon")
   })
 
   it("keeps a change pending until signed, and asks only on the way to Off", () => {
@@ -325,5 +327,85 @@ describe("the level in force in a home's row (#1496)", () => {
     const unknown = { def: "all" as const, homes: {} }
     expect(levelShown("Host only", "shop", null, unknown)).toEqual({ text: "Host only", own: null })
     expect(levelShown("Host only", "shop", { took: [] }, base)).toEqual({ text: "Host only", own: null })
+  })
+})
+
+describe("RT-6.52 step 1c: a home's row right after signing (#1567)", () => {
+  const OLD = NOW - 50
+  const states = (level: "all" | "most" | "host" | "none", iat?: number, until = NOW + 100): MyAgent =>
+    agent("shop", { level, until, ...(iat === undefined ? {} : { iat }) })
+  /** The row of "shop", as the page draws it from what this browser signed at NOW and what the agents state. */
+  const row = (signed: Partial<SavedApprovals>, mine: readonly MyAgent[] | null | undefined, picked: Picks = NO_PICKS, now = NOW): string => {
+    const last = saved({ took: ["shop"], ...signed })
+    const state = boxState(last, picked, now, newerElsewhere(last, mine))
+    return renderToStaticMarkup(<ApprovalsCell a={{ ...state, mine, now }} home="shop" />)
+  }
+  /** The row's visible text, without the column's name and the mark's tooltip. */
+  const text = (html: string): string =>
+    html.replace(/<title>.*?<\/title>/g, "").replace(/^.*?Signed approvals<\/span>/, "").replace(/<[^>]+>/g, "")
+  const mark = (html: string): string | null => /<svg[^>]* role="img" aria-label="([^"]*)"/.exec(html)?.[1] ?? null
+
+  it("shows the tightened level at once, and that an agent there still works with the looser one", () => {
+    const html = row({ default: "all" }, [states("none", OLD)])
+    expect(text(html)).toBe("All")
+    expect(mark(html)).toBe("Still Off at an agent there")
+    expect(html).toContain("<title>Still Off at an agent there</title>")
+  })
+
+  it("does the same for a loosened level and for an agent that knows no record yet", () => {
+    const html = row({ default: "none" }, [agent("shop", { level: "all" })])
+    expect(text(html)).toBe("Off")
+    expect(mark(html)).toBe("Still All at an agent there")
+  })
+
+  it("keeps the mark until no agent there states an older number, and only then", () => {
+    const two = [states("all", NOW), states("none", OLD)]
+    expect(text(row({ default: "all" }, two))).toBe("All")
+    expect(mark(row({ default: "all" }, two))).toBe("Still Off at an agent there")
+    const done = row({ default: "all" }, [states("all", NOW), states("all", NOW)])
+    expect(text(done)).toBe("All")
+    expect(mark(done)).toBeNull()
+    // no timer: long after the signing an agent that never took it over is still named
+    expect(mark(row({ default: "all", until: NOW + 9000 }, [states("none", OLD, NOW + 9000)], NO_PICKS, NOW + 8000))).toBe("Still Off at an agent there")
+  })
+
+  it("names every level such agents work with, an ended one as All, and no agent of another home", () => {
+    const html = row({ default: "most" }, [states("none", OLD), states("host", OLD, NOW)])
+    expect(mark(html)).toBe("Still Off, All at agents there")
+    expect(mark(row({ default: "all" }, [{ ...states("none", OLD), home: "acme" }]))).toBeNull()
+  })
+
+  it("starts an unsigned pick from the level the row and the box show, and keeps the mark beside it", () => {
+    const html = row({ default: "all" }, [states("none", OLD)], picks("none"))
+    expect(text(html)).toBe("All → Off")
+    expect(mark(html)).toBe("Still Off at an agent there")
+  })
+
+  it("takes the agents' word, without a mark, where a newer record was signed elsewhere", () => {
+    const html = row({ default: "all" }, [states("host", NOW + 5), states("none", OLD)])
+    expect(text(html)).toBe("Off, Host only")
+    expect(mark(html)).toBeNull()
+  })
+
+  it("takes the agents' word, without a mark, in a home that did not take the record", () => {
+    const html = row({ default: "all", took: ["acme"], failed: ["shop"] }, [states("none", OLD)])
+    expect(text(html)).toBe("Off")
+    expect(mark(html)).toBeNull()
+    // a pick of the level stated there already moves nothing
+    expect(text(row({ default: "all", took: ["acme"] }, [states("none", OLD)], picks("none")))).toBe("Off")
+  })
+
+  it("shows the record without a mark where no agent there states a level", () => {
+    for (const mine of [[agent("shop")], [], null, undefined]) {
+      const html = row({ default: "host" }, mine)
+      expect(text(html)).toBe("Host only")
+      expect(mark(html)).toBeNull()
+    }
+  })
+
+  it("takes the agents' word again once the signed record has ended", () => {
+    const html = row({ default: "none", until: NOW + 10 }, [states("host", OLD)], NO_PICKS, NOW + 10)
+    expect(text(html)).toBe("Host only")
+    expect(mark(html)).toBeNull()
   })
 })

@@ -137,7 +137,6 @@ async def _bus_info(monkeypatch, c) -> dict:
     monkeypatch.setattr(server, "_get_client", lambda: c)
     monkeypatch.setattr(server, "_guest_names", none)
     monkeypatch.setattr(server, "_own_channels", none)
-    monkeypatch.setattr(server, "_newer_installed", lambda: None)
     return json.loads(await server.bus_info())
 
 

@@ -1,0 +1,434 @@
+{
+  "about": "RT-6.38 step 1 (#1573's review): how a claim's `since` is read, the same answer from the MCP server (natsbus.decode_claim_since, renewal_place), the console (fleet.Fleet) and the bridge (presence.claimSince, renewalPlace). The format is that of crown-renewal.json, except that `since` is any JSON value, put into the claim's body {\"v\":1,\"since\":...} as it stands; an event without `since` is a plain claim. With no claim of the agent in view, a renewal takes the place its `since` names only when that is a number in (0, 1e12) seconds, at least 22 h (RENEW_MIN_AGE_SEC) and at most a week (RENEW_SINCE_MAX_SEC) before the renewal; else it is a plain claim and moves behind. With a claim in view, a renewal with any such number keeps the earlier claim's place (within the week from that place); a body whose `since` is no such number is a plain claim and moves behind, as a release does.",
+  "cases": [
+    {
+      "name": "no claim in view: a since in the bounds keeps its place",
+      "events": [
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1200000,
+          "name": "a",
+          "since": 1120000
+        }
+      ],
+      "now": 1200100,
+      "order": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "no claim in view: a since with a fraction in the bounds keeps its place",
+      "events": [
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1200000,
+          "name": "a",
+          "since": 1120000.5
+        }
+      ],
+      "now": 1200100,
+      "order": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "no claim in view: a since more than a week back is plain",
+      "events": [
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1200000,
+          "name": "a",
+          "since": 595199
+        }
+      ],
+      "now": 1200100,
+      "order": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "name": "no claim in view: a since younger than 22 h is plain",
+      "events": [
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1200000,
+          "name": "a",
+          "since": 1120801
+        }
+      ],
+      "now": 1200100,
+      "order": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "name": "no claim in view: a since in the future is plain",
+      "events": [
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1200000,
+          "name": "a",
+          "since": 1300000
+        }
+      ],
+      "now": 1200100,
+      "order": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "name": "no claim in view: no since is plain",
+      "events": [
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1200000,
+          "name": "a"
+        }
+      ],
+      "now": 1200100,
+      "order": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "name": "no claim in view: a null since is plain",
+      "events": [
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1200000,
+          "name": "a",
+          "since": null
+        }
+      ],
+      "now": 1200100,
+      "order": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "name": "no claim in view: a since that is a string is plain",
+      "events": [
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1200000,
+          "name": "a",
+          "since": "1120000"
+        }
+      ],
+      "now": 1200100,
+      "order": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "name": "no claim in view: a since that is true is plain",
+      "events": [
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1200000,
+          "name": "a",
+          "since": true
+        }
+      ],
+      "now": 1200100,
+      "order": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "name": "no claim in view: a since that is false is plain",
+      "events": [
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1200000,
+          "name": "a",
+          "since": false
+        }
+      ],
+      "now": 1200100,
+      "order": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "name": "no claim in view: a since of 0 is plain",
+      "events": [
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1200000,
+          "name": "a",
+          "since": 0
+        }
+      ],
+      "now": 1200100,
+      "order": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "name": "no claim in view: a negative since is plain",
+      "events": [
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1200000,
+          "name": "a",
+          "since": -5
+        }
+      ],
+      "now": 1200100,
+      "order": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "name": "no claim in view: a since of 1e12 or more is plain",
+      "events": [
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1200000,
+          "name": "a",
+          "since": 1000000000000.0
+        }
+      ],
+      "now": 1200100,
+      "order": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "name": "claim in view: an honest since keeps the earlier place",
+      "events": [
+        {
+          "at": 1100000,
+          "name": "a"
+        },
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1183000,
+          "name": "a",
+          "since": 1100000
+        }
+      ],
+      "now": 1183100,
+      "order": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "claim in view: a since more than a week back keeps the earlier place",
+      "events": [
+        {
+          "at": 1100000,
+          "name": "a"
+        },
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1183000,
+          "name": "a",
+          "since": 491800
+        }
+      ],
+      "now": 1183100,
+      "order": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "claim in view: a young since keeps the earlier place",
+      "events": [
+        {
+          "at": 1100000,
+          "name": "a"
+        },
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1183000,
+          "name": "a",
+          "since": 1182000
+        }
+      ],
+      "now": 1183100,
+      "order": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "claim in view: a since in the future keeps the earlier place",
+      "events": [
+        {
+          "at": 1100000,
+          "name": "a"
+        },
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1183000,
+          "name": "a",
+          "since": 1300000
+        }
+      ],
+      "now": 1183100,
+      "order": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "claim in view: a since ahead of the earlier claim keeps the earlier place",
+      "events": [
+        {
+          "at": 1100000,
+          "name": "a"
+        },
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1183000,
+          "name": "a",
+          "since": 1160000
+        }
+      ],
+      "now": 1183100,
+      "order": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "claim in view: no since is a plain claim and moves behind",
+      "events": [
+        {
+          "at": 1100000,
+          "name": "a"
+        },
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1183000,
+          "name": "a"
+        }
+      ],
+      "now": 1183100,
+      "order": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "name": "claim in view: a since that is a string is no renewal and moves behind",
+      "events": [
+        {
+          "at": 1100000,
+          "name": "a"
+        },
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1183000,
+          "name": "a",
+          "since": "1100000"
+        }
+      ],
+      "now": 1183100,
+      "order": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "name": "claim in view: a since that is true is no renewal and moves behind",
+      "events": [
+        {
+          "at": 1100000,
+          "name": "a"
+        },
+        {
+          "at": 1150000,
+          "name": "b"
+        },
+        {
+          "at": 1183000,
+          "name": "a",
+          "since": true
+        }
+      ],
+      "now": 1183100,
+      "order": [
+        "b",
+        "a"
+      ]
+    }
+  ]
+}

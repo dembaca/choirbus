@@ -15,6 +15,7 @@ from choirbus import doctext, documents, files, natsfiles, requests, server, sta
 from choirbus.model import FileInfo
 from choirbus.requests import RequestError
 from pdfs import BROKEN, WHOLE
+from test_natsbus import server_has_subs
 
 FILE_ID = "f" * 26
 OLD = RequestError('the file request\'s payload: json: unknown field "document"')
@@ -250,6 +251,7 @@ async def _live(rig: Any, document: bytes, old: bool = False) -> tuple[files.Fet
     bus, _ = await rig.agent("alice")
     bridge = LiveBridge(rig, bus.name, document, old)
     sub = await rig.admin.subscribe("req.>", cb=bridge.answer)
+    await server_has_subs(rig.admin)
     try:
         return await natsfiles.fetch(bus, FILE_ID, "home"), bridge
     finally:
@@ -278,6 +280,7 @@ async def test_only_a_documents_answer_may_be_that_large(rig):
     bus, _ = await rig.agent("alice")
     bridge = LiveBridge(rig, bus.name, b"%PDF-" + bytes(files.DOCUMENT_MAX - 5))
     sub = await rig.admin.subscribe("req.>", cb=bridge.answer)
+    await server_has_subs(rig.admin)
     try:
         with pytest.raises(RequestError, match="larger than its kind may be"):
             await requests.request(bus, "file", {**PLAIN, "document": True}, timeout=10)

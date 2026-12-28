@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from choirbus import foreignask, foreignhold
+from choirbus import foreignask, foreignentry
 from choirbus import foreignrequests as fr
 from choirbus import natsbus, pinning, signedobj
 
@@ -78,8 +78,8 @@ def test_the_vectors_name_the_sizes() -> None:
 
 def _longest_ask(record: bytes, text: str) -> natsbus.OpenAsk:
     """The host's ask with every name at its bound, as server._post_foreign_ask builds it."""
-    held = foreignhold.Held(post=f"n1:{'h' * 64}:{'9' * 18}", root="", channel="h" * 64, kind="mention", source="agent",
-                            who="a" * 128, anchor="o" * 64, home="h" * 64, agent="b" * 26, at=1)
+    held = foreignentry.Held(post=f"n1:{'h' * 64}:{'9' * 18}", root="", channel="h" * 64, kind="mention", source="agent",
+                             who="a" * 128, anchor="o" * 64, home="h" * 64, agent="b" * 26, at=1)
     need, context = foreignask.ask_texts(held, fr.Setting(iat=signedobj.INT_MAX, record=record))
     shown = context.rpartition("\n")[0]
     m = fr.Mark("agent", held.who, held.home, held.post, signedobj.INT_MAX, record)

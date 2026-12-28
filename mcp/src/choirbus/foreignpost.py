@@ -1,7 +1,6 @@
 """The foreign-request gate's calls out (RT-6.63 steps 5 to 7): into the store, which may wait for its lock or fail
 to write (`off_loop`), and to the chat: the server's own reply to the requester, closing its ask, a held post that
 is gone, and reading a held post again (`original`). foreigngate decides when."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -11,9 +10,9 @@ import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, asks, foreignhold, stats
-from .foreignask import ONCE_MANAGE_TEXT, ONCE_TEXT, WRITE_AGAIN_TEXT
-from .foreignhold import Held
+from . import a2a, asks, foreignentry, foreignhold, foreignslot, stats
+from .foreignask import ASKED_AGAIN_TEXT, ONCE_MANAGE_TEXT, ONCE_TEXT, WRITE_AGAIN_TEXT
+from .foreignentry import Held
 from .ids import dm_seq
 
 if TYPE_CHECKING:
@@ -71,28 +70,44 @@ async def once_note(client: ChatPort, held: Held) -> None:
     """The owner's "Yes, and here" counted as "Once" (from Mattermost, ADR-045 point 4): said in the ask's thread,
     with the link to the console's Manage page where the record is written; without a console, the note alone."""
     url = manage_url()
-    text = ONCE_MANAGE_TEXT.format(url=url) if url else ONCE_TEXT
+    await _note(client, held.ask, ONCE_MANAGE_TEXT.format(url=url) if url else ONCE_TEXT)
+
+
+async def again_note(client: ChatPort, old: str, new: str) -> None:
+    """The ask `old` is closed and its post asked about anew: said in its thread once the ask `new` is out, with the
+    new one's id alone, no text of the held post and no name."""
+    await _note(client, old, ASKED_AGAIN_TEXT.format(ask=new))
+
+
+async def _note(client: ChatPort, ask: str, text: str) -> None:
+    """The server's own line in the thread of `ask`, marked as the bus's (a2a.system): for no agent, no answer."""
     stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own post
     try:
-        await client.post(text, root_id=held.ask, props={a2a.system_key(): True})
-    except Exception as exc:  # noqa: BLE001 — released all the same
-        log.info("foreign requests: no note on the ask %s: %s", held.ask, type(exc).__name__)
+        await client.post(text, root_id=ask, props={a2a.system_key(): True})
+    except Exception as exc:  # noqa: BLE001 — released, or asked anew, all the same
+        log.info("foreign requests: no note on the ask %s: %s", ask, type(exc).__name__)
 
 
-async def close_ask(client: ChatPort, held: Held) -> None:
+async def close_ask(client: ChatPort, held: Held) -> str:
     """The server's ask for `held` closed: no longer open for the agent, marked done for the person; also one this
-    process sent and could not write yet (`foreignhold.not_written`), which then no sweep writes."""
-    late = foreignhold.unwritten(held.key)
-    if late is not None and held.ask in ("", foreignhold.RESERVED, late[0]):
-        foreignhold.forget_unwritten(held.key)
-        held = replace(held, ask=late[0])
-    if not held.ask or held.ask == foreignhold.RESERVED:
-        return
+    process sent and could not write yet (`foreignslot.slots`), which then no sweep writes. The closed ask, "" where there was none."""
+    late = foreignslot.slots.unwritten(held.key)
+    if late is not None and held.ask in ("", foreignentry.RESERVED, late.ask):
+        foreignslot.slots.settled(held.key, late.ask)
+        held = replace(held, ask=late.ask)
+    if not held.ask or held.ask == foreignentry.RESERVED:
+        return ""
     asks.resolve(held.agent, held.ask)
     try:
         await client.add_reaction(held.ask, a2a.done_reaction())
     except Exception as exc:  # noqa: BLE001 — closed here all the same
         log.info("foreign requests: the old ask %s not marked: %s", held.ask, type(exc).__name__)
+    return held.ask
+
+
+async def close_open(client: ChatPort, held: Held) -> str:
+    """The server's ask for `held` closed where it is still open: one answered or closed already stays as it is ("")."""
+    return await close_ask(client, held) if asks.is_open(held.agent, held.ask) else ""
 
 
 async def lost(client: ChatPort, held: Held) -> None:

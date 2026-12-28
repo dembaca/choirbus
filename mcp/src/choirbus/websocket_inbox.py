@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import dataclasses
 import logging
 import re
 import time
@@ -18,9 +17,10 @@ from dataclasses import InitVar, dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
 
-from . import (a2a, askroute, asks, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost,
-               receipt, stats, unread, watermark, refusals)
-from .channel import broadcast
+from . import (a2a, askroute, asks, backlog, comeback, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost, persondm,
+               receipt, remind, stats, takenback, unread, watermark, refusals)
+from .buserror import BusRuntimeError
+from .channel import broadcast, names_others
 from .compose import BusClient
 from .events import ChatEvent, EventSource, MembershipEvent, PostEvent, ReactionEvent
 from .homes import guest_ids, lobby_ids, watched_channel_ids
@@ -35,9 +35,18 @@ log = logging.getLogger(__name__)
 # crownmove.py; never a post's: a crown_moved post is QUIET).
 OWN_EVENTS = ("stall", askroute.KIND, askroute.POSTED, a2a.CROWN_MOVED, ctxhandover.KIND,
               refusals.KIND,
-              a2a.HOME_ACCESS)  # ... the own home, a guest or the lobby came or went (RT-6.10 step 8)
+              a2a.HOME_ACCESS,  # ... the own home, a guest or the lobby came or went (RT-6.10 step 8)
+              a2a.SESSION_BACK)  # ... the session is back after a leave (RT-6.59 step 4)
 # Of these, the ones that only inform (RT-6.14 step 8): a stall wakes the 👑, they do not.
-FYI_EVENTS = (askroute.KIND, askroute.POSTED, ctxhandover.KIND, refusals.KIND)
+FYI_EVENTS = (askroute.KIND, askroute.POSTED, ctxhandover.KIND, refusals.KIND, a2a.SESSION_BACK)
+
+
+def _answer_marks(signed: bool, expired: bool) -> dict[str, bool]:
+    """What the port's own check found of a console answer's signed approval: `signed` (RT-6.56), or `expired`
+    for one that ran out before it was read (step 5a, #1656), never both."""
+    if expired:
+        return {"expired": True}
+    return {"signed": True} if signed else {}
 
 
 @dataclass
@@ -52,6 +61,13 @@ class ClassifiedEvent:
     channel_type: str | None = None
     # RT-6.16: why the post wakes nobody here; "" when it is not gated.
     gated: str = ""
+    # RT-6.16 step 4: the gate judged it and it addresses nobody here; whether it counts is asked at each count.
+    unaddressed: bool = False
+    # RT-6.14 step 8: the post named an agent that was awake when it arrived here (channel.names_others), so it wakes
+    # only those: kept for every later judging of this event, whatever that agent does since. None: not yet told.
+    named_awake: bool | None = None
+    # RT-6.14 step 8: another agent's post for the agents it names: here only for the digest.
+    for_named: bool = False
     # RT-6.21: the departed agents it mentions, for the agent that answers.
     departed: str = ""
     # RT-6.21: the live agents it mentions that are not in its channel,
@@ -68,32 +84,74 @@ class ClassifiedEvent:
     # RT-6.42 step 12: a person's post or reaction read back through the bridge's history
     # after an outage, late: the agent reads its thread before acting on it.
     replayed: bool = False
+    # RT-6.65 step 8: a person's post from while the session was off, never trusted as an instruction: why
+    # (comeback.AWAY, UNMATCHED, ASK or UNJUDGED). The item drops from_trusted_human and says `stale` with its
+    # `stale_hint`. "" for every other post, a reply on an open ask included.
+    stale: str = ""
     # RT-6.47 step 13: the lines of a mirror_refused event, by post id.
     lines: dict[str, str] = field(default_factory=dict)
     # RT-6.63: a foreign request the person's setting accepts (an answer, information only) ...
     request_ok: bool = False
     # ... or one held back: its post is blanked to "held back, from <who>", and it is gated.
     held_back: bool = False
+    # ... and when, in this process's order of holds and hand-overs (foreigngate.stamp): a release of the post
+    # after it supersedes the event, dropped where it would reach the agent (Gate.superseded; #1613).
+    held_stamp: int = 0
     # RT-6.63: judged again (foreigngate.Gate.rejudge): it acts only while its entry still waits.
     rejudged: bool = False
+    # RT-6.65: a person's event over NATS (backlog.Pin): the durable people position stays before it while the
+    # queue or the foreign gate keeps it, and passes it once it is handed over or dropped.
+    mark: Any = field(default=None, repr=False, compare=False)
+    # When this inbox got the event (epoch s): a listener's digest counts from here (RT-6.2 step 4).
+    queued_at: float = field(default_factory=time.time, compare=False)
 
 
 # RT-6.12 step 3: an edited post (PostEvent.edited) wakes the bot only when
 # the edit made it a mention or DM to it, once per post, and only within a
 # day of the post.
 ADDRESSED = ("mention", "dm")
+PERSON_DM = "dm"  # RT-6.67 step 10: the kind of a person's direct message, whatever its text names
+
+
+def _dm_kind(post: Post, kind: str) -> str:
+    """RT-6.67 step 10: a person's direct message (persondm.task_only) is a `dm` also where it names the agent,
+    and never an `ask-mode` or mandate post (RT-6.25, RT-6.26: those are a trusted human's in the home)."""
+    return PERSON_DM if persondm.task_only(post) else kind
+
+
+def _reply_key(post: Post, root: str) -> str:
+    """What the gate's one answer is claimed by (RT-6.16 step 3): the thread; for a person's direct message,
+    which has none, the person (RT-6.67 step 10)."""
+    return gate.dm_claim(post.user_id) if persondm.task_only(post) else root
+
+
+def _first_reply(me: str, event: ClassifiedEvent, root: str) -> bool:
+    """Claims the gate's answer: once per thread, and in a person's DM once per person in gate.DM_REPLY_SEC,
+    since each such line counts against the replies the bridge sends into DMs in a minute (RT-6.67 step 10).
+    False for a person's direct message from before this process was on the bus (`stale`): it is read back late,
+    and an answer now would be to a message of another time."""
+    post = event.post
+    if not persondm.task_only(post):
+        return gate.first_reply(me, root)
+    if event.stale:
+        return False
+    return gate.first_reply(me, _reply_key(post, root), every=gate.DM_REPLY_SEC)
+
+
+def _forgets(exc: Exception) -> bool:
+    """Whether a failed answer of the gate gives its claim back (RT-6.16 step 3): not where the send ended in
+    doubt (`maybe_sent`, RT-6.67 step 11), since the line may stand there and the next post would bring a second."""
+    return not getattr(exc, "maybe_sent", False)
+
+
 # A call joins a connect under way for at least this long (RT-6.2 step 1): a one-second check on a
 # reconnect gets through a short backfill instead of always answering "catching up".
 CONNECT_JOIN_MIN_SEC = 5.0
+PEOPLE_POLL_SEC = 0.1  # how often a read looks whether what people sent can be judged now (RT-6.42 step 9a)
 
 # An older ask's question, `🙋 @<human> — **<need>**`, as client.ask_title
 # reads it from a post without props (RT-6.11 step 1).
 _BOLD = re.compile(r"\*\*(.+?)\*\*", re.S)
-
-
-def _reword(event: ClassifiedEvent) -> None:
-    """The mirror_refused event's text from its lines (RT-6.47 step 13)."""
-    event.post = dataclasses.replace(event.post, message=refusals.render(event.lines.values()))
 
 
 def _made_up(raw: dict[str, Any], *, id: str, message: str, create_at: int, root_id: str = "",
@@ -157,6 +215,12 @@ def _lane(post: Post) -> str:
     return watermark.lane(post.channel_id, post.id)
 
 
+def _named_only(event: ClassifiedEvent) -> bool:
+    """RT-6.14 step 8: counted nowhere here; the server that answers for a gone or absent named
+    agent (RT-6.21) counts it."""
+    return event.for_named and not (event.departed or event.not_here)
+
+
 @dataclass
 class WebSocketInbox:
     client: BusClient
@@ -200,6 +264,8 @@ class WebSocketInbox:
     # The connect and its backfill run in a task of their own, never in the call that asked
     # (RT-6.2 step 1): a call the harness cuts leaves it running, the next call joins it.
     _connect_task: asyncio.Task[None] | None = field(default=None, repr=False, init=False)
+    # How often close() ran: whoever waited for the connect meanwhile is told, not left on a closed inbox.
+    _closes: int = field(default=0, repr=False, init=False)
     # Why the last background connect failed, until a call has been told: nobody may be waiting
     # when it fails, and the next call must not take the failure for a clean start.
     _connect_error: BaseException | None = field(default=None, repr=False, init=False)
@@ -217,6 +283,16 @@ class WebSocketInbox:
     # Post ids already queued. Backfill and the live stream overlap around the
     # moment the socket opens, so without this a message can be delivered twice.
     _seen_ids: set[str] = field(default_factory=set, repr=False, init=False)
+    # RT-6.65 step 8: the port's verdicts on the people's posts of the backfill's snapshot from before this process
+    _back: dict[str, comeback.Verdict] = field(default_factory=dict, repr=False, init=False)
+    # RT-6.65 step 8: the people's posts an earlier process handed over, as the port's marks file names them
+    # (`told`), count as seen: read into _seen_ids once per connection, as soon as the port has its marks
+    _told: comeback.Told = field(default_factory=comeback.Told, repr=False, init=False)
+    # RT-6.11 step 3: (ask, person) -> that person's last word queued by this process; what
+    # reached the agent is in the asks file (asks.last_words). A reaction is told by it.
+    _words: dict[tuple[str, str], asks.Word] = field(default_factory=dict, repr=False, init=False)
+    # RT-6.11 step 3: a reaction's key -> when its person took it back (ms): an older copy of it is not told.
+    _taken_back: dict[str, int] = field(default_factory=dict, repr=False, init=False)
     # Epoch s of the newest post seen in the home, for the status line (RT-6.10 step 3); None: none.
     last_home_at: int | None = field(default=None, repr=False, init=False)
     # Post ids queued as a mention or DM (RT-6.12 step 3): an edit of one wakes
@@ -304,19 +380,16 @@ class WebSocketInbox:
     def _guest_drop(self, post: Post, kind: str) -> bool:
         """RT-6.22: a post in a guest channel that neither names this agent nor
         answers in a thread it took part in there (threads-<uid>.env, the list
-        the count reads): no event, no digest. Its mark moves on."""
+        the count reads): no event, no digest (`_drop` moves its mark on)."""
         if kind != "watched_channel" or post.channel_id not in self.guest_channel_ids:
             return False
-        if post.root_id and post.root_id in ownpost.guest_threads(self._bot_user_id):
-            return False
-        self.handled(post)
-        return True
+        return not (post.root_id and post.root_id in ownpost.guest_threads(self._bot_user_id))
 
     async def _lobby_drop(self, post: Post, kind: str) -> bool:
         """RT-6.22 step 3: a post in the lobby (CB_AGENT_LOBBY, not the home) that
         neither names this agent, nor names everyone (@channel, @all, @here, or
         to all agents), nor answers in a thread it posted in: no event, no
-        digest. Its mark moves on. Unsure about the thread: kept."""
+        digest (`_drop` moves its mark on). Unsure about the thread: kept."""
         if kind != "watched_channel" or post.channel_id not in self.lobby_channel_ids:
             return False
         if post.to == a2a.ALL or unread.everyone(post.message):
@@ -324,17 +397,25 @@ class WebSocketInbox:
         if post.root_id and (self.in_my_thread is None or await self.in_my_thread(
                 {"post": {"root_id": post.root_id}}, self._bot_user_id) is not False):
             return False
-        self.handled(post)
         return True
 
-    async def _drop(self, post: Post, kind: str) -> bool:
-        """Not for this agent where it is a guest or in the lobby (RT-6.22)."""
-        return self._guest_drop(post, kind) or await self._lobby_drop(post, kind)
+    async def _drop(self, post: Post, kind: str, *, mark: bool = True) -> bool:
+        """Not for this agent where it is a guest or in the lobby (RT-6.22): its mark moves on, unless the
+        caller only asks (`mark` False)."""
+        if not (self._guest_drop(post, kind) or await self._lobby_drop(post, kind)):
+            return False
+        if mark:
+            self.handled(post)
+        return True
 
-    async def _ask_mode(self, post: Post) -> bool:
+    async def _ask_mode(self, post: Post, stale: str = "") -> bool:
         """RT-6.25 step 2: a trusted human's `ask-mode …` post in the home is
         the server's (kept, and acknowledged by the 👑's), for no agent's
-        model: handled here. Anyone else's is a post like any other."""
+        model: handled here. Anyone else's is a post like any other, and so is
+        one read back `stale` (RT-6.65 step 8): it switches and mandates nothing. Nor does a person's direct
+        message (RT-6.67 step 10), which is never handed to those readers."""
+        if stale or persondm.task_only(post):
+            return False
         if not (await askroute.observe(self.client, post, self._bot_user_id)
                 or await mandate.observe(self.client, post, self._bot_user_id)):
             return False
@@ -353,32 +434,53 @@ class WebSocketInbox:
             self._channel_cache[channel_id] = await self.client.get_channel(channel_id)
         return self._channel_cache[channel_id]
 
-    async def ensure_connected(self, wait: float | None = None) -> bool:
+    async def ensure_connected(self, wait: float | None = None, *, quiet: bool = False) -> bool:
         """The event source, opened if it is not (one connect at a time), in a task of its own so
         that a call the harness cuts does not cut the backfill: it goes on and the next call joins
         it (RT-6.2 step 1). Waits at most `wait` seconds (None: until it is through); True when it
         is, False while it still catches up. A failed connect raises to whoever waits for it, and
-        to the next caller when nobody did (once)."""
-        if (failed := self._connect_error) is not None:
+        to the next caller when nobody did (once). When close() ends the connect, whoever waits for it
+        gets an ordinary error, never the connect's CancelledError: that one would end the channel's
+        pusher for good (RT-6.59 step 2). quiet: for a caller that hands the agent nothing (a wake
+        check, RT-6.2 step 4): it starts or joins the connect alike, but a failure is not raised to
+        it and stays kept for the next caller that is not quiet, and a close is not either (False)."""
+        if not quiet and (failed := self._connect_error) is not None:
             self._connect_error = None
             raise failed
-        task = self._connect_task
-        if task is None or task.done():
-            if self._live():
-                return True
-            task = self._connect_task = asyncio.ensure_future(self._connect_once())
-            task.add_done_callback(self._connect_done)
+        if (task := self._connect_under_way()) is None:
+            return True
+        closes = self._closes
         done, _ = await asyncio.wait({task}, timeout=wait)
+        if self._closes != closes or task.cancelled():
+            if quiet:
+                return False
+            raise BusRuntimeError("the inbox was closed: this session left the bus, /choirbus:join brings it back")
         if not done:
             return False
+        if quiet:
+            return not task.cancelled() and task.exception() is None
         self._connect_error = None  # this caller gets it: result() raises it
         task.result()
         return True
 
+    def _connect_under_way(self) -> asyncio.Task[None] | None:
+        """The connect that runs, started when none does; None while the event source is open."""
+        task = self._connect_task
+        if task is None or task.done():
+            if self._live():
+                return None
+            task = self._connect_task = asyncio.ensure_future(self._connect_once())
+            task.add_done_callback(self._connect_done)
+        return task
+
     def _connect_done(self, task: asyncio.Task[None]) -> None:
-        """The background connect ended: a failure is logged and kept for the next caller."""
+        """The background connect ended: a failure is logged and kept for the next caller, and a
+        connect that got through drops the failure of an earlier one nobody was told of."""
         self._catch_left = 0
-        if task.cancelled() or (exc := task.exception()) is None:
+        if task.cancelled():
+            return
+        if (exc := task.exception()) is None:
+            self._connect_error = None
             return
         log.warning("the connect and its backfill failed: %s", exc)
         self._connect_error = exc
@@ -419,6 +521,8 @@ class WebSocketInbox:
         self._snapshot_ok = False
         self._unread = set()
         self._catch_left = 0
+        self._told = comeback.Told()
+        self._seen_ids |= self._told.earlier(self.client)  # RT-6.65 step 8: handed over before, by either path
         await self._before_backfill()
         self._reader = asyncio.create_task(self._read_loop())
         await self._backfill()
@@ -439,7 +543,7 @@ class WebSocketInbox:
     async def _backfill(self) -> None:
         """Queue anything that arrived before the socket existed.
 
-        The WebSocket is connected lazily on the first wait_for_events and only
+        The WebSocket is connected lazily (the first wait_for_events or wake check) and only
         streams from that moment, so a message sent earlier in the session was
         never seen by the reader — permanently invisible to the queue, while
         the pending count still reported it. That mismatch is what made the Stop
@@ -456,6 +560,8 @@ class WebSocketInbox:
         try:
             failed: set[str] = set()
             unhandled = await unread.after(self.client, failed)
+            self._seen_ids |= self._told.earlier(self.client)
+            self._back = await comeback.read_back(self.client, unhandled, self._queues)  # RT-6.65 step 8
             self._unread = failed
             self._snapshot_ok = True
         except Exception as exc:  # noqa: BLE001
@@ -473,7 +579,7 @@ class WebSocketInbox:
             self._behind.setdefault(cid, {}).update(handled)
         self._down = {}
         # Every channel whose newest post is past the read watermark (RT-6.2),
-        # read from the mark: never before the bot existed, at most a day back.
+        # read from the mark: never before the session began, at most a day back.
         for entry, posts in unhandled:
             for unlinked in posts:
                 post = self.client.with_links(unlinked)
@@ -492,9 +598,25 @@ class WebSocketInbox:
             for reaction in found:
                 await self._queue_reaction(reaction, "")
 
+    async def _queues(self, post: Post, channel_type: str) -> bool:
+        """Whether the backfill would queue `post` (`_backfill_one`): it classifies, was not seen before, and is
+        not one a guest channel or the lobby drops (RT-6.22); asked without moving a mark. The port's verdicts
+        on the snapshot's people's posts from before this process are asked only for these (`comeback.read_back`,
+        RT-6.65 step 8); a failure there ends the backfill as an unread snapshot does, and the next one reads
+        it again."""
+        kind = classify_post(post, bot_user_id=self._bot_user_id, bot_username=self._bot_username,
+                             channel_type=channel_type, watched_channel_ids=self.watched_channel_ids,
+                             own_names=identity.own_names(self.client))
+        if not kind or post.id in self._seen_ids:
+            return False
+        return not await self._drop(post, kind, mark=False)
+
     async def _backfill_one(self, post: Post, channel_type: str) -> None:
         """One post of the backfill's snapshot: classified, dropped (RT-6.22),
-        or gated (RT-6.16) and queued, unless it was queued before."""
+        or gated (RT-6.16) and queued, unless it was queued before. A person's post from before this process
+        by its verdict (`comeback.read_back`, RT-6.65 step 8): dropped, or queued `replayed` and `stale` (on an
+        open ask `replayed` alone)."""
+        back = self._back.get(post.id)
         kind = classify_post(
             post,
             bot_user_id=self._bot_user_id,
@@ -505,14 +627,20 @@ class WebSocketInbox:
         )
         if not kind or await self._drop(post, kind):
             return
-        if post.id in self._seen_ids or await self._ask_mode(post):
+        if post.id in self._seen_ids:
+            return
+        if back is not None and not back.keep:
+            self.handled(post)  # not for this agent, or too old: its mark moves on
+            return
+        if await self._ask_mode(post, back.stale if back is not None else ""):
             return
         self._seen_ids.add(post.id)
         if kind in ADDRESSED:
             self._addressed.add(post.id)
-        event = ClassifiedEvent(kind=kind, post=post,
+        event = ClassifiedEvent(kind=kind, post=post if back is None else comeback.under(post, back.root),
                                 guest=post.channel_id in self.guest_channel_ids,
-                                lobby=post.channel_id in self.lobby_channel_ids)
+                                lobby=post.channel_id in self.lobby_channel_ids,
+                                replayed=back is not None, stale=back.stale if back is not None else "")
         await self._classified(event, channel_type)
 
     def _seedable(self, lane: str) -> bool:
@@ -589,10 +717,15 @@ class WebSocketInbox:
             await asyncio.sleep(self.typing_interval)
 
     async def close(self) -> None:
+        self._closes += 1
         self._foreign.ended()  # RT-6.63 step 7: the next session hands over again what this one did not collect
         self.stop_typing()
         if self._connect_task is not None and not self._connect_task.done():
             self._connect_task.cancel()
+        # The read under way, the pusher's or a wait_for_events, returns [], as one a newer call supersedes:
+        # nothing feeds the queue from here. An event its getter already took is still handed over.
+        if self._getter is not None and not self._getter.done():
+            self._getter.cancel()
         if self._reader:
             self._reader.cancel()
             try:
@@ -607,7 +740,10 @@ class WebSocketInbox:
         stream = self._events().events()
         try:
             async for event in stream:
+                # RT-6.65 step 8: before the first event of a bus that started after this inbox
+                self._seen_ids |= self._told.earlier(self.client)
                 await self._on_event(event)
+                backlog.let_go(getattr(event, "mark", None))  # RT-6.65: dropped unless queued or held
         except asyncio.CancelledError:
             # close() or a connect cut short cancels us and owns the connection
             # from here on; the stream is closed all the same (finally).
@@ -664,8 +800,9 @@ class WebSocketInbox:
         )
         if not kind or await self._drop(post, kind):
             return
+        kind = _dm_kind(post, kind)
         pid = post.id
-        if not edited and await self._ask_mode(post):
+        if not edited and await self._ask_mode(post, event.stale):
             return
         if edited:
             # RT-6.12 step 3: an edit that leaves the post a channel post wakes
@@ -681,16 +818,24 @@ class WebSocketInbox:
         queued = ClassifiedEvent(kind=kind, post=post, channel=channel,
                                  channel_type=event.channel_type, edited=edited,
                                  guest=cid in self.guest_channel_ids,
-                                 lobby=cid in self.lobby_channel_ids, replayed=event.replayed)
+                                 lobby=cid in self.lobby_channel_ids, replayed=event.replayed, stale=event.stale,
+                                 mark=event.mark)
         await self._classified(queued, channel_type, kind)
 
     async def _classified(self, event: ClassifiedEvent, channel_type: str | None, kind: str = "") -> None:
         """A classified post judged (RT-6.63, RT-6.16), its departed agents told (RT-6.21) and queued; a live one
-        (`kind`) also receipted. Not now when its follow is not settled (foreigngate.Gate.judge)."""
+        (`kind`) also receipted. Not now when its follow is not settled (foreigngate.Gate.judge). One from while
+        the session was off (`stale`, RT-6.65 step 8) is not checked for departed agents: the server acts on no
+        such post by itself."""
+        if event.named_awake is None:  # before the gate, which may blank a held post's text
+            event.named_awake = names_others(event.post)
+        backlog.judging(event.mark)
         try:
             if not await self._foreign.judge(event, channel_type):
                 return
-            await self._departed(event)
+            event.for_named = await self._for_named(event)
+            if not event.stale:
+                await self._departed(event)
             if kind:
                 # ADR-007 step 3, amendment step 2: the receipt this agent owes (RT-6.12 step 7). An edit
                 # that newly wakes this agent (it passed `_edit_may_wake`, once per post) is receipted
@@ -700,6 +845,7 @@ class WebSocketInbox:
             await self._put(event)
         finally:
             self._foreign.done(event)
+            backlog.let_go(event.mark)
 
     def _saw(self, event: PostEvent) -> None:
         """A new post in the home (a watched channel, not a guest channel or the lobby) moves
@@ -742,12 +888,18 @@ class WebSocketInbox:
                     and post.create_at > time.time() * 1000 - unread.DAY_MS)
 
     async def _on_reaction(self, event: ReactionEvent) -> None:
+        if event.withdrawn:
+            await self._on_withdrawal(event)
+            return
         await self._queue_reaction(event.reaction, event.channel_id, replayed=event.replayed, via=event.via,
-                                   answer_seq=event.answer_seq, signed=event.signed)
+                                   answer_seq=event.answer_seq, signed=event.signed, expired=event.expired,
+                                   mark=event.mark)
 
     async def _queue_reaction(self, reaction: Reaction, channel_id: str, *, replayed: bool = False,
-                              via: str = "", answer_seq: int = 0, signed: bool = False) -> None:
-        """Queue a reaction to one of this bot's open asks (RT-6.11).
+                              via: str = "", answer_seq: int = 0, signed: bool = False, expired: bool = False,
+                              mark: Any = None) -> None:
+        """Queue a reaction to one of this bot's open asks (RT-6.11). `expired` (RT-6.56 step 5a): a console
+        answer whose signed approval ran out before it was read, a notice that goes the same way and approves nothing.
 
         Mattermost raises no unread counter for a reaction, and nothing but an
         ask makes one meaningful: a 👍 on any other post stays a remark.
@@ -755,9 +907,10 @@ class WebSocketInbox:
         pid, user, emoji = reaction.post_id, reaction.user_id, reaction.emoji_name
         if not pid or not emoji or user == self._bot_user_id:
             return
-        def again() -> Any:
-            return self._queue_reaction(reaction, channel_id, replayed=replayed, via=via, answer_seq=answer_seq,
-                                        signed=signed)
+        backlog.judging(mark)
+        again = backlog.Retry(lambda: self._queue_reaction(  # RT-6.65: its pin waits with it
+            reaction, channel_id, replayed=replayed, via=via, answer_seq=answer_seq, signed=signed, expired=expired,
+            mark=mark), mark)
         if not await self._foreign.for_model(pid, user, emoji, again):
             return  # not an open ask of the agent's; RT-6.63 step 7: the server's own ask takes its answers
         key = asks.seen_key(pid, user, emoji)
@@ -765,7 +918,7 @@ class WebSocketInbox:
             # a console answer is one message of its own (RT-6.11 step 8): keyed by its stream
             # sequence, so the same person's change back to an earlier answer is told
             key = f"{key}@{answer_seq}"
-        if key in self._seen_ids or asks.was_seen(self._bot_user_id, key):
+        if not self._reaction_news(reaction, key, via, signed, expired):
             return
         self._seen_ids.add(key)  # before the await: a second copy in the meantime is no second ask
         if not channel_id:
@@ -776,16 +929,212 @@ class WebSocketInbox:
                 channel_id = await self.client.post_channel_id(pid)
             except Exception as exc:  # noqa: BLE001 — unknown: the post stays without one
                 log.info("the channel of a reaction's post %s was not read: %s", pid, exc)
-        post = _made_up({"id": key, "root_id": pid, "channel_id": channel_id, "user_id": user,
-                         "create_at": reaction.create_at, "message": f":{emoji}:"},
-                        id=key, root_id=pid, channel_id=channel_id, user_id=user,
-                        create_at=reaction.create_at, message=f":{emoji}:")
+        post = _reaction_post(reaction, key, channel_id, f":{emoji}:")
         # via: an answer from the operator console (RT-6.11 step 8), the same reaction otherwise
-        raw = {"emoji": emoji, "ask": pid} | ({"via": via} if via else {}) | ({"signed": True} if signed else {})
-        event = ClassifiedEvent(kind="reaction", post=post, raw=raw, replayed=replayed)
+        raw = {"emoji": emoji, "ask": pid} | ({"via": via} if via else {}) | _answer_marks(signed, expired)
+        event = ClassifiedEvent(kind="reaction", post=post, raw=raw, replayed=replayed, mark=mark)
+        await self._put_reaction(event)
+
+    async def _put_reaction(self, event: ClassifiedEvent) -> None:
+        """Gate a reaction or its withdrawal (RT-6.16) and queue it, but for one taken back meanwhile."""
         await self._gate_reaction(event)
+        if self._is_back(event.post.id, event.post.create_at):
+            return  # its pin goes with the step (backlog.let_go)
+        backlog.queued(event.mark)  # RT-6.65: until it is handed over
         await self._queue.put(event)
         self._queued()
+
+    def _is_back(self, key: str, at: int) -> bool:
+        """Whether the reaction `key` given at `at` was taken back since (RT-6.11 step 3)."""
+        return at <= self._taken_back.get(key, -1)  # one without a time (0) has no order: told by its key
+
+    async def _on_withdrawal(self, event: ReactionEvent) -> None:
+        """RT-6.11 step 3 (#1660): a person took back their answer to an open ask of the agent. Told when it
+        reached the agent and nothing says the same any more (takenback.stands); an answer that still waits in
+        the queue goes with it (_drop_unheard). Never for a remark, nor on the server's own ask for a held
+        request (RT-6.63 step 7), whose answers are the server's."""
+        r = event.reaction
+        word = asks.word_of(r.emoji_name, r.create_at)
+        if word is None or not self._own_open_ask(r.post_id):
+            return
+        key = asks.seen_key(r.post_id, r.user_id, r.emoji_name)
+        self._note_back(key, word.at)
+        others = await self._other_reactions(r)
+        last = self._last_word((r.post_id, r.user_id)) or self._seen_word(key, word)
+        if takenback.stands(last, word, others, event.unheard) or self._drop_unheard(r, word):
+            return
+        taken = asks.Word(asks.WITHDRAWN, word.at)
+        self._words[(r.post_id, r.user_id)] = asks.after(last, taken)
+        post = _reaction_post(r, f"{key}!{word.at}", event.channel_id, f"took back :{r.emoji_name}:")
+        await self._put_reaction(ClassifiedEvent(
+            kind="reaction", post=post, replayed=event.replayed, mark=event.mark,
+            raw={"emoji": r.emoji_name, "ask": r.post_id, "withdrawn": True}))
+
+    def _note_back(self, key: str, at: int) -> None:
+        """The reaction `key` was taken back at `at` (_is_back); what was noted of asks settled since goes."""
+        open_ = tuple(f"{ask}:" for ask in asks.open_asks(self._bot_user_id))
+        self._taken_back = {k: t for k, t in self._taken_back.items() if k.startswith(open_)}
+        self._taken_back[key] = max(at, self._taken_back.get(key, 0))
+
+    def _seen_word(self, key: str, word: asks.Word) -> asks.Word | None:
+        """The answer of the reaction `key` as heard when no last word is known, as on an ask open since before
+        0.133.0: its SEEN key says that it reached the agent."""
+        return asks.Word(word.answer, 0) if asks.was_seen(self._bot_user_id, key) else None
+
+    def _own_open_ask(self, ask: str) -> bool:
+        """An open ask of the agent, not the server's own for a held request (RT-6.63 step 7)."""
+        return asks.is_open(self._bot_user_id, ask) and not asks.is_foreign(self._bot_user_id, ask)
+
+    async def _other_reactions(self, r: Reaction) -> list[Reaction]:
+        """The reactions with another emoji the reads show of `r`'s person on its ask, without that of a signed
+        go that ran out (_read_of_a_notice); none when they cannot be read: then the withdrawal is told."""
+        try:
+            found = await self.client.reactions(r.post_id)
+        except Exception as exc:  # noqa: BLE001 — unsure: the approval is gone
+            log.info("the reactions on ask %s were not read: %s", r.post_id, exc)
+            return []
+        mine = [x for x in found if x.user_id == r.user_id and x.emoji_name != r.emoji_name]
+        return [x for x in mine if not self._read_of_a_notice(x)]
+
+    def _drop_unheard(self, r: Reaction, word: asks.Word) -> bool:
+        """RT-6.11 step 3: the person's answer `word` that only waits in the queue goes, as if never given: its
+        keys and the memory of it too, so the same one given again is told, and the reminders the chat's
+        reaction stopped go on. False, and nothing goes, when what the person said before would then
+        approve again, or the answer reached the agent (takenback.may_go_unheard)."""
+        who, queue = (r.post_id, r.user_id), self._queue._queue  # type: ignore[attr-defined]  # see waits()
+        mine = [e for e in queue if _says(e, who, word.answer)]
+        before = self._said_without(who, mine) or self._seen_word(asks.seen_key(*who, r.emoji_name), word)
+        if not takenback.may_go_unheard(self._bot_user_id, r.post_id, before, word):
+            return False
+        for e in mine:
+            queue.remove(e)
+            backlog.handed(e.mark)  # RT-6.65: out of the queue, nobody will hand it over
+            self._seen_ids.discard(e.post.id)
+        self._seen_ids.discard(asks.seen_key(*who, r.emoji_name))
+        self._say(who, before)
+        remind.resume(self._bot_user_id, r.post_id)
+        return True
+
+    def _say(self, who: tuple[str, str], word: asks.Word | None) -> None:
+        """`word` is the last one of `who` (ask, person) here; None: they have none."""
+        if word is None:
+            self._words.pop(who, None)
+        else:
+            self._words[who] = word
+
+    def _said_without(self, who: tuple[str, str], gone: list[ClassifiedEvent]) -> asks.Word | None:
+        """The (ask, person)'s last word had the queued events `gone` never been: what reached the agent,
+        then what is on its way or waits."""
+        ids, last = {id(e) for e in gone}, asks.last_words(self._bot_user_id).get(who)
+        left = [e for e in [*self._in_hand(), *self._queue._queue] if id(e) not in ids]  # type: ignore[attr-defined]
+        for word in (_event_word(e) for e in left if _who(e) == who):
+            last = last if word is None else asks.after(last, word)
+        return last
+
+    def _in_hand(self) -> list[ClassifiedEvent]:
+        """The events on their way to the agent: taken by the pusher (`_out`), or by a wait_for_events
+        whose read has one but did not go on yet."""
+        got = self._getter
+        arrived = got is not None and got.done() and not got.cancelled()
+        return [*self._out, *([got.result()] if got and arrived else [])]  # Queue.get raises nothing but its cancel
+
+    def _last_word(self, who: tuple[str, str]) -> asks.Word | None:
+        """The (ask, person)'s last word: the one this process queued or, when later, the one that reached
+        the agent (the asks file)."""
+        return _later(self._words.get(who), asks.last_words(self._bot_user_id).get(who))
+
+    def _reaction_news(self, reaction: Reaction, key: str, via: str, signed: bool, expired: bool = False) -> bool:
+        """Whether a reaction to an open ask is told (RT-6.11 step 3, asks.is_news): by its
+        person's last word, the one this process queued or, when later, the one that reached the
+        agent (the asks file: what only waited in a queue of an earlier process counts for
+        nothing). A remark and a reaction without a time go by their key, as before. A console
+        answer of the time and answer of a reaction that still waits in the queue is that
+        reaction (the reads show a console answer as one, and the backfill may read it before
+        the reader has the answer): it gets the answer's `via` and signature there. A no not
+        told because it is too old to take back the person's last other answer is logged
+        (asks.no_behind): clocks further apart than asks.NO_SLACK_MS lose a withdrawal. `expired`
+        (RT-6.56 step 5a): the notice of a signed approval that ran out is no answer of the
+        person, so it never becomes their last word here (asks.notice_news)."""
+        who = (reaction.post_id, reaction.user_id)
+        word = asks.word_of(reaction.emoji_name, reaction.create_at, signed, bool(via))
+        last = self._last_word(who)
+        if expired:
+            told = asks.notice_news(last, word, key in self._seen_ids or asks.was_seen(self._bot_user_id, key))
+            if told:
+                self._notice_for_its_read(reaction)
+            return told
+        if not via and self._read_of_a_notice(reaction):
+            return False
+        if self._is_back(key, reaction.create_at):
+            return False
+        if via and word is not None and self._mark_console(key, reaction, via, signed):
+            self._words[who] = asks.after(last, word)  # of one time: the answer's, with its signature
+            return False
+        seen = key in self._seen_ids or asks.was_seen(self._bot_user_id, key)
+        if not asks.is_news(last, word, seen):
+            if behind := asks.no_behind(last, word, seen):
+                log.warning("a no on ask %s not told: %d ms older than its person's last other answer, "
+                            "more than the %d ms a no may be", reaction.post_id, behind, asks.NO_SLACK_MS)
+            return False
+        if word is not None:
+            self._words[who] = asks.after(last, word)
+        return True
+
+    def _mark_console(self, key: str, reaction: Reaction, via: str, signed: bool) -> bool:
+        """Give the reaction of `reaction`'s ask, person, emoji and time that still waits in the
+        queue its console answer's `via` and signature; False when none waits there."""
+        queue = self._queue._queue  # type: ignore[attr-defined]  # see waits()
+        for e in queue:
+            if e.kind == "reaction" and _same_reaction(e, reaction):
+                e.raw.update({"via": via} | ({"signed": True} if signed else {}))
+                self._seen_ids.add(key)
+                return True
+        return False
+
+    def _notice_for_its_read(self, reaction: Reaction) -> None:
+        """RT-6.56 step 5a with RT-6.11 step 8: the reaction of the notice's ask, person, emoji and time
+        is that console answer as the reads show it, a plain 👍 the backfill may read before the reader
+        has the answer. One that still waits leaves the queue, so the notice alone reaches the agent
+        and not an unsigned approval beside it; its plain key is free again, for a later 👍 of that
+        person, and the person's last word here is counted anew without it (_words_anew). One read
+        later is known by its key with the time (asks.read_key, _read_of_a_notice)."""
+        who = (reaction.post_id, reaction.user_id)
+        self._seen_ids.add(asks.read_key(*who, reaction.emoji_name, reaction.create_at))
+        queue = self._queue._queue  # type: ignore[attr-defined]  # see waits()
+        gone = [e for e in queue if e.kind == "reaction" and _same_reaction(e, reaction)]
+        for e in gone:
+            queue.remove(e)
+            backlog.handed(e.mark)  # out of the queue: its pin goes as at a hand-over
+            self._seen_ids.discard(e.post.id)
+        if gone:
+            self._words_anew(who)
+
+    def _words_anew(self, who: tuple[str, str]) -> None:
+        """The last word of the person `who` (ask, person) here, counted anew: from the one that
+        reached the agent (the asks file) over their reactions that have not (asks.after), never a
+        notice. So a 👎 that still waits stays their last word when a 👍 after it left the queue
+        for its notice, and an older yes that comes late is not told after it."""
+        self._say(who, self._said_without(who, []))
+
+    def _read_of_a_notice(self, reaction: Reaction) -> bool:
+        """RT-6.56 step 5a: whether a chat reaction is the one the reads show for a console answer
+        whose notice this process queued or an earlier one handed over (asks.read_key): the same
+        person, emoji and time. It is that answer, which approved nothing and was told as the
+        notice; a 👍 of another time is the person's own and goes its way."""
+        if reaction.create_at <= 0:
+            return False
+        key = asks.read_key(reaction.post_id, reaction.user_id, reaction.emoji_name, reaction.create_at)
+        return key in self._seen_ids or asks.was_seen(self._bot_user_id, key)
+
+    def _handed_reaction(self, event: ClassifiedEvent) -> None:
+        """A reaction reached the agent (RT-6.11 step 3): its key is SEEN and its word is the
+        person's last one on that ask (asks.handed). The notice of a signed approval that ran out
+        (RT-6.56 step 5a, `expired`) is no word of theirs: its key alone, so it comes once."""
+        post, raw = event.post, event.raw or {}
+        key = "" if raw.get("withdrawn") else post.id
+        also = (asks.read_key(post.root_id, post.user_id, str(raw.get("emoji") or ""), post.create_at)
+                if raw.get("expired") is True else "")
+        asks.handed(self._bot_user_id, key, post.root_id, post.user_id, _event_word(event), also)
 
     async def _gate_reaction(self, event: ClassifiedEvent) -> None:
         """RT-6.16 step 7: with trusted humans configured, a reaction by anyone
@@ -795,7 +1144,7 @@ class WebSocketInbox:
         me = self._bot_user_id
         try:
             if (not me or await lease.coordinates_in(self.client, me, event.post.channel_id)
-                    or not await gate.active(self.client)):
+                    or not await gate.active(self.client) or gate.refuser(self.client, event)):
                 return
             if (await gate.author_classes(self.client, [event.post]))[0] != gate.OTHER:
                 return
@@ -853,8 +1202,9 @@ class WebSocketInbox:
             if event.kind not in ("mention", "dm") and post.root_id and self.in_my_thread:
                 mine = await self.in_my_thread({"post": {"root_id": post.root_id}}, me)
                 if mine is None:
-                    return  # unsure: as before
+                    return  # unsure: as before, the push wakes rather than holds
             why = gate.wake_reason(event.kind, post, bool(mine))
+            event.unaddressed = not why
             # A foreign agent (ADR-001) wakes the worker as a request when it
             # names it or answers in its thread; only its broadcasts are gated.
             if not why or (cls == gate.FOREIGN and why != "broadcast"):
@@ -871,7 +1221,7 @@ class WebSocketInbox:
             answer = why != "broadcast" and not (
                 not dm and await gate.names_coordinator(self.client, post, guest)
             ) and not await gate.mentioned_agent_trusts(
-                self.client, post, who, me) and gate.first_reply(me, root)
+                self.client, post, who, me) and _first_reply(me, event, root)
         except Exception as exc:  # noqa: BLE001 — fail open
             log.info("wake gate open for post %s: %s", post.id or None, exc)
             return
@@ -897,8 +1247,9 @@ class WebSocketInbox:
                     text, channel_id=cid or None, root_id=root, props={a2a.system_key(): True}))
             except Exception as exc:  # noqa: BLE001 — the post is gated all the same
                 log.info("no answer to the gated post in thread %s: %s", root, exc)
-                with contextlib.suppress(OSError):
-                    gate.forget_reply(self._bot_user_id, root)
+                if _forgets(exc):
+                    with contextlib.suppress(OSError):
+                        gate.forget_reply(self._bot_user_id, _reply_key(event.post, root))
         if event.kind != "reaction":  # a reaction is no post: it moves no mark
             self.handled(event.post)
 
@@ -909,7 +1260,21 @@ class WebSocketInbox:
         home = not (event.guest or event.lobby)  # a broadcast is receipted in the home only (#893)
         if event.kind == "mention" or (home and (broadcast(post.message) or post.to == a2a.ALL)):
             return True
-        return bool(await self._in_own_thread(post, event.kind))
+        return bool(await self._in_own_thread(post, event.kind)) and not event.for_named
+
+    async def _for_named(self, event: ClassifiedEvent) -> bool:
+        """RT-6.14 step 8: another agent's post for the agents it names, not this one
+        (gate.left_to_named). Unsure about its author: not."""
+        named = names_others(event.post) if event.named_awake is None else event.named_awake
+        if event.kind in (*ADDRESSED, "reaction") or not named:
+            return False
+        try:
+            if not await self.client.agents({event.post.user_id}):
+                return False
+            return await gate.left_to_named(self.client, event.post, self._bot_user_id, named=True)
+        except Exception as exc:  # noqa: BLE001 — unsure: it counts as before
+            log.info("named agents of post %s not judged: %s", event.post.id or None, exc)
+            return False
 
     async def _departed(self, event: ClassifiedEvent) -> None:
         """RT-6.21: a mention of an agent that is gone or not in the channel.
@@ -957,7 +1322,7 @@ class WebSocketInbox:
             self.notify(refusals.KIND, "")
             event = queue[-1]
         event.lines[post_id] = text
-        _reword(event)
+        event.post = refusals.reworded(event.post, event.lines.values())
         self._queued()
 
     def drop_refused(self, post_id: str) -> None:
@@ -965,7 +1330,7 @@ class WebSocketInbox:
         queue = self._queue._queue  # type: ignore[attr-defined]  # see waits()
         for event in [e for e in queue if post_id in e.lines]:
             del event.lines[post_id]
-            _reword(event)
+            event.post = refusals.reworded(event.post, event.lines.values())
             if not event.lines:
                 queue.remove(event)
 
@@ -988,6 +1353,12 @@ class WebSocketInbox:
             return None
         return any(e.post.channel_id == channel_id and not e.gated for e in self._waiting())
 
+    def unhanded(self) -> list[ClassifiedEvent]:
+        """What has not reached the agent yet, for who only looks (the listener's wake, RT-6.2
+        step 4): nothing is taken. A held_back event a release superseded is left out, as
+        delivery drops it (RT-6.63, #1613)."""
+        return [e for e in self._waiting() if not self.superseded(e)]
+
     def edits(self) -> list[unread.Pending]:
         """The queued edits that made a post name this bot (RT-6.12 step 3),
         not gated, per channel. Their posts are behind the read watermark the
@@ -1007,8 +1378,11 @@ class WebSocketInbox:
         from a chat's unread counters (#812): the DM lane's DMs, mentions, replies in own
         threads and reactions to an open ask are all queued events."""
         found: dict[str, list[ClassifiedEvent]] = {}
+        me = self._bot_user_id or ""
         for e in self._waiting():
-            if not e.gated and e.kind not in OWN_EVENTS:
+            if e.gated or gate.digest_only(me, e) or _named_only(e):
+                continue
+            if e.kind not in OWN_EVENTS:
                 found.setdefault(e.post.channel_id, []).append(e)
         return [unread.Pending(UnreadChannel(cid, channel_type(events[0])), len(events),
                                [e.post for e in events]) for cid, events in found.items()]
@@ -1125,6 +1499,7 @@ class WebSocketInbox:
                     watermark.hold(self._bot_user_id, lane, post.create_at, post.id)
             except Exception as exc:  # noqa: BLE001
                 log.warning("read watermark not held: %s", exc)
+        backlog.queued(event.mark)  # RT-6.65: until it is handed over
         await self._queue.put(event)
         self._queued()
 
@@ -1146,6 +1521,13 @@ class WebSocketInbox:
         """
         events = await self._take(timeout_sec, max_events, agent)
         await self.deliver(events)
+        return events
+
+    async def claim(self, *, timeout_sec: float = 60.0, max_events: int = 10) -> list[ClassifiedEvent]:
+        """wait_for_events' read without the hand-over (RT-6.2, #1582): taken out of the queue and
+        counted as waiting until the caller has its result and says `ack`, or `nack` on a cancel."""
+        events = await self._take(timeout_sec, max_events, True)
+        self._out.extend(events)
         return events
 
     async def take(self, *, timeout_sec: float = 60.0, max_events: int = 10) -> list[ClassifiedEvent]:
@@ -1170,9 +1552,18 @@ class WebSocketInbox:
 
     def nack(self, events: list[ClassifiedEvent]) -> None:
         """Taken events that did not go out: back to the front of the queue, still
-        unhandled, for the next connection's pusher or wait_for_events."""
+        unhandled, for the next connection's pusher or wait_for_events; but for an answer whose
+        withdrawal the agent has heard meanwhile (RT-6.11 step 3)."""
         self._release(events)
-        self._put_front(events)
+        gone = [e for e in events if self._overtaken(e)]
+        for e in gone:
+            backlog.handed(e.mark)  # RT-6.65: nobody will hand it over
+        self._put_front([e for e in events if e not in gone])
+
+    def _overtaken(self, event: ClassifiedEvent) -> bool:
+        """A person's reaction older than their withdrawal that reached the agent: it never comes after it."""
+        last = asks.last_words(self._bot_user_id).get(_who(event)) if event.kind == "reaction" else None
+        return last is not None and last.answer == asks.WITHDRAWN and event.post.create_at < last.at
 
     def _put_front(self, events: list[ClassifiedEvent]) -> None:
         for e in events:
@@ -1211,12 +1602,19 @@ class WebSocketInbox:
         left = await self._join_connect(timeout_sec)
         if left is None:
             return []
-        timeout_sec = left
+        deadline = time.monotonic() + left
+        while (events := await self._next(max(0.0, deadline - time.monotonic()), max_events)) is None:
+            pass  # RT-6.63, #1613: all it took were held_back events a release superseded: it waits on
+        return events
+
+    async def _next(self, timeout_sec: float, max_events: int) -> list[ClassifiedEvent] | None:
+        """What is queued now, else what comes within `timeout_sec` ([]: none came, or a newer call superseded this
+        one); None when all it took were dropped (`_batch`)."""
         if self._getter is not None and not self._getter.done():
             self._getter.cancel()
-        if not self._queue.empty():  # what is queued now goes first, also while the backfill goes on
-            return self._batch(self._queue.get_nowait(), max_events)
-        getter = asyncio.ensure_future(self._queue.get())
+        if self._ready():  # what is queued now goes first, also while the backfill goes on
+            return self._batch(self._queue.get_nowait(), max_events) or None
+        getter = asyncio.ensure_future(self._get())
         self._getter = getter
         try:
             await asyncio.wait({getter}, timeout=timeout_sec)
@@ -1229,27 +1627,71 @@ class WebSocketInbox:
         finally:
             if not getter.done():
                 getter.cancel()
+            self._let_getter_go(getter)
         if getter.cancelled() or not getter.done():
             # Timed out, or superseded by a newer call. (A getter that finished
             # as the timeout ran out is used: the event is not dropped.)
             return []
-        return self._batch(getter.result(), max_events)
+        return self._batch(getter.result(), max_events) or None
+
+    def unjudged(self, event: ClassifiedEvent) -> bool:
+        """RT-6.42 step 9a: a person's event that cannot be judged now, the session's own attestation being gone. It stays
+        in the queue, not handed over: withdrawals, the read watermark and the counts see it there."""
+        waits = getattr(self.client, "people_wait", None)
+        return waits is not None and event.kind not in OWN_EVENTS and waits(event.post.user_id, event.kind == "dm") is True
+
+    @property
+    def people_wait(self) -> bool:
+        """Whether a queued event waits for the own attestation, for the result's hint."""
+        return any(self.unjudged(e) for e in self._waiting())
+
+    def _ready(self) -> bool:
+        """Whether a queued event can go to the agent now; those that cannot may end an earlier answer."""
+        queued = list(self._queue._queue)  # type: ignore[attr-defined]  # see waits()
+        if held := [e for e in queued if self.unjudged(e)]:
+            self.client.people_queued(held)  # type: ignore[attr-defined]  # a client with `people_wait` has it
+        return len(held) < len(queued)
+
+    async def _get(self) -> ClassifiedEvent:
+        while not self._queue.empty() and not self._ready():
+            await asyncio.sleep(PEOPLE_POLL_SEC)
+        return await self._queue.get()
+
+    def superseded(self, event: ClassifiedEvent) -> bool:
+        """RT-6.63, #1613: a held_back event a later release of its post superseded (foreigngate.Gate.superseded)."""
+        return self._foreign.superseded(event)
+
+    def _let_getter_go(self, getter: asyncio.Future[ClassifiedEvent]) -> None:
+        """What `getter` got is its call's from here on, no event on its way (`_in_hand`)."""
+        if self._getter is getter:
+            self._getter = None
 
     def _batch(self, first: ClassifiedEvent, max_events: int) -> list[ClassifiedEvent]:
         """What the call hands over: `first` and what else is queued, mentions and DMs first, at
-        most `max_events`; the rest goes back into the queue."""
+        most `max_events`; the rest goes back into the queue. [] when all were superseded."""
         queued: list[ClassifiedEvent] = [first]
         while True:
             try:
                 queued.append(self._queue.get_nowait())
             except asyncio.QueueEmpty:
                 break
+        # RT-6.63, #1613: a held_back event a release superseded never reaches the agent; it is dropped here with no
+        # hand-over (its post was handled at its hold), so it skips no request_ok still queued; RT-6.65, #1638: its
+        # mark leaves the queue all the same, so the durable position passes it (the release let the gate's pin go).
+        dropped = [e for e in queued if self.superseded(e)]
+        for e in dropped:
+            backlog.handed(e.mark)
+        queued = [e for e in queued if not any(e is d for d in dropped)]
+        held = [e for e in queued if self.unjudged(e)]  # RT-6.42 step 9a: back into the queue, in their order
+        queued = [e for e in queued if not any(e is h for h in held)]
         # Mentions and DMs first: a backlog of channel posts must never push the
         # one message that wants an answer past max_events. Gated posts, data
-        # only, come last (RT-6.16).
-        queued.sort(key=lambda e: (bool(e.gated), e.kind not in ("mention", "dm", "reaction", "stall")))
+        # only, come last (RT-6.16). The note that the session is back goes before all: the
+        # agent answers nothing until it has read that note (RT-6.59 step 4).
+        queued.sort(key=lambda e: (e.kind != a2a.SESSION_BACK, bool(e.gated),
+                                   e.kind not in ("mention", "dm", "reaction", "stall")))
         events, rest = queued[:max(1, max_events)], queued[max(1, max_events):]
-        for e in rest:
+        for e in [*held, *rest]:
             self._queue.put_nowait(e)
         self.pending = len(rest)
         return events
@@ -1261,7 +1703,7 @@ class WebSocketInbox:
         as pending), and a mention or DM shows it typing."""
         for e in events:
             if e.kind == "reaction":
-                asks.mark_seen(self._bot_user_id, e.post.id)
+                self._handed_reaction(e)
             if e.lines:
                 refusals.reports.handed(e.lines)
         await self._hand_over(events)
@@ -1277,6 +1719,52 @@ class WebSocketInbox:
         read watermark passes its post, which the pending count of the Stop
         hook and the listener then leaves out."""
         for event in sorted(events, key=lambda e: e.post.create_at):
-            self._foreign.collected(event.post)  # RT-6.63 step 7: a post the gate handed over collected, no longer owed
+            if not event.held_back:  # a held_back event hands nothing over: its release's request_ok is owed (#1613)
+                self._foreign.collected(event.post)  # RT-6.63 step 7: a post the gate handed over collected, no longer owed
+            backlog.handed(event.mark)  # RT-6.65: a post the gate still holds stays pinned
             if event.kind != "reaction" and event.kind not in OWN_EVENTS:
+                comeback.told(self.client, event.post)  # RT-6.65 step 8: named in the port's marks file
                 self.handled(event.post)
+
+
+def _later(a: asks.Word | None, b: asks.Word | None) -> asks.Word | None:
+    """The later of two words of a person, either one when the other is none."""
+    if a is None or b is None:
+        return a or b
+    return a if a.at >= b.at else b
+
+
+def _reaction_post(r: Reaction, id: str, channel_id: str, message: str) -> Post:
+    """The made-up post of a reaction, or of its withdrawal, under its ask (RT-6.11 step 3)."""
+    raw = {"id": id, "root_id": r.post_id, "channel_id": channel_id, "user_id": r.user_id,
+           "create_at": r.create_at, "message": message}
+    return _made_up(raw, **raw)  # type: ignore[arg-type]
+
+
+def _who(event: ClassifiedEvent) -> tuple[str, str]:
+    """The ask and the person of a queued reaction."""
+    return event.post.root_id, event.post.user_id
+
+
+def _event_word(event: ClassifiedEvent) -> asks.Word | None:
+    """What a queued reaction says (asks.word_of), WITHDRAWN for one taken back; None for a remark, a post or
+    the notice of a signed approval that ran out (RT-6.56 step 5a), which is no answer of the person."""
+    raw, at = event.raw or {}, event.post.create_at
+    if raw.get("withdrawn"):
+        return asks.Word(asks.WITHDRAWN, at)
+    if raw.get("expired") is True:
+        return None
+    return asks.word_of(str(raw.get("emoji") or ""), at, raw.get("signed") is True, bool(raw.get("via")))
+
+
+def _says(event: ClassifiedEvent, who: tuple[str, str], answer: str) -> bool:
+    """Whether a queued event is the chat reaction of that ask and person that gives that answer."""
+    word = _event_word(event) if event.kind == "reaction" and _who(event) == who else None
+    return word is not None and word.answer == answer and not word.via
+
+
+def _same_reaction(event: ClassifiedEvent, r: Reaction) -> bool:
+    """Whether a queued chat reaction (no `via`) is that of `r`'s ask, person, emoji and time."""
+    post, raw = event.post, event.raw
+    return (raw is not None and not raw.get("via") and raw.get("emoji") == r.emoji_name
+            and (post.root_id, post.user_id, post.create_at) == (r.post_id, r.user_id, r.create_at))

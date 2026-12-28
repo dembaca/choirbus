@@ -43,8 +43,8 @@ func Loopback(host string) bool {
 const ConsoleURLMax = 200
 
 // consoleRE is the console address rule of the channel header's link (RT-6.6
-// step 7, #541), the same as the MCP server's served.console_origin (both pinned
-// by internal/header/testdata/console_urls.json): http(s), an ASCII host name of
+// step 7, #541), pinned by internal/header/testdata/console_urls.json: http(s),
+// an ASCII host name of
 // letters, digits and hyphens (no empty label, no trailing dot) or an IPv6
 // literal, an optional port, the path empty or "/". Nothing else: no user, query,
 // fragment, percent sign, blank, quote, backslash, pipe, backtick, parenthesis,

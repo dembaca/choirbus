@@ -2,6 +2,8 @@
 // approval needs of the person (their anchor, their listed passkeys and the relying party id, the
 // session key's store) and makes the proof for a classed ask's yes. An ask without a class, an
 // `approach` ask and a refusal ask for nothing: no gesture, no proof, the answer goes as before.
+import { KeyIcon } from "./icons"
+import { Info } from "./Info"
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react"
 import type { AnswerChoice, Ask, ConsoleApi, Operator, PersonKey } from "../api/types"
 import { cap } from "./text"
@@ -43,7 +45,7 @@ export function useSigner(api: ConsoleApi, operator: Operator | null, asks: read
         if (!needsProof(ask, choice)) return null
         listed = null   // the list as it is now: a key removed on "Your Passkeys" no longer signs
         const { rp, keys } = await read()
-        if (!rp) throw new Error("no passkey is listed for you: add one on the page \"Your Passkeys\"")
+        if (!rp) throw new Error("no passkey is listed for you: add one on the Manage page, under \"Your Passkeys\"")
         const signing: Signing = { anchor, rp, keys: keys.map((k) => k.credential_id), store, homes: homesRef.current }
         return await proofFor({ ask, choice, card }, signing, hostKey)
       },
@@ -115,7 +117,7 @@ export function useAnswerSign(ask: Ask): { sign: Sign | null; pick: Picker | nul
 export function AskSigns({ ask, pick }: { ask: Ask; pick: Picker | null }) {
   const hint = signHint(ask)
   return (<>
-    {hint && <p className="ask__signs">{hint}</p>}
+    {hint && <p className="ask__signs"><Info text={hint} icon={<KeyIcon />} /></p>}
     <SignedWhat ask={ask} />
     {pick && <HostKeyPick pick={pick} />}
   </>)
@@ -135,7 +137,8 @@ export function HostKeyPick({ pick }: { pick: Picker }) {
 }
 
 /** What a yes signs, beside the buttons: the fields the signed approval holds, as it holds them, under a closed
- * "Details" (dembaca, 2026-12-21): the line "This counts as your approval of" and the hint above stay in view. */
+ * "Details" (dembaca, 2026-12-21): the line "This counts as your approval of" stays in view, the hint above is an
+ * icon with the sentence in its tooltip. */
 export function SignedWhat({ ask }: { ask: Ask }) {
   const fields = signedFields(ask)
   if (fields.length === 0) return null

@@ -10,6 +10,7 @@ vi.mock("react", async (importOriginal) => {
 })
 const { useAnchorWait } = await import("./anchorWait")
 const { useAnswerRightWait } = await import("./laterMe")
+const { useWaiting } = await import("./ui/rateWait")
 
 const who = (over: Partial<Operator> = {}): Operator => ({ username: "ann", displayName: "ann", groups: [],
   build: { version: null, revision: null }, ...over })
@@ -82,5 +83,19 @@ describe("useAnswerRightWait (#1341)", () => {
     vi.useFakeTimers()
     expect(await held(who({ memberView: true, memberAnswers: "yes" }), "none", 65_000)).toEqual({ asked: 0, right: "yes" })
     expect((await held(who({ operator: true, memberAnswers: "none" }), "yes", 65_000)).asked).toBe(0)
+  })
+})
+
+describe("useWaiting (#1603)", () => {
+  it("aborts its rounds' waits when the page that holds it is left", () => {
+    effects.length = 0
+    let waiting: ReturnType<typeof useWaiting> | undefined
+    const Probe = () => { waiting = useWaiting(() => {}); return null }
+    renderToStaticMarkup(<Probe />)
+    const stops = effects.map((e) => e())
+    const signal = waiting?.(who()).left
+    expect(signal?.aborted).toBe(false)
+    stops.forEach((stop) => { if (typeof stop === "function") stop() })
+    expect(signal?.aborted).toBe(true)
   })
 })

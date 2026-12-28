@@ -1,0 +1,10 @@
+/* #1598: "Sending…" where a row of buttons stood. Empty, it takes no place in the row but stays in the
+   accessibility tree, so its first word is announced. */
+.sending { align-self: center; margin: 0; }
+.sending:empty { position: absolute; }
+/* a tap shows on touch screens too */
+.asks__answers button:active:not(:disabled), .asks__confirm button:active:not(:disabled),
+.asks__foreign-buttons button:active:not(:disabled), .prompts__buttons button:active:not(:disabled) {
+  transform: translateY(1px);
+  filter: brightness(.9);
+}

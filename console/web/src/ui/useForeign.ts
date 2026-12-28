@@ -1,22 +1,29 @@
 import { useCallback, useEffect, useState } from "react"
 import type { ConsoleApi, HomesAnswer, KeysView, MyAgent, Operator } from "../api/types"
-import { lacking, APPROVALS_TERM } from "../trust/approvalsStore"
+import { APPROVALS_TERM } from "../trust/approvalsStore"
 import { foreignRequestsEnvelope } from "../trust/build"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { LIFE, type ForeignLevel } from "../trust/signedobj"
-import { approvalHomes, held, sendRecord, targetsOf, type Sent, type Targets } from "./approvalsSign"
+import { KeysChanged, keyState, stillNever, UNSIGNED, unsignedMark, type SignerKey } from "../trust/unsigned"
+import {
+  goneHomes, held, homesFor, sendRecord, stillLacking, targetsFor, type Gone, type Sent, type Targets,
+} from "./approvalsSign"
 import {
   entriesOf, foreignBox, foreignElsewhere, highestStated, NO_FOREIGN_PICKS, statedForeign, type ForeignPicks,
   type ForeignSetting,
 } from "./foreignState"
-import { failureText } from "./TrustParts"
-import { signerNow, type Note } from "./useApprovals"
+import { useWaiting, type Waiting } from "./rateWait"
+import { followSignerOf, ownSignerKey } from "./TrustFollow"
+import { failureText, loadKey } from "./TrustParts"
+import type { Note } from "./useApprovals"
 import { loginOld, thenFresh } from "./freshLogin"
 
 export interface ForeignIn {
   api: ConsoleApi; me: Operator; data: HomesAnswer | null
   mine?: readonly MyAgent[] | null
   view: KeysView | null
+  /** Takes the key list as read right before an unsigned record would have gone out, where it says something new. */
+  onView?: (view: KeysView) => void
   now?: number
   onMe?: (me: Operator) => void
 }
@@ -24,31 +31,66 @@ export interface ForeignIn {
 const nowSec = (): number => Math.floor(Date.now() / 1000)
 const keep = (anchor: string) => (r: SavedForeign): void => { saveForeign(anchor, r) }
 
-/** Signs one record with one gesture, sends it to every target and keeps it in this browser. */
+/** `still` is asked again after each wait at the console's limit, as before the first send. */
+const patient = (anchor: string, waiting: Waiting | undefined, still: () => Promise<void>) =>
+  waiting && { waiting: { ...waiting, still }, latest: () => loadForeign(anchor) }
+
+/** Throws where a record without a signature must not go out any more; asks nothing for a signed one. */
+const mayGo = async (api: ConsoleApi, anchor: string, unsigned: boolean | undefined): Promise<void> => {
+  if (unsigned) await stillNever(api, storedKey(anchor))
+}
+
+/** What a signature of the dialog asks (RT-6.64 step 8), each throws: `check` once, between the gesture and the sending,
+ * where the setting is not the one shown any more; `person` then too and after each wait at the console's limit, where
+ * the page is another person's. Not between two homes of one round: a host takes only what its sender signed. */
+export interface Asked { check: () => void; person: () => void }
+
+/** Signs one record with one gesture (or, for a person who never had a passkey, asks the key list once more), sends
+ * it to every target and keeps it in this browser. */
 export async function signForeign(i: {
-  api: ConsoleApi; anchor: string; signerKey: string; rp: string; now: number; targets: Targets
+  api: ConsoleApi; anchor: string; signerKey: SignerKey; rp: string; now: number; targets: Targets
   setting: ForeignSetting; last: SavedForeign | null
   /** The highest number the agents state (`statedForeign`): a record signed elsewhere. */
   stated?: number
+  asked?: Asked
+  waiting?: Waiting
 }): Promise<Sent<SavedForeign>> {
   // a running number: a host takes only a newer one, so it never repeats or goes back in this browser
   const iat = Math.max(i.now, (i.last?.iat ?? 0) + 1, (i.stated ?? 0) + 1)
   const until = iat + APPROVALS_TERM
   const homes = entriesOf(i.setting)
-  // no await before this call: the browser asks for the passkey only right after a click
+  // no await before a gesture: the browser asks for the passkey only right after a click
+  if (i.signerKey === UNSIGNED) await stillNever(i.api, storedKey(i.anchor))
   const raw = await foreignRequestsEnvelope({
     signer: i.anchor, signerKey: i.signerKey, default: i.setting.def, homes, now: iat, until, rp: i.rp,
   })
+  i.asked?.person()
+  i.asked?.check()
   const record: SavedForeign = {
     default: i.setting.def, homes, own: Object.keys(i.setting.own), until, iat, envelope: new TextDecoder().decode(raw),
     exp: iat + LIFE["foreign-requests"], took: [], old: held(i.last, i.now), failed: [],
+    ...(i.signerKey === UNSIGNED ? { unsigned: true } : {}),
   }
-  const to = [...new Set([...i.targets.required, ...i.targets.other, ...Object.keys(record.old)])]
-  return sendRecord({ api: i.api, record, homes: to, required: i.targets.required, keep: keep(i.anchor) })
+  const to = homesFor(i.targets, record.old)
+  const still = async (): Promise<void> => {
+    i.asked?.person()
+    await mayGo(i.api, i.anchor, record.unsigned)
+  }
+  return sendRecord({
+    api: i.api, record, homes: to, required: i.targets.required, keep: keep(i.anchor), patient: patient(i.anchor, i.waiting, still),
+  })
 }
 
-const targets = ({ data, mine }: ForeignIn): Targets => targetsOf(data === null ? [] : approvalHomes(data), mine ?? null)
+const targets = ({ data, mine, me }: ForeignIn): Targets => targetsFor(data, mine, me.anchor ?? "")
 
+const storedKey = (anchor: string): string | null => loadKey(anchor)?.cred ?? null
+
+/** What the next record goes out with, a passkey or none, or why nothing can go out. */
+function signerOr({ me, view }: ForeignIn): { key: SignerKey; rp: string } | Note {
+  const signer = followSignerOf(view, storedKey(me.anchor ?? ""), location.hostname)
+  const key = ownSignerKey(signer)
+  return key === null ? { text: signer.why ?? "", login: null } : { key, rp: signer.rp }
+}
 
 function useSaved(anchor: string): [SavedForeign | null, (s: SavedForeign | null) => void] {
   const [saved, setSaved] = useState<SavedForeign | null>(() => loadForeign(anchor))
@@ -62,7 +104,7 @@ function useSaved(anchor: string): [SavedForeign | null, (s: SavedForeign | null
 }
 
 /** One signing or sending at a time; true once a record is kept. */
-function useRun(setSaved: (s: SavedForeign) => void) {
+function useRun(setSaved: (s: SavedForeign) => void, reread: () => void, onView: ForeignIn["onView"]) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
   const run = async (job: Promise<Sent<SavedForeign>>, settled: () => void): Promise<boolean> => {
@@ -73,10 +115,14 @@ function useRun(setSaved: (s: SavedForeign) => void) {
       if (got.saved) { setSaved(got.saved); settled() }
       setNote(got.problem === null ? null : { text: got.problem, login: got.login })
       return got.saved !== null
-    } catch (e: unknown) { setNote({ text: failureText(e), login: null }); return false }
-    finally { setBusy(false) }
+    } catch (e: unknown) {
+      if (e instanceof KeysChanged && e.view !== null) onView?.(e.view)
+      reread() // a round that ended after a wait has kept who took the record
+      setNote({ text: failureText(e), login: null })
+      return false
+    } finally { setBusy(false) }
   }
-  return { busy, note, setNote, setBusy, run }
+  return { busy, note, setNote, setBusy, run, waiting: useWaiting(setNote) }
 }
 
 interface Acting {
@@ -94,54 +140,82 @@ function lastHere({ input, anchor, setSaved }: Acting, over = 0): SavedForeign |
 }
 
 /** One gesture: the last record with `picks` applied, signed and sent. After "Start over", where a record
- * signed elsewhere stands, `picks` apply to nothing. Nothing is awaited before it. */
-function signNext(at: Acting, picks: ForeignPicks, settled: () => void): Promise<boolean> {
+ * signed elsewhere stands, `picks` apply to nothing. Nothing is awaited before it. A note says why it cannot
+ * start; null: another one runs, or a newer record is known. */
+function nextRecord(at: Acting, picks: ForeignPicks, asked?: Asked): Promise<Sent<SavedForeign>> | Note | null {
   const { input, anchor, signing } = at
+  const last = signing.busy ? false : lastHere(at, at.over)
+  if (last === false) return null
+  const signer = signerOr(input)
+  if (!("key" in signer)) return signer
+  return signForeign({
+    api: input.api, anchor, signerKey: signer.key, rp: signer.rp, now: nowSec(), targets: targets(input),
+    setting: foreignBox(foreignElsewhere(last, input.mine) ? null : last, picks).draft, last,
+    stated: statedForeign(input.mine, nowSec()), waiting: signing.waiting(input.me), ...(asked ? { asked } : {}),
+  })
+}
+
+function signNext(at: Acting, picks: ForeignPicks, settled: () => void): Promise<boolean> {
+  const { input, signing } = at
   if (!signing.busy && loginOld(input.me)) {
     // the fresh login in a pop-up first, then the same picks (RT-6.52 step 1b)
     return thenFresh(input, signing, (me) => signNext({ ...at, input: { ...input, me } }, picks, settled))
   }
-  const last = signing.busy ? false : lastHere(at, at.over)
-  if (last === false) return Promise.resolve(false)
-  const signer = signerNow(input.me, input.view)
-  if (!("key" in signer)) { signing.setNote(signer); return Promise.resolve(false) }
-  const job = signForeign({
-    api: input.api, anchor, signerKey: signer.key, rp: signer.rp, now: nowSec(), targets: targets(input),
-    setting: foreignBox(foreignElsewhere(last, input.mine) ? null : last, picks).draft, last,
-    stated: statedForeign(input.mine, nowSec()),
-  })
-  return signing.run(job, settled)
+  const job = nextRecord(at, picks)
+  if (job instanceof Promise) return signing.run(job, settled)
+  if (job !== null) signing.setNote(job)
+  return Promise.resolve(false)
 }
 
-/** Sends the record signed last, as it is, to the homes that lack it. */
+/** One gesture over the setting this browser sent last without a signature, whole and as it is (RT-6.64 step 8).
+ * What is picked and not signed yet stays picked. */
+async function signLast(at: Acting, asked?: Asked): Promise<Sent<SavedForeign>> {
+  const job = nextRecord(at, NO_FOREIGN_PICKS, asked)
+  if (!(job instanceof Promise)) return { saved: null, problem: job?.text ?? NEWER, login: job?.login ?? null }
+  const got = await job
+  if (got.saved) at.setSaved(loadForeign(at.anchor) ?? got.saved) // another tab may have kept a newer one
+  return got
+}
+
+const NEWER = "A newer setting is known here."
+
+/** Sends the record sent last, as it is, to the homes that lack it; one without a signature only while the person
+ * still never had a passkey. */
 function sendMissing(at: Acting): void {
   const last = lastHere(at)
   if (!last || nowSec() >= last.exp) return
   const { input, anchor, signing } = at
-  void signing.run(sendRecord({
-    api: input.api, record: last, homes: lacking(last, nowSec()), required: targets(input).required, keep: keep(anchor),
-  }), () => {})
+  const still = (): Promise<void> => mayGo(input.api, anchor, last.unsigned)
+  const send = async (): Promise<Sent<SavedForeign>> => {
+    await still()
+    const { required, gone } = targets(input)
+    return sendRecord({
+      api: input.api, record: last, homes: stillLacking(last, nowSec(), gone), required, keep: keep(anchor),
+      patient: patient(anchor, signing.waiting(input.me), still),
+    })
+  }
+  void signing.run(send(), () => {})
 }
 
 /** What this browser signed against what the agents state: nothing of it where a newer record exists, and no
  * "Renew" or "Send again" before the agents' list was read, which alone tells that. `dropped`: such a record
  * exists and the person started over, so what they pick replaces it. */
 function shownFrom(
-  last: SavedForeign | null, picks: ForeignPicks, { mine, over }: { mine: ForeignIn["mine"]; over: number }, now: number,
+  last: SavedForeign | null, picks: ForeignPicks, { data, mine, me, over }: ForeignIn & { over: number }, now: number,
 ) {
   const elsewhere = foreignElsewhere(last, mine)
   const newer = foreignElsewhere(last, mine, over)
   const saved = elsewhere ? null : last
   const state = foreignBox(saved, newer ? NO_FOREIGN_PICKS : picks)
-  const offered = offers(mine === undefined ? null : saved, state.pending, now)
+  const offered = offers(mine === undefined ? null : saved, state.pending, { now, gone: goneHomes(data, me.anchor ?? "") })
   return { ...state, saved, newer, dropped: elsewhere && !newer, ...offered }
 }
 
 /** What may be done with the record without a new pick. */
-function offers(sure: SavedForeign | null, pending: boolean, now: number): { renewable: boolean; missing: string[] } {
+function offers(sure: SavedForeign | null, pending: boolean, { now, gone }: { now: number; gone: Gone }): { renewable: boolean; missing: string[] } {
   if (sure === null) return { renewable: false, missing: [] }
   // an expired record is renewed too: picking what it says would be no change
-  return { renewable: !pending, missing: now < sure.exp ? lacking(sure, now) : [] }
+  return { renewable: !pending, missing: now < sure.exp ? stillLacking(sure, now, gone) : [] }
 }
 
 /** The page's foreign requests (ADR-045): what this browser signed, what is picked and not yet signed, and what
@@ -151,11 +225,17 @@ export function useForeign(input: ForeignIn) {
   const anchor = input.me.anchor ?? ""
   const [saved, setSaved] = useSaved(anchor)
   const [picks, setPicks] = useState<ForeignPicks>(NO_FOREIGN_PICKS)
-  const signing = useRun(setSaved)
+  const reload = (): void => { setSaved(loadForeign(anchor)) }
+  const signing = useRun(setSaved, reload, input.onView)
   const [over, setOver] = useState(0)
   const now = Math.floor((input.now ?? Date.now()) / 1000)
-  const view = shownFrom(saved, picks, { mine: input.mine, over }, now)
+  const view = shownFrom(saved, picks, { ...input, over }, now)
   const pick = (next: (was: ForeignPicks) => ForeignPicks): void => { setPicks(next); signing.setNote(null) }
+
+  const keys = keyState(input.view, storedKey(anchor))
+  const mark = unsignedMark(view.saved?.unsigned, keys)
+  // a record without a signature goes nowhere any more once there was a passkey
+  const stopped = mark !== null && keys !== "never"
 
   const at: Acting = { input, anchor, signing, setSaved, over }
   const reset = (): void => { setPicks(NO_FOREIGN_PICKS); setOver(0) }
@@ -163,7 +243,16 @@ export function useForeign(input: ForeignIn) {
   const sign = (wanted: "picked" | "renew"): Promise<boolean> =>
     signNext(at, wanted === "renew" ? NO_FOREIGN_PICKS : picks, reset)
   return {
-    ...view, anchor, now, busy: signing.busy, note: signing.note, sign,
+    ...view, anchor, now, busy: signing.busy, note: signing.note, sign, mark,
+    missing: stopped ? [] : view.missing,
+    /** Whether the next record goes out without a signature. */
+    unsigned: keys === "never",
+    signLast: (asked?: Asked) => signLast(at, asked),
+    /** What `signLast` would sign: read from storage now; null where a newer record was signed elsewhere. */
+    kept: (): SavedForeign | null => {
+      const last = loadForeign(anchor)
+      return foreignElsewhere(last, input.mine) ? null : last
+    },
     pick: (def: ForeignLevel) => { pick((was) => ({ ...was, def })) },
     pickHome: (home: string, level: ForeignLevel | "") => { pick((was) => ({ ...was, homes: { ...was.homes, [home]: level } })) },
     take: (home: string, person: string) => {
@@ -172,7 +261,7 @@ export function useForeign(input: ForeignIn) {
     discard: () => { reset(); signing.setNote(null) },
     startOver: () => { setOver(highestStated(input.mine)); pick(() => NO_FOREIGN_PICKS) },
     again: () => { sendMissing(at) },
-    reload: () => { setSaved(loadForeign(anchor)) },
+    reload,
   }
 }
 

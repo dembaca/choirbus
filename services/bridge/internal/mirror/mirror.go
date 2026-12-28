@@ -170,7 +170,7 @@ type Mirror struct {
 	people      personCache
 	mentions    mentionLimit
 	answerDrops answerDropLog
-	// Console is CB_BRIDGE_CONSOLE_URL as its origin, "" for none: the link in the signature line of
+	// Console is CB_BRIDGE_CONSOLE_URL as its origin, "" for none: the link to the console of
 	// an ask that needs one (#1312). noConsoleSaid keeps the log of its absence to one line.
 	Console       string
 	noConsoleSaid bool
@@ -178,6 +178,7 @@ type Mirror struct {
 	folds         map[string]Fold // fold.<home>, read once (loadFolds)
 	foldsRead     bool
 	lookup        lookupState
+	asked         answerCards      // a person's last post per thread (answercard.go, RT-6.36 step 10)
 	clock         func() time.Time // tests: the lookup bound's and the note limit's clock
 }
 
@@ -251,6 +252,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 				props[m.Prefix+"nats_root"] = fmt.Sprintf("n1:%s:%d", m.Home, *msg.Root)
 			}
 		}
+		undo := m.answerForm(answerIn{sender, root, msg, &text, &cards, props}) // RT-6.36 step 10
 		if cards != nil {
 			props["attachments"] = cards
 		}
@@ -260,7 +262,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		create := func(root string) (string, error) {
 			if own := m.own(ctx, sender); own != nil {
 				// The agent's own bot shows who wrote it: no attribution line.
-				text := Cut(DefuseMentionsExcept(unmark(text), keep))
+				text := posted(unmark(text), keep)
 				if len(msg.Files) > 0 {
 					pid, in, out, err := m.copyFiles(ctx, own, sender, cid, text, root, props, msg.Files)
 					if err == nil {
@@ -275,6 +277,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 			refusedFiles = refuseAll(msg.Files, WhyNoBot)
 			return m.Sink.Create(ctx, cid, attribution(shown, text, keep)+notAttached(refusedFiles), root, props)
 		}
+		create = undo.orPlain(create)
 		pid, err := create(root)
 		var refused *Refused
 		if err != nil && root != "" && msg.Root != nil && errors.As(err, &refused) &&
@@ -298,6 +301,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 			}
 			return err
 		}
+		m.answered(sender, root, msg)
 		p = Post{ID: pid, RootID: root, Answers: m.askAnswers(msg), Asker: m.askerOf(msg, sender)}
 		// Recorded before the position moves, so a copy request that sees
 		// the position past it finds its entry (internal/files).
@@ -423,6 +427,12 @@ func (m *Mirror) react(ctx context.Context, sender, ref, post, emoji string) err
 		}
 		return m.Store.SetOwnReaction(ctx, m.Home, ref, emoji, sender, true)
 	}
+	return m.countedReact(ctx, sender, ref, post, emoji)
+}
+
+// countedReact counts sender in the bridge bot's reaction, which the first one
+// counted sets.
+func (m *Mirror) countedReact(ctx context.Context, sender, ref, post, emoji string) error {
 	n, err := m.Store.Reaction(ctx, m.Home, ref, emoji, sender, true)
 	if err != nil {
 		return err
@@ -462,6 +472,12 @@ func (m *Mirror) unreact(ctx context.Context, sender, ref, post, emoji string) e
 			return err
 		}
 	}
+	return m.countedUnreact(ctx, sender, ref, post, emoji)
+}
+
+// countedUnreact takes sender out of the bridge bot's reaction, which goes with
+// the last one counted.
+func (m *Mirror) countedUnreact(ctx context.Context, sender, ref, post, emoji string) error {
 	n, err := m.Store.Reaction(ctx, m.Home, ref, emoji, sender, false)
 	if err != nil {
 		return err
@@ -507,7 +523,7 @@ func (m *Mirror) senderProps(in map[string]any) map[string]any {
 			continue
 		}
 		switch strings.TrimPrefix(k, m.Prefix) {
-		case "system", "nats_id", "shown_as", "nats_root", debugCard:
+		case "system", "nats_id", "shown_as", "nats_root", debugCard, AnswerCardProp:
 			continue
 		}
 		out[k] = v
@@ -535,38 +551,46 @@ func attribution(shown, text, keep string) string {
 	// the text would notify people through the bridge's bot, so every @ gets a
 	// zero-width space after it. Cut after defusing, so the limit holds for what
 	// is posted.
-	return SenderMark + "**" + shown + "**\n\n" + Cut(DefuseMentionsExcept(unmark(text), keep))
+	return SenderMark + "**" + shown + "**\n\n" + posted(unmark(text), keep)
 }
 
 // unmark replaces SenderMark in a mirrored text, under the bridge bot and an
 // agent's own bot alike, so no text imitates a sender line.
 func unmark(text string) string { return strings.ReplaceAll(text, SenderMark, "▏") }
 
+// Unmark is unmark for the other texts the bridge posts under an agent's own bot:
+// the DM relay (RT-6.47) and the agent's reply to a person's DM (RT-6.67 step 11),
+// so no such text carries the bridge's sender line.
+func Unmark(text string) string { return unmark(text) }
+
 // DefuseMentions makes @channel, @all and @name in a mirrored text plain text, as the MCP
 // server reads a mention (RT-6.11 step 1, server._MENTION_RE): an @ that Mattermost would read
 // as one gets a zero-width space after it, which is an @ that no letter or digit stands before
 // and a letter or digit follows. Code is left as written (#827): a fenced block and a code span
 // keep every @, Mattermost takes no mention from them, so a command copied from a post (a
-// jsonpath `[?(@.name=="x")]`, `user@host`, `@choirbus/pi`) stays what it was.
+// jsonpath `[?(@.name=="x")]`, `user@host`, `@choirbus/pi`) stays what it was. Code is only what is
+// code beyond doubt (linkguard.CodeRanges, #1562): in doubt an @ is defused.
 func DefuseMentions(text string) string { return defuse(text, -1) }
 
 // defuse is DefuseMentions, but the @ at byte keep (an ask's own mention, ask.go) stays; with
-// keep < 0 none does.
+// keep < 0 none does. An @ spelt as a character reference (`&#64;channel`) is one too (#1562).
 func defuse(text string, keep int) string {
-	if !strings.Contains(text, "@") {
+	text = linkguard.Spaced(text) // byte for byte as long, so keep stays
+	if !strings.ContainsAny(text, "@&") {
 		return text
 	}
+	code := linkguard.CodeRanges(text)
 	var b strings.Builder
 	b.Grow(len(text) + 8)
 	for i := 0; i < len(text); {
-		if n := codeEnd(text, i); n > i {
-			b.WriteString(text[i:n])
-			i = n
+		if len(code) > 0 && i >= code[0].From {
+			b.WriteString(text[i:code[0].To])
+			i, code = code[0].To, code[1:]
 			continue
 		}
-		r, size := utf8.DecodeRuneInString(text[i:])
+		size, isAt := atSign(text[i:])
 		b.WriteString(text[i : i+size])
-		if r == '@' && i != keep && readAsMention(text, i) {
+		if isAt && i != keep && readAsMention(text, i, size) {
 			b.WriteRune('\u200b')
 		}
 		i += size
@@ -574,108 +598,90 @@ func defuse(text string, keep int) string {
 	return b.String()
 }
 
-// readAsMention: the @ at i starts something Mattermost reads as a mention: no letter or digit
-// stands before it (so not `a@b.example`), an ASCII letter or digit follows (a name's start).
-func readAsMention(text string, i int) bool {
+// defuseAll defuses every mention of a text that another one puts in the middle of a
+// line: what would be code on its own is none there.
+func defuseAll(text string) string {
+	text = linkguard.Spaced(text)
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		size, isAt := atSign(text[i:])
+		b.WriteString(text[i : i+size])
+		if isAt && readAsMention(text, i, size) {
+			b.WriteRune('\u200b')
+		}
+		i += size
+	}
+	return b.String()
+}
+
+// atSign is the length of what a text starts with and whether that is an @, written as itself
+// or as a character reference.
+func atSign(text string) (int, bool) {
+	if n, read := linkguard.Reference(text); n > 0 {
+		return n, read == "@"
+	}
+	_, size := utf8.DecodeRuneInString(text)
+	return size, text[0] == '@'
+}
+
+// readAsMention: the @ of size bytes at i starts something Mattermost reads as a mention: no
+// letter or digit stands before it (so not `a@b.example`), an ASCII letter or digit follows
+// (a name's start), as itself or as a character reference.
+func readAsMention(text string, i, size int) bool {
 	if i > 0 {
 		prev, _ := utf8.DecodeLastRuneInString(text[:i])
 		if unicode.IsLetter(prev) || unicode.IsDigit(prev) {
 			return false
 		}
 	}
-	if i+1 >= len(text) {
+	rest := text[i+size:]
+	if n, read := linkguard.Reference(rest); n > 0 {
+		rest = read
+	}
+	return startsName(rest)
+}
+
+// startsName: an ASCII letter or digit is first.
+func startsName(text string) bool {
+	if text == "" {
 		return false
 	}
-	c := text[i+1]
+	c := text[0]
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-// codeEnd: where the code that starts at byte i ends (exclusive), or i when none starts there.
-// As CommonMark and Mattermost read it, a fenced block opens only on a line of its own (at most
-// three spaces of indent, a run of three or more backticks, no backtick after it on that line)
-// and ends with a line of at least as many backticks; unclosed, it runs to the text's end. Any
-// other run of backticks, three or more too, opens a code span only when the same run closes it
-// on the same line; else it is plain text. A run that hid the rest of a text from the guard
-// would let a mention through: `x ``` @channel` is no code, and notifies the channel.
-func codeEnd(text string, i int) int {
-	if text[i] != '`' {
-		return i
-	}
-	n := 1
-	for i+n < len(text) && text[i+n] == '`' {
-		n++
-	}
-	if i > 0 && text[i-1] == '`' {
-		return i // inside a run that was read from its start
-	}
-	run := text[i : i+n]
-	if n >= 3 && lineStart(text, i) && !strings.Contains(restOfLine(text[i+n:]), "`") {
-		return fenceEnd(text, i+n, n)
-	}
-	line := restOfLine(text[i+n:])
-	for from := 0; ; {
-		j := strings.Index(line[from:], run)
-		if j < 0 {
-			return i
-		}
-		j += from
-		if j > 0 && line[j-1] != '`' && (j+n >= len(line) || line[j+n] != '`') {
-			return i + n + j + n
-		}
-		from = j + n
-	}
-}
+// cutRoom is what a post's text may take beyond MaxPost once it is cut and guarded again:
+// Mattermost refuses one above 16 383 characters, the sender line comes on top.
+const cutRoom = 200
 
-// restOfLine: text up to the next newline.
-func restOfLine(text string) string {
-	if nl := strings.IndexByte(text, '\n'); nl >= 0 {
-		return text[:nl]
+// posted is a text as a post holds it: its mentions defused but for keep's, then cut. A
+// cut can take the backtick or the definition that made a mention code or a link
+// harmless, so what was cut is guarded and defused again (#1562).
+func posted(text, keep string) string {
+	out := DefuseMentionsExcept(text, keep)
+	if utf8.RuneCountInString(out) <= MaxPost {
+		return out
 	}
-	return text
-}
-
-// lineStart: byte i is the first non-blank of its line, after at most three spaces.
-func lineStart(text string, i int) bool {
-	for back := 0; back <= 3; back++ {
-		if i-back == 0 || text[i-back-1] == '\n' {
-			return true
+	for n := MaxPost; ; {
+		cut := DefuseMentionsExcept(linkguard.Guard(cutTo(out, n)), keep)
+		over := utf8.RuneCountInString(cut) - MaxPost - cutRoom
+		if over <= 0 || n == 0 {
+			return cut
 		}
-		if text[i-back-1] != ' ' {
-			return false
-		}
-	}
-	return false
-}
-
-// fenceEnd: the end of a fenced block whose opening run of n backticks ends at byte from: after
-// the first later line of at least n backticks and nothing but blanks, else the text's end.
-func fenceEnd(text string, from, n int) int {
-	pos := from
-	for {
-		nl := strings.IndexByte(text[pos:], '\n')
-		if nl < 0 {
-			return len(text)
-		}
-		pos += nl + 1
-		line := restOfLine(text[pos:])
-		trimmed := strings.TrimLeft(line, " ")
-		if len(line)-len(trimmed) > 3 {
-			continue
-		}
-		ticks := len(trimmed) - len(strings.TrimLeft(trimmed, "`"))
-		if ticks >= n && strings.Trim(trimmed[ticks:], " \t") == "" {
-			return pos + len(line)
-		}
+		n = max(n-over, 0)
 	}
 }
 
 // Cut shortens text to MaxPost runes, with a mark when it did.
 func Cut(text string) string {
-	if utf8.RuneCountInString(text) <= MaxPost {
+	return cutTo(text, MaxPost)
+}
+
+func cutTo(text string, n int) string {
+	if utf8.RuneCountInString(text) <= n {
 		return text
 	}
-	runes := []rune(text)
-	return string(runes[:MaxPost]) + " …"
+	return string([]rune(text)[:n]) + " …"
 }
 
 // replyWhy is the reason a copy's record keeps for a post that was not written: only a

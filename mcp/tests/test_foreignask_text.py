@@ -26,12 +26,14 @@ from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 from test_natsbus import _unit_bus
 
-from choirbus import (a2a, asks, askstate, channel, foreignask, foreigngate, foreignhold, foreignmark, foreignrecord,
-                      foreignview, nats_port, natsbus, server, slim, stats)
+from choirbus import (a2a, asks, askstate, channel, foreignarrival, foreignask, foreignentry, foreignform, foreigngate,
+                      foreignhold, foreignmark, foreignopenask, foreignrecord, foreignslot, foreignsweep, foreignview,
+                      nats_port, natsbus, server, slim, stats)
+from choirbus.foreignslot import Slots
 from choirbus.model import FileInfo, Post
 
 MARKER = "drawnmarker7f3aq9zk"
-ENTRY = foreignhold.key(AGENT, MM_POST)
+ENTRY = foreignentry.key(AGENT, MM_POST)
 REQUEST = f"Grüße! {MARKER} 😀\nwhere is it?"
 
 
@@ -88,10 +90,10 @@ def chat(gatehost: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> _Bus:
     async def self_me(_c: Any) -> Any:
         return me
 
-    async def post_ask(_client: Any, ask: foreigngate.Ask) -> str:
+    async def post_ask(_client: Any, ask: foreignsweep.Ask) -> str:
         return await server._post_foreign_ask(bus, ask)
     monkeypatch.setattr(server.identity, "self_me", self_me)
-    monkeypatch.setattr(foreigngate, "post_ask", post_ask)
+    monkeypatch.setattr(foreignsweep, "post_ask", post_ask)
     return bus
 
 
@@ -105,7 +107,7 @@ def _asked(chat: _Bus, e: Any | None = None) -> tuple[Port, natsbus.OpenAsk]:
     _setting()
     client, e = Port(), e or _request()
     client.memory[e.post.id] = e.post
-    assert _arrive(_gate(client), e) == foreigngate.DECIDED
+    assert _arrive(_gate(client), e) == foreignarrival.DECIDED
     (ask,) = server._open_asks()
     return client, ask
 
@@ -123,11 +125,11 @@ def test_the_full_card_shows_the_request_as_it_was_held(chat: _Bus) -> None:
     m = _mark(ask)
     assert (m.text, m.cut, m.files) == (REQUEST, False, 1) and natsbus.card_whole(ask)
     held = foreignhold.held_for(AGENT)[MM_POST]
-    assert held.ask == ask.mm and held.digest == foreignhold.digest(_request(files=(FileInfo(id="f" * 26),)).post)
+    assert held.ask == ask.mm and held.digest == foreignentry.digest(_request(files=(FileInfo(id="f" * 26),)).post)
 
 
 def test_a_persons_post_the_bridge_cut_is_cut_on_the_card(chat: _Bus) -> None:
-    _, ask = _asked(chat, _request(message="x" * foreignhold.TEXT_MAX))
+    _, ask = _asked(chat, _request(message="x" * foreignentry.TEXT_MAX))
     assert _mark(ask).cut and len(_mark(ask).text) == foreignmark.TEXT_MAX
 
 
@@ -164,7 +166,7 @@ async def test_what_the_agent_reads_holds_no_text(chat: _Bus, monkeypatch: pytes
     _setting()
     monkeypatch.setattr(server.hostjoin, "sandboxed", lambda *_a: True)       # test_follow's takes no argument
     e = _request()
-    assert await foreigngate.arrive(foreigngate._Arrival(_gate(Port()), e, False, None)) == foreigngate.DECIDED
+    assert await foreigngate.arrive(foreignarrival._Arrival(_gate(Port()), e, False, None)) == foreignarrival.DECIDED
     item = {"kind": "mention", "post": {"message": e.post.message}, "gated": e.gated, **server._foreign_marks(e)}
     assert not _carries(json.dumps(channel.digest([item], 0), ensure_ascii=False))
     (posted,) = chat.posted
@@ -185,11 +187,11 @@ def test_no_log_line_and_no_error_holds_the_text(chat: _Bus, monkeypatch: pytest
     caplog.set_level(logging.DEBUG)
     _asked(chat)
 
-    async def refused(_client: Any, ask: foreigngate.Ask) -> str:
+    async def refused(_client: Any, ask: foreignsweep.Ask) -> str:
         raise RuntimeError(f"refused: {ask.context}")                             # an error that quotes all it got
-    monkeypatch.setattr(foreigngate, "post_ask", refused)
+    monkeypatch.setattr(foreignsweep, "post_ask", refused)
     e = _request(id="q" * 26, user_id="hu:zoe")
-    assert _arrive(_gate(Port()), e) == foreigngate.DECIDED
+    assert _arrive(_gate(Port()), e) == foreignarrival.DECIDED
     assert "no ask for post" in caplog.text and not _carries(caplog.text)
     assert not _carries(repr(foreignmark.with_text(foreignmark.Mark("agent", "a", "h", "n1:h:1"), REQUEST, 0)))
 
@@ -261,7 +263,7 @@ def test_after_each_restart_once_from_the_console_delivers_exactly_once(chat: _B
 def test_a_restart_after_24_hours_asks_nothing_anew(chat: _Bus) -> None:
     client, _ = _asked(chat)
     at = foreignhold.held_for(AGENT)[MM_POST].at
-    foreignhold.update(ENTRY, at=at - foreignhold.HELD_SEC)                     # the hours count from the hold
+    foreignhold.update(ENTRY, at=at - foreignentry.HELD_SEC)                     # the hours count from the hold
     _new_process()
     asyncio.run(_judging(client).connected())
     assert len(chat.posted) == 1
@@ -274,16 +276,16 @@ class _Process:
         self.name, self.g = name, _judging(client)
         self.asked: set[str] = set()
         self.whole: dict[str, str] = {}
-        self.unwritten: dict[str, tuple[str, int]] = {}
+        self.slots = Slots()
         self.swept: set[str] = set()
 
     def run(self, monkeypatch: pytest.MonkeyPatch, job: Any) -> Any:
         with monkeypatch.context() as m:
-            m.setattr(foreignhold, "_process", self.name)
-            m.setattr(foreignhold, "_asked_here", self.asked)
-            m.setattr(foreignhold, "_unwritten", self.unwritten)
+            m.setattr(foreignentry, "_process", self.name)
+            m.setattr(foreignentry, "_asked_here", self.asked)
+            m.setattr(foreignslot, "slots", self.slots)
             m.setattr(asks, "_whole", self.whole)
-            m.setattr(foreigngate, "_SWEPT", self.swept)
+            m.setattr(foreignsweep, "_SWEPT", self.swept)
             foreignhold._forget()
             return job()
 
@@ -296,7 +298,7 @@ def test_two_processes_of_one_agent_do_not_close_each_others_asks_in_turn(
     client, e = Port(), _request()
     client.memory[MM_POST] = e.post
     a, b = _Process(client, "a"), _Process(client, "b")
-    arrival = foreigngate._Arrival(a.g, e, False, None)
+    arrival = foreignarrival._Arrival(a.g, e, False, None)
     a.run(monkeypatch, lambda: asyncio.run(foreigngate.arrive(arrival)))
     b.run(monkeypatch, lambda: asyncio.run(b.g.connected()))
     assert len(chat.posted) == 2 and foreignhold.held_for(AGENT)[MM_POST].by == "b"
@@ -312,22 +314,22 @@ def test_two_processes_of_one_agent_do_not_close_each_others_asks_in_turn(
     assert _counts(card, seen_by_b) and not _counts(card, seen_by_a)
 
 
-@pytest.mark.parametrize("theirs", ["n1:x:other", foreignhold.RESERVED])
+@pytest.mark.parametrize("theirs", ["n1:x:other", foreignentry.RESERVED])
 def test_an_ask_whose_slot_another_process_took_meanwhile_is_closed(
         chat: _Bus, monkeypatch: pytest.MonkeyPatch, theirs: str) -> None:
     """Two processes that start at once: the later one's ask stays, the earlier one closes its own."""
     _setting()
     client, e = Port(), _request()
     client.memory[MM_POST] = e.post
-    send, sent = foreigngate.post_ask, []
+    send, sent = foreignsweep.post_ask, []
 
     async def taken(*args: Any) -> str:
-        assert foreignhold.clear_ask(ENTRY, foreignhold.RESERVED, wants_ask=True)
+        assert foreignopenask.clear_ask(ENTRY, foreignentry.RESERVED, wants_ask=True)
         foreignhold.update(ENTRY, ask=theirs, by="other")
         sent.append(await send(*args))
         return sent[-1]
-    monkeypatch.setattr(foreigngate, "post_ask", taken)
-    asyncio.run(foreigngate.arrive(foreigngate._Arrival(_judging(client), e, False, None)))
+    monkeypatch.setattr(foreignsweep, "post_ask", taken)
+    asyncio.run(foreigngate.arrive(foreignarrival._Arrival(_judging(client), e, False, None)))
     kept = foreignhold.held_for(AGENT)[MM_POST]
     assert (kept.ask, kept.by) == (theirs, "other")
     assert not server._open_asks() and (sent[0], "white_check_mark") in client.marked
@@ -336,18 +338,18 @@ def test_an_ask_whose_slot_another_process_took_meanwhile_is_closed(
 def test_an_entry_of_a_post_never_edited_takes_no_more_room(chat: _Bus) -> None:
     _asked(chat)
     held = foreignhold.held_for(AGENT)[MM_POST]
-    assert "edit_at" not in foreignhold._entry_json(held)
-    assert foreignhold._entry_json(dataclasses.replace(held, edit_at=5))["edit_at"] == 5
+    assert "edit_at" not in foreignform._entry_json(held)
+    assert foreignform._entry_json(dataclasses.replace(held, edit_at=5))["edit_at"] == 5
 
 
 def test_an_entry_an_earlier_build_marked_asked_anew_is_read_and_asked_anew() -> None:
-    raw = {**foreignhold._entry_json(foreignhold.Held(post=MM_POST, root="", channel="c", kind="mention",
-                                                      source="person", who="s", anchor="s", home=HOME, agent=AGENT,
-                                                      at=int(time.time()), ask="n1:x:1", by="earlier")),
+    raw = {**foreignform._entry_json(foreignentry.Held(post=MM_POST, root="", channel="c", kind="mention",
+                                                       source="person", who="s", anchor="s", home=HOME, agent=AGENT,
+                                                       at=int(time.time()), ask="n1:x:1", by="earlier")),
            "reasked": True}
-    held = foreignhold._held_one(raw)
+    held = foreignform._held_one(raw)
     assert held is not None and held.reaskable(time.time())
-    assert not dataclasses.replace(held, by=foreignhold.this_process()).reaskable(time.time())
+    assert not dataclasses.replace(held, by=foreignentry.this_process()).reaskable(time.time())
 
 
 def test_only_the_process_that_asked_publishes_the_full_card(chat: _Bus) -> None:
@@ -408,8 +410,8 @@ def test_a_private_post_keeps_its_text_off_the_card(chat: _Bus, over: dict[str, 
     _setting()
     client = Port()
     client.memory[e.post.id] = e.post
-    a = foreigngate._Arrival(_gate(client), e, True, None)
-    assert asyncio.run(foreigngate.arrive(a)) == foreigngate.DECIDED
+    a = foreignarrival._Arrival(_gate(client), e, True, None)
+    assert asyncio.run(foreigngate.arrive(a)) == foreignarrival.DECIDED
     (ask,) = server._open_asks()
     m = _mark(ask)
     assert (m.text, m.cut, m.files) == ("", False, 0) and not _carries(natsbus.encode_ask_card(ask))
@@ -423,7 +425,7 @@ def test_an_inbox_that_does_not_know_its_channels_yet_shows_no_text(chat: _Bus) 
     _setting()
     g, e = _gate(Port()), _request()
     g.inbox.watched_channel_ids = set()
-    assert asyncio.run(foreigngate.arrive(foreigngate._Arrival(g, e, False, None))) == foreigngate.DECIDED
+    assert asyncio.run(foreigngate.arrive(foreignarrival._Arrival(g, e, False, None))) == foreignarrival.DECIDED
     assert _mark(server._open_asks()[0]).text == ""
 
 
@@ -459,7 +461,7 @@ def test_an_edit_seen_only_as_it_is_asked_anew_is_what_the_entry_compares(chat: 
     asyncio.run(g.connected())
     (anew,) = server._open_asks()
     assert _mark(anew).text == edited.message
-    assert foreignhold.held_for(AGENT)[MM_POST].digest == foreignhold.digest(edited)
+    assert foreignhold.held_for(AGENT)[MM_POST].digest == foreignentry.digest(edited)
     _answer_once(g, anew.mm)
     assert [e.post for e in g.inbox.queued] == [edited]
 

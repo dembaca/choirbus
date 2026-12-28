@@ -32,7 +32,8 @@ Helm release `choirbus` in the namespace `choirbus`.
 - **Certificates** for NATS and the login service's admin API: your own Secrets, or
   cert-manager.
 - **Synchronized clocks** (NTP) on the nodes that run NATS and the login service. From 0.132.0,
-  after an agent's connection was lost, its new consumers wait 10 s before they deliver
+  after an agent's connection was lost, its new consumers wait 10 s before they deliver, from 0.133.0 those with people's posts and direct
+  messages 15 s
   ([RT-6.35 step 3a](arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers)).
   The login service sets that time by its own clock, and the NATS server reads it by its clock,
   so a skew between them shortens or lengthens the wait by as much. Keep it well under a second
@@ -79,6 +80,7 @@ client and the groups.
    | Valid redirect URIs | `http://127.0.0.1/*`, exactly: the host's loopback, any port (RFC 8252). No other entry, no `localhost`, no wildcard host |
    | PKCE method | empty (optional). The host always sends `S256`; set to `S256` Keycloak demands PKCE of the device grant too and refuses every host before 0.131.0 |
    | Authentication flow overrides → Browser flow | from 0.131.0, a flow of its own: a copy of the realm's *browser* flow **without** its *Cookie* step and without every other step that signs in without a page (the identity provider redirector, Kerberos/SPNEGO, X.509), so the username and password (and your second factor) are asked every time. Without it, the Keycloak session a person's browser holds from the console signs the bus's client in silently, and any process on their machine that starts a sign-in to a loopback of its own gets their offline token ([ADR-040 point 5](arc42/09-architecture-decisions.md#adr-040-a-join-through-the-harnesss-sign-in-dialog-the-console-showing-a-waiting-device-login)) |
+   | Authentication flow overrides → Browser flow, a Keycloak passkey (sign-in) | optional, from 0.133.0: no change to the client's flow: our test realm's is one username and password form, a copy of the realm's flow also has the second-factor sub-flow, which needs one more step for a passkey. The passkey is a setting of the realm ([below](#a-keycloak-passkey-sign-in-instead-of-the-password)) |
    | Direct access grants, implicit flow, service accounts | off |
    | Client scopes | `offline_access` assigned; every person holds the `offline_access` role. Without it there is no refresh token and the login is refused |
    | Audience mapper | adds the client itself to `aud` in the access token |
@@ -86,6 +88,39 @@ client and the groups.
    | Full scope allowed | optional: off only where a person's token still exceeds the bus server's limit (very many app roles of other clients; #1447). **Before** you switch it off, assign to the client's dedicated scope (Client scopes → the dedicated scope → Scope → Assign role) `offline_access` and every client role the bus reads where a role mapper writes it into `groups`: the one behind `auth.memberGroup` and `auth.operatorGroup` and, where set, `auth.approverGroup` and `auth.directoryAdminGroup` (`CB_AUTH_MEMBER_GROUP`, `CB_AUTH_OPERATOR_GROUP`, `CB_AUTH_APPROVER_GROUP`, `CB_AUTH_DIRECTORY_ADMIN_GROUP`). A role left out is missing from the next refreshed token, and the login service refuses that login; it comes back by itself once the role is assigned ([upgrading guide](guides/upgrading-guide.md#upgrading-to-01320-the-lobby-is-set-not-assumed)). Check with Client scopes → Evaluate for a member: the access token carries `offline_access` and each of those roles. On, Keycloak's default, the token carries the person's roles of every app of the realm |
    | User attribute mapper | `username` as `preferred_username`, in the access token |
    | LDAP id mapper | **required where Mattermost logs people in over LDAP**, else none: a user attribute mapper to the claim `ldap_id`, in the access token, of the LDAP attribute **Mattermost uses as its ID attribute** (System Console → AD/LDAP → ID Attribute; `uid` at many sites), not Keycloak's own `LDAP_ID` (`entryUUID`) unless Mattermost uses that. Only the LDAP federation writes it: a read-only attribute mapper in the federation, never one a person can edit. Without it the bridge binds no account (its log: `accounts: the accounts are swept … bound 0`), and a home's channel gets nobody |
+
+   <a id="a-keycloak-passkey-sign-in-instead-of-the-password"></a>
+   **A Keycloak passkey (sign-in) instead of the password, optional** (#1616). The same page then also offers
+   a passkey, one touch with the user verified, still no silent sign-in: the flow has no cookie step, so every
+   approval stays a deliberate act. It is a credential of the person's Keycloak account, used only to sign in,
+   and a separate one from the console's signing keys on "Your Passkeys" ([RT-6.55](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
+   An installation that leaves the switch off changes nothing. In the bus's realm:
+
+   - *Authentication* → *Policies* → *WebAuthn Passwordless Policy*: set *User Verification Requirement* to
+     *Required* (without it Keycloak accepts a bare touch), then turn on *Enable Passkeys* at the bottom of the
+     tab (Keycloak 26.4). In Keycloak 26.8 the switch is also under *Realm settings* → *Login* → *Enable
+     Passkeys*, beside a new *Passkey Mediation*: keep `conditional` (the default) or `none`, **never `silent`**,
+     which tries to sign in without the person's act.
+   - *Authentication* → *Required actions* → *Webauthn Register Passwordless* on. A person then registers a
+     passkey once, after signing in with the password, from *Account Console* → *Signing in*, or because you
+     added the required action to the user.
+   - **In a copy of the realm's browser flow, add the step `conditional-credential`, together with user
+     verification `required`.** The client's flow is a copy of the realm's (above), so it also has the
+     second-factor sub-flow `… Browser - Conditional 2FA`: a passkey sign-in there still asks for the
+     one-time code, unless that sub-flow has the step *Condition - credential* (provider id
+     `conditional-credential`), *Required*, after *Condition - user configured*, with config
+     `credentials` = `webauthn-passwordless`. Keycloak 26.4's built-in browser flow has it
+     (`DefaultAuthenticationFlows.java`, tag 26.4.2); a flow without it, for example a copy made
+     from an older or changed flow, does not. The step checks the credential type, not user verification: without *User Verification
+     Requirement* `required` a bare touch would then skip the second factor. Our test realm's flow is
+     one username and password form and needs none of this.
+   - *Enable Passkeys* is realm-wide: the button then shows on every login page of the realm, also the
+     console's. It needs a host name for Keycloak: WebAuthn takes no IP address as a relying-party id, so on
+     an issuer like `http://127.0.0.1:8081` the button does not work (the test stack leaves it off; the quick
+     start profile, on `https://localhost`, turns it on).
+   - **Approve only a login you started yourself; the page does not say which machine asked.** Keycloak's
+     consent page names the client and its scopes, not the code or the device, and a link with `?user_code=`
+     skips the code page ([RISK-29](arc42/11-risks-and-technical-debt.md#111-risk-register)).
 
 3. **The console's client,** for example `choirbus-console`, only with the console. It
    differs from the bus's client, also in its audience.
@@ -293,6 +328,7 @@ running from a release you checked.
    | `auth.bridgeNkey` | the bridge's public key |
    | `auth.lobby` | the lobby's name, the same as every person's `CB_AGENT_LOBBY` |
    | `auth.admin.enabled: true`, its certificate, `networkPolicy.adminFrom` | the directory's admin API, reached from your administrators' network (the VPN's addresses) |
+   | `auth.admin.expose.type: LoadBalancer` (optional; default `None`) | the admin API from outside the cluster: a Service `<release>-auth-admin` with the admin port alone, `externalTrafficPolicy: Local`, on `expose.port` (443); `expose.annotations`, `.labels`, `.loadBalancerSourceRanges`. Refused unless the sources are restricted ([the admin API from outside](#the-admin-api-from-outside-the-cluster)) |
    | `bridge.natsUrl`, `bridge.mattermost.url`, `.team` | the bridge's NATS and Mattermost |
    | `console.enabled`, `.publicUrl`, `.issuer`, `.clientId`, `.operatorGroup`, `.natsUrl`, `.directoryApi` | the console |
    | `auth.consoleClientId`, `auth.operatorGroup`, `auth.consoleRpId`, `auth.consoleOrigin` | the login service's side of the console; the last two are the console's host name and origin, for passkeys |
@@ -465,6 +501,27 @@ your services sign.
 `settings.differs` is empty, and
 `ask_mode.signed` is `true`.
 
+### Where a person sets the checked values
+
+A host cannot tell whether a person or the agent set `CB_JOIN_URL`,
+`CB_SETTINGS_FINGERPRINT` or `CB_OWNER_PIN`, and raises no warning about it
+([a pin the agent can write, RISK-48, and a join URL from the project, RISK-50](arc42/11-risks-and-technical-debt.md#111-risk-register)).
+So they belong where the agent cannot write and nothing it writes replaces them; which place
+that is depends on the harness ([checked values](join.md#checked-values)).
+`CB_OWNER_PIN_FILE` is no way around this: whoever can set the variable can name another file.
+
+### Short-lived pods
+
+For agents in a short-lived pod to follow the crown, the login service's key list is enough; set
+no `CB_OWNER_PIN`. The person registers a passkey on the console's page "Manage", under "Your Passkeys"; each
+start of a pod without a kept volume is a first use of the list, and its keys count for following
+at once ([RT-6.55 steps 6 and 7](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record);
+what following itself needs: [RT-6.54](arc42/06-runtime-view.md#654-following-another-persons-crown-the-signed-follow-record)).
+The price: such a pod trusts the server side (login service, console, Keycloak) at every start
+and never warns of a changed list. Whoever does not accept that sets `CB_OWNER_PIN` in the
+pod's environment (as above) and renews the line when the passkeys change: only keys in both the
+line and the list count.
+
 ### Served settings and the fingerprint hand-out
 
 The console serves the settings of a person's host that hold no secret at `GET
@@ -588,7 +645,8 @@ disabled), and `authd dir show` no longer lists them.
 
 **Goal:** the new release running, with nothing refused on the way.
 
-1. **Read the CHANGELOG** from your release to the new one. Each `Needs:` line says what must
+1. **Read the CHANGELOG** from your release to the new one (entries before 0.100.0 are in
+   [the archive](../CHANGELOG-archive.md)). Each `Needs:` line says what must
    be in place first
    ([RT-6.30](arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)); a
    release with steps of its own has a section in [the upgrading guide](guides/upgrading-guide.md).
@@ -696,7 +754,8 @@ Guard them as you guard the release keys.
 **Goal:** every host on a withdrawn release says so in `bus_info` and its turn-end banner. It
 informs only ([RT-6.30](arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
 
-1. **Gather the versions** of every `Withdrawn:` line of the [CHANGELOG](../CHANGELOG.md) up to
+1. **Gather the versions** of every `Withdrawn:` line of the [CHANGELOG](../CHANGELOG.md) (and, for
+   entries before 0.100.0, [the archive](../CHANGELOG-archive.md)) up to
    the release the bridge names. Those lines are the one source; never withdraw another.
 2. **Set the bridge's release record:** `bridge.release.withdrawn: v1.4.0,v1.5.2` (at most 16,
    each `v<x.y.z>`, never `latest` and never the named release or a newer one). It needs the
@@ -757,7 +816,7 @@ one. A host accepts the current and the next one for the time of the change.
 
 ### A person's lost passkey
 
-The person removes a lost passkey on the console's "Your Passkeys" page; the login service
+The person removes a lost passkey on the console's page "Manage", under "Your Passkeys"; the login service
 then drops it from their key list record, and their hosts stop counting it
 ([the key list record (RT-6.55)](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
 Nothing at the host bounds that in time: a console or login service that holds the removal back
@@ -767,6 +826,23 @@ lost key and restarts the session; the key then no longer counts there, whatever
 says (RT-6.55 step 8). With `CB_OWNER_PIN_FILE` already set, a new line in that file is enough,
 no restart. **Check:** in `bus_info.trust.keys` the lost key must not be under `keys`; while the record
 still lists it, its label is under `unpinned`.
+
+**Replacing a passkey:** add the new one and sign it with the old one, wait until every host lists it
+under `bus_info.trust.keys.approvals` (the first 8 characters of its credential id), sign the settings
+again with it, and only then remove the old one. A host that already remembers the person's keys and
+only sees the new key once the one that signed it is gone takes no approval from it; another
+remaining passkey does not help. A host with a fixed pin shows no `approvals`: there the person first
+puts the console's new pin line in place (as below) and checks that the new key's label stands under
+`keys`, not `unpinned`.
+
+**It was the only one, or the old one went first and no other passkey approves:** those hosts take no
+approvals, and foreign requests arrive without asking the person. The way out is the person's own
+step on each such host, never an agent's: put the pin line the console now shows, with the new
+passkey, into `CB_OWNER_PIN` and restart the session. A host that already uses `CB_OWNER_PIN_FILE`
+gets the line in that file instead, no restart; with both set the session does not start. A pinned key
+approves without the old one's signature. The pin then stays: without it the new passkey approves
+nothing again, and every later change of passkeys needs the new line. Nothing the host remembers is
+deleted; sign the settings again with the new passkey.
 
 ## Back up and restore
 
@@ -896,7 +972,8 @@ rights as today. Rehearse it on a copy of the volume, never on the only one.
 | every login refused after a restart | login service | `auth.directoryImported` is true and the directory is missing or unmarked: restore the volume (*Back up and restore*) |
 | `bridge resource not made` | login service | its JetStream user cannot create the bridge's buckets: grant `$JS.API.STREAM.CREATE` and `.INFO` on both |
 | `the permission prompts are off: …`, likewise `the ask cards`, `the goal records`, `the trust objects`, `the key list records` | login service | the line names what is missing: the stream's rights, or room in JetStream (`PROMPTS` needs 4 MiB of memory store). Everything else runs; the service makes the stream once a reload grants it |
-| the console shows a person no agents, no asks and no permission prompts, though there are some; `too many logins of this person: 8` | login service's log; the console's says `cannot connect` | the person has `CB_AUTH_PERSON_MAX_LOGINS` (8) console logins already; one ended counts for about 15 minutes more. Wait, or raise the number (at most 64). Meanwhile the direct message and the terminal answer a permission prompt |
+| the console says "The console cannot read the bus right now." to one person; `too many logins of this person: 8` | login service's log; the console's says `cannot connect` | the person has `CB_AUTH_PERSON_MAX_LOGINS` (8) console logins already; one ended counts for about 15 minutes more. Wait about 15 minutes, then sign in again where the page offers it ("Sign in again"): the console retries a first connect for 15 minutes for an operator, for a member only 2 (`MEMBER_FIRST_SEC`), so a member's page does not come back by waiting alone. Or raise the number (at most 64). Meanwhile the direct message and the terminal answer a permission prompt |
+| every agent behind one source address stays off the bus after a restart of NATS, while NATS runs; each new connection is closed at once | the limiter in front of NATS; the hosts' logs show connects failing again and again | the limit per source address in front of NATS does not hold all hosts behind that address at once: each tries again up to about 16 times a minute. Raise the limit or exempt the shared address ([before NATS faces the internet](guides/install-guide.md#before-nats-faces-the-internet), #1819) |
 | `the trust stream is over three quarters full` | login service | `nats stream info TRUST` and who publishes; when full, the oldest message goes |
 | `answers not noted: ~<home>` | bridge `/healthz` body, an error line in its log | a home's consumer lacks the answers filter: run the `nats consumer edit` the log line names. `/healthz` stays 200 on purpose: alert on the line |
 | the bridge's readiness stays 503 | bridge | one home is stuck: its log names it (often a channel of that name the bridge did not make) |
@@ -913,6 +990,47 @@ rights as today. Rehearse it on a copy of the volume, never on the only one.
 | the console's top bar flips between "live" and "reconnecting" about every 15 s | browser, proxy log (`/v1/fleet` answered `200` and cut: `UT`, a 15 s timeout) | a proxy times the response out: see *The fleet stream needs a proxy that lets a response run long* |
 
 ## Reference
+
+### The admin API from outside the cluster
+
+By default the admin API is reached inside the cluster only (the `<release>-auth` Service). Where
+administrators have no way into the cluster's network, `auth.admin.expose.type: LoadBalancer`
+adds the Service `<release>-auth-admin`: the admin port alone (the health port 8080 is never on
+it), `externalTrafficPolicy: Local`, on `auth.admin.expose.port` (443). The `<release>-auth`
+Service stays as it is, and the console keeps using it. This opens the directory of who may use
+what towards that network; every route still asks for a Keycloak token, and the connection is TLS.
+
+```yaml
+auth:
+  admin:
+    enabled: true
+    expose:
+      type: LoadBalancer
+      loadBalancerSourceRanges: [192.0.2.0/24]   # the administrators' addresses
+networkPolicy:
+  adminFrom:
+    - ipBlock: {cidr: 192.0.2.0/24}             # the same addresses, enforced by the cluster
+```
+
+The chart refuses the render when the admin API is off, or the sources are not restricted: with
+`networkPolicy.enabled`, `networkPolicy.adminFrom` is required as always; without it,
+`loadBalancerSourceRanges` is. A prefix of length 0 (`0.0.0.0/0`, `::/0`, `192.0.2.1/0`) in
+either is refused.
+
+**Keep the NetworkPolicy.** `loadBalancerSourceRanges` is only as good as the load balancer: not
+every cloud honours it. The policy acts on the address the pod sees, which
+`externalTrafficPolicy: Local` keeps the caller's own where the load balancer passes it through.
+Where the load balancer source-NATs, the pod sees the balancer's addresses: the policy drops the
+callers unless `adminFrom` names those, and then it lets in whoever the balancer lets in. The
+login service's limit per address then counts the balancer too. An `adminFrom` entry with only a
+selector admits pods, not callers from outside. Put the name callers use into the admin
+certificate (`auth.admin.certManager.dnsNames`, or your own certificate), and point
+`CB_AUTHD_DIR_API` at `https://<that name>`.
+
+With the NetworkPolicies off the Service sets `allocateLoadBalancerNodePorts: false`, since the
+source ranges may not guard node ports; a load balancer that reaches the pods through node ports
+needs `auth.admin.expose.allocateLoadBalancerNodePorts: true`
+([Kubernetes on node port allocation](https://kubernetes.io/docs/concepts/services-networking/service/#load-balancer-nodeport-allocation)).
 
 ### What a pod can take beyond the chart's own
 
@@ -933,6 +1051,101 @@ set, the render is the one without them.
 | `bridge.deriveConsoleUrl` | `false` leaves the header's console link unset |
 | `console.metrics.listenAddr` | `127.0.0.1:8748` keeps the metrics page inside the pod, for a sidecar |
 
+### Metrics for Prometheus
+
+From 0.133.0 the chart can open the metrics pages of the login service and the bridge and put an
+exporter beside NATS ([section 8.4](arc42/08-crosscutting-concepts.md#84-metrics-of-the-central-components),
+[ADR-044](arc42/09-architecture-decisions.md#adr-044-monitoring-of-the-central-components-with-prometheus-and-grafana-then-service-health-in-the-console)).
+Everything is off by default. Let the chart render the scrape objects (below), or point your
+scraper at the Service's port named `metrics`.
+
+| Page | Switch it on | Who may read it (required) | Where |
+|---|---|---|---|
+| Login service | `auth.metrics.enabled: true` | `networkPolicy.auth.metricsFrom` | `<release>-auth:8081/metrics` |
+| Bridge | `bridge.metrics.enabled: true` | `networkPolicy.bridge.metricsFrom` | `<release>-bridge:8096/metrics` |
+| NATS (bundled only) | `nats.exporter.enabled: true` | `networkPolicy.nats.metricsFrom` | `<release>-nats:7777/metrics` |
+
+```yaml
+networkPolicy:
+  auth:
+    metricsFrom:
+      - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+```
+
+- **No token and no TLS:** the pages hold counts only, and the NetworkPolicy is what keeps them in.
+  With `networkPolicy.enabled: false` the chart asks for no peers: admit only your scraper in your
+  own policies. None of the three is on the Ingress, the route or the external NATS Service.
+- **The exporter** is `prometheus-nats-exporter`, pinned by digest (`nats.exporter.image`), with
+  `-varz` (connections, slow consumers) and `-jsz=streams` (messages and bytes per stream) only:
+  connection and consumer names carry agent names. It reads NATS's monitoring listener on
+  `127.0.0.1:8222`, which the chart then writes also with `nats.probes.readiness.tcp: true`, and
+  runs as its own user (`secretMounts.uid` + 1). Version 0.20.3 writes no size limit per
+  stream with these flags: a stream's bytes and limit come with the login service's metrics page
+  (`auth.metrics.enabled`), as `choirbus_auth_stream_bytes{stream}` and
+  `choirbus_auth_stream_limit_bytes{stream}`.
+- **Switching the exporter on or off restarts NATS** (a new container) and the login service (its
+  restart annotation follows the NATS configuration): the bus is down meanwhile. A sidecar that
+  crashes leaves the NATS pod not Ready, and its Service then sends it no connections.
+- **The console's page** has its own values (`console.metrics`, with a token) and its own peers
+  (`networkPolicy.console.metricsFrom`); nothing about it changes.
+
+#### Scrape objects, alert rules and the dashboard
+
+Each is off by default and covers only the pages that are on; switching one on with no page on
+stops the render.
+
+```yaml
+monitoring:
+  kind: prometheus-operator   # or victoriametrics
+  scrape:
+    enabled: true
+    console: true             # the console's own switch, see below
+    labels: {release: prometheus}   # whatever your Prometheus selects by
+  rules:
+    enabled: true
+    labels: {release: prometheus}
+  dashboard:
+    enabled: true
+```
+
+- **`monitoring.kind`** names the objects: `ServiceMonitor` and `PrometheusRule`, or
+  `VMServiceScrape` and `VMRule`. The cluster must have their definitions already; the chart does
+  not guess from the cluster which to render.
+- **`monitoring.scrape.console`** is off unless you set it: leave it off where something else
+  scrapes the console's page (a sidecar with remote write), or its numbers are counted twice. The
+  object names the Secret of `console.metrics.token`, needs `networkPolicy.console.metricsFrom`,
+  and cannot reach a page that listens on `127.0.0.1`.
+- **The alert rules** (`monitoring.rules.enabled`), each with one sentence saying what to do as its
+  `summary`; the thresholds are `monitoring.rules.thresholds`:
+
+  | Alert | When (defaults) | Rendered with |
+  |---|---|---|
+  | `ChoirbusLoginServiceAbsent` | no login metrics for 5 min | the login service's page |
+  | `ChoirbusKeycloakDown` | Keycloak does not answer for 5 min | the login service's page |
+  | `ChoirbusLoginsFailing` | 5 or more logins refused or unanswered and none issued, in 10 min | the login service's page |
+  | `ChoirbusSessionBlocked` | the theft watch refuses a session | the login service's page |
+  | `ChoirbusLiveAgentsDropped` | live agents at or below half of the last hour's peak (3 or more), 20 min | the login service's page |
+  | `ChoirbusStreamFull` | a stream above 85 % of its size limit for 15 min (not `ASKCARDS`, `TRUST`, `KEYS`, `PROMPTS`) | the login service's page |
+  | `ChoirbusNatsAbsent` | no JetStream numbers for 5 min | the exporter |
+  | `ChoirbusBridge` (label `cause`: `connection`, `stuck`, `undelivered`) | no bridge metrics or a connection down 5 min, a home stuck 15 min, a post undelivered 15 min | the bridge's page |
+  | `ChoirbusConsole` | no console metrics or not ready, 5 min | the console's page (`console.metrics`) |
+
+  With a NATS server of your own (`nats.bundled: false`) there is no `ChoirbusNatsAbsent`: add a
+  rule for your own exporter.
+- **The dashboard** (`monitoring.dashboard.enabled`) is a ConfigMap labelled
+  `grafana_dashboard: "1"`, which Grafana's dashboard sidecar picks up (if it searches the
+  release's namespace): a tile per component, green OK or red DOWN (the
+  bridge's also orange STUCK: it is up and connected, but a home is stuck), and a few curves. Its data source is
+  chosen at the top of the dashboard.
+- **A second dashboard, "NATS"**, comes with it where the chart's own NATS runs with
+  `nats.exporter.enabled`, in a ConfigMap of its own: the server (up or down, uptime, connections,
+  subscriptions, slow consumers), its traffic, JetStream (streams, consumers, stored bytes and
+  messages per stream, storage used) and the server's memory and CPU. It reads only what the
+  exporter writes with the chart's flags, so it has no numbers per connection or per consumer (their
+  names carry agent names) and no stream size limit (the fill is on the first dashboard). It has no
+  pod CPU or memory from the kubelet. When NATS stops answering, the curves of the server and its
+  traffic go flat rather than empty: the tile "NATS" says DOWN.
+
 ### Network policies
 
 The chart renders one NetworkPolicy per component, on by default: deny all, then what each
@@ -940,9 +1153,9 @@ needs ([the deployment view](arc42/07-deployment-view.md)).
 
 | Component | Takes | Reaches |
 |---|---|---|
-| NATS | 4222 from anywhere (`networkPolicy.nats.from` narrows it) and from the chart's pods | DNS |
-| Login service | the admin API from `networkPolicy.adminFrom` and the console | DNS, NATS, Keycloak |
-| Bridge | 8095 (`/register/v1/`) from the Ingress controller | DNS, NATS, Mattermost |
+| NATS | 4222 from anywhere (`networkPolicy.nats.from` narrows it) and from the chart's pods; the exporter (7777) from `networkPolicy.nats.metricsFrom` | DNS |
+| Login service | the admin API from `networkPolicy.adminFrom` (also through `auth.admin.expose`) and the console; metrics (8081) from `networkPolicy.auth.metricsFrom` | DNS, NATS, Keycloak |
+| Bridge | 8095 (`/register/v1/`) from the Ingress controller; metrics (8096) from `networkPolicy.bridge.metricsFrom` | DNS, NATS, Mattermost |
 | Console | 8747 from the Ingress controller; metrics (8748) from `networkPolicy.console.metricsFrom` | DNS, NATS, Keycloak, the admin API |
 | `helm test` pods | nothing | DNS, NATS |
 

@@ -81,7 +81,7 @@ async def test_every_request_needs_the_key(api):
 
 async def test_no_session_and_a_dead_bus_fail_the_hook_open(api, monkeypatch):
     """RT-6.17 error handling: no NATS name yet → 503 (a session with one is served by it,
-    test_planb_piece14c2b.py); the hooks treat it as nothing to do (RT-6.4). No route reads
+    test_hook_api_without_bot.py); the hooks treat it as nothing to do (RT-6.4). No route reads
     Mattermost for the session's own key any more (ADR-032), so no 502 for `/v1/me`."""
     from choirbus import identity
 
@@ -406,7 +406,8 @@ async def test_posts_say_what_the_listener_needs(api):
     assert [(p["names_agent"], p["absent"]) for p in got][3:] == [(False, False), (True, True)]
     assert got[2] == {"id": "p3", "user_id": OTHER, "root_id": "r", "create_at": 1000, "type": "",
                       "message": "main is red", "to": "all", "intent": "", "fyi": False, "quiet": False, "gated": True,
-                      "names_agent": False, "joined_open": False, "agent_thread": False, "absent": False,
+                      "names_agent": False, "names_others": False, "starter_too": False,
+                      "joined_open": False, "agent_thread": False, "absent": False,
                       "my_thread": False, "my_root": False}
     assert got[3]["type"] == "system_join_channel" and "props" not in got[0]
     await h.get("/v1/posts?since=1234")

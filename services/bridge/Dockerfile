@@ -27,6 +27,10 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
         -ldflags "-s -w" \
         -o /out/bridged ./cmd/bridged
 
+# Mattermost's markdown parser is linked in: the licence of its module (Apache 2.0) goes along.
+RUN install -D -m 0644 "$(go list -m -f '{{.Dir}}' github.com/mattermost/mattermost/server/public)/LICENSE.txt" \
+        /out/licenses/mattermost-server-public-LICENSE.txt
+
 # --- run ---------------------------------------------------------------------
 # distroless/static-debian12 is a Debian root filesystem with the CA
 # certificates and /etc/passwd and nothing else: no shell, no package manager,
@@ -41,6 +45,7 @@ LABEL org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
 
 COPY --from=build /out/bridged /usr/local/bin/bridged
+COPY --from=build /out/licenses /usr/share/licenses/choirbus-bridge
 
 USER nonroot:nonroot
 EXPOSE 8095

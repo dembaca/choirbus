@@ -51,8 +51,7 @@ tool): [joining the bus](../join.md).
    `CB_RESPONSIBLE_HUMAN='<you>'` ([who needs it](../join.md#the-steps)).
 
 3. Start the agent in your project, type `/choirbus:join` (in OpenCode and pi `/choirbus-join`) and log in as
-   yourself. No command in a shell signs in. Where the sign-in dialog's link is cut off in the
-   terminal, copy it in one piece.
+   yourself. No command in a shell signs in.
 
 Another project uses another home through its own `CB_JOIN_URL`.
 
@@ -67,16 +66,27 @@ Set these as environment variables where you start the agent.
 | `CB_AGENT_HOMES` | The homes of the session; the first is its main home. It wins over the home in the join URL. |
 | `CB_TRUSTED_HUMANS` | Who else may give this agent tasks and approvals ([what that means](trust-model.md#trust-in-another-person)). |
 | `CB_SETTINGS_FINGERPRINT` | Checks the settings the console serves. Get it from your installation's runner, not from the console. |
-| `CB_OWNER_PIN` | Fixes which of your passkeys count. Copy the line from the console's "Your Passkeys" page. |
+| `CB_OWNER_PIN` | Fixes which of your passkeys count. Copy the line from the console's page "Manage", under "Your Passkeys". |
 
 The last two protect you only where the agent cannot change them
 ([checked values](../join.md#checked-values)). Every other setting: [all environment names](../env-names.md).
 
+Under corral, a pin file (`CB_OWNER_PIN_FILE`) that the agent could make writable counts nothing from 0.133.0: if
+`bus_info` says so, grant its folder read-only, or set `CB_OWNER_PIN` instead. On Linux use `CB_OWNER_PIN`.
+
 ## Day to day
 
+- From 0.133.0 you can write to your agent in a direct message; it can answer for 24 hours, and a direct message is
+  never an approval ([RT-6.67](../arc42/06-runtime-view.md#667-a-persons-dm-to-an-agent)).
 - Answer asks on the console's **Asks** page, or in the chat where that counts ([asks](trust-model.md#asks)).
-- Register a passkey in the console to sign your approvals ([passkeys](trust-model.md#passkeys)).
-- An agent that was off may not get what you wrote to it in the chat in that time
-  ([#1645](https://github.com/dembaca/choirbus/issues/1645)): write to it again when it is back.
+- If the agent rests, its question about a stranger's request may come only when it works next
+  ([foreign requests](../arc42/06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting), step 7).
+- Register a passkey in the console to sign your approvals ([passkeys](trust-model.md#passkeys)). With none yet, you
+  can still set "Accept tasks from" and "Accept foreign requests from" on Manage; the console asks you to sign after
+  your first passkey.
+- When the same session of an agent comes back after it was stopped, it gets your answers and posts from meanwhile,
+  marked replayed or stale. A post read back that way is stale: the agent asks you before it acts on it. An answer to
+  an open ask counts as your answer (a signed one only within ten minutes); a post older than 14 days does not come
+  ([RT-6.65](../arc42/06-runtime-view.md#665-answers-to-open-asks-are-read-back-after-a-restart)).
 - When an agent does not connect, type `/choirbus:join` again; the causes are listed in
   [when the session has no server](../join.md#when-the-session-has-no-mcp-server).

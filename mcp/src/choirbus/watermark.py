@@ -3,8 +3,9 @@ channel, the newest post this bot has handled. What came after it is what
 may still wait; Mattermost's unread counters decide nothing.
 
 Handled means handed to the agent (wait_for_events, the channel push), gated
-(RT-6.16), or the bot's own. A channel without a line reads from the bot's
-creation: nothing older can be for this session.
+(RT-6.16), or the bot's own. A channel without a line reads back a day at most, and
+never before the session began: ``@born``, when its first server started (born()), so
+nothing older is unread for a new session.
 
 ``read-<key>.env`` in the private state directory, 0600, one line per lane:
 ``<lane> <post_id> <create_at>``. The key is the session's state key
@@ -27,6 +28,12 @@ that mark itself. Direct messages between agents have their own lane, ``@dm``
 (RT-6.36 step 7). Each post carries its own server's time, and the clocks of two
 lanes are never compared: a NATS post handled with a time ahead of Mattermost's
 never moves past a post of the other lane that comes later.
+
+Beside a home's NATS lane, ``@first.<channel_id>`` keeps the first NATS post the
+session got there (first(), #1807): from it up to that lane's mark every post
+came to the session, so after a restart the bridge's copies of them are known as had
+(RT-6.36 step 4). It is kept once, and dropped when the lane starts anew (restart()):
+the consumer of a lane that came starts at its next post, nothing before it came.
 """
 
 from __future__ import annotations
@@ -47,7 +54,12 @@ NATS_LANE = ":nats"
 # its mark is keyed on this word, which no channel name can look like (`CHANNEL_RE` allows
 # only [a-z0-9_-], never a leading '@').
 DM_LANE = "@dm"
-_KEY = re.compile(r"@dm|[a-z0-9]{1,64}(?::nats)?")
+# When the session began: a line beside the marks, no lane (born).
+BORN = "@born"
+# The first post that came over a home's NATS lane, `@first.<channel id>` (first, #1807).
+FIRST = "@first."
+BORN_SLACK_MS = 60_000  # this host's clock against a post's server's: just before the start counts as after
+_KEY = re.compile(r"@dm|@born|@first\.[a-z0-9]{1,64}|[a-z0-9]{1,64}(?::nats)?")
 # Where a lane started anew in this process, by the marks' file and the lane (restart).
 _restarted: dict[tuple[Path, str], int] = {}
 # Where a lane's mark stops for the rest of this process, alike (pin).
@@ -91,6 +103,22 @@ def at(uid: str, channel_id: str) -> int:
     return mark.at if mark else 0
 
 
+def born(uid: str, started: int) -> None:
+    """The session began at `started` (ms), kept once: a later server of it goes on from the first
+    one's start. Called once the kept state is under the session's key."""
+    marks = read(uid)
+    if uid and not _settled(marks, started):
+        _write(uid, {**marks, BORN: Mark("-", started)})
+
+
+def _settled(marks: dict[str, Mark], started: int) -> bool:
+    """No start is to be written: one is kept, or a mark is older than it, so an older version's
+    session. The connection is up before born(), so this server's own marks may be there already."""
+    if BORN in marks:
+        return True
+    return any(m.at < started - BORN_SLACK_MS for m in marks.values())
+
+
 def _write(uid: str, marks: dict[str, Mark]) -> None:
     text = "".join(f"{cid} {m.post_id or '-'} {m.at}\n" for cid, m in sorted(marks.items()))
     try:
@@ -125,6 +153,35 @@ def restart(uid: str, channel_id: str, created: int) -> None:
     post from before it, still on its way to the inbox, holds it back."""
     _restarted[path(uid), channel_id] = created
     advance(uid, channel_id, "", created)
+    if channel_id.endswith(NATS_LANE):  # #1807: nothing before the new start came
+        marks = read(uid)
+        if marks.pop(f"{FIRST}{channel_id.removesuffix(NATS_LANE)}", None) is not None:
+            _write(uid, marks)
+
+
+def first(uid: str, channel_id: str, post_id: str, created: int) -> None:
+    """The NATS post `post_id` is the first that came over the home's NATS lane (#1807), kept once:
+    a later one, or a later server's, changes nothing."""
+    key = f"{FIRST}{channel_id}"
+    if not (uid and _KEY.fullmatch(key) and NATS_POST.fullmatch(post_id or "") and created > 0):
+        return
+    marks = read(uid)
+    if key not in marks:
+        marks[key] = Mark(post_id, created)
+        _write(uid, marks)
+
+
+def handed(uid: str, channel_id: str, channel: str) -> tuple[int, int] | None:
+    """The stream sequences of the home's NATS posts that came to the session (#1807): from the
+    first (first()) up to its NATS lane's mark, both on disk; None while either is missing or
+    names another channel."""
+    marks = read(uid)
+    ends = [NATS_POST.fullmatch(m.post_id) if (m := marks.get(k)) is not None else None
+            for k in (f"{FIRST}{channel_id}", f"{channel_id}{NATS_LANE}")]
+    if not all(e is not None and e.group("channel") == channel for e in ends):
+        return None
+    low, high = (int(e.group("seq")) for e in ends if e is not None)
+    return (low, high) if low <= high else None
 
 
 def pin(uid: str, post_id: str, created: int) -> bool:

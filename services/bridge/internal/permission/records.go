@@ -123,6 +123,7 @@ func (h *Handler) finish(k key, p *prompt, outcome string) {
 	defer h.mu.Unlock()
 	if h.open[k] == p {
 		delete(h.open, k)
+		h.closedLocked(k, p)
 		h.archiveLocked(k, p, "answered", outcome)
 	}
 }

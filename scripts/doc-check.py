@@ -12,8 +12,9 @@ docs against each other. This checks what it cannot see:
   blocks     Section 6 participants are building blocks from Section 5
   rt-ids     every RT-6.x referenced anywhere exists as a Section 6 scenario,
              and every scenario is referenced by at least one test in tests/, mcp/tests/ or a Go test under services/
-  changelog  the plugin version has an entry in CHANGELOG.md, and its
-             `Needs:` and `Withdrawn:` lines keep their grammar (RT-6.30)
+  changelog  the plugin version has an entry in CHANGELOG.md, and the
+             `Needs:` and `Withdrawn:` lines of it and of CHANGELOG-archive.md
+             keep their grammar (RT-6.30)
   versions   the MCP package (pyproject.toml, __version__) has the plugin version,
              and so do the Helm chart's `version` and `appVersion` (deploy/helm, ADR-033)
   env-names  every environment name the code reads is in docs/env-names.md, and
@@ -44,6 +45,8 @@ SEC6 = ARC42 / "06-runtime-view.md"
 DOC_MAP = ROOT / "docs" / "doc-map.toml"
 PLUGIN = ROOT / ".claude-plugin" / "plugin.json"
 CHANGELOG = ROOT / "CHANGELOG.md"
+# Entries before 0.100.0, cut from CHANGELOG.md (same format, same line checks).
+CHANGELOG_ARCHIVE = ROOT / "CHANGELOG-archive.md"
 PYPROJECT = ROOT / "mcp" / "pyproject.toml"
 PKG_INIT = ROOT / "mcp" / "src" / "choirbus" / "__init__.py"
 
@@ -244,26 +247,36 @@ def _vkey(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in v.split("."))
 
 
-def check_release_lines(text: str | None = None) -> None:
+def check_release_lines(text: str | None = None, path: Path = CHANGELOG) -> None:
+    """The Needs:/Withdrawn: lines of one changelog file; without `text`, of CHANGELOG.md and its archive."""
+    if text is not None:
+        _check_release_text(text, path)
+        return
+    for p in (CHANGELOG, CHANGELOG_ARCHIVE):
+        if p.exists():
+            _check_release_text(p.read_text(), p)
+
+
+def _check_release_text(text: str, path: Path) -> None:
     entry = ""
-    for n, line in enumerate((CHANGELOG.read_text() if text is None else text).splitlines(), 1):
+    for n, line in enumerate(text.splitlines(), 1):
         if line.startswith("## "):
             m = re.match(r"^## \[?(\d+\.\d+\.\d+)\]?\s*$", line)
             entry = m.group(1) if m else ""
         elif line.startswith("Needs:"):
             if not entry:
-                error(CHANGELOG, n, "a Needs: line outside a version's entry")
+                error(path, n, "a Needs: line outside a version's entry")
             elif not line.startswith("Needs: ") or not needs_ok(line[7:]):
-                error(CHANGELOG, n, "Needs: takes CB_* and MM_* variables, versions x.y.z and lowercase "
+                error(path, n, "Needs: takes CB_* and MM_* variables, versions x.y.z and lowercase "
                       f"words of at most 15 letters (each with , or .), at most {NEEDS_MAX} characters")
         elif line.startswith("Withdrawn:"):
             m = WITHDRAWN_RE.match(line)
             if not entry:
-                error(CHANGELOG, n, "a Withdrawn: line outside a version's entry")
+                error(path, n, "a Withdrawn: line outside a version's entry")
             elif not m:
-                error(CHANGELOG, n, "Withdrawn: takes v<x.y.z>[, v<x.y.z>…] (at most ten)")
+                error(path, n, "Withdrawn: takes v<x.y.z>[, v<x.y.z>…] (at most ten)")
             elif any(_vkey(v[1:]) >= _vkey(entry) for v in m.group(1).split(", ")):
-                error(CHANGELOG, n, f"Withdrawn: in {entry} names a release not older than {entry}")
+                error(path, n, f"Withdrawn: in {entry} names a release not older than {entry}")
 
 
 # --- environment names ------------------------------------------------------
@@ -284,9 +297,9 @@ ENV_DOT = re.compile(rf"(?:process|import\.meta)\.env\.({ENV_PREFIX}_[A-Z0-9_]+)
 # languages, any occurrence in the shell and in configuration files.
 ENV_QUOTED_SUFFIXES = (".py", ".go", ".ts", ".tsx", ".mjs", ".js")
 ENV_ANY_SUFFIXES = (".sh", ".sh.example", ".yml", ".yaml", ".json", ".conf", ".service",
-                    ".toml", ".env.example", ".tpl")  # .tpl: the Helm chart's helpers (deploy/helm)
+                    ".toml", ".tpl")  # .tpl: the Helm chart's helpers (deploy/helm)
 ENV_ANY_NAMES = ("Dockerfile",)  # exact file names, and the shell without a suffix
-ENV_SKIP = ("docs/", "site/", "CHANGELOG.md")
+ENV_SKIP = ("docs/", "site/", "CHANGELOG.md", "CHANGELOG-archive.md")
 # Tests may name a setting that no longer exists (a removed fallback, a
 # fixture); the page-to-code direction must not be satisfied by them.
 ENV_TEST = re.compile(r"(^|/)(tests?/|test_|.*_test\.(go|py)$|.*\.(test|spec)\.(ts|tsx|js|mjs)$)")

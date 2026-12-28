@@ -13,7 +13,8 @@ edited. After each walk, once everything settled:
 - no entry is left with its ask's slot reserved (RESERVED), before the last restart nor after it;
 - an ask still open at the end is one the process that runs sent (RT-6.63 step 7);
 - no owner's answer is lost while its process runs: an answered ask keeps its answer, unless the post was edited
-  after it (one still waiting for the store's lock when the process ends is asked anew).
+  after it (one still waiting for the store's lock when the process ends is asked anew); one to an ask of an
+  earlier process releases nothing, the post is asked about anew.
 
 A collection whose write cannot land before its process ends is handed over again by the next one (at least once,
 never lost). CB_FOREIGN_SEEDS sets how many walks (CI: the default); a failing seed is named in the test's id, and
@@ -44,8 +45,9 @@ from test_foreigngate_release import Port, _restart, quick  # noqa: F401
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import host  # noqa: F401
 
-from choirbus import foreignanswer, asks, foreigngate, foreignhold, foreignpost, foreignrecord, foreignsweep, keystore
-from choirbus.foreignhold import Held
+from choirbus import (foreignanswer, asks, foreignarrival, foreignentry, foreigngate, foreignhandover, foreignhold,
+                      foreignopenask, foreignpost, foreignrecord, foreignrequests, foreignsweep, keystore)
+from choirbus.foreignentry import Held
 from choirbus.model import Post
 from choirbus.websocket_inbox import ClassifiedEvent
 
@@ -82,7 +84,7 @@ class Walk:
         self.asks_seen: dict[tuple[str, str], set[str]] = {}  # (asking process, entry key) -> its asks seen open
         self.problems: list[str] = []
         self.ops: list[str] = []
-        real_current, real_save = foreigngate.current, keystore.HostFile.save
+        real_current, real_save = foreignarrival.current, keystore.HostFile.save
 
         async def current(now: float | None = None) -> foreignrecord.Setting:
             return _wait_setting() if self.unread else await real_current(now)
@@ -107,15 +109,17 @@ class Walk:
             return await asyncio.shield(fut)
         self.refused: set[str] = set()  # the people the owner said "No" to: their edited posts are held quietly
         self.sent: dict[str, str] = {}          # the asks that went out to the owner's chat -> their entry key
-        real_post_ask = foreigngate.post_ask
+        self.here: set[str] = set()             # those of them the process that runs sent
+        real_post_ask = foreignsweep.post_ask
 
         async def post_ask(client: Any, ask: Any) -> str:
             assert real_post_ask is not None
             got = await real_post_ask(client, ask)
             self.sent[got] = ask.held.key
+            self.here.add(got)
             return got
-        monkeypatch.setattr(foreigngate, "post_ask", post_ask)
-        monkeypatch.setattr(foreigngate, "current", current)
+        monkeypatch.setattr(foreignsweep, "post_ask", post_ask)
+        monkeypatch.setattr(foreignarrival, "current", current)
         monkeypatch.setattr(keystore.HostFile, "save", save)
         monkeypatch.setattr(asyncio, "to_thread", to_thread)
 
@@ -157,7 +161,7 @@ class Walk:
         try:
             await task
         except asyncio.CancelledError:
-            self.cut.add(foreignhold.key(agent, p.id))
+            self.cut.add(foreignentry.key(agent, p.id))
         for other in self.to[p.id]:
             if other != agent:
                 await self.gates[other].inbox._classified(ClassifiedEvent(kind="mention", post=p), None)
@@ -180,6 +184,8 @@ class Walk:
         await self.gates[agent].for_model(ask, OWNER_ID, emoji)
         if self.client.attestation is None:
             return  # the owner not read: the answer is not the attested owner's, it counts for nothing
+        if ask not in self.here:
+            return  # an earlier process's ask: only that one knows its card, so it counts for nothing (asked anew)
         self.answered[entry] = ask
         if emoji == "two":
             self.texts[entry] = self.client.memory[entry.split(" ", 1)[1]].message
@@ -200,7 +206,7 @@ class Walk:
             for e in events:
                 if e.held_back:
                     continue
-                self.delivered[foreignhold.key(agent, e.post.id)] += 1
+                self.delivered[foreignentry.key(agent, e.post.id)] += 1
                 self._check_text(agent, e.post)
                 gate.collected(e.post)
         await self._settle_tasks()
@@ -215,13 +221,14 @@ class Walk:
         self._owed_again()
         kept = foreignhold.load().held  # the consumer reads again from the read mark: what was not collected
         uncollected = [(agent, pid) for pid, agents in self.to.items() for agent in agents
-                       if foreignhold.key(agent, pid) not in kept and not self.delivered[foreignhold.key(agent, pid)]]
+                       if foreignentry.key(agent, pid) not in kept and not self.delivered[foreignentry.key(agent, pid)]]
         # an answer still waiting for the store's lock ends with the process: the new one asks anew (RT-6.63 step 7)
         self.answered = {k: a for k, a in self.answered.items() if k in kept and kept[k].answer}
         self.texts = {k: t for k, t in self.texts.items() if k in self.answered or self.delivered[k]}
         for gate in self.gates.values():
             gate.inbox.queued.clear()                    # what the agent had not collected dies with it
         _restart()
+        self.here.clear()
         self.gates = self._gates()
         self.cut.clear()
         await self.reconnect()
@@ -333,7 +340,7 @@ class Walk:
                 break
             seen = now
         self.problems += [f"{h.key} left with its ask's slot reserved in its process" for h in
-                          foreignhold.load().held.values() if h.ask == foreignhold.RESERVED]
+                          foreignhold.load().held.values() if h.ask == foreignentry.RESERVED]
         self.problems += self._lost_posts() + self._unasked() + self._once_unkept()
         await self.restart()
         for _ in range(2):
@@ -351,7 +358,7 @@ class Walk:
     def _check_text(self, agent: str, post: Post) -> None:
         if post.user_id == "hu:alice":
             return
-        if self.texts.get(foreignhold.key(agent, post.id)) != post.message:
+        if self.texts.get(foreignentry.key(agent, post.id)) != post.message:
             self.problems.append(f"a stranger's text reached {agent} unreleased: {post.id} {post.message!r}")
 
     def _check_asks(self) -> None:
@@ -366,7 +373,7 @@ class Walk:
 
     def _one_ask_here(self, h: Held) -> None:
         """Per process at most one ask per entry (`by`: the process that sent it), an edited post aside (`ask_anew`)."""
-        if h.ask == foreignhold.RESERVED or h.post in self.edited:
+        if h.ask == foreignentry.RESERVED or h.post in self.edited:
             return
         seen = self.asks_seen.setdefault((h.by, h.key), set())
         seen.add(h.ask)
@@ -380,25 +387,29 @@ class Walk:
         held = foreignhold.load().held
         full = Counter(h.person() for h in held.values() if not h.answer and not h.later)
         return [f"{k} lost before the last restart" for pid, agents in self.to.items() for a in agents
-                if (k := foreignhold.key(a, pid)) not in held and not self.delivered[k] and k not in self.cut
+                if (k := foreignentry.key(a, pid)) not in held and not self.delivered[k] and k not in self.cut
                 and full[self.client.memory[pid].user_id.removeprefix("hu:")] < foreignhold.PER_PERSON]
 
     def _unasked(self) -> list[str]:
         """Before the last restart, the carrier and attestation read: each open foreign post is asked about, or
-        waits for a slot behind an open ask (of that person, or ASKS_MAX of the agent), or is held quietly; none is
-        left waiting to be judged."""
+        waits for a slot behind an open ask (of that person, or ASKS_MAX of the agent), or is held quietly, which
+        only a "No" to its person does here; none is left waiting to be judged."""
         now = time.time()
         held = [h for h in foreignhold.load().held.values() if not h.out and not h.answer and not h.gone]
         asking = [h for h in held if h.asking(now)]
-        out = [f"{h.key} still waits to be judged" for h in held if h.later]
-        for h in held:
-            if h.later or h.asking(now) or not h.wants_ask:
-                continue
-            mine = [o for o in asking if o.agent == h.agent]
-            if not (any(o.person() == h.person() and o.home == h.home for o in mine)
-                    or len(mine) >= foreignhold.ASKS_MAX):
-                out.append(f"{h.key} neither asked about nor waiting behind an open ask")
-        return out
+        return [f"{h.key} {why}" for h in held
+                if (h.later or h not in asking) and (why := self._why_unasked(h, asking))]
+
+    def _why_unasked(self, h: Held, asking: list[Held]) -> str:
+        """What is wrong with an open entry not judged yet or without an open ask, "" for nothing."""
+        if h.later:
+            return "still waits to be judged"
+        if not h.wants_ask:
+            quiet = self.client.memory[h.post].user_id in self.refused
+            return "" if quiet else 'held quietly, and its person got no "No"'
+        mine = [o for o in asking if o.agent == h.agent]
+        behind = [o for o in mine if (o.person(), o.home) == (h.person(), h.home)]
+        return "" if behind or len(mine) >= foreignopenask.ASKS_MAX else "neither asked about nor waiting behind an open ask"
 
     def _once_unkept(self) -> list[str]:
         """Before the last restart: each "Once" the store kept led to a delivery, or, for a post edited since, to a
@@ -420,17 +431,19 @@ class Walk:
         kept = foreignhold.load().held
         return (self.problems + [f"{k} delivered {n} times" for k, n in self.delivered.items()
                                  if n > 1 + self.again[k]]
+                + [f"the ask {ask} was told {n} times that the post was asked about again" for ask, n in Counter(
+                    kw.get("root_id") for text, kw in self.client.sent if text.startswith("Asked again")).items() if n > 1]
                 + [f"{k} released, delivered {self.delivered[k]} times" for k, h in kept.items()
                    if self._owed(k, h)]
                 + [f"{k} of an approved person delivered {self.delivered[k]} times"
                    for pid, p in self.client.memory.items() for a in self.to[pid]
-                   if self._approved_owed(k := foreignhold.key(a, pid), p)]
+                   if self._approved_owed(k := foreignentry.key(a, pid), p)]
                 + [f"the owner's answer to {ask} for {k} is lost" for k, ask in self.answered.items()
                    if self._lost(k, kept.get(k))]
                 + [f"the ask {h.ask} for {k} is an ended process's" for k, h in kept.items()
-                   if h.asking(time.time()) and h.by != foreignhold.this_process()]
+                   if h.asking(time.time()) and h.by != foreignentry.this_process()]
                 + [f"{k} left with its ask's slot reserved" for k, h in kept.items()
-                   if h.ask == foreignhold.RESERVED])
+                   if h.ask == foreignentry.RESERVED])
 
     def _owed(self, k: str, h: Held) -> bool:
         """Released with its text unchanged: delivered exactly once (once more per restart before it was
@@ -461,10 +474,10 @@ class Walk:
 def _walk_setup(monkeypatch: pytest.MonkeyPatch) -> None:
     _setting("approved", ("alice",))
     monkeypatch.setattr(foreignhold, "LOCK_SEC", 0.01)
-    monkeypatch.setattr(foreigngate, "RETRY_SEC", 0.03)
+    monkeypatch.setattr(foreignsweep, "RETRY_SEC", 0.03)
     monkeypatch.setattr(foreignanswer, "ANSWER_RETRY_SEC", 0.02)
     monkeypatch.setattr(foreignpost, "BUSY_RETRY_SEC", 0.0)
-    foreigngate._SWEEPING.clear()
+    foreignsweep._SWEEPING.clear()
 
 
 @pytest.mark.parametrize("seed", SEEDS)
@@ -482,11 +495,19 @@ async def _no_wait(*_a: Any, **_k: Any) -> None:
 
 
 async def _no_ask(*_a: Any, **_k: Any) -> str:
-    return foreigngate.WAITS  # no ask ever goes out
+    return foreignsweep.WAITS  # no ask ever goes out
 
 
 async def _no_answer(*_a: Any, **_k: Any) -> bool:
     return True  # every owner's answer taken and ignored
+
+
+_act = foreigngate._act
+
+
+async def _quiet(a: Any, v: Any) -> str:
+    """A post the owner is to be asked about, held as if a "No" were kept for its person."""
+    return await _act(a, dataclasses.replace(v, got=foreignrequests.HOLD) if v.got == foreignrequests.HOLD_ASK else v)
 
 
 def _cleared(s: Any) -> None:
@@ -497,12 +518,13 @@ def _cleared(s: Any) -> None:
 
 MUTANTS = {"waiting posts dropped": (foreigngate.Gate, "wait", _no_wait),
            "no ask ever sent": (foreignsweep, "ask", _no_ask),
-           "every answer ignored": (foreignanswer, "answer", _no_answer)}
+           "every answer ignored": (foreignanswer, "answer", _no_answer),
+           "held quietly, nobody asked": (foreigngate, "_act", _quiet)}
 
 
 @pytest.mark.parametrize("mutant", sorted(MUTANTS))
 def test_the_walk_sees_a_broken_gate(mutant: str, monkeypatch: pytest.MonkeyPatch, gatehost: SimpleNamespace) -> None:
-    """The checks bite: each of three broken gates fails some of the first MUTANT_SEEDS walks."""
+    """The checks bite: each of the broken gates fails some of the first MUTANT_SEEDS walks."""
     owner, name, broken = MUTANTS[mutant]
     failed = []
     for seed in range(MUTANT_SEEDS):
@@ -527,7 +549,8 @@ def _logged(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
     lines: list[str] = []
     start = time.monotonic()
     for name in _TRACED:
-        monkeypatch.setattr(foreignhold, name, _traced(getattr(foreignhold, name), name, lines, start))
+        owner = next(m for m in (foreignhold, foreignopenask, foreignhandover) if name in vars(m))
+        monkeypatch.setattr(owner, name, _traced(getattr(owner, name), name, lines, start))
     handler = logging.Handler(logging.DEBUG)
     handler.emit = lambda r: lines.append(f"{(r.created - time.time() + time.monotonic() - start) * 1000:9.1f} "
                                           f"{r.name} {r.getMessage()}")  # type: ignore[method-assign]
@@ -542,8 +565,8 @@ def _logged(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
         logger.setLevel(level)
 
 
-_TRACED = ("hold", "wait", "reserve_ask", "unreserve", "asked", "not_written", "forget_unwritten", "clear_ask",
-           "answer_once", "settle", "take", "collected", "drop")
+_TRACED = ("hold", "wait", "reserve_ask", "unreserve", "asked", "clear_ask", "answer_once",
+           "settle", "take", "collected", "drop")
 
 
 def _traced(real: Any, name: str, lines: list[str], start: float) -> Any:

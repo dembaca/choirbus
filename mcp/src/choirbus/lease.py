@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from . import a2a, channel, crownlog, crownmove, ctxhandover, identity, life, owners, ownpost, release, session_file, stats, tasks, usage
 from . import config
-from .model import ChannelUser, Mark, Refused, RosterEntry, StatusMark
+from .model import ChannelUser, Mark, Post, Refused, RosterEntry, StatusMark
 
 if TYPE_CHECKING:
     from .port import ChatPort
@@ -65,28 +65,18 @@ TAKE_MARK_SEC = 60
 _TAKE_SKEW_SEC = 15  # the clocks of two hosts may differ a little
 _TAKE_PENDING = re.compile(rf"(?:^| · ){TAKE_PENDING} until (\d\d):(\d\d):(\d\d)Z(?: · |$)")
 _NO_TAKE_WORDS = re.compile(r"take\W*pending|handed\W*to", re.IGNORECASE)
-# A segment of a releasing holder's status text in a Mattermost home (ADR-007 amendment 2 point
-# 3): `handed to <username> until HH:MM:SSZ`, the agent its release hands the crown back to (the
-# one it held before the move). Only the server writes it, for one heartbeat and a crown beat
-# (_hand_mark_sec), and that agent's server takes it on it only from the agent its own record says
-# the crown moved to; that server ticks every crown beat while it waits for a hand-back
-# (_hand_back_watch), so it takes within one. Its peers leave a free crown to that agent only for
-# the mark's first crown beat (from its start, until − _hand_mark_sec, _handed_fresh), and only
-# when the mark's writer is the holder their own view saw last (fcae45's read of 8fef8d30): a
-# named agent that does not take holds a free crown back no longer than that.
-_HANDED = re.compile(r"(?:^| · )handed to ([\w.-]+) until (\d\d):(\d\d):(\d\d)Z(?: · |$)")
 
 
 def _take_mark(now: float) -> str:
     return f"{TAKE_PENDING} until {time.strftime('%H:%M:%SZ', time.gmtime(now + TAKE_MARK_SEC))}"
 
 
-def _mark_at(m: re.Match[str] | None, now: float, *, first: int = 1) -> float:
-    """The epoch of a mark's `HH:MM:SSZ` (groups first..first+2) nearest to now; 0 without one."""
+def _mark_at(m: re.Match[str] | None, now: float) -> float:
+    """The epoch of a mark's `HH:MM:SSZ` (groups 1 to 3) nearest to now; 0 without one."""
     if not m:
         return 0.0
     day = now - now % 86400
-    at = day + int(m[first]) * 3600 + int(m[first + 1]) * 60 + int(m[first + 2])
+    at = day + int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])
     if at - now > 43200:
         at -= 86400  # written before midnight, read after it
     elif now - at > 43200:
@@ -99,29 +89,6 @@ def _take_at(text: str, now: float) -> float:
     its time has run out or lies far ahead. Marks renewed alike: the earlier, the earlier take."""
     at = _mark_at(_TAKE_PENDING.search(text), now)
     return at if 0 < at - now <= TAKE_MARK_SEC + _TAKE_SKEW_SEC else 0.0
-
-
-def _handed_shown(text: str, now: float) -> str:
-    """The username a releasing holder's status hands the crown back to (`handed to <name>
-    until HH:MM:SSZ`, ADR-007 amendment 2 point 3) while its time runs; '' none."""
-    m = _HANDED.search(text)
-    at = _mark_at(m, now, first=2)
-    return m[1].lower() if m and 0 < at - now <= _hand_mark_sec() + _TAKE_SKEW_SEC else ""
-
-
-def _handed_fresh(text: str, now: float) -> str:
-    """_handed_shown, but only within the mark's first crown beat (and the clocks' skew): what a
-    peer leaves a free crown to (the crown's review of 8fef8d30, finding 5)."""
-    name = _handed_shown(text, now)
-    start = _mark_at(_HANDED.search(text), now, first=2) - _hand_mark_sec()
-    return name if name and now <= start + crown_beat_sec() + _TAKE_SKEW_SEC else ""
-
-
-def _hand_mark_sec() -> float:
-    """How long a releasing holder's `handed to` mark runs: one tick of the agent named and a crown
-    beat, so a named agent that does not take (restarted, its record gone) holds a free crown back
-    no longer than that (fcae45's read of 8fef8d30)."""
-    return heartbeat_sec() + crown_beat_sec()
 
 
 ACTIONS = ("who", "take", "release", "tick")
@@ -448,7 +415,8 @@ def use_nats(home: str, source: NatsSource | None, why: str = "") -> None:
     """Register this session's NATS home and its NATS
     side; `source` None where none was built (no login, no URL): the home then has no crown
     and no Mattermost election, logged once. use_nats("", None) clears it."""
-    global _nats_home, _nats_source, _nats_why
+    global _nats_home, _nats_source, _nats_why, _view_gave_up
+    _view_gave_up = False  # another NATS side: its view was not waited for yet
     _nats_home = home.lstrip("~").lower()
     _nats_source, _nats_why = source, why
     if _nats_home and source is None:
@@ -483,17 +451,21 @@ def _warn_down(why: str) -> None:
 
 
 def nats_state() -> NatsState:
-    """This session's home as the crown sees it (RT-6.38): see NatsState."""
+    """This session's home as the crown sees it (RT-6.38): see NatsState. A view seen again ends
+    view_back's give-up, whoever looked: the next renewal is waited for (#1577)."""
+    global _view_gave_up
     if not _nats_home:
         return NatsState("none")
     source = _nats_source
     why = (_nats_why or "no NATS side was built") if source is None else source.down()
     if why:
+        _view_gave_up = False
         _warn_down(why)
         return NatsState("down", why=why)
     assert source is not None
     view = _crown_away(source) or source.crown_view(_nats_home)
     if view is not None:
+        _view_gave_up = False
         return NatsState("ok", view)
     return NatsState("unknown")
 
@@ -522,6 +494,18 @@ async def home_lost(client: ChatPort) -> None:
     crownmove.reset()
     _forget_handover()
     await command(client, "tick")
+
+
+def renewal_held() -> dict[str, Any]:
+    """bus_info's `renewal_held_by` (RT-6.38 step 1): the agents because of which the next renewal
+    of this home's crown would go out as a plain claim, {} when none; never raises."""
+    read = getattr(_nats_source, "renewal_held_by", None)  # a stand-in of a test has none
+    try:
+        held = read(_nats_home) if read is not None and _nats_home else []
+    except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
+        log.info("who holds the renewal back is unreadable: %s", type(exc).__name__)
+        return {}
+    return {"renewal_held_by": [{"agent": agent, "version": version} for agent, version in held]} if held else {}
 
 
 def crown_view_line(view: CrownView) -> str:
@@ -716,8 +700,18 @@ def nats_notes() -> list[str]:
             out.append(f"plan B piece 10 is on in ~{_nats_home}, but no fresh signal of the bridge says it relays "
                        "tool permission prompts there (the bridge is down, older, or its switch is not read yet): "
                        "your permission prompts stay in your terminal, none goes to Mattermost (RT-6.13)")
-    out.extend(note for note in (closed_home_note(), missing_home_note()) if note)
+    out.extend(note for note in (closed_home_note(), missing_home_note(), _dm_mark_note()) if note)
     return out
+
+
+def _dm_mark_note() -> str:
+    """RT-6.67 step 13: the `@dm` mark is older than the bus's history (the port's `dm_mark_note`)."""
+    note = getattr(_nats_source, "dm_mark_note", None)
+    try:
+        return str(note()) if callable(note) else ""
+    except Exception as exc:  # noqa: BLE001 — a note, never a reason for bus_info to fail
+        log.info("the direct messages' read mark was not looked at: %s", type(exc).__name__)
+        return ""
 
 
 def wakes_as_crown(user_id: str) -> bool:
@@ -971,13 +965,56 @@ async def is_direct(client: ChatPort, channel_id: str, *, unsure: bool = False) 
         return unsure
 
 
+# How long a holder's post waits for an unknown NATS view (RT-6.38 step 2, #1577): the planned
+# renewal of the connection (natsbus.RENEW_SEC) takes seconds.
+VIEW_WAIT_SEC = 10.0
+_VIEW_POLL_SEC = 0.1
+
+
+# A wait ran out and the view was not known since: no further wait until it is, so a backlog of
+# posts on a broken connection is not held up once per post.
+_view_gave_up = False
+
+
+def _view_needed(user_id: str, anyone: bool) -> bool:
+    """Whether a wait for the view can change the answer: for `anyone`, in every NATS home; else
+    only for a holder (its mirror runs) that the unknown view keeps from its crown."""
+    if not _nats_home:
+        return False
+    if anyone:
+        return True
+    mirror = _coord(user_id).get("CROWN_UNTIL", 0) > time.time() and _at_this_home(user_id)
+    return mirror and not crown_held(user_id)
+
+
+async def view_back(user_id: str, *, anyone: bool = False, wait: bool = True) -> None:
+    """Wait, at most VIEW_WAIT_SEC, while the NATS view is unknown (the planned renewal of the
+    connection takes seconds, #1577), so that the crown is judged by a view, not by none. Only a
+    holder waits, unless `anyone`: what a person's post or `@crown-<home>` depends on, which every
+    session reads from the view. A view that stays unknown, or a NATS side that is down, leaves
+    the answer as without a view, with a line in the log. wait=False does nothing."""
+    global _view_gave_up
+    if not (wait and _view_needed(user_id, anyone)):
+        return
+    end = time.monotonic() + (0.0 if _view_gave_up else VIEW_WAIT_SEC)
+    while nats_state().kind == "unknown" and time.monotonic() < end:
+        await asyncio.sleep(_VIEW_POLL_SEC)
+    state = nats_state()
+    if state.kind != "ok" and not _view_gave_up:
+        log.warning("crown: judged without the crown: the NATS view is %s %s", state.kind, state.why)
+    _view_gave_up = state.kind == "unknown"
+
+
 async def crown_here(client: ChatPort, user_id: str, channel_id: str = "",
-                     root_id: str = "") -> bool:
+                     root_id: str = "", *, wait: bool = True) -> bool:
     """Whether a post of this agent in channel_id, or in root_id's thread,
     shows the 👑 (prefix and props.a2a.crown; RT-6.6 step 5, ADR-002): it
     holds the crown, and the post goes to its home (no channel: the home), a
     DM or a group message. Never in another team channel: there the agent is
-    a guest, and that channel has its own crown. Unsure: no crown."""
+    a guest, and that channel has its own crown. Unsure: no crown, after a
+    bounded wait for the view (view_back); wait=False for a diagnosis that
+    must not wait (bus_info)."""
+    await view_back(user_id, wait=wait)
     if not user_id or not crown_held(user_id):
         return False
     try:
@@ -1012,7 +1049,8 @@ async def coordinates_in(client: ChatPort, user_id: str, channel_id: str) -> boo
     channel_id (RT-6.6 step 5, RT-6.16 step 2): a channel it routes
     (`routes`), a DM or group message, or one it was not told (''). Unsure:
     as before, the crown counts. A crown claimed in another home counts
-    nowhere (crown_held, #258)."""
+    nowhere (crown_held, #258). A holder waits for an unknown view first (view_back)."""
+    await view_back(user_id)
     if not user_id or not crown_held(user_id):
         return False
     homes = await routes(client)  # resolves the home crown_held compares with
@@ -1450,42 +1488,18 @@ def nats_unreadable(name: str) -> bool:
 
 
 async def _rows(client: ChatPort, channel_id: str, name: str = "") -> list[dict[str, Any]]:
-    """The bus's bots in a channel (the registrar's prefix), oldest first, with
-    what the lease rules need: id, username, create_at, presence, emoji, text,
-    home (the one its status names, None: none), live, until_ms (the lease's
-    end, 0 unknown), reachable, crown. A custom
-    status counts (live) while its lease has not expired;
-    one without an expiry predates the lease (or was set by hand) and proves
-    nothing about a live session. Reachable: not offline, a live status, not
-    💤. Crown: reachable with a live 👑."""
-    if nats_roster_on(name):
-        # plan B piece 2: no Mattermost read at all (channel_users, status, owner)
-        assert _nats_source is not None
-        rows = _nats_source.roster_rows(_nats_home)
-        _note_agent_names(rows)
-        return rows
-    prefix = session_file.agent_prefix()
-    users = sorted((u for u in await client.channel_users(channel_id)
-                    if u.username.startswith(prefix) and not u.deleted),
-                   key=lambda u: u.create_at)
-    if not users:
+    """The bus's agents in the channel `name` (NatsPort.roster_rows), oldest first, with what
+    the lease rules need: id, username, create_at, presence, emoji, text, home (the one its
+    status names, None: none), live, until_ms (the lease's end, 0 unknown), reachable, crown.
+    Only this session's NATS home has a roster (plan B piece 2, RT-6.37 step 6): no Mattermost
+    read at all (channel_users, status, owner). Any other channel (a guest channel, the lobby
+    when it is not the home), or a home without a NATS side, has none: [] (#1548). `client`
+    and `channel_id` are the callers' and read nothing here."""
+    if not nats_roster_on(name):
         return []
-    status = await client.presences([u.id for u in users])
-    now = datetime.now(timezone.utc)
-    rows = []
-    for u in users:
-        custom = u.custom_status
-        emoji = str(custom.get("emoji") or "")
-        on = live(custom, now)
-        presence = status.get(u.id) or "offline"
-        reachable = presence != "offline" and on and emoji != a2a.status_emoji(StatusMark.IDLE)
-        until = _at(custom.get("expires_at")) if custom.get("duration") else None
-        text = str(custom.get("text") or "")
-        rows.append({"id": u.id, "username": u.username,
-                     "create_at": u.create_at, "presence": presence,
-                     "emoji": emoji, "text": text, "home": home_of(text), "live": on,
-                     "until_ms": int(until.timestamp() * 1000) if until else 0,
-                     "reachable": reachable, "crown": reachable and emoji == a2a.status_emoji(StatusMark.COORDINATOR)})
+    assert _nats_source is not None
+    rows = _nats_source.roster_rows(_nats_home)
+    _note_agent_names(rows)
     return rows
 
 
@@ -1517,6 +1531,17 @@ def _note_agent_names(rows: Sequence[Mapping[str, Any]]) -> None:
         tasks.note_agents(names, [prefix] if isinstance(prefix, str) and prefix else [], bots)
     except Exception as exc:  # noqa: BLE001 — the forms alone still count
         log.debug("agent names not noted: %s", type(exc).__name__)
+
+
+async def bot_agents(client: ChatPort, posts: Iterable[Post]) -> dict[str, str]:
+    """The agents' bridge bots among these posts' authors, by the bridge's bot records (bot id ->
+    the agent's NATS name, ChatPort.bot_agents), for tasks.build (RT-6.14 step 3); {} when they
+    cannot be read. Never fails."""
+    try:
+        return await client.bot_agents({p.user_id for p in posts} - {""})
+    except Exception as exc:  # noqa: BLE001 — the roster's bots alone still count
+        log.debug("bot records not read: %s", type(exc).__name__)
+        return {}
 
 
 def _at_home(rows: list[dict[str, Any]], home: str) -> list[dict[str, Any]]:
@@ -1727,6 +1752,17 @@ def on_crown(fn: Callable[[], Awaitable[None]]) -> None:
         _on_crown.append(fn)
 
 
+async def view_returned() -> None:
+    """The bus's crown view is known again after a reconnect (#1401, RT-6.38 step 2, RT-6.6 step 5):
+    the presence replay ended. A person's plain post that came while it was unknown went to the
+    digest, since neither wakes_as_crown (a holder in a turn reads its crown as not held then) nor
+    _circle_wake says anything on an unknown view. The held posts are judged once more, so one that
+    now wakes this agent as the holder or as the first agent of its author's circle is pushed now,
+    not with the next digest; a pushed post is no longer held, so none comes twice."""
+    if _nats_home and nats_state().kind == "ok":
+        await _crown_came()
+
+
 async def _crown_came() -> None:
     for fn in list(_on_crown):
         try:
@@ -1872,6 +1908,26 @@ def _awake(row: Mapping[str, Any]) -> bool:
     peer's row is reachable (its presence is `online` or gone), so the card's state word decides:
     an idle peer would gain the crown only to yield it again."""
     return bool(row["reachable"]) and not row.get("silent") and str(row.get("status") or "") != "idle"
+
+
+def _live_roster() -> tuple[str, dict[str, str]] | None:
+    """tasks.live_roster (RT-6.14 step 8), from the NATS rows in memory: the agents awake now
+    (_awake; one that said bye has no row) and this one, by every name of theirs. None off NATS;
+    nobody where the rows cannot be read: in doubt the thread wakes, and no post is lost."""
+    source = _nats_source
+    if source is None or not nats_roster_on(_nats_home):
+        return None
+    try:
+        me = source.own_name().lower()
+        return me, {str(n).lower(): str(r["id"]).lower()
+                    for r in source.roster_rows(_nats_home) if _awake(r) or str(r["id"]).lower() == me
+                    for n in (r["id"], r.get("username"), *(r.get("names") or ())) if n}
+    except Exception as exc:  # noqa: BLE001 — not known: no name counts
+        log.info("live roster not read: %s", type(exc).__name__)
+        return "", {}
+
+
+tasks.live_roster = _live_roster
 
 
 def asleep_names() -> frozenset[str]:
@@ -2159,9 +2215,6 @@ async def note_handover(client: ChatPort, names: Sequence[str], channel_id: str)
 # The moves this server's view showed since the last flush: (post the line, to_me, old, new, why).
 # Told after the lease lock (_tell_moves): a line in the home and the agent's event.
 _to_tell: list[tuple[bool, bool, crownmove.Agent, crownmove.Agent, str]] = []
-# The agent a release in a Mattermost home hands the crown back to (username, until epoch s): its
-# status shows `handed to <username> until …` while it runs (_waiting_marks).
-_hand: tuple[str, int] | None = None
 # What a hand-back's answer says of the agent it names, by how it was picked.
 _TAIL_HANDOVER = "it holds the crown once its take is marked, otherwise the claim order decides"
 _TAIL_TAKE = "its take is pending, so the crown passes to it"
@@ -2169,16 +2222,13 @@ _TAIL_BACK = "it held the crown before it moved to you and takes it back"
 
 
 def _waiting_marks(text: str, reachable: bool, uid: str, now: int) -> str:
-    """The marks a status without the crown carries: a waiting take (RT-6.6 step 4, #64: the
+    """The mark a status without the crown carries: a waiting take (RT-6.6 step 4, #64: the
     take waits in this server's file only; the status says so, and no peer of this home claims
-    a free crown while it shows, _taker_waits) and a release's hand-back (ADR-007 amendment 2
-    point 3)."""
+    a free crown while it shows, _taker_waits)."""
     if not (text and reachable):
         return text
     if take_pending(uid):
         text = f"{text} · {_take_mark(now)}"
-    if _hand is not None and _hand[1] > now:
-        text = f"{text} · handed to {_hand[0]} until {time.strftime('%H:%M:%SZ', time.gmtime(_hand[1]))}"
     return text
 
 
@@ -2410,16 +2460,24 @@ def _nats_target(source: NatsSource, view: CrownView, rows: list[dict[str, Any]]
 
 
 def _hand_back_due_nats(view: CrownView) -> bool:
-    """A young handover naming this session comes from the agent its own record says the crown
-    moved to (crownmove.went_to): it takes the crown back (point 3)."""
+    """A young handover naming this session takes the crown back (point 3) when it comes from the
+    agent its own record says the crown moved to (crownmove.went_to), or when this agent held the
+    crown within HANDOVER_KEEP_SEC and did not give it up itself: the claims may have moved it
+    unseen, or on through several agents (#1589)."""
+    if not view.handed_by or not view.member:
+        return False
+    if view.take_pending or view.held:
+        return False
     back = crownmove.went_to()
-    return bool(view.handed_by and back is not None and back.key == view.handed_by
-                and view.member and not view.take_pending and not view.held)
+    if back is not None and back.key == view.handed_by:
+        return True
+    return crownmove.held_within(HANDOVER_KEEP_SEC)
 
 
 async def _nats_hand_back(source: NatsSource, name: str, view: CrownView) -> None:
     """Point 3 over NATS: the hand-back of _hand_back_due_nats is taken as a take of this agent's
-    own (step 12 (a)), once: the claims ahead of it then step aside as for any handover."""
+    own (step 12 (a)), once (the pending take then shows): the claims ahead of it step aside as
+    for any handover."""
     if not _hand_back_due_nats(view):
         return
     crownmove.handed_back()
@@ -2440,28 +2498,16 @@ async def _nats_hand_back(source: NatsSource, name: str, view: CrownView) -> Non
 # settings). It names no holder, so a crown change leaves it alone.
 HEADER_WORDS = "Choirbus enabled Channel"
 ASK_MODES = ("direct", "coordinator")
-# The form before #541, still recognised and, to a bridge before it, still sent for one
-# release (the next release drops it): the mark, the rule how to address the agents,
-# then the rare facts (old_bus_line).
-OLD_HEADER_MARK = f"{a2a.symbol(Mark.HEADER)} agent bus"
-OLD_HEADER_RULE = (f"plain post → {a2a.symbol(Mark.CROWN)} routes it · @agent → that agent · "
-                   f"{a2a.symbol(Mark.ASK)} = a question for you")
-OLD_BUS_HEADER = f"{OLD_HEADER_MARK} · {OLD_HEADER_RULE}"
-_MARKS = (a2a.custom_symbol(Mark.HEADER), a2a.symbol(Mark.HEADER))
-# The facts of a line bus_line wrote without a link, for the old form (old_line_of).
-_NEW_LINE = re.compile(
-    rf"(?:{'|'.join(map(re.escape, _MARKS))}) {re.escape(HEADER_WORDS)}\. Ask mode: ({'|'.join(ASK_MODES)}), "
-    rf"Delegation: (?:none|{re.escape(a2a.symbol(Mark.CROWN))} of ~([^ ]+)(?: until (.+)Z)?)")
 _header_logged = False
 # home -> the bus line this process last put there or found there, or was
 # refused (403): the header is read again only when the line would change, or
 # the crown passes to this agent. Any other failure leaves it, so the next
 # heartbeat tries again.
 _header_line: dict[str, str] = {}
-_old_bridge_logged = False
-# home -> when the bridge last took this line in the new form (piece 9): the line goes to it
-# again at most every BRIDGE_RESEND_SEC though unchanged, so the bridge's own mark (its
-# emoji check) and link show without a change of the line. Not for a bridge before #541.
+_old_bridge_logged = False  # a bridge before 0.110.0 (#541) refused the line's form: logged once
+# home -> when the bridge last took this line (piece 9): the line goes to it again at most
+# every BRIDGE_RESEND_SEC though unchanged, so the bridge's own mark (its emoji check) and
+# link show without a change of the line. Not to a bridge that refused its form.
 _bridge_took: dict[str, float] = {}
 BRIDGE_RESEND_SEC = 3600
 
@@ -2482,35 +2528,6 @@ def bus_line(coordinator: bool = False, mandate: tuple[str, int] | None = None) 
         home, end_ms = mandate
         delegation = f"{a2a.symbol(Mark.CROWN)} of ~{home}" + (f" until {_mandate_end(end_ms)}" if end_ms else "")
     return f"{mark} {words}. Ask mode: {ASK_MODES[coordinator]}, Delegation: {delegation}"
-
-
-def old_bus_line(asks_first: bool = False, mandate: tuple[str, int] | None = None) -> str:
-    """The bus part as releases before #541 wrote it, for a bridge that knows no other
-    (one release only): OLD_BUS_HEADER, the ask mode when it is not `direct`, the mandate."""
-    crown = a2a.symbol(Mark.CROWN)
-    parts = [OLD_BUS_HEADER]
-    if asks_first:
-        parts.append(f"asks → {crown} first")
-    if mandate is not None:
-        home, end_ms = mandate
-        ends = f" ends {_mandate_end(end_ms)}" if end_ms else ""
-        parts.append(f"tasks here from {crown} of ~{home}{ends}")
-    return " · ".join(parts)
-
-
-def old_line_of(line: str) -> str | None:
-    """The old form of a line bus_line wrote without a link, for the same facts; None for
-    any other line."""
-    m = _NEW_LINE.fullmatch(line)
-    if m is None:
-        return None
-    asks_first = m.group(1) == "coordinator"
-    if m.group(2) is None:
-        return old_bus_line(asks_first)
-    crown = a2a.symbol(Mark.CROWN)
-    ends = f" ends {m.group(3)}Z" if m.group(3) else ""
-    return " · ".join([OLD_BUS_HEADER] + ([f"asks → {crown} first"] if asks_first else [])
-                      + [f"tasks here from {crown} of ~{m.group(2)}{ends}"])
 
 
 def _over_bridge(client: ChatPort) -> bool:
@@ -2535,33 +2552,27 @@ async def _bus_line(client: ChatPort, uid: str, now: float | None = None) -> str
 
 
 def _not_a_bus_line(exc: Exception) -> bool:
-    """The bridge refused the line's form (a bridge before #541 knows only the old one)."""
+    """The bridge refused the line's form (a bridge before 0.110.0, #541, knows only the form
+    before it, which no host sends since 0.133.0)."""
     return getattr(exc, "code", "") == "not_a_bus_line" or "not a bus line" in str(exc)
 
 
 async def _to_bridge(home: str, line: str) -> bool:
-    """Plan B piece 9: the line to the bridge; True when it took the new form. A bridge
-    before #541 refuses the new form as "not a bus line": then the old form for the same
-    facts, once per change of line (the caller records the line either way); refused too,
-    it is logged once and left until the line changes. Any other refusal raises: tried
-    again at the next heartbeat."""
+    """Plan B piece 9: the line to the bridge; True when it took it. A bridge before 0.110.0
+    (#541) refuses it as "not a bus line": logged once, and left until the line changes (the
+    caller records the line either way); the form before #541 is no longer sent. Any other
+    refusal raises: tried again at the next heartbeat."""
     global _old_bridge_logged
     assert _nats_source is not None
     try:
         await _nats_source.header_line(home, line)
         return True
     except Exception as exc:  # noqa: BLE001 — sorted below
-        old = old_line_of(line)
-        if not _not_a_bus_line(exc) or old is None:
-            raise
-    try:
-        await _nats_source.header_line(home, old)
-    except Exception as exc:  # noqa: BLE001 — sorted below
         if not _not_a_bus_line(exc):
             raise
-        if not _old_bridge_logged:
-            _old_bridge_logged = True
-            log.warning("the bridge refuses both forms of the header line; left until the line changes")
+    if not _old_bridge_logged:
+        _old_bridge_logged = True
+        log.warning("the bridge refuses the header line's form (a bridge before 0.110.0); left until the line changes")
     return False
 
 
@@ -2859,7 +2870,7 @@ async def heartbeat(get_client: Callable[[], Awaitable[ChatPort | None]],
                         # /reload-plugins) keeps it: the Stop hook ends it.
                         life.turn(True)
                 if (time.time() >= next_tick
-                        or _tick_due(uid)
+                        or _nats_arm_due(uid)
                         # A take that came after this tick was planned: its mark (#64) lasts
                         # TAKE_MARK_SEC, so the checks must come every PENDING_POLL_SEC now.
                         or (take_pending(uid) and next_tick > time.time() + PENDING_POLL_SEC)):
@@ -2895,28 +2906,6 @@ async def heartbeat(get_client: Callable[[], Awaitable[ChatPort | None]],
         except Exception as exc:  # noqa: BLE001
             log.debug("lease heartbeat skipped: %s", exc)
         await _pause(max(0.0, min(delay, crown_beat_sec())))
-
-
-# When the heartbeat last ticked to look for a hand-back (_hand_back_watch; time.monotonic).
-_hand_watched = 0.0
-
-
-def _tick_due(uid: str) -> bool:
-    """The heartbeat ticks now, not at the next tick: _nats_arm_due, or _hand_back_watch."""
-    return _nats_arm_due(uid) or _hand_back_watch()
-
-
-def _hand_back_watch() -> bool:
-    """In a Mattermost home, for HANDOVER_KEEP_SEC after the crown moved from this agent (its own
-    record, crownmove.went_to), a tick at every crown beat: a `handed to` mark naming this agent
-    is taken within the crown beat its peers wait for it (ADR-007 amendment 2 point 3)."""
-    global _hand_watched
-    if _nats_home or crownmove.went_age() > HANDOVER_KEEP_SEC:
-        return False
-    if time.monotonic() - _hand_watched < crown_beat_sec():
-        return False
-    _hand_watched = time.monotonic()
-    return True
 
 
 def _nats_arm_due(uid: str) -> bool:

@@ -48,6 +48,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/directdm"
 	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
 	"github.com/dembaca/choirbus/services/bridge/internal/linkguard"
@@ -155,6 +156,9 @@ type Handler struct {
 	rates   map[string][]time.Time
 	recs    map[string]*agentRecord
 	closing map[key]*closing // closed prompts whose text messages are to be overwritten
+	// closed is the prompts closed within ClosedClaims, whose answers written before
+	// the close Claims still takes (RT-6.67 step 7)
+	closed map[key]closedPrompt
 }
 
 type key struct{ agent, id string }
@@ -169,6 +173,7 @@ type prompt struct {
 	owner                                 string // the owner's anchor by the agent's attestation
 	poster                                Poster
 	createAt                              int64 // ms, the prompt post's
+	readTo                                int64 // ms, Mattermost's: the newest post the poll judged in the DM
 	opened, next                          time.Time
 	pending                               bool // reserved, not posted yet
 	seenPosts, seenReactions              map[string]bool
@@ -340,6 +345,8 @@ func (h *Handler) prompt(ctx context.Context, agent string, r request, att prese
 	post, createAt, dm, err := h.send(ctx, poster, account, body)
 	if err != nil {
 		h.forget(k, pr)
+		// ids only: neither the prompt's text nor the person (RT-6.13 step 7)
+		h.warn("relay "+agent, "permission: a prompt was not relayed", "agent", agent, "prompt", p.ID, "error", err)
 		return nil, err
 	}
 	h.mu.Lock()
@@ -370,11 +377,13 @@ func (h *Handler) poster(ctx context.Context, agent, home string) (poster Poster
 }
 
 func (h *Handler) send(ctx context.Context, poster Poster, account, body string) (post string, createAt int64, dm string, err error) {
-	dm, err = poster.DirectChannel(ctx, account)
+	// one open at a time per bot and person, and one retry after a 403: two prompts
+	// to a person without a DM do not race over its creation (RT-6.13 step 7, #1740)
+	dm, err = directdm.Open(ctx, poster, account)
 	if err != nil {
 		return "", 0, "", fmt.Errorf("the direct channel: %w", err)
 	}
-	post, err = poster.Create(ctx, dm, body, "", nil)
+	post, err = directdm.PostOpened(ctx, func() (string, error) { return poster.Create(ctx, dm, body, "", nil) })
 	if err != nil {
 		return "", 0, "", fmt.Errorf("the post: %w", err)
 	}
@@ -465,6 +474,7 @@ func (h *Handler) expireLocked() {
 	for k, p := range h.open {
 		if now.Sub(p.opened) >= Lifetime {
 			delete(h.open, k)
+			h.closedLocked(k, p)
 			h.archiveLocked(k, p, stateOnLeaving(p, "expired"), "lapsed")
 		}
 	}
@@ -555,6 +565,13 @@ func (h *Handler) unnoteRefused(pr *prompt, outcome string) {
 	h.mu.Lock()
 	pr.refusedNoted = false
 	h.mu.Unlock()
+}
+
+// AnchorOf is anchorOf for the person-DM reader (RT-6.67 step 6), the one
+// proof of an account for both paths: "" with no error when the account binds
+// nobody, or when the bridge has no admin token to check the proof with.
+func (h *Handler) AnchorOf(ctx context.Context, account string, cached bool) (string, error) {
+	return h.anchorOf(ctx, "@dm", account, cached)
 }
 
 // anchorOf is the anchor the account binds in home now, "" when none: with

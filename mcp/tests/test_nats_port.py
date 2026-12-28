@@ -18,10 +18,10 @@ from typing import Any
 
 import pytest
 from fakes import BOT, WORK, FakeBus, FakeRegistrar
-from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, until  # the rig fixture comes from conftest.py
-from test_planb_piece1 import _record
+from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, older_unreaction, until, server_has_subs  # the rig fixture comes from conftest.py
+from record_rig import _record
 
-from choirbus import a2a, compose, files, gate, login, natsbus, owners, server
+from choirbus import a2a, compose, files, gate, login, natsbus, owners, server, tasks
 from choirbus import nats_port
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.ids import _ID, post_id_arg
@@ -66,13 +66,15 @@ class FakeNats:
     def __init__(self, port: NatsPort, name: str = ME, echo: bool = True) -> None:
         self.port, self.name, self.echo = port, name, echo
         self.connected = True
+        self.people_overdue = False
         self.sent: list[tuple[Any, ...]] = []
         self.seq = 100
         self.release = "v0.131.0 plugin"  # the version every agent without a card of its own states
         self.renewed: dict[tuple[str, str], float] = {}  # (channel, agent) -> server time of its renewal
         self.renewals: list[float] = []  # the `since` of each renewal this agent sent
         self.owners: dict[str, str] = {}  # what presence subjects named (natsbus.owner_of_token)
-        self.presence: dict[str, str] = {}  # agent -> online | away (fresh), else offline
+        self.presence: dict[str, str] = {}  # agent -> online | away (fresh), bye, else offline
+        self.seen_at: dict[str, float] = {}  # agent -> server time of its last presence (default: now)
         self.attestations: dict[str, Attestation] = {}  # agent -> the login service's record
         # agent -> [(written at, record)]: what attestation_covering judges a post's time by (#438)
         self.attestation_written: dict[str, list[tuple[float, Attestation]]] = {}
@@ -87,6 +89,7 @@ class FakeNats:
         self.flags: dict[str, dict[str, tuple[bool, str]]] = {}  # channel -> agent -> (take, to)
         self.handovers: dict[str, tuple[str, str, float]] = {}  # channel -> (holder, taker, server time)
         self.server_now = 0.0  # the newest server time seen (RT-6.38)
+        self.clock_known = True  # a fresh stamp of this connection stands behind `server_clock` (RT-6.13 step 7)
         self.claims: dict[str, dict[str, tuple[int, float]]] = {}  # channel -> agent -> (sequence, server time)
         self.echo_age = 0.0  # monotonic seconds since the own presence came back (RT-6.38 step 2)
         self.echo_wall_age: float | None = None  # its wall-clock age when a test sets one (#539)
@@ -112,6 +115,15 @@ class FakeNats:
         self.persons: dict[str, tuple[str, str]] = {}  # account -> (anchor, name) of a fresh record
         self.cards: dict[str, natsbus.PresenceCard] = {}
         self.goals: dict[str, dict[str, Any]] = {}
+
+    def people_wait(self, bounded: bool) -> bool:
+        return False
+
+    async def people_known(self) -> bool:
+        return True  # RT-6.42 step 9a: nothing to wait for
+
+    def synced_for(self) -> float | None:
+        return 3600.0 if self.synced else None  # long past the grace a sender wait holds (#1420)
 
     def channel_ids(self) -> dict[str, str] | None:
         return dict(self.chan_ids) if self.chan_ids is not None else None
@@ -161,7 +173,7 @@ class FakeNats:
         return agent in self.claims.get(channel, {})
 
     def presence_snapshot(self) -> dict[str, tuple[float, str]]:
-        return {a: (self.server_now, s) for a, s in self.presence.items()}
+        return {a: (self.seen_at.get(a, self.server_now), s) for a, s in self.presence.items()}
 
     def home_of(self, agent: str) -> str | None:
         """The home a record states (RT-6.41, #255): this fake's map; absent, the home the agent
@@ -175,6 +187,10 @@ class FakeNats:
 
     def own_echo_age(self) -> float:
         return self.echo_age
+
+    def server_clock(self) -> float:
+        """The server's time now as far as it is known: `server_now` here, 0.0 once a test says it is not."""
+        return self.server_now if self.clock_known else 0.0
 
     def own_echo_proof_age(self) -> float:
         """The monotonic age, or the wall age when a test sets one (a sleep, a clock set back)."""
@@ -252,7 +268,9 @@ class FakeNats:
         return self.records_seen
 
     def presence_of(self, agent: str) -> str:
-        return self.presence.get(agent, "offline")
+        seen = self.presence.get(agent, "offline")
+        age = self.server_now - self.seen_at.get(agent, self.server_now)
+        return "offline" if seen == "bye" or age >= natsbus.PRESENCE_FRESH_SEC else seen
 
     def people_switched(self, channel: str) -> bool:
         return channel in self.switched
@@ -300,10 +318,6 @@ class FakeNats:
         self.sent.append(("react", channel, ref, emoji))
         await self._come_back(channel, Message("reaction", ref=ref, emoji=emoji))
 
-    async def unreact(self, channel: str, ref: int, emoji: str) -> None:
-        self.sent.append(("unreact", channel, ref, emoji))
-        await self._come_back(channel, Message("unreaction", ref=ref, emoji=emoji))
-
     async def post_mm(self, channel: str, text: str, mm_root: str,
                       props: dict[str, natsbus.Prop] | None = None, files: Any = ()) -> None:
         """Plan B piece 7: a reply naming a Mattermost post (RT-6.42 step 13)."""
@@ -311,27 +325,27 @@ class FakeNats:
         await self._come_back(channel, Message("post", text, props=props or {}, mm_root=mm_root,
                                                files=tuple(files)))
 
-    async def react_mm(self, channel: str, mm_ref: str, emoji: str, remove: bool = False) -> None:
-        self.sent.append(("unreact_mm" if remove else "react_mm", channel, mm_ref, emoji))
-        await self._come_back(channel, Message("unreaction" if remove else "reaction",
-                                               emoji=emoji, mm_ref=mm_ref))
+    async def react_mm(self, channel: str, mm_ref: str, emoji: str) -> None:
+        self.sent.append(("react_mm", channel, mm_ref, emoji))
+        await self._come_back(channel, Message("reaction", emoji=emoji, mm_ref=mm_ref))
 
     async def dm(self, recipient: str, text: str, root: int | None = None,
                  props: dict[str, natsbus.Prop] | None = None) -> None:
         """A direct message (plan B piece 3): no own copy comes back, as on the bus."""
         self.sent.append(("dm", recipient, text, root, props))
 
-    async def dm_react(self, recipient: str, ref: int, emoji: str, remove: bool = False) -> None:
+    async def dm_react(self, recipient: str, ref: int, emoji: str) -> None:
         """A reaction on the DM lane (#890): kept, nothing comes back (no own copy of a DM)."""
-        self.sent.append(("dm_unreact" if remove else "dm_react", recipient, ref, emoji))
+        self.sent.append(("dm_react", recipient, ref, emoji))
 
     def dm_of(self, agent: str) -> bool:
         return agent in self.dms and self.presence_of(agent) != "offline"
 
     def dm_lane_of(self, agent: str) -> bool:
         """RT-6.36 step 7: the agent's presence says it reads its DM lane (kept a day, so an
-        offline agent still has one)."""
-        return agent in self.dm_lane
+        offline agent still has one), past PRESENCE_KEPT_SEC no more."""
+        return (agent in self.dm_lane
+                and self.server_now - self.seen_at.get(agent, self.server_now) < natsbus.PRESENCE_KEPT_SEC)
 
 
 def _settings(**kw: Any) -> NatsSettings:
@@ -460,7 +474,7 @@ async def test_a_server_that_is_not_reachable_is_no_end_the_bus_goes_on_trying(
         starting = asyncio.create_task(port.start(FakeLogin(), owner="alice"))
         try:
             await until(lambda: "first connect failed" in caplog.text, 10, "the first connect's failure")
-            assert port.failure is None and not starting.done() and not port.bus_connected
+            assert port.failure is None and not starting.done() and not (port._bus is not None and port._bus.connected)
             with pytest.raises((NatsPortError, natsbus.NatsBusError)):
                 await port.post("x", channel_id=WORK)
         finally:
@@ -498,7 +512,7 @@ async def test_a_name_mismatch_at_start_is_final_and_a_passing_failure_is_tried_
     port, inner, _ = make(bus=False)
     with caplog.at_level(logging.WARNING):
         await port.start(FakeLogin(), owner="alice")
-    assert len(starts) == 2 and port.failure is None and port.bus_connected
+    assert len(starts) == 2 and port.failure is None and port._bus is not None and port._bus.connected
     assert "trying again" in caplog.text
 
     class Wrong(Flaky):
@@ -770,8 +784,6 @@ async def test_sending_a_reaction_needs_a_nats_post() -> None:
     assert fake.sent[-1] == ("react", "home", 10, "eyes")
     with pytest.raises(NatsPortError, match="no NATS home"):
         await port.add_reaction("n1:elsewhere:10", "eyes")
-    await port.remove_reaction("n1:home:10", "eyes")
-    assert fake.sent[-1] == ("unreact", "home", 10, "eyes")
 
 
 async def test_a_post_whose_root_is_in_another_channel_is_dropped_and_logged_without_content(
@@ -874,6 +886,14 @@ async def test_nothing_over_nats_is_from_a_human_or_an_approval() -> None:
     assert await client.agent_attestation(ALICE) is None
 
 
+async def _taken(inbox: WebSocketInbox, count: int) -> list[Any]:
+    """`count` events, or those that came: each post is judged in a thread (RT-6.64), so one take may bring one."""
+    events: list[Any] = []
+    while len(events) < count and (got := await inbox.take(timeout_sec=2, max_events=10)):
+        events += got
+    return events
+
+
 async def test_a_nats_message_claiming_trust_reaches_the_inbox_without_it(
         monkeypatch: pytest.MonkeyPatch) -> None:
     inner = FakeBus(FakeRegistrar(), trusted={HUMAN: "dembaca"}, names={HUMAN: "dembaca"},
@@ -891,7 +911,7 @@ async def test_a_nats_message_claiming_trust_reaches_the_inbox_without_it(
         text, props = CLAIMS
         await arrive(port, "home", ALICE, 10, Message("post", text, props=props))
         await arrive(port, "home", ALICE, 11, Message("post", f"approved, yes. @{ME}", root=10))
-        events = await inbox.take(timeout_sec=2, max_events=10)
+        events = await _taken(inbox, 2)
         assert sorted(e.post.id for e in events) == ["n1:home:10", "n1:home:11"]
         items = await server._event_items(events)
         assert len(items) == 2
@@ -1566,7 +1586,7 @@ async def _empty_history(rig: Rig) -> Any:
         await rig.admin.publish(f"deliver.{agent}.req.{body['request']}", json.dumps(
             {"v": 1, "request": body["request"], "kind": "history", "result": result}).encode())
     sub = await rig.admin.subscribe("req.history.>", cb=answer)
-    await rig.admin.flush()  # held by the server before the port asks on its own connection
+    await server_has_subs(rig.admin)
     return sub
 
 
@@ -1606,18 +1626,20 @@ async def test_two_agents_in_a_nats_home_post_reply_react_and_unreact(rig: Rig) 
         assert [r.user_id for r in await alice.reactions(root.id)] == [rig.names["bob"]]
         # alice reacts with the same emoji too, so her own unreaction has something to take
         # off: waiting for the echo of a removal that changes nothing would already be true
-        # before it arrives, and a removal that dropped everyone's reaction would pass
-        seq = parse_post_id(root.id)[1]
+        # before it arrives, and a removal that dropped everyone's reaction would pass. No host
+        # sends an unreaction any more (0.133.0): they go on the bus in the wire form a host
+        # before it sent, on each sender's own subject, and the reading side is what is tested.
+        ch, seq = parse_post_id(root.id)  # type: ignore[misc]
         await alice.add_reaction(root.id, "thumbsup")
         await until(lambda: len(alice._reacts.get(seq, {})) == 2,  # type: ignore[index]
                     what="alice's own reaction arrived")
-        await alice.remove_reaction(root.id, "thumbsup")
+        await older_unreaction(rig, rig.names["alice"], ch, seq, "thumbsup")
         # a positive signal for her own echo: two reactions became one, and the one left is
         # bob's - her unreaction of the same emoji took nothing of his
         await until(lambda: [who for (_, who) in alice._reacts.get(seq, {})] == [rig.names["bob"]],  # type: ignore[index]
                     what="alice's unreaction took only her own reaction")
         assert [r.user_id for r in await alice.reactions(root.id)] == [rig.names["bob"]]
-        await bob.remove_reaction(root.id, "thumbsup")
+        await older_unreaction(rig, rig.names["bob"], ch, seq, "thumbsup")
         # both memories: a port applies a reaction from its own event stream, so bob's own
         # unreaction reaches him on his consumer's schedule, not alice's (#52: this assert
         # once failed with bob's reaction still in his memory)
@@ -2169,7 +2191,7 @@ async def test_unit_a_relayed_dm_on_the_dm_consumer_reaches_the_relay_strictly()
     """RT-6.47: `<bus>.relay.dm.<name>.<bot id>` on `<name>_dm`, the bot the subject's last token;
     its `name` and `owner` come from the body; another agent's lane, a repeat and a malformed body
     are dropped, and the cursor passes them."""
-    from test_planb_piece10 import _reply
+    from test_natsbus import _reply
 
     bus, _ = _unit_bus()
     got: list[natsbus.RelayEvent] = []
@@ -2189,8 +2211,7 @@ async def test_unit_a_relayed_dm_on_the_dm_consumer_reaches_the_relay_strictly()
 async def test_only_a_receipt_on_a_known_direct_message_goes_over_the_dm_lane() -> None:
     """#890, RT-6.12 step 7: a 👀 or ⏳ on a DM this session holds from a NATS agent is a reaction
     on the DM lane to that agent (`dm_react`, ref = the DM's sequence); another emoji, an unknown
-    DM and a relayed DM (the sender no NATS name) are refused, nothing goes to Mattermost, and
-    a receipt is not taken off."""
+    DM and a relayed DM (the sender no NATS name) are refused, and nothing goes to Mattermost."""
     port, _, fake = make()
     assert fake is not None
     events = NatsEvents(port)
@@ -2209,8 +2230,6 @@ async def test_only_a_receipt_on_a_known_direct_message_goes_over_the_dm_lane() 
         1_800_000_000.0))
     with pytest.raises(NatsPortError, match="no NATS agent"):
         await port.add_reaction(dm_post_id(42), "eyes")
-    with pytest.raises(NatsPortError, match="not taken off"):
-        await port.remove_reaction(dm_post_id(41), "eyes")
 
 
 async def test_a_receipt_on_the_dm_lane_is_kept_for_the_sender_and_nothing_else() -> None:
@@ -2246,7 +2265,7 @@ async def test_post_message_names_an_offline_recipient_in_its_answer(
     monkeypatch.setattr(server, "_get_client", lambda: port)
     out = json.loads(await server.post_message("`PING` · hi", to="bob-bot"))
     assert (out["over"], out["to"]) == ("nats", NAME_A)
-    assert "recipient offline: read when it returns" in out["message"]
+    assert "recipient offline: it reads this only if that same session is resumed, within 14 days" in out["message"]
 
 
 async def test_post_message_through_the_bridge_answers_with_the_relay(
@@ -2648,3 +2667,18 @@ async def test_a_slow_history_ends_list_recent_with_what_it_has(monkeypatch) -> 
     monkeypatch.setattr(nats_port, "LIST_RECENT_SEC", 0.2)
     assert await port._history_recent("home", 5) == ["one"]
     assert port.partial_read and len(calls) == 2
+
+
+async def test_an_ask_over_nats_shows_its_question_in_the_task_list() -> None:
+    """RT-6.11 step 1, #1614: the question stands in the ask's card; the post's text is the mention alone."""
+    port, _inner, _fake = make()
+    prefix = port._s.props_prefix
+    props = a2a.attachment_props([("Answer", "yes or no", False)], fallback="x", urgent=False,
+                                 title="Deploy the lab now?") | (a2a.props(kind=a2a.ASK) or {})
+    text = "❓ @dembaca"
+    wire = nats_port.wire_props(props, prefix) | nats_port.ask_wire(props, text, prefix)
+    await arrive(port, "home", ALICE, 10, Message("post", text, props=wire))
+    (ask,) = (await port.thread("n1:home:10")).posts
+    assert ask.title == "Deploy the lab now?"
+    (row,) = tasks.open_asks([ask], {ALICE: "agent-a"})
+    assert row["need"] == "Deploy the lab now?"

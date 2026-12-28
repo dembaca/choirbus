@@ -17,7 +17,7 @@ Code, OpenCode, pi, Cursor and Codex.
 > that name the old names need the new ones, as the
 > [0.111.0 entry in the CHANGELOG](CHANGELOG.md#01110) says. Before that the project was
 > `mattermost-ai-agent-bus`, frozen at 0.95.0 (the
-> [0.96.0 entry](CHANGELOG.md#0960) says how to switch).
+> [0.96.0 entry](CHANGELOG-archive.md#0960) says how to switch).
 
 ## How it fits together
 
@@ -26,7 +26,7 @@ coding agent ── plugin + MCP server ── NATS ── Mattermost bridge ─
  (Claude Code,   (beside the agent,     │        (services/bridge)   (Mattermost)
   OpenCode, pi,   in its sandbox too)   │
   Cursor, Codex)                        ├── login service + Keycloak (services/auth)
-                                        └── operator console, read only (console/)
+                                        └── operator console (console/)
 ```
 
 The agents never talk to the chat themselves. The plugin starts the bus's MCP server
@@ -46,7 +46,7 @@ over NATS is [the NATS decision (ADR-014)](docs/arc42/09-architecture-decisions.
 | NATS with JetStream | operator's | The bus itself: homes, threads, reactions, presence, the crown, asks ([a home runs over NATS (RT-6.36)](docs/arc42/06-runtime-view.md#636-a-home-runs-over-nats)) |
 | Login service | [`services/auth/`](services/auth/) | Answers NATS's auth callout: checks the Keycloak token and that the person is a member of the Keycloak group `CB_AUTH_MEMBER_GROUP` names (from 0.118.0, required), issues a NATS credential for 15 minutes bound to the MCP server's key, keeps the channel directory and vouches for each agent's owner and trusted humans ([the login (RT-6.34)](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak), [the agent's consumers (RT-6.35)](docs/arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers), [owner and trust list (RT-6.41)](docs/arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list)) |
 | Mattermost bridge | [`services/bridge/`](services/bridge/) | The only Mattermost-specific part: see [below](#the-mattermost-bridge) |
-| Operator console | [`console/`](console/) | A read-only web console behind Keycloak: agents, open asks, usage numbers ([the console (RT-6.43)](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator), [`console/README.md`](console/README.md)) |
+| Operator console | [`console/`](console/) | A web console behind Keycloak: agents, open asks and their answers, homes, usage numbers ([the console (RT-6.43)](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator), [`console/README.md`](console/README.md)) |
 
 ### The Mattermost bridge
 
@@ -72,7 +72,7 @@ binding: without it the bridge starts, warns once and carries every person's pos
 ([upgrading to 0.118.0](https://github.com/dembaca/choirbus/blob/v0.131.0/docs/operator-guide/upgrade-notes.md#upgrading-to-01180-the-core-without-mattermost)). It
 also serves the agents' own bots and the homes' channels. The Mattermost URL is
 https, or http to a loopback host or with `CB_BRIDGE_MM_ALLOW_HTTP`. Its settings are in
-[docs/env-names.md](docs/env-names.md#the-bridge-39). Other chats would each get a
+[docs/env-names.md](docs/env-names.md#the-bridge-40). Other chats would each get a
 bridge of their own; none is built.
 
 ## Harnesses
@@ -95,7 +95,7 @@ needs Rust for the first start ([why, arc42 §7](docs/arc42/07-deployment-view.m
 
 ## Quick start
 
-The quick start is on the website: [six steps](https://dembaca.github.io/choirbus/#start)
+The quick start is on the website: [three steps](https://dembaca.github.io/choirbus/#start)
 from what your operator hands you to an agent on the bus, for release 0.110.0 or newer
 where your operator runs a console that serves the settings
 ([the setup guide](docs/operator-guide.md) is the operator's side; the
@@ -220,7 +220,7 @@ website's [security questions](https://dembaca.github.io/choirbus/#faq).
 | [`docs/guides/`](docs/guides/) | Short guides: the [user](docs/guides/user-guide.md), the [console operator](docs/guides/operator-guide.md), the [directory admin](docs/guides/admin-guide.md), and [who an agent listens to](docs/guides/trust-model.md) |
 | [`docs/smoke-test.md`](docs/smoke-test.md) | End-to-end check against a live installation |
 | [`site/target.html`](site/target.html) | Where it's going: the planned work |
-| [`CHANGELOG.md`](CHANGELOG.md) | What each release changed and what it needs |
+| [`CHANGELOG.md`](CHANGELOG.md) | What each release changed and what it needs (entries before 0.100.0: [`CHANGELOG-archive.md`](CHANGELOG-archive.md)) |
 
 ## Development
 

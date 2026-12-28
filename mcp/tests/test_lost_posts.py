@@ -27,8 +27,8 @@ from typing import Any
 import pytest
 from test_console_answer import ASK_ID, World, _body
 from test_natsbus import HOUR_NS, Rig, _api, _login_service, until
-from test_planb_gate5_replay import MM2, History, _ids, _raw, _reaction, _setup
-from test_planb_piece11 import _events, _queued, _settle
+from replay_rig import MM2, History, _ids, _raw, _reaction, _setup
+from replay_rig import _events, _queued, _settle
 from test_renewal_drain import _renew, _slow_bob
 
 from choirbus import asks, natsbus, server
@@ -37,7 +37,7 @@ from choirbus.natsbus import HU_SINCE, NatsBus, NatsSettings, PersonEvent
 
 from test_nats_port import ME  # noqa: E402 — after choirbus, as test_console_answer imports it
 
-PAUSE_SEC = 1.0  # the stand-in's pause: the login service's is 10 s (consumers.DefaultPauseAfterLoss)
+PAUSE_SEC = 1.0  # the stand-in's pause: the login service's is 10 s, the people's and the DMs' 15 s (consumers.pauseOf)
 
 
 @dataclass(frozen=True)

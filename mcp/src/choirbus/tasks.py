@@ -106,6 +106,27 @@ def mentions(message: str) -> list[str]:
     return out
 
 
+def _no_roster() -> tuple[str, Mapping[str, str]] | None:
+    return None
+
+
+# This session's NATS name and every name of an agent awake in its home's roster now -> that
+# agent's NATS name; None without a NATS roster. Set by lease.
+live_roster: Callable[[], tuple[str, Mapping[str, str]] | None] = _no_roster
+
+
+def names_another(message: str, author: str) -> bool:
+    """The text @-mentions an agent that is awake now (live_roster; without one, one the last
+    roster read showed, note_agents), other than its author `author` (an agent's user id), and
+    does not name this agent. A name of an agent's form that no agent has is none."""
+    names = mentions(message)
+    if not names:
+        return False  # most posts: no roster to build
+    me, here = live_roster() or ("", {n: agent_of(n).lower() for n in _known})
+    named = {here[n] for n in names if n in here}
+    return me not in named and bool(named - {author.lower()})
+
+
 def person_mentions(message: str) -> list[str]:
     """The names a post @-mentions that are no agent's (`mentions` has those), each once, lower case: a
     person's username as the chat writes it. ADR-045 point 6 reads by them whom a root addressed."""
@@ -154,14 +175,16 @@ def _copy_of(p: Post, names: Mapping[str, str]) -> str:
     return _bot_agent.get((names.get(p.user_id) or p.user_id).lower(), "") if mirrored(p) else ""
 
 
-def _author(p: Post, names: Mapping[str, str]) -> str:
-    """Who wrote `p` for the task rows: its username, but for the bridge's copy of an agent's NATS
-    post (`_copy_of`: only by the agent's bot by the bridge's records) that agent's NATS name, as
-    its NATS original and the roster's crown name it. A read that holds copies (a thread older
-    than the session, a guest channel read from Mattermost) then takes, moves and closes a task
-    like the originals (RT-6.14 step 3, #1307); any other post with the copy prop stays its
-    author's."""
-    return _copy_of(p, names) or names.get(p.user_id) or p.user_id
+def _author(p: Post, names: Mapping[str, str], bots: Mapping[str, str] = _NONE) -> str:
+    """Who wrote `p` for the task rows: its username, but for a post by an agent's bridge bot that
+    agent's NATS name, as its NATS original and the roster's crown name it: by the bridge's bot
+    records (`bots`: bot id -> NATS name, NatsPort.bot_agents: every record the session read since
+    it started, also expired), whether the agent is on the roster or not and whether the post
+    carries the copy prop; else by the roster's bots
+    (`_copy_of`). A read that mixes copies (older than the session's memory) with NATS posts then
+    takes, moves and closes a task as one agent (RT-6.14 step 3, #1307); any other post with the
+    copy prop stays its author's."""
+    return bots.get(p.user_id) or _copy_of(p, names) or names.get(p.user_id) or p.user_id
 
 
 def _live(posts: Sequence[Post]) -> list[Post]:
@@ -179,6 +202,7 @@ def build(
     coordinators: Collection[str] = (),
     mandated: Mapping[str, str] | None = None,
     followed: Mapping[str, str] = _NONE,
+    bots: Mapping[str, str] = _NONE,
 ) -> list[dict[str, Any]]:
     """The tasks of the work channel: top-level TASK / DELEGATE posts and
     their threads, newest change last. Only the task's own thread moves it:
@@ -188,16 +212,18 @@ def build(
     the crown holder now (lease.roster), who may close any task; an agent's
     close written while it held the crown (props.a2a.crown) counts too.
     `mandated`: root id -> the mandate post that covers it (RT-6.26 step 5). `followed`: root id
-    -> the follow record that covered it (RT-6.54 step 5)."""
+    -> the follow record that covered it (RT-6.54 step 5). `bots`: the bridge's bot records, bot
+    id -> the agent's NATS name (`_author`)."""
     now_ms = now_ms or int(time.time() * 1000)
     order = _live(posts)
 
     def who(p: Post) -> str:
-        return _author(p, names)
+        return _author(p, names, bots)
 
     tasks: dict[str, dict[str, Any]] = {}
     last_assignments = 0
-    copies = _copies(order, names)
+    copies = _copies(order, names, bots)
+    bot_named = {names[b].lower(): a for b, a in bots.items() if names.get(b)}
     for p in order:
         kind = p.kind
         if p.root_id or p.id in copies:
@@ -213,9 +239,9 @@ def build(
                 "pr": None, "branch": None, "updated": p.create_at,
                 "mandated": (mandated or {}).get(p.id),
                 "followed": followed.get(p.id),
-                "_candidates": [a for a in dict.fromkeys(map(agent_of, mentions(msg))) if a != who(p)],
+                "_candidates": _candidates(msg, bot_named, who(p)),
             }
-    _follow(tasks, order, _aliases(order, tasks, names), who, coordinators)
+    _follow(tasks, order, _aliases(order, tasks, names, bots), who, coordinators)
 
     out = []
     for t in tasks.values():
@@ -229,6 +255,14 @@ def build(
         row["at"] = _when(t["updated"])
         out.append(row)
     return sorted(out, key=lambda r: tasks[r["task"]]["updated"])
+
+
+def _candidates(message: str, bot_named: Mapping[str, str], author: str) -> list[str]:
+    """The agents a TASK names, each by its NATS name: a mention of an agent's bridge bot by the
+    bridge's records (`bot_named`: lower-case bot username -> NATS name, also off the roster),
+    else as the roster names it (`agent_of`); never the TASK's own author (#1586)."""
+    named = (bot_named.get(m.lower()) or agent_of(m) for m in mentions(message))
+    return [a for a in dict.fromkeys(named) if a != author]
 
 
 def _follow(tasks: dict[str, dict[str, Any]], order: Sequence[Post], alias: Mapping[str, str],
@@ -252,23 +286,23 @@ def _nats_id(p: Post) -> str:
     return str(p.props.get(a2a.user_prefix() + ids.MIRROR_PROP, "")) if mirrored(p) else ""
 
 
-def _agents_copy(p: Post, names: Mapping[str, str]) -> str:
+def _agents_copy(p: Post, names: Mapping[str, str], bots: Mapping[str, str] = _NONE) -> str:
     """The NATS post a root mirrors when it is the bridge's copy of a bus agent's post: the props
-    name one and its author is the agent's bridge bot by the bridge's records (`_copy_of`); else
-    "". Any other post that only claims to be a copy is no copy here (#1104 review, #1307)."""
+    name one and its author is the agent's bridge bot by the bridge's records (`bots`, or the
+    roster's: `_copy_of`); else "". Any other post that only claims to be a copy is no copy here (#1104 review, #1307)."""
     nats = "" if p.root_id else _nats_id(p)
-    return nats if nats and _copy_of(p, names) else ""
+    return nats if nats and (bots.get(p.user_id) or _copy_of(p, names)) else ""
 
 
-def _copies(order: Sequence[Post], names: Mapping[str, str]) -> set[str]:
+def _copies(order: Sequence[Post], names: Mapping[str, str], bots: Mapping[str, str]) -> set[str]:
     """The roots that are an agent's copy of a NATS post the read holds too: the original is
     the task, the copy none (#1104, RT-6.14 step 3)."""
     have = {p.id for p in order}
-    return {p.id for p in order if _agents_copy(p, names) in have}
+    return {p.id for p in order if _agents_copy(p, names, bots) in have}
 
 
 def _aliases(order: Sequence[Post], tasks: dict[str, dict[str, Any]],
-             names: Mapping[str, str]) -> dict[str, str]:
+             names: Mapping[str, str], bots: Mapping[str, str]) -> dict[str, str]:
     """A task whose root is an agent's copy of a NATS post the read lacks (a task older than the
     session, read back from Mattermost) stands for that NATS post: its NATS id -> the copy's id,
     so a reply over NATS, which names the NATS root, moves it (#1104, RT-6.14 step 3). Only roots
@@ -277,7 +311,7 @@ def _aliases(order: Sequence[Post], tasks: dict[str, dict[str, Any]],
     NATS closes it."""
     alias: dict[str, str] = {}
     for p in order:
-        nats = _agents_copy(p, names) if p.id in tasks else ""
+        nats = _agents_copy(p, names, bots) if p.id in tasks else ""
         if nats and nats not in alias:
             alias[nats] = p.id
     return alias
@@ -382,17 +416,48 @@ def resolved(reactions: Collection[Reaction], names: Mapping[str, str],
     foreign, and its own resolve_ask kept its ask open in the scan (#730). It
     answers nothing: no approval comes of it, and the reminders (RT-6.19) stop
     only with the asker's own resolve_ask."""
+    return any(a2a.is_done(r.emoji_name) and (r.user_id not in foreign or (bool(asker) and r.user_id == asker))
+               and _bus_agent(r.user_id, names) for r in reactions)
+
+
+def _bus_agent(uid: str, names: Mapping[str, str]) -> bool:
+    """A bus agent by the registrar's prefix, or by its NATS name, which has none since
+    #274 (#651, as gate.py's #599): never a person (`hu:<anchor>` over NATS)."""
     from .natsbus import is_nats_user  # natsbus pulls in the NATS client: only when asked
 
-    prefix = session_file.agent_prefix()
+    return names.get(uid, "").startswith(session_file.agent_prefix()) or is_nats_user(uid)
 
-    def agent(uid: str) -> bool:
-        # A bus agent by the registrar's prefix, or by its NATS name, which has none since
-        # #274 (#651, as gate.py's #599): a person's ✅ (`hu:<anchor>` over NATS) is no close.
-        return names.get(uid, "").startswith(prefix) or is_nats_user(uid)
-    return any(a2a.is_done(r.emoji_name) and (r.user_id not in foreign or (bool(asker) and r.user_id == asker))
-               and agent(r.user_id) for r in reactions)
 
+# Replies a server writes on its own: no sign that anyone dealt with the post above them.
+_SERVER_KINDS = (a2a.REMINDER, a2a.USAGE)
+
+
+def answerers(post_id: str, thread: Sequence[Post]) -> set[str]:
+    """RT-6.6 step 5: who may have dealt with the post: the author of a later reply under the crown
+    in its thread, or of a ✅ on it; never the post's own author. Empty where the thread shows
+    neither; whether one of them is an agent of this owner's, the caller reads (agents_of). A 👀
+    says only that the post arrived. The 👑 in a text is anyone's to type: a hint among this owner's
+    agents, never authority."""
+    post = next((p for p in thread if p.id == post_id), None)
+    if post is None:
+        return set()
+    ticked = {r.user_id for r in post.reactions if a2a.is_done(r.emoji_name)}
+    by = ticked | {q.user_id for q in _live(thread) if _later_reply(q, post)}
+    return by - {post.user_id, ""}
+
+
+def agents_of(uids: Collection[str], names: Mapping[str, str]) -> set[str]:
+    """The bus agents among `uids`: never a person."""
+    return {uid for uid in uids if _bus_agent(uid, names)}
+
+
+def _later_reply(q: Post, post: Post) -> bool:
+    """`q` was written in `post`'s thread after it, under the crown, by its author itself: no
+    bridge's copy and no line a server writes on its own. A member's status or remark has no crown
+    and answers nothing."""
+    if q.thread != post.thread or q.create_at <= post.create_at:
+        return False
+    return q.kind not in _SERVER_KINDS and not mirrored(q) and a2a.head(q.message).crowned
 
 def mirrored(p: Post) -> bool:
     """A Mattermost post that names the NATS post it mirrors (`<props prefix>nats_id`): the

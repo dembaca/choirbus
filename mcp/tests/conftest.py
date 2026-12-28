@@ -95,6 +95,15 @@ def _no_stats_key(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _own_owner_forgotten(monkeypatch):
+    """The agent's own owner as read for one test (owners._mine, kept for minutes) must not judge the agents of the
+    next: the listener tests in tests/hooks took a peer for a foreign agent after a test over NATS in one process."""
+    from choirbus import owners
+
+    monkeypatch.setattr(owners, "_mine", None)
+
+
+@pytest.fixture(autouse=True)
 def _forget_the_no_bot_decision():
     """A test that decides its session runs without a bot (`identity.settle`) must not make the
     next one bot-less: the decision is process-wide state."""
@@ -204,14 +213,11 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     # ADR-007 amendment 2 points 2 and 3 (#539): the moves this server saw and has to tell.
     from choirbus import crownmove as _crownmove
 
-    for _name in ("_seen", "_came_from", "_went_to"):
+    for _name in ("_seen", "_came_from", "_went_to", "_held_at"):
         monkeypatch.setattr(_crownmove, _name, None)
     monkeypatch.setattr(_crownmove, "_left", False)
     monkeypatch.setattr(_crownmove, "sink", lambda text, fields: None)
     monkeypatch.setattr(_lease, "_to_tell", [])
-    monkeypatch.setattr(_lease, "_hand", None)
-    monkeypatch.setattr(_lease, "_hand_watched", 0.0)
-    monkeypatch.setattr(_crownmove, "_went_at", 0.0)
     # The crown's handover over NATS (RT-6.38 step 12): the named agent, the step-asides done.
     monkeypatch.setattr(_lease, "_handover_to", None)
     monkeypatch.setattr(_lease, "_stepped_aside", set())
@@ -229,6 +235,9 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
         return real_mirrored(name) if _lease._nats_source is not None else fakes.ACTIVE is not None
 
     monkeypatch.setattr(_lease, "status_mirrored", mirrored)
+    # The roster is NATS's alone (#1548): a test with only the chat fake and no NATS home has its
+    # home's roster from the fake's members, as the bridge shows their presence.
+    monkeypatch.setattr(_lease, "_rows", fakes.rows_without_nats_home(_lease._rows, needs_active=True))
     real_show = _lease._show_by_bridge
 
     def show(shown):
@@ -253,10 +262,8 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
 
     monkeypatch.setattr(_lease, "_over_bridge", over_bridge)
     monkeypatch.setattr(_lease, "_to_bridge", to_bridge)
-    # What the attestation code remembers per process (RT-6.24).
-    from choirbus import askroute, attest, debug, lease, life, mandate, owners, receipt, usage
+    from choirbus import askroute, debug, lease, life, mandate, owners, receipt, usage
 
-    attest._started.clear()
     debug.reset()  # the debug record read and the events seen (RT-6.31)
     usage.reset()  # the last usage report of the session (ADR-008)
     life.reset()  # the agent's last sign (ADR-007 amendment step 1)
@@ -371,9 +378,10 @@ def _signed_approvals_forgotten() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _owner_keys_forgotten() -> Iterator[None]:
     """The key list records and the bound owner of one test never reach the next (RT-6.55)."""
-    from choirbus import ownerkeys
+    from choirbus import everpinned, ownerkeys
 
-    ownerkeys.reset()
+    ownerkeys.reset()  # everpinned's too
+    everpinned.bind(everpinned._no_word)
     ownerkeys.bind(ownerkeys._no_owner, ownerkeys._no_owner)
     # one installation for every test (#1330): the memory is named after it; a test of two binds its own
     ownerkeys.bind_installation(lambda: TEST_INSTALLATION)

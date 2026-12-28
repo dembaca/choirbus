@@ -40,6 +40,9 @@
 .asks__age { text-align: right; }
 .asks__state { white-space: nowrap; }
 .asks__waived { display: block; margin-top: 4px; }
+/* the amber note wraps as the grey chip does: it never leaves the row's column on a phone */
+.asks__waived .term-soon { max-width: 100%; white-space: normal; border-radius: 12px; }
+.asks__waived .term-soon svg { flex: none; }
 .asks__state .chip + .chip { margin-left: 4px; }
 
 /* the thread button with the red count at its corner */
@@ -97,6 +100,63 @@
 /* the card's own line breaks kept, long lines wrapped: no cut, no inner scrolling */
 .asks__text { white-space: pre-wrap; }
 .asks__decision { font-weight: 600; }
+/* a fenced block in the decision (#1691): a look only, its text and line breaks as they are;
+   the letters stand in their written order, whatever their script */
+.asks__cmd {
+  margin: 4px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: 13px;   /* the size of the card's text around it */
+  line-height: 1.5;
+  font-weight: 400;
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
+  direction: ltr;
+  unicode-bidi: isolate-override;
+}
+/* blank lines before a box: kept in the text, they take no room */
+.asks__blank { display: block; font-size: 0; line-height: 0; }
+/* a code block of the card's texts looks like the box of the decision (markdown.css draws the rest) */
+.asks__part .md pre { background: var(--surface); font-size: 13px; line-height: 1.5; }
+.asks__part .md pre code { font-size: 13px; }
+.asks__part .md .md__info { font-family: var(--mono); font-size: 12px; }
+.asks__lang { margin-top: 6px; font-family: var(--mono); font-size: 12px; font-weight: 400; color: var(--muted); }
+/* no colour is paler than 4.5:1: a wrong one must not hide what runs */
+.asks__t-command { font-weight: 600; }
+.asks__t-comment { color: var(--done); }
+.asks__t-string { color: var(--state-waiting); }
+.asks__t-var { color: var(--task); }
+/* a character that is not seen: its number drawn here, the character itself in a box of its own
+   without size, where a direction character can turn nothing around */
+.asks__ch { display: inline-block; font-size: 0; }
+.drawn__kept::before {
+  content: "U+" attr(data-cp);
+  margin: 0 1px;
+  padding: 0 4px;
+  border: 1px solid transparent;   /* drawn in forced colors, where the fill is not */
+  border-radius: var(--radius-sm);
+  background: var(--danger);
+  color: var(--surface);
+  font: 600 11px/1.4 var(--mono);
+  white-space: nowrap;
+}
+.asks__count { margin: 2px 0; color: var(--ask-text); }
+.asks__rawtext + .asks__count { margin-top: 8px; }    /* clear of the box's frame */
+.asks__rawtext {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  direction: ltr;
+  unicode-bidi: isolate-override;
+}
 .asks__counts { display: flex; flex-direction: column; gap: 2px; }
 .asks__answers { display: flex; gap: 8px; max-width: 78ch; }
 .asks__answers--side button { flex: 1 1 0; }
@@ -133,6 +193,7 @@
   background: var(--surface);
 }
 .asks__confirm button:first-of-type { border-color: var(--accent); }
+.asks__confirm button:disabled { opacity: .55; cursor: not-allowed; }
 
 /* RT-6.43 step 14: a login too old to answer, in place of the answer buttons */
 .asks__login {
@@ -177,12 +238,14 @@
 .asks__empty { margin: 0; padding: 20px 14px; color: var(--muted); border-top: 1px solid var(--line); }
 
 @media (max-width: 799px) {
-  .asks__row { grid-template-columns: minmax(0, 1fr) auto; }
+  /* the need over the whole width; under it the state, the age and the thread button in its own size */
+  .asks__row { grid-template-columns: auto auto minmax(0, 1fr); }
+  .asks__main { grid-column: 1 / -1; }
+  .asks__thread { grid-column: 3; justify-self: end; }
   /* the top bar wraps to two lines here (#669) */
   .asks__item { scroll-margin-top: 112px; }
   /* the "for you" chip stays, on a line above the need */
   .asks__chip { grid-column: 1 / -1; }
-  .asks__age { display: none; }
   .asks__unfolded { padding-left: 14px; }
 }
 
@@ -236,3 +299,4 @@
 .asks__foreign-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .asks__foreign-buttons button { min-height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
 .asks__foreign-buttons .asks__foreign-yes { border-color: var(--accent); background: var(--accent); color: var(--on-btn); font-weight: 500; }
+.asks__foreign-buttons button:disabled { opacity: .55; cursor: not-allowed; }

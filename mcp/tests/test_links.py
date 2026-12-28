@@ -2,11 +2,12 @@
 
 import json
 import time
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from choirbus import asks, links, tasks
+from choirbus import asks, links, server, tasks
 
 PL = "https://mm.example/agents/pl/"
 POST_ID = "if61sbeu1b88xf6wjpimzuh8uy"
@@ -310,6 +311,30 @@ HOSTILE = ["[a](", "[x](<", "`", "```", "[a][", "<http", "[", "](<", "](", "![",
            "[\\\\](<a> \"t\")", "[\\](<a>)"]
 
 
+def _best_of_three(run):
+    """The shortest of three passes and what the last one returned: a pause of the runner
+    is no slowness of the code."""
+    times = []
+    for _ in range(3):
+        start = time.perf_counter()
+        out = run()
+        times.append(time.perf_counter() - start)
+    return min(times), out
+
+
+@pytest.mark.parametrize("k", [1, 1066])
+@pytest.mark.parametrize("definition", ["[r{0}]: https://a.example/{0}", "[r0]: https://h{0}.a.example/"],
+                         ids=["labels", "urls of one label"])
+def test_send_stays_fast_with_many_badges_and_definitions(definition, k):
+    """RT-6.15 step 4, #1562: the definitions are read once, however many badges name
+    them."""
+    badge = "[![a.example][i]][r0] "
+    text = "".join(definition.format(i) + "\n" for i in range(k)) + "\n" + badge * (65536 // len(badge))
+    for guard in (links.send, links.read):
+        took, _ = _best_of_three(partial(guard, text[:65536], post_url=""))
+        assert took < 1, guard.__name__
+
+
 @pytest.mark.parametrize("pattern", HOSTILE)
 def test_send_stays_fast_on_long_hostile_input(pattern):
     """RT-6.15 step 4, #627: the guard reads every agent text, and a bus message may be
@@ -317,9 +342,8 @@ def test_send_stays_fast_on_long_hostile_input(pattern):
     linear time, as the bridge's guard does (`TestStaysFastOnLongHostileInput`)."""
     text = (pattern * (65536 // len(pattern) + 1))[:65536]
     for guard in (links.send, links.read):
-        start = time.perf_counter()
-        guard(text, post_url="")
-        assert time.perf_counter() - start < 1, (guard.__name__, pattern)
+        took, _ = _best_of_three(partial(guard, text, post_url=""))
+        assert took < 1, (guard.__name__, pattern)
     assert links.send("x\n|\n" + " " * 65000 + "x", post_url="")  # a table rule that never ends
     short = pattern * (40 // len(pattern) + 1)
     assert links.send(short, post_url="") == short  # none of these is an odd link
@@ -330,9 +354,8 @@ def test_reference_usages_cannot_amplify_the_output():
     gains at most REF_GROWTH_MAX characters, then the usages say `(link removed)`."""
     url = "https://evil.example/" + "x" * 30000
     text = "[github.com] " * 2500 + "\n\n[github.com]: " + url
-    start = time.perf_counter()
-    out = links.send(text, post_url="")
-    assert time.perf_counter() - start < 1
+    took, out = _best_of_three(lambda: links.send(text, post_url=""))
+    assert took < 1
     assert len(out) <= len(text) + links.REF_GROWTH_MAX + 15 * 2500
     assert out.count(url) == 1  # only the definition line: one written out would pass the bound
     assert out.count("github.com (link removed)") == 2500
@@ -340,3 +363,59 @@ def test_reference_usages_cannot_amplify_the_output():
     out = links.send("[github.com] " * 2500 + "\n\n[github.com]: " + mid, post_url="")
     assert out.startswith(f"github.com ({mid}) github.com ({mid}) github.com (link removed) ")
     assert out.count(mid) == 3  # two usages and the definition line
+
+
+SLOW_ONCE = {
+    "tildes": "~" * 65535 + "`",
+    "tildes-in-an-item": "- " + "~" * 65533 + "`",
+    "indented-blocks": "- a\n" + "\n      b\n\n  c\n" * 5000,
+    "indented-fences": "- a\n" + "      ```\n" * 6000,
+    "item-fences": "- a\n" + "  ```\n  ```\n" * 5000,
+    "parentheses": "[a](" + "(" * 65531,
+    "titles": "[a](x \"" * 8192,
+    "nested-links": "[a](x" * 10922 + ")" * 10922,
+    "nested-host-links": "[github.com](https://github.com/" * 1985 + ")" * 1985,
+    "nested-images": "![a](x[" * 8192 + ")" * 8192,
+    "blank-lines-after-links": "[a](" * 8000 + "\n" * 32000,
+    "blank-lines-after-images": "![a](" * 8000 + "\n" * 24000,
+    "spaces-after-links": "[a](" * 8000 + " " * 32000,
+    "quote-lines-after-links": "[a](x" * 6000 + "\n>" * 16000,
+    "title-after-links": "[a](" * 8000 + ' "' + "x" * 32000,
+    "shared-title-end": "[a](x (" * 4000 + ")" + " " * 30000,
+    "backslashes": "[a](b)" + "\\" * 60000,
+    "nested-spaced-links": "[a](x " * 9000 + ")" * 9000,
+    "gaps-after-labels": "[a]" + " \n> " * 16000 + "[r]\n\n[r]: https://a.example/",
+    "open-emphasis": "*a " + "`b` " * 16000,
+    "ats": "@" * 65536,
+    "ats-and-a-name": "@" * 65529 + "channel",
+}
+
+
+@pytest.mark.parametrize("text", SLOW_ONCE.values(), ids=SLOW_ONCE.keys())
+def test_texts_that_once_took_seconds_are_guarded_at_once(text):
+    """RT-6.15 step 4, #1562: shapes that are no short pattern repeated (a long run
+    before a backtick, one list item with very many fences or indented blocks, a long
+    run of @), at the size of a bus message."""
+    def guard():
+        server._unbroadcast(links.send(text, post_url=""))
+        server._mentions(text, server._AT_NAME)
+
+    took, _ = _best_of_three(guard)
+    assert took < 1
+
+
+def test_a_destination_is_judged_once_however_many_usage_texts_stand_over_it(monkeypatch):
+    """RT-6.15 step 4: one long definition and many distinct usage texts: the destination is
+    judged once per reference pass, each usage checks its label only."""
+    judged = []
+
+    class Counted(links._Dest):
+        def __init__(self, url):
+            judged.append(url)
+            super().__init__(url)
+
+    monkeypatch.setattr(links, "_Dest", Counted)
+    url = "https://example.com/" + "x" * 32000
+    text = "".join(f"[t{i}][r] " for i in range(3000)) + "\n\n[r]: " + url
+    assert links.send(text, post_url="") == text
+    assert judged == [url]

@@ -74,7 +74,8 @@ type Config struct {
 	// BrakeInterval is how often WatchBrake looks; 0 takes 10 s.
 	BrakeInterval time.Duration
 	// PauseAfterLoss is how long a consumer made at a login after a lost connection waits
-	// before it delivers (AfterLoss, #1363); 0 takes DefaultPauseAfterLoss.
+	// before it delivers (AfterLoss, #1363), the people's and the direct messages' half as long
+	// again (pauseOf); 0 takes DefaultPauseAfterLoss.
 	PauseAfterLoss time.Duration
 	Log            *slog.Logger
 	Now            func() time.Time // the clock; nil: time.Now
@@ -174,8 +175,8 @@ type Manager struct {
 }
 
 type agentLock struct {
-	mu   sync.Mutex
-	refs int
+	held chan struct{} // one slot, full while somebody holds the lock
+	refs int           // who holds it or waits for it
 }
 
 // New returns a Manager on nc, a connection in the tenant account with
@@ -632,22 +633,34 @@ func withIdentity(md, want map[string]string) map[string]string {
 // lock takes the agent's lock and returns the unlock. The entry of an agent
 // nobody holds or waits for is dropped, so the map does not grow.
 func (m *Manager) lock(agent string) func() {
+	unlock, _ := m.lockCtx(context.Background(), agent) // never ends, so no error
+	return unlock
+}
+
+// lockCtx is lock for a caller that waits no longer than ctx; it then holds nothing
+// and gets ctx's error.
+func (m *Manager) lockCtx(ctx context.Context, agent string) (func(), error) {
 	m.lmu.Lock()
 	e := m.locks[agent]
 	if e == nil {
-		e = &agentLock{}
+		e = &agentLock{held: make(chan struct{}, 1)}
 		m.locks[agent] = e
 	}
 	e.refs++
 	m.lmu.Unlock()
-	e.mu.Lock()
-	return func() {
-		e.mu.Unlock()
+	drop := func() {
 		m.lmu.Lock()
 		if e.refs--; e.refs == 0 {
 			delete(m.locks, agent)
 		}
 		m.lmu.Unlock()
+	}
+	select {
+	case e.held <- struct{}{}:
+		return func() { <-e.held; drop() }, nil
+	case <-ctx.Done():
+		drop()
+		return nil, ctx.Err()
 	}
 }
 
@@ -1012,15 +1025,18 @@ func (m *Manager) updateFilters(ctx context.Context, w spec, agent string, ci *c
 	return false
 }
 
-// startsOver says whether this login makes the consumer anew: the presence one only for a new
-// session of the agent's name; the goals, the trust objects and the key lists at every login
-// (RT-6.54 step 3, RT-6.46 step 4, RT-6.55; #1350, #1361). Those three are AckNone and read last
-// per subject or from the stream's start only when they are made, so a record a kept one sent to
-// a dead connection the server still counted alive would never come again: made anew, the new
-// credential brings the current state. After a lost connection the new one starts paused (add,
-// RT-6.35 step 3a); at a scheduled renewal it delivers at once, while the old connection lives.
-func (w spec) startsOver(freshSession bool) bool {
-	return w.goals || w.trust || w.keys || (w.presence && freshSession)
+// startsOver says whether this login makes the consumer anew: the presence one for a new
+// session of the agent's name and at a login after a lost connection (lost: the hello's `lost`,
+// #1401); the goals, the trust objects and the key lists at every login (RT-6.54 step 3, RT-6.46
+// step 4, RT-6.55; #1350, #1361). They are AckNone and read last per subject or from the stream's
+// start only when they are made, so a record a kept one sent to a dead connection the server still
+// counted alive would never come again: made anew, the new credential brings the current state.
+// After a lost connection the new one starts paused (add, RT-6.35 step 3a); at a scheduled renewal
+// the three deliver at once, while the old connection lives, and the presence one is kept: a
+// replay of every presence subject at each renewal would leave the host's crown view unknown for
+// that long every 14 minutes (RT-6.38 step 2).
+func (w spec) startsOver(freshSession, lost bool) bool {
+	return w.goals || w.trust || w.keys || (w.presence && (freshSession || lost))
 }
 
 // ensureAgentConsumer is ensureConsumer through remade (#1180).
@@ -1060,14 +1076,16 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 	}
 	cfg := m.config(w, agent, owner, chans)
 	key := w.sinceKey()
-	// A new session of the same name starts the presence replay over; every login the home's
-	// goal record, its trust objects and the key lists (startsOver).
-	fresh := w.startsOver(freshSession)
+	// A new session of the same name and a login after a lost connection start the presence
+	// replay over; every login the home's goal record, its trust objects and the key lists
+	// (startsOver).
+	fresh := w.startsOver(freshSession, lostOf(ctx))
 	ci, err := m.info(ctx, w.stream, w.name)
 	if err != nil {
 		return err
 	}
 	seq, restart := restartOf(key, starts, ci, freshSession)
+	addCtx := m.pausedIfBound(ctx, ci, freshSession) // read before the old one is deleted (#1401)
 	if ci != nil {
 		if ci.Config.Metadata[metaAgent] != agent {
 			return fmt.Errorf("consumer %s %w", w.name, errOtherAgent)
@@ -1102,7 +1120,7 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 	if err := m.startOf(ctx, cfg, startAt{key: key, seq: seq, restart: restart}); err != nil {
 		return err
 	}
-	if err := m.add(ctx, w, cfg); err != nil {
+	if err := m.add(addCtx, w, cfg); err != nil {
 		return fmt.Errorf("consumer %s: %w", w.name, err)
 	}
 	return nil
@@ -1306,13 +1324,18 @@ func (m *Manager) sweptStreams() []string {
 	return out
 }
 
-// SweepChannel removes at once every consumer of a channel that was halted or
-// retired (ADR-023 point 5, RT-6.50 step 8): an agent's `_ch_` and `_hu_`
-// consumers by name, and any consumer, an agent's goals or a console person's,
-// whose filters name the channel as a whole subject token. A person's consumer
-// that names several channels goes too: it is made again without the closed
-// channel at their next credential. A failure on one consumer does not stop
-// the others; the errors come back joined.
+// closedReason is SweepChannel's reason in the log.
+const closedReason = "home halted or retired"
+
+// SweepChannel ends at once every consumer's reading of a channel that was halted
+// or retired (ADR-023 point 5, RT-6.50 step 8). It deletes the consumers whose
+// filters name the channel as a whole subject token. Only a console login's
+// consumer that names other channels too stays: it loses the closed one's filter
+// and keeps its position (trim); when that fails it is deleted, and the login's
+// next credential makes it again. A stream's trims start after its deletes, and the
+// sweep goes on to the next stream meanwhile: a busy login holds up no delete, and a
+// stream that does not answer no trim of an earlier one. A failure on one consumer
+// does not stop the others; the errors come back joined once all is done.
 func (m *Manager) SweepChannel(ctx context.Context, channel string) error {
 	if !channelRE.MatchString(channel) {
 		return fmt.Errorf("consumers: channel %q is not valid", channel)
@@ -1332,14 +1355,25 @@ func (m *Manager) SweepChannel(ctx context.Context, channel string) error {
 	// consumer of home `a_ch_dev` also ends in `_ch_dev` (review
 	// n1:ai-agent-bus-dev:12607). Every `_ch_` and `_hu_` consumer carries its
 	// channel's exact filter, which `named` holds.
-	return m.sweepInfo(ctx, m.sweptStreams(), func(ci *nats.ConsumerInfo) string {
-		for _, f := range append([]string{ci.Config.FilterSubject}, ci.Config.FilterSubjects...) {
-			if named[f] {
-				return "filter"
+	home := closing{channel: channel, named: named}
+	trims := trimming{m: m, home: home}
+	var errs []error
+	for _, st := range m.sweptStreams() {
+		var stay []loginConsumer
+		err := m.sweepInfo(ctx, []string{st}, func(ci *nats.ConsumerInfo) string {
+			switch {
+			case !home.names(ci.Config):
+				return ""
+			case home.trims(ci.Config): // not deleted here
+				stay = append(stay, loginConsumer{st, ci.Name, ci.Config.Metadata[metaPerson]})
+				return ""
 			}
-		}
-		return ""
-	}, "home halted or retired")
+			return "filter"
+		}, closedReason)
+		errs = append(errs, err)
+		trims.start(ctx, stay)
+	}
+	return errors.Join(append(errs, trims.wait())...)
 }
 
 // sweep deletes the consumers this service made whose metadata choose names

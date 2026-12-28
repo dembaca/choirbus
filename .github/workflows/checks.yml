@@ -42,13 +42,23 @@ jobs:
       - name: arc42 cross-section consistency
         run: python3 scripts/arc42-lint/arc42-lint.py docs/arc42 --strict --format github
 
+      # For a pull request the base is the first parent of the checked-out merge
+      # commit, not github.event.pull_request.base.sha: that one is the base
+      # branch's head at the PR's last push, while GitHub checks out the merge
+      # with the branch's head now. After the base branch moved, the old sha
+      # blamed the PR for the base's own new files (#1676, seen on #1627).
+      # HEAD^1 is the base's head in that merge, so doc-check's merge base is
+      # HEAD^1 itself and its diff is exactly the PR's change. fetch-depth: 0
+      # above holds HEAD^1. Other events pass no base, as before.
       - name: doc map, RT ids, changelog
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          EVENT: ${{ github.event_name }}
           NO_DOC_CHANGE: ${{ contains(github.event.pull_request.labels.*.name, 'no-doc-change') }}
         run: |
           args=()
-          [ -n "$BASE" ] && args+=(--base "$BASE")
+          if [ "$EVENT" = "pull_request" ]; then
+            args+=(--base "$(git rev-parse HEAD^1)")
+          fi
           [ "$NO_DOC_CHANGE" = "true" ] && args+=(--skip-doc-map)
           python3 scripts/doc-check.py "${args[@]}"
 
@@ -64,8 +74,8 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.py != 'false' }}
     runs-on: ubuntu-latest
-    # Like the 3.11 job's bound for the same suite; a hang fails in minutes.
-    timeout-minutes: 15
+    # Like the 3.11 job's bound for the same suite, which takes 13 to 15 min by now; a hang still ends.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       # The older hosts' readers run from their own release tags (older_hosts.py,
@@ -82,10 +92,10 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.py != 'false' }}
     runs-on: ubuntu-latest
-    # The old suite's wall (7-8 min plain plus the real-server tests). This
+    # The suite with the real-server tests takes 16 to 20 min by now. This
     # bounds a hang (a stuck test once held the runner to GitHub's 6 h default),
     # with room for a slow runner.
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       # The older hosts' tags, as in the tests job.
@@ -117,7 +127,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.py != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15   # the suite without the live NATS tests, ~2 min
+    timeout-minutes: 30   # the suite without the live NATS tests, 13 to 16 min
     steps:
       - uses: actions/checkout@v4
       # The older hosts' tags, as in the tests job.
@@ -401,7 +411,7 @@ jobs:
   # the workflow): a skipped job counts as passed for a required check, and the
   # publish job below needs one answer for a push. `docs` and `lint` always run.
   #
-  # A pull request is diffed against its base; a push to main and a manual run
+  # A pull request is diffed against its base (the merge's first parent); a push to main and a manual run
   # run everything, as before. A changed file no area claims, and that is not
   # pure documentation, makes every job run. Runtime texts (skills/, the hooks,
   # the MCP server's instructions) are code.
@@ -423,17 +433,21 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0   # the PR's base and a push's previous head, for the diff
+      # For a pull request the base is the first parent of the checked-out merge
+      # commit (HEAD^1), not github.event.pull_request.base.sha: as in the docs job,
+      # the latter is the base branch's head at the PR's last push, and after the
+      # base moved the diff also held the base's own new files, so jobs the PR does
+      # not need ran (#1676).
       - name: git diff against the base or the previous head
         id: areas
         env:
           EVENT: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
           py=false oc=false pi=false site=false con=false publish=false pkg=false
           all() { py=true oc=true pi=true site=true con=true pkg=true; }
           base=""
-          [ "$EVENT" = "pull_request" ] && base="$PR_BASE"
+          [ "$EVENT" = "pull_request" ] && base="$(git rev-parse HEAD^1)"
           [ "$EVENT" = "push" ] && base="$PUSH_BEFORE"
           have_base=false
           if [ -n "$base" ] && git cat-file -e "${base}^{commit}" 2>/dev/null; then

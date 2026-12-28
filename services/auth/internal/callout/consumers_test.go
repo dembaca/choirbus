@@ -1148,10 +1148,13 @@ func TestAFreshHostReadsPresenceAgainARenewalDoesNot(t *testing.T) {
 	if got := take(in, 300*time.Millisecond); len(got) != 0 {
 		t.Fatalf("a renewal replayed %d messages", len(got))
 	}
-	// A new session of the same agent, within the inactivity hour.
-	if _, err := c.login("alice", host, Hello{Home: "home", Since: map[string]uint64{"@presence": 1}}); err != nil {
+	// A new session of the same agent, within the inactivity hour, after the old process ended.
+	c.endProcess(a, "PRESENCE", a.name+"_presence")
+	b, err := c.login("alice", host, Hello{Home: "home", Since: map[string]uint64{"@presence": 1}})
+	if err != nil {
 		t.Fatal(err)
 	}
+	in = c.listen(b, "deliver."+a.name+".presence")
 	fresh := c.info("PRESENCE", a.name+"_presence")
 	if fresh == nil || !fresh.Created.After(before.Created) {
 		t.Fatalf("a fresh session did not recreate the presence consumer: %+v", fresh)
@@ -1190,12 +1193,25 @@ func TestTheGoalRecordIsReadAgainAtEveryLogin1361(t *testing.T) {
 	if got := take(in, 300*time.Millisecond); !oneOnSubject(got, "goals.home.v1") {
 		t.Fatalf("a renewal replayed %d records, want the current one", len(got))
 	}
-	c.mustLogin("alice", host, Hello{Home: "home", Since: map[string]uint64{"@presence": 1}})
+	c.endProcess(a, "GOALS", a.name+"_goals") // the old process ended: its new session pauses nothing
+	b := c.mustLogin("alice", host, Hello{Home: "home", Since: map[string]uint64{"@presence": 1}})
+	in = c.listen(b, "deliver."+a.name+".goals")
 	fresh := c.goalsRemade(a, after, "a fresh session did not recreate the goals consumer")
 	if fresh.Config.DeliverPolicy != nats.DeliverLastPerSubjectPolicy {
 		t.Errorf("recreated goals consumer: policy %v", fresh.Config.DeliverPolicy)
 	}
 	waitFor(t, "the goal record replayed", seenSubject(in, "goals.home.v1"))
+}
+
+// endProcess closes a's connection as a host process that ends cleanly and waits until the server
+// counts no subscriber of stream's consumer, so the next session's login pauses nothing (#1401).
+func (c *cl) endProcess(a *agent, stream, consumer string) {
+	c.t.Helper()
+	a.nc.Close()
+	waitFor(c.t, "the old process gone", func() bool {
+		ci := c.info(stream, consumer)
+		return ci == nil || !ci.PushBound
+	})
 }
 
 // goalsRemade returns a's goals consumer, failing with why when there is none or it is no

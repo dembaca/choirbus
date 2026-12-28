@@ -17,8 +17,9 @@ from test_foreigngate_release import MM_POST, FullInbox, Port, _gate, _held, _pe
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 
-from choirbus import a2a, asks, foreignanswer, foreigngate, foreignhold, foreignrecord, foreignrewind, foreignview
-from choirbus.foreignhold import Held
+from choirbus import (a2a, asks, foreignanswer, foreignarrival, foreignentry, foreigngate, foreignhold, foreignrecord,
+                      foreignrewind, foreignsweep, foreignview)
+from choirbus.foreignentry import Held
 from choirbus.model import Post
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
@@ -61,8 +62,8 @@ def test_once_is_handed_over_once_by_a_reconnect_and_the_retry(monkeypatch: pyte
     original, held = _held(client)
     del client.memory[original.id]
     g = _gate(client)
-    foreigngate._SWEPT.add(AGENT)
-    monkeypatch.setattr(foreigngate, "RETRY_SEC", 0.05)
+    foreignsweep._SWEPT.add(AGENT)
+    monkeypatch.setattr(foreignsweep, "RETRY_SEC", 0.05)
     asks.add(AGENT, held.ask, "dembaca", kind="question")
 
     async def run() -> None:
@@ -80,12 +81,12 @@ def test_a_post_not_judged_yet_is_delivered_once_by_the_backfill_and_the_start(
     e = _person_post()
     client.memory[e.post.id] = e.post
     _setting("approved", ("alice", "stranger"))  # once the carrier is read: a request ok
-    real, waits = foreigngate.current, [True]
+    real, waits = foreignarrival.current, [True]
 
     async def setting(now: float | None = None) -> foreignrecord.Setting:
         return _wait_setting() if waits[0] else await real(now)
-    monkeypatch.setattr(foreigngate, "current", setting)
-    monkeypatch.setattr(foreigngate, "RETRY_SEC", 0.05)
+    monkeypatch.setattr(foreignarrival, "current", setting)
+    monkeypatch.setattr(foreignsweep, "RETRY_SEC", 0.05)
     g = _judging(client)
 
     async def run() -> None:
@@ -139,18 +140,18 @@ def test_a_start_before_the_carrier_is_read_judges_again_at_the_next_connect(
     client = Port()
     original, _ = _held(client)
     _restart()
-    real = foreigngate.current
+    real = foreignarrival.current
 
     async def unread(now: float | None = None) -> foreignrecord.Setting:
         return _wait_setting()
-    monkeypatch.setattr(foreigngate, "current", unread)
+    monkeypatch.setattr(foreignarrival, "current", unread)
     g = _gate(client)
     asyncio.run(g.connected())
-    assert AGENT not in foreigngate._SWEPT                               # not judged: the start is not done
-    monkeypatch.setattr(foreigngate, "current", real)                    # the carrier is read now
+    assert AGENT not in foreignsweep._SWEPT                               # not judged: the start is not done
+    monkeypatch.setattr(foreignarrival, "current", real)                    # the carrier is read now
     asyncio.run(g.connected())
     assert len(gatehost.asked) == 2
-    assert foreignhold.held_for(AGENT)[original.id].by == foreignhold.this_process()
+    assert foreignhold.held_for(AGENT)[original.id].by == foreignentry.this_process()
 
 
 def test_a_start_before_the_home_is_attested_keeps_the_post_held(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -160,7 +161,7 @@ def test_a_start_before_the_home_is_attested_keeps_the_post_held(monkeypatch: py
 
     async def doubt(now: float | None = None) -> foreignrecord.Setting:
         return foreignrecord.Setting(why="the login service attests no home for this session now")
-    monkeypatch.setattr(foreigngate, "current", doubt)
+    monkeypatch.setattr(foreignarrival, "current", doubt)
     g = _gate(client)
     asyncio.run(g.connected())
     assert original.id in foreignhold.held_for(AGENT) and not g.inbox.classified
@@ -192,7 +193,7 @@ def test_a_reply_in_a_thread_not_read_is_held_while_a_record_is_in_force() -> No
     e = ClassifiedEvent(kind="watched_channel", post=Post(id=MM_POST, channel_id="c", root_id=MM_ROOT,
                                                            user_id=STRANGER, create_at=int(time.time() * 1000),
                                                            message=TEXT))
-    assert asyncio.run(inbox._foreign._foreign(e, None)) == foreigngate.DECIDED
+    assert asyncio.run(inbox._foreign._foreign(e, None)) == foreignarrival.DECIDED
     assert e.held_back and TEXT not in e.post.message
 
 
@@ -251,7 +252,7 @@ def test_an_owner_s_answer_while_the_store_is_locked_is_tried_again(monkeypatch:
         store.unlock(handle)
         await asyncio.sleep(0.5)
     asyncio.run(run())
-    assert len(g.inbox.queued) == 1 and foreignhold.held_for(AGENT)[held.post].answer == foreignhold.ONCE
+    assert len(g.inbox.queued) == 1 and foreignhold.held_for(AGENT)[held.post].answer == foreignentry.ONCE
 
 
 def test_drop_and_update_reach_an_entry_kept_for_this_session_only(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -260,8 +261,8 @@ def test_drop_and_update_reach_an_entry_kept_for_this_session_only(monkeypatch: 
     monkeypatch.setattr(foreignhold, "_name", lambda: "")               # the store cannot be used
     assert not foreignhold.hold(h)
     monkeypatch.setattr(foreignhold, "_name", name)                     # and can again
-    foreignhold.update(h.key, answer=foreignhold.ONCE)
-    assert foreignhold.held_for(AGENT)[h.post].answer == foreignhold.ONCE
+    foreignhold.update(h.key, answer=foreignentry.ONCE)
+    assert foreignhold.held_for(AGENT)[h.post].answer == foreignentry.ONCE
     foreignhold.drop(h.key)
     assert h.post not in foreignhold.held_for(AGENT)
 
@@ -272,11 +273,25 @@ def test_the_consumer_is_not_rewound_for_an_entry_that_can_no_longer_come_throug
     assert foreignrewind.rewind(since, AGENT, HOME) == (since, {})
 
 
+def test_an_ask_open_as_the_setting_changes_to_nobody_still_takes_the_owners_once(gatehost: SimpleNamespace) -> None:
+    """The owner's explicit yes to that very post, also after a sweep under "Nobody"; a new request raises no ask."""
+    client = Port()
+    original, held = _held(client)
+    _offer(_record("nobody", at=30))
+    g, second = _gate(client), _person_post(MM_SECOND)
+    foreignsweep._SWEPT.add(AGENT)                                       # the process that asked runs on
+    asyncio.run(g.connected())
+    assert asyncio.run(foreigngate.arrive(foreignarrival._Arrival(g, second, False, None))) == foreignarrival.DECIDED
+    assert len(gatehost.asked) == 1 and foreignhold.held_for(AGENT)[original.id].ask == held.ask
+    _react(g, held, "two")
+    assert [e.post.id for e in g.inbox.queued if not e.held_back] == [original.id]
+
+
 def test_write_again_only_where_it_was_asked_about() -> None:
     _setting("nobody")                                                  # held quietly: no ask, nobody told
     client = Port()
     e = _person_post()
-    assert asyncio.run(foreigngate.arrive(foreigngate._Arrival(_gate(client), e, False, None))) == "decided"
+    assert asyncio.run(foreigngate.arrive(foreignarrival._Arrival(_gate(client), e, False, None))) == "decided"
     _restart()
     asyncio.run(_gate(client).connected())                              # not in the memory: gone
     assert not client.sent and foreignhold.held_for(AGENT)[e.post.id].gone
@@ -296,5 +311,5 @@ def test_a_failed_read_asks_nobody_to_write_again() -> None:
 def test_a_long_post_cut_live_and_read_whole_from_the_history_has_one_digest() -> None:
     whole = Post(id=MM_POST, channel_id="c", user_id=STRANGER, message="x" * 20_000)
     live = dataclasses.replace(whole, message="x" * 16_000)             # the bridge's live copy (MaxText)
-    assert foreignhold.digest(whole) == foreignhold.digest(live)
-    assert foreignhold.digest(whole) != foreignhold.digest(dataclasses.replace(whole, message="y" * 20_000))
+    assert foreignentry.digest(whole) == foreignentry.digest(live)
+    assert foreignentry.digest(whole) != foreignentry.digest(dataclasses.replace(whole, message="y" * 20_000))

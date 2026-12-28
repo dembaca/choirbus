@@ -146,7 +146,10 @@ class Fleet:
     _members: dict[str, dict[str, tuple[int, float]]] = field(default_factory=dict)
     # channel -> agent -> stream sequence of its crown claim
     _claims: dict[str, dict[str, int]] = field(default_factory=dict)
-    _claim_at: dict[tuple[str, str], float] = field(default_factory=dict)
+    _claim_at: dict[tuple[str, str], float] = field(default_factory=dict)  # its place in the order
+    _claim_seen: dict[tuple[str, str], float] = field(default_factory=dict)  # its newest renewal
+    # #1573: (channel, agent) -> (server time, stream sequence) of its claim's withdrawal, kept 24 h
+    _withdrawn: dict[tuple[str, str], tuple[float, int]] = field(default_factory=dict)
     # agent -> (stream sequence, server time, home, record) of its open asks (RT-6.43 step 6)
     _asks: dict[str, tuple[int, float, str, AskRecord]] = field(default_factory=dict)
     # #1265: the hint records, by agent: (stream seq, server time, exp, hints); a note, no state of an ask
@@ -155,11 +158,9 @@ class Fleet:
     _attests: dict[str, tuple[int, float, Attestation]] = field(default_factory=dict)
     # notice key -> (the owner's anchor key of its subject, the open record) (RT-6.34)
     _notices: dict[str, tuple[str, notices.NoticeRecord]] = field(default_factory=dict)
-    _notice_cseq: int = 0
     count: Callable[[], None] | None = None   # the process-wide counter (#158, telemetry)
     # (home, agent, ask seq) -> the full card read from ASKCARDS (#667), None without a book
     card_lookup: Callable[[str, str, int], natsbus.OpenAsk | None] | None = None
-    _presence_cseq: int = 0
     _server_now: float = 0.0
     # the clocks beside each server stamp: (server time, monotonic time)
     # — the floor's elapsed time is monotonic, so a jump of the host's
@@ -193,7 +194,7 @@ class Fleet:
         return max(self._server_now, at + (time.monotonic() - mono))
 
     def on_delivery(self, subject: str, data: bytes, reply: str | None,
-                    stream: str, consumer: str) -> bool:
+                    stream: str, consumer: str, anew: bool = False) -> bool:
         """One delivery of the presence consumer: ``True`` when something in
         the fleet changed. Anything without this consumer's JetStream
         metadata is dropped, as NatsBus drops it."""
@@ -202,17 +203,17 @@ class Fleet:
             return False
         self.last_delivery_at = time.monotonic()
         self._see(ack.time)
-        if ack.consumer_seq <= self._presence_cseq:
+        if anew:   # the caller's Dedupe says so; a step back in the sequence alone does not (#1767)
             # The consumer was made anew (here: the console reconnected):
             # remembered claims may not be in the replay. Forget them; the asks
             # too: the new consumer may no longer cover a channel the person
             # lost, and its record would linger until it ran out (RT-6.43 step 6).
             self._claims.clear()
             self._claim_at.clear()
+            self._claim_seen.clear()
             self._asks.clear()
             self._hints.clear()
             self.synced = False
-        self._presence_cseq = ack.consumer_seq
         if ack.pending == 0:
             self.synced = True
             self.last_sync_at = time.monotonic()
@@ -246,14 +247,7 @@ class Fleet:
                 return True
             if (len(t) == 4 and t[0] == p and t[1] == "crown"
                     and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
-                decode_claim(data)
-                claims = self._claims.setdefault(t[2], {})
-                if (ack.time, ack.stream_seq) > (self._claim_at.get((t[2], t[3]), 0.0),
-                                                 claims.get(t[3], 0)):
-                    claims[t[3]] = ack.stream_seq
-                    self._claim_at[(t[2], t[3])] = ack.time
-                    return True
-                return False
+                return self._on_claim(t[2], t[3], data, ack)
             if (len(t) == 4 and t[0] == p and t[1] == "member"
                     and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
                 decode_claim(data)
@@ -282,6 +276,59 @@ class Fleet:
             return False
         return False
 
+    def _on_claim(self, channel: str, agent: str, data: bytes, ack: Any) -> bool:
+        """A crown claim, as the hosts order it (natsbus.NatsBus._on_claim): a renewal keeps
+        its place (natsbus.renewal_place, RT-6.38 step 1, #1416), any other claim counts when
+        it is newer than the one in view and moves behind. A withdrawal drops it, and a claim
+        from before a withdrawal counts for nothing (natsbus.withdrawn_before, #1573)."""
+        key = (channel, agent)
+        if natsbus.is_withdrawal(data):
+            return self._on_withdrawal(key, ack)
+        decode_claim(data)
+        if natsbus.withdrawn_before(self._withdrawn.get(key), ack.time, ack.stream_seq,
+                                    natsbus.decode_claim_since(data)):
+            return False
+        claims = self._claims.setdefault(channel, {})
+        kept = self._claim_at.get(key, 0.0) if agent in claims else None
+        place = natsbus.renewal_place(natsbus.decode_claim_since(data), ack.time, kept)
+        if place is not None:
+            claims.setdefault(agent, ack.stream_seq)
+            self._claim_at[key] = place
+            self._claim_seen[key] = max(self._claim_seen.get(key, 0.0), ack.time)
+            return True
+        if (ack.time, ack.stream_seq) > (self._claim_at.get(key, 0.0), claims.get(agent, 0)):
+            claims[agent] = ack.stream_seq
+            self._claim_at[key] = ack.time
+            return True
+        return False
+
+    def _on_withdrawal(self, key: tuple[str, str], ack: Any) -> bool:
+        """A claim's withdrawal (RT-6.38 step 1, #1573), as NatsBus._on_withdrawal: the claim and
+        its place are dropped, the withdrawal's (server time, sequence) kept 24 h; a claim newer
+        than it stays."""
+        mark, claims = (ack.time, ack.stream_seq), self._claims.get(key[0], {})
+        if mark <= self._withdrawn.get(key, (0.0, 0)):
+            return False
+        if key[1] in claims and mark <= (max(self._claim_at.get(key, 0.0), self._claim_seen.get(key, 0.0)),
+                                         claims[key[1]]):
+            return False
+        self._withdrawn[key] = mark
+        self._forget_claim(key)
+        return True
+
+    def _forget_claim(self, key: tuple[str, str]) -> None:
+        self._claims.get(key[0], {}).pop(key[1], None)
+        self._claim_at.pop(key, None)
+        self._claim_seen.pop(key, None)
+
+    def _prune_claims(self, edge: float) -> None:
+        """Drop the claims whose newest claim or renewal is older than `edge`, as NatsBus._see,
+        and the withdrawals older than it."""
+        for key in [k for k, at in self._claim_at.items() if max(at, self._claim_seen.get(k, 0.0)) < edge]:
+            self._forget_claim(key)
+        self._claims = {ch: c for ch, c in self._claims.items() if c}
+        self._withdrawn = {k: mark for k, mark in self._withdrawn.items() if mark[0] >= edge}
+
     def _see(self, at: float) -> None:
         """The newest server timestamp this console has seen; prunes like
         NatsBus: nothing older than the stream's 24 h max age stays.
@@ -306,6 +353,7 @@ class Fleet:
                 self._foreign_iat.pop(agent, None)
         self._attests = {a: row for a, row in self._attests.items()
                          if row[1] >= edge}
+        self._prune_claims(edge)
         self._asks = {a: row for a, row in self._asks.items() if self._ask_exp(row) > self.server_now}
         self._prune_hints()
         self._notices = {k: row for k, row in self._notices.items()
@@ -694,7 +742,7 @@ class Fleet:
         return out
 
     def on_notice(self, subject: str, data: bytes, headers: dict[str, str] | None,
-                  reply: str | None, consumer: str) -> bool:
+                  reply: str | None, consumer: str, anew: bool = False) -> bool:
         """One delivery of the login's notices consumer (RT-6.34): ``True`` when the open
         notices changed. ``$KV.BUS_NOTICES.<anchor key>.<key>``, read strictly
         (``notices.decode_record``); an open record is kept until its exp, a confirmed one,
@@ -706,10 +754,9 @@ class Fleet:
             return False
         self.last_delivery_at = time.monotonic()
         self._see(ack.time)
-        if ack.consumer_seq <= self._notice_cseq:
+        if anew:
             # the consumer made anew (a reconnect): it delivers every record again
             self._notices.clear()
-        self._notice_cseq = ack.consumer_seq
         t = subject.split(".")
         op = (headers or {}).get("KV-Operation", "")
         try:
@@ -933,11 +980,7 @@ class Fleet:
                 else _card(foreign.shown(whole), chosen=ask.chosen))
         card["sha256"] = answers.card_sha256(ask, whole)
         card["cut"] = ask.cut
-        if whole is not None and whole.cls:
-            # a classed ask (card v3, ADR-021): what a signed approval binds (RT-6.56 step 1), the
-            # asking session's NATS name included; no keys otherwise
-            card.update({"class": whole.cls, "action": whole.action, "object": whole.object,
-                         "scope": whole.scope, "agent": agent})
+        card.update(self._class_keys(agent, ask, whole))
         if whole is not None:
             card["full"] = True    # no key otherwise: the record's own wording, as before
             # the title too: the v2 hash covers the whole one, so the row shows the whole one
@@ -965,6 +1008,25 @@ class Fleet:
         if got is None or (got.mm, got.kind, got.asked) != (ask.mm, ask.kind, ask.asked):
             return None
         return got
+
+    def _class_keys(self, agent: str, ask: natsbus.OpenAsk,
+                    whole: natsbus.OpenAsk | None) -> dict[str, Any]:
+        """What a card says of the ask's class: of a classed ask (card v3, ADR-021) what a signed
+        approval binds (RT-6.56 step 1), the asking session's NATS name included; `class_pending`
+        while the class is not known (the page holds its yes back, #1767); else no key."""
+        if whole is not None and whole.cls:
+            return {"class": whole.cls, "action": whole.action, "object": whole.object,
+                    "scope": whole.scope, "agent": agent}
+        return {"class_pending": True} if self.class_pending(agent, ask, whole) else {}
+
+    def class_pending(self, agent: str, ask: natsbus.OpenAsk,
+                      whole: natsbus.OpenAsk | None) -> bool:
+        """Whether `ask` may have a class the console does not know yet (#1767): no full card of it
+        (`whole`) is read, and its agent's release classes its asks. The record carries no class,
+        so only the card tells; a question is never of class `effect` or `host`. No time limit: an
+        ask whose card never comes keeps its yes back until it ends."""
+        return (whole is None and ask.kind != "question"
+                and answers.release_classes(self.release_of(agent)))
 
     def answers_in(self, agent: str, home: str) -> bool:
         """Whether a console answer can reach `agent`'s ask filed in `home`: only in the home its

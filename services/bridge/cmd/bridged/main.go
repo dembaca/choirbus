@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -26,7 +25,6 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/agentbots"
-	"github.com/dembaca/choirbus/services/bridge/internal/commands"
 	"github.com/dembaca/choirbus/services/bridge/internal/config"
 	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
@@ -36,6 +34,7 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/mmws"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/reader"
+	"github.com/dembaca/choirbus/services/bridge/internal/records"
 	"github.com/dembaca/choirbus/services/bridge/internal/registrar/core"
 	"github.com/dembaca/choirbus/services/bridge/internal/registrar/mattermost"
 	"github.com/dembaca/choirbus/services/bridge/internal/release"
@@ -113,17 +112,15 @@ func run(log *slog.Logger) error {
 		defer wg.Done()
 		renewOnHomes(ctx, nc, renew, homesChanged, woke)
 	}()
-	permissionDMs := false // set once the permission handler is wired
-	fileCopies := false    // set once the file handler is wired
 	// The files' copies (RT-6.33, #411): the copies of the posts with files, written
 	// by the homes' mirrors and read by the file request's copy op.
 	copies := &mirror.Copies{}
-	// The status and header piece (piece9.go): the agents' bots show their status, and the
+	// The status and header piece (agentstatus.go): the agents' bots show their status, and the
 	// crown holder's header line is written with its own bot; nil without
 	// the agents' own bots.
 	// The crown claims (crowns.go): one view for the status piece and the crown records.
 	claims := newClaims(cfg, snapshot)
-	p9 := newPiece9(cfg, set, log, client, bots, snapshot, claims, attests)
+	agentStatus := newAgentStatus(cfg, set, log, client, bots, snapshot, claims, attests)
 	unreadOnDisconnect(nc, claims, attests)
 	if attestReaderOn(cfg) {
 		// the agent bots' readable names (#413) need the records too
@@ -137,13 +134,12 @@ func run(log *slog.Logger) error {
 		}()
 	}
 	// The request scaffold (ADR-014 phase 5, requests.go): wired only with CB_BRIDGE_REQ_PREFIX.
-	rw := wireRequests(ctx, requestDeps{cfg: cfg, log: log, nc: nc, kv: kv, set: set, client: client,
+	rw := wireRequests(ctx, requestDeps{cfg: cfg, log: log, nc: nc, kv: kv, seen: seen, set: set, client: client,
 		accounts: accounts, attests: attests, snapshot: snapshot, claims: claims, copies: copies,
-		bots: bots, p9: p9, wg: &wg})
+		bots: bots, agentStatus: agentStatus, wg: &wg})
 	h.useRequests(rw.rq)
-	permissionDMs, fileCopies = rw.permissionDMs, rw.fileCopies
 	pr := &presence.Reader{Log: log, Deliver: cfg.Deliver + ".presence", Into: snapshot}
-	pr.Shown = p9.shownStore()
+	pr.Shown = agentStatus.shownStore()
 	hr := &presence.RecordReader{Log: log, What: "homes", Name: homes.Consumer, Filter: homes.Filter,
 		Deliver: cfg.Deliver + ".homes", Stream: "PRESENCE", Into: homes.Sink{Set: set, Log: log}}
 	wg.Add(1)
@@ -237,10 +233,8 @@ func run(log *slog.Logger) error {
 	if cfg.AdminToken != "" {
 		in.Users = mm.New(cfg.MMURL, cfg.AdminToken)
 	}
-	// The signal names pieces 10 and 14 (RT-6.13) once the
-	// permission handler above is wired.
-	in.PermissionDMs = permissionDMs
-	in.FileCopies = fileCopies
+	// The signal names the pieces the request wiring above runs (10 and 14, 8, 13, 15).
+	rw.signalPieces(in)
 	if bots != nil {
 		in.BotPrefix = cfg.BotPrefix
 	}
@@ -273,7 +267,7 @@ func run(log *slog.Logger) error {
 			bots.WatchTeam(ctx, cfg.BotKeep, h.teamNote)
 		}()
 	}
-	p9.run(ctx, &wg)
+	agentStatus.run(ctx, &wg)
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", h)
@@ -291,10 +285,10 @@ func run(log *slog.Logger) error {
 			return err
 		}
 	}
-	var cmds *commands.Server
+	var cmds *records.Server
 	if cfg.RecordsOn() {
 		var err error
-		cmds, err = commands.New(commands.Config{Attestor: att, Homes: set,
+		cmds, err = records.New(records.Config{Attestor: att, Homes: set,
 			TrustedProxies: cfg.TrustedProxies, Log: log})
 		if err != nil {
 			return err
@@ -314,11 +308,11 @@ func run(log *slog.Logger) error {
 		defer wg.Done()
 		keeper.Run(ctx)
 	}()
-	// The goal record's writer (RT-6.46) needs the claims whatever piece 9's
+	// The goal record's writer (RT-6.46) needs the claims whatever the agent status's
 	// switches say: it is wired with the request prefix.
 	crowns, goals := cmds != nil, cfg.ReqPrefix != ""
 	(&crownClaims{claims: claims, deliver: cfg.Deliver + ".crown", log: log,
-		want: func() bool { return crowns || goals || p9.on() }}).run(ctx, &wg, nc)
+		want: func() bool { return crowns || goals || agentStatus.on() }}).run(ctx, &wg, nc)
 	// The release record (RT-6.30, #151 step 4): the registrar's route is always
 	// answered, with the registrar's exact 404 while no release is set — a host
 	// treats it as normal, and an absent route would count as a failed read. The
@@ -345,26 +339,28 @@ func run(log *slog.Logger) error {
 		log.Info("bridge: the release record is served", "version", cfg.ReleaseVersion,
 			"withdrawn", h.Withdrawn, "signers", cfg.ReleaseSignersFile != "", "kid", att.Kid())
 	}
-	gated, err := commands.ReadLimit(rel, cfg.TrustedProxies)
+	gated, err := records.ReadLimit(rel, cfg.TrustedProxies)
 	if err != nil {
 		return err
 	}
 	mux.Handle("GET /register/v1/release", gated)
-	mainLn, err := net.Listen("tcp", cfg.Listen)
+	stopListeners, err := serve(cfg, mux, bridgeMetrics{health: h, nats: nc.IsConnected,
+		mattermost: func() bool { return ws.Up() != 0 }, oldest: car.oldestUndelivered}, log)
 	if err != nil {
-		return fmt.Errorf("CB_BRIDGE_LISTEN_ADDR: %w", err)
+		return err
 	}
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}
+	// The bridge's status record for the console's Stats page (RT-6.66), beside the homes' readers.
+	wg.Add(1)
 	go func() {
-		if err := srv.Serve(mainLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Error("bridge: healthz", "error", err)
-		}
+		defer wg.Done()
+		(&statusWriter{started: started, now: time.Now, health: h, oldest: car.oldestUndelivered,
+			mattermost: func() bool { return ws.Up() != 0 },
+			publish:    inbound.Confirmed{NC: nc}.Publish, log: log}).run(ctx, statusPoll)
 	}()
-	log.Info("bridge: up", "homes", set.List(), "pinned", set.IsPinned(), "listen", cfg.Listen)
+	log.Info("bridge: up", "homes", set.List(), "pinned", set.IsPinned(), "listen", cfg.Listen, "metrics", cfg.MetricsListen)
 
 	<-ctx.Done()
-	_ = srv.Shutdown(context.Background())
+	stopListeners()
 	wg.Wait()
 	if h.failed.Load() {
 		return errors.New("a part of the bridge stopped; it exits so the supervisor restarts it")
@@ -426,6 +422,9 @@ func connect(cfg config.Config) (*nats.Conn, error) {
 		// A refused publish or subscribe is logged with its subject; the inbound
 		// path also sees its own refusals as errors (inbound.Confirmed).
 		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) {
+			if statusRefused(err) {
+				return // the status record's writer says it once (RT-6.66), not every minute
+			}
 			slog.Error("bridge: NATS refused", "error", err)
 		})}
 	seed, err := nats.NkeyOptionFromSeed(cfg.SeedFile)

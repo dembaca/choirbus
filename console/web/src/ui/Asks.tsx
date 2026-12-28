@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react"
+import { useEffect, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from "react"
 import { AnswerRefused, isNatsPostId, type AgentCard, type AnswerChoice, type Ask, type ConsoleApi, type GoalBy,
   type MemberAnswers, type Operator } from "../api/types"
 import { loginHref, SignedOutError } from "../api/http"
@@ -8,15 +8,22 @@ import { loadThread } from "./threadPosts"
 import { answerDisabled, overNats } from "./ThreadDrawer"
 import { since } from "../clock"
 import { repliesByOthers, unread, type Reads } from "../reads"
-import { SpeechBubbleIcon } from "./icons"
+import { SpeechBubbleIcon, ClockIcon } from "./icons"
+import { running } from "./gaps"
 import { Markdown } from "./markdown"
+import { Decision } from "./Decision"
 import { DEFAULT_PREFS, type AskState, type Prefs } from "../prefs"
 import { GOAL_BY_LABEL } from "./Progress"
 import { FollowOffersContext, useFollowOffer, useFollowOffers, type FollowOffer } from "./AskFollow"
 import { AskSigns, SignerContext, useAnswerSign, useSigner, type Sign } from "./AskSign"
-import { useWaived, WAIVED_MARK } from "./waived"
+import { awaitsClass } from "../trust/approve"
+import { rememberSent, sentBefore, useClassWaitedLong, type Sent } from "./askMemory"
+import { useWaived, WAIVED_MARK, type Waived } from "./waived"
+import { shortDay } from "./term"
+import { searchOf } from "../nav"
 import { ForeignBox, foreignTitle, foreignWho, useForeignData, type ForeignData } from "./ForeignAsk"
 import "./Asks.css"
+import "./Sending.css"
 
 export type { Sign } from "./AskSign"
 
@@ -130,7 +137,7 @@ const FRESH_LOGIN = "/login?fresh=1"
 const FRESH_GATE: LoginGate = { stale: false, href: FRESH_LOGIN }
 
 /** The gate for this page: open until the server refused an answer as `login_stale` (then
- * the refusal's own path). `/v1/me`'s fresh-login window is the Your Passkeys page's alone. A
+ * the refusal's own path). `/v1/me`'s fresh-login window is for the box "Your Passkeys" alone. A
  * fresh login loads the page again, which reads `/v1/me`. */
 function useLoginGate(operator: Operator | null): [LoginGate, (href: string | null) => void] {
   const [refused, setRefused] = useState<string | null>(null)
@@ -179,11 +186,15 @@ export function answeredText(ask: Ask): string {
  * answer (whyNotHere). The need is plain text, never markup. */
 export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThread, notices = null,
   onAnswered = () => {}, focus = null, loaded = true, onClearFocus = () => {}, prefs = DEFAULT_PREFS,
-  onPrefs = () => {}, onFollow }: {
+  onPrefs = () => {}, onFollow, onManage, waitingPrompts }: {
   api: ConsoleApi
   /** Open a home's follow form on the Manage page (RT-6.54 step 9); without it no ask offers
    * "Yes, and accept tasks from <owner> here". */
   onFollow?: (home: string) => void
+  /** Show the Manage page: where the marker of a setting that ends soon leads (#1493). */
+  onManage?: () => void
+  /** The open permission prompts among the `notices`, counted as open asks here as in the tab. */
+  waitingPrompts?: number
   /** The grouping and the folded groups, remembered per person (#800). */
   prefs?: Prefs
   onPrefs?: (patch: Partial<Prefs>) => void
@@ -191,8 +202,8 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   /** The ask a link pointed at (#669, nav.focusOf): unfolded, marked and scrolled to
    * once; the operator may fold it again. */
   focus?: { id: string; by?: string } | null
-  /** The asks were read at least once: only then is a focus that matches none "not in
-   * your view" rather than "not read yet". */
+  /** The asks were read from the bus: only then is an empty list empty, and a focus that matches
+   * none "not in your view" rather than "not read yet". */
   loaded?: boolean
   /** "Show all asks" under the note for a focus that matches none. */
   onClearFocus?: () => void
@@ -244,7 +255,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   const missing = focus !== null && loaded && focused === null
   return (
     <FollowOffersContext.Provider value={offers}><SignerContext.Provider value={signer}>
-      <AsksHead rows={all} prefs={prefs} onPrefs={onPrefs} />
+      <AsksHead rows={all} prompts={waitingPrompts} loaded={loaded} prefs={prefs} onPrefs={onPrefs} />
       {notices}
       {missing && (
         <div className="asks__missing" role="status">
@@ -254,7 +265,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
         </div>
       )}
       <AskGroups groups={groupAsks(rows, prefs.asksBy)} prefs={prefs} onPrefs={onPrefs} focusKey={focusKey}
-        empty={rows.length === 0} state={prefs.asksState}
+        empty={rows.length === 0} prompts={waitingPrompts} loaded={loaded} state={prefs.asksState}
         row={(ask) => {
           const key = askKey(ask)
           const count = counts[key]
@@ -263,6 +274,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
             <AskRow {...foreignRow({ ask, api, cards, me: operator, data: foreign, threads: thread !== null,
               onAnswered, onLoginStale: loginStale })} key={key} ask={ask} cards={cards} open={unfolded.has(key)} onToggle={() => toggle(key)}
               waived={waived(ask)}
+              onManage={onManage}
               onThread={thread}
               total={count?.total} fresh={fresh} item={itemProps(key === focusKey, focusRow)}>
               <Unfolded api={api} ask={ask} fresh={fresh}
@@ -298,23 +310,26 @@ async function sendForeign(api: ConsoleApi, ask: Ask, at: number, onLoginStale: 
   return got
 }
 
-/** The page's head: how many asks are open, where an answer goes, and Group by (#800). */
-function AsksHead({ rows, prefs, onPrefs }: {
+/** The page's head: how many asks are open, and Group by (#800). */
+function AsksHead({ rows, prompts = 0, loaded, prefs, onPrefs }: {
   rows: readonly Ask[]
+  /** The open permission prompts, counted here as in the tab (RT-6.13). */
+  prompts?: number
+  loaded: boolean
   prefs: Prefs
   onPrefs: (patch: Partial<Prefs>) => void
 }) {
   // No operator anchor yet (RT-6.43 step 6): "for you" is n/a, never guessed from a name.
   const unmarked = rows.some((a) => a.forMe === null)
-  const open = rows.filter((a) => a.end === "open" || a.end === "expired").length
+  const open = rows.filter((a) => a.end === "open" || a.end === "expired").length + prompts
   return (
     <div className="page-head">
       <div className="page-head__title">
         <h1>Asks</h1>
-        <span className="page-head__sub">
-          {open} open · answer here or in the chat; an answer here counts as yours.
+        {(loaded || open > 0) && <span className="page-head__sub">
+          {open} open
           {unmarked && <> "For you" is n/a without your anchor.</>}
-        </span>
+        </span>}
       </div>
       <div className="asks__controls">
         <AskStateFilter prefs={prefs} onPrefs={onPrefs} />
@@ -355,17 +370,24 @@ function AskGroupBy({ prefs, onPrefs }: { prefs: Prefs; onPrefs: (patch: Partial
   )
 }
 
+const NONE: Record<AskState, string> = { open: "No ask is open.", answered: "No ask is answered.", all: "No ask." }
+
 /** The asks in their groups (#800), each folding, with its count and how many wait on the
  * operator; a group with one that waits on them stays open. */
-function AskGroups({ groups, prefs, onPrefs, focusKey, empty, state, row }: {
+function AskGroups({ groups, prefs, onPrefs, focusKey, empty, prompts = 0, loaded, state, row }: {
   groups: AskGroup[]
   prefs: Prefs
   onPrefs: (patch: Partial<Prefs>) => void
   focusKey: string | null
   empty: boolean
+  prompts?: number
+  loaded: boolean
   state: AskState
   row: (ask: Ask) => ReactNode
 }) {
+  if (empty && !loaded) return null   // nothing is known: neither rows nor "none"
+  // an open prompt stands above as an open ask: no panel then says there is none
+  if (empty && prompts > 0 && state !== "answered") return null
   return (
     <section className="panel asks" aria-label="Asks">
       {groups.map((group) => {
@@ -391,7 +413,7 @@ function AskGroups({ groups, prefs, onPrefs, focusKey, empty, state, row }: {
           </div>
         )
       })}
-      {empty && <p className="asks__empty">{state === "answered" ? "No ask is answered." : state === "all" ? "No ask." : "No ask is open."}</p>}
+      {empty && <p className="asks__empty">{NONE[state]}</p>}
     </section>
   )
 }
@@ -423,13 +445,14 @@ function RowChips({ ask }: { ask: Ask }) {
 }
 
 /** One ask's row and, unfolded, its detail (the children). */
-function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, children, waived, title, box }: {
+function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, children, waived, onManage, title, box }: {
   ask: Ask
+  waived: Waived | null
+  onManage?: () => void
   /** In place of the ask's need. */
   title?: string
   /** Stands open under the row, which then unfolds nothing. */
   box?: ReactNode
-  waived: boolean
   /** null: no thread here (a member's read-only view, ADR-035). */
   onThread: ((ask: Ask) => void) | null
   cards: readonly AgentCard[]
@@ -445,13 +468,13 @@ function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, chil
       <div className="asks__row" {...(box ? {} : toggling(open, onToggle))}>
         <RowChips ask={ask} />
         <span className="asks__main">
-          <span className="asks__need">{title ?? ask.need}</span>
+          <span className="asks__need">{running(title ?? ask.need)}</span>
           <span className="asks__meta small muted">
             <AgentLabel name={askerName(ask, cards)} /> · {ask.home} · asked{" "}
             {ask.human ?? "no listed human"} · {ask.kind}
             {overNats(ask) && <> · <span title="asked over NATS; answer it here where its buttons show, else on its copy in Mattermost">over NATS</span></>}
           </span>
-          <WaivedNote show={waived} />
+          <WaivedNote waived={waived} onManage={onManage} />
         </span>
         <span className="asks__age num muted">{since(ask.at)}</span>
         <span className="asks__state">
@@ -501,7 +524,8 @@ const CARD_PARTS = [["Context", "context"], ["Recommendation", "recommendation"]
  * the answers an approval always has (go / no-go) as plain text. Context,
  * recommendation and where are the ask's Markdown, rendered inert (#519,
  * markdown.tsx); the decision's wording, which an approval counts for, is plain
- * text exactly as written, white space and line breaks kept. Long texts wrap,
+ * text exactly as written, white space and line breaks kept, a fenced block in it set
+ * in a monospaced box (Decision.tsx). Long texts wrap,
  * never cut. The box's buttons send where the console may answer (AnswerHere); while
  * the server refused an answer as `login_stale`, "Log in again" stands in their place
  * (LoginAgain).
@@ -531,7 +555,8 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
       <UnsignedNote ask={ask} />
       <div className="asks__unfolded-main">
         {CARD_PARTS.map(([caption, key]) => {
-          const text = ask[key]?.trim()
+          // the start is kept: an indented ``` there is text, and trimmed it would open a block (#1692)
+          const text = ask[key]?.trimEnd()
           return text ? (
             <div key={key} className="asks__part">
               <p className="small muted asks__caption">{caption}</p>
@@ -605,12 +630,13 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, th
   const expired = ask.end === "expired"
   const decision = ask.decision?.trim() ?? ""
   const here = canAnswer(ask)
+  const waited = useClassWaitedLong(api, ask)
   return (
     <div className="asks__box" aria-label="Answer">
       {ask.kind === "approval" && (decision
         ? <div className="asks__counts">
             <p>{approvalHeading(expired)}</p>
-            <p className="asks__text asks__decision">{ask.decision}</p>
+            <Decision text={ask.decision ?? ""} />
           </div>
         : <p className="asks__counts muted">The ask states no decision of its own; read {threads ? "its thread" : "it in the chat"} before you answer.</p>
       )}
@@ -621,12 +647,30 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, th
         : login.stale ? <LoginAgain href={login.href} />
         : <AnswerHere api={api} ask={ask} answers={answers} onAnswered={onAnswered} who={who}
             onLoginStale={onLoginStale} />)}
-      {(expired || !here) && <p className="muted small asks__why">
-        {expired ? "Expired: older than 24 hours, an answer approves nothing."
-          : `Disabled: ${whyNotHere(ask)}.`}
-      </p>}
+      <DisabledWhy ask={ask} expired={expired} here={here} waited={waited && !login.stale ? answers : null} />
     </div>
   )
+}
+
+/** The line under disabled buttons: an expired ask, one the console cannot answer, and one whose class has
+ * not come for long (#1767; `waited`: its answers). */
+function DisabledWhy({ ask, expired, here, waited }: {
+  ask: Ask; expired: boolean; here: boolean; waited: readonly string[] | null
+}) {
+  if (!expired && here && waited === null) return null
+  return (
+    <p className="muted small asks__why">
+      {expired ? "Expired: older than 24 hours, an answer approves nothing."
+        : here && waited !== null ? classNeverCame(ask, waited) : `Disabled: ${whyNotHere(ask)}.`}
+    </p>
+  )
+}
+
+/** Why the class is missing the console cannot know, so the line says only what is disabled (the "no" of a
+ * go / no-go ask still goes) and where an answer counts on every host: the agent's terminal. */
+function classNeverCame(ask: Ask, answers: readonly string[]): string {
+  const noGoes = answers.length === 2 && !awaitsClass(ask, "no")
+  return `${noGoes ? `“${answers[0]}” is disabled` : "Disabled"}: answer at the agent's terminal.`
 }
 
 /** The heading above an approval's decision: an expired ask approves nothing (#311 point 8),
@@ -635,9 +679,24 @@ export function approvalHeading(expired: boolean): string {
   return expired ? "It asked for approval of:" : "This counts as your approval of:"
 }
 
-/** The note of an ask an approval without a signature is enough for (RT-6.52 step 1b), else nothing. */
-function WaivedNote({ show }: { show: boolean }) {
-  return show ? <span className="asks__waived"><span className="chip">{WAIVED_MARK}</span></span> : null
+/** The note of an ask an approval without a signature is enough for (RT-6.52 step 1b), else nothing. In the
+ * last 7 days of the setting it names the end, amber, and leads to the Manage page (#1493). */
+export function WaivedNote({ waived, onManage }: { waived: Waived | null; onManage?: () => void }) {
+  if (waived === null) return null
+  if (waived.until === null) return <span className="asks__waived"><span className="chip">{WAIVED_MARK}</span></span>
+  const click = (e: MouseEvent<HTMLAnchorElement>) => {
+    e.stopPropagation() // not the row's fold
+    if (!onManage || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    e.preventDefault()
+    onManage()
+  }
+  return (
+    <span className="asks__waived">
+      <a className="term-soon" href={searchOf({ view: "homes" })} onClick={click}>
+        <ClockIcon />{WAIVED_MARK} until {shortDay(waived.until)}
+      </a>
+    </span>
+  )
 }
 
 /** The chip of an open ask whose host dropped an unsigned answer (#1265), else nothing. */
@@ -702,10 +761,11 @@ export const REFUSED: Record<string, string> = {
   unknown: "This ask is no longer open for you.",
   no_right: "The bus refused this answer here. If the agent trusted you only just now, log in again; otherwise your login gives no answer right in this ask's home (a halted home, or one outside the agent's own): answer it in the chat.",
   rate: "Too many answers in a short time: wait a few seconds and try again.",
-  unavailable: "The console has no connection to the bus right now: nothing was sent.",
+  unavailable: "Nothing was sent: try again in a moment.",
   cross_site: "Refused as a request from another site: nothing was sent.",
   body: "The console refused the request's form: reload the page and answer again.",
   media_type: "The console refused the request's form: reload the page and answer again.",
+  class_unknown: "Nothing was sent: try again in a moment.",
 }
 
 export type Outcome =
@@ -769,7 +829,9 @@ export async function sendAnswer(api: ConsoleApi, ask: Ask, answers: readonly st
   if (signed.kind !== "signed") return signed
   const { proof } = signed
   try {
-    return { kind: await api.answerAsk(shown, choice, proof) }
+    const kind = await api.answerAsk(shown, choice, proof)
+    rememberSent(api, shown, kind)
+    return { kind }
   } catch (err) {
     if (err instanceof AnswerRefused) {
       return err.state === "login_stale"
@@ -787,6 +849,24 @@ export async function sendAnswer(api: ConsoleApi, ask: Ask, answers: readonly st
     return { kind: "unsure",
              text: "The answer may not have been sent: try again (the same answer within a minute is not sent twice)." }
   }
+}
+
+/** Where the focus goes as the answer box changes: to Send on a pick, back to the picked answer after a
+ * Cancel or a refusal, and to the status region while a send runs and after it, the buttons being gone or
+ * disabled then. */
+function useAnswerFocus(state: AnswerState, { buttons, sendButton, status, last }: {
+  buttons: { current: (HTMLButtonElement | null)[] }
+  sendButton: { current: HTMLButtonElement | null }
+  status: { current: HTMLDivElement | null }
+  last: { current: number | null }
+}): void {
+  useEffect(() => {
+    if (state.busy) status.current?.focus()
+    else if (state.picked !== null) sendButton.current?.focus()
+    else if (last.current === null) return
+    else if (sentAlready(state)) status.current?.focus()
+    else buttons.current[last.current]?.focus()
+  }, [state])
 }
 
 /** The answer buttons that send (RT-6.43 step 14): a click picks an answer, a second
@@ -814,12 +894,7 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
   const [andFollow, setAndFollow] = useState(false)
   const { sign, pick } = useAnswerSign(ask)
   useEffect(() => { dispatch({ type: "card", card }) }, [card])
-  useEffect(() => {
-    if (state.picked !== null) sendButton.current?.focus()
-    else if (state.busy || last.current === null) return
-    else if (sentAlready(state)) status.current?.focus()   // the buttons are disabled now
-    else buttons.current[last.current]?.focus()
-  }, [state])
+  useAnswerFocus(state, { buttons, sendButton, status, last })
   const send = async (at: number, pickedOn: string | null) => {
     dispatch({ type: "sending" })
     const outcome = await sendAnswer(api, ask, answers, at, pickedOn, sign)
@@ -833,15 +908,29 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
     <AskSigns ask={ask} pick={pick} />
     <AnswerView answers={answers} state={state} buttons={buttons} sendButton={sendButton} status={status} who={who}
       follow={offer ? { offer, picked: andFollow } : undefined}
+      held={(at) => awaitsClass(ask, choiceOf(answers, at))}
+      earlier={sentBefore(api, ask)}
       onPick={(at, follow = false) => { last.current = at; setAndFollow(follow); dispatch({ type: "pick", at, card }) }}
       onSend={(at) => { void send(at, state.card) }}
       onCancel={() => { setAndFollow(false); dispatch({ type: "cancel" }) }} />
   </>)
 }
 
+/** The "Sent" line to show: of the answer just sent, else of one sent before on this card (#1767), none while
+ * a send runs. */
+function wentOf({ busy, outcome }: AnswerState, earlier: Sent | undefined): Sent | undefined {
+  if (outcome?.kind === "sent" || outcome?.kind === "confirmed") return outcome.kind
+  return busy ? undefined : earlier
+}
+
 /** What the answer buttons show for a state (AnswerHere keeps the state). */
-export function AnswerView({ answers, state, buttons, sendButton, status, who = null, follow, onPick, onSend, onCancel }: {
+export function AnswerView({ answers, state, buttons, sendButton, status, who = null, follow, held, earlier, onPick, onSend, onCancel }: {
   answers: readonly string[]
+  /** The answers that wait for the ask's class (#1767): their buttons are disabled. */
+  held?: (at: number) => boolean
+  /** An answer that went out on this card before the box was drawn anew: its line stays, the buttons answer
+   * again. */
+  earlier?: Sent
   /** "Yes, and accept tasks from <owner> here" (RT-6.54 step 9): the offer, and whether it is what was picked. */
   follow?: { offer: FollowOffer; picked: boolean }
   state: AnswerState
@@ -854,28 +943,45 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
   onSend: (at: number) => void
   onCancel: () => void
 }) {
-  const { picked, busy, outcome } = state
+  const { busy, outcome } = state
+  const as = who ? `as ${who}` : "under your name"
+  const went = wentOf(state, earlier)
+  return (
+    <>
+      {!busy && <AnswerChoices answers={answers} state={state} buttons={buttons} sendButton={sendButton}
+        follow={follow} held={held} onPick={onPick} onSend={onSend} onCancel={onCancel} />}
+      {/* One live region, there from the start, so its new text is announced; focus goes here
+          while a send runs (#1598) and after it, since the buttons are gone or disabled then. */}
+      <div role="status" tabIndex={-1} ref={(el) => { if (status) status.current = el }}>
+        {busy && <p className="small muted">Sending…</p>}
+        {went === "confirmed" && <p className="small asks__why">Answered: the agent took it.</p>}
+        {went === "sent" && <p className="small asks__why">
+          Sent {as}. The agent has not shown it yet; its server decides whether it counts.</p>}
+        {outcome?.kind === "unsure" && <p className="small asks__why">{outcome.text}</p>}
+      </div>
+      {outcome?.kind === "refused" && <RefusedLine text={outcome.text} login={outcome.login ?? outcome.again ?? null} />}
+    </>
+  )
+}
+
+/** The answer buttons, the follow offer and the second step that sends; gone while a send runs (#1598). */
+function AnswerChoices({ answers, state, buttons, sendButton, follow, held = () => false, onPick, onSend, onCancel }:
+  Omit<Parameters<typeof AnswerView>[0], "status" | "who">) {
+  const { picked } = state
   const following = follow?.picked === true && picked === 0
   const sent = sentAlready(state)
-  const as = who ? `as ${who}` : "under your name"
   return (
     <>
       <div className={`asks__answers asks__answers--${answers.length === 2 ? "side" : "stack"}`}>
         {answers.map((a, i) => (
-          <button key={i} type="button" disabled={busy || sent} aria-pressed={picked === i && !(following && i === 0)}
+          <button key={i} type="button" disabled={sent || held(i)} aria-pressed={picked === i && !(following && i === 0)}
             ref={(el) => { if (buttons) buttons.current[i] = el }}
             onClick={() => onPick(i)}>
             {answers.length > 2 && <kbd className="asks__key">{KEYS[i]}</kbd>}<span>{a}</span>
           </button>
         ))}
       </div>
-      {follow && (
-        <div className="asks__answers asks__answers--stack">
-          <button type="button" disabled={busy || sent} aria-pressed={following} onClick={() => onPick(0, true)}>
-            <span>Yes, and accept tasks from {follow.offer.owner} here</span>
-          </button>
-        </div>
-      )}
+      <FollowButton follow={follow} sent={sent} held={held(0)} pressed={following} onPick={onPick} />
       {picked !== null && !sent && (
         <div className="asks__confirm" role="group" aria-label="Send the answer">
           <p className="small">
@@ -884,21 +990,27 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
               coordinator in {follow.offer.home}: this answer counts for this one ask, and your agents accept them
               only once you save that form with your passkey.</>}
           </p>
-          <button type="button" disabled={busy} ref={(el) => { if (sendButton) sendButton.current = el }}
+          <button type="button" ref={(el) => { if (sendButton) sendButton.current = el }}
             onKeyDown={holdKeyRepeat} onClick={() => onSend(picked)}>Send</button>
-          <button type="button" disabled={busy} onClick={onCancel}>Cancel</button>
+          <button type="button" onClick={onCancel}>Cancel</button>
         </div>
       )}
-      {/* One live region, there from the start, so its new text is announced; focus goes here
-          after a send, since the buttons are disabled then. */}
-      <div role="status" tabIndex={-1} ref={(el) => { if (status) status.current = el }}>
-        {outcome?.kind === "confirmed" && <p className="small asks__why">Answered: the agent took it.</p>}
-        {outcome?.kind === "sent" && <p className="small asks__why">
-          Sent {as}. The agent has not shown it yet; its server decides whether it counts.</p>}
-        {outcome?.kind === "unsure" && <p className="small asks__why">{outcome.text}</p>}
-      </div>
-      {outcome?.kind === "refused" && <RefusedLine text={outcome.text} login={outcome.login ?? outcome.again ?? null} />}
     </>
+  )
+}
+
+/** "Yes, and accept tasks from <owner> here" (RT-6.54 step 9), where it is offered. */
+function FollowButton({ follow, sent, held, pressed, onPick }: {
+  follow: { offer: FollowOffer } | undefined; sent: boolean; held: boolean; pressed: boolean
+  onPick: (at: number, follow: boolean) => void
+}) {
+  if (!follow) return null
+  return (
+    <div className="asks__answers asks__answers--stack">
+      <button type="button" disabled={sent || held} aria-pressed={pressed} onClick={() => onPick(0, true)}>
+        <span>Yes, and accept tasks from {follow.offer.owner} here</span>
+      </button>
+    </div>
   )
 }
 

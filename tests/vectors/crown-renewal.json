@@ -1,0 +1,291 @@
+{
+  "about": "RT-6.38 step 1, #1416: the claim order after crown claims and renewals, the same answer from the MCP server (natsbus.NatsBus._on_claim, _on_renewal, renewal_place), the console (fleet.FleetView) and the bridge (presence.Claims.ObservedClaim). Each case's events are claims in order, `at` the stream's time in seconds since the epoch, `since` a renewal's place (a body {\"v\":1,\"since\":...}); every claimant has a fresh presence at `now`. `order` is the claim order then, first the holder. A renewal keeps the place of the claim in view, else the `since` it names; it is a plain claim when that place is more than RENEW_SINCE_MAX_SEC (a week) before it or after it, or, for a claim not in view, when its since is younger than RENEW_MIN_AGE_SEC (22 h).",
+  "cases": [
+    {
+      "name": "the issue's case: a 23 h renewal keeps its place",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a"
+        },
+        {
+          "at": 2000,
+          "name": "b"
+        },
+        {
+          "at": 83800,
+          "name": "a",
+          "since": 1000
+        }
+      ],
+      "now": 84000,
+      "order": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "a plain claim again moves behind",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a"
+        },
+        {
+          "at": 2000,
+          "name": "b"
+        },
+        {
+          "at": 83800,
+          "name": "a"
+        }
+      ],
+      "now": 84000,
+      "order": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "name": "a renewal keeps the claim alive past 24 h from its place",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a"
+        },
+        {
+          "at": 50000,
+          "name": "b"
+        },
+        {
+          "at": 83800,
+          "name": "a",
+          "since": 1000
+        }
+      ],
+      "now": 91000,
+      "order": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "a claim in view keeps its own place, whatever since the renewal names",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a"
+        },
+        {
+          "at": 2000,
+          "name": "b"
+        },
+        {
+          "at": 3000,
+          "name": "a",
+          "since": 2500
+        }
+      ],
+      "now": 3100,
+      "order": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "a young renewal of a claim not in view is plain",
+      "events": [
+        {
+          "at": 100000,
+          "name": "b"
+        },
+        {
+          "at": 100010,
+          "name": "a",
+          "since": 50000
+        }
+      ],
+      "now": 100100,
+      "order": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "name": "an old enough renewal of a claim not in view keeps its since",
+      "events": [
+        {
+          "at": 100000,
+          "name": "b"
+        },
+        {
+          "at": 100010,
+          "name": "a",
+          "since": 17000
+        }
+      ],
+      "now": 100100,
+      "order": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "a since more than a week before the renewal is plain",
+      "events": [
+        {
+          "at": 700000,
+          "name": "b"
+        },
+        {
+          "at": 700010,
+          "name": "a",
+          "since": 95000
+        }
+      ],
+      "now": 700100,
+      "order": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "name": "a since ahead of the renewal is plain",
+      "events": [
+        {
+          "at": 100000,
+          "name": "b"
+        },
+        {
+          "at": 100010,
+          "name": "a",
+          "since": 100020
+        }
+      ],
+      "now": 100100,
+      "order": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "name": "renewals keep a claim's place for the week",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a"
+        },
+        {
+          "at": 2000,
+          "name": "b"
+        },
+        {
+          "at": 83800,
+          "name": "a",
+          "since": 1000
+        },
+        {
+          "at": 166600,
+          "name": "a",
+          "since": 1000
+        },
+        {
+          "at": 249400,
+          "name": "a",
+          "since": 1000
+        },
+        {
+          "at": 332200,
+          "name": "a",
+          "since": 1000
+        },
+        {
+          "at": 415000,
+          "name": "a",
+          "since": 1000
+        },
+        {
+          "at": 497800,
+          "name": "a",
+          "since": 1000
+        },
+        {
+          "at": 580600,
+          "name": "a",
+          "since": 1000
+        },
+        {
+          "at": 580000,
+          "name": "b"
+        }
+      ],
+      "now": 580700,
+      "order": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "past the week a renewal of a claim in view is plain",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a"
+        },
+        {
+          "at": 2000,
+          "name": "b"
+        },
+        {
+          "at": 83800,
+          "name": "a",
+          "since": 1000
+        },
+        {
+          "at": 166600,
+          "name": "a",
+          "since": 1000
+        },
+        {
+          "at": 249400,
+          "name": "a",
+          "since": 1000
+        },
+        {
+          "at": 332200,
+          "name": "a",
+          "since": 1000
+        },
+        {
+          "at": 415000,
+          "name": "a",
+          "since": 1000
+        },
+        {
+          "at": 497800,
+          "name": "a",
+          "since": 1000
+        },
+        {
+          "at": 580600,
+          "name": "a",
+          "since": 1000
+        },
+        {
+          "at": 580000,
+          "name": "b"
+        },
+        {
+          "at": 663400,
+          "name": "a",
+          "since": 1000
+        }
+      ],
+      "now": 663500,
+      "order": [
+        "b",
+        "a"
+      ]
+    }
+  ]
+}

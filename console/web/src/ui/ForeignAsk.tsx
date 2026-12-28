@@ -6,15 +6,16 @@ import { type Ask, type ConsoleApi, type ForeignInfo, type HomesAnswer, type Key
 import { loginHref } from "../api/http"
 import { foreignRequestsEnvelope } from "../trust/build"
 import {
-  heldRecord, namesByAnchor, requester, type HeldRecord, type Requester,
+  heldRecord, namesByAnchor, requester, unsignedRecord, type HeldRecord, type Requester,
 } from "../trust/foreign"
 import { approveHere, RENEW_SEC, yesHereOffered, type Approved } from "../trust/foreignRequests"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { LIFE, normalAnchor, type ForeignLevel, type ForeignRequests } from "../trust/signedobj"
-import { approvalHomes, held, sendRecord } from "./approvalsSign"
+import { approvalHomes, goneHomes, held, homesFor, sendRecord, type Gone } from "./approvalsSign"
+import { Sending, useSendingFocus } from "./Sending"
 import { Markdown } from "./markdown"
 import type { ShownName } from "./agents"
-import { approvalLines, type ApprovalLine, type ForeignSetting, type Mark, type Marked } from "./foreignState"
+import { approvalLines, publicHome, type ApprovalLine, type ForeignSetting, type Mark, type Marked } from "./foreignState"
 import { homeOf, MarkedPeople } from "./ForeignRequests"
 import { followSignerOf } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
@@ -55,6 +56,7 @@ export const WHY = {
   none: "Nothing signed yet: answer Once or No",
   passkey: "No passkey: answer Once or No",
   record: "The record does not verify: answer Once or No",
+  unsigned: "Not signed yet, and set in another browser: answer Once or No",
   newer: "Signed elsewhere since: answer Once or No",
   full: "The record is full: answer Once or No",
 } as const
@@ -81,8 +83,8 @@ const cardOrder = (here: string) => (a: ApprovalLine, b: ApprovalLine): number =
 export function preview({ old, next }: { old: Entries; next: Entries },
                         { here, who, data }: { here: string; who: Requester; data: HomesAnswer }): PreviewLine[] {
   const names = namesByAnchor(data).set(who.anchor, who.name)
-  const open = (home: string): boolean => data.owned.some((h) => h.name === home && h.public)
-  return approvalLines({ before: settingOf(old), after: settingOf(next) }, { homes: approvalHomes(data), open, same: normalAnchor })
+  return approvalLines({ before: settingOf(old), after: settingOf(next) },
+    { homes: approvalHomes(data), open: (home) => publicHome(data, home), same: normalAnchor })
     .sort(cardOrder(here))
     .map((l) => ({ home: homeOf(l, "~"), members: l.members, people: l.people.map((p) => ({ ...p, who: names.get(normalAnchor(p.who)) ?? p.who })) }))
 }
@@ -101,17 +103,33 @@ function passkey(me: Operator, keys: KeysView | null): { key: string; rp: string
   return key === null ? null : { key, rp, keys }
 }
 
+const anchorOf = (me: Operator): string => me.anchor ?? ""
+
+/** The setting on the card: verified against the person's keys, or the one this browser sent before the first
+ * passkey, which is then signed whole (RT-6.64). Else why there is none. */
+async function onCard(f: ForeignInfo, anchor: string, keys: KeysView, now: number): Promise<HeldRecord | string> {
+  const bare = unsignedRecord(f, loadForeign(anchor))
+  if (bare === "foreign") return WHY.unsigned
+  return bare?.own ?? await heldRecord(f, anchor, keys, now) ?? WHY.record
+}
+
+/** The setting that the next record is built on: the card's, while no newer one is known. */
+async function inForce(f: ForeignInfo, me: Operator, keys: KeysView, now: number): Promise<HeldRecord | string> {
+  const old = await onCard(f, anchorOf(me), keys, now)
+  const newest = yesHereOffered(f.iat, true, Math.max(f.known, signedHere(me)))
+  return newest || old === WHY.record ? old : WHY.newer
+}
+
 /** What "Yes, and here" would sign, or why it signs nothing. */
 export async function prepare(f: ForeignInfo, me: Operator, data: ForeignData, now: number): Promise<Plan | string> {
   if (data.homes === null) return WHY.homes
-  const who = requester(f, me.anchor ?? "", data.homes)
+  const who = requester(f, anchorOf(me), data.homes)
   if (who === null) return WHY.unconfirmed
   if (!f.record || !f.iat) return WHY.none
   const signer = passkey(me, data.keys)
   if (signer === null) return WHY.passkey
-  const old = await heldRecord(f, me.anchor ?? "", signer.keys, now)
-  if (old === null) return WHY.record
-  if (!yesHereOffered(f.iat, true, Math.max(f.known, signedHere(me)))) return WHY.newer
+  const old = await inForce(f, me, signer.keys, now)
+  if (typeof old === "string") return old
   const next = approveHere(old, f.home, who.anchor, now)
   if (next === null) return WHY.full
   return {
@@ -176,10 +194,10 @@ export function signRecord(plan: Plan, me: Operator, nowMs: number): Note | { re
 
 /** Sends the record to the asked agent's home first, then to the person's other homes, and keeps it for the
  * Manage page. */
-export function deliverRecord(api: ConsoleApi, { rec, here, others, anchor }: {
-  rec: SavedForeign; here: string; others: string[]; anchor: string
+export function deliverRecord(api: ConsoleApi, { rec, here, others, anchor, gone }: {
+  rec: SavedForeign; here: string; others: string[]; anchor: string; gone?: Gone
 }) {
-  const homes = [...new Set([here, ...others, ...Object.keys(rec.old)])].filter((h) => !rec.took.includes(h))
+  const homes = homesFor({ required: [here], other: others, gone }, rec.old).filter((h) => !rec.took.includes(h))
   return sendRecord({
     api, record: rec, homes, required: [here], keep: (r) => { saveForeign(anchor, r) },
   })
@@ -192,6 +210,8 @@ function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBox
   const [note, setNote] = useState<Note | null>(null)
   const signed = useRef<SavedForeign | null>(null)
   const anchor = me.anchor ?? ""
+  // at every paint, not only at a send: this page too remembers a home it has seen as retired
+  const gone = goneHomes(data?.homes ?? null, anchor)
 
   const send = async (at: number, before: string[] = []): Promise<void> => {
     const got = await answer(at)
@@ -213,7 +233,7 @@ function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBox
   const deliver = async (rec: SavedForeign): Promise<void> => {
     if (!rec.took.includes(ask.home)) {
       const others = data?.homes ? approvalHomes(data.homes) : []
-      const got = await deliverRecord(api, { rec, here: ask.home, others, anchor })
+      const got = await deliverRecord(api, { rec, here: ask.home, others, anchor, gone })
       signed.current = got.saved ?? rec
       if (!got.saved?.took.includes(ask.home)) { setNote({ text: got.problem ?? "Nothing was sent.", login: got.login }); return }
     }
@@ -292,8 +312,10 @@ function Request({ f }: { f: ForeignInfo }) {
 const noRepeat = (e: { repeat: boolean; preventDefault: () => void }): void => { if (e.repeat) e.preventDefault() }
 
 function Status({ note }: { note: Note | null }) {
+  const line = useRef<HTMLDivElement | null>(null)
+  useEffect(() => { if (note) line.current?.focus() }, [note])   // #1598: from "Sending…" to what came of it
   return (
-    <div role="status">
+    <div role="status" tabIndex={-1} ref={line}>
       {note && <p className="small asks__why">{note.text}
         {note.login && <> <a className="link" href={loginHref(note.login)}>Log in again</a></>}</p>}
     </div>
@@ -304,8 +326,9 @@ export function ForeignBox(props: ForeignBoxProps) {
   const { ask, me, data } = props
   const plan = usePlan(ask.foreign, me, data)
   const state = useForeignAnswer(props)
-  const off = state.busy || state.done
-  const context = ask.context?.trim()
+  const sending = useSendingFocus(state.busy)
+  // the start is kept: an indented ``` there is text, and trimmed it would open a block (#1692)
+  const context = ask.context?.trimEnd()
   const ready = typeof plan === "object" ? plan : null
   return (
     <div className="asks__foreign" aria-label="Answer the request">
@@ -317,10 +340,13 @@ export function ForeignBox(props: ForeignBoxProps) {
           <Markdown className="asks__text" text={context} /></details>}
       </div>
       <div className="asks__foreign-buttons">
-        {ready && <button type="button" className="asks__foreign-yes" disabled={off} onKeyDown={noRepeat}
-          onClick={() => { state.sign(ready) }}>Yes, and here</button>}
-        <button type="button" disabled={off} onKeyDown={noRepeat} onClick={() => { state.plain(1) }}>Once</button>
-        <button type="button" disabled={off} onKeyDown={noRepeat} onClick={() => { state.plain(2) }}>No</button>
+        <Sending busy={state.busy} status={sending} />
+        {!state.busy && <>
+          {ready && <button type="button" className="asks__foreign-yes" disabled={state.done} onKeyDown={noRepeat}
+            onClick={() => { state.sign(ready) }}>Yes, and here</button>}
+          <button type="button" disabled={state.done} onKeyDown={noRepeat} onClick={() => { state.plain(1) }}>Once</button>
+          <button type="button" disabled={state.done} onKeyDown={noRepeat} onClick={() => { state.plain(2) }}>No</button>
+        </>}
       </div>
     </div>
   )
