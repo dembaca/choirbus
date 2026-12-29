@@ -5654,9 +5654,15 @@ async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool 
                               routes=await lease.routes(_get_client()) if crown else None,
                               agent_thread=crown and await _agent_thread(item, uid, wake))
     _mark_crown(item, why, wake)
-    if why and wake == lease.WAKE_OPEN and not look:
-        opencall.hand_over(_get_client(), event.post.id)  # RT-6.62 step 7: from here its 👀 may be given
+    _hand_over_open(why, wake, event, look)
     return why
+
+
+def _hand_over_open(why: str, wake: str, event: Any, look: bool) -> None:
+    """RT-6.62 step 7: an open call the push wakes the agent with goes to the model now (opencall.hand_over): from
+    here its 👀 may be given; never for `look` (/v1/wake hands nothing over)."""
+    if why and wake == lease.WAKE_OPEN and event is not None and not look:
+        opencall.hand_over(_get_client(), event.post.id)
 
 
 def _open_followed(event: Any) -> bool:
