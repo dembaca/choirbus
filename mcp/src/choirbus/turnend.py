@@ -98,17 +98,24 @@ def no_wake() -> dict[str, Any]:
     return {"wake": False, "reason": "", "count": 0, "text": ""}
 
 
+def _waiting(row: Mapping[str, Any]) -> str:
+    """The post that waits, and its thread where that is another id: an answer given earlier in the thread does not
+    count for it (#1860)."""
+    root = str(row.get("root_id", ""))
+    post = str(row.get("post_id") or root)
+    channel = "DM" if row.get("channel") == "DM" else f"~{row.get('channel', '')}"
+    return f"{channel} post {post} by {row.get('author', '')}" + (f", thread {root}" if root != post else "")
+
+
 def answer(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     """Posts that reached the agent over the bus have no answer by it in their
     thread (RT-6.2 step 2, unanswered.py): answer there, not in the terminal.
     The Stop hook says the same."""
     items = list(rows)
-    where = "; ".join(
-        f"{'DM' if r.get('channel') == 'DM' else '~' + str(r.get('channel', ''))} post {r.get('root_id', '')}"
-        f" by {r.get('author', '')}" for r in items)
+    where = "; ".join(map(_waiting, items))
     reason = (f"A post that reached you over the bus has no answer in its thread: {where}. Answer it there "
-              "with reply_in_thread (root_id as given); the bus does not see your terminal. If it needs "
-              "no answer, just finish: this check will not block you again for it.")
+              "with reply_in_thread (root_id: the thread's id, else the post's); the bus does not see your "
+              "terminal. If it needs no answer, just finish: this check will not block you again for it.")
     # posts: what the caller marks reminded once it really blocks (POST /v1/reminded).
     return {"action": "answer", "reason": reason,
             "banner": f"{a2a.symbol(Mark.ANSWER)} Answering on the bus: {len(items)} post(s) "

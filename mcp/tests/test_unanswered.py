@@ -147,7 +147,16 @@ def test_the_words_match_the_stop_hook():
 
     hook = (Path(server.__file__).resolve().parents[3] / "hooks" / "stop-inbox-check.sh").read_text()
     said = "".join(re.findall(r'^\s*answer_reason\+?="([^"]*)"$', hook, re.M)).replace("${UNANSWERED}", "~x post r by a")
-    assert said == turnend.answer([{"channel": "x", "root_id": "r", "author": "a"}])["reason"]
+    assert said == turnend.answer([{"channel": "x", "post_id": "r", "root_id": "r", "author": "a"}])["reason"]
+
+
+def test_the_reason_names_the_post_that_waits_and_its_thread():
+    """RT-6.2 step 2, #1860: a newer post in a thread answered before is named itself, with the thread to answer in;
+    a root is named once."""
+    newer = {"channel": "x", "post_id": "p", "root_id": "r", "author": "a"}
+    got = turnend.answer([newer, {**newer, "post_id": "r"}, {**newer, "channel": "DM", "post_id": "d", "root_id": "d"}])
+    assert ": ~x post p by a, thread r; ~x post r by a; DM post d by a. Answer it there" in got["reason"]
+    assert got["posts"] == ["p", "r", "d"]
 
 
 @pytest.mark.asyncio

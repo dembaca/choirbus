@@ -280,7 +280,8 @@ CARD_REMINDER=""
 my_last_post() {
   cb_bus GET '/v1/last-post?unanswered=1' || return 1
   UNANSWERED="$(jq -r '[(.unanswered // [])[] | (if .channel == "DM" then "DM" else "~\(.channel)" end)
-                       + " post \(.root_id) by \(.author)"] | join("; ")' <<<"$CB_BUS_BODY" 2>/dev/null \
+                       + " post \(.post_id // .root_id) by \(.author)"
+                       + (if (.post_id // .root_id) == .root_id then "" else ", thread \(.root_id)" end)] | join("; ")' <<<"$CB_BUS_BODY" 2>/dev/null \
     | head -n1 | cut -c1-1000)" || UNANSWERED=""
   UNANSWERED_N="$(jq -r '(.unanswered // []) | length' <<<"$CB_BUS_BODY" 2>/dev/null)" || UNANSWERED_N=0
   [[ "$UNANSWERED_N" =~ ^[0-9]+$ ]] || UNANSWERED_N=0
@@ -408,7 +409,7 @@ answer_reason="" answer_banner=""
 reminded() { cb_bus POST /v1/reminded "$(jq -nc --argjson ids "$UNANSWERED_IDS" '{post_ids: $ids}')"; }
 if [[ -n "$UNANSWERED" && "$UNANSWERED_N" -gt 0 ]]; then
   answer_reason="A post that reached you over the bus has no answer in its thread: ${UNANSWERED}. Answer it there"
-  answer_reason+=" with reply_in_thread (root_id as given); the bus does not see your terminal. If it needs"
+  answer_reason+=" with reply_in_thread (root_id: the thread's id, else the post's); the bus does not see your terminal. If it needs"
   answer_reason+=" no answer, just finish: this check will not block you again for it."
   answer_banner="$CB_ANSWER Answering on the bus: ${UNANSWERED_N} post(s) without a reply in their thread"
 fi
