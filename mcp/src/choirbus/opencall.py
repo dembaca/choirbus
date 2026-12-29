@@ -69,6 +69,7 @@ class Call:
     handed: bool = False
     ask_of: str = ""  # the (gone) agent whose ask the reply-call answers (`ask_of`)
     first: str = ""   # the agent that marked the thread's root 👀: first in the order (`_names`)
+    unchecked: bool = False  # noted while the order could not be read: the first look with it judges it (`_check`)
 
 
 _calls: dict[str, Call] = {}  # insertion order = age
@@ -374,6 +375,8 @@ async def step(client: ChatPort, post: Post, now: float | None = None) -> str:
     early = _not_here(post, me, order, age)
     if early:
         return early
+    if call.unchecked and not await _check(client, call):
+        return DONE
     names = _names(call)
     signs = await _signs(client, call)
     if _taken(call, me, signs):
@@ -383,6 +386,21 @@ async def step(client: ChatPort, post: Post, now: float | None = None) -> str:
                                                                                             bool(names)):
         out = NONE_LEFT
     return DONE if age > WAIT_SEC * (len(order) + LINGER) else out
+
+
+async def _check(client: ChatPort, call: Call) -> bool:
+    """The first look with the order readable at a call noted without it (`judge`): whether it is a call (a reply in
+    an awake agent's thread is not), with its asker and first 👀 read again, and trusted (else the watch's answer,
+    `untrusted`). One that is not wakes nobody."""
+    call.unchecked = False
+    is_one, asker, first = await _is_call_now(client, call.post)
+    if is_one and trusted_by_any(call.post.user_id):
+        call.ask_of, call.first = asker, first
+        return True
+    call.ended = True
+    if is_one:
+        _untrusted_call(client, call.post)
+    return False
 
 
 def _not_here(post: Post, me: str, order: Collection[object], age: float) -> str:
@@ -482,17 +500,21 @@ async def no_coordinator(client: ChatPort, post: Post) -> None:
 async def judge(client: ChatPort, post: Post, home: Collection[str]) -> None:
     """A post in a channel of `home`, live or read back (not `stale`): while `ad-hoc` counts, an untrusted call is
     answered by the watch, a trusted one noted at once (before the post is judged for a wake: `wakes`) and
-    followed here until it is taken, passed to this agent or answered as not taken. Never raises."""
+    followed here until it is taken, passed to this agent or answered as not taken. While the order cannot be read
+    (not synced after a reconnect) a call is noted unchecked and wakes nobody yet; the first look with the order
+    judges it (`_check`) and passes it to the first agent. Never raises."""
     try:
         if post.channel_id not in home or post.id in _calls or not lease._no_crown_now():
             return
         is_one, asker, first = await _is_call_now(client, post)
         if not is_one:
             return
-        if not trusted_by_any(post.user_id):
+        unchecked = not lease.open_order()  # not synced yet (a reconnect): the first look with the order judges it
+        if not unchecked and not trusted_by_any(post.user_id):
             _untrusted_call(client, post)
             return
-        note(post, first=first).ask_of = asker
+        call = note(post, first=first)
+        call.ask_of, call.unchecked = asker, unchecked
         _follow(client, post)
     except asyncio.CancelledError:
         raise
