@@ -1144,7 +1144,8 @@ monitoring:
   exporter writes with the chart's flags, so it has no numbers per connection or per consumer (their
   names carry agent names) and no stream size limit (the fill is on the first dashboard). It has no
   pod CPU or memory from the kubelet. When NATS stops answering, the curves of the server and its
-  traffic go flat rather than empty: the tile "NATS" says DOWN.
+  traffic go flat rather than empty: the tile "NATS" says DOWN. Its plain numbers are neutral;
+  only that tile and "Slow consumers" (green at 0, orange from 1) judge one by colour.
 
 ### Network policies
 
