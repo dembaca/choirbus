@@ -144,6 +144,25 @@ async def test_the_first_look_reads_a_thread_again_that_failed_before_the_sync(t
     assert not opencall.wakes(reply)
 
 
+async def test_a_sync_during_the_judging_read_leaves_the_post_unchecked(three: World) -> None:  # noqa: F811
+    """RT-6.62 step 7: the bus is synced while `judge` still reads a reply's thread, read with the order still
+    empty (no awake agent known yet). The order counts as it was before the read: the reply is noted unchecked and
+    wakes nobody, not judged a call by a read that knew no agent."""
+    root = call(by=NAME_B, message="RESULT: built")
+    reply = _reply(root)
+
+    class Syncing(Chat):
+        async def thread(self, post_id: str) -> Thread:
+            three.fake.synced = True
+            return await super().thread(post_id)
+
+    _as(three, NAME_A)
+    three.fake.synced = False
+    await opencall.judge(Syncing(posts=(root, reply)), reply, {"work"})
+    [t.cancel() for t in opencall._tasks.values()]
+    assert opencall._calls[reply.id].unchecked and not opencall.wakes(reply)
+
+
 def _item(post: Post, home: str) -> Any:
     item = server._PushItem({"kind": "watched_channel", "from_trusted_human": True, channel.CHANNEL_ID: home,
                              "post": {"id": post.id, "root_id": post.root_id, "message": post.message}})

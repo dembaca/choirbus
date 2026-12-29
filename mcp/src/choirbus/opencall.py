@@ -569,8 +569,9 @@ async def judge(client: ChatPort, post: Post, home: Collection[str]) -> None:
     answered by the watch, a trusted one noted at once (before the post is judged for a wake: `wakes`) and
     followed here until it is taken, passed to this agent or answered as not taken. While the order cannot be read
     (not synced after a reconnect) a call is noted unchecked and wakes nobody yet, and so is a post that names
-    agents the roster cannot tell yet (they may be gone); the first look with the order judges it (`_check`) and
-    passes it to the first agent. Never raises."""
+    agents the roster cannot tell yet (they may be gone); the order counts as it was before the reads, so a sync
+    during them changes nothing. The first look with the order judges it (`_check`) and passes it to the first
+    agent. Never raises."""
     try:
         if post.channel_id not in home or post.id in _calls or not lease._no_crown_now():
             return
@@ -583,6 +584,7 @@ async def judge(client: ChatPort, post: Post, home: Collection[str]) -> None:
             return
         call = note(post, first=first)
         call.ask_of, call.unchecked = asker, unchecked
+        call.due = call.due and not unchecked  # the order read after the sync: the first look's turn makes it due
         _follow(client, post)
     except asyncio.CancelledError:
         raise
