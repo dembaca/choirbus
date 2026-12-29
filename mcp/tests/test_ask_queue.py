@@ -421,6 +421,38 @@ async def test_a_failure_before_the_ask_is_out_keeps_the_entry(bus):
 
 
 @pytest.mark.asyncio
+async def test_a_queued_ask_is_not_spent_by_another_ask_going_out_meanwhile(bus, monkeypatch):
+    """RT-6.11 step 2 (#1848): the queued entry's post fails while another ask of the session is added."""
+    first = await _ask(need="Merge #61?")
+    await _ask(need="Archive #60?")
+
+    async def refused(*_a, **_kw):
+        asks.add(BOT, "o" * 26, "dembaca", title="another")
+        raise OSError("network down")
+
+    monkeypatch.setattr(bus, "post", refused)
+    await server.resolve_ask(first["ask"])
+    assert [e["need"] for e in asks.queued(BOT)] == ["Archive #60?"]
+
+
+@pytest.mark.asyncio
+async def test_a_queued_ask_that_is_sent_and_not_recorded_does_not_go_out_again(bus, monkeypatch):
+    """RT-6.11 step 2 (#1848): _post_ask raises after the send, before the ask is in the open asks."""
+    first = await _ask(need="Merge #61?")
+    await _ask(need="Archive #60?")
+
+    def unwritable(*_a, **_kw):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as m:
+        m.setattr(asks, "add", unwritable)
+        await server.resolve_ask(first["ask"])
+    assert asks.queued(BOT) == [] and len(bus.posted) == 2
+    await remind.tick(bus, BOT)
+    assert len(bus.posted) == 2
+
+
+@pytest.mark.asyncio
 async def test_a_queued_ask_has_an_id_and_is_withdrawn_by_it(bus):
     first = await _ask(need="Merge #61?")
     one = await _ask(need="Archive #60?")
