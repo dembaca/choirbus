@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 import test_foreign_unattested as unattested
 from test_natsbus import FakeLogin
 
-from choirbus import natsbus, pattern
+from choirbus import lease, natsbus, pattern
 from choirbus.natsbus import PresenceCard, decode_presence_card, encode_presence
 
 
@@ -42,6 +44,35 @@ async def test_the_bus_states_what_its_host_judges(counts: bool, monkeypatch: py
     await bus._watch_level()
     for status in ("online", "bye"):
         assert json.loads(bus._presence_body(status)).get("pattern") == ("ad-hoc" if counts else None)
+
+
+async def test_a_pattern_change_publishes_the_presence_with_and_without_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 steps 6, 10 and 11: lease.pattern_changed asks for an early presence, and the heartbeat publishes it
+    at once, with `pattern` on the turn to `ad-hoc` and without it on the turn back."""
+    bus = natsbus.NatsBus(unattested._settings(), FakeLogin(), "alice", lambda _e: None)
+    sent: asyncio.Queue[dict[str, object]] = asyncio.Queue()
+
+    async def publish(_subject: str, body: bytes, **_kw: object) -> None:
+        sent.put_nowait(json.loads(body))
+
+    monkeypatch.setattr(bus, "_nc", SimpleNamespace(publish=publish))
+    monkeypatch.setattr(bus, "_connected", True)
+    monkeypatch.setattr(bus, "_loop", asyncio.get_running_loop())
+    monkeypatch.setattr(bus, "_heartbeat_sec", 3600.0)  # only the early presence sends
+    monkeypatch.setattr(natsbus, "presence_gap", lambda *_a: 0.0)
+    monkeypatch.setattr(lease, "_nats_source", bus)
+    monkeypatch.setattr(lease, "_pattern_told", None)
+    counts = [False]
+    monkeypatch.setattr(pattern, "no_crown", lambda *_a: counts[0])
+    beat = asyncio.create_task(bus._heartbeat())
+    try:
+        for now in (False, True, False):
+            counts[0] = now
+            lease.pattern_changed()
+            body = await asyncio.wait_for(sent.get(), 10)
+            assert body.get("pattern") == ("ad-hoc" if now else None)
+    finally:
+        beat.cancel()
 
 
 async def test_a_pattern_that_cannot_be_read_states_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
