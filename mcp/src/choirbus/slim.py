@@ -24,7 +24,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from typing import TYPE_CHECKING, Any
 
-from . import files, asks, a2a
+from . import files, asks, a2a, ids
 
 if TYPE_CHECKING:
     from .foreign_answers import ForeignAnswer
@@ -334,7 +334,10 @@ async def _reset_roots(client: ChatPort, posts: Sequence[Post]) -> set[str]:
 
 
 async def reset_thread(client: ChatPort, root: str) -> bool:
-    """Whether the thread `root`, read now, is the server's ask for `/clear` (_reset_roots)."""
+    """Whether the thread `root`, read now, is the server's ask for `/clear` (_reset_roots). Only a NATS root is
+    read: the server posts that ask over NATS alone, and any other root's thread would be asked of the bridge."""
+    if not ids.NATS_POST.fullmatch(root):
+        return False
     try:
         posts = (await client.thread(root)).posts
     except Exception:  # noqa: BLE001 — unreadable: this session's own card decided already

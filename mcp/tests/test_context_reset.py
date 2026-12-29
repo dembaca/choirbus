@@ -351,9 +351,18 @@ async def test_no_answer_approves_anything_read_by_get_thread(bus):
     assert "not_approver" not in mine and "not_approver" not in theirs
 
 
-async def test_a_reply_under_a_closed_ask_after_fifty_newer_approves_nothing(bus):
+async def test_a_reply_under_a_closed_ask_after_fifty_newer_approves_nothing(bus, monkeypatch):
     """RT-6.68 step 4: the card of a closed ask is pruned; the mark on the thread's root still says whose it is."""
+    post = bus.post
+
+    async def over_nats(message, **kw):
+        await post(message, **kw)
+        bus.posts[-1]["id"] = "n1:proj:900"  # the server's ask is a NATS post
+        return post_of(bus.posts[-1])
+
+    monkeypatch.setattr(bus, "post", over_nats)
     ask = await _reset_ask()
+    assert ask == "n1:proj:900"
     bus.posts[-1]["props"] = bus.posted[-1]["props"]  # as a bus keeps them
     contextreset.done(BOT)
     for i in range(51):
@@ -362,6 +371,19 @@ async def test_a_reply_under_a_closed_ask_after_fifty_newer_approves_nothing(bus
     assert not asks.is_reset(BOT, ask)
     (item,) = await server._event_items([_event("watched_channel", ask, "yes, go")])
     assert item["not_approver"] is True
+
+
+async def test_a_reply_under_a_mattermost_root_reads_no_thread(bus, monkeypatch):
+    """RT-6.68 step 4: the server's ask is a NATS post, so a person's post never waits for the bridge's thread."""
+    read = []
+
+    async def thread(root):
+        read.append(root)
+        raise RuntimeError("the bridge does not answer")
+
+    monkeypatch.setattr(bus, "thread", thread)
+    (item,) = await server._event_items([_event("mention", "q" * 26, "stop")])
+    assert read == [] and "not_approver" not in item
 
 
 async def test_another_agent_reading_the_thread_sees_the_reply_approves_nothing(bus, monkeypatch):
