@@ -168,3 +168,17 @@ async def test_one_agents_withdrawals_push_out_no_other_agents(monkeypatch: pyte
         await _react(port, "unreaction", by=THIRD, post=f"{i:026d}")
     assert await port.reactions(PERSON_POST) == []
     assert len(port._mm_withdrawn) == 4
+
+
+async def test_a_withdrawn_eyes_stays_away_from_the_kept_reply_past_the_note(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The note of a withdrawal goes once its agent withdrew many more: the kept reply lost the 👀 at once."""
+    monkeypatch.setattr(nats_port, "MM_REACTS_PER_SENDER", 3)
+    port, _rows = _reply_port(monkeypatch)
+    (read,) = await port._history_posts("home", since_ms=0, per_page=None)
+    await _react(port, "unreaction")
+    (got,) = port._merged("home", [read], lambda p: True)  # a read from before the withdrawal
+    assert _eyes(got.reactions) == set()
+    for i in range(5):
+        await _react(port, "unreaction", post=f"{i:026d}")
+    assert ("home", PERSON_POST, OTHER) not in port._mm_withdrawn
+    assert _held(port) == set()

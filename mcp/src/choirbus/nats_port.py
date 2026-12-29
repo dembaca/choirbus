@@ -3982,7 +3982,8 @@ class NatsPort:
 
     def _note_withdrawn(self, at: tuple[str, str], key: tuple[str, str], kind: str) -> None:
         """Remember a withdrawn 👀 until its sender sets it again: at most MM_REACTS_MAX of them,
-        MM_REACTS_PER_SENDER with one sender's (its oldest go first, so it pushes out no other's)."""
+        MM_REACTS_PER_SENDER with one sender's (its oldest go first, so it pushes out no other's). A
+        person's reply the memory keeps loses it at once, so it stays away when the note goes."""
         emoji, uid = key
         if emoji != a2a.receipt_reaction(Mark.SEEN):
             return
@@ -3990,6 +3991,10 @@ class NatsPort:
         if kind != "unreaction":
             self._mm_withdrawn.pop(gone, None)
             return
+        reply = self._person_replies.get(at[1])
+        if reply is not None and reply.channel_id == (self._ids or {}).get(at[0]):
+            left = tuple(r for r in reply.reactions if (r.emoji_name, r.user_id) != key)
+            self._person_replies[at[1]] = dataclasses.replace(reply, reactions=left)
         self._mm_withdrawn[gone] = None
         self._mm_withdrawn.move_to_end(gone)
         mine = [k for k in self._mm_withdrawn if k[2] == uid]
