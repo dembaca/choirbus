@@ -1,5 +1,6 @@
 {
  "about": "RT-6.13 step 2 and RT-6.43 step 15 (#1680): the text of a permission prompt's direct message as the host writes it (`permission.prompt` of `params`, with `pinned` and `how`; with `cut`, its first characters, as the bridge's record cuts them), and what the console's page reads back from it once the prompt is over. Read by mcp/tests/test_permission_dm_form.py and console/web/src/ui/promptRecord.test.ts: a change of the form needs both sides. `older`: the form of a host before 0.133.0, which also wrote the help text of an MCP server's tool, in a block above the call; today's host writes it no more, the page reads both. From 0.134.0 a `Bash` command stands by itself (#1804); `older`: \"json\" marks the form of a `Bash` call before that, which today's host writes only where it falls back to it, the page reads both. `shown`: null for a text that is taken for no copy; `raw` the call's text, `call` the arguments drawn from it, as the host would write them, null where only the text can be shown.",
+ "not_inline": ["a\u00a0b", "a\u3000b", "a\u0378b", "a\ufff0b", "a\u2800b", "a\u3164b", "a\ufffcb"],
  "cases": [
   {
    "why": "a Bash call as JSON, before the command stood by itself: a command: the agent's words once",

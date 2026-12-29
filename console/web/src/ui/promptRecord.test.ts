@@ -9,7 +9,7 @@ import { recordOf } from "./promptRecord"
 // for the page.
 
 type Case = { why: string; text: string; cut?: number; older?: true; shown: { tool: string; description: string; raw: string; call: string | null; cut: boolean } | null }
-const V = JSON.parse(readFileSync(fileURLToPath(new URL("../../../../tests/vectors/permission-dm.json", import.meta.url)), "utf8")) as { cases: Case[] }
+const V = JSON.parse(readFileSync(fileURLToPath(new URL("../../../../tests/vectors/permission-dm.json", import.meta.url)), "utf8")) as { cases: Case[]; not_inline: string[] }
 const of = (text: string, cut = false, id = "abcde") => recordOf({ id, text, cut })
 
 describe("RT-6.43 the record's copy of a direct message", () => {
@@ -46,6 +46,10 @@ describe("RT-6.43 the record's copy of a direct message", () => {
     ["another tool", plain.replace("`Bash`", "`Write`")],
   ])("%s: not the host's form", (_why, text) => {
     expect(of(text)).toBeNull()
+  })
+
+  it.each(V.not_inline)("%j is not read as inline code, as the host never writes it so", (command) => {
+    expect(of(plain.replace("`rm -rf build && npm ci`", () => `\`${command}\``))).toBeNull()
   })
 
   it("every start of it, cut there, is read without an error and never as whole; no other text is", () => {

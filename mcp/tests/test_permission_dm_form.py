@@ -11,7 +11,8 @@ import pytest
 
 from choirbus import permission
 
-CASES = json.loads((Path(__file__).resolve().parents[2] / "tests" / "vectors" / "permission-dm.json").read_text())["cases"]
+VECTORS = json.loads((Path(__file__).resolve().parents[2] / "tests" / "vectors" / "permission-dm.json").read_text())
+CASES = VECTORS["cases"]
 HOST = [c for c in CASES if "older" not in c]
 OLDER = [c for c in CASES if c.get("older") is True]  # "json": no host writes it any more
 SERVERS, OTHERS = ("mcp__x__y", "mcp__x__Bash"), ("Bash", "WebFetch", "Write", "mcp_x", "Mcp__x__y", "xmcp__y")
@@ -30,6 +31,12 @@ def _dm(tool: str, description: str, preview: str = '{"q": 1}', **kw: Any) -> st
 def test_the_host_writes_the_text_the_page_reads(case: dict[str, Any]) -> None:
     text = permission.prompt(case["params"], pinned=case["pinned"], how=case["how"])
     assert text[:case.get("cut")] == case["text"]
+
+
+@pytest.mark.parametrize("command", VECTORS["not_inline"], ids=ascii)
+def test_what_neither_side_takes_as_inline_code(command: str) -> None:
+    """The page's `inline` is held to the same list: it and `_inline` rest on two Unicode tables."""
+    assert not permission._inline(command)
 
 
 @pytest.mark.parametrize("case", OLDER, ids=_why)
