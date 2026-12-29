@@ -330,3 +330,65 @@ func TestTheAnswerWithAgentReactionsIsTheHostFixture(t *testing.T) {
 			path, err, got, want)
 	}
 }
+
+// eyed adds n person's posts, oldest first, each with agent-a's 👀 and record.
+func eyed(t *testing.T, r *rig, kv *store.KV, n int) {
+	t.Helper()
+	at := r.now.Add(-time.Minute).UnixMilli()
+	for i := 1; i <= n; i++ {
+		p := post(pid(i), "u-alice", at+int64(i))
+		reaction(p, "u-bot-a", "eyes", at+10)
+		r.put(p)
+		own(t, kv, channel, pid(i), "eyes", "agent-a")
+	}
+}
+
+// once answers one lookup and fails every later one.
+type once struct {
+	ReactionRecords
+	calls int
+}
+
+func (o *once) OwnReaction(ctx context.Context, home, ref, emoji, sender string) (bool, error) {
+	if o.calls++; o.calls > 1 {
+		return false, errors.New("no more")
+	}
+	return o.ReactionRecords.OwnReaction(ctx, home, ref, emoji, sender)
+}
+
+// Where the lookups end early, the newest posts are the ones named.
+func TestTheNewestPostsAreNamedFirst(t *testing.T) {
+	r, kv := eyesRig(t)
+	eyed(t, r, kv, 3)
+	r.h.Reactions = &once{ReactionRecords: kv}
+	got := r.read(t, channel)
+	for i, want := range map[int]int{1: 0, 2: 0, 3: 1} {
+		if n := len(got[pid(i)].AgentReactions); n != want {
+			t.Errorf("post %d: %d agents, want %d", i, n, want)
+		}
+	}
+}
+
+// stuck answers no lookup until the read gives up on it.
+type stuck struct{ ReactionRecords }
+
+func (stuck) OwnReaction(ctx context.Context, _, _, _, _ string) (bool, error) {
+	<-ctx.Done()
+	return false, ctx.Err()
+}
+
+// The host reads a thread or its reactions for 3 s in all (opencall.READ_SEC):
+// the names take a small part of that.
+func TestRecordsThatDoNotAnswerCostTheReadUnderASecond(t *testing.T) {
+	r, kv := eyesRig(t)
+	eyed(t, r, kv, 1)
+	r.h.Reactions = stuck{kv}
+	began := time.Now()
+	got := r.read(t, channel)
+	if took := time.Since(began); took > 1500*time.Millisecond {
+		t.Fatalf("the read took %s", took)
+	}
+	if len(got) != 1 || got[pid(1)].AgentReactions != nil {
+		t.Fatalf("posts = %v", got)
+	}
+}

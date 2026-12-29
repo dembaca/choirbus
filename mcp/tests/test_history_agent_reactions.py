@@ -4,6 +4,7 @@ history is faked."""
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 import pytest
@@ -11,7 +12,7 @@ from fakes import WORK
 from reply_world import PERSON_POST, _world
 from test_nats_port_mm_reactions import EYES, OTHER, _eyes, _react, _row, _serve
 
-from choirbus import opencall, stall
+from choirbus import nats_port, opencall, stall
 from choirbus.nats_port import NatsPort, post_id
 
 THIRD = "c" * 25
@@ -110,12 +111,60 @@ async def test_an_answer_older_than_the_withdrawal_brings_nothing_back(monkeypat
     assert await _every_read(port) == [{OTHER, THIRD}] * 3
 
 
-async def test_a_kept_persons_reply_holds_nothing_of_the_field(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A person's reply under a NATS post stays in the session's memory (piece 6): a later read of that memory
-    must not show a 👀 the bridge has since dropped."""
-    port = _port(monkeypatch, [_row(root_id=post_id("home", 1), agent_reactions=_agents(OTHER))])
+def _reply_port(monkeypatch: pytest.MonkeyPatch) -> tuple[NatsPort, list[dict[str, Any]]]:
+    """A person's reply under a NATS post: the session's memory keeps it (piece 6) and merges it into its reads."""
+    rows = [_row(root_id=post_id("home", 1), agent_reactions=_agents(OTHER))]
+    port = _port(monkeypatch, rows)
     monkeypatch.setattr(port, "_piece6", lambda ch: True)
-    (got,) = await port._history_posts("home", since_ms=0, per_page=None)
+    return port, rows
+
+
+async def _listed(port: NatsPort) -> set[str]:
+    (got,) = [p for p in await port.posts_after(0) if p.id == PERSON_POST]
+    return _eyes(got.reactions)
+
+
+def _held(port: NatsPort) -> set[str]:
+    (got,) = [p for p in port._memory_thread("home", post_id("home", 1)) if p.id == PERSON_POST]
+    return _eyes(got.reactions)
+
+
+async def test_a_persons_reply_under_a_nats_post_keeps_its_eyes_in_every_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    port, _rows = _reply_port(monkeypatch)
+    assert await _listed(port) == {OTHER}
+    (recent,) = [p for p in await port.list_recent(channel_id=WORK) if p.id == PERSON_POST]
+    assert _eyes(recent.reactions) == {OTHER}
+    assert _held(port) == {OTHER}  # what `thread` of the NATS post shows
+
+
+async def test_a_copy_of_the_reply_without_reactions_hides_none_of_the_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A live copy of the reply that came after the read holds no reaction: the read's stand."""
+    port, _rows = _reply_port(monkeypatch)
+    (read,) = await port._history_posts("home", since_ms=0, per_page=None)
+    port._person_replies[PERSON_POST] = dataclasses.replace(read, reactions=())
+    (got,) = port._merged("home", [read], lambda p: True)
     assert _eyes(got.reactions) == {OTHER}
-    assert port._person_replies[PERSON_POST].reactions == ()
-    assert port._person_replies[PERSON_POST].channel_id == WORK
+
+
+async def test_a_withdrawn_eyes_leaves_the_kept_reply_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    port, rows = _reply_port(monkeypatch)
+    assert await _listed(port) == {OTHER}
+    await _react(port, "unreaction")  # seen live, before any read
+    assert _held(port) == set()
+    assert await _listed(port) == set()
+    await _react(port)
+    rows[0] = _row(root_id=post_id("home", 1))  # withdrawn unseen: the next read names nobody
+    port._mm_reacts.clear()
+    assert await _listed(port) == set()
+    assert _held(port) == set()
+
+
+async def test_one_agents_withdrawals_push_out_no_other_agents(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(nats_port, "MM_REACTS_MAX", 10)
+    monkeypatch.setattr(nats_port, "MM_REACTS_PER_SENDER", 3)
+    port = _port(monkeypatch, [_row(agent_reactions=_agents(OTHER))])
+    await _react(port, "unreaction")
+    for i in range(20):
+        await _react(port, "unreaction", by=THIRD, post=f"{i:026d}")
+    assert await port.reactions(PERSON_POST) == []
+    assert len(port._mm_withdrawn) == 4

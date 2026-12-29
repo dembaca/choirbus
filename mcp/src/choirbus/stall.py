@@ -69,7 +69,8 @@ OPEN = ("open", "active", "blocked", "review")
 ADDRESSED_KEEP_SEC = 86400
 # A person's item the watch never reminded rests only this long after its last activity (RT-6.62 step 9): a weekend
 # with every host off, or an agent at work for a day, would let the one day pass unreminded. Capped, since after a
-# restart old 👀 are missing where the bridge's history does not name them (RT-6.42 step 11, #1841): uncapped, every 👀-only post of the read's 14 days would get a reminder.
+# restart old 👀 are missing where the bridge's history does not name them (RT-6.42 step 11, #1841):
+# uncapped, every 👀-only post of the read's 14 days would get a reminder.
 NEVER_REMINDED_KEEP_SEC = 3 * 86400
 MAX_ITEMS = 8
 NOBODY_TOOK = "nobody: assign it"  # items' `next` for an open task nobody took

@@ -117,6 +117,7 @@ package history
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -160,8 +161,10 @@ const (
 	requestTimeout = 30 * time.Second
 	// userCacheMax bounds the bot marks kept between reads.
 	userCacheMax = 4096
-	// agentNamesTimeout bounds all of one read's lookups of agent_reactions.
-	agentNamesTimeout = 2 * time.Second
+	// agentNamesTimeout bounds all of one read's lookups of agent_reactions: a
+	// small part of the 3 s a host gives a thread or reactions read
+	// (opencall.READ_SEC).
+	agentNamesTimeout = 750 * time.Millisecond
 	// maxAgentsPerPost bounds one post's agent_reactions.
 	maxAgentsPerPost = 64
 	// seenEmoji is 👀, the one reaction of a bot a read names (#1841).
@@ -837,18 +840,15 @@ func (h *Handler) shape(ctx context.Context, bot *mm.Client, post mm.Post, ids b
 
 // nameAgents puts agent_reactions on the posts that carry a bot's 👀; home is
 // the channel read, whose records they are. Its lookups share one bound, and
-// the first one that fails ends them: the field is left out from there on, and
-// the read goes on.
+// the first one that fails ends them: they go from the newest post to the
+// oldest, the field is left out from there on, and the read goes on.
 func (h *Handler) nameAgents(ctx context.Context, home string, posts []answerPost) {
 	if h.Reactions == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, agentNamesTimeout)
 	defer cancel()
-	for i := range posts {
-		if len(posts[i].eyes) == 0 {
-			continue
-		}
+	for _, i := range eyedNewestFirst(posts) {
 		got, err := h.agentsOn(ctx, home, posts[i])
 		if err != nil {
 			h.log().Warn("history: the agents' reactions not read, left out", "channel", home,
@@ -857,6 +857,18 @@ func (h *Handler) nameAgents(ctx context.Context, home string, posts []answerPos
 		}
 		posts[i].AgentReactions = got
 	}
+}
+
+// eyedNewestFirst is the places in posts of those with a bot's 👀, newest first.
+func eyedNewestFirst(posts []answerPost) []int {
+	var at []int
+	for i := range posts {
+		if len(posts[i].eyes) > 0 {
+			at = append(at, i)
+		}
+	}
+	slices.SortStableFunc(at, func(a, b int) int { return cmp.Compare(posts[b].CreateAt, posts[a].CreateAt) })
+	return at
 }
 
 // agentsOn is the agents behind one post's bot 👀, each once.

@@ -3981,7 +3981,8 @@ class NatsPort:
             self._mm_reacts.popitem(last=False)
 
     def _note_withdrawn(self, at: tuple[str, str], key: tuple[str, str], kind: str) -> None:
-        """Remember a withdrawn 👀 until its sender sets it again, at most MM_REACTS_MAX of them."""
+        """Remember a withdrawn 👀 until its sender sets it again: at most MM_REACTS_MAX of them,
+        MM_REACTS_PER_SENDER with one sender's (its oldest go first, so it pushes out no other's)."""
         emoji, uid = key
         if emoji != a2a.receipt_reaction(Mark.SEEN):
             return
@@ -3991,6 +3992,9 @@ class NatsPort:
             return
         self._mm_withdrawn[gone] = None
         self._mm_withdrawn.move_to_end(gone)
+        mine = [k for k in self._mm_withdrawn if k[2] == uid]
+        for old in mine[:max(0, len(mine) - MM_REACTS_PER_SENDER)]:
+            del self._mm_withdrawn[old]
         while len(self._mm_withdrawn) > MM_REACTS_MAX:
             self._mm_withdrawn.popitem(last=False)
 
@@ -4000,8 +4004,8 @@ class NatsPort:
         (`agent_reactions`, #1841, RT-6.42 step 11) that they lack. Its own parser, never the persons'
         (`_history_reaction_list`): nothing here is judged, so it answers no ask and approves nothing.
         Only 👀 and only a NATS name; a bot's post has none; one seen withdrawn stays away. Who it takes
-        a post from is judged as for a live one (opencall.counted). Kept nowhere: the next answer
-        without it shows none."""
+        a post from is judged as for a live one (opencall.counted). The reactions are the answer's: a
+        person's reply the memory keeps (piece 6) holds them until its next read."""
         out = list(reactions)
         rows = raw.get("agent_reactions")
         if raw.get("bot") or not isinstance(rows, list):
@@ -4020,6 +4024,13 @@ class NatsPort:
             have.add((seen, uid))
             out.append(Reaction(user_id=uid, post_id=post_id, emoji_name=seen, create_at=create_at))
         return out
+
+    def _without_withdrawn(self, ch: str, post: Post) -> Post:
+        """`post` without a 👀 seen withdrawn in `ch` since it was read (a kept one, #1841)."""
+        seen = a2a.receipt_reaction(Mark.SEEN)
+        left = tuple(r for r in post.reactions
+                     if r.emoji_name != seen or (ch, post.id, r.user_id) not in self._mm_withdrawn)
+        return post if len(left) == len(post.reactions) else dataclasses.replace(post, reactions=left)
 
     def _one_sender_room(self, at: tuple[str, str], sender: str) -> None:
         """Before `sender`'s reaction on a post `at` that holds none of its: where it has reactions kept on
@@ -5655,8 +5666,7 @@ class NatsPort:
         if is_person(post.user_id) and parse_post_id(post.root_id) and self._piece6(channel):
             # Plan B piece 6 (RT-6.11): a person's reply in the thread of a NATS post is read
             # with that thread, as a live one is (Mattermost has it under the copy's id).
-            # without the answer's agents (`kept`): what this memory holds no later answer takes back
-            self._person_replies[post.id] = dataclasses.replace(post, reactions=kept)
+            self._person_replies[post.id] = post
             while len(self._person_replies) > self._memory:
                 self._person_replies.popitem(last=False)
         return post
@@ -6092,7 +6102,7 @@ class NatsPort:
         """The thread's posts this session's memory holds, people's replies among them (plan B
         piece 6), oldest first."""
         posts = [p for p in self._channel_posts(ch) if root in (p.id, p.root_id)]
-        people = [p for p in self._person_replies.values() if p.root_id == root]
+        people = [self._without_withdrawn(ch, p) for p in self._person_replies.values() if p.root_id == root]
         return sorted([*posts, *people], key=lambda p: p.create_at) if people else posts
 
     async def _bus_thread(self, ch: str, asked: str) -> Thread:
@@ -6235,7 +6245,13 @@ class NatsPort:
             # plan B piece 6: a person's reply to an ask over NATS, in the NATS post's thread
             # (Mattermost has it under the copy's id)
             cid = (self._ids or {}).get(name)
-            got.update({p.id: p for p in self._person_replies.values() if p.channel_id == cid and keep(p)})
+            # The kept copy stands, with the reactions of the post as just read where it was: a copy
+            # that came live holds none (#1841).
+            for p in self._person_replies.values():
+                if p.channel_id == cid and keep(p):
+                    read = got.get(p.id)
+                    p = p if read is None else dataclasses.replace(p, reactions=read.reactions)
+                    got[p.id] = self._without_withdrawn(name, p)
         got.update({p.id: p for p in self._channel_posts(name) if keep(p)})
         return sorted(got.values(), key=lambda p: p.create_at)
 
