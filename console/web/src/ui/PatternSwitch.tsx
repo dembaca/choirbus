@@ -5,7 +5,7 @@ import { loadPattern, savePattern, type SavedPattern } from "../trust/patternSto
 import { TERM_MAX, type Pattern } from "../trust/signedobj"
 import { followSignerOf } from "./TrustFollow"
 import { failureText, loadKey, NoteLine, nowSec, sender } from "./TrustParts"
-import { Crown, WarnIcon } from "./icons"
+import { Crown, RenewIcon, WarnIcon } from "./icons"
 import type { Note } from "./useApprovals"
 
 /** The first release whose hosts count a home's pattern. */
@@ -24,11 +24,20 @@ const bare = (home: string): string => home.replace(/^~/, "")
 export const olderHosts = (cards: AgentCard[] | undefined, home: string): AgentCard[] =>
   (cards ?? []).filter((c) => bare(c.home) === bare(home) && c.state !== "offline" && tooOld(c.version))
 
-/** What stands for a home: the record this browser signed while it runs, else what the agents state. */
+/** How long after signing this browser's own record counts before the agents' word: they need that long to
+ * read it and state it. */
+const SETTLE_SEC = 300
+
+/** What stands for a home: the record this browser signed, for SETTLE_SEC; then what its live agents on hosts
+ * that know patterns state, those whose statement counts (`patternCounts`: the home owner's own; another owner's
+ * never states `ad-hoc`); with none of them running, the signed record while its term runs. */
 export function patternNow(saved: SavedPattern | null, cards: AgentCard[] | undefined, home: string, now: number): Pattern {
-  if (saved && now < saved.until) return saved.pattern
-  return (cards ?? []).some((c) => bare(c.home) === bare(home) && c.state !== "offline" && c.pattern === "ad-hoc")
-    ? "ad-hoc" : "coordinator"
+  const kept = saved && now < saved.until ? saved : null
+  if (kept && now - kept.iat < SETTLE_SEC) return kept.pattern
+  const telling = (cards ?? []).filter((c) => bare(c.home) === bare(home) && c.state !== "offline" && !tooOld(c.version)
+    && c.patternCounts)
+  if (telling.length === 0) return kept?.pattern ?? "coordinator"
+  return telling.some((c) => c.pattern === "ad-hoc") ? "ad-hoc" : "coordinator"
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -69,19 +78,20 @@ function OlderHosts({ hosts }: { hosts: AgentCard[] }) {
 /** "👑 Coordinator / No coordinator" of an own home; `tasks` ("Accept tasks from") stands on its line only with a
  * coordinator. "Save with passkey" appears once the switch differs from what stands. */
 export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy; tasks: ReactNode }) {
-  const [saved, setSaved] = useState(() => loadPattern(by.anchor, home))
   const [picked, setPicked] = useState<Pattern | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
+  const saved = loadPattern(by.anchor, home)
   const stands = patternNow(saved, by.cards, home, nowSec())
   const shown = picked ?? stands
   const none = shown === "ad-hoc"
+  const ends = saved?.pattern === "ad-hoc" && nowSec() < saved.until ? saved.until : null
   const save = async (): Promise<void> => {
     if (busy) return
     setBusy(true)
     setNote(null)
     try {
-      setSaved(await signPattern(by, home, shown, nowSec()))
+      await signPattern(by, home, shown, nowSec())
       setPicked(null)
     } catch (e: unknown) {
       setNote({ text: failureText(e), login: e instanceof TrustRefused ? e.login : null })
@@ -98,6 +108,10 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
           {option("coordinator", <><Crown /> Coordinator</>)}
           {option("ad-hoc", "No coordinator")}
         </fieldset>
+        {none && shown === stands && (
+          <button type="button" className="homes-icon" aria-label="Renew" title={ends === null ? "Renew" : `until ${dayText(ends)}`}
+            disabled={busy} onClick={() => { void save() }}><RenewIcon /></button>
+        )}
         {!none && tasks}
       </div>
       {none && <OlderHosts hosts={olderHosts(by.cards, home)} />}

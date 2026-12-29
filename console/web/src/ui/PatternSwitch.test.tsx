@@ -9,7 +9,7 @@ vi.mock("../trust/passkey", async (orig) => ({
 
 import type { AgentCard, ConsoleApi, KeysView, TrustSend } from "../api/types"
 import { loads, parse, TERM_MAX, unb64u } from "../trust/signedobj"
-import { loadPattern } from "../trust/patternStore"
+import { loadPattern, onPatterns, savePattern } from "../trust/patternStore"
 import { forget, pageGlobals, render } from "./hookTestHelper"
 import { olderHosts, patternNow, PatternSwitch, tooOld, type PatternBy } from "./PatternSwitch"
 
@@ -35,6 +35,7 @@ function page(cards: AgentCard[] = [], sent: TrustSend[] = [], view: KeysView | 
   const button = (label: string) => tree().find((e) => e.type === "button" && text(e.props.children).includes(label))
   return {
     button,
+    renew: () => tree().find((e) => e.props["aria-label"] === "Renew"),
     click: (label: string) => { (button(label)?.props.onClick as () => void)() },
     tasks: () => tree().some((e) => e.props.id === "tasks"),
     shown: () => tree().map((e) => typeof e.props.children === "string" ? e.props.children : text(e.props.children)).join("|"),
@@ -55,12 +56,29 @@ describe("the switch Coordinator / No coordinator of a home (ADR-026 point 3, #8
     expect(olderHosts(cards, "alpha").map((c) => c.name)).toEqual(["a"])
   })
 
-  it("shows what this browser signed while it runs, else what the agents state", () => {
-    const cards = [card({ pattern: "ad-hoc" })]
-    expect(patternNow(null, cards, "alpha", 10)).toBe("ad-hoc")
-    expect(patternNow(null, [], "alpha", 10)).toBe("coordinator")
-    expect(patternNow({ pattern: "coordinator", iat: 1, until: 100 }, cards, "alpha", 10)).toBe("coordinator")
-    expect(patternNow({ pattern: "coordinator", iat: 1, until: 5 }, cards, "alpha", 10)).toBe("ad-hoc")
+  it("counts what this browser signed for 5 minutes, then what the owner's agents on current hosts state", () => {
+    const mine = { pattern: "coordinator" as const, iat: 1000, until: 1000 + TERM_MAX }
+    const adHoc = { pattern: "ad-hoc" as const, iat: 1000, until: 1000 + TERM_MAX }
+    const now = (saved: typeof mine | typeof adHoc | null, cards: AgentCard[], at = 1300) => patternNow(saved, cards, "alpha", at)
+    const says = card({ pattern: "ad-hoc", patternCounts: true }), silent = card({ patternCounts: true })
+    expect(now(mine, [says], 1299)).toBe("coordinator")
+    expect(now(mine, [says])).toBe("ad-hoc")
+    expect(now(adHoc, [silent], 1299)).toBe("ad-hoc")
+    expect(now(adHoc, [silent])).toBe("coordinator")
+    // none that could tell runs: an older host, one offline
+    for (const c of [card({ patternCounts: true, version: "0.133.0" }), card({ patternCounts: true, state: "offline" })]) {
+      expect(now(adHoc, [c])).toBe("ad-hoc")
+    }
+    expect(now(adHoc, [], 1000 + TERM_MAX)).toBe("coordinator")
+    expect(now(null, [says])).toBe("ad-hoc")
+    expect(now(null, [])).toBe("coordinator")
+  })
+
+  it("keeps the remembered entry while only a member's agent runs, which can state no pattern", () => {
+    const saved = { pattern: "ad-hoc" as const, iat: 1000, until: 1000 + TERM_MAX }
+    const member = card({ for: "bob", version: "0.134.0", pattern: null, patternCounts: false })
+    expect(patternNow(saved, [member], "alpha", 1600)).toBe("ad-hoc")
+    expect(patternNow(saved, [member, card({ patternCounts: true })], "alpha", 1600)).toBe("coordinator")
   })
 
   it("keeps \"Accept tasks from\" with a coordinator only, and offers the save only once switched", () => {
@@ -103,5 +121,32 @@ describe("the switch Coordinator / No coordinator of a home (ADR-026 point 3, #8
     await vi.waitFor(() => { expect(p.button("Save with passkey")?.props.disabled).toBe(false) })
     expect(sent).toEqual([])
     expect(loadPattern("hu-dion", "alpha")).toBeNull()
+  })
+
+  it("renews a standing \"No coordinator\" with one click, its end date the tooltip", async () => {
+    const sent: TrustSend[] = []
+    const p = page([card({ pattern: "ad-hoc", patternCounts: true })], sent)
+    expect(p.renew()?.props.title).toBe("Renew")
+    expect(p.button("Save with passkey")).toBeUndefined()
+    ;(p.renew()?.props.onClick as () => void)()
+    await vi.waitFor(() => { expect(loadPattern("hu-dion", "alpha")).not.toBeNull() })
+    const env = loads(new TextEncoder().encode(sent[0]?.envelope)) as { object: string }
+    const obj = parse(unb64u(env.object))[1]
+    expect(obj).toMatchObject({ pattern: "ad-hoc" })
+    expect(Number(obj.until) - Number(obj.iat)).toBe(TERM_MAX)
+    await vi.waitFor(() => { expect(p.renew()?.props.disabled).toBe(false) })
+    expect(String(p.renew()?.props.title)).toMatch(/^until \d{1,2} [A-Z][a-z]{2} \d{4}$/)
+    // switched and not yet saved: the save button's turn, no second way
+    p.click("👑")
+    expect(p.renew()).toBeUndefined()
+  })
+
+  it("tells the page when a pattern was kept", () => {
+    const read = vi.fn()
+    const end = onPatterns(read)
+    savePattern("hu-dion", "alpha", { pattern: "ad-hoc", iat: 1, until: 2 })
+    end()
+    savePattern("hu-dion", "alpha", { pattern: "ad-hoc", iat: 3, until: 4 })
+    expect(read).toHaveBeenCalledTimes(1)
   })
 })

@@ -1,16 +1,15 @@
-"""A person's own object to a home's host over the trust carrier (RT-6.52
-step 6, ADR-024, #817 slice 5), signed with their passkey, or without a signature for two settings of a
-person who never had one (RT-6.64): the browser posts ``{"home":"<home>","envelope":"<text>"}``
-to ``POST /v1/trust/send``; the server publishes the envelope as it came on
-``<trust>.<home>.<anchor>`` with the person's own NATS credential. A `pattern` record (the Manage page's "Coordinator / No coordinator") it sends only for a
-home that the login service lists as the person's own, and only under that person's anchor. The body's ``side`` and the
-subject ``<trust>.in.<home>.<anchor>`` of an invited person left with 0.123.0: a body that
-still names a side is refused (400). The anchor comes from the login's own record, never
-from the browser; the console signs nothing, and a signed envelope it does not judge: the host checks every
-object (ADR-024) and the browser holds the keys. An envelope **without a signature** it reads
-(``unsigned_record``, the host's own reader of the form) and sends only for the kinds ``follow`` and
-``foreign-requests``, for the person's own name, and while the login service's key list says that they never
-had a passkey (``never_a_key``).
+"""A person's own object to a home's host over the trust carrier (RT-6.52 step 6, ADR-024, #817 slice 5),
+signed with their passkey, or without a signature for two settings of a person who never had one (RT-6.64):
+the browser posts ``{"home":"<home>","envelope":"<text>"}`` to ``POST /v1/trust/send``; the server publishes
+the envelope as it came on ``<trust>.<home>.<anchor>`` with the person's own NATS credential. A `pattern`
+record (the Manage page's "Coordinator / No coordinator") it sends only for a home that the login service
+lists as the person's own, and only under that person's anchor. The body's ``side`` and the subject
+``<trust>.in.<home>.<anchor>`` of an invited person left with 0.123.0: a body that still names a side is
+refused (400). The anchor comes from the login's own record, never from the browser; the console signs
+nothing, and a signed envelope it does not judge: the host checks every object (ADR-024) and the browser
+holds the keys. An envelope **without a signature** it reads (``unsigned_record``, the host's own reader of
+the form) and sends only for the kinds ``follow`` and ``foreign-requests``, for the person's own name, and
+while the login service's key list says that they never had a passkey (``never_a_key``).
 
 Pure here: the request's decoder, what an unsigned envelope must be, and the per-person bound. The reader
 publishes, the app wires the route."""

@@ -305,6 +305,8 @@ export interface AgentCard {
   crown: boolean
   /** RT-6.62 step 10: "ad-hoc" while the agent's host counts its home's pattern. */
   pattern?: "ad-hoc" | null
+  /** A pattern its host states would count: the home's owner is its owner. Absent from an older console. */
+  patternCounts?: boolean
   /** It wears the crown of an `ad-hoc` home of its owner and states no pattern (an older host). */
   crownDespiteAdHoc?: boolean
   /** null: not on the wire (an older MCP server states no card's data in its

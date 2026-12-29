@@ -93,6 +93,11 @@ describe("the Homes page", () => {
     expect(personName({}, "0123456789abcdef")).toBe("01234567…")
   })
 
+  it("says \"No coordinator\" under \"Tasks from\" where the switch stands so (RT-6.62 step 2)", () => {
+    const html = renderToStaticMarkup(<HomeRow home={home()} names={names} noCoordinator open={false} onEdit={noop} onAct={noop} confirm={() => true} />)
+    expect(html).toContain('<span class="home-row__label">Tasks from</span><span class="home-row__value">No coordinator</span>')
+  })
+
   it("says when a home carries no agents (#855)", () => {
     expect(noAgentsText(home({ public: false, members: ["a"] }))).toBeNull()
     expect(noAgentsText(home({ public: true, members: [] }))).toBeNull()

@@ -4,8 +4,9 @@ import { SignedOutError } from "../api/http"
 import { TrustSection } from "./Trust"
 import { useHomeSettings } from "./homeSettings"
 import { OtherHomes } from "./TrustFollow"
-import { PatternSwitch, type PatternBy } from "./PatternSwitch"
-import { useNow } from "./TrustParts"
+import { patternNow, PatternSwitch, type PatternBy } from "./PatternSwitch"
+import { loadPattern, onPatterns } from "../trust/patternStore"
+import { nowSec, useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
 import { useMyAgents } from "./useMyAgents"
 import { BotIcon, CrossIcon, Crown, HourglassIcon, PencilIcon, TrashIcon, ClockIcon } from "./icons"
@@ -479,7 +480,7 @@ function ChatNote({ chat, names, hide }: { chat?: ChatPeopleRow; names: Record<s
   return <span className={`home-row__note${line.warn ? " home-row__note--warn" : ""}`} role="status">{line.text}</span>
 }
 
-type CellProps = { home: HomeRecord; open: boolean; now: number; onEdit: () => void; onAct: Act }
+type CellProps = { home: HomeRecord; open: boolean; now: number; onEdit: () => void; onAct: Act; noCoordinator?: boolean }
 
 /** The chat mirror cell: the bound chat with a dot, or "no chat channel"; who is in it stands below the row. */
 function MirrorCell({ home }: { home: HomeRecord }) {
@@ -518,7 +519,7 @@ function TasksCell(p: CellProps) {
     <div className="home-row__cell home-row__tasks">
       <span className="home-row__label">Tasks from</span>
       <span className="home-row__value">
-        {m ? <span><Crown /> of {m.home}</span> : "Coordinator"}
+        {m ? <span><Crown /> of {m.home}</span> : p.noCoordinator ? "No coordinator" : "Coordinator"}
         {dated && <MandateUntil m={m} now={p.now} />}
         <MandateMark m={m} now={p.now} />
       </span>
@@ -578,7 +579,7 @@ function liveName(home: HomeRecord): string | undefined {
 /** One own home as the canvas's compact row: name, state, agents and member count, the four summary
  * cells, "Add agent", "Edit" and "Remove"; its forms open below on Edit or on a
  * click on the row (`useHomeClose`). No hooks. */
-export function HomeRow({ home, names, agents, adHoc, chat, open, onEdit, onAct, confirm, onAddAgent, retiredTermSec, now = Date.now(), approvals, children }: {
+export function HomeRow({ home, names, agents, adHoc, noCoordinator, chat, open, onEdit, onAct, confirm, onAddAgent, retiredTermSec, now = Date.now(), approvals, children }: {
   home: HomeRecord
   /** The page's clock for the mandate's mark (#1264); now when left out. */
   now?: number
@@ -588,6 +589,8 @@ export function HomeRow({ home, names, agents, adHoc, chat, open, onEdit, onAct,
   agents?: number
   /** The home's `ad-hoc` (adHocOf). */
   adHoc?: { crowned?: string } | null
+  /** The home's switch stands on "No coordinator" (patternNow). */
+  noCoordinator?: boolean
   /** Whether people are in the home's Mattermost channel (`chat_people`, #1192). */
   chat?: ChatPeopleRow
   open: boolean
@@ -619,7 +622,7 @@ export function HomeRow({ home, names, agents, adHoc, chat, open, onEdit, onAct,
             {home.offer && <span>offered to {personName(names, home.offer.to)}</span>}
           </span>
         </div>
-        {retired ? <RetiredCell home={home} termSec={retiredTermSec} /> : <SummaryCells home={home} open={open} now={now} onEdit={onEdit} onAct={onAct} approvals={approvals} />}
+        {retired ? <RetiredCell home={home} termSec={retiredTermSec} /> : <SummaryCells home={home} noCoordinator={noCoordinator} open={open} now={now} onEdit={onEdit} onAct={onAct} approvals={approvals} />}
         {!retired && (
           <div className="home-row__acts">
             {onAddAgent && <RowButton tip="Add agent" label={`Add agent to ${h}`} onClick={() => { onAddAgent(h) }}><BotIcon /></RowButton>}
@@ -896,6 +899,12 @@ function HomeForms({ home, by, names, draft = EMPTY, agentsDraft, setDraft, setA
   )
 }
 
+/** Draws the page anew after a home's pattern was signed, so its row says what its switch does. */
+function usePatternsKept(): void {
+  const [, setKept] = useState(0)
+  useEffect(() => onPatterns(() => { setKept((n) => n + 1) }), [])
+}
+
 /** The Manage page once `/v1/me` answered; nothing before. `cards`: the operator's live agents,
  * for the agent count per home. */
 export function Homes({ api, me, cards, onAddAgent, follow, onMe }: {
@@ -953,6 +962,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow, onMe }: {
     try { return window.confirm(text) } catch { return false }
   }, [])
 
+  usePatternsKept()
   const openHome = useOpenHome(data, drafts, agentsDrafts, now)
   const { approvals, foreign, settings, signAll, keys, inRow, notesInRow, cells, selects, pair, memberParts } =
     useHomeSettings({ api, me, data, mine, open: openHome.open, onMe })
@@ -979,7 +989,8 @@ function HomesPage({ api, me, cards, onAddAgent, follow, onMe }: {
             form={<CreateForm name={name} purpose={purpose} mattermost={mattermost} onName={setName} onPurpose={setPurpose}
               onMattermost={setMattermost} onAct={act} />}>
             <OwnedRows data={data} row={(home, d) => (
-              <HomeRow key={home.name} home={home} names={d.names} agents={count?.(home.name)} adHoc={adHocOf(cards, home.name)} chat={d.chat_people?.[home.name]}
+              <HomeRow key={home.name} home={home} names={d.names} agents={count?.(home.name)} adHoc={adHocOf(cards, home.name)}
+                noCoordinator={patternNow(loadPattern(me.anchor ?? "", home.name), cards, home.name, nowSec()) === "ad-hoc"} chat={d.chat_people?.[home.name]}
                 open={openHome.open === home.name} onEdit={() => { openHome.toggle(home.name) }}
                 onAct={act} confirm={confirm} onAddAgent={onAddAgent} retiredTermSec={d.retired_term_sec} now={now}
                 approvals={cells(home.name, home.public)}>
