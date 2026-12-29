@@ -446,7 +446,7 @@ each component's pull request renames its own reads.
 | `MM_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `lease.py` | the bridge reads it too ([its table](#the-bridge-40), #597) |
 | `MM_CROWN_LEASE_SEC` | `CB_CROWN_LEASE_SEC` | no | `lease.py`, `life.py` | |
 | `MM_HEARTBEAT_SEC` | `CB_HEARTBEAT_SEC` | no | `lease.py` | |
-| `CB_IDLE_ASK_SEC` | `CB_IDLE_ASK_SEC` | no | `ownpost.py`; `hooks/hooks.json` | new with 0.119.0 (#869): no old spelling; at most one IDLE request per session in this many seconds, default 1800, `0` = at every turn end with news |
+| `CB_IDLE_ASK_SEC` | `CB_IDLE_ASK_SEC` | no | `ownpost.py`; `hooks/hooks.json` | new with 0.119.0 (#869): no old spelling; at most one IDLE request per session in this many seconds, default 1800 (four times that, 2 h, once 4 addressed events reached the agent since the last request), `0` = at every turn end with news |
 | `MM_LEASE_SEC` | `CB_LEASE_SEC` | no | `departed.py`, `lease.py`, `life.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh` | |
 | `MM_LISTEN_COORD_SEC` | `CB_LISTEN_COORD_SEC` | no | `turnend.py`; `hooks/hooks.json`, `hooks/stop-inbox-check.sh` | |
 | `MM_LISTEN_DIGEST_SEC` | `CB_LISTEN_DIGEST_SEC` | no | `channel.py`, `server.py` | the server applies it to the listener's wake too (#1084) |

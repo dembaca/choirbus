@@ -424,7 +424,7 @@ if [[ "$SIGNOFF_ASKED" -eq 0 && "$LISTEN_UNTIL" -eq 0 && "$have_post" -eq 1 && -
   reason+=" \`BYE\` when the task is done; if you coordinate and will be gone for long, hand over first."
   reason+=" Asked because something new came or went on the bus since your last IDLE; not again soon."
   reason+=" Then end the turn with one sentence in your terminal saying what you posted."
-  cb_bus POST /v1/idle-asked '{}' >/dev/null 2>&1 || true  # the next request is due after CB_IDLE_ASK_SEC
+  cb_bus POST /v1/idle-asked '{}' >/dev/null 2>&1 || true  # the next request is due after CB_IDLE_ASK_SEC, four times that for an agent the bus wakes often
   banner="$CB_SIGNOFF Signing off on the bus before going idle"
   if [[ -n "$answer_reason" ]]; then
     reminded || true  # the sign-off blocks once a turn anyway
