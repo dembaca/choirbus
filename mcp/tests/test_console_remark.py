@@ -395,8 +395,8 @@ async def test_the_backlog_judges_it_as_a_reply_to_its_ask(tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize("first", [False, True])
-async def test_a_malformed_remark_leaves_the_backlog_whole(tmp_path: Path, first: bool) -> None:
-    """The no beside it goes on, before or behind it: a malformed remark counts as read and is dropped."""
+async def test_a_remark_that_does_not_decode_is_read_and_dropped(tmp_path: Path, first: bool) -> None:
+    """Read back, before or behind another event: it is told to nobody."""
     people: list[PersonEvent] = []
     remarks: list[RemarkEvent] = []
     bus = NatsBus(NatsSettings(servers=("nats://127.0.0.1:1",), home="home"), FakeLogin(), "alice",
@@ -516,8 +516,7 @@ def _digests() -> dict[str, str]:
 @pytest.mark.parametrize("host", (*OLDER_HOSTS, *RENAMED_HOSTS, "v0.133.0"))
 async def test_an_older_host_drops_a_remark(host: str, monkeypatch: pytest.MonkeyPatch,
                                             caplog: pytest.LogCaptureFixture) -> None:
-    """The login service gives the filter only to a host that says it reads remarks; one before this one
-    drops it as a subject it does not know, with nothing handed on."""
+    """Remarks only go to hosts that can read them; another one hands nothing on."""
     mods, from_tag = older(host, {"natsbus": natsbus}, PROVEN, _digests, monkeypatch, TEST)
     if not from_tag:
         return

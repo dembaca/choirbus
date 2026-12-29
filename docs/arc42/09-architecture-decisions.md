@@ -7896,16 +7896,15 @@ points 2 and 3 above, and replaces `<bus>.remark` wherever this decision names i
 - **A host says that it reads them:** its hello carries `"remarks": true`, and only then do its people
   consumers have the filter `<bus>.note.<channel>.*`. A capability, not a version, so the login service
   compares none. A host without the field gets no filter. The filter is added or taken away in place at
-  the login: the consumer, its position and what else waits stay, also after a host's downgrade and a
-  rollback of the login service.
+  the login: the consumer, its position and what else waits stay.
 - **The bridge's consumer** (`bridge_<home>`) gets the filter always, beside those it has.
 - **The console sends none that would not arrive.** The login service states `"remarks": true` in the
   attestation of a login whose consumers carry the filter (RT-6.41 step 3), and the console shows the field and
   sends only with it. A filter that comes at a later login does not bring a remark behind the host's
   cursor, so a host that logged in before the login service's update has no field until its next
   credential, at most 15 minutes. Beside a login service before 0.134.0 there is no field at all.
-- **Order:** the login service, then the bridge and the console, then the hosts. A bridge before 0.134.0 drops the
-  attestation of an agent on 0.134.0, whose key it does not know.
+- **The update order** is in the upgrading guide
+  ([upgrading to 0.134.0](../guides/upgrading-guide.md#upgrading-to-01340-a-homes-consumer-gets-a-fourth-filter)).
 - **The answer card names only whom the host took.** The bridge copies a remark without knowing whether the
   asking agent's server takes it; the server names the remark its reply follows in the prop
   `<prefix>answers_remark` (RT-6.11 step 14), and only then does the card name the writer.

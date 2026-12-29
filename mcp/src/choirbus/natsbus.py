@@ -3113,7 +3113,7 @@ def _backlog_item(d: _Delivery) -> backlog.Item | None:
                                 at=d.ack.time, remark=True)
         m = decode_person(d.data)
     except MessageError:
-        # a malformed remark is an event that says nothing: it approves nothing, so the others need not wait for it
+        # a remark that does not decode approves nothing: it is read, and dropped when it is handed on
         return backlog.Item(seq, d.anchor, backlog.OTHER, payload=d, at=d.ack.time) if d.remark else None
     target = m.root if m.kind == "post" else m.ref
     return backlog.Item(seq, d.anchor, m.kind, target or 0, m.emoji or "", payload=d, at=d.ack.time)
