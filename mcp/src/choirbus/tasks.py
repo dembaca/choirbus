@@ -360,15 +360,18 @@ def _sequences(posts: Sequence[Post], copied: Mapping[str, str]) -> dict[str, in
 
 
 def _in_order(posts: Sequence[Post], copied: Mapping[str, str]) -> list[Post]:
-    """A copy the bridge wrote late (its time is the bridge's) goes before the posts that follow its original in
-    the stream, so an older word answers no newer question and takes back no newer one."""
+    """A copy the bridge wrote late (its time is the bridge's) goes before the NATS posts the session holds that
+    follow its original in the stream, so an older word answers no newer question and takes back no newer one.
+    Copies order no copy: one from before the stream was made anew has a higher number than today's posts."""
     seqs = _sequences(posts, copied)
     at: dict[str, int] = {}
-    following = 1 << 62  # the time of the earliest post with a higher sequence
+    following = 1 << 62  # the time of the earliest NATS post held with a higher sequence
     for p in sorted((p for p in posts if p.id in seqs), key=lambda p: -seqs[p.id]):
-        at[p.id] = min(p.create_at, following - 1) if p.id in copied else p.create_at
-        following = min(following, at[p.id])
-    return [dataclasses.replace(p, create_at=at[p.id]) if p.id in copied and p.id in at else p for p in posts]
+        if p.id in copied:
+            at[p.id] = min(p.create_at, following - 1)
+        else:
+            following = min(following, p.create_at)
+    return [dataclasses.replace(p, create_at=at[p.id]) if p.id in at else p for p in posts]
 
 
 def as_originals(posts: Sequence[Post], back: Mapping[str, str], bots: Mapping[str, str]) -> list[Post]:

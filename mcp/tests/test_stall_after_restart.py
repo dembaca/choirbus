@@ -281,6 +281,14 @@ async def test_a_late_copy_of_an_older_post_answers_no_newer_question(restarted:
     assert _found(await _look(h)) == [("post", "n1:home:5", SIBLING)]
 
 
+async def test_a_stream_that_counts_from_one_again_makes_no_question_old(restarted: Any) -> None:  # noqa: F811
+    """A copy from before the stream was made anew has a higher number than today's posts: no copy orders another."""
+    h = await _after(restarted, (60000, SIBLING, "", ACTION, "a word of the old stream"), (5, "me", "", ACTION, f"@{SIBLING} look?"),
+                     person=True)
+    h.history[1]["create_at"] = int((time.time() - 3 * 86400) * 1000)
+    assert _found(await _look(h)) == [("post", "n1:home:5", SIBLING)]
+
+
 async def test_a_late_waiting_hides_no_task_that_went_on(restarted: Any) -> None:  # noqa: F811
     waiting: Row = (4, SIBLING, "waiting", FYI, "WAITING for the night run")
     h = await _after(restarted, TASK, TAKEN, waiting)
