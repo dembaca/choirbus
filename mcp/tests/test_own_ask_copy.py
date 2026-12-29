@@ -5,6 +5,7 @@ ask itself over NATS or the bridge's history."""
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from typing import Any
 
@@ -29,7 +30,7 @@ from test_leave_rejoin_live import HOME
 from test_lost_posts import _person
 from test_missing_post_restart import Home, home, rig  # noqa: F401 — the fixtures
 
-from choirbus import asks, identity, nats_port, server, stats, watermark
+from choirbus import asks, backlog, identity, mmjson, nats_port, server, stats, watermark
 
 NEW = "PERSON one more thing"
 LANE = f"{WORK}{watermark.NATS_LANE}"
@@ -91,9 +92,7 @@ def returned(restarted: Any, monkeypatch: pytest.MonkeyPatch) -> Any:  # noqa: F
         if state == "answered":
             assert asks.answered(me, "n1:home:3")
         if state == "unread":
-            def unread() -> Any:
-                raise OSError("the asks file")
-            h.p.port.ask_source = unread
+            asks._path(me).chmod(0)
         if first:
             watermark.first(me, WORK, f"n1:home:{first}", 1000)
         if mark:
@@ -119,6 +118,7 @@ async def _open(h: Host) -> None:
 
 ORDERS = ["the history", "the ask", "a later post"]
 every_order = pytest.mark.parametrize("before", ORDERS, ids=[f"{o} first" for o in ORDERS])
+not_root = pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
 every_mark = pytest.mark.parametrize("mark", [0, 6], ids=["no mark", "a mark"])
 
 
@@ -174,11 +174,42 @@ async def test_the_read_mark_passes_the_copy_of_an_ask_that_waits_no_more(
     assert await h.p.port.copies_through(WORK, 0) == (h.history[0]["create_at"] if passes else 0)
 
 
-async def test_where_the_asks_cannot_be_read_the_copy_comes(returned: Any) -> None:
-    h = await returned(copy(3, MY_BOT, ASK), state="unread")
-    await h.remembers(h.p.me, 3, ASK)
+@every_mark
+@pytest.mark.parametrize("before", ORDERS[:2], ids=[f"{o} first" for o in ORDERS[:2]])
+@not_root
+async def test_where_the_asks_cannot_be_read_the_copy_comes(returned: Any, before: str, mark: int) -> None:
+    h = await returned(copy(3, MY_BOT, ASK), state="unread", mark=mark)
+    assert not asks.readable(h.p.me) and server._open_asks() == []
+    if before == "the ask":
+        await h.remembers(h.p.me, 3, ASK)
     await _open(h)
     assert await _collected(h) == [mm(3)]
+
+
+@not_root
+async def test_nothing_is_approved_by_asks_that_cannot_be_read(returned: Any) -> None:
+    h = await returned(state="unread")
+    assert h.p.port._open_ask("home", 3) is None and not h.p.port._own_open_ask("home", 3)
+    assert not await h.p.port._bridge_author("home", 3, MY_BOT)
+
+
+@pytest.mark.parametrize("state, comes", [("open", [mm(3)]), ("closed", [])], ids=["open", "closed"])
+async def test_until_the_session_has_its_name_nobody_knows_its_asks(
+        returned: Any, monkeypatch: pytest.MonkeyPatch, state: str, comes: list[str]) -> None:
+    """The copy comes meanwhile; with the name the asks are read (server._settle_name)."""
+    h = await returned(copy(3, MY_BOT, ASK), state=state)
+    port, me = h.p.port, h.p.me
+    port.asks_known = backlog.AsksKnown()  # as the server starts it
+    monkeypatch.setattr(stats, "bot_id", lambda: "")
+    missing = port._missing("home")
+    post = mmjson.post_of(h.history[0])
+    assert await port._own_had(post, "home", missing) is False
+    monkeypatch.setattr(stats, "bot_id", lambda: me)
+    monkeypatch.setattr(identity, "settle", lambda _client: None)
+    server._settle_name(None, port)
+    assert port._open_ask("home", 3) is (state == "open")
+    await _open(h)
+    assert await _collected(h) == comes
 
 
 @pytest.mark.parametrize("user", [SIBLINGS_BOT, BRIDGE_BOT], ids=["an own agent's bot", "a bot no record names"])
