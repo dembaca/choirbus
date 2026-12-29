@@ -84,7 +84,7 @@ def test_a_held_back_event_the_digest_drops_as_stale_lets_the_durable_position_p
         pusher.held.append({"kind": taken[0].kind, "event": taken[0]})
         await i.ack(taken, typing=False)                 # held for the digest: dealt with
         assert await i._foreign.for_model(held.ask, OWNER_ID, "two") is False   # "Once": released
-        await pusher._digest(0)
+        await pusher._send_digest()
     asyncio.run(run())
     assert sent == [] and pusher.held == []
     assert backlog.load_marks(b.path).seq == {"home": SEQ}, "a held_back item the digest dropped kept the position"

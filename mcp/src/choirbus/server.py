@@ -38,7 +38,7 @@ from . import (
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, questions, remnants,
     opencall, owners, ownpost, pattern, permission, persondm, postcount, promptrelay, rebind,
-    identity, joined, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, takenback, tasks, threadread, trust,
+    identity, joined, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, statuspost, takenback, tasks, threadread, trust,
     unanswered, unread, usage, waiver, workspace_project,
     natsfiles,
     refusals,
@@ -1065,7 +1065,7 @@ async def _wake_items(events: list[Any]) -> list[_PushItem]:
                           "post": {"id": e.post.id, "root_id": e.post.root_id, "type": e.post.type,
                                    "message": e.post.text}})
         item.event = e
-        item[channel.CHANNEL_ID] = e.post.channel_id
+        item[channel.CHANNEL_ID], item[statuspost.MARK] = e.post.channel_id, e.status
         items.append(item)
     return items
 
@@ -1091,11 +1091,12 @@ async def _judged(items: list[_PushItem]) -> tuple[list[str], list[dict[str, Any
         for item in items:
             if channel.skipped(item):
                 continue
-            if await _push_addressed(item, look=True):
+            why = await _push_reason(item, look=True)
+            if channel.at_once(why):
                 now.append(item["kind"])
             elif not (item.get("guest") or item.get("lobby")):  # RT-6.22: no digest
                 later.append({"create_at": item.event.post.create_at, "queued_at": item.event.queued_at,
-                              "fyi": item.get("intent") == a2a.FYI})
+                              "fyi": item.get("intent") == a2a.FYI, "bundled": why == channel.BUNDLE})
     return now, later
 
 
@@ -1667,6 +1668,7 @@ async def _close_inbox() -> None:
         log.info("leave: closing the inbox failed: %s", type(exc).__name__)
     finally:
         _inbox = None
+        _pusher.drop_bundle()  # not handed over yet: the inbox of the join reads it again
 
 
 # A join ended a leave and the agent was not told yet (RT-6.59 step 4). The prompt hook answers `/choirbus:join`
@@ -2885,7 +2887,7 @@ async def _debug_items(events: list[Any], payload: list[dict[str, Any]]) -> None
         mine = await _in_my_thread(item, uid) if uid else None
         if channel.for_the_named(item, slim.root_of(item) in _my_roots):
             mine = False  # RT-6.14 step 8: its thread sleeps over it
-        return await debug.remember(client, item, e.post, state=state, uid=uid, mine=mine,
+        return await debug.remember(client, {**item, statuspost.MARK: e.status}, e.post, state=state, uid=uid, mine=mine,
                                     crown=crown, props_in=props_view(e.post.props),
                                     agent_thread=crown and await _agent_thread(item, uid))
 
@@ -5484,6 +5486,7 @@ _tool_idle.set()
 _pusher = channel.Pusher(digest_sec=channel.digest_sec())
 # RT-6.12 step 7: with a confirmed channel a take-up delivers what was pushed.
 receipt.pushes = _pusher.confirmed.is_set
+receipt.bundled = lambda pid: any((h.get("post") or {}).get("id") == pid for h in _pusher.bundled())
 # Threads this bot posted in: a reply there is for it (RT-6.2, as the listener).
 _my_threads: set[str] = set()
 # Of those, the ones it started: even an fyi reply there is for it (RT-6.14).
@@ -5620,8 +5623,12 @@ async def _view_before_judging(events: list[Any]) -> None:
 
 
 async def _push_addressed(item: dict[str, Any], *, unsure: bool = True, look: bool = False) -> bool:
-    """Whether the pusher wakes the agent with item now (RT-6.12 step 3), _push_reason."""
-    return bool(await _push_reason(item, unsure=unsure, look=look))
+    """Whether the pusher wakes the agent with item now (RT-6.12 step 3), _push_reason; one that waits
+    for the bundle is marked so for the pusher."""
+    why = await _push_reason(item, unsure=unsure, look=look)
+    if why == channel.BUNDLE:
+        item[channel.BUNDLED] = True
+    return channel.at_once(why)
 
 
 async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool = False) -> str:
@@ -5630,8 +5637,8 @@ async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool 
     re-check of held posts (`_crown_returned`) keeps them held then. look: asked for
     /v1/wake, which hands nothing over (joined.mark)."""
     in_doubt = channel.ADDRESSED if unsure else ""
-    if item.get("gated"):
-        return ""  # data for the digest (RT-6.16)
+    if (got := channel.without_thread(item)) is not None:
+        return got
     try:
         uid = await lease._user_id(_get_client())
     except Exception:  # noqa: BLE001 — unsure: wake rather than hold
@@ -5653,7 +5660,8 @@ async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool 
     why = channel.wake_reason(_as_judged(item, wake), coordinator=crown, in_my_thread=mine,
                               my_root=bool(root) and root in _my_roots,
                               routes=await lease.routes(_get_client()) if crown else None,
-                              agent_thread=crown and await _agent_thread(item, uid, wake))
+                              agent_thread=crown and await _agent_thread(item, uid, wake),
+                              holder=lease.wakes_as_crown(uid))
     _mark_crown(item, why, wake)
     _hand_over_open(why, wake, event, look)
     return why
@@ -5820,7 +5828,7 @@ async def _wakes_unworked(item: dict[str, Any]) -> bool:
     dealt with it (hookapi.worked_on, #1614)."""
     why = await _push_reason(item, unsure=False)
     if why != channel.CROWN or not await _worked_on(item):
-        return bool(why)
+        return channel.at_once(why)
     _mark_crown(item, "")
     return False
 
@@ -5923,12 +5931,13 @@ async def _push_wait(timeout: float) -> list[dict[str, Any]]:
         item.event, item.batch = e, batch
         # For the digest's "+N more" line (RT-6.12 step 3); never pushed.
         item[channel.CHANNEL_ID], item[channel.CREATE_AT] = e.post.channel_id, e.post.create_at
+        item[statuspost.MARK] = e.status
         batch.items.append(item)
     return list(batch.items)
 
 
 async def _push_delivered(item: dict[str, Any]) -> None:
-    """The pusher dealt with an item (pushed, held for the digest, dropped): it
+    """The pusher dealt with an item (pushed, held for the digest, sent in the bundle, dropped): it
     counts as delivered now (RT-6.12 step 3, RT-6.2 step 2): handed over to the
     read watermark first, then the bookkeeping, which never ends the pusher's
     run: typing (once per batch, for its first mention or DM, else RT-6.5), the

@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, askroute, asks, attest, channel, mandate, owners, release, slim, tasks
+from . import a2a, askroute, asks, attest, channel, mandate, owners, release, slim, statuspost, tasks
 from .model import NoDebugEndpoint, Post
 
 if TYPE_CHECKING:
@@ -229,6 +229,14 @@ def _thread_why(item: Mapping[str, Any], fyi: bool) -> str:
     return "a reply in its own thread" + (": fyi, wakes only the thread's starter" if fyi else "")
 
 
+def _rests(item: Mapping[str, Any], crown: bool) -> str:
+    """What an agent's pure status post waits for instead of waking (statuspost.later), "" for any other."""
+    later = "" if item.get("gated") else statuspost.later(
+        str(item.get(statuspost.MARK) or ""), holder=crown, dm=item.get("kind") == "dm")
+    return {statuspost.DIGEST: "an ACK: wakes nobody, here in the digest",
+            statuspost.BUNDLE: "a status post: the coordinator gets it with a digest, never at once"}.get(later, "")
+
+
 def _wake(item: Mapping[str, Any], *, mine: bool | None, crown: bool,
           agent_thread: bool = False) -> str:
     if item.get("gated"):
@@ -342,7 +350,7 @@ async def remember(client: ChatPort, item: Mapping[str, Any], post: Post, *, sta
     """The event `item` (built from `post`) as debug sees it, kept as delivered
     in its channel (the attachment of a post answering it reads it)."""
     now = time.time()
-    lines = {"wake": _wake(item, mine=mine, crown=crown, agent_thread=agent_thread),
+    lines = {"wake": _rests(item, crown) or _wake(item, mine=mine, crown=crown, agent_thread=agent_thread),
              "identity": await _identity(client, item, post.user_id),
              "asks": _asks(item, uid, post.root_id, now)}
     sig = await _sig(client, state, item, post.user_id, uid)

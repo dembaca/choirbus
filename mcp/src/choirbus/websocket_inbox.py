@@ -18,7 +18,7 @@ from types import MappingProxyType
 from typing import Any
 
 from . import (a2a, askroute, asks, backlog, comeback, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, opencall, ownpost, persondm,
-               receipt, remind, stats, takenback, unread, watermark, refusals)
+               receipt, remind, stats, statuspost, takenback, unread, watermark, refusals)
 from .buserror import BusRuntimeError
 from .channel import answers_person, broadcast, names_others
 from .compose import BusClient
@@ -69,6 +69,8 @@ class ClassifiedEvent:
     named_awake: bool | None = None
     # RT-6.14 step 8: another agent's post for the agents it names: here only for the digest.
     for_named: bool = False
+    # RT-6.14 step 8, #1843: another agent's pure status post in the home (statuspost.of), "" for any other.
+    status: str = ""
     # RT-6.21: the departed agents it mentions, for the agent that answers.
     departed: str = ""
     # RT-6.21: the live agents it mentions that are not in its channel,
@@ -836,6 +838,7 @@ class WebSocketInbox:
                 return
             event.for_named = await self._for_named(event)
             event.unaddressed = event.unaddressed or await self._for_crown(event)
+            event.status = await self._status(event)
             if not (event.stale or event.edited):
                 await self._open_call(event)  # RT-6.62 step 7: live, backfilled or read back alike
             if not event.stale:
@@ -890,7 +893,7 @@ class WebSocketInbox:
                 broadcast(queued.post.message) or queued.post.to == a2a.ALL):
             kind = receipt.BROADCAST  # wakes every agent of the home and the lobby (RT-6.2 step 4), #893
         await receipt.arrived(self.client, queued.post, self._bot_user_id, bool(queued.gated), mine, kind,
-                              (channel_type or "").upper() in ("D", "G"))
+                              (channel_type or "").upper() in ("D", "G"), queued.status)
 
     async def _in_own_thread(self, post: Post, kind: str, *, copies_unsure: bool = False) -> bool | None:
         """A reply in a thread this agent posted in (not a mention or DM, which name it): its
@@ -1313,6 +1316,19 @@ class WebSocketInbox:
             log.info("the thread of the answer %s not judged: %s", event.post.id or None, exc)
             return False
 
+    async def _status(self, event: ClassifiedEvent) -> str:
+        """RT-6.14 step 8 (#1843): statuspost.of for another agent's post, "" in a guest channel and the lobby,
+        which have no digest. Unsure about its author: "", it wakes as any post."""
+        if event.gated or event.guest or event.lobby or not statuspost.word(event.post):
+            return ""
+        try:
+            if not await self.client.agents({event.post.user_id}):
+                return ""
+            return await statuspost.of(self.client, event.post, self._bot_user_id)
+        except Exception as exc:  # noqa: BLE001 — unsure: it wakes as before
+            log.info("the status post %s not judged: %s", event.post.id or None, exc)
+            return ""
+
     async def _departed(self, event: ClassifiedEvent) -> None:
         """RT-6.21: a mention of an agent that is gone or not in the channel.
         The one server that answers (the coordinator's) marks the event, which
@@ -1418,16 +1434,25 @@ class WebSocketInbox:
         hand over now (RT-6.2 step 1), not gated (RT-6.16) and none the server raises itself
         (OWN_EVENTS: a stall has its own count). A session over NATS is counted from here, not
         from a chat's unread counters (#812): the DM lane's DMs, mentions, replies in own
-        threads and reactions to an open ask are all queued events."""
+        threads and reactions to an open ask are all queued events. An agent's pure status post
+        that waits for the digest or the holder's bundle is not counted: it holds no turn open."""
         found: dict[str, list[ClassifiedEvent]] = {}
         me = self._bot_user_id or ""
         for e in self._waiting():
-            if e.gated or gate.digest_only(me, e) or _named_only(e):
+            if e.gated or gate.digest_only(me, e) or _named_only(e) or self._rests(me, e):
                 continue
             if e.kind not in OWN_EVENTS:
                 found.setdefault(e.post.channel_id, []).append(e)
         return [unread.Pending(UnreadChannel(cid, channel_type(events[0])), len(events),
                                [e.post for e in events]) for cid, events in found.items()]
+
+    def _rests(self, me: str, event: ClassifiedEvent) -> bool:
+        """statuspost.later for a queued event; one the pusher took (`_out`) stays in its bundle also once this
+        agent holds no crown."""
+        if not event.status:
+            return False
+        holder = lease.wakes_as_crown(me) or any(e is event for e in self._out)
+        return bool(statuspost.later(event.status, holder=holder, dm=event.kind == "dm"))
 
     def _oldest_unhanded(self, lane: str, post: Post) -> tuple[str, int]:
         """The oldest unhanded NATS post of the lane as (id, create_at): this one, a

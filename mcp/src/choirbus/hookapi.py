@@ -121,7 +121,7 @@ from . import config
 from . import (
     a2a, asks, attach, channel, consoleid, ctxhandover, denials, files, foreignview, gate, hellocard, homeaccess, identity, joined, lease, life, model, opencall, owners, ownpost, promptorigin,
     rebind, release,
-    session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
+    session_file, stall, startstage, stats, statuspost, tasks, turnend, unanswered, unread, usage,
 )
 from .homes import watched_channel_ids
 from .ids import NATS_POST, InvalidId, mm_name, post_id_arg
@@ -1288,16 +1288,32 @@ async def posts(client: ChatPort, query: Mapping[str, str], body: Mapping[str, A
         agent_threads = await _agent_threads(client, raw, uid) if _marks_agent_threads(raw, uid) else set()
     gated, absent = gate.gated(uid), gate.absent(uid)
     opened = await _joined_open(client, raw, agents)
+    status = await _statuses(client, raw, agents, uid, mine) if since and home else {}
     # Which channel this is, for choirbus-poll.sh to say: as asked, else the work channel's name.
     return 200, {"channel": query.get("channel", "") or client.work_channel_name,
-                 "posts": [_slim(p, agents, gated, absent, agent_threads, mine, opened, home) for p in raw]}
+                 "posts": [_slim(p, agents, gated, absent, agent_threads, mine, opened, home) | status.get(p.id, {})
+                           for p in raw]}
+
+
+async def _statuses(client: ChatPort, raw: Sequence[Post], agents: set[str], uid: str,
+                    mine: Mapping[str, tuple[bool, bool]]) -> dict[str, dict[str, str]]:
+    """RT-6.14 step 8 (#1843): `status` of the listed pure status posts of other agents (statuspost.of). An `ACK`
+    in a thread this agent has no post in, by `_my_threads`, needs no read of it."""
+    out: dict[str, dict[str, str]] = {}
+    for p in raw:
+        if p.user_id == uid or p.user_id not in agents or not (got := statuspost.word(p)):
+            continue
+        if mine.get(p.id, (True, True))[0]:
+            got = await statuspost.of(client, p, uid)
+        out[p.id] = {"status": got}
+    return out
 
 
 async def _agent_authors(client: ChatPort, raw: Sequence[Post]) -> set[str]:
     """The authors that are agents, of the posts where it decides something: an fyi post (RT-6.14),
     one for the agents it names or an `ANSWER` (step 8); none where that cannot be read."""
     authors = {p.user_id for p in raw if p.user_id and (
-        p.intent == a2a.FYI or channel.answers_person(p) or channel.names_others(p))}
+        p.intent == a2a.FYI or channel.answers_person(p) or channel.names_others(p) or statuspost.word(p))}
     try:
         return await client.agents(authors) if authors else set()
     except Exception as exc:  # noqa: BLE001 — nobody counts as an agent then

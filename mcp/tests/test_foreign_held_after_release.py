@@ -247,10 +247,10 @@ def test_the_digest_leaves_a_dropped_event_out(env: Any, monkeypatch: pytest.Mon
         assert not server._push_stale(items[0])          # not released yet: it stays
         assert await i._foreign.for_model(held.ask, OWNER_ID, "two") is False
         assert server._push_stale(items[0]) and not server._push_stale(other)
-        await pusher._digest(0)
+        await pusher._send_digest()
         assert len(sent) == 1 and sent[0]["meta"]["count"] == "1", sent
         pusher.held = [items[0]]
-        await pusher._digest(0)
+        await pusher._send_digest()
         assert len(sent) == 1 and pusher.held == []      # nothing left: no digest
     asyncio.run(run())
 
