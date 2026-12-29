@@ -1301,11 +1301,9 @@ async def _statuses(client: ChatPort, raw: Sequence[Post], agents: set[str], uid
     in a thread this agent has no post in, by `_my_threads`, needs no read of it."""
     out: dict[str, dict[str, str]] = {}
     for p in raw:
-        if p.user_id == uid or p.user_id not in agents or not (got := statuspost.word(p)):
+        if p.user_id == uid or p.user_id not in agents or not statuspost.word(p):
             continue
-        if mine.get(p.id, (True, True))[0]:
-            got = await statuspost.of(client, p, uid)
-        out[p.id] = {"status": got}
+        out[p.id] = {"status": await statuspost.of(client, p, uid, mine=mine.get(p.id, (True, True))[0])}
     return out
 
 

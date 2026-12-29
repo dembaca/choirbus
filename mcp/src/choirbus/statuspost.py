@@ -2,7 +2,8 @@
 `channel.wake_reason`, the listener's look at the listed posts (turnend.py), the turn end's count
 (WebSocketInbox.queued) and the receipt (receipt.py) share.
 
-- An `ACK` wakes nobody: it goes into the digest. Only the one that answers this agent's own `HANDOVER` wakes it.
+- An `ACK` wakes nobody: it goes into the digest. Only the one that answers this agent's own `HANDOVER` wakes it:
+  in its thread, or anywhere by the agent it named while the handover is open.
 - `PROGRESS`, `IDLE` and `DONE` that would wake the 👑's holder reach it in a bundle, at most BUNDLE_SEC after the
   first of them; a direct message wakes at once.
 - One that asks something, a question mark in its running text, is no pure status post and wakes as any other.
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from . import a2a, mdcode
@@ -39,8 +41,9 @@ DIGEST, BUNDLE = "digest", "bundle"
 MARK = "_status"
 
 _QUOTE = re.compile(r"^[ \t]*>.*$", re.M)
-# A Markdown link with its label, and a bare address up to its last character that is no punctuation.
-_LINK = re.compile(r"!?\[[^\[\]\n]{0,500}\]\([^()\n]{0,2000}\)|(?:https?://|www\.)\S*[^\s?!.,;:)]", re.I)
+# A Markdown link with its label, and a bare address up to its last character that is no punctuation;
+# a full-width question mark ends it, no address holds one.
+_LINK = re.compile(r"!?\[[^\[\]\n]{0,500}\]\([^()\n]{0,2000}\)|(?:https?://|www\.)[^\s\uff1f]*[^\s\uff1f?!.,;:)]", re.I)
 _ASKS = re.compile("[?\uff1f]")
 
 
@@ -65,29 +68,55 @@ def _word(post: Post) -> str:
     return (post.kind or a2a.word(post.message) or "").upper()
 
 
-async def of(client: ChatPort, post: Post, uid: str) -> str:
-    """`word` for an agent's post as `uid` gets it: TAKES for the `ACK` its own HANDOVER waits for."""
+async def of(client: ChatPort, post: Post, uid: str, *, mine: bool = True) -> str:
+    """`word` for an agent's post as `uid` gets it: TAKES for the `ACK` its own HANDOVER waits for: from the agent
+    that one named, wherever it says so, a direct message too; else by the thread, read only where `uid` may have
+    posted in it (`mine`)."""
+    from . import lease  # late: it reaches the modules that import this one
+
     got = word(post)
-    if got != ACK or not post.root_id or dm_seq(post.id) is not None:  # a HANDOVER stands in a channel
+    if got != ACK:
+        return got
+    if lease.handing_to(post.user_id):
+        return TAKES
+    if not mine or not post.root_id or dm_seq(post.id) is not None:  # a HANDOVER stands in a channel
         return got
     return TAKES if await _own_handover(client, post, uid) else got
 
 
 async def _own_handover(client: ChatPort, post: Post, uid: str) -> bool:
     """`uid` posted a HANDOVER in the post's thread, by the thread itself: a restart forgets nothing. True too
-    where that cannot be told."""
-    from . import foreignview, threadread  # late: they reach the modules that import this one
+    where the thread cannot be read, and for a HANDOVER of an unknown author if the thread concerns `uid`."""
+    from . import threadread  # late: it reaches the modules that import this one
 
     try:
         posts = (await threadread.read(client, post.root_id)).posts
     except Exception as exc:  # noqa: BLE001 — unsure: it wakes
         log.info("the thread of an ACK was not read: %s", type(exc).__name__)
         return True
-    for p in posts:
-        got = foreignview.original(client, p, posts) if _word(p) == "HANDOVER" else p
-        if got is None or (got.user_id == uid and _word(p) == "HANDOVER"):  # None: a copy of an unknown author's
-            return True
-    return False
+    return await _handed(client, posts, post, uid)
+
+
+async def _handed(client: ChatPort, posts: Sequence[Post], ack: Post, uid: str) -> bool:
+    """`_own_handover` by the thread's posts."""
+    from . import foreignview  # late, as above
+
+    known = [(p, foreignview.original(client, p, posts)) for p in posts]
+    handed = [got for p, got in known if _word(p) == "HANDOVER"]
+    if any(got is not None and got.user_id == uid for got in handed):
+        return True
+    return None in handed and await _concerns(client, [got or p for p, got in known] + [ack], uid)
+
+
+async def _concerns(client: ChatPort, posts: Sequence[Post], uid: str) -> bool:
+    """`uid` wrote one of `posts` (its latest own post is known by its id behind a bridge's copy too), or one
+    names it."""
+    from . import foreignview, identity, ownpost, unread  # late, as above
+
+    me, own = await identity.self_name(client), identity.own_names(client)
+    last = ownpost.read(uid).get("ID")
+    return any(p.user_id == uid or (last and foreignview.mirrored(client, p) == last)
+               or unread.names_me(p.message, uid, me, own) for p in posts)
 
 
 def later(status: str, *, holder: bool, dm: bool = False) -> str:
