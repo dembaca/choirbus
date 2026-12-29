@@ -466,8 +466,9 @@ def _doubtful(c: _Channel, i: Item) -> bool:
 
 def _reply_in_doubt(c: _Channel, i: Item, processed: int) -> bool:
     """A reply on an open ask of a backlog that is not whole after which its person may have written more: read back, or
-    as an answer that is `_doubtful`. Never one the process before handed on."""
-    if i.kind != POST or i.target not in c.asks:
+    as an answer that is `_doubtful`. Never one the process before handed on, nor a console remark: it is never an
+    answer, so it lets no ask lapse (RT-6.11 step 14), and goes on `stale` as every remark from while no process ran."""
+    if i.kind != POST or i.remark or i.target not in c.asks:
         return False
     if i.live:
         return not i.done and not (c.whole and i.seq not in c.broke)
