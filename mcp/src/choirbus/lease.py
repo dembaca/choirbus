@@ -3283,13 +3283,14 @@ def _arm_why(uid: str) -> str:
     'aside' (the step aside), 'back' (the hand-back), 'arm' (the mirror of a crown the view gives this agent),
     'pattern' (RT-6.62: the pattern changed since the last tick; after the crown's own reasons, so a reconnect's
     new wait does not hide an 'arm' that comes once the view is read), '' for none; the heartbeat's wait compares
-    it before and after (#1806)."""
-    if _nats_home and _wait_ended():
-        return "wait"
-    moved = "pattern" if _nats_home and _pattern_moved() else ""
+    it before and after (#1806). Without a readable view none: a tick then ends before it acts (_nats_unread), so
+    a reason seen now would hide the one that comes once the view is read."""
     view = _ok_view(nats_state() if _nats_home else None)
     if view is None:
-        return moved
+        return ""
+    if _wait_ended():
+        return "wait"
+    moved = "pattern" if _pattern_moved() else ""
     if _step_aside_due(view):
         return "aside"
     if _hand_back_due_nats(view):

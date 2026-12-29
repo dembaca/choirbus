@@ -651,3 +651,23 @@ async def test_the_heartbeat_ticks_when_the_carrier_wait_ends(w: World, monkeypa
     started = time.monotonic()
     await asyncio.wait_for(lease._pause(10.0), 3)
     assert time.monotonic() - started < 2 and lease._arm_why(NAME_ME) == "wait"
+
+
+async def test_a_carrier_wait_that_ends_while_the_view_cannot_be_read_ticks_once_the_view_comes(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 5a's error row: the wait for the trust carrier ends while the crown's view cannot be read (the
+    bus not synced). A tick then ends before it acts, so no reason counts meanwhile; when the view comes, 'wait' is
+    a new reason and the heartbeat's wait ends at once, not a beat later."""
+    await _two(w, me_first=True)
+    follow.reset()  # the carrier not read
+    monkeypatch.setattr(pattern, "WAIT_SEC", 0.3)
+    pattern.opened()
+    await w.tick()
+    assert pattern.waits()
+    w.fake.synced = False
+    await asyncio.sleep(0.4)
+    assert not pattern.waits()
+    due = lease._arm_why(NAME_ME)
+    assert due == ""
+    w.fake.synced = True
+    assert lease._arm_why(NAME_ME) == "wait" and lease._new_reason("wait", due)
