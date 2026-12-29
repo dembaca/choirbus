@@ -583,18 +583,34 @@ def _stall_step(uid: str, held: bool) -> Callable[..., Any] | None:
     return check if held else watch_check if watching else None
 
 
-def _untaken(p: Post, by_thread: Mapping[str, Sequence[Post]]) -> bool:
+def _untaken(p: Post, by_thread: Mapping[str, Sequence[Post]], client: ChatPort | None = None) -> bool:
     """A person's root post that is an open call (opencall.is_call), trusted by an agent of the order, and that no
-    counted agent (opencall.counted) marked 👀 or answered in its thread: live, backfilled or `replayed` alike,
-    since the watch reads the home's posts, not what the open call followed."""
+    counted agent (opencall.counted) marked 👀 or answered in its thread (`_answers`): live, backfilled or
+    `replayed` alike, since the watch reads the home's posts, not what the open call followed."""
     from . import opencall  # here: opencall imports lease
 
     author, seen = p.user_id, a2a.receipt_reaction(Mark.SEEN)
     if (not author.startswith(lease.PERSON) or p.kind in ("TASK", "DELEGATE") or not opencall.is_call(p)
             or not opencall.trusted_by_any(author)):
         return False
+    thread = by_thread.get(p.id, ())
     return not any(r.emoji_name == seen and opencall.counted(r.user_id, author) for r in p.reactions) and not any(
-        q.id != p.id and not a2a.system(q) and opencall.counted(q.user_id, author) for q in by_thread.get(p.id, ()))
+        q.id != p.id and _answers(q, author, client, thread) for q in thread)
+
+
+def _answers(q: Post, author: str, client: ChatPort | None, thread: Sequence[Post]) -> bool:
+    """Whether a reply takes a person's call for the watch: one by a counted agent, a bridge's copy by the post it
+    mirrors (foreignview.original); in doubt taken: a copy whose original this session does not know (it started
+    later), an agent's reply whose login record is not (or no longer) usable. A system post, a person's and a
+    Mattermost account's take nothing."""
+    from . import foreignview, natsbus, opencall  # late: foreignview reads the inbox; opencall imports lease
+
+    got = foreignview.original(client, q, thread) if client is not None else q
+    if got is None:
+        return True
+    if a2a.system(got) or not natsbus.is_nats_user(got.user_id):
+        return False
+    return lease.agent_circle(got.user_id) is None or opencall.counted(got.user_id, author)
 
 
 def _ended_by_author(p: Post, by_thread: Mapping[str, Sequence[Post]]) -> bool:
@@ -607,7 +623,7 @@ def _ended_by_author(p: Post, by_thread: Mapping[str, Sequence[Post]]) -> bool:
 
 
 def _adhoc_items(found: list[dict[str, Any]], posts: Sequence[Post], names: Mapping[str, str],
-                 now_ms: int) -> list[dict[str, Any]]:
+                 now_ms: int, client: ChatPort | None = None) -> list[dict[str, Any]]:
     """The watch's items (RT-6.62 step 9): RT-6.19 step 2's, an open task nobody took naming its author as next,
     and every trusted person's open call of the last day nobody took, its author next; each with its thread."""
     by_id = {p.id: p for p in posts}
@@ -621,7 +637,7 @@ def _adhoc_items(found: list[dict[str, Any]], posts: Sequence[Post], names: Mapp
 
     calls = [{"what": "post", "id": p.id, "title": tasks.title(p.message), "next": f"{author(p.id)} (its author)",
               "last": f"{author(p.id)} {_hhmm(_at(p))}", "at": _at(p)}
-             for p in posts if now_ms - _at(p) <= ADDRESSED_KEEP_SEC * 1000 and _untaken(p, by_thread)]
+             for p in posts if now_ms - _at(p) <= ADDRESSED_KEEP_SEC * 1000 and _untaken(p, by_thread, client)]
     out = sorted([i for i in [*found, *calls] if i["id"] not in by_id or not _ended_by_author(by_id[i["id"]], by_thread)],
                  key=lambda i: i["at"])
     for i in out:
@@ -723,7 +739,8 @@ async def watch_check(client: ChatPort, uid: str, now: float | None = None) -> f
     Seconds until the next look could post; None to look at the next tick."""
     now = now or time.time()
     await term_notice(client)
-    lk = await _look(client, uid, now, frm=_read(uid)["FROM"], adjust=_adhoc_items)
+    lk = await _look(client, uid, now, frm=_read(uid)["FROM"],
+                     adjust=lambda found, posts, names, now_ms: _adhoc_items(found, posts, names, now_ms, client))
     if lk is None:
         return None
     lk.save()  # the watch keeps no backoff of its own: each item's is in the home

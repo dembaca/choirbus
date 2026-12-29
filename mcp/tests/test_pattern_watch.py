@@ -450,3 +450,21 @@ async def test_the_author_ends_the_reminder_by_a_reply_or_a_check_mark(three: Wo
                  message="done, thanks")
     chat = Chat(post, *((reply,) if end == "reply" else ()))
     assert await reminded(chat) == []
+
+
+@pytest.mark.parametrize("answer", ["copy", "unknown-agent"])
+async def test_an_answer_the_watch_cannot_place_counts_as_taken(three: World, monkeypatch: pytest.MonkeyPatch,
+                                                                answer: str) -> None:
+    """RT-6.62 step 9: an answer known only as the bridge's copy (the session started later, its original not
+    known) or by an agent whose login record is not usable (expired) takes the post in doubt: no reminder."""
+    post = person(90)
+    gone, bridge = "g" * 25, "m" * 26  # an agent without a usable login record; the bridge's Mattermost account
+    if answer == "copy":
+        reply = Post(id="mmcopy", channel_id="work", root_id=post.id, user_id=bridge, create_at=at_min(20),
+                     message="RESULT · fixed", props={f"{a2a.user_prefix()}nats_id": f"n1:{HOME}:91"})
+    else:
+        reply = Post(id=f"n1:{HOME}:91", channel_id="work", root_id=post.id, user_id=gone, create_at=at_min(20),
+                     message="RESULT · fixed")
+    real = lease.agent_circle
+    monkeypatch.setattr(lease, "agent_circle", lambda a: None if a in (gone, bridge) else real(a))
+    assert await reminded(Chat(post, reply)) == []
