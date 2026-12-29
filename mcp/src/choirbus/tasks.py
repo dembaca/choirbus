@@ -8,6 +8,7 @@ posts (and their props, a2a.py) are the record.
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -325,6 +326,47 @@ def _aliases(order: Sequence[Post], tasks: dict[str, dict[str, Any]],
         if nats and nats not in alias:
             alias[nats] = p.id
     return alias
+
+
+def copiers(posts: Sequence[Post], names: Mapping[str, str], bots: Mapping[str, str] = _NONE) -> dict[str, str]:
+    """The accounts among the posts' authors that are an agent's bridge bot, each with the agent's NATS name, by
+    the rule of the task rows (`_author`: `bots`, the bridge's bot records, else the roster's)."""
+    found = {p.user_id: bots.get(p.user_id) or _copy_of(p, names) for p in posts}
+    return {uid: agent for uid, agent in found.items() if agent} | dict(bots)
+
+
+def originals(posts: Sequence[Post], bots: Mapping[str, str]) -> dict[str, str]:
+    """Copy id -> the NATS post it mirrors, for the copies by an agent's bridge bot (`copiers`): a post by anyone
+    else that names a NATS post is no copy (#1104 review)."""
+    return {p.id: nats for p in posts if p.user_id in bots and (nats := _nats_id(p))}
+
+
+def one_thread(posts: Sequence[Post], bots: Mapping[str, str]) -> list[Post]:
+    """The read with each post once and each thread in one piece (RT-6.19 step 2, #1851): a copy goes where the
+    read holds its NATS original or an older copy of it; one whose original the read lacks (after a restart)
+    stays under its own id, a reply to either hangs under the post that stands, and the bus's note on it (kind,
+    intent) is read as its original's (`_noted`)."""
+    copied = originals(posts, bots)
+    stands = {p.id: p.id for p in posts}  # a post's id, or its original's -> the id of the one that stands for it
+    for p in sorted(posts, key=lambda p: p.create_at):
+        if p.id in copied:
+            stands[p.id] = stands.setdefault(copied[p.id], p.id)
+    return [_hung(_noted(p) if p.id in copied else p, stands) for p in posts if stands[p.id] == p.id]
+
+
+def _hung(p: Post, stands: Mapping[str, str]) -> Post:
+    """`p` under the post that stands for its root (`one_thread`)."""
+    root = stands.get(p.root_id, p.root_id)
+    return p if root == p.root_id else dataclasses.replace(p, root_id=root)
+
+
+def _noted(p: Post) -> Post:
+    """An agent's copy with the kind and the intent of its original: the bridge writes the bus's note flat
+    (`<props prefix>a2a_…`), which a Mattermost post is not read by, as anyone can write props. Never its crown:
+    a copy's is no server's word (`_crown`, #1307)."""
+    flat = f"{a2a.user_prefix()}a2a_"
+    note = {"message": p.message, "props": {"a2a": {k: p.props.get(flat + k) for k in ("kind", "intent")}}}
+    return dataclasses.replace(p, kind=a2a.kind_of(note) or p.kind, intent=a2a.intent_of(note) or p.intent)
 
 
 # Bus status → A2A TaskState (a2a.WORDS, read the other way round).

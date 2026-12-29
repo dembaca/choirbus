@@ -53,6 +53,7 @@ import time
 import zlib
 from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from . import a2a, asks, debug, gate, lease, mandate, owners, remind, session_file, stats, tasks
@@ -102,15 +103,23 @@ def _hhmm(ms: int) -> str:
     return time.strftime("%H:%M", time.localtime(ms / 1000)) if ms else "–"
 
 
-def quiet_since(posts: Sequence[Post], classes: list[str], uid: str = "") -> tuple[int, int]:
+def _accounts(uid: str, bots: Mapping[str, str]) -> set[str]:
+    """The authors an agent's posts are read under: itself and its bridge bot; none without `uid`."""
+    return {uid, *(bot for bot, agent in bots.items() if agent == uid)} if uid else set()
+
+
+def quiet_since(posts: Sequence[Post], classes: list[str], uid: str = "",
+                bots: Mapping[str, str] = MappingProxyType({})) -> tuple[int, int]:
     """Epoch ms of the newest post by an agent or trusted human other than
     `uid` (the crown holder), and of the newest post by `uid`; reminders and
-    system posts do not count. 0 without one."""
+    system posts do not count. 0 without one. A post by `uid`'s bridge bot
+    (`bots`: tasks.copiers), the copy of one of its own, is its own (#1851)."""
+    mine = _accounts(uid, bots)
     counted = [p for p, c in zip(posts, classes, strict=True)
                if c != gate.OTHER and not p.type and not p.delete_at
                and p.kind not in a2a.SERVER_OWN]
-    return (max((_at(p) for p in counted if p.user_id != uid), default=0),
-            max((_at(p) for p in counted if uid and p.user_id == uid), default=0))
+    return (max((_at(p) for p in counted if p.user_id not in mine), default=0),
+            max((_at(p) for p in counted if p.user_id in mine), default=0))
 
 
 _seen_answers: dict[str, int] = {}  # answer → first look that saw it, for one without create_at
@@ -159,6 +168,20 @@ def _agents(roster: Sequence[Any]) -> dict[str, str]:
     """Who is on the roster (tasks.reachable, #651): each name it has an agent by, lower case as
     tasks.mentions reads them, and the agent's one name (_name)."""
     return {n.lower(): _name(r) for r in roster for n in (r.username, r.user_id) if n}
+
+
+def _addressed(message: str, agents: Mapping[str, str], author: str) -> list[str]:
+    """The agents of the roster (`agents`: _agents) a post names, by any name of theirs as a TASK's are read
+    (tasks.agent_of: NATS name, bridge bot, readable name), without its author."""
+    named = (agents.get(tasks.agent_of(name).lower()) or agents.get(name, "") for name in tasks.mentions(message))
+    return [agent for agent in dict.fromkeys(named) if agent not in ("", author)]
+
+
+def _name_originals(found: Sequence[dict[str, Any]], copied: Mapping[str, str]) -> None:
+    """An item that is the bridge's copy goes by its NATS original's id (`copied`: tasks.originals), as before
+    the restart, so the list and its backoff stay the same (#1851)."""
+    for i in found:
+        i["id"] = copied.get(i["id"], i["id"])
 
 
 def _waits(row: Mapping[str, Any], thread: Sequence[Post], who: Callable[[Post], str], me: str) -> bool:
@@ -262,9 +285,7 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
                 or (cls[pid] in gate.AGENTS and p.intent == a2a.FYI)):
             continue
         thread = by_thread.get(p.root_id or pid, [])
-        for agent in dict.fromkeys(agents.get(name, "") for name in tasks.mentions(p.message)):
-            if agent in ("", who(p)):
-                continue
+        for agent in _addressed(p.message, agents, who(p)):
             if any(who(q) == agent and _at(q) > _at(p) for q in thread):
                 continue
             out.append({"what": "post", "id": pid, "title": tasks.title(p.message),
@@ -419,10 +440,14 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     posts = await foreignview.shown(client, posts, uid)  # RT-6.63 step 5: a held stranger's post is no item
     reactors = {r.user_id for p in posts for r in p.reactions}
     names = await client.usernames(({p.user_id for p in posts} | reactors | {uid}) - {""})
+    # After a restart the read holds the bridge's copies in place of the posts the session no longer has: each
+    # counts as its agent's original, once, in the original's thread (#1851).
+    bots = tasks.copiers(posts, names, await lease.bot_agents(client, posts))
+    copied, posts = tasks.originals(posts, bots), tasks.one_thread(posts, bots)
     classes = await gate.author_classes(client, posts)
     # The crown holder's own posts (its nudges) and own `working` (its wake
     # turn) start no quiet period: only someone else's activity does.
-    quiet, own = quiet_since(posts, classes, uid)
+    quiet, own = quiet_since(posts, classes, uid, bots)
     trusted = await client.trusted_humans()
     unapproved = await client.unapproved(posts)  # RT-6.42: a not_approver answer answers nothing
     # RT-6.19 step 2 (0.71.33): a human's answer on an ask is activity like
@@ -437,7 +462,8 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
                      if c in (gate.OTHER, gate.FOREIGN) and not p.root_id}
     rows = tasks.build(posts, names, now_ms=now_ms, untrusted=untrusted,
                        coordinators=tasks.coordinators(roster),
-                       bots=await lease.bot_agents(client, posts))
+                       bots=bots)
+    names = {**names, **bots}  # from here on a copy's author goes by its agent's NATS name
     # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001).
     foreign = await owners.foreign(client, tasks.ask_closers(posts)) if gated else {}
     found = items(posts, names, classes, rows, _agents(roster), now_ms, trusted,
@@ -447,6 +473,7 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     if chan:
         for i in found:
             i["channel"] = name
+    _name_originals(found, copied)
     if not quiet:  # nothing that counts in the window: the saved start, else the oldest open item
         quiet = int(st["QUIET"]) or min((i["at"] for i in found if i["at"]), default=now_ms)
     quiet = max(quiet, int(st["QUIET"]))
