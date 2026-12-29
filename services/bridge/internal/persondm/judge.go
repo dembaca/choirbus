@@ -50,7 +50,7 @@ func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.P
 	if err != nil || !ok {
 		return err
 	}
-	if h.Claims != nil && h.Claims.Carried(channel, p) {
+	if h.carriedBefore(channel, p) {
 		// the prompt's poll carried it before any edit: it counted then, so no line,
 		// noted as a prompt's answer (step 7)
 		h.noteDone(ctx, p.ID, "n")
@@ -81,13 +81,27 @@ func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.P
 		return h.handled(ctx, b, channel, p, reason) // decided without the root
 	}
 	// the root read comes after the limits: they bound the root reads per account
-	if line, err := h.rootLine(ctx, b, p); err != nil || line != "" {
-		if err != nil {
-			return err
-		}
-		return h.answerLine(ctx, b, channel, p, line)
+	if answered, err := h.rootAnswered(ctx, b, channel, p); answered {
+		return err
 	}
 	return h.carry(ctx, b, channel, p, u, anchor)
+}
+
+// rootAnswered posts the line for a reply whose root names one (rootLine): true when
+// the line went out, or the root read or the line failed (with the error); false when
+// the post is carried.
+func (h *Handler) rootAnswered(ctx context.Context, b *botState, channel string, p mm.Post) (bool, error) {
+	line, err := h.rootLine(ctx, b, p)
+	if err != nil || line == "" {
+		return err != nil, err
+	}
+	return true, h.answerLine(ctx, b, channel, p, line)
+}
+
+// carriedBefore says whether the prompt's poll carried the post as it read it before
+// any edit (Claims.Carried, step 7).
+func (h *Handler) carriedBefore(channel string, p mm.Post) bool {
+	return h.Claims != nil && h.Claims.Carried(channel, p)
 }
 
 // claimed says whether the post is an open or lately closed prompt's answer, which
