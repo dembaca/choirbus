@@ -36,10 +36,15 @@ trusted humans are all this session's (owners.is_peer, the split active).
 Its TASK root in the home, or its reply in a TASK's thread there, posted
 within the mandate's time, is marked with the mandate post's id. It approves
 nothing: its author stays an agent, never trusted (RT-6.8, RT-6.11).
+
+In a home without a coordinator (pattern `ad-hoc` counts, RT-6.62 step 6, #1867) the home's
+mandate counts for nothing: `current` gives none with NO_COORDINATOR, so nothing is marked
+and bus_info says why. The record is kept, and counts again once the home is `coordinator`.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -165,6 +170,18 @@ CROWN_CACHE_SEC = 30  # a crown record read is kept at most this long; it lives 
 CROWN_RETRY_SEC = 5  # a failed read (not known yet, unreadable) is tried again after this
 NOT_KNOWN_YET = "not known yet"
 _crowns: dict[str, tuple[float, str | None, str]] = {}  # home id -> (read at, JWS or None, why not read)
+
+
+# RT-6.62 step 6 (#1867): why no mandate holds in a home whose pattern `ad-hoc` counts; the record is kept.
+NO_COORDINATOR = ("this home has no coordinator (pattern ad-hoc, RT-6.62): no mandate counts here; "
+                  "it counts again once the home has one")
+
+
+async def _no_coordinator() -> bool:
+    """Whether the home's pattern `ad-hoc` counts here (pattern.no_crown, read as askroute reads it)."""
+    from . import pattern  # here: pattern imports follow, which imports lease
+
+    return await asyncio.to_thread(pattern.no_crown)
 
 
 NOT_KNOWN = ("the plan B switches of this home are not known (not read yet, or their record "
@@ -300,7 +317,16 @@ async def current(client: ChatPort, now: float | None = None,
 
 async def _current(client: ChatPort, now: float | None, channel: str,
                    only: bool | None) -> tuple[Mandate | None, str]:
-    """current with the switches read once by the caller (`only`, switches)."""
+    """current with the switches read once by the caller (`only`, switches). In a home without a
+    coordinator the home's own mandate is none (RT-6.62 step 6, #1867): nothing read or deleted."""
+    if only is not None and not channel and await _no_coordinator():
+        return None, NO_COORDINATOR
+    return await _kept(client, now, channel, only)
+
+
+async def _kept(client: ChatPort, now: float | None, channel: str,
+                only: bool | None) -> tuple[Mandate | None, str]:
+    """The mandate read and kept for the home or `channel`, as it holds now."""
     now = time.time() if now is None else now
     if only is None:  # step 10: none holds, and no Mattermost call is made, until they are known
         return None, NOT_KNOWN

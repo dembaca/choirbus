@@ -194,3 +194,22 @@ async def test_records_only_own_bot_id_judged_by_the_holders_name_not_the_bot(mo
     c.descriptions |= {ME_NAME: "for @carol · trusts @carol · via agent-registrar"}
     _view(monkeypatch, lease.NatsState("ok", lease.CrownView(me=ME_NAME, holder=ME_NAME)))
     assert await mandate.task_marks(c, [_nats_post(BOT, 7)], now=NOW) == {}
+
+
+async def test_in_a_home_without_a_coordinator_the_mandate_does_not_count_and_is_kept(monkeypatch):
+    """RT-6.62 step 6, RT-6.26 (#1867, ADR-026): while `ad-hoc` counts, the mandate ("Accept tasks from",
+    which the console hides without a coordinator) marks nothing and bus_info says why; nothing is
+    deleted: back in `coordinator` it counts again."""
+    from choirbus import pattern
+
+    c = _chat(monkeypatch)
+    mine = _nats_post(HOLDER_NAME, 7)
+    assert await mandate.judge(c, [mine], NOW) == {mine.id: (REC, "dembaca")}
+    monkeypatch.setattr(pattern, "no_crown", lambda now=None: True)
+    assert await mandate.judge(c, [mine], NOW) == {}
+    m, why = await mandate.current(c, NOW)
+    assert m is None and why == mandate.NO_COORDINATOR
+    assert (await mandate.info(c, NOW)) == {"why": mandate.NO_COORDINATOR}
+    monkeypatch.setattr(pattern, "no_crown", lambda now=None: False)
+    assert await mandate.judge(c, [mine], NOW) == {mine.id: (REC, "dembaca")}
+    assert (await mandate.info(c, NOW))["holder"] == HOLDER_NAME
