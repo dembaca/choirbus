@@ -1,0 +1,255 @@
+"""The watch of an `ad-hoc` home, which wakes no model (RT-6.62 step 9, ADR-026 point 5, #807).
+
+On the crown's fake bus of test_crown_nats.py (World) with the pattern records of test_pattern_crown.py: exactly
+one server watches (the first of the owner's agents in the open call's order, opencall.watch), the next once it
+leaves; it names open tasks and every trusted person's open call nobody took (no counted 👀, no counted `ACK`),
+also one that came `replayed` and was never followed as a call here, not an untrusted one; it reminds in the
+item's thread with RT-6.19 step 4's backoff, as a system reply with no live mention, never twice for one item and
+period, and wakes no session; in `coordinator`, and after the switch back, nothing watches.
+"""
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import pytest
+from test_crown_nats import HOME, NAME_A, NAME_B, NAME_ME, World
+from test_pattern_crown import ad_hoc, alices_host, coordinator, w  # noqa: F401 — the fixtures
+from test_pattern_open_call import NAME_F, OWNER_POST, _agents, _as
+from unsigned_world import BOB
+
+from choirbus import a2a, lease, opencall, stall
+from choirbus.mmjson import post_of
+from choirbus.model import Mark, Me, Post, Reaction, RosterEntry, Thread
+
+NOW = time.time()
+
+
+def at_min(ago: float) -> int:
+    return int((NOW - ago * 60) * 1000)
+
+
+class Chat:
+    """What the stall check reads of the home and what the watch posts (test_stall.py's client, with NATS names)."""
+
+    token = "t"
+    session = None
+    channel_name = project_channel_name = ""
+
+    def __init__(self, *posts: Post) -> None:
+        self.posts = list(posts)
+        self.sent: list[dict[str, Any]] = []
+
+    async def posts_after(self, since_ms: int, channel_id: str | None = None) -> list[Post]:
+        return sorted(self.posts, key=lambda p: p.create_at)
+
+    async def usernames(self, ids: Any) -> dict[str, str]:
+        return {i: ("dembaca" if i == OWNER_POST else i) for i in ids}
+
+    async def unapproved(self, posts: Any) -> set[str]:
+        return set()
+
+    async def held_by_askers(self, posts: Any) -> dict[str, bool]:
+        return {}
+
+    async def trusted_humans(self) -> dict[str, str]:
+        return {OWNER_POST: "dembaca"}
+
+    async def agents(self, ids: Any) -> set[str]:
+        return {i for i in ids if not i.startswith(lease.PERSON)}
+
+    async def get_me(self) -> Me:
+        return Me(id=NAME_ME, username=NAME_ME)
+
+    async def bot_description(self, user_id: str) -> str:
+        return ""
+
+    async def agent_owner(self, user_id: str, *, at: float | None = None) -> str:
+        return ""
+
+    async def attested_circle(self, user_id: str, *, at: float | None = None) -> None:
+        return None
+
+    async def agent_anchor(self, user_id: str) -> None:
+        return None
+
+    async def own_anchors(self) -> None:
+        return None
+
+    async def trust_closed(self) -> bool:
+        return False
+
+    async def reactions(self, post_id: str) -> list[Reaction]:
+        return [r for p in self.posts if p.id == post_id for r in p.reactions]
+
+    async def work_channel_id(self) -> str:
+        return "work"
+
+    async def thread(self, post_id: str) -> Thread:
+        return Thread("", posts=tuple(p for p in self.posts if post_id in (p.id, p.root_id)))
+
+    async def post(self, message: str, *, channel_id: str | None = None, root_id: str = "",
+                   props: Any = None) -> Post:
+        self.sent.append({"message": message, "root_id": root_id, "props": props})
+        return post_of({"id": f"n1:{HOME}:{900 + len(self.sent)}", "message": message})
+
+
+def person(n: int, ago: float = 30, by: str = OWNER_POST, message: str = "please fix the build",
+           **kw: Any) -> Post:
+    return Post(id=f"n1:{HOME}:{n}", channel_id="work", user_id=by, create_at=at_min(ago), message=message, **kw)
+
+
+@pytest.fixture
+def three(w: World, monkeypatch: pytest.MonkeyPatch) -> World:  # noqa: F811 — the fixture of test_pattern_crown
+    """agent-a (oldest), this agent, agent-b of the owner, and agent-f of bob, in an `ad-hoc` home; this server
+    reads the bus and its roster."""
+    _agents(w, {NAME_A: 100, NAME_ME: 200, NAME_B: 300, NAME_F: 400}, owners={NAME_F: BOB})
+    ad_hoc()
+
+    async def roster(client: Any) -> list[RosterEntry]:
+        return [RosterEntry(username=n, status="listening") for n in (NAME_A, NAME_ME, NAME_B, NAME_F)]
+
+    monkeypatch.setattr(lease, "roster", roster)
+    woken: list[str] = []
+    monkeypatch.setattr(stall, "sink", lambda text: woken.append(text) or True)
+    monkeypatch.setattr(stall, "waiting", lambda: False)
+    monkeypatch.setattr(stall, "_watching", False)
+    w.woken = woken  # type: ignore[attr-defined]
+    return w
+
+
+async def reminded(chat: Chat, uid: str = NAME_ME, after_min: float = 0) -> list[dict[str, Any]]:
+    """The reminders one look of the watch posts on `uid`'s server, `after_min` minutes from NOW."""
+    before = len(chat.sent)
+    await stall.watch_check(chat, uid, NOW + after_min * 60)  # type: ignore[arg-type]
+    return chat.sent[before:]
+
+
+@pytest.mark.parametrize("agents", [2, 3])
+def test_one_server_watches_among_two_and_three(w: World, agents: int) -> None:  # noqa: F811
+    """RT-6.62 step 9, #807: of the owner's agents exactly one server watches, the first in the open call's order
+    (presence start, then NATS name), the same on every server."""
+    names = [NAME_A, NAME_ME, NAME_B][:agents]
+    _agents(w, dict(zip(names, (100, 200, 300), strict=False)))
+    ad_hoc()
+    watching = []
+    for name in names:
+        _as(w, name)
+        if stall.watches():
+            watching.append(name)
+    assert watching == [NAME_A]
+
+
+def test_the_holder_leaves_and_the_next_takes_the_watch(three: World) -> None:
+    """RT-6.62 step 9, ADR-026 point 5: when the watch leaves, the next in the order watches, from its next
+    heartbeat; like a new crown it allows no reminder for CB_STALL_SEC (its predecessor's backoff is not on the
+    bus)."""
+    assert not stall.watches()
+    assert stall._stall_step(NAME_ME, held=False) is None
+    three.fake.presence[NAME_A] = "offline"
+    assert stall.watches()
+    assert stall._stall_step(NAME_ME, held=False) is stall.watch_check
+    assert stall._read(NAME_ME)["FROM"] >= time.time() + stall.stall_sec() - 5
+
+
+async def test_a_trusted_persons_post_nobody_took_is_reminded_in_its_thread(three: World) -> None:
+    """RT-6.62 step 9, #807: the owner's plain post with no 👀 and no counted ACK is named, its author as next,
+    in its own thread, with no live mention; a mention in its title stays defused."""
+    post = person(10, message="please fix the build, @channel")
+    chat = Chat(post)
+    sent = await reminded(chat)
+    assert [s["root_id"] for s in sent] == [post.id]
+    text = sent[0]["message"]
+    assert "next: dembaca (its author)" in text and "@" not in text
+    assert "(RT-6.62)" in text
+
+
+async def test_a_replayed_post_never_followed_as_a_call_is_named(three: World) -> None:
+    """RT-6.62 step 9, #807: a post read back after an outage (`replayed`, hours old) that the open call never
+    followed here is named all the same: the watch reads the home's posts, the net under the follow."""
+    post = person(11, ago=180)
+    assert post.id not in opencall._calls
+    sent = await reminded(Chat(post))
+    assert [s["root_id"] for s in sent] == [post.id]
+
+
+@pytest.mark.parametrize("sign", ["eyes", "counted-ack", "answer"])
+async def test_a_post_with_a_counted_eyes_or_ack_is_not_named(three: World, sign: str) -> None:
+    """RT-6.62 steps 8 and 9: an owner's agent's 👀, its counted ACK or its answer takes the post: no reminder."""
+    eyes = (Reaction(NAME_B, f"n1:{HOME}:12", a2a.receipt_reaction(Mark.SEEN)),) if sign == "eyes" else ()
+    post = person(12, reactions=eyes)
+    word = {"eyes": "", "counted-ack": "ACK", "answer": "RESULT"}[sign]
+    reply = Post(id=f"n1:{HOME}:13", channel_id="work", root_id=post.id, user_id=NAME_B, kind=word or None,
+                 create_at=at_min(25), message=f"{word} · on it")
+    chat = Chat(post, *(() if sign == "eyes" else (reply,)))
+    assert await reminded(chat) == []
+
+
+@pytest.mark.parametrize("sign", ["eyes", "ack"])
+async def test_a_foreign_agents_eyes_or_ack_takes_nothing(three: World, sign: str) -> None:
+    """RT-6.62 step 8: agent-f's circle (bob) does not trust the owner: its 👀 or ACK counts nothing, so the post
+    is still named."""
+    eyes = (Reaction(NAME_F, f"n1:{HOME}:14", a2a.receipt_reaction(Mark.SEEN)),) if sign == "eyes" else ()
+    post = person(14, reactions=eyes)
+    ack = Post(id=f"n1:{HOME}:15", channel_id="work", root_id=post.id, user_id=NAME_F, kind="ACK",
+               create_at=at_min(25), message="ACK · on it")
+    chat = Chat(post, *(() if sign == "eyes" else (ack,)))
+    assert [s["root_id"] for s in await reminded(chat)] == [post.id]
+
+
+async def test_an_untrusted_persons_post_is_not_named(three: World) -> None:
+    """RT-6.62 step 9, ADR-026 point 5: a post nobody of the order trusts gets the open call's one answer, no
+    reminder of the watch."""
+    assert await reminded(Chat(person(16, by="hu:stranger"))) == []
+
+
+async def test_an_open_task_nobody_took_names_its_author(three: World) -> None:
+    """RT-6.62 step 9, ADR-026 point 5: an agent's `TASK` nobody took is reminded in its thread, naming its author
+    as next (not RT-6.19's "nobody: assign it")."""
+    task = Post(id=f"n1:{HOME}:17", channel_id="work", user_id=NAME_B, kind="TASK", create_at=at_min(30),
+                message="TASK · fix the parser")
+    sent = await reminded(Chat(task))
+    assert [s["root_id"] for s in sent] == [task.id]
+    assert f"next: {NAME_B} (its author)" in sent[0]["message"]
+
+
+async def test_the_watch_wakes_no_model_and_posts_a_system_reminder(three: World) -> None:
+    """RT-6.62 step 9, #807: no stall event reaches any session (the sink is never asked); the reminder is a
+    system reply of kind reminder, fyi, which wakes no agent (RT-6.16 step 9) and takes no call."""
+    chat = Chat(person(18))
+    sent = await reminded(chat)
+    assert len(sent) == 1 and three.woken == []  # type: ignore[attr-defined]
+    props = sent[0]["props"]
+    reply = Post(id="n1:x:1", root_id=chat.posts[0].id, user_id=NAME_ME, props=props)
+    assert a2a.system(reply)
+    assert props["a2a"]["kind"] == a2a.REMINDER and props["a2a"]["intent"] == a2a.FYI
+
+
+async def test_two_servers_that_both_think_they_watch_post_once_and_it_backs_off(three: World) -> None:
+    """RT-6.62 step 9's error row: a reminder names its item and period; another server finds it standing and
+    posts none. The next comes by RT-6.19 step 4's backoff, not before."""
+    post = person(19)
+    chat = Chat(post)
+    first = await reminded(chat)
+    assert len(first) == 1
+    chat.posts.append(Post(id=f"n1:{HOME}:901", channel_id="work", root_id=post.id, user_id=NAME_ME,
+                           create_at=at_min(0), message=first[0]["message"], props=first[0]["props"]))
+    assert await reminded(chat, uid=NAME_A) == []  # another server, its own state: the same mark stands
+    assert await reminded(chat, after_min=5) == []  # within the backoff
+    later = await reminded(chat, after_min=21)
+    assert len(later) == 1 and "reminder 2" in later[0]["message"]
+
+
+def test_coordinator_has_no_watch_and_the_switch_back_stops_it(w: World) -> None:  # noqa: F811
+    """RT-6.62 steps 9 and 11, #807: in `coordinator` nothing watches (the crown's check alone, unchanged); the
+    switch back to `coordinator` stops the watch."""
+    _agents(w, {NAME_ME: 100})
+    assert not stall.watches()
+    assert stall._stall_step(NAME_ME, held=False) is None
+    assert stall._stall_step(NAME_ME, held=True) is stall.check
+    ad_hoc()
+    assert stall.watches()
+    assert stall._stall_step(NAME_ME, held=False) is stall.watch_check
+    coordinator(5)
+    assert not stall.watches()
+    assert stall._stall_step(NAME_ME, held=False) is None
