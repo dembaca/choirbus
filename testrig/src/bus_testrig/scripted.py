@@ -154,14 +154,18 @@ class ScriptedAgent:
         backfill): before the start the process knows no newer post, and that read sends no
         history request (RT-6.36 step 4)."""
         deadline = time.monotonic() + timeout
-        while True:
-            info = await self.call("bus_info")
-            if isinstance(info, dict) and info.get("on_bus") is True:
-                return
-            if time.monotonic() >= deadline:
-                why = info.get("reason") if isinstance(info, dict) else info
-                raise RuntimeError(f"{self.label}: not on the bus {timeout:.0f} s after its start: {why}")
+        while not await self._is_on_bus(deadline, timeout):
             await asyncio.sleep(0.2)
+
+    async def _is_on_bus(self, deadline: float, timeout: float) -> bool:
+        """One `bus_info`: whether the session is on the bus; past `deadline` it fails with why not."""
+        info = await self.call("bus_info")
+        if isinstance(info, dict) and info.get("on_bus") is True:
+            return True
+        if time.monotonic() >= deadline:
+            why = info.get("reason") if isinstance(info, dict) else info
+            raise RuntimeError(f"{self.label}: not on the bus {timeout:.0f} s after its start: {why}")
+        return False
 
     resume = start  # a start after an end or a kill is the resumed session
 
