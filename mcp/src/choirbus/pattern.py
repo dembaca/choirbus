@@ -235,9 +235,21 @@ def ready(now: float | None = None) -> bool:
 
 
 def waits(now: float | None = None) -> bool:
-    """Whether the crown's claim waits (RT-6.62 step 5a): a connection opened its trust consumer and the wait is
-    not over. Before any opening (no NATS connection yet, nothing can be claimed) nothing waits here."""
-    return _opened is not None and not ready(now)
+    """Whether the crown's claim waits (RT-6.62 step 5a): a connection opened its trust consumer, the wait is
+    not over, and a record could count here at all (`_could_count`). Before any opening (no NATS connection yet,
+    nothing can be claimed) nothing waits here."""
+    return _opened is not None and _could_count() and not ready(now)
+
+
+def _could_count() -> bool:
+    """Whether a pattern record could count for this session (RT-6.62 step 5a): not on a host without a pinned
+    key, nor where the session's own login record is there and names no home owner, or one that is not its own
+    owner (`_judged`'s rule): an ordinary home then claims at once."""
+    state = trust.load()
+    if not (state.pinned and state.pins):
+        return False
+    own = _own()
+    return own is None or (bool(own.home_owner) and own.home_owner == own.owner_anchor)
 
 
 # --- what counts --------------------------------------------------------------------------------------------

@@ -235,6 +235,22 @@ async def test_an_older_hosts_crown_is_passed_over(w: World) -> None:
     assert follow._holder()[2] == "the crown's holder is no other person's agent: nothing to follow"
 
 
+@pytest.mark.parametrize("case", ["no-pins", "no-home-owner", "another-owner"])
+async def test_no_wait_where_no_record_could_count(w: World, case: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 5a (#807): a host without a pinned key, or whose own login record names no home owner or
+    another one, does not wait for the trust carrier: its first tick claims at once."""
+    if case == "no-pins":
+        monkeypatch.setattr(trust, "load", trust.State)
+    else:
+        pattern.bind(lambda: replace(OWN_ATT, home_owner="" if case == "no-home-owner" else BOB))
+    _member(w)
+    follow.reset()
+    pattern.opened()
+    assert not pattern.waits()
+    await w.tick()
+    assert w.fake.claimed_homes == [HOME]
+
+
 def _no_home_owner() -> None:
     pattern.bind(lambda: replace(OWN_ATT, home_owner=""))
 
