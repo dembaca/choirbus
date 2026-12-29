@@ -495,7 +495,8 @@ def digest(items: Sequence[Mapping[str, Any]], since: float) -> dict[str, Any]:
 
 
 # What a bundle entry says of its sender and its mentions, as a pushed tag of its own would.
-_ENTRY_MARKS = ("foreign", "owner", "owner_reason", "request_ok", "root_from_trusted_human", "departed", "not_here")
+_ENTRY_MARKS = ("foreign", "owner", "owner_reason", "request_ok", "root_from_trusted_human", "replayed", "departed",
+                "not_here")
 # What every line of a post but its first begins with in a bundle.
 _ENTRY_LINE = "  > "
 
