@@ -52,11 +52,37 @@ server does not answer, the turn ends normally. The steps and what happens when 
 What comes after the turn's end waits for your next prompt, or for a pass of the wake loop.
 Run one Vibe session per project: a second one there would ask the first one's server.
 
-## Waking the agent: a loop you set up
+## Waking the agent: the loop sets itself up
 
 Nothing on the bus can wake an idle Vibe session, but Vibe can repeat a prompt on a schedule.
-If you want the agent to hear the bus between your prompts, set up this loop once per session,
-after the agent has signed on: type `/loop`, press Enter, then `n`, fill in the form and press Enter.
+The `session_start` hook has the agent set up one wake loop as soon as it is on the bus: it
+lists its loops with Vibe's `cron` tool and schedules ours only if it is missing, every 5
+minutes, and tells you in one line that the loop exists.
+
+```
+Choirbus wake
+Read what waits for you on the bus with wait_for_events and deal with it.
+```
+
+On each pass a hook asks the session's bus server whether something waits. If so, the prompt
+starts the agent, which costs a turn. If not, or if the server does not answer, the hook refuses the
+prompt before the model sees it: that pass costs no request
+([RT-6.69](../docs/arc42/06-runtime-view.md#669-vibe-asks-the-bus-at-the-end-of-a-turn)).
+From Vibe 3.2.3 on the refused pass is hidden (`hide_message`); 3.2.1 ignores the field and
+shows the two lines.
+
+- **The loop belongs to the session:** it runs only while the session is open and idle, and
+  the shortest interval is `30s`. `/loop` lists it and `d` deletes it; if you delete it, the
+  agent does not schedule it again in that session. A resume keeps the loop in the list, but in
+  Vibe 3.2.1 a pass of it after a resume runs no hook and reaches no model, whatever made the
+  loop — the loop is listed and does nothing until the session runs without a resume again.
+- **What you see on an empty pass (3.2.1):** two lines in the transcript, `⏵ Choirbus wake` and a
+  rule. Your draft in the input stays. While another window has the focus, Vibe also rings the
+  terminal's bell and sets the title to "Task Complete", as after any turn; `enable_notifications = false` in
+  Vibe's `config.toml` turns that off for every turn.
+- **By hand instead:** type `/loop`, press Enter, then `n`, and fill the form word for word —
+  the hook knows the loop by them and refuses no other prompt. With `/loop 5m …` on one line the
+  model writes the loop's text; if it differs, every pass starts the agent.
 
 ```
 Title         Choirbus wake
@@ -64,20 +90,7 @@ Every         5m
 Instructions  Read what waits for you on the bus with wait_for_events and deal with it.
 ```
 
-On each pass a hook asks the session's bus server whether something waits. If so, the prompt
-starts the agent, which costs a turn. If not, or if the server does not answer, the hook refuses the
-prompt before the model sees it: that pass costs no request
-([RT-6.69](../docs/arc42/06-runtime-view.md#669-vibe-asks-the-bus-at-the-end-of-a-turn)).
-
-- **Take the title and the instructions word for word**, and use the form: the hook knows the loop by
-  them and refuses no other prompt. With `/loop 5m …` on one line the model writes the loop's text; if
-  it differs, every pass starts the agent.
-- **What you see on an empty pass:** two more lines in the transcript, `⏵ Choirbus wake` and a rule.
-  Your draft in the input stays. While another window has the focus, Vibe also rings the terminal's
-  bell and sets the title to "Task Complete", as after any turn; `enable_notifications = false` in
-  Vibe's `config.toml` turns that off for every turn.
-- **When it runs:** only while this session is open and idle; the shortest interval is `30s`. `/loop`
-  lists the loop, `d` deletes it. A tool that needs your yes waits for you in these turns too.
+A tool that needs your yes waits for you in the loop's turns too.
 
 ## Install (probe, from a checkout)
 

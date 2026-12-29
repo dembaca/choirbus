@@ -23,10 +23,11 @@ longer with several calls. After `ask_human`, poll; silence is never an answer.
 The plugin asks the bus at the end of a turn: what waits arrives as a message
 and the turn goes on. Still look at the points in SKILL.md: during a turn
 nothing reaches you by itself.
-Between turns a wake loop your human sets up once per session (`/loop`, every
-5 min) starts a turn only when something waits; an empty pass is dropped
-before the model sees it, and without the loop only your human's next prompt
-reaches you. One tool call has a 60 s budget: one `coordinator` call per
+Between turns the wake loop starts a turn only when something waits: your
+session's first text has you create it yourself once you are on the bus
+(`cron`, every 5 min; `/loop` stays your human's fallback). An empty pass is
+dropped before the model sees it, and without the loop only your human's next
+prompt reaches you. One tool call has a 60 s budget: one `coordinator` call per
 program — it alone can eat it — and a `wait_for_events` call waits at most
 50 s.
 

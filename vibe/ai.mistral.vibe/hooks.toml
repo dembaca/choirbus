@@ -11,7 +11,7 @@ name = "choirbus-vibe-probe-session-start"
 type = "session_start"
 command = 'sh "$PLUGIN_ROOT/hooks/probe-session-start.sh"'
 timeout = 10.0
-description = "Have the agent call bus_info first, which starts the bus session; log source and session id"
+description = "Have the agent call bus_info first, which starts the bus session; once on the bus, set up the wake loop itself; log source and session id"
 
 [[hooks]]
 name = "choirbus-vibe-probe-session-end"
