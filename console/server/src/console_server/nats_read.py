@@ -24,7 +24,10 @@ allows, with the anchor from that own record.
 Every ``RENEW_SEC`` (10 minutes), or 5 minutes before the credential's
 ``exp`` when that comes sooner, the reader refreshes the access token with
 the refresh token of the operator's ordinary Keycloak session and connects
-again with the same key: the consumers keep their position. A credential
+again with the same key: the consumers keep their position. A gap in a
+consumer's delivery numbers, also one of a connection that was dead before a
+renewal, makes the reader sign in once more with a new key (``relogin``, #1491).
+A credential
 capped at the login's window is renewed at its ``exp`` instead (``_renew_after``). The new
 connection subscribes while the old one still stands, then the old one
 is drained (``early.retire``) and closes; a delivery seen on both is dropped the second time, so no repeat
@@ -65,9 +68,8 @@ from choirbus import natsbus
 from choirbus.natsbus import NO_OWNER
 from choirbus.natsbus import connect_reason as _connect_reason
 
-from . import answers, askcards, config, early, goals, groups, notices, prompt_answer, prompts, reading, service_health, trustsend, verdicts
+from . import answers, askcards, config, early, goals, groups, notices, prompt_answer, prompts, reading, relogin, service_health, trustsend, verdicts
 from .auth import Refused, Tokens
-from .dedupe import Dedupe
 from .fleet import ASK_EXPIRED_SEC, Fleet
 from .stats_view import StatsBook
 
@@ -120,6 +122,7 @@ CREDENTIAL_SEC = 900.0     # a person's credential, when no record told its exp
 MEMBER_FIRST_SEC = 120.0   # a member's reader refused before its first record: retried this long
 RECORD_LEEWAY_SEC = 60.0   # an own record's iat may lie this far ahead
 RECORD_SPAN_MAX_SEC = 1200.0   # exp at most 20 minutes after iat
+CONFIRM_LOOK_SEC = 0.25    # "Seen": how often the wait looks again without a wake
 SEEN_ALL_BURST = 10        # "Seen all": the login service takes 10 of an owner's confirmations at once,
 SEEN_ALL_GAP_SEC = 1.1     # then 1 a second (RT-6.34); the rest of the list goes at this gap
 CONFIRM_WAIT_SEC = 5.0     # "Seen": how long the route waits for the confirmed record
@@ -192,6 +195,11 @@ def login_of(public_key: str) -> str:
     """A login's token in subjects: its whole public key in lower case (56
     characters), as the login service's ``callout.loginOf``."""
     return public_key.lower()
+
+
+def new_key() -> Any:
+    """A login's own key pair, in memory only."""
+    return nkeys.from_seed(nkeys.encode_seed(os.urandom(32), nkeys.PREFIX_BYTE_USER))
 
 
 def _int(value: object) -> bool:
@@ -360,8 +368,8 @@ class View:
         """The owner's "Seen" on one of their notices (RT-6.34): `unknown` when key is no
         open notice of the operator's own anchor (another login's included: nothing is
         sent), `unavailable` with no live connection, else the confirmation is published and
-        `confirmed` once the record came back confirmed on this login's own consumer, or
-        `sent` after `wait` seconds (CONFIRM_WAIT_SEC) without it (the login service
+        `confirmed` once a confirmed record or a delete of it came on this login's own
+        consumer, or `sent` after `wait` seconds (CONFIRM_WAIT_SEC) without it (the login service
         answers nothing)."""
         wait = CONFIRM_WAIT_SEC if wait is None else wait
         anchor = self.anchor()
@@ -369,23 +377,7 @@ class View:
             return "unknown"
         if self.reader is None or not await self.reader.confirm(key):
             return "unavailable"
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + wait
-        wake = asyncio.Event()
-        self.wakes.add(wake)
-        try:
-            while self.fleet.notice_open(anchor, key):
-                left = deadline - loop.time()
-                if left <= 0:
-                    return "sent"
-                wake.clear()
-                try:
-                    await asyncio.wait_for(wake.wait(), left)
-                except asyncio.TimeoutError:
-                    pass
-            return "confirmed"
-        finally:
-            self.wakes.discard(wake)
+        return await self._until_confirmed([key], wait)
 
     async def confirm_all_notices(self, wait: float | None = None) -> tuple[str, int]:
         """The owner's "Seen all" (RT-6.34): the confirmation of every open notice of the
@@ -425,7 +417,7 @@ class View:
         if len(keys) > SEEN_ALL_BURST:
             self._paced(anchor, keys, keys[SEEN_ALL_BURST:], CONFIRM_WAIT_SEC)
             return "sent", len(keys)
-        state = await self._until_gone(anchor, keys, wait)
+        state = await self._until_confirmed(keys, wait)
         if state == "sent":
             self._paced(anchor, keys, [], 0.0)
         return state, len(keys)
@@ -451,35 +443,36 @@ class View:
         if not await self._send_paced(anchor, rest):
             return
         if settle:
-            await self._until_gone(anchor, keys, settle)
-        await self._send_paced(anchor, [k for k in keys if self.fleet.notice_open(anchor, k)])
+            await self._until_confirmed(keys, settle)
+        await self._send_paced(anchor, [k for k in keys if not self.fleet.notice_confirmed(k)])
 
     async def _send_paced(self, anchor: str | None, keys: list[str]) -> bool:
-        """One confirmation per SEEN_ALL_GAP_SEC, a key no longer open skipped (it would spend a
+        """One confirmation per SEEN_ALL_GAP_SEC, a key already confirmed skipped (it would spend a
         slot of the owner's rate for nothing); False at the first one the connection does not
         take (the next "Seen all" starts again from the open list)."""
         for key in keys:
             await asyncio.sleep(SEEN_ALL_GAP_SEC)
-            if not self.fleet.notice_open(anchor, key):
+            if self.fleet.notice_confirmed(key):
                 continue
             if self.reader is None or not await self.reader.confirm(key):
                 return False
         return True
 
-    async def _until_gone(self, anchor: str | None, keys: list[str], wait: float) -> str:
-        """`confirmed` once none of keys is open any more, `sent` after `wait` seconds."""
+    async def _until_confirmed(self, keys: list[str], wait: float) -> str:
+        """`confirmed` once every one of keys is, `sent` after `wait` seconds."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + wait
         wake = asyncio.Event()
         self.wakes.add(wake)
         try:
-            while any(self.fleet.notice_open(anchor, k) for k in keys):
+            while not all(self.fleet.notice_confirmed(k) for k in keys):
                 left = deadline - loop.time()
                 if left <= 0:
                     return "sent"
                 wake.clear()
                 try:
-                    await asyncio.wait_for(wake.wait(), left)
+                    # a confirmation of a notice not in the view (being rebuilt) wakes nobody
+                    await asyncio.wait_for(wake.wait(), min(left, CONFIRM_LOOK_SEC))
                 except asyncio.TimeoutError:
                     pass
             return "confirmed"
@@ -746,8 +739,7 @@ class _Publisher:
         self.settings = settings
         # the NATS connect option `name`: MEMBER_READ_KIND for a member's reader, else none
         self.connect_name: str | None = None
-        self._key: Any = nkeys.from_seed(
-            nkeys.encode_seed(os.urandom(32), nkeys.PREFIX_BYTE_USER))
+        self._key: Any = new_key()
         self.public_key: str = self._key.public_key.decode()
         # publishes NATS refused, as (sequence, connection, subject): an answer's own is told by them
         self._denials: deque[tuple[int, int | None, str]] = deque(maxlen=DENIALS_MAX)
@@ -760,12 +752,14 @@ class _Publisher:
 
     # --- the seam: one connection with this login's key -------------------------
 
-    async def dial(self, access: str, lost: Callable[[], Awaitable[None]]) -> Conn:
-        key = self._key
+    async def dial(self, access: str, lost: Callable[[], Awaitable[None]],
+                   at: relogin.Login | None = None) -> Conn:
+        """A connection with this login's key, or with that of `at`, a login not yet in use."""
+        key, public_key = (self._key, self.public_key) if at is None else (at.key, at.public_key)
         nc = NatsClient()
         # nats-py has no argument for the public key with a signature
         # callback; this is the attribute its own seed path sets (as natsbus)
-        nc._public_nkey = self.public_key
+        nc._public_nkey = public_key
 
         def sign(nonce: str) -> bytes:
             return base64.b64encode(key.sign(nonce.encode()))
@@ -1027,19 +1021,8 @@ class PersonReader(_Publisher):
         self._renew = renew
         self._on_end = on_end
         self._tokens: Tokens | None = tokens
-        self.login = login_of(self.public_key)
-        base = f"deliver.{PERSON}.{self.login}"
-        self.deliver_presence = f"{base}.presence"
-        self.deliver_stats = f"{base}.stats"
-        # #326: the login's goals consumer, once the login service makes one; the
-        # person's subscribe right deliver.person.<login>.> covers it already
-        self.deliver_goals = f"{base}.goals"
-        # #667: the login's askcards consumer, once the login service makes one
-        self.deliver_askcards = f"{base}.askcards"
-        # the login's prompts consumer (RT-6.43, the permission prompts, read only)
-        self.deliver_prompts = f"{base}.prompts"
-        self.deliver_notices = f"{base}.notices"
-        self.record_subject = f"{settings.presence_subject}.{PERSON}.{self.login}.v1"
+        self._use(relogin.Login(self._key, self.public_key, PERSON, settings.presence_subject))
+        self._next: relogin.Login | None = None  # a login being signed in, not yet in use (#1491)
         self.name: str | None = None            # from the login's own record
         self.anchor: str | None = None
         self.credential_exp: int | None = None  # the record's exp (Unix seconds)
@@ -1058,18 +1041,27 @@ class PersonReader(_Publisher):
         self._pace = reading.Pace(BACKOFF_MAX_SEC)
         self._task: asyncio.Task[None] | None = None
         self._stopped = False
-        self._presence = Dedupe()
-        self._stats = Dedupe()
-        self._goals = Dedupe()
-        self._askcards = Dedupe()
         self._askcards_logged = False
-        self._prompts = Dedupe()
         self._prompts_logged = False
-        self._notices = Dedupe()
+        self._hurry = asyncio.Event()           # a new login is due: no wait for a record
+        self.relogin = relogin.Relogin(self.early.limits.relogin, self._relogin_due)
+        self._gap_check: asyncio.TimerHandle | None = None
+        self._retiring = False                  # a renewal's two connections are both read
         self._started = time.time()
         self.failing = reading.Failing()
 
-    # --- the seam: one connection with this login's key -------------------------
+    def _relogin_due(self) -> None:
+        self._hurry.set()
+        self.early.due.set()
+
+    def _use(self, at: relogin.Login) -> None:
+        """`at` is the login in use: its key and the subjects named after it."""
+        self._at = at
+        self._key, self.public_key, self.login = at.key, at.public_key, at.login
+        self.deliver_presence, self.deliver_stats = at.deliver_presence, at.deliver_stats
+        self.deliver_goals, self.deliver_askcards = at.deliver_goals, at.deliver_askcards
+        self.deliver_prompts, self.deliver_notices = at.deliver_prompts, at.deliver_notices
+        self.record_subject = at.record_subject
 
     # --- the lifecycle -----------------------------------------------------------
 
@@ -1102,6 +1094,11 @@ class PersonReader(_Publisher):
 
     def _wipe(self) -> None:
         self._tokens = None
+        self.relogin.clear()
+        if self._gap_check is not None:
+            self._gap_check.cancel()
+        if self._next is not None:
+            self._next.wipe()
         if self._key is not None:
             self._key.wipe()
             self._key = None
@@ -1151,52 +1148,30 @@ class PersonReader(_Publisher):
                     closed.set_result(None)
 
             self._issued.clear()
+            self._hurry.clear()
+            self._next = self._new_login() if self.relogin.take() else None
             dial = self.early.dialing()
             dialed = time.time()
             try:
-                nc = await self.dial(access, lost)
+                nc = await (self.dial(access, lost) if self._next is None
+                            else self.dial(access, lost, self._next))
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
                 access = None
-                self.failing.failed()
-                if "authorization" in str(exc).lower():
-                    # NATS says the same for a refusal (no operator, no
-                    # anchor, too many logins) and for a login service that
-                    # is down or slow: retried until _retry_until, then the
-                    # reading ends and its secrets go
-                    if time.time() >= self._retry_until():
-                        raise Ended("refused: the bus refused this login (not an"
-                                    " operator or member, unknown to the directory,"
-                                    " too many logins, or the login service is"
-                                    " down); log out and in again") from None
-                    self.state = "waiting: the bus refused the connect; retrying"
+                if self._next is None:
+                    backoff = await self._connect_failed(exc, backoff)
                 else:
-                    self.state = "waiting: the bus is unreachable"
-                log.warning("console: login %.10s… cannot connect (%s); retrying in %.0f s",
-                            self.login, connect_reason(exc), backoff)
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, BACKOFF_MAX_SEC)
+                    self._keep_login(exc)
                 continue
             access = None
-            old, self._nc, self._ended = self._nc, nc, closed
-            try:
-                # overlap: the new subscriptions stand before the old
-                # connection closes; repeats are dropped in _presence
-                await self._subscribe(nc)
-            except asyncio.CancelledError:
-                await early.close(old)
-                raise
-            except Exception as exc:  # noqa: BLE001
-                log.warning("console: login %.10s…: subscribe failed (%s)",
-                            self.login, connect_reason(exc))
-                self.failing.failed()
-                self._nc = old
-                await nc.close()
+            if self._next is not None:
+                if not await self._change_login(nc, closed):
+                    continue
+            elif not await self._renew_connection(nc, closed):
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, BACKOFF_MAX_SEC)
                 continue
-            await early.retire(old, self._answering)
             backoff = 1.0
             self.failing.passed()
             self.connects += 1
@@ -1207,6 +1182,134 @@ class PersonReader(_Publisher):
                 self.state = "waiting: for the login's own record"
             await self._hold(closed, dialed, dial)
 
+    async def _connect_failed(self, exc: Exception, backoff: float) -> float:
+        """A connect with the login in use failed: wait it out; the next backoff."""
+        self.failing.failed()
+        if "authorization" in str(exc).lower():
+            # NATS says the same for a refusal (no operator, no
+            # anchor, too many logins) and for a login service that
+            # is down or slow: retried until _retry_until, then the
+            # reading ends and its secrets go
+            if time.time() >= self._retry_until():
+                raise Ended("refused: the bus refused this login (not an"
+                            " operator or member, unknown to the directory,"
+                            " too many logins, or the login service is"
+                            " down); log out and in again") from None
+            self.state = "waiting: the bus refused the connect; retrying"
+        else:
+            self.state = "waiting: the bus is unreachable"
+        log.warning("console: login %.10s… cannot connect (%s); retrying in %.0f s",
+                    self.login, connect_reason(exc), backoff)
+        await asyncio.sleep(backoff)
+        return min(backoff * 2, BACKOFF_MAX_SEC)
+
+    async def _renew_connection(self, nc: Conn, closed: "asyncio.Future[None]") -> bool:
+        """Read the login in use on `nc` and retire the connection before; False when the
+        subscribe failed (`nc` is closed, the one before stays)."""
+        old, self._nc, self._ended = self._nc, nc, closed
+        self._retiring = True
+        try:
+            # overlap: the new subscriptions stand before the old
+            # connection closes; repeats are dropped by the login's dedupes
+            await self._subscribe(nc)
+        except asyncio.CancelledError:
+            await early.close(old)
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.warning("console: login %.10s…: subscribe failed (%s)",
+                        self.login, connect_reason(exc))
+            self.failing.failed()
+            self._nc = old
+            self._retiring = False
+            await nc.close()
+            return False
+        await early.retire(old, self._answering)
+        self._retiring = False
+        self._look_for_gap(self._at)   # only now: the old connection has handed on all it had
+        return True
+
+    # --- a new login after missing deliveries (#1491) -----------------------------
+
+    def _new_login(self) -> relogin.Login:
+        key = new_key()
+        at = relogin.Login(key, key.public_key.decode(), PERSON, self.settings.presence_subject)
+        at.held = []
+        return at
+
+    def _keep_login(self, exc: Exception) -> None:
+        """The new login did not come: its key goes, the one in use stays; tried again later."""
+        log.warning("console: login %.10s…: no new login (%s); the one in use goes on",
+                    self.login, connect_reason(exc))
+        if self._next is not None:
+            self._next.wipe()
+            self._next = None
+        self.relogin.want()
+
+    async def _change_login(self, nc: Conn, closed: "asyncio.Future[None]") -> bool:
+        """Subscribe as the new login on `nc`, then use both; False when the subscribe failed."""
+        at = self._next
+        assert at is not None
+        try:
+            await self._subscribe(nc, at)
+        except asyncio.CancelledError:
+            await early.close(nc)
+            raise
+        except Exception as exc:  # noqa: BLE001
+            await early.close(nc)
+            self._keep_login(exc)
+            return False
+        old, self._nc, self._ended = self._nc, nc, closed
+        before = self._at
+        self._switch(at)
+        try:
+            await early.retire(old, self._answering)
+        finally:
+            before.wipe()
+        return True
+
+    def _switch(self, at: relogin.Login) -> None:
+        """Use `at`: forget what its consumers deliver again, then read what they have sent."""
+        self._use(at)
+        self._next = None
+        self.relogin.clear()
+        if self._gap_check is not None:       # it was armed for the login before
+            self._gap_check.cancel()
+            self._gap_check = None
+        self.view.fleet.forget()
+        self._record.clear()
+        held, at.held = at.held or [], None
+        for read, msg in held:
+            try:
+                read(msg)
+            except Exception:  # noqa: BLE001 - as in a callback: one delivery never ends the reading
+                log.exception("console: login %.10s…: a delivery could not be read", self.login)
+        self.view.fire()
+
+    def _delivered(self, at: relogin.Login, read: Callable[[Any], None], msg: Any) -> None:
+        if at.held is not None:        # not yet in use
+            at.held.append((read, msg))
+        elif at is self._at:           # else: of a replaced login
+            read(msg)
+            if at.gap:
+                self._look_again(at)
+
+    def _look_again(self, at: relogin.Login) -> None:
+        """A gap on a running connection: what fills it may be on its way."""
+        if self._gap_check is None and not self.relogin.wanted:
+            self._gap_check = asyncio.get_running_loop().call_later(
+                relogin.GAP_SETTLE_SEC, self._look_for_gap, at)
+
+    def _look_for_gap(self, at: relogin.Login) -> None:
+        if self._gap_check is not None:
+            self._gap_check.cancel()
+            self._gap_check = None
+        # while two connections are read, the renewal looks once the old one is retired
+        if at is self._at and not self._retiring and self._tokens is not None and at.gap:
+            if not self.relogin.wanted:
+                log.warning("console: login %.10s…: deliveries are missing; signing in again",
+                            self.login)
+            self.relogin.want()
+
     async def _hold(self, closed: "asyncio.Future[None]", dialed: float, dial: int) -> None:
         """Hold one connection until its renewal, early or in its time, or its end. When it renews comes from
         this connection's own record (``_renew_after``), awaited up to RECORD_WAIT_SEC;
@@ -1214,14 +1317,17 @@ class PersonReader(_Publisher):
         wait = max(0.0, min(self.renew_sec, self.until - dialed))
         if not self._issued.is_set():
             issued: asyncio.Future[Any] = asyncio.ensure_future(self._issued.wait())
-            either: set[asyncio.Future[Any]] = {issued, closed}
+            # a new login that is due does not wait for the record
+            hurry: asyncio.Future[Any] = asyncio.ensure_future(self._hurry.wait())
+            either: set[asyncio.Future[Any]] = {issued, closed, hurry}
             try:
                 await asyncio.wait(either, timeout=min(RECORD_WAIT_SEC, wait),
                                    return_when=asyncio.FIRST_COMPLETED)
             finally:
                 issued.cancel()
-            if not self._record.is_set() and self.member and not closed.done() \
-                    and wait >= RECORD_WAIT_SEC:
+                hurry.cancel()
+            if self.credential_exp is None and self.member and not closed.done() \
+                    and not self._hurry.is_set() and wait >= RECORD_WAIT_SEC:
                 # a login service before 0.125.0 issues a member the send-only credential: no
                 # record, and every subscribe refused. The reading ends here, before a renewal
                 # every minute would spend her send bucket (ADR-035, the console's part)
@@ -1309,22 +1415,25 @@ class PersonReader(_Publisher):
             await asyncio.sleep(backoff)
             return None
 
-    def _join_all(self, conn: int) -> None:
-        for seen in (self._presence, self._stats, self._goals, self._askcards, self._prompts, self._notices):
-            seen.join(conn)
-
-    async def _subscribe(self, nc: Conn) -> None:
-        view, settings, login = self.view, self.settings, self.login
+    async def _subscribe(self, nc: Conn, at: relogin.Login | None = None) -> None:
+        view, settings = self.view, self.settings
+        at = at or self._at
+        login = at.login
         conn = id(nc)    # tells the two connections of a renewal's overlap apart (Dedupe)
-        self._join_all(conn)   # before the first subscription: what it gets follows what was read
+        at.join(conn)    # before the first subscription: what it gets follows what was read
 
-        async def presence(msg: Any) -> None:
+        def bound(read: Callable[[Any], None]) -> Callable[[Any], Awaitable[None]]:
+            async def cb(msg: Any) -> None:
+                self._delivered(at, read, msg)
+            return cb
+
+        def presence(msg: Any) -> None:
             # the consumers' names are the login service's: the first seen
             # on this login's own deliver subject is pinned
-            consumer = self._presence.take(msg.reply, conn)
+            consumer = at.presence.take(msg.reply, conn)
             if not consumer:
                 return
-            if msg.subject == self.record_subject:
+            if msg.subject == at.record_subject:
                 record = decode_record(msg.data)
                 if record is None:
                     log.warning("console: login %.10s…: an unreadable own record", login)
@@ -1338,85 +1447,87 @@ class PersonReader(_Publisher):
                         self.state = "reading"
                     view.fire()
             if view.fleet.on_delivery(msg.subject, msg.data, msg.reply,
-                                      settings.presence_stream, consumer, self._presence.anew):
+                                      settings.presence_stream, consumer, at.presence.anew):
                 view.fire()
             view.services.on_delivery(msg.subject, msg.data, msg.reply,
                                       settings.presence_stream, consumer)
             self.early.delivered(view.fleet.delivered_home(msg.subject, self.anchor))
 
-        async def stats(msg: Any) -> None:
-            consumer = self._stats.take(msg.reply, conn)
+        def stats(msg: Any) -> None:
+            consumer = at.stats.take(msg.reply, conn)
             if consumer:
                 view.stats_lines += 1
                 # decoded strictly; a line outside the rules is dropped (steps 7 and 8)
                 view.stats.on_delivery(msg.subject, msg.data, msg.reply,
                                        settings.stats_stream, consumer)
 
-        async def goal_records(msg: Any) -> None:
-            consumer = self._goals.take(msg.reply, conn)
+        def goal_records(msg: Any) -> None:
+            consumer = at.goals.take(msg.reply, conn)
             # decoded strictly; a record outside the bridge's bounds is dropped (#326)
             if consumer:
                 view.goal_book.on_delivery(msg.subject, msg.data, msg.reply, consumer)
 
-        async def ask_cards(msg: Any) -> None:
-            consumer = self._askcards.take(msg.reply, conn)
+        def ask_cards(msg: Any) -> None:
+            consumer = at.askcards.take(msg.reply, conn)
             # decoded strictly; a card outside the rules is dropped (#667)
             if consumer and view.card_book.on_delivery(msg.subject, msg.data, msg.reply,
                                                        consumer):
                 view.fire()
 
-        async def prompt_records(msg: Any) -> None:
-            consumer = self._prompts.take(msg.reply, conn)
+        def prompt_records(msg: Any) -> None:
+            consumer = at.prompts.take(msg.reply, conn)
             # decoded strictly; a record outside the bridge's bounds is dropped whole
             if consumer and view.prompt_book.on_delivery(msg.subject, msg.data, msg.reply,
                                                          consumer):
                 view.fire()
 
-        async def notice(msg: Any) -> None:
+        def notice(msg: Any) -> None:
             # the theft notices of the own anchor (RT-6.34), from the notices bucket
-            consumer = self._notices.take(msg.reply, conn)
+            consumer = at.notices.take(msg.reply, conn)
             if consumer and view.fleet.on_notice(msg.subject, msg.data, msg.headers,
-                                                 msg.reply, consumer, self._notices.anew):
+                                                 msg.reply, consumer, at.notices.anew):
                 view.fire()
 
-        await nc.subscribe(self.deliver_presence, cb=presence)
+        await nc.subscribe(at.deliver_presence, cb=bound(presence))
         if not self.member:
             # a member's reader has no stats consumer and its subscribe right denies the subject
-            await nc.subscribe(self.deliver_stats, cb=stats)
-        await nc.subscribe(self.deliver_goals, cb=goal_records)
+            await nc.subscribe(at.deliver_stats, cb=bound(stats))
+        await nc.subscribe(at.deliver_goals, cb=bound(goal_records))
         try:
-            await nc.subscribe(self.deliver_askcards, cb=ask_cards)
+            await nc.subscribe(at.deliver_askcards, cb=bound(ask_cards))
         except Exception as exc:   # a login service before the ask cards: the records alone
             if not self._askcards_logged:
                 self._askcards_logged = True
                 log.warning("console: no ask cards subscription (%s): the records' wording", exc)
         try:
-            await nc.subscribe(self.deliver_prompts, cb=prompt_records)
+            await nc.subscribe(at.deliver_prompts, cb=bound(prompt_records))
         except Exception as exc:   # a login service before the prompt records: none are shown
             if not self._prompts_logged:
                 self._prompts_logged = True
                 log.warning("console: no prompts subscription (%s): no permission prompts shown", exc)
-        await nc.subscribe(self.deliver_notices, cb=notice)
+        await nc.subscribe(at.deliver_notices, cb=bound(notice))
         await nc.flush()
 
     async def confirm(self, key: str) -> bool:
         """Publish the owner's "Seen" on notice key (RT-6.34): ``{"v":1,"key":…}`` on
         ``notice.confirm.<anchor>.<login>``, the anchor from the login's own record, never
-        from the browser; False with no live connection or no record yet."""
-        nc = self._nc
-        subject = notices.confirm_subject(self.anchor or "", self.login)
-        if (nc is None or nc.is_closed or subject is None
-                or not notices.KEY_RE.fullmatch(key)):
-            return False
-        try:
-            with self._round_trip(nc):
-                await nc.publish(subject, json.dumps({"v": 1, "key": key}).encode())
-                await nc.flush(timeout=2)
-        except Exception as exc:  # noqa: BLE001 - the connection went; the caller says so
-            log.warning("console: login %.10s…: the confirmation was not sent (%s)",
-                        self.login, connect_reason(exc))
-            return False
-        return True
+        from the browser; False with no live connection or no record yet. Under ``_answering``, so a
+        renewal waits for it; the login named is the one of the connection it goes out on."""
+        async with self._answering:
+            nc = self._nc
+            subject = notices.confirm_subject(self.anchor or "", self.login)
+            if (nc is None or nc.is_closed or subject is None
+                    or not notices.KEY_RE.fullmatch(key)):
+                return False
+            try:
+                with self._round_trip(nc):
+                    await nc.publish(subject, json.dumps({"v": 1, "key": key}).encode())
+                    await nc.flush(timeout=2)
+            except Exception as exc:  # noqa: BLE001 - the connection went; the caller says so
+                log.warning("console: login %.10s…: the confirmation was not sent (%s)",
+                            self.login, connect_reason(exc))
+                return False
+            return True
 
     async def trust_send(self, req: trustsend.Request) -> str:
         """Publish a signed object on the trust carrier (RT-6.52 step 6) under the person's own

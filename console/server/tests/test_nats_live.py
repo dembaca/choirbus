@@ -33,7 +33,7 @@ import pytest
 from bus_testrig import natsproc
 from nats.aio.client import Client as NatsClient
 
-from console_server import auth, config, notices
+from console_server import auth, config, notices, relogin
 from console_server.nats_read import PersonReader, View
 from choirbus import natsbus
 from choirbus.natsbus import decode_presence, encode_presence
@@ -95,7 +95,8 @@ def person_user(public_key: str, grant: str, anchor: str = "dion") -> str:
             % (public_key, anchor, public_key.lower(), anchor, grant))
 
 
-async def make_consumers(admin: NatsClient, r: PersonReader) -> None:
+async def make_consumers(admin: NatsClient, r: "PersonReader | relogin.Login",
+                         mem: bool = False) -> None:
     """What the login service makes at a person's first issue
     (``consumers.EnsurePerson``)."""
     for stream, name, deliver, policy, subject in (
@@ -108,13 +109,14 @@ async def make_consumers(admin: NatsClient, r: PersonReader) -> None:
         spec = {"stream_name": stream, "config": {
             "name": name, "ack_policy": "none", "deliver_policy": policy,
             "deliver_subject": deliver, "filter_subject": subject,
-            "inactive_threshold": 900 * 1_000_000_000}}
+            "inactive_threshold": 900 * 1_000_000_000, "mem_storage": mem}}
         reply = await admin.request(f"$JS.API.CONSUMER.CREATE.{stream}.{name}",
                                     json.dumps(spec).encode(), timeout=5.0)
         assert not json.loads(reply.data).get("error"), reply.data
 
 
-async def publish_record(admin: NatsClient, r: PersonReader, later: int = 0) -> None:
+async def publish_record(admin: NatsClient, r: "PersonReader | relogin.Login",
+                         later: int = 0) -> None:
     """The login's own record, as the login service writes it into PRESENCE
     at each issue; the reader is "reading" only once it came."""
     iat = int(time.time()) + later
@@ -133,6 +135,9 @@ async def rig(tmp_path):
     good = reader_for(url, renew_sec=0.5)
     # a login whose credential grants another login's subjects
     wrong = reader_for(url)
+    # the key a new login of `good` signs in with (#1491), known to the server in advance
+    spare = good._new_login()
+    good._new_login = lambda: spare  # type: ignore[method-assign]
     admin_pw = os.urandom(8).hex()
     conf = tmp_path / "nats.conf"
     conf.write_text(
@@ -142,7 +147,8 @@ async def rig(tmp_path):
         + "accounts { BUS { jetstream: enabled\n users: ["
         + '{ user: admin, password: "%s"},' % admin_pw
         + person_user(good.public_key, f"deliver.person.{good.login}.>") + ","
-        + person_user(wrong.public_key, f"deliver.person.{good.login}.>")
+        + person_user(wrong.public_key, f"deliver.person.{good.login}.>") + ","
+        + person_user(spare.public_key, f"deliver.person.{spare.login}.>")
         + "] } }\n")
     proc = natsproc.popen([binary, "-c", str(conf)],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -163,7 +169,7 @@ async def rig(tmp_path):
                                         json.dumps(spec).encode(), timeout=5.0)
             assert not json.loads(reply.data).get("error"), reply.data
         yield {"url": url, "admin": admin, "good": good, "wrong": wrong, "conf": conf,
-               "proc": proc}
+               "proc": proc, "binary": binary, "spare": spare, "admin_pw": admin_pw}
     finally:
         for r in (good, wrong):
             await r.aclose()

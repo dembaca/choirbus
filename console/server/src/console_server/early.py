@@ -128,14 +128,17 @@ class Limit:
 
 
 class Limits:
-    """The process's two limits, shared by all sessions: ``home`` for the renewals an
-    attestation asks for, ``answer`` for the safety net's. Both together stay at half the
-    login service's refill and a third of its burst, the rest for logins and scheduled
-    renewals."""
+    """The process's limits, shared by all sessions: ``home`` for the renewals an
+    attestation asks for, ``answer`` for the safety net's, ``relogin`` for the new logins after
+    missing deliveries (``relogin.Relogin``; each is replayed in full, so they are spread
+    further). All together stay at 0.6 of the login service's refill and 0.4 of its burst, the
+    rest for logins and scheduled renewals."""
 
-    def __init__(self, home: Limit | None = None, answer: Limit | None = None) -> None:
+    def __init__(self, home: Limit | None = None, answer: Limit | None = None,
+                 relogin: Limit | None = None) -> None:
         self.home = home or Limit()
         self.answer = answer or Limit()
+        self.relogin = relogin or Limit(gap=10.0, burst=2)
 
 
 class Trigger:

@@ -87,7 +87,16 @@ signature, the console's client, the operators' group, the same person)
 and connects again with the same key: the consumers keep their position.
 The new connection subscribes while the old one still stands, then the
 old one closes; a delivery seen on both is dropped the second time. A
-lost connection is taken again the same way. When Keycloak refuses the
+lost connection is taken again the same way.
+
+**Missing deliveries.** The server numbers each consumer's deliveries. When
+a number is missing (also one sent to a connection that was dead before a
+renewal), the server signs in once more with a new login key, whose
+consumers deliver the last records anew, then drops the old key: at most
+one attempt per session in 15 minutes, spread over all sessions; a new key
+that is refused or gets no answer leaves the old one in use. A notice counts
+as seen only when the server has confirmed it ([RT-6.43](../../docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)
+step 4). When Keycloak refuses the
 refresh (400 or 401; 408, 429 and 5xx are passing) or the refreshed
 token lacks the operators' group or names another `sub`, the console
 session ends: the key and the tokens are dropped and the browser is sent

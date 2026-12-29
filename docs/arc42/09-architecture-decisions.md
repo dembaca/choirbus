@@ -2710,6 +2710,13 @@ signed, sent or checked changes.
 answer ended its reading unseen; now it counts as a lost one
 ([RT-6.43 step 4](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
 
+**Note 2026-12-29: a new login key after missing deliveries** (#1491). The console also notices a connection that was
+dead before a renewal, by a missing delivery number, and signs in once more with a new key; a notice counts as seen
+only when the server has confirmed it
+([RT-6.43 step 4](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)). The login service and the rights
+matrix stay unchanged. Chosen over a new login after every lost connection, which would replay where nothing was
+missing.
+
 ## ADR-016: The bus without a chat as its source
 
 **Status:** Accepted 2026-11-23 by the owner (ask `mfbre617hj8f9p3p81855waukr`, 👍) after deciding the nine points

@@ -175,6 +175,8 @@ class Fleet:
     _attests: dict[str, tuple[int, float, Attestation]] = field(default_factory=dict)
     # notice key -> (the owner's anchor key of its subject, the open record) (RT-6.34)
     _notices: dict[str, tuple[str, notices.NoticeRecord]] = field(default_factory=dict)
+    # notice keys a confirmed record or a delete was delivered for, the newest NOTICE_MAX
+    _confirmed: dict[str, None] = field(default_factory=dict)
     count: Callable[[], None] | None = None   # the process-wide counter (#158, telemetry)
     # (home, agent, ask seq) -> the full card read from ASKCARDS (#667), None without a book
     card_lookup: Callable[[str, str, int], natsbus.OpenAsk | None] | None = None
@@ -210,6 +212,19 @@ class Fleet:
         at, mono = self.last_server_now_wall
         return max(self._server_now, at + (time.monotonic() - mono))
 
+    def _forget_claims_and_asks(self) -> None:
+        self._claims.clear()
+        self._claim_at.clear()
+        self._claim_seen.clear()
+        self._asks.clear()
+        self._hints.clear()
+        self.synced = False
+
+    def forget(self) -> None:
+        """A new login is in use (#1491): what its consumers rebuild from the last records goes."""
+        self._forget_claims_and_asks()
+        self._notices.clear()
+
     def on_delivery(self, subject: str, data: bytes, reply: str | None,
                     stream: str, consumer: str, anew: bool = False) -> bool:
         """One delivery of the presence consumer: ``True`` when something in
@@ -225,12 +240,7 @@ class Fleet:
             # remembered claims may not be in the replay. Forget them; the asks
             # too: the new consumer may no longer cover a channel the person
             # lost, and its record would linger until it ran out (RT-6.43 step 6).
-            self._claims.clear()
-            self._claim_at.clear()
-            self._claim_seen.clear()
-            self._asks.clear()
-            self._hints.clear()
-            self.synced = False
+            self._forget_claims_and_asks()
         if ack.pending == 0:
             self.synced = True
             self.last_sync_at = time.monotonic()
@@ -817,7 +827,7 @@ class Fleet:
                 raise ValueError("not a notice's subject")
             owner, key = t[2], t[3]
             if op in ("DEL", "PURGE"):
-                return self._notices.pop(key, None) is not None
+                return self._drop_notice(key, confirmed=True)
             if op:
                 raise ValueError("an unknown operation")
             record = notices.decode_record(data, key)
@@ -827,11 +837,24 @@ class Fleet:
             log.warning("console: a theft notice dropped: not a record of the notices bucket")
             return False
         if record.state != "open" or record.exp <= self.server_now:
-            return self._notices.pop(key, None) is not None
+            return self._drop_notice(key, confirmed=record.state != "open")
+        self._confirmed.pop(key, None)
         self._notices[key] = (owner, record)
         while len(self._notices) > NOTICE_MAX:
             del self._notices[min(self._notices, key=lambda k: self._notices[k][1].iat)]
         return True
+
+    def _drop_notice(self, key: str, confirmed: bool) -> bool:
+        """Remove a notice; `confirmed` when the server said so. True when an open one went."""
+        if confirmed:
+            self._confirmed[key] = None
+            while len(self._confirmed) > NOTICE_MAX:
+                del self._confirmed[next(iter(self._confirmed))]
+        return self._notices.pop(key, None) is not None
+
+    def notice_confirmed(self, key: str) -> bool:
+        """Whether a confirmed record or a delete for key was delivered."""
+        return key in self._confirmed
 
     def _own_notices(self, anchor: str | None) -> dict[str, notices.NoticeRecord]:
         """The open notices of the operator's anchor (subject form); one of another anchor is
