@@ -2226,6 +2226,7 @@ async def _adhoc_tick(client: ChatPort, source: NatsSource, uid: str, name: str,
         _adhoc_withdrawn = _adhoc_handed = False
         return False
     await _adhoc_leave(client, uid, view, now)
+    # nats_port._home_came also claims outside the tick (a home that came back); the next tick withdraws it again.
     if (_adhoc_withdrawn and view.claim_age is None) or _handing_over(view):
         return True
     try:
