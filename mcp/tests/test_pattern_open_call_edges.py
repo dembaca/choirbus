@@ -104,6 +104,23 @@ async def test_a_reply_held_as_a_call_before_the_sync_wakes_the_threads_agent_on
     assert not opencall.followed(reply.id) and woken == [item]
 
 
+async def test_a_post_naming_only_a_gone_agent_before_the_sync_is_judged_at_the_first_look(
+        three: World) -> None:  # noqa: F811
+    """RT-6.62 step 7: before the bus is synced the roster cannot tell whether the agent a post names is here. The
+    post is noted unchecked all the same; the first look with the order finds the named agent gone and passes the
+    call to the first agent, so it is not lost when every server reconnects at once."""
+    post = call(message="@" + "g" * 25 + " please fix the build")
+    chat = Chat(posts=(post,))
+    _as(three, NAME_A)
+    three.fake.synced = False
+    await opencall.judge(chat, post, {"work"})
+    [t.cancel() for t in opencall._tasks.values()]
+    assert opencall.followed(post.id) and not opencall.wakes(post)
+    three.fake.synced = True
+    assert await opencall.step(chat, post, opencall._calls[post.id].since + 1) != opencall.DONE
+    assert opencall.wakes(post) and lease.plain_wake(NAME_A, post.user_id, post) == lease.WAKE_OPEN
+
+
 def _item(post: Post, home: str) -> Any:
     item = server._PushItem({"kind": "watched_channel", "from_trusted_human": True, channel.CHANNEL_ID: home,
                              "post": {"id": post.id, "root_id": post.root_id, "message": post.message}})

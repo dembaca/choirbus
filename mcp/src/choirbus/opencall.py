@@ -110,11 +110,11 @@ def _anchor(author: str) -> str:
     return got[0] if got is not None else ""
 
 
-def is_call(post: Post) -> bool:
+def is_call(post: Post, *, named_in_doubt: bool = True) -> bool:
     """RT-6.62 step 7: a root post in the home naming no agent that is here (`_names_here`: one naming only agents
     that are gone wakes nobody else), by a person, or a peer agent's `TASK`; never a bridge's copy (the original is
     the call) or a system post."""
-    if post.root_id or not _own_post(post) or _names_here(post):
+    if post.root_id or not _own_post(post) or _names_here(post, named_in_doubt):
         return False
     return post.user_id.startswith(lease.PERSON) or post.kind == "TASK"
 
@@ -124,23 +124,24 @@ def _own_post(post: Post) -> bool:
     return bool(post.id) and not post.type and not tasks.mirrored(post) and not a2a.system(post)
 
 
-def _names_here(post: Post) -> bool:
-    """The post names an agent the home's roster shows now (not offline); where the roster cannot be read, any
-    named agent counts as here (today's rule: the post is the named agent's)."""
+def _names_here(post: Post, in_doubt: bool = True) -> bool:
+    """The post names an agent the home's roster shows now (not offline); where the roster cannot be read, `in_doubt`
+    (by default today's rule: any named agent counts as here, the post is the named agent's)."""
     named = tasks.mentions(post.message)
     if not named:
         return False
     here = lease.here_names()
-    return here is None or any(n in here for n in named)
+    return in_doubt if here is None else any(n in here for n in named)
 
 
-async def _is_call_now(client: ChatPort, post: Post) -> tuple[bool, str, str]:
+async def _is_call_now(client: ChatPort, post: Post, named_in_doubt: bool = True) -> tuple[bool, str, str]:
     """`is_call`, or a person's reply (RT-6.62 step 7) that names no agent here and wakes no awake agent of its
     thread (`_reply_call`): its author gone or asleep, or a thread with no agent in it. Beside it the agent whose ask the
     reply answers and the agent that marked its root 👀 ('' none, `_reply_call`)."""
-    if is_call(post):
+    if is_call(post, named_in_doubt=named_in_doubt):
         return True, "", ""
-    if not post.root_id or not post.user_id.startswith(lease.PERSON) or not _own_post(post) or _names_here(post):
+    if (not post.root_id or not post.user_id.startswith(lease.PERSON) or not _own_post(post)
+            or _names_here(post, named_in_doubt)):
         return False, "", ""
     return await _reply_call(client, post)
 
@@ -566,15 +567,16 @@ async def judge(client: ChatPort, post: Post, home: Collection[str]) -> None:
     """A post in a channel of `home`, live or read back (not `stale`): while `ad-hoc` counts, an untrusted call is
     answered by the watch, a trusted one noted at once (before the post is judged for a wake: `wakes`) and
     followed here until it is taken, passed to this agent or answered as not taken. While the order cannot be read
-    (not synced after a reconnect) a call is noted unchecked and wakes nobody yet; the first look with the order
-    judges it (`_check`) and passes it to the first agent. Never raises."""
+    (not synced after a reconnect) a call is noted unchecked and wakes nobody yet, and so is a post that names
+    agents the roster cannot tell yet (they may be gone); the first look with the order judges it (`_check`) and
+    passes it to the first agent. Never raises."""
     try:
         if post.channel_id not in home or post.id in _calls or not lease._no_crown_now():
             return
-        is_one, asker, first = await _is_call_now(client, post)
+        unchecked = not lease.open_order()  # not synced yet (a reconnect): the first look with the order judges it
+        is_one, asker, first = await _is_call_now(client, post, named_in_doubt=not unchecked)
         if not is_one:
             return
-        unchecked = not lease.open_order()  # not synced yet (a reconnect): the first look with the order judges it
         if not unchecked and not trusted_by_any(post.user_id):
             _untrusted_call(client, post)
             return
