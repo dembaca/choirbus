@@ -2036,18 +2036,18 @@ async def _nats_holder_checks(client: ChatPort, source: NatsSource, uid: str, na
         return
     if not _nats_reachable(rows, uid):
         if _awake_peers(uid, view, rows, links):
-            _nats_yielded = True
             _mirror_off(uid, int(time.time()))
             await _claim_again(source, name)
+            _nats_yielded = True  # only once the claim is out: a failed one is tried again (#1836)
             log.info("crown yielded: this holder is not reachable, another member is awake (RT-6.38)")
             await _render(client)
     elif (any(c != view.me for c in view.candidates) and not _in_grace(uid)
           and await unreceipted(client, uid)):
         # A post that needs the holder got neither 👀 nor ⏳ in time (RT-6.6 step 10, the
         # promise of coordinator.md): the holder's own server claims again, once.
-        _nats_yielded = True
         _mirror_off(uid, int(time.time()))
         await _claim_again(source, name)
+        _nats_yielded = True  # only once the claim is out: a failed one is tried again (#1836)
         log.info("crown yielded: a post that needs this holder has no receipt (RT-6.38)")
         await _render(client)
 
