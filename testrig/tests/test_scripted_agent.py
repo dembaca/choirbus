@@ -484,8 +484,8 @@ async def test_the_copy_of_the_own_open_ask_arrives_once_after_resume():
 @pytest.mark.parametrize("close", [False, True], ids=["answered", "answered-and-closed"])
 async def test_without_a_history_read_the_copy_of_an_ask_answered_before_the_end_does_not_come_again(close):
     """An ask whose answer the session had in its first process (and, in the second row, closed
-    with resolve_ask), and a resume with nothing after the session's marks, so no history read:
-    neither the ask's copy nor the answer comes again."""
+    with resolve_ask), and a resume with nothing after the session's marks: no process sends a
+    history request, and neither the ask's copy nor the answer comes again."""
     _live()
     async with LocalLab(["a"]) as lab:
         a, bridge = lab.agent("a"), lab.bridge
@@ -503,6 +503,7 @@ async def test_without_a_history_read_the_copy_of_an_ask_answered_before_the_end
         await asyncio.sleep(SKEW_SEC + 1)
         await a.resume()
         second = await a.drain(quiet_sec=5)
+    assert bridge.asked == [], bridge.asked  # the row met its situation: no history read
     assert [x.item for x in second if _own_ask_copy(ask)(x)] == [], [x.item for x in second]
     assert second == [], [x.item for x in second]
 
@@ -976,38 +977,63 @@ def _published_by(tap: _Tap, y: ScriptedAgent) -> list[tuple[str, Any, str]]:
             if s.startswith(("bus.ch.", "bus.dm.")) and s.endswith(y.name) and isinstance(b, dict)]
 
 
+def _closed(tap: _Tap, y: ScriptedAgent, ask: int) -> list[Any]:
+    """y's reactions that close the ask `ask` with the server's ✅."""
+    return [b for b in _bodies(tap, f"bus.ch.{natsrig.HOME}.{y.name}")
+            if (b.get("kind"), b.get("ref"), b.get("emoji")) == ("reaction", ask, DONE)]
+
+
+def _write_again(tap: _Tap, x: ScriptedAgent, y: ScriptedAgent) -> list[Any]:
+    """y's DMs to x, the requester, that tell it to write anew."""
+    return [b for b in _bodies(tap, f"bus.dm.{x.name}.{y.name}") if b.get("text") == WRITE_AGAIN_TEXT]
+
+
+def _newest_asks(tap: _Tap, y: ScriptedAgent) -> Any:
+    """The asks y's newest ask record names; None before any record."""
+    records = tap.of(f"presence.ask.{natsrig.HOME}.{y.name}")
+    return records[-1].get("asks") if records else None
+
+
+def _rejudge_seen(tap: _Tap, x: ScriptedAgent, y: ScriptedAgent, ask: int) -> bool:
+    """Whether y closed the old ask, told the requester to write anew, and its newest ask record names no ask."""
+    return bool(_closed(tap, y, ask) and _write_again(tap, x, y)) and _newest_asks(tap, y) == []
+
+
+def _rejudged_once(tap: _Tap, x: ScriptedAgent, y: ScriptedAgent, ask: int) -> None:
+    """The old ask closed exactly once, the requester told exactly once to write anew, and y's newest ask record
+    names no ask."""
+    mine = _published_by(tap, y)
+    assert len(_closed(tap, y, ask)) == 1, f"the old ask closed {len(_closed(tap, y, ask))} times, not once; y published {mine}"
+    told = len(_write_again(tap, x, y))
+    assert told == 1, f"the requester told {told} times to write anew; y published {mine}"
+    assert _newest_asks(tap, y) == [], tap.of(f"presence.ask.{natsrig.HOME}.{y.name}")[-1:]
+
+
 async def _rejudged(tap: _Tap, x: ScriptedAgent, y: ScriptedAgent, ask: int, wait_sec: float = 60) -> None:
     """RT-6.63 step 7, after y's resume: the new process judges the held entry once more. The ask the earlier
     process sent is closed with the server's ✅ (only the process that asked knows what its card carries, so an
     answer counts there alone). A held DM is not in the new process's memory and has no thread to read it from,
     so it is not asked about again: the requester is told once to write anew, and y's newest ask record names no
-    ask. Waits for both, at most `wait_sec`."""
-    def closed() -> list[Any]:
-        return [b for b in _bodies(tap, f"bus.ch.{natsrig.HOME}.{y.name}")
-                if (b.get("kind"), b.get("ref"), b.get("emoji")) == ("reaction", ask, DONE)]
-
-    def write_again() -> list[Any]:
-        return [b for b in _bodies(tap, f"bus.dm.{x.name}.{y.name}") if b.get("text") == WRITE_AGAIN_TEXT]
-
+    ask. Waits for all three, at most `wait_sec`."""
     end = time.monotonic() + wait_sec
-    while not (closed() and write_again()) and time.monotonic() < end:
+    while not _rejudge_seen(tap, x, y, ask) and time.monotonic() < end:
         await asyncio.sleep(0.25)
-    mine = _published_by(tap, y)
-    assert len(closed()) == 1, f"the old ask closed {len(closed())} times, not once; y published {mine}"
-    assert len(write_again()) == 1, f"the requester told {len(write_again())} times to write anew; y published {mine}"
-    records = tap.of(f"presence.ask.{natsrig.HOME}.{y.name}")
-    assert records and records[-1].get("asks") == [], records[-1:]
+    _rejudged_once(tap, x, y, ask)
+
+
+async def _not_handed_again(tap: _Tap, x: ScriptedAgent, y: ScriptedAgent, dm: Arrival, ask: int) -> None:
+    """RT-6.63 step 7, once the new process has judged the held DM again: until y is quiet, its new process hands
+    the DM to the agent no time, and the old ask stays closed once, the requester told once."""
+    await y.drain(quiet_sec=3)
+    again = [a.item for a in y.arrivals if a.process == y.processes and a.post_id == dm.post_id]
+    assert not again, again
+    _rejudged_once(tap, x, y, ask)
 
 
 async def _reads_of(y: ScriptedAgent, dm: Arrival) -> list[Any]:
-    """What y reads of the held DM: bus_info, and get_thread on it, plain and raw (a refusal as its text)."""
-    reads: list[Any] = [await y.call("bus_info")]
-    for raw in (False, True):
-        try:
-            reads.append(await y.call("get_thread", post_id=dm.post_id, raw=raw))
-        except scripted.McpError as exc:
-            reads.append(str(exc))
-    return reads
+    """What y reads of the held DM: bus_info, and get_thread on it, plain and raw. A DM not shown comes as the
+    tool's refusal, a result (RT-6.14), or as the post blanked; an error of the call is raised."""
+    return [await y.call("bus_info"), *[await y.call("get_thread", post_id=dm.post_id, raw=raw) for raw in (False, True)]]
 
 
 async def _never_reaches(y: ScriptedAgent, tap: _Tap, x: ScriptedAgent, dm: Arrival, marker: str) -> None:
@@ -1057,6 +1083,7 @@ async def test_lab17_a_dm_to_another_person_s_agent_is_judged_by_that_person_s_s
                 await _told_asked(x, y)
                 await _never_reaches(y, tap, x, dm, marker)
                 await _rejudged(tap, x, y, ask)
+                await _not_handed_again(tap, x, y, dm, ask)
                 assert _the_ask(tap, y, dm, marker) == ask  # no new ask: the held DM is not read again
             else:  # "Nobody" asks nobody
                 await _none_asked(tap, x, y)
