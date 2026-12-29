@@ -31,3 +31,12 @@ describe("the drawer's on-the-bus-since time (#367, RT-6.43)", () => {
     expect(html).toMatch(/<dt>On the bus since<\/dt><dd>[^<]+ · 3 h ago<\/dd>/)
   })
 })
+
+describe("the drawer's posts (#1644, RT-6.43 step 17)", () => {
+  it("shows the number and the curve the card states, nothing without one", () => {
+    const html = shown(card({ ownOrTrusted: true, posts24h: 37, postCurve: Array<number>(12).fill(2) }))
+    expect(html).toContain("<b>37</b> today")
+    expect(html).toContain('aria-label="posts in the last hour"')
+    expect(shown(card({ ownOrTrusted: true, posts24h: null }))).not.toContain("posts today")
+  })
+})

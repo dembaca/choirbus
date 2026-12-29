@@ -29,6 +29,7 @@
   letter-spacing: -.01em;
   overflow-wrap: anywhere;
 }
+.detail__title .count { margin-left: auto; }
 .detail__crown { gap: 5px; }
 .detail__close {
   display: inline-grid;

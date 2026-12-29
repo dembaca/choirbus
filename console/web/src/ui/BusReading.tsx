@@ -8,6 +8,9 @@ import type { Reading } from "../api/types"
 export const ReadingContext = createContext<Reading>("yes")
 export const useReading = (): Reading => useContext(ReadingContext)
 
+/** Whether the bus is read and the page's own stream stands: what is only true now shows then alone (#1644). */
+export const LiveContext = createContext(true)
+
 /** Nothing is read and the console says so; `wait` is a login or a short reconnect, which it does not. */
 export const stopped = (reading: Reading): boolean => reading === "no" || reading === "ended"
 

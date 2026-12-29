@@ -1073,6 +1073,7 @@ def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
           mine: Mapping[str, tuple[bool, bool]] | None = None,
           joined_open: Collection[str] = (), home: bool = True) -> dict[str, Any]:
     intent = post.intent or ""
+    my_thread, my_root = (mine or {}).get(post.id, (False, False))
     out: dict[str, Any] = {
         "id": post.id,
         "user_id": post.user_id,
@@ -1087,7 +1088,7 @@ def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
         # RT-6.6 step 9: another agent's context line wakes nobody, enters no digest.
         "quiet": post.kind in a2a.QUIET and post.user_id in agents,
         "gated": post.id in gated,
-        "names_agent": bool(tasks.mentions(post.message)),
+        "names_agent": channel.names_agent(post),
         # RT-6.14 step 8: an agent's post for the agents it names; BLOCKED, NO or CANCEL wakes its starter too.
         "names_others": home and post.user_id in agents and channel.names_others(post),
         "starter_too": channel.wakes_starter(post),
@@ -1099,9 +1100,11 @@ def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
         "absent": post.id in absent,
         # RT-6.2 step 4: a reply in a thread this agent posted in / started, read from
         # the whole thread (?since= only), so also beyond the listener's last 200 posts.
-        "my_thread": (mine or {}).get(post.id, (False, False))[0],
-        "my_root": (mine or {}).get(post.id, (False, False))[1],
+        "my_thread": my_thread,
+        "my_root": my_root,
     }
+    if post.user_id in agents and channel.answers_person(post):
+        out[channel.ANSWERS_PERSON] = True  # RT-6.14 step 8: it wakes its thread's starter and the coordinator
     return out | _only_where_set(post)
 
 
@@ -1289,9 +1292,10 @@ async def posts(client: ChatPort, query: Mapping[str, str], body: Mapping[str, A
 
 
 async def _agent_authors(client: ChatPort, raw: Sequence[Post]) -> set[str]:
-    """The authors that are agents, of the posts where it decides something: an fyi post (RT-6.14)
-    or one for the agents it names (step 8); none where that cannot be read."""
-    authors = {p.user_id for p in raw if p.user_id and (p.intent == a2a.FYI or channel.names_others(p))}
+    """The authors that are agents, of the posts where it decides something: an fyi post (RT-6.14),
+    one for the agents it names or an `ANSWER` (step 8); none where that cannot be read."""
+    authors = {p.user_id for p in raw if p.user_id and (
+        p.intent == a2a.FYI or channel.answers_person(p) or channel.names_others(p))}
     try:
         return await client.agents(authors) if authors else set()
     except Exception as exc:  # noqa: BLE001 — nobody counts as an agent then
