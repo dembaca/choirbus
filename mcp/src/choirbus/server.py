@@ -4829,6 +4829,9 @@ WAS_PINNED_HINT = ("this host pinned keys when this ask went out and pins none n
                    "approve it and a signed one cannot be checked here (RT-6.52); a no counts: close this ask "
                    "with resolve_ask and ask anew, or let the person give the go at your terminal")
 
+# RT-6.42 step 1: what an agent does with a trusted human's edited post; the reads show it too (slim).
+EDITED_HINT = slim.EDITED_HINT
+
 
 # RT-6.11 step 3 (#1660): what a taken-back answer means; the second where the ask did not open again.
 WITHDRAWN_HINT = ("the person took this answer back: neither it nor an earlier one approves anything any more, and "
@@ -5348,6 +5351,20 @@ def _stale_marks(e: Any) -> dict[str, Any]:
 _NEVER_IN_A_DM = ("mandated", "mandated_by", "followed", "followed_by", "follow_pending", "not_followed")
 
 
+def _edited_marks(e: Any) -> dict[str, Any]:
+    """RT-6.11, RT-6.42 step 1: a trusted human's post edited before it came (_edited) approves nothing:
+    `edited`, `not_approver` and `edited_hint`, which says what to do with the ask (beside _trusted_marks)."""
+    return {"edited": True, "not_approver": True, "edited_hint": EDITED_HINT} if _edited(e) else {}
+
+
+def _edited(e: Any) -> bool:
+    """RT-6.11, RT-6.42 step 1: a person's post that was edited before it reached the session (the bridge's
+    catch-up read it so, Cb-Edited, or a history read names its edit_at). A yes counts only from a post never
+    edited: it approves nothing, `not_approver` and `edited`; a no or a take-back in it still counts. A reaction's
+    post is the one reacted to, never the answer."""
+    return e.kind != "reaction" and bool(getattr(e.post, "edit_at", 0))
+
+
 def _task_only(e: Any, item: dict[str, Any]) -> None:
     """RT-6.67 step 10: a person's direct message is marked `task_only` and never `mandated` or `followed`: from
     a trusted human a task without a mandate, an approval from nobody (`_may_approve`)."""
@@ -5408,6 +5425,7 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
                                 "from_agent": cls in gate.AGENTS}
         if cls == gate.TRUSTED:
             item |= await _trusted_marks(client, author, names, trusted)
+            item |= _edited_marks(e)
         if cls == gate.FOREIGN:
             # ADR-001: another owner's agent, or one whose owner is not known now: a request,
             # never a task, unless it routes a thread one of my trusted humans started.
@@ -5448,7 +5466,8 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         if _may_approve(uid, root, cls, item) and (
                 e.kind != "reaction" or item.get("answer") or item.get("choice")):
             # RT-6.42 step 9: a not_approver answer leaves the ask waiting (reminded, queue held); so does the
-            # notice of a signed approval that ran out (RT-6.56 step 5a).
+            # notice of a signed approval that ran out (RT-6.56 step 5a). An edited reply is noted as no answer
+            # either, though its reminders end as for any reply (tasks.ask_answered).
             _note_answer(uid, root, e.post.create_at, thread=e.kind != "reaction", questions=questions,
                          chosen="" if item.get("expired") else str(item.get("chosen") or ""))
         if raw:

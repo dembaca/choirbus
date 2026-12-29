@@ -8,6 +8,7 @@ import (
 
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/nats-io/nats.go"
 )
 
 // Run polls the open prompts' DMs until ctx ends. One prompt's failure is
@@ -130,57 +131,111 @@ func (h *Handler) pollOne(ctx context.Context, k key, p *prompt, posts []mm.Post
 	re := answerRE(k.id)
 	subject := h.BusPrefix + ".hu.dm." + k.agent + "." + inbound.SenderToken(p.anchor)
 	var firstErr error
-	reactions := func(post mm.Post) {
-		for _, r := range post.Reactions {
-			if r.UserID != p.account {
-				continue
-			}
-			ek := r.UserID + ":" + r.EmojiName
-			if h.isSeen(p, true, ek) {
-				continue
-			}
-			if err := h.carryOne(ctx, k, p, subject, "reaction", p.post, func() ([]byte, error) {
-				return inbound.EncodeReaction(inbound.ReactionBody{Emoji: r.EmojiName, Name: p.name, MM: p.post}, true)
-			}, true, ek); err != nil && firstErr == nil {
-				firstErr = err
-			}
+	keep := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
 		}
 	}
 	promptSeen := false
 	for _, post := range posts {
-		switch {
-		case post.ID == p.post:
+		if post.ID == p.post {
 			promptSeen = true
-			reactions(post)
-			continue
-		case post.UserID != p.account || post.CreateAt <= p.createAt || post.DeleteAt != 0 || post.Type != "" ||
-			isWebhook(post) || h.isSeen(p, false, post.ID):
-			continue
-		case answers(re, p, post):
-		default:
-			h.Log.Debug("permission: a post in the DM is no answer; left in Mattermost", "agent", k.agent)
+			keep(h.carryReactions(ctx, k, p, subject, post))
 			continue
 		}
-		if err := h.carryOne(ctx, k, p, subject, "post", post.ID, func() ([]byte, error) {
-			return inbound.EncodePost(inbound.PostBody{Text: post.Message, Name: p.name, MM: post.ID,
-				MMRoot: post.RootID, Files: post.FileCount})
-		}, false, post.ID); err != nil && firstErr == nil {
-			firstErr = err
+		if !h.takes(ctx, k, re, p, post) {
+			continue
 		}
+		keep(h.carryPost(ctx, k, p, subject, post))
 	}
 	if !promptSeen {
 		// Mattermost moves a post's update_at when it gets a reaction, so the since read
 		// holds the prompt then; should a server not, its reactions are read from the post.
 		post, err := p.poster.PostByID(ctx, p.post)
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-		} else {
-			reactions(post)
+		keep(err)
+		if err == nil {
+			keep(h.carryReactions(ctx, k, p, subject, post))
 		}
 	}
 	return firstErr
+}
+
+// carryPost carries a post the prompt takes (carryOne), held as being carried from
+// before the account's read to the end (holdPost). A yes the poll read before its edit
+// is not carried once the person was told that the edit's yes does not count.
+func (h *Handler) carryPost(ctx context.Context, k key, p *prompt, subject string, post mm.Post) error {
+	release, held := h.holdPost(p, post)
+	if !held {
+		h.Log.Info("permission: a yes whose edit was told not to count is not carried", "agent", k.agent,
+			"post", post.ID)
+		return nil
+	}
+	defer release()
+	return h.carryOne(ctx, k, p, subject, "post", post.ID, func() (*nats.Msg, error) {
+		// the post's Mattermost times in the header (RT-6.13 step 7), never in the body
+		data, err := inbound.EncodePost(inbound.PostBody{Text: post.Message, Name: p.name, MM: post.ID,
+			MMRoot: post.RootID, Files: post.FileCount})
+		return &nats.Msg{Data: data, Header: inbound.DMHeader(post)}, err
+	}, false, post.ID)
+}
+
+// carryReactions carries the prompt's person's reactions on the prompt post, each
+// once; it answers the first error.
+func (h *Handler) carryReactions(ctx context.Context, k key, p *prompt, subject string, post mm.Post) error {
+	var firstErr error
+	for _, r := range post.Reactions {
+		if r.UserID != p.account {
+			continue
+		}
+		ek := r.UserID + ":" + r.EmojiName
+		if h.isSeen(p, true, ek) {
+			continue
+		}
+		if err := h.carryOne(ctx, k, p, subject, "reaction", p.post, func() (*nats.Msg, error) {
+			data, err := inbound.EncodeReaction(inbound.ReactionBody{Emoji: r.EmojiName, Name: p.name, MM: p.post}, true)
+			return &nats.Msg{Data: data}, err
+		}, true, ek); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// takes says whether a post other than the prompt is its answer to carry now
+// (RT-6.13 step 7). A yes counts only from a post that was never edited, a no
+// also after an edit: an edited yes is not carried and not marked seen, so a
+// later edit into a no is, and the person gets the line that it does not count.
+func (h *Handler) takes(ctx context.Context, k key, re *regexp.Regexp, p *prompt, post mm.Post) bool {
+	switch {
+	case post.UserID != p.account || post.CreateAt <= p.createAt || post.DeleteAt != 0 || post.Type != "" ||
+		isWebhook(post) || h.isSeen(p, false, post.ID):
+		return false
+	case !answers(re, p, post):
+		h.Log.Debug("permission: a post in the DM is no answer; left in Mattermost", "agent", k.agent)
+		return false
+	case EditedYes(post):
+		h.editedYesLine(ctx, k, p, post)
+		return false
+	}
+	return true
+}
+
+// editedYesLine sends the person EditedYesText under the prompt, through the
+// Teller the person-DM reader shares, so once per post and edit across both and a
+// restart; one that failed is tried again at the next poll.
+func (h *Handler) editedYesLine(ctx context.Context, k key, p *prompt, post mm.Post) {
+	posted, err := h.teller().Tell(ctx, post, func(ctx context.Context, text string) error {
+		_, err := p.poster.Create(ctx, p.dm, text, p.post, nil)
+		return err
+	})
+	if err != nil {
+		h.warn("edited "+k.agent, "permission: the line on an edited yes was not posted; retrying",
+			"agent", k.agent, "error", err)
+		return
+	}
+	if posted {
+		h.Log.Info("permission: a yes from an edited post was not carried", "agent", k.agent, "post", post.ID)
+	}
 }
 
 // answers is the predicate of a prompt's answer, shared by the poll and Claims
@@ -254,15 +309,31 @@ func (h *Handler) OpenIDs(agent string) []string {
 // Claims says whether a prompt in the DM dm claims post as its answer, so the
 // person-DM reader leaves it to this handler, which carries it once (RT-6.67
 // step 7): an open prompt, or one closed within ClosedClaims for a post written
-// before its close. A prompt still being posted claims nothing yet.
+// before its close. A prompt still being posted claims nothing yet. A yes from an
+// edited post (EditedYes) is claimed with or without a prompt, also after a
+// restart, and carried by none.
 func (h *Handler) Claims(dm string, post mm.Post) bool {
+	if EditedYes(post) {
+		return true
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.openClaimsLocked(dm, post) || h.closedClaimsLocked(dm, post)
+}
+
+// openClaimsLocked says whether a posted open prompt in the DM dm claims post; under h.mu.
+func (h *Handler) openClaimsLocked(dm string, post mm.Post) bool {
 	for k, p := range h.open {
 		if !p.pending && p.dm == dm && answers(answerRE(k.id), p, post) {
 			return true
 		}
 	}
+	return false
+}
+
+// closedClaimsLocked says whether a prompt in the DM dm, closed within ClosedClaims,
+// claims post written before its close, and drops the prompts closed longer ago; under h.mu.
+func (h *Handler) closedClaimsLocked(dm string, post mm.Post) bool {
 	now := h.now()
 	for k, c := range h.closed {
 		if now.Sub(c.at) > ClosedClaims {
@@ -277,6 +348,79 @@ func (h *Handler) Claims(dm string, post mm.Post) bool {
 	return false
 }
 
+// Carried says whether a prompt in the DM dm, open or closed within ClosedClaims,
+// carried post or is carrying it now (RT-6.13 step 7): a yes counts only from a post
+// never edited, a no always, and one carried as the poll read it before its edit
+// counted then, so the person-DM reader sends no line on it (RT-6.67 step 7).
+func (h *Handler) Carried(dm string, post mm.Post) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.openCarriedLocked(dm, post.ID) || h.closedCarriedLocked(dm, post.ID)
+}
+
+// openCarriedLocked says whether an open prompt in the DM dm carried post or is
+// carrying it now; under h.mu.
+func (h *Handler) openCarriedLocked(dm, post string) bool {
+	for _, p := range h.open {
+		if p.dm == dm && p.carriedLocked(post) {
+			return true
+		}
+	}
+	return false
+}
+
+// closedCarriedLocked says whether a prompt in the DM dm, closed within ClosedClaims,
+// carried post; under h.mu.
+func (h *Handler) closedCarriedLocked(dm, post string) bool {
+	now := h.now()
+	for _, c := range h.closed {
+		if now.Sub(c.at) <= ClosedClaims && c.p.dm == dm && c.p.carriedLocked(post) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *prompt) carriedLocked(post string) bool {
+	return p.seenPosts[post] || p.carrying[post]
+}
+
+// holdPost notes that the poll carries post from now, before the account's read and
+// the publish, so Carried holds it while the carry runs; under the Teller's lock,
+// which the person-DM reader holds while it asks Carried and sends its line
+// (Teller.TellUnless). False for a yes once a line on an edit of the post went out:
+// a yes counts only from a post never edited, and the person was told so; a no
+// always counts. The returned release drops the note once the carry ended (markSeen
+// keeps a carried one).
+func (h *Handler) holdPost(p *prompt, post mm.Post) (func(), bool) {
+	held := h.teller().Hold(post.ID, yesRE.MatchString(post.Message), func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if p.carrying == nil {
+			p.carrying = map[string]bool{}
+		}
+		p.carrying[post.ID] = true
+	})
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		delete(p.carrying, post.ID)
+	}, held
+}
+
+// noteJudged writes a carried post's judged key for the person-DM reader
+// (Judged), which then leaves it whatever an edit makes of it later; a key that
+// was not written is logged, and Carried still holds it in memory.
+func (h *Handler) noteJudged(ctx context.Context, k key, post string) {
+	if h.Judged == nil {
+		return
+	}
+	if err := h.Judged.MarkDMPost(ctx, post, "n"); err != nil {
+		h.Log.Warn("permission: a carried answer's judged key was not written; kept in memory",
+			"agent", k.agent, "post", post, "error", err)
+	}
+}
+
 func isWebhook(p mm.Post) bool {
 	_, a := p.Props["from_webhook"]
 	_, b := p.Props["override_username"]
@@ -286,7 +430,7 @@ func isWebhook(p mm.Post) bool {
 // carryOne publishes one answer, once its account still binds the prompt's
 // anchor, and marks it carried only after the publish succeeded.
 func (h *Handler) carryOne(ctx context.Context, k key, p *prompt, subject, what, mmID string,
-	encode func() ([]byte, error), reaction bool, seenKey string) error {
+	encode func() (*nats.Msg, error), reaction bool, seenKey string) error {
 	anchor, err := h.anchorOf(ctx, p.home, p.account, true)
 	if err != nil {
 		return fmt.Errorf("the account was not read: %w", err)
@@ -302,14 +446,18 @@ func (h *Handler) carryOne(ctx context.Context, k key, p *prompt, subject, what,
 		}
 		return nil
 	}
-	data, err := encode()
+	msg, err := encode()
 	if err != nil {
 		return err
 	}
-	if err := h.Publisher.Publish(subject, data); err != nil {
+	msg.Subject = subject
+	if err := h.Publisher.PublishMsg(msg); err != nil {
 		return err
 	}
 	h.markSeen(p, reaction, seenKey)
+	if !reaction {
+		h.noteJudged(ctx, k, mmID)
+	}
 	h.mu.Lock()
 	p.answered = true
 	if p.anchor == p.owner {

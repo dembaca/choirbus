@@ -17,6 +17,7 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
+	"github.com/nats-io/nats.go"
 )
 
 const (
@@ -114,17 +115,23 @@ type fakePub struct {
 	mu   sync.Mutex
 	subj []string
 	data [][]byte
+	hdr  []nats.Header
 	fail bool
 }
 
 func (p *fakePub) Publish(subject string, data []byte) error {
+	return p.PublishMsg(&nats.Msg{Subject: subject, Data: data})
+}
+
+func (p *fakePub) PublishMsg(m *nats.Msg) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.fail {
 		return errors.New("refused")
 	}
-	p.subj = append(p.subj, subject)
-	p.data = append(p.data, data)
+	p.subj = append(p.subj, m.Subject)
+	p.data = append(p.data, m.Data)
+	p.hdr = append(p.hdr, m.Header)
 	return nil
 }
 

@@ -17,8 +17,10 @@ import (
 
 	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/permission"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/store"
+	"github.com/nats-io/nats.go"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -320,6 +322,9 @@ type fakeClaims map[string]bool
 
 func (f fakeClaims) Claims(_ string, p mm.Post) bool { return f[p.ID] }
 
+// Carried reads the key "carried <post>": a post a prompt's poll carried.
+func (f fakeClaims) Carried(_ string, p mm.Post) bool { return f["carried "+p.ID] }
+
 type fakePresence struct {
 	mu     sync.Mutex
 	c      *clock
@@ -387,6 +392,7 @@ func (f *fakeHomes) ChannelID(_ context.Context, name string) (string, error) {
 type published struct {
 	subject string
 	body    map[string]any
+	header  nats.Header
 }
 
 type fakePub struct {
@@ -396,6 +402,11 @@ type fakePub struct {
 }
 
 func (f *fakePub) Publish(subject string, data []byte) error {
+	return f.PublishMsg(&nats.Msg{Subject: subject, Data: data})
+}
+
+func (f *fakePub) PublishMsg(msg *nats.Msg) error {
+	subject, data := msg.Subject, msg.Data
 	var m map[string]any
 	if err := json.Unmarshal(data, &m); err != nil {
 		return err
@@ -405,7 +416,7 @@ func (f *fakePub) Publish(subject string, data []byte) error {
 	if f.fail != nil {
 		return f.fail
 	}
-	f.got = append(f.got, published{subject, m})
+	f.got = append(f.got, published{subject, m, msg.Header})
 	return nil
 }
 func (f *fakePub) n() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.got) }
@@ -477,12 +488,15 @@ func (k *fakeKV) DeletePDM(_ context.Context, key string) error {
 }
 
 type fakeSeen struct {
-	mu   sync.Mutex
-	m    map[string]string
-	fail bool
-	c    *clock               // with ttl: the bucket's max age
-	ttl  time.Duration        // 0: keys live for ever
-	at   map[string]time.Time // when each key was written
+	mu        sync.Mutex
+	m         map[string]string
+	fail      bool
+	toldErr   error                // EditedTold's answer while set
+	failTold  bool                 // MarkEditedTold refuses
+	toldReads int                  // EditedTold calls
+	c         *clock               // with ttl: the bucket's max age
+	ttl       time.Duration        // 0: keys live for ever
+	at        map[string]time.Time // when each key was written
 }
 
 func (s *fakeSeen) DMPost(_ context.Context, p string) (string, bool, error) {
@@ -508,6 +522,36 @@ func (s *fakeSeen) MarkDMPost(_ context.Context, p, v string) error {
 	}
 	s.m[p] = v
 	return nil
+}
+
+// editedKey is store.Seen's key of the line on a yes from an edited post.
+func editedKey(post string, editAt int64) string { return fmt.Sprintf("e.%s.%d", post, editAt) }
+
+func (s *fakeSeen) EditedTold(_ context.Context, post string, editAt int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.toldReads++
+	if s.toldErr != nil {
+		return false, s.toldErr
+	}
+	_, ok := s.m[editedKey(post, editAt)]
+	return ok, nil
+}
+func (s *fakeSeen) MarkEditedTold(_ context.Context, post string, editAt int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failTold {
+		return errors.New("seen bucket down")
+	}
+	s.m[editedKey(post, editAt)] = "1"
+	return nil
+}
+
+func (s *fakeSeen) has(key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.m[key]
+	return ok
 }
 
 type logs struct {
@@ -556,9 +600,11 @@ func newRig(t *testing.T) *rig {
 	return r
 }
 
-// handler is a new reader over the rig's world: a restart keeps the buckets.
+// handler is a new reader over the rig's world: a restart keeps the buckets, and
+// the line on an edited yes starts with a new Teller over the same seen bucket.
 func (r *rig) handler() *Handler {
 	return &Handler{Log: slog.New(slog.NewTextHandler(r.logs, nil)), Bots: r.bots, Prover: r.prover, Claims: r.claims,
+		Edited:   &permission.Teller{Told: r.seen, Log: quiet},
 		Presence: r.pres, Attest: r.att, Members: r.members, Homes: r.homes, Publisher: r.pub,
 		State: r.kv, Seen: r.seen, BusPrefix: "bus", PropsPrefix: "cb_", Keep: 24 * time.Hour,
 		Now: r.c.Now, Sleep: r.c.Sleep}

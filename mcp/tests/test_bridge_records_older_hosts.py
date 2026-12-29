@@ -48,9 +48,11 @@ JWS = ("bridge-crown.jws", "bridge-debug.jws", "bridge-mandate.jws", "bridge-mod
 PROVEN = {
     # RT-6.67 (#1756): `decode_presence_card` joined the readers (the presence that states `person_dm`); the
     # tags pass with it, v0.131.0 and v0.132.0 too. RT-6.37 step 6 (#1644): the card gained `posts` and
-    # `post_curve`, keys an older reader ignores: the tags pass again
+    # `post_curve`, keys an older reader ignores: the tags pass again. RT-6.42 step 1, RT-6.13 step 7: PersonMessage
+    # gained `edit_at` and `mm_at`, filled from the bridge's headers outside `decode_person`; the body is unchanged
+    # and the tags pass again (both sides, recomputed)
     "natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card":
-        "e8063be231f11e7cd08b408e732eb6b3c8bf3a94ef0dc8275f07df3ff93e0d14",
+        "75d2314007a97e9827d2268523a4d9625de833da990d30f1e9f818cbf8ac2e44",
     # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
     # which this walk reaches; no reader of a bridge record changed: the tags pass again
     "requests.py _decode_answer":
@@ -320,7 +322,11 @@ PROVEN = {
         # #1644 and #311 on dev 01c840808: the tags pass
         # CodeScene (#1819): `_presence_gap_due` checks its two reasons to stay quiet one by one, which this
         # walk reaches; no reader's behaviour: the tags pass again
-        "b004d658a86ac6bc60dac78093da0b6f1f555d18931f0b8c219344a5fa7b9475",
+        # RT-6.42 step 1, RT-6.13 step 7: natsbus reads the bridge's headers on a person's post (`person_times`,
+        # `with_times`) and `request` takes the answer's (`headers`), which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again
+        # test/edited-catchup on chain/0134-dm: both sides above, recomputed
+        "bbd567aaf7474fa28664d5d86f2bf27158784c0a3df24d51d0462e2bc24880d5",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
