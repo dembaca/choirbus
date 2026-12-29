@@ -487,3 +487,22 @@ async def test_a_persons_post_naming_an_agent_without_its_eyes_is_still_reminded
     """RT-6.62 step 9: without the named agent's 👀 the person's post naming it stays an item."""
     post = person(96, message=f"@{NAME_B} please look at the parser")
     assert [s["root_id"] for s in await reminded(Chat(post))] == [post.id]
+
+
+def test_the_watchs_reminder_makes_no_thread_its_servers_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 9: a reminder under a gone agent's ask is a system post; it does not make the thread the
+    watch's own (server._mine_in), so a person's "yes" there still arrives marked `answers_ask_of`. A plain reply
+    of the agent's does."""
+    from types import SimpleNamespace
+
+    from choirbus import server
+
+    monkeypatch.setattr(server, "_get_client", lambda: SimpleNamespace())
+    monkeypatch.setattr(server, "_my_threads", set())
+    monkeypatch.setattr(server, "_my_roots", set())
+    ask = Post(id=f"n1:{HOME}:97", channel_id="work", user_id="g" * 25, kind="ASK", message="ASK · deploy?")
+    reminder = Post(id=f"n1:{HOME}:98", channel_id="work", root_id=ask.id, user_id=NAME_ME, message="🔔",
+                    props={a2a.system_key(): True, watch_key(): f"{ask.id}#1"})
+    assert server._mine_in([ask, reminder], ask.id, NAME_ME) is False
+    plain = Post(id=f"n1:{HOME}:99", channel_id="work", root_id=ask.id, user_id=NAME_ME, message="on it")
+    assert server._mine_in([ask, reminder, plain], ask.id, NAME_ME) is True
