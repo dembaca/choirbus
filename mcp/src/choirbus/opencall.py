@@ -291,25 +291,38 @@ async def step(client: ChatPort, post: Post, now: float | None = None) -> str:
     now = time.monotonic() if now is None else now
     call, me, order = note(post, now), lease.own_name(), lease.open_order()
     age = now - call.since
-    if age > MAX_SEC:
-        return DONE
-    if not me or not order:
-        return WAITING
-    is_watch = watch() == me
-    if me not in _trusting(post.user_id) and not is_watch:
-        return DONE
+    early = _not_here(post, me, order, age)
+    if early:
+        return early
     names = eligible(post.user_id)
     signs = await _signs(client, call)
     if _taken(call, names, me, signs):
         return TAKEN
-    out = WAITING
-    if me in names and not call.due and age >= WAIT_SEC * names.index(me):
-        call.due = call.passed = True
-        await _passed(client, post)
-        out = PASSED
-    if is_watch and not any(signs) and age >= WAIT_SEC * len(names) and await none_left(client, post, bool(names)):
+    out = await _turn(client, call, names, me, age)
+    if watch() == me and not any(signs) and age >= WAIT_SEC * len(names) and await none_left(client, post,
+                                                                                            bool(names)):
         out = NONE_LEFT
     return DONE if age > WAIT_SEC * (len(order) + LINGER) else out
+
+
+def _not_here(post: Post, me: str, order: Collection[object], age: float) -> str:
+    """`step`'s answer before any read: DONE past MAX_SEC or for a server neither trusting the author nor the
+    watch's, WAITING while the order or the own name cannot be read; '' to look."""
+    if age > MAX_SEC:
+        return DONE
+    if not me or not order:
+        return WAITING
+    return "" if me in _trusting(post.user_id) or watch() == me else DONE
+
+
+async def _turn(client: ChatPort, call: Call, names: list[str], me: str, age: float) -> str:
+    """PASSED where this agent's place in `names` came `age` seconds after the arrival (place 0 at once), its held
+    posts re-judged; else WAITING."""
+    if me not in names or call.due or age < WAIT_SEC * names.index(me):
+        return WAITING
+    call.due = call.passed = True
+    await _passed(client, call.post)
+    return PASSED
 
 
 async def _passed(client: ChatPort, post: Post) -> None:
@@ -396,8 +409,7 @@ async def judge(client: ChatPort, post: Post, home: Collection[str]) -> None:
         if not await _is_call_now(client, post):
             return
         if not trusted_by_any(post.user_id):
-            if not post.root_id and post.user_id.startswith(lease.PERSON) and watch() == lease.own_name():
-                _spawn(untrusted(client, post))
+            _untrusted_call(client, post)
             return
         note(post)
         _follow(client, post)
@@ -405,6 +417,12 @@ async def judge(client: ChatPort, post: Post, home: Collection[str]) -> None:
         raise
     except Exception as exc:  # noqa: BLE001 — the post is as it was without the open call
         log.info("open call: post %s not followed: %s", post.id or None, exc)
+
+
+def _untrusted_call(client: ChatPort, post: Post) -> None:
+    """A person's root post nobody of the order trusts: the watch's server answers it (`untrusted`)."""
+    if not post.root_id and post.user_id.startswith(lease.PERSON) and watch() == lease.own_name():
+        _spawn(untrusted(client, post))
 
 
 def _spawn(coro: Coroutine[Any, Any, None]) -> None:
