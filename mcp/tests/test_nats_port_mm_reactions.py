@@ -1,0 +1,127 @@
+"""RT-6.62 steps 7 and 9 (#807): an agent's 👀 on a person's post (a Mattermost id) reaches the other agents'
+reads. It comes over NATS (plan B piece 7, RT-6.42 step 13); the bridge's history leaves out every bot's reaction
+(#845), so the port keeps what came, per channel, and `reactions`, `thread` and `posts_after` show it beside the
+history's. The real NatsPort; only the bridge's history is faked."""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+
+import pytest
+from fakes import WORK
+from reply_world import HUMAN, PERSON_POST, _world
+from test_natsbus import _reply, _unit_bus
+
+from choirbus import nats_port, opencall
+from choirbus.nats_port import NatsPort
+from choirbus.natsbus import Event, Message
+
+OTHER = "b" * 25  # another agent of the home
+EYES = "eyes"
+
+
+def _row(**kw: Any) -> dict[str, Any]:
+    return {"id": PERSON_POST, "channel_id": WORK, "user_id": HUMAN, "root_id": "", "message": "anyone free?",
+            "create_at": int(time.time() * 1000) - 5000, "anchor": "dembaca",
+            "metadata": {"reactions": []}} | kw
+
+
+def _serve(port: NatsPort, monkeypatch: pytest.MonkeyPatch, rows: list[dict[str, Any]]) -> None:
+    async def history(channel: str, *, thread: str = "", **_kw: Any) -> Any:
+        return ({"v": 1, "channel": channel, "channel_id": WORK, "thread": thread or ""},
+                [r for r in rows if not thread or thread in (r["id"], r["root_id"])])
+    monkeypatch.setattr(port, "_history", history)
+    monkeypatch.setattr(port, "_piece5", lambda ch: ch == "home")
+    port._note_mm(PERSON_POST, "home")
+
+
+async def _react(port: NatsPort, kind: str = "reaction", *, by: str = OTHER, ch: str = "home",
+                 post: str = PERSON_POST, emoji: str = EYES) -> None:
+    await port._on_event(Event(ch, by, 900, time.time(), Message(kind, emoji=emoji, mm_ref=post)))
+
+
+def _eyes(reactions: Any) -> set[str]:
+    return {r.user_id for r in reactions if r.emoji_name == EYES}
+
+
+@pytest.fixture
+def world(monkeypatch: pytest.MonkeyPatch) -> NatsPort:
+    port, _inner, _fake = _world(monkeypatch)
+    _serve(port, monkeypatch, [_row()])
+    port._saw_mm(PERSON_POST, "home")
+    monkeypatch.setattr(opencall, "counted", lambda taker, author: taker == OTHER)
+    return port
+
+
+async def test_another_agents_eyes_on_a_persons_post_take_the_open_call(world: NatsPort) -> None:
+    """RT-6.62 step 7: the first agent's 👀 shows in every read, so the next agent's server finds the call taken."""
+    post = (await world.thread(PERSON_POST)).posts[0]
+    assert not await opencall.taken(world, post)
+    await _react(world)
+    assert _eyes(await world.reactions(PERSON_POST)) == {OTHER}
+    assert _eyes((await world.thread(PERSON_POST)).posts[0].reactions) == {OTHER}
+    (got,) = [p for p in await world.posts_after(0) if p.id == PERSON_POST]
+    assert _eyes(got.reactions) == {OTHER}  # what the watch (stall.watch_check) reads
+    assert await opencall.taken(world, post)
+
+
+async def test_an_unreaction_takes_it_back_by_its_own_sender_only(world: NatsPort) -> None:
+    post = (await world.thread(PERSON_POST)).posts[0]
+    await _react(world)
+    await _react(world, "unreaction", by="c" * 25)  # another sender's removal removes nothing of OTHER's
+    assert await opencall.taken(world, post)
+    await _react(world, "unreaction")
+    assert _eyes(await world.reactions(PERSON_POST)) == set()
+    assert not await opencall.taken(world, post)
+    assert world._mm_reacts == {}
+
+
+async def test_no_duplicate_beside_the_historys_own(world: NatsPort, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A reaction the history carries too (a person's, or one a newer bridge names) is shown once."""
+    _serve(world, monkeypatch, [_row(metadata={"reactions": [
+        {"emoji_name": EYES, "create_at": 1, "user_id": HUMAN, "anchor": "dembaca"}]})])
+    await _react(world)
+    await _react(world)  # a repeat
+    got = await world.reactions(PERSON_POST)
+    assert sorted(r.user_id for r in got) == sorted(["hu:dembaca", OTHER])
+
+
+async def test_a_reaction_before_its_post_is_kept_for_that_channel_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The 👀 may come before the person's post (two paths): kept, not told, and read only in its own channel."""
+    port, _inner, _fake = _world(monkeypatch)
+    _serve(port, monkeypatch, [_row()])
+    await _react(port)  # the session has not seen the post yet
+    assert OTHER not in port._mm_reactors.get("home", set())  # not told as live
+    assert _eyes(await port.reactions(PERSON_POST)) == {OTHER}
+    assert port._with_kept_mm("guest", PERSON_POST, ()) == []  # another channel's read shows none
+    await _react(port, ch="lobby", post="g" * 26)  # a channel without the piece: nothing kept
+    assert ("lobby", "g" * 26) not in port._mm_reacts
+
+
+async def test_the_sender_is_the_subjects_never_the_bodys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The NATS bus names the sender by the subject's last token; a body that claims another sender changes
+    nothing."""
+    bus, events = _unit_bus()
+    port, _inner, _fake = _world(monkeypatch)
+    body = json.dumps({"v": 1, "kind": "reaction", "text": "", "root": None, "ref": None, "emoji": EYES,
+                       "props": {}, "mm_ref": PERSON_POST, "sender": "mallory", "from": "mallory"}).encode()
+    await bus._on_deliver("home", f"bus.ch.home.{OTHER}", _reply(bus, "home", 7, 1), body)
+    for ev in events:
+        await port._on_event(ev)
+    assert [e.sender for e in events] == [OTHER]
+    assert {uid for (_e, uid) in port._mm_reacts.get(("home", PERSON_POST), {})} <= {OTHER}
+    assert all("mallory" not in uid for b in port._mm_reacts.values() for (_e, uid) in b)
+
+
+async def test_the_keep_is_bounded_by_posts_and_age(world: NatsPort, monkeypatch: pytest.MonkeyPatch) -> None:
+    old = time.time() - nats_port.MM_REACTS_SEC - 60
+    await world._on_event(Event("home", OTHER, 901, old, Message("reaction", emoji=EYES, mm_ref=PERSON_POST)))
+    assert _eyes(await world.reactions(PERSON_POST)) == set()  # past its day: not read
+    await _react(world, post="f" * 26)
+    assert ("home", PERSON_POST) not in world._mm_reacts  # and dropped at the next keep
+    monkeypatch.setattr(nats_port, "MM_REACTS_MAX", 3)
+    for i in range(5):
+        await _react(world, post=chr(ord("a") + i) * 26)
+    assert [mm for _ch, mm in world._mm_reacts] == [c * 26 for c in "cde"]  # the oldest went first
