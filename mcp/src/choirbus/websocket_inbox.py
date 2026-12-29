@@ -94,9 +94,10 @@ class ClassifiedEvent:
     request_ok: bool = False
     # ... or one held back: its post is blanked to "held back, from <who>", and it is gated.
     held_back: bool = False
-    # ... and when, in this process's order of holds and hand-overs (foreigngate.stamp): a release of the post
-    # after it supersedes the event, dropped where it would reach the agent (Gate.superseded; #1613).
+    # ... its number among this process's holds (Gate.blanked), and whether the post was handed over since: then
+    # the event is dropped where it would reach the agent (Gate.superseded; #1613).
     held_stamp: int = 0
+    handed_since: bool = False
     # RT-6.63: judged again (foreigngate.Gate.rejudge): it acts only while its entry still waits.
     rejudged: bool = False
     # RT-6.65: a person's event over NATS (backlog.Pin): the durable people position stays before it while the
