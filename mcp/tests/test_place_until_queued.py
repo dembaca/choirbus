@@ -260,8 +260,6 @@ async def test_a_reply_judged_again_after_an_error_approves_nothing(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, asks_file: str) -> None:
     """Its person may have said more meanwhile. Under no open ask it comes as any post does."""
     w, bus, _b = _wired(monkeypatch, tmp_path / "m.json")
-    if asks_file != "read":
-        asks.resolve(ME, ASK_ID)
     try:
         await w.inbox.ensure_connected()
         _breaks_once(monkeypatch, w.inbox._foreign, "judge")
@@ -269,6 +267,11 @@ async def test_a_reply_judged_again_after_an_error_approves_nothing(
                                       f"$JS.ACK.BUS.{bus.name}_hu_home.1.80.1.{time.time_ns()}.0", _post(SEQ, "y"))
         await _settled()
         assert w.inbox.unhanded() == []
+        waits, _type = next(iter(w.inbox._foreign._unkept.values()))
+        assert waits.post.root_id == ASK_ID and waits.stale == comeback.UNSURE
+        waits.stale = ""
+        if asks_file != "read":
+            asks.resolve(ME, ASK_ID)
         if asks_file == "not read":
             monkeypatch.setattr(asks, "readable", lambda uid: False)
         w.inbox._foreign.judge_anew(*w.inbox._foreign._unkept.popitem()[1])
