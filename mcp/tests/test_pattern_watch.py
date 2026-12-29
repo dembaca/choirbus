@@ -482,6 +482,19 @@ async def test_the_author_ends_the_reminder_by_a_reply_or_a_check_mark(three: Wo
     assert await reminded(chat) == []
 
 
+@pytest.mark.parametrize("end", ["follow-up", "done"])
+async def test_a_tasks_author_ends_it_by_a_check_mark_not_by_a_follow_up(three: World, end: str) -> None:
+    """RT-6.62 step 9: a TASK's author ends it by their ✅ (or by DONE and CANCEL), not by a reply: a follow-up
+    right after it ("part 2: …") keeps it the watch's."""
+    done = (Reaction(NAME_B, f"n1:{HOME}:180", a2a.done_reaction()),) if end == "done" else ()
+    t = Post(id=f"n1:{HOME}:180", channel_id="work", user_id=NAME_B, kind="TASK", create_at=at_min(40),
+             message="TASK · fix the parser", reactions=done)
+    more = Post(id=f"n1:{HOME}:181", channel_id="work", root_id=t.id, user_id=NAME_B, create_at=at_min(39),
+                message="part 2: the lexer too")
+    sent = await reminded(Chat(t, *((more,) if end == "follow-up" else ())))
+    assert [s["root_id"] for s in sent] == ([t.id] if end == "follow-up" else [])
+
+
 @pytest.mark.parametrize("answer", ["copy", "unknown-agent"])
 async def test_an_answer_the_watch_cannot_place_counts_as_taken(three: World, monkeypatch: pytest.MonkeyPatch,
                                                                 answer: str) -> None:
