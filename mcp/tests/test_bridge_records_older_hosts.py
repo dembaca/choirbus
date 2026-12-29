@@ -342,7 +342,9 @@ PROVEN = {
         # the digest is drawn on chain/0134-ad-hoc, the tree that merges feat/807-display (the presence's
         # `pattern`, RT-6.62 step 10) with the open call's review fixes: the tags pass
         # #807 round 5: `pattern.offer` tells no change, the carrier's end does on the loop: the tags pass again
-        "dd96c8c9d320c03a45a77567285d0c3dac77772bc742901a9312019d04ce8991",
+        # #1843 (0.134.0): backlog's marks file names agents' posts in a list of their own (`Marks`, `load_marks`,
+        # `save_marks`, `AHEAD_CAP`), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        "311f8e87c56c221905e44c89b1c862b5e4ee4b563b699a259562b0741f26a315",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
