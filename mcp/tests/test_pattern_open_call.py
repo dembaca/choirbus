@@ -117,7 +117,7 @@ def test_the_order_breaks_a_tie_by_name_and_skips_the_sleeping(w: World) -> None
 
 async def test_a_busy_agent_passes_the_call_on_after_30_seconds(three: World) -> None:
     """RT-6.62 step 7: agent-a shows no 👀 and no counted ACK within 30 s: this agent, next in the order, is
-    woken then (its receipt owed), not before."""
+    woken then (its receipt owed once it goes to the model), not before."""
     post = call()
     chat = Chat(posts=(post,))
     assert judged_as(three, NAME_ME, post) == ""
@@ -125,6 +125,8 @@ async def test_a_busy_agent_passes_the_call_on_after_30_seconds(three: World) ->
     assert lease.plain_wake(NAME_ME, post.user_id, post) == ""
     assert await opencall.step(chat, post, at(post, 31)) == opencall.PASSED
     assert lease.plain_wake(NAME_ME, post.user_id, post) == lease.WAKE_OPEN
+    assert post.id not in receipt._owed
+    opencall.hand_over(chat, post.id)  # type: ignore[arg-type]
     assert post.id in receipt._owed
 
 
@@ -887,7 +889,6 @@ async def _passed_in_turn(world: World, name: str, chat: _Eyes, post: Post, monk
     opencall.note(post, 0.0)
     call_ = opencall._calls[post.id]
     call_.due = call_.passed = True
-    receipt.owe_open_call(chat, post)
     life.turn(True)
 
 
@@ -901,6 +902,7 @@ async def _hand_over(post: Post) -> bool:
     gives the 👀) and ends."""
     handed = bool(await server._open_wake(SimpleNamespace(post=post), lease.WAKE_OPEN))
     if handed:
+        opencall.hand_over(server._get_client(), post.id)  # the push: it wakes the agent
         life.turn(True)
         await _settled()
     life.turn(False)

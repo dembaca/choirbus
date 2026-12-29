@@ -13,10 +13,10 @@ from typing import Any
 import pytest
 from test_crown_nats import HOME, NAME_A, NAME_B, NAME_ME, World
 from test_pattern_crown import T0, ad_hoc, alices_host, coordinator, w  # noqa: F401 — the fixtures
-from test_pattern_open_call import OWNER_POST, Chat, _as, _reply, _uid, call, three  # noqa: F401 — `three` a fixture
+from test_pattern_open_call import OWNER_POST, Chat, _as, _Eyes, _reply, _settled, _uid, call, three  # noqa: F401 — `three` a fixture
 
-from choirbus import a2a, channel, lease, opencall, server, threadread
-from choirbus.model import BusNotFound, Post, Thread
+from choirbus import a2a, channel, lease, life, opencall, receipt, server, threadread
+from choirbus.model import BusNotFound, Mark, Post, Thread
 from choirbus.websocket_inbox import ClassifiedEvent
 
 
@@ -109,3 +109,55 @@ async def test_a_reply_whose_root_cannot_be_read_wakes_one_marked_answers_ask_of
     woken = await _pushed(three, monkeypatch, _NoThread(posts=(root, yes)), yes, home)
     assert woken == {NAME_A: (channel.CROWN, True, opencall.UNKNOWN), NAME_ME: ("", None, None),
                      NAME_B: ("", None, None)}
+
+
+SEEN = a2a.receipt_reaction(Mark.SEEN)
+
+
+def _receipts_to(monkeypatch: pytest.MonkeyPatch, chat: _Eyes, name: str) -> None:
+    receipt.reset()
+    chat.me = name
+    monkeypatch.setattr(receipt, "_client", chat)
+    monkeypatch.setattr(receipt, "pushes", lambda: True)
+
+
+async def test_a_call_passed_on_owes_no_eyes_until_it_goes_to_the_model(
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 7: the pass-on brings the call to this agent while its turn runs; no 👀 is owed for it yet,
+    neither in memory nor on disk, so the turn's end, a restart or a turn back to `coordinator` gives no 👀 for a
+    call no model has (another agent would stop on it). Its hand-over owes it."""
+    post = call()
+    chat = _Eyes(posts=(post,))
+    _as(three, NAME_ME)
+    _receipts_to(monkeypatch, chat, NAME_ME)
+    receipt.restore(chat, NAME_ME)  # type: ignore[arg-type]
+    life.turn(True)
+    opencall.note(post, 0.0)
+    assert await opencall.step(chat, post, 31) == opencall.PASSED  # type: ignore[arg-type]
+    await _settled()
+    path = receipt._path(NAME_ME)
+    assert post.id not in receipt._owed and not (path and path.exists() and post.id in path.read_text())
+    life.turn(False)
+    await _settled()
+    assert [r for r in chat.reacts if r.emoji_name == SEEN] == []
+    opencall.hand_over(chat, post.id)  # type: ignore[arg-type]
+    life.turn(True)
+    await _settled()
+    life.turn(False)
+    assert [r.user_id for r in chat.reacts if r.emoji_name == SEEN] == [NAME_ME]
+
+
+async def test_a_push_that_does_not_wake_the_agent_hands_the_call_over_to_nobody(
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 7: the pass-on brought the call here, but the push's reason says it does not wake this agent
+    (here: its channel is no route of the home): it has not gone to the model, so no 👀 is owed for it."""
+    post = call()
+    chat = _Eyes(posts=(post,))
+    _as(three, NAME_ME)
+    _receipts_to(monkeypatch, chat, NAME_ME)
+    monkeypatch.setattr(server, "_get_client", lambda: three.port)
+    monkeypatch.setattr(lease, "_user_id", _uid(NAME_ME))
+    opencall.note(post, 0.0)
+    assert await opencall.step(chat, post, 31) == opencall.PASSED  # type: ignore[arg-type]
+    assert await server._push_reason(_item(post, post.channel_id)) == ""
+    assert opencall.unhanded(post.id) and post.id not in receipt._owed

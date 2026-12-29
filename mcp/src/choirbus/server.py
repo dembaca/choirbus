@@ -5640,7 +5640,7 @@ async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool 
     await _view_before_judging([] if event is None or look else [event])  # /v1/wake does not wait (#1577)
     # #618: the awaited taker too, for the window without a 👑; RT-6.53 step 6: a person's plain
     # post wakes the first agent of its author's circle, the holder only where none comes first.
-    wake = await _open_wake(event, _plain_wake(uid, event.post if event is not None else None), look=look)
+    wake = await _open_wake(event, _plain_wake(uid, event.post if event is not None else None))
     if _new_agent_wakes(item, event, wake, uid, look):
         return channel.ADDRESSED  # RT-6.6 step 15: a new agent without a task wakes the holder; marked before any early return
     mine = await _in_my_thread(item, uid)
@@ -5654,6 +5654,8 @@ async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool 
                               routes=await lease.routes(_get_client()) if crown else None,
                               agent_thread=crown and await _agent_thread(item, uid, wake))
     _mark_crown(item, why, wake)
+    if why and wake == lease.WAKE_OPEN and not look:
+        opencall.hand_over(_get_client(), event.post.id)  # RT-6.62 step 7: from here its 👀 may be given
     return why
 
 
@@ -5669,17 +5671,16 @@ def _as_judged(item: dict[str, Any], wake: str) -> Mapping[str, Any]:
     return {**item, channel.NAMES_ITSELF: True} if wake == lease.WAKE_OPEN else item
 
 
-async def _open_wake(event: Any, wake: str, *, look: bool = False) -> str:
+async def _open_wake(event: Any, wake: str) -> str:
     """RT-6.62 step 7: an open call the pass-on brought to this agent is handed over only between its turns
-    (opencall.held), and only while no other agent took it (opencall.still_open); else it stays held. One handed
-    over (not `look`: /v1/wake hands nothing over) may get its 👀 from then (opencall.hand_over)."""
+    (opencall.held), and only while no other agent took it (opencall.still_open); else it stays held. It goes to
+    the model (opencall.hand_over) only once _push_reason knows it wakes the agent, never for `look` (/v1/wake
+    hands nothing over)."""
     if wake != lease.WAKE_OPEN or event is None:
         return wake
     pid = event.post.id
     if opencall.held(pid) or not await opencall.still_open(_get_client(), pid):
         return ""
-    if not look:
-        opencall.hand_over(pid)
     return wake
 
 
@@ -5690,7 +5691,7 @@ async def _still_open(event: Any, wake: str) -> bool:
         return True
     if not await opencall.still_open(_get_client(), event.post.id):
         return False
-    opencall.hand_over(event.post.id)
+    opencall.hand_over(_get_client(), event.post.id)
     return True
 
 

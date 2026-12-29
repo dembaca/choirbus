@@ -206,8 +206,8 @@ async def _held_here(client: ChatPort, post: Post, cls: str, uid: str, me: str) 
 
 
 def owe_open_call(client: ChatPort, post: Post) -> None:
-    """RT-6.62 step 7: the open call's pass-on reached this agent: its 👀 at the take-up, as for any post that
-    wakes it (never the holder's self-yield). Never raises."""
+    """RT-6.62 step 7: an open call the pass-on brought to this agent went to the model (opencall.hand_over): its
+    👀 at the take-up, as for any post that wakes it (never the holder's self-yield). Never raises."""
     try:
         _owe(client, post, False)
     except Exception as exc:  # noqa: BLE001 — a receipt is never worth a lost post

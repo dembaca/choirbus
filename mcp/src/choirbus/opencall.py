@@ -325,11 +325,19 @@ def ask_of(post_id: str) -> str:
     return call.ask_of if call is not None else ""
 
 
-def hand_over(post_id: str) -> None:
-    """server.py: the call goes to the model now (the push, wait_for_events): from here its 👀 may be given."""
+def hand_over(client: ChatPort, post_id: str) -> None:
+    """server.py: the call goes to the model now (the push once it knows the call wakes the agent,
+    wait_for_events): from here its 👀 may be given. One the pass-on brought here owes its 👀 only from now
+    (receipt.owe_open_call), so a restart or a turn back to `coordinator` leaves none owed for a call no model
+    has; the first agent owes it from the arrival (receipt.arrived)."""
+    from . import receipt  # here: receipt imports lease
+
     call = _calls.get(post_id)
-    if call is not None:
-        call.handed = True
+    if call is None or call.handed:
+        return
+    call.handed = True
+    if call.passed:
+        receipt.owe_open_call(client, call.post)
 
 
 def unhanded(post_id: str) -> bool:
@@ -392,7 +400,7 @@ async def step(client: ChatPort, post: Post, now: float | None = None) -> str:
     signs = await _signs(client, call)
     if _taken(call, me, signs):
         return TAKEN
-    out = await _turn(client, call, names, me, age)
+    out = await _turn(call, names, me, age)
     if watch() == me and not any(signs) and age >= WAIT_SEC * len(names) and await none_left(client, post,
                                                                                             bool(names)):
         out = NONE_LEFT
@@ -424,20 +432,18 @@ def _not_here(post: Post, me: str, order: Collection[object], age: float) -> str
     return "" if me in _trusting(post.user_id) or watch() == me else DONE
 
 
-async def _turn(client: ChatPort, call: Call, names: list[str], me: str, age: float) -> str:
+async def _turn(call: Call, names: list[str], me: str, age: float) -> str:
     """PASSED where this agent's place in `names` came `age` seconds after the arrival (place 0 at once), its held
     posts re-judged; else WAITING."""
     if me not in names or call.due or age < WAIT_SEC * names.index(me):
         return WAITING
     call.due = call.passed = True
-    await _passed(client, call.post)
+    await _passed()
     return PASSED
 
 
-async def _passed(client: ChatPort, post: Post) -> None:
-    from . import receipt  # here: receipt imports lease
-
-    receipt.owe_open_call(client, post)
+async def _passed() -> None:
+    """The held posts re-judged: the call goes to the model at its hand-over (`hand_over`), its 👀 owed then."""
     for fn in _on_due:
         try:
             await fn()
