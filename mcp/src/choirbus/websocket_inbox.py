@@ -1790,7 +1790,9 @@ class WebSocketInbox:
                 self._foreign.collected(event.post)  # RT-6.63 step 7: a post the gate handed over collected, no longer owed
             backlog.handed(event.mark)  # RT-6.65: a post the gate still holds stays pinned
             if event.kind != "reaction" and event.kind not in OWN_EVENTS:
-                comeback.told(self.client, event.post)  # RT-6.65 step 8: named in the port's marks file
+                first = self._first_waiting(_lane(event.post))  # RT-6.2 step 1: an older one keeps the mark before it
+                ahead = first is not None and first <= event.post.create_at
+                comeback.told(self.client, event.post, ahead=ahead)  # RT-6.65 step 8: named in the port's marks file
                 self.handled(event.post)
 
 

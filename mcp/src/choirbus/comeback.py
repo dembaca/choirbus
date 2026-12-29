@@ -247,7 +247,7 @@ async def judge(entries: Sequence[Entry], reads: Reads) -> dict[str, Verdict]:
 
 @dataclass
 class Told:
-    """The people's posts an earlier process handed over, as the port's marks file names them (`NatsPort.told_ids`):
+    """The posts an earlier process handed over (every person's, an agent's `ahead` of the read mark), as the port's marks file names them (`NatsPort.told_ids`):
     read once per connection, as soon as the port has its marks."""
 
     read: bool = False
@@ -263,11 +263,12 @@ class Told:
         return got or frozenset()
 
 
-def told(client: object, post: Post) -> None:
-    """A post handed over to the agent: the port names a person's in its marks file (`NatsPort.told`)."""
+def told(client: object, post: Post, *, ahead: bool = False) -> None:
+    """A post handed over to the agent: the port names a person's in its marks file (`NatsPort.told`), and an
+    agent's handed over `ahead` of an older one that still waits."""
     name = getattr(client, "told", None)
     if callable(name):
-        name(post)
+        name(post, ahead=ahead)
 
 
 async def read_back(client: object, unhandled: Iterable[tuple[Any, Sequence[Post]]],

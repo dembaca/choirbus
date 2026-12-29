@@ -71,6 +71,7 @@ SKEW_SEC = 5.0           # stored up to this long before the login is new still:
 DONE_CAP = 256           # the events past the durable position the file names as handled; past it the position moves
 TOLD_SEC = 14 * 86400.0  # a person's post handed over is named so long (`Marks.told`): the stream's and the history's 14 days
 TOLD_CAP = 1024          # and at most so many of them, the newest
+AHEAD_CAP = 256          # and so many of the agents' (`n1:` ids), which push out no person's: past it one comes twice
 # A post that is not live, on no open ask (`Backlog.off`): from while no process ran, of a whole backlog (OFF) or
 # of one that is not (CUT); or one that counts as today after a crash (TODAY). The port judges each (comeback).
 OFF, CUT, TODAY = "off", "cut", "today"
@@ -93,7 +94,8 @@ class Marks:
     `done` the sequences past the position already handed over or dropped, `stamp` the server time (epoch s) of
     the newest event handled there. `told`: the ids of the people's posts handed over to the agent, by whichever
     path (the people's consumer or the bridge's history), each with the time of its hand-over (epoch s): the next
-    process hands none of them over again (RT-6.65 step 8)."""
+    process hands none of them over again (RT-6.65 step 8). An agent's post too, where it was handed over
+    ahead of an older one that waited (RT-6.2 step 1): the read mark stays before both."""
 
     seq: dict[str, int] = field(default_factory=dict)
     at: float = 0.0
@@ -141,9 +143,12 @@ def _told_of(raw: dict[str, Any]) -> dict[str, int]:
 
 
 def _told_kept(told: dict[str, int], now: float) -> dict[str, int]:
-    """`told` without what is older than TOLD_SEC, the newest TOLD_CAP of the rest."""
+    """`told` without what is older than TOLD_SEC, of the rest the newest TOLD_CAP of the people's and the
+    newest AHEAD_CAP of the agents': one that falls out may come twice, never not at all."""
     fresh = sorted((at, pid) for pid, at in told.items() if now - at < TOLD_SEC)
-    return {pid: at for at, pid in fresh[-TOLD_CAP:]}
+    agents = [f for f in fresh if f[1].startswith("n1:")]
+    people = [f for f in fresh if not f[1].startswith("n1:")]
+    return {pid: at for at, pid in (*people[-TOLD_CAP:], *agents[-AHEAD_CAP:])}
 
 
 def save_marks(path: Path, marks: Marks) -> None:
@@ -765,7 +770,7 @@ class Backlog:
         return c.off.get(seq, "") if c is not None else ""
 
     def told(self, post_id: str, now: float | None = None) -> None:
-        """A person's post was handed over to the agent, by the people's consumer or the bridge's history: the
+        """A post was handed over to the agent, a person's by the people's consumer or the bridge's history: the
         file names it (`Marks.told`), so no later process hands it over again by the other path (#1645)."""
         at = now if now is not None else time.time()
         self.marks.told[post_id] = int(at)
@@ -773,7 +778,7 @@ class Backlog:
         save_marks(self.path, self.marks)
 
     def told_ids(self) -> frozenset[str]:
-        """The people's posts this process or one before it handed over (`told`)."""
+        """The posts this process or one before it handed over (`told`)."""
         return frozenset(self.marks.told)
 
     def close(self, ch: str) -> None:

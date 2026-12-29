@@ -335,6 +335,93 @@ async def test_the_old_holder_still_gets_its_bundle(home: Home, monkeypatch: pyt
     assert [p["meta"]["kind"] for p in pusher.connection.sent] == ["mention", "digest"]
 
 
+# --- a restart ---------------------------------------------------------------------------------------------------
+
+
+async def _known(p: Process) -> None:
+    """The process has read the channel's record and whose agent the other one is."""
+    p.bus.backlog = _backlog_of(identity.key_now(p.port), {})  # the marks file, as the bus's start opens it
+    await p.attested(time.time(), SIBLING)
+    await p.replayed(time.time())
+
+
+async def _post_over_nats(p: Process, seq: int, nth: int, text: str) -> str:
+    message = a2a.styled(text)
+    body = encode(Message("post", message))
+    await p.bus._handler("home")(FakeMsg(f"bus.ch.home.{SIBLING}",
+                                         _reply(p.bus, "home", seq, nth, time.time() - 60 + seq / 1000), body))
+    return f"n1:home:{seq}"
+
+
+async def _session(p: Process, monkeypatch: pytest.MonkeyPatch, sec: float, **conn: Any) -> list[str]:
+    """The session's pusher over the process's inbox for a while: what went out after the check."""
+    pusher, wire = channel.Pusher(), _Conn(**conn)
+    pusher.connection = wire  # type: ignore[assignment]
+    monkeypatch.setattr(server, "_pusher", pusher)
+    monkeypatch.setattr(server, "_get_client", lambda: p.inbox.client)
+    monkeypatch.setattr(server, "_inbox", p.inbox)
+    with anyio.move_on_after(sec):
+        await _answered(pusher, wire, server._push_wait, addressed=server._push_addressed,
+                        delivered=server._push_delivered, give_back=server._push_give_back, retry_sec=0.02)
+    return [t["meta"].get("post_id") or t["content"] for t in wire.sent if t["meta"]["kind"] != "channel_check"]
+
+
+@pytest.mark.parametrize("text", ["DONE · {me} part one", "IDLE · {me} part one"])
+async def test_after_a_restart_the_bundled_post_comes_once_and_the_task_behind_it_not_again(
+        start: Callable[[], Process], monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    """RT-6.12 step 3: a status post waits for the bundle, a TASK behind it is delivered, and the process ends
+    before the bundle is out. The read mark stayed before the status post, so the next process reads both again:
+    it hands over the status post once, and not the TASK, which the marks file names."""
+    monkeypatch.setattr(lease, "wakes_as_crown", lambda _uid: True)
+    first = start()
+    await _known(first)
+    status = await _post_over_nats(first, 21, 1, text.format(me=f"@{first.me}"))
+    task = await _post_over_nats(first, 22, 2, f"TASK · @{first.me} the next part")
+    assert (await _session(first, monkeypatch, 0.6, hang_at=3))[:1] == [task]  # the bundle hangs on the wire
+    key = identity.key_now(first.port)
+    assert _since_from_read_mark(key, {"home"})["home"][0] == 20
+    await first.end()
+
+    second = start()
+    await _known(second)
+    monkeypatch.setattr(statuspost, "BUNDLE_SEC", 0.1)
+    for nth, (seq, again) in enumerate([(21, text.format(me=f"@{first.me}")), (22, f"TASK · @{first.me} the next part")], 1):
+        await _post_over_nats(second, seq, nth, again)
+    [tag] = await _session(second, monkeypatch, 0.8)
+    assert tag.count(status) == 1 and "part one" in tag and task not in tag
+    assert watermark.read(key)[f"{WORK}:nats"].post_id == status
+    await second.end()
+
+
+def test_the_marks_file_names_a_bounded_number_of_agents_posts_beside_the_peoples(tmp_path: Path) -> None:
+    """RT-6.2 step 1: past the bound the oldest falls out, so that post may come twice, never not at all; the
+    agents' posts push out no person's."""
+    path, now = tmp_path / "m.json", time.time()
+    b = backlog.Backlog(path, {}, now)
+    b.told("a" * 26, now - 60)
+    for k in range(1, backlog.AHEAD_CAP + 6):
+        b.told(f"n1:home:{k}", now + k)
+    kept = backlog.Backlog(path, {}, now).told_ids()
+    assert len(kept) == backlog.AHEAD_CAP + 1 and "a" * 26 in kept
+    assert "n1:home:5" not in kept and "n1:home:6" in kept
+
+
+async def test_an_agents_post_is_named_only_where_an_older_one_waits(start: Callable[[], Process]) -> None:
+    """RT-6.2 step 1: else the read mark passes it and says enough."""
+    p = start()
+    await _known(p)
+    older = await _post_over_nats(p, 21, 1, f"DONE · @{p.me} x")
+    later = await _post_over_nats(p, 22, 2, f"TASK · @{p.me} y")
+    await p.inbox.ensure_connected()
+    await asyncio.sleep(0.05)
+    events = {e.post.id: e for e in await p.inbox.take(timeout_sec=0.2)}
+    await p.inbox.ack([events[later]])
+    assert p.port.told_ids() == {later}
+    await p.inbox.ack([events[older]])
+    assert p.port.told_ids() == {later}
+    await p.end()
+
+
 def test_a_leave_drops_the_bundle_the_next_inbox_reads_again() -> None:
     """RT-6.59 step 2: its posts are not handed over, so the inbox of the join has them; none comes twice."""
     pusher, ack = channel.Pusher(), _item(_post("ACK · x"))
