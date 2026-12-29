@@ -223,7 +223,8 @@ Isolation: each run gets its own 0700 temporary directory, its own JetStream
 store and an ephemeral port, and the host's `CB_*`/`MM_*` are stripped. The
 nats-server ends with the rig, also when the rig is killed with SIGKILL
 (`natsproc.py`, which the bus's and the console's tests start theirs with, too;
-#1377). Session processes such a kill leaves behind are no process group of the
+#1377). Its `start` serves those tests: different free ports, new ones when the server
+ends at its start, and its last line after 20 s at most (#1846). Session processes such a kill leaves behind are no process group of the
 rig's own, but they hold no shared port or store, so the next run is unaffected:
 `pgrep -fl 'bus-testrig-'` lists them (their state directories name it) and
 `pkill -f 'bus-testrig-'` stops them; a stray one costs a process, not a run. If
