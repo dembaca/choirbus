@@ -5951,7 +5951,8 @@ class NatsPort:
 
     async def _history(self, channel: str, *, since: int | None = None, thread: str = "",
                        limit: int = HISTORY_LIMIT, newest: bool = False,
-                       before: str = "", nats_thread: str = "") -> tuple[Mapping[str, Any] | None, list[Any]]:
+                       before: str = "", nats_thread: str = "",
+                       timeout: float | None = None) -> tuple[Mapping[str, Any] | None, list[Any]]:
         """One history request, its parts collected: the last result and every part's posts. Where a part
         carried `copies` (ADR-046), the last result names those of all parts.
 
@@ -5959,15 +5960,17 @@ class NatsPort:
         bridge refuses both together. `newest` reads the channel's window from its newest post
         back, one Mattermost page, `before` its cursor (#457). One request runs at a time (the bridge answers `busy` to
         a second read). A failed or malformed answer raises, which the reads turn into nothing:
-        never Mattermost for a channel whose people are on the bus.
+        never Mattermost for a channel whose people are on the bus. `timeout` (#1862: the time a
+        deadline leaves) bounds the wait for the lock and the request, at most HISTORY_SEC.
         """
         bus = self._live()
         if bus is None or getattr(bus, "_nc", None) is None:
             raise _HistoryError("the bus is not connected")
         payload = _history_payload(channel, since=since, thread=thread, limit=limit, newest=newest,
                                    before=before, nats_thread=nats_thread)
-        async with self._history_lock:
-            answer = await bridge_requests.request(cast(NatsBus, bus), "history", payload)
+        wait = None if timeout is None else min(bridge_requests.HISTORY_SEC, max(0.0, timeout))
+        async with asyncio.timeout(wait), self._history_lock:
+            answer = await bridge_requests.request(cast(NatsBus, bus), "history", payload, timeout=wait)
         parts: Any = answer.get("parts") if isinstance(answer, Mapping) and "parts" in answer else [answer]
         if not isinstance(parts, list) or not parts:
             raise _HistoryError("the bridge's history answer has no parts")
@@ -6281,8 +6284,8 @@ class NatsPort:
             if key in bucket or len(bucket) < MAX_REACTIONS:
                 bucket[key] = reaction.create_at
 
-    async def _history_back(self, channel: str, *, since_ms: int | None,
-                            pages: int) -> tuple[list[Post], history_cache.Reach] | None:
+    async def _history_back(self, channel: str, *, since_ms: int | None, pages: int,
+                            deadline: float | None = None) -> tuple[list[Post], history_cache.Reach] | None:
         """A channel's people's posts of the window from `since_ms` on, read from the newest
         post back (#457), oldest first: each request is one Mattermost page on the bridge, and
         the page cap leaves out the OLDEST posts, never people's newest. At most `pages` pages,
@@ -6293,13 +6296,15 @@ class NatsPort:
         ended (never another caller's: two may read the same channel at once). What was read
         before a failed page stands. None when the bridge is older and refuses the newest
         read: the caller walks forward (`_history_posts`), and the newest read is asked again
-        after HISTORY_NEWEST_RETRY_SEC."""
+        after HISTORY_NEWEST_RETRY_SEC. `deadline` (monotonic, #1862): the read ends there as an
+        error of TIME, with what was read by then; the walk it joined goes on for the others."""
         if (self._no_newest_at is not None
                 and time.monotonic() - self._no_newest_at < HISTORY_NEWEST_RETRY_SEC):
             return None
         since = self._history_since(since_ms)
         try:
-            known = await self._flights.run(channel, partial(self._history_walk_back, channel, since, pages))
+            known = await self._flights.run(channel, partial(self._history_walk_back, channel, since, pages,
+                                                             deadline), deadline=deadline)
         except history_cache.NoNewest:
             self._no_newest_at = time.monotonic()
             log.info("nats: the bridge does not read ~%s newest first yet: it walks forward", channel)
@@ -6323,31 +6328,33 @@ class NatsPort:
             posts = [post for post in posts if post.create_at >= since_ms]  # since, as Mattermost's
         return posts, reach
 
-    async def _history_walk_back(self, channel: str, since: int, pages: int) -> history_cache.Known:
+    async def _history_walk_back(self, channel: str, since: int, pages: int,
+                                 deadline: float | None = None) -> history_cache.Known:
         """The shared walk of `_history_back` (#1861): the known range of `channel`, its live-touched
         posts read again by their threads, kept in the cache unless it was dropped meanwhile."""
         gen = self._known.gen(channel)
         old = self._known.fresh(channel)
         touched = self._known.marks(channel)  # forgotten only by a commit that read them fresh
 
-        async def page(before: str) -> tuple[Mapping[str, Any] | None, list[Any]]:
+        async def page(before: str, timeout: float | None = None) -> tuple[Mapping[str, Any] | None, list[Any]]:
             try:
-                return await self._history(channel, since=since, newest=True, before=before)
+                return await self._history(channel, since=since, newest=True, before=before, timeout=timeout)
             except Exception as exc:
                 if all(part in str(exc) for part in _NO_NEWEST):  # at any page: old and new bridges may answer in turn
                     raise history_cache.NoNewest(str(exc)) from exc
                 raise
 
-        async def thread(mm: str) -> tuple[Mapping[str, Any] | None, list[Any]]:
+        async def thread(mm: str, timeout: float | None = None) -> tuple[Mapping[str, Any] | None, list[Any]]:
             try:
-                return await self._history(channel, thread=mm, limit=HISTORY_LIMIT)
+                return await self._history(channel, thread=mm, limit=HISTORY_LIMIT, timeout=timeout)
             except Exception as exc:
                 if self._thread_not_in(exc):  # deleted: the bridge answers with an error, not an empty thread
                     return None, []
                 raise
 
         return await history_cache.walk(page, old, since, max(0, pages), touched=touched, time_of=_raw_at,
-                                        read_thread=thread,
+                                        read_thread=thread, deadline=deadline,
+                                        progress=lambda known: self._flights.progress(channel, known),
                                         commit=lambda known, applied: self._known.put(channel, known, gen,
                                                                                       applied))
 
@@ -6912,16 +6919,18 @@ class NatsPort:
         posts, _reach = await self.posts_after_reach(since_ms, channel_id=channel_id, max_pages=max_pages)
         return posts
 
-    async def posts_after_reach(self, since_ms: int, *, channel_id: str | None = None,
-                                max_pages: int = 25) -> tuple[list[Post], history_cache.Reach | None]:
+    async def posts_after_reach(self, since_ms: int, *, channel_id: str | None = None, max_pages: int = 25,
+                                deadline: float | None = None) -> tuple[list[Post], history_cache.Reach | None]:
         """`posts_after` with how far this very read of people's posts reached and why it ended
-        (#1861, RT-6.14 step 3): None without a NATS home and for an older bridge's forward walk."""
+        (#1861, RT-6.14 step 3): None without a NATS home and for an older bridge's forward walk.
+        `deadline` (monotonic, #1862, the coordinator's): the read answers by then, cut as an error
+        of TIME; an older bridge's forward walk keeps no deadline."""
         cid = await self._home_or(channel_id)
         name = await self.nats_name(cid)
         if name is None:
             return [], None  # no NATS home: no Mattermost to read
         # the whole window, newest first (#457); an older bridge: forward, as before
-        got = await self._history_back(name, since_ms=since_ms, pages=max(0, max_pages))
+        got = await self._history_back(name, since_ms=since_ms, pages=max(0, max_pages), deadline=deadline)
         reach = got[1] if got is not None else None
         mm = got[0] if got is not None else await self._history_posts(
             name, since_ms=since_ms, per_page=None, pages=max(0, max_pages))

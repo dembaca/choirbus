@@ -164,7 +164,8 @@ async def test_scope_all_is_for_tasks_and_roster_only(homes, action):
 async def test_a_channels_row_says_when_its_task_window_read_was_cut_short(homes):
     """#1861, RT-6.14 steps 3 and 9: the row of the channel whose read's second page failed
     carries `read` (partial, with the reason); the others, read whole, carry none. The roster's
-    rows carry none: the window gives a roster only its cards (lease and presence the rest)."""
+    rows (#1862) carry it only where the read was partial: the window gives a roster only its
+    cards (lease and presence the rest), and a card it did not reach stays empty."""
     from window_reads import give_reach, reach_of
 
     cut, whole = await reach_of(second_fails=True), await reach_of(second_fails=False)
@@ -172,8 +173,9 @@ async def test_a_channels_row_says_when_its_task_window_read_was_cut_short(homes
     rows = {r["channel"]: r for r in json.loads(await server.coordinator("tasks", scope="all"))["channels"]}
     assert rows["proj-b"]["read"]["kind"] == "partial" and "35 s" in rows["proj-b"]["read"]["text"]
     assert "read" not in rows["agents"] and "read" not in rows["lobby"]
-    roster = json.loads(await server.coordinator("roster", scope="all"))["channels"]
-    assert not any("read" in r for r in roster)
+    roster = {r["channel"]: r for r in json.loads(await server.coordinator("roster", scope="all"))["channels"]}
+    assert roster["proj-b"]["read"] == rows["proj-b"]["read"]
+    assert "read" not in roster["agents"] and "read" not in roster["lobby"]
 
 
 @pytest.mark.asyncio

@@ -1051,7 +1051,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # dev f1c410c90 (the Vibe plugin, #532) merged into the chain: both sides' texts, the hash recomputed again.
 # #1861 on dev ddd3f7360: the coordinator docstring folds `read` into its tasks line; recomputed.
 # #1861 on dev 5ea35bd86: SKILL.md says the /clear hand-over names when its TASK list may be incomplete; recomputed.
-_MODEL_TEXT_SHA256 = "9e442f57fd31f5f68ea752a6d3c4fc6e9a40b33087dea0ea30cc2415310d89bf"
+# #1862 on fix/1861-on-dev 274b1e739: the coordinator tool doc names `older` and "all_tasks" (other words
+# shortened), coordinator.md names ("all_tasks") in a shortened line, the read notes say a read cut by time; recomputed.
+_MODEL_TEXT_SHA256 = "34859e089534358e42286d8b02e884e323c6bbe416f6adfac832b97cfb6ca606"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

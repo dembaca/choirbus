@@ -29,10 +29,12 @@ async def reach_of(*, second_fails: bool) -> Reach:
 
 
 def give_reach(client: Any, reach: Callable[[str | None], Reach]) -> None:
-    """The client's `posts_after_reach`: its own `posts_after`, with `reach(channel_id)`."""
+    """The client's `posts_after_reach`: its own `posts_after`, with `reach(channel_id)`. It takes the
+    coordinator's `deadline` (#1862) and ignores it: the reach is given."""
     orig = client.posts_after
 
-    async def posts_after_reach(since_ms: int, channel_id: str | None = None) -> tuple[list[Any], Reach]:
+    async def posts_after_reach(since_ms: int, channel_id: str | None = None,
+                                deadline: float | None = None) -> tuple[list[Any], Reach]:
         posts = await (orig(since_ms, channel_id=channel_id) if channel_id else orig(since_ms))
         return posts, reach(channel_id)
 
