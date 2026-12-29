@@ -236,6 +236,9 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_lease, "_adhoc_withdrawn", False)
     monkeypatch.setattr(_lease, "_adhoc_handed", False)
     monkeypatch.setattr(_lease, "_adhoc_lost", False)
+    from choirbus import opencall as _opencall
+
+    _opencall.reset()
     # Plan B piece 9: the status the presence states, and the warning about piece 2.
     monkeypatch.setattr(_lease, "_shown", None)
     # The status is shown by the bridge in every home (ADR-032, #831): the chat fake of the test

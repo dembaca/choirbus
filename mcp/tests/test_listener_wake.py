@@ -79,7 +79,7 @@ async def test_what_is_for_the_agent_wakes_at_once(bus, kind, message):
 
 async def test_a_persons_plain_post_wakes_the_holder(bus, monkeypatch):
     """for_crown (RT-6.6 step 5): the push's rule, so the listener wakes for it too."""
-    monkeypatch.setattr(server.lease, "plain_wake", lambda _uid, _author: server.lease.WAKE_CROWN)
+    monkeypatch.setattr(server.lease, "plain_wake", lambda _uid, _author, _post=None: server.lease.WAKE_CROWN)
     bus.queue(post("p", "who takes this?"))
     got = await bus()
     assert (got["wake"], got["reason"]) == (True, "addressed")
@@ -112,7 +112,7 @@ async def test_a_look_does_not_use_up_a_new_agents_wake(bus, monkeypatch):
         return None
 
     monkeypatch.setattr(client, "agents", agents)
-    monkeypatch.setattr(server.lease, "plain_wake", lambda _uid, _author: server.lease.WAKE_CROWN)
+    monkeypatch.setattr(server.lease, "plain_wake", lambda _uid, _author, _post=None: server.lease.WAKE_CROWN)
     monkeypatch.setattr(server.lease, "routes", routes)
     bus.queue(_hello())
     for _ in range(2):

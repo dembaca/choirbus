@@ -17,7 +17,7 @@ from dataclasses import InitVar, dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
 
-from . import (a2a, askroute, asks, backlog, comeback, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost, persondm,
+from . import (a2a, askroute, asks, backlog, comeback, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, opencall, ownpost, persondm,
                receipt, remind, stats, takenback, unread, watermark, refusals)
 from .buserror import BusRuntimeError
 from .channel import answers_person, broadcast, names_others
@@ -836,6 +836,8 @@ class WebSocketInbox:
                 return
             event.for_named = await self._for_named(event)
             event.unaddressed = event.unaddressed or await self._for_crown(event)
+            if kind and not (event.stale or event.edited or event.replayed):
+                self._open_call(event)
             if not event.stale:
                 await self._departed(event)
             if kind:
@@ -848,6 +850,24 @@ class WebSocketInbox:
         finally:
             self._foreign.done(event)
             backlog.let_go(event.mark)
+
+    def _open_call(self, event: ClassifiedEvent) -> None:
+        """RT-6.62 step 7 while `ad-hoc` counts: a question an agent routes to this one as its 👑 is answered and
+        gated (decision b of #807); a post of the home is followed as an open call (opencall.arrived)."""
+        post = event.post
+        if event.kind == "mention" and not event.gated and opencall.coordinator_question(post) \
+                and lease._no_crown_now():
+            event.gated = "a question for a coordinator: this home has none (ad-hoc), the server answered (RT-6.62)"
+            gate.mark_gated(self._bot_user_id, post.id)
+            self._spawn(opencall.no_coordinator(self.client, post))
+            return
+        if event.kind == "watched_channel" and self._home_channel(post.channel_id):
+            self._spawn(opencall.arrived(self.client, post, self.watched_channel_ids))
+
+    def _spawn(self, coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        self._gate_tasks.add(task)
+        task.add_done_callback(self._gate_tasks.discard)
 
     def _saw(self, event: PostEvent) -> None:
         """A new post in the home (a watched channel, not a guest channel or the lobby) moves

@@ -740,8 +740,9 @@ def wakes_as_crown(user_id: str) -> bool:
 # A person's author id over NATS: PERSON + anchor (nats_port.PERSON, RT-6.42).
 PERSON = "hu:"
 # How a person's plain post in the home wakes this session (plain_wake, RT-6.53 step 6): as the
-# crown's holder (marked for_crown) or as the first agent of the author's circle (for_circle).
-WAKE_CROWN, WAKE_CIRCLE = "crown", "circle"
+# crown's holder (marked for_crown) or as the first agent of the author's circle (for_circle); in an
+# `ad-hoc` home as the agent an open call wakes (open_call, RT-6.62 step 7).
+WAKE_CROWN, WAKE_CIRCLE, WAKE_OPEN = "crown", "circle", "open"
 
 
 def plain_post_wakes(view: CrownView, author: str, follows: Mapping[str, str] | None = None,
@@ -778,12 +779,17 @@ def _plain_view(author: str) -> CrownView | None:
     return view if view is not None and view.me else None
 
 
-def plain_wake(user_id: str, author: str) -> str:
+def plain_wake(user_id: str, author: str, post: Post | None = None) -> str:
     """How a person's plain post in the home (no mention, not in an agent's thread) wakes this
     session (RT-6.53 step 6): WAKE_CROWN as the holder (wakes_as_crown, RT-6.6 step 5), WAKE_CIRCLE
     as the first agent of the author's circle that is not the holder (plain_post_wakes), or '':
     another agent is woken and this one gets it with its digest. An agent's post, a view not known
-    or a home not over NATS: the crown's rule, as before."""
+    or a home not over NATS: the crown's rule, as before. While `ad-hoc` counts (RT-6.62 step 7) no
+    crown wakes: WAKE_OPEN where the open call wakes this session for `post` (opencall.wakes), else ''."""
+    if _nats_home and _no_crown_now():
+        from . import opencall  # here: opencall imports lease
+
+        return WAKE_OPEN if post is not None and opencall.wakes(post) else ""
     circle = _circle_wake(author)
     if circle is not None:
         return circle
@@ -805,9 +811,49 @@ def plain_wakes_listener(author: str, holds: bool) -> bool:
     """Whether a person's plain post wakes this session at the turn hooks' wake (`/v1/wake`,
     #1057, RT-6.53 step 6): as the first agent of its author's circle, else as the holder
     (`holds`: hookapi.wake passes wakes_as_crown, the awaited taker included) unless another
-    agent is woken. The same check as the channel push (plain_wake)."""
+    agent is woken; while `ad-hoc` counts never (hookapi reads the open call per post, RT-6.62
+    step 7). The same check as the channel push (plain_wake)."""
+    if _nats_home and _no_crown_now():
+        return False
     circle = _circle_wake(author)
     return holds if circle is None else bool(circle)
+
+
+def _no_crown_now() -> bool:
+    """pattern.no_crown, in doubt False (today's crown): `ad-hoc` counts for this session's home."""
+    from . import pattern  # here: pattern imports follow, which imports lease
+
+    try:
+        return pattern.no_crown()
+    except Exception as exc:  # noqa: BLE001 — in doubt `coordinator` (RT-6.62 step 5)
+        log.info("the home's pattern not read: %s", type(exc).__name__)
+        return False
+
+
+def open_order() -> tuple[tuple[str, str, frozenset[str]], ...]:
+    """RT-6.62 step 7: the home's listening agents in the open call's order (NatsPort.open_order), () off NATS
+    or while it cannot be read."""
+    fn = getattr(_nats_source, "open_order", None)
+    if not _nats_home or fn is None:
+        return ()
+    try:
+        return tuple(fn(_nats_home))
+    except Exception as exc:  # noqa: BLE001 — not known: nobody is in the order
+        log.info("the open call's order not read: %s", type(exc).__name__)
+        return ()
+
+
+def agent_circle(agent: str) -> tuple[str, frozenset[str]] | None:
+    """RT-6.62 step 8: an agent's owner anchor and trusted anchors by its login record (NatsPort.agent_circle)."""
+    fn = getattr(_nats_source, "agent_circle", None)
+    if fn is None:
+        return None
+    try:
+        got = fn(agent)
+    except Exception as exc:  # noqa: BLE001 — not known: its ACK counts nothing
+        log.info("an agent's circle not read: %s", type(exc).__name__)
+        return None
+    return got if got is None else (str(got[0]), frozenset(got[1]))
 
 
 def my_owner_wakes(view: CrownView) -> str:

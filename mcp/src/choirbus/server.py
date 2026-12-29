@@ -37,7 +37,7 @@ from . import (
     __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, comeback, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, questions, remnants,
-    owners, ownpost, pattern, permission, persondm, postcount, promptrelay, rebind,
+    opencall, owners, ownpost, pattern, permission, persondm, postcount, promptrelay, rebind,
     identity, joined, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, takenback, tasks, threadread, trust,
     unanswered, unread, usage, waiver, workspace_project,
     natsfiles,
@@ -3643,7 +3643,8 @@ async def _claimed(client: ChatPort, root_id: str, message: str, uid: str,
         log.info("claim in %s not checked: %s", root_id, exc)
         return result
     root = thread.root_id or root_id
-    row = next((r for r in tasks.build(thread.posts, names) if r["task"] == root), None)
+    row = next((r for r in tasks.build(thread.posts, names, **_counted_acks(thread.posts, root))
+                if r["task"] == root), None)
     if row is None or not row.get("agent"):
         return result
     if row["agent"] == names.get(uid):
@@ -3655,6 +3656,17 @@ async def _claimed(client: ChatPort, root_id: str, message: str, uid: str,
     else:
         result["taken_by"] = row["agent"]
     return result
+
+
+def _counted_acks(posts: Sequence[Post], root: str) -> dict[str, Any]:
+    """RT-6.62 step 8 while `ad-hoc` counts: only a take by an agent whose attested circle trusts the root's author
+    counts (opencall.counted), and an open call that is no `TASK` (a person's plain post) is taken like one. {}:
+    today's rule, the first take by anyone."""
+    first = next((p for p in posts if p.id == root), None)
+    if first is None or not lease._no_crown_now():
+        return {}
+    calls = {root} if opencall.is_call(first) else set()
+    return {"counted": lambda taker: opencall.counted(taker, first.user_id), "calls": calls}
 
 
 # The words whose claim puts the task on the card (RT-6.14 step 1); a RESULT ends it.
@@ -5016,7 +5028,7 @@ async def _note_delivered(events: list[Any], items: list[dict[str, Any]]) -> Non
     if not uid:
         return
     if any((e.kind in ("mention", "dm") and not e.gated) or _ask_answer(e, i)
-           or (_human_task(e, i) and lease.plain_wake(uid, e.post.user_id))  # #618: the awaited taker too
+           or (_human_task(e, i) and lease.plain_wake(uid, e.post.user_id, e.post))  # #618: the awaited taker too
            for e, i in zip(events, items, strict=False)):
         ownpost.delivered(uid)
 
@@ -5060,9 +5072,10 @@ _NO_ANSWER_KINDS = (*a2a.SERVER_OWN, a2a.ASK_LINK, a2a.ASK_MODE, a2a.MANDATE)
 
 
 def _woken_plain(item: dict[str, Any]) -> bool:
-    """A person's plain post woke the agent: as the crown holder (for_crown, RT-6.6 step 5) or
-    as the first agent of its author's circle (for_circle, RT-6.53 step 6)."""
-    return bool(item.get("for_crown") or item.get("for_circle"))
+    """A person's plain post woke the agent: as the crown holder (for_crown, RT-6.6 step 5),
+    as the first agent of its author's circle (for_circle, RT-6.53 step 6) or by an open call
+    (open_call, RT-6.62 step 7)."""
+    return bool(item.get("for_crown") or item.get("for_circle") or item.get("open_call"))
 
 
 def _never_answered(event: Any, item: Mapping[str, Any], uid: str) -> bool:
@@ -5156,7 +5169,7 @@ async def _typing_for_task(events: list[Any], items: list[dict[str, Any]]) -> No
         client = _get_client()
         uid = await _my_id(client)
         if (not await _plain_post_mine(client, uid, task)
-                or await _agent_thread(item, uid, lease.plain_wake(uid, task.post.user_id))):
+                or await _agent_thread(item, uid, lease.plain_wake(uid, task.post.user_id, task.post))):
             # RT-6.6 step 5, RT-6.53 step 6: another agent's thread
             return
     _get_inbox().start_typing(task.post.channel_id, task.post.thread)
@@ -5166,8 +5179,8 @@ async def _plain_post_mine(client: ChatPort, uid: str, task: Any) -> bool:
     """RT-6.5: a person's plain post is this agent's to show typing for: as the crown holder where
     it coordinates (lease.coordinates_in), or as the first agent of the author's circle in its
     home (RT-6.53 step 6); never where another agent's circle takes it."""
-    wake = lease.plain_wake(uid, task.post.user_id)
-    if wake == lease.WAKE_CIRCLE:
+    wake = lease.plain_wake(uid, task.post.user_id, task.post)
+    if wake in (lease.WAKE_CIRCLE, lease.WAKE_OPEN):
         return task.post.channel_id in await lease.routes(client)
     return bool(wake) and await lease.coordinates_in(client, uid, task.post.channel_id)
 
@@ -5647,7 +5660,7 @@ def _plain_wake(uid: str, post: Any) -> str:
     nor the first of a circle, its original does (RT-6.2 step 4)."""
     if post is None:
         return lease.plain_wake(uid, "")
-    return "" if tasks.mirrored(post) else lease.plain_wake(uid, post.user_id)
+    return "" if tasks.mirrored(post) else lease.plain_wake(uid, post.user_id, post)
 
 
 def _new_agent_wakes(item: dict[str, Any], event: Any, wake: str, uid: str, look: bool) -> bool:
@@ -5665,8 +5678,13 @@ def _mark_crown(item: dict[str, Any], why: str, wake: str = lease.WAKE_CROWN) ->
     step 8): the coordinator owes it nothing and acts only if the question stayed open."""
     item.pop("for_crown", None)
     item.pop("for_circle", None)
+    item.pop("open_call", None)
     if why == channel.CROWN and not item.get(channel.ANSWERS_PERSON):
-        item["for_circle" if wake == lease.WAKE_CIRCLE else "for_crown"] = True
+        item[_WAKE_MARK.get(wake, "for_crown")] = True
+
+
+# The mark of a plain post's wake (RT-6.53 step 6; RT-6.62 step 7: the open call in an `ad-hoc` home).
+_WAKE_MARK = {lease.WAKE_CIRCLE: "for_circle", lease.WAKE_OPEN: "open_call"}
 
 
 async def _crown_events(events: list[Any], items: list[dict[str, Any]]) -> None:
@@ -5742,6 +5760,7 @@ async def _pushed_later(item: dict[str, Any]) -> None:
 
 
 lease.on_crown(_crown_returned)
+opencall.on_due(_crown_returned)  # RT-6.62 step 7: the open call passed to this agent
 
 
 async def _compact_bystander(payload: list[dict[str, Any]]) -> None:

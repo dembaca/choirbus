@@ -597,7 +597,7 @@ async def test_the_push_asks_the_circle_rule_for_the_circles_agent(home, monkeyp
     reply = post_of({"id": REPLY, "user_id": HUMAN, "channel_id": WORK, "root_id": ROOT,
                      "message": "postgres, please", "create_at": 3})
     for wake in (lease.WAKE_CIRCLE, lease.WAKE_CROWN):
-        monkeypatch.setattr(lease, "plain_wake", lambda uid, author, w=wake: w)
+        monkeypatch.setattr(lease, "plain_wake", lambda uid, author, post=None, w=wake: w)
         asked.clear()
         events = [ClassifiedEvent(kind="watched_channel", post=reply)]
         items = await server._event_items(events)

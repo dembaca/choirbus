@@ -18,8 +18,8 @@ empty once nobody holds. Anything in doubt is `coordinator`, today's behaviour.
 
 Its one effect so far (RT-6.62 step 6): while `ad-hoc` counts (`no_crown`), the crown's tick claims nothing,
 withdraws this agent's claim and a holder hands the crown to nobody (lease._adhoc_tick), and ask mode `coordinator`
-falls back to `direct` (askroute.mode); `bus_info.pattern.effect` says so. The open call, the counted `ACK` and the
-watch are not built yet. `ready` (the bounded wait from a connection's trust subscribe, anew only after an
+falls back to `direct` (askroute.mode); `bus_info.pattern.effect` says so. The open call and the counted `ACK` read
+it too (opencall.py, steps 7 and 8); the watch is not built yet. `ready` (the bounded wait from a connection's trust subscribe, anew only after an
 interrupted reading or an opening whose connection never stood) gates the crown's first claim (`waits`, step 5a).
 """
 from __future__ import annotations
@@ -320,6 +320,13 @@ def current(now: float | None = None) -> tuple[Record | None, str]:
 
 def _utc(at: int) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
+
+
+def home_owner() -> str:
+    """The anchor of the session's home owner as its own login record states it, '' without one (RT-6.62 step 7:
+    the watch is the first of that owner's agents in the open call's order)."""
+    own = _own()
+    return own.home_owner if own is not None else ""
 
 
 def no_crown(now: float | None = None) -> bool:

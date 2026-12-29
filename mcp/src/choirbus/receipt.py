@@ -205,6 +205,15 @@ async def _held_here(client: ChatPort, post: Post, cls: str, uid: str, me: str) 
             and await crown_owes(client, post, cls, uid, me, post.channel_id))
 
 
+def owe_open_call(client: ChatPort, post: Post) -> None:
+    """RT-6.62 step 7: the open call's pass-on reached this agent: its 👀 at the take-up, as for any post that
+    wakes it (never the holder's self-yield). Never raises."""
+    try:
+        _owe(client, post, False)
+    except Exception as exc:  # noqa: BLE001 — a receipt is never worth a lost post
+        log.info("receipt: open call %s not owed: %s", post.id or None, exc)
+
+
 def _owe(client: ChatPort, post: Post, held: bool) -> None:
     """Record the receipt this agent owes for the post: a ⏳ now while a turn runs, the 👀 at
     the take-up. Only the posts the holder owes as the holder feed the self-yield
@@ -265,17 +274,26 @@ async def _owes(client: ChatPort, post: Post, uid: str, me: str, cls: str, mine:
     if await _names_me(client, post, kind):
         return ADDRESSED
     wake = await _plain_wake_here(client, post, uid)
-    if wake and await crown_owes(client, post, cls, uid, me, post.channel_id,
-                                 circle=wake == lease.WAKE_CIRCLE):
-        return CROWN if wake == lease.WAKE_CROWN else ADDRESSED
+    if owed := await _plain_owes(client, post, cls, uid, me, wake):
+        return owed
     return ADDRESSED if mine and await _thread_wakes(client, post, cls, uid, wake == lease.WAKE_CROWN) else ""
+
+
+async def _plain_owes(client: ChatPort, post: Post, cls: str, uid: str, me: str, wake: str) -> str:
+    """What a plain post's wake (lease.plain_wake) owes: CROWN for the holder, ADDRESSED for the first of a circle
+    and for the agent an open call woke (RT-6.62 step 7: opencall.is_call judged the post), else ''."""
+    if wake == lease.WAKE_OPEN:
+        return ADDRESSED
+    if wake and await crown_owes(client, post, cls, uid, me, post.channel_id, circle=wake == lease.WAKE_CIRCLE):
+        return CROWN if wake == lease.WAKE_CROWN else ADDRESSED
+    return ""
 
 
 async def _plain_wake_here(client: ChatPort, post: Post, uid: str) -> str:
     """How a post in this agent's home wakes it beyond a mention (lease.plain_wake): as the crown
     holder, or, RT-6.53 step 6, a person's plain post as the first agent of its author's circle,
     whose receipt is no holder's (no self-yield over it); '' elsewhere or for another's."""
-    return lease.plain_wake(uid, post.user_id) if post.channel_id == await lease.home_id(client) else ""
+    return lease.plain_wake(uid, post.user_id, post) if post.channel_id == await lease.home_id(client) else ""
 
 
 async def _names_me(client: ChatPort, post: Post, kind: str) -> bool:

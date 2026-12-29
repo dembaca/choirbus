@@ -6790,6 +6790,35 @@ class NatsPort:
                                circles=_attested_circles([*order, holder], agents),
                                my_anchor=_holder_owner(agents.get(me))[1])
 
+    def open_order(self, home: str) -> tuple[tuple[str, str, frozenset[str]], ...]:
+        """RT-6.62 step 7 (ADR-026 point 5): the listening agents of `home` in the open call's order, the start of
+        their presence (the card's `since`, oldest first; one that states none last) and then their NATS name, each
+        as (name, owner anchor, owner and trusted anchors) from its login record. Only home agents that are not
+        offline and have a usable record (`_circle`), so every server that reads the same records orders alike.
+        () while the bus cannot be read."""
+        bus = self._live()
+        if bus is None or not bus.connected or not bus.synced:
+            return ()
+        rows: list[tuple[tuple[float, str], tuple[str, str, frozenset[str]]]] = []
+        for name in bus.member_names(home):
+            stated = bus.home_of(name)
+            if bus.presence_of(name) == "offline" or (stated is not None and stated != home):
+                continue
+            if (circle := self._circle(name)) is None:
+                continue
+            since = bus.card_of(name).since
+            rows.append(((float("inf") if since is None else float(since), name),
+                         (name, circle.owner_anchor, frozenset({circle.owner_anchor, *circle.trusted_anchors}))))
+        return tuple(entry for _, entry in sorted(rows))
+
+    def agent_circle(self, agent: str) -> tuple[str, frozenset[str]] | None:
+        """RT-6.62 step 8: an agent's owner anchor and the anchors it trusts (its owner's too) by its login record,
+        an older host's agent alike (ADR-026 point 5); None without a usable record: its `ACK` counts nothing."""
+        circle = self._circle(agent)
+        if circle is None:
+            return None
+        return circle.owner_anchor, frozenset({circle.owner_anchor, *circle.trusted_anchors})
+
     def guest_holder(self, channel: str) -> str | None:
         """The reachable coordinator of a channel this session is a guest in, '' for none (RT-6.19 step 6):
         the first claimant there that is a fresh member and stands by the home-wide rule (crown_view's,
