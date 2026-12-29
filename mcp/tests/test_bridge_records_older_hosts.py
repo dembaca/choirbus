@@ -334,7 +334,9 @@ PROVEN = {
         # changed: the tags pass again
         # the digest is drawn on chain/0134-ad-hoc, the tree that merges #807's ADR texts and its pattern
         # record on dev f952bc6e6: the tags pass
-        "f00d50ac6873adf69bd42532815a13ddf468cf3bc6198c4a8e9d3e0dc5087fb0",
+        # #807 (RT-6.62 steps 7, 8): the open call and its pass-on (opencall.py, `pattern.on_change`), which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again
+        "5ba9ef881759d8a5a43d531a07045a2b643e8b133e6c805b48ab6d060f0ca607",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
