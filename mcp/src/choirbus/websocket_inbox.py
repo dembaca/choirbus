@@ -737,6 +737,7 @@ class WebSocketInbox:
             except asyncio.CancelledError:
                 pass
             self._reader = None
+        await self._foreign.rests()
         if self._source is not None:
             await self._source.close()
 
