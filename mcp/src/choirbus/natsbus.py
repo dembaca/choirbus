@@ -3699,6 +3699,15 @@ class NatsBus:
                 self._overdue(ch, partial(list, items))
         return self._own_attested or self._records_on
 
+    def _backlog_due(self, b: Backlog, ready: bool) -> list[tuple[str, list[BacklogItem], list[BacklogItem]]]:
+        """The channels due now, each with what it keeps and what it drops; `_gap_at_verdict` before anything of it is
+        handed on."""
+        between = self._stood and not self._connected  # none between two logins
+        due = [] if between or self._backlog_unjudged(b) else b.due(time.time(), ready, self._stale)
+        for ch, _keep, _dropped in due:
+            self._gap_at_verdict(b, ch)
+        return due
+
     async def _backlog_tick(self) -> None:
         """Hands on what the evaluation keeps of each channel now due, and moves the cursor past the rest
         (RT-6.65 step 3): only once the record, the attestation and the presences are read."""
@@ -3713,11 +3722,7 @@ class NatsBus:
             b.agent_has, b.may_count = self.agent_has, self.may_count
             if (clock := self.server_clock()) > 0:  # RT-6.65 step 3: live by the server's clock, not the host's
                 b.offset = clock - time.time()
-            between = self._stood and not self._connected  # none between two logins
-            due = [] if between or self._backlog_unjudged(b) else b.due(time.time(), ready, self._stale)
-            for ch, _keep, _dropped in due:
-                self._gap_at_verdict(b, ch)  # before anything of it is handed on
-            left = self._backlog_left = [*(self._backlog_left or ()), *due]
+            left = self._backlog_left = [*(self._backlog_left or ()), *self._backlog_due(b, ready)]
             while left:
                 await self._backlog_hand(b, left)
             b.finish()
@@ -4053,6 +4058,15 @@ class NatsBus:
         if self.backlog is not None:
             self.backlog.bye()
 
+    def _start_after_loss(self, out: dict[str, tuple[int, int]], lanes: Iterable[str]) -> None:
+        """The start of each of the `lanes` that `out` names none for, after a lost connection (`_hello_since`)."""
+        again = self._still_to_read()
+        for key in lanes:
+            tried = self._gap_tries.get(_lane(key))
+            last = self._named.get(_lane(key), 0) if again else self._bus_handed
+            if start := last if tried is None else tried.start:
+                out.setdefault(key, (start, 0))
+
     def _hello_since(self) -> dict[str, tuple[int, int]]:
         """The hello's `since` (RT-6.35 step 3): `since()` and the people's cursors of this
         process under HU_SINCE + channel (#1363; never from a read mark, so a new session starts
@@ -4082,12 +4096,7 @@ class NatsBus:
                 out[key] = (t.d.ack.stream_seq - 1, 0)  # its first event is not handed on yet (RT-6.65 step 4)
         lanes = self._since_keys()
         if self._lost and self._bus_handed:
-            again = self._still_to_read()
-            for key in lanes:
-                tried = self._gap_tries.get(_lane(key))
-                last = self._named.get(_lane(key), 0) if again else self._bus_handed
-                if start := last if tried is None else tried.start:
-                    out.setdefault(key, (start, 0))
+            self._start_after_loss(out, lanes)
         if self._presence_read and any(key not in out for key in lanes):
             out[UNHANDLED_KEY] = (1, 0)
         out.update(self._backlog_since())
@@ -4263,6 +4272,12 @@ class NatsBus:
         self._renew_task = self._gap_task = self._flush_task = None
 
     # --- connection ----------------------------------------------------------------
+    def _backlog_asks(self) -> tuple[str, list[str]]:
+        """What this login's hello asks of the people's lanes: the id of its cuts, always one, since the record tells what
+        the login service does, and the channels whose start it names."""
+        cuts = self._backlog_cuts() or backlog.new_cuts_id()
+        return cuts, [key.removeprefix(HU_SINCE) for key in self._backlog_since()]
+
     async def _open(self) -> None:
         """One connection with a fresh access token, `since` and the literal subscriptions."""
         self._synced = False  # the stored presences are read again from this connection
@@ -4276,8 +4291,7 @@ class NatsBus:
         token = await self._login.access_token()
         key = self._login.nkey()
         self._cancel_gap_timer()  # this connection starts from `since`: the held-back gap is covered
-        cuts = self._backlog_cuts() or backlog.new_cuts_id()  # always one: the record tells what the login service does
-        asked = [key.removeprefix(HU_SINCE) for key in self._backlog_since()]
+        cuts, asked = self._backlog_asks()
         since = self._hello_since()
         hello = build_hello(token, self._s.home, self._s.guests, self._s.lobby, since,
                             fresh_presence=not self._presence_read, trusted=self._s.trusted,
@@ -5272,6 +5286,10 @@ class NatsBus:
             except Exception as exc:  # noqa: BLE001 — the next check tries again
                 log.info("nats bus: an ask's card was not published: %s", type(exc).__name__)
 
+    def _ask_record(self, asks: Iterable[OpenAsk]) -> bytes:
+        """The record of the `asks` that did not lapse."""
+        return encode_ask_record([a for a in asks if not a.lapsed], self._iat(), home=self._channel(self._s.home))
+
     async def publish_asks(self) -> bool:
         """The ask record, when the asks changed since the last one (the first check after start
         counts as a change) or it is due for renewal, an empty one too: its subject states the
@@ -5289,7 +5307,7 @@ class NatsBus:
             return False
         if self._ask_failed is not None and self._ask_failed[0] == asks and now < self._ask_failed[1]:
             return False
-        body = encode_ask_record([a for a in asks if not a.lapsed], self._iat(), home=self._channel(self._s.home))
+        body = self._ask_record(asks)
         try:
             await self._publish(self._ask_subject, body)
         except NatsBusError:
