@@ -2190,6 +2190,7 @@ NO_CROWN_TAKE = "no crown: this home's pattern is ad-hoc, nobody holds it (RT-6.
 # This agent's claim is withdrawn for the `ad-hoc` that counts now; the holder's HANDOVER to nobody is posted.
 _adhoc_withdrawn = False
 _adhoc_handed = False
+_adhoc_lost = False  # the crown log's "lost" is written for the hold this tick still sees
 
 
 async def _no_crown() -> bool:
@@ -2242,13 +2243,14 @@ async def _adhoc_tick(client: ChatPort, source: NatsSource, uid: str, name: str,
 async def _adhoc_leave(client: ChatPort, uid: str, view: CrownView, now: int) -> None:
     """RT-6.62 step 6: a holder posts its HANDOVER to nobody once; its mirror, or one still running, ends
     before the withdrawal (#1806)."""
-    global _adhoc_handed
+    global _adhoc_handed, _adhoc_lost
     if view.held and not _adhoc_handed:
         _adhoc_handed = True  # once, posted or not: the release does not wait for it
         await _post_no_crown(client, uid)
+    if view.held and not _adhoc_lost:
+        crownlog.note("lost", "release")  # once per hold, also while a withdrawal keeps failing
+    _adhoc_lost = view.held
     if view.held or _coord(uid).get("CROWN_UNTIL", 0) > now:
-        if view.held:
-            crownlog.note("lost", "release")
         _mirror_off(uid, now)
         await _render(client)
 

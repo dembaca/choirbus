@@ -152,6 +152,26 @@ async def test_a_withdrawal_that_raises_is_tried_again_with_the_mirror_off(w: Wo
     assert len(handovers(w)) == 1 and "the open items could not be read" in handovers(w)[0]  # the fake reads none
 
 
+async def test_the_crown_log_notes_the_loss_once_while_withdrawals_fail(w: World,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 6 (#807): a withdrawal that keeps failing writes the crown log's "lost" once per hold, not
+    at every tick."""
+    await _two(w, me_first=True)
+    await w.tick()
+    ad_hoc()
+    notes: list[tuple[str, str]] = []
+    monkeypatch.setattr(lease.crownlog, "note", lambda what, why, **kw: notes.append((what, why)))
+    fake: Any = w.fake
+
+    async def fails(channel: str) -> None:
+        raise TimeoutError
+
+    fake.withdraw = fails
+    for _ in range(3):
+        await w.tick()
+    assert notes.count(("lost", "release")) == 1
+
+
 async def test_back_to_coordinator_the_host_claims_at_its_next_tick_and_can_hold(w: World) -> None:
     """RT-6.62 step 11 (#807): a newer `coordinator` record ends `ad-hoc`; the next tick claims, and the claim
     order picks the holder."""
