@@ -705,7 +705,7 @@ def test_static_budget():
     # cleandoc: Python 3.13 strips a docstring's indentation, older ones don't.
     # + RT-6.14 step 9: scope="all", the overview across homes (#141)
     # + 70: release's `to` and its rule, the crown_moved event (ADR-007 amendment 2 points 2 and 3)
-    assert len(inspect.cleandoc(server.coordinator.__doc__)) <= 425 + 90 + 80 + 70 + 70  # + 70: `read` (#1861)
+    assert len(inspect.cleandoc(server.coordinator.__doc__)) <= 425 + 90 + 80 + 70 + 18  # + 18: `read` (#1861)
 
 
 # The MCP instructions per variant: (host-managed, hosted, unavailable) ×

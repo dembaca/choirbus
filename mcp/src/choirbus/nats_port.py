@@ -6343,7 +6343,7 @@ class NatsPort:
         async def thread(mm: str) -> tuple[Mapping[str, Any] | None, list[Any]]:
             return await self._history(channel, thread=mm, limit=HISTORY_LIMIT)
 
-        return await history_cache.walk(page, old, since, max(0, pages), touched=touched,
+        return await history_cache.walk(page, old, since, max(0, pages), touched=touched, time_of=_raw_at,
                                         read_thread=thread,
                                         commit=lambda known, applied: self._known.put(channel, known, gen,
                                                                                       applied))
