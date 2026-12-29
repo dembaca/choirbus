@@ -372,7 +372,7 @@ class Gate:
             return False  # handed over already, or changed
         self.handing(held.post)
         kind = foreignnames.kind_now(self.client, self.me, held.kind, post.message)  # by the names read now
-        await self.inbox._put(_again(self.client, kind=kind, post=post, request_ok=True))
+        await self.inbox._put(_again(self.client, kind=kind, post=post, request_ok=True, owed=foreignsweep.entry_owes(post)))
         await self.handed(post, held)
         return True
 
