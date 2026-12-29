@@ -17,7 +17,7 @@ from test_pattern_crown import T0, ad_hoc, alices_host, coordinator, w  # noqa: 
 from test_pattern_open_call import (OWNER_POST, Chat, _agents, _as, _Eyes, _inbox, _reply, _settled, _uid, call,  # noqa: F401
                                      judged_as, three)  # noqa: F401 — `three` a fixture
 
-from choirbus import a2a, channel, lease, life, opencall, receipt, server, threadread
+from choirbus import a2a, asks, channel, lease, life, opencall, receipt, server, threadread
 from choirbus.model import BusNotFound, Mark, Post, Reaction, Thread
 from choirbus.websocket_inbox import ClassifiedEvent
 
@@ -154,6 +154,24 @@ async def test_a_reply_whose_root_cannot_be_read_wakes_one_marked_answers_ask_of
     woken = await _pushed(three, monkeypatch, _NoThread(posts=(root, yes)), yes, home)
     assert woken == {NAME_A: (channel.CROWN, True, opencall.UNKNOWN), NAME_ME: ("", None, None),
                      NAME_B: ("", None, None)}
+
+
+async def test_a_yes_in_an_unreadable_thread_wakes_the_present_agent_whose_open_ask_is_its_root(
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """RT-6.62 step 7's error rows: agent-b, awake, asked; its thread cannot be read and is not yet among the threads
+    it knows it posted in. A person's yes under its ask is its own all the same (the session's open asks name the
+    root): agent-b wakes for it."""
+    async def unread(*_a: Any, **_k: Any) -> Any:
+        raise BusNotFound("no")
+
+    monkeypatch.setattr(server, "_get_client", lambda: three.port)
+    monkeypatch.setattr(threadread, "read", unread)
+    home = next(iter(await lease.routes(three.port)))
+    root = Post(id=f"n1:{HOME}:5", channel_id=home, user_id=NAME_B, kind=a2a.ASK, message="deploy?", create_at=1)
+    yes = Post(id=f"n1:{HOME}:6", channel_id=home, root_id=root.id, user_id=OWNER_POST, message="yes", create_at=5)
+    monkeypatch.setattr(asks, "is_open", lambda uid, pid: uid == NAME_B and pid == root.id)
+    woken = await _pushed(three, monkeypatch, _NoThread(posts=(root, yes)), yes, home, names=(NAME_B,))
+    assert woken[NAME_B][0]
 
 
 SEEN = a2a.receipt_reaction(Mark.SEEN)

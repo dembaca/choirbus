@@ -5647,7 +5647,7 @@ async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool 
     if mine is None:
         if unsure and not _open_followed(event):
             return in_doubt
-        mine = False
+        mine = bool(root) and asks.is_open(uid, root)  # RT-6.62 step 7: the thread of its own open ask stays its own
     crown = bool(wake)
     why = channel.wake_reason(_as_judged(item, wake), coordinator=crown, in_my_thread=mine,
                               my_root=bool(root) and root in _my_roots,
