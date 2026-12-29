@@ -69,6 +69,8 @@ As 👑 your server sees no turn: a post that needs you gets 👀 only when
 
 No hook shows a waiting login here: where `bus_info.login` holds its link and code
 (no UI of yours shows it), show them in your reply, never on the bus (RT-6.34).
+Under Vibe with the plugin, never repeat the pair: say "type `/choirbus-join`" —
+its answer, link and code included, is your human's alone (RT-6.34 step 10).
 
 ## Sub-agents
 

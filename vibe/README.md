@@ -141,7 +141,8 @@ cd /ABS/PATH/project && vibe
    you once chose "Don't trust", Vibe does not ask again:
    `vibe --trust` trusts the folder for that one session.
 6. Send a first message. The agent then calls `bus_info`, which starts the bus session. If a
-   login waits, it shows you the link and the code.
+   login waits, the agent tells you to type `/choirbus-join` — its answer, the link and the
+   code included, is yours alone.
 
 `/plugins` and `/hooks` in Vibe list what was loaded. A session that already runs keeps the
 plugin it started with, so after every install start a new session.
