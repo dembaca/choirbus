@@ -500,6 +500,10 @@ def _edited(one: One, **kw: Any) -> ClassifiedEvent:
     return one.event(edited=True, **kw)
 
 
+async def _idle(g: foreigngate.Gate) -> None:
+    await until(lambda: all(t.done() for t in g._tasks), 10, "the gate's tasks are through")
+
+
 def _texts(one: One) -> list[str]:
     return [e.post.message for e in one.queued if e.post.id == one.post and not e.held_back]
 
@@ -573,6 +577,89 @@ async def test_an_edit_whose_way_broke_off_is_judged_though_the_older_text_is_no
     await one.fire()
     assert _texts(one) == [one.memory[one.post].message] and await one.gets() == ["request ok"]
     assert position.passed == [mark]
+
+
+async def test_an_edit_while_the_held_text_is_judged_again_is_what_goes_on(one: One) -> None:
+    """The person is let through by a verdict that began before the edit had its turn: the post comes as it is now."""
+    await one.waits("mention")
+    await one.path("timer")
+    one.cancel_timer()
+    position, mark = _pinned(one)
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [fr.REQUEST_OK] * 3
+    at = one.steps.stop("verdict")
+    one.tasks.append(asyncio.ensure_future(one.g.safely(one.post)))
+    await until(at.at.is_set, 10, "the held text at its verdict")
+    await one.p.inbox._classified(_edited(one, mark=mark), None)
+    await one.over(fire=False)
+    assert _texts(one) == [] and mark.held and one.post in one.g._timers
+    await one.fire()
+    assert _texts(one) == [one.memory[one.post].message] and await one.gets() == ["request ok"]
+    assert position.passed == [mark] and one.g._pins == {}
+
+
+async def test_an_older_text_is_not_asked_about_once_its_edit_had_its_turn(one: One) -> None:
+    """The held post waits for its ask, and the edit comes while the text before it is at its verdict."""
+    await one.waits("mention")
+    one.steps.stop("reserve_ask", 1, foreignhold.Busy("locked")).go.set()
+    await one.path("timer")
+    one.cancel_timer()
+    assert one.asked == [] and one.entry().wants_ask
+    at = one.steps.stop("verdict")
+    one.tasks.append(asyncio.ensure_future(one.g.safely(one.post)))
+    await until(at.at.is_set, 10, "the held text at its verdict")
+    await one.p.inbox._classified(_edited(one), None)
+    await one.over(fire=False)
+    assert one.asked == []
+    await one.fire()
+    assert len(one.asked) == 1 and one.entry().digest == foreignentry.digest(one.memory[one.post])
+
+
+@pytest.mark.parametrize("got", [fr.REQUEST_OK, ""], ids=["let through", "held"])
+async def test_an_edit_while_the_held_text_goes_on_is_judged_after_it(one: One, got: str) -> None:
+    await one.waits("mention")
+    await one.path("timer")
+    one.cancel_timer()
+    before, (position, mark) = one.memory[one.post].message, _pinned(one)
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [fr.REQUEST_OK] * 2 + [got] * 3
+    at = one.steps.stop("settle")
+    one.tasks.append(asyncio.ensure_future(one.g.safely(one.post)))
+    await until(at.at.is_set, 10, "the held text at its mark")
+    await one.p.inbox._classified(_edited(one, mark=mark), None)
+    await one.over(fire=False)
+    await _idle(one.g)
+    assert _texts(one) == [before] + [one.memory[one.post].message] * bool(got) and position.passed == []
+    if got:
+        assert await one.gets() == ["request ok"] * 2
+    else:
+        assert mark.held and await one.gets() == ["request ok"]
+        await until(lambda: one.entry() is None or one.entry().later, 10, "collected")
+        await one.fire()
+        assert await one.gets() == ["held back"]
+        assert mark.held and one.entry().ask == one.asked[-1] and len(one.asked) == 2
+        await one.answer("three")
+    assert position.passed == [mark] and one.g._pins == {}
+
+
+@pytest.mark.parametrize("ends", ["handed over", "store locked"])
+async def test_an_edit_while_the_released_text_is_handed_over_is_held_after_it(one: One, ends: str) -> None:
+    await one.waits("mention")
+    await one.path("timer")
+    one.cancel_timer()
+    before, (position, mark) = one.memory[one.post].message, _pinned(one)
+    at = one.steps.stop("take", 1, foreignhold.Busy("locked") if ends == "store locked" else None)
+    one.tasks.append(asyncio.ensure_future(one.answer("two")))
+    await until(at.at.is_set, 10, "the release at its write")
+    await one.p.inbox._classified(_edited(one, mark=mark), None)
+    await one.over(fire=False)
+    handed = ends == "handed over"
+    await until(lambda: len(one.asked) == 2 and one.entry().ask == one.asked[-1], 10, "asked about the text of now")
+    await _idle(one.g)
+    assert _texts(one) == [before] * handed and position.passed == []
+    assert await one.gets() == ["request ok" if handed else "held back", "held back"] and foreignview.file_held(FILE) and mark.held
+    await one.answer("two")
+    assert await one.gets() == ["request ok"]
+    assert _texts(one) == [before] * handed + [one.memory[one.post].message]
+    assert position.passed == [mark] and one.g._pins == {}
 
 
 async def test_an_edit_the_agent_has_already_comes_no_second_time(one: One) -> None:
@@ -943,6 +1030,33 @@ async def test_asking_anew_is_tried_until_the_old_ask_is_off_the_entry(one: One,
     assert foreigngate._ANEW + one.post not in one.g._timers
 
 
+async def test_asking_anew_waits_longer_after_each_error_but_a_locked_store(
+        one: One, caplog: pytest.LogCaptureFixture) -> None:
+    """At most a minute; the first error is a warning, with the text of a store's error only."""
+    await _released_and_edited(one)
+    one.mp.setattr(foreignsweep, "RETRY_SEC", 30.0)
+    errors = [OSError(5, "not unlocked", "/store"), foreignhold.Busy("locked"), KeyError(TEXT), KeyError(TEXT)]
+    for nth, error in enumerate(errors, 1):
+        one.steps.stop("clear_ask", nth, error).go.set()
+    waits: list[float] = []
+    real, key = foreigngate.Gate.once_in, foreigngate._ANEW + one.post
+
+    def once_in(g: Any, name: str, sec: float, job: Any, **kw: Any) -> None:
+        if name == key:
+            waits.append(sec)
+        real(g, name, sec, job, **kw)
+    one.mp.setattr(foreigngate.Gate, "once_in", once_in)
+    with caplog.at_level("INFO", "choirbus"):
+        await one.path("live")
+        await until(lambda: key in one.g._timers, 10, "the first try")
+        for _ in errors:
+            await _timer(one, key)
+    assert waits == [30.0, 30.0, 60.0, 60.0] and len(one.asked) == 2
+    lines = [r for r in caplog.records if "not asked about anew" in r.message]
+    assert [r.levelname for r in lines] == ["WARNING", "INFO", "INFO", "INFO"]
+    assert "/store" in lines[0].message and TEXT not in caplog.text and "KeyError" in lines[2].message
+
+
 async def test_an_old_ask_that_cannot_be_closed_keeps_no_new_one_from_going_out(one: One) -> None:
     await _released_and_edited(one)
 
@@ -952,6 +1066,150 @@ async def test_an_old_ask_that_cannot_be_closed_keeps_no_new_one_from_going_out(
     await one.path("live")
     await until(lambda: len(one.asked) == 2, 10, "asked about the text of now")
     assert await one.gets() == ["held back"] and one.entry().ask == one.asked[-1]
+
+
+# --- an approval after an edit counts for the edited text -----------------------------------------------------------
+
+async def _asked_about_the_edit(one: One) -> ClassifiedEvent:
+    """The agent has the released text, the owner is asked about the edited one; the arrival of the text before."""
+    await _released_and_edited(one)
+    (before,) = [e for e in one.queued if e.request_ok]
+    await one.path("live")
+    await until(lambda: len(one.asked) == 2 and one.entry().ask == one.asked[-1], 10, "asked about the edit")
+    assert await one.gets() == ["held back"] and not one.free()
+    return ClassifiedEvent(kind="mention", post=before.post)
+
+
+async def _everything_again(one: One, before: ClassifiedEvent) -> None:
+    """The posts read again, the timers, the sweep, and the answer once more."""
+    await one.p.inbox._classified(dataclasses.replace(before), None)
+    await one.path("live")
+    await one.path("sweep")
+    await one.path("timer")
+    await one.g._release_again(one.post, 1, False)
+    await one.answer("two")
+
+
+async def test_an_approval_after_an_edit_hands_over_the_edited_text_once(one: One) -> None:
+    before = await _asked_about_the_edit(one)
+    await one.answer("two")
+    assert _texts(one) == [before.post.message, one.memory[one.post].message]
+    assert await one.gets() == ["request ok"] and one.free() and not one.entry().pending
+    await _everything_again(one, before)
+    assert await one.gets() == [] and len(_texts(one)) == 2 and len(one.asked) == 2
+
+
+async def test_a_refusal_after_an_edit_hands_over_nothing(one: One) -> None:
+    before = await _asked_about_the_edit(one)
+    await one.answer("three")
+    await _everything_again(one, before)
+    assert "request ok" not in await one.gets() and _texts(one) == [before.post.message]
+
+
+@pytest.mark.parametrize("error", [RuntimeError("no"), foreignhold.Busy("locked")], ids=["error", "locked"])
+async def test_the_text_before_stays_handed_over_until_its_answer_is_void(one: One, error: Exception) -> None:
+    await _released_and_edited(one)
+    real = foreignhold._change
+
+    def fails(*a: Any, **k: Any) -> bool:
+        raise error
+    one.mp.setattr(foreignhold, "_change", fails)
+    await one.path("live")
+    await until(lambda: foreigngate._ANEW + one.post in one.g._timers, 10, "the first try")
+    assert foreignhandover.handed_here(one.key)
+    one.mp.setattr(foreignhold, "_change", real)
+    await _timer(one, foreigngate._ANEW + one.post)
+    assert not foreignhandover.handed_here(one.key) and len(one.asked) == 2
+
+
+@pytest.mark.parametrize("next_one", ["session", "process"])
+async def test_the_edited_text_is_owed_until_the_agent_has_it(
+        one: One, start: Callable[[], Process], next_one: str) -> None:  # noqa: F811
+    """The text before is collected only after the approval of the edited one: that ends nothing for the edited one."""
+    await _waits_plain(one)
+    await one.path("timer")
+    await one.answer("two")
+    (before,) = [e.post for e in one.queued if e.request_ok]
+    await one.p.inbox._classified(_edited(one), None)
+    await until(lambda: len(one.asked) == 2 and one.entry().ask == one.asked[-1], 10, "asked about the edit")
+    await one.answer("two")
+    one.g.collected(before)
+    await asyncio.gather(*one.g._tasks)
+    assert one.entry().pending and _texts(one) == [before.message, one.memory[one.post].message]
+    one.queued.clear()
+    _, old = await _leave(one)
+    if next_one == "process":
+        foreignhold.reset()
+        foreignsweep._SWEPT.clear()
+    await _joined(one, old)  # it reads the text before again, too
+    assert _texts(one) == [one.memory[one.post].message] and len(one.asked) == 2
+    assert await one.gets() == ["request ok"] and not one.entry().pending
+    await one.p.inbox._classified(ClassifiedEvent(kind="mention", post=before), None)
+    assert await one.gets() == [] and len(one.asked) == 2
+
+
+@pytest.mark.parametrize("ends", ["after the hand-over", "during the hand-over", "during it, the store locked after"])
+async def test_an_edit_that_waited_for_a_hand_over_is_asked_about_by_the_next_session(one: One, ends: str) -> None:
+    """The session ends before any timer of the edit runs out."""
+    await _waits_plain(one)
+    await one.path("timer")
+    at = one.steps.stop("take")
+    one.tasks.append(asyncio.ensure_future(one.answer("two")))
+    await until(at.at.is_set, 10, "the release at its write")
+    await one.p.inbox._classified(_edited(one), None)
+    if ends == "after the hand-over":
+        await one.over(fire=False)
+        await _idle(one.g)
+        before, old = await _leave(one)
+    else:
+        before, old = await _leave(one)
+        real, busy = foreignhold.held_for, "locked" in ends
+
+        def held_for(*a: Any) -> Any:
+            nonlocal busy
+            if busy and not before._handing:
+                busy = False
+                raise foreignhold.Busy("locked")
+            return real(*a)
+        one.mp.setattr(foreignhold, "held_for", held_for)
+        await one.over(fire=False)
+        await _idle(before)
+        if "locked" in ends:
+            await _timer(one, foreigngate._ANEW + one.post, before)
+    assert len(one.asked) <= 2 and not one.entry().answer
+    await _joined(one, old)
+    await until(lambda: len(one.asked) == 2 and one.entry().ask == one.asked[-1], 10, "asked about the edit")
+    assert one.entry().digest == foreignentry.digest(one.memory[one.post])
+    one.queued.clear()
+    await one.answer("two")
+    assert _texts(one) == [one.memory[one.post].message]
+
+
+@pytest.mark.parametrize("where", ["at its mark", "marked"])
+async def test_an_edit_that_waited_for_a_hand_on_is_judged_as_soon_as_it_is_through(one: One, where: str) -> None:
+    """With no timer."""
+    await one.waits("mention")
+    await one.path("timer")
+    one.cancel_timer()
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [fr.REQUEST_OK] * 5
+    at = one.steps.stop("settle") if where == "at its mark" else Stop("close_ask", 1, None)
+
+    async def closes(*_a: Any) -> str:
+        at.at.set()
+        await at.go.wait()
+        return ""
+    if where == "marked":
+        one.mp.setattr(foreigngate, "close_ask", closes)
+    one.tasks.append(asyncio.ensure_future(one.g.safely(one.post)))
+    await until(at.at.is_set, 10, "the held text at its mark")
+    await one.p.inbox._classified(_edited(one), None)
+    assert list(one.g._behind) == [one.post]
+    judged = one.steps.count["verdict"]
+    at.go.set()
+    await one.over(fire=False)
+    await until(lambda: one.steps.count["verdict"] > judged and not one.g._acting and
+                all(t.done() for t in one.g._tasks), 10, "the edit judged")
+    assert len(_texts(one)) == 2 and _texts(one)[-1] == one.memory[one.post].message and one.g._behind == {}
 
 
 # --- a way that broke off -------------------------------------------------------------------------------------------
@@ -1263,6 +1521,72 @@ async def test_a_first_sweep_whose_session_ends_midway_is_not_the_process_s_firs
     await _leave(one)
     await one.over()
     assert one.p.me not in foreignsweep._SWEPT
+
+
+@pytest.mark.parametrize("kept", ["in the store", "never kept"])
+@pytest.mark.parametrize("got", [fr.REQUEST_OK, ""], ids=["let through", "held"])
+async def test_an_ended_session_hands_no_request_on_into_its_queue(one: One, got: str, kept: str) -> None:
+    """The same inbox opened again judges the post, and the agent gets it once."""
+    await _waits_plain(one)
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [got] * 4
+    at = one.steps.stop("for_named")
+    if kept == "in the store":
+        one.begin("timer")
+    else:
+        foreignhold.drop(one.key)
+        one.tasks.append(asyncio.ensure_future(one.g._judge_again(one.event(), None)))
+    await until(at.at.is_set, 10, "before the queue")
+    await one.p.inbox.close()
+    await one.over()
+    assert "request ok" not in one.states()
+    one.mp.setattr(foreignsweep, "RETRY_SEC", 0.05)
+    await one.p.inbox.ensure_connected()
+    await until(lambda: one.states() and not one.g._acting, 10, "judged")
+    assert await one.gets() == ["request ok" if got else "held back"] and len(one.asked) == (not got)
+
+
+async def test_a_session_that_ends_before_its_first_sweep_stays_ended(one: One) -> None:
+    """The next session hands the released post over."""
+    await _waits_plain(one)
+    await one.path("timer")
+    real = foreigngate.original
+
+    async def unread(*_a: Any) -> Any:
+        return foreigngate.UNREAD
+    one.mp.setattr(foreigngate, "original", unread)
+    await one.answer("two")
+    one.mp.setattr(foreigngate, "original", real)
+    one.g.after_connect()  # its task has not begun
+    before, old = await _leave(one)
+    await _joined(one, old)
+    assert before.over and foreigngate._LIVE[one.p.me] is one.g
+    assert await one.gets() == ["request ok"]
+
+
+async def test_what_an_ended_session_could_not_ask_is_asked_by_the_one_that_runs(one: One) -> None:
+    """The ended session takes the old ask off the entry, and the store is locked for the next one."""
+    await _released_and_edited(one)
+    one.steps.stop("clear_ask", 1, foreignhold.Busy("locked")).go.set()
+    await one.path("live")
+    await until(lambda: foreigngate._ANEW + one.post in one.g._timers, 10, "the first try")
+    held = one.entry()
+    before, old = await _leave(one)
+    foreignhold._change(lambda s: s.held.__setitem__(one.key, held))
+    await _joined(one, old)
+    real, calls = foreignsweep.ask_waiting, 0
+
+    async def locked(g: Any) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise foreignhold.Busy("locked")
+        await real(g)
+    one.mp.setattr(foreigngate.Gate, "ask_waiting", locked)
+    await _timer(one, foreigngate._ANEW + one.post, before)
+    await until(lambda: calls and foreignsweep._ASKS in one.g._timers, 10, "tried again")
+    assert foreignsweep._SWEEP in one.g._timers and before._parked == {}
+    await _timer(one, foreignsweep._ASKS)
+    assert len(one.asked) == 2 and one.entry().ask == one.asked[-1]
 
 
 async def test_a_post_an_ended_session_could_not_queue_is_looked_at_by_the_one_that_runs(one: One) -> None:
