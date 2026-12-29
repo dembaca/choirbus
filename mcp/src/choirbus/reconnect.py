@@ -82,6 +82,10 @@ class Schedule:
         """Whether the rejected-fast rule switched this outage to the slow waits."""
         return self._slow
 
+    def soon(self, now: float) -> bool:
+        """Whether `wait` at `now` is one of the fast phase's, a few seconds at most."""
+        return self._lost_at is None or (now - self._lost_at < FAST_PHASE_SEC and not self._slow)
+
     def closed(self, now: float, fast: bool) -> None:
         """A connection or a try ended at `now`; `fast`: within REJECTED_FAST_SEC of its accept."""
         if self._lost_at is None:
@@ -94,10 +98,9 @@ class Schedule:
         """The wait before the next try, at `now`."""
         if self._lost_at is None:
             self._lost_at = now
-        since = now - self._lost_at
-        if since < FAST_PHASE_SEC and not self._slow:
+        if self.soon(now):
             return self._rand(*FAST_WAIT_SEC)
-        step = self._step
+        since, step = now - self._lost_at, self._step
         if since >= FAST_PHASE_SEC:
             self._step = min(step * 2, SLOW_CAP_SEC)
         return self._rand(step / 2, step)

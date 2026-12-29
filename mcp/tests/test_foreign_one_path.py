@@ -801,6 +801,20 @@ async def test_an_answer_goes_on_where_the_store_cannot_be_read_after_it(one: On
     assert position.passed == [mark] and one.g._pins == {}
 
 
+async def test_whether_it_is_answered_is_read_again_a_few_times_only(one: One) -> None:
+    def locked(_g: Any, _pid: str) -> None:
+        raise foreignhold.Busy("locked")
+    one.mp.setattr(foreigngate.Gate, "_let_go_answered", locked)
+    one.g.answered(one.post)
+    key, runs = foreigngate._ANSWERED + one.post, 0
+    while key in one.g._timers and runs < 9:
+        timer, runs = one.g._timers[key][1], runs + 1
+        timer._callback()
+        timer.cancel()
+        await _idle(one.g)
+    assert runs == foreigngate.SWEEP_TRIES - 1
+
+
 async def test_an_older_edit_takes_no_newer_ones_place_after_the_flight(one: One) -> None:
     await one.waits("mention")
     older = _edited(one)

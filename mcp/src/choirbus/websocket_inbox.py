@@ -880,7 +880,7 @@ class WebSocketInbox:
         if error and event.mark is not None:
             self._foreign.judge_anew(event, channel_type)
             return
-        backlog.queued(event.mark)
+        backlog.keep(event.mark)
         if not event.edited:
             self._seen_ids.discard(event.post.id)
 
@@ -1368,7 +1368,7 @@ class WebSocketInbox:
             return bool(await self.client.agents({event.post.user_id})) and await gate.left_to_crown(
                 self.client, event.post, self._bot_user_id)
         except Exception as exc:  # noqa: BLE001 — unsure: it counts as before
-            log.info("the thread of the answer %s not judged: %s", event.post.id or None, exc)
+            log.info("the thread of the answer %s not judged: %s", event.post.id or None, type(exc).__name__)
             return False
 
     async def _departed(self, event: ClassifiedEvent) -> None:

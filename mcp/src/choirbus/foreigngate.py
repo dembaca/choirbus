@@ -166,16 +166,18 @@ class Gate:
         if kept is not None and (kept.gone or (kept.answer and not kept.released)):
             self.let_go(pid)
 
-    def answered(self, pid: str) -> None:
-        """`_let_go_answered`, and again in RETRY_SEC where the store cannot be read: the caller goes on."""
+    def answered(self, pid: str, tries: int = SWEEP_TRIES) -> None:
+        """`_let_go_answered`, and again in RETRY_SEC where the store cannot be read, `tries` times: the caller goes on.
+        After the last one the position waits for the next process."""
         try:
             self._let_go_answered(pid)
         except Exception as exc:  # noqa: BLE001 — the position waits a little longer
             log.info("foreign request %s: whether it is answered is not read yet: %s", pid, type(exc).__name__)
 
             async def again() -> None:
-                self.answered(pid)
-            self.once_in(_ANSWERED + pid, foreignsweep.RETRY_SEC, again, closed=True)
+                self.answered(pid, tries - 1)
+            if tries > 1:
+                self.once_in(_ANSWERED + pid, foreignsweep.RETRY_SEC, again)
 
     def behind(self, event: Any, channel_type: str | None) -> str:
         """The post is in another path's hands: judged after it, from its timer. An edit's pin stays until the edit

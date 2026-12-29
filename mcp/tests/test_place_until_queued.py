@@ -4,6 +4,8 @@ people position - until it waits in the agent's queue. One whose way there broke
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import dataclasses
 import json
 import time
 from collections.abc import Callable
@@ -276,6 +278,36 @@ async def test_what_the_gate_held_for_a_judged_post_goes_into_the_queue_with_it(
     monkeypatch.setattr(inbox, "_for_named", breaks_off)
     await _brings(h, 5)
     assert [e.post.id for e in h.events()] == _ids(HOME, 5) and watermark.missing(me, HOME) == ((5, 5),)
+    await inbox.ack(await inbox.take(timeout_sec=0.01))
+    assert watermark.missing(me, HOME) == ()
+
+
+@pytest.mark.parametrize("times", [1, 2])
+async def test_a_place_kept_for_a_post_not_judged_ends_once_the_post_came_again(
+        restarted: Any, monkeypatch: pytest.MonkeyPatch, times: int) -> None:  # noqa: F811
+    """RT-6.35 step 3a: a cancel before the verdict keeps the place, however often; the agent's read ends the range."""
+    me = await _marked(restarted, (5, 5))
+    h = await restarted(opens=False)
+    await _opened(h)
+    inbox, came = h.p.inbox, []
+    real = inbox._foreign.judge
+
+    async def judge(event: Any, channel_type: str | None) -> Any:
+        came.append(event)
+        if len(came) <= times:
+            raise asyncio.CancelledError
+        return await real(event, channel_type)
+    monkeypatch.setattr(inbox._foreign, "judge", judge)
+    with contextlib.suppress(asyncio.CancelledError):
+        await _brings(h, 5)
+    for _ in range(times):
+        assert h.events() == [] and watermark.missing(me, HOME) == ((5, 5),)
+        again = dataclasses.replace(came[0], mark=h.p.port._lates.pin(HOME, 5))  # as the next connection brings it
+        assert again.mark is came[0].mark
+        with contextlib.suppress(asyncio.CancelledError):
+            await inbox._classified(again, "O")
+    assert [e.post.id for e in h.events()] == _ids(HOME, 5)
+    assert watermark.missing(me, HOME) == ((5, 5),)
     await inbox.ack(await inbox.take(timeout_sec=0.01))
     assert watermark.missing(me, HOME) == ()
 

@@ -626,6 +626,12 @@ def judging(mark: Pin | None) -> None:
         mark.held = False
 
 
+def keep(mark: Pin | None) -> None:
+    """Not judged, and not in the queue: its place stays until the event comes again (`judging`)."""
+    if mark is not None:
+        mark.held = True
+
+
 def let_go(mark: Pin | None) -> None:
     """A step with the event is over: its pin goes unless the queue or the gate keeps it."""
     if mark is not None:

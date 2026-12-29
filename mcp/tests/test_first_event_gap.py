@@ -210,7 +210,7 @@ async def test_so_is_what_a_jump_in_the_numbers_skipped(rig: Rig, monkeypatch: p
     lost = [1]
     for name, real in (("_on_deliver", NatsBus._on_deliver), ("_on_person_deliver", NatsBus._on_person_deliver)):
         async def deliver(bus: NatsBus, *msg: Any, real: Any = real) -> None:
-            if lost and b'"b"' in msg[-1]:
+            if lost and any(isinstance(m, bytes) and b'"b"' in m for m in msg):  # the headers come after the body
                 lost.pop()
             else:
                 await real(bus, *msg)
@@ -804,6 +804,43 @@ async def test_nor_where_another_lanes_gap_just_asked_for_the_login() -> None:
     _logs_in(bus)
     assert bus._gap_drops(CH, 2) and bus._wake.is_set()
     assert bus._gap_drops(HU, 2) and lapsed == [] and bus._gap_task is None and bus._stale == {CH, HU}
+
+
+def _long_out(bus: NatsBus, *, up: float) -> None:
+    """The bus came back `up` seconds ago from an outage of 600 s."""
+    now = time.monotonic()
+    bus._reconnect.closed(now - up - 600, fast=False)
+    for back in (400, 200, 100):
+        bus._reconnect.wait(now - up - back)
+    bus._up_at = now - up
+
+
+@pytest.mark.parametrize("asked", [False, True], ids=["its own", "another lane's"])
+@pytest.mark.parametrize(("up", "lapses"), [(1, True), (90, False)])
+async def test_they_lapse_at_once_where_the_next_login_has_a_long_wait(up: float, lapses: bool, asked: bool) -> None:
+    """RT-6.35 step 3a, RT-6.36 step 2: soon after a long outage the next login waits a minute or two, and that wait
+    stays; a connection that lived long enough ended the outage."""
+    bus, lapsed = _asking_bus()
+    _at(bus, CH, 5)
+    _logs_in(bus)
+    _long_out(bus, up=up)
+    if asked:
+        assert bus._gap_drops(CH, 2)
+    assert bus._gap_drops(HU, 2) and bus._gap_drops(HU, 3) and bus._wake.is_set()
+    assert lapsed == ([7] if lapses else [])
+    assert bus._close_chosen
+    bus._note_close(bus._close_chosen)
+    assert not bus._reconnect.slow and bus._reconnect._fast_closes == 0
+    assert (bus._reconnect.wait(time.monotonic()) > 5) == lapses
+
+
+async def test_a_reconnect_held_back_is_the_buss_own_close_too() -> None:
+    bus, _lapsed = _asking_bus(gap_reconnect_sec=0.05)
+    _logs_in(bus)
+    bus._last_gap_reconnect = time.monotonic()
+    assert bus._gap_drops(HU, 2) and not bus._wake.is_set()
+    await asyncio.wait_for(bus._wake.wait(), 5)
+    assert bus._close_chosen
 
 
 async def test_where_it_has_to_wait_they_lapse_whatever_the_backlog(tmp_path: Path) -> None:

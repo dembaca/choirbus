@@ -6868,24 +6868,38 @@ class NatsBus:
         """A gap on `where`: it is dropped (stale) until a reconnect restarts it from
         `since`. At most one reconnect per gap interval: within it, the reconnect is
         scheduled for when the interval is over, so the gap is never lost for good. A no may be among
-        what waits: the asks answered in a channel whose people it is lapse then at once (RT-6.65 step 4).
-        Nothing waits where a login comes already: it reads this lane again too."""
+        what waits: the asks answered in a channel whose people it is lapse then at once (RT-6.65 step 4),
+        also where the login that comes has a long wait before it (`_login_soon`). Where one comes already, no
+        other is asked for: it reads this lane again too."""
         again = where in self._stale
         self._stale.add(where)
-        if self._wake.is_set() or self._login_comes:
+        now, comes = time.monotonic(), self._wake.is_set() or self._login_comes
+        wait = 0.0 if comes else self._gap_sec - (now - self._last_gap_reconnect)
+        if where.startswith("hu.") and not again and (wait > 0 or not self._login_soon(now)):
+            self._gap_lapses(where[3:], self._answered(where[3:]))
+        if comes:
             return
-        now = time.monotonic()
-        wait = self._gap_sec - (now - self._last_gap_reconnect)
         if wait <= 0:
             log.warning("nats bus: gap on %s, reconnecting with since", where)
-            self._last_gap_reconnect = now
-            self._wake.set()
+            self._gap_reconnects()
             return
         log.warning("nats bus: gap on %s, reconnect held back %.0f s", where, wait)
-        if where.startswith("hu.") and not again:
-            self._gap_lapses(where[3:], self._answered(where[3:]))
         if self._gap_task is None or self._gap_task.done():
             self._gap_task = asyncio.create_task(self._gap_reconnect_after(wait))
+
+    def _gap_reconnects(self) -> None:
+        self._last_gap_reconnect = time.monotonic()
+        self._close_chosen = True  # the bus's own choice, no limiter's quick abort (#1819)
+        self._wake.set()
+
+    def _login_soon(self, now: float) -> bool:
+        """Whether a login asked for now is tried within seconds (`_supervise`): the scheduled one, one after a
+        connection that lived long enough to end the outage before it, else by the waits of that outage."""
+        if self._planned:
+            return True
+        if self.too_large:
+            return False
+        return bool(self._up_at and now - self._up_at >= reconnect.STEADY_SEC) or self._reconnect.soon(now)
 
     async def _flush_reconnect_after(self, wait: float, nc: NatsClient) -> None:
         await asyncio.sleep(wait)
@@ -6897,8 +6911,7 @@ class NatsBus:
     async def _gap_reconnect_after(self, wait: float) -> None:
         await asyncio.sleep(wait)
         if not self._stopping:
-            self._last_gap_reconnect = time.monotonic()
-            self._wake.set()
+            self._gap_reconnects()
 
     async def _on_presence(self, msg: Any) -> None:
         """A presence delivery, then the verdict on the own home (RT-6.10 step 8): here, since
