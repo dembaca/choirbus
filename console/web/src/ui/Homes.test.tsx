@@ -601,7 +601,7 @@ describe("retired homes fold under Retired without the empty summary (#1264)", (
       .not.toContain("Retired")
   })
 
-  it("shows a retired home with when it was retired, and no chat mirror, ask mode or mandate", () => {
+  it("shows a retired home with when it was retired, and no chat mirror or mandate", () => {
     const h = home({ retired: { by: "a", admin: false, at: "2026-12-20T08:00:00Z" }, agents: {} })
     const html = renderToStaticMarkup(<HomeRow home={h} names={names} open={false} onEdit={noop} onAct={noop} confirm={() => true} />)
     expect(html).toContain("since 2026-12-20")
