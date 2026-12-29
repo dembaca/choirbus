@@ -18,7 +18,7 @@ import logging
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping, Sequence
-from collections.abc import Set as AbstractSet
+from types import MappingProxyType
 from typing import Any
 
 from .ids import _ID
@@ -32,6 +32,7 @@ DIRTY_MAX = 10  # live-touched posts one call reads again by their threads; more
 DONE, CAP, ERROR = "done", "cap", "error"
 
 Raw = Mapping[str, Any]
+_NONE: Mapping[str, int] = MappingProxyType({})
 ReadPage = Callable[[str], Awaitable[tuple[Mapping[str, Any] | None, list[Any]]]]
 ReadThread = Callable[[str], Awaitable[tuple[Mapping[str, Any] | None, list[Any]]]]
 
@@ -113,7 +114,9 @@ class Cache:
         self._by: OrderedDict[str, Known] = OrderedDict()
         self._gen: dict[str, int] = {}
         self._all = 0
-        self._dirty: dict[str, set[str]] = {}
+        # the live marks: per channel each touched post's count of changes, so a change that comes
+        # after a walk's snapshot is never forgotten by that walk's commit
+        self._dirty: dict[str, dict[str, int]] = {}
 
     def gen(self, ch: str) -> tuple[int, int]:
         return self._all, self._gen.get(ch, 0)
@@ -128,12 +131,15 @@ class Cache:
             return None
         return known
 
-    def put(self, ch: str, known: Known, gen: tuple[int, int], applied: AbstractSet[str] = frozenset()) -> None:
-        """Keep `known` as the range of `ch`, and forget the live marks it read fresh (`applied`)."""
+    def put(self, ch: str, known: Known, gen: tuple[int, int], applied: Mapping[str, int] = _NONE) -> None:
+        """Keep `known` as the range of `ch`, and forget the live marks it read fresh (`applied`, the
+        snapshot the walk took): each only while its count is still the snapshot's."""
         if gen != self.gen(ch):
             return  # dropped while the walk ran: what it read is not kept
         if applied and (left := self._dirty.get(ch)) is not None:
-            left -= applied
+            for mm, count in applied.items():
+                if left.get(mm) == count:
+                    del left[mm]
             if not left:
                 del self._dirty[ch]
         self._by[ch] = known
@@ -161,14 +167,14 @@ class Cache:
         walk running now keeps nothing."""
         if not mm_id:
             return
-        marks = self._dirty.setdefault(ch, set())
-        marks.add(mm_id)
+        marks = self._dirty.setdefault(ch, {})
+        marks[mm_id] = marks.get(mm_id, 0) + 1
         if len(marks) > DIRTY_MAX:
             self.drop([ch])
 
-    def marks(self, ch: str) -> frozenset[str]:
-        """The live marks of `ch` now; a commit that read them fresh forgets them (`put`)."""
-        return frozenset(self._dirty.get(ch, ()))
+    def marks(self, ch: str) -> Mapping[str, int]:
+        """A snapshot of the live marks of `ch`; a commit that read them fresh forgets them (`put`)."""
+        return MappingProxyType(dict(self._dirty.get(ch, {})))
 
 
 @dataclasses.dataclass
@@ -285,7 +291,7 @@ def _at(raw: Raw) -> int:
     return at if isinstance(at, int) and not isinstance(at, bool) else 0
 
 
-Commit = Callable[[Known, AbstractSet[str]], None]
+Commit = Callable[[Known, Mapping[str, int]], None]
 
 
 def _new_span(top: _Pages, old: Known) -> int:
@@ -298,7 +304,7 @@ def _new_span(top: _Pages, old: Known) -> int:
 
 
 async def walk(read: ReadPage, old: Known | None, since: int, pages: int, *,
-               touched: AbstractSet[str] = frozenset(),
+               touched: Mapping[str, int] = _NONE,
                read_thread: ReadThread | None = None,
                commit: Commit = lambda _k, _a: None) -> Known:
     """One walk (RT-6.14 step 3, #1861): the newest page fresh, back until the known range
