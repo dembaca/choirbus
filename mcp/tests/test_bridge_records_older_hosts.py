@@ -336,7 +336,9 @@ PROVEN = {
         # record on dev f952bc6e6: the tags pass
         # #807 (RT-6.62 steps 7, 8): the open call and its pass-on (opencall.py, `pattern.on_change`), which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
-        "5ba9ef881759d8a5a43d531a07045a2b643e8b133e6c805b48ab6d060f0ca607",
+        # #807 review: the open call's bounded reads, its hand-over and the carrier's end (`pattern.carrier_moved`,
+        # the trust handler), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        "e94b8b48387dd3a6fe5f0d6a1a5767d1bb5ada385b0c26ff6dd764e374bc2f7a",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

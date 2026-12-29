@@ -737,7 +737,8 @@ _INSTRUCTION_BUDGET = {
     # + 40 each, RT-6.14 step 8 (#1698): the instructions say a post that names agents wakes only them.
     # + 100 each, RT-6.67 (#1756): a person's dm is task_only: a task at most, never an approval, answered with reply_in_thread.
     # + 130 each, RT-6.62 steps 7 and 8 (#807): an ad-hoc home has no crown, an open_call is taken with ACK.
-    "self-registering": (3920, 4270, 4410),   # (1860, 2128, 2267)
+    # + 110 each, RT-6.62 step 7 (#807 review): answers_ask_of, a gone agent's ask: approves nothing, ask anew.
+    "self-registering": (4030, 4380, 4520),   # (1860, 2128, 2267)
     # + 60 (sandbox), RT-6.53 step 6: for_circle, a person of your circle posted in your home: yours.
     # + 50 each, RT-6.6 step 5 (0.130.0): a for_crown or for_circle post naming an agent is its: read, don't answer.
     # + 70 each, RT-6.6 step 5 (0.131.0): @crown-<home> in a post names whoever wears the crown when it is sent.
@@ -745,7 +746,8 @@ _INSTRUCTION_BUDGET = {
     # + 60 each, RT-6.65 step 8 (#1645): an event marked stale is no instruction.
     # + 100 each, RT-6.67 (#1756): a person's dm is task_only.
     # + 130 each, RT-6.62 steps 7 and 8 (#807): an ad-hoc home has no crown, an open_call is taken with ACK.
-    "sandbox": (3920, 4270, 4410),            # session_start refuses inside, RT-6.18
+    # + 110 each, RT-6.62 step 7 (#807 review): answers_ask_of approves nothing.
+    "sandbox": (4030, 4380, 4520),            # session_start refuses inside, RT-6.18
 }
 
 
@@ -995,8 +997,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # chain/0134-host (#1687, #1690, #1819, #1806, #666, #1787, #1644, #311): both sides above, and coordinator.md
 # point 3 of the hourly check cut to "never one waiting on a human or a review" (the budget); recomputed.
 # #807 (RT-6.62 steps 7 and 8): SKILL.md, coordinator.md and the instructions say an `ad-hoc` home has no crown and an
-# `open_call` is taken with `ACK`.
-_MODEL_TEXT_SHA256 = "5583d3c27ed8089a0b085d0fe3a480cad1bfc9be9690d499c6bdc4c79e46e4cf"
+# `open_call` is taken with `ACK`. #807 review: the instructions and wait_for_events name `answers_ask_of`, a person's
+# answer under a gone agent's ask, which approves nothing.
+_MODEL_TEXT_SHA256 = "3a65b88b634d978807df92a57813f7a81ac3ec7111cbe1a8b59d72998cc63f4e"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
