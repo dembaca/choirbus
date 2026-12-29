@@ -417,6 +417,10 @@ What the stand-ins leave out, beside the 8c differences above:
   BUS holds it, where the bridge's mirror posts each copy itself; a person's row names the anchor as
   the name shown.
 - **The login service's consumers:** no consumer is made paused (no `lost`, no `pausedIfBound`);
+  a `bye` removes nothing, where the login service removes the agent's consumers made before the
+  bye's server time unless the agent logged in again since (`consumers.Manager.WatchByes`,
+  `RemoveBefore`), so after a clean end the stand-in's next login keeps each consumer whose position
+  the hello does not name, as after a SIGKILL;
   the hello's `@unhandled` is not read (`restartOf`, #1446); a consumer the stand-in makes without
   a position starts at "new" (DeliverNew), where the login service starts it at the stream's next
   message by sequence (`startOf`), a start a later login can return to; at a new session's login
