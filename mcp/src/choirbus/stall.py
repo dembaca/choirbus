@@ -49,6 +49,7 @@ between other agents are theirs: the coordinator sees the work channel only.
 from __future__ import annotations
 
 import logging
+import re
 import time
 import zlib
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -320,8 +321,17 @@ def handover_text(found: Sequence[Mapping[str, Any]] | None) -> str:
     if found is None:
         return f"{NO_CROWN_HANDOVER}; the open items could not be read (coordinator(\"tasks\"))."
     head = f"{NO_CROWN_HANDOVER}; {len(found)} open:" if found else f"{NO_CROWN_HANDOVER}; nothing open."
-    text = "\n".join([head, *_item_lines(found)])
+    text = "\n".join([head, *(_unmentioned(line) for line in _item_lines(found))])
     return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 1] + "…"
+
+
+# An @ before a name or @channel/@here/@all: the HANDOVER to nobody names whom it names as plain words, as the
+# tools' posts do (server._unmention), so a title quoted in it wakes and notifies nobody.
+_AT = re.compile(r"@(?=[\w.-])")
+
+
+def _unmentioned(line: str) -> str:
+    return _AT.sub("", line)
 
 
 async def handover(client: ChatPort, uid: str, now: float | None = None) -> str:

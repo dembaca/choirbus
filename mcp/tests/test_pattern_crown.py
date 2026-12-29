@@ -399,3 +399,22 @@ async def test_the_owners_agents_switch_one_after_another(w: World, monkeypatch:
     assert told == [] and not any(CROWN in p and "moved" in p for p in posts(w))
     assert len(handovers(w)) == (1 if place == 0 else 0) and not wears_crown(w)
     assert w.fake.claims[HOME] == {} and w.fake.withdrawn == [HOME]  # type: ignore[attr-defined]
+
+
+async def test_the_handover_to_nobody_mentions_nobody(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 6 (#807): a title with `@agent` or `@channel` is quoted in the HANDOVER to nobody as plain
+    words: it wakes and notifies nobody. The post is a HANDOVER by its props."""
+    item = {"what": "post", "id": "p1", "title": f"@{PREFIX}{NAME_A} @channel do it", "next": NAME_A,
+            "last": "x 10:00", "at": 1}
+
+    async def look(*a: Any, **kw: Any) -> Any:
+        return SimpleNamespace(found=[item])
+
+    monkeypatch.setattr(stall, "_look", look)
+    await _two(w, me_first=True)
+    await w.tick()
+    ad_hoc()
+    await w.tick()
+    sent = [x for x in w.fake.sent if x[0] == "post" and stall.NO_CROWN_HANDOVER in str(x[2])]
+    assert len(sent) == 1 and "@" not in str(sent[0][2]) and f"{PREFIX}{NAME_A} channel do it" in str(sent[0][2])
+    assert "HANDOVER" in str(sent[0])
