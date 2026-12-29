@@ -37,6 +37,9 @@ class JudgingInbox(FullInbox):
             if await self._foreign.judge(event, channel_type):
                 self._foreign.queued(event)  # as websocket_inbox does, right before it queues
                 self.queued.append(event)
+        except BaseException:
+            self._foreign.broken_off(event, channel_type)
+            raise
         finally:
             self._foreign.done(event)
 

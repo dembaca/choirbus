@@ -326,7 +326,7 @@ PROVEN = {
         # `with_times`) and `request` takes the answer's (`headers`), which this walk reaches; no reader of a
         # bridge record changed: the tags pass again
         # test/edited-catchup on chain/0134-dm: both sides above, recomputed
-        "bbd567aaf7474fa28664d5d86f2bf27158784c0a3df24d51d0462e2bc24880d5",
+        "98a0a330b464fa9cd8ef76be6c2fcbd5922a5cfb3d62684bd33c77c8b5a94975",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
