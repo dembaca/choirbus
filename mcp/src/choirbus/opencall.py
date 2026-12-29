@@ -581,7 +581,7 @@ NO_COORDINATOR_KEY = "NOCOORD"
 
 
 def coordinator_question(post: Post) -> bool:
-    """An agent's question routed to this agent as the home's 👑 (ask mode `coordinator`, RT-6.25 step 3): an ask
+    """An agent's question routed to this agent as the home's 👑 (RT-6.25 step 3): an ask
     whose head is the question mark, which only such a question carries (server._post_ask, older hosts alike)."""
     head = post.message.split("@", 1)[0]
     return (not post.user_id.startswith(lease.PERSON) and post.kind == a2a.ASK

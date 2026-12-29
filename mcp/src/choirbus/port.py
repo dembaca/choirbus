@@ -267,13 +267,6 @@ class ChatPort(Protocol):
 
     async def presences(self, user_ids: list[str]) -> dict[str, str]: ...
 
-    async def ask_mode_record(self, channel_id: str) -> str | None:
-        """The registrar's signed ask-mode record of a home (RT-6.25 step 8),
-        unverified (attest.verify_mode checks it): the compact JWS, None when
-        no mode is set there. Raises on any other failure. The one registrar
-        read on the port: it is about a chat channel, and the tests fake it."""
-        ...
-
     async def debug_record(self, channel_id: str) -> str | None:
         """The registrar's signed debug record of a home (RT-6.31 step 2),
         unverified (attest.verify_debug checks it): the compact JWS, None when
@@ -286,7 +279,7 @@ class ChatPort(Protocol):
         unverified (attest.verify_mandate checks it): the compact JWS, None when
         no mandate is set there (the registrar's 404 `no mandate set`, also after
         the mandate is ended). Raises on any other failure, a 404 without that
-        answer too (a registrar without the endpoint), like ask_mode_record."""
+        answer too (a registrar without the endpoint)."""
         ...
 
     async def crown_record(self, channel_id: str) -> str | None:

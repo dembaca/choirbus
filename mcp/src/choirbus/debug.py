@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, askroute, asks, attest, channel, mandate, owners, release, slim, tasks
+from . import a2a, asks, attest, channel, mandate, owners, release, slim, tasks
 from .model import NoDebugEndpoint, Post
 
 if TYPE_CHECKING:
@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-REFRESH_SEC = 120  # as the ask mode's read (RT-6.25 step 8)
+REFRESH_SEC = 120  # as the mandate's read (RT-6.26 step 8)
 CATEGORIES = a2a.DEBUG_CATEGORIES
 # A DM with a foreign agent or a person who is not trusted gets only these: they
 # describe the post itself; the others show this session's trust decisions.
@@ -284,8 +284,8 @@ async def _identity(client: ChatPort, item: Mapping[str, Any], author: str) -> s
     return out
 
 
-async def _sig(client: ChatPort, state: State, item: Mapping[str, Any], author: str,
-               uid: str) -> tuple[tuple[str, str], ...]:
+async def _sig(client: ChatPort, state: State, item: Mapping[str, Any],
+               author: str) -> tuple[tuple[str, str], ...]:
     """The records the server relied on, one (label, value) per fact."""
     rows = [("debug record", f"valid, kid {state.kid}, exp {_short(state.exp)}, from "
                               f"{'the bridge' if state.origin == 'bridge' else 'the registrar'}")]
@@ -293,10 +293,6 @@ async def _sig(client: ChatPort, state: State, item: Mapping[str, Any], author: 
         claim = await owners.attested(client, author)
         rows.append(("attestation", f"valid, kid {claim.kid}, exp {_short(claim.exp)}, from its account"
                      if claim is not None else "none or not valid: its description decides"))
-    if uid:
-        mode = await askroute.info(client, uid)
-        rows.append(("ask mode", f"{mode['mode']} from {mode['source']}"
-                     + (" (signed)" if mode.get("signed") else " (unsigned)")))
     m, why = await mandate.current(client)
     rows.append(("mandate", f"from {m.source}, until {_short(m.until_ms / 1000)}" if m is not None
                  else f"none: {why[:120]}"))
@@ -345,7 +341,7 @@ async def remember(client: ChatPort, item: Mapping[str, Any], post: Post, *, sta
     lines = {"wake": _wake(item, mine=mine, crown=crown, agent_thread=agent_thread),
              "identity": await _identity(client, item, post.user_id),
              "asks": _asks(item, uid, post.root_id, now)}
-    sig = await _sig(client, state, item, post.user_id, uid)
+    sig = await _sig(client, state, item, post.user_id)
     lines["sig"] = "; ".join(f"{k}: {v}" for k, v in sig)
     trace = Trace(channel_id=post.channel_id, thread=post.thread, post_id=post.id,
                   lines=lines, sig_rows=sig, props_in=dict(props_in), at=now)

@@ -1912,7 +1912,7 @@ def holder_order(order: Sequence[str], circles: Mapping[str, owners.Owner | None
 HOLDER_SELF, HOLDER_PEER, HOLDER_SPLIT_OFF, HOLDER_FOREIGN = "self", "peer", "split-off", "foreign"
 HOLDER_TEXT = {
     HOLDER_SELF: "you",
-    HOLDER_PEER: "peer: its TASKs are tasks, your questions in ask mode coordinator go to it as advice",
+    HOLDER_PEER: "peer: its TASKs are tasks, your questions go to it first, as advice",
     HOLDER_SPLIT_OFF: ("peer, the owner split is off on this host: its TASKs are tasks, your questions go "
                        "to your human"),
     HOLDER_FOREIGN: ("another person's agent: its TASKs, ASSIGNMENTS and nudges are requests (answer them, "
@@ -2805,7 +2805,7 @@ def _mandate_end(end_ms: int) -> str:
 def bus_line(coordinator: bool = False, mandate: tuple[str, int] | None = None) -> str:
     """The bus part (RT-6.6 step 7), as it goes to the bridge: the custom mark, the words
     without a link (the bridge sets mark and link from its own settings), the ask mode
-    (RT-6.25) and the mandate that holds here, as (named home, end in epoch ms; RT-6.26
+    (RT-6.25; `coordinator` from every holder since #1867) and the mandate that holds here, as (named home, end in epoch ms; RT-6.26
     step 3), or `none`. Both facts are always shown. Display only: no server reads it for
     a decision."""
     mark, words = a2a.custom_symbol(Mark.HEADER), HEADER_WORDS
@@ -2821,20 +2821,17 @@ def _over_bridge(client: ChatPort) -> bool:
     return status_mirrored(client.work_channel_name) and _nats_source is not None
 
 
-async def _bus_line(client: ChatPort, uid: str, now: float | None = None) -> str | None:
-    """bus_line for the home as this server knows it now: the kept ask mode
-    and the mandate, from what askroute and mandate read anyway (RT-6.25 step
-    8, RT-6.26 step 1); an expired mandate is none. Over the bridge (piece 9) the
-    custom mark and no link: the bridge sets both from its own settings. None while
-    the keys are pinned and this server has no signed ask mode to go by (#728): its
-    own default would overwrite the home's mode in the header."""
-    from . import askroute, mandate  # both import this module
-    found, _ = await askroute.mode(client, uid)
-    if not askroute.known(uid, await client.work_channel_id()):
-        return None
+async def _bus_line(client: ChatPort, uid: str, now: float | None = None) -> str:
+    """bus_line for the home as this server knows it now: the mandate, from what
+    mandate reads anyway (RT-6.26 step 1); an expired mandate is none. The ask mode
+    is always `coordinator` since #1867 (RT-6.25 step 2): only a holder writes the
+    line, and with a 👑 the agents' questions go to it first; the bridge takes only
+    the line's two words. Over the bridge (piece 9) the custom mark and no link: the
+    bridge sets both from its own settings. Since #1867 there is no signed ask mode
+    a holder could lack (#728): it always has a line."""
+    from . import mandate  # it imports this module
     m, _ = await mandate.current(client, now)
-    facts = (found == askroute.COORDINATOR, (m.home, m.until_ms) if m else None)
-    return bus_line(*facts)
+    return bus_line(True, (m.home, m.until_ms) if m else None)
 
 
 def _not_a_bus_line(exc: Exception) -> bool:
@@ -2869,15 +2866,13 @@ async def _header(client: ChatPort, cid: str, uid: str, line: str | None = None,
     every change, so a header that says it already gets no write; reading it
     to compare is the only read, nothing is decided from it. The crown holder
     checks when the crown passes to it, once per process, and when the line
-    changes (header_tick). Fails open: it logs once, the crown, the ask mode
-    and the mandate work without it. The line counts as done after a write, a
+    changes (header_tick). Fails open: it logs once, the crown and the
+    mandate work without it. The line counts as done after a write, a
     header that has it, or a refusal (403: no permission, tried again only on
     a change); any other failure is tried again at the next heartbeat."""
     global _header_logged
     try:
         line = line if line is not None else await _bus_line(client, uid, now)
-        if line is None:  # #728: no signed ask mode to go by: the header stays as it is
-            return
         if not _over_bridge(client):
             return  # the bridge alone writes the header; no Mattermost write exists (ADR-032, #831)
         # Plan B piece 9: the bridge writes the line with this agent's bridge bot, only while
@@ -2901,12 +2896,11 @@ async def _header(client: ChatPort, cid: str, uid: str, line: str | None = None,
 async def header_tick(client: ChatPort, uid: str, now: float | None = None) -> float | None:
     """RT-6.6 step 7, the new trigger: the holder's server re-checks the header
     when the bus line it would write differs from the one it last put or found
-    there: a switch kept, a record read on the heartbeat, a mandate's start,
+    there: a mandate record read on the heartbeat, a mandate's start,
     end or expiry, the custom emoji found or gone at an hourly look. Over the
     bridge (piece 9) also an unchanged line the bridge took, at most every
     BRIDGE_RESEND_SEC, so its own mark and link show (it writes only when the
-    header changes). On the heartbeat (stall.watch) and after a kept switch
-    (askroute.observe); no read of its own beyond the header's, and that only
+    header changes). On the heartbeat (stall.watch); no read of its own beyond the header's, and that only
     on a change. Without the crown nothing. Never raises; brings no beat
     forward (None)."""
     if not crown_held(uid):
@@ -2914,8 +2908,6 @@ async def header_tick(client: ChatPort, uid: str, now: float | None = None) -> f
     try:
         cid = await client.work_channel_id()
         line = await _bus_line(client, uid, now)
-        if line is None:  # #728: no signed ask mode to go by: the header stays as it is
-            return None
         at = time.time() if now is None else now
         resend = cid in _bridge_took and at - _bridge_took[cid] >= BRIDGE_RESEND_SEC
         if _header_line.get(cid) != line or resend:

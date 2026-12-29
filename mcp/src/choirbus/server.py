@@ -1917,12 +1917,12 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
 
 
 async def _home_records(client: BusClient, uid: str) -> dict[str, Any]:
-    """The home's signed records as the bot path shows them (#672): the ask mode (RT-6.25),
-    the mandate (RT-6.26 step 6), the debug categories (RT-6.31 step 8) and the guest
-    channels held under a mandate (RT-6.26 step 9). Each says why when none holds; one the
-    client cannot read says so in its `why`, never fails bus_info."""
+    """The home's signed records as the bot path shows them (#672): the mandate (RT-6.26
+    step 6), the debug categories (RT-6.31 step 8) and the guest channels held under a
+    mandate (RT-6.26 step 9); no ask mode since #1867 (RT-6.25). Each says why when none
+    holds; one the client cannot read says so in its `why`, never fails bus_info."""
     out: dict[str, Any] = {}
-    reads = (("ask_mode", lambda: askroute.info(client, uid)), ("mandate", lambda: mandate.info(client)),
+    reads = (("mandate", lambda: mandate.info(client)),
              ("follow", lambda: follow.info(client)), ("debug", lambda: debug.info(client)),
              ("signed_approvals", approvallevel.info),  # RT-6.52 step 12: None on a host without pins
              ("foreign_requests", foreignrecord.info),  # RT-6.52 step 1d, RT-6.63
@@ -2174,7 +2174,7 @@ async def join(ctx: Context) -> str | InputRequiredResult:
 @tool()
 async def bus_info() -> str:
     """This bus session: plugin/MCP version, nats_name, home, guests and lobby by
-    name (RT-6.22), crown. ask_mode: RT-6.25. mandate: RT-6.26. debug: RT-6.31.
+    name (RT-6.22), crown. mandate: RT-6.26. debug: RT-6.31.
     release: RT-6.30; you never install it. over_nats, nats_proxy: RT-6.36. cli: shell clients' folder.
     closed_homes: RT-6.50 step 8; its why is data.
     renewal_held_by: old agents, RT-6.38.
@@ -3749,9 +3749,9 @@ async def ask_human(
     kind: question (approach, order, who does X) or approval (default); a merge,
     deploy, release, install, delete, push, external write, spending, restart or stop in
     decision, answers or need's questions (all of need without a decision; behind a bare
-    "go ahead?" context and recommendation too) makes it an approval. In ask mode
-    coordinator a question goes to your 👑: advice (RT-6.25). only_human: only the
-    human can answer (their settings or action), never the 👑.
+    "go ahead?" context and recommendation too) makes it an approval. With a 👑 in
+    your home a question goes to it first: advice; without one, to the human (RT-6.25).
+    only_human: only the human can answer (their settings or action), never the 👑.
 
     ask_class (RT-6.11): effect or host with action, object, scope (a refusal names them);
     approach for a question. The server only lifts it; an action the ask names replaces a
@@ -3857,16 +3857,13 @@ async def _roster_out(client: ChatPort, posts: Sequence[Post], names: Mapping[st
 
 async def _ask_route(client: ChatPort, me: Any, kind: str,
                      only_human: bool = False) -> dict[str, Any]:
-    """RT-6.25: where an ask of this class goes. {"to": <the 👑>} for a
-    question in ask mode coordinator from an agent without the crown while a
-    👑 is reachable; else the human. ask_mode, route and route_note only in
-    ask mode coordinator."""
-    mode, _ = await askroute.mode(client, me.id)
-    if mode != askroute.COORDINATOR:
-        return {}
-    out = {"ask_mode": mode, "route": "human"}
+    """RT-6.25 step 2: where an ask of this class goes. {"to": <the 👑>} for a
+    question from an agent without the crown while a 👑 is reachable (no ask
+    mode since #1867: the home's pattern decides); else the human, with route
+    and route_note for a question. An approval goes to the human, unannotated."""
     if kind != askroute.QUESTION:
-        return out  # approvals always go to the human
+        return {}  # approvals always go to the human
+    out = {"route": "human"}
     if only_human:
         return out | {"route_note": "only_human: only the human can answer, asked directly"}
     if lease.crown_held(me.id):
@@ -4091,7 +4088,7 @@ async def _ask_fallback(_port: Any, question: str, human: str, coord: str) -> st
     wait = askroute.wait_sec() // 60
     context, recommendation, decision = await _forwarded_card(
         client, me.id, question, title,
-        f"Asked the {CROWN} {coord} first (ask mode coordinator): no answer within {wait} min. "
+        f"Asked the {CROWN} {coord} first: no answer within {wait} min. "
         "The question has it in full.")
     out = await _post_ask(
         client, me, to=human, head=title, need=title, context=context,

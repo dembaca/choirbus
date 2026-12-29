@@ -2586,10 +2586,7 @@ class NatsPort:
         raise ValueError(f"this session has no bot to DM from: nothing sent to {to}; mention it "
                          f"in its home{f' (@{name})' if name else ''}")
 
-    # --- a home's signed records over HTTP, from the bridge (records.py; RT-6.25, RT-6.26, RT-6.31) ---
-    async def ask_mode_record(self, channel_id: str) -> str | None:
-        return await self._records.ask_mode_record(channel_id)
-
+    # --- a home's signed records over HTTP, from the bridge (records.py; RT-6.26, RT-6.31) ---
     async def mandate_record(self, channel_id: str) -> str | None:
         return await self._records.mandate_record(channel_id)
 

@@ -342,7 +342,9 @@ PROVEN = {
         # the digest is drawn on chain/0134-ad-hoc, the tree that merges feat/807-display (the presence's
         # `pattern`, RT-6.62 step 10) with the open call's review fixes: the tags pass
         # #807 round 5: `pattern.offer` tells no change, the carrier's end does on the loop: the tags pass again
-        "dd96c8c9d320c03a45a77567285d0c3dac77772bc742901a9312019d04ce8991",
+        # #1867 (0.134.0): no ask mode on the host (askroute, config's `UNREAD`, the records' readers), as far
+        # as this walk reaches them; no reader of a bridge record changed: the tags pass again
+        "7698c2e763e460a9e112b57f2a24372e4b66ac88d7725bcf6086354f3106e3df",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -354,7 +356,9 @@ PROVEN = {
         # #1326 (0.132.0, review): config's `UNREAD` gained CB_NATS_HOMES and compose's lobby is checked as
         # a channel name (`lobby_problem`), as far as this walk reaches them; no reader of a bridge record
         # changed: the tags pass again
-        "24b676f1b8c790f232314ad43399dfe6e69f521657e165bd654e77d1ad6b7e45",
+        # #1867 (0.134.0): config's `UNREAD` gained CB_ASK_ROUTE (no ask mode); `verify_mode` stays for the
+        # older hosts' rows, no reader of a bridge record changed: the tags pass again
+        "5d73472e2fb5a1a9754689f1b0cd30b92e1db358422aba264810478ce4d91bf8",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":

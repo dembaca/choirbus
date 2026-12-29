@@ -410,9 +410,9 @@ class WebSocketInbox:
         return True
 
     async def _ask_mode(self, post: Post, stale: str = "") -> bool:
-        """RT-6.25 step 2: a trusted human's `ask-mode …` post in the home is
-        the server's (kept, and acknowledged by the 👑's), for no agent's
-        model: handled here. Anyone else's is a post like any other, and so is
+        """RT-6.25 step 8: a trusted human's `ask-mode …` post in the home is
+        the server's (the 👑's says there is no ask mode any more, #1867), for no
+        agent's model: handled here; so is a mandate post (RT-6.26 step 8). Anyone else's is a post like any other, and so is
         one read back `stale` (RT-6.65 step 8): it switches and mandates nothing. Nor does a person's direct
         message (RT-6.67 step 10), which is never handed to those readers."""
         if stale or persondm.task_only(post):

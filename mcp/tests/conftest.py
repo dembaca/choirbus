@@ -283,7 +283,7 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
 
     monkeypatch.setattr(_lease, "_over_bridge", over_bridge)
     monkeypatch.setattr(_lease, "_to_bridge", to_bridge)
-    from choirbus import askroute, debug, lease, life, mandate, owners, receipt, usage
+    from choirbus import debug, lease, life, mandate, owners, receipt, usage
 
     debug.reset()  # the debug record read and the events seen (RT-6.31)
     usage.reset()  # the last usage report of the session (ADR-008)
@@ -302,7 +302,6 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.delenv("CB_SETTINGS_URL", raising=False)
     # The home crown_held compares CROWN_HOME with (ADR-002, #258).
     monkeypatch.setattr(lease, "_home", [""])
-    askroute._fetched.clear()
     # What the mandate reader keeps per process (RT-6.26).
     for kept in (mandate._reads, mandate._fetched, mandate._judged, mandate._noted, mandate._crowns):
         kept.clear()
