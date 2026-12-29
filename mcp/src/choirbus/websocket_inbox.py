@@ -18,7 +18,7 @@ from types import MappingProxyType
 from typing import Any
 
 from . import (a2a, asklapse, askroute, asks, backlog, comeback, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, opencall, ownpost, persondm,
-               latepost, receipt, remind, rolewake, stats, statuspost, takenback, unread, watermark, refusals)
+               latepost, receipt, remind, rolewake, stats, statuspost, takenback, threadread, unread, watermark, refusals)
 from .buserror import BusRuntimeError
 from .channel import RemarkWakes, answers_person, broadcast, names_others
 from .compose import BusClient
@@ -113,6 +113,8 @@ class ClassifiedEvent:
     # RT-6.63 step 7: the foreign gate's entry brings the post back until it is collected (foreignsweep.entry_owes), so the
     # lane's read mark, which may be past it, neither waits for it nor goes back.
     owed: bool = False
+    # RT-6.16: its thread was not read in the inbox's time (threadread.bounded), and the wake gate cannot do without.
+    unread: bool = False
     # RT-6.63: judged again (foreigngate.Gate.rejudge): it acts only while its entry still waits.
     rejudged: bool = False
     # RT-6.65: a person's event over NATS (backlog.Pin): the durable people position stays before it while the
@@ -139,6 +141,12 @@ def _reply_key(post: Post, root: str) -> str:
     """What the gate's one answer is claimed by (RT-6.16 step 3): the thread; for a person's direct message,
     which has none, the person (RT-6.67 step 10)."""
     return gate.dm_claim(post.user_id) if persondm.task_only(post) else root
+
+
+def _waits_for_thread(cls: str, post: Post) -> bool:
+    """RT-6.16: whether the gate judges a post anew once its thread is read, where the inbox does not wait for it: one
+    it may gate. A foreign agent's own reply wakes as a request either way."""
+    return threadread.unread() and (cls == gate.OTHER or gate.wake_reason("", post, False) == "broadcast")
 
 
 def _first_reply(me: str, event: ClassifiedEvent, root: str) -> bool:
@@ -336,6 +344,8 @@ class WebSocketInbox:
     # poll checks again at once (hookapi.ring, ADR-009 phase 1); None: nothing.
     on_queue: Callable[[], None] | None = None
     _gate_tasks: set[asyncio.Task[None]] = field(default_factory=set, repr=False, init=False)
+    # RT-6.63 step 7: what the posts judged one after another may wait for thread reads, in sum.
+    _thread_time: threadread.Allowance = field(default_factory=threadread.Allowance, repr=False, init=False)
     # RT-6.63: the person's setting for foreign requests, judged before the wake gate (foreigngate.Gate).
     _foreign: foreigngate.Gate = field(init=False, repr=False)
     # Where the live events come from (events.py); None: the chat's own,
@@ -597,7 +607,8 @@ class WebSocketInbox:
         for entry, posts in unhandled:
             for unlinked in posts:
                 post = self.client.with_links(unlinked)
-                await self._backfill_one(post, entry.channel_type)
+                with threadread.bounded(self._thread_time):
+                    await self._backfill_one(post, entry.channel_type)
                 self._unqueue(post)
                 self._catch_left = max(0, self._catch_left - 1)
         self._catch_left = 0
@@ -757,7 +768,8 @@ class WebSocketInbox:
         elif isinstance(event, MembershipEvent):
             await self._on_membership(event)
         else:
-            await self._on_post(event)
+            with threadread.bounded(self._thread_time):  # a person's post waits for no read made for an agent's
+                await self._on_post(event)
 
     async def _on_post(self, event: PostEvent) -> None:
         """A post from the stream, new or edited (RT-6.12 step 3):
@@ -897,11 +909,17 @@ class WebSocketInbox:
         return cid in self.watched_channel_ids and cid not in others
 
     async def _receipt(self, queued: ClassifiedEvent, kind: str, channel_type: str | None) -> None:
-        """The receipt this agent owes for a live post, or the watch of the holder's (#813). None for an `ACK`
-        that waits for the digest, so its thread is not read."""
+        """The receipt this agent owes for a live post, or the watch of the holder's (#813); beside the inbox where
+        the post's thread is not read in its time. None for an `ACK` that waits for the digest, so its thread is not
+        read."""
         if statuspost.later(queued.status, holder=False):
             return
         mine = bool(await self._in_own_thread(queued.post, kind))
+        if threadread.unread():
+            task = asyncio.create_task(self._receipt(queued, kind, channel_type))
+            self._gate_tasks.add(task)
+            task.add_done_callback(self._gate_tasks.discard)
+            return
         if kind not in ("mention", "dm") and not queued.guest and (
                 broadcast(queued.post.message) or queued.post.to == a2a.ALL):
             kind = receipt.BROADCAST  # wakes every agent of the home and the lobby (RT-6.2 step 4), #893
@@ -1334,6 +1352,7 @@ class WebSocketInbox:
             if event.kind not in ("mention", "dm") and post.root_id and self.in_my_thread:
                 mine = await self.in_my_thread({"post": {"root_id": post.root_id}}, me)
                 if mine is None:
+                    event.unread = _waits_for_thread(cls, post)
                     return  # unsure: as before, the push wakes rather than holds
             why = gate.wake_reason(event.kind, post, bool(mine))
             event.unaddressed = not why
