@@ -597,6 +597,15 @@ def _untaken(p: Post, by_thread: Mapping[str, Sequence[Post]]) -> bool:
         q.id != p.id and not a2a.system(q) and opencall.counted(q.user_id, author) for q in by_thread.get(p.id, ()))
 
 
+def _ended_by_author(p: Post, by_thread: Mapping[str, Sequence[Post]]) -> bool:
+    """The item's author ended it (RT-6.62 step 9): a later reply of theirs in its thread ("done, thanks"), or
+    their ✅ on it. A system post of the author's server ends nothing."""
+    done = a2a.done_reaction()
+    return any(r.user_id == p.user_id and r.emoji_name == done for r in p.reactions) or any(
+        q.id != p.id and q.user_id == p.user_id and _at(q) > _at(p) and not a2a.system(q)
+        for q in by_thread.get(p.thread, ()))
+
+
 def _adhoc_items(found: list[dict[str, Any]], posts: Sequence[Post], names: Mapping[str, str],
                  now_ms: int) -> list[dict[str, Any]]:
     """The watch's items (RT-6.62 step 9): RT-6.19 step 2's, an open task nobody took naming its author as next,
@@ -613,7 +622,8 @@ def _adhoc_items(found: list[dict[str, Any]], posts: Sequence[Post], names: Mapp
     calls = [{"what": "post", "id": p.id, "title": tasks.title(p.message), "next": f"{author(p.id)} (its author)",
               "last": f"{author(p.id)} {_hhmm(_at(p))}", "at": _at(p)}
              for p in posts if now_ms - _at(p) <= ADDRESSED_KEEP_SEC * 1000 and _untaken(p, by_thread)]
-    out = sorted([*found, *calls], key=lambda i: i["at"])
+    out = sorted([i for i in [*found, *calls] if i["id"] not in by_id or not _ended_by_author(by_id[i["id"]], by_thread)],
+                 key=lambda i: i["at"])
     for i in out:
         if i["next"] == NOBODY_TOOK:
             i["next"] = f"{author(i['id'])} (its author)"

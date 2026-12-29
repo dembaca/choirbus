@@ -438,3 +438,15 @@ async def test_only_a_mark_by_an_agent_of_the_owner_counts(three: World, by: str
                            create_at=at_min(1), message="🔔", props={watch_key(): f"{post.id}#1"}))
     marks = [s["props"][watch_key()] for s in await reminded(chat, after_min=15) if s["root_id"] == post.id]
     assert marks == ([] if by == NAME_A else [f"{post.id}#1"])
+
+
+@pytest.mark.parametrize("end", ["reply", "done"])
+async def test_the_author_ends_the_reminder_by_a_reply_or_a_check_mark(three: World, end: str) -> None:
+    """RT-6.62 step 9: the author's own later reply in the thread ("done, thanks") or their ✅ on the post ends
+    it: no reminder."""
+    done = (Reaction(OWNER_POST, f"n1:{HOME}:80", a2a.done_reaction()),) if end == "done" else ()
+    post = person(80, reactions=done)
+    reply = Post(id=f"n1:{HOME}:81", channel_id="work", root_id=post.id, user_id=OWNER_POST, create_at=at_min(20),
+                 message="done, thanks")
+    chat = Chat(post, *((reply,) if end == "reply" else ()))
+    assert await reminded(chat) == []
