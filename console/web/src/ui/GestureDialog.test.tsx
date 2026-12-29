@@ -113,7 +113,7 @@ describe("the dialog before a signature names what is signed (RT-6.52 step 1b, R
   // no layout engine here: the dialog's own classes and the rules that let them wrap
   it("is built as the dialog that signs several settings, which does not scroll sideways at 390 px", () => {
     const html = dialog(1, both)
-    for (const cls of ["approvals-scrim", "approvals-ask sign", "sign__list", "sign__row", "sign__says", "sign__foot"]) {
+    for (const cls of ["approvals-scrim", "approvals-ask sign", "sign__list sign__list--cols", "sign__row", "sign__says", "sign__foot"]) {
       expect(html).toContain(`class="${cls}"`)
     }
     const css = readFileSync(fileURLToPath(new URL("./Homes.css", import.meta.url)), "utf8")
@@ -122,5 +122,7 @@ describe("the dialog before a signature names what is signed (RT-6.52 step 1b, R
     expect(css).toMatch(/\.sign__row \.foreign-after li \{ flex-wrap: wrap;/)
     expect(css).toMatch(/\.sign__says \{[^}]*min-width: 0; overflow-wrap: anywhere/)
     expect(css).toMatch(/\.sign__foot \{[^}]*flex-wrap: wrap/)
+    // the line that says what is lost names no home: across the row
+    expect(css).toMatch(/\.sign__list--cols \.approvals-ends \{ grid-column: 1 \/ -1; \}/)
   })
 })

@@ -220,14 +220,8 @@ def _asks(view: "View", live: bool) -> list[str]:
     ]
 
 
-def _unanswered(view: "View", row: dict[str, Any]) -> bool:
-    """By the record's own flag: a row past 24 h says "expired", answered or not."""
-    ask = view.fleet.open_ask(row["by"], row["id"])
-    return ask is not None and not ask.answered
-
-
 def _oldest_age(view: "View", rows: list[dict[str, Any]]) -> list[str]:
-    rows = [row for row in rows if _unanswered(view, row)]
+    rows = [row for row in rows if row["end"] != "answered"]   # an expired one is unanswered too
     if not rows:
         return []
     age = view.fleet.server_now - min(row["at"] for row in rows) / 1000

@@ -1,4 +1,4 @@
-// How a command and a permission card's texts wrap (wrap.css): only at spaces, so never after a hyphen; only a
+// How a command, a code block of an ask's texts and a permission card's texts wrap (wrap.css): only at spaces, so never after a hyphen; only a
 // word too long for a line breaks within. What wraps stands indented below its line's start; in a text of several
 // lines each real line's start has a dot in the margin besides, so that a line without one always continues the
 // line above, also where the text's own leading spaces look like the indent. No character is added, left out or
@@ -14,6 +14,17 @@ const RUNS = /[^ \t\r\n]+|[ \t\r]*\n|[ \t\r]+/g
 /** Where `text`'s lines start: at its start and after each line break. */
 export function lineStarts(text: string): Set<number> {
   return new Set([0, ...[...text.matchAll(/\n/g)].map((m) => m.index + 1).filter((at) => at < text.length)])
+}
+
+/** The lines of a box's `text`: a run of blank lines that is named (gaps.tsx) takes its own room, so no line
+ * starts before it or within it. Several real lines take their dots also where such a run leaves one start. */
+export function boxLines(text: string, gaps: readonly { start: number; end: number; lines: boolean }[]): Lines {
+  const starts = lineStarts(text)
+  const marked = starts.size > 1
+  for (const gap of gaps.filter((g) => g.lines)) {
+    for (let at = gap.start; at < gap.end; at++) starts.delete(at)
+  }
+  return { starts, marked }
 }
 
 /** Cuts a text made of `parts` into stretches, asked for in the text's order: `each` draws what of a part lies in
