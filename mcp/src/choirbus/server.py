@@ -5645,7 +5645,7 @@ async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool 
         return channel.ADDRESSED  # RT-6.6 step 15: a new agent without a task wakes the holder; marked before any early return
     mine = await _in_my_thread(item, uid)
     if mine is None:
-        if unsure:
+        if unsure and not _open_followed(event):
             return in_doubt
         mine = False
     crown = bool(wake)
@@ -5655,6 +5655,12 @@ async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool 
                               agent_thread=crown and await _agent_thread(item, uid, wake))
     _mark_crown(item, why, wake)
     return why
+
+
+def _open_followed(event: Any) -> bool:
+    """RT-6.62 step 7: while `ad-hoc` counts, a post followed as an open call is the open call's to wake: a thread
+    that cannot be read is no agent's own then, or every agent would wake for it."""
+    return event is not None and opencall.followed(event.post.id) and lease._no_crown_now()
 
 
 def _as_judged(item: dict[str, Any], wake: str) -> Mapping[str, Any]:

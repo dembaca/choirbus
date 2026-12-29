@@ -13,9 +13,11 @@ from typing import Any
 import pytest
 from test_crown_nats import HOME, NAME_A, NAME_B, NAME_ME, World
 from test_pattern_crown import T0, ad_hoc, alices_host, coordinator, w  # noqa: F401 — the fixtures
-from test_pattern_open_call import OWNER_POST, Chat, _as, _reply, call, three  # noqa: F401 — `three` a fixture
+from test_pattern_open_call import OWNER_POST, Chat, _as, _reply, _uid, call, three  # noqa: F401 — `three` a fixture
 
-from choirbus import lease, opencall
+from choirbus import a2a, channel, lease, opencall, server, threadread
+from choirbus.model import BusNotFound, Post, Thread
+from choirbus.websocket_inbox import ClassifiedEvent
 
 
 async def _until(what: Any, sec: float = 3.0) -> None:
@@ -55,3 +57,55 @@ async def test_a_post_judged_before_the_bus_is_synced_is_judged_at_the_first_loo
     else:
         assert not opencall.wakes(post) and not rejudged
         assert len(chat.sent) == (1 if case == "untrusted" else 0)
+
+
+def _item(post: Post, home: str) -> Any:
+    item = server._PushItem({"kind": "watched_channel", "from_trusted_human": True, channel.CHANNEL_ID: home,
+                             "post": {"id": post.id, "root_id": post.root_id, "message": post.message}})
+    item.event = ClassifiedEvent(kind="watched_channel", post=post)
+    return item
+
+
+async def _pushed(world: World, monkeypatch: pytest.MonkeyPatch, chat: Any, post: Post, home: str,
+                  names: tuple[str, ...] = (NAME_A, NAME_ME, NAME_B)) -> dict[str, tuple[str, Any, Any]]:
+    """On each agent's server: the post judged as it arrives, then the push's reason and marks (unsure=True, as
+    the push asks)."""
+    out = {}
+    for name in names:
+        _as(world, name)
+        opencall.reset()
+        server._my_threads.clear()
+        server._my_roots.clear()
+        await opencall.judge(chat, post, {home})
+        monkeypatch.setattr(lease, "_user_id", _uid(name))
+        item = _item(post, home)
+        out[name] = (await server._push_reason(item), item.get("open_call"), item.get("answers_ask_of"))
+    return out
+
+
+class _NoThread(Chat):
+    """A thread neither the bus nor the session's memory holds the root of."""
+
+    async def thread(self, post_id: str) -> Thread:
+        raise BusNotFound("not in this session's NATS memory")
+
+    def thread_in_memory(self, root: str) -> list[Post]:
+        return [p for p in self.posts if p.id != root]
+
+
+async def test_a_reply_whose_root_cannot_be_read_wakes_one_marked_answers_ask_of_unknown(
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 7's error rows: a person's reply in a thread whose root cannot be read is, in doubt, a call: it
+    wakes one agent, not every agent unsure of its thread, marked `answers_ask_of` "unknown" (it may answer an
+    ask; it approves nothing)."""
+    async def unread(*_a: Any, **_k: Any) -> Any:
+        raise BusNotFound("no")
+
+    monkeypatch.setattr(server, "_get_client", lambda: three.port)
+    monkeypatch.setattr(threadread, "read", unread)
+    home = next(iter(await lease.routes(three.port)))
+    root = Post(id=f"n1:{HOME}:5", channel_id=home, user_id="g" * 25, kind=a2a.ASK, message="deploy?", create_at=1)
+    yes = Post(id=f"n1:{HOME}:6", channel_id=home, root_id=root.id, user_id=OWNER_POST, message="yes", create_at=5)
+    woken = await _pushed(three, monkeypatch, _NoThread(posts=(root, yes)), yes, home)
+    assert woken == {NAME_A: (channel.CROWN, True, opencall.UNKNOWN), NAME_ME: ("", None, None),
+                     NAME_B: ("", None, None)}

@@ -151,9 +151,12 @@ async def _reply_call(client: ChatPort, post: Post) -> tuple[bool, str, str]:
 
 
 def _asker(posts: list[Post], root_id: str) -> str:
-    """The agent whose ask (`ASK`) is the thread's root, '' for none."""
+    """The agent whose ask (`ASK`) is the thread's root, '' for none, UNKNOWN where the root cannot be read: the
+    reply may answer an ask all the same, and the mark approves nothing either way."""
     root = next((p for p in posts if p.id == root_id), None)
-    if root is None or root.kind != a2a.ASK or root.user_id.startswith(lease.PERSON):
+    if root is None:
+        return UNKNOWN
+    if root.kind != a2a.ASK or root.user_id.startswith(lease.PERSON):
         return ""
     return root.user_id
 
@@ -305,6 +308,14 @@ def _taken(call: Call, me: str, signs: tuple[set[str], set[str]]) -> bool:
     if call.due:
         call.ended = taken
     return taken
+
+
+UNKNOWN = "unknown"  # `ask_of` where the thread's root cannot be read
+
+
+def followed(post_id: str) -> bool:
+    """server.py: the post arrived here as an open call (`note`): whose thread it is, the open call decides."""
+    return post_id in _calls
 
 
 def ask_of(post_id: str) -> str:
