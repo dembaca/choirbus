@@ -310,7 +310,7 @@ def handed_on_here(a: Any) -> str:
     if not newer(a.gate, a.event):
         return foreignarrival.SKIP
     if flying:
-        return str(a.gate.behind(a.event, a.channel_type))
+        return str(a.gate.behind_flight(a.event, a.channel_type))
     return ""
 
 
@@ -475,3 +475,4 @@ def land(g: Any, event: Any) -> None:
         g._handing[entry] = events
     else:
         g._handing.pop(entry, None)
+        g.landed(event.post.id)

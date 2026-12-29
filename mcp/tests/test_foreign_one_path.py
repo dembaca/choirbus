@@ -500,6 +500,10 @@ def _edited(one: One, **kw: Any) -> ClassifiedEvent:
     return one.event(edited=True, **kw)
 
 
+async def _idle(g: foreigngate.Gate) -> None:
+    await until(lambda: all(t.done() for t in g._tasks), 10, "the gate's tasks are through")
+
+
 def _texts(one: One) -> list[str]:
     return [e.post.message for e in one.queued if e.post.id == one.post and not e.held_back]
 
@@ -622,13 +626,15 @@ async def test_an_edit_while_the_held_text_goes_on_is_judged_after_it(one: One, 
     await until(at.at.is_set, 10, "the held text at its mark")
     await one.p.inbox._classified(_edited(one, mark=mark), None)
     await one.over(fire=False)
-    assert _texts(one) == [before] and mark.held and position.passed == []
-    assert await one.gets() == ["request ok"]
-    await until(lambda: one.entry() is None, 10, "collected")
-    await one.fire()
-    assert await one.gets() == ["request ok" if got else "held back"]
-    assert _texts(one) == [before] + [one.memory[one.post].message] * bool(got)
-    if not got:
+    await _idle(one.g)
+    assert _texts(one) == [before] + [one.memory[one.post].message] * bool(got) and position.passed == []
+    if got:
+        assert await one.gets() == ["request ok"] * 2
+    else:
+        assert mark.held and await one.gets() == ["request ok"]
+        await until(lambda: one.entry() is None or one.entry().later, 10, "collected")
+        await one.fire()
+        assert await one.gets() == ["held back"]
         assert mark.held and one.entry().ask == one.asked[-1] and len(one.asked) == 2
         await one.answer("three")
     assert position.passed == [mark] and one.g._pins == {}
@@ -646,11 +652,10 @@ async def test_an_edit_while_the_released_text_is_handed_over_is_held_after_it(o
     await one.p.inbox._classified(_edited(one, mark=mark), None)
     await one.over(fire=False)
     handed = ends == "handed over"
-    assert _texts(one) == [before] * handed and mark.held and position.passed == []
-    assert await one.gets() == (["request ok"] if handed else ["held back"])
-    await one.fire()
     await until(lambda: len(one.asked) == 2 and one.entry().ask == one.asked[-1], 10, "asked about the text of now")
-    assert await one.gets() == ["held back"] and foreignview.file_held(FILE) and mark.held
+    await _idle(one.g)
+    assert _texts(one) == [before] * handed and position.passed == []
+    assert await one.gets() == ["request ok" if handed else "held back", "held back"] and foreignview.file_held(FILE) and mark.held
     await one.answer("two")
     assert await one.gets() == ["request ok"]
     assert _texts(one) == [before] * handed + [one.memory[one.post].message]
@@ -1141,6 +1146,70 @@ async def test_the_edited_text_is_owed_until_the_agent_has_it(
     assert await one.gets() == ["request ok"] and not one.entry().pending
     await one.p.inbox._classified(ClassifiedEvent(kind="mention", post=before), None)
     assert await one.gets() == [] and len(one.asked) == 2
+
+
+@pytest.mark.parametrize("ends", ["after the hand-over", "during the hand-over", "during it, the store locked after"])
+async def test_an_edit_that_waited_for_a_hand_over_is_asked_about_by_the_next_session(one: One, ends: str) -> None:
+    """The session ends before any timer of the edit runs out."""
+    await _waits_plain(one)
+    await one.path("timer")
+    at = one.steps.stop("take")
+    one.tasks.append(asyncio.ensure_future(one.answer("two")))
+    await until(at.at.is_set, 10, "the release at its write")
+    await one.p.inbox._classified(_edited(one), None)
+    if ends == "after the hand-over":
+        await one.over(fire=False)
+        await _idle(one.g)
+        before, old = await _leave(one)
+    else:
+        before, old = await _leave(one)
+        real, busy = foreignhold.held_for, "locked" in ends
+
+        def held_for(*a: Any) -> Any:
+            nonlocal busy
+            if busy and not before._handing:
+                busy = False
+                raise foreignhold.Busy("locked")
+            return real(*a)
+        one.mp.setattr(foreignhold, "held_for", held_for)
+        await one.over(fire=False)
+        await _idle(before)
+        if "locked" in ends:
+            await _timer(one, foreigngate._ANEW + one.post, before)
+    assert len(one.asked) <= 2 and not one.entry().answer
+    await _joined(one, old)
+    await until(lambda: len(one.asked) == 2 and one.entry().ask == one.asked[-1], 10, "asked about the edit")
+    assert one.entry().digest == foreignentry.digest(one.memory[one.post])
+    one.queued.clear()
+    await one.answer("two")
+    assert _texts(one) == [one.memory[one.post].message]
+
+
+@pytest.mark.parametrize("where", ["at its mark", "marked"])
+async def test_an_edit_that_waited_for_a_hand_on_is_judged_as_soon_as_it_is_through(one: One, where: str) -> None:
+    """With no timer."""
+    await one.waits("mention")
+    await one.path("timer")
+    one.cancel_timer()
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [fr.REQUEST_OK] * 5
+    at = one.steps.stop("settle") if where == "at its mark" else Stop("close_ask", 1, None)
+
+    async def closes(*_a: Any) -> str:
+        at.at.set()
+        await at.go.wait()
+        return ""
+    if where == "marked":
+        one.mp.setattr(foreigngate, "close_ask", closes)
+    one.tasks.append(asyncio.ensure_future(one.g.safely(one.post)))
+    await until(at.at.is_set, 10, "the held text at its mark")
+    await one.p.inbox._classified(_edited(one), None)
+    assert list(one.g._behind) == [one.post]
+    judged = one.steps.count["verdict"]
+    at.go.set()
+    await one.over(fire=False)
+    await until(lambda: one.steps.count["verdict"] > judged and not one.g._acting and
+                all(t.done() for t in one.g._tasks), 10, "the edit judged")
+    assert len(_texts(one)) == 2 and _texts(one)[-1] == one.memory[one.post].message and one.g._behind == {}
 
 
 # --- a way that broke off -------------------------------------------------------------------------------------------

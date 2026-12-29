@@ -86,6 +86,7 @@ class Gate:
     # the held_back events that may still reach the agent, by their `held_stamp`: one nobody holds any more is gone
     _blanked: weakref.WeakValueDictionary[int, Any] = field(default_factory=weakref.WeakValueDictionary, repr=False)
     _text_at: dict[str, int] = field(default_factory=dict, repr=False)  # post -> `edit_at` of its newest text judged here
+    _behind: dict[str, tuple[Any, str | None]] = field(default_factory=dict, repr=False)  # edits that wait for a flight
     _parked: dict[str, Callable[[], Awaitable[Any]]] = field(default_factory=dict, repr=False)  # timers run out while `over`
 
     @property
@@ -156,6 +157,35 @@ class Gate:
             self._pins.setdefault(_EDIT + pid, []).append(event.mark)
         self.look_again(event, channel_type)
         return LATER
+
+    def behind_flight(self, event: Any, channel_type: str | None) -> str:
+        """`behind` a text on its way to the agent: the edit is judged as soon as that one is through (`landed`), its
+        timer the way out."""
+        self._behind[event.post.id] = (event, channel_type)
+        return self.behind(event, channel_type)
+
+    def landed(self, pid: str) -> None:
+        """Nothing hands the post on any more: the edit that waited for that is judged now."""
+        if (edit := self._behind.pop(pid, None)) is None:
+            return
+        if (timer := self._timers.pop(pid, None)) is not None:
+            timer[1].cancel()
+        self.shielded(self._after_flight(*edit))
+
+    async def _after_flight(self, event: Any, channel_type: str | None) -> None:
+        """Where the session ended meanwhile only the change of a released post is written (`ask_anew`): the session
+        that runs, or the next one, asks about it."""
+        if not self.over:
+            await self.safely(event.post.id, event=event, channel_type=channel_type)
+            return
+        try:
+            held = foreignhold.held_for(self.me).get(event.post.id)
+        except foreignhold.Busy:
+            self.once_in(_ANEW + event.post.id, foreignsweep.RETRY_SEC, lambda: self._after_flight(event, channel_type),
+                         closed=True)
+            return
+        if held is not None and held.released and not held.gone and foreignentry.changed(held, event.post):
+            await self.ask_anew(held)
 
     def pins_queued(self, event: Any) -> None:
         """RT-6.65: `event` is queued for the agent, whichever path judged the post before: the oldest pin held for
@@ -839,7 +869,7 @@ async def _as_kept(a: _Arrival, kept: Held) -> str:
     (an edit) is held again and asked about anew (RT-6.63 step 7)."""
     post = a.event.post
     if a.event.edited and a.gate.flying(kept.key):  # the text before it goes on now: judged after it
-        return a.gate.behind(a.event, a.channel_type)
+        return a.gate.behind_flight(a.event, a.channel_type)
     a.gate._waiting.pop(post.id, None)
     if not kept.released or kept.gone:
         _blank(a, kept)
