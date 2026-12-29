@@ -25,7 +25,7 @@ name = "choirbus-vibe-probe-pre-agent"
 type = "pre_agent"
 command = 'sh "$PLUGIN_ROOT/hooks/probe-pre-agent.sh"'
 timeout = 10.0
-description = "Log the turn; answer /choirbus-join in the terminal alone"
+description = "Log the turn; answer the person's /choirbus-join: the bus line and the NATS login state, a waiting login's link and code, in the terminal alone (never the model)"
 
 [[hooks]]
 name = "choirbus-vibe-wake"

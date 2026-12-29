@@ -88,6 +88,21 @@ Instructions  Read what waits for you on the bus with wait_for_events and deal w
 
 A tool that needs your yes waits for you in the loop's turns too.
 
+## /choirbus-join
+
+Type `/choirbus-join` and the answer is yours alone: whether this session is on the bus (and
+as whom), else why not, and the NATS login state — a waiting login's link and code included
+([RT-6.34](../docs/arc42/06-runtime-view.md#634-the-login-and-its-approval)). The hook asks
+the session's bus server, the same `GET /v1/login/state` the OpenCode plugin and the pi
+extension ask, and prints only named fields; the model never sees the prompt, the answer or
+the code, not later either, also after a resume. `/choirbus-join again` asks for a new
+approval (at most 4 an hour, never while one waits, a token is held or the cooldown runs: the
+server decides).
+
+Before the agent's first bus tool call there is no server to ask: the command then says that
+the bus session has not started yet and to send any message first. A login link and code the
+command showed is marked shown, so the server sends no second line for it.
+
 ## Install (probe, from a checkout)
 
 The plugin is installed per project, into `<project>/.vibe/plugins`: its bus session serves
