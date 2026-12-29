@@ -220,6 +220,31 @@ async def test_what_waited_behind_the_one_being_judged_still_waits(restarted: An
     assert {*_ids(HOME, 8, 9)} <= h.p.inbox._seen_ids  # read again, neither comes beside itself
 
 
+async def test_no_timer_is_due_any_more_while_a_closing_inbox_waits_for_the_one_being_judged(
+        restarted: Any, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    h = await restarted(opens=False)
+    await _opened(h)
+    await _says(h, 1, 8, 9)
+    gate, there, left = h.p.inbox._foreign, asyncio.Event(), []  # type: ignore[var-annotated]
+
+    async def stuck(*_a: Any) -> None:
+        there.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            left.append(foreigngate._UNKEPT in gate._timers)
+    monkeypatch.setattr(gate, "judge", stuck)
+    first, second = await h.p.inbox.take(timeout_sec=0.01)
+    await h.p.inbox.ack([first, second])
+    gate._wait_unkept(first, "O")
+    gate._timers[foreigngate._UNKEPT][1]._run()
+    await until(there.is_set, what="the first one judged")
+    gate._wait_unkept(second, "O")
+    assert foreigngate._UNKEPT in gate._timers
+    await h.p.inbox.close()
+    assert left == [False] and list(gate._unkept) == _ids(HOME, 8, 9)
+
+
 @pytest.mark.parametrize("kept", ["waits", "handed on", ""], ids=["one that waits for the gate", "one its entry hands on", "any other"])
 async def test_what_the_gate_brings_back_itself_does_not_wait_in_the_queue_beside_it(restarted: Any, kept: str) -> None:  # noqa: F811
     h = await restarted(opens=False)

@@ -380,12 +380,12 @@ class Gate:
         """The inbox closes: none of the posts that wait with no entry is judged after it, so none goes into a queue
         nobody reads. Their place stays: this inbox's next connect goes on with them (`connected`), else the next
         process reads them."""
+        if (timer := self._timers.pop(_UNKEPT, None)) is not None:
+            timer[1].cancel()
         judging = list(self._judging)
         for task in judging:
             task.cancel()
         await asyncio.gather(*judging, return_exceptions=True)
-        if (timer := self._timers.pop(_UNKEPT, None)) is not None:
-            timer[1].cancel()
 
     async def _judge_again(self, event: Any, channel_type: str | None) -> None:
         """A waiting post the store did not keep, judged from its timer: by its entry where one was written since,
