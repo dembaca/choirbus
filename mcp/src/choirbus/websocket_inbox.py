@@ -843,8 +843,10 @@ class WebSocketInbox:
                 # that newly wakes this agent (it passed `_edit_may_wake`, once per post) is receipted
                 # like a new post (#892).
                 await self._receipt(event, event.kind, channel_type)
-            self._foreign.queued(event)  # RT-6.63 step 7: a post handed on counts once it is in the queue
-            await self._put(event)
+            if self._foreign.queued(event):  # RT-6.63 step 7: a post handed on counts once it is in the queue
+                await self._put(event)
+            else:
+                self._foreign.broken_off(event, channel_type)  # the session ended meanwhile
         except BaseException:
             self._foreign.broken_off(event, channel_type)  # RT-6.63 step 7: a cancel too, the post is looked at again
             raise
