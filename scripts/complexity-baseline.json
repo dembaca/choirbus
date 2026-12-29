@@ -53,7 +53,6 @@
   "mcp/src/choirbus/mandate.py::held": [18],
   "mcp/src/choirbus/mandate.py::observe": [17],
   "mcp/src/choirbus/nats_port.py::_catch_up": [19],
-  "mcp/src/choirbus/nats_port.py::_history_back": [29],
   "mcp/src/choirbus/nats_port.py::_history_post": [36],
   "mcp/src/choirbus/nats_port.py::_history_walk": [30],
   "mcp/src/choirbus/nats_port.py::_on_post": [33],

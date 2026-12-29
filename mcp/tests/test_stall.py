@@ -1325,3 +1325,23 @@ def _held_for(held):
     async def held_by_askers(posts):
         return dict(held)
     return held_by_askers
+
+
+async def test_a_failed_history_read_judges_only_its_range_and_looks_again_soon(bus):
+    """#1861, RT-6.19 step 2 (RT-6.14 step 3): after a failed history read a post older than
+    the range read counts neither open nor done, the look wakes nobody and saves nothing, and
+    the next look comes within stall.RETRY_SEC, not after the backoff."""
+    from choirbus.history_cache import CAP, ERROR, Reach
+
+    _open(bus, "task")  # a task of an hour ago, quiet since 50 min: a stall when read whole
+    reach = {"r": Reach(int((NOW - 30 * 60) * 1000), ERROR, "timed out")}
+
+    async def history_reach(channel_id=None):
+        return reach["r"]
+
+    bus.history_reach = history_reach
+    wait = await look(bus)
+    assert bus.woken == [] and wait is not None and wait <= stall.RETRY_SEC
+    reach["r"] = Reach(int((NOW - 30 * 60) * 1000), CAP)  # the cap is no failure: judged as read
+    await look(bus)
+    assert bus.woken

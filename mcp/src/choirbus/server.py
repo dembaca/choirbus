@@ -1195,6 +1195,22 @@ async def _work_posts(client: ChatPort, channel_id: str = "",
     return posts, {i: known[i] for i in ids if i in known}
 
 
+async def _reach_note(client: ChatPort, channel_id: str | None = None) -> dict[str, dict[str, str]]:
+    """The note on the last task window read (#1861, RT-6.14 step 3), as `{read: …}`: `{kind:
+    partial, text}` when a history request failed or timed out, `{kind: read_back_to, text}` at
+    the page cap; nothing for a whole window, and for a chat that keeps no reach."""
+    read = getattr(client, "history_reach", None)
+    if read is None:
+        return {}
+    try:
+        reach = await read(channel_id)
+    except Exception as exc:  # noqa: BLE001 — no note rather than no answer
+        log.debug("the history reach not read: %s", exc)
+        return {}
+    note = reach.note() if reach is not None else None
+    return {"read": note} if isinstance(note, dict) else {}
+
+
 def _post_times(posts: Sequence[Post]) -> dict[str, float]:
     """Each post's time (server time, epoch s) by its id, for judging posts read back by the
     record that covered their own time (#438); only the read-back judgements pass it, never an
@@ -4490,7 +4506,8 @@ async def coordinator(action: str = "who", scope: str = "home", to: str = "") ->
     waits until the holder releases or its lease runs out), "release" (right
     after the agent you handed over to ACKed; to: whom, else a pending take or
     the agent it moved from), "tasks" (open tasks and asks)
-    or "roster" (reachable agents), one row each (RT-6.14). scope="all":
+    or "roster" (reachable agents), one row each (RT-6.14); "tasks" adds
+    `read` when people's posts reach back less than 14 days. scope="all":
     both per channel you are in, with its crown, and asks per human.
     No crown: the oldest reachable peer takes it, else no_coordinator says why none may; a 💤 one loses it in 150 s. A move
     comes as event crown_moved. Holding it, read coordinator.md next to the skill.
@@ -4525,7 +4542,8 @@ async def coordinator(action: str = "who", scope: str = "home", to: str = "") ->
             live, gone = await _live_asks(client, posts, names, trusted, set(foreign), await lease.roster(client))
             return _out("coordinator", {
                 "tasks": await _tasks(client, posts, names),
-                "asks": live + await _queued_rows(client), **gone})
+                "asks": live + await _queued_rows(client), **gone,
+                **await _reach_note(client)})  # #1861: how far back people's posts were read
         return _out("coordinator", await _roster_out(client, posts, names))
     if action not in ("who", "take", "release"):
         return _refused("coordinator", 'action must be "who", "take", "release", "tasks" or "roster"')

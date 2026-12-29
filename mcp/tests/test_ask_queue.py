@@ -668,3 +668,24 @@ async def test_another_agents_held_ask_stays_in_tasks(bus):
     assert await listed() == (False, False)  # the chat alone: answered
     bus.held_records = {pid: True}
     assert await listed() == (True, True)
+
+
+@pytest.mark.asyncio
+async def test_tasks_say_how_far_back_peoples_posts_were_read(bus):
+    """#1861, RT-6.14 step 3: coordinator("tasks") carries the history read's note: `partial`
+    with its reason on a failed read, `read_back_to` at the page cap, none for the whole window."""
+    from choirbus.history_cache import CAP, DONE, ERROR, Reach
+
+    reach = {"r": Reach(1_700_000_000_000, ERROR, "timed out")}
+
+    async def history_reach(channel_id=None):
+        return reach["r"]
+
+    bus.history_reach = history_reach
+    out = json.loads(await server.coordinator("tasks"))
+    assert out["read"]["kind"] == "partial" and "timed out" in out["read"]["text"]
+    reach["r"] = Reach(1_700_000_000_000, CAP)
+    out = json.loads(await server.coordinator("tasks"))
+    assert out["read"]["kind"] == "read_back_to" and "2023-11-14" in out["read"]["text"]
+    reach["r"] = Reach(1_700_000_000_000, DONE)
+    assert "read" not in json.loads(await server.coordinator("tasks"))
