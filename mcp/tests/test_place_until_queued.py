@@ -4,6 +4,7 @@ people position - until it waits in the agent's queue. One whose way there broke
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import Callable
 from dataclasses import replace
@@ -140,48 +141,62 @@ async def test_a_persons_post(
     assert backlog.Backlog(path, {}, now=time.time()).starts() == {"home": 29 if ends else 31}
 
 
-@pytest.mark.parametrize("when", ["waits", "at the gate", "past the gate"])
-async def test_a_closed_inbox_judges_none_again(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, breaks: Any, when: str) -> None:
-    """Its place stays, for the next process, or for this inbox where it opens again before it was judged."""
+@pytest.mark.parametrize("when", ["waits", "not begun", "judge", "_stands_for", "_for_named"])
+@pytest.mark.parametrize("opens", [True, False], ids=["it opens again", "the process ends"])
+async def test_a_closed_inbox_judges_none_again(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, breaks: Any, when: str,
+                                                opens: bool) -> None:
+    """Its place stays, and the post comes once: where this inbox opens again, else in the next process."""
     path = tmp_path / "m.json"
     w, bus, _b = _wired(monkeypatch, path)
-    gate = w.inbox._foreign
+    gate, no = w.inbox._foreign, "30".ljust(26, "p")
+    body = json.dumps({"v": 1, "kind": "post", "text": "no", "name": "dembaca", "mm": no}).encode()
+
+    async def says(seq: int, n: int, what: bytes) -> None:
+        await bus._on_person_deliver("home", "bus.hu.home.dembaca", _hu(bus, seq, n), what)
+        await _settled()
     try:
         await w.inbox.ensure_connected()
-        for n, seq in enumerate((29, 30), start=1):
-            says = bus._on_person_deliver("home", "bus.hu.home.dembaca", _hu(bus, seq, n), _post_body(f"{seq}".ljust(26, "p")))
-            await (breaks(w.inbox, "30".ljust(26, "p"), "judge", "an error", says) if seq == 30 else says)
-            await _settled()
-            await w.inbox.ack(await w.inbox.take(timeout_sec=0.01))
-        timer, there, goes_on = gate._timers[foreigngate._UNKEPT][1], asyncio.Event(), asyncio.Event()
-        if when != "waits":
-            where, step = (foreigngate.Gate, "judge") if when == "at the gate" else (WebSocketInbox, "_for_named")
-            real = getattr(where, step)
-
-            async def slow(self: Any, *a: Any) -> Any:
-                there.set()
-                await goes_on.wait()
-                return await real(self, *a)
-            monkeypatch.setattr(where, step, slow)
-            timer.cancel()
-            del gate._timers[foreigngate._UNKEPT]
-            gate.once_in(foreigngate._UNKEPT, 0, gate._judge_unkept)
-            await until(there.is_set, what="the post judged again")
-            timer = None
+        await says(29, 1, _post_body("29".ljust(26, "p")))
+        await w.inbox.ack(await w.inbox.take(timeout_sec=0.01))
+        await breaks(w.inbox, no, "judge", "an error", says(30, 2, body))
+        assert w.inbox.unhanded() == []
+        timer, goes_on = gate._timers[foreigngate._UNKEPT][1], asyncio.Event()
+        if when == "not begun":
+            timer._run()  # as the loop runs it: the task is made, and has not had its first step
+        elif when != "waits":
+            timer._run()
+            await _stuck_at(monkeypatch, foreigngate.Gate if when == "judge" else WebSocketInbox, when, goes_on)
         await w.inbox.close()
         queued = [e.post.id for e in w.inbox.unhanded()]
-        assert foreigngate._UNKEPT not in gate._timers and (timer is None or timer.cancelled())
+        assert queued == ([no] if when == "_for_named" else []) and foreigngate._UNKEPT not in gate._timers
         goes_on.set()
         await _settled()
         assert [e.post.id for e in w.inbox.unhanded()] == queued and backlog.load_marks(path).seq == {"home": 29}
-        if when == "waits":
+        if opens:
             await w.inbox.ensure_connected()
-            await until(lambda: foreigngate._UNKEPT in gate._timers, what="its timer")
-            await gate._judge_unkept()
-            assert [e.post.id[:2] for e in w.inbox.unhanded()] == ["30"]
+            await _settled()
+            assert (foreigngate._UNKEPT in gate._timers) == (not queued)
+            for _again in range(2):
+                await gate._judge_unkept()
+                await says(30, 1, body)  # read again from its place
+            assert [(e.post.id, e.post.message) for e in w.inbox.unhanded()] == [(no, "no")]
+            await w.inbox.ack(await w.inbox.take(timeout_sec=0.01))
+            assert backlog.load_marks(path).seq == {"home": 30} and not gate._unkept
     finally:
         await w.inbox.close()
-    assert backlog.Backlog(path, {}, now=time.time()).starts() == {"home": 29}
+    assert backlog.Backlog(path, {}, now=time.time()).starts() == {"home": 30 if opens else 29}
+
+
+async def _stuck_at(monkeypatch: pytest.MonkeyPatch, where: Any, step: str, goes_on: asyncio.Event) -> None:
+    """The next post's way waits at `step` for `goes_on`."""
+    real, there = getattr(where, step), asyncio.Event()
+
+    async def slow(self: Any, *a: Any) -> Any:
+        there.set()
+        await goes_on.wait()
+        return await real(self, *a)
+    monkeypatch.setattr(where, step, slow)
+    await until(there.is_set, what="the post judged again")
 
 
 async def test_what_waited_behind_the_one_being_judged_still_waits(restarted: Any, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
@@ -194,12 +209,15 @@ async def test_what_waited_behind_the_one_being_judged_still_waits(restarted: An
         there.set()
         await asyncio.Event().wait()
     monkeypatch.setattr(gate, "judge", stuck)
-    for event in await h.p.inbox.take(timeout_sec=0.01):
+    events = await h.p.inbox.take(timeout_sec=0.01)
+    await h.p.inbox.ack(events)
+    for event in events:
         gate._wait_unkept(event, "O")
-    task = asyncio.ensure_future(gate._judge_unkept())
+    gate._timers[foreigngate._UNKEPT][1]._run()
     await until(there.is_set, what="the first one judged")
     await h.p.inbox.close()
-    assert task.done() and list(gate._unkept) == _ids(HOME, 9)
+    assert list(gate._unkept) == _ids(HOME, 8, 9) and foreigngate._UNKEPT not in gate._timers
+    assert {*_ids(HOME, 8, 9)} <= h.p.inbox._seen_ids  # read again, neither comes beside itself
 
 
 @pytest.mark.parametrize("kept", ["waits", "handed on", ""], ids=["one that waits for the gate", "one its entry hands on", "any other"])
