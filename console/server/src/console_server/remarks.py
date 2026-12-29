@@ -147,7 +147,7 @@ class Bounds(answers.Bounds):
 
     def __init__(self) -> None:
         super().__init__()
-        self._hour: dict[str, deque[float]] = {}
+        self._hour: dict[str, deque[tuple[float, asyncio.Future[answers.Result]]]] = {}
 
     def take(self, who: str, req: answers.Bounded, now: float | None = None
              ) -> asyncio.Future[answers.Result] | None:
@@ -155,17 +155,17 @@ class Bounds(answers.Bounds):
         if who not in self._hour and len(self._hour) >= answers.PEOPLE_MAX:
             self._hour.clear()
         seen = self._hour.setdefault(who, deque())
-        while seen and at - seen[0] > HOUR_SEC:
+        while seen and at - seen[0][0] > HOUR_SEC:
             seen.popleft()
         if len(seen) >= PER_HOUR:
             return None
         slot = super().take(who, req, at)
         if slot is not None:
-            seen.append(at)
+            seen.append((at, slot))
         return slot
 
-    def refused(self, who: str) -> None:
-        """NATS refused the remark last taken for `who`: it does not count within the hour. The
-        minute's bound keeps it."""
+    def refused(self, who: str, slot: asyncio.Future[answers.Result]) -> None:
+        """NATS refused the remark `slot` was taken for: that one does not count within the hour.
+        The minute's bound keeps it."""
         if seen := self._hour.get(who):
-            seen.pop()
+            self._hour[who] = deque(one for one in seen if one[1] is not slot)

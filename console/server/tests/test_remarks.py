@@ -181,6 +181,35 @@ async def test_a_refused_remark_is_not_counted_within_the_hour(console: Any, mon
     assert got == [403, 403, 503, 200, 429] and len(sent) == 1
 
 
+async def test_a_refused_remark_gives_back_its_own_place_alone(monkeypatch: Any) -> None:
+    """Two go out side by side and the first is refused: the second still counts for its hour."""
+    monkeypatch.setattr(remarks, "PER_HOUR", 2)
+    bounds = remarks.Bounds()
+    first = bounds.take("s", decoded(ask="n1:dev:1"), now=0.0)
+    assert first is not None and bounds.take("s", decoded(ask="n1:dev:2"), now=100.0) is not None
+    bounds.refused("s", first)
+    assert bounds.take("s", decoded(ask="n1:dev:3"), now=200.0) is not None
+    assert bounds.take("s", decoded(ask="n1:dev:4"), now=remarks.HOUR_SEC + 50) is None
+
+
+async def test_refused_remarks_count_within_the_minute(console: Any, monkeypatch: Any) -> None:
+    """Seven tries, each refused by NATS: six times 403, then 429."""
+    monkeypatch.setattr(answers, "PER_ASK_SEC", 0.0)
+    _view, sent, out = view_with(monkeypatch, console)
+    out.extend(["refused"] * 7)
+    got = [(await post(console, remark(f"text {n}")))[0] for n in range(7)]
+    assert got == [403] * 6 + [429] and sent == []
+
+
+async def test_a_member_may_send_none(console: Any, monkeypatch: Any) -> None:
+    """The console refuses a member itself, before any publish."""
+    _view, sent, _out = view_with(monkeypatch, console)
+    monkeypatch.setattr(console, "_member_view", lambda headers: True)
+    monkeypatch.setattr(console, "_operator", lambda headers: auth.Operator(
+        operator=False, username="eve", display="Eve", groups=(), sub="s-2"))
+    assert (await post(console, remark())) == (403, {"state": "not_operator"}) and sent == []
+
+
 @pytest.mark.parametrize("case", [("unavailable", 503, "unavailable"), ("refused", 403, "no_right")])
 async def test_nothing_sent_is_never_sent(console: Any, monkeypatch: Any,
                                                   case: tuple[str, int, str]) -> None:

@@ -658,12 +658,15 @@ class Console:
     def _remark_request(self, headers: dict[str, str]
                         ) -> "tuple[auth.Operator, remarks.Request] | httpd.Response":
         """(who posts, the request) of a remark POST, or the refusal of the login or the shape:
-        413 over its bound, 400 off the rules."""
+        403 `not_operator` for a member too, who has no right to one; 413 over its bound, 400 off
+        the rules."""
         if not self._same_origin(headers):
             return self._answer_refused("cross_site", 403)
         operator = self._answerer(headers)
         if isinstance(operator, httpd.Response):
             return operator
+        if not operator.operator:
+            return self._answer_refused("not_operator", 403)
         if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
             return self._answer_refused("media_type", 415)
         try:
@@ -711,7 +714,7 @@ class Console:
             slot.cancel()
             raise
         if sent == "refused":
-            self.remark_bounds.refused(who)
+            self.remark_bounds.refused(who, slot)
         if sent != "sent":
             return self._answer_not_sent(who, req, slot, sent, view, self.remark_bounds)
         log.info("console remark: home %s ask %s (%d bytes) by %s", req.home, req.ask,
