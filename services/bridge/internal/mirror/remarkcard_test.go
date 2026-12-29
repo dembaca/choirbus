@@ -118,6 +118,42 @@ func TestAReplyThatNamesARemarkAnswersItUnderALaterPost(t *testing.T) {
 	}
 }
 
+// A reply names a remark the bridge does not hold: a plain post, no person named, nothing quoted.
+func TestAReplyToARemarkNotHeldIsAPlainPost(t *testing.T) {
+	for why, lose := range map[string]func(*testing.T, *Mirror){
+		"pushed out by later ones": func(t *testing.T, m *Mirror) {
+			consoleRemark(t, m, sent{seq: 9, body: remarkBody(7, "When?")})
+			for i := range uint64(maxRemarks) {
+				consoleRemark(t, m, sent{seq: 20 + i, body: remarkBody(7, "more")})
+			}
+		},
+		"the bridge restarted": func(t *testing.T, m *Mirror) {
+			consoleRemark(t, m, sent{seq: 9, body: remarkBody(7, "When?")})
+			m.asked = answerCards{}
+			m.PersonPosted("askpost", "bobspost2", "bob", "bob again")
+		},
+	} {
+		t.Run(why, func(t *testing.T) {
+			m, sink := remarkCard(t)
+			lose(t, m)
+			root := uint64(7)
+			msg := message.Msg{Kind: message.Post, Text: "on Monday", Root: &root,
+				Props: map[string]any{m.Prefix + "answers_remark": m.natsID(9)}}
+			if err := m.Handle(context.Background(), channel, "agent-a", 50, msg); err != nil {
+				t.Fatal(err)
+			}
+			p := sink.posts[len(sink.posts)-1]
+			if p.props["attachments"] != nil || !strings.Contains(p.text, "on Monday") ||
+				strings.Contains(p.text, "bob") || strings.Contains(p.text, "alice") {
+				t.Errorf("not a plain post: %+v", p)
+			}
+			if c := answerTo(t, m, sink, 51, 0); c["title"] != "Answer to bob" {
+				t.Errorf("the reply to the last post: %v", c)
+			}
+		})
+	}
+}
+
 // The copy failed and is tried again: an agent that answered in between gets no second card.
 func TestARemarkCopiedAtTheSecondTryGivesOneCard(t *testing.T) {
 	m, sink := remarkCard(t)

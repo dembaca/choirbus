@@ -221,18 +221,14 @@ func (a *answerCards) evict() {
 }
 
 // questionOf is the question a reply answers: the console remark it names (taken, its
-// answersRemark), also under a later post, else the thread's last post.
+// answersRemark), also under a later post, nil where that one is not held (any more): nobody is
+// named for it. A reply that names none answers the thread's last post.
 func (a *answerCards) questionOf(root, taken string) *question {
-	var post *question
-	for q := a.threads[root]; q != nil; q = q.before {
-		if q.remark != "" && q.remark == taken {
-			return q
-		}
-		if q.remark == "" && post == nil {
-			post = q
-		}
+	q := a.threads[root]
+	for q != nil && q.remark != taken {
+		q = q.before
 	}
-	return post
+	return q
 }
 
 // taken is the console remark msg follows by its agent's server, "" for none.
