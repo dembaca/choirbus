@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -667,3 +668,11 @@ async def test_the_held_posts_are_judged_as_open_calls_when_ad_hoc_begins(
     _as(three, NAME_A)
     await server._adhoc_began()
     assert lease.plain_wake(NAME_A, post.user_id, post) == lease.WAKE_OPEN and rejudged == [1]
+
+
+def test_wait_for_events_names_the_open_call_mark() -> None:
+    """RT-6.62 step 7: wait_for_events' description lists `open_call` beside for_crown and for_circle, as the
+    push's flags (channel._FLAGS) do."""
+    text = Path(server.__file__).read_text()
+    head = text[text.index("async def wait_for_events("):]
+    assert "open_call (ad-hoc: take" in head[:head.index('"""', head.index('"""') + 3)]
