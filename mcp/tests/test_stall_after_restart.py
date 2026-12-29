@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
@@ -14,7 +14,7 @@ import test_foreign_unattested as unattested
 from test_copy_after_restart import ALIAS, BOTS, ME, MY_BOT, OWNER_ACCOUNT, SIBLING, SIBLINGS_BOT, STRANGER, copy, mm, restarted  # noqa: F401
 from test_natsbus import FakeMsg, _reply
 
-from choirbus import a2a, lease, stall, tasks
+from choirbus import a2a, askstate, lease, stall, tasks
 from choirbus.mmjson import post_of
 from choirbus.natsbus import Message, encode, encode_claim
 
@@ -26,6 +26,13 @@ Row = tuple[int, str, str, str, str]  # sequence, sender ("me": this session), k
 ROOT: Row = (2, "me", "", ACTION, "a thread of an agent")
 TASK: Row = (2, "me", "task", ACTION, f"TASK @{SIBLING} build it")
 TAKEN: Row = (3, SIBLING, "ack", FYI, "ACK on it")
+
+
+@pytest.fixture(autouse=True)
+def _names_forgotten() -> Iterator[None]:
+    """The agent names a roster read leaves in the module stay out of the next test, here and in the next file."""
+    yield
+    tasks.note_agents({})
 
 
 def _note(kind: str, intent: str) -> dict[str, Any]:
@@ -59,7 +66,7 @@ def _person_root() -> dict[str, Any]:
 
 async def _after(restarted: Callable[..., Any], *rows: Row, person: bool = False) -> Any:  # noqa: F811
     """A new process whose read holds the rows as copies only: in a person's thread, else under the first row."""
-    tasks.note_agents({})
+    tasks.note_agents({})  # a new process
     h = await restarted()
     h.history[:] = [_person_root()] * person + [
         _copied(h.p.me, r, mm(1) if person else "" if r is rows[0] else mm(rows[0][0])) for r in rows]
@@ -171,3 +178,140 @@ async def test_the_crown_holder_s_own_copies_are_no_activity_of_others(restarted
     look = await _look(h)
     assert look.quiet == int((T0 + 180) * 1000) + 300
     assert look.nxt == pytest.approx(T0 + 240 + 0.3 + stall.stall_sec(), abs=0.01)
+
+
+# --- open asks: the original is gone, the copy tells what it asked ---------------------------------------------------
+
+CARD = [{"title": "Which port?", "text": "the card's text"}]
+QUESTION: Row = (3, SIBLING, a2a.ASK, a2a.REPLY, "\u2753 @me")
+PLEASE: Row = (3, SIBLING, a2a.ASK, a2a.REPLY, f"\U0001F64B @{ME}")
+WORKS: Row = (4, "me", "task", ACTION, f"TASK @{SIBLING} build it")
+ITS_ACK: Row = (5, SIBLING, "ack", FYI, "ACK on it")
+
+
+async def _asked_before(restarted: Any, *rows: Row) -> tuple[stall._Look, Any]:  # noqa: F811
+    """The check with the ask (the first row, with its card) over NATS, and the process after it with its copy."""
+    h = await restarted()
+    for r in rows:
+        under = {"root": 4} if r is ITS_ACK else {}
+        row = r if r[2] != a2a.ASK else (*r[:4], f"{r[4]} \u2014 **{CARD[0]['title']}**")
+        await _original(h, row, **under)
+    before = await _look(h)
+    await h.p.end()
+    h = await _after(restarted, *rows)
+    for raw, r in zip(h.history, rows, strict=True):
+        raw["root_id"] = mm(4) if r is ITS_ACK else ""
+    h.history[0]["props"]["attachments"] = CARD
+    return before, h
+
+
+def _shown(look: stall._Look) -> list[dict[str, Any]]:
+    """The items without their last activity's time: a copy is written a moment after its original."""
+    return [{k: v for k, v in i.items() if k not in ("at", "last")} for i in look.found]
+
+
+async def _states(h: Any, *open_asks: int) -> None:
+    """The asker's own record of its open asks (RT-6.52 step 8)."""
+    now = time.time()
+    await h.p.presence(f"askstate.home.{SIBLING}", askstate.encode(
+        [askstate.AskState(f"n1:home:{n}", "question", False, False, True) for n in open_asks], int(now)), now)
+
+
+@pytest.mark.parametrize("rows", [[QUESTION], [PLEASE], [PLEASE, WORKS, ITS_ACK]],
+                         ids=["to the crown", "to a human", "to a human, with the asker's task"])
+@pytest.mark.parametrize("record", [True, False], ids=["the asker's record", "no record"])
+async def test_an_open_ask_stays_as_it_was(restarted: Any, rows: list[Row], record: bool) -> None:  # noqa: F811
+    """RT-6.25 step 7, RT-6.11: its id, its question, who is next, and what it says of the asker's task."""
+    before, h = await _asked_before(restarted, *rows)
+    if record:
+        await _states(h, 3)
+    after = await _look(h)
+    assert _shown(after) == _shown(before) and len(before.found) == len(rows) - (ITS_ACK in rows)
+    assert before.found[0]["what"] == ("question" if rows == [QUESTION] else "ask")
+    assert before.found[0]["title"] == CARD[0]["title"]
+
+
+@pytest.mark.parametrize("row", [QUESTION, PLEASE], ids=["to the crown", "to a human"])
+@pytest.mark.parametrize("closed", ["a person's yes", "a reply", "the asker's record lacks it"])
+async def test_a_closed_ask_does_not_come_back(restarted: Any, row: Row, closed: str) -> None:  # noqa: F811
+    """#730: an agent's check mark is not in the bridge's history, so the asker's own record says what it closed."""
+    _before, h = await _asked_before(restarted, row)
+    at = int((T0 + 400) * 1000)
+    if closed == "a person's yes":
+        h.history[0]["metadata"] = {"reactions": [{"user_id": OWNER_ACCOUNT, "emoji_name": "+1", "create_at": at, "anchor": ME}]}
+    elif closed == "a reply":
+        h.history.append(copy(9, user=OWNER_ACCOUNT, text="4222", bot=False, anchor=ME, props={}, root_id=mm(3), create_at=at, update_at=at))
+    else:
+        await _states(h)
+    assert _found(await _look(h)) == []
+
+
+@pytest.mark.parametrize("record", [True, False], ids=["the asker's record", "no record"])
+async def test_a_day_old_ask_stays_only_by_its_asker_s_record(restarted: Any, record: bool) -> None:  # noqa: F811
+    """Without the record nobody can say whether it was closed, and it would be listed for the 14 days of the read."""
+    _before, h = await _asked_before(restarted, PLEASE)
+    h.history[0]["create_at"] = int((time.time() - 90_000) * 1000)
+    if record:
+        await _states(h, 3)
+    assert [f[:2] for f in _found(await _look(h))] == ([("ask expired", "n1:home:3")] if record else [])
+
+
+async def test_an_answer_that_approves_nothing_closes_no_copied_ask(restarted: Any) -> None:  # noqa: F811
+    """RT-6.42 step 9: the same judgement as on the original, whichever id the reaction was judged under."""
+    _before, h = await _asked_before(restarted, PLEASE)
+    h.history[0]["metadata"] = {"reactions": [{"user_id": OWNER_ACCOUNT, "emoji_name": "+1", "create_at": int((T0 + 400) * 1000), "anchor": ME}]}
+    client = h.p.inbox.client
+
+    async def unapproved(posts: Any) -> set[tuple[str, ...]]:
+        return {("reaction", p.id, r.emoji_name, r.user_id) for p in posts for r in p.reactions}
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(client, "unapproved", unapproved)
+        assert [f[:2] for f in _found(await _look(h))] == [("ask", "n1:home:3")]
+
+
+# --- a copy written late ---------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("person", [True, False], ids=["a person's root", "an agent's root"])
+async def test_a_late_copy_of_an_older_post_answers_no_newer_question(restarted: Any, person: bool) -> None:  # noqa: F811
+    """The stream's order counts, not when the bridge wrote the copy."""
+    late: Row = (3, SIBLING, "ack", FYI, "ACK on it")
+    h = await _after(restarted, *([late] if person else [ROOT, late]), person=person)
+    h.history[1]["create_at"] = h.history[1]["update_at"] = int((T0 + 60 * 7) * 1000)
+    await _original(h, (5, "me", "", ACTION, f"@{SIBLING} and this?"), **({"mm_root": mm(1)} if person else {"root": 2}))
+    assert _found(await _look(h)) == [("post", "n1:home:5", SIBLING)]
+
+
+async def test_a_late_waiting_hides_no_task_that_went_on(restarted: Any) -> None:  # noqa: F811
+    waiting: Row = (4, SIBLING, "waiting", FYI, "WAITING for the night run")
+    h = await _after(restarted, TASK, TAKEN, waiting)
+    h.history[2]["create_at"] = int((T0 + 60 * 9) * 1000)
+    await _original(h, (6, SIBLING, "progress", FYI, "PROGRESS goes on"), root=2)
+    assert [f[:2] for f in _found(await _look(h))] == [("task active", "n1:home:2")]
+
+
+# --- whose bot an account is -----------------------------------------------------------------------------------------
+
+def test_the_roster_s_bot_is_an_agent_s_where_the_records_are_not_read() -> None:
+    """RT-6.14 step 3: by the bridge's bot records, else by the bot the roster shows, whatever else that bot wrote."""
+    names = {SIBLINGS_BOT: "bb-sibling", MY_BOT: "bb-me", OWNER_ACCOUNT: ME}
+    of_copy = post_of(_copied("agent-x", TAKEN, ""))
+    plain = post_of({"id": mm(9), "user_id": SIBLINGS_BOT, "message": "no copy", "create_at": 9})
+    claims = post_of(_copied("agent-x", TAKEN, "") | {"id": mm(8), "user_id": OWNER_ACCOUNT})
+    tasks.note_agents({}, bots={"bb-sibling": SIBLING})
+    assert tasks.copiers([of_copy, plain, claims], names) == {SIBLINGS_BOT: SIBLING}
+    assert tasks.copiers([of_copy], names, {MY_BOT: "agent-x"}) == {SIBLINGS_BOT: SIBLING}
+    tasks.note_agents({})
+    assert tasks.copiers([of_copy], names) == {}
+    assert tasks.copiers([of_copy], names, {SIBLINGS_BOT: "agent-y"}) == {SIBLINGS_BOT: "agent-y"}
+
+
+def test_a_check_without_an_own_name_counts_every_post_as_another_s() -> None:
+    p = post_of({"id": mm(1), "user_id": "", "message": "hello", "create_at": 5})
+    assert stall.quiet_since([p], ["agent"], "", {MY_BOT: ""}) == (5, 0)
+
+
+def test_a_post_that_names_its_own_author_waits_for_nobody() -> None:
+    agents = {SIBLING: SIBLING, STRANGER: STRANGER}
+    text = f"@{SIBLING} here, and @{STRANGER}?"
+    assert stall._addressed(text, agents, SIBLING) == [STRANGER]
+    assert stall._addressed(text, agents, "") == [SIBLING, STRANGER]

@@ -173,7 +173,7 @@ def _agents(roster: Sequence[Any]) -> dict[str, str]:
 def _addressed(message: str, agents: Mapping[str, str], author: str) -> list[str]:
     """The agents of the roster (`agents`: _agents) a post names, by any name of theirs as a TASK's are read
     (tasks.agent_of: NATS name, bridge bot, readable name), without its author."""
-    named = (agents.get(tasks.agent_of(name).lower()) or agents.get(name, "") for name in tasks.mentions(message))
+    named = (agents.get(tasks.agent_of(name).lower(), "") for name in tasks.mentions(message))
     return [agent for agent in dict.fromkeys(named) if agent not in ("", author)]
 
 
@@ -182,6 +182,38 @@ def _name_originals(found: Sequence[dict[str, Any]], copied: Mapping[str, str]) 
     the restart, so the list and its backoff stay the same (#1851)."""
     for i in found:
         i["id"] = copied.get(i["id"], i["id"])
+
+
+async def _asks_back(client: ChatPort, uid: str, posts: Sequence[Post], copied: Mapping[str, str],
+                     bots: Mapping[str, str], roster: Sequence[Any], chan: str, now_ms: int) -> dict[str, str]:
+    """The copied asks that may still wait, copy id -> NATS id (RT-6.19 step 2, #1851). The bridge's history shows
+    people's reactions, not the ✅ of an agent that closed an ask, so the asker says it: this session's own asks
+    file, else the fresh ask state record of an agent on the `roster`, which covers its own home's asks alone (none
+    in a guest channel `chan`). Without either an ask counts for its 24 h, not for the days of the read (#730)."""
+    asked = [p for p in posts if p.kind == a2a.ASK and p.id in copied]
+    if not asked:
+        return {}
+    waits = {} if chan else await _waiting_asks(client, {_name(r) for r in roster if not r.crown_of})
+    waits[uid] = _own_waiting(uid)
+    return {p.id: copied[p.id] for p in asked if _may_wait(p, copied[p.id], waits.get(bots[p.user_id]), now_ms)}
+
+
+async def _waiting_asks(client: ChatPort, here: Collection[str]) -> dict[str, set[str]]:
+    """Agent -> its asks that wait by its own record, for the agents in `here`; {} when it cannot be read."""
+    try:
+        got = await client.asks_waiting()
+    except Exception as exc:  # noqa: BLE001 — not known: an ask counts for its 24 h
+        log.debug("ask state records not read: %s", type(exc).__name__)
+        return {}
+    return {agent: set(open_) for agent, open_ in got.items() if agent in here}
+
+
+def _own_waiting(uid: str) -> set[str]:
+    return {a[0] for a in asks.waiting(uid)}
+
+
+def _may_wait(p: Post, nats: str, waits: Collection[str] | None, now_ms: int) -> bool:
+    return now_ms - _at(p) < asks.APPROVAL_SEC * 1000 if waits is None else nats in waits
 
 
 def _waits(row: Mapping[str, Any], thread: Sequence[Post], who: Callable[[Post], str], me: str) -> bool:
@@ -463,7 +495,9 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     rows = tasks.build(posts, names, now_ms=now_ms, untrusted=untrusted,
                        coordinators=tasks.coordinators(roster),
                        bots=bots)
-    names = {**names, **bots}  # from here on a copy's author goes by its agent's NATS name
+    # From here on a copy's author goes by its agent's NATS name, and a copied ask that may wait is its original.
+    names = {**names, **bots, **dict(zip(bots.values(), bots.values(), strict=True))}
+    posts = tasks.as_originals(posts, await _asks_back(client, uid, posts, copied, bots, roster, chan, now_ms), bots)
     # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001).
     foreign = await owners.foreign(client, tasks.ask_closers(posts)) if gated else {}
     found = items(posts, names, classes, rows, _agents(roster), now_ms, trusted,
