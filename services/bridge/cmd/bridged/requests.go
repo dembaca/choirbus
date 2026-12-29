@@ -122,6 +122,8 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 		// a thread by its bus id, through the mirror's id map (#1629); never a nil
 		// *store.KV in the interface
 		hist.Copies, hist.PropsPrefix = kv, cfg.Prefix
+		// the agents behind a bot's 👀 (#1841)
+		hist.Reactions = kv
 		out.threadByBusID = true
 	}
 	handlers["history"] = hist.Piece
@@ -164,7 +166,7 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 	// bot-less session whose owners are compared by anchors.
 	relay.Anchors = accounts
 	if me, err := client.Me(ctx); err == nil {
-		relay.BridgeBotID = me
+		relay.BridgeBotID, hist.BridgeBot = me, me
 	} else {
 		log.Warn("bridge: the bridge bot's id was not read; the DM relay cannot refuse it as a recipient", "error", err)
 	}

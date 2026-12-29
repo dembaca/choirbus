@@ -68,9 +68,9 @@ _owed: dict[str, tuple[bool, float]] = {}
 _crown_owed: set[str] = set()
 # The posts whose ⏳ or 👀 this server set (the call succeeded): the holder's own receipt, which
 # `silent_holder` counts without reading it back. A post of a person comes back through the
-# bridge's history, which leaves out every bot's reaction (#845); the NATS port keeps the agents'
-# reactions on it as they come (bounded, for a day, #1841) but forgets them on a restart, so the
-# read shows such a receipt only while kept.
+# bridge's history, whose `reactions` leave out every bot's (#845) and whose `agent_reactions` name
+# 👀 alone (#1841, RT-6.42 step 11); the NATS port keeps the agents' reactions on it as they come
+# (bounded, for a day) but forgets them on a restart, so the read may show no ⏳ of before.
 _set_by_me: dict[str, float] = {}
 _tasks: set[asyncio.Task[None]] = set()
 # The posts a receipt was ever owed for (once per post, also for an edit that wakes later).
@@ -402,9 +402,9 @@ async def silent_holder(client: ChatPort, uid: str) -> bool:
     holder's own server yields. True when a post that needs this holder (the posts
     `arrived` owes a receipt for, the set a peer would watch) is older than the wait
     and has neither 👀 nor ⏳; those posts are then forgotten, so it counts once. A receipt this
-    server set itself counts as it stands (#845): the read shows an agent's reaction on a person's
-    post only as the NATS port kept it (limited, gone after a restart, #1841), so a holder busy in a
-    long turn would otherwise yield its crown over its own ⏳.
+    server set itself counts as it stands (#845): the read shows an agent's ⏳ on a person's
+    post only as the NATS port kept it (limited, gone after a restart; the bridge's history names 👀
+    alone, #1841), so a holder busy in a long turn would otherwise yield its crown over its own ⏳.
     Unreadable reactions: not silent."""
     now, wait = time.time(), life.ack_wait_sec()
     old = [p for p, (_, at) in _owed.items() if p in _crown_owed and now - at >= wait]

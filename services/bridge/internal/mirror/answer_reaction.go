@@ -6,12 +6,19 @@ package mirror
 // and no host counts one, so it is no second answer. The ✅ stays the asking
 // agent's and means "settled": nothing here sets it.
 
-import "context"
+import (
+	"context"
+	"strings"
+)
 
 // consoleSender begins the name a console answer's reaction is counted under in
 // the bridge bot's count per post and emoji (Store.Reaction), which it shares
 // with the agents without a bot of their own. No NATS name has a space.
 const consoleSender = "console "
+
+// ConsoleSender says whether a name counted in the bridge bot's reaction is a
+// person's console answer, no agent's.
+func ConsoleSender(name string) bool { return strings.HasPrefix(name, consoleSender) }
 
 // The reaction each console choice shows, by how many answers of its own the ask
 // has, as the MCP server's console_emoji reads it: go and no for none or two, A

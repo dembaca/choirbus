@@ -97,7 +97,17 @@
 //   - bot marks a post whose author is a bot account (an agent's post, an ask,
 //     a copy); such a post names no person and carries no record;
 //   - each reaction of metadata carries its sender's anchor and account in the
-//     same way, and a reaction of a bot is left out.
+//     same way, and a reaction of a bot is left out;
+//   - agent_reactions, on a person's post only, names the agents whose 👀 (the
+//     one emoji it carries) a bot holds on the post (#1841):
+//     [{agent, emoji_name, create_at}], create_at the bot's reaction's. An
+//     agent's own bot names it only with the mirror's record of that reaction
+//     (the bot's description is a hint, never the proof); the shared bridge
+//     bot's names every sender the mirror counts in it, the console's left out;
+//     any other bot names nobody. The records are those of the channel read,
+//     which is the home the agent's reaction was mirrored as. Left out when it
+//     would be empty, and when a record was not read: the read never fails for
+//     it.
 //
 // A post that is nobody's ordinary post is left out: a deleted one, one of a
 // non-empty type (a join, a header change), and a webhook's (from_webhook or
@@ -115,6 +125,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -149,6 +160,12 @@ const (
 	requestTimeout = 30 * time.Second
 	// userCacheMax bounds the bot marks kept between reads.
 	userCacheMax = 4096
+	// agentNamesTimeout bounds all of one read's lookups of agent_reactions.
+	agentNamesTimeout = 2 * time.Second
+	// maxAgentsPerPost bounds one post's agent_reactions.
+	maxAgentsPerPost = 64
+	// seenEmoji is 👀, the one reaction of a bot a read names (#1841).
+	seenEmoji = "eyes"
 )
 
 // errRunTooLarge is the answer for a window whose one create_at holds more
@@ -233,6 +250,14 @@ type Copies interface {
 	Post(ctx context.Context, home string, seq uint64) (mirror.Post, bool, error)
 }
 
+// ReactionRecords is what the mirror recorded of the agents' reactions
+// (store.KV): whether an agent's own bot holds one, and the senders counted in
+// the shared bot's.
+type ReactionRecords interface {
+	OwnReaction(ctx context.Context, home, ref, emoji, sender string) (bool, error)
+	ReactionSenders(ctx context.Context, home, ref, emoji string) ([]string, error)
+}
+
 // Handler answers one history request. Every field is set once at start.
 type Handler struct {
 	Log  *slog.Logger
@@ -253,10 +278,14 @@ type Handler struct {
 	Copies Copies
 	// PropsPrefix is the props' prefix (CB_PROPS_PREFIX) of the copy's nats_id.
 	PropsPrefix string
+	// Reactions name the agents behind a bot's 👀 (agent_reactions); nil: none.
+	Reactions ReactionRecords
+	// BridgeBot is the shared bridge bot's user id, "" when not known.
+	BridgeBot string
 
 	mu      sync.Mutex
-	isBots  map[string]bool // Mattermost user id -> is_bot, for accounts without a record
-	reading map[string]bool // the agents whose history read runs now
+	users   map[string]botUser // Mattermost user id -> what it is, for accounts without a record
+	reading map[string]bool    // the agents whose history read runs now
 }
 
 // begin marks the agent's read as running; false while one already runs.
@@ -393,6 +422,7 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 		}
 	}
 
+	h.nameAgents(ctx, p.Channel, shaped)
 	return h.parts(p, cid, shaped, limit, capped, readThrough, readBefore)
 }
 
@@ -692,6 +722,23 @@ type answerPost struct {
 	Anchor    string         `json:"anchor"`
 	Account   *answerRecord  `json:"account,omitempty"`
 	Bot       bool           `json:"bot,omitempty"`
+	// AgentReactions are the agents' 👀 on a person's post (#1841).
+	AgentReactions []answerAgentReaction `json:"agent_reactions,omitempty"`
+	eyes           []botEyes             // the bots' 👀 nameAgents resolves
+}
+
+// answerAgentReaction is one agent's reaction, by its NATS name.
+type answerAgentReaction struct {
+	Agent     string `json:"agent"`
+	EmojiName string `json:"emoji_name"`
+	CreateAt  int64  `json:"create_at"`
+}
+
+// botEyes is a bot's 👀 on a person's post: its account, and the agent its
+// description names ("" for none).
+type botEyes struct {
+	user, agent string
+	createAt    int64
 }
 
 // answerMeta is Mattermost's post metadata, as far as a read carries it.
@@ -770,9 +817,13 @@ func (h *Handler) shape(ctx context.Context, bot *mm.Client, post mm.Post, ids b
 	}
 	if post.HasMetadata {
 		out.Metadata = &answerMeta{Reactions: []answerReaction{}}
+		ofAPerson := !isBot && !drop(post)
 		for _, re := range post.Reactions {
 			rAnchor, rRec, rBot := h.person(ctx, bot, re.UserID)
 			if rBot {
+				if ofAPerson && re.EmojiName == seenEmoji {
+					out.eyes = append(out.eyes, botEyes{user: re.UserID, agent: h.agentOf(re.UserID), createAt: re.CreateAt})
+				}
 				continue
 			}
 			out.Metadata.Reactions = append(out.Metadata.Reactions, answerReaction{
@@ -782,6 +833,65 @@ func (h *Handler) shape(ctx context.Context, bot *mm.Client, post mm.Post, ids b
 		}
 	}
 	return out
+}
+
+// nameAgents puts agent_reactions on the posts that carry a bot's 👀; home is
+// the channel read, whose records they are. Its lookups share one bound, and
+// the first one that fails ends them: the field is left out from there on, and
+// the read goes on.
+func (h *Handler) nameAgents(ctx context.Context, home string, posts []answerPost) {
+	if h.Reactions == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, agentNamesTimeout)
+	defer cancel()
+	for i := range posts {
+		if len(posts[i].eyes) == 0 {
+			continue
+		}
+		got, err := h.agentsOn(ctx, home, posts[i])
+		if err != nil {
+			h.log().Warn("history: the agents' reactions not read, left out", "channel", home,
+				"post", posts[i].ID, "error", err)
+			return
+		}
+		posts[i].AgentReactions = got
+	}
+}
+
+// agentsOn is the agents behind one post's bot 👀, each once.
+func (h *Handler) agentsOn(ctx context.Context, home string, post answerPost) ([]answerAgentReaction, error) {
+	var out []answerAgentReaction
+	seen := map[string]bool{}
+	for _, e := range post.eyes {
+		names, err := h.whoSaw(ctx, home, mirror.MMRef(post.ID), e)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			if !seen[name] && len(out) < maxAgentsPerPost {
+				seen[name] = true
+				out = append(out, answerAgentReaction{Agent: name, EmojiName: seenEmoji, CreateAt: e.createAt})
+			}
+		}
+	}
+	return out, nil
+}
+
+// whoSaw is the agents one bot's 👀 stands for, by the mirror's records.
+func (h *Handler) whoSaw(ctx context.Context, home, ref string, e botEyes) ([]string, error) {
+	if h.BridgeBot != "" && e.user == h.BridgeBot {
+		senders, err := h.Reactions.ReactionSenders(ctx, home, ref, seenEmoji)
+		return slices.DeleteFunc(senders, mirror.ConsoleSender), err
+	}
+	if e.agent == "" {
+		return nil, nil
+	}
+	held, err := h.Reactions.OwnReaction(ctx, home, ref, seenEmoji, e.agent)
+	if err != nil || !held {
+		return nil, err
+	}
+	return []string{e.agent}, nil
 }
 
 // shownMessage is a post's message as a read shows it: for a bot's copy whose answer
@@ -835,16 +945,40 @@ func (h *Handler) person(ctx context.Context, bot *mm.Client, uid string) (strin
 	return "", nil, isBot
 }
 
+// botUser is what a read keeps of a looked-up account: whether it is a bot, and
+// the agent its description says it is the bridge's bot of.
+type botUser struct {
+	isBot bool
+	agent string
+}
+
+// agentOfBot is the agent a bot's description names as the bridge's bot of,
+// "" for another bot. It is a hint: agent_reactions needs the record too.
+func agentOfBot(description string) string {
+	name, ok := strings.CutPrefix(description, agentbots.Marker)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSuffix(name, agentbots.SweptSuffix)
+}
+
+// agentOf is the agent the looked-up account uid is described as the bot of.
+func (h *Handler) agentOf(uid string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.users[uid].agent
+}
+
 // botness says whether Mattermost calls the account a bot, cached: bots do not
 // turn into people, and a read must not cost a call per post.
 func (h *Handler) botness(ctx context.Context, bot *mm.Client, uid string) (bool, error) {
 	h.mu.Lock()
-	if isBot, ok := h.isBots[uid]; ok {
+	if u, ok := h.users[uid]; ok {
 		h.mu.Unlock()
-		return isBot, nil
+		return u.isBot, nil
 	}
-	if h.isBots == nil || len(h.isBots) >= userCacheMax {
-		h.isBots = map[string]bool{}
+	if h.users == nil || len(h.users) >= userCacheMax {
+		h.users = map[string]botUser{}
 	}
 	h.mu.Unlock()
 	u, err := bot.GetUser(ctx, uid)
@@ -852,7 +986,7 @@ func (h *Handler) botness(ctx context.Context, bot *mm.Client, uid string) (bool
 		return false, err
 	}
 	h.mu.Lock()
-	h.isBots[uid] = u.IsBot
+	h.users[uid] = botUser{isBot: u.IsBot, agent: agentOfBot(u.Description)}
 	h.mu.Unlock()
 	return u.IsBot, nil
 }
