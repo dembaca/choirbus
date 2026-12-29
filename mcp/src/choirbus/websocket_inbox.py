@@ -834,9 +834,11 @@ class WebSocketInbox:
         if event.named_awake is None:  # before the gate, which may blank a held post's text
             event.named_awake = names_others(event.post)
         backlog.judging(event.mark)
+        judged = False
         try:
             if not await self._foreign.judge(event, channel_type):
                 return
+            judged = True
             event.for_named = await self._for_named(event)
             if not event.stale:
                 await self._departed(event)
@@ -847,9 +849,25 @@ class WebSocketInbox:
                 await self._receipt(event, event.kind, channel_type)
             self._foreign.queued(event)  # RT-6.63 step 7: a post handed on counts once it is in the queue
             await self._put(event)
+        except BaseException:
+            self._broken_off(event, judged)
+            raise
         finally:
             self._foreign.done(event)
             backlog.let_go(event.mark)
+
+    def _broken_off(self, event: ClassifiedEvent, judged: bool) -> None:
+        """An error or a cancel ended the event's way to the queue: one the gate has judged waits there all the same, so
+        it keeps its place until the agent has it; one it has not is read again by the next connection or process. Not
+        one the gate's entry brings back."""
+        if self._foreign.keeps(event):
+            return
+        if judged:
+            self._queue_now(event)
+            return
+        backlog.queued(event.mark)
+        if not event.edited:
+            self._seen_ids.discard(event.post.id)
 
     def _saw(self, event: PostEvent) -> None:
         """A new post in the home (a watched channel, not a guest channel or the lobby) moves
@@ -1566,15 +1584,17 @@ class WebSocketInbox:
         would count again what was handed over after it. Nor does a post that was missing
         (latepost.under_mark): its range on disk brings it again; nor one the foreign gate hands over (`owed`): its
         entry does."""
-        if not await self._stands_for(event):
-            return
+        if await self._stands_for(event):
+            self._queue_now(event)
+
+    def _queue_now(self, event: ClassifiedEvent) -> None:
         if _holds_mark(event) and not event.edited and event.post.channel_id:
             try:
                 self._hold(_lane(event.post), event.post)
             except Exception as exc:  # noqa: BLE001
                 log.warning("read watermark not held: %s", exc)
         backlog.queued(event.mark)  # RT-6.65: until it is handed over
-        await self._queue.put(event)
+        self._queue.put_nowait(event)
         self._queued()
 
     async def wait_for_events(

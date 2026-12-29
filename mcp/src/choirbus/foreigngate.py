@@ -121,6 +121,10 @@ class Gate:
             mark.held = True
             self._pins[event.post.id] = mark
 
+    def keeps(self, event: Any) -> bool:
+        """The post waits here to be judged, or `event` hands on its entry: either brings it back by itself."""
+        return event.post.id in self._waiting or self.flying(foreignentry.key(self.me, event.post.id), event)
+
     def let_go(self, pid: str) -> None:
         """RT-6.65: the held post `pid` is settled (its ask answered, or handed on before): its pin may go."""
         mark = self._pins.pop(pid, None)
