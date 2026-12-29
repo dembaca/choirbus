@@ -3635,7 +3635,8 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 |------|---------|----------------|
 | 1 | A record off the schema, a term over 90 days, an unknown `pattern` | Refused; nothing is kept; the host stays `coordinator` |
 | 3 | The carrier drops or holds back a record | The record held stays until its `until`; with none held, `coordinator` |
-| 4 | Signed by a key the host does not pin, by anyone but its owner, or `iat` in the future | Refused, logged once on the owner's hosts; the record held stays |
+| 4 | From the home's owner, on their own subject of the carrier, signed by a key the host does not pin | Refused, logged once; the home is suspended as in [RT-6.54](#654-following-another-persons-crown-the-signed-follow-record) step 3, until a record at least as new counts or the server starts again |
+| 4 | From anyone else, or with an `iat` in the future | Refused, logged once on the owner's hosts; the record held stays |
 | 4 | An older record replayed | Nothing changes |
 | 5 | The session's own login record names another home or no `home_owner` (an older login service, an ownerless home) | `coordinator` |
 | 5a | Nothing on the carrier, the trust consumer refused, or an older login service that makes none | The claim waits at most 30 s from the opening of the trust consumer (a refusal ends it at once), then `coordinator`: an ordinary home gets its crown |
