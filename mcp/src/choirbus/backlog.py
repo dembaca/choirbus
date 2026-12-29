@@ -480,6 +480,12 @@ def _unread(dropped: list[Item], items: list[Item], keep: list[Item], processed:
             if i.kind == UNREAD else i for i in dropped]
 
 
+def _before_unread(keep: list[Item], items: list[Item]) -> list[Item]:
+    """Of `keep` what a person said before something of theirs among `items` that cannot be read."""
+    last = {i.anchor: i.seq for i in sorted(items, key=lambda i: i.seq) if i.kind == UNREAD}
+    return [i for i in keep if i.seq < last.get(i.anchor, 0)]
+
+
 def _spared(u: Item, items: list[Item], keep: list[Item], whole: bool) -> frozenset[int]:
     """The asks which the person of `u`, an entry that cannot be read, answered anew after it, or, where the backlog is
     `whole`, on which every answer of theirs from before it was taken back: it has them all, since it begins at the ask."""
@@ -893,11 +899,7 @@ class Backlog:
         """`keep` without the yes on an open ask after which something of its person came that cannot be read, which is
         dropped itself: in doubt the yes lapses. A reply there goes on marked REPLY. A no and a withdrawal stand, and so
         does what the person said after it and what others said (RT-6.65 step 4)."""
-        last: dict[str, int] = {}
-        for i in c.items:
-            if i.kind == UNREAD:
-                last[i.anchor] = max(i.seq, last.get(i.anchor, 0))
-        before = [i for i in keep if i.target in c.asks and i.seq < last.get(i.anchor, 0)]
+        before = [i for i in _before_unread(keep, c.items) if i.target in c.asks]
         replies = [replace(i, live=False) for i in before if i.kind == POST]
         c.off.update({i.seq: REPLY for i in replies})
         yes = [i for i in before if i.answer and i.kind != UNREACTION and not self.is_no(ch, i)]
