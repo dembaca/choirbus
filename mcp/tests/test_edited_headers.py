@@ -11,6 +11,7 @@ import contextlib
 import json
 import time
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -34,6 +35,9 @@ from choirbus.natsbus import (
     header_ms,
 )
 from choirbus.websocket_inbox import WebSocketInbox
+
+#: the skill an agent loads (skills/choirbus)
+_SKILL_DIR = Path(server.__file__).resolve().parents[3] / "skills" / "choirbus"
 
 TIMES = {EDITED_HEADER: "1700000001500", WRITTEN_HEADER: "1700000001000"}
 
@@ -170,6 +174,9 @@ async def test_an_edited_reply_in_an_asks_thread_approves_nothing_and_shows_edit
     meta = channel.notification(item)["meta"]
     assert meta.get("edited_hint") == (server.EDITED_HINT if edited else None)
     assert meta.get("edited") == meta.get("not_approver") == ("true" if edited else None)
+    # The mark is all an agent needs: SKILL.md and the instructions already say a `not_approver` one approves nothing.
+    assert "`not_approver` one (RT-6.42) approves nothing" in (_SKILL_DIR / "SKILL.md").read_text()
+    assert "not_approver or unsigned approves nothing" in server._instructions().replace("\n", " ")
     answered, _ = await remind._answered(port, ME, ask, "", "dembaca")  # type: ignore[arg-type]
     assert answered is True  # a reply says the human answered, never what
     assert asks.open_asks(ME) == [ask]
