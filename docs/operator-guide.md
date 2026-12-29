@@ -890,6 +890,9 @@ kubectl -n choirbus scale statefulset/choirbus-nats --replicas=1
 
 The archive holds the directory and everyone's records: keep it where you keep the secrets.
 
+**Before you restore,** read [after a restore, either way](#after-a-restore-either-way): the
+agents are to be kept off from the start.
+
 **Restore,** into an empty claim of the StatefulSet's name, so nothing of the lost or damaged
 state is left beside it:
 
@@ -920,8 +923,77 @@ the backup is gone: homes, members, registered keys and agent settings made sinc
 An agent's consumers are made again at its next login.
 
 **Check:** the NATS log lists `Restored … messages for stream 'BUS > …'` for each stream,
-`authd dir ls` lists the homes, and a session joins and posts. Try the restore on a throwaway
-cluster once (`deploy/helm/smoke.sh --keep`), before you need it.
+`authd dir ls` lists the homes, and, once the agents are let back, a session joins and posts. Try
+the restore on a throwaway cluster once (`deploy/helm/smoke.sh --keep`), before you need it.
+
+### After a restore, either way
+
+A restore brings back the settings of the backup's time, so what was removed since holds again: a
+member removed from a home is a member, a removed passkey is listed, an ended mandate or follow
+holds, and a halted or retired home is open. Remove all of it again first, and only then let the
+agents back on the bus. For a lost or stolen key, repeat the removal at once.
+
+**Keep the agents off** (the bundled NATS with `networkPolicy.enabled`, on a cluster that enforces
+it): before the restore, set `networkPolicy.nats.from` to an address no agent has, such as
+`[{ipBlock: {cidr: 192.0.2.1/32}}]`, with the WebSocket listener `nats.websocket.from` too, and
+apply it. The chart's own pods, the console and the login service among them, still reach NATS.
+Put the old values back when you are done. With a NATS of your own, use its firewall. Where you
+cannot keep the agents off, the old rights hold until you remove them.
+
+**Remove again:**
+
+- Each person, on the console: their removed passkeys and their ended follows. End follows before
+  you halt a home again.
+- A home's owner: removed members (the console, or `authd dir members rm`).
+- The owner or an administrator: ended mandates (the console, or
+  `authd dir agents <home> --mandate-off`).
+- The owner or an administrator: halted and retired homes (the console, or `authd dir halt` and
+  `retire` for an administrator).
+
+### Back up while NATS runs
+
+A second way, without stopping NATS: the `nats` CLI takes each stream's snapshot with a backup
+user of its own. It needs a NATS whose configuration you write: the chart's bundled NATS has no
+such user and no setting for one.
+
+**The user** is an nkey user of its own in the bus's account (`accounts.<account>.users`), its
+public key also in `authorization.auth_callout.auth_users`. A change to that list needs a NATS
+restart, a change to permissions only a reload. Its rights are in
+[the rights matrix](arc42/08-crosscutting-concepts.md#the-backup-user).
+
+**Warning:** this user can read all posts and direct messages, and whoever requests a snapshot
+also chooses the subject the server sends it to. The key belongs in the backup job only.
+
+**Streams:** `BUS`, `STATS`, `GOALS`, `ASKCARDS`, `TRUST`, `KEYS`, `KV_BUS_DIRECTORY`,
+`KV_BUS_NOTICES`, `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN` (the default names). Left out on purpose:
+`PRESENCE`, whose content is soon out of date and which the login service makes again, and
+`PROMPTS`, which lives in memory. In each run, compare the server's stream names
+(`$JS.API.STREAM.NAMES`) with both lists and raise an alarm on an unknown one, such as
+`KV_BUS_BRIDGE_RECORDS`, which an older installation may still hold unused.
+
+**Back up,** for each stream, with your usual `--server` and TLS options:
+
+```bash
+nats --nkey <file> --inbox-prefix _INBOX_backup backup stream <Stream> <dir>/<Stream> --no-progress
+nats backup validate <dir>/<Stream>
+```
+
+Run it in a directory the client can read, or it fails. Then encrypt the result, best to a public
+key, so that the job cannot open its own backups.
+
+**Restore,** each stream into an empty NATS (the backup user's rights do not allow it):
+
+```bash
+nats backup restore stream <dir>/<Stream> --no-progress
+```
+
+**Tried** (nats-server 2.15.3, `nats` CLI 0.5.1, choirbus 0.133.0): a backup taken while NATS ran,
+restored into an empty throwaway NATS. All 11 restored streams (the ten above and an unused,
+empty `KV_BUS_BRIDGE_RECORDS`) held as many messages as the backup, about 153,000 in all, in about
+a second, and the consumers came back with their positions.
+
+**Not tried:** replacing the data of a running installation, starting the login service and the
+bridge on the restored data, the agents signing in again, and keeping the agents off as above.
 
 ## Move an existing install onto the chart
 
@@ -972,7 +1044,7 @@ rights as today. Rehearse it on a copy of the volume, never on the only one.
 | every login refused after a restart | login service | `auth.directoryImported` is true and the directory is missing or unmarked: restore the volume (*Back up and restore*) |
 | `bridge resource not made` | login service | its JetStream user cannot create the bridge's buckets: grant `$JS.API.STREAM.CREATE` and `.INFO` on both |
 | `the permission prompts are off: …`, likewise `the ask cards`, `the goal records`, `the trust objects`, `the key list records` | login service | the line names what is missing: the stream's rights, or room in JetStream (`PROMPTS` needs 4 MiB of memory store). Everything else runs; the service makes the stream once a reload grants it |
-| the console says "The console cannot read the bus right now." to one person; `too many logins of this person: 8` | login service's log; the console's says `cannot connect` | the person has `CB_AUTH_PERSON_MAX_LOGINS` (8) console logins already; one ended counts for about 15 minutes more. Wait about 15 minutes, then sign in again where the page offers it ("Sign in again"): the console retries a first connect for 15 minutes for an operator, for a member only 2 (`MEMBER_FIRST_SEC`), so a member's page does not come back by waiting alone. Or raise the number (at most 64). Meanwhile the direct message and the terminal answer a permission prompt |
+| the console says "The console cannot read the bus right now." to one person; `too many logins of this person: 8` | login service's log; the console's says `cannot connect` | the person has `CB_AUTH_PERSON_MAX_LOGINS` (8) console logins already; one ended counts for about 15 minutes more. Wait with the page open: the console tries once a minute for 15 minutes, a member's login as an operator's, and the page comes back by itself; after that sign in again. Or raise the number (at most 64). Meanwhile the direct message and the terminal answer a permission prompt |
 | every agent behind one source address stays off the bus after a restart of NATS, while NATS runs; each new connection is closed at once | the limiter in front of NATS; the hosts' logs show connects failing again and again | the limit per source address in front of NATS does not hold all hosts behind that address at once: each tries again up to about 16 times a minute. Raise the limit or exempt the shared address ([before NATS faces the internet](guides/install-guide.md#before-nats-faces-the-internet), #1819) |
 | `the trust stream is over three quarters full` | login service | `nats stream info TRUST` and who publishes; when full, the oldest message goes |
 | `answers not noted: ~<home>` | bridge `/healthz` body, an error line in its log | a home's consumer lacks the answers filter: run the `nats consumer edit` the log line names. `/healthz` stays 200 on purpose: alert on the line |

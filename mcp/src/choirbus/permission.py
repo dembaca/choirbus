@@ -654,6 +654,20 @@ def unposted_yes(rid: str) -> str:
             f"Allow it at the terminal, or deny it by sending `no {rid}` as a new message.")
 
 
+def edited_yes(rid: str) -> str:
+    """The line under a prompt for a yes from a post that was edited: a yes counts only from a post never
+    edited, a no always (RT-6.13 step 7)."""
+    return (f"A yes in an edited message does not count; `{rid}` is still open. "
+            "Answer it again in a new message, or at the terminal.")
+
+
+def unwritten_yes(rid: str) -> str:
+    """The line under a prompt for a yes whose Mattermost time the bridge did not name, where it named the
+    prompt's (RT-6.13 step 7)."""
+    return (f"A yes here does not count: this host cannot tell when it was written. "
+            f"Allow `{rid}` at the terminal, or deny it by sending `no {rid}` as a new message.")
+
+
 def of_mcp_server(tool: str) -> bool:
     """Whether Claude Code gives this tool's help text as a prompt's description, not the agent's words."""
     return tool.startswith("mcp__")
@@ -720,6 +734,10 @@ class Pending:
     # The same when the bridge's answer came that names the post: a `yes <id>` as a message of its own is
     # one to this prompt only when it is newer than that, since the person saw no DM before. 0.0: not known.
     named: float = 0.0
+    # The prompt post's create_at on Mattermost's clock (ms), from the bridge's answer that names the post
+    # (Cb-Prompt-Written): a yes counts only from a post written after it, by the answer's Cb-Written. 0: the
+    # bridge named none (an older bridge: the NATS times alone).
+    mm_at: int = 0
     said: set[str] = field(default_factory=set)  # the reasons a yes did not count that the person was told
     checking: asyncio.Lock = field(default_factory=asyncio.Lock)  # one signature at a time
     crowded_out: bool = False  # closed by MAYBE_WAITING_MAX alone: it may still wait at the terminal

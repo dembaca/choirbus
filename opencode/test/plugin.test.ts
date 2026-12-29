@@ -12,12 +12,12 @@ import { dirname, join } from "node:path"
 import { after, afterEach, before, beforeEach, mock, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { loginLines, LOGIN_COMMAND, modelName } from "../plugin/choirbus.ts"
+import { loginLines, LOGIN_COMMAND, LOGIN_NO_SERVER, modelName } from "../plugin/choirbus.ts"
 import { LOGIN_RPC } from "../plugin/login-rpc.ts"
 import plugin, { usageLoader, addMcp, bindings, busFile, busRoot, CLIENT_HEADER, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, HOST_REFUSED, keyless, MARK, NO_BUS, REFUSAL_TOOL,
   chars, renamedText, RETRY_SEC, retryMs, SERVER, setup, SKILL, skillInfo, timing, WAIT_SEC, venvDir, WAKE_BACKOFF_MAX_MS, WAKE_BACKOFF_MS, wakeBackoffMs, waitSec,
   BUILD_INFO, BUILD_PINS_FILE, busPackage, finder, packageCommand, packageNotes, packageVenv, PINS_FILE, placeOf, readPackage,
-  START_FILE, START_MS, STATE_NAMES, UV_KEPT, UV_LEAST } from "../plugin/choirbus.ts"
+  START_FILE, START_MS, STATE_NAMES, UV_KEPT, UV_LEAST, consoleId, consoleRefusal, ownConsole } from "../plugin/choirbus.ts"
 import entry from "../server.ts"
 // The TUI entry's tests (#622) run with these: CI starts this file alone, and a new file
 // would need .github/workflows/checks.yml changed, which the agents' token may not push.
@@ -1642,6 +1642,7 @@ test("RT-6.34: the theft warning reaches the session at its start and at a turn 
   calls = []
   await fx.emit("session.created", { sessionID: "s1", location: { directory: ws } })
   await until(() => fx.sent.some((m) => m.text === warning), "the start's warning")
+  assert.equal(fx.sent.find((m) => m.text === warning)?.description, "Choirbus: warning")
   await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/notice/shown" &&
                                       JSON.stringify(c.body) === '{"keys":["0123456789abcdef"]}'), "the shown mark")
   assert.ok(calls.some((c) => c.path === "/v1/login?start=1"), "every live warning at a start")
@@ -1707,4 +1708,177 @@ test("#622: with no TUI attached, the line is one event per turn end and nothing
     warn.mock.restore()
     answers["/v1/turn-end"] = undefined
   }
+})
+
+// A second hook API on 127.0.0.1, of the installation at console B: every request to it is counted.
+async function otherInstallation() {
+  const seen: string[] = []
+  const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
+    seen.push(`${req.method} ${req.url}`)
+    req.resume()
+    res.writeHead(200, { "Content-Type": "application/json" }).end("{}")
+  })
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r))
+  const url = `http://127.0.0.1:${(srv.address() as any).port}`
+  return { seen, url, close: () => new Promise<void>((r) => { srv.closeAllConnections(); srv.close(() => r()) }) }
+}
+
+const CONSOLE_A = "https://console-a.example.org"
+const CONSOLE_B = "https://console-b.example.org"
+
+for (const [how, join_] of [["this environment names another console", CONSOLE_A],
+                            ["this environment names none, beside a second server's clash file", ""]] as const) {
+  test(`RT-6.17: nothing is sent to another installation's server: ${how}`, async () => {
+    const other = await otherInstallation()
+    const state = join(tmp, "state", "choirbus")
+    writeFileSync(join(state, `endpoint-${sha16(ws)}.env`),
+                  `CB_BUS_ENDPOINT=${other.url}\nCB_BUS_KEY=other-key\nCB_BUS_PID=${process.pid}\nCB_BUS_CONSOLE=${CONSOLE_B}:443\n`)
+    // the own installation's server, which found the file taken
+    writeFileSync(join(state, `endpoint-${sha16(ws)}.${process.pid}.clash`),
+                  `CB_BUS_ENDPOINT=${endpoint}\nCB_BUS_KEY=${KEY}\nCB_BUS_PID=${process.pid}\nCB_BUS_CONSOLE=${CONSOLE_A}:443\n`)
+    if (join_) process.env.CB_JOIN_URL = `${join_}/join`
+    try {
+      const fx = await start()
+      await fx.prompt()
+      await fx.ended()
+      await settle(200)
+      await fx.prompt()
+      await fx.ended()
+      await settle(200)
+      assert.deepEqual(other.seen, [])
+      const told = fx.sent.filter((m) => String(m.text).includes("choirbus: refused: "))
+      assert.equal(told.length, 1, "the reason, once")
+      assert.match(told[0].text, /endpoint file names follows the console https:\/\/console-b\.example\.org:443, but /)
+    } finally {
+      delete process.env.CB_JOIN_URL
+      await other.close()
+    }
+  })
+}
+
+test("RT-6.17: a console is read and an endpoint file judged as the shell and the server do (shared cases)", async () => {
+  const cases = JSON.parse(readFileSync(join(REPO, "tests", "vectors", "console-check.json"), "utf8"))
+  for (const [url, id] of cases.ids) assert.equal(consoleId(url), id, url)
+  for (const [env, id] of cases.own) assert.equal(ownConsole(env), id, JSON.stringify(env))
+  const dir = mkdtempSync(join(tmp, "verdict-"))
+  const file = join(dir, "endpoint-0123456789abcdef.env")
+  const clash = join(dir, `endpoint-0123456789abcdef.${process.pid}.clash`)
+  answers["/v1/me"] = { username: "u" }
+  for (const c of cases.verdicts) {
+    rmSync(clash, { force: true })
+    if (c.clash !== null)
+      writeFileSync(clash, `CB_BUS_ENDPOINT=${endpoint}\nCB_BUS_KEY=${KEY}\nCB_BUS_PID=${process.pid}\nCB_BUS_CONSOLE=${c.clash}\n`)
+    assert.equal(await consoleRefusal(c.env, file, `CB_BUS_CONSOLE=${c.file}\n`),
+                 c.refused && c.refused + cases.tail, c.name)
+  }
+})
+
+test("RT-6.17: a clash file whose server does not answer, or whose pid runs no more, refuses nobody", async () => {
+  const dir = mkdtempSync(join(tmp, "left-"))
+  const file = join(dir, "endpoint-0123456789abcdef.env")
+  const gone = execFileSync("sh", ["-c", "echo $$"]).toString().trim()
+  answers["/v1/me"] = { username: "u" }
+  const left = (n: number, url: string, key: string, pid: string | number) =>
+    writeFileSync(join(dir, `endpoint-0123456789abcdef.${n}.clash`),
+                  `CB_BUS_ENDPOINT=${url}\nCB_BUS_KEY=${key}\nCB_BUS_PID=${pid}\n`)
+  left(1, endpoint, KEY, gone)
+  left(2, endpoint, "another-key", process.pid)
+  left(3, "http://127.0.0.1:1", KEY, process.pid)
+  left(4, "http://console-a.example.org:80", KEY, process.pid)
+  assert.equal(await consoleRefusal({}, file, ""), null)
+})
+
+test("RT-6.17: the console of the plugin's server is the one its `environment` option names", async () => {
+  const state = join(tmp, "state", "choirbus")
+  writeFileSync(join(state, `endpoint-${sha16(ws)}.env`),
+                `CB_BUS_ENDPOINT=${endpoint}\nCB_BUS_KEY=${KEY}\nCB_BUS_PID=1\nCB_BUS_CONSOLE=${CONSOLE_B}:443\n`)
+  process.env.CB_JOIN_URL = `${CONSOLE_A}/join`
+  try {
+    const fx = await start({ environment: { CB_JOIN_URL: `${CONSOLE_B}/join` } })
+    await fx.prompt()
+    assert.ok(calls.some((c) => c.path === "/v1/presence"))
+    assert.equal(fx.sent.filter((m) => String(m.text).includes("refused: ")).length, 0)
+  } finally {
+    delete process.env.CB_JOIN_URL
+  }
+})
+
+test("RT-6.17: a refused endpoint file: /choirbus-join says why", async () => {
+  const state = join(tmp, "state", "choirbus")
+  writeFileSync(join(state, `endpoint-${sha16(ws)}.env`),
+                `CB_BUS_ENDPOINT=${endpoint}\nCB_BUS_KEY=${KEY}\nCB_BUS_PID=${process.pid}\nCB_BUS_CONSOLE=${CONSOLE_B}:443\n`)
+  process.env.CB_JOIN_URL = `${CONSOLE_A}/join`
+  try {
+    const fx = await start()
+    await fx.prompt()
+    const { text } = await fx.rpcs.get(LOGIN_RPC.id).state()
+    assert.ok(text.startsWith(`${LOGIN_NO_SERVER}\nCause: refused: `), text)
+    assert.match(text, /follows the console https:\/\/console-b\.example\.org:443, but .* \(RT-6\.17\)$/)
+  } finally {
+    delete process.env.CB_JOIN_URL
+  }
+})
+
+test("RT-6.17: a refused file whose server is gone is refused without a notice, which stays for the next", async () => {
+  const state = join(tmp, "state", "choirbus")
+  const gone = execFileSync("sh", ["-c", "echo $$"]).toString().trim()
+  const file = (pid: string | number) => writeFileSync(join(state, `endpoint-${sha16(ws)}.env`),
+    `CB_BUS_ENDPOINT=${endpoint}\nCB_BUS_KEY=${KEY}\nCB_BUS_PID=${pid}\nCB_BUS_CONSOLE=${CONSOLE_B}:443\n`)
+  file(gone)
+  process.env.CB_JOIN_URL = `${CONSOLE_A}/join`
+  try {
+    const fx = await start()
+    const told = () => fx.sent.filter((m) => String(m.text).includes("choirbus: refused: ")).length
+    await fx.prompt()
+    await fx.ended()
+    await settle(100)
+    assert.equal(calls.length, 0)
+    assert.equal(told(), 0)
+    file(process.pid)
+    await fx.prompt()
+    await settle(100)
+    assert.equal(calls.length, 0)
+    assert.equal(told(), 1)
+  } finally {
+    delete process.env.CB_JOIN_URL
+  }
+})
+
+test("RT-6.17: a state folder that cannot be listed holds no clash file, as for the shell", async () => {
+  const dir = mkdtempSync(join(tmp, "closed-"))
+  const file = join(dir, "endpoint-0123456789abcdef.env")
+  answers["/v1/me"] = { username: "u" }
+  writeFileSync(join(dir, `endpoint-0123456789abcdef.${process.pid}.clash`),
+                `CB_BUS_ENDPOINT=${endpoint}\nCB_BUS_KEY=${KEY}\nCB_BUS_PID=${process.pid}\n`)
+  chmodSync(dir, 0o300)
+  try {
+    assert.equal(await consoleRefusal({}, file, ""), null)
+  } finally {
+    chmodSync(dir, 0o700)
+  }
+})
+
+for (const [how, names] of [["the `choirbus` entry, wherever it is listed", [SERVER, "bus"]],
+                            ["else the first that runs the bus", ["bus", "bus-2"]]] as const) {
+  test(`RT-6.17: with two bus servers configured, the console is read from ${how}`, async () => {
+    const state = join(tmp, "state", "choirbus")
+    writeFileSync(join(state, `endpoint-${sha16(ws)}.env`),
+                  `CB_BUS_ENDPOINT=${endpoint}\nCB_BUS_KEY=${KEY}\nCB_BUS_PID=${process.pid}\nCB_BUS_CONSOLE=${CONSOLE_B}:443\n`)
+    const fx = fakeCtx()
+    names.forEach((name, i) => fx.mcpServers.set(name, { type: "local", command: ["choirbus-mcp"],
+      environment: { CB_WORKSPACE: ws, CB_JOIN_URL: `${i ? CONSOLE_A : CONSOLE_B}/join` } }))
+    live.push(await setup(fx.ctx) as () => Promise<void>)
+    await fx.hooks.prompt({ sessionID: "s1", messageID: "m", prompt: { text: "hi" }, delivery: "steer" })
+    await until(() => calls.some((c) => c.path === "/v1/presence"), "the own server is spoken to")
+    assert.equal(fx.sent.filter((m) => String(m.text).includes("refused: ")).length, 0)
+  })
+}
+
+test("RT-6.17: the pi session rule is pi's: OpenCode still speaks with a server whose file names a pi session", async () => {
+  writeFileSync(join(tmp, "state", "choirbus", `endpoint-${sha16(ws)}.env`),
+                `CB_BUS_ENDPOINT=${endpoint}\nCB_BUS_KEY=${KEY}\nCB_BUS_PID=${process.pid}\nCB_TIE=pi:0123456789abcdef\n`)
+  const fx = await start()
+  await fx.prompt()
+  assert.ok(calls.some((c) => c.path === "/v1/presence"))
+  assert.equal(fx.sent.filter((m) => String(m.text).includes("belongs to another session")).length, 0)
 })

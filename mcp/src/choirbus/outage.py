@@ -4,7 +4,11 @@ the same to a host (nats-server's "authorization violation"), so nothing here te
 
 The time counted is the time the host was awake: the monotonic clock of some systems stops while a
 laptop sleeps and of others runs on, so a step in which either clock jumped adds nothing, and the
-refusals before it are forgotten."""
+refusals before it are forgotten.
+
+A connection that comes back pauses the count (up) but ends the outage only once it lived
+reconnect.STEADY_SEC (connected): a brief one, which a limiter in front of NATS grants too, keeps the
+time counted so far and the first loss's time (#1819, RT-6.36 step 2)."""
 
 from __future__ import annotations
 
@@ -24,11 +28,16 @@ class Outage:
         self._sec = 0.0
         self._refused = 0
         self._ticker: asyncio.Task[None] | None = None
+        self._since: float | None = None  # wall time of this outage's first loss
+        self._up = False  # connected again, not for long yet
 
     def lost(self) -> None:
         """The connection is gone; a no-op while that is counted already. Needs a running loop."""
+        self._up = False
         if self._marks is None:
             self._marks = (time.monotonic(), time.time())
+            if self._since is None:
+                self._since = self._marks[1]
             self._ticker = asyncio.get_running_loop().create_task(self._tick())
 
     def tried(self, refused: bool) -> None:
@@ -37,16 +46,32 @@ class Outage:
         self._advance()
         self._refused = self._refused + 1 if refused else 0
 
+    def up(self) -> None:
+        """Connected again: nothing is counted while it stands, but the outage goes on (a no-op without one)."""
+        if self._marks is None and self._since is None:
+            return
+        self._advance()
+        if self._ticker is not None:
+            self._ticker.cancel()
+        self._marks, self._refused, self._ticker, self._up = None, 0, None, True
+
     def connected(self) -> None:
-        """Connected, or stopped: nothing is counted any more."""
+        """The connection lived long enough, or the bus stopped: the outage is over."""
         if self._ticker is not None:
             self._ticker.cancel()
         self._marks, self._sec, self._refused, self._ticker = None, 0.0, 0, None
+        self._since, self._up = None, False
 
     def read(self) -> tuple[float, bool]:
-        """(seconds without a connection, whether the latest tries were refused)."""
+        """(seconds without a connection, whether the latest tries were refused); none while up."""
+        if self._up:
+            return 0.0, False
         self._advance()
         return self._sec, self._refused >= REFUSALS
+
+    def down_since(self) -> float | None:
+        """The wall time of this outage's first loss while there is no connection, else None."""
+        return None if self._marks is None else self._since
 
     def _advance(self) -> None:
         if self._marks is None:

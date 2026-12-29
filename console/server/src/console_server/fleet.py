@@ -97,6 +97,23 @@ def last_post_at(stated: int | None, presence_at: float) -> int | None:
     return int(min(float(stated), presence_at) * 1000)
 
 
+def _light_marks(stated: natsbus.PresenceCard, mine: bool) -> dict[str, Any]:
+    """What the agent's light on the page goes by (#1644, RT-6.43 step 16): whether the agent is
+    the operator's own or trusts them, and for such an agent the presence's ``last_post`` as
+    stated. ``lastPostAt`` is no mark: while the stated time is ahead of the server's clock, its
+    bound moves with every presence, without a post."""
+    return {"ownOrTrusted": mine, "postMark": stated.last_post if mine else None}
+
+
+def _posts(stated: natsbus.PresenceCard, mine: bool, state: str) -> dict[str, Any]:
+    """The agent's posts of the last 24 hours and the last hour's curve (#1644, RT-6.43 step 17), for an own
+    or trusted agent that is on the bus: an offline one's number would only grow older."""
+    if not mine or state == "offline" or stated.posts is None:
+        return {"posts24h": None, "postCurve": None}
+    # posts without a curve: none in the last hour (RT-6.37 step 6)
+    return {"posts24h": stated.posts, "postCurve": [int(digit, 36) for digit in stated.post_curve or "0" * 12]}
+
+
 def _limits_text(stated: dict[str, Any]) -> str | None:
     """The 5-hour window and the cost as one line for the card (#473, ADR-015 point 8):
     ``5h 40%`` and ``$3.41`` from the usage the agent's presence states, `` · `` between
@@ -285,14 +302,15 @@ class Fleet:
         if natsbus.is_withdrawal(data):
             return self._on_withdrawal(key, ack)
         decode_claim(data)
-        if natsbus.withdrawn_before(self._withdrawn.get(key), ack.time, ack.stream_seq,
+        if natsbus.withdrawn_before(self._withdrawal_in_view(key), ack.time, ack.stream_seq,
                                     natsbus.decode_claim_since(data)):
             return False
         claims = self._claims.setdefault(channel, {})
-        kept = self._claim_at.get(key, 0.0) if agent in claims else None
+        kept = self._claim_at.get(key, 0.0) if self._in_view(key, ack.time) else None
         place = natsbus.renewal_place(natsbus.decode_claim_since(data), ack.time, kept)
         if place is not None:
-            claims.setdefault(agent, ack.stream_seq)
+            if kept is None:
+                claims[agent] = ack.stream_seq
             self._claim_at[key] = place
             self._claim_seen[key] = max(self._claim_seen.get(key, 0.0), ack.time)
             return True
@@ -315,6 +333,21 @@ class Fleet:
         self._withdrawn[key] = mark
         self._forget_claim(key)
         return True
+
+    def _in_view(self, key: tuple[str, str], at: float) -> bool:
+        """Whether (channel, agent)'s claim is in view at server time `at`, as NatsBus._in_view:
+        computed on each read, since this view prunes only at a delivery (#1687)."""
+        seen = max(self._claim_at.get(key, 0.0), self._claim_seen.get(key, 0.0))
+        return key[1] in self._claims.get(key[0], {}) and at - seen < natsbus.MAX_AGE_SEC
+
+    def _live_claims(self, channel: str) -> dict[str, int]:
+        """agent -> stream sequence of the channel's claims in view now."""
+        now = self.server_now
+        return {a: seq for a, seq in self._claims.get(channel, {}).items() if self._in_view((channel, a), now)}
+
+    def _withdrawal_in_view(self, key: tuple[str, str]) -> tuple[float, int] | None:
+        mark = self._withdrawn.get(key)
+        return mark if mark is not None and self.server_now - mark[0] < natsbus.MAX_AGE_SEC else None
 
     def _forget_claim(self, key: tuple[str, str]) -> None:
         self._claims.get(key[0], {}).pop(key[1], None)
@@ -394,12 +427,12 @@ class Fleet:
     def holder_of(self, channel: str) -> str | None:
         """The crown of a channel, by the NATS rule (RT-6.38): the lowest
         fresh claim in claim order, a member of the channel."""
-        claims = self._claims.get(channel, {})
+        claims = self._live_claims(channel)
         return natsbus.crown_holder(claims, self._presence, self.server_now,
                                     at=self.claim_times(channel)) or None
 
     def claim_times(self, channel: str) -> dict[str, float]:
-        return {a: self._claim_at.get((channel, a), 0.0) for a in self._claims.get(channel, {})}
+        return {a: self._claim_at.get((channel, a), 0.0) for a in self._live_claims(channel)}
 
     def is_member(self, channel: str, agent: str) -> bool:
         return agent in self._members.get(channel, {})
@@ -434,7 +467,7 @@ class Fleet:
         # kept for the stream's day and the pruning takes only members, asks and
         # attestations (Fable's delta review).
         claimed = sorted(ch for ch in self._claims
-                         if agent in self._claims[ch] and self.is_member(ch, agent))
+                         if agent in self._live_claims(ch) and self.is_member(ch, agent))
         if claimed:
             return claimed[0]
         channels = self.channels_of(agent)
@@ -616,6 +649,8 @@ class Fleet:
             # null for every other agent and from an older MCP server
             "lastPostAt": (last_post_at(stated.last_post, presence[0])
                            if agent in mine else None),
+            **_light_marks(stated, agent in mine),
+            **_posts(stated, agent in mine, self.state_of(agent)),
             # background work that outlives a turn, as the presence states it (#664): counts
             # only, null when none runs or an older MCP server states none
             "background": ({"subagents": stated.background[0], "jobs": stated.background[1]}
@@ -895,7 +930,8 @@ class Fleet:
         (point 4). Without it "for me" and "may answer" are None (n/a) and mark nothing. With
         it: "for me" when the asked human is that anchor, "may answer" when the asking
         agent's attestation names it as owner or trusted; `expired` after
-        24 h (a hint: the asking server decides); `agent_gone` when its presence is not fresh.
+        24 h without an answer (a hint: the asking server decides), `answered` at any age;
+        `agent_gone` when its presence is not fresh.
         Read-only: no answer, no thread text. The title is plain text, control and direction
         characters stripped. An ask over NATS (plan B piece 6) is a row like any other, its
         `id` and `thread_id` its NATS post id `n1:<home>:<n>`, under the same rule (#380)."""
@@ -925,8 +961,8 @@ class Fleet:
                     "human": names.get(human, human) if human else None,
                     "need": card_text(ask.title, natsbus.ASK_TITLE_MAX) or "",
                     "at": ask.asked * 1000,
-                    "end": ("expired" if now - ask.asked >= ASK_EXPIRED_SEC
-                            else "answered" if ask.answered else "open"),
+                    "end": ("answered" if ask.answered
+                            else "expired" if self._too_late(ask) else "open"),
                     # the anchor must also be one the asking agent's attestation names
                     "for_me": (human == me and me in names) if me else None,
                     "may_answer": (me in names) if me else None,
@@ -942,6 +978,10 @@ class Fleet:
                     rows[-1]["card"] = self._answer_card(agent, home, ask, rows[-1])
                     self._foreign(agent, ask, rows[-1], me)
         return sorted(rows, key=lambda r: (not r["for_me"], r["at"]))
+
+    def _too_late(self, ask: natsbus.OpenAsk) -> bool:
+        """Whether `ask` is past its 24 h, answered or not: no answer to it approves anything."""
+        return self.server_now - ask.asked >= ASK_EXPIRED_SEC
 
     def _take_card(self, agent: str, data: bytes) -> None:
         self._cards[agent] = decode_presence_card(data)
@@ -991,7 +1031,7 @@ class Fleet:
         card["console_answer"] = (
             in_home and ask.mm.startswith(f"n1:{home}:") and (not ask.cut or whole is not None)
             and not row["agent_gone"]
-            and row["end"] != "expired" and answers.release_answers(self.release_of(agent))
+            and not self._too_late(ask) and answers.release_answers(self.release_of(agent))
             and self.holders(ask.mm) == [agent])
         return card
 

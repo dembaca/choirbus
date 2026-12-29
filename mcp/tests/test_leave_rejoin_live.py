@@ -191,6 +191,14 @@ class World:
         assert json.loads(await server.session_end())["ok"] is True
         await until(lambda: self.auth.byes == byes + 1, what="the bye")
 
+    async def end(self) -> None:
+        """The process ends, and the login service's removal of its consumers is waited for: this stand-in has no time
+        of the bye, so one handled late would remove the next login's consumers too (manager.go keeps those)."""
+        byes = self.auth.byes
+        await server._stop_nats_start()
+        await compose.stop_nats(server._client)
+        await until(lambda: self.auth.byes == byes + 1, what="the bye")
+
     async def back(self) -> None:
         assert await server.rejoin() is True
         await self.up()

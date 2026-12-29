@@ -309,6 +309,15 @@ def test_answer_check_names_its_refusal(case: str, expect: str) -> None:
         assert target == (A, go_ask())
 
 
+def test_an_answered_ask_past_24_hours_offers_no_console_answer() -> None:
+    """#1820: its row says `answered`, and as the route refuses it (`expired`), it offers no buttons."""
+    f, _feed = fleet_of([go_ask(asked=int(NOW) - ASK_EXPIRED_SEC, answered=True)])
+    (row,) = [r for r in f.asks("dion") if r["id"] == GO_ASK]
+    assert (row["end"], row["card"]["console_answer"]) == ("answered", False)
+    view, _r = view_of(f)
+    assert view.answer_check(req(of=go_ask(asked=int(NOW) - ASK_EXPIRED_SEC, answered=True)))[0] == "expired"
+
+
 def test_an_ask_id_two_records_list_is_answered_from_nowhere() -> None:
     """The coordinator's read of #600: an agent whose record lists another agent's ask id
     (in the same home, so the decoder takes it) could shadow it with its own wording. Such

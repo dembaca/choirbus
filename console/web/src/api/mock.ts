@@ -72,7 +72,7 @@ const cards = (): CardWire[] => [
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "docs", "subagents"], project: "dion/shop-api",
     branch: "docs/arc42-runtime-accuracy", pr: null, ctx: 54, limits: null, version: "0.97.0",
-    openAsks: 1, asksForOperator: 1, helloAt: now() - 510 * minute, lastPostAt: now() - 11 * minute, background: null,
+    openAsks: 1, asksForOperator: 0, helloAt: now() - 510 * minute, lastPostAt: now() - 11 * minute, background: null,
     tasks: [],
   },
   {
@@ -103,7 +103,7 @@ const cards = (): CardWire[] => [
     role: "coordinator", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "docs"], project: "dion/payments-dev",
     branch: null, pr: null, ctx: 95, limits: null, version: "0.97.0",
-    openAsks: 2, asksForOperator: 1, helloAt: now() - 990 * minute, lastPostAt: now() - 95 * minute, background: null,
+    openAsks: 2, asksForOperator: 0, helloAt: now() - 990 * minute, lastPostAt: now() - 95 * minute, background: null,
     tasks: [],
   },
 ]
@@ -183,6 +183,14 @@ const asks = (): AskWire[] => [
  * derives it where the server sends it. */
 const short = (name: string): string => name.replace(/^agent-mac-ai-agent-|^agent-mac-/, "")
 
+/** The posts a card states: made up from its name, always the same. */
+function postsOf(card: CardWire): Pick<AgentCard, "posts24h" | "postCurve"> {
+  if (card.state === "offline" || !(card.for === "dion" || card.trusts.includes("dion"))) return { posts24h: null, postCurve: null }
+  const seed = [...card.name].reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) % 9973, 7)
+  const postCurve = Array.from({ length: 12 }, (_, i) => Math.floor(seed / (i + 3)) % 5)
+  return { posts24h: postCurve.reduce((sum, n) => sum + n, seed % 20), postCurve }
+}
+
 /** The task rows a card carries (detail only), plus the short display
  * name and the HELLO post id the server sends on the wire
  * (`display_name`, `hello_post_id`). */
@@ -193,6 +201,10 @@ const withTasks = (all: CardWire[]): AgentCard[] =>
     // the mock's names are the bots' usernames, each stated once
     statedName: card.name,
     nameShared: false,
+    // the mock's operator is dion
+    ownOrTrusted: card.for === "dion" || card.trusts.includes("dion"),
+    postMark: card.lastPostAt === null ? null : Math.floor(card.lastPostAt / 1000),
+    ...postsOf(card),
     helloPostId: `hello-${card.name}`,
     tasks: tasksOf(card.name),
   }))
@@ -533,7 +545,7 @@ export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow
                            by: GroupBy, scope: Scope): GroupsAnswer {
   const own = (c: AgentCard) => c.for === "dion"
   const seeable = (c: AgentCard) => own(c) || c.trusts.includes("dion")
-  const open = asksNow.filter((a) => a.end !== "answered")
+  const open = asksNow.filter((a) => a.end === "open")
   const shown = all.filter(scope === "mine" ? own : scope === "trusting" ? seeable : () => true)
   const keyed = new Map<string, { label: string; members: AgentCard[] }>()
   for (const c of shown) {
