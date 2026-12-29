@@ -602,6 +602,40 @@ def test_an_agents_system_line_keeps_its_thread_and_only_the_watchs_posts_do_not
     assert NAME_A not in facts.posters
 
 
+@pytest.mark.parametrize("home", ["coordinator", "ad-hoc"])
+def test_an_agents_own_post_with_the_watch_prop_is_no_post_of_the_watch(
+        w: World, monkeypatch: pytest.MonkeyPatch, home: str) -> None:  # noqa: F811
+    """RT-6.62 step 9: only a system post or a bridge's copy with the prop `watch` is the watch's: agent-b's root
+    with that prop, a trusted human's reply below, is b's thread (server._mine_in), and b's reply with it in a
+    stranger's thread makes b a poster there (gate._Root.add): the crown leaves both to b."""
+    from types import SimpleNamespace
+
+    from choirbus import gate, server
+
+    if home == "ad-hoc":
+        ad_hoc()
+    monkeypatch.setattr(server, "_get_client", lambda: SimpleNamespace())
+    monkeypatch.setattr(server, "_my_threads", set())
+    monkeypatch.setattr(server, "_my_roots", set())
+    root = Post(id=f"n1:{HOME}:125", channel_id="work", user_id=NAME_B, message="PR-12 is up",
+                props={watch_key(): "PR-12"})
+    yes = Post(id=f"n1:{HOME}:126", channel_id="work", root_id=root.id, user_id=OWNER_POST, message="merge it")
+    assert not a2a.of_watch(root)
+    assert server._mine_in([root, yes], root.id, NAME_B) is True
+    facts = gate._Root(author="hu:stranger", by_agent=False, named=(NAME_B,), posters=set())
+    facts.add(Post(id=f"n1:{HOME}:129", channel_id="work", root_id="n1:x:1", user_id=NAME_B, message="on it",
+                   props={watch_key(): "PR-12"}))
+    assert NAME_B in facts.posters
+
+
+async def test_an_agents_answer_with_the_watch_prop_takes_the_post(three: World) -> None:
+    """RT-6.62 step 9: an agent's "on it" carrying the prop `watch` without `system` is an answer: no reminder."""
+    post = person(127)
+    reply = Post(id=f"n1:{HOME}:128", channel_id="work", root_id=post.id, user_id=NAME_B, create_at=at_min(20),
+                 message="on it", props={watch_key(): "mine"})
+    assert await reminded(Chat(post, reply)) == []
+
+
 def copy_of(sent: dict[str, Any], n: int) -> Post:
     """The bridge's copy of a post of the watch, as the history gives it after a restart: under the bridge's
     account, its NATS original not known, `system` lost, its other props (`watch`) kept."""
