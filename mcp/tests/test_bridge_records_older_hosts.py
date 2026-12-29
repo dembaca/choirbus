@@ -377,7 +377,8 @@ PROVEN = {
         # #807 round 5: `pattern.offer` tells no change, the carrier's end does on the loop: the tags pass again
         # the digest is drawn on the probe tree that merges the eight 0.134.0 chains: the tags pass
         # Helpers split out of asks, backlog and `NatsBus`, no behaviour: the tags pass again
-        "e2464848d7fe9cdf9374eb5d2bbd04ad8e16984cfa46932fd40b8ccfe311299f",
+        # the digest is drawn on the probe tree that merges the rewritten pause and gaps chains: the tags pass
+        "3fe9b9147d342cce1e2b21118e61961f9804b3d437f67ec549bb4b83a5b87c4f",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
