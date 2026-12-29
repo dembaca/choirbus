@@ -1743,7 +1743,7 @@ async def test_the_circles_agent_types_and_owes_an_answer_for_its_post(
     assert await server._plain_post_mine(w.port, NAME_ME, events[0])  # type: ignore[arg-type]
     delivered: list[str] = []
     waiting: list[str] = []
-    monkeypatch.setattr(ownpost, "delivered", lambda uid: delivered.append(uid))
+    monkeypatch.setattr(ownpost, "delivered", lambda uid, _events: delivered.append(uid))
     monkeypatch.setattr(unanswered, "add", lambda uid, post, **k: waiting.append(post.id))
     await server._note_delivered(events, items)
     await server._note_unanswered(events, items)

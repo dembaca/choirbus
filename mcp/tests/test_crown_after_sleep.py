@@ -492,7 +492,7 @@ async def test_the_awaited_taker_marks_and_counts_what_only_the_crown_wakes(home
     monkeypatch.setattr(lease, "crown_held", lambda *a, **k: False)
     monkeypatch.setattr(lease, "wakes_as_crown", lambda uid: True)
     delivered: list[str] = []
-    monkeypatch.setattr(ownpost, "delivered", lambda uid: delivered.append(uid))
+    monkeypatch.setattr(ownpost, "delivered", lambda uid, _events: delivered.append(uid))
     plain = post_of({"id": P1, "user_id": HUMAN, "channel_id": WORK, "message": "deploy now?"})
     events = [ClassifiedEvent(kind="watched_channel", post=plain)]
     items = await server._event_items(events)

@@ -5025,16 +5025,25 @@ async def _note_delivered(events: list[Any], items: list[dict[str, Any]]) -> Non
     not gated, a trusted human's yes/no on its open ask, a human's plain post that
     wakes it (holding the crown, or as the first agent of its author's circle, RT-6.53
     step 6) — so its last IDLE no longer covers the bus and the next
-    turn end asks for a sign-off. A stall event, digest or fyi post does not."""
+    turn end asks for a sign-off. A stall event, a digest or an agent's pure status post
+    (statuspost.py), also one that names this agent, does not."""
     if not events:
         return
     uid = await _my_id(_get_client())
     if not uid:
         return
-    if any((e.kind in ("mention", "dm") and not e.gated) or _ask_answer(e, i)
-           or (_human_task(e, i) and lease.plain_wake(uid, e.post.user_id, e.post))  # #618: the awaited taker too
-           for e, i in zip(events, items, strict=False)):
-        ownpost.delivered(uid)
+    if news := sum(_news(e, i, uid) for e, i in zip(events, items, strict=False)):
+        ownpost.delivered(uid, news)
+
+
+def _news(e: Any, item: dict[str, Any], uid: str) -> bool:
+    """_note_delivered for one event."""
+    if e.kind in ("mention", "dm") and not e.gated:
+        return getattr(e, "status", "") in ("", statuspost.TAKES)
+    if _ask_answer(e, item):
+        return True
+    # #618: the awaited taker too
+    return bool(_human_task(e, item) and lease.plain_wake(uid, e.post.user_id, e.post))
 
 
 def _agent_marks(cls: str, post: Any, named: bool | None = None) -> dict[str, Any]:

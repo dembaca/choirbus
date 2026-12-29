@@ -428,3 +428,52 @@ def test_a_leave_drops_the_bundle_the_next_inbox_reads_again() -> None:
     pusher.held = [_done(1) | {channel.BUNDLED: True}, ack]
     pusher.drop_bundle()
     assert pusher.held == [ack]
+
+
+# --- the request for an IDLE ----------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.delenv("CB_IDLE_ASK_SEC", raising=False)
+    ownpost.record(ME, WORK, _post("RESULT · PR #1", ME))
+    return ME
+
+
+def _due_after(uid: str, sec: int) -> bool:
+    rec = ownpost.read(uid)
+    return not ownpost.signed_off(rec["MSG"], rec, now=int(rec["IDLE_ASKED"]) + sec)
+
+
+def test_an_agent_the_bus_wakes_often_is_asked_rarer(own: str) -> None:
+    """RT-6.2 step 2: 30 minutes, 2 hours after four addressed events since the last request; the next starts anew."""
+    ownpost.idle_asked(own)
+    for _ in range(ownpost.IDLE_BUSY - 1):
+        ownpost.delivered(own)
+    assert not _due_after(own, 1799) and _due_after(own, 1800)
+    ownpost.record(own, WORK, _post("RESULT · PR #2", ME))  # an own post keeps the count
+    ownpost.delivered(own)
+    assert not _due_after(own, 7199) and _due_after(own, 7200)
+    ownpost.idle_asked(own)
+    ownpost.delivered(own)
+    assert _due_after(own, 1800)
+
+
+def test_no_interval_stays_none(own: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CB_IDLE_ASK_SEC", "0")
+    ownpost.idle_asked(own)
+    ownpost.delivered(own, 9)
+    assert _due_after(own, 0)
+
+
+@pytest.mark.parametrize(("text", "news"), [("ACK · x", False), ("DONE · x", False), ("IDLE · x", False),
+                                            ("DONE · x?", True), ("RESULT · x", True), ("TASK · x", True)])
+async def test_a_pure_status_post_is_no_news(home: Home, monkeypatch: pytest.MonkeyPatch, text: str, news: bool) -> None:
+    """RT-6.2 step 2: an ACK or DONE that names the agent makes no sign-off due."""
+    got: list[int] = []
+    monkeypatch.setattr(ownpost, "delivered", lambda _uid, n: got.append(n))
+    post = _post(text)
+    event = ClassifiedEvent(kind="mention", post=post, status=statuspost.word(post))
+    await server._note_delivered([event], [_item(post)])
+    assert got == ([1] if news else [])
