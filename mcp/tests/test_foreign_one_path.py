@@ -651,8 +651,9 @@ async def test_an_edit_while_the_released_text_is_handed_over_is_held_after_it(o
     await one.fire()
     await until(lambda: len(one.asked) == 2 and one.entry().ask == one.asked[-1], 10, "asked about the text of now")
     assert await one.gets() == ["held back"] and foreignview.file_held(FILE) and mark.held
-    await one.answer("three")
-    assert _texts(one) == [before] * handed
+    await one.answer("two")
+    assert await one.gets() == ["request ok"]
+    assert _texts(one) == [before] * handed + [one.memory[one.post].message]
     assert position.passed == [mark] and one.g._pins == {}
 
 
@@ -1060,6 +1061,86 @@ async def test_an_old_ask_that_cannot_be_closed_keeps_no_new_one_from_going_out(
     await one.path("live")
     await until(lambda: len(one.asked) == 2, 10, "asked about the text of now")
     assert await one.gets() == ["held back"] and one.entry().ask == one.asked[-1]
+
+
+# --- an approval after an edit counts for the edited text -----------------------------------------------------------
+
+async def _asked_about_the_edit(one: One) -> ClassifiedEvent:
+    """The agent has the released text, the owner is asked about the edited one; the arrival of the text before."""
+    await _released_and_edited(one)
+    (before,) = [e for e in one.queued if e.request_ok]
+    await one.path("live")
+    await until(lambda: len(one.asked) == 2 and one.entry().ask == one.asked[-1], 10, "asked about the edit")
+    assert await one.gets() == ["held back"] and not one.free()
+    return ClassifiedEvent(kind="mention", post=before.post)
+
+
+async def _everything_again(one: One, before: ClassifiedEvent) -> None:
+    """The posts read again, the timers, the sweep, and the answer once more."""
+    await one.p.inbox._classified(dataclasses.replace(before), None)
+    await one.path("live")
+    await one.path("sweep")
+    await one.path("timer")
+    await one.g._release_again(one.post, 1, False)
+    await one.answer("two")
+
+
+async def test_an_approval_after_an_edit_hands_over_the_edited_text_once(one: One) -> None:
+    before = await _asked_about_the_edit(one)
+    await one.answer("two")
+    assert _texts(one) == [before.post.message, one.memory[one.post].message]
+    assert await one.gets() == ["request ok"] and one.free() and not one.entry().pending
+    await _everything_again(one, before)
+    assert await one.gets() == [] and len(_texts(one)) == 2 and len(one.asked) == 2
+
+
+async def test_a_refusal_after_an_edit_hands_over_nothing(one: One) -> None:
+    before = await _asked_about_the_edit(one)
+    await one.answer("three")
+    await _everything_again(one, before)
+    assert "request ok" not in await one.gets() and _texts(one) == [before.post.message]
+
+
+@pytest.mark.parametrize("error", [RuntimeError("no"), foreignhold.Busy("locked")], ids=["error", "locked"])
+async def test_the_text_before_stays_handed_over_until_its_answer_is_void(one: One, error: Exception) -> None:
+    await _released_and_edited(one)
+    real = foreignhold._change
+
+    def fails(*a: Any, **k: Any) -> bool:
+        raise error
+    one.mp.setattr(foreignhold, "_change", fails)
+    await one.path("live")
+    await until(lambda: foreigngate._ANEW + one.post in one.g._timers, 10, "the first try")
+    assert foreignhandover.handed_here(one.key)
+    one.mp.setattr(foreignhold, "_change", real)
+    await _timer(one, foreigngate._ANEW + one.post)
+    assert not foreignhandover.handed_here(one.key) and len(one.asked) == 2
+
+
+@pytest.mark.parametrize("next_one", ["session", "process"])
+async def test_the_edited_text_is_owed_until_the_agent_has_it(
+        one: One, start: Callable[[], Process], next_one: str) -> None:  # noqa: F811
+    """The text before is collected only after the approval of the edited one: that ends nothing for the edited one."""
+    await _waits_plain(one)
+    await one.path("timer")
+    await one.answer("two")
+    (before,) = [e.post for e in one.queued if e.request_ok]
+    await one.p.inbox._classified(_edited(one), None)
+    await until(lambda: len(one.asked) == 2 and one.entry().ask == one.asked[-1], 10, "asked about the edit")
+    await one.answer("two")
+    one.g.collected(before)
+    await asyncio.gather(*one.g._tasks)
+    assert one.entry().pending and _texts(one) == [before.message, one.memory[one.post].message]
+    one.queued.clear()
+    _, old = await _leave(one)
+    if next_one == "process":
+        foreignhold.reset()
+        foreignsweep._SWEPT.clear()
+    await _joined(one, old)  # it reads the text before again, too
+    assert _texts(one) == [one.memory[one.post].message] and len(one.asked) == 2
+    assert await one.gets() == ["request ok"] and not one.entry().pending
+    await one.p.inbox._classified(ClassifiedEvent(kind="mention", post=before), None)
+    assert await one.gets() == [] and len(one.asked) == 2
 
 
 # --- a way that broke off -------------------------------------------------------------------------------------------

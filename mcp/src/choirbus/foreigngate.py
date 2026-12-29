@@ -587,15 +587,15 @@ class Gate:
         is no longer `pending`, or goes, so a new process hands it over no second time."""
         entry = foreignentry.key(self.me, post.id)
         if foreignhandover.handed_here(entry) or foreignhandover.settled_here(entry):
-            task = asyncio.ensure_future(self._collected(post.id))
+            task = asyncio.ensure_future(self._collected(post.id, foreignentry.digest(post)))
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
 
-    async def _collected(self, pid: str) -> None:
+    async def _collected(self, pid: str, text: str) -> None:
         try:
-            await _off_loop(foreignhandover.collected, foreignentry.key(self.me, pid))
+            await _off_loop(foreignhandover.collected, foreignentry.key(self.me, pid), text)
         except foreignhold.Busy:  # not written: tried again, so a new process hands it over no second time
-            self.once_in(" collected " + pid, foreignsweep.RETRY_SEC, lambda: self._collected(pid), closed=True)
+            self.once_in(" collected " + pid, foreignsweep.RETRY_SEC, lambda: self._collected(pid, text), closed=True)
 
     async def ask_anew(self, held: Held, waited: float = 0.0) -> None:
         """The post changed since it was held: the old ask closed, the answer void, asked again about it as it
@@ -614,6 +614,7 @@ class Gate:
             wait = foreignsweep.RETRY_SEC if busy or not waited else min(2 * waited, ANEW_MAX)
             self.once_in(_ANEW + held.post, wait, lambda: self.ask_anew(held, waited if busy else wait), closed=True)
             return
+        foreignhandover.not_handed(held.key)  # its answer is void: the next one releases the post as it is then
         self.now().keep_sweeping()  # it waits for a slot now: asked about by the sweep where this path fails below
         try:
             await foreignsweep.close_to_ask_anew(self, held)
@@ -844,6 +845,8 @@ async def _as_kept(a: _Arrival, kept: Held) -> str:
         _blank(a, kept)
         return DECIDED
     if foreignentry.changed(kept, post):
+        if foreignentry.older(kept, post):
+            return SKIP  # the text before the edit that was released, read again: no change, the release stands
         _blank(a, kept)
         a.gate.shielded(a.gate.ask_anew(kept))  # not waited for: it may hand on this very post, after this turn
         return DECIDED
