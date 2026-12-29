@@ -321,10 +321,14 @@ def _taken(boundary: bool) -> None:
     """life's take-up (ADR-007 amendment step 2): with pushes, the 👀 for what was
     pushed; a tool call takes up what came while no turn ran, a turn's begin or
     end also what came during the turn before. A 👀 at a turn's end means the
-    agent has the post, or has it queued for its next turn (RT-6.12 step 4)."""
+    agent has the post, or has it queued for its next turn (RT-6.12 step 4). An open call the pass-on brought
+    here gets its 👀 only once it went to the model (opencall.unhanded, RT-6.62 step 7): another agent ends its
+    own turn on that 👀."""
+    from . import opencall  # late: opencall reaches receipt late too
+
     if not pushes():
         return
-    _give([p for p, (busy, _) in _owed.items() if boundary or not busy])
+    _give([p for p, (busy, _) in _owed.items() if (boundary or not busy) and not opencall.unhanded(p)])
 
 
 life.on_take_up(_taken)

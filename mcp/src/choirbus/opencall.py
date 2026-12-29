@@ -12,9 +12,9 @@ The pass-on (`step`, the looks every WAIT_SEC / 3 that `judge` starts on each se
 arrives here (`note`, before its wake is judged), and the pass-on counts from that arrival on a monotonic clock. The
 agent at place k of the list now has its turn WAIT_SEC * k after it, one that moves to place 0 (the first left) at
 once, unless the call is taken: a counted agent (`counted`) marked it 👀 or posted in its thread after it. Its server
-then re-judges its held posts (`on_due`); once its turn came only another's post or the 👀 of one ahead of it ends it
-(`ended`); one passed on while its turn runs is held to the turn's end (`held`), and the hand-over to the model
-asks again (`still_open`). After the last place the watch (the first of the
+then re-judges its held posts (`on_due`); once its turn came another's post or 👀 ends it (`ended`); one passed on
+while its turn runs is held to the turn's end (`held`), and the hand-over to the model asks again (`still_open`):
+its 👀 comes only at that hand-over (`hand_over`, `unhanded`). After the last place the watch (the first of the
 home owner's agents in the order, awake or not: `watch`) answers the thread once, naming its author, that no agent has
 taken it yet and all are busy, or, with nobody eligible awake, at once that no agent is here. A look that fails, or finds the order or the own name unreadable, waits for the
 next; the looks end once the call is taken, LINGER turns past the order's last place or after MAX_SEC. A post by
@@ -58,13 +58,15 @@ PASSED, NONE_LEFT, TAKEN, WAITING, DONE = "passed", "none-left", "taken", "waiti
 class Call:
     """An open call as this server follows it: `since` its arrival here (monotonic: a post that arrives late or
     a skewed clock starts the pass-on from here, not from its `create_at`); `due` this agent's turn came (the
-    first at once, a later one by the pass-on: `passed`); `ended` another agent took it."""
+    first at once, a later one by the pass-on: `passed`); `ended` another agent took it; `handed` it went to the
+    model (`hand_over`)."""
 
     post: Post
     since: float
     due: bool = False
     passed: bool = False
     ended: bool = False
+    handed: bool = False
 
 
 _calls: dict[str, Call] = {}  # insertion order = age
@@ -260,19 +262,32 @@ def _after(p: Post, call: Post) -> bool:
     return p.id != call.id and (not call.root_id or p.create_at > call.create_at)
 
 
-def _taken(call: Call, names: list[str], me: str, signs: tuple[set[str], set[str]]) -> bool:
-    """Whether the call is no longer this agent's to wait for or to take: before its turn any counted 👀 or post;
-    once its turn came, a post by another counted agent, or the 👀 of one ahead of it in the order (one behind it
-    may have marked a call it holds back, waiting for its own turn's end: the one ahead takes it), which ends the
-    turn (`ended`). Its own post ends the looks."""
+def _taken(call: Call, me: str, signs: tuple[set[str], set[str]]) -> bool:
+    """Whether the call is no longer this agent's to wait for or to take: any other counted agent's 👀 or post,
+    from whatever place in the order, since a 👀 for a call passed on comes only at its real hand-over to the model
+    (`unhanded`); once its turn came that ends the turn (`ended`). Two hand-overs that cross both keep it (at most
+    two answer). Its own post ends the looks."""
     eyes, posters = signs
     if me in posters:
         return True
-    if not call.due:
-        return bool(posters or eyes - {me})
-    ahead = set(names[:names.index(me)]) if me in names else set(names)
-    call.ended = bool(posters or eyes & ahead)
-    return call.ended
+    taken = bool(posters or eyes - {me})
+    if call.due:
+        call.ended = taken
+    return taken
+
+
+def hand_over(post_id: str) -> None:
+    """server.py: the call goes to the model now (the push, wait_for_events): from here its 👀 may be given."""
+    call = _calls.get(post_id)
+    if call is not None:
+        call.handed = True
+
+
+def unhanded(post_id: str) -> bool:
+    """A call the pass-on brought here that has not gone to the model yet: receipt gives no 👀 for it at a turn's
+    end, so no other agent reads a 👀 for a call nobody has."""
+    call = _calls.get(post_id)
+    return call is not None and call.passed and not call.handed
 
 
 def held(post_id: str) -> bool:
@@ -289,7 +304,7 @@ def passed_here() -> bool:
 
 async def still_open(client: ChatPort, post_id: str) -> bool:
     """At the hand-over to the model: whether the call is still this agent's (`_taken` with its turn come: no other
-    agent's post, no 👀 of one ahead of it). One not followed here, or not readable now, is handed over: two answers
+    agent's post or 👀). One not followed here, or not readable now, is handed over: two answers
     beat none."""
     call = _calls.get(post_id)
     me = lease.own_name()
@@ -302,7 +317,7 @@ async def still_open(client: ChatPort, post_id: str) -> bool:
     except Exception as exc:  # noqa: BLE001 — handed over
         log.info("open call: %s not read at the hand-over: %s", post_id, exc)
         return True
-    _taken(call, eligible(call.post.user_id), me, signs)
+    _taken(call, me, signs)
     return not call.ended
 
 
@@ -324,7 +339,7 @@ async def step(client: ChatPort, post: Post, now: float | None = None) -> str:
         return early
     names = eligible(post.user_id)
     signs = await _signs(client, call)
-    if _taken(call, names, me, signs):
+    if _taken(call, me, signs):
         return TAKEN
     out = await _turn(client, call, names, me, age)
     if watch() == me and not any(signs) and age >= WAIT_SEC * len(names) and await none_left(client, post,

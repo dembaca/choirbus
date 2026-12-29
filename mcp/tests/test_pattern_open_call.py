@@ -320,11 +320,11 @@ async def test_the_hook_listener_does_not_wake_for_a_call_taken_meanwhile(three:
 async def test_a_turn_passed_on_is_handed_over_at_the_turns_end(three: World,
                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.62 step 7: the call passed on during this agent's turn; at the turn's end the held posts are judged
-    again (the hand-over), and with nobody else's post or 👀 ahead it is handed over; agent-b's 👀, behind this
-    agent, does not keep it."""
+    again (the hand-over), and with nobody else's post or 👀 it is handed over; agent-b's 👀, behind this agent,
+    keeps it now: a 👀 of a call passed on comes only at its hand-over, so agent-b has it."""
     post = call()
-    behind = Chat(posts=(post,), reactions=(Reaction(NAME_B, post.id, a2a.receipt_reaction(Mark.SEEN)),))
-    monkeypatch.setattr(server, "_get_client", lambda: behind)
+    chat = Chat(posts=(post,))
+    monkeypatch.setattr(server, "_get_client", lambda: chat)
     rejudged: list[int] = []
 
     async def crown_returned() -> None:
@@ -338,6 +338,8 @@ async def test_a_turn_passed_on_is_handed_over_at_the_turns_end(three: World,
     await asyncio.sleep(0)
     assert rejudged == [1]
     assert await server._open_wake(SimpleNamespace(post=post), lease.WAKE_OPEN) == lease.WAKE_OPEN
+    chat.reacts = (Reaction(NAME_B, post.id, a2a.receipt_reaction(Mark.SEEN)),)
+    assert await server._open_wake(SimpleNamespace(post=post), lease.WAKE_OPEN) == ""
 
 
 def test_the_watch_is_the_first_owner_agent_whose_presence_says_ad_hoc(three: World,
@@ -861,3 +863,93 @@ async def test_another_owners_older_agent_first_in_the_order_takes_by_its_eyes_o
     want = opencall.TAKEN if sign == "eyes" else opencall.PASSED
     assert await opencall.step(chat, post, at(post, 31)) == want
     assert (lease.plain_wake(NAME_A, post.user_id, post) == lease.WAKE_OPEN) == (sign == "nothing")
+
+
+# --- the 👀 of a call passed on comes only at its hand-over to the model (RT-6.62 step 7, the second reader's 7, 8) --
+
+class _Eyes(Chat):
+    """The one chat every server reads: the 👀 a server's receipt gives lands on the call for all."""
+
+    me = ""
+
+    async def add_reaction(self, post_id: str, emoji: str) -> None:
+        self.reacts = (*self.reacts, Reaction(self.me, post_id, emoji))
+
+
+async def _passed_in_turn(world: World, name: str, chat: _Eyes, post: Post, monkeypatch: pytest.MonkeyPatch,
+                          asleep: bool = False) -> None:
+    """On `name`'s server (seeing itself 💤 where `asleep`): the call passed on to it while its turn runs."""
+    _as(world, name)
+    opencall.reset()
+    receipt.reset()
+    chat.me = name
+    monkeypatch.setattr(receipt, "_client", chat)
+    monkeypatch.setattr(receipt, "pushes", lambda: True)
+    monkeypatch.setattr(server, "_get_client", lambda: chat)
+    cards: Any = world.fake.cards
+    for agent, card in list(cards.items()):  # only this server sees its own agent 💤
+        cards[agent] = natsbus.PresenceCard(since=card.since,
+                                            state="idle" if asleep and agent == name else "listening")
+    opencall.note(post, 0.0)
+    call_ = opencall._calls[post.id]
+    call_.due = call_.passed = True
+    receipt.owe_open_call(chat, post)
+    life.turn(True)
+
+
+async def _settled() -> None:
+    while receipt._tasks:
+        await asyncio.gather(*list(receipt._tasks), return_exceptions=True)
+
+
+async def _hand_over(post: Post) -> bool:
+    """The turn has ended: whether the push hands the call to the model now; if so its turn begins (the take-up
+    gives the 👀) and ends."""
+    handed = bool(await server._open_wake(SimpleNamespace(post=post), lease.WAKE_OPEN))
+    if handed:
+        life.turn(True)
+        await _settled()
+    life.turn(False)
+    return handed
+
+
+@pytest.mark.parametrize("count", [3, 5])
+async def test_busy_agents_whose_turns_end_back_to_front_answer_at_most_twice(
+        w: World, monkeypatch: pytest.MonkeyPatch, count: int) -> None:  # noqa: F811
+    """RT-6.62 step 7: every agent busy, the call passed to each in turn; their turns end from the last to the
+    second. The first has it since its arrival; a later one's 👀 comes only at its hand-over, and any counted 👀
+    ends the call for the others, so at most two answer."""
+    names = [NAME_A, NAME_ME, NAME_B, "c" * 25, "d" * 25][:count]
+    _agents(w, {name: 100 * (i + 1) for i, name in enumerate(names)})
+    ad_hoc()
+    post = call()
+    chat = _Eyes(posts=(post,))
+    assert opencall.eligible(post.user_id) == names
+    answers = [names[0]]  # handed over at its arrival, its 👀 at its turn's end (after all of these)
+    for name in names[:0:-1]:
+        await _passed_in_turn(w, name, chat, post, monkeypatch)
+        life.turn(False)
+        await _settled()
+        if await _hand_over(post):
+            answers.append(name)
+    assert len(answers) <= 2
+
+
+async def test_two_turns_ending_together_one_seeing_itself_asleep_leave_the_call_with_one(
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 7: this agent's and agent-b's turns end at once, the call passed to both; this agent's server
+    already sees it 💤. Neither ends the call on the other's 👀 given at a turn's end: at least one answers."""
+    post = call()
+    chat = _Eyes(posts=(post,))
+    for name, asleep in ((NAME_ME, True), (NAME_B, False)):  # both turns end before either hands over
+        await _passed_in_turn(three, name, chat, post, monkeypatch, asleep=asleep)
+        life.turn(False)
+        await _settled()
+    answers = []
+    for name, asleep in ((NAME_ME, True), (NAME_B, False)):
+        await _passed_in_turn(three, name, chat, post, monkeypatch, asleep=asleep)
+        life.turn(False)
+        await _settled()
+        if await _hand_over(post):
+            answers.append(name)
+    assert answers
