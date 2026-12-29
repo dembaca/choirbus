@@ -956,10 +956,17 @@ def _approval(pid: str, ks: dict[str, str], cards: dict[str, str]) -> bool:
 
 def takes_remark_answer(uid: str, post_id: str) -> bool:
     """Whether a console remark ends the wait of `post_id` (RT-6.11 step 14): a question ask of class
-    approach or none. An ask for an approval stays open."""
-    if not uid or kinds(uid).get(post_id) != "question":
+    approach or none. An ask for an approval stays open, and so does every ask where the file cannot be read: the kind
+    and the card come from one read (`one_read`)."""
+    if not uid:
         return False
-    return typed_of(_all_cards(uid).get(post_id, "")).get("class", "") in ("", "approach")
+    try:
+        with one_read(uid):
+            if kinds(uid).get(post_id) != "question":
+                return False
+            return typed_of(_all_cards(uid).get(post_id, "")).get("class", "") in ("", "approach")
+    except Unread:
+        return False
 
 
 @_whole_read
