@@ -1893,7 +1893,7 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
         **({"key_store": ks} if (ks := keystore.info()) else {}),
         **await _no_bot_trust(client),
         **_joined_warning(_hook_warning().get("warning", ""), *hookapi.standing_notes(),  # #1458
-                          sandbox.old_host_warning(), attest.keys_warning(),
+                          sandbox.old_host_warning(), attest.keys_warning(), hostsettings.certificate_warning(),
                           *lease.nats_notes()),  # incl. the closed homes
     }
     out.update(_own_home_reason(client))
@@ -1993,7 +1993,7 @@ def _off_how(client: BusClient | None = None) -> str:
     if STALE:
         return STALE_HOW
     if hostsettings.gate():
-        return hostsettings.HOW
+        return hostsettings.how()
     if client is not None and compose.has_nats_side(client):
         if _offline(client):
             return OFFLINE_HOW
@@ -2050,7 +2050,8 @@ def _status_off_why() -> str:
     if STALE:
         return "stale"
     if gated := hostsettings.gate():
-        return "fingerprint" if "fingerprint" in gated.lower() else "settings"
+        # settings not fetched are no fingerprint problem (RT-6.48 step 10)
+        return "fingerprint" if "fingerprint" in gated.lower() and not hostsettings.unfetched() else "settings"
     return "setup"
 
 
@@ -2222,7 +2223,7 @@ async def bus_info_dict() -> dict[str, Any]:
         **await _trust_line(),  # RT-6.52: the pins, or the warning on a host without one
         **({"key_store": ks} if (ks := keystore.info()) else {}),  # RT-6.34 step 8
         **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
-                          sandbox.old_host_warning(), attest.keys_warning()),
+                          sandbox.old_host_warning(), attest.keys_warning(), hostsettings.certificate_warning()),
     }
 
 

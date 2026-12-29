@@ -201,6 +201,7 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
 
     monkeypatch.setattr(_hostsettings, "_state", _hostsettings.State())
     monkeypatch.setattr(_hostsettings, "LOOKUP_PAUSES", (0.0, 0.0))  # no waiting between tries
+    monkeypatch.setattr(_hostsettings, "FETCH_PAUSES", (0.0, 0.0))
     # What failed at this start (#825): none, and its file lies in the test's own state dir.
     from choirbus import startstage as _startstage
 

@@ -1684,13 +1684,16 @@ def login_line() -> str:
 def theft_fields(*, start: bool = False) -> dict[str, Any]:
     """The theft warning of a copied login key (RT-6.34) for the harness's terminal: `theft`, the
     line(s), and `theft_keys`, what POST /v1/notice/shown takes back; {} when none is due. At a
-    session start (`start`) every live record, at a turn end those not shown yet."""
-    from . import login_notice
+    session start (`start`) every live record, at a turn end those not shown yet. The turn end
+    carries the unverified console certificate's line the same way (RT-6.48 step 12)."""
+    from . import hostsettings, login_notice
 
-    due = login_notice.theft_now(start=start)
+    due = [(t.line(), t.key) for t in login_notice.theft_now(start=start)]
+    if not start and (line := hostsettings.certificate_notice()):
+        due.append((line, hostsettings.CERT_KEY))
     if not due:
         return {}
-    return {"theft": "\n".join(t.line() for t in due), "theft_keys": [t.key for t in due]}
+    return {"theft": "\n".join(line for line, _ in due), "theft_keys": [key for _, key in due]}
 
 
 def _line_text(link: str, code: str, expires_in: int) -> str:
@@ -2257,12 +2260,14 @@ async def login_rotate(client: ChatPort, query: Mapping[str, str], body: Mapping
 async def notice_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
     """The harness put the theft warning into its terminal (RT-6.34): no second one at a turn end
     of this process. Takes `key` or `keys` as GET /v1/login and the turn end gave them."""
-    from . import login_notice
+    from . import hostsettings, login_notice
 
     keys = body.get("keys", [body["key"]] if "key" in body else [])
-    if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys) or len(keys) > login_notice.THEFT_MAX:
+    most = login_notice.THEFT_MAX + 1  # and the certificate's (RT-6.48 step 12)
+    if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys) or len(keys) > most:
         raise BadRequest("key: a string, keys: a list of strings")
-    return 200, {"marked": sum(login_notice.theft_shown(k) for k in keys)}
+    return 200, {"marked": sum(hostsettings.certificate_shown() if k == hostsettings.CERT_KEY
+                               else login_notice.theft_shown(k) for k in keys)}
 
 
 async def rebind_arm(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:

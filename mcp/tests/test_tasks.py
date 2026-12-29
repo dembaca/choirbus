@@ -997,7 +997,10 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #208 part 1 merged with chain/0134-rig (d7d567446): both sides' texts, recomputed.
 # RT-6.68 (#208): the handoff request of a long session (turnend.py, hooks.json, the Stop hook) and SKILL.md's id;
 # the context after /clear names the asks and the last IDLE.
-_MODEL_TEXT_SHA256 = "dd6e61706fce0809c65071fb843a19681e0341d2d612dd7041258fb870a688b8"
+# fix/plugin-own-server (RT-6.17, RT-6.48) in chain/0134-console: the OpenCode plugin's and the pi extension's refusal
+# sentences (another installation's server, another session's), and the neutral title "Choirbus: warning"; recomputed.
+# #208 merged with dev 4eadacc08: both sides' texts, recomputed.
+_MODEL_TEXT_SHA256 = "eed1ba9088a37170e15454e26dde5dcda649f8d42ba4c03c32b70ccaca8b1c83"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

@@ -930,7 +930,8 @@ class Fleet:
         (point 4). Without it "for me" and "may answer" are None (n/a) and mark nothing. With
         it: "for me" when the asked human is that anchor, "may answer" when the asking
         agent's attestation names it as owner or trusted; `expired` after
-        24 h (a hint: the asking server decides); `agent_gone` when its presence is not fresh.
+        24 h without an answer (a hint: the asking server decides), `answered` at any age;
+        `agent_gone` when its presence is not fresh.
         Read-only: no answer, no thread text. The title is plain text, control and direction
         characters stripped. An ask over NATS (plan B piece 6) is a row like any other, its
         `id` and `thread_id` its NATS post id `n1:<home>:<n>`, under the same rule (#380)."""
@@ -960,8 +961,8 @@ class Fleet:
                     "human": names.get(human, human) if human else None,
                     "need": card_text(ask.title, natsbus.ASK_TITLE_MAX) or "",
                     "at": ask.asked * 1000,
-                    "end": ("expired" if now - ask.asked >= ASK_EXPIRED_SEC
-                            else "answered" if ask.answered else "open"),
+                    "end": ("answered" if ask.answered
+                            else "expired" if self._too_late(ask) else "open"),
                     # the anchor must also be one the asking agent's attestation names
                     "for_me": (human == me and me in names) if me else None,
                     "may_answer": (me in names) if me else None,
@@ -977,6 +978,10 @@ class Fleet:
                     rows[-1]["card"] = self._answer_card(agent, home, ask, rows[-1])
                     self._foreign(agent, ask, rows[-1], me)
         return sorted(rows, key=lambda r: (not r["for_me"], r["at"]))
+
+    def _too_late(self, ask: natsbus.OpenAsk) -> bool:
+        """Whether `ask` is past its 24 h, answered or not: no answer to it approves anything."""
+        return self.server_now - ask.asked >= ASK_EXPIRED_SEC
 
     def _take_card(self, agent: str, data: bytes) -> None:
         self._cards[agent] = decode_presence_card(data)
@@ -1026,7 +1031,7 @@ class Fleet:
         card["console_answer"] = (
             in_home and ask.mm.startswith(f"n1:{home}:") and (not ask.cut or whole is not None)
             and not row["agent_gone"]
-            and row["end"] != "expired" and answers.release_answers(self.release_of(agent))
+            and not self._too_late(ask) and answers.release_answers(self.release_of(agent))
             and self.holders(ask.mm) == [agent])
         return card
 
