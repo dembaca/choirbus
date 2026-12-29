@@ -161,3 +161,34 @@ async def test_a_push_that_does_not_wake_the_agent_hands_the_call_over_to_nobody
     assert await opencall.step(chat, post, 31) == opencall.PASSED  # type: ignore[arg-type]
     assert await server._push_reason(_item(post, post.channel_id)) == ""
     assert opencall.unhanded(post.id) and post.id not in receipt._owed
+
+
+class _SlowBoth(Chat):
+    """A thread and its reactions the bridge gives slowly (a Mattermost thread of a NatsPort)."""
+
+    async def thread(self, post_id: str) -> Thread:
+        await asyncio.sleep(60)
+        return await super().thread(post_id)
+
+    async def reactions(self, post_id: str) -> list[Any]:
+        await asyncio.sleep(60)
+        return []
+
+
+@pytest.mark.parametrize("replies", [1, 10])
+async def test_replies_in_a_slow_thread_hold_the_inbox_one_read_bound_in_all(
+        three: World, monkeypatch: pytest.MonkeyPatch, replies: int) -> None:
+    """RT-6.62 step 7's error row: the thread and its root's reactions are read together, so a reply holds the
+    inbox READ_SEC at most, not once for each read; and a root whose thread was not read is not read again for a
+    while, so ten replies in that thread hold it no longer than one (here with the bound at 0.5 s)."""
+    monkeypatch.setattr(opencall, "READ_SEC", 0.5)
+    root = call(by=NAME_B, message="RESULT: built")
+    chat = _SlowBoth(posts=(root,))
+    _as(three, NAME_A)
+    started = time.monotonic()
+    for i in range(replies):
+        reply = Post(id=f"n1:{HOME}:{50 + i}", channel_id="work", root_id=root.id, user_id=OWNER_POST,
+                     message="any news?", create_at=2_000_000 + i)
+        await opencall.judge(chat, reply, {"work"})
+        assert opencall.wakes(reply)  # in doubt a call, to the first agent
+    assert time.monotonic() - started < 0.85

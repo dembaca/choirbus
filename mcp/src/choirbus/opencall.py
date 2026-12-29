@@ -40,6 +40,7 @@ from .model import Mark
 from .model import Post  # noqa: TC001 — a dataclass field's type
 
 if TYPE_CHECKING:
+    from .model import Reaction, Thread
     from .port import ChatPort
 
 log = logging.getLogger(__name__)
@@ -50,6 +51,7 @@ LINGER = 10      # looks go on this many WAIT_SEC past the order's last place: a
 MAX_SEC = 3600.0  # and never longer than this, whatever the order
 READ_SEC = 3.0   # a thread or its reactions read at most this long (the inbox awaits the judging): then unreadable
 KEPT = 256       # open calls known here, the oldest goes first
+UNREAD_SEC = 30.0  # a reply's root whose thread could not be read is not read again for this long (`_root_reads`)
 NONE_LEFT_KEY = "OPENCALL"  # gate's once-per-thread record for "no agent took it"
 PASSED, NONE_LEFT, TAKEN, WAITING, DONE = "passed", "none-left", "taken", "waiting", "done"
 
@@ -76,11 +78,13 @@ _calls: dict[str, Call] = {}  # insertion order = age
 _tasks: dict[str, asyncio.Task[None]] = {}
 _spawned: set[asyncio.Task[None]] = set()
 _on_due: list[Callable[[], Awaitable[None]]] = []
+_unread: dict[str, float] = {}  # roots whose thread could not be read, when (monotonic)
 
 
 def reset() -> None:
     """Forget everything (tests)."""
     _calls.clear()
+    _unread.clear()
     for t in [*_tasks.values(), *_spawned]:
         t.cancel()
     _tasks.clear()
@@ -138,16 +142,16 @@ async def _is_call_now(client: ChatPort, post: Post) -> tuple[bool, str, str]:
 async def _reply_call(client: ChatPort, post: Post) -> tuple[bool, str, str]:
     """Whether the reply is a call: no awake agent of the order started its thread or posted in it (a server's own
     post aside), which the reply wakes as its thread (RT-6.2 step 4), as today. A thread that cannot be read (its
-    root older than the session's memory, a slow bridge: `_thread_posts`) wakes nobody as its thread: in doubt the
+    root older than the session's memory, a slow bridge: `_root_reads`) wakes nobody as its thread: in doubt the
     reply is a call. Beside it the agent whose ask (`ASK`) is the thread's root: the reply answers that agent's
     ask, never one of the agent the call wakes (`ask_of`); and the first awake agent of the order that marked the
     root 👀 (it took the root, but has not posted yet): the call goes to it first (`_names`)."""
     asleep = lease.asleep_names()
     awake = {name for name, *_rest in lease.open_order() if name not in asleep}
-    posts = await _thread_posts(client, post.root_id)
+    posts, reacts = await _root_reads(client, post.root_id)
     if any(p.user_id in awake for p in posts if not a2a.system(p)):
         return False, "", ""
-    return True, _asker(posts, post.root_id), await _first_eyes(client, post.root_id, awake)
+    return True, _asker(posts, post.root_id), _first_eyes(reacts, awake)
 
 
 def _asker(posts: list[Post], root_id: str) -> str:
@@ -161,18 +165,35 @@ def _asker(posts: list[Post], root_id: str) -> str:
     return root.user_id
 
 
-async def _first_eyes(client: ChatPort, root_id: str, awake: Collection[str]) -> str:
-    """The first awake agent of the order that marked the root 👀, '' for none (or not readable)."""
+def _first_eyes(reacts: Collection[Reaction], awake: Collection[str]) -> str:
+    """The first awake agent of the order that marked the root 👀 (`reacts`), '' for none."""
     seen = a2a.receipt_reaction(Mark.SEEN)
-    eyes = {r.user_id for r in await _read(client.reactions(root_id), f"the reactions of {root_id}") or ()
-            if r.emoji_name == seen}
+    eyes = {r.user_id for r in reacts if r.emoji_name == seen}
     return next((name for name, *_rest in lease.open_order() if name in eyes and name in awake), "")
 
 
-async def _read(what: Awaitable[T], about: str) -> T | None:
-    """A read of the chat bounded by READ_SEC; None where it fails or takes longer (logged)."""
+async def _root_reads(client: ChatPort, root: str) -> tuple[list[Post], list[Reaction]]:
+    """A reply's thread (`_posts_of`) and its root's reactions, read together, so the inbox waits READ_SEC at most
+    for both. A root whose thread could not be read is not read again for UNREAD_SEC (the session's memory and no
+    reactions only): replies in a slow thread do not hold the inbox one after the other."""
+    if time.monotonic() - _unread.get(root, -UNREAD_SEC) < UNREAD_SEC:
+        return _posts_of(client, root, None), []
+    thread, reacts = await asyncio.gather(_read(lambda: client.thread(root), f"the thread {root}"),
+                                          _read(lambda: client.reactions(root), f"the reactions of {root}"))
+    if thread is None:
+        _unread[root] = time.monotonic()
+        while len(_unread) > KEPT:
+            del _unread[next(iter(_unread))]
+    else:
+        _unread.pop(root, None)
+    return _posts_of(client, root, thread), list(reacts or ())
+
+
+async def _read(what: Callable[[], Awaitable[T]], about: str) -> T | None:
+    """A read of the chat (`what` starts it: one cancelled before it began leaves none unawaited) bounded by
+    READ_SEC; None where it fails or takes longer (logged)."""
     try:
-        return await asyncio.wait_for(what, READ_SEC)
+        return await asyncio.wait_for(what(), READ_SEC)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — unreadable: the caller's rule for doubt
@@ -181,12 +202,16 @@ async def _read(what: Awaitable[T], about: str) -> T | None:
 
 
 async def _thread_posts(client: ChatPort, root: str) -> list[Post]:
-    """The posts of `root`'s thread: read (`_read`), else those the session's NATS memory holds
+    """The posts of `root`'s thread, read (`_read`), else as `_posts_of` falls back."""
+    return _posts_of(client, root, await _read(lambda: client.thread(root), f"the thread {root}"))
+
+
+def _posts_of(client: ChatPort, root: str, thread: Thread | None) -> list[Post]:
+    """The posts of `root`'s thread as read, else those the session's NATS memory holds
     (nats_port.NatsPort.thread_in_memory), else none. A bridge's copy of an agent's post stands as its original
     where the session knows that (foreignview.original); one it does not (after a restart) counts as nobody's."""
     from . import foreignview  # late: it reads much of the bus
 
-    thread = await _read(client.thread(root), f"the thread {root}")
     if thread is not None:
         posts = list(thread.posts)
     else:
@@ -284,10 +309,10 @@ async def _signs(client: ChatPort, call: Call) -> tuple[set[str], set[str]]:
     `_thread_posts`): with nothing readable the call is not taken and the pass-on goes on."""
     post, author = call.post, call.post.user_id
     seen = a2a.receipt_reaction(Mark.SEEN)
-    eyes = {r.user_id for r in await _read(client.reactions(post.id), f"the reactions of {post.id}") or ()
-            if r.emoji_name == seen and counted(r.user_id, author)}
-    posters = {p.user_id for p in await _thread_posts(client, post.root_id or post.id)
-               if _after(p, post) and not a2a.system(p) and counted(p.user_id, author)}
+    reacts, posts = await asyncio.gather(_read(lambda: client.reactions(post.id), f"the reactions of {post.id}"),
+                                         _thread_posts(client, post.root_id or post.id))  # READ_SEC for both
+    eyes = {r.user_id for r in reacts or () if r.emoji_name == seen and counted(r.user_id, author)}
+    posters = {p.user_id for p in posts if _after(p, post) and not a2a.system(p) and counted(p.user_id, author)}
     return eyes, posters
 
 
