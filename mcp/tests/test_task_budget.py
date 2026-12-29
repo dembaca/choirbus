@@ -340,7 +340,7 @@ def test_done_is_counted_after_24_hours_and_mandated_and_followed_stay() -> None
             {"task": "man", "status": "open", "mandated": "x"}, {"task": "fol", "status": "open", "followed": "y"}]
     moved = {"d23": NOW - 23 * HOUR, "d25": NOW - 25 * HOUR, "o2": NOW - 2 * DAY, "o4": NOW - 4 * DAY,
              "man": NOW - 9 * DAY, "fol": NOW - 9 * DAY}
-    keep, older = server._short_tasks(rows, moved, [], [], Reach(0, DONE), now_ms=NOW)
+    keep, older = server._short_tasks(rows, moved, [], {}, Reach(0, DONE), now_ms=NOW)
     assert [r["task"] for r in keep] == ["d23", "o2", "man", "fol"] and older["older"]["count"] == 2
 
 
@@ -366,3 +366,152 @@ async def test_the_roster_answers_in_time_with_a_cold_cache_and_says_it_was_cut(
     assert c.deadlines[0] is not None and out["read"]["kind"] == "partial" and "roster" in out
     chat([], reach=Reach(NOW - HOUR, DONE))
     assert "read" not in json.loads(await server.coordinator("roster"))
+
+
+# --- the review of a9e8db511 -------------------------------------------------------------------
+
+
+class _Kept:
+    """A commit that keeps whatever it is given (kg43's probe): no cache rule between."""
+
+    def __init__(self) -> None:
+        self.k: Known | None = None
+
+    def __call__(self, known: Known, _applied: Any) -> None:
+        self.k = known
+
+
+async def test_a_read_with_no_post_is_never_kept_so_later_calls_make_progress() -> None:
+    """#1862 review (kg43's probe): a cold walk that got no page kept an empty range, which no page
+    can meet: twelve later calls, each with time for five pages, gave the same 15 posts and kept
+    none. An empty range is never committed and is no range."""
+    ch, kept = SlowChan(60, delay=0.05), _Kept()
+    await walk(ch.read, kept.k, 0, 25, commit=kept, time_of=_at, deadline=_soon(-1))
+    assert kept.k is None
+    got = None
+    for _ in range(12):
+        got = await walk(ch.read, kept.k, 0, 25, commit=kept, time_of=_at, deadline=_soon(0.28))
+    assert got is not None and got.ended == DONE and len(got.raws) == 60
+
+
+async def test_a_walk_that_starts_anew_keeps_the_old_range_until_its_first_fresh_page() -> None:
+    """#1862 review, the deadline case of #1861's fix: a marked post is gone, so the walk starts anew;
+    its deadline comes before the first fresh page: the old range stays."""
+    ch, cache = SlowChan(9, delay=0.0), Cache()
+    await walk(ch.read, None, 0, 25, commit=_keep(cache), time_of=_at)
+    cache.touched("home", _id(4))
+    ch.posts = [r for r in ch.posts if r["id"] != _id(4)]  # deleted: its thread no longer shows it
+    ch.delay = 0.1
+    old = cache.fresh("home")
+    assert old is not None
+    await walk(ch.read, old, 0, 25, commit=_keep(cache), time_of=_at, deadline=_soon(0.15),
+               touched=cache.marks("home"), read_thread=ch.thread)
+    kept = cache.fresh("home")
+    assert kept is not None and _ids(kept) == _ids(old)
+
+
+async def test_a_range_cut_one_page_before_the_cap_ends_at_the_cap_after_a_new_post() -> None:
+    """#1862 review (kg43's probe): cap 5 pages, cut by time after 4, one new post: the page that
+    meets the range spends the last page, nothing more is read below, and the range ends at the
+    cap (`read_back_to`), never stuck at `error time`."""
+    ch, kept = SlowChan(60, delay=0.05), _Kept()
+    cut = await walk(ch.read, None, 0, 5, commit=kept, time_of=_at, deadline=_soon(0.23))
+    assert cut.ended == ERROR and cut.reason == TIME and cut.span == 4
+    ch.add()
+    for _ in range(3):
+        got = await walk(ch.read, kept.k, 0, 5, commit=kept, time_of=_at, deadline=_soon(5))
+        assert got.ended == history_cache.CAP and not got.reach(0).partial
+
+
+def test_the_time_note_promises_no_resume() -> None:
+    """#1862 review: where the fresh pages did not meet the range the next call starts over, so the
+    note says only to ask again."""
+    note = Reach(1_700_000_000_000, ERROR, TIME).note()
+    assert note is not None and note["text"].endswith("ask again") and "goes on" not in note["text"]
+
+
+async def test_a_caller_without_deadline_never_takes_another_callers_cut() -> None:
+    """#1862 review: a stall caller and a coordinator caller both wait on an older walk; the
+    coordinator caller starts the next walk with its deadline, the stall caller joins it. That walk's
+    end by time is not the stall caller's answer: it reads again, whole."""
+    ch, cache, flights = SlowChan(30, delay=0.04), Cache(), Flights()
+    gate = asyncio.Event()
+
+    async def older() -> Known:
+        await gate.wait()
+        return Known([], DONE)
+
+    async def mine(deadline: float | None = None) -> Known:
+        return await walk(ch.read, cache.fresh("home"), 0, 25, commit=_keep(cache), time_of=_at,
+                          deadline=deadline, progress=lambda k: flights.progress("home", k))
+
+    first = asyncio.create_task(flights.run("home", older))
+    await asyncio.sleep(0.01)
+    coord_deadline = _soon(0.15)
+    coord = asyncio.create_task(flights.run("home", lambda: mine(coord_deadline), deadline=coord_deadline))
+    await asyncio.sleep(0.01)
+    stall = asyncio.create_task(flights.run("home", mine))
+    await asyncio.sleep(0.01)
+    gate.set()
+    got = await stall
+    assert got.ended == DONE and len(got.raws) == 30, (got.ended, got.reason)
+    assert (await coord).reach(0).partial
+    await first
+
+
+async def test_an_older_walk_taken_just_before_the_deadline_is_partial() -> None:
+    """#1862 review: a walk begun before the caller came ends within the last 50 ms of its deadline:
+    taken as the answer, it is partial (a post from just before the call may be missing)."""
+    flights = Flights()
+    gate = asyncio.Event()
+
+    async def older() -> Known:
+        await gate.wait()
+        return Known([{"id": _id(1), "create_at": 1}], DONE, time_of=_at)
+
+    first = asyncio.create_task(flights.run("home", older))
+    await asyncio.sleep(0.01)
+    late = asyncio.create_task(flights.run("home", older, deadline=_soon(0.04)))
+    await asyncio.sleep(0.005)
+    gate.set()
+    got = await late
+    assert got.reach(0).partial
+    await first
+
+
+async def test_busy_is_asked_again_within_the_deadline(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1862 review: a read cut at its deadline still runs on the bridge, which answers the next one
+    `busy`; within its deadline the port asks again shortly instead of ending partial at once.
+    Without a deadline a `busy` ends the read as before."""
+    from bridge_rig import Refused
+    from choirbus import nats_port
+
+    monkeypatch.setattr(nats_port, "HISTORY_BUSY_RETRY_SEC", 0.05)
+    port, _inner = await _setup(rig, monkeypatch)
+    posts = _window(3)
+    busy = [2]
+
+    def answer(payload: dict[str, Any]) -> Any:
+        if busy[0]:
+            busy[0] -= 1
+            return Refused("busy: a history read for this agent is already running, ask again")
+        return _result(posts)
+
+    try:
+        async with Bridge(rig, answer) as fake:
+            got, reach = await port.posts_after_reach(0, channel_id=WORK, deadline=_soon(3))
+            assert reach is not None and not reach.partial and len(got) == 3 and len(fake.asked) == 3
+            port._forget_known()
+            busy[0] = 1
+            _got, reach = await port.posts_after_reach(0, channel_id=WORK)
+            assert reach is not None and reach.partial and "busy" in reach.reason
+    finally:
+        await port.stop()
+
+
+async def test_no_reach_cuts_no_task(chat) -> None:
+    """#1862 review: an older bridge's forward walk (or a chat without one) gives no reach: how far
+    it read is not known, so no task is counted away."""
+    chat(_old_and_new(), reach=None)
+    out = json.loads(await server.coordinator("tasks"))
+    assert "quiet4d" in {r["task"] for r in out["tasks"]} and "older" not in out

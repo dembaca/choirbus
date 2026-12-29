@@ -88,8 +88,7 @@ class Reach:
         when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(self.back_to_ms / 1000))
         if self.ended == ERROR and self.reason == TIME:
             return {"kind": "partial", "text": _TIME_NEWEST if self.newest_failed else
-                    f"the read ran out of time: people's posts reach back to {when} only; "
-                    "ask again, the next call goes on there"}
+                    f"the read ran out of time: people's posts reach back to {when} only; ask again"}
         if self.ended == ERROR:
             return {"kind": "partial", "text": f"the bridge's history read failed ({self.reason}): "
                     f"people's posts reach back to {when} only; ask again"}
@@ -464,7 +463,7 @@ def _top_page(old: Known | None, since: int, now: float, touched: Mapping[str, i
             progress(_gap(got, old, time_of))
             return
         known = _bounded(Known(list(got.raws), ERROR, TIME, nxt, now, since, got.span, first=now, time_of=time_of))
-        commit(known, _NONE)  # the marks: forgotten only by the walk's last commit
+        _put(commit, known, _NONE)  # the marks: forgotten only by the walk's last commit
         progress(known)
 
     return page
@@ -507,9 +506,12 @@ async def _below(read: ReadPage, known: Known, since: int, budget: int,
     """Go on below the range where its walk ended early, within the page budget left; each page
     joins the range as soon as it is read (#1862, `keep`, which forgets no mark; `commit`, on a
     cancellation, does)."""
-    if (known.ended == DONE or not known.cursor or budget <= 0 or len(known.raws) >= CACHE_POSTS
-            or known.low_ms(since) <= since):
+    if known.ended == DONE or not known.cursor or known.low_ms(since) <= since:
         return known
+    if budget <= 0 or len(known.raws) >= CACHE_POSTS:
+        # The page cap or the size bound: nothing more is read below, so an earlier cut (time, an
+        # error) no longer stands for what is missing; the range ends at the cap (#1862).
+        return dataclasses.replace(known, ended=CAP, reason="") if known.ended == ERROR else known
     progress(dataclasses.replace(known, ended=ERROR, reason=TIME))
 
     def page(got: _Pages, nxt: str) -> None:
@@ -539,6 +541,7 @@ class _Flight:
     seq: int
     waiters: int = 0
     last: Known | None = None  # the walk's answer so far (`progress`), for a waiter that leaves at its deadline
+    deadline: float | None = None  # the deadline of the caller that started it
 
 
 class Flights:
@@ -569,19 +572,24 @@ class Flights:
             if flight is None or flight.task.done():
                 # A walk that ended before its done callback ran is never joined: awaiting a done task
                 # does not yield, so the callback would never run and this loop would spin.
-                flight = self._start(ch, start)
+                flight = self._start(ch, start, deadline)
             got, left = await self._join(flight, deadline)
             if left:
                 return flight.last or Known([], ERROR, TIME)
-            if got is not None and (flight.seq > came or _out_of_time(deadline)):
-                return got  # past the deadline a walk begun before this caller came is the answer
-            # A walk begun before this caller came, or one that ended for another reason: the
-            # newest page is read once more (start or join the next).
+            if got is None or _cut_for_another(got, flight, deadline):
+                continue  # ended for another reason, or by another caller's deadline: read again
+            if flight.seq > came:
+                return got
+            if _out_of_time(deadline):
+                return _unsure(got)
+            # A walk begun before this caller came: the newest page is read once more (start or
+            # join the next).
 
-    def _start(self, ch: str, start: Callable[[], Coroutine[Any, Any, Known]]) -> _Flight:
+    def _start(self, ch: str, start: Callable[[], Coroutine[Any, Any, Known]],
+               deadline: float | None = None) -> _Flight:
         self._seq += 1
         task = asyncio.get_running_loop().create_task(start())
-        flight = _Flight(task, self._seq)
+        flight = _Flight(task, self._seq, deadline=deadline)
         self._by[ch] = flight
 
         def done(t: asyncio.Task[Known], _ch: str = ch, _f: _Flight = flight) -> None:
@@ -609,6 +617,20 @@ class Flights:
             raise
         finally:
             flight.waiters -= 1
+
+
+def _cut_for_another(got: Known, flight: _Flight, deadline: float | None) -> bool:
+    """A walk cut by the deadline of the caller that started it (#1862) is no answer for one whose
+    own deadline is not past, nor for one without (the stall check, ASSIGNMENTS, the hand-over, the
+    hooks' roster): those read again, whole or cut by their own."""
+    return (got.ended == ERROR and got.reason == TIME and flight.deadline != deadline
+            and not _out_of_time(deadline))
+
+
+def _unsure(got: Known) -> Known:
+    """A walk begun before the caller came, taken as the answer at its deadline (#1862): a post from
+    just before the call may be missing, so it is partial, nothing known to be current from now."""
+    return dataclasses.replace(got, ended=ERROR, reason=TIME, reach_ms=int(time.time() * 1000))
 
 
 async def _await(flight: _Flight, deadline: float | None) -> tuple[Known | None, bool]:

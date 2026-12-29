@@ -1240,13 +1240,15 @@ async def _replayed_foreign(client: ChatPort, events: Sequence[Any],
 
 async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
                  crown: set[str] | None = None, *, home: bool = True,
-                 moved: dict[str, int] | None = None) -> list[dict[str, Any]]:
+                 moved: dict[str, int] | None = None,
+                 threads: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """The task rows; with trusted humans configured, a TASK root by anyone
     but them and the peer agents is no task (RT-6.16, ADR-001). In doubt
     (the check fails): no root counts (ADR-016). `crown`: who may close any task, when not the home's
     roster (another channel's crown holder, RT-6.14 step 9). In the home a
     root the home's mandate covers is marked `mandated` (RT-6.26 step 5). `moved` gets each task's
-    newest thread post's time (`tasks.build`, #1862), for `_short_tasks`."""
+    newest thread post's time and `threads` each thread post's task (`tasks.build`, #1862), for
+    `_short_tasks`."""
     untrusted: set[str] = set()
     roots = [p for p in posts if not p.root_id]
     try:
@@ -1269,7 +1271,8 @@ async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
     untrusted -= set(follows)
     marks = await mandate.task_marks(client, posts, untrusted) if home else {}
     return tasks.build(posts, names, untrusted=untrusted, coordinators=coordinators,
-                       mandated=marks, followed=follows, bots=await lease.bot_agents(client, posts), moved=moved)
+                       mandated=marks, followed=follows, bots=await lease.bot_agents(client, posts), moved=moved,
+                       threads=threads)
 
 
 QUIET_DONE_MS = 24 * 3600 * 1000  # a done task without movement this long is counted, not listed (#1862)
@@ -1277,18 +1280,19 @@ QUIET_MS = 3 * 86400 * 1000  # any other task, `review` too
 
 
 def _short_tasks(rows: list[dict[str, Any]], moved: Mapping[str, int], asks: Sequence[Mapping[str, Any]],
-                 posts: Sequence[Post], reach: history_cache.Reach | None,
+                 threads: Mapping[str, str], reach: history_cache.Reach | None,
                  now_ms: int | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """coordinator("tasks")'s shorter list (RT-6.14 step 3, #1862): a task whose thread has not
     moved (a post by anyone) for QUIET_DONE_MS when done, QUIET_MS else, is counted in `older`
     instead of listed. Never counted away: `blocked`, `mandated` and `followed` tasks, one with an
-    open ask in its thread, and every task after a partial read (what moved may lie unread). The
-    stall check reads `tasks.build`, never this."""
-    if reach is not None and reach.partial:
+    open ask in its thread (`threads`: each thread post's task, by `tasks.build`'s aliases), and
+    every task after a partial read (what moved may lie unread) or one with no reach (an older
+    bridge's forward walk, a chat without one: how far it read is not known). The stall check
+    reads `tasks.build`, never this."""
+    if reach is None or reach.partial:
         return rows, {}
     now_ms = now_ms or int(time.time() * 1000)
-    thread_of = {p.id: p.root_id or p.id for p in posts}
-    asked = {thread_of.get(str(a.get("ask")), str(a.get("ask"))) for a in asks}
+    asked = {threads.get(str(a.get("ask")), str(a.get("ask"))) for a in asks}
     keep = [r for r in rows if not _quiet(r, moved.get(str(r.get("task"))), asked, now_ms)]
     if len(keep) == len(rows):
         return rows, {}
@@ -1319,8 +1323,9 @@ async def _task_answer(client: ChatPort, posts: list[Post], names: dict[str, str
                if await gate.active(client) else {})
     live, gone = await _live_asks(client, posts, names, trusted, set(foreign), await lease.roster(client))
     moved: dict[str, int] = {}
-    rows = await _tasks(client, posts, names, moved=moved)
-    rows, older = _short_tasks(rows, moved, live, posts, reach) if short else (rows, {})
+    threads: dict[str, str] = {}
+    rows = await _tasks(client, posts, names, moved=moved, threads=threads)
+    rows, older = _short_tasks(rows, moved, live, threads, reach) if short else (rows, {})
     return {"tasks": rows, **older, "asks": live + await _queued_rows(client), **gone,
             **_reach_note(reach)}  # #1861: how far this read reached
 
@@ -1466,9 +1471,11 @@ async def _overview_row(client: ChatPort, ch: Mapping[str, str], action: str, kn
     foreign = (await owners.foreign(client, tasks.ask_closers(posts))
                if await gate.active(client) else {})
     moved: dict[str, int] = {}
-    rows = await _tasks(client, posts, names, tasks.coordinators(agents), home=ch["role"] == "home", moved=moved)
+    threads: dict[str, str] = {}
+    rows = await _tasks(client, posts, names, tasks.coordinators(agents), home=ch["role"] == "home",
+                        moved=moved, threads=threads)
     row["asks"], gone = await _live_asks(client, posts, names, trusted, set(foreign), agents, _guest_id(ch))
-    row["tasks"], older = (_short_tasks(rows, moved, row["asks"], posts, reach[0]) if action == "tasks"
+    row["tasks"], older = (_short_tasks(rows, moved, row["asks"], threads, reach[0]) if action == "tasks"
                            else (rows, {}))
     return row | older | gone | _reach_note(*reach) | {"_at": {p.id: p.create_at for p in posts}}
 
