@@ -1000,7 +1000,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # `open_call` is taken with `ACK`. #807 review: the instructions and wait_for_events name `answers_ask_of`, a person's
 # answer under a gone agent's ask, which approves nothing. #807 round 4: gone or asleep (or unknown), its asker
 # may act too.
-_MODEL_TEXT_SHA256 = "2184aa1bd6ed9cfde6650ec5f53324d90be63855c7894d1ac53a4b0c749ede9f"
+_MODEL_TEXT_SHA256 = "171657784c014e28457411e9e3e0be45827d49045ce4d3e028035bf8483afc81"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

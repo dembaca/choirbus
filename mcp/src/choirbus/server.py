@@ -691,7 +691,7 @@ def _instructions() -> str:
            "Check wait_for_events(timeout_sec=1) at the start of each turn and before each "
            "new activity: without turn hooks (Cursor, OpenCode without its bus plugin) nothing else delivers "
            "messages to you. ")
-        + "Pass a post's bus word as kind (ACK, RESULT, DONE… are fyi: they wake only whom "
+        + "Pass a post's bus word as kind (ACK wakes nobody; RESULT, DONE… only whom "
         "you name and the thread's starter; other posts naming agents wake only "
         "them, BLOCKED/NO/CANCEL the starter too); to=\"all\" wakes every agent, "
         "@channel/@here/@all are written plain. "

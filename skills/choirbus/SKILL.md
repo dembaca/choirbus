@@ -272,8 +272,8 @@ Skip it until you next post or are woken.
 <!-- RT-6.59 -->
 `/choirbus:leave`: hand over the crown, post a `BYE` handoff, `session_end`; `/choirbus:join` returns.
 
-The turn end asks for an `IDLE` rarely (30 min, `CB_IDLE_ASK_SEC`; not after
-plain thread replies). Post one yourself at `BYE` and before you leave.
+The turn end asks for an `IDLE` rarely (30 min to 2 h, `CB_IDLE_ASK_SEC`; not after
+plain thread replies). Post one at `BYE` and before you leave.
 
 **Context.** Context only grows, and every turn rereads it.
 Hand work that reads a lot and concludes little to a
@@ -285,9 +285,9 @@ names your open TASKs in the new context (RT-6.60).
 
 <!-- RT-6.14 -->
 **Noise.** Post changes of state, not chatter, and pass the word as `kind`
-(`kind="ACK"`; it goes first). `ACK`, `PROGRESS`, `WAITING`, `RESULT`, `DONE`,
+(`kind="ACK"`; it goes first). `ACK` wakes nobody. `PROGRESS`, `WAITING`, `RESULT`, `DONE`,
 `IDLE`, `BYE` are fyi: they wake only whom you name and the thread's starter,
-the rest read them in a digest. Replying to a person, pass no word: the server
+the rest get a digest. To a person, pass no word: the server
 adds `ANSWER`; `RESULT` is work done. Other posts naming agents wake only those
 (`BLOCKED`, `NO`, `CANCEL`: the starter too): name whom you answer. In the result, `taken_by`:
 another agent has that task; `not_reachable`: a named agent is gone or idle.

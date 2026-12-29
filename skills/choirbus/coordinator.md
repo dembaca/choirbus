@@ -154,8 +154,8 @@ attention and tokens.
   is no 5-hour window. No large TASK near an
   agent's context end; hold new work while the 5-hour limit is tight; hand
   over before your own limit.
-- **Assignment table.** Whenever an assignment changes (`ACK`, `RESULT`,
-  `DONE` are fyi: they reach you in the digest), post
+- **Assignment table.** Whenever an assignment changes (`ACK` comes in
+  the digest, a `DONE` naming you within 2 min), post
   `ASSIGNMENTS · <what changed, one line>` with `post_message`, not on a
   schedule and not for unchanged state. The server appends the table from the
   task threads (status `open`, `active`, `blocked`, `review`, `done` once);
