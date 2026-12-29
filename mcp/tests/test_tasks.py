@@ -699,7 +699,7 @@ def test_static_budget():
     # + 110: a foreign writer's record is left, not republished (RT-6.46 step 7)
     # + 420: release(to=) and its rule, a move told by crown_moved (ADR-007 amendment 2 points 2 and 3)
     # + 220: a paused goal and its why, named in the hourly check (#785)
-    assert len((skill / "coordinator.md").read_text()) <= 11_743  # + 48: the holder's own wait is a WAITING in the task's thread (RT-6.19, #666); + 103: the holder's post that names agents wakes only them (RT-6.14 step 8, #1698); + 42: crown_ctx names the candidate to hand over to (RT-6.6 step 16); + 35: several homes point to channels.md (RT-6.22 step 8, 0.130.0); + 210: a new agent without a task wakes the holder, a TASK in that turn (RT-6.6 step 15); + 70: after a forward the thread is the agent's (RT-6.6 step 5, 0.130.0); + 140: a for_crown post naming an agent (`@cb-…` too) is its, a 💤 agent's thread the holder's (RT-6.6 step 5); + 123: a follower's roster row (RT-6.54 step 8); + 100: to agents of other owners the holder is foreign, its TASKs requests (RT-6.53); + 307: the election, the 👑 status and for_crown moved from SKILL.md (#806, text only), + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + the console's mandate (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
+    assert len((skill / "coordinator.md").read_text()) <= 11_849  # + 118: after a compaction or /clear the holder rereads, checks its cron (RT-6.6 step 17, #208); + 48: the holder's own wait is a WAITING in the task's thread (RT-6.19, #666); + 103: the holder's post that names agents wakes only them (RT-6.14 step 8, #1698); + 42: crown_ctx names the candidate to hand over to (RT-6.6 step 16); + 35: several homes point to channels.md (RT-6.22 step 8, 0.130.0); + 210: a new agent without a task wakes the holder, a TASK in that turn (RT-6.6 step 15); + 70: after a forward the thread is the agent's (RT-6.6 step 5, 0.130.0); + 140: a for_crown post naming an agent (`@cb-…` too) is its, a 💤 agent's thread the holder's (RT-6.6 step 5); + 123: a follower's roster row (RT-6.54 step 8); + 100: to agents of other owners the holder is foreign, its TASKs requests (RT-6.53); + 307: the election, the 👑 status and for_crown moved from SKILL.md (#806, text only), + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + the console's mandate (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
     coord = (skill / "coordinator.md").read_text()
     assert "`written_by_foreign`" in coord and "ask your human" in coord  # RT-6.46 step 7: the crown-change rule
     # cleandoc: Python 3.13 strips a docstring's indentation, older ones don't.
@@ -992,7 +992,10 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # an `ANSWER` wakes it to check. A few phrases shortened for it, no budget raised. turnend.py: the listener's rule (code lines).
 # chain/0134-host (#1687, #1690, #1819, #1806, #666, #1787, #1644, #311): both sides above, and coordinator.md
 # point 3 of the hourly check cut to "never one waiting on a human or a review" (the budget); recomputed.
-_MODEL_TEXT_SHA256 = "d9043dffc7fbfca49e341247f639536bd0ad40a0741ccaae0011e505a316af89"
+# #208: the crown's holder is told so after a compaction and after /clear (turnend.crown_note, coordinator.md, SKILL.md,
+# hooks.json, rebind.context without "your crown status"); on top of the lines above.
+# #208 part 1 merged with chain/0134-rig (d7d567446): both sides' texts, recomputed.
+_MODEL_TEXT_SHA256 = "fa74f9c7021997dc7ffefaf479696671205ccd682ec7ff39bf83e1ec9594e9f4"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

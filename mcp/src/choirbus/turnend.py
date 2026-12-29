@@ -333,19 +333,49 @@ def skill_body(text: str) -> str:
     return _FRONT_MATTER.sub("", text, count=1).strip()
 
 
-def handoff(posts: Iterable[Mapping[str, Any]], me: str, *, skill: str = "", runtime: str = "") -> str:
+# How many open asks the crown note names, and how much of each title.
+NOTE_ASKS, NOTE_TITLE = 5, 60
+
+
+def crown_note(word: str, asks_: Collection[tuple[str, str, bool]], *, runtime: str = "") -> str:
+    """For the crown's holder after a compaction or `/clear` (RT-6.6 step 17, RT-6.7, RT-6.60):
+    that it holds the crown (`word` "held"; "unknown": ask who does), its own open asks as
+    (id, title, answered) oldest first, coordinator.md and the hourly check. "" without the crown."""
+    if not word:
+        return ""
+    check = ('call CronList and recreate the hourly check if it is missing (do not assume it '
+             'survived)' if runtime == "claude-code" else
+             "your hourly check runs at the first stall notice an hour after the last one")
+    duty = f"read coordinator.md next to the choirbus skill, and {check}."
+    head = (f"You hold the crown (coordinator): {duty}" if word == "held" else
+            "Your server cannot tell whether you still hold the crown: call "
+            f'coordinator("who"). Only if it names you: {duty}')
+    newest = list(asks_)[-NOTE_ASKS:]
+    lines = [f"- {pid} {' '.join(title.split())[:NOTE_TITLE]}".rstrip()
+             + (" (answered; resolve_ask once settled)" if done else "")
+             for pid, title, done in newest]
+    if more := len(asks_) - len(newest):
+        lines.append(f"- and {more} older")
+    open_ = ("\nYour open asks, do not ask them again:\n" + "\n".join(lines)) if lines \
+        else "\nYou have no open ask."
+    return "\n\n" + head + open_
+
+
+def handoff(posts: Iterable[Mapping[str, Any]], me: str, *, skill: str = "", runtime: str = "",
+            crown: str = "") -> str:
     """After a compaction (RT-6.7): the agent's own latest posts, the newest
     three, each cut to 600 characters, and where its HELLO thread is; then the
     bus skill (`skill`, SKILL.md's text) verbatim, or for a runtime that would
     cut it (CAPPED) the line that reloads it and the rules most often broken,
     which need no SKILL.md here (the runtime loads its own). '' with neither
-    own posts in the work channel nor a skill to hand back."""
+    own posts in the work channel nor a skill to hand back. `crown`:
+    crown_note's text, after the posts."""
     own = [p for p in posts if p.get("user_id") == me and not p.get("type")]
     body = skill_body(skill) if skill else ""
     capped = runtime in CAPPED
-    if not own and not body and not capped:
+    if not (own or body or capped or crown):
         return ""
-    text = "Your conversation was just compacted." + (_posts(own) if own else "")
+    text = "Your conversation was just compacted." + (_posts(own) if own else "") + crown
     end = "\nBefore you continue, check the bus with wait_for_events(timeout_sec=1)."
     full = (text + "\n\nThe bus skill (choirbus) is no longer in your "
             "context; here it is again, verbatim. Follow it.\n\n" + body + "\n" + end) if body else text + end
@@ -354,6 +384,12 @@ def handoff(posts: Iterable[Mapping[str, Any]], me: str, *, skill: str = "", run
         return full
     return (text + "\n\nThe bus skill (choirbus) is no longer in your context. " + reload + "\n"
             + RULES + end)
+
+
+def own_posts(posts: Iterable[Mapping[str, Any]], me: str) -> str:
+    """The agent's own latest posts as a fresh context gets them (RT-6.7, RT-6.60 step 6), "" for none."""
+    own = [p for p in posts if p.get("user_id") == me and not p.get("type")]
+    return _posts(own) if own else ""
 
 
 def _posts(own: list[Mapping[str, Any]]) -> str:

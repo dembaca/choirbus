@@ -121,6 +121,8 @@ attention and tokens.
   4. One `ASSIGNMENTS` post only if an assignment changed. No broadcast, no
      post when nothing changed.
   It goes with the crown: name it in your `HANDOVER`, then delete your schedule.
+  After compaction or `/clear`: reread this, recreate a missing cron
+  (`CronList`), repeat no open ask (RT-6.6 step 17).
 - **The goal record** (RT-6.46, `goal`). While you hold the crown, keep your
   home's goals on the bus: `goal(action="write", goals=[…])`, each goal an `id`,
   `title`, `state` (proposed, active, paused, done, dropped), its `steps` (`name`,
