@@ -131,8 +131,9 @@ class _Root:
 
     def add(self, post: Post) -> None:
         """A post in the thread, the root aside: its author has posted, at its time; one that
-        names agents is a forward to them."""
-        if not post.user_id or post.from_webhook:
+        names agents is a forward to them. A post of the watch (a2a.of_watch, RT-6.62 step 9) is none: it makes
+        no thread its author's, also after a switch back to `coordinator`."""
+        if not post.user_id or post.from_webhook or a2a.of_watch(post):
             return
         self.posters.add(post.user_id)
         self.last[post.user_id] = max(self.last.get(post.user_id, 0), post.create_at)

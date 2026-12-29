@@ -568,3 +568,35 @@ def test_the_watchs_reminder_makes_no_thread_its_servers_own(monkeypatch: pytest
     assert server._mine_in([ask, reminder], ask.id, NAME_ME) is False
     plain = Post(id=f"n1:{HOME}:99", channel_id="work", root_id=ask.id, user_id=NAME_ME, message="on it")
     assert server._mine_in([ask, reminder, plain], ask.id, NAME_ME) is True
+
+
+@pytest.mark.parametrize("home", ["coordinator", "ad-hoc"])
+def test_an_agents_system_line_keeps_its_thread_and_only_the_watchs_posts_do_not(
+        w: World, monkeypatch: pytest.MonkeyPatch, home: str) -> None:  # noqa: F811
+    """RT-6.62 step 9, RT-6.6 step 5: an untrusted person names agent-b, b's server answers with its system line,
+    a trusted human replies below: the thread is b's (server._mine_in) and the crown leaves it to b
+    (gate._Root.add counts b as a poster), in an ordinary home and an `ad-hoc` one alike. Only the watch's posts,
+    known by their prop `watch` (which a bridge's copy keeps), make no thread theirs, for neither."""
+    from types import SimpleNamespace
+
+    from choirbus import gate, server
+
+    if home == "ad-hoc":
+        ad_hoc()
+    monkeypatch.setattr(server, "_get_client", lambda: SimpleNamespace())
+    monkeypatch.setattr(server, "_my_threads", set())
+    monkeypatch.setattr(server, "_my_roots", set())
+    root = Post(id=f"n1:{HOME}:120", channel_id="work", user_id="hu:stranger", message=f"@{NAME_B} look at this")
+    line = Post(id=f"n1:{HOME}:121", channel_id="work", root_id=root.id, user_id=NAME_B, message="Not woken: …",
+                props={a2a.system_key(): True})
+    yes = Post(id=f"n1:{HOME}:122", channel_id="work", root_id=root.id, user_id=OWNER_POST, message="yes, go ahead")
+    assert server._mine_in([root, line, yes], root.id, NAME_B) is True
+    facts = gate._Root(author=root.user_id, by_agent=False, named=(NAME_B,), posters=set())
+    facts.add(line)
+    assert NAME_B in facts.posters
+    reminder = Post(id=f"n1:{HOME}:123", channel_id="work", root_id=root.id, user_id=NAME_A, message="🔔",
+                    props={a2a.system_key(): True, watch_key(): f"{root.id}#1"})
+    server._my_threads.clear()  # another server's own memory
+    assert server._mine_in([root, reminder, yes], root.id, NAME_A) is False
+    facts.add(reminder)
+    assert NAME_A not in facts.posters

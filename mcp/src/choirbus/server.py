@@ -5553,8 +5553,8 @@ async def _in_my_thread(item: dict[str, Any], uid: str, *, copies_unsure: bool =
 
 
 def _mine_in(posts: Sequence[Post], root: str, uid: str) -> bool | None:
-    """Whether this bot posted in the thread `root` of `posts` (a system post of its server's, such as the watch's
-    reminder, does not count), noted for the next read; a bridge's copy counts
+    """Whether this bot posted in the thread `root` of `posts` (a post of the watch's, a2a.of_watch, does not
+    count; its other system posts do), noted for the next read; a bridge's copy counts
     by the NATS post it mirrors and its author (foreignview.original, RT-6.63 step 5): after a restart the history
     gives a copy under the bridge's bot. None where a copy's NATS post is not known: unsure."""
     client, unsure = _get_client(), False
@@ -5562,7 +5562,7 @@ def _mine_in(posts: Sequence[Post], root: str, uid: str) -> bool | None:
         got = foreignview.original(client, p, posts)
         if got is None:
             unsure = True
-        elif got.user_id == uid and not a2a.system(got):  # the watch's reminder makes no thread its own (RT-6.62)
+        elif got.user_id == uid and not a2a.of_watch(p):  # the watch's posts make no thread its own (RT-6.62)
             _my_threads.add(root)
             if p.id == root:
                 _my_roots.add(root)

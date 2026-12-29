@@ -383,6 +383,18 @@ def defused(text: str) -> bool:
     return bool(text and _DEFUSED.search(text))
 
 
+def watch_key() -> str:
+    """The prop that marks a post of an `ad-hoc` home's watch (RT-6.62 steps 7 and 9): its reminders, with the
+    item and number, and the open call's line that no agent took a post. A bridge's copy keeps it."""
+    return f"{user_prefix()}watch"
+
+
+def of_watch(post: Post) -> bool:
+    """A post of the watch (`watch_key`), also as a bridge's copy, which loses `system` but keeps this prop."""
+    got = post.props.get(watch_key())
+    return isinstance(got, str) and bool(got)
+
+
 def system(post: Post) -> bool:
     """A post the bus wrote as a system reply (props.<prefix>system, RT-6.16 step 9).
     Anyone can write props: callers honour it only for a bus agent's post."""
