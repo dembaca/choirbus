@@ -1351,10 +1351,19 @@ async def _my_threads(client: ChatPort, raw: list[Post], uid: str) -> dict[str, 
             if root is not None and not root.from_webhook and root.user_id == uid:
                 out[p.id] = (True, True)
                 continue
-            got = await gate.in_thread(client, p.root_id, uid)
-            if got is not None:
+            if (got := await _thread_of(client, p.root_id, uid)) is not None:
                 out[p.id] = got
     return out
+
+
+async def _thread_of(client: ChatPort, root_id: str, uid: str) -> tuple[bool, bool] | None:
+    """gate.in_thread with what mine-<key>.env remembers (#1858), for the listener's waking alone: a thread
+    started needs no read, one written in is this agent's even where it cannot be read."""
+    kind = ownpost.remembered(uid, root_id)
+    if kind == ownpost.STARTED:
+        return True, True
+    got = await gate.in_thread(client, root_id, uid)
+    return (True, bool(got and got[1])) if kind else got
 
 
 async def ask_reactions(client: ChatPort, query: Mapping[str, str],

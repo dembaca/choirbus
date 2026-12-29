@@ -267,7 +267,75 @@ def remove(uid: str) -> None:
         (session_file.state_dir() / f"last-{uid}.env").unlink(missing_ok=True)
         threads_path(uid).unlink(missing_ok=True)
         (session_file.state_dir() / f"threads-{uid}.env").unlink(missing_ok=True)
+        _mine.pop(mine_path(uid), None)
+        mine_path(uid).unlink(missing_ok=True)
+        (session_file.state_dir() / f"mine-{uid}.env").unlink(missing_ok=True)
         postcount.path(uid).unlink(missing_ok=True)
+
+
+# RT-6.2 step 4, RT-6.14 step 8 (#1858): the threads the agent posted in, kept over a restart in mine-<key>.env,
+# one line `<root id> started|wrote`, the most recently used last. It decides only about waking, never what is
+# let through: that still asks the thread itself.
+MINE_MAX = 200
+STARTED, WROTE = "started", "wrote"
+_mine: dict[Path, dict[str, str]] = {}  # by file: read once, then this process's own
+
+
+def mine_path(uid: str) -> Path:
+    return session_file.state_dir() / f"mine-{session_file.state_key(uid)}.env"
+
+
+def _mine_rows(uid: str) -> dict[str, str]:
+    """root id -> STARTED or WROTE, the least recently used first. The first use reads the file and the HELLO
+    thread of last-<key>.env."""
+    p = mine_path(uid)
+    if p not in _mine:
+        try:
+            lines = p.read_text().splitlines()
+        except (OSError, ValueError):
+            lines = []
+        rows = {root: kind for root, _, kind in (line.partition(" ") for line in lines)
+                if root and kind in (STARTED, WROTE)}
+        if hello := read(uid).get("HELLO"):
+            rows[hello] = STARTED
+        _mine[p] = rows
+    return _mine[p]
+
+
+def remembered(uid: str, root_id: str) -> str:
+    """STARTED or WROTE where the agent is remembered to have posted in the thread `root_id`, else ""."""
+    if not (uid and root_id):
+        return ""
+    rows = _mine_rows(uid)
+    kind = rows.pop(root_id, "")
+    if kind:
+        rows[root_id] = kind
+    return kind
+
+
+def keep_thread(uid: str, root_id: str, started: bool) -> None:
+    """The agent posted in the thread `root_id`, or started it (`started`, which no later reply takes back).
+    Writes only where that says something new; never raises."""
+    if not _keepable(uid, root_id):
+        return
+    rows = _mine_rows(uid)
+    had = rows.pop(root_id, "")
+    kind = STARTED if started or had == STARTED else WROTE
+    rows[root_id] = kind
+    if kind == had:
+        return
+    while len(rows) > MINE_MAX:
+        del rows[next(iter(rows))]
+    try:
+        session_file.write_private(mine_path(uid), "".join(f"{r} {k}\n" for r, k in rows.items()))
+    except OSError as exc:
+        log.info("own thread not remembered: %s", exc)
+
+
+def keep_own(uid: str, post: Post) -> None:
+    """keep_thread for an own post as it was sent; a post of the watch makes no thread the agent's (RT-6.62)."""
+    if post.id and not a2a.of_watch(post):
+        keep_thread(uid, post.root_id or post.id, not post.root_id)
 
 
 # Guest threads (RT-6.22): at most this many are kept; a thread whose latest
