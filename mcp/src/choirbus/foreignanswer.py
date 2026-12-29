@@ -130,10 +130,10 @@ def _no(a: Answer) -> tuple[str, str, int] | None:
 async def _acted(g: Any, a: Answer, claimed: Held) -> None:
     held = a.held
     asks.resolve(held.agent, held.ask)
-    g._let_go_answered(held.post)  # RT-6.65: a released post's position waits until it is queued (`release`)
+    g.answered(held.post)  # RT-6.65: a released post's position waits until it is queued (`release`)
     if (now := g.now()) is not g:  # the session that waited for the lock ended: the one that runs hands it over
         g = now
-        g._let_go_answered(held.post)
+        g.answered(held.post)
     if a.as_once:
         await once_note(g.client, held)  # the record is the console's to write, never the host's
     if a.got in foreignentry.RELEASED:

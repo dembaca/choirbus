@@ -604,15 +604,16 @@ class _Owner(Protocol):
 
 class Pin:
     """A person's event of `ch` at `seq` on its way to the agent (RT-6.65): the durable position stays before it
-    while the inbox's queue (`queued`) or the foreign gate (`held`, RT-6.63) keeps it. `settle` after every step
-    lets it go once neither does: handed over, or dropped by a verdict."""
+    while the inbox's queue (`queued`: how many events of it wait there, a held post's own and its release's share one)
+    or the foreign gate (`held`, RT-6.63) keeps it. `settle` after every step lets it go once neither does: handed over,
+    or dropped by a verdict."""
 
     __slots__ = ("_owner", "ch", "held", "queued", "seq")
     by_entry = False  # whether the foreign gate's entry stands for the event, once it is held there (latepost.Late)
 
     def __init__(self, owner: _Owner, ch: str, seq: int) -> None:
         self._owner, self.ch, self.seq = owner, ch, seq
-        self.queued = self.held = False
+        self.queued, self.held = 0, False
 
     def settle(self) -> None:
         if not (self.queued or self.held):
@@ -634,13 +635,13 @@ def let_go(mark: Pin | None) -> None:
 def queued(mark: Pin | None) -> None:
     """In the inbox's queue: pinned until it is handed over (`handed`)."""
     if mark is not None:
-        mark.queued = True
+        mark.queued += 1
 
 
 def handed(mark: Pin | None) -> None:
     """Handed over to the agent: let go, unless the foreign gate still holds it."""
     if mark is not None:
-        mark.queued = False
+        mark.queued = max(mark.queued - 1, 0)
         mark.settle()
 
 

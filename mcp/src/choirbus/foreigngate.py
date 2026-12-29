@@ -120,7 +120,7 @@ class Gate:
         elif event.held_back:
             self.inbox.handled(event.post)  # held: it wakes nobody and holds no mark
             self._pin(event, entry=True)  # RT-6.65: a person's durable position waits for its ask's answer
-            self._let_go_answered(event.post.id)
+            self.answered(event.post.id)
         return True
 
     def _judged_later(self, event: Any) -> None:
@@ -166,6 +166,17 @@ class Gate:
         if kept is not None and (kept.gone or (kept.answer and not kept.released)):
             self.let_go(pid)
 
+    def answered(self, pid: str) -> None:
+        """`_let_go_answered`, and again in RETRY_SEC where the store cannot be read: the caller goes on."""
+        try:
+            self._let_go_answered(pid)
+        except Exception as exc:  # noqa: BLE001 — the position waits a little longer
+            log.info("foreign request %s: whether it is answered is not read yet: %s", pid, type(exc).__name__)
+
+            async def again() -> None:
+                self.answered(pid)
+            self.once_in(_ANSWERED + pid, foreignsweep.RETRY_SEC, again, closed=True)
+
     def behind(self, event: Any, channel_type: str | None) -> str:
         """The post is in another path's hands: judged after it, from its timer. An edit's pin stays until the edit
         itself is judged, whatever becomes of the text before it."""
@@ -174,7 +185,7 @@ class Gate:
             self._pins[pid] = [m for m in self._pins.get(pid, ()) if m is not event.mark]
             self._pins.setdefault(_EDIT + pid, []).append(event.mark)
         if event.edited and event.post.id in self._behind:
-            self._behind[event.post.id] = (event, channel_type)  # the newest edit is the one judged after the flight
+            self._after_the_flight(event, channel_type)
         self.look_again(event, channel_type)
         return LATER
 
@@ -193,8 +204,14 @@ class Gate:
     def behind_flight(self, event: Any, channel_type: str | None) -> str:
         """`behind` a text on its way to the agent: the edit is judged as soon as that one is through (`landed`), its
         timer the way out."""
-        self._behind[event.post.id] = (event, channel_type)
+        self._after_the_flight(event, channel_type)
         return self.behind(event, channel_type)
+
+    def _after_the_flight(self, event: Any, channel_type: str | None) -> None:
+        """The newest edit is the one judged then, whichever came last."""
+        before = self._behind.get(event.post.id)
+        if before is None or event.post.edit_at >= before[0].post.edit_at:
+            self._behind[event.post.id] = (event, channel_type)
 
     def landed(self, pid: str) -> None:
         """Nothing hands the post on any more: the edit that waited for that is judged now."""
@@ -494,11 +511,13 @@ class Gate:
             return await self.rejudge(pid, **kw)
         except Exception as exc:  # noqa: BLE001 — judged again
             log.info("foreign request %s not judged again: %s", pid, type(exc).__name__)
-            if self._may_still_come(pid):
+            if self._may_still_come(pid, kw.get("event")):
                 self.once_in(pid, foreignsweep.RETRY_SEC, lambda: self.safely(pid, **kw))  # an edit by itself again
             return LATER
 
-    def _may_still_come(self, pid: str) -> bool:
+    def _may_still_come(self, pid: str, event: Any = None) -> bool:
+        if event is not None and event.edited and not _too_old(event.post):
+            return True  # an edit is judged by itself, also after a "No" on the text before it
         try:
             held = _open_entry(self.me, pid) or self._waiting.get(pid)
         except Exception:  # noqa: BLE001 — the store not read: not known, so judged again
@@ -968,6 +987,7 @@ def _lane_type(post: str) -> str | None:
 
 
 _LAST_MAX = 4096  # `_remember`
+_ANSWERED = "answered "  # once_in's key of a post whose answer is still to be read (`Gate.answered`)
 _EDIT = "edit "  # `Gate._pins`: the pins of a post's edits that wait for the path before them (`Gate.behind`)
 ANEW_MAX = 60.0  # the longest wait between two tries to ask about a changed post anew
 _ANEW = "anew "  # the timer that asks about a changed post anew (Gate.ask_anew)
