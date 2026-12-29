@@ -2,7 +2,8 @@
 
 While the home owner's `ad-hoc` counts here (pattern.no_crown) nobody holds the crown, so a person's plain post, or a
 `TASK` that names nobody, would wake nobody. Instead it is an *open call*: a root post in the home, with no agent
-named that is here, by a person or a peer agent (`is_call`). It wakes exactly one agent, marked `open_call`: the first awake agent
+named that is here, by a person or a peer agent (`is_call`), or a person's reply that wakes no awake agent of its
+thread (`_is_call_now`). It wakes exactly one agent, marked `open_call`: the first awake agent
 in the open call's order (lease.open_order: presence start, oldest first, then NATS name) whose attested circle
 trusts the author (`eligible`). Every server reads the same presence cards and login records, so all compute the same
 list, and only the chosen one's server wakes its agent (`wakes`, read by lease.plain_wake).
@@ -114,6 +115,25 @@ def _names_here(post: Post) -> bool:
         return False
     here = lease.here_names()
     return here is None or any(n in here for n in named)
+
+
+async def _is_call_now(client: ChatPort, post: Post) -> bool:
+    """`is_call`, or a person's reply (RT-6.62 step 7) that names no agent here and wakes no awake agent of its
+    thread (`_thread_awake`): its author gone, or a thread with no agent in it."""
+    if is_call(post):
+        return True
+    if not post.root_id or not post.user_id.startswith(lease.PERSON) or not _own_post(post) or _names_here(post):
+        return False
+    return not await _thread_awake(client, post)
+
+
+async def _thread_awake(client: ChatPort, post: Post) -> bool:
+    """An awake agent of the order started the reply's thread or posted in it (a server's own post aside): the
+    reply wakes it as its thread (RT-6.2 step 4), as today."""
+    asleep = lease.asleep_names()
+    awake = {name for name, *_rest in lease.open_order() if name not in asleep}
+    thread = await client.thread(post.root_id)
+    return any(p.user_id in awake for p in thread.posts if not a2a.system(p))
 
 
 def eligible(author: str) -> list[str]:
@@ -373,10 +393,10 @@ async def judge(client: ChatPort, post: Post, home: Collection[str]) -> None:
     try:
         if post.channel_id not in home or post.id in _calls or not lease._no_crown_now():
             return
-        if not is_call(post):
+        if not await _is_call_now(client, post):
             return
         if not trusted_by_any(post.user_id):
-            if post.user_id.startswith(lease.PERSON) and watch() == lease.own_name():
+            if not post.root_id and post.user_id.startswith(lease.PERSON) and watch() == lease.own_name():
                 _spawn(untrusted(client, post))
             return
         note(post)

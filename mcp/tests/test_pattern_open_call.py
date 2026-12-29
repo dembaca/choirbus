@@ -377,6 +377,33 @@ def _reply(root: Post, by: str = OWNER_POST, message: str = "any news?") -> Post
                 message=message)
 
 
+@pytest.mark.parametrize("starter", ["author-gone", "person-alone"])
+async def test_a_persons_reply_nobody_awake_owns_is_an_open_call(three: World, starter: str) -> None:
+    """RT-6.62 step 7, #807: the owner's reply in a thread whose agent author is gone, or in a thread the owner
+    started with no agent in it, wakes no agent as its thread: it is an open call (the first agent, marked
+    `open_call`); its pass-on counts only what came after the reply."""
+    root = call(by=NAME_GONE if starter == "author-gone" else OWNER_POST, message="the build")
+    reply = _reply(root)
+    chat = Chat(posts=(root, reply))
+    _as(three, NAME_A)
+    await opencall.judge(chat, reply, {"work"})
+    assert lease.plain_wake(NAME_A, reply.user_id, reply) == lease.WAKE_OPEN
+    early = Post(id=f"n1:{HOME}:29", root_id=root.id, user_id=NAME_B, message="old", create_at=1_000_100)
+    assert not await opencall.taken(Chat(posts=(root, early, reply)), reply)
+
+
+async def test_a_persons_reply_in_an_awake_agents_thread_stays_that_agents(three: World) -> None:
+    """RT-6.62 step 7: agent-b, awake, started the thread: the owner's reply is no open call (agent-b wakes for
+    it as its thread, as today); nobody else is woken."""
+    root = call(by=NAME_B, message="RESULT: built")
+    reply = _reply(root)
+    for name in (NAME_A, NAME_ME):
+        _as(three, name)
+        opencall.reset()
+        await opencall.judge(Chat(posts=(root, reply)), reply, {"work"})
+        assert lease.plain_wake(name, reply.user_id, reply) == ""
+
+
 async def test_a_post_naming_only_a_gone_agent_is_an_open_call(three: World) -> None:
     """RT-6.62 step 7, #807: the owner names only an agent that has left: by tasks.mentions no call, and with no
     crown nobody would get it. It is an open call; one naming an agent here is that agent's."""
