@@ -46,11 +46,12 @@ READERS = {
 }
 JWS = ("bridge-crown.jws", "bridge-debug.jws", "bridge-mandate.jws", "bridge-mode.jws")
 PROVEN = {
+    # RT-6.62 step 10 (#807): the card gained `pattern`, a key an older reader ignores: the tags pass again
     # RT-6.67 (#1756): `decode_presence_card` joined the readers (the presence that states `person_dm`); the
     # tags pass with it, v0.131.0 and v0.132.0 too. RT-6.37 step 6 (#1644): the card gained `posts` and
     # `post_curve`, keys an older reader ignores: the tags pass again
     "natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card":
-        "e8063be231f11e7cd08b408e732eb6b3c8bf3a94ef0dc8275f07df3ff93e0d14",
+        "1bf7b8e29ab261389565f041791c1a2ee3adcc72249dd0d9befbe4201bbc7c07",
     # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
     # which this walk reaches; no reader of a bridge record changed: the tags pass again
     "requests.py _decode_answer":
@@ -334,7 +335,7 @@ PROVEN = {
         # changed: the tags pass again
         # the digest is drawn on chain/0134-ad-hoc, the tree that merges #807's ADR texts and its pattern
         # record on dev f952bc6e6: the tags pass
-        "f00d50ac6873adf69bd42532815a13ddf468cf3bc6198c4a8e9d3e0dc5087fb0",
+        "404c91592e31a84645fad7f98f27bd62b6d1a22a6acf11f3ef91645b97f70f33",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
