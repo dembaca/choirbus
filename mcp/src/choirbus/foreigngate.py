@@ -28,7 +28,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import (a2a, asks, foreignanswer, foreignarrival, foreignask, foreignentry, foreignhandover, foreignhold, foreignjudge,
+from . import (a2a, asks, comeback, foreignanswer, foreignarrival, foreignask, foreignentry, foreignhandover, foreignhold, foreignjudge,
                foreignnames, foreignopenask, foreignrequests as fr, foreignsweep, gate)
 from .backlog import Retry
 from .foreignarrival import ADDRESSED, DECIDED, LATER, PASS, SKIP, _Arrival, _Author, _Verdict
@@ -191,6 +191,17 @@ class Gate:
             self._waiting.pop(gone, None)
             log.info("foreign requests: post %s is judged no more: more than %d wait unkept", gone, foreignsweep.UNKEPT_MAX)
         self.once_in(_UNKEPT, foreignsweep.RETRY_SEC, self._judge_unkept)
+
+    def judge_anew(self, event: Any, channel_type: str | None) -> None:
+        """An error ended the post's way before its verdict: judged again as one with no entry, `replayed`, since later ones
+        may come before it, and its place waits for it. A reply on an open ask, in doubt any reply, comes `stale` then: it
+        approves nothing, and a no in it is read (RT-6.65 step 4)."""
+        root = event.post.root_id
+        event.replayed = True
+        if root and (not asks.readable(self.me) or asks.in_thread(self.me, root)):
+            event.stale = event.stale or comeback.UNSURE
+        self._pin(event)
+        self._wait_unkept(event, channel_type)
 
     async def _judge_unkept(self) -> None:
         waiting, self._unkept = self._unkept, {}
