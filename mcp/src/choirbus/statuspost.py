@@ -59,9 +59,11 @@ def asks(text: str) -> bool:
 
 
 def word(post: Post) -> str:
-    """The bus word of a pure status post, "" for any other. The caller knows whether an agent wrote it."""
+    """The bus word of a pure status post, "" for any other, also where the text starts with another word than
+    its props say, or with none. The caller knows whether an agent wrote it."""
     got = _word(post)
-    return got if got in (ACK, *BUNDLED) and not asks(post.message) else ""
+    pure = got in (ACK, *BUNDLED) and a2a.word(post.message) == got and not asks(post.message)
+    return got if pure else ""
 
 
 def _word(post: Post) -> str:
