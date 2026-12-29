@@ -1774,7 +1774,9 @@ def entry(row: Mapping[str, Any], crown_of: str = "") -> RosterEntry:
                        usage=usage.from_status(str(row.get("text", ""))),
                        release=release.from_status(str(row.get("text", ""))),
                        background=str(row.get("background") or ""),
-                       stated={k: str(v) for k, v in (row.get("stated") or {}).items() if v})
+                       stated={k: str(v) for k, v in (row.get("stated") or {}).items() if v},
+                       pattern=str(row.get("pattern") or ""),
+                       crown_despite_ad_hoc=bool(row.get("crown_despite_ad_hoc")))
 
 
 # --- the crown --------------------------------------------------------------------------

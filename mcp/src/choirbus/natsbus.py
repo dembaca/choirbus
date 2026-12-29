@@ -894,6 +894,25 @@ async def _adhoc_counts() -> bool:
         return False
 
 
+def home_pattern(card: PresenceCard, att: Attestation | None, home: str) -> str:
+    """The pattern an agent's presence states, as a roster or the console shows it for `home` (RT-6.62 step
+    10): only where the agent's login record names that home and the home's owner as its own owner, the only
+    agents at which a pattern record counts. "" otherwise."""
+    if card.pattern is None or att is None or att.home != home or att.home_owner != att.owner_anchor:
+        return ""
+    return card.pattern if att.home_owner else ""
+
+
+def crown_despite_adhoc(holder: str, agents: Iterable[str], card_of: Callable[[str], PresenceCard],
+                        attestation_of: Callable[[str], Attestation | None], home: str) -> bool:
+    """RT-6.62 step 10: `holder`, the crown holder of `home`, is an agent of the home's owner and states no
+    pattern while another of `agents` (the home's listening ones) shows `ad-hoc`: an older host's claim."""
+    att = attestation_of(holder)
+    if att is None or card_of(holder).pattern or att.home != home or att.owner_anchor != att.home_owner:
+        return False
+    return bool(att.home_owner) and any(home_pattern(card_of(a), attestation_of(a), home) for a in agents)
+
+
 def presence_gap(agents: int) -> float:
     """The least time between two early presences of one agent (RT-6.37 step 1, #1644), growing with the
     agents on the bus, since each reads every presence: 2 s up to 20 agents, a tenth of a second an agent

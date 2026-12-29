@@ -255,6 +255,10 @@ class RosterEntry:
     # What its presence card states now (#688: a second announce, a reported model): model, task
     # and branch, {} without; on NATS rows only, where a reply's card does not cross.
     stated: dict[str, str] = field(default_factory=dict, compare=False)
+    # RT-6.62 step 10: "ad-hoc" as its presence states it for this home, else ''; and whether it wears the
+    # crown of an `ad-hoc` home of its owner while stating none (an older host). On NATS rows only.
+    pattern: str = field(default="", compare=False)
+    crown_despite_ad_hoc: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)
