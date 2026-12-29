@@ -107,10 +107,7 @@ class Gate:
             self._judged_already(event, got)
             return False
         if got == LATER:
-            if _too_old(event.post):
-                self.let_go(event.post.id)  # judged no more (`wait`)
-            else:
-                self._pin(event)  # RT-6.65: judged again later
+            self._judged_later(event)
             return False
         if got != DECIDED:
             if not await self.inbox.as_written(event, channel_type):
@@ -122,6 +119,12 @@ class Gate:
             self.inbox.handled(event.post)  # held: it wakes nobody and holds no mark
             self._pin(event)  # RT-6.65: a person's durable position waits for its ask's answer
         return True
+
+    def _judged_later(self, event: Any) -> None:
+        if _too_old(event.post):
+            self.let_go(event.post.id)  # judged no more (`wait`)
+        else:
+            self._pin(event)  # RT-6.65: judged again later
 
     def _judged_already(self, event: Any, got: str) -> None:
         if got != OLD:  # an older text ends nothing: the post may still wait as it is now
