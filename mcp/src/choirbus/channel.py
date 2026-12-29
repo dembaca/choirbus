@@ -502,21 +502,27 @@ _ENTRY_LINE = "  > "
 
 
 def _entry_head(item: Mapping[str, Any], post: Mapping[str, Any]) -> str:
-    """Who sent the entry's post, and what its tag would say, on one line."""
+    """Who sent the entry's post, and in the bracket only what the server says of it, on one line."""
     said = [f"post {post.get('id') or ''}"]
     if post.get("root_id"):
         said.append(f"thread {post['root_id']}")
     said += [key if item[key] is True else f"{key}: {item[key]}" for key in _ENTRY_MARKS if item.get(key)]
-    if attached := files.attribute(post.get("files")):
-        said.append(f"files: {attached}")
     return " ".join(f"- [{post.get('at', '')}] {post.get('author') or 'unknown author'} ({', '.join(said)}):".split())
+
+
+def _entry_files(post: Mapping[str, Any]) -> list[str]:
+    """The entry's last line: its files as `<id> "<name>"`. No line of the post looks like it: those begin with `>`."""
+    hints = [h for h in post.get("files") or [] if h.get("id")]
+    named = "; ".join(str(h["id"]) + " \"" + str(h.get("name") or "").replace('"', "'") + "\"" for h in hints)
+    return [f"  files: {' '.join(named.split())}"] if named else []
 
 
 def _entry(item: Mapping[str, Any]) -> str:
     """A bundle entry names its sender, and only the server starts a new one (RT-6.12 step 3)."""
     post = item.get("post") or {}
     first, *rest = slim.cut(str(post.get("message", "")), str(post.get("id") or "")).splitlines() or [""]
-    return inert("\n".join([f"{_entry_head(item, post)} {first}", *(_ENTRY_LINE + line for line in rest)]))
+    return inert("\n".join([f"{_entry_head(item, post)} {first}", *(_ENTRY_LINE + line for line in rest),
+                            *_entry_files(post)]))
 
 
 def bundle(items: Sequence[Mapping[str, Any]], since: float) -> dict[str, Any]:
