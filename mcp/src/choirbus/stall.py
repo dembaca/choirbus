@@ -68,6 +68,7 @@ KIND = "stall"
 OPEN = ("open", "active", "blocked", "review")
 ADDRESSED_KEEP_SEC = 86400
 MAX_ITEMS = 8
+NOBODY_TOOK = "nobody: assign it"  # items' `next` for an open task nobody took
 LINE = 200
 TITLE = 60
 MAX_TEXT = 2000
@@ -242,7 +243,7 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
         agent = r.get("agent")
         if _waits(r, thread, who, me):
             continue
-        nxt = {"open": agent or "nobody: assign it", "active": agent,
+        nxt = {"open": agent or NOBODY_TOOK, "active": agent,
                "blocked": r.get("by"), "review": r.get("by")}[status] or "–"
         at, last = _last(thread, names)
         item = {"what": f"task {status}", "id": r["task"], "title": r.get("title", ""),
@@ -557,7 +558,6 @@ async def check(client: ChatPort, uid: str, now: float | None = None) -> float |
 # --- the watch of an `ad-hoc` home (RT-6.62 step 9, ADR-026 point 5, #807) ------------------
 
 _watching = False  # whether this server watched at its last heartbeat
-NOBODY_TOOK = "nobody: assign it"  # items' `next` for an open task nobody took
 
 
 def watches() -> bool:
