@@ -442,3 +442,30 @@ async def test_the_first_claim_comes_right_after_the_wait(w: World, monkeypatch:
     finally:
         task.cancel()
     assert w.fake.claimed_homes == [HOME] and time.monotonic() - t0 < 4
+
+
+async def test_a_reconnect_during_the_wait_arms_nothing_and_resets_nothing(w: World) -> None:
+    """RT-6.62 steps 5a and 6 (#807): a withdrawal fails, then a reconnect whose trust replay has not come
+    through (`pattern.waits`): its tick arms no 👑 and resets nothing, so no second HANDOVER follows."""
+    await _two(w, me_first=True)
+    await w.tick()
+    ad_hoc()
+    fake: Any = w.fake
+    kept = fake.withdraw
+
+    async def fails(channel: str) -> None:
+        raise TimeoutError
+
+    fake.withdraw = fails
+    await w.tick()
+    follow.reset()
+    follow.delivered(3, first=True)  # reconnected: the replay is not through
+    pattern.opened()
+    pattern._ready = False
+    lease._save_coord(NAME_ME, 0, 0, 0)  # the withdrawal's yield (NATS_YIELD_SEC) is over
+    await w.tick()
+    assert not wears_crown(w)
+    follow.delivered(0)
+    fake.withdraw = kept
+    await w.tick()
+    assert not wears_crown(w) and len(handovers(w)) == 1 and fake.withdrawn == [HOME]

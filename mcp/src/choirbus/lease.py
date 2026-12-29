@@ -2232,6 +2232,10 @@ async def _adhoc_tick(client: ChatPort, source: NatsSource, uid: str, name: str,
     to nobody, its mirror ends before the withdrawal (#1806), and this agent's claim is withdrawn once, again
     only for a claim seen since; nothing is claimed. False otherwise (step 11: the tick claims again)."""
     global _adhoc_withdrawn, _adhoc_handed
+    from . import pattern
+
+    if pattern.waits():
+        return True  # step 5a: while a record may still come, nothing is reset, armed or claimed
     if not await _no_crown():
         if _adhoc_withdrawn:
             log.info("crown: the home's pattern is coordinator again, the tick claims (RT-6.62 step 11)")
