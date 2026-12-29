@@ -292,6 +292,12 @@ def _not_for_this_prompt(answer: tuple[natsbus.PersonMessage, float], behavior: 
         if not pending.post_id:
             return UNPOSTED_PROMPT
         asked = pending.named
+    return _not_after_asked(at, asked, behavior)
+
+
+def _not_after_asked(at: float, asked: float, behavior: str) -> str:
+    """Why a verdict at the NATS server's time `at` is none to a prompt asked at `asked`, "" when it may be
+    (RT-6.13 step 7): it must be newer; with no time of the prompt (0.0) a yes does not count, a no denies."""
     if asked and not at > asked:
         return OLDER_VERDICT
     return "" if asked or behavior == "deny" else UNTIMED_PROMPT
