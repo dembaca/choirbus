@@ -14,7 +14,13 @@ from fakes import WORK
 from reply_world import HUMAN, PERSON_POST, _world
 from test_natsbus import _reply, _unit_bus
 
-from choirbus import nats_port, opencall
+from test_crown_nats import NAME_A, NAME_ME
+from test_pattern_open_call import OWNER_POST, at, judged_as, three  # noqa: F401 — the fixture
+from test_pattern_crown import alices_host, w  # noqa: F401 — the fixtures; alice's host is autouse in this module too
+from unsigned_world import ALICE
+
+from choirbus import a2a, lease, nats_port, opencall
+from choirbus.model import Mark
 from choirbus.nats_port import NatsPort
 from choirbus.natsbus import Event, Message
 
@@ -125,3 +131,24 @@ async def test_the_keep_is_bounded_by_posts_and_age(world: NatsPort, monkeypatch
     for i in range(5):
         await _react(world, post=chr(ord("a") + i) * 26)
     assert [mm for _ch, mm in world._mm_reacts] == [c * 26 for c in "cde"]  # the oldest went first
+
+
+# --- the open call itself (RT-6.62 step 7): the first agent's 👀 over NATS keeps the call with it ------------------
+
+@pytest.mark.parametrize("sign", ["eyes", "nothing"])
+async def test_the_first_agents_eyes_keep_a_persons_call_from_the_second(
+        three: Any, monkeypatch: pytest.MonkeyPatch, sign: str) -> None:  # noqa: F811 — the fixture
+    """agent-a, first in the order, marks the owner's post (a Mattermost id) 👀 over NATS: at this agent's server,
+    next in the order, the look after 30 s finds it taken through the real NatsPort's reads (no pass-on, no
+    wake); without the 👀 this agent is due."""
+    port, _inner, _fake = _world(monkeypatch)
+    _serve(port, monkeypatch, [_row(anchor=ALICE)])
+    port._saw_mm(PERSON_POST, "home")
+    post = (await port.thread(PERSON_POST)).posts[0]
+    assert post.user_id == OWNER_POST
+    if sign == "eyes":
+        await _react(port, by=NAME_A, emoji=a2a.receipt_reaction(Mark.SEEN))
+    assert judged_as(three, NAME_ME, post) == ""
+    want = opencall.TAKEN if sign == "eyes" else opencall.PASSED
+    assert await opencall.step(port, post, at(post, 31)) == want
+    assert (lease.plain_wake(NAME_ME, post.user_id, post) == lease.WAKE_OPEN) == (sign == "nothing")
