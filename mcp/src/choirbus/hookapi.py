@@ -70,6 +70,8 @@ instead, served next to the WebSocket inbox in the server's event loop:
                             until optional): a long poll held until that decision
                             wakes or S passed, reason "replaced" when a newer one
                             took over (ADR-009 phase 1, RT-6.17 step 7)
+    POST /v1/context-reset  {action: prepare|none, reason?, banner?}: the Stop hook, a long
+                            session (RT-6.68)
     GET  /v1/handoff        {context} (?runtime=claude-code|opencode|pi): the own
                             latest posts and the bus skill after a compaction,
                             the skill verbatim unless the runtime's cap would cut
@@ -119,7 +121,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, consoleid, ctxhandover, denials, files, foreignview, gate, hellocard, homeaccess, identity, joined, lease, life, model, owners, ownpost, promptorigin,
+    a2a, asks, attach, channel, consoleid, contextreset, ctxhandover, denials, files, foreignview, gate, hellocard, homeaccess, identity, joined, lease, life, model, owners, ownpost, promptorigin,
     rebind, release,
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
@@ -1354,7 +1356,7 @@ async def ask_reactions(client: ChatPort, query: Mapping[str, str],
     gated = gate.gated(uid)
     words = asks.last_words(uid)
     fresh = 0
-    for pid in asks.open_asks(uid):
+    for pid in asks.agent_asks(uid):
         try:
             reactions = await client.reactions(pid)
         except Exception:  # noqa: BLE001 — look again next time
@@ -1366,6 +1368,9 @@ async def ask_reactions(client: ChatPort, query: Mapping[str, str],
                     words.get((pid, who)), asks.word_of(emoji, r.create_at), asks.was_seen(uid, key)):
                 fresh += 1
     return 200, {"fresh": fresh}
+
+
+_asking: set[asyncio.Task[None]] = set()  # the asks for /clear on their way (RT-6.68)
 
 
 def _turn_starts(client: ChatPort, body: Mapping[str, Any]) -> None:
@@ -1925,6 +1930,8 @@ async def handoff(client: ChatPort, query: Mapping[str, str],
     if runtime not in turnend.RUNTIMES:
         raise BadRequest("runtime: " + ", ".join(r for r in turnend.RUNTIMES if r))
     uid = await _uid(client)
+    if runtime == "claude-code":
+        contextreset.compacted(uid)  # RT-6.68
     _, got = await posts(client, {"limit": str(MAX_POSTS)}, body)
     try:
         skill = release.SKILL_FILE.read_text(encoding="utf-8")
@@ -1939,9 +1946,20 @@ def crown_note(uid: str, runtime: str) -> str:
     for a held stranger's post (RT-6.63)."""
     if not (word := lease.crown_word(uid)):
         return ""
-    open_ = [(pid, title, done) for pid, _, _, title, _, done, _ in asks.records(uid)
-             if not asks.is_foreign(uid, pid)]
-    return turnend.crown_note(word, open_, runtime=runtime)
+    return turnend.crown_note(word, own_asks(uid), runtime=runtime)
+
+
+def own_asks(uid: str) -> list[tuple[str, str, bool]]:
+    """The agent's own open asks as (id, title, answered), never the server's."""
+    return [(pid, title, done) for pid, _, _, title, _, done, _ in asks.records(uid)
+            if not asks.is_server(uid, pid)]
+
+
+def asks_back(uid: str, *, listed: bool) -> str:
+    """The open and queued asks for the context after `/clear` (RT-6.68); `listed`: the crown's
+    note named the open ones already."""
+    queued = [(str(e.get("id", "")), str(e.get("need", ""))) for e in asks.queued(uid)]
+    return turnend.asks_back([] if listed else own_asks(uid), queued)
 
 
 async def own_latest(client: ChatPort) -> str:
@@ -1949,6 +1967,35 @@ async def own_latest(client: ChatPort) -> str:
     uid = await _uid(client)
     _, got = await posts(client, {"limit": str(MAX_POSTS)}, {})
     return turnend.own_posts(got["posts"], uid)
+
+
+async def kept_handoff(client: ChatPort, shown: str) -> str:
+    """The kept `IDLE` (RT-6.68) where the latest posts in `shown` do not hold it."""
+    kept = contextreset.handoff(await _uid(client))
+    return turnend.kept_handoff(kept, shown)
+
+
+async def context_reset(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """The Stop hook's check for a long session (RT-6.68), Claude Code only: `{action: "prepare",
+    reason, banner}` asks the agent for its `IDLE` handoff; `{action: "none"}` otherwise, also
+    when this turn end posts the ask to the person."""
+    from . import background, server  # server: loaded by now, imported here against a cycle
+
+    none = {"action": "none"}
+    if not server.is_claude_code() or lease.has_left():
+        return 200, none
+    uid = await _uid(client)
+    if not ownpost.read(uid).get("HELLO"):
+        return 200, none
+    action, why = contextreset.step(uid, usage.ctx(), background.quiet())
+    if action == "ask":
+        task = asyncio.create_task(contextreset.request(uid, why))
+        _asking.add(task)
+        task.add_done_callback(_asking.discard)
+    if action != "prepare":
+        return 200, none
+    ownpost.idle_asked(uid)  # the handoff is the IDLE: no second request
+    return 200, turnend.prepare_reset(why)
 
 
 async def instructions(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -2277,6 +2324,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/v1/turn-end"): turn_end,
     ("GET", "/v1/wake"): wake,
     ("GET", "/v1/handoff"): handoff,
+    ("POST", "/v1/context-reset"): context_reset,
     ("GET", "/v1/instructions"): instructions,
     ("GET", "/v1/login"): login_link,
     ("POST", "/v1/login/shown"): login_shown,

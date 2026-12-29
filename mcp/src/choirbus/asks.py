@@ -487,9 +487,10 @@ def waiting(uid: str) -> list[tuple[str, float, str, str]]:
     """Asks to a human no trusted human has answered yet (RT-6.19): post id,
     when, the human, the thread root ('' for a top-level ask). A permission
     prompt names no human here and is left out, and so is a question to the
-    👑 (RT-6.25: its server asks the human after the wait instead)."""
+    👑 (RT-6.25: its server asks the human after the wait instead), and the server's ask for
+    `/clear`, which gets no reminder (RT-6.68)."""
     done = _read_answered(uid)
-    return [a for a in open_to_people(uid) if a[0] not in done]
+    return [a for a in open_to_people(uid) if a[0] not in done and not is_reset(uid, a[0])]
 
 
 def open_to_people(uid: str) -> list[tuple[str, float, str, str]]:
@@ -599,6 +600,8 @@ def question_settled(uid: str, post_id: str) -> None:
 
 
 FOREIGN_SCOPE = "foreign_request/1"  # foreignmark.MARK_SCOPE: the server's ask for a held foreign request
+RESET_SCOPE = "context_reset/1"  # the server's ask for `/clear` (RT-6.68)
+_SERVER_SCOPES = (FOREIGN_SCOPE, RESET_SCOPE)  # asks the server posts on its own: in no queue of the agent's
 
 
 def is_foreign(uid: str, post_id: str) -> bool:
@@ -607,15 +610,30 @@ def is_foreign(uid: str, post_id: str) -> bool:
     return typed_of(_all_cards(uid).get(post_id, "")).get("scope") == FOREIGN_SCOPE
 
 
+def is_reset(uid: str, post_id: str) -> bool:
+    """Whether `post_id` is the server's ask for `/clear` (RT-6.68): no answer to it approves anything."""
+    return typed_of(_all_cards(uid).get(post_id, "")).get("scope") == RESET_SCOPE
+
+
+def is_server(uid: str, post_id: str) -> bool:
+    """An ask the server posted on its own (RT-6.63, RT-6.68), not one the agent asked."""
+    return typed_of(_all_cards(uid).get(post_id, "")).get("scope") in _SERVER_SCOPES
+
+
+def agent_asks(uid: str) -> list[str]:
+    """The open asks without the server's ask for `/clear` (RT-6.68): its answers wake nobody."""
+    return [pid for pid in open_asks(uid) if not is_reset(uid, pid)]
+
+
 def open_to(uid: str, human: str) -> list[str]:
-    """Open asks of this bot to that human: one at a time (RT-6.11). The server's asks for held foreign requests
-    stand apart (RT-6.63 step 6): they hold no ask of the agent back."""
+    """Open asks of this bot to that human: one at a time (RT-6.11). The server's own asks (held foreign requests,
+    `/clear`) stand apart (RT-6.63 step 6, RT-6.68): they hold no ask of the agent back."""
     asks, _, whom = _read_all(uid)
     to = [pid for pid in asks if whom.get(pid, "").split(" ")[0] == human.lower()]
     if not to:
         return to
     cards = _all_cards(uid)
-    return [pid for pid in to if typed_of(cards.get(pid, "")).get("scope") != FOREIGN_SCOPE]
+    return [pid for pid in to if typed_of(cards.get(pid, "")).get("scope") not in _SERVER_SCOPES]
 
 
 def expired(uid: str, post_id: str, at: float = 0, *, thread: bool = False) -> bool:

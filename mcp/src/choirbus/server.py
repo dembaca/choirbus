@@ -34,7 +34,7 @@ from pydantic import ValidationError
 
 from . import config
 from . import (
-    __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, comeback, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
+    __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, comeback, contextreset, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, questions, remnants,
     owners, ownpost, permission, persondm, postcount, promptrelay, rebind,
@@ -3984,6 +3984,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
     props |= _signed_only(typed, waived) | _about(request)
     stats.record("post", chars=len(text), w=a2a.ASK)
     # RT-6.31 step 5: the debug card after the ask's own, about the thread it came from.
+    props |= _reset_note(props, scope)
     shown = await _with_debug(client, me.id, props, channel_id="", root_id="", thread=root_id,
                               call=debug.call_line("ask_human", (), need=need, context=context,
                                                    recommendation=recommendation, decision=decision,
@@ -4046,6 +4047,50 @@ async def _post_foreign_ask(client: ChatPort, ask: foreignsweep.Ask) -> str:
 
 
 foreignsweep.post_ask = _post_foreign_ask
+
+
+async def _post_reset_ask(why: str) -> str:
+    """RT-6.68: the server's ask for `/clear`, posted directly as the held request's is: no queue of
+    the agent's, no reminder, and no answer approves anything (asks.RESET_SCOPE)."""
+    client = _get_client()
+    me = await identity.self_me(client)
+    responsible, _ = await _responsible_and_trusted(client)
+    if not responsible:
+        return ""
+    need = 'Please type /clear in my terminal, then "continue".'
+    context = (f"This session has run long ({why}) and the handoff is posted. After /clear my name, HELLO "
+               "thread, crown and open asks stay with me. A 👎 means not again in this context; no answer "
+               "here approves anything.")
+    out = await _post_ask(client, me, to=responsible, head=need, need=need, context=context,
+                          recommendation="", decision="", where="", blocking=False, answers=[], root_id="",
+                          kind=askroute.QUESTION,
+                          typed=askclass.Typed("approach", "", "", asks.RESET_SCOPE))
+    return str(out["ask"])
+
+
+contextreset.sink = _post_reset_ask
+
+
+async def _context_cleared(client: ChatPort) -> None:
+    """RT-6.68: a `/clear` was seen: the ask for it closes and the count starts anew."""
+    try:
+        usage.forget_ctx()
+        if ask := contextreset.done(await identity.self_key(client)):
+            _in_background(client.add_reaction(ask, a2a.done_reaction()))
+    except Exception as exc:  # noqa: BLE001 — the hand-over goes on
+        log.info("context reset not noted: %s", type(exc).__name__)
+
+
+async def _after_clear(client: ChatPort, crown: str) -> str:
+    """RT-6.68: what the context after `/clear` brings back besides the crown's note: the open and
+    queued asks, the own latest posts and the kept handoff."""
+    try:
+        own = await _rebind_posts(client)
+        own += await hookapi.kept_handoff(client, own)
+        return hookapi.asks_back(await identity.self_key(client), listed=bool(crown)) + own
+    except Exception as exc:  # noqa: BLE001 — the context goes without them
+        log.info("rebind: asks not read: %s", type(exc).__name__)
+        return ""
 
 
 async def _forwarded_card(client: ChatPort, uid: str, question: str, title: str,
@@ -4214,6 +4259,13 @@ def _about(request: str) -> dict[str, str]:
     return {"ask_request": request} if request else {}
 
 
+def _reset_note(props: Mapping[str, Any], scope: str) -> dict[str, Any]:
+    """RT-6.68: the note's mark on the server's ask for `/clear`, by which every reader knows it."""
+    if scope != asks.RESET_SCOPE:
+        return {}
+    return {"a2a": {**props.get("a2a", {}), a2a.CONTEXT_RESET: "1"}}
+
+
 def _typed_dict(typed: askclass.Typed | None) -> dict[str, str]:
     """The class and typed action as the asks file keeps them (asks.TYPED_KEYS), {} for none."""
     return {"class": typed.cls, "action": typed.action, "object": typed.object, "scope": typed.scope} if typed else {}
@@ -4370,12 +4422,14 @@ async def _rebind_handover(came: str, *, at_prompt: bool) -> dict[str, Any]:
             client = await _bus_client()
             if client is None:
                 return {}
+            if came == "clear":
+                await _context_cleared(client)
             crown = await _rebind_crown(client)
             hello, rows = await _rebind_state(client)
             ids = None if rows is None else [str(r.get("task")) for r in rows]
             await lease.hello_line(client, rebind.line(came, ids))
             if came == "clear":
-                own = await _rebind_posts(client)
+                own = await _after_clear(client, crown)
     except TimeoutError:
         log.info("rebind: the hand-over took longer than %s s", limit)
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit" if at_prompt else "SessionStart",
@@ -4918,8 +4972,8 @@ def _note_counted(uid: str, event: Any, item: Mapping[str, Any], cls: str) -> No
 def _may_approve(uid: str, root: str, cls: str, item: Mapping[str, Any]) -> bool:
     """A trusted human's answer to an ask that is not already one that approves nothing (RT-6.42 step 9), nor
     the notice of a signed approval that ran out before it was read (RT-6.56 step 5a, `expired_hint`)."""
-    if item.get(persondm.TASK_ONLY):
-        return False  # RT-6.67 step 10: a person's direct message approves nothing, whoever wrote it
+    if item.get(persondm.TASK_ONLY) or asks.is_reset(uid, root):
+        return False  # RT-6.68: nor any answer to the server's ask for /clear; RT-6.67 step 10: a person's direct message approves nothing, whoever wrote it
     return bool(uid and root) and cls == gate.TRUSTED and not item.get("not_approver") and not item.get("expired_hint")
 
 
@@ -5215,6 +5269,12 @@ async def _roots_from_trusted(client: ChatPort, roots: set[str],
     return out
 
 
+def _reset_answer(uid: str, root: str, item: dict[str, Any]) -> None:
+    """RT-6.68: a reply in the thread of the server's ask for `/clear` approves nothing."""
+    if uid and root and asks.is_reset(uid, root):
+        item["not_approver"] = True
+
+
 def _note_answer(uid: str, root: str, create_at_ms: int, *, thread: bool, questions: Mapping[str, str],
                  chosen: str = "") -> None:
     """RT-6.9: a trusted human's first answer to an ask, with its wait and its
@@ -5462,6 +5522,7 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         if uid and root and cls in gate.AGENTS and root in questions:
             item["advice"] = root
             stats.record("advice", id=root)  # RT-6.9: the 👑 settled it (first one counts)
+        _reset_answer(uid, root, item)
         if uid and root and cls == gate.TRUSTED and _too_late(uid, root, e):
             item["expired"] = True
         await _judge_unsigned(uid, root, cls, e, item)

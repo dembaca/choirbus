@@ -370,8 +370,8 @@ def _said(emoji: str, answers: list[str]) -> dict[str, str] | None:
 def _card_caveats(p: Post, r: Reaction, unapproved: AbstractSet[tuple[str, ...]],
                   facts: dict[str, Any]) -> None:
     """Mark in `facts` why the answer `r` gave approves nothing, where the card can tell."""
-    if ("reaction", p.id, r.emoji_name, r.user_id) in unapproved:
-        facts["answer_not_approver"] = True  # RT-6.42 step 9: no approver: approves nothing
+    if ("reaction", p.id, r.emoji_name, r.user_id) in unapproved or a2a.is_context_reset(p.props):
+        facts["answer_not_approver"] = True  # RT-6.68: nothing answers the ask for /clear  # RT-6.42 step 9: no approver: approves nothing
     if p.edit_at and r.create_at < p.edit_at:
         # The card was edited after this reaction: what it approved is not what
         # the human saw. Keep the fact that an answer exists, drop the verdict.

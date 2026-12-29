@@ -361,6 +361,32 @@ def crown_note(word: str, asks_: Collection[tuple[str, str, bool]], *, runtime: 
     return "\n\n" + head + open_
 
 
+def asks_back(open_: Collection[tuple[str, str, bool]], queued: Collection[tuple[str, str]]) -> str:
+    """The open and queued asks for the context after `/clear` (RT-6.68), "" for none."""
+    lines = [f"- {pid} {' '.join(title.split())[:NOTE_TITLE]}".rstrip()
+             + (" (answered; resolve_ask once settled)" if done else "")
+             for pid, title, done in list(open_)[-NOTE_ASKS:]]
+    lines += [f"- {qid} {' '.join(need.split())[:NOTE_TITLE]} (queued, not posted yet)" for qid, need in queued]
+    return "\nYour asks, do not ask them again:\n" + "\n".join(lines) if lines else ""
+
+
+def kept_handoff(kept: Mapping[str, Any], shown: str) -> str:
+    """The last `IDLE` (`kept`: {message}) where `shown`, the latest posts' text, lacks it."""
+    message = re.sub(r"\n+", " ", str(kept.get("message") or ""))
+    return f"\nYour last handoff (IDLE {kept.get('id', '')}): {message}" if message and message not in shown else ""
+
+
+def prepare_reset(why: str) -> dict[str, Any]:
+    """The turn end's request for the handoff before a `/clear` (RT-6.68)."""
+    reason = (f"This session has run long ({why}). Before you finish, post your handoff: reply in your "
+              "HELLO thread, kind IDLE, headline `IDLE · <gist>` and a line each for `**done:**`, `**open:**`, "
+              "`**next:**` (links, post ids in full), enough to go on from it alone after /clear. Your server "
+              "then asks your human for /clear; do not ask for it yourself. Then end the turn with one "
+              "sentence in your terminal saying what you posted.")
+    return {"action": "prepare", "reason": reason,
+            "banner": f"{a2a.symbol(Mark.SIGNOFF)} A long session: handoff first, then /clear"}
+
+
 def handoff(posts: Iterable[Mapping[str, Any]], me: str, *, skill: str = "", runtime: str = "",
             crown: str = "") -> str:
     """After a compaction (RT-6.7): the agent's own latest posts, the newest

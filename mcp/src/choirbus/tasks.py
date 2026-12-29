@@ -530,7 +530,7 @@ def open_asks(posts: Sequence[Post], names: Mapping[str, str],
     order = _live(posts)
     out = []
     for p in order:
-        if p.kind != a2a.ASK or mirrored(p):
+        if p.kind != a2a.ASK or mirrored(p) or a2a.is_context_reset(p.props):  # RT-6.68
             continue
         msg = p.message
         # ❓ @<agent>: a question to the home's 👑 (RT-6.25), which answers it.

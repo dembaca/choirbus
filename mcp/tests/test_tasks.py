@@ -995,7 +995,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #208: the crown's holder is told so after a compaction and after /clear (turnend.crown_note, coordinator.md, SKILL.md,
 # hooks.json, rebind.context without "your crown status"); on top of the lines above.
 # #208 part 1 merged with chain/0134-rig (d7d567446): both sides' texts, recomputed.
-_MODEL_TEXT_SHA256 = "fa74f9c7021997dc7ffefaf479696671205ccd682ec7ff39bf83e1ec9594e9f4"
+# RT-6.68 (#208): the handoff request of a long session (turnend.py, hooks.json, the Stop hook) and SKILL.md's id;
+# the context after /clear names the asks and the last IDLE.
+_MODEL_TEXT_SHA256 = "dd6e61706fce0809c65071fb843a19681e0341d2d612dd7041258fb870a688b8"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

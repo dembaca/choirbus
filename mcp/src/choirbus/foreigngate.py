@@ -28,7 +28,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import (a2a, asks, foreignanswer, foreignarrival, foreignask, foreignentry, foreignhandover, foreignhold, foreignjudge,
+from . import (a2a, asks, contextreset, foreignanswer, foreignarrival, foreignask, foreignentry, foreignhandover, foreignhold, foreignjudge,
                foreignnames, foreignopenask, foreignrequests as fr, foreignsweep, gate)
 from .backlog import Retry
 from .foreignarrival import ADDRESSED, DECIDED, LATER, PASS, SKIP, _Arrival, _Author, _Verdict
@@ -475,6 +475,9 @@ class Gate:
         cannot tell (Busy), `again` takes the reaction anew in RETRY_SEC, so no answer is lost, to the agent's own
         ask or to the server's; on the server's ask only the owner's newest answer is taken anew (`_newest`)."""
         if not asks.is_open(self.me, ask):
+            return False
+        if asks.is_reset(self.me, ask):  # RT-6.68: the server's, never the model's
+            await contextreset.reaction(self.client, self.me, ask, user, emoji)
             return False
         r = foreignanswer.Reaction(ask, user, emoji, again, own=not asks.is_foreign(self.me, ask))
         if not r.own:
