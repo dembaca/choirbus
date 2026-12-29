@@ -378,7 +378,7 @@ function pidGone(pid: string): boolean {
 
 // The console of a server of another installation running beside the endpoint file `file` ("" for
 // one that names none), null without one. Its clash file endpoint-<key>.<pid>.clash counts only
-// while its pid may live and its own endpoint answers its own key.
+// as clashConsole says.
 async function consoleClash(file: string): Promise<string | null> {
   const dir = dirname(file)
   const stem = `${basename(file).replace(/\.env$/, "")}.`
@@ -390,28 +390,39 @@ async function consoleClash(file: string): Promise<string | null> {
   }
   for (const name of names) {
     if (!name.startsWith(stem) || !name.endsWith(".clash")) continue
-    let text: string
-    try {
-      const path = join(dir, name)
-      const st = lstatSync(path)
-      if (!st.isFile() || (typeof process.geteuid === "function" && st.uid !== process.geteuid())) continue
-      text = readFileSync(path, "utf8")
-    } catch {
-      continue
-    }
-    const endpoint = fileFirst(text, ["CB_BUS_ENDPOINT"])
-    if (pidGone(fileFirst(text, ["CB_BUS_PID"])) || !/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(endpoint)) continue
-    try {
-      // x-bus-probe: a look, which binds no session to that server.
-      const res = await fetch(`${endpoint}/v1/me`, {
-        headers: { Authorization: `Bearer ${fileFirst(text, ["CB_BUS_KEY"])}`, "x-bus-probe": "1" },
-        redirect: "manual", signal: AbortSignal.timeout(CLASH_PROBE_MS),
-      })
-      await res.body?.cancel()
-      if ([200, 403, 503].includes(res.status)) return fileFirst(text, ["CB_BUS_CONSOLE"])
-    } catch {
-      // no answer: left behind
-    }
+    const text = clashText(join(dir, name))
+    const other = text === null ? null : await clashConsole(text)
+    if (other !== null) return other
+  }
+  return null
+}
+
+// The text of a clash file of this user, null for another's, no plain file or one not readable.
+function clashText(path: string): string | null {
+  try {
+    const st = lstatSync(path)
+    if (!st.isFile() || (typeof process.geteuid === "function" && st.uid !== process.geteuid())) return null
+    return readFileSync(path, "utf8")
+  } catch {
+    return null
+  }
+}
+
+// The console a clash file's text names, null unless its pid may live and its own endpoint
+// answers its own key.
+async function clashConsole(text: string): Promise<string | null> {
+  const endpoint = fileFirst(text, ["CB_BUS_ENDPOINT"])
+  if (pidGone(fileFirst(text, ["CB_BUS_PID"])) || !/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(endpoint)) return null
+  try {
+    // x-bus-probe: a look, which binds no session to that server.
+    const res = await fetch(`${endpoint}/v1/me`, {
+      headers: { Authorization: `Bearer ${fileFirst(text, ["CB_BUS_KEY"])}`, "x-bus-probe": "1" },
+      redirect: "manual", signal: AbortSignal.timeout(CLASH_PROBE_MS),
+    })
+    await res.body?.cancel()
+    if ([200, 403, 503].includes(res.status)) return fileFirst(text, ["CB_BUS_CONSOLE"])
+  } catch {
+    // no answer: left behind
   }
   return null
 }
