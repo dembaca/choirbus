@@ -291,6 +291,27 @@ def test_ask_titles_outlive_resolve_capped_at_the_newest():
     assert asks.open_asks(bot) == []
 
 
+def test_the_card_of_an_open_ask_is_kept_past_the_newest():
+    """RT-6.11: however many newer asks there are, open or resolved, the card of an open one is kept;
+    once it is resolved it is cut like the others."""
+    bot = "c" * 26
+    card = {"context": "why", "decision": "what"}
+    first, second = "f" * 26, "g" * 26
+    asks.add(bot, first, "dembaca", first, card=card, typed={"class": "approach"})
+    asks.add(bot, second, "alice", second, card=card)
+    later = [f"{i:02d}" + "a" * 24 for i in range(asks.TITLES + 2)]
+    for i, pid in enumerate(later):
+        asks.add(bot, pid, "bob", pid, card=card)
+        if i % 2:
+            asks.resolve(bot, pid)
+    for pid in (first, second, later[0]):  # later[0]: older than the newest, and still open
+        assert asks.card(bot, pid)["context"] == "why"
+    assert asks.typed_class(bot, first) == "approach"
+    assert asks.card(bot, later[1])["context"] == ""  # resolved, older than the newest
+    asks.resolve(bot, first)
+    assert asks.card(bot, first)["context"] == "" and asks.card(bot, second)["context"] == "why"
+
+
 
 
 # The vectors the MCP server and the bridge share (#627, `tests/vectors/links.json`): `out` is

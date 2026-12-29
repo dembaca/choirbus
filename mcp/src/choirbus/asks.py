@@ -38,7 +38,8 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
                                        for the record on NATS (RT-6.43); kept like TITLE
     CARD=<post_id> <base64 of json>    the ask's context, recommendation, decision and
                                        where as posted, for the record on NATS (RT-6.43);
-                                       kept like TITLE; never the text of a held foreign
+                                       the card of an open ask is kept, of the others
+                                       those among the newest TITLES; never the text of a held foreign
                                        request (RT-6.63 step 6): that stays in the process
     TITLE=<post_id> <headline>         the ask's bold title: its links show it
                                        (RT-6.15 step 2); kept after resolve for
@@ -223,6 +224,13 @@ def _pinned_lines(uid: str, new: str, asks: dict[str, float]) -> list[str]:
     """The PINNED lines of the open `asks`, `new` ('' for none) among them: every one, never cut to the
     newest TITLES, since a lost one would let an unsigned yes approve (#1397)."""
     return [f"PINNED={p}" for p in sorted(_read_pinned(uid) | {new}) if p in asks]
+
+
+def _card_lines(cards: dict[str, str], asks: dict[str, float]) -> list[str]:
+    """The CARD lines, in order: that of every open ask of `asks`, however many newer ones there are, and of the
+    others those among the newest TITLES. An ask stays open MAX_AGE_SEC at most, which bounds the open ones."""
+    newest = set(list(cards)[-TITLES:])
+    return [f"CARD={p} {b}" for p, b in cards.items() if p in asks or p in newest]
 
 
 def unsigned_enough(uid: str) -> dict[str, str]:
@@ -464,7 +472,7 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
     lines += [f"QUESTION={p} {v}" for p, v in list(qs.items())[-TITLES:]]
     lines += [f"KIND={p} {v}" for p, v in list(ks.items())[-TITLES:]]
     lines += [f"CHOSEN={p} {v}" for p, v in list(picks.items())[-TITLES:]]
-    lines += [f"CARD={p} {b}" for p, b in list(cards.items())[-TITLES:]]
+    lines += _card_lines(cards, asks)
     lines += [f"QUEUED={e['target']} " + base64.b64encode(json.dumps(e).encode()).decode()
               for e in (queued(uid) if queue is None else queue)]
     path = _path(uid)
