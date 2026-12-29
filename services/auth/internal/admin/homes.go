@@ -321,6 +321,9 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 		"retired_term_sec": int64(h.cfg.HomesRetiredTerm / time.Second)}
 	// for the owner alone, so from the owned records only
 	h.addMemberAnchors(r.Context(), out, owned)
+	if gone := retiredNames(chs, id.Subject); len(gone) > 0 {
+		out["retired_names"] = gone
+	}
 	if err := h.addChatPeople(r.Context(), out, id.Subject, owned, memberChannels(chs, member)); err != nil {
 		h.storeError(w, err)
 		return
@@ -353,6 +356,21 @@ func (h *handler) addMemberAnchors(ctx context.Context, out map[string]any, owne
 	if len(anchors) > 0 {
 		out["member_anchors"] = anchors
 	}
+}
+
+// retiredNames are the names of the retired homes sub owns or is on the member list of, without
+// the term: a page that missed a retirement still learns it and drops the home (#1859, RT-6.52
+// step 1b). Never anyone else's, so a name sub was never in is as unknown as one nobody has. The
+// groups give nothing here: nothing says whether sub held one while the home was open.
+func retiredNames(chs []directory.Channel, sub string) []string {
+	var names []string
+	for _, c := range chs {
+		if c.Retired != nil && (c.Owner == sub || slices.Contains(c.Members, sub)) {
+			names = append(names, c.Name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // liveMembers are the members of the homes that are not retired (a retired home has no posts),

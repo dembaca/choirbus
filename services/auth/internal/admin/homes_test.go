@@ -1272,6 +1272,47 @@ func TestHomeListLeavesARetiredHomeOutOfTheLists(t *testing.T) {
 	}
 }
 
+// `retired_names` (#1859): the retired homes the caller owns or is on the member list of, after the
+// term too, so a page that missed the retirement drops them; nobody else learns a name.
+func TestHomeListNamesTheCallersRetiredHomes(t *testing.T) {
+	e := setupHomes(t, Config{}) // a term of 24 hours
+	for _, n := range []string{"old", "gone"} {
+		e.create(t, e.carol, n)
+		c := e.home(t, n)
+		c.Members = append(c.Members, "sub-bob")
+		if _, err := e.store.PutChannel(ctx(t), c, mustRev(t, e, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retired := func(tok string) []string {
+		t.Helper()
+		var list struct {
+			Retired []string `json:"retired_names"`
+		}
+		if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/homes", tok, "", 200)), &list); err != nil {
+			t.Fatal(err)
+		}
+		return list.Retired
+	}
+	dave := e.realm.Token("dave", func(c jwt.MapClaims) { c["groups"] = []string{testrealm.MemberGroup} })
+	if got := retired(e.bob); got != nil {
+		t.Fatalf("no home is retired yet, got %v", got)
+	}
+	e.send(t, "POST", "/v1/homes/old/retire", e.carol, "", 200)
+	e.send(t, "POST", "/v1/homes/gone/retire", e.carol, "", 200)
+	for _, after := range []time.Duration{0, 25 * time.Hour} { // within the term and past it
+		*e.now = e.now.Add(after)
+		for who, tok := range map[string]string{"the owner": e.carol, "a member": e.bob} {
+			if got := retired(tok); !slices.Equal(got, []string{"gone", "old"}) {
+				t.Fatalf("%s after %v has %v, want both retired homes", who, after, got)
+			}
+		}
+		if got := retired(dave); got != nil {
+			t.Fatalf("someone who was never in them learns %v", got)
+		}
+	}
+}
+
 // A halted home stays in every list: only retiring takes it out.
 func TestHomeListKeepsAHaltedHome(t *testing.T) {
 	e := setupHomes(t, Config{})
