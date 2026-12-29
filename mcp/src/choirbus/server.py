@@ -3407,8 +3407,8 @@ def _thread_root_bad(client: ChatPort, root_id: str) -> str:
         if port is not None and port.person_dm(root_id):
             return ""  # RT-6.67 step 11: a person's direct message is answered with a reply
         # A NATS direct message has no thread: its answer is a DM to its sender (RT-6.36 step 7); a person's
-        # that this server no longer knows (a restart) takes none either.
-        return _DM_NO_THREAD + "; a person's direct message from before this server's start takes no reply: they can write again, or ask them with ask_human; nothing sent"
+        # that this server does not hold (older than the 24 h a start reads again, #1770) takes none either.
+        return _DM_NO_THREAD + "; a person's direct message older than the 24 h this server reads again at its start takes no reply: they can write again, or ask them with ask_human; nothing sent"
     return _bad_id(post=root_id or "-")
 
 
@@ -4527,13 +4527,13 @@ async def _dm_thread(client: ChatPort, post_id: str, raw: bool) -> str:
     """get_thread for a direct message's id. A person's direct message this process handed on (RT-6.67 step 10)
     is read from the port's memory in full, as a thread of that one post, marked `task_only` and, where its
     event is, `replayed` and `stale`: a pushed tag ends at slim.BODY_MAX and names this tool for the rest. One
-    it no longer holds cannot be read again, and an
+    it does not hold (older than the 24 h a start reads again, #1770) cannot be read again, and an
     agent's direct message has no thread (RT-6.36 step 7): refused, nothing read."""
     port = compose.nats_port_of(client)
     post = port.known_post(post_id) if port is not None and port.person_dm(post_id) else None
     if post is None or not persondm.task_only(post):
-        return _refused("get_thread", _DM_NO_THREAD + "; a person's direct message from before this server's "
-                        "start cannot be read again: they can write again; nothing read")
+        return _refused("get_thread", _DM_NO_THREAD + "; a person's direct message older than the 24 h this "
+                        "server reads again at its start cannot be read again: they can write again; nothing read")
     uid = await _my_id(client)  # RT-6.63 step 5: a stranger's held direct message shows only who sent it
     held = await foreignview.hidden_to_read(client, [post], uid, whole=True)
     mark = {persondm.TASK_ONLY: True} | ({"cut": True} if post.raw.get("cut") else {}) | _dm_back_marks(port, post)
