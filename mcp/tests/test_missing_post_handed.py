@@ -208,6 +208,20 @@ async def test_what_the_gate_hands_over_moves_no_mark_and_its_entry_brings_it_ba
     assert [e.post.id for e in after.events() if not e.held_back] == ([] if ends == "collected" else _ids(HOME, 5))
 
 
+async def test_the_mark_waits_where_the_entry_is_kept_for_this_session_alone(
+        restarted: Any, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """No store could take the entry, so nothing but the read mark brings the post back to the next process."""
+    monkeypatch.setattr(foreignhold, "_name", lambda: "")
+    h = await restarted(record=(), opens=False)
+    held = await _held(h)
+    claimed = foreignopenask.answer_once(held.key, held.ask, foreignentry.ONCE)
+    assert claimed is not None and await h.p.inbox._foreign.release(claimed)
+    assert [e.post.id for e in h.events()] == _ids(HOME, 5)
+    assert watermark.at(h.p.me, _key(HOME)) < _mark(HOME, 5)[1]
+    await h.p.inbox.ack(await h.p.inbox.take(timeout_sec=0.01))
+    assert watermark.read(h.p.me)[_key(HOME)] == _mark(HOME, 8)
+
+
 async def test_the_mark_waits_for_a_direct_message_the_gate_hands_over(restarted: Any) -> None:  # noqa: F811
     """No entry brings one back, since that lane is read again from its mark alone: what comes later moves it once the
     agent has the earlier one."""
@@ -216,7 +230,7 @@ async def test_the_mark_waits_for_a_direct_message_the_gate_hands_over(restarted
     await _brings(h, 4, 5, 6, 7, 8, lane=DM_SINCE)
     assert await _opened(h) == []
     post = h.p.port.known_post("n1:@dm:5")
-    await h.p.inbox._put(foreigngate._again(h.p.inbox.client, kind="dm", post=post, owed=foreignsweep.entry_owes(post)))
+    await h.p.inbox._put(foreigngate._again(h.p.inbox.client, kind="dm", post=post, owed=foreignsweep.entry_owes(foreignentry.key(h.p.me, post.id), post)))
     await _brings(h, 9, lane=DM_SINCE, first=6)
     got = await h.p.inbox.take(timeout_sec=0.01)
     assert [e.post.id for e in got] == _ids(DM_SINCE, 5, 9)
