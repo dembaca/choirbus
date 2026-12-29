@@ -597,6 +597,26 @@ def _inbox(world: World, name: str, chat: Chat) -> Any:
     return inbox
 
 
+@pytest.mark.parametrize("how", ["live", "backfilled", "stale"])
+async def test_a_call_through_the_inbox_wakes_the_first_of_two(w: World, how: str) -> None:  # noqa: F811
+    """RT-6.62 step 7 through the inbox, two agents: a live post and one the backfill reads back (not `stale`) are
+    noted before they are queued, so the first agent's wake reads them; a `stale` one is no call."""
+    from choirbus.websocket_inbox import ClassifiedEvent
+
+    _agents(w, {NAME_A: 100, NAME_ME: 200})
+    ad_hoc()
+    post = call()
+    woken = {}
+    for name in (NAME_A, NAME_ME):
+        opencall.reset()
+        inbox = _inbox(w, name, Chat(posts=(post,)))
+        event = ClassifiedEvent(kind="watched_channel", post=post, replayed=how != "live",
+                                stale="off" if how == "stale" else "")
+        await inbox._classified(event, "O", "watched_channel" if how == "live" else "")
+        woken[name] = lease.plain_wake(name, post.user_id, post)
+    assert woken == ({NAME_A: lease.WAKE_OPEN, NAME_ME: ""} if how != "stale" else {NAME_A: "", NAME_ME: ""})
+
+
 # --- the one place a change of the pattern is acted on (lease.pattern_changed, wired by pattern.on_change) ---------
 
 async def test_a_pattern_change_either_way_ticks_at_once_and_sends_the_presence(
@@ -624,3 +644,26 @@ async def test_a_pattern_change_either_way_ticks_at_once_and_sends_the_presence(
     assert sent == [1, 1] and turned == [True, False]
     assert lease._arm_why(NAME_ME) == "pattern"
 
+
+async def test_the_held_posts_are_judged_as_open_calls_when_ad_hoc_begins(
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 7: a post that came while the home was still `coordinator` (or before the record) is held; when
+    `ad-hoc` begins it is judged as an open call from then, and the held posts are re-judged."""
+    from choirbus.websocket_inbox import ClassifiedEvent
+
+    post = call()
+    item = server._PushItem({"post": {"id": post.id}})
+    item.event = ClassifiedEvent(kind="watched_channel", post=post)
+    pusher = SimpleNamespace(held=[item])
+    monkeypatch.setattr(server, "_pusher", pusher)
+    monkeypatch.setattr(server, "_inbox", SimpleNamespace(watched_channel_ids={"work"}))
+    monkeypatch.setattr(server, "_get_client", lambda: Chat(posts=(post,)))
+    rejudged: list[int] = []
+
+    async def crown_returned() -> None:
+        rejudged.append(1)
+
+    monkeypatch.setattr(server, "_crown_returned", crown_returned)
+    _as(three, NAME_A)
+    await server._adhoc_began()
+    assert lease.plain_wake(NAME_A, post.user_id, post) == lease.WAKE_OPEN and rejudged == [1]

@@ -5799,6 +5799,30 @@ life.on_take_up(_open_turn_end)  # RT-6.62 step 7: and handed over at the turn's
 pattern.on_change(lease.pattern_changed)  # RT-6.62: the one place a change of the pattern is acted on
 
 
+def _pattern_turned(ad_hoc: bool) -> None:
+    """RT-6.62 step 7: `ad-hoc` began: the posts held for the digest are looked at again as open calls."""
+    if not ad_hoc:
+        return
+    try:
+        task = asyncio.get_running_loop().create_task(_adhoc_began())
+    except RuntimeError:
+        return  # no loop: the digest delivers them
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
+async def _adhoc_began() -> None:
+    """The held posts (not `stale`) judged as open calls from now (opencall.judge), then re-judged for a wake."""
+    home = _inbox.watched_channel_ids if _inbox is not None else set()
+    for item in list(_pusher.held):
+        event = getattr(item, "event", None)
+        if event is not None and not getattr(event, "stale", ""):
+            await opencall.judge(_get_client(), event.post, home)
+    await _crown_returned()
+
+
+lease.on_pattern(_pattern_turned)
+
 
 async def _compact_bystander(payload: list[dict[str, Any]]) -> None:
     """Other agents' status posts cut to their first line for an agent they

@@ -836,8 +836,8 @@ class WebSocketInbox:
                 return
             event.for_named = await self._for_named(event)
             event.unaddressed = event.unaddressed or await self._for_crown(event)
-            if kind and not (event.stale or event.edited or event.replayed):
-                await self._open_call(event)
+            if not (event.stale or event.edited):
+                await self._open_call(event)  # RT-6.62 step 7: live, backfilled or read back alike
             if not event.stale:
                 await self._departed(event)
             if kind:
