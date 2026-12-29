@@ -4845,6 +4845,12 @@ WITHDRAWN_OTHER_HINT = ("this person took their answer back: it approves nothing
                         "without it, and what was already done on it is not undone")
 
 
+async def _standing_of_approvers(others: Mapping[str, asks.Word], trusted: Mapping[str, str]) -> list[asks.Word]:
+    """Of the answers of `others` that stand those of trusted people who may approve."""
+    others = {who: said for who, said in others.items() if who in trusted}
+    return [said for who, said in others.items() if await _get_client().may_approve(who) is not False]
+
+
 async def _note_withdrawn(uid: str, event: Any, item: dict[str, Any], trusted: Mapping[str, str]) -> None:
     """RT-6.11 step 3 (#1660): a person took their answer back. Of a trusted human who may approve, or when
     their answer counted at its hand-over, it opens the ask again (takenback.reopened), with its reminders, and
@@ -4857,8 +4863,7 @@ async def _note_withdrawn(uid: str, event: Any, item: dict[str, Any], trusted: M
     had, others = takenback.standing(uid, ask, person)
     if not had and not _may_approve(uid, ask, gate.TRUSTED if item["from_trusted_human"] else "", item):
         return
-    others = {who: said for who, said in others.items() if who in trusted}
-    stand = [said for who, said in others.items() if await _get_client().may_approve(who) is not False]
+    stand = await _standing_of_approvers(others, trusted)
     if stand:
         takenback.reopened(uid, ask, stands=max(stand, key=lambda said: said.at))
         return
@@ -4952,6 +4957,11 @@ def _mark_late(uid: str, root: str, e: Any, item: dict[str, Any]) -> None:
         item["expired"] = True
 
 
+def _is_answer(e: Any, item: dict[str, Any]) -> bool:
+    """A reply, or a reaction that says something: a remark emoji answers nothing (RT-6.9)."""
+    return bool(e.kind != "reaction" or item.get("answer") or item.get("choice"))
+
+
 async def _note_judged(uid: str, e: Any, item: dict[str, Any], trusted: Mapping[str, str]) -> None:
     """What the judged answer changes in the asks file: whether it counted, what it took back, and that the ask is
     answered. Where the file does not take it, the answer counts for nothing (_mark_unread)."""
@@ -4960,10 +4970,9 @@ async def _note_judged(uid: str, e: Any, item: dict[str, Any], trusted: Mapping[
         _note_counted(uid, e, item, cls)
         if item.get("withdrawn"):
             await _note_withdrawn(uid, e, item, trusted)
-        # RT-6.9: the first answer by a trusted human ends the ask's wait. A
-        # remark emoji answers nothing; the file remembers, so a second
+        # RT-6.9: the first answer by a trusted human ends the ask's wait. The file remembers, so a second
         # reaction or a restarted server counts nothing again.
-        if _may_approve(uid, root, cls, item) and (e.kind != "reaction" or item.get("answer") or item.get("choice")):
+        if _may_approve(uid, root, cls, item) and _is_answer(e, item):
             # RT-6.42 step 9: a not_approver answer leaves the ask waiting (reminded, queue held); so does the
             # notice of a signed approval that ran out (RT-6.56 step 5a).
             _note_answer(uid, root, e.post.create_at, thread=e.kind != "reaction", questions=asks.questions(uid),
