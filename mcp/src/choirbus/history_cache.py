@@ -29,7 +29,8 @@ from .ids import _ID
 log = logging.getLogger(__name__)
 
 HISTORY_CACHE_SEC = 600.0  # how long a known range is used, counted from the walk that read its oldest part
-CACHE_POSTS = 25 * 200  # the raw posts one channel's range keeps at most (today's page cap times a page)
+PAGE_POSTS = 200  # the posts of one full Mattermost page on the bridge (nats_port.HISTORY_LIMIT)
+CACHE_POSTS = 25 * PAGE_POSTS  # the raw posts one channel's range keeps at most (today's page cap times a page)
 CACHE_CHANNELS = 32  # the channels with a range at most, the least recently walked dropped first
 DIRTY_MAX = 10  # live-touched posts one call reads again by their threads; more drop the range
 DONE, CAP, ERROR = "done", "cap", "error"
@@ -118,9 +119,18 @@ class Known:
     # An answer (never a kept range) whose newest pages failed before they met the range: what is
     # contiguous from now reaches back to this time only, though the older range is served too.
     reach_ms: int | None = None
+    # New posts the fresh pages added on top of the range over the calls since (#1862): they count
+    # as full pages (`pages_held`), never one page per call that brought one.
+    top_posts: int = 0
     first: float = 0.0  # when the range's newest part was first read cold (monotonic): RANGE_MAX_SEC counts from it
     # a raw's time, as the port (the adapter, which alone reads a post's fields) gives it
     time_of: Callable[[Raw], int] = dataclasses.field(default=lambda _r: 0, repr=False, compare=False)
+
+    @property
+    def pages_held(self) -> int:
+        """The pages the range spans for the page cap: those read below, and the new posts on top
+        in full pages."""
+        return self.span + -(-self.top_posts // PAGE_POSTS)
 
     @property
     def ids(self) -> set[str]:
@@ -358,13 +368,11 @@ def _merge(top: Sequence[Raw], below: Sequence[Raw], time_of: Callable[[Raw], in
 Commit = Callable[[Known, Mapping[str, int]], None]
 
 
-def _new_span(top: _Pages, old: Known) -> int:
-    """The fresh pages that added posts the range lacked: the page that met the range counts
-    only when nothing before it did (it then holds the new posts)."""
+def _new_posts(top: _Pages, old: Known) -> int:
+    """The posts the fresh pages added that the range lacked (#1862: counted, so that one new post
+    per call does not count as a page each)."""
     ids = old.ids
-    if not any(_rid(r) not in ids for r in top.raws):
-        return 0
-    return max(1, top.span - 1)
+    return sum(1 for r in top.raws if _rid(r) not in ids)
 
 
 Progress = Callable[[Known], None]
@@ -416,11 +424,11 @@ async def walk(read: ReadPage, old: Known | None, since: int, pages: int, *,
                           deadline=deadline, progress=progress)
     applied = {mm: n for mm, n in touched.items() if mm not in unread}  # the unread stay owed
     known = Known(_merge(top.raws, below, time_of), old.ended, old.reason, old.cursor, old.at, old.since,
-                  old.span + _new_span(top, old), first=old.first, time_of=time_of)
+                  old.span, top_posts=old.top_posts + _new_posts(top, old), first=old.first, time_of=time_of)
     # The page that met the range joins it now (#1862); the marks are forgotten only by the last
     # commit: one that changed again during the walk would come back with the count it had.
     commit(known, _NONE)
-    budget = min(max(0, pages) - top.used, max(0, pages) - known.span)
+    budget = min(max(0, pages) - top.used, max(0, pages) - known.pages_held)
     known = _bounded(await _below(read, known, since, budget, lambda k: commit(k, applied), deadline, progress,
                                   lambda k: commit(k, _NONE)))
     commit(known, applied)
