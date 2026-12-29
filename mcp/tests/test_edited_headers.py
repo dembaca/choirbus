@@ -18,7 +18,7 @@ import pytest
 from ask_world import MM_COPY, _person, _world
 from fakes import WORK, FakeChat
 from test_nats_port import ME, make
-from test_natsbus import FakeMsg, _reply, _unit_bus
+from test_natsbus import T0, FakeMsg, _reply, _unit_bus, attested
 from test_people_over_nats import MM1, _hu_reply
 
 from choirbus import a2a, asks, channel, compose, natsbus, permission, promptrelay, remind, requests, server, slim, tasks
@@ -63,6 +63,7 @@ async def test_a_persons_post_on_hu_takes_the_bridges_times_a_reaction_none() ->
     """RT-6.42 step 1: `<bus>.hu.<home>.<anchor>` is the bridge's alone: its headers' times go onto the post."""
     people: list[PersonEvent] = []
     bus, _ = _unit_bus()
+    attested(bus, T0)  # what people send waits for the session's own attestation (RT-6.42 step 9a)
     bus._on_person = people.append
     n = bus.name
     await bus._person_handler("home")(FakeMsg("bus.hu.home.dembaca", _hu_reply(n, "home", 10, 1), _post()))
@@ -82,6 +83,7 @@ async def test_the_headers_on_an_answer_a_remark_or_an_agents_message_change_not
     (`<bus>.ans`, the same consumer), a `<bus>.remark`, an agent's DM (`<bus>.dm`, the DM consumer) or an agent's
     post (`<bus>.ch`) they are never read: what is handed on is what is handed on without them."""
     bus, events = _unit_bus()
+    attested(bus, T0)  # what people send waits for the session's own attestation (RT-6.42 step 9a)
     n = bus.name
     handed: list[Any] = []
 
@@ -115,6 +117,7 @@ async def test_a_persons_dm_takes_the_bridges_times_on_the_dm_lane() -> None:
     the post."""
     got: list[PersonEvent] = []
     bus, _ = _unit_bus()
+    attested(bus, T0)  # what people send waits for the session's own attestation (RT-6.42 step 9a)
     bus.on_person_dm = got.append
     msg = FakeMsg(f"bus.hu.dm.{bus.name}.dembaca", _reply(bus, DM_SINCE, 50, 1), _post())
     msg.headers = TIMES  # type: ignore[attr-defined]
