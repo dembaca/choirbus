@@ -138,9 +138,12 @@ def answered_since(posts: Sequence[Post], names: Mapping[str, str],
 
 
 def _last(thread: Sequence[Post], names: Mapping[str, str]) -> tuple[int, str]:
-    if not thread:
+    """The thread's last activity: its newest post, an agent's system post (a reminder of the watch) not counted,
+    so the watch's own reminders do not keep an item awake (RT-6.62 step 9)."""
+    said = [p for p in thread if not (a2a.system(p) and not p.user_id.startswith(lease.PERSON))]
+    if not said:
         return 0, ""
-    p = max(thread, key=_at)
+    p = max(said, key=_at)
     who = names.get(p.user_id, "")
     return _at(p), f"{who} {p.kind or 'post'} {_hhmm(_at(p))}".strip()
 
@@ -636,7 +639,9 @@ def _addressed_done(i: Mapping[str, Any], by_id: Mapping[str, Post]) -> bool:
 def _adhoc_items(found: list[dict[str, Any]], posts: Sequence[Post], names: Mapping[str, str],
                  now_ms: int, client: ChatPort | None = None) -> list[dict[str, Any]]:
     """The watch's items (RT-6.62 step 9): RT-6.19 step 2's, an open task nobody took naming its author as next,
-    and every trusted person's open call of the last day nobody took, its author next; each with its thread."""
+    and every trusted person's open call of the last day nobody took, its author next; each with its thread. An
+    item is the watch's for one day from the last activity in its thread (`_last`), then it rests until something
+    new is written there; `coordinator("tasks")` still lists it."""
     by_id = {p.id: p for p in posts}
     by_thread: dict[str, list[Post]] = {}
     for p in posts:
@@ -650,7 +655,8 @@ def _adhoc_items(found: list[dict[str, Any]], posts: Sequence[Post], names: Mapp
               "last": f"{author(p.id)} {_hhmm(_at(p))}", "at": _at(p)}
              for p in posts if now_ms - _at(p) <= ADDRESSED_KEEP_SEC * 1000 and _untaken(p, by_thread, client)]
     found = [i for i in found if not _addressed_done(i, by_id)]
-    out = sorted([i for i in [*found, *calls] if i["id"] not in by_id or not _ended_by_author(by_id[i["id"]], by_thread)],
+    awake = [i for i in [*found, *calls] if not i["at"] or now_ms - i["at"] <= ADDRESSED_KEEP_SEC * 1000]
+    out = sorted([i for i in awake if i["id"] not in by_id or not _ended_by_author(by_id[i["id"]], by_thread)],
                  key=lambda i: i["at"])
     for i in out:
         if i["next"] == NOBODY_TOOK:

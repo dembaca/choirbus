@@ -440,6 +440,36 @@ async def test_only_a_mark_by_an_agent_of_the_owner_counts(three: World, by: str
     assert marks == ([] if by == NAME_A else [f"{post.id}#1"])
 
 
+def standing(item: Post, n: int, ago: float, by: str = NAME_ME) -> Post:
+    """A reminder of the watch standing in `item`'s thread: a system reply of kind reminder with its mark."""
+    props = {**(a2a.props(kind=a2a.REMINDER) or {}), a2a.system_key(): True, watch_key(): f"{item.id}#{n}"}
+    return Post(id=f"n1:{HOME}:{5000 + n}", channel_id="work", root_id=item.id, user_id=by, create_at=at_min(ago),
+                message=f"🔔 Still open · reminder {n}", props=props)
+
+
+async def test_old_tasks_rest_after_a_day_without_activity(three: World) -> None:
+    """RT-6.62 step 9, ADR-026 point 5: an item belongs to the watch for one day from the last post in its
+    thread, like a person's post: 40 open TASKs last touched 5 days ago get no reminder."""
+    assert await reminded(Chat(*[task(100 + n, ago=5 * 1440) for n in range(40)])) == []
+
+
+async def test_activity_in_a_thread_brings_its_task_back_for_its_day(three: World) -> None:
+    """RT-6.62 step 9: something new in a resting task's thread (the owner asks) makes it the watch's again,
+    for one day from that post; the other resting task stays out."""
+    old, other = task(150, ago=5 * 1440), task(151, ago=5 * 1440)
+    ask = Post(id=f"n1:{HOME}:152", channel_id="work", root_id=old.id, user_id=OWNER_POST, create_at=at_min(30),
+               message="any news here?")
+    assert {s["root_id"] for s in await reminded(Chat(old, other, ask))} == {old.id}
+    assert await reminded(Chat(old, other, ask), after_min=24 * 60) == []
+
+
+async def test_the_watchs_own_reminders_do_not_extend_the_day(three: World) -> None:
+    """RT-6.62 step 9: the watch's reminders are system posts and no activity: a task of two days ago whose
+    last reminder came an hour ago rests."""
+    old = task(160, ago=2 * 1440)
+    assert await reminded(Chat(old, standing(old, 6, ago=60))) == []
+
+
 @pytest.mark.parametrize("end", ["reply", "done"])
 async def test_the_author_ends_the_reminder_by_a_reply_or_a_check_mark(three: World, end: str) -> None:
     """RT-6.62 step 9: the author's own later reply in the thread ("done, thanks") or their ✅ on the post ends
