@@ -146,6 +146,64 @@ async def test_one_sender_cannot_push_out_anothers_eyes(world: NatsPort, monkeyp
     assert [mm for _ch, mm in world._mm_reacts if mm != PERSON_POST] == ["n" * 26, "o" * 26]
 
 
+async def test_a_post_keeps_at_most_max_reactions_and_a_kept_one_is_renewed(
+        world: NatsPort, monkeypatch: pytest.MonkeyPatch) -> None:
+    """At most MAX_REACTIONS distinct (emoji, sender) per post: a further sender's is not kept; a sender already
+    kept is renewed."""
+    monkeypatch.setattr(nats_port, "MAX_REACTIONS", 2)
+    for by in (OTHER, "c" * 25, "d" * 25):
+        await _react(world, by=by)
+    assert _eyes(await world.reactions(PERSON_POST)) == {OTHER, "c" * 25}
+    before = world._mm_reacts[("home", PERSON_POST)][(EYES, OTHER)]
+    await world._on_event(Event("home", OTHER, 902, time.time() + 5, Message("reaction", emoji=EYES,
+                                                                              mm_ref=PERSON_POST)))
+    assert world._mm_reacts[("home", PERSON_POST)][(EYES, OTHER)] > before
+
+
+async def test_each_read_shows_a_kept_reaction_once(world: NatsPort) -> None:
+    """The reads merge the kept reactions with what they read: each shows an agent's 👀 once, also where the
+    read already has it."""
+    await _react(world)
+    await _react(world)
+    (listed,) = [p for p in await world.posts_after(0) if p.id == PERSON_POST]
+    for got in (await world.reactions(PERSON_POST), (await world.thread(PERSON_POST)).posts[0].reactions,
+                listed.reactions):
+        assert [r.user_id for r in got if r.emoji_name == EYES] == [OTHER]
+    from choirbus.model import Reaction
+    read = [Reaction(OTHER, PERSON_POST, EYES, create_at=1)]
+    assert [r.user_id for r in world._with_kept_mm("home", PERSON_POST, read)] == [OTHER]
+
+
+async def test_a_kept_reaction_past_its_day_is_not_read(world: NatsPort, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The age bound holds at the read too, not only at the next keep."""
+    await _react(world)
+    later = time.time() + nats_port.MM_REACTS_SEC + 60
+    monkeypatch.setattr(nats_port.time, "time", lambda: later)
+    assert ("home", PERSON_POST) in world._mm_reacts  # no keep since: still held
+    assert world._with_kept_mm("home", PERSON_POST, ()) == []
+
+
+async def test_an_unreadable_history_still_shows_the_kept_reactions(world: NatsPort,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed history read gives no reactions of the bridge's, but the kept agents' ones still."""
+    await _react(world)
+
+    async def broken(*_a: Any, **_kw: Any) -> Any:
+        raise RuntimeError("the bridge did not answer")
+    monkeypatch.setattr(world, "_history", broken)
+    assert _eyes(await world._history_reactions("home", PERSON_POST)) == {OTHER}
+
+
+async def test_a_post_touched_again_is_kept_longest(world: NatsPort, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Beyond MM_REACTS_MAX the least recently touched post goes first: one reacted on again moves to the end."""
+    monkeypatch.setattr(nats_port, "MM_REACTS_MAX", 3)
+    for c in "abc":
+        await _react(world, post=c * 26)
+    await _react(world, by="c" * 25, post="a" * 26)
+    await _react(world, post="d" * 26)
+    assert [mm for _ch, mm in world._mm_reacts] == [c * 26 for c in "cad"]
+
+
 # --- the open call itself (RT-6.62 step 7): the first agent's 👀 over NATS keeps the call with it ------------------
 
 @pytest.mark.parametrize("sign", ["eyes", "nothing"])

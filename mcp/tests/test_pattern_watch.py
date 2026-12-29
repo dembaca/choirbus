@@ -634,3 +634,61 @@ async def test_a_copy_of_a_reminder_is_no_activity(three: World) -> None:
     old = task(140, ago=2 * 1440)
     sent = {"root_id": old.id, "message": "🔔", "props": standing(old, 4, ago=10).props}
     assert await reminded(Chat(old, copy_of(sent, 141))) == []
+
+
+async def test_the_eyes_of_an_agent_not_named_end_nothing(three: World) -> None:
+    """RT-6.62 step 9: only the named agent's 👀 ends a person's post naming it; another agent's does not."""
+    post = person(97, message=f"@{NAME_B} please look at the parser",
+                  reactions=(Reaction(NAME_A, f"n1:{HOME}:97", a2a.receipt_reaction(Mark.SEEN)),))
+    assert [s["root_id"] for s in await reminded(Chat(post))] == [post.id]
+
+
+async def test_the_authors_own_system_post_ends_nothing(three: World) -> None:
+    """RT-6.62 step 9: a later post of the author's that is a system post (their server's) is no reply that ends
+    their post."""
+    post = person(98)
+    line = Post(id=f"n1:{HOME}:99", channel_id="work", root_id=post.id, user_id=OWNER_POST, create_at=at_min(20),
+                message="done, thanks", props={a2a.system_key(): True})
+    assert [s["root_id"] for s in await reminded(Chat(post, line))] == [post.id]
+
+
+async def test_the_highest_mark_standing_counts(three: World) -> None:
+    """RT-6.62 step 9: an item's reminders so far are its highest mark standing, not its newest: after #3 and a
+    later #1 the next is reminder 4, once reminder 3's gap (80 min) is over."""
+    post = person(110, ago=200)
+    chat = Chat(post, standing(post, 3, ago=2), standing(post, 1, ago=1))
+    assert await reminded(chat, after_min=40) == []
+    (got,) = await reminded(chat, after_min=81)
+    assert "reminder 4" in got["message"] and got["props"][watch_key()] == f"{post.id}#4"
+
+
+def test_the_items_reminded_least_come_first_and_reminded_asks_never() -> None:
+    """RT-6.62 step 9: among due items people's posts first, then those reminded least, the oldest first among
+    equals; an ask its agent's server reminds is never the watch's."""
+    items = [{"what": "task open", "id": "t1", "at": 1}, {"what": "task open", "id": "t2", "at": 2},
+             {"what": "task open", "id": "t3", "at": 3}, {"what": "ask", "id": "a1", "at": 0, "reminded": True},
+             {"what": "post", "id": "p1", "at": 9}]
+    had = {"t1": (2, 0), "t2": (1, 0), "t3": (1, 0)}
+    assert [i["id"] for i in stall._due_items(items, had, NOW)] == ["p1", "t2", "t3", "t1"]
+
+
+async def test_taking_the_crown_starts_its_backoff_over(three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.19: a server that takes the crown allows no wake for CB_STALL_SEC (the predecessor's backoff is not
+    on the bus): stall.watch saves FROM as it sees the crown come."""
+    async def uid(client: Any) -> str:
+        return NAME_ME
+
+    async def none(*_a: Any) -> None:
+        return None
+
+    monkeypatch.setattr(lease, "_user_id", uid)
+    monkeypatch.setattr(lease, "home_id", none)
+    monkeypatch.setattr(lease, "crown_held", lambda u: True)
+    monkeypatch.setattr(stall, "_held", False)
+    monkeypatch.setattr(stall, "_stall_step", lambda u, held: None)
+    from choirbus import debug, mandate, remind, stats
+    for mod, name in ((remind, "tick"), (mandate, "tick"), (lease, "header_tick"), (debug, "tick"), (stats, "tick")):
+        monkeypatch.setattr(mod, name, none)
+    stall._save(NAME_ME, FROM=0)
+    await stall.watch(Chat())  # type: ignore[arg-type]
+    assert stall._read(NAME_ME)["FROM"] >= time.time() + stall.stall_sec() - 5
