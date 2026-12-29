@@ -655,6 +655,11 @@ class Retry:
         if self.mark is not None:
             self.mark.held = True
 
+    def drop(self) -> None:
+        """Not taken anew: a newer one counts."""
+        judging(self.mark)
+        let_go(self.mark)
+
     async def __call__(self) -> None:
         try:
             await self.job()
