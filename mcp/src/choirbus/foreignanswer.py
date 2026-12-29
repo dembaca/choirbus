@@ -109,7 +109,7 @@ async def _attempt(g: Any, post: str) -> None:
                                  still=lambda: g.answers.get(post) is a and _still_open(a.held))  # decided under the lock
     except foreignhold.Busy:
         log.info("foreign requests: the answer to %s waits for the store's lock", a.held.ask)
-        g.once_in(" answer " + post, ANSWER_RETRY_SEC, lambda: _attempt(g, post))
+        g.once_in(" answer " + post, ANSWER_RETRY_SEC, lambda: _attempt(g, post), closed=True)
         return
     newest = g.answers.get(post) is a
     if newest:
@@ -131,11 +131,14 @@ async def _acted(g: Any, a: Answer, claimed: Held) -> None:
     held = a.held
     asks.resolve(held.agent, held.ask)
     g.let_go(held.post)  # RT-6.65: answered: a released post is the store's to hand over now
+    if (now := g.now()) is not g:  # the session that waited for the lock ended: the one that runs hands it over
+        g = now
+        g.let_go(held.post)
     if a.as_once:
         await once_note(g.client, held)  # the record is the console's to write, never the host's
     if a.got in foreignentry.RELEASED:
         await g.release(claimed)
-    await g.ask_waiting()  # a slot is free
+    g.ask_next()  # a slot is free
     await _close(g.client, held.ask)  # last: a slow ✅ holds up no next ask
 
 

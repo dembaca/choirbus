@@ -21,6 +21,8 @@ from test_pinning import OWN_PHONE
 from test_signed_approval_answer import OWNER, _approval, _world
 from test_signed_go_after_crash import ANSWER_SEQ, _crashed, _deliver, _key, _next
 
+from test_natsbus import attested
+
 from choirbus import approvals, asks, channel, server, signedobj, trust
 from choirbus.events import ReactionEvent
 from choirbus.nats_port import REPEAT, person_id
@@ -284,7 +286,7 @@ async def test_the_bus_reads_a_go_signed_while_away_back_after_11_minutes_and_te
         w, bus, b = _wired(monkeypatch, path, None if first else {"home": [SEQ]}, ask=False)
         w.port._nonces = NonceStore(keystore.HostFile(tmp_path / "login"))
         if not first:
-            bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+            attested(bus)
             bus._presence_read = True
             b.cuts_id = "a" * 32
             b.cut = (b.cuts_id, frozenset())

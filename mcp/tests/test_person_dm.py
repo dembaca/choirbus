@@ -20,7 +20,7 @@ import pytest
 import test_foreign_unattested as unattested
 from fakes import WORK
 from test_foreign_unattested import BOB, LIFE, ME, Process, _set, _settled, _there
-from test_natsbus import FakeLogin, FakeMsg, _reply, until
+from test_natsbus import FakeLogin, FakeMsg, _reply, attested, until
 
 from choirbus import (askroute, comeback, foreignentry, foreigngate, foreignhold, gate, lease, mandate, nats_port, natsbus, natsfiles,
                       permission, persondm, promptrelay, requests, server, waiver, watermark)
@@ -35,6 +35,11 @@ CAROL = "carol"  # a member of the home whom the setting does not name
 PROMPT = "p" * 26  # the post of a permission prompt in the DM
 SENT = "s" * 26  # the post the bridge makes of a reply
 PIECES = [6, 7, 8, 10, 13, 14, 15]
+
+
+def _mark(seq: int) -> tuple[int, int]:
+    """A rewound lane's read mark at `seq`, its post written after every post a test sends (`_rewound`)."""
+    return seq, int(time.time() * 1000) + 3_600_000
 
 
 def mm(seq: int) -> str:
@@ -87,11 +92,11 @@ class Dm(Process):
             json.dumps(raw).encode()))
         return f"n1:{DM_SINCE}:{seq}"
 
-    async def reacts(self, seq: int, on: str, emoji: str = "+1") -> None:
+    async def reacts(self, seq: int, on: str, emoji: str = "+1", at: float | None = None) -> None:
         raw = {"v": 1, "kind": "reaction", "name": ME, "mm": on, "emoji": emoji}
         self.seq += 1
         await self.bus._handler(DM_SINCE)(FakeMsg(
-            f"bus.hu.dm.{self.me}.{ME}", _reply(self.bus, DM_SINCE, seq, self.seq, time.time()),
+            f"bus.hu.dm.{self.me}.{ME}", _reply(self.bus, DM_SINCE, seq, self.seq, at or time.time()),
             json.dumps(raw).encode()))
 
     def events(self) -> list[Any]:
@@ -139,6 +144,7 @@ def dm(start: Callable[[], Process], monkeypatch: pytest.MonkeyPatch) -> Callabl
         return answer
     monkeypatch.setattr(requests, "request", request)
     monkeypatch.setattr(persondm, "RETRY_SEC", 0)  # the pause before a repeat
+    _Clock(monkeypatch)  # the pauses after `retry` pass on a clock of the test's: no real wait
 
     def begin() -> Dm:
         p = start()
@@ -556,6 +562,7 @@ async def test_the_next_processs_bus_drops_what_the_mark_has_passed(dm: Callable
     await p.end()
     since = nats_port._since_from_read_mark(p.me, {"home"})
     bus = natsbus.NatsBus(unattested._settings(), FakeLogin(), ME, lambda _e: None, since=since)
+    attested(bus)
     got: list[PersonEvent] = []
     bus.on_person_dm = got.append
     for seq in (5, 6):
@@ -688,6 +695,7 @@ async def test_later_than_24_h_after_the_persons_last_dm_the_reply_is_refused(
     with pytest.raises(nats_port.NatsPortRefusal, match="24 h.*nothing sent.*ask_human"):
         await server.reply_as_bot(None, post, "done")
     assert p.sent == []
+    attested(p.bus, (now + persondm.REPLY_SEC * 1000) / 1000)  # that day's own attestation (RT-6.42 step 9a)
     await p.hears(6, at=(now + persondm.REPLY_SEC * 1000) / 1000)
     await p.signal((now + persondm.REPLY_SEC * 1000) / 1000, PIECES)  # the bridge's word of that day
     assert (await server.reply_as_bot(None, post, "done")).get("posted") is not False and len(p.sent) == 1
@@ -760,27 +768,107 @@ async def test_after_a_retry_or_no_answer_the_same_request_goes_again_and_posts_
     _one_id(p, 2)
 
 
-async def test_three_retries_end_in_an_error_that_does_not_say_nothing_was_sent(dm: Callable[[], Dm]) -> None:
-    """At most three sends of one id; then the agent learns that the reply may have been sent: a NatsPortError,
-    never a refusal (a refusal says that nothing was sent)."""
+async def test_retry_throughout_ends_in_an_error_that_says_what_the_agent_can_do(
+        dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.67 step 11 (#1816): after `retry` one id goes at 0, 2, 5, 10, 18, 30, 45 and 50 s, 8 sends, the last
+    one's answer due by 55 s; then the agent learns that the reply may have been sent, that it cannot look, and
+    what it can do: a NatsPortError, never a refusal (a refusal says that nothing was sent)."""
     p = dm()
     post = await _heard(p)
+    clock = _Clock(monkeypatch)
     p.answer = RETRY
-    assert persondm.RETRY_MORE == 2
-    with pytest.raises(nats_port.NatsPortError, match="may have been sent.*look before.*minute") as err:
+    with pytest.raises(nats_port.NatsPortError, match="may have been sent, and you cannot see the DM.*"
+                       "send it once more with reply_in_thread.*may repeat") as err:
         await p.port.post("on it", root_id=post)
     assert not isinstance(err.value, nats_port.NatsPortRefusal) and "nothing sent" not in str(err.value)
+    assert "look before" not in str(err.value)  # it cannot look: get_thread shows no reply in a person's DM
     assert "details hidden" not in server._cause_text(err.value)  # it reaches the agent as written
-    _one_id(p, 3)
+    assert clock.slept == [2.0, 3.0, 5.0, 8.0, 12.0, 15.0, 5.0]  # the last one clipped to SEND_BY (50 s)
+    _one_id(p, 8)
+
+
+class _Clock:
+    """The time `persondm.Resends` reads and its pauses move on (RT-6.67 step 11): no real wait."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.now, self.slept = 1000.0, []
+
+        async def sleep(sec: float) -> None:
+            self.slept.append(sec)
+            self.now += sec
+        monkeypatch.setattr(persondm, "_clock", lambda: self.now)
+        monkeypatch.setattr(persondm, "_sleep", sleep)
+        monkeypatch.setattr(persondm, "BUSY_PAUSES", (2.0, 3.0, 5.0, 8.0, 12.0, 15.0))
+
+
+@pytest.mark.parametrize("ready, slept", [
+    (20, [2.0, 3.0, 5.0, 8.0, 12.0]),
+    (40, [2.0, 3.0, 5.0, 8.0, 12.0, 15.0]),
+], ids=["20 s", "40 s"])
+async def test_a_bridge_that_answers_retry_while_it_starts_gets_the_reply_once(
+        dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch, ready: int, slept: list[float]) -> None:
+    """RT-6.67 step 11 (#1816): a bridge that just started answers `retry` until it has read what judges a reply
+    (in the lab about 35 s: its old consumers' end, then the attestations). The host goes on with the same id and
+    growing pauses (sends at 0, 2, 5, 10, 18, 30 and 45 s), and the first send after `ready` gets the one post:
+    no further request."""
+    p = dm()
+    post = await _heard(p)
+    clock = _Clock(monkeypatch)
+    start = clock.now
+    real = requests.request
+
+    async def bridge(*a: Any, **kw: Any) -> Any:
+        p.answer = RETRY if clock.now - start < ready else {"v": 1, "post": SENT}
+        return await real(*a, **kw)
+    monkeypatch.setattr(requests, "request", bridge)
+    sent = await p.port.post("on it", root_id=post)
+    assert (sent.id, sent.root_id) == (SENT, post)
+    assert clock.slept == slept
+    _one_id(p, 1 + len(slept))
+
+
+async def test_silences_between_retries_are_counted_apart(dm: Callable[[], Dm]) -> None:
+    """RT-6.67 step 11: three `retry`, one send without an answer, one more `retry`, then the post: the silence
+    is the first of its RETRY_MORE, not the fourth send, so the host goes on and the reply is posted once."""
+    p = dm()
+    post = await _heard(p)
+    p.answers = [RETRY, RETRY, RETRY, SILENCE, RETRY]
+    sent = await p.port.post("on it", root_id=post)
+    assert sent.id == SENT
+    _one_id(p, 6)
+
+
+async def test_no_send_after_retry_begins_past_the_minute(
+        dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.67 step 11: no send begins later than SEND_BY (50 s) after the first, also when each `retry` comes
+    late (the bridge's 4 s per request), so with its answer due by 55 s the agent's tool call stays below a
+    minute."""
+    p = dm()
+    post = await _heard(p)
+    clock = _Clock(monkeypatch)
+    real = requests.request
+
+    async def slow(*a: Any, **kw: Any) -> Any:
+        clock.now += 4.0
+        return await real(*a, **kw)
+    monkeypatch.setattr(requests, "request", slow)
+    p.answer = RETRY
+    start = clock.now
+    with pytest.raises(nats_port.NatsPortDoubt, match="it may have been sent"):
+        await p.port.post("on it", root_id=post)
+    assert clock.slept == [2.0, 3.0, 5.0, 8.0, 12.0] and len(p.sent) == 6  # sends at 0, 6, 13, 22, 34 and 50 s
+    assert clock.now - start <= persondm.BUSY_FOR_SEC
 
 
 async def test_three_times_no_answer_ends_in_the_error_that_it_may_be_in_the_dm(dm: Callable[[], Dm]) -> None:
+    """RT-6.67 step 11: three sends; the text names what failed and, as after `retry`, what the agent can do."""
     p = dm()
     post = await _heard(p)
     p.answer = SILENCE
-    with pytest.raises(nats_port.NatsPortError, match="it may be in the person's DM; do not send it again unseen") as err:
+    with pytest.raises(nats_port.NatsPortError, match=r"its answer did not come \(the bridge did not answer.*\): "
+                       "it may be in the person's DM, and you cannot see the DM.*send it once more") as err:
         await p.port.post("on it", root_id=post)
-    assert not isinstance(err.value, nats_port.NatsPortRefusal)
+    assert not isinstance(err.value, nats_port.NatsPortRefusal) and "nothing sent" not in str(err.value)
     _one_id(p, 3)
 
 
@@ -812,7 +900,7 @@ async def test_once_a_send_ended_in_doubt_no_later_end_says_nothing_sent(
     p = dm()
     post = await _heard(p)
     p.answers, p.answer = [first], later
-    with pytest.raises(nats_port.NatsPortDoubt, match="it may have been sent; look before you send it again") as err:
+    with pytest.raises(nats_port.NatsPortDoubt, match="it may have been sent, and you cannot see the DM") as err:
         await p.port.post("on it", root_id=post)
     assert "nothing sent" not in str(err.value) and not isinstance(err.value, nats_port.NatsPortRefusal)
     assert err.value.maybe_sent is True and len(p.sent) == 2 and len(set(p.ids)) == 1
@@ -831,8 +919,8 @@ async def test_sends_that_never_reached_the_connection_end_in_nothing_sent(dm: C
 
 @pytest.mark.parametrize("order, words", [
     ([UNSENT, SILENCE, UNSENT], "it may have been sent"),
-    ([UNSENT, UNSENT, SILENCE], "it may be in the person's DM; do not send it again unseen"),
-    ([UNSENT, RETRY, UNSENT], "it may have been sent"),
+    ([UNSENT, UNSENT, SILENCE], "it may be in the person's DM, and you cannot see the DM"),
+    ([UNSENT, RETRY, UNSENT, UNSENT], "it may have been sent"),
 ], ids=["written second", "written last", "retry second"])
 async def test_one_written_send_among_unsent_ones_is_a_doubt(
         dm: Callable[[], Dm], order: list[Exception], words: str) -> None:
@@ -842,7 +930,7 @@ async def test_one_written_send_among_unsent_ones_is_a_doubt(
     with pytest.raises(nats_port.NatsPortDoubt, match=words) as err:
         await p.port.post("on it", root_id=post)
     assert "nothing sent" not in str(err.value)
-    _one_id(p, 3)
+    _one_id(p, len(order))  # a `retry` among them uses none of the RETRY_MORE
 
 
 async def test_an_unsent_send_then_an_answer_posts_once(dm: Callable[[], Dm]) -> None:
@@ -881,33 +969,49 @@ async def test_a_publish_that_fails_as_a_plain_bus_error_is_unsent_or_a_doubt_by
     assert len(sends) == 3 and len(set(sends)) == 1  # the same request id each time
 
 
-@pytest.mark.parametrize("ends, pauses", [([RETRY], 1), ([RETRY, SILENCE, RETRY], 2), ([], 0)])
+@pytest.mark.parametrize("ends, pauses", [
+    ([RETRY], [2.0]),
+    ([SILENCE], [0.0123]),
+    ([RETRY, SILENCE, RETRY], [2.0, 0.0123, 3.0]),
+    ([SILENCE, SILENCE, SILENCE], [0.0123, 0.0123]),
+    ([], []),
+], ids=["retry", "no answer", "mixed", "three times no answer", "answered"])
 async def test_the_host_waits_before_each_repeat(
-        dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch, ends: list[Exception], pauses: int) -> None:
-    """`persondm.RETRY_SEC` (2 s) lies between two sends of one request, and none before the first."""
-    import asyncio
+        dm: Callable[[], Dm], monkeypatch: pytest.MonkeyPatch, ends: list[Exception], pauses: list[float]) -> None:
+    """RT-6.67 step 11: after `retry` the next of BUSY_PAUSES, after no answer RETRY_SEC, at most RETRY_MORE times
+    (a `retry` between them uses none); none before the first."""
     assert persondm.RETRY_SEC == 0  # the fixture's; the module's own is 2 s
     p = dm()
     post = await _heard(p)
+    clock = _Clock(monkeypatch)
     monkeypatch.setattr(persondm, "RETRY_SEC", 0.0123)
-    slept: list[float] = []
-    real = asyncio.sleep
-
-    async def sleep(sec: float, *a: Any) -> Any:
-        slept.append(sec)
-        return await real(0, *a)
-    monkeypatch.setattr(asyncio, "sleep", sleep)
     p.answers = list(ends)
-    if len(ends) == 3:
+    if ends[-3:] == [SILENCE] * 3:
         with pytest.raises(nats_port.NatsPortDoubt):
             await p.port.post("on it", root_id=post)
     else:
         await p.port.post("on it", root_id=post)
-    assert slept.count(0.0123) == pauses
+    assert clock.slept == pauses
 
 
-def test_the_pause_between_two_sends_is_two_seconds() -> None:
-    assert (persondm.RETRY_SEC, persondm.RETRY_MORE) == (2.0, 2)  # the module's own: no fixture here
+def test_the_pauses_between_two_sends() -> None:
+    """The module's own (no fixture here): 2 s after no answer, three sends; after `retry` growing pauses until
+    50 s, the last answer due by 55 s."""
+    assert (persondm.RETRY_SEC, persondm.RETRY_MORE) == (2.0, 2)
+    assert list(persondm.BUSY_PAUSES) == sorted(persondm.BUSY_PAUSES) and persondm.MIN_PAUSE == 1.0
+    assert persondm.SEND_BY + requests.REQUEST_SEC == persondm.BUSY_FOR_SEC < 60  # Mistral Vibe's 60 s a program
+    sends, at = 1, 0.0  # instant answers: the most sends one reply can make
+    for wait in (*persondm.BUSY_PAUSES, *[persondm.BUSY_PAUSES[-1]] * 10):
+        if persondm.SEND_BY - at < persondm.MIN_PAUSE:
+            break
+        at, sends = at + min(wait, persondm.SEND_BY - at), sends + 1
+    assert (at, sends) == (50.0, 8) and 2 * sends <= 18  # two replies at once stay inside the bridge's attempts
+
+
+def test_a_line_of_the_relay_is_never_sent_again() -> None:
+    """RT-6.67 step 9: tell_in_dm's one try (`once`), whatever the send ended in."""
+    r = persondm.Resends(once=True)
+    assert r.pause(True) is None and r.pause(False) is None
 
 
 async def test_two_replies_have_two_request_ids(dm: Callable[[], Dm]) -> None:
@@ -1381,13 +1485,14 @@ async def test_a_not_woken_that_may_have_been_sent_keeps_its_claim(dm: Callable[
     await p.up()
     p.answer = end
     await p.hears(5, anchor=CAROL)
-    await _judged(p, events=1, not_woken=3)
-    assert _not_woken(p) == [CAROL] * 3  # one request, sent three times
+    sends = 8 if end is RETRY else 1 + persondm.RETRY_MORE  # RT-6.67 step 11: until 50 s, or three
+    await _judged(p, events=1, not_woken=sends)
+    assert _not_woken(p) == [CAROL] * sends  # one request, sent again under its id
     assert gate.dm_claim(f"hu:{CAROL}") in gate._read(p.inbox._bot_user_id)["REPLIED"]
     p.answer = {"v": 1, "post": SENT}
     await p.hears(6, anchor=CAROL)
-    await _judged(p, events=2, not_woken=3)
-    assert _not_woken(p) == [CAROL] * 3
+    await _judged(p, events=2, not_woken=sends)
+    assert _not_woken(p) == [CAROL] * sends  # no second line that day
 
 
 def test_the_gates_claim_with_a_time_comes_again_after_it(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1460,13 +1565,248 @@ async def test_a_dm_read_again_for_a_held_posts_release_is_handed_to_nobody(dm: 
     answered), no event; what comes after the replay is an event as always."""
     p = dm()
     await p.up()
-    p.port._rewound[DM_SINCE] = 5
+    p.port._rewound[DM_SINCE] = _mark(5)
     await p.hears(5)
     await p.hears(6, "and this is new")
     await p.comes()
     assert [e.post.id for e in p.events()] == ["n1:@dm:6"]
     known = p.port.known_post("n1:@dm:5")
     assert known is not None and known.message == "please look at the build" and p.port.person_dm("n1:@dm:5")
+
+
+async def _restarted(dm: Callable[[], Dm], me: str, *records: bytes) -> tuple[Dm, dict[str, tuple[int, int]]]:
+    """The session's next process as its first login starts it (`NatsPort.start`): the read mark's cursors, the
+    DM lane rewound for a reply (#1770), the bus's cursor where the hello's since names it; the trust carrier
+    brings `records` (the owner's setting) again."""
+    since, mark = persondm.rewind(nats_port._since_from_read_mark(me, {"home"}), me)
+    q = dm()
+    if mark is not None:
+        q.port._rewound[DM_SINCE] = mark
+    if DM_SINCE in since:
+        q.bus._last_seq[DM_SINCE], q.bus._last_time[DM_SINCE] = since[DM_SINCE]
+    await q.replayed(time.time(), *records)
+    await q.up()
+    return q, since
+
+
+async def test_after_a_restart_held_dms_read_again_are_released_asked_and_counted_no_second_time(
+        dm: Callable[[], Dm], asked: list[str]) -> None:  # noqa: F811
+    """RT-6.63 step 7, RT-6.67 step 11 (#1770): the rewound DM lane brings a stranger's held DMs again, handed to
+    nobody. One released and handed on before the restart is not handed on again, one still held stays held and
+    shows no text, no ask goes out for them beside the new start's own, and the store holds each entry once."""
+    p = dm()
+    await p.replayed(time.time())
+    setting = await _set("approved", people=(BOB,))
+    await p.up()
+    t = time.time()
+    out = await p.hears(5, "let me in", anchor=CAROL, at=t)
+    kept = await p.hears(6, "and me too", anchor=CAROL, at=t + 0.01)
+    await until(lambda: len(asked) >= 1, what="the server's ask")
+    await p.comes(2)
+    foreignhold.update(p.kept(out).key, answer=foreignentry.ONCE, pending=True)  # the owner's "Once"
+    assert await p.inbox._foreign.release(p.kept(out))
+    await _there(lambda: [e for e in p.events() if e.post.id == out and e.request_ok], "the released DM", p.shown)
+    while p.events():
+        await p.inbox.ack(await p.inbox.take(timeout_sec=1))
+    await p.end()
+    before = {k: (h.released, h.answer) for k, h in foreignhold.held_for(p.me).items()}
+    q, since = await _restarted(dm, p.me, setting)
+    assert since[DM_SINCE][0] == 4 and q.port._rewound.get(DM_SINCE)  # the lane is read again from the first
+    await _settled()
+    asks = len(asked)  # the new start's own (an open ask is asked anew once, RT-6.63)
+    await q.hears(5, "let me in", anchor=CAROL, at=t)  # the stream's own posts again, with their times
+    await q.hears(6, "and me too", anchor=CAROL, at=t + 0.01)
+    await until(lambda: q.port.person_dm(kept), what="the held DM read again")
+    await _settled()
+    assert q.events() == [] and len(asked) == asks
+    assert {k: (h.released, h.answer) for k, h in foreignhold.held_for(q.me).items()} == before
+    assert not q.kept(kept).released and "and me too" not in await server.get_thread(kept)
+
+
+async def test_after_a_restart_a_reply_answers_a_dm_of_the_last_24_h(dm: Callable[[], Dm]) -> None:
+    """RT-6.67 step 11 (#1770): the marks file names where those DMs begin, a sequence and no text or person; the
+    next process's DM consumer starts there and what the agent had comes again handed to nobody, the relay's
+    nothing either: the reply goes to the bridge as before the restart, and the DM can be read."""
+    p = dm()
+    await p.up()
+    t = time.time()
+    post = await p.hears(5, at=t)
+    await p.reacts(6, PROMPT, at=t + 0.01)  # the relay's, between the two
+    await p.hears(7, "and the tests too", at=t + 0.02)
+    await p.comes(2)
+    for _ in range(2):
+        await p.inbox.ack(await p.inbox.take(timeout_sec=1))
+    await p.relays()
+    await p.end()
+    marks = watermark.read(p.me)
+    assert marks[watermark.REPLY_FROM].post_id == post and marks[watermark.DM_LANE].post_id == "n1:@dm:7"
+    text = watermark.path(p.me).read_text()
+    assert "build" not in text and ME not in text and mm(5) not in text
+    q, since = await _restarted(dm, p.me)
+    assert natsbus._since_known(since, False)[DM_SINCE] == 4  # the hello's `@dm` start: the login service's
+    await q.hears(5, at=t)  # the stream's own posts again, with their times
+    await q.reacts(6, PROMPT, at=t + 0.01)
+    await q.hears(7, "and the tests too", at=t + 0.02)
+    await q.hears(8, "one more")
+    await q.comes()
+    assert [e.post.id for e in q.events()] == ["n1:@dm:8"] and q.relayed == []
+    got = await server.reply_as_bot(None, post, "on it")
+    assert got.get("posted") is not False, got
+    assert q.sent == [("persondm", {"op": "reply", "to": ME, "text": "on it", "root": mm(5)})]
+    assert "please look at the build" in json.dumps(json.loads(await server.get_thread(post)))
+
+
+async def test_after_a_restart_a_new_stream_s_low_sequence_is_new_on_the_dm_lane(dm: Callable[[], Dm]) -> None:
+    """RT-6.67 step 11 (#1770): the replay ends at the read mark's sequence AND its time. A `BUS` stream made anew
+    (or restored) numbers from 1 again: a DM newer than the mark is the agent's at a sequence below it; one of the
+    old stream's, with its old time, is the replay's."""
+    p = dm()
+    await p.up()
+    t = time.time() - 60
+    await p.hears(5, at=t)
+    await p.hears(7, "and the tests too", at=t + 1)
+    await p.comes(2)
+    for _ in range(2):
+        await p.inbox.ack(await p.inbox.take(timeout_sec=1))
+    await p.end()
+    q, _since = await _restarted(dm, p.me)
+    assert q.port._rewound[DM_SINCE] == (7, int((t + 1) * 1000))
+    q.seq = 0  # the consumer made anew on the new stream: its first delivery
+    await q.hears(2, "on the new stream")
+    await q.comes()
+    assert [e.post.id for e in q.events()] == ["n1:@dm:2"] and DM_SINCE not in q.port._rewound
+    q.port._rewound[DM_SINCE] = (7, int((t + 1) * 1000))  # restored from a backup: the old posts again
+    await q.hears(6, "an old one", at=t + 0.5)
+    await _settled()
+    assert [e.post.id for e in q.events()] == ["n1:@dm:2"] and q.port.person_dm("n1:@dm:6")
+
+
+async def test_after_a_restart_a_dm_handed_in_the_same_millisecond_as_a_waiting_one_comes_once(
+        dm: Callable[[], Dm]) -> None:
+    """RT-6.67 step 11 (#1770): two DMs in one millisecond, the first handed before the second comes and waits:
+    the mark held before the waiting one names the first's sequence with their time minus 1 ms (`watermark.hold`;
+    `watermark.pin` alike). After a restart the first is the replay's all the same, the second the agent's."""
+    p = dm()
+    await p.up()
+    t = round(time.time()) - 60 + 0.5  # a time whole in ms
+    await p.hears(5, at=t)
+    await p.comes()
+    await p.inbox.ack(await p.inbox.take(timeout_sec=1))
+    await p.hears(6, "and the tests too", at=t)  # it waits: never handed
+    await p.comes()
+    await p.end()
+    assert watermark.read(p.me)[watermark.DM_LANE] == watermark.Mark("n1:@dm:5", int(t * 1000) - 1)
+    q, _since = await _restarted(dm, p.me)
+    assert q.port._rewound[DM_SINCE] == (5, int(t * 1000) - 1)
+    await q.hears(5, at=t)
+    await q.hears(6, "and the tests too", at=t)
+    await q.comes()
+    await _settled()
+    assert [e.post.id for e in q.events()] == ["n1:@dm:6"]
+
+
+async def test_a_process_that_ends_during_the_replay_leaves_the_reply_mark_of_the_newer_dm(
+        dm: Callable[[], Dm]) -> None:
+    """RT-6.67 step 11 (#1770): DM 5 is 25 h old, DM 7 two hours; a process that ends after the replay brought only
+    DM 5 keeps the mark's time of DM 7, so the next start still reads the lane again for a reply to DM 7."""
+    p = dm()
+    await p.up()
+    now = time.time()
+    await p.hears(5, at=now - 25 * 3600)
+    await p.hears(7, "and the tests too", at=now - 2 * 3600)
+    await p.comes(2)
+    await p.inbox.ack(await p.inbox.take(timeout_sec=1))
+    await p.end()
+    kept = watermark.read(p.me)[watermark.REPLY_FROM]
+    assert kept == watermark.Mark("n1:@dm:5", int((now - 2 * 3600) * 1000))
+    q, _since = await _restarted(dm, p.me)
+    await q.hears(5, at=now - 25 * 3600)  # the replay's first, and the process ends
+    await until(lambda: q.port.person_dm("n1:@dm:5"), what="DM 5 read again")
+    await q.end()
+    assert watermark.read(q.me)[watermark.REPLY_FROM] == kept
+    since, mark = persondm.rewind(nats_port._since_from_read_mark(q.me, {"home"}), q.me)
+    assert since[DM_SINCE][0] == 4 and mark is not None
+
+
+async def test_after_a_restart_a_new_stream_s_low_sequence_is_new_in_the_home(dm: Callable[[], Dm]) -> None:
+    """RT-6.63 step 7: the home's rewound consumer ends its replay alike, at the read mark's sequence and time."""
+    p = dm()
+    t = time.time() - 60
+    p.port._rewound["home"] = (40, int(t * 1000))
+    await p.up()
+    told: list[str] = []
+    tell = p.port._tell
+
+    def record(item: Any) -> None:
+        told.append(getattr(getattr(item, "post", None), "id", ""))
+        tell(item)
+    p.port._tell = record  # type: ignore[method-assign]
+    await p.mention(12, t - 1)  # the old stream's, read again: handed to nobody
+    assert "n1:home:12" not in told and "home" in p.port._rewound
+    body = natsbus.encode(natsbus.Message("post", f"@{p.me} {unattested.TEXT}"))  # the new stream's first delivery
+    await p.bus._handler("home")(FakeMsg(f"bus.ch.home.{unattested.STRANGER}",
+                                         _reply(p.bus, "home", 3, 1, time.time()), body))
+    await until(lambda: "n1:home:3" in told, what="the new post handed on")
+    assert "home" not in p.port._rewound
+
+
+async def test_after_a_restart_a_held_back_sender_still_gets_no_reply(dm: Callable[[], Dm]) -> None:
+    """RT-6.63, RT-6.67 step 11 (#1770): a DM read again after a restart is judged by the store at the reply, as
+    every one: while one of that sender's is held back nothing goes out; once it is let through, the reply does."""
+    p = dm()
+    p.port._rewound[DM_SINCE] = _mark(5)  # the next process's rewound consumer (`_restarted`)
+    await p.up()
+    held = Held(post="n1:@dm:4", root="", channel="", kind="dm", source="person", who=CAROL, anchor=CAROL,
+                home="home", agent=p.me, at=int(time.time()))
+    assert foreignhold.hold(held)
+    post = await p.hears(5, anchor=CAROL)
+    await until(lambda: p.port.person_dm(post), what="the DM read again")
+    assert p.events() == []
+    with pytest.raises(nats_port.NatsPortRefusal, match=r"held back \(RT-6.63\): do nothing"):
+        await p.port.post("here you are", root_id=post)
+    assert p.sent == []
+    foreignhold.update(held.key, answer=foreignentry.ONCE)
+    await p.port.post("here you are", root_id=post)
+    assert len(p.sent) == 1
+
+
+async def test_after_a_restart_a_dm_older_than_24_h_takes_no_reply(dm: Callable[[], Dm]) -> None:
+    """RT-6.67 step 11 (#1770): its newest one older than 24 h, the next process reads nothing again, and the
+    refusal is the one for a DM it does not hold: the person can write again."""
+    p = dm()
+    await p.up()
+    post = await p.hears(5, at=time.time() - persondm.REPLY_SEC - 120)
+    await p.comes()
+    await p.inbox.ack(await p.inbox.take(timeout_sec=1))
+    await p.end()
+    q, since = await _restarted(dm, p.me)
+    assert since[DM_SINCE][0] == 5 and not q.port._rewound.get(DM_SINCE)
+    got = await server.reply_as_bot(None, post, "done")
+    assert "older than the 24 h" in got["refused"] and "they can write again" in got["refused"]
+    assert "ask_human" in got["refused"] and q.sent == []
+
+
+def test_where_the_dm_lane_is_read_again(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.67 step 11 (#1770): from the oldest DM a reply may answer, only behind the `@dm` read mark and while
+    the newest is within 24 h; the Lane names the oldest of the last 24 h."""
+    monkeypatch.setattr(watermark.session_file, "state_dir", lambda: tmp_path)
+    now = 1_800_000_000.0
+    ms = int(now * 1000)
+    since = {DM_SINCE: (9, ms)}
+    assert persondm.rewind(since, "me", now) == (since, None)  # no mark
+    watermark.reply_from("me", "n1:@dm:5", ms)
+    assert watermark.read("me")[watermark.REPLY_FROM] == watermark.Mark("n1:@dm:5", ms)
+    assert persondm.rewind(since, "me", now) == ({DM_SINCE: (4, ms)}, (9, ms))
+    assert persondm.rewind({DM_SINCE: (4, ms)}, "me", now) == ({DM_SINCE: (4, ms)}, None)  # the mark is before it
+    assert persondm.rewind({}, "me", now) == ({}, None)  # nothing known handed
+    late = now + persondm.REPLY_SEC + 1
+    assert persondm.rewind(since, "me", late) == (since, None)  # the newest is older than 24 h
+    watermark.reply_from("me", "m" * 26, ms)  # a Mattermost id is never kept there
+    assert watermark.read("me")[watermark.REPLY_FROM].post_id == "n1:@dm:5"
+    lane = persondm.Lane()
+    for seq, age in ((3, persondm.REPLY_SEC + 1), (4, persondm.REPLY_SEC), (6, 0)):
+        lane.carried(seq, persondm.Carried(ME, mm(seq), "", ms - age * 1000))
+    assert lane.reply_start(ms) == 4 and lane.reply_start(ms + 2_000_000_000) is None
 
 
 async def test_the_port_keeps_a_dm_in_its_memory_and_drops_the_oldest_at_the_bound(dm: Callable[[], Dm]) -> None:
@@ -1582,7 +1922,7 @@ async def test_a_held_dm_read_again_for_the_gate_keeps_its_files_refused(
     assert foreignhold.hold(held(5)) and foreignhold.hold(held(6))
     foreignhold.update(held(6).key, answer=foreignentry.ONCE)
     foreignview.reset()  # a new process: which files are refused is kept in memory only
-    p.port._rewound[DM_SINCE] = 7
+    p.port._rewound[DM_SINCE] = _mark(7)
     for seq, file_id in ids.items():
         await p.hears(seq, anchor=CAROL, files=[file_id])
     await _there(lambda: [foreignview.file_held(i) for i in ids.values()] == [True, False, False],
@@ -1600,7 +1940,7 @@ def _held_dm(p: Dm, seq: int) -> Held:
 
 async def _replayed_with_a_file(p: Dm, seq: int, file_id: str) -> None:
     """A new process reads the held direct message `seq` again for the gate (RT-6.63 step 7)."""
-    p.port._rewound[DM_SINCE] = seq
+    p.port._rewound[DM_SINCE] = _mark(seq)
     await p.hears(seq, anchor=CAROL, files=[file_id])
     await _there(lambda: p.port.known_post(f"n1:@dm:{seq}"), "the replayed post in the port's memory")
 
@@ -1637,7 +1977,7 @@ async def test_a_replayed_dm_that_is_held_stays_held_and_another_posts_file_stay
     assert foreignhold.hold(_held_dm(p, 5))
     foreignview.reset()
     foreignview.hold_files(Post(id="n1:home:3", files=(FileInfo(id=other),)))
-    p.port._rewound[DM_SINCE] = 6
+    p.port._rewound[DM_SINCE] = _mark(6)
     await p.hears(5, anchor=CAROL, files=[mine])
     await p.hears(6, anchor=CAROL, files=[other, "f" * 26])  # no entry in the store: not held
     await _there(lambda: [foreignview.file_held(i) for i in (mine, other, "f" * 26)] == [True, True, False],

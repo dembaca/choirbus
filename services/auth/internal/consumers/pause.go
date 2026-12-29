@@ -22,14 +22,16 @@ import (
 // connection first and is not paused (pausedIfBound), so only a reconnect after a loss waits that
 // long. A host that takes longer, while its old connection still counts alive, loses the replay to
 // the dead socket again, as before the pause. The time is the login service's clock, read by the NATS server's: a skew between them
-// shortens or lengthens the pause by as much.
+// shortens or lengthens the pause by as much. Its end does not rest on the server's timer
+// alone: LiftPauses lifts the pause right after it (lift.go).
 const DefaultPauseAfterLoss = 10 * time.Second
 
 type lossKey struct{}
 
 // AfterLoss returns ctx for ReconcileGoals: when lost (the hello's `lost`, the host's previous
 // connection in its process was lost, not renewed), every consumer the reconcile makes is
-// created paused until now + Config.PauseAfterLoss. When not lost, ctx itself: a scheduled
+// created paused until now + Config.PauseAfterLoss, the people's and the direct messages' half as
+// long again (pauseOf). When not lost, ctx itself: a scheduled
 // renewal, the first login of a process and an older host's login pause only what pausedIfBound says.
 func AfterLoss(ctx context.Context, lost bool) context.Context {
 	if !lost {
@@ -76,7 +78,22 @@ type pausedConfig struct {
 	PauseUntil *time.Time `json:"pause_until,omitempty"`
 }
 
-// add creates w's consumer cfg: paused until now + PauseAfterLoss when ctx is a login after a
+// pauseOf is how long w's consumer waits when it is made paused (add). A session's own attestation
+// has a lead over the people's posts, since it says whom the session trusts: the consumers that bring
+// a person's words (a channel's people, the direct messages) wait half as long again as the presence
+// consumer, whose replay ends with it, and as the key lists'. The lead is that half less the time
+// this login takes to make the consumers (ReconcileGoals ends with the presence one), which the
+// callout's timeout bounds (callout.MaxRequestTimeout, 1.8 s): at least 3.2 s of the 5 s. It is a lead,
+// no guarantee: no host may rely on it. The clocks do not change it, both pauses end by the same two.
+// A channel's agents are not among them: a session's own post waits 10 s for its copy on that consumer.
+func (m *Manager) pauseOf(w spec) time.Duration {
+	if w.hu || w.dm {
+		return m.cfg.PauseAfterLoss * 3 / 2
+	}
+	return m.cfg.PauseAfterLoss
+}
+
+// add creates w's consumer cfg: paused until now + pauseOf(w) when ctx is a login after a
 // lost connection (AfterLoss), else as it is. The presence consumer too (#1401): made anew after a
 // loss (startsOver), its replay of every presence subject, the crown claims and memberships
 // included, would else go to the dead socket alone, as the posts did (#1363). While it is paused
@@ -84,14 +101,17 @@ type pausedConfig struct {
 // the host decides nothing about the crown for those seconds (RT-6.38 step 2). The pause is set at
 // the creation, never by a pause request after it: between the two the consumer would already deliver.
 // A consumer read back keeps comparing as the one wanted (same): the client's config has no
-// pause_until, so the pause never makes a later login make it anew.
+// pause_until, so neither the pause nor its lifting makes a later login make it anew. It is the
+// only place that makes a consumer paused, and LiftPauses lifts each pause at its end.
 func (m *Manager) add(ctx context.Context, w spec, cfg *nats.ConsumerConfig) error {
 	stream := w.stream
 	if !lostOf(ctx) {
 		_, err := m.js.AddConsumer(stream, cfg, nats.Context(ctx))
 		return err
 	}
-	until := m.cfg.Now().Add(m.cfg.PauseAfterLoss).UTC()
+	until := m.cfg.Now().Add(m.pauseOf(w)).UTC()
+	// Remembered before the request: one whose answer is lost may have made the consumer.
+	m.notePause(named{stream, w.name}, cfg.Metadata[metaAgent], until)
 	req := struct {
 		Stream string       `json:"stream_name"`
 		Config pausedConfig `json:"config"`

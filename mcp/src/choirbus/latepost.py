@@ -50,8 +50,8 @@ class Owed:
         return self._over(lane, at, upto)
 
 
-def rewind(since: dict[str, tuple[int, int]], rewound: dict[str, int], uid: str,
-           marks: dict[str, tuple[int, int]]) -> tuple[dict[str, tuple[int, int]], dict[str, int]]:
+def rewind(since: dict[str, tuple[int, int]], rewound: dict[str, tuple[int, int]], uid: str,
+           marks: dict[str, tuple[int, int]]) -> tuple[dict[str, tuple[int, int]], dict[str, tuple[int, int]]]:
     """A new process reads a channel again from its oldest range up to the read mark (`marks`), so that what is missing
     there comes; the rest of that replay is handed to nobody (`rewound`, as foreignrewind.rewind). No start lies before the
     stream's first post, so a range of that one alone begins no replay: its copy stands for it."""
@@ -61,7 +61,7 @@ def rewind(since: dict[str, tuple[int, int]], rewound: dict[str, int], uid: str,
         if not lows or lane == watermark.DM_LANE:
             continue
         since[lane] = min(since[lane], (max(1, min(lows) - 1), at))
-        rewound.setdefault(lane, seq)
+        rewound.setdefault(lane, (seq, at))
     return since, rewound
 
 

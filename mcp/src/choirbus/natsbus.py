@@ -44,6 +44,7 @@ import unicodedata
 from urllib.parse import urlsplit
 from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from functools import partial
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -51,7 +52,7 @@ from typing import AbstractSet, Any, NamedTuple, Protocol, cast
 
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
-from nats.errors import Error as NatsError
+from nats.errors import Error as NatsError, SlowConsumerError
 
 from . import a2a, askhint, askstate, backlog, foreignmark, handover, ids, outage, refusals, secret_scan
 from .backlog import Backlog, Item as BacklogItem, Pin, Skipped, Stuck
@@ -151,6 +152,8 @@ BACKLOG_TICK_SEC = 0.5  # how often the backlog's verdict is tried while it wait
 BACKLOG_STUCK_AFTER = 5
 ASK_LAPSES_SEC = 30.0  # how long an event on an open ask is tried, before the ask lapses and the event is skipped
 ASKS_READ_SEC = 30.0  # how long the backlog waits for an asks file that cannot be read (RT-6.65 step 4)
+PEOPLE_POLL_SEC = 0.05  # how often a person's event looks for the own attestation it waits for (RT-6.42 step 9a)
+PEOPLE_GRACE_SEC = 0.5  # after the stored presences are read: no attestation of anybody, the login service writes none
 # While the own home is not granted (HOME_MISSING), a session renews sooner for a while, to see that
 # the person was let in (RT-6.10 step 8): spread, so sessions started together do not log in together.
 HOME_LOOK_SEC = 120.0
@@ -186,6 +189,13 @@ RESERVED_NAMES = frozenset((
 # (CB_AUTH_PERSON_PREFIX, default "person-"); the session does not know that setting, so it
 # refuses the default one always (a hash never starts with it, "-" is no base32 character).
 PERSON_NAME_PREFIX = "person-"
+
+
+def steady() -> float:
+    """Seconds on a clock that goes on while the machine sleeps and that nobody sets: CLOCK_BOOTTIME on Linux, on macOS
+    CLOCK_MONOTONIC (time.monotonic() stands still there in a sleep, as on Linux)."""
+    clock = getattr(time, "CLOCK_BOOTTIME", getattr(time, "CLOCK_MONOTONIC", None))
+    return time.monotonic() if clock is None else time.clock_gettime(clock)
 
 
 def agent_ok(name: str, reserved: AbstractSet[str] = frozenset()) -> bool:
@@ -3277,11 +3287,15 @@ class NatsBus:
                     and isinstance(at, int) and at > 0):
                 self._last_seq[key] = seq
                 self._last_time[key] = at
+        self._own_attested = False  # this process saw an own attestation, fresh or not (RT-6.42 step 9a)
+        self._unjudged_since = 0.0  # since when people's events lack it on this connection, monotonic; 0.0: they do not
+        self._overdue_at: dict[str, float] = {}  # channel -> when `_overdue` last looked, monotonic
         self._server_now = 0.0  # the newest server timestamp seen: the host's "now"
         self._server_now_mono = 0.0  # the monotonic clock when it was seen (for _iat)
+        self._newest_stamp = (0.0, 0.0)  # RT-6.42 step 9a: the stamp that says best how late it is, and `steady()` with it
         # RT-6.13 step 7: the own presences this connection sent and whose echo is not here yet: the id in
-        # their header -> the host's monotonic and wall clock just before the sending
-        self._sendings: OrderedDict[str, tuple[float, float]] = OrderedDict()
+        # their header -> the host's monotonic, wall and steady (`steady`) clock just before the sending
+        self._sendings: OrderedDict[str, tuple[float, float, float]] = OrderedDict()
         # ... and the last echo of one: the server's stamp, those two clocks of its sending, and the wall
         # clock when it came; a stamp of 0.0: none on this connection
         self._echo = (0.0, 0.0, 0.0, 0.0)
@@ -3598,6 +3612,93 @@ class NatsBus:
                 return None
             await asyncio.sleep(BACKLOG_TICK_SEC)
 
+    # RT-6.42 step 9a: a channel's people's events that wait past backlog.SETTLE_SEC; an earlier yes may lapse
+    on_people_overdue: Callable[[str, list[BacklogItem]], None] | None = None
+
+    def _unjudged(self) -> bool:
+        """RT-6.42 step 9a: whether nobody can be judged now: the session's own attestation, which names whom it trusts,
+        is not there. A login service that writes none is waited for only until the stored presences are read."""
+        waits = self.attestation_of(self.name) is None and (
+            self._own_attested or self._records_on or (self.synced_for() or 0.0) < PEOPLE_GRACE_SEC)
+        self._unjudged_since = (self._unjudged_since or time.monotonic()) if waits else 0.0
+        return waits
+
+    def _unjudged_long(self) -> bool:
+        return 0.0 < self._unjudged_since <= time.monotonic() - backlog.SETTLE_SEC
+
+    @property
+    def people_overdue(self) -> bool:
+        """What people send waits, and has for backlog.SETTLE_SEC (bus_info, RT-6.42 step 9a)."""
+        return self._unjudged() and self._unjudged_long()
+
+    def people_wait(self, bounded: bool) -> bool:
+        """RT-6.42 step 9a in the inbox: what people sent stays queued, but for a `bounded` one past the bound."""
+        return self._unjudged() and not (bounded and self._unjudged_long())
+
+    def people_queued(self, channel: str, items: list[BacklogItem]) -> None:
+        """What stays queued in the inbox: past the bound an earlier yes lapses, as `people_known` has it."""
+        if self.people_overdue:
+            self._overdue(channel, lambda: items, "queued")
+
+    async def people_known(self, d: _Delivery | None = None, *, bounded: bool = False) -> bool:
+        """RT-6.42 step 9a: people's answers wait for the session's own attestation (`_unjudged`): the event `d`, and in
+        order what its consumer brings after it. Past backlog.SETTLE_SEC an earlier yes may lapse (`on_people_overdue`),
+        and only a `bounded` one (a direct message) goes on without.
+        False: the connection `d` came on is gone; its cursor stays before it, and the next one brings it again."""
+        nc = self._nc
+        if d is not None and self._unjudged():
+            self._last_seq.setdefault(d.key, d.ack.stream_seq - 1)  # the next hello starts at it, whatever other lanes got
+            if self.backlog is not None and not bounded:
+                self.backlog.begin(d.channel, d.ack.stream_seq - 1, d.at / 1000)  # and so does the next process
+        while self._unjudged():
+            if self._unjudged_long():
+                if d is not None and not bounded:
+                    self._overdue(d.channel, lambda: [_backlog_item(d), *self._queued_behind(d)])
+                if bounded:
+                    return True
+            await asyncio.sleep(PEOPLE_POLL_SEC)
+            if d is not None and self._nc is not nc:
+                return False
+        return True
+
+    def _overdue(self, channel: str, items: Callable[[], Iterable[BacklogItem]], where: str = "") -> None:
+        """Tells `on_people_overdue` what waits, every BACKLOG_TICK_SEC. An error there never ends the wait: it is logged,
+        and the next look tries again."""
+        now = time.monotonic()
+        if self.on_people_overdue is None or now < self._overdue_at.get(channel + where, 0.0) + BACKLOG_TICK_SEC:
+            return
+        self._overdue_at[channel + where] = now
+        try:
+            held = list(items())
+            for i in held:
+                if i.kind == backlog.UNREAD:  # it may be a no (RT-6.65 step 4)
+                    self._unread_lapses(channel, i)
+            self.on_people_overdue(channel, held)
+        except Exception as exc:  # noqa: BLE001
+            self._drops.warn("overdue", channel, "nats bus: an earlier answer on %s did not lapse yet: %s", channel,
+                             type(exc).__name__)
+
+    def _queued_behind(self, d: _Delivery) -> list[BacklogItem]:
+        """What nats-py holds of the people of `d`'s channel while `d` waits, only looked at: checked at its turn."""
+        out = []
+        for msg in [m for s in self._feeds() if s.subject == f"{DELIVER}.{self.name}.{d.key}"
+                    for m in getattr(getattr(s, "_pending_queue", None), "_queue", ())]:
+            ack, tokens = parse_ack(msg.reply, BUS_STREAM, f"{self.name}_hu_{d.channel}"), msg.subject.split(".")
+            if ack is not None:
+                out.append(_backlog_item(_Delivery(d.channel, d.key, owner_of_token(tokens[-1]), ack, msg.data,
+                                                   tokens[1] == "ans")))
+        return out
+
+    def _backlog_unjudged(self, b: Backlog) -> bool:
+        """RT-6.42 step 9a for the backlog: no verdict, not at SETTLE_SEC either, while the own attestation is not there
+        and the login service writes some."""
+        if not (self._connected and self._unjudged()):
+            return False
+        if self._unjudged_long():
+            for ch, items in b.held().items():
+                self._overdue(ch, partial(list, items))
+        return self._own_attested or self._records_on
+
     async def _backlog_tick(self) -> None:
         """Hands on what the evaluation keeps of each channel now due, and moves the cursor past the rest
         (RT-6.65 step 3): only once the record, the attestation and the presences are read."""
@@ -3608,11 +3709,12 @@ class NatsBus:
             return  # a running tick hands on what a delivery adds meanwhile (`_backlog_hand`)
         self._backlog_busy = True
         try:
-            ready = self.attestation_known(self.name) and self._presence_read
+            ready = self.attestation_of(self.name) is not None and self._presence_read
             b.agent_has, b.may_count = self.agent_has, self.may_count
             if (clock := self.server_clock()) > 0:  # RT-6.65 step 3: live by the server's clock, not the host's
                 b.offset = clock - time.time()
-            due = [] if self._stood and not self._connected else b.due(time.time(), ready, self._stale)  # none between two logins
+            between = self._stood and not self._connected  # none between two logins
+            due = [] if between or self._backlog_unjudged(b) else b.due(time.time(), ready, self._stale)
             for ch, _keep, _dropped in due:
                 self._gap_at_verdict(b, ch)  # before anything of it is handed on
             left = self._backlog_left = [*(self._backlog_left or ()), *due]
@@ -4192,6 +4294,7 @@ class NatsBus:
         if self.backlog is not None:
             self.backlog.logged_in(time.time(), asked)  # RT-6.65: its 30 s run from here
         self._opened_at = time.monotonic()  # not before: the login may have waited for its approval
+        self._unjudged_since = 0.0  # RT-6.42 step 9a: counted anew from this login
         self._watch_read_loop(nc)
         self._note_address(nc.client_ip)
         self._numbers_anew(since, cuts)
@@ -4288,6 +4391,8 @@ class NatsBus:
 
         async def error(exc: Exception) -> None:
             text = str(exc)
+            if isinstance(exc, SlowConsumerError) and self._unjudged_since:
+                self._wake.set()  # RT-6.42 step 9a: more waits than nats-py holds: the next connection reads it again
             if feed := feed_refused(text, self.name):
                 # RT-6.46 step 4, RT-6.52 step 10a: this login did not make or check the
                 # agent's consumer for its home, so the credential denies its subject. None
@@ -5397,7 +5502,7 @@ class NatsBus:
         if not kept:
             return None
         seen = kept[-1]
-        if seen[2].exp <= self._server_now:
+        if seen[2].exp <= self._passed():
             return None
         return seen[2]
 
@@ -5422,6 +5527,7 @@ class NatsBus:
     def _keep_attestation(self, agent: str, seq: int, at: float, att: Attestation) -> None:
         """Adds a newer attestation to the agent's short history (#438), bounded by count and age.
         A post older than what is kept is judged by the live record, as a live post is."""
+        self._own_attested |= agent == self.name
         kept = self._attest.setdefault(agent, deque())
         if kept and (at, seq) <= (kept[-1][1], kept[-1][0]):
             return
@@ -5547,6 +5653,29 @@ class NatsBus:
         """The newest server timestamp this host has seen: its "now" for every age."""
         return self._server_now
 
+    def _stamped(self, server_time: float) -> None:
+        """A message's stamp, for `_passed`: an older one, delivered again, sets nothing back."""
+        now, (stamp, at) = steady(), self._newest_stamp
+        if not stamp or server_time > stamp + now - at:
+            self._newest_stamp = (server_time, now)
+
+    def _not_ahead(self, server_time: float, sent: float) -> None:
+        """An own presence, sent at `sent` (`steady`) and stamped `server_time`: the server stamps after the sending, so
+        its time is at most that stamp and what has passed since the sending. `_passed` ahead of that (the server's
+        clock was set back, the host's runs faster) comes back to it, but not below `_server_now`."""
+        stamp, at = self._newest_stamp
+        if stamp + sent - at > server_time:
+            self._newest_stamp = (server_time, sent)
+
+    def _passed(self) -> float:
+        """The server's time that has passed for sure, for the end of an attestation: it goes on while nothing comes,
+        in an outage and while the machine sleeps, as far as `steady` does. The next own echo takes back what the host's
+        clock runs ahead (`_not_ahead`); after the server's clock was set back by X it is ahead for up to X, as
+        `_server_now` is. Behind the server, until the next newer stamp, only where the server's clock was behind at
+        an echo or `steady` stood still before it. The host's wall clock has no part in it."""
+        stamp, at = self._newest_stamp
+        return max(self._server_now, stamp + steady() - at if stamp else 0.0)
+
     def server_clock(self) -> float:
         """The server's time now, for telling whether a message is newer than this moment (RT-6.13 step 7);
         0.0 when it is not known. `server_now` alone is no such time: it is also the stamp of a message
@@ -5572,7 +5701,7 @@ class NatsBus:
         """The header for an own presence that goes out now, and the host's clocks of this moment kept
         under its id. At most SENDINGS_MAX wait for their echo."""
         sent = secrets.token_hex(8)
-        self._sendings[sent] = (time.monotonic(), time.time())
+        self._sendings[sent] = (time.monotonic(), time.time(), steady())
         while len(self._sendings) > SENDINGS_MAX:
             self._sendings.popitem(last=False)
         return {SEND_HEADER: sent}
@@ -5582,13 +5711,14 @@ class NatsBus:
         on the agent's own subject and its header names a sending that still waits. The id is used up
         then. Stored or live, it was stamped after that sending. Any other delivery (another agent's, one
         without the header, an id of an older connection or one already used) says nothing of the clock,
-        and neither does an echo that took more than ECHO_MAX_SEC."""
+        and an echo that took more than ECHO_MAX_SEC says only what `_not_ahead` takes from it."""
         sent = (getattr(msg, "headers", None) or {}).get(SEND_HEADER)
         if not isinstance(sent, str) or msg.subject != self._presence_subject:
             return
         clocks = self._sendings.pop(sent, None)
         if clocks is None:
             return
+        self._not_ahead(ack.time, clocks[2])
         came = time.time()
         # One that took long may have waited in the send buffer (a line that hung, a machine that slept) and
         # was stamped late; so may the wall clock have jumped. The time since the sending on top of that
@@ -5937,6 +6067,7 @@ class NatsBus:
 
     def _see(self, server_time: float) -> None:
         """Advance the host's server clock, and drop what the stream's max_age drops."""
+        self._stamped(server_time)
         if server_time <= self._server_now:
             return
         self._server_now = server_time
@@ -6143,6 +6274,9 @@ class NatsBus:
             log.warning("nats bus: dropped a malformed person's direct message (seq %d): %s", ack.stream_seq, exc)
             self._handed(DM_SINCE, ack.stream_seq, at)
             return
+        d = _Delivery(DM_SINCE, DM_SINCE, anchor, ack, data, False)
+        if not await self.people_known(d, bounded=True):  # the agents' DMs wait behind it, in order
+            return
         callback = self.on_person_dm
         ev = PersonEvent(DM_SINCE, anchor, ack.stream_seq, ack.time, message)
         if callback is None or await self._hand_person_dm(callback, ev):
@@ -6265,7 +6399,10 @@ class NatsBus:
                 self._backlog_kick.set()  # callback, which nats-py cancels at the connection's close
             return
         async with self._lanes.setdefault(key, asyncio.Lock()):
-            if not self._person_repeat(key, ack, at):  # another connection of this process may have brought it too
+            if self._person_repeat(key, ack, at):  # another connection of this process may have brought it too
+                return
+            await self._live_known(d)  # a live event too; the channel's next ones wait behind it, in order
+            if await self.people_known(d):
                 await (self._hand_held(d) if held else self._hand_live(d))
 
     def _person_repeat(self, key: str, ack: Any, at: int) -> bool:

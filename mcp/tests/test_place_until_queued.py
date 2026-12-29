@@ -237,6 +237,24 @@ async def test_what_the_gate_brings_back_itself_does_not_wait_in_the_queue_besid
     assert [e.post.id for e in h.events()] == ([] if kept else _ids(HOME, 9))
 
 
+async def test_what_the_gate_held_for_a_judged_post_goes_into_the_queue_with_it(
+        restarted: Any, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """The place of a post that waited for the gate before ends once the agent has it."""
+    me = await _marked(restarted, (5, 5))
+    h = await restarted(opens=False)
+    await _opened(h)
+    inbox = h.p.inbox
+
+    async def breaks_off(event: Any) -> bool:
+        inbox._foreign._pin(event)
+        raise RuntimeError("broke off")
+    monkeypatch.setattr(inbox, "_for_named", breaks_off)
+    await _brings(h, 5)
+    assert [e.post.id for e in h.events()] == _ids(HOME, 5) and watermark.missing(me, HOME) == ((5, 5),)
+    await inbox.ack(await inbox.take(timeout_sec=0.01))
+    assert watermark.missing(me, HOME) == ()
+
+
 @pytest.mark.parametrize("edited", [True, False])
 async def test_an_edit_not_judged_does_not_bring_its_post_again(restarted: Any, edited: bool) -> None:  # noqa: F811
     h = await restarted(opens=False)

@@ -55,7 +55,7 @@ async def _brings(h: Host, *seqs: int, lane: str = HOME, upto: int = 8, first: i
     """The lane's consumer, made anew from 3 on, brings `seqs`, each with its own time; `first`: the first one's number."""
     bus, port = h.p.bus, h.p.port
     if first == 1:
-        bus.on_gap, bus.on_gap_over, port._rewound = port._gap_kept, port._gap_ended, {lane: upto}
+        bus.on_gap, bus.on_gap_over, port._rewound = port._gap_kept, port._gap_ended, {lane: (upto, int((BEGAN + upto) * 1000))}
         bus._last_seq[lane] = 3
         _logs_in(bus)
     for n, seq in enumerate(seqs, first):
@@ -149,7 +149,7 @@ async def test_a_persons_direct_message_keeps_its_place_alike(dm: Any) -> None: 
     me = p.me
     watermark.advance(me, watermark.DM_LANE, *_mark(DM_SINCE, 8))
     watermark.gap(me, DM_SINCE, [(5, 5)], now)
-    p.port._rewound = {DM_SINCE: 8}
+    p.port._rewound = {DM_SINCE: (8, int((BEGAN + 8) * 1000))}
     for seq in (4, 5, 6):
         await p.hears(seq, at=BEGAN + seq)
     await p.comes()
@@ -201,11 +201,22 @@ async def test_what_the_gate_hands_over_moves_no_mark_and_its_entry_brings_it_ba
     assert watermark.read(me)[_key(HOME)] == _mark(HOME, 8)
     await h.p.end()
     since, upto = foreignrewind.rewind({HOME: (8, 1)}, me, HOME)
-    assert (since[HOME][0], upto) == ((8, {}) if ends == "collected" else (4, {HOME: 8}))
+    assert (since[HOME][0], upto) == ((8, {}) if ends == "collected" else (4, {HOME: (8, 1)}))
     after = await restarted(opens=False)
     await _brings(after, 5, 6, 7, 8, sender=STRANGER, data=_request(after))
     await _opened(after)
     assert [e.post.id for e in after.events() if not e.held_back] == ([] if ends == "collected" else _ids(HOME, 5))
+
+
+async def test_a_range_ends_where_its_post_is_held_back_and_the_agent_was_told(restarted: Any) -> None:  # noqa: F811
+    """The entry stands for the post, whose ask is still open: a second path of it keeps no range."""
+    h = await restarted(record=(), opens=False)
+    held, gate, lane = await _held(h), h.p.inbox._foreign, HOME
+    watermark.gap(h.p.me, lane, ((5, 5),), int(time.time() * 1000))
+    mark = h.p.port._lates.pin(lane, 5)
+    event = foreigngate._again(h.p.inbox.client, kind="mention", post=h.p.port.known_post(held.post), mark=mark)
+    assert watermark.missing(h.p.me, lane) == ((5, 5),) and not await gate.judge(event, "O")
+    assert foreignhold.held_for(h.p.me)[held.post].ask == held.ask and watermark.missing(h.p.me, lane) == ()
 
 
 async def test_the_mark_waits_where_the_entry_is_kept_for_this_session_alone(
@@ -271,7 +282,7 @@ async def test_the_stream_s_first_post_alone_begins_no_replay(restarted: Any) ->
     """No login can start before it: what is missing after it comes, its own place stays for its copy."""
     me = await _marked(restarted, (1, 5))
     marks = {HOME: (8, 1)}
-    assert latepost.rewind(marks, {}, me, marks) == ({HOME: (1, 1)}, {HOME: 8})
+    assert latepost.rewind(marks, {}, me, marks) == ({HOME: (1, 1)}, {HOME: (8, 1)})
     assert latepost.Owed(lambda *a: watermark.gap_over(me, *a)).passed(HOME, 1, 8) is False
     assert watermark.missing(me, HOME) == ((1, 1),) and latepost.rewind(marks, {}, me, marks) == (marks, {})
     h = await restarted(copy(1, SIBLINGS_BOT, "post 1"), copy(4, SIBLINGS_BOT, "post 4"), opens=False)
@@ -372,7 +383,7 @@ async def test_a_replay_that_is_not_whole_adds_nothing_up_to_the_mark(restarted:
     """What the agent had is not missing where the replay leaves it out."""
     me = await _marked(restarted, (5, 5))
     port = (await restarted(opens=False)).p.port
-    port._rewound = {HOME: 8}
+    port._rewound = {HOME: (8, int((BEGAN + 8) * 1000))}
     port._gap_kept(HOME, [(4, 6)])
     assert watermark.missing(me, HOME) == ((5, 5),)
     port._gap_kept(HOME, [(7, 12)])
@@ -389,8 +400,8 @@ def test_a_process_starts_at_the_oldest_range(ranges: Any, held: Any, begins: in
     for lane in (HOME, "lobby", DM_SINCE):
         watermark.gap(me, lane, ranges if lane != "lobby" else [], now)
     marks = dict.fromkeys((HOME, "lobby", DM_SINCE), (8, now))
-    since, rewound = latepost.rewind(marks | held, dict.fromkeys(held, 8), me, marks)
-    assert since[HOME][0] == begins and rewound == ({HOME: upto} if upto else {})
+    since, rewound = latepost.rewind(marks | held, dict.fromkeys(held, (8, now)), me, marks)
+    assert since[HOME][0] == begins and rewound == ({HOME: (upto, now)} if upto else {})
     assert since["lobby"] == since[DM_SINCE] == (8, now)
 
 

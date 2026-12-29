@@ -129,7 +129,7 @@ import re
 import secrets
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from datetime import datetime, timezone
@@ -514,6 +514,11 @@ class BusLike(Protocol):
     def attestation_covering(self, agent: str, at: float) -> Attestation | None: ...
     def attestation_known(self, agent: str) -> bool: ...
     backlog: backlog.Backlog | None  # RT-6.65
+    @property
+    def people_overdue(self) -> bool: ...  # RT-6.42 step 9a
+    async def people_known(self) -> bool: ...
+    def people_wait(self, bounded: bool) -> bool: ...
+    def people_queued(self, channel: str, items: list[Any]) -> None: ...
     def attestation_outlived(self, agent: str) -> bool: ...
     def records_on(self) -> bool: ...
 
@@ -656,6 +661,20 @@ def _copy_bus_id(ch: str, raw: Mapping[str, Any], props_prefix: str) -> str | No
 def _before_process(upto: int, created_ms: int, born_ms: int) -> bool:
     """Without a read mark (`upto` 0), a replayed post written before this process started (RT-6.63 step 7)."""
     return upto == 0 and created_ms < born_ms
+
+
+def _in_replay(mark: tuple[int, int] | None, seq: int, created_ms: int, born_ms: int) -> bool:
+    """Whether a rewound consumer replays this post, which the agent had before (RT-6.63 step 7, and for the DM
+    lane RT-6.67 step 11): `mark` its lane's entry in `_rewound`, the read mark's sequence and its post's server
+    time (ms), None for a lane not rewound. Up to both: a post newer than the mark is new also at a lower sequence
+    (a `BUS` stream made anew numbers again from 1), and an old post a stream restored from a backup brings again
+    keeps its old time."""
+    if mark is None:
+        return False
+    upto, at = mark
+    # +1: a mark held before a waiting post (`watermark.hold`, `watermark.pin`) names the sequence before it with
+    # that post's time minus 1 ms, and the handed post at that sequence may share the waiting one's millisecond.
+    return _before_process(upto, created_ms, born_ms) if upto == 0 else seq <= upto and created_ms <= at + 1
 
 
 def dm_post_id(seq: int) -> str:
@@ -879,9 +898,11 @@ def _person_dm_post(ev: natsbus.PersonEvent, post_id: str, user_id: str) -> Post
 
 
 _SURE, _DOUBT, _UNSENT = "sure", "doubt", "unsent"  # how one send of a `persondm` request ended
-_MAYBE_SENT = ("the bridge could not say that it posted the reply (Mattermost paused it or failed), also when "
-               "this host sent it again: it may have been sent; look before you send it again, and not before a "
-               "minute has passed")
+_SEND_ONCE_MORE = ("you cannot see the DM to check. Wait a few minutes, then send it once more with "
+                   "reply_in_thread, starting with a line that it may repeat an answer the person already has")
+_MAYBE_SENT = ("the bridge could not say that it posted the reply (it was busy or starting, or Mattermost paused "
+               "it), also when this host sent it again for about a minute: it may have been sent, and "
+               + _SEND_ONCE_MORE)
 
 
 def _connected(bus: object) -> TypeGuard[natsbus.NatsBus]:
@@ -901,6 +922,11 @@ def _send_end(exc: Exception, written: bool) -> str:
     return _DOUBT if written else _UNSENT
 
 
+def _busy(exc: Exception) -> bool:
+    """The bridge's code `retry` (RT-6.67 step 11): it is up, but busy or not ready yet."""
+    return isinstance(exc, bridge_requests.RequestError) and exc.refused and exc.code == "retry"
+
+
 def _send_refused(exc: Exception) -> NoReturn:
     """The refusal for a send that surely posted nothing, with no doubt from a send before it."""
     if isinstance(exc, ValueError):  # the request's body is over the bus's bound
@@ -917,14 +943,14 @@ def _send_refused(exc: Exception) -> NoReturn:
 def _sends_ended(exc: Exception, end: str, doubt: bool) -> NoReturn:
     """The error after the last send (RT-6.67 step 11). No send was ever written to the connection: nothing was
     sent. Else the reply may be in the DM: after no answer to the last send the text says so with what failed,
-    after anything else that it may have been sent."""
+    after anything else that it may have been sent; both say what the agent can do, since it cannot look."""
     if not doubt:
         raise NatsPortRefusal("the request for a reply to a person's direct message did not get onto the bus "
                               "(no connection), also when this host tried again: nothing sent; try again "
                               "in a minute") from None
     if end == _DOUBT and not getattr(exc, "refused", False):
         raise NatsPortDoubt(f"the reply went to the bridge, but its answer did not come ({exc}): it may "
-                            "be in the person's DM; do not send it again unseen") from None
+                            f"be in the person's DM, and {_SEND_ONCE_MORE}") from None
     raise NatsPortDoubt(_MAYBE_SENT) from None
 
 
@@ -1107,6 +1133,14 @@ def _repeats(last: tuple[str, str, bool], answer: str, via: str, signed: bool) -
     return same and (last[2] or not signed)
 
 
+def _ends_answer(i: backlog.Item, known: bool, counted: bool) -> bool:
+    """RT-6.42 step 9a: whether what waits, unjudged, ends the answer its ask has. A withdrawal does of who gave one that
+    `counted`; a no, another choice or a reply (it may say either) also of somebody trusted before (`known`)."""
+    if i.kind == backlog.UNREACTION:
+        return i.answer and counted
+    return (known or counted) and (i.kind == backlog.POST or (i.answer and asks.answer_of(i.emoji) != "yes"))
+
+
 class NatsPort:
     """The chat port of a session with a home over NATS (module docstring). No member is
     handed on to a Mattermost adapter: none stands behind it (ADR-032)."""
@@ -1254,9 +1288,10 @@ class NatsPort:
         self._born_ms = int(time.time() * 1000)
         self._firsts: set[str] = set()  # the homes whose first post this process noted (watermark.first, #1807)
         # RT-6.63 step 7: after a restart the home's consumer starts at the oldest held post (foreignrewind.rewind);
-        # what it replays up to the read mark's sequence (0: what came before this process) is kept in the memory
-        # for the gate's release and handed to nobody: channel -> that sequence.
-        self._rewound: dict[str, int] = {}
+        # what it replays up to the read mark (0: what came before this process) is kept in the memory for the
+        # gate's release and handed to nobody: channel (or `@dm`, RT-6.67 step 11) -> the mark's sequence and the
+        # server time (ms) of its post.
+        self._rewound: dict[str, tuple[int, int]] = {}
         # RT-6.35 step 3a: what of it was missing (latepost), and what of it nobody can tell (channel -> sequences)
         self._lates = latepost.Owed(lambda lane, after, upto: watermark.gap_over(identity.key_now(self), lane, after, upto))
         self._unheard_late: dict[str, PostEvent] = {}  # those no inbox listened for yet, by post id
@@ -1474,12 +1509,8 @@ class NatsPort:
                 since = (_since_from_read_mark(key, {self._s.home, *self._asked_extra()} - {""})
                          if key else {})
                 if key and not self._rewind_done:  # RT-6.63 step 7: the held posts read again, handed to nobody
-                    from . import foreignrewind  # late: it reads the store
-
                     self._rewind_done = True
-                    marks = since
-                    since, self._rewound = foreignrewind.rewind(since, key, self._s.home)
-                    since, self._rewound = latepost.rewind(since, self._rewound, key, marks)
+                    since = self._rewind(since, key)
                 bus = NatsBus(self._s, login, owner, self._on_event, on_fatal=self._on_fatal,
                               on_person=self._on_person, on_notice=self._on_notice,
                               session=self._session, since=since, **self._bus_options)
@@ -1489,6 +1520,7 @@ class NatsPort:
                 bus.on_people_off = self._on_people_off  # RT-6.65 step 8: judged before any is handed on
                 bus.bears_on_ask = self._bears_on_ask  # RT-6.65 step 4: one that always fails is tried longer then,
                 bus.lapse_ask = self._lapse_ask  # ... and once it is given up its ask lapses (RT-6.11)
+                bus.on_people_overdue = self._on_people_overdue  # RT-6.42 step 9a
                 self._back_reads, self._back_floor = None, None  # a new start: its own thread reads
                 self._earlier(key)  # before this process posts or reads anything: what an earlier one left
                 bus.on_person_gap = self._person_gap
@@ -4218,6 +4250,7 @@ class NatsPort:
                 if is_person(r.user_id) and r.create_at >= since and self._replay_new(rkey):
                     found.append((r.create_at, 1, rkey, r))
         found.sort(key=lambda f: (f[0], f[1]))
+        await bus.people_known()  # RT-6.42 step 9a, over a reconnect too
         told = 0
         taken: tuple[str, ...] | None = None
         try:
@@ -4614,7 +4647,7 @@ class NatsPort:
     def _gap_kept(self, lane: str, ranges: list[tuple[int, int]]) -> None:
         """Posts of `lane` in `ranges` may be missing: on disk before a later one is handed on (RT-6.35 step 3a). Of a
         replay up to the read mark only what was missing before is, and that is on disk."""
-        upto = self._rewound.get(lane, 0)
+        upto = self._rewound.get(lane, (0, 0))[0]
         ranges = [(max(low, upto + 1), high) for low, high in ranges if high > upto]
         if ranges:
             watermark.gap(identity.key_now(self), lane, ranges, int(time.time() * 1000))
@@ -4787,6 +4820,41 @@ class NatsPort:
     def _is_no(self, ch: str, i: backlog.Item) -> bool:
         """`Backlog.is_no`: whether an answer is a no to the session's ask it is on (`asks.noes`)."""
         return i.kind != backlog.UNREACTION and _answer_key(i.emoji) in asks.noes(identity.key_now(self), post_id(ch, i.target))
+
+    # RT-6.42 step 9a: the server ends the answer that open ask has, and tells the agent
+    on_lapse: Callable[[str], None] | None = None
+
+    def _on_people_overdue(self, ch: str, items: list[backlog.Item]) -> None:
+        """RT-6.42 step 9a: what people sent waits for the own attestation past its bound. A no, another choice, a reply
+        or a withdrawal among it ends the answer its open ask has, where it is of somebody this session trusted by its
+        last attestation (on a host with pinned keys: its owner), or whose own answer counted. It approves nothing."""
+        bus, answered = self._live(), {a.mm for a in self._asks() if a.answered}
+        if bus is None or not answered or self.on_lapse is None:
+            return
+        known: set[str] = set()
+        for last in bus.attestations_of(bus.name)[:1]:
+            known = {last.owner_anchor} if trust.load().pinned else {last.owner_anchor, *dict(last.trusted)}
+        counted = asks.last_words(identity.key_now(self), asks.COUNTED)
+        for i in items:
+            ask = post_id(ch, i.target)
+            if ask in answered and _ends_answer(i, i.anchor in known, (ask, person_id(i.anchor)) in counted):
+                self.on_lapse(ask)
+
+    def people_wait(self, user_id: str, dm: bool) -> bool:
+        """RT-6.42 step 9a: whether what this person sent stays in the inbox, since it cannot be judged now."""
+        bus = self._live()
+        return bus is not None and is_person(user_id) and bus.people_wait(dm)
+
+    def people_queued(self, events: Iterable[Any]) -> None:
+        """The inbox's events that stay there: past the bound a later word among them ends an earlier answer."""
+        bus, waits = self._live(), defaultdict[str, list[backlog.Item]](list)
+        for e in events:
+            raw, (ch, target) = e.raw or {}, parse_post_id(e.post.root_id) or ("", 0)
+            kind = backlog.POST if e.kind != "reaction" else backlog.UNREACTION if raw.get("withdrawn") else backlog.REACTION
+            waits[ch].append(backlog.Item(0, e.post.user_id[len(PERSON):], kind, target, str(raw.get("emoji") or "")))
+        for ch, items in waits.items():
+            if bus is not None and ch:
+                bus.people_queued(ch, items)
 
     async def _on_people_off(self, events: list[natsbus.PersonEvent]) -> None:
         """The bus's posts from while no process ran, all of a channel's verdict before any is handed on
@@ -5140,6 +5208,23 @@ class NatsPort:
             log.info("nats: the open asks were not read (%s)", type(exc).__name__)
             return None
 
+    def refuser(self, user_id: str, raw: Mapping[str, Any]) -> str:
+        """RT-6.42 step 9b: the owner's name where the reaction `raw` can only refuse and the owner's keys are not read:
+        a plain no (RT-6.52: it needs no signature) or an answer taken back, of the owner the session's own fresh
+        attestation names. It counts then; "" for anything else, which is judged by the keys."""
+        bus, ask = self._live(), str(raw.get("ask") or "")
+        att = bus.attestation_of(bus.name) if bus is not None else None
+        if att is None or user_id != person_id(att.owner_anchor) or not trust.load().unread:
+            return ""
+        posted = asks.answers_of(identity.key_now(self), ask)
+        plain = asks.answer_of(str(raw.get("emoji") or "")) == "no" and (not posted or asks.go_no_go_of(posted))
+        return (att.owner_name or att.owner_anchor) if raw.get("withdrawn") or plain else ""
+
+    def _unread_why(self, ev: natsbus.AnswerEvent, why: str, emoji: str) -> str:
+        """RT-6.42 step 9b: `why` the proof of an answer does not hold; a plain no needs none while the keys are not read."""
+        no = self.refuser(person_id(ev.anchor), {"ask": post_id(ev.where, ev.answer.ask), "emoji": emoji})
+        return "" if no else why
+
     async def _on_console_answer(self, ev: natsbus.AnswerEvent) -> None:
         """A person's answer from the operator console (RT-6.11 step 8): the reaction a chat
         answer would be, never more (_console_answer). Anything else is dropped, logged with the
@@ -5190,6 +5275,7 @@ class NatsPort:
         bound = approvals.Binding(self.own_name(), ask.mm, ev.anchor, ev.stream_seq, int(ev.time * 1000))
         why, nonce = (await asyncio.to_thread(self._verify_proof, ask, got, ev.anchor, full, bound)
                       if got.proof else ("", None))
+        why = why and self._unread_why(ev, why, emoji)
         if why == RAN_OUT:
             return self._tell_ran_out(ev, ask, emoji, cid)
         if why:
@@ -6315,14 +6401,25 @@ class NatsPort:
         post = held.get(got[1]) if held is not None else None
         return self.with_links(post) if post is not None else None
 
+    def _rewind(self, since: dict[str, tuple[int, int]], key: str) -> dict[str, tuple[int, int]]:
+        """The first login's cursors, rewound once per process: the home's to its oldest held post (RT-6.63 step 7),
+        a channel's to its oldest range of missing posts (RT-6.35 step 3a), the DM lane's to the oldest DM a reply may
+        answer (RT-6.67 step 11, #1770); `_rewound` says how far the replay is handed to nobody."""
+        from . import foreignrewind  # late: it reads the store
+
+        marks = since
+        since, self._rewound = foreignrewind.rewind(since, key, self._s.home)
+        since, self._rewound = latepost.rewind(since, self._rewound, key, marks)
+        since, mark = persondm.rewind(since, key)
+        if mark is not None:
+            self._rewound[DM_SINCE] = mark
+        return since
+
     def _replayed_for_gate(self, ch: str, seq: int, created_ms: int) -> bool:
         """A post the rewound consumer replays (RT-6.63 step 7): kept in the memory, handed to nobody, since the
-        agent had it before (up to the read mark's sequence, or before this process without one), but one that was
-        missing then (`_late`)."""
-        upto = self._rewound.get(ch)
-        if upto is None:
-            return False
-        if seq <= upto or _before_process(upto, created_ms, self._born_ms):
+        agent had it before (up to the read mark's sequence and time, or before this process without one), but one that
+        was missing then (`_late`)."""
+        if _in_replay(self._rewound.get(ch), seq, created_ms, self._born_ms):
             return True
         self._rewound.pop(ch, None)  # past the replay: from here on as always
         return False
@@ -6763,10 +6860,18 @@ class NatsPort:
     def _pinned(att: Attestation | None) -> Attestation | None:
         """The attestation as a pinned host reads it (ADR-024 point 1, RT-6.52): the pins alone
         say who is trusted, so its `trusted` is the live pins, never the login service's list,
-        and nobody when the pin file cannot be read. An unpinned host: as attested."""
+        and nobody when the pin file cannot be read. Each pinned anchor has the name the attestation
+        gives for exactly that anchor, to show (the owner's before a trusted entry's), else the pin's
+        own (#1808). The owner first, where pinned: `ask_human` without `human` asks the first one. An
+        unpinned host: as attested."""
         if att is None or not (state := trust.load()).pinned:
             return att
-        return dataclasses.replace(att, trusted=tuple(sorted(state.trusted().items())))
+        names = dict(att.trusted)
+        if att.owner_name:
+            names[att.owner_anchor] = att.owner_name
+        return dataclasses.replace(att, trusted=tuple(
+            (anchor, names.get(anchor) or name)
+            for anchor, name in sorted(state.trusted().items(), key=lambda p: (p[0] != att.owner_anchor, p[0]))))
 
     def own_attestation(self) -> Attestation | None:
         """This session's own fresh attestation by the login service (RT-6.41), None without
@@ -6774,6 +6879,11 @@ class NatsPort:
         host its trusted list is the pins' (`_pinned`)."""
         bus = self._live()
         return self._pinned(bus.attestation_of(bus.name) if bus is not None and bus.name else None)
+
+    def people_overdue(self) -> bool:
+        """What people send waits for the own attestation, past its bound (bus_info, RT-6.42 step 9a)."""
+        bus = self._live()
+        return bus is not None and bus.people_overdue
 
     def _own_attestation(self) -> Attestation | None:
         """This session's own fresh attestation (RT-6.41), None without one; with piece 4 on,
@@ -6792,7 +6902,7 @@ class NatsPort:
     def _attested_humans(self) -> dict[str, str]:
         """Piece 4: this session's trusted humans, {id: name}, by the anchors of its own fresh
         attestation alone: first each Mattermost account the login service's record binds to
-        one of them (RT-6.42 step 3; a stale record too, as the bridge reads it), then each
+        one of them, in their order (RT-6.42 step 3; a stale record too, as the bridge reads it), then each
         anchor as a person over NATS (hu:<anchor>), under the name it was attested with. {}
         without a fresh attestation: nobody (fail closed). Nothing from the host's ids, no
         lookup with the bot token."""
@@ -6801,8 +6911,8 @@ class NatsPort:
         if att is None or bus is None:
             return {}
         names = dict(att.trusted)
-        out = {account: names[anchor] for account, anchor in sorted(bus.bound_accounts().items())
-               if anchor in names}
+        bound = sorted(bus.bound_accounts().items())
+        out = {account: name for person, name in names.items() for account, anchor in bound if anchor == person}
         for anchor, name in att.trusted:
             out.setdefault(person_id(anchor), name)
         return out
@@ -7344,6 +7454,8 @@ class NatsPort:
         if not await self._for_relay(ev):
             await self._on_person_direct(ev)
             return
+        if _in_replay(self._rewound.get(DM_SINCE), ev.stream_seq, int(ev.time * 1000), self._born_ms):
+            return  # read again for a reply (RT-6.67 step 11): what the relay had before goes to it no second time
         if ev.message.kind == "post":
             self._dms.relayed(ev.message.mm, ev.stream_seq)  # RT-6.67 step 9: what `tell_in_dm` judges it by
         if not self.piece10():
@@ -7390,6 +7502,8 @@ class NatsPort:
         if m.cut:
             log.info("nats: a person's direct message was cut by the bridge at its bound")
         self._dms.carried(seq, persondm.Carried(ev.anchor, m.mm, m.mm_root or "", ms), m.files)
+        if (me := identity.key_now(self)) and (first := self._dms.reply_start(ms)) is not None:
+            watermark.reply_from(me, dm_post_id(first), ms)  # RT-6.67 step 11: where the next process reads again
         self._keep_dm_post(seq, post)
         if self._replayed_for_gate(DM_SINCE, seq, ms):
             if (late := self._late(DM_SINCE, seq, ms)) is not None:
@@ -7477,7 +7591,7 @@ class NatsPort:
                                   "into their DM (RT-6.67): nothing sent; write to them with ask_human")
         await self._dm_answerable(root_id, me)
         text = for_people(message)
-        result = await self._ask_person_dm(bus, persondm.payload(dm, text), persondm.RETRY_MORE)
+        result = await self._ask_person_dm(bus, persondm.payload(dm, text))
         raw: dict[str, Any] = {"id": persondm.sent_id(result), "channel_id": "", "root_id": root_id,
                                "user_id": me, "create_at": now, "message": text, "props": {}}
         return Post(id=raw["id"], channel_id="", root_id=root_id, user_id=me, create_at=now, message=text,
@@ -7513,7 +7627,7 @@ class NatsPort:
                 raise NatsPortRefusal("that person's direct message is not let through to this agent (RT-6.63)")
             if not self._dms.tell(anchor, self._history_now_ms()):  # claimed last: only a line that goes out
                 raise NatsPortRefusal("that person got this line within the last ten minutes")
-            await self._ask_person_dm(bus, persondm.payload(dm, for_people(text)), 0)
+            await self._ask_person_dm(bus, persondm.payload(dm, for_people(text)), once=True)
         except Exception as exc:  # noqa: BLE001 — a notice: whatever keeps it from the DM ends here
             log.info("nats: no line into a person's DM that no permission prompt is open: %s",
                      exc if isinstance(exc, NatsPortRefusal) else type(exc).__name__)
@@ -7557,19 +7671,21 @@ class NatsPort:
                                   "have been asked; nothing sent")
         return bus
 
-    async def _ask_person_dm(self, bus: BusLike, payload: Mapping[str, str], more: int) -> Any:
+    async def _ask_person_dm(self, bus: BusLike, payload: Mapping[str, str], once: bool = False) -> Any:
         """The `persondm` request and the bridge's answer (RT-6.67 step 11). After the bridge's code `retry`
-        (Mattermost paused it, no slot, an error there, or the same request is still being posted) and after an
-        answer that did not come, the post may be in the DM or on its way: a new request could post it twice,
-        so this host sends the same request again, with the same request id, up to `more` times,
-        persondm.RETRY_SEC apart; the bridge answers a repeated id with the first result. Once one send ended
+        (not ready after its start, Mattermost paused it, no slot, an error there, or the same request is still
+        being posted) and after an answer that did not come, the post may be in the DM or on its way: a new
+        request could post it twice, so this host sends the same request again, with the same request id, as
+        persondm.Resends says (after `retry` with growing pauses until 50 s after the first send, its answer
+        due by 55 s, #1816; after no answer three sends; `once`: never);
+        the bridge answers a repeated id with the first result. Once one send ended
         so, the caller's error is a NatsPortDoubt, which never says that nothing was sent, whatever a later
         send ends in. A doubt begins only with a send that was written to the connection (`written`): sends
         that never got there end in a refusal. A first send the bridge refuses with another code, a body over
         the bus's bound and a publish the NATS server refuses mean nothing was sent and are not repeated
         (`_send_refused`)."""
-        rid, doubt = bridge_requests.new_id(), False
-        for left in range(more, -1, -1):
+        rid, doubt, resends = bridge_requests.new_id(), False, persondm.Resends(once)
+        while True:
             out: list[bool] = []
             try:
                 return await bridge_requests.request(bus, persondm.KIND, payload,  # type: ignore[arg-type]
@@ -7579,11 +7695,12 @@ class NatsPort:
                 doubt = doubt or end == _DOUBT
                 if end == _SURE and not doubt:
                     _send_refused(exc)
-                if end == _SURE or not left:
+                pause = None if end == _SURE else resends.pause(_busy(exc))
+                if pause is None:
                     _sends_ended(exc, end, doubt)
-                log.info("nats: a post into a person's DM is sent again under its request id: %s", end)
-                await asyncio.sleep(persondm.RETRY_SEC)
-        raise NatsPortError("no request for a reply to a person's direct message was made")  # `more` below 0
+                log.info("nats: a post into a person's DM is sent again under its request id in %.0f s: %s",
+                         pause, end)
+                await resends.wait(pause)
 
     async def _on_relay_dm(self, ev: natsbus.RelayEvent) -> None:
         """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):

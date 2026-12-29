@@ -364,7 +364,7 @@ async def _nothing() -> None:
 
 # --- a real nats-server ------------------------------------------------------------------------------
 
-PAUSE = 2.0  # the stand-in's: the login service's is 10 s
+PAUSE = 2.0  # the stand-in's: the login service's is 15 s for the people's
 LATE_SEC = 15.0  # how much longer a test waits for an answer that must come
 
 
