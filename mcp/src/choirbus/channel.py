@@ -626,7 +626,8 @@ class Pusher:
         self.held: list[dict[str, Any]] = []
         self.held_since = 0.0  # when the oldest held for the digest came ...
         self.bundle_since = 0.0  # ... and the oldest held for the bundle
-        self._delivered: Callable[[dict[str, Any]], Awaitable[None]] | None = None  # the run's
+        self._delivered: Callable[..., Awaitable[None]] | None = None  # the run's ...
+        self._give_back: Callable[[list[dict[str, Any]]], None] | None = None  # ... and where its items go back to
         # Called once when a confirmed channel's push fails (server._channel_lost).
         self.on_lost: Callable[[], None] = lambda: None
         # RT-6.63, #1613: a held item that is out of date by now (a held_back event a release superseded,
@@ -693,12 +694,7 @@ class Pusher:
                 continue
             self.held = [h for h in self.held if h is not item]
             if not await self.send(notification(item)):
-                # Not out: back into the held list as it is now (the run may have
-                # added to it or sent a digest meanwhile), at its place among the
-                # entries of `before` that are still held.
-                ahead = before[:next(i for i, h in enumerate(before) if h is item)]
-                at = sum(1 for h in self.held if any(h is a for a in ahead))
-                self.held.insert(at, item)
+                self._hold_again(item, before)
                 break
             sent += 1
             item[PUSHED] = True
@@ -706,7 +702,15 @@ class Pusher:
                 await pushed(item)
         if sent:
             await self._send_bundle()
+        if not self.confirmed.is_set():
+            self.unbundle()  # a push failed, and the run may wait long for its next event
         return sent
+
+    def _hold_again(self, item: dict[str, Any], before: list[dict[str, Any]]) -> None:
+        """Not out: back into the held list as it is now (the run may have added to it or sent a
+        digest meanwhile), at its place among the entries of `before` that are still held."""
+        ahead = before[:next(i for i, h in enumerate(before) if h is item)]
+        self.held.insert(sum(1 for h in self.held if any(h is a for a in ahead)), item)
 
     async def _rises(self, item: dict[str, Any], wakes: Callable[[dict[str, Any]], Awaitable[bool]]) -> bool:
         """The held item now wakes the agent, and went into no digest while that was asked."""
@@ -717,6 +721,14 @@ class Pusher:
     def bundled(self) -> list[dict[str, Any]]:
         """The held items that wait for the bundle."""
         return [h for h in self.held if h.get(BUNDLED)]
+
+    def unbundle(self) -> None:
+        """RT-6.12 step 3: the bundle goes back into the inbox, unhandled: no push takes it out any more (the run
+        ends, the channel is no longer confirmed), or the agent reads the inbox itself (wait_for_events)."""
+        waiting = self.bundled()
+        if waiting and self._give_back is not None:
+            self.drop_bundle()
+            self._give_back(waiting)
 
     def drop_bundle(self) -> None:
         """The inbox the bundle came from is closed (RT-6.59): the next one reads its posts again."""
@@ -738,7 +750,7 @@ class Pusher:
         prepare: Callable[[], Awaitable[None]] | None = None,
         addressed: Callable[[dict[str, Any]], Awaitable[bool]] | None = None,
         intercept: Callable[[dict[str, Any]], Awaitable[bool]] | None = None,
-        delivered: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        delivered: Callable[..., Awaitable[None]] | None = None,
         give_back: Callable[[list[dict[str, Any]]], None] | None = None,
         retry_sec: float = 5.0,
         wait_cap: float = 300.0,
@@ -757,9 +769,10 @@ class Pusher:
         it over (the read watermark). What is not dealt with when the connection
         ends or a push fails goes to `give_back(items)`, back into the inbox
         (RT-6.12 step 3): nothing is lost, and nothing pushed is pushed twice.
-        One held for the bundle is delivered only once the bundle went out.
+        One held for the bundle is delivered only once the bundle went out, all of
+        them by one `delivered(*items)`; until then it goes back like the others (`unbundle`).
         """
-        self._delivered = delivered
+        self._delivered, self._give_back = delivered, give_back
         conn = self.connection
         if conn is None:
             return
@@ -781,33 +794,43 @@ class Pusher:
                 log.info("channel check waits for the bus: %s", exc)
                 await asyncio.sleep(retry_sec)
         await self._checked(check_after, check_every)
-        while True:
-            if not self.confirmed.is_set():
-                # A push failed and ended the confirmation (#539): check the channel again
-                # with a new code before anything else is pushed; the inbox waits meanwhile.
-                self.code = secrets.token_hex(4)
-                await self._checked(check_after, check_every)
-            batch: list[dict[str, Any]] = []
-            woke = False
-            try:
-                batch = list(await wait(self._timeout(wait_cap)))
-                while batch:
-                    item = batch[0]
-                    await self._deal(item, intercept, addressed)
-                    batch.pop(0)  # dealt with: before anything can end the loop
-                    woke = woke or bool(item.get(PUSHED))
-                    if delivered is not None and not item.get(BUNDLED):
-                        await delivered(item)
-            except asyncio.CancelledError:
-                self._give_back(batch, give_back)
-                raise
-            except Exception as exc:  # noqa: BLE001 — no bus yet, or a dropped socket
-                self._give_back(batch, give_back)
-                log.info("channel push waits for the bus: %s", exc)
-                await asyncio.sleep(retry_sec)
-                continue
-            if not await self._send_due(woke):
-                await asyncio.sleep(retry_sec)  # what did not go out is still due: no tight loop
+        try:
+            while True:
+                if not self.confirmed.is_set():
+                    # A push failed and ended the confirmation (#539): check the channel again
+                    # with a new code before anything else is pushed; the inbox waits meanwhile,
+                    # the bundle in it.
+                    self.unbundle()
+                    self.code = secrets.token_hex(4)
+                    await self._checked(check_after, check_every)
+                if not await self._round(lambda: wait(self._timeout(wait_cap)), intercept, addressed):
+                    await asyncio.sleep(retry_sec)  # what did not go out is still due: no tight loop
+        finally:
+            self.unbundle()  # after the batch: the older posts go in front
+
+    async def _round(self, wait: Callable[[], Awaitable[list[dict[str, Any]]]],
+                     intercept: Callable[[dict[str, Any]], Awaitable[bool]] | None,
+                     addressed: Callable[[dict[str, Any]], Awaitable[bool]] | None) -> bool:
+        """One read of the run, dealt with, and what is due then. False: not all of it went out, or no bus yet."""
+        batch: list[dict[str, Any]] = []
+        woke = False
+        try:
+            batch = list(await wait())
+            while batch:
+                item = batch[0]
+                await self._deal(item, intercept, addressed)
+                batch.pop(0)  # dealt with: before anything can end the loop
+                woke = woke or bool(item.get(PUSHED))
+                if self._delivered is not None and not item.get(BUNDLED):
+                    await self._delivered(item)
+        except asyncio.CancelledError:
+            self._return(batch)
+            raise
+        except Exception as exc:  # noqa: BLE001 — no bus yet, or a dropped socket
+            self._return(batch)
+            log.info("channel push waits for the bus: %s", exc)
+            return False
+        return await self._send_due(woke)
 
     async def _deal(self, item: dict[str, Any], intercept: Callable[[dict[str, Any]], Awaitable[bool]] | None,
                     addressed: Callable[[dict[str, Any]], Awaitable[bool]] | None) -> None:
@@ -854,9 +877,8 @@ class Pusher:
             return True
         if not await self._send_held(held, bundle(held, self.bundle_since)):
             return False
-        for item in held:
-            if self._delivered is not None:
-                await self._delivered(item)
+        if self._delivered is not None:
+            await self._delivered(*held)  # at once: a run that ends in between leaves none of them behind
         return True
 
     async def _send_held(self, items: list[dict[str, Any]], tag: dict[str, Any]) -> bool:
@@ -888,11 +910,10 @@ class Pusher:
                 if await self.send(tag, wakes=False):
                     stats.record("inject", name="check", chars=len(tag["content"]))  # RT-6.9 step 2
 
-    @staticmethod
-    def _give_back(batch: list[dict[str, Any]], give_back: Callable[[list[dict[str, Any]]], None] | None) -> None:
+    def _return(self, batch: list[dict[str, Any]]) -> None:
         """What a run did not deal with goes back where it came from."""
-        if batch and give_back is not None:
-            give_back(batch)
+        if batch and self._give_back is not None:
+            self._give_back(batch)
 
 
 async def serve_handshake_only(

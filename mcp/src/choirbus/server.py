@@ -4689,7 +4689,8 @@ async def wait_for_events(
     if lease.has_left():  # RT-6.59 step 2: the answer of a stopped bus, also while it still stops: a read on it
         raise identity.NoName("no NATS name yet")  # would last its whole timeout and hold the pusher back
     inbox = _get_inbox()
-    _tool_idle.clear()  # the pusher steps aside while the agent waits itself
+    _tool_idle.clear()  # the pusher steps aside while the agent waits itself ...
+    _pusher.unbundle()  # ... and leaves it what waits for the 👑's bundle (RT-6.12 step 3)
     try:
         events = await inbox.claim(timeout_sec=timeout_sec, max_events=max_events)
     finally:
@@ -5945,16 +5946,23 @@ async def _push_wait(timeout: float) -> list[dict[str, Any]]:
     return list(batch.items)
 
 
-async def _push_delivered(item: dict[str, Any]) -> None:
-    """The pusher dealt with an item (pushed, held for the digest, sent in the bundle, dropped): it
-    counts as delivered now (RT-6.12 step 3, RT-6.2 step 2): handed over to the
-    read watermark first, then the bookkeeping, which never ends the pusher's
-    run: typing (once per batch, for its first mention or DM, else RT-6.5), the
-    sign-off, a pushed post that waits for an answer (RT-6.2 step 2), the stats."""
-    if not isinstance(item, _PushItem):
+async def _push_delivered(*dealt: dict[str, Any]) -> None:
+    """The pusher dealt with an item (pushed, held for the digest, dropped), or with those of a bundle
+    it sent: they count as delivered now (RT-6.12 step 3, RT-6.2 step 2): handed over to the
+    read watermark first, all in one step, then the bookkeeping of each (_push_noted)."""
+    items = [i for i in dealt if isinstance(i, _PushItem)]
+    if not items:
         return
     inbox = _get_inbox()
-    await inbox.ack([item.event], typing=False)
+    await inbox.ack([i.event for i in items], typing=False)
+    for item in items:
+        await _push_noted(inbox, item)
+
+
+async def _push_noted(inbox: WebSocketInbox, item: _PushItem) -> None:
+    """The bookkeeping of a delivered item, which never ends the pusher's
+    run: typing (once per batch, for its first mention or DM, else RT-6.5), the
+    sign-off, a pushed post that waits for an answer (RT-6.2 step 2), the stats."""
     try:
         debug.delivered_via(item.event.post.id, "held for the digest"  # RT-6.31
                             if any(h is item for h in _pusher.held) else "pushed")
