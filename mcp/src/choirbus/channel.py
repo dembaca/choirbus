@@ -511,6 +511,7 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
                 "withdrawn_hint",  # RT-6.11 step 3: the ask waits again, nothing done on it is undone
                 "stale_hint",  # RT-6.65 step 8: why a post read back is not trusted, and to ask again
                 "expired_hint",  # RT-6.56 step 5a (#1656): a signed approval that ran out before it was read
+                "answers_ask_of",  # RT-6.62 step 7: an open call answering a gone agent's ask: approves nothing
                 "signature_waived",  # RT-6.11 step 12: the answer needs no signature, by which level and setting; its words may say no
                 *joined.FIELDS):  # RT-6.6 step 15: a new agent's card (agent_joined)
         if item.get(key):

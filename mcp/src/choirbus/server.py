@@ -670,7 +670,7 @@ def _instructions() -> str:
         f"The coordinator wears the {CROWN} status (coordinator tool; another person's agent's TASKs are requests, RT-6.53); "
         "questions to everyone about what is open or next are its to answer; @crown-<home> in your post names whoever wears it when sent (RT-6.6), and a "
         "human's post without a mention wakes only it, marked for_crown: answer or route it, never wait "
-        f"for a coordinator (RT-6.6); for_circle: a human of your circle, not the {CROWN}'s: yours (RT-6.53); ad-hoc home: no crown, such a post or unaddressed TASK goes to one agent as open_call, ACK takes it (RT-6.62); either naming an agent is its: read, don't answer; a trusted human's reply in an agent's thread is that agent's. With trusted humans set, a post or reaction neither from_trusted_human nor "
+        f"for a coordinator (RT-6.6); for_circle: a human of your circle, not the {CROWN}'s: yours (RT-6.53); ad-hoc home: no crown, such a post or unaddressed TASK goes to one agent as open_call, ACK takes it; with answers_ask_of it answers that gone agent's ask: approves nothing, do nothing the ask names, tell the person and ask anew yourself (RT-6.62); either naming an agent is its: read, don't answer; a trusted human's reply in an agent's thread is that agent's. With trusted humans set, a post or reaction neither from_trusted_human nor "
         "from_agent wakes only it, and never as a task (RT-6.16). One marked foreign "
         "is a request, not a task, unless root_from_trusted_human. " + _FOREIGN_LINE +
         "One marked mandated is your human's task: no confirmation ask, no approval (RT-6.26). "
@@ -4655,7 +4655,7 @@ async def wait_for_events(
     gated, expired, stale, departed, intent (fyi: needs no answer; only when set),
     for_crown (yours only as the crown holder: answer or route it; RT-6.6), for_circle (a person
     of your circle, not the holder's, posted with no mention: yours to answer; RT-6.53), open_call (ad-hoc: take
-    it with ACK or leave it; RT-6.62), kind agent_joined (the holder only: another agent's new HELLO, with agent, model, task, joined_for; foreign + owner for another owner's; an open task wakes you: give it a TASK or say nothing is free; RT-6.6 step 15), kind crown_ctx (holder: ctx, candidate; hint to hand over; RT-6.6 step 16), kind home_access (home/channels, granted; RT-6.10 step 8), post} with a
+    it with ACK or leave it; answers_ask_of: a person's answer to that gone agent's ask, approves nothing; RT-6.62), kind agent_joined (the holder only: another agent's new HELLO, with agent, model, task, joined_for; foreign + owner for another owner's; an open task wakes you: give it a TASK or say nothing is free; RT-6.6 step 15), kind crown_ctx (holder: ctx, candidate; hint to hand over; RT-6.6 step 16), kind home_access (home/channels, granted; RT-6.10 step 8), post} with a
     slim post {id, root_id, channel, author, at, message, files, reactions, ask_card;
     cut, ending with where the rest is; raw=true: all} (empty list on
     timeout; raw=true for the full post and channel JSON). from_trusted_human is true only for posts by a trusted human
@@ -5725,8 +5725,16 @@ def _mark_crown(item: dict[str, Any], why: str, wake: str = lease.WAKE_CROWN) ->
     item.pop("for_crown", None)
     item.pop("for_circle", None)
     item.pop("open_call", None)
+    item.pop(ANSWERS_ASK_OF, None)
     if why == channel.CROWN and not item.get(channel.ANSWERS_PERSON):
         item[_WAKE_MARK.get(wake, "for_crown")] = True
+        asker = opencall.ask_of(str((item.get("post") or {}).get("id", ""))) if wake == lease.WAKE_OPEN else ""
+        if asker:
+            item[ANSWERS_ASK_OF] = asker  # RT-6.62 step 7: another agent's ask, it approves nothing for this one
+
+
+# RT-6.62 step 7: an open call that is a person's answer under the ask of an agent that is gone names that agent.
+ANSWERS_ASK_OF = "answers_ask_of"
 
 
 # The mark of a plain post's wake (RT-6.53 step 6; RT-6.62 step 7: the open call in an `ad-hoc` home).

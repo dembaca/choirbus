@@ -953,3 +953,34 @@ async def test_two_turns_ending_together_one_seeing_itself_asleep_leave_the_call
         if await _hand_over(post):
             answers.append(name)
     assert answers
+
+
+@pytest.mark.parametrize("word", ["yes", "no"])
+async def test_a_persons_answer_under_a_gone_agents_ask_wakes_one_marked_answers_ask_of(
+        three: World, monkeypatch: pytest.MonkeyPatch, word: str) -> None:
+    """RT-6.62 step 7, #807: a written yes or no in the thread of an ask whose agent is gone is an open call; it
+    wakes exactly one agent (agent-a), marked `open_call` and `answers_ask_of` with the gone agent: an answer to
+    another agent's ask, which approves nothing for the one woken (it holds no such ask)."""
+    from choirbus import asks
+    from choirbus.websocket_inbox import ClassifiedEvent
+
+    monkeypatch.setattr(server, "_get_client", lambda: three.port)
+    home_id = next(iter(await lease.routes(three.port)))
+    root = Post(id=f"n1:{HOME}:5", channel_id=home_id, user_id=NAME_GONE, kind=a2a.ASK,
+                message="ASK: may I deploy?", create_at=999_000)
+    reply = _reply(root, message=word)
+    reply = Post(**{**vars(reply), "channel_id": home_id})
+    woken = {}
+    for name in (NAME_A, NAME_ME, NAME_B):
+        _as(three, name)
+        opencall.reset()
+        await opencall.judge(Chat(posts=(root, reply)), reply, {home_id})
+        item = server._PushItem({"kind": "watched_channel", "from_trusted_human": True, channel.CHANNEL_ID: home_id,
+                                 "post": {"id": reply.id, "root_id": root.id, "message": word}})
+        item.event = ClassifiedEvent(kind="watched_channel", post=reply)
+        monkeypatch.setattr(lease, "_user_id", _uid(name))
+        woken[name] = (await server._push_reason(item, unsure=False), item.get("open_call"),
+                       item.get("answers_ask_of"))
+    assert woken == {NAME_A: (channel.CROWN, True, NAME_GONE), NAME_ME: ("", None, None), NAME_B: ("", None, None)}
+    assert root.id not in asks._read(NAME_A)[0]
+    assert channel.notification({**item, "answers_ask_of": NAME_GONE})["meta"]["answers_ask_of"] == NAME_GONE

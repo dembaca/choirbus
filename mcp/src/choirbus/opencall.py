@@ -67,6 +67,7 @@ class Call:
     passed: bool = False
     ended: bool = False
     handed: bool = False
+    ask_of: str = ""  # the (gone) agent whose ask the reply-call answers (`ask_of`)
 
 
 _calls: dict[str, Call] = {}  # insertion order = age
@@ -121,23 +122,31 @@ def _names_here(post: Post) -> bool:
     return here is None or any(n in here for n in named)
 
 
-async def _is_call_now(client: ChatPort, post: Post) -> bool:
+async def _is_call_now(client: ChatPort, post: Post) -> tuple[bool, str]:
     """`is_call`, or a person's reply (RT-6.62 step 7) that names no agent here and wakes no awake agent of its
-    thread (`_thread_awake`): its author gone, or a thread with no agent in it."""
+    thread (`_reply_call`): its author gone, or a thread with no agent in it. Beside it the agent whose ask the
+    reply answers ('' none)."""
     if is_call(post):
-        return True
+        return True, ""
     if not post.root_id or not post.user_id.startswith(lease.PERSON) or not _own_post(post) or _names_here(post):
-        return False
-    return not await _thread_awake(client, post)
+        return False, ""
+    return await _reply_call(client, post)
 
 
-async def _thread_awake(client: ChatPort, post: Post) -> bool:
-    """An awake agent of the order started the reply's thread or posted in it (a server's own post aside): the
-    reply wakes it as its thread (RT-6.2 step 4), as today. A thread that cannot be read (its root older than the
-    session's memory, a slow bridge: `_thread_posts`) wakes nobody as its thread: in doubt the reply is a call."""
+async def _reply_call(client: ChatPort, post: Post) -> tuple[bool, str]:
+    """Whether the reply is a call: no awake agent of the order started its thread or posted in it (a server's own
+    post aside), which the reply wakes as its thread (RT-6.2 step 4), as today. A thread that cannot be read (its
+    root older than the session's memory, a slow bridge: `_thread_posts`) wakes nobody as its thread: in doubt the
+    reply is a call. Beside it the agent whose ask (`ASK`) is the thread's root: the reply answers that agent's
+    ask, never one of the agent the call wakes (`ask_of`)."""
     asleep = lease.asleep_names()
     awake = {name for name, *_rest in lease.open_order() if name not in asleep}
-    return any(p.user_id in awake for p in await _thread_posts(client, post.root_id) if not a2a.system(p))
+    posts = await _thread_posts(client, post.root_id)
+    if any(p.user_id in awake for p in posts if not a2a.system(p)):
+        return False, ""
+    root = next((p for p in posts if p.id == post.root_id), None)
+    asked = root is not None and root.kind == a2a.ASK and not root.user_id.startswith(lease.PERSON)
+    return True, root.user_id if asked and root is not None else ""
 
 
 async def _read(what: Awaitable[T], about: str) -> T | None:
@@ -274,6 +283,13 @@ def _taken(call: Call, me: str, signs: tuple[set[str], set[str]]) -> bool:
     if call.due:
         call.ended = taken
     return taken
+
+
+def ask_of(post_id: str) -> str:
+    """RT-6.62 step 7: the agent whose ask the open call `post_id` answers (a person's yes or no under the ask of an
+    agent that is gone), '' for none. The push marks it `answers_ask_of`: it approves nothing for the agent woken."""
+    call = _calls.get(post_id)
+    return call.ask_of if call is not None else ""
 
 
 def hand_over(post_id: str) -> None:
@@ -449,12 +465,13 @@ async def judge(client: ChatPort, post: Post, home: Collection[str]) -> None:
     try:
         if post.channel_id not in home or post.id in _calls or not lease._no_crown_now():
             return
-        if not await _is_call_now(client, post):
+        is_one, asker = await _is_call_now(client, post)
+        if not is_one:
             return
         if not trusted_by_any(post.user_id):
             _untrusted_call(client, post)
             return
-        note(post)
+        note(post).ask_of = asker
         _follow(client, post)
     except asyncio.CancelledError:
         raise
