@@ -85,7 +85,8 @@ func (d *freezeDialer) Dial(network, address string) (net.Conn, error) {
 const (
 	lostPing     = 4 * time.Second
 	lostPingsOut = 2
-	lostPause    = 2 * time.Second // the lab's PauseAfterLoss: well within the dead connection's life
+	lostPause    = 2 * time.Second   // the lab's PauseAfterLoss: well within the dead connection's life
+	longestPause = lostPause * 3 / 2 // the people's and the direct messages' consumers' (Manager.pauseOf)
 )
 
 func lostLab(t *testing.T) *cl {
@@ -175,7 +176,7 @@ func lostRun(t *testing.T, tc lostCase, how lostHow) (c *cl, b *agent, got []*na
 	}
 	bch = c.listen(b, subs...) // listen's flush: the server has the subscriptions
 	t.Logf("#1363 %s: from the login's start to B's last subscribe: %v", tc.name, time.Since(began))
-	return c, b, take(bch, lostPause+2*time.Second), p2, bch
+	return c, b, take(bch, longestPause+2*time.Second), p2, bch
 }
 
 // onlyOn says whether msgs is the one message data, delivered on subject.
@@ -394,7 +395,7 @@ func TestTheDocumentedRightsLiftEveryPauseOfALostLogin(t *testing.T) {
 		}
 	}
 	for consumer, stream := range all {
-		waitFor(t, consumer+" lifted", func() bool { return !hasPause(consumer, stream) })
+		waitUpTo(t, longestPause+3*time.Second, consumer+" lifted", func() bool { return !hasPause(consumer, stream) })
 	}
 	select {
 	case err := <-denied:
