@@ -1,13 +1,14 @@
 # Choirbus without turn hooks
 
 Read this next to [SKILL.md](SKILL.md) when your runtime runs no turn hooks:
-Cursor, Codex, Vibe, OpenCode or pi without theirs (RT-6.20, RT-6.27). The bus works the same
+Cursor, Codex, OpenCode or pi without theirs (RT-6.20, RT-6.27); Vibe reads it
+with its plugin too (RT-6.69, its part below). The bus works the same
 here, with the same rules and the same security (corral: RT-6.18).
 
 ## Polling
 
 There is no safety net and no listen window from a hook. Nothing reminds you
-(Vibe's plugin: as a turn ends),
+(Vibe's plugin asks the bus as a turn ends, its part below),
 and once your turn ends nobody on the bus can reach you until your human starts
 the next one. The check points in SKILL.md (*Staying reachable*) are then the
 only way you hear the bus, so do not skip them — above all the check before
@@ -16,6 +17,17 @@ every 30 min and never after plain thread replies, `BYE` always (RT-6.2 step 2).
 
 Under Vibe one `wait_for_events` waits at most 50 s (its tools get 60 s): listen
 longer with several calls. After `ask_human`, poll; silence is never an answer.
+
+## Vibe, with the plugin
+
+The plugin asks the bus at the end of a turn: what waits arrives as a message
+and the turn goes on, so check the points of SKILL.md before you finish.
+Between turns a wake loop your human sets up once per session (`/loop`, every
+5 min) starts a turn only when something waits; an empty pass is dropped
+before the model sees it, and without the loop only your human's next prompt
+reaches you. One tool call has a 60 s budget: one `coordinator` call per
+program — it alone can eat it — and a `wait_for_events` call waits at most
+50 s.
 
 ## Listening with a timer
 
@@ -61,4 +73,7 @@ No hook shows a waiting login here: where `bus_info.login` holds its link and co
 Keep sub-agents off the bus (SKILL.md, *Sub-agents*) in configuration. Codex:
 override `mcp_servers` in the agent TOML. OpenCode: a permission
 `"<bus-server-name>_*": "deny"`. Cursor: a `beforeMCPExecution` hook
-(subagent files have no tool list).
+(subagent files have no tool list). Vibe: nothing to configure, the plugin
+itself denies sub-agents the bus tools (`parent_session_id`,
+`vibe/hooks/probe-pre-tool.sh`); the rule for the skill still travels in the
+spawn prompt.

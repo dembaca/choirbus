@@ -145,6 +145,27 @@ The hooks log to `<Vibe's home>/plugin-data/<install key>/probe/events.jsonl`, r
 you alone: event, session and tool names, token counts and what came of asking the bus, never
 a prompt, a reply or a tool's arguments.
 
+## Under corral
+
+When your `vibe` is `corral run vibe`, Vibe and with it the bus server run inside
+corral's sandbox, which sees the project folder but not your home: a checkout or a
+venv under `~` is invisible to it. Keep checkout and the server's environment inside
+the project instead. In your own terminal, Vibe closed:
+
+```bash
+# step 1 of the install, with the checkout inside the project
+git -C /ABS/PATH/clone worktree add --detach /ABS/PATH/project/.worktrees/choirbus-vibe origin/feat/532-vibe-install
+
+# step 3, with the venv inside the checkout (the default under ~/.cache is not visible)
+cd /ABS/PATH/project/.worktrees/choirbus-vibe
+scripts/vibe-probe-install.sh --checkout "$PWD" --workspace /ABS/PATH/project --venv "$PWD/mcp/.venv"
+```
+
+Only Vibe itself runs in the sandbox; the installer runs outside it, as above. This
+bends the rule of a checkout outside every folder an agent works in: an agent in this
+project can change the folder the server runs from. Fine for a probe; move the
+checkout before this leaves the probe state.
+
 ## Test
 
 ```bash
