@@ -600,3 +600,37 @@ def test_an_agents_system_line_keeps_its_thread_and_only_the_watchs_posts_do_not
     assert server._mine_in([root, reminder, yes], root.id, NAME_A) is False
     facts.add(reminder)
     assert NAME_A not in facts.posters
+
+
+def copy_of(sent: dict[str, Any], n: int) -> Post:
+    """The bridge's copy of a post of the watch, as the history gives it after a restart: under the bridge's
+    account, its NATS original not known, `system` lost, its other props (`watch`) kept."""
+    props = {k: v for k, v in (sent["props"] or {}).items() if k != a2a.system_key()}
+    return Post(id=f"mmcopy{n}", channel_id="work", root_id=sent["root_id"], user_id="m" * 26, create_at=at_min(10),
+                message=sent["message"], props={**props, f"{a2a.user_prefix()}nats_id": f"n1:{HOME}:{n}"})
+
+
+@pytest.mark.parametrize("line", ["reminder", "none-left"])
+async def test_a_copy_of_the_watchs_post_is_no_answer_after_a_restart(three: World, line: str) -> None:
+    """RT-6.62 steps 7 and 9: after a restart the history gives the watch's reminder and the open call's "No
+    agent has taken…" line as the bridge's copies, their originals not known; by their prop `watch` they are the
+    watch's, no answer that takes the post and no activity, so the post is reminded still."""
+    from choirbus import opencall
+
+    post = person(130, ago=20)
+    chat = Chat(post)
+    if line == "reminder":
+        first = await reminded(chat)
+    else:
+        assert await opencall.none_left(chat, post, True)  # type: ignore[arg-type]
+        first = chat.sent[-1:]
+    assert len(first) == 1 and a2a.of_watch(Post(id="x", props=first[0]["props"]))
+    later = Chat(post, copy_of(first[0], 131))
+    assert [s["root_id"] for s in await reminded(later, after_min=30)] == [post.id]
+
+
+async def test_a_copy_of_a_reminder_is_no_activity(three: World) -> None:
+    """RT-6.62 step 9: a reminder's bridge copy (no `system`, its prop `watch` kept) does not extend the day."""
+    old = task(140, ago=2 * 1440)
+    sent = {"root_id": old.id, "message": "🔔", "props": standing(old, 4, ago=10).props}
+    assert await reminded(Chat(old, copy_of(sent, 141))) == []

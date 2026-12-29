@@ -138,9 +138,10 @@ def answered_since(posts: Sequence[Post], names: Mapping[str, str],
 
 
 def _last(thread: Sequence[Post], names: Mapping[str, str]) -> tuple[int, str]:
-    """The thread's last activity: its newest post, an agent's system post (a reminder of the watch) not counted,
-    so the watch's own reminders do not keep an item awake (RT-6.62 step 9)."""
-    said = [p for p in thread if not (a2a.system(p) and not p.user_id.startswith(lease.PERSON))]
+    """The thread's last activity: its newest post, an agent's system post and a post of the watch (a2a.of_watch,
+    also a bridge's copy) not counted, so the watch's own reminders do not keep an item awake (RT-6.62 step 9)."""
+    said = [p for p in thread
+            if not a2a.of_watch(p) and not (a2a.system(p) and not p.user_id.startswith(lease.PERSON))]
     if not said:
         return 0, ""
     p = max(said, key=_at)
@@ -605,9 +606,12 @@ def _answers(q: Post, author: str, client: ChatPort | None, thread: Sequence[Pos
     """Whether a reply takes a person's call for the watch: one by a counted agent, a bridge's copy by the post it
     mirrors (foreignview.original); in doubt taken: a copy whose original this session does not know (it started
     later), an agent's reply whose login record is not (or no longer) usable. A system post, a person's and a
-    Mattermost account's take nothing."""
+    Mattermost account's take nothing, nor a post of the watch (a2a.of_watch: its reminder, the "No agent…" line),
+    also as a bridge's copy whose original is not known."""
     from . import foreignview, natsbus, opencall  # late: foreignview reads the inbox; opencall imports lease
 
+    if a2a.of_watch(q):
+        return False
     got = foreignview.original(client, q, thread) if client is not None else q
     if got is None:
         return True

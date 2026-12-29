@@ -30,7 +30,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable, Collection, Coroutine
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -53,6 +53,7 @@ READ_SEC = 3.0   # a thread or its reactions read at most this long (the inbox a
 KEPT = 256       # open calls known here, the oldest goes first
 UNREAD_SEC = 30.0  # a reply's root whose thread could not be read is not read again for this long (`_root_reads`)
 NONE_LEFT_KEY = "OPENCALL"  # gate's once-per-thread record for "no agent took it"
+NONE_LEFT_MARK = "none-left"  # its prop `watch` (a2a.watch_key): a post of the watch, also as a bridge's copy
 PASSED, NONE_LEFT, TAKEN, WAITING, DONE = "passed", "none-left", "taken", "waiting", "done"
 
 
@@ -538,7 +539,8 @@ async def none_left(client: ChatPort, post: Post, awake: bool = False) -> bool:
     if not gate.first_reply(uid, post.root_id or post.id, NONE_LEFT_KEY):
         return False
     who = await gate.author_name(client, post)
-    return await _system_reply(client, post, (BUSY if awake else NOBODY).format(who=who), uid, NONE_LEFT_KEY)
+    return await _system_reply(client, post, (BUSY if awake else NOBODY).format(who=who), uid, NONE_LEFT_KEY,
+                               {a2a.watch_key(): NONE_LEFT_MARK})
 
 
 async def untrusted(client: ChatPort, post: Post) -> None:
@@ -551,12 +553,14 @@ async def untrusted(client: ChatPort, post: Post) -> None:
     await _system_reply(client, post, text, uid, "REPLIED")
 
 
-async def _system_reply(client: ChatPort, post: Post, text: str, uid: str, key: str) -> bool:
-    """A system reply (RT-6.16 step 9: it wakes no agent); one not posted lets the next look try again."""
+async def _system_reply(client: ChatPort, post: Post, text: str, uid: str, key: str,
+                        props: Mapping[str, Any] | None = None) -> bool:
+    """A system reply (RT-6.16 step 9: it wakes no agent), with `props` besides; one not posted lets the next look
+    try again."""
     try:
         stats.record("post", chars=len(text), w="other")
         await client.post(text, channel_id=post.channel_id or None, root_id=post.root_id or post.id,
-                          props={a2a.system_key(): True})
+                          props={**(props or {}), a2a.system_key(): True})
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — tried again at the next look
