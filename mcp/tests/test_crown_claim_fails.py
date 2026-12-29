@@ -11,8 +11,8 @@ import logging
 import pytest
 from fakes import BOT
 
-from test_crown_nats import (CROWN, NAME_A, NAME_B, NAME_ME, World, _file_crown, _handed_to_b,
-                             _two, claimant)
+from test_crown_nats import (CROWN, NAME_A, NAME_B, NAME_ME, PREFIX, World, _file_crown, _handed_to_b,
+                             _take, _three, _two, claimant)
 from choirbus import crownlog, crownmove, lease
 
 UNCONFIRMED = ("release not confirmed: the claim may not have reached the bus (TimeoutError); the crown mark is off,"
@@ -134,3 +134,72 @@ async def test_a_step_aside_whose_claim_landed_before_it_raised_claims_no_more(
     assert w.fake.claim_marks == [(False, "")]
     assert w.view().holder == NAME_B  # type: ignore[union-attr]
     assert lease.crown_until(NAME_ME) == 0 and not lease.crown_shown(NAME_ME)
+
+
+async def test_a_release_whose_claim_raised_keeps_the_handovers_agent_for_the_next_try(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.38 step 12 (#1836): a HANDOVER named agent-b; the release's claim raises and never
+    arrived. The remembered target stays, so the release tried again still names agent-b (`to=`)
+    and answers handed to it."""
+    await _three(w, {NAME_ME: 5, NAME_A: 6, NAME_B: 7})
+    await w.tick()
+    assert await lease.note_handover(w.port, [PREFIX + NAME_B], "") == NAME_B  # type: ignore[arg-type]
+    _take(w, NAME_B, 20)
+    on = _failing(w, monkeypatch, lands=False)
+    assert await lease.command(w.port, "release") == UNCONFIRMED  # type: ignore[arg-type]
+    assert w.fake.claim_marks == [] and lease._handover_to is not None
+    on[0] = False
+    out = await lease.command(w.port, "release")  # type: ignore[arg-type]
+    assert out.startswith(f"released, handed to {PREFIX}{NAME_B}"), out
+    assert w.fake.claim_marks == [(False, NAME_B)]
+    assert w.view().holder == NAME_B  # type: ignore[union-attr]
+
+
+def _unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """This holder is not reachable and another member is awake: its own server yields (step 5)."""
+    lease._nats_yielded = False
+    monkeypatch.setattr(lease, "_nats_reachable", lambda _rows, _uid: False)
+    monkeypatch.setattr(lease, "_awake_peers", lambda *_a: True)
+
+
+async def test_a_self_yield_whose_claim_never_arrived_is_tried_again_at_the_next_beat(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.38 step 5 (#1836): the unreachable holder's yield claim raises and never reached the bus;
+    the yield is not marked done, so the next beat, with a working claim, yields."""
+    await _holding(w, monkeypatch)
+    _unreachable(monkeypatch)
+    on = _failing(w, monkeypatch, lands=False)
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert not lease._nats_yielded and w.fake.claim_marks == []
+    on[0] = False
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert lease._nats_yielded and len(w.fake.claim_marks) == 1
+    assert w.view().holder == NAME_A  # type: ignore[union-attr]
+
+
+async def test_a_self_yield_whose_claim_landed_before_it_raised_is_not_marked_done(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.38 step 5 (#1836): the yield claim reached the stream, only its ack timed out: the yield
+    is not marked done, the mark is off, and the view (agent-a ahead) decides."""
+    await _holding(w, monkeypatch)
+    _unreachable(monkeypatch)
+    _failing(w, monkeypatch, lands=True)
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert not lease._nats_yielded and len(w.fake.claim_marks) == 1
+    assert not lease.crown_shown(NAME_ME) and w.view().holder == NAME_A  # type: ignore[union-attr]
+
+
+async def test_a_failed_step_aside_drops_no_remembered_handover(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.38 step 12 (#1836): with 64 handovers stepped aside for, a step aside whose claim raises
+    drops none of them; only one that went out makes room."""
+    old = {(NAME_A, f"agent-{i}", float(i)) for i in range(64)}
+    lease._stepped_aside = set(old)
+    await _handed_to_b(w)
+    _file_crown()
+    on = _failing(w, monkeypatch, lands=False)
+    assert await w.tick() == ""
+    assert lease._stepped_aside == old
+    on[0] = False
+    await w.tick()
+    assert len(lease._stepped_aside) == 64 and (NAME_A, "agent-0", 0.0) not in lease._stepped_aside
