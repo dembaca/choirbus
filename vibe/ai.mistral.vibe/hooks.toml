@@ -1,4 +1,4 @@
-# choirbus-vibe plugin hooks (issue #532): turn-end.sh is the bus's, the others are probes.
+# choirbus-vibe plugin hooks (issue #532): turn-end.sh and wake.sh are the bus's, the others are probes.
 #
 # Each hook is a POSIX sh script in hooks/, sharing hooks/probe-lib.sh; the
 # scripts log to $PLUGIN_DATA/probe/events.jsonl (never a prompt, a reply or a
@@ -26,6 +26,14 @@ type = "pre_agent"
 command = 'sh "$PLUGIN_ROOT/hooks/probe-pre-agent.sh"'
 timeout = 10.0
 description = "Log the turn; answer /choirbus-join in the terminal alone"
+
+[[hooks]]
+name = "choirbus-vibe-wake"
+type = "pre_agent"
+match = "main"
+command = 'sh "$PLUGIN_ROOT/hooks/wake.sh"'
+timeout = 15.0
+description = "Refuse a pass of the wake loop you set up, and no other prompt, while nothing waits on the bus (RT-6.69)"
 
 [[hooks]]
 name = "choirbus-vibe-probe-statusline"

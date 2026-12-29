@@ -605,7 +605,7 @@ def test_the_run_ends_well(turn: Run) -> None:
 
 def test_every_hook_has_a_check() -> None:
     hooks = (ROOT / "vibe/ai.mistral.vibe/hooks.toml").read_text()
-    assert hooks.count("\n[[hooks]]\n") == len(HOOK_EVENTS)
+    assert hooks.count("\n[[hooks]]\n") == len(HOOK_EVENTS) + 1  # the wake loop's: test_vibe_wake.py
 
 
 @pytest.mark.parametrize("event", HOOK_EVENTS)

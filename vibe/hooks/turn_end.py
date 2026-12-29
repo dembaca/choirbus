@@ -85,6 +85,19 @@ def call(to: tuple[int, str], method: str, path: str, timeout: float,
         link.close()
 
 
+def last_end() -> Path:
+    """When the main agent's last turn ended (epoch ms): the wake loop asks what came since (wake.py)."""
+    return Path(os.environ["PLUGIN_DATA"]) / "last-end"
+
+
+def note_end() -> int:
+    now = int(time.time() * 1000)
+    new = last_end().with_suffix(".tmp")
+    new.write_text(str(now))
+    os.replace(new, last_end())
+    return now
+
+
 class Turn:
     """What this turn's earlier ends asked: retries, drain rounds, the sign-off, the posts named
     (`told`) and those of them not yet marked at the server (`unmarked`)."""
@@ -116,7 +129,8 @@ class Turn:
         self.file.unlink(missing_ok=True)
 
     def query(self) -> str:
-        """No push: nothing wakes an idle Vibe session, and only a person starts its turns."""
+        """No push: the bus cannot wake an idle Vibe session. Only a prompt of the person, or of a
+        loop they set up (wake.py), starts a turn."""
         return (f"/v1/turn-end?drains={self.drains}&signoff_asked={int(self.signoff)}"
                 "&by_bus=0&push=0&unanswered=1")
 
@@ -164,6 +178,7 @@ def ask(payload: dict[str, Any]) -> tuple[str, dict[str, str] | None]:
 def main() -> None:
     payload = probe_json.read()
     try:
+        note_end()  # held or not: the end that follows a retry notes a later one
         came, said = ask(payload)
     except Exception as exc:  # noqa: BLE001 — whatever fails, the turn ends as without the bus
         came, said = f"failed: {type(exc).__name__}", None

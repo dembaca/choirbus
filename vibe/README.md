@@ -7,7 +7,7 @@ with the `ai.mistral.vibe` extension; Vibe skips the hooks of a Claude Code
 plugin, so the plugin is native even though the repository root also ships
 the Claude Code one.
 
-State: **probe** (issue #532). The turn-end hook asks the bus ([RT-6.69](../docs/arc42/06-runtime-view.md#669-vibe-asks-the-bus-at-the-end-of-a-turn));
+State: **probe** (issue #532). The turn-end hook and the wake loop's ask the bus ([RT-6.69](../docs/arc42/06-runtime-view.md#669-vibe-asks-the-bus-at-the-end-of-a-turn));
 the other hooks are probes. What works and
 what is still a placeholder is written per hook in `ai.mistral.vibe/hooks.toml`
 and in the `hooks/` scripts.
@@ -30,7 +30,7 @@ vibe/
   they run from the session's pinned copy of the plugin with `PLUGIN_ROOT`
   and `PLUGIN_DATA` in the environment.
 - `pre_agent` deny blocks a prompt before the model sees it (the
-  `/choirbus-join` answer), `post_agent` deny injects a retry user message
+  `/choirbus-join` answer, an empty pass of the wake loop), `post_agent` deny injects a retry user message
   (what waits on the bus at the turn's end; three per turn, shared by all
   hooks), `pre_tool` sees
   `parent_session_id` (sub-agents denied the bus tools), `post_llm` carries
@@ -49,8 +49,35 @@ unread messages, a post without an answer in its thread, a due `IDLE`. If so, th
 words arrive as a message in the session and the turn goes on, three times at most. If the
 server does not answer, the turn ends normally. The steps and what happens when one fails:
 [RT-6.69](../docs/arc42/06-runtime-view.md#669-vibe-asks-the-bus-at-the-end-of-a-turn).
-What comes after the turn's end waits for your next prompt. Run one Vibe session per project:
-a second one there would ask the first one's server.
+What comes after the turn's end waits for your next prompt, or for a pass of the wake loop.
+Run one Vibe session per project: a second one there would ask the first one's server.
+
+## Waking the agent: a loop you set up
+
+Nothing on the bus can wake an idle Vibe session, but Vibe can repeat a prompt on a schedule.
+If you want the agent to hear the bus between your prompts, set up this loop once per session,
+after the agent has signed on: type `/loop`, press Enter, then `n`, fill in the form and press Enter.
+
+```
+Title         Choirbus wake
+Every         5m
+Instructions  Read what waits for you on the bus with wait_for_events and deal with it.
+```
+
+On each pass a hook asks the session's bus server whether something waits. If so, the prompt
+starts the agent, which costs a turn. If not, or if the server does not answer, the hook refuses the
+prompt before the model sees it: that pass costs no request
+([RT-6.69](../docs/arc42/06-runtime-view.md#669-vibe-asks-the-bus-at-the-end-of-a-turn)).
+
+- **Take the title and the instructions word for word**, and use the form: the hook knows the loop by
+  them and refuses no other prompt. With `/loop 5m …` on one line the model writes the loop's text; if
+  it differs, every pass starts the agent.
+- **What you see on an empty pass:** two more lines in the transcript, `⏵ Choirbus wake` and a rule.
+  Your draft in the input stays. While another window has the focus, Vibe also rings the terminal's
+  bell and sets the title to "Task Complete", as after any turn; `enable_notifications = false` in
+  Vibe's `config.toml` turns that off for every turn.
+- **When it runs:** only while this session is open and idle; the shortest interval is `30s`. `/loop`
+  lists the loop, `d` deletes it. A tool that needs your yes waits for you in these turns too.
 
 ## Install (probe, from a checkout)
 
@@ -128,9 +155,11 @@ runs the plugin in a real `vibe -p`, against a fake model and a dummy MCP server
 both again: no login, no provider, no bus, nothing read from `~/.vibe`. It checks that every
 hook runs, that a tool call arrives and that a `deny` stops one. Two runs have the real server,
 put there by the installer, off the bus: it must start within Vibe's 10 s, answer
-`bus_info`, and the turn-end hook must find it. What waits at a turn's end comes from a
-stand-in for the server's hook API there; the hook against the server's own hook API, without
-Vibe, is in [mcp/tests/test_vibe_turn_end.py](../mcp/tests/test_vibe_turn_end.py). The installer's own checks are in
+`bus_info`, and the turn-end hook must find it. What waits on the bus comes from a
+stand-in for the server's hook API there. The wake loop runs in Vibe's app server, the process
+behind its terminal UI ([tests/vibe/test_vibe_wake.py](../tests/vibe/test_vibe_wake.py)). Both
+hooks against the server's own hook API, without Vibe, are in
+[mcp/tests/test_vibe_turn_end.py](../mcp/tests/test_vibe_turn_end.py). The installer's own checks are in
 [tests/vibe/test_vibe_install.py](../tests/vibe/test_vibe_install.py) and need no Vibe. Without `vibe` on the PATH
 the Vibe runs are skipped and the exit status is 0. Known gaps are `XFAIL`; one that is mended turns the
 run red (`XPASS(strict)`) until its mark is taken off. The tested Vibe version is
@@ -138,6 +167,6 @@ run red (`XPASS(strict)`) until its mark is taken off. The tested Vibe version i
 
 ## Not here yet
 
-- The presence per turn, the server API wiring of the other hooks, the wake of an
-  idle session, the compaction handoff (Vibe has no compaction hook), and the packaged
+- The presence per turn, the server API wiring of the other hooks, a wake of an
+  idle session without the loop, the compaction handoff (Vibe has no compaction hook), and the packaged
   server start of the OpenCode and pi packages (`start.py` with the commit's pins).

@@ -1,6 +1,6 @@
-"""RT-6.69 the Vibe plugin's turn-end hook (vibe/hooks/turn-end.sh) against the server's own hook
-API, with a stand-in only for the chat behind it: no Vibe, no bus. The hook in a real Vibe is
-checked in tests/vibe/test_vibe_e2e.py."""
+"""RT-6.69 the Vibe plugin's turn-end hook (vibe/hooks/turn-end.sh) and the one of the person's
+wake loop (vibe/hooks/wake.sh) against the server's own hook API, with a stand-in only for the
+chat behind it: no Vibe, no bus. The hooks in a real Vibe are checked in tests/vibe/."""
 
 import asyncio
 import hashlib
@@ -23,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[2]
 UID = "u" * 26
 OTHER = "o" * 26
 ASKED = "a" * 26
+#: The wake loop's title and instructions; Vibe joins them to its prompt.
+LOOP = ("Choirbus wake", "Read what waits for you on the bus with wait_for_events and deal with it.")
 
 
 @pytest.fixture(autouse=True)
@@ -57,10 +59,20 @@ class Vibe:
 
     async def turn_ends(self, turn="t1", session="s1"):
         """The hook's answer, {} for none."""
-        payload = {"hook_event_name": "post_agent", "session_id": session, "turn_id": turn,
-                   "cwd": str(self.project), "response_text": "SECRET-REPLY"}
+        return await self.hook("turn-end.sh", {"hook_event_name": "post_agent", "session_id": session,
+                                               "turn_id": turn, "response_text": "SECRET-REPLY"})
+
+    async def lets_through(self, prompt="\n".join(LOOP)):
+        """Whether a prompt reaches the model: a pass of the wake loop, unless another is given."""
+        got = await self.hook("wake.sh", {"hook_event_name": "pre_agent", "session_id": "s1", "turn_id": "t1",
+                                          "input_kind": "user", "prompt": prompt})
+        assert not got or got["decision"] == "deny"
+        return not got
+
+    async def hook(self, script, payload):
+        payload = {"cwd": str(self.project), **payload}
         hook = await asyncio.create_subprocess_exec(
-            "/bin/sh", str(self.root / "hooks/turn-end.sh"), cwd=self.root,
+            "/bin/sh", str(self.root / "hooks" / script), cwd=self.root,
             env={"PATH": os.environ["PATH"], "HOME": str(self.home), "PLUGIN_ROOT": str(self.root),
                  "PLUGIN_DATA": str(self.data), "CB_PROBE_PYTHON": self.python,
                  # neither may lead the hook away from its own server
@@ -70,11 +82,11 @@ class Vibe:
         assert (hook.returncode, err) == (0, b"")
         return json.loads(out) if out else {}
 
-    def came(self):
-        """What the log says came of each turn end."""
+    def came(self, event="turn_end"):
+        """What the log says came of each turn end, or of each pass of the loop ("wake")."""
         lines = (self.data / "probe/events.jsonl").read_text()
         assert "SECRET-REPLY" not in lines
-        return [e["payload"]["bus"] for e in map(json.loads, lines.splitlines()) if e["event"] == "turn_end"]
+        return [e["payload"]["bus"] for e in map(json.loads, lines.splitlines()) if e["event"] == event]
 
     def kept(self):
         return list((self.data / "turn-end").glob("*"))
@@ -256,3 +268,109 @@ async def test_a_state_folder_that_is_a_link_is_not_followed(vibe, serve, waits)
     vibe.state.symlink_to(moved)
     assert await vibe.turn_ends() == {}
     assert vibe.came() == ["no server"]
+
+
+# --- the wake loop: a prompt that Vibe's /loop repeats, refused while nothing waits -------------
+
+
+def at_home(*messages):
+    """The same in a home: the server wakes nobody without one."""
+    client = chat(*messages)
+    client.project_channel_name = "work"
+    return client
+
+
+async def test_a_pass_wakes_the_agent_only_while_something_waits(vibe, serve, waits):
+    """RT-6.69: the pass is refused, then let through, and asking reads nothing."""
+    await serve(at_home("IDLE · done"))
+    assert not await vibe.lets_through()
+    waits["dm"] = 1
+    assert await vibe.lets_through()
+    assert waits == {"dm": 1}
+    waits.clear()
+    assert not await vibe.lets_through()
+    assert vibe.came("wake") == ["nothing", "dm", "nothing"]
+
+
+@pytest.mark.parametrize("prompt", [
+    "", LOOP[0], LOOP[1], "\n".join(LOOP) + " Now.", "Please: " + "\n".join(LOOP), " ".join(LOOP),
+    "\n".join(LOOP).lower(), "/loop 5m " + "\n".join(LOOP), json.dumps({"prompt": "\n".join(LOOP)}), "\\n".join(LOOP)])
+async def test_a_prompt_of_the_persons_own_goes_through_unasked(vibe, prompt):
+    """RT-6.69: also one that quotes the loop's words, and with no server there."""
+    assert await vibe.lets_through(prompt)
+    assert not (vibe.data / "probe").exists()
+
+
+async def test_an_agent_that_has_not_signed_on_is_not_woken(vibe, serve, waits):
+    """RT-6.69: the server's own gate (RT-6.2 step 3): no post in the home yet."""
+    await serve(at_home())
+    waits["dm"] = 1
+    assert not await vibe.lets_through()
+    assert vibe.came("wake") == ["nothing"]
+
+
+async def test_in_doubt_a_pass_does_not_wake(vibe, serve, waits):
+    """RT-6.69: no server, no bus session, another key; the next pass asks again."""
+    waits["dm"] = 1
+    assert not await vibe.lets_through()
+    api = await serve(None)
+    assert not await vibe.lets_through()
+    port = api.endpoint.rsplit(":", 1)[1]
+    vibe.point_at(port, key="another")
+    assert not await vibe.lets_through()
+    assert vibe.came("wake") == ["no server", "status 503", "status 401"]
+    await serve(at_home("IDLE · done"))
+    assert await vibe.lets_through()
+
+
+@pytest.mark.parametrize("broken", ["wake.py", "probe-lib.sh", "probe_json.py"])
+async def test_a_broken_hook_does_not_wake(vibe, serve, waits, broken):
+    """RT-6.69: Vibe lets a prompt through when its hook fails, so this one never fails open."""
+    await serve(at_home("IDLE · done"))
+    waits["dm"] = 1
+    (vibe.root / "hooks" / broken).write_text("exit 3 )")
+    assert not await vibe.lets_through()
+
+
+async def test_a_server_that_does_not_answer_refuses_the_pass_in_the_hooks_time(vibe):
+    """RT-6.69: also one that keeps sending, each byte within the call's own timeout."""
+    async def slow(reader, writer):
+        try:
+            while True:
+                writer.write(b"HTTP/1.1 200 OK\r\n" if reader.at_eof() else b"H")
+                await writer.drain()
+                await asyncio.sleep(1)
+        except ConnectionError:
+            pass
+
+    async with await asyncio.start_server(slow, "127.0.0.1", 0) as stand_in:
+        vibe.point_at(stand_in.sockets[0].getsockname()[1])
+        began = time.monotonic()
+        assert not await vibe.lets_through()
+        assert 8 < time.monotonic() - began < 14
+
+
+async def test_a_pass_asks_what_came_since_the_last_turn_ended(vibe, serve, waits, monkeypatch):
+    """RT-6.69: without a connected inbox the server goes by that time, so what the agent read
+    in its last turn does not wake it again."""
+    asked = []
+    real = hookapi._wake_query
+    monkeypatch.setattr(hookapi, "_wake_query", lambda query: asked.append(real(query)) or asked[-1])
+    await serve(at_home("IDLE · done"))
+    before = int(time.time() * 1000)
+    await vibe.lets_through()
+    await vibe.lets_through()
+    assert before <= asked[0][0] == asked[1][0]
+    ended = int(time.time() * 1000)
+    await vibe.turn_ends()
+    await vibe.lets_through()
+    assert asked[2][0] >= ended
+    assert all(time.time() < until < time.time() + 61 for _, until in asked)
+
+
+def test_the_readme_gives_the_loops_words():
+    """RT-6.69: what the person types into Vibe's form is what the hook compares with."""
+    readme = (ROOT / "vibe/README.md").read_text()
+    assert f"Title         {LOOP[0]}\n" in readme
+    assert f"Instructions  {LOOP[1]}\n" in readme
+    assert '"prompt": ' + json.dumps("\n".join(LOOP)) in (ROOT / "vibe/hooks/wake.sh").read_text()
