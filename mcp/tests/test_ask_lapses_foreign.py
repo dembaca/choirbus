@@ -114,3 +114,21 @@ def test_a_foreign_ask_not_asked_anew_yet_is_tried_at_the_next_heartbeat(case: C
     asyncio.run(run())
 
 
+
+
+def test_the_third_answer_to_the_servers_ask_is_a_no_without_its_card(case: Case) -> None:
+    """Whose ask it is says the held request's entry where the asks file has lost the ask's card; while the store cannot
+    tell, and for an ask of the agent's with three answers, the third answer is no refusal."""
+    asyncio.run(_out(case))
+    case.monkeypatch.setattr(asks, "_all_cards", lambda _uid: {})
+    three = ["Yes, and here", "Once", "No"]
+    asks.add(AGENT, FIRST, "dembaca", kind="question", answers=three)
+    asks.add(AGENT, "own", "dembaca", answers=three)
+    assert not asks.is_foreign(AGENT, FIRST)
+    assert asks.noes(AGENT, FIRST) == {"no", "choice 3"}
+    assert asks.noes(AGENT, "own") == {"no"}
+
+    def busy(*_a: Any) -> None:
+        raise foreignhold.Busy("locked")
+    case.monkeypatch.setattr(foreignopenask, "entry_of_ask", busy)
+    assert asks.noes(AGENT, FIRST) == {"no"}

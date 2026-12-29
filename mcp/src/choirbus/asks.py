@@ -923,12 +923,24 @@ def refuses(uid: str, post_id: str) -> bool:
     return len(answers) != 2 or go_no_go_of(answers)
 
 
+def _servers_own(uid: str, post_id: str) -> bool:
+    """`is_foreign`, and of an ask whose card is gone from the file whether a held request's entry names it. While the
+    store cannot tell it is taken as the agent's: its third answer may be a go."""
+    if typed_of(_all_cards(uid).get(post_id, "")):
+        return is_foreign(uid, post_id)
+    from . import foreignhold, foreignopenask  # late: a hook reads this module without the signatures' library
+    try:
+        return foreignopenask.entry_of_ask(uid, post_id) is not None
+    except foreignhold.Busy:
+        return False
+
+
 def noes(uid: str, post_id: str) -> frozenset[str]:
     """The words that are a no to that ask: 👎 where it `refuses`; 3️⃣ too on the server's own for a held request, 2️⃣
     where the ask offers go and no-go, nothing, or the file does not say what."""
     if not refuses(uid, post_id):
         return frozenset()
-    if is_foreign(uid, post_id):
+    if _servers_own(uid, post_id):
         return frozenset({"no", "choice 3"})
     return frozenset({"no", "choice 2"} if len(answers_of(uid, post_id)) in (0, 2) else {"no"})
 
