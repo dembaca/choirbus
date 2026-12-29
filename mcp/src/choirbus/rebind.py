@@ -188,8 +188,8 @@ def line(source: str, open_ids: list[str] | None) -> str:
 
 def context(source: str, hello: str, rows: list[dict[str, object]] | None, carried: str = "") -> str:
     """The new conversation's context (the hook's additionalContext): what it took over. `rows`
-    None: the TASKs could not be read (in time). `carried`: the crown's note and, after `/clear`, the own
-    latest posts."""
+    None: the TASKs could not be read (in time). `carried`: after `/clear` the asks; the own
+    latest posts, the last IDLE and the crown's note."""
     what = "after /clear" if source == "clear" else "after /resume"
     head = (f"Choirbus (RT-6.60): {what} this conversation keeps the running bus session: your agent "
             f"name and your HELLO thread{f' {hello}' if hello else ''}.")

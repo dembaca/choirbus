@@ -332,14 +332,18 @@ async def test_the_tool_after_clear_posts_the_line_and_hands_over(monkeypatch: p
     async def bus_client() -> object:
         return object()
 
-    async def state(_client: object) -> tuple[str, list[dict[str, Any]]]:
-        return "n1:home:7", [{"task": "n1:home:9", "title": "fix the rebind", "state": "working"}]
+    async def hello(_client: object) -> str:
+        return "n1:home:7"
+
+    async def rows(_client: object, _sec: float) -> list[dict[str, Any]]:
+        return [{"task": "n1:home:9", "title": "fix the rebind", "state": "working"}]
 
     async def hello_line(_client: object, line: str) -> None:
         lines.append(line)
 
     monkeypatch.setattr(server, "_bus_client", bus_client)
-    monkeypatch.setattr(server, "_rebind_state", state)
+    monkeypatch.setattr(server, "_rebind_hello", hello)
+    monkeypatch.setattr(server, "_rebind_tasks", rows)
     monkeypatch.setattr(lease, "hello_line", hello_line)
     monkeypatch.setattr(server, "_status_file", statusfile.StatusFile())
     assert json.loads(await server.rebind_session(NEW, "clear")) == {}  # not armed
@@ -374,16 +378,23 @@ def _handover(monkeypatch: pytest.MonkeyPatch, *, reads: float = 0.0, posts: flo
     async def bus_client() -> object:
         return object()
 
-    async def state(_client: object) -> tuple[str, list[dict[str, Any]]]:
+    async def hello(_client: object) -> str:
+        return "n1:home:7"
+
+    async def rows(_client: object, sec: float) -> list[dict[str, Any]] | None:
+        if reads > sec:
+            await asyncio.sleep(sec)
+            return None
         await asyncio.sleep(reads)
-        return "n1:home:7", [{"task": "n1:home:9", "title": "fix the rebind", "state": "working"}]
+        return [{"task": "n1:home:9", "title": "fix the rebind", "state": "working"}]
 
     async def hello_line(_client: object, line: str) -> None:
         await asyncio.sleep(posts)
         lines.append(line)
 
     monkeypatch.setattr(server, "_bus_client", bus_client)
-    monkeypatch.setattr(server, "_rebind_state", state)
+    monkeypatch.setattr(server, "_rebind_hello", hello)
+    monkeypatch.setattr(server, "_rebind_tasks", rows)
     monkeypatch.setattr(lease, "hello_line", hello_line)
     monkeypatch.setattr(server, "_status_file", statusfile.StatusFile())
     return lines
@@ -429,11 +440,11 @@ async def test_the_tool_is_hidden_from_the_model():
     assert meta.get("ui", {}).get("visibility") == ["app"]
 
 
-@pytest.mark.parametrize(("came", "posts"), [("clear", True), ("resume", False)])
-async def test_the_new_context_brings_the_crown_and_after_clear_the_posts(monkeypatch: pytest.MonkeyPatch,
-                                                                          came: str, posts: bool):
-    """RT-6.60 step 6, RT-6.6 step 17: the holder is told after /clear and a resume; the own
-    latest posts come back after /clear only, a resumed conversation has its own."""
+@pytest.mark.parametrize("came", ["clear", "resume"])
+async def test_the_new_context_brings_the_crown_and_the_posts(monkeypatch: pytest.MonkeyPatch,
+                                                             came: str):
+    """RT-6.60 step 6, RT-6.6 step 17: the holder is told after /clear and a resume, and gets its
+    own latest posts."""
     _handover(monkeypatch)
 
     async def own(_client: object) -> str:
@@ -449,7 +460,7 @@ async def test_the_new_context_brings_the_crown_and_after_clear_the_posts(monkey
     source = "clear" if came == "clear" else rebind.PROMPT
     text = (await _call(NEW, source))["hookSpecificOutput"]["additionalContext"]
     assert "You hold the crown" in text and "CronList" in text
-    assert (" POSTS" in text) == posts
+    assert " POSTS" in text
 
 
 async def test_posts_that_take_too_long_leave_the_context(monkeypatch: pytest.MonkeyPatch):

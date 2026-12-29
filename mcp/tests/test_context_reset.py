@@ -449,15 +449,63 @@ async def test_the_clear_closes_the_ask_and_brings_asks_and_handoff_back(bus, mo
     monkeypatch.setattr(hookapi, "_uid", key)
     usage.record({"ctx": 70})
     await server._context_cleared(bus)
-    text = await server._after_clear(bus, "")
+    text = await server._rebind_asks(bus, listed=False) + await server._rebind_posts(bus, 3)
     await asyncio.sleep(0)
     assert not asks.is_open(BOT, ask) and (ask, a2a.done_reaction()) in bus.reacted
     assert usage.ctx() is None and contextreset.due(BOT, None, True, now=10**10) == ""
     assert first["ask"] in text and "Merge #61?" in text and "Archive #60?" in text
     assert "LATEST" in text and "IDLE h1" in text and "next: tests" in text
     assert ask not in text
-    crowned = await server._after_clear(bus, "crown note")
+    crowned = await server._rebind_asks(bus, listed=True)
     assert first["ask"] not in crowned and "Archive #60?" in crowned  # the crown's note lists the open ones
+
+
+@pytest.mark.parametrize(("came", "at_prompt"), [("clear", False), ("resume", True)])
+async def test_tasks_that_never_come_leave_the_rest(bus, monkeypatch, came, at_prompt):
+    """RT-6.60 step 6 with RT-6.68: what is local, the own posts, the last IDLE and the HELLO line do not
+    wait for the open TASKs."""
+    contextreset.posted(BOT, "h1", "IDLE · done: the parser, next: tests", 1)
+    ownpost.record(BOT, WORK, post_of({"id": "r" * 26, "user_id": BOT, "channel_id": WORK,
+                                       "message": "HELLO · agent-worker", "create_at": 1}))
+    lines: list[str] = []
+
+    async def client():
+        return bus
+
+    async def key(_client):
+        return BOT
+
+    async def me(_client):
+        return SimpleNamespace(id=BOT, username="agent-worker")
+
+    async def own(_client):
+        return " LATEST"
+
+    async def work(_client):
+        return [], {}
+
+    async def never(*_a):
+        await asyncio.Event().wait()
+
+    async def line(_client, text):
+        lines.append(text)
+
+    monkeypatch.setattr(server, "_bus_client", client)
+    monkeypatch.setattr(server.identity, "self_key", key)
+    monkeypatch.setattr(server.identity, "self_me", me)
+    monkeypatch.setattr(hookapi, "_uid", key)
+    monkeypatch.setattr(hookapi, "own_latest", own)
+    monkeypatch.setattr(lease, "crown_word", lambda uid: "held")
+    monkeypatch.setattr(server.lease, "hello_line", line)
+    monkeypatch.setattr(server, "_work_posts", work)
+    monkeypatch.setattr(server, "_tasks", never)
+    monkeypatch.setattr(server, "REBIND_PROMPT_SEC" if at_prompt else "REBIND_CLEAR_SEC", 0.3)
+    out = await asyncio.wait_for(server._rebind_handover(came, at_prompt=at_prompt), 3)
+    text = out["hookSpecificOutput"]["additionalContext"]
+    assert f"your HELLO thread {'r' * 26}" in text and "You hold the crown" in text
+    assert "LATEST" in text and "IDLE h1" in text and "could not be read" in text
+    what = "context cleared" if came == "clear" else "conversation resumed"
+    assert lines == [f"{what} · open TASKs not read"]
 
 
 @pytest.mark.parametrize("client", [False, True])
@@ -568,16 +616,13 @@ async def test_the_handover_tells_of_a_clear_only(monkeypatch, came, cleared):
     async def done(c):
         seen.append(c)
 
-    async def state(_client):
-        return "", None
-
-    async def none(*_a):
+    async def none(*_a, **_kw):
         return ""
 
     monkeypatch.setattr(server, "_bus_client", client)
     monkeypatch.setattr(server, "_context_cleared", done)
-    monkeypatch.setattr(server, "_rebind_state", state)
-    monkeypatch.setattr(server, "_after_clear", none)
+    for read in ("_rebind_hello", "_rebind_asks", "_rebind_posts", "_rebind_tasks"):
+        monkeypatch.setattr(server, read, none)
     monkeypatch.setattr(server.lease, "hello_line", none)
     await server._rebind_handover(came, at_prompt=False)
     assert len(seen) == cleared

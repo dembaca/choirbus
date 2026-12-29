@@ -4098,18 +4098,6 @@ async def _context_cleared(client: ChatPort | None) -> None:
         log.info("context reset not noted: %s", type(exc).__name__)
 
 
-async def _after_clear(client: ChatPort, crown: str) -> str:
-    """RT-6.68: what the context after `/clear` brings back besides the crown's note: the open and
-    queued asks, the own latest posts and the kept handoff."""
-    try:
-        own = await _rebind_posts(client)
-        own += await hookapi.kept_handoff(client, own)
-        return hookapi.asks_back(await identity.self_key(client), listed=bool(crown)) + own
-    except Exception as exc:  # noqa: BLE001 — the context goes without them
-        log.info("rebind: asks not read: %s", type(exc).__name__)
-        return ""
-
-
 async def _forwarded_card(client: ChatPort, uid: str, question: str, title: str,
                           note: str) -> tuple[str, str, str]:
     """RT-6.25 step 6, #1357: the forwarded ask's context, recommendation and decision: the
@@ -4402,9 +4390,12 @@ async def rebind_session(session_id: str = "", source: str = "") -> str:
 # The prompt's `mcp_tool` hook has 5 s (hooks.json), and Claude Code drops the answer of a later
 # one: what the hand-over reads and posts at a prompt ends before.
 REBIND_PROMPT_SEC = 3.0
-# After `/clear` the hook has 10 s: the whole hand-over ends before, the own posts within their part.
+# After `/clear` the hook has 10 s: the whole hand-over ends before. In that order, each read with a
+# bound of its own: what is local, the own posts, the open TASKs; the rest is for the HELLO line.
 REBIND_CLEAR_SEC = 8.0
 REBIND_POSTS_SEC = 3.0
+REBIND_TASKS_SEC = 3.0
+REBIND_LINE_SEC = 1.0
 
 
 async def _rebind(new: str, source: str) -> dict[str, Any]:
@@ -4431,26 +4422,47 @@ async def _rebind(new: str, source: str) -> dict[str, Any]:
 async def _rebind_handover(came: str, *, at_prompt: bool) -> dict[str, Any]:
     """RT-6.60 step 6, after the move: the HELLO line and the answer to the hook that called,
     under its own event name (Claude Code drops another). Within REBIND_PROMPT_SEC at a prompt,
-    else REBIND_CLEAR_SEC: what was read by then goes out, the crown's note first (local data)."""
-    hello, rows, crown, own = "", None, "", ""
+    else REBIND_CLEAR_SEC. A read that takes longer than its bound is left out; the line goes out
+    in every case."""
+    hello, rows, crown, asked, own = "", None, "", "", ""
+    client = None
     limit = REBIND_PROMPT_SEC if at_prompt else REBIND_CLEAR_SEC
+    end = asyncio.get_running_loop().time() + limit
+    reserve = min(REBIND_LINE_SEC, limit / 3)  # for the line
+
+    def left() -> float:
+        return max(0.0, end - asyncio.get_running_loop().time())
+
     try:
-        async with asyncio.timeout(limit):
+        async with asyncio.timeout_at(end):
             client = await _bus_client()
             if came == "clear":
                 await _context_cleared(client)  # also off the bus (RT-6.68): it is noted locally
             if client is None:
                 return {}
+            hello = await _rebind_hello(client)
             crown = await _rebind_crown(client)
-            hello, rows = await _rebind_state(client)
-            ids = None if rows is None else [str(r.get("task")) for r in rows]
-            await lease.hello_line(client, rebind.line(came, ids))
             if came == "clear":
-                own = await _after_clear(client, crown)
+                asked = await _rebind_asks(client, listed=bool(crown))
+            own = await _rebind_posts(client, min(REBIND_POSTS_SEC, (limit - reserve) / 2))
+            rows = await _rebind_tasks(client, min(REBIND_TASKS_SEC, left() - reserve))
     except TimeoutError:
         log.info("rebind: the hand-over took longer than %s s", limit)
+    if client is not None:
+        ids = None if rows is None else [str(r.get("task")) for r in rows]
+        # waited for, never cancelled: the line goes out although the answer can wait no longer
+        await asyncio.wait({_in_background(lease.hello_line(client, rebind.line(came, ids)))}, timeout=left())
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit" if at_prompt else "SessionStart",
-                                   "additionalContext": rebind.context(came, hello, rows, own + crown)}}
+                                   "additionalContext": rebind.context(came, hello, rows, asked + own + crown)}}
+
+
+async def _rebind_hello(client: ChatPort) -> str:
+    """The HELLO thread's root, "" where none is kept or it cannot be read (local data)."""
+    try:
+        return str(ownpost.read((await identity.self_me(client)).id).get("HELLO") or "")
+    except Exception as exc:  # noqa: BLE001 — the context goes without it
+        log.info("rebind: HELLO thread not read: %s", type(exc).__name__)
+        return ""
 
 
 async def _rebind_crown(client: ChatPort) -> str:
@@ -4462,33 +4474,48 @@ async def _rebind_crown(client: ChatPort) -> str:
         return ""
 
 
-async def _rebind_posts(client: ChatPort) -> str:
-    """The own latest posts after `/clear`, "" where they cannot be read in REBIND_POSTS_SEC."""
+async def _rebind_asks(client: ChatPort, *, listed: bool) -> str:
+    """RT-6.68: the open and queued asks for the context after `/clear` (local data)."""
     try:
-        async with asyncio.timeout(REBIND_POSTS_SEC):
-            return await hookapi.own_latest(client)
+        return hookapi.asks_back(await identity.self_key(client), listed=listed)
+    except Exception as exc:  # noqa: BLE001 — the context goes without them
+        log.info("rebind: asks not read: %s", type(exc).__name__)
+        return ""
+
+
+async def _rebind_posts(client: ChatPort, sec: float) -> str:
+    """The own latest posts, read within `sec`, and the last IDLE where they do not hold it (kept
+    locally, so also without the posts)."""
+    own = ""
+    try:
+        async with asyncio.timeout(sec):
+            own = await hookapi.own_latest(client)
     except Exception as exc:  # noqa: BLE001 — the context goes without them
         log.info("rebind: own posts not read: %s", type(exc).__name__)
-        return ""
+    try:
+        return own + await hookapi.kept_handoff(client, own)
+    except Exception as exc:  # noqa: BLE001 — the context goes without it
+        log.info("rebind: last handoff not read: %s", type(exc).__name__)
+        return own
 
 
 def _key16(sid: str) -> str:
     return hashlib.sha1(sid.encode()).hexdigest()[:16] if sid else "-"
 
 
-async def _rebind_state(client: ChatPort) -> tuple[str, list[dict[str, Any]] | None]:
-    """The HELLO thread's root and the open TASKs this agent took (tasks.build's `agent`); None
-    where they could not be read."""
+async def _rebind_tasks(client: ChatPort, sec: float) -> list[dict[str, Any]] | None:
+    """The open TASKs this agent took (tasks.build's `agent`), read within `sec`; None where they
+    could not be read."""
     try:
-        me = await identity.self_me(client)
-        posts, names = await _work_posts(client)
-        mine = {me.id, me.username}
-        rows = [r for r in await _tasks(client, posts, names)
-                if r.get("agent") in mine and r.get("state") != "completed"]
-        return str(ownpost.read(me.id).get("HELLO") or ""), rows
+        async with asyncio.timeout(sec):
+            me = await identity.self_me(client)
+            posts, names = await _work_posts(client)
+            mine = {me.id, me.username}
+            return [r for r in await _tasks(client, posts, names)
+                    if r.get("agent") in mine and r.get("state") != "completed"]
     except Exception as exc:  # noqa: BLE001 — the line and the context go without the tasks
-        log.info("rebind: open tasks not read: %s", exc)
-        return "", None
+        log.info("rebind: open tasks not read: %s", type(exc).__name__)
+        return None
 
 
 @tool()
