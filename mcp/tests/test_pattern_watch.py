@@ -699,6 +699,18 @@ async def test_a_copy_of_a_reminder_is_no_activity(three: World) -> None:
     assert await reminded(Chat(old, copy_of(sent, 141))) == []
 
 
+async def test_an_agents_own_reply_ends_none_of_its_items(three: World) -> None:
+    """RT-6.62 step 9: only a person ends their post by a later reply of their own: a gone agent's reply under its
+    own ask ends no reminder of the ask."""
+    gone = "g" * 25
+    ask = Post(id=f"n1:{HOME}:175", channel_id="work", user_id=gone, kind=a2a.ASK, create_at=at_min(60),
+               message="\U0001F64B @dembaca — **Merge PR #4?**")
+    more = Post(id=f"n1:{HOME}:176", channel_id="work", root_id=ask.id, user_id=gone, create_at=at_min(50),
+                message="PROGRESS · CI is green now")
+    assert [s["root_id"] for s in await reminded(Chat(ask))] == [ask.id]
+    assert [s["root_id"] for s in await reminded(Chat(ask, more))] == [ask.id]
+
+
 async def test_the_eyes_of_an_agent_not_named_end_nothing(three: World) -> None:
     """RT-6.62 step 9: only the named agent's 👀 ends a person's post naming it; another agent's does not."""
     post = person(97, message=f"@{NAME_B} please look at the parser",

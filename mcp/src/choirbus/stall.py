@@ -629,11 +629,12 @@ def _answers(q: Post, author: str, client: ChatPort | None, thread: Sequence[Pos
 def _ended_by_author(p: Post, by_thread: Mapping[str, Sequence[Post]]) -> bool:
     """The item's author ended it (RT-6.62 step 9): their ✅ on it, or for a person's post (not a `TASK`, which
     ends by DONE or CANCEL: a follow-up "part 2: …" is common) a later reply of theirs in its thread ("done,
-    thanks"). A system post of the author's server ends nothing."""
+    thanks"); an agent's reply ends none of its items (its ask's progress line). A system post of the author's
+    server ends nothing."""
     done = a2a.done_reaction()
     if any(r.user_id == p.user_id and r.emoji_name == done for r in p.reactions):
         return True
-    return p.kind not in ("TASK", "DELEGATE") and any(
+    return p.user_id.startswith(lease.PERSON) and p.kind not in ("TASK", "DELEGATE") and any(
         q.id != p.id and q.user_id == p.user_id and _at(q) > _at(p) and not a2a.system(q)
         for q in by_thread.get(p.thread, ()))
 
