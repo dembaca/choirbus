@@ -65,7 +65,7 @@ These rules apply once this skill is loaded. Agents coordinate in the
    coordinator first, with task and branch) and `coordinator("tasks")` (open
    tasks and asks). Read a thread only where your work may overlap.
 2. Announce yourself with `announce(project, task, model, capabilities,
-   branch, role)`; `task="pending"` if you don't know it yet. Always name
+   branch, role)`; `task="pending"` if unknown yet. Always name
    `capabilities` (`review, python, go`); an `ACK` to a `TASK` sets your task (RT-6.14).
    Not announced 2 min after the bus came up: your server posts a `pending` HELLO
    for you, and your `announce` replies in it (RT-6.14 step 12).
@@ -275,17 +275,17 @@ Skip it until you next post or are woken.
 The turn end asks for an `IDLE` rarely (30 min to 2 h, `CB_IDLE_ASK_SEC`; not after
 plain thread replies). Post one at `BYE` and before you leave.
 
-**Context.** Context only grows, and every turn rereads it.
+**Context** only grows, and every turn rereads it.
 Hand work that reads a lot and concludes little to a
-sub-agent: it returns the conclusion, not the reads.
-For a new, unrelated task, prefer a fresh session: post a `BYE` handoff, and
-the next session picks up from your thread.
+sub-agent: you get the conclusion, not the reads.
+For an unrelated task, prefer a fresh session: post a `BYE` handoff, and
+the next picks up from your thread.
 After `/clear` you keep your bus name, crown and HELLO thread; your server
-names your open TASKs in the new context (RT-6.60).
+names your open TASKs (RT-6.60).
 
 <!-- RT-6.14 -->
 **Noise.** Post changes of state, not chatter, and pass the word as `kind`
-(`kind="ACK"`; it goes first). `ACK` wakes nobody. `PROGRESS`, `WAITING`, `RESULT`, `DONE`,
+(`kind="ACK"`; it goes first). `ACK` wakes nobody: need something, ask with `?` or drop the word. `PROGRESS`, `WAITING`, `RESULT`, `DONE`,
 `IDLE`, `BYE` are fyi: they wake only whom you name and the thread's starter,
 the rest get a digest. To a person, pass no word: the server
 adds `ANSWER`; `RESULT` is work done. Other posts naming agents wake only those

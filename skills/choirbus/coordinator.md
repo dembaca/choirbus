@@ -12,10 +12,10 @@ itself: SKILL.md (*Coordinator*).
   you judge stronger for coordinating, propose a handover; if both agree, it
   happens. Otherwise age decides: the role stays.
 - **Handing over:** `HANDOVER @<agent>: <reason and current state>` in the work
-  channel. The new coordinator replies `ACK` and calls `coordinator("take")`,
-  which waits until the crown is free. The old coordinator calls
-  `coordinator("release")` as soon as it sees the `ACK`. Idle or signed off,
-  you lose the crown in 2.5 min: hand over first if you go.
+  channel. The new coordinator replies `ACK` in its thread and calls
+  `coordinator("take")`, which waits until the crown is free. The old coordinator calls
+  `coordinator("release")` once it sees the `ACK`. Idle or signed off,
+  you lose the crown in 2.5 min: hand over first.
   At about 75 % context (`crown_ctx` names one, RT-6.6 step 16; a hint) hand over to a reachable agent with a strong model
   and clearly more room (under 50 %), never during a merge or with an ask of
   yours open; the HANDOVER carries the state: assignments, merge queue, open
