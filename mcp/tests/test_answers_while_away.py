@@ -20,12 +20,13 @@ from test_lost_posts import PAUSE_SEC, Start, _make_people, _spy_hellos
 from test_nats_port import ME
 from test_natsbus import FakeLogin, Rig, _login_service, attested, until
 
-from choirbus import asks, backlog, foreignentry, foreigngate, foreignopenask, nats_port, natsbus, ownerkeys, server, trust
+from choirbus import asks, backlog, foreignentry, foreigngate, foreignopenask, nats_port, natsbus, ownerkeys, server, session_file, trust
 from choirbus.backlog import ANSWER, POST, REACTION, UNREACTION, Backlog, Item, Marks
 from choirbus.natsbus import NatsBus, NatsSettings, PersonEvent, PersonMessage
 
 YES, NO = "+1", "-1"
 ASK = 40
+ASK_AT = f"n1:home:{ASK}"
 
 
 def _r(seq: int, emoji: str = YES, kind: str = REACTION, anchor: str = "dembaca") -> Item:
@@ -623,6 +624,45 @@ async def test_a_no_and_a_withdrawal_of_the_same_person_stand(tmp_path: Path, wo
     entries = [("hu", "dembaca", _reaction()), ("hu", "dembaca", ends), (word, "dembaca", UNREADABLE)]
     _bus, _b, got = await _reads_back(tmp_path, entries)
     assert got == [("dembaca", told)]
+
+
+def _spares(b: Backlog, start: int) -> list[int]:
+    """The asks the entry that cannot be read leaves alone, in a whole backlog after `start`: before it an answer taken back."""
+    b.knows({"home": [ASK]})
+    b.cuts_id, b.cut = "a" * 32, ("a" * 32, frozenset())
+    entries = [_r(start + 2, "white_check_mark"), _r(start + 3, "white_check_mark", UNREACTION),
+               Item(start + 4, "dembaca", backlog.UNREAD)]
+    for n, i in enumerate(entries, start=1):
+        b.add("home", i, pending=3 - n)
+    [(_ch, _keep, dropped)] = b.due(time.time() + 1, ready=True)
+    [entry] = [i for i in dropped if i.kind == backlog.UNREAD]
+    assert b.whole and entry.unsure
+    return sorted(entry.spared)
+
+
+@pytest.mark.parametrize("start, spared", [(ASK - 1, [ASK]), (ASK, [ASK]), (ASK + 1, []), (ASK + 20, [])])
+def test_every_answer_taken_back_counts_only_where_the_backlog_begins_at_the_ask(
+        tmp_path: Path, start: int, spared: list[int]) -> None:
+    """In doubt the yes lapses: a backlog that begins after the ask does not have every answer to it."""
+    path = tmp_path / "m.json"
+    backlog.save_marks(path, Marks({"home": start}, time.time(), True))
+    b = Backlog(path, {})
+    assert b.starts() == {"home": start}
+    assert _spares(b, start) == spared
+
+
+@pytest.mark.parametrize("read", [True, False], ids=["known at the start", "known later"])
+def test_an_ask_known_only_after_the_start_lapses_in_doubt(monkeypatch: pytest.MonkeyPatch, read: bool) -> None:
+    now, key = time.time(), ME
+    path = backlog.marks_path(session_file.state_key(key))
+    backlog.save_marks(path, Marks({"home": ASK + 20}, now, True))
+    asks.add(key, ASK_AT, "dembaca", ASK_AT, at=now - 60)
+    with monkeypatch.context() as m:
+        if not read:
+            m.setattr(asks, "_text", lambda uid: [])
+        b = nats_port._backlog_of(key, {})
+    assert b is not None and b.starts() == {"home": ASK - 1 if read else ASK + 20}
+    assert _spares(b, ASK + 20) == ([ASK] if read else [])
 
 
 async def test_a_verdict_on_a_permission_prompt_is_no_such_entry(tmp_path: Path) -> None:
