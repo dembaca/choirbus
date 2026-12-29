@@ -6286,11 +6286,13 @@ class NatsPort:
         after HISTORY_NEWEST_RETRY_SEC."""
         if (self._no_newest_at is not None
                 and time.monotonic() - self._no_newest_at < HISTORY_NEWEST_RETRY_SEC):
+            self._reach.pop(channel, None)  # the forward walk keeps no reach: no note of an older read
             return None
         since = self._history_since(since_ms)
         try:
             known = await self._flights.run(channel, partial(self._history_walk_back, channel, since, pages))
         except history_cache.NoNewest:
+            self._reach.pop(channel, None)
             self._no_newest_at = time.monotonic()
             log.info("nats: the bridge does not read ~%s newest first yet: it walks forward", channel)
             return None
@@ -6328,9 +6330,7 @@ class NatsPort:
         posts read again by their threads, kept in the cache unless it was dropped meanwhile."""
         gen = self._known.gen(channel)
         old = self._known.fresh(channel)
-        touched = self._known.take_touched(channel)
-        if len(touched) > history_cache.DIRTY_MAX:
-            old = None  # too many to read one by one: the range is read anew
+        touched = self._known.marks(channel)  # forgotten only by a commit that read them fresh
 
         async def page(before: str) -> tuple[Mapping[str, Any] | None, list[Any]]:
             try:
@@ -6345,7 +6345,8 @@ class NatsPort:
 
         return await history_cache.walk(page, old, since, max(0, pages), touched=touched,
                                         read_thread=thread,
-                                        commit=lambda known: self._known.put(channel, known, gen))
+                                        commit=lambda known, applied: self._known.put(channel, known, gen,
+                                                                                      applied))
 
     def _forget_known(self, channels: Iterable[str] | None = None) -> None:
         """Drop the task window's known ranges and reaches (#1861): of `channels`, all without."""

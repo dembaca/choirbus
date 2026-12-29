@@ -72,6 +72,11 @@ class Chan:
         return {}, [dict(r) for r in self.posts if r["id"] == mm]
 
 
+def _keep(cache: Cache, ch: str = "home") -> Any:
+    """The port's commit: the range kept, the live marks it read fresh forgotten."""
+    return lambda known, applied: cache.put(ch, known, cache.gen(ch), applied)
+
+
 def _ids(known: Known) -> list[int]:
     return [int(r["id"]) for r in known.raws]
 
@@ -82,7 +87,7 @@ async def test_a_failed_page_keeps_the_pages_before_it_and_the_next_call_goes_on
     lower bound."""
     ch, cache = Chan(10), Cache()
     ch.fail_at = 3
-    got = await walk(ch.read, None, 0, 25, commit=lambda k: cache.put("home", k, cache.gen("home")))
+    got = await walk(ch.read, None, 0, 25, commit=_keep(cache))
     assert _ids(got) == [9, 8, 7, 6, 5, 4] and got.ended == ERROR and "35 s" in got.reason
     reach = got.reach(0)
     assert reach.partial and reach.back_to_ms == _raw(4)["create_at"]
@@ -90,7 +95,7 @@ async def test_a_failed_page_keeps_the_pages_before_it_and_the_next_call_goes_on
     assert note is not None and note["kind"] == "partial" and "35 s" in note["text"]
     ch.fail_at, ch.asked = None, []
     again = await walk(ch.read, cache.fresh("home"), 0, 25,
-                       commit=lambda k: cache.put("home", k, cache.gen("home")))
+                       commit=_keep(cache))
     assert ch.asked[0] == "" and ch.asked[1] == _id(4)  # the newest page, then below the range
     assert _ids(again) == list(range(9, -1, -1)) and again.ended == DONE
     assert again.reach(0).note() is None
@@ -100,14 +105,14 @@ async def test_the_page_cap_says_read_back_to_and_is_not_partial() -> None:
     """#1861: the cap is the normal case of a busy home: `read back to <time>`, not partial; and
     the next call does not walk on below a range that holds the cap's pages already."""
     ch, cache = Chan(30), Cache()
-    got = await walk(ch.read, None, 0, 3, commit=lambda k: cache.put("home", k, cache.gen("home")))
+    got = await walk(ch.read, None, 0, 3, commit=_keep(cache))
     assert got.ended == CAP and len(ch.asked) == 3
     reach = got.reach(0)
     note = reach.note()
     assert not reach.partial and note is not None and note["kind"] == "read_back_to"
     assert "read back to" in note["text"]
     ch.asked = []
-    await walk(ch.read, cache.fresh("home"), 0, 3, commit=lambda k: cache.put("home", k, cache.gen("home")))
+    await walk(ch.read, cache.fresh("home"), 0, 3, commit=_keep(cache))
     assert ch.asked == [""]
 
 
@@ -115,8 +120,7 @@ async def test_a_second_call_reads_one_page_when_nothing_is_new_and_two_for_a_ne
     """#1861: the request counts of this module's table: 10, then 1, then 2."""
     ch, cache = Chan(30), Cache()
 
-    def keep(k: Known) -> None:
-        cache.put("home", k, cache.gen("home"))
+    keep = _keep(cache)
 
     first = await walk(ch.read, None, 0, 25, commit=keep)
     assert len(ch.asked) == 10 and first.ended == DONE
@@ -164,22 +168,21 @@ async def test_a_post_touched_live_is_read_again_by_its_thread() -> None:
     that post's thread and takes its fresh raw; a post the thread no longer has drops the range."""
     ch, cache = Chan(10), Cache()
 
-    def keep(k: Known) -> None:
-        cache.put("home", k, cache.gen("home"))
+    keep = _keep(cache)
 
     await walk(ch.read, None, 0, 25, commit=keep)
     ch.posts[1] = _raw(1, metadata={"reactions": [{"emoji_name": "white_check_mark", "create_at": 5}]})
     cache.touched("home", _id(1))
-    cache.touched("home", _id(99))  # not in the range: nothing to read
+    cache.touched("home", _id(99))  # not in the range: nothing to read, the mark is forgotten too
     ch.asked = []
-    got = await walk(ch.read, cache.fresh("home"), 0, 25, touched=cache.take_touched("home"),
+    got = await walk(ch.read, cache.fresh("home"), 0, 25, touched=cache.marks("home"),
                      read_thread=ch.thread, commit=keep)
-    assert ch.threads == [_id(1)] and ch.asked == [""]
+    assert ch.threads == [_id(1)] and ch.asked == [""] and cache.marks("home") == frozenset()
     assert next(r for r in got.raws if r["id"] == _id(1))["metadata"]["reactions"][0]["create_at"] == 5
     del ch.posts[2]  # deleted meanwhile: the thread read does not show it
     cache.touched("home", _id(2))
     ch.asked = []
-    got = await walk(ch.read, cache.fresh("home"), 0, 25, touched=cache.take_touched("home"),
+    got = await walk(ch.read, cache.fresh("home"), 0, 25, touched=cache.marks("home"),
                      read_thread=ch.thread, commit=keep)
     assert len(ch.asked) == 4 and _id(2) not in {r["id"] for r in got.raws}  # read anew
 
@@ -200,7 +203,7 @@ async def test_two_calls_at_once_make_one_walk_and_the_joiner_reads_the_newest_p
 
     async def start() -> Known:
         return await walk(ch.read, cache.fresh("home"), 0, 25,
-                          commit=lambda k: cache.put("home", k, cache.gen("home")))
+                          commit=_keep(cache))
 
     first = asyncio.create_task(flights.run("home", start))
     await asyncio.sleep(0)
@@ -224,7 +227,7 @@ async def test_a_cancelled_waiter_leaves_the_walk_to_the_others_and_the_last_one
 
     async def start() -> Known:
         return await walk(ch.read, cache.fresh("home"), 0, 25,
-                          commit=lambda k: cache.put("home", k, cache.gen("home")))
+                          commit=_keep(cache))
 
     first = asyncio.create_task(flights.run("home", start))
     await asyncio.sleep(0)
@@ -242,7 +245,7 @@ async def test_a_cancelled_waiter_leaves_the_walk_to_the_others_and_the_last_one
     ch2.hold_from = 2  # the first page answers, the second waits
 
     async def start2() -> Known:
-        return await walk(ch2.read, None, 0, 25, commit=lambda k: cache2.put("home", k, cache2.gen("home")))
+        return await walk(ch2.read, None, 0, 25, commit=_keep(cache2))
 
     only = asyncio.create_task(flights2.run("home", start2))
     await asyncio.sleep(0.01)
@@ -254,3 +257,99 @@ async def test_a_cancelled_waiter_leaves_the_walk_to_the_others_and_the_last_one
     left = cache2.fresh("home")
     assert left is not None and left.ended == ERROR and _ids(left) == [9, 8, 7] and len(ch2.asked) == 2
     assert left.cursor == _id(7)  # the next call goes on there
+
+
+def _check(reactions: list[str]) -> dict[str, Any]:
+    return {"metadata": {"reactions": [{"emoji_name": e, "create_at": 5} for e in reactions]}}
+
+
+@pytest.mark.parametrize("before, after", [(["white_check_mark"], []), ([], ["white_check_mark"])])
+async def test_a_reaction_that_comes_or_goes_during_a_running_walk_is_read_at_the_next(
+        before: list[str], after: list[str]) -> None:
+    """#1861: the mark of a reaction taken off (or put on) while a walk runs outlives that walk,
+    which took the marks before it began; the next call reads the post's thread and serves it
+    as it is now, never the stale raw (a withdrawn ✅ would answer an ask)."""
+    ch, cache = Chan(10), Cache()
+    ch.posts[1] = _raw(1, **_check(before))
+    await walk(ch.read, None, 0, 25, commit=_keep(cache))
+    ch.hold_from, ch.asked = 1, []
+    running = asyncio.create_task(walk(ch.read, cache.fresh("home"), 0, 25, touched=cache.marks("home"),
+                                       read_thread=ch.thread, commit=_keep(cache)))
+    await asyncio.sleep(0.01)
+    ch.posts[1] = _raw(1, **_check(after))  # the person's reaction changes while the walk runs
+    cache.touched("home", _id(1))
+    ch.hold.set()
+    await running
+    assert cache.marks("home") == {_id(1)}  # the walk that ran read it before: the mark stays
+    got = await walk(ch.read, cache.fresh("home"), 0, 25, touched=cache.marks("home"),
+                     read_thread=ch.thread, commit=_keep(cache))
+    shown = next(r for r in got.raws if r["id"] == _id(1)).get("metadata", {}).get("reactions", [])
+    assert [r["emoji_name"] for r in shown] == after and cache.marks("home") == frozenset()
+
+
+async def test_a_mark_outlives_a_newest_page_that_timed_out() -> None:
+    """#1861: a walk that keeps nothing (its newest page timed out) leaves the marks; the answer
+    serves the range but reaches back only to now (`newest_failed`), and the next walk reads the
+    marked post's thread."""
+    ch, cache = Chan(10), Cache()
+    await walk(ch.read, None, 0, 25, commit=_keep(cache))
+    ch.posts[1] = _raw(1, **_check(["x"]))
+    cache.touched("home", _id(1))
+    ch.fail_at, ch.asked = 1, []
+    got = await walk(ch.read, cache.fresh("home"), 0, 25, touched=cache.marks("home"),
+                     read_thread=ch.thread, commit=_keep(cache))
+    reach = got.reach(0)
+    assert reach.partial and reach.newest_failed and reach.back_to_ms > _raw(9)["create_at"]
+    assert len(got.raws) == 10 and cache.marks("home") == {_id(1)} and ch.threads == []
+    ch.fail_at, ch.asked = None, []
+    await walk(ch.read, cache.fresh("home"), 0, 25, touched=cache.marks("home"),
+               read_thread=ch.thread, commit=_keep(cache))
+    assert ch.threads == [_id(1)] and cache.marks("home") == frozenset()
+
+
+async def test_a_failed_deep_page_with_a_range_reaches_back_only_as_far_as_the_fresh_pages() -> None:
+    """#1861: the newest page answers, the next fails before they meet the range: the old range
+    is served too, but the reach is the fresh pages' oldest post."""
+    ch, cache = Chan(10), Cache()
+    await walk(ch.read, None, 0, 25, commit=_keep(cache))
+    ch.add(6)  # two fresh pages before the range
+    ch.fail_at, ch.asked = 2, []
+    got = await walk(ch.read, cache.fresh("home"), 0, 25, commit=_keep(cache))
+    reach = got.reach(0)
+    assert reach.partial and not reach.newest_failed and reach.back_to_ms == _raw(13)["create_at"]
+    assert _id(0) in {r["id"] for r in got.raws}
+
+
+async def test_a_post_deleted_inside_the_newest_pages_is_gone_at_the_next_call() -> None:
+    """#1861: a post of the range newer than the fresh pages' oldest one that they no longer
+    show was deleted (two minutes ago, say): left out; one of that very millisecond stays."""
+    ch, cache = Chan(10), Cache()
+    await walk(ch.read, None, 0, 25, commit=_keep(cache))
+    del ch.posts[8]  # inside the newest page
+    got = await walk(ch.read, cache.fresh("home"), 0, 25, commit=_keep(cache))
+    assert _id(8) not in {r["id"] for r in got.raws} and len(got.raws) == 9
+    twin = {**_raw(5), "id": _id(50)}  # one millisecond with the page's oldest post
+    merged = history_cache._merge([_raw(9), _raw(5)], [twin, _raw(4)])
+    assert [r["id"] for r in merged] == [_id(9), _id(5), _id(50), _id(4)]
+
+
+async def test_marks_past_the_bound_drop_the_range_and_a_running_walk_keeps_nothing() -> None:
+    cache = Cache()
+    cache.put("home", Known([_raw(1)], DONE, at=1e12), cache.gen("home"))
+    gen = cache.gen("home")
+    for i in range(history_cache.DIRTY_MAX + 1):
+        cache.touched("home", _id(100 + i))
+    assert cache.fresh("home", now=1e12) is None and cache.marks("home") == frozenset()
+    cache.put("home", Known([_raw(1)], DONE, at=1e12), gen)
+    assert cache.fresh("home", now=1e12) is None
+
+
+async def test_an_empty_page_counts_no_span_so_the_walk_goes_on_below() -> None:
+    """#1861: only pages that added posts count against the range's pages."""
+    ch, cache = Chan(10), Cache()
+    ch.fail_at = 2
+    first = await walk(ch.read, None, 0, 25, commit=_keep(cache))
+    assert first.span == 1 and first.ended == ERROR
+    ch.fail_at = None
+    again = await walk(ch.read, cache.fresh("home"), 0, 2, commit=_keep(cache))
+    assert again.span == 2 and len(again.raws) == 6  # the newest page (nothing new) is no span
