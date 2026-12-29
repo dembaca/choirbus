@@ -10481,7 +10481,9 @@ been down for 60 s a fault (`reason` `mattermost`); its `/healthz` does not.
 The console's side (`GET /v1/services`, operators only) judges a record by its stream time: **no report**
 without a readable record, or with one older than three of its own intervals (`every`); the writing
 service's clock plays no part. A record that does not fit the format is dropped whole, and a reason
-word the console does not know shows a plain sentence, never the word. The console's own tile is a fault
+word the console does not know shows a plain sentence, never the word. While a new session's first replay
+is not complete, a service without a record is **loading** instead, for at most 60 s
+([RT-6.66](06-runtime-view.md#666-the-central-services-status-records) step 6). The console's own tile is a fault
 only when its release pin does not verify; an unreachable NATS is the NATS tile's. The link to Grafana
 is `CB_CONSOLE_GRAFANA_URL`; unset, there is none.
 
