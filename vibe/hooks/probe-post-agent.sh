@@ -1,5 +1,5 @@
 #!/bin/sh
-# post_agent probe: logs the turn's answer. When the marker file
+# post_agent probe: logs that a turn ended, never its answer. When the marker file
 # $PLUGIN_DATA/probe/drain exists, it denies the turn's end once: Vibe
 # injects the reason as a retry user message, the mechanism the OpenCode and
 # pi plugins use for the turn-end drain and the IDLE sign-off request.

@@ -1,187 +1,170 @@
 #!/bin/bash
-# Installs the choirbus-vibe probe plugin into a Vibe plugins directory.
+# Installs the choirbus-vibe probe plugin (issue #532) into one project, from a checkout.
 #
-# Probe only (issue #532): copies vibe/ (dereferencing the skill symlink) and
-# merges the CB_* settings into the installed mcp.json — Vibe starts a
-# plugin's MCP server with a default environment plus that file's env, so
-# the session's CB_* values must be written there at install time. No secret
-# and no machine path belongs in the repository copy; this script adds them
-# to the installed copy only.
+# It builds the server's environment, copies vibe/ beside the target (dereferencing the
+# skill symlink), writes the settings into the copy's mcp.json, checks the copy and only
+# then puts it in place: whatever fails before that leaves an earlier install as it was.
 #
-# The settings a session sets around the server — CB_AGENT_HOMES above all,
-# CB_AGENT_LOBBY, CB_TRUSTED_HUMANS, CB_SETTINGS_URL, CB_NATS_CA_FILE,
-# CB_RESPONSIBLE_HUMAN, CB_JOIN_URL — are read from this script's
-# environment (each with a flag to override). CB_SETTINGS_FINGERPRINT is
-# never written: the console's fingerprint travels with CB_SETTINGS_URL.
-#
-# Then run /reload-plugins in Vibe.
+# Vibe starts a plugin's MCP server with a default environment plus the env of mcp.json,
+# so the session's CB_* settings must stand there. They come from this script's
+# environment alone, each written as it is and only when set; what was written is printed.
+# No token and no key is among them. How to use it: vibe/README.md.
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: vibe-probe-install.sh --checkout /ABS/PATH/choirbus --workspace /ABS/PATH/project
-                             [--plugins-dir DIR] [--join-url URL]
-                             [--responsible-human NAME] [--agent-homes LIST]
-                             [--agent-lobby NAME] [--trusted-humans LIST]
-                             [--settings-url URL] [--nats-ca-file PATH] [--venv DIR]
-  --plugins-dir       Vibe plugins directory (default: ${VIBE_HOME:-~/.vibe}/plugins;
-                      refused under corral without this flag or VIBE_HOME, where
-                      $HOME is the sandbox's home, not Vibe's)
-  --checkout          the choirbus checkout the server runs from (CB_AGENT_BUS_ROOT)
-  --source            the vibe/ plugin directory to copy (default: <checkout>/vibe)
-  --server-home       HOME for the MCP server process, pinned into its env: the
-                      server's login store is $HOME/.local/state/choirbus, so pinning
-                      it keeps one login across sandboxed and bare sessions
-  --workspace         the project directory the bus session serves (CB_WORKSPACE)
-  --join-url          CB_JOIN_URL of the console (default: $CB_JOIN_URL from the
-                      environment, if set)
-  --responsible-human CB_RESPONSIBLE_HUMAN (Vibe needs it beside CB_JOIN_URL,
-                      adapters/vibe.md; default: $CB_RESPONSIBLE_HUMAN from the
-                      environment, if set)
-  --agent-homes       CB_AGENT_HOMES: the home first, then the guest channels
-                      (default: $CB_AGENT_HOMES from the environment, if set)
-  --agent-lobby       CB_AGENT_LOBBY (default: $CB_AGENT_LOBBY from the
-                      environment, if set)
-  --trusted-humans    CB_TRUSTED_HUMANS, whose yes counts (default:
-                      $CB_TRUSTED_HUMANS from the environment, if set)
-  --settings-url      CB_SETTINGS_URL of the console (default: $CB_SETTINGS_URL
-                      from the environment, if set; CB_SETTINGS_FINGERPRINT is
-                      never written)
-  --nats-ca-file      CB_NATS_CA_FILE (default: $CB_NATS_CA_FILE from the
-                      environment, if set)
-  --venv              UV_PROJECT_ENVIRONMENT for the server (default: a venv-vibe-<hash>
-                      under ~/.cache/choirbus, as server.sh computes)
+Usage: vibe-probe-install.sh --checkout DIR --workspace DIR [--source DIR] [--venv DIR]
+  --checkout   the choirbus checkout the server runs from
+  --workspace  the project the bus session serves; the plugin goes into its .vibe/plugins
+  --source     the plugin directory to copy (default: <checkout>/vibe)
+  --venv       the server's Python environment (default: a venv-vibe-<hash> under
+               ~/.cache/choirbus, as server.sh computes)
+
+The settings are read from the environment: CB_AGENT_HOMES (required: the home first, then
+the guest channels), CB_JOIN_URL, CB_SETTINGS_URL, CB_SETTINGS_FINGERPRINT,
+CB_RESPONSIBLE_HUMAN, CB_TRUSTED_HUMANS, CB_AGENT_LOBBY, CB_NATS_CA_FILE.
 EOF
 }
 
-plugins_dir="${VIBE_HOME:-$HOME/.vibe}/plugins"
-plugins_dir_given=0
-checkout=""
-source_dir=""
-server_home=""
-workspace=""
-join_url="${CB_JOIN_URL:-}"
-responsible_human="${CB_RESPONSIBLE_HUMAN:-}"
-agent_homes="${CB_AGENT_HOMES:-}"
-agent_lobby="${CB_AGENT_LOBBY:-}"
-trusted_humans="${CB_TRUSTED_HUMANS:-}"
-settings_url="${CB_SETTINGS_URL:-}"
-nats_ca_file="${CB_NATS_CA_FILE:-}"
-venv=""
+die() {
+  echo "vibe-probe-install: $1" >&2
+  exit 1
+}
 
+resolved() {
+  (cd "$1" 2>/dev/null && pwd -P) || die "no such directory: $1"
+}
+
+checkout="" workspace="" source_dir="" venv=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --plugins-dir) plugins_dir="$2"; plugins_dir_given=1; shift 2 ;;
-    --checkout) checkout="$2"; shift 2 ;;
-    --source) source_dir="$2"; shift 2 ;;
-    --server-home) server_home="$2"; shift 2 ;;
-    --workspace) workspace="$2"; shift 2 ;;
-    --join-url) join_url="$2"; shift 2 ;;
-    --responsible-human) responsible_human="$2"; shift 2 ;;
-    --agent-homes) agent_homes="$2"; shift 2 ;;
-    --agent-lobby) agent_lobby="$2"; shift 2 ;;
-    --trusted-humans) trusted_humans="$2"; shift 2 ;;
-    --settings-url) settings_url="$2"; shift 2 ;;
-    --nats-ca-file) nats_ca_file="$2"; shift 2 ;;
-    --venv) venv="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
+    --checkout|--workspace|--source|--venv)
+      [ -n "${2:-}" ] || { echo "$1 needs a value" >&2; exit 2; } ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
+  case "$1" in
+    --checkout) checkout="$2" ;;
+    --workspace) workspace="$2" ;;
+    --source) source_dir="$2" ;;
+    --venv) venv="$2" ;;
+  esac
+  shift 2
 done
-
 if [ -z "$checkout" ] || [ -z "$workspace" ]; then
   usage >&2
   exit 2
 fi
 
-# Under corral $HOME is the sandbox's private home, not the host's: the
-# default would install into the sandbox, where Vibe (on the host) never
-# looks. VIBE_HOME or an explicit --plugins-dir names the real one.
-if [ "$plugins_dir_given" -eq 0 ] && [ -z "${VIBE_HOME:-}" ] && [ -n "${CORRAL_SANDBOX:-}" ]; then
-  echo "refused: under corral the default plugins dir is the sandbox's \$HOME/.vibe," >&2
-  echo "not Vibe's: pass --plugins-dir /ABS/PATH/.vibe/plugins (or set VIBE_HOME)" >&2
-  exit 2
-fi
-checkout="$(cd "$checkout" && pwd)"
-[ -n "$source_dir" ] || source_dir="$checkout/vibe"
-source_dir="$(cd "$source_dir" && pwd)"
+[[ "${CB_AGENT_HOMES:-}" == *[![:space:]]* ]] ||
+  die "CB_AGENT_HOMES is not set, so the session would have no home on the bus. Set it first, e.g. export CB_AGENT_HOMES=<home>. Nothing was installed."
+case "${CB_NATS_CA_FILE:-/}" in
+  /*) ;;
+  *) die "CB_NATS_CA_FILE must be an absolute path: the server starts in another directory" ;;
+esac
+
+checkout="$(resolved "$checkout")"
+workspace="$(resolved "$workspace")"
+source_dir="$(resolved "${source_dir:-$checkout/vibe}")"
+[ -f "$checkout/mcp/pyproject.toml" ] || die "no choirbus checkout: $checkout"
+[ -f "$source_dir/plugin.json" ] || die "no plugin.json in $source_dir"
+[ "$workspace" != "$(resolved "$HOME")" ] ||
+  die "the workspace is your home directory: its .vibe is Vibe's own, for every session. Name a project."
+
+plugins_dir="$workspace/.vibe/plugins"
 target="$plugins_dir/choirbus-vibe"
-
-if [ ! -f "$source_dir/plugin.json" ]; then
-  echo "no plugin.json in $source_dir" >&2
-  exit 1
-fi
-
-rm -rf "$target"
 mkdir -p "$plugins_dir"
-# -L dereferences the skill symlink, so the installed plugin is self-contained.
-cp -RL "$source_dir" "$target"
+[ "$(resolved "$plugins_dir")" = "$plugins_dir" ] ||
+  die "$plugins_dir leads elsewhere through a symlink; the plugin is installed per project"
 
-# The status line hook needs the server's state directory (the server's HOME is
-# pinned in mcp.json below, so this names it whatever HOME the session runs
-# with); the repository copy has no machine paths.
-if [ -n "$server_home" ]; then
-  printf 'CB_PROBE_STATE_DIR="%s/.local/state/choirbus"\n' "$server_home" \
-    > "$target/hooks/probe-env.sh"
+# The server's environment, built now: Vibe gives a plugin's server 10 s to start.
+if [ -z "$venv" ]; then
+  if command -v shasum >/dev/null 2>&1; then
+    hash="$(printf '%s' "$checkout" | shasum -a 256 | cut -c1-12)"
+  else
+    hash="$(printf '%s' "$checkout" | sha256sum | cut -c1-12)"
+  fi
+  venv="$HOME/.cache/choirbus/venv-vibe-$hash"
 fi
+mkdir -p "$venv"
+venv="$(resolved "$venv")"
+command -v uv >/dev/null 2>&1 || die "uv is not on the PATH; the server needs it"
+echo "building the server's environment in $venv"
+UV_PROJECT_ENVIRONMENT="$venv" uv sync --quiet --locked --compile-bytecode --directory "$checkout/mcp" ||
+  die "the server's environment could not be built; the plugin was not changed"
+python="$venv/bin/python"
+[ -x "$python" ] || die "no Python in $venv"
 
-python3 - "$target/mcp.json" \
-  --checkout "$checkout" \
-  --workspace "$workspace" \
-  --server-home "$server_home" \
-  --join-url "$join_url" \
-  --responsible-human "$responsible_human" \
-  --agent-homes "$agent_homes" \
-  --agent-lobby "$agent_lobby" \
-  --trusted-humans "$trusted_humans" \
-  --settings-url "$settings_url" \
-  --nats-ca-file "$nats_ca_file" \
-  --venv "$venv" <<'PY'
-import json, sys
+# Beside the plugins directory, not in it: Vibe must not find a half-built copy.
+stage="$(mktemp -d "$workspace/.vibe/.choirbus-vibe.XXXXXX")"
+clean_up() {
+  # stopped between the two renames below: the earlier install goes back
+  if [ -d "$stage/old" ] && [ ! -e "$target" ]; then mv "$stage/old" "$target"; fi
+  rm -rf "$stage"
+}
+trap clean_up EXIT
+trap 'exit 130' INT TERM HUP
 
-path = sys.argv[1]
-values = {}
-args = sys.argv[2:]
-for i in range(0, len(args) - 1, 2):
-    values[args[i].lstrip("-").replace("-", "_")] = args[i + 1]
+new="$stage/new"
+cp -RL "$source_dir" "$new"
+printf 'CB_PROBE_PYTHON=%q\n' "$python" > "$new/hooks/probe-env.sh"
 
-with open(path) as handle:
-    config = json.load(handle)
+written="$("$python" -I - "$new" "$checkout" "$workspace" "$venv" <<'PY'
+"""Writes the settings into the copy's mcp.json, checks the copy, prints what was written."""
+import json
+import os
+import re
+import sys
+import tomllib
+from pathlib import Path
 
-server = config["mcpServers"]["choirbus-vibe"]
+SETTINGS = ("CB_AGENT_HOMES", "CB_JOIN_URL", "CB_SETTINGS_URL", "CB_SETTINGS_FINGERPRINT",
+            "CB_RESPONSIBLE_HUMAN", "CB_TRUSTED_HUMANS", "CB_AGENT_LOBBY", "CB_NATS_CA_FILE")
+
+plugin = Path(sys.argv[1])
+checkout, workspace, venv = sys.argv[2:]
+try:
+    if json.loads((plugin / "plugin.json").read_text())["name"] != "choirbus-vibe":
+        raise ValueError("plugin.json is not choirbus-vibe's")
+    config = json.loads((plugin / "mcp.json").read_text())
+    server = config["mcpServers"]["choirbus-vibe"]
+    if not os.access(plugin / server["command"], os.X_OK):
+        raise ValueError(f"{server['command']} is not executable")
+    hooks = tomllib.loads((plugin / "ai.mistral.vibe/hooks.toml").read_text())["hooks"]
+    scripts = [re.findall(r"\$PLUGIN_ROOT/([^\"]+)", hook["command"]) for hook in hooks]
+    for name in ["skills/choirbus/SKILL.md", "hooks/probe-lib.sh", "hooks/probe_json.py", *sum(scripts, [])]:
+        if not (plugin / name).is_file():
+            raise ValueError(f"{name} is missing")
+except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+    sys.exit(f"vibe-probe-install: the plugin in the source is broken: {type(exc).__name__}: {exc}")
+
 env = server.setdefault("env", {})
-env["CB_AGENT_BUS_ROOT"] = values["checkout"]
-env["CB_WORKSPACE"] = values["workspace"]
-if values.get("server_home"):
-    env["HOME"] = values["server_home"]
-# As under OpenCode and pi: a workspace-keyed server, never a Claude Code one.
-env["CLAUDE_CODE_SESSION_ID"] = ""
-env["CLAUDE_PROJECT_DIR"] = ""
-env["CB_CHANNEL_PUSH"] = "0"
-if values.get("venv"):
-    env["UV_PROJECT_ENVIRONMENT"] = values["venv"]
-if values.get("join_url"):
-    env["CB_JOIN_URL"] = values["join_url"]
-if values.get("responsible_human"):
-    env["CB_RESPONSIBLE_HUMAN"] = values["responsible_human"]
-# The session's settings Vibe does not pass to a plugin's server; each is
-# written only when set. CB_SETTINGS_FINGERPRINT never is: the console's
-# fingerprint travels with CB_SETTINGS_URL.
-if values.get("agent_homes"):
-    env["CB_AGENT_HOMES"] = values["agent_homes"]
-if values.get("agent_lobby"):
-    env["CB_AGENT_LOBBY"] = values["agent_lobby"]
-if values.get("trusted_humans"):
-    env["CB_TRUSTED_HUMANS"] = values["trusted_humans"]
-if values.get("settings_url"):
-    env["CB_SETTINGS_URL"] = values["settings_url"]
-if values.get("nats_ca_file"):
-    env["CB_NATS_CA_FILE"] = values["nats_ca_file"]
+env |= {"CB_AGENT_BUS_ROOT": checkout, "CB_WORKSPACE": workspace, "UV_PROJECT_ENVIRONMENT": venv,
+        # As under OpenCode and pi: a workspace-keyed server, never a Claude Code one.
+        "CLAUDE_CODE_SESSION_ID": "", "CLAUDE_PROJECT_DIR": "", "CB_CHANNEL_PUSH": "0"}
+env |= {name: os.environ[name] for name in SETTINGS if os.environ.get(name)}
+(plugin / "mcp.json").write_text(json.dumps(config, indent=2) + "\n")
 
-with open(path, "w") as handle:
-    json.dump(config, handle, indent=2)
-    handle.write("\n")
+for name, value in env.items():
+    print(f"  {name}={value}")
+left_out = sorted(n for n in os.environ if n.startswith("CB_") and n not in env and os.environ[n])
+if left_out:
+    print(f"set here, but not written: {', '.join(left_out)}")
 PY
+)" || die "the plugin was not changed"
+for script in "$new/server.sh" "$new"/hooks/*.sh; do
+  sh -n "$script" || die "the plugin in the source is broken: ${script#"$new"/}; the plugin was not changed"
+done
+
+if [ -e "$target" ] || [ -L "$target" ]; then mv "$target" "$stage/old"; fi
+mv "$new" "$target"
 
 echo "installed choirbus-vibe (probe) in $target"
-echo "next: run /reload-plugins in Vibe, then check /plugins and /hooks"
+echo "written to its mcp.json, read by the bus's server:"
+printf '%s\n' "$written"
+if [ -n "${CORRAL_SANDBOX:-}" ]; then
+  echo "note: this ran under corral, so the server's environment is in the sandbox's home;"
+  echo "      for a Vibe outside the sandbox run the install there"
+fi
+printf 'next: start a new session in the project: cd %q && vibe\n' "$workspace"
+echo "      (Vibe asks whether you trust the folder; the plugin loads only after a yes)"

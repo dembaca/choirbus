@@ -13,9 +13,8 @@
 #
 # The status file is keyed like the endpoint file (RT-6.10 step 3): sha1 of
 # the workspace directory the server serves (CB_WORKSPACE), under the state
-# directory of the server's HOME. The installed copy carries both in
-# hooks/probe-env.sh (vibe-probe-install.sh writes it); without it the
-# session's own HOME is the fallback. Local files only, never a token.
+# directory of the server's HOME, which is the session's own; CB_PROBE_STATE_DIR
+# names another one. Local files only, never a token.
 set -eu
 . "${PLUGIN_ROOT}/hooks/probe-lib.sh"
 payload="$(cat)"
@@ -71,5 +70,5 @@ case "$conn" in
   online) [ -n "$home" ] && line="$line $home" ;;
 esac
 [ -n "$show" ] && line="$line $show"
-log_payload statusline "$(printf '{"line":"%s"}' "$line")"
-printf '{"system_message":"%s"}\n' "$line"
+json_say system_message "$line"
+log_payload statusline "$(json_say line "$line")"

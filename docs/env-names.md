@@ -945,6 +945,8 @@ list, so a name here is one the guard accepts in the code without a mapping.
 | `MM_KEPT` | a name stem in patterns and comments |
 | `MM_REL` | a name stem in patterns and comments |
 | `MM_RR` | a name stem in patterns and comments |
+| `CB_PROBE_STATE_DIR` | the Vibe plugin's probe only (`vibe/hooks/probe-statusline.sh`, #532): another state directory for its status line than the session's own; no setting of the server, goes with the probe |
+| `CB_PROBE_PYTHON` | the Vibe plugin's probe only (`vibe/hooks/probe-lib.sh`, #532): the Python its hooks read JSON with, written into the installed copy by `scripts/vibe-probe-install.sh`; nobody sets it, goes with the probe |
 
 Script locals in upper case (`STATE_DIR`, `ROOT`, `LISTEN_UNTIL` and so on) are
 set and read inside one script; they are covered by

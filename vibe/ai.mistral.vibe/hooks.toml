@@ -1,17 +1,17 @@
 # choirbus-vibe plugin hooks (probe round 1, issue #532).
 #
 # Each hook is a POSIX sh script in hooks/, sharing hooks/probe-lib.sh; the
-# scripts log their payloads to $PLUGIN_DATA/probe/events.jsonl and hold no
-# token. Commands run with PLUGIN_ROOT and PLUGIN_DATA in the environment
-# (Vibe sets both for plugin hooks) and cwd in the session's pinned copy of
-# the plugin.
+# scripts log to $PLUGIN_DATA/probe/events.jsonl (never a prompt, a reply or a
+# tool's arguments) and hold no token. Commands run with PLUGIN_ROOT and
+# PLUGIN_DATA in the environment (Vibe sets both for plugin hooks) and cwd in
+# the session's pinned copy of the plugin.
 
 [[hooks]]
 name = "choirbus-vibe-probe-session-start"
 type = "session_start"
 command = 'sh "$PLUGIN_ROOT/hooks/probe-session-start.sh"'
 timeout = 10.0
-description = "Log the session_start payload (source, session id)"
+description = "Have the agent call bus_info first, which starts the bus session; log source and session id"
 
 [[hooks]]
 name = "choirbus-vibe-probe-session-end"
@@ -25,7 +25,7 @@ name = "choirbus-vibe-probe-pre-agent"
 type = "pre_agent"
 command = 'sh "$PLUGIN_ROOT/hooks/probe-pre-agent.sh"'
 timeout = 10.0
-description = "Log the prompt; answer /choirbus-join in the terminal alone"
+description = "Log the turn; answer /choirbus-join in the terminal alone"
 
 [[hooks]]
 name = "choirbus-vibe-probe-statusline"
@@ -41,7 +41,7 @@ type = "post_agent"
 match = "main"
 command = 'sh "$PLUGIN_ROOT/hooks/probe-post-agent.sh"'
 timeout = 10.0
-description = "Log the answer; when $PLUGIN_DATA/probe/drain exists, deny the turn end once (drain probe)"
+description = "Log the turn's end; when $PLUGIN_DATA/probe/drain exists, deny the turn end once (drain probe)"
 
 [[hooks]]
 name = "choirbus-vibe-probe-pre-tool"

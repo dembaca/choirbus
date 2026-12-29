@@ -9,6 +9,9 @@ reads the skill from its skills directory. Its tools are then named `bus_<tool>`
 (`bus_info`, `bus_wait_for_events`, …). Vibe has no sandbox and corral does not run it
 yet, so run it in a container ([below](#corral)).
 
+A native plugin with turn hooks is being tried (#532). It is a probe, not a supported way to
+join yet; to use it from a checkout, per project: [vibe/README.md](../vibe/README.md).
+
 ## The `[[mcp_servers]]` block
 
 In `~/.vibe/config.toml`. Vibe 3.2.0 gives an MCP server 10 s to start and 60 s per tool
