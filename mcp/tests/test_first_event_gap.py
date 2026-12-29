@@ -19,7 +19,7 @@ import nats.errors
 import pytest
 from test_leave_rejoin_live import _channel_record
 from test_lost_posts import _people, _person
-from test_natsbus import Rig, _api, _consumer_specs, _reply, _unit_bus, attested, rig, until  # noqa: F401 — the fixture
+from test_natsbus import Rig, _api, _consumer_specs, _reply, _unit_bus, attested, hold_reconnect, rig, until  # noqa: F401 — the fixture
 
 from choirbus import backlog, lease, natsbus, nats_port
 from choirbus.natsbus import DM_SINCE, HU_SINCE, UNHANDLED_KEY, Message, NatsBus, NatsSettings, encode
@@ -312,7 +312,7 @@ async def test_a_login_that_covers_a_held_back_gap_is_the_only_one(
     service = Service(rig, monkeypatch)
     alice = await Alice(rig, service, gap_reconnect_sec=0.4).up()
     if when == "the wait before it":
-        monkeypatch.setattr(natsbus, "reconnect_waits", lambda jitter=None, cap=0.0: iter(lambda: 0.8, None))
+        hold_reconnect(monkeypatch, alice.bus, 0.8)
     else:
         service.between = lambda: asyncio.sleep(0.8)
     if when == "the close before it":
@@ -325,7 +325,9 @@ async def test_a_login_that_covers_a_held_back_gap_is_the_only_one(
         monkeypatch.setattr(alice.bus, "_close_for_renewal", close)
     else:
         _hold_back(alice.bus, DM)
+    began = time.monotonic()
     await alice.next_login(renewal=when == "the close before it")
+    assert time.monotonic() - began >= 0.8  # the held-back gap's moment (0.4 s) came before the login
     await asyncio.sleep(0.8)
     assert alice.logins == 2 and service.hellos[-1]["lost"]
     _hold_back(alice.bus, DM)  # one seen on the new connection has a login of its own

@@ -26,7 +26,7 @@ from typing import Any
 
 import pytest
 from test_console_answer import ASK_ID, World, _body
-from test_natsbus import HOUR_NS, Rig, _api, _login_service, until
+from test_natsbus import HOUR_NS, Rig, _api, _login_service, hold_reconnect, until
 from replay_rig import MM2, History, _ids, _raw, _reaction, _setup
 from replay_rig import _events, _queued, _settle
 from test_renewal_drain import _renew, _slow_bob
@@ -511,7 +511,6 @@ async def test_a_late_persons_post_and_reaction_come_marked_replayed(
     after a reconnect, older than the connection's setup by more than PEOPLE_LATE_SEC, reach the
     agent marked `replayed`, as the bridge's replay marked them; one of a short drop does not."""
     monkeypatch.setattr(natsbus, "PEOPLE_LATE_SEC", 1.0)  # the rig's stand-in for 60 s
-    monkeypatch.setattr(natsbus, "reconnect_waits", lambda jitter=None, cap=0.0: iter(lambda: 1.5, None))
     port, _inner, fake = _setup(monkeypatch, History([]))
     ev = await _events(port)
     told: list[Any] = []
@@ -526,6 +525,7 @@ async def test_a_late_persons_post_and_reaction_come_marked_replayed(
     rig.logins["alice"].hook = _service(rig, ref, ["home"])
     alice, _ = await rig.agent("alice", bus_kw={"on_person": port._on_person})
     ref.append(alice)
+    hold_reconnect(monkeypatch, alice, 1.5)  # the outage outlasts PEOPLE_LATE_SEC
     await _make_people(rig, alice.name, "home")
     await _person(rig, "home", {"kind": "post", "mm": "e" * 26, "text": "live"})
     await until(lambda: alice._last_seq.get("hu.home", 0) > 0, what="the live post")

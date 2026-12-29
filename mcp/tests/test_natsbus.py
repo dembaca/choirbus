@@ -1254,6 +1254,14 @@ def attested(bus: NatsBus, at: float = 0.0) -> NatsBus:
     return bus
 
 
+def hold_reconnect(monkeypatch: pytest.MonkeyPatch, bus: NatsBus, sec: float) -> None:
+    """`bus` waits `sec` before each try after a lost connection. A server that is away takes reconnect.Schedule's
+    waits since #1819 (RT-6.36 step 2), `reconnect_waits` before it; the schedule is patched where the bus has one."""
+    monkeypatch.setattr(natsbus, "reconnect_waits", lambda jitter=None, cap=0.0: iter(lambda: sec, None))
+    if (schedule := getattr(bus, "_reconnect", None)) is not None:
+        monkeypatch.setattr(schedule, "wait", lambda now: sec)
+
+
 class Rig:
     def __init__(self, url: str, admin: NatsClient, names: dict[str, str], logins: dict[str, FakeLogin],
                  ws_url: str = "") -> None:
