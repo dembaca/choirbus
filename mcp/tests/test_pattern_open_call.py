@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -18,7 +19,7 @@ from test_crown_nats import HOME, NAME_A, NAME_B, NAME_ME, World, claimant
 from test_pattern_crown import ad_hoc, alices_host, w  # noqa: F401 — the fixtures
 from unsigned_world import ALICE, BOB
 
-from choirbus import a2a, channel, lease, natsbus, opencall, receipt, server, tasks
+from choirbus import a2a, channel, hookapi, lease, life, natsbus, opencall, receipt, server, tasks
 from choirbus.model import Mark, Post, Reaction, Thread
 
 OWNER_POST = "hu:" + ALICE  # the home owner, a trusted human (dembaca-like)
@@ -278,6 +279,63 @@ async def test_only_a_counted_agent_s_eyes_or_post_take_the_call(three: World, s
     system = Post(id=f"n1:{HOME}:13", root_id=post.id, user_id=NAME_A, message="No agent took",
                   props={a2a.system_key(): True})
     assert not await opencall.taken(Chat(posts=(post, system)), post)
+
+
+async def test_three_busy_agents_in_the_end_only_one_answers(three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 7, #807: all three are in a turn; the call passes to this agent after 30 s and to agent-b after
+    60 s, each held to its turn's end, not queued behind it. agent-a, the first, then answers: at the end of their
+    turns neither this agent nor agent-b is handed the call."""
+    post = call()
+    ack = Post(id=f"n1:{HOME}:11", root_id=post.id, user_id=NAME_A, kind="ACK", message="ACK", create_at=2)
+    event = SimpleNamespace(post=post)
+    life.turn(True)
+    for name, sec in ((NAME_ME, 31.0), (NAME_B, 61.0)):
+        assert judged_as(three, name, post) == ""
+        assert await opencall.step(Chat(posts=(post,)), post, sec) == opencall.PASSED
+        assert opencall.wakes(post) and opencall.held(post.id)
+        assert await server._open_wake(event, lease.WAKE_OPEN) == ""  # held while the turn runs
+        monkeypatch.setattr(server, "_get_client", lambda: Chat(posts=(post, ack)))
+        life.turn(False)
+        assert opencall.passed_here()
+        assert await server._open_wake(event, lease.WAKE_OPEN) == ""  # agent-a took it meanwhile
+        assert not opencall.wakes(post)
+        life.turn(True)
+    life.turn(False)
+
+
+async def test_the_hook_listener_does_not_wake_for_a_call_taken_meanwhile(three: World) -> None:
+    """RT-6.62 step 7 on the turn hooks' wake (`/v1/wake`): a listed open call this agent's turn came for, that
+    agent-a answered meanwhile, is dealt with: it waits for the digest."""
+    post = call()
+    answer = Post(id=f"n1:{HOME}:11", root_id=post.id, user_id=NAME_A, message="done", create_at=2)
+    assert judged_as(three, NAME_ME, post) == ""
+    assert await opencall.step(Chat(posts=(post,)), post, 31.0) == opencall.PASSED
+    listed = [{"id": post.id, "user_id": OWNER_POST, "open_call": True}]
+    assert await hookapi._dealt_with(Chat(posts=(post,)), listed, NAME_ME, False) == set()
+    assert await hookapi._dealt_with(Chat(posts=(post, answer)), listed, NAME_ME, False) == {post.id}
+
+
+async def test_a_turn_passed_on_is_handed_over_at_the_turns_end(three: World,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 7: the call passed on during this agent's turn; at the turn's end the held posts are judged
+    again (the hand-over), and with nobody else's post or 👀 ahead it is handed over; agent-b's 👀, behind this
+    agent, does not keep it."""
+    post = call()
+    behind = Chat(posts=(post,), reactions=(Reaction(NAME_B, post.id, a2a.receipt_reaction(Mark.SEEN)),))
+    monkeypatch.setattr(server, "_get_client", lambda: behind)
+    rejudged: list[int] = []
+
+    async def crown_returned() -> None:
+        rejudged.append(1)
+
+    monkeypatch.setattr(server, "_crown_returned", crown_returned)
+    assert judged_as(three, NAME_ME, post) == ""
+    life.turn(True)
+    assert await opencall.step(Chat(posts=(post,)), post, 31.0) == opencall.PASSED
+    life.turn(False)  # the turn's end: life.on_take_up calls server._open_turn_end
+    await asyncio.sleep(0)
+    assert rejudged == [1]
+    assert await server._open_wake(SimpleNamespace(post=post), lease.WAKE_OPEN) == lease.WAKE_OPEN
 
 
 async def test_all_gone_the_watch_answers_at_once(w: World) -> None:  # noqa: F811

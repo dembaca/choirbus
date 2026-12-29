@@ -1830,6 +1830,9 @@ async def _dealt_with(client: ChatPort, listed: Sequence[Mapping[str, Any]], uid
         if not _wakes_as_plain(p, uid, holds):
             continue
         pid = p["id"]
+        if p.get("open_call") and not await opencall.still_open(client, pid):
+            found.add(pid)  # RT-6.62 step 7: another agent took the open call meanwhile
+            continue
         if pid not in _dealt and await worked_on(client, pid):
             _dealt[pid] = None
             while len(_dealt) > DEALT_KEPT:

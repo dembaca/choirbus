@@ -12,7 +12,8 @@ arrives here (`note`, before its wake is judged), and the pass-on counts from th
 agent at place k of the list now has its turn WAIT_SEC * k after it, one that moves to place 0 (the first left) at
 once, unless the call is taken: a counted agent (`counted`) marked it 👀 or posted in its thread after it. Its server
 then re-judges its held posts (`on_due`); once its turn came only another's post or the 👀 of one ahead of it ends it
-(`ended`). After the last place the watch (the first of the
+(`ended`); one passed on while its turn runs is held to the turn's end (`held`), and the hand-over to the model
+asks again (`still_open`). After the last place the watch (the first of the
 home owner's agents in the order, awake or not: `watch`) answers the thread once that no agent took it, naming its
 author; with nobody eligible at once. A look that fails, or finds the order or the own name unreadable, waits for the
 next; the looks end once the call is taken, LINGER turns past the order's last place or after MAX_SEC. A post by
@@ -32,7 +33,7 @@ from collections.abc import Awaitable, Callable, Collection, Coroutine
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, gate, lease, stats, tasks
+from . import a2a, gate, lease, life, stats, tasks
 from .model import Mark
 
 from .model import Post  # noqa: TC001 — a dataclass field's type
@@ -194,6 +195,37 @@ def _taken(call: Call, names: list[str], me: str, signs: tuple[set[str], set[str
     ahead = set(names[:names.index(me)]) if me in names else set(names)
     call.ended = bool(posters or eyes & ahead)
     return call.ended
+
+
+def held(post_id: str) -> bool:
+    """A call the pass-on brought to this agent while its turn runs: it is handed over only at the turn's end
+    (`still_open` then), not queued behind the turn, so a take meanwhile keeps it from a second answer."""
+    call = _calls.get(post_id)
+    return call is not None and call.passed and life.in_turn()
+
+
+def passed_here() -> bool:
+    """Some call the pass-on brought to this agent is still open: a turn's end re-judges the held posts."""
+    return any(c.passed and c.due and not c.ended for c in _calls.values())
+
+
+async def still_open(client: ChatPort, post_id: str) -> bool:
+    """At the hand-over to the model: whether the call is still this agent's (`_taken` with its turn come: no other
+    agent's post, no 👀 of one ahead of it). One not followed here, or not readable now, is handed over: two answers
+    beat none."""
+    call = _calls.get(post_id)
+    me = lease.own_name()
+    if call is None or not call.due or not me:
+        return True
+    try:
+        signs = await _signs(client, call)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — handed over
+        log.info("open call: %s not read at the hand-over: %s", post_id, exc)
+        return True
+    _taken(call, eligible(call.post.user_id), me, signs)
+    return not call.ended
 
 
 async def taken(client: ChatPort, post: Post) -> bool:
