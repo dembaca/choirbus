@@ -32,11 +32,16 @@ def tell(uid: str) -> None:
         return
     queued = {(e.raw or {}).get("ask") for e in box.unhanded() if e.kind == KIND}
     for ask, sure in untold:
-        if _foreign(uid, ask, sure):
-            box.foreign_ask_lapsed(ask)
-        elif ask not in queued:
-            askhint.BOOK.drop(ask)
-            box.notify(KIND, _text(ask, sure), {"ask": ask, "lapsed_hint": asks.LAPSED_HINT})
+        _tell_one(uid, box, ask, sure, queued)
+
+
+def _tell_one(uid: str, box: Any, ask: str, sure: bool, queued: set[Any]) -> None:
+    """The event of one lapsed ask, unless it is in the queue already (`queued`); a foreign request's is the gate's."""
+    if _foreign(uid, ask, sure):
+        box.foreign_ask_lapsed(ask)
+    elif ask not in queued:
+        askhint.BOOK.drop(ask)
+        box.notify(KIND, _text(ask, sure), {"ask": ask, "lapsed_hint": asks.LAPSED_HINT})
 
 
 def _foreign(uid: str, ask: str, sure: bool) -> bool:
