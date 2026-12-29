@@ -158,10 +158,25 @@ func (m *Mirror) remarkAsked(root, who string, in remarkIn) {
 	m.asked.keep(root, q)
 }
 
-// keep makes q the thread's question, which every agent may answer with a card.
+// holds says the console remark with this id is among the thread's questions.
+func (q *question) holds(remark string) bool {
+	for ; q != nil; q = q.before {
+		if q.remark == remark {
+			return true
+		}
+	}
+	return false
+}
+
+// keep makes q the thread's question, which every agent may answer with a card. A console
+// remark that is kept already (its copy failed and is tried again) stays as it is, with who
+// has answered it.
 func (a *answerCards) keep(root string, q *question) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if q.remark != "" && a.threads[root].holds(q.remark) {
+		return
+	}
 	if a.threads == nil {
 		a.threads = map[string]*question{}
 	}

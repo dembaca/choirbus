@@ -2,6 +2,7 @@ package mirror
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -103,6 +104,32 @@ func TestARemarkThatIsNotCopiedStillNamesItsPersonOnTheCard(t *testing.T) {
 		t.Fatalf("copied beyond the bound: %+v", sink.posts[copies:])
 	}
 	wantCard(t, answerTo(t, m, sink, 41, 40), "Answer to alice", "Answer to alice: on Monday", "> the last")
+}
+
+// The copy failed and is tried again: an agent that answered in between gets no second card.
+func TestARemarkCopiedAtTheSecondTryGivesOneCard(t *testing.T) {
+	m, sink := remarkCard(t)
+	body := remarkBody(7, "When?")
+	sink.err = errors.New("Mattermost is away")
+	if err := m.ConsoleRemark(context.Background(), channel, "alice~k", 9, answeredAt, body); err == nil {
+		t.Fatal("the copy did not fail")
+	}
+	sink.err = nil
+	wantCard(t, answerTo(t, m, sink, 10, 9), "Answer to alice", "Answer to alice: on Monday", "> When?")
+	copies := len(sink.posts)
+	consoleRemark(t, m, sent{seq: 9, body: body})
+	if len(sink.posts) != copies+1 {
+		t.Fatalf("not copied at the second try: %+v", sink.posts[copies:])
+	}
+	root := uint64(7)
+	msg := message.Msg{Kind: message.Post, Text: "and on Tuesday", Root: &root,
+		Props: map[string]any{m.Prefix + "answers_remark": m.natsID(9)}}
+	if err := m.Handle(context.Background(), channel, "agent-a", 11, msg); err != nil {
+		t.Fatal(err)
+	}
+	if p := sink.posts[len(sink.posts)-1]; p.props["attachments"] != nil {
+		t.Errorf("a second card: %+v", p)
+	}
 }
 
 // A remark the asking agent's server dropped (its writer is not one the agent trusts, the ask was
