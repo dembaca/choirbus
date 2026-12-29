@@ -519,11 +519,9 @@ def _entry(item: Mapping[str, Any]) -> str:
 
 
 def bundle(items: Sequence[Mapping[str, Any]], since: float) -> dict[str, Any]:
-    """The coordinator's status posts as one push (RT-6.12 step 3), each whole up to a push's own cut:
-    they would have come as pushes of their own."""
-    parts = [_entry(item) for item in items[:DIGEST_LINES]]
-    if len(items) > DIGEST_LINES:
-        parts.append(_more(items[DIGEST_LINES:]))
+    """The coordinator's status posts as one push (RT-6.12 step 3), every one shown, each whole up to a push's
+    own cut: they would have come as pushes of their own."""
+    parts = [_entry(item) for item in items]
     head = (f"Digest: {len(items)} status post(s) for you as the coordinator since "
             f"{time.strftime('%H:%M', time.localtime(since))}; `>` leads a post's further lines. "
             "Act only on what needs you, then finish your turn without another word.")
@@ -829,6 +827,8 @@ class Pusher:
         except Exception as exc:  # noqa: BLE001 — no bus yet, or a dropped socket
             self._return(batch)
             log.info("channel push waits for the bus: %s", exc)
+            if self.confirmed.is_set() and self._dues()[1] <= time.time():
+                await self._send_bundle()  # its deadline holds while the inbox cannot be read, too
             return False
         return await self._send_due(woke)
 
@@ -871,14 +871,13 @@ class Pusher:
         return await self._send_held(held, digest(held, self.held_since)) if held else True
 
     async def _send_bundle(self) -> bool:
-        """What waits for the bundle in one push; only then it counts as handed over (RT-6.12 step 3)."""
-        held = self.bundled()
-        if not held:
-            return True
-        if not await self._send_held(held, bundle(held, self.bundle_since)):
-            return False
-        if self._delivered is not None:
-            await self._delivered(*held)  # at once: a run that ends in between leaves none of them behind
+        """What waits for the bundle, at most DIGEST_LINES posts a push; only what went out counts as handed
+        over (RT-6.12 step 3)."""
+        while held := self.bundled()[:DIGEST_LINES]:
+            if not await self._send_held(held, bundle(held, self.bundle_since)):
+                return False
+            if self._delivered is not None:
+                await self._delivered(*held)  # at once: a run that ends in between leaves none of them behind
         return True
 
     async def _send_held(self, items: list[dict[str, Any]], tag: dict[str, Any]) -> bool:
