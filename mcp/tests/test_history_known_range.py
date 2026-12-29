@@ -20,6 +20,7 @@ second, one new page       10      2
 """
 
 import asyncio
+import time
 import subprocess
 import sys
 from typing import Any
@@ -395,6 +396,7 @@ async def test_a_second_change_on_a_marked_post_during_the_walk_below_is_read_at
 
 _SPIN = """
 import asyncio
+import time
 from choirbus.history_cache import DONE, Flights, Known
 
 
@@ -459,3 +461,49 @@ async def test_a_failed_thread_read_keeps_the_range_and_the_mark_and_says_partia
     again = await _walk(ch.read, cache.fresh("home"), 0, 25, touched=cache.marks("home"),
                         read_thread=ch.thread, commit=_keep(cache))
     assert ch.threads == [_id(1)] and not cache.marks("home") and again.reach(0).note() is None
+
+
+class _Kept:
+    """A commit that keeps whatever it is given: no cache rule between."""
+
+    def __init__(self) -> None:
+        self.k: Known | None = None
+
+    def __call__(self, known: Known, _applied: Any) -> None:
+        self.k = known
+
+
+async def test_a_failed_first_page_keeps_no_empty_range_and_the_next_call_reads_on() -> None:
+    """#1861 (kg43's probe): the first page fails, so the walk read no post; an empty range kept
+    would meet no page any more, and every later call that failed deeper kept nothing. A range
+    with no post is never kept and an empty one is no range: the next call keeps its pages and
+    the one after goes on below them."""
+    ch, kept = Chan(10), _Kept()
+    ch.fail_at = 1
+    first = await _walk(ch.read, kept.k, 0, 25, commit=kept)
+    assert first.ended == ERROR and kept.k is None
+    ch.fail_at, ch.asked = 3, []
+    second = await _walk(ch.read, kept.k, 0, 25, commit=kept)
+    assert second.ended == ERROR and kept.k is not None and _ids(kept.k) == [9, 8, 7, 6, 5, 4]
+    ch.fail_at, ch.asked = None, []
+    third = await _walk(ch.read, kept.k, 0, 25, commit=kept)
+    assert ch.asked[1] == _id(4) and third.ended == DONE and len(third.raws) == 10
+    assert Cache().fresh("home") is None
+    cache = Cache()
+    cache.put("home", Known([], ERROR, "x", at=time.monotonic()), cache.gen("home"))
+    assert cache.fresh("home") is None
+
+
+async def test_a_walk_that_starts_anew_keeps_the_old_range_until_its_first_fresh_page() -> None:
+    """#1861: a marked post is gone, so the walk starts anew; its first page fails: the old range
+    stays (it was dropped for an empty one), its mark too."""
+    ch, cache = Chan(9), Cache()
+    await _walk(ch.read, None, 0, 25, commit=_keep(cache))
+    cache.touched("home", _id(4))
+    ch.posts = [r for r in ch.posts if r["id"] != _id(4)]  # deleted: its thread no longer shows it
+    old = cache.fresh("home")
+    assert old is not None
+    ch.fail_at, ch.asked = 2, []  # the newest page meets the range, the fresh walk's first page fails
+    await _walk(ch.read, old, 0, 25, commit=_keep(cache), touched=cache.marks("home"), read_thread=ch.thread)
+    kept = cache.fresh("home")
+    assert kept is not None and _ids(kept) == _ids(old) and set(cache.marks("home")) == {_id(4)}
