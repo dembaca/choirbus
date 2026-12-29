@@ -44,13 +44,25 @@ vibe/
 
 `scripts/vibe-probe-install.sh` copies this directory into a Vibe plugins
 directory (dereferencing the skill symlink) and merges the `CB_*` settings
-into the installed `mcp.json`:
+into the installed `mcp.json`. Each of them is read from the script's
+environment when its flag is not given, so a session that has them set
+installs them without extra flags:
 
 ```bash
 scripts/vibe-probe-install.sh --plugins-dir ~/.vibe/plugins \
   --checkout /ABS/PATH/choirbus --workspace /ABS/PATH/project \
-  [--join-url …] [--responsible-human …]
+  [--join-url …] [--responsible-human …] [--agent-homes …] \
+  [--agent-lobby …] [--trusted-humans …] [--settings-url …] [--nats-ca-file …]
 ```
+
+`CB_AGENT_HOMES` above all: the home the session announces in is its first
+entry, and without it the server falls back to its default channel.
+`CB_SETTINGS_FINGERPRINT` is never written; the console's fingerprint
+travels with `CB_SETTINGS_URL`.
+
+Under corral the sandbox's `$HOME` is not Vibe's, so the default plugins
+dir is refused: pass `--plugins-dir` (or set `VIBE_HOME`), naming Vibe's
+plugins dir on the host.
 
 Then run `/reload-plugins` in Vibe and check `/plugins`, `/hooks` and the
 probe log at `~/.vibe/plugin-data/<install key>/probe/events.jsonl`.
