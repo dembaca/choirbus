@@ -18,6 +18,7 @@ import logging
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from typing import Any
 
 from .ids import _ID
@@ -48,6 +49,7 @@ class Reach:
     back_to_ms: int
     ended: str
     reason: str = ""
+    newest_failed: bool = False  # not even the newest page was read: nothing is known to be current
 
     @property
     def partial(self) -> bool:
@@ -76,7 +78,10 @@ class Known:
     cursor: str = ""
     at: float = 0.0
     since: int = 0
-    span: int = 0  # the pages read into the range: below it only while fewer than the caller's cap
+    span: int = 0  # the pages that added raws to the range: below it only while fewer than the cap
+    # An answer (never a kept range) whose newest pages failed before they met the range: what is
+    # contiguous from now reaches back to this time only, though the older range is served too.
+    reach_ms: int | None = None
 
     @property
     def ids(self) -> set[str]:
@@ -90,7 +95,9 @@ class Known:
         return max(since, min(times)) if times else int(time.time() * 1000)
 
     def reach(self, since: int) -> Reach:
-        return Reach(self.low_ms(since), self.ended, self.reason)
+        if self.reach_ms is not None:
+            return Reach(max(since, self.reach_ms), self.ended, self.reason, newest_failed=not self.span)
+        return Reach(self.low_ms(since), self.ended, self.reason, newest_failed=self.ended == ERROR and not self.raws)
 
 
 def _rid(raw: Any) -> str:
@@ -121,9 +128,14 @@ class Cache:
             return None
         return known
 
-    def put(self, ch: str, known: Known, gen: tuple[int, int]) -> None:
+    def put(self, ch: str, known: Known, gen: tuple[int, int], applied: AbstractSet[str] = frozenset()) -> None:
+        """Keep `known` as the range of `ch`, and forget the live marks it read fresh (`applied`)."""
         if gen != self.gen(ch):
             return  # dropped while the walk ran: what it read is not kept
+        if applied and (left := self._dirty.get(ch)) is not None:
+            left -= applied
+            if not left:
+                del self._dirty[ch]
         self._by[ch] = known
         self._by.move_to_end(ch)
         while len(self._by) > CACHE_CHANNELS:
@@ -143,15 +155,20 @@ class Cache:
             self._dirty.pop(ch, None)
 
     def touched(self, ch: str, mm_id: str) -> None:
-        """A person's reaction came or went live on the Mattermost post `mm_id`: the next call
-        reads that post's thread again, when the range holds it."""
-        known = self._by.get(ch)
-        if known is None or not mm_id or mm_id not in known.ids:
+        """A person's reaction came or went live on the Mattermost post `mm_id`: the next walk
+        reads that post's thread again. Kept whatever the range holds now (a walk may be running,
+        and a walk that fails keeps the mark); past DIRTY_MAX the range is dropped instead, and a
+        walk running now keeps nothing."""
+        if not mm_id:
             return
-        self._dirty.setdefault(ch, set()).add(mm_id)
+        marks = self._dirty.setdefault(ch, set())
+        marks.add(mm_id)
+        if len(marks) > DIRTY_MAX:
+            self.drop([ch])
 
-    def take_touched(self, ch: str) -> set[str]:
-        return self._dirty.pop(ch, set())
+    def marks(self, ch: str) -> frozenset[str]:
+        """The live marks of `ch` now; a commit that read them fresh forgets them (`put`)."""
+        return frozenset(self._dirty.get(ch, ()))
 
 
 @dataclasses.dataclass
@@ -183,8 +200,9 @@ async def _pages(read: ReadPage, before: str, budget: int, stop: set[str], seen:
                 return out
             last, page = await read(before)
             out.used += 1
-            out.span += 1
+            had = len(out.raws)
             nxt = _step(out, last, page, before, stop, seen)
+            out.span += len(out.raws) > had
         return out
     except NoNewest:
         raise
@@ -253,46 +271,71 @@ async def _refresh(raws: list[Raw], touched: set[str], read_thread: ReadThread) 
 
 
 def _merge(top: Sequence[Raw], below: Sequence[Raw]) -> list[Raw]:
+    """The fresh pages, then the range below them. A raw of the range newer than the fresh
+    pages' oldest millisecond that they do not show is gone (deleted meanwhile) and is left out;
+    one of that very millisecond stays, since a run of one millisecond may go on below."""
     ids = {_rid(r) for r in top}
-    return [*top, *(r for r in below if _rid(r) not in ids)]
+    times = [_at(r) for r in top]
+    floor = min(times) if times else None
+    return [*top, *(r for r in below if _rid(r) not in ids and (floor is None or _at(r) <= floor))]
+
+
+def _at(raw: Raw) -> int:
+    at = raw.get("create_at")
+    return at if isinstance(at, int) and not isinstance(at, bool) else 0
+
+
+Commit = Callable[[Known, AbstractSet[str]], None]
+
+
+def _new_span(top: _Pages, old: Known) -> int:
+    """The fresh pages that added posts the range lacked: the page that met the range counts
+    only when nothing before it did (it then holds the new posts)."""
+    ids = old.ids
+    if not any(_rid(r) not in ids for r in top.raws):
+        return 0
+    return max(1, top.span - 1)
 
 
 async def walk(read: ReadPage, old: Known | None, since: int, pages: int, *,
-               touched: set[str] = frozenset(),  # type: ignore[assignment]
+               touched: AbstractSet[str] = frozenset(),
                read_thread: ReadThread | None = None,
-               commit: Callable[[Known], None] = lambda _k: None) -> Known:
+               commit: Commit = lambda _k, _a: None) -> Known:
     """One walk (RT-6.14 step 3, #1861): the newest page fresh, back until the known range
     `old`, then below it where `old` ended early. `commit` gets the range to keep (also on a
-    cancellation, with the pages read); the answer is returned. Raises NoNewest."""
+    cancellation, with the pages read) and the live marks it read fresh; a walk that keeps
+    nothing leaves the marks for the next. The answer is returned. Raises NoNewest."""
     now = time.monotonic()
     seen: set[str] = set()
     try:
         top = await _pages(read, "", max(0, pages), old.ids if old is not None else set(), seen)
     except _Cancelled as c:
         if old is None:
-            commit(Known(c.got.raws, ERROR, c.got.reason, c.got.cursor, now, since, c.got.span))
+            commit(_bounded(Known(c.got.raws, ERROR, c.got.reason, c.got.cursor, now, since, c.got.span)),
+                   touched)
         raise asyncio.CancelledError from None
+    if old is not None and not top.joined and top.ended == ERROR:
+        # The newest pages failed before they met the range: the range stays as it was (its marks
+        # too), the answer is both and partial, reaching back only as far as the fresh pages do.
+        reach = min((_at(r) for r in top.raws), default=int(time.time() * 1000))
+        return Known(_merge(top.raws, old.raws), ERROR, top.reason, old.cursor, old.at, old.since,
+                     top.span, reach_ms=reach)
     if old is None or not top.joined:
-        known = Known(top.raws, top.ended, top.reason, top.cursor, now, since, top.span)
-        if old is not None and top.ended == ERROR:
-            # The newest pages failed before they met the range: the range stays as it was, the
-            # answer is both and partial.
-            return Known(_merge(top.raws, old.raws), ERROR, top.reason, old.cursor, old.at, old.since,
-                         old.span)
-        commit(known)
+        known = _bounded(Known(top.raws, top.ended, top.reason, top.cursor, now, since, top.span))
+        commit(known, touched)  # all read fresh: no mark is owed
         return known
     below = old.raws
     if touched and read_thread is not None:
-        got = await _refresh(old.raws, touched - {_rid(r) for r in top.raws}, read_thread)
+        got = await _refresh(old.raws, set(touched) - {_rid(r) for r in top.raws}, read_thread)
         if got is None:
-            return await walk(read, None, since, pages, commit=commit)
+            return await walk(read, None, since, pages, touched=touched, commit=commit)
         below = got
     known = Known(_merge(top.raws, below), old.ended, old.reason, old.cursor, old.at, old.since,
-                  old.span + top.span)
+                  old.span + _new_span(top, old))
     budget = min(max(0, pages) - top.used, max(0, pages) - known.span)
-    known = await _below(read, known, since, budget, commit)
-    commit(_bounded(known))
-    return _bounded(known)
+    known = _bounded(await _below(read, known, since, budget, lambda k: commit(k, touched)))
+    commit(known, touched)
+    return known
 
 
 async def _below(read: ReadPage, known: Known, since: int, budget: int,

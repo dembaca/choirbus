@@ -438,19 +438,26 @@ class _Look:
     the quiet period (RT-6.19 steps 2 to 4); `posts` the posts it read."""
 
     def __init__(self, uid: str, chan: str, name: str, found: list[dict[str, Any]],
-                 quiet: int, wakes: int, nxt: float, posts: Sequence[Post] = (), failed: bool = False) -> None:
+                 quiet: int, wakes: int, nxt: float, posts: Sequence[Post] = (), failed: str = "") -> None:
         self.uid, self.chan, self.name, self.found = uid, chan, name, found
         self.quiet, self.wakes, self.nxt, self.posts = quiet, wakes, nxt, posts
-        self.failed = failed  # the history read failed (#1861): the next look comes in RETRY_SEC
+        # #1861: the history read failed (PARTIAL: judged on the range read; BLIND: not even the
+        # newest page, nothing judged); the next look comes within RETRY_SEC
+        self.failed = failed
 
     def save(self) -> None:
-        """No wake at this look: what the last one left stays."""
-        _save(self.uid, self.chan, QUIET=self.quiet)
+        """No wake at this look: what the last one left stays. After a failed history read not
+        even the quiet period is written (#1861): the state stays exactly as the last whole read left it."""
+        if not self.failed:
+            _save(self.uid, self.chan, QUIET=self.quiet)
 
     def woke(self, now: float) -> float:
         """The agent is woken for this channel: the gap until the next wake."""
         self.wakes += 1
         gap = backoff(self.wakes)
+        if self.failed:  # #1861: only the backoff moves on; what the last whole read left stays
+            _save(self.uid, self.chan, WAKES=self.wakes, NEXT=now + gap)
+            return gap
         _save(self.uid, self.chan, QUIET=self.quiet, WAKES=self.wakes, NEXT=now + gap,
               LIST=_list_key(self.found), SEEN=self.quiet)
         return gap
@@ -522,24 +529,30 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     return _Look(uid, chan, name, found, quiet, wakes, nxt, posts, failed)
 
 
-async def _in_reach(client: ChatPort, chan: str, posts: list[Post]) -> tuple[list[Post], bool]:
-    """#1861 (RT-6.19 step 2): after a failed history read only the posts inside the range read
-    count; one older than its lower bound is neither open nor done. With whether it failed."""
+PARTIAL, BLIND = "partial", "blind"  # #1861: how a look's history read failed
+
+
+async def _in_reach(client: ChatPort, chan: str, posts: list[Post]) -> tuple[list[Post], str]:
+    """#1861 (RT-6.19 step 2): after a failed history read only the threads whose root lies
+    inside the range read count (a reply whose root is older is not judged either: no guess);
+    PARTIAL, or BLIND when not even the newest page was read; "" for a read that did not fail."""
     read = getattr(client, "history_reach", None)
     try:
         reach = await read(chan or None) if read is not None else None
     except Exception as exc:  # noqa: BLE001 — taken as whole
         log.debug("stall: the history reach not read: %s", exc)
-        return posts, False
+        return posts, ""
     if reach is None or not getattr(reach, "partial", False):
-        return posts, False
-    return [p for p in posts if p.create_at >= reach.back_to_ms], True
+        return posts, ""
+    roots = {p.id for p in posts if not p.root_id and p.create_at >= reach.back_to_ms}
+    kept = [p for p in posts if (p.root_id or p.id) in roots]
+    return kept, BLIND if getattr(reach, "newest_failed", False) else PARTIAL
 
 
 def _read_whole(looks: list[_Look]) -> tuple[list[_Look], list[float]]:
-    """#1861: the looks whose history read did not fail, and a wait of RETRY_SEC when one did:
-    such a look wakes nobody and saves nothing; it is read again soon."""
-    return [lk for lk in looks if not lk.failed], [RETRY_SEC] if any(lk.failed for lk in looks) else []
+    """#1861: the looks to judge, and a wait of RETRY_SEC after a failed history read. A look that
+    read not even the newest page wakes nobody and saves nothing; it is read again soon."""
+    return [lk for lk in looks if lk.failed != BLIND], [RETRY_SEC] if any(lk.failed for lk in looks) else []
 
 
 async def check(client: ChatPort, uid: str, now: float | None = None) -> float | None:

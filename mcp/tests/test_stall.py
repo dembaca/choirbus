@@ -1327,14 +1327,14 @@ def _held_for(held):
     return held_by_askers
 
 
-async def test_a_failed_history_read_judges_only_its_range_and_looks_again_soon(bus):
-    """#1861, RT-6.19 step 2 (RT-6.14 step 3): after a failed history read a post older than
-    the range read counts neither open nor done, the look wakes nobody and saves nothing, and
-    the next look comes within stall.RETRY_SEC, not after the backoff."""
+async def test_a_history_read_blind_at_its_newest_page_wakes_nobody_and_looks_again_soon(bus):
+    """#1861, RT-6.19 step 2 (RT-6.14 step 3): when not even the newest page was read the look
+    judges nothing, wakes nobody and saves nothing, and the next look comes within
+    stall.RETRY_SEC, not after the backoff; the cap is no failure."""
     from choirbus.history_cache import CAP, ERROR, Reach
 
     _open(bus, "task")  # a task of an hour ago, quiet since 50 min: a stall when read whole
-    reach = {"r": Reach(int((NOW - 30 * 60) * 1000), ERROR, "timed out")}
+    reach = {"r": Reach(int(NOW * 1000), ERROR, "timed out", newest_failed=True)}
 
     async def history_reach(channel_id=None):
         return reach["r"]
@@ -1342,6 +1342,55 @@ async def test_a_failed_history_read_judges_only_its_range_and_looks_again_soon(
     bus.history_reach = history_reach
     wait = await look(bus)
     assert bus.woken == [] and wait is not None and wait <= stall.RETRY_SEC
+    assert stall._read(ME)["QUIET"] == 0  # nothing saved
     reach["r"] = Reach(int((NOW - 30 * 60) * 1000), CAP)  # the cap is no failure: judged as read
     await look(bus)
     assert bus.woken
+
+
+def _two_tasks(bus) -> None:
+    """An old task (its root an hour ago, a reply 25 min ago) and a new one (20 min ago)."""
+    bus.posts += [post(1, ME, "TASK · Fix the parser · @agent-bob", 60),
+                  post(2, BOB, "ACK · on it", 25, root=1),
+                  post(3, ME, "TASK · Write the docs · @agent-eve", 20),
+                  post(4, EVE, "ACK · on it", 19, root=3)]
+
+
+async def test_a_failed_deep_page_still_alarms_inside_its_range_and_judges_nothing_older(bus):
+    """#1861, RT-6.19 step 2: an error at a deep page: the task whose root lies inside the range
+    read still wakes; a thread whose root is older is not judged at all (its reply inside the
+    range too), and the look comes again within stall.RETRY_SEC."""
+    from choirbus.history_cache import ERROR, Reach
+
+    _two_tasks(bus)
+
+    async def history_reach(channel_id=None):
+        return Reach(int((NOW - 30 * 60) * 1000), ERROR, "timed out")
+
+    bus.history_reach = history_reach
+    wait = await look(bus)
+    assert len(bus.woken) == 1 and "Write the docs" in bus.woken[0] and "Fix the parser" not in bus.woken[0]
+    assert wait is not None and wait <= stall.RETRY_SEC
+
+
+async def test_an_alarm_sent_before_a_failed_deep_read_does_not_fire_again_after_a_whole_read(bus):
+    """#1861, RT-6.19 steps 2 and 4: a failed read writes none of the state the last whole read
+    left, so the whole read after it finds the backoff as it was: no second alarm."""
+    from choirbus.history_cache import DONE, ERROR, Reach
+
+    _two_tasks(bus)
+    reach = {"r": Reach(0, DONE)}
+
+    async def history_reach(channel_id=None):
+        return reach["r"]
+
+    bus.history_reach = history_reach
+    await look(bus)
+    assert len(bus.woken) == 1  # the alarm, on a whole read
+    before = stall._raw(ME)
+    reach["r"] = Reach(int((NOW - 30 * 60) * 1000), ERROR, "timed out")
+    await look(bus, after_min=1)
+    assert stall._raw(ME) == before  # nothing rewritten, nothing deleted
+    reach["r"] = Reach(0, DONE)
+    await look(bus, after_min=2)
+    assert len(bus.woken) == 1
