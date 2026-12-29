@@ -162,7 +162,7 @@ class Cache:
 
     def fresh(self, ch: str, now: float | None = None) -> Known | None:
         known = self._by.get(ch)
-        if known is None:
+        if known is None or not known.raws:
             return None
         now = _clock() if now is None else now
         if now - known.at >= HISTORY_CACHE_SEC or (known.first and now - known.first >= RANGE_MAX_SEC):
@@ -176,6 +176,8 @@ class Cache:
         snapshot the walk took): each only while its count is still the snapshot's."""
         if gen != self.gen(ch):
             return  # dropped while the walk ran: what it read is not kept
+        if not known.raws:
+            return  # a range with no post connects to nothing: the one there (or none) stays
         if applied and (left := self._dirty.get(ch)) is not None:
             for mm, count in applied.items():
                 if left.get(mm) == count:
@@ -390,14 +392,15 @@ async def walk(read: ReadPage, old: Known | None, since: int, pages: int, *,
     Raises NoNewest."""
     now = _clock()
     seen: set[str] = set()
+    old = old if old is not None and old.raws else None  # an empty range is no range
     progress(_unread(old, time_of))
     try:
         top = await _pages(read, "", max(0, pages), old.ids if old is not None else set(), seen, deadline,
                            _top_page(old, since, now, touched, commit, progress, time_of))
     except _Cancelled as c:
         if old is None:
-            commit(_bounded(Known(c.got.raws, ERROR, c.got.reason, c.got.cursor, now, since, c.got.span,
-                                  first=now, time_of=time_of)), touched)
+            _put(commit, _bounded(Known(c.got.raws, ERROR, c.got.reason, c.got.cursor, now, since, c.got.span,
+                                        first=now, time_of=time_of)), touched)
         raise asyncio.CancelledError from None
     if old is not None and not top.joined and top.ended == ERROR:
         # The newest pages failed before they met the range: the range stays as it was (its marks
@@ -406,7 +409,7 @@ async def walk(read: ReadPage, old: Known | None, since: int, pages: int, *,
     if old is None or not top.joined:
         known = _bounded(Known(top.raws, top.ended, top.reason, top.cursor, now, since, top.span,
                                first=now, time_of=time_of))
-        commit(known, touched)  # all read fresh: no mark is owed
+        _put(commit, known, touched)  # all read fresh: no mark is owed
         return known
     below, unread = await _touched_again(old, top, touched, read_thread, deadline)
     if below is None:
@@ -423,6 +426,14 @@ async def walk(read: ReadPage, old: Known | None, since: int, pages: int, *,
                                   lambda k: commit(k, _NONE)))
     commit(known, applied)
     return _stale(known, unread)
+
+
+def _put(commit: Commit, known: Known, applied: Mapping[str, int]) -> None:
+    """`commit`, but never of a range with no post: it would connect to nothing, so no later walk
+    could go on from it (the first page failed: the next call would meet an empty range forever);
+    the range there stays, its marks too, also when a walk starts anew, until its first fresh page."""
+    if known.raws:
+        commit(known, applied)
 
 
 def _unread(old: Known | None, time_of: Callable[[Raw], int]) -> Known:
