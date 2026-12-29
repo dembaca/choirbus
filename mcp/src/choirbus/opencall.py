@@ -146,13 +146,23 @@ async def _reply_call(client: ChatPort, post: Post) -> tuple[bool, str, str]:
     posts = await _thread_posts(client, post.root_id)
     if any(p.user_id in awake for p in posts if not a2a.system(p)):
         return False, "", ""
-    root = next((p for p in posts if p.id == post.root_id), None)
-    asked = root is not None and root.kind == a2a.ASK and not root.user_id.startswith(lease.PERSON)
+    return True, _asker(posts, post.root_id), await _first_eyes(client, post.root_id, awake)
+
+
+def _asker(posts: list[Post], root_id: str) -> str:
+    """The agent whose ask (`ASK`) is the thread's root, '' for none."""
+    root = next((p for p in posts if p.id == root_id), None)
+    if root is None or root.kind != a2a.ASK or root.user_id.startswith(lease.PERSON):
+        return ""
+    return root.user_id
+
+
+async def _first_eyes(client: ChatPort, root_id: str, awake: Collection[str]) -> str:
+    """The first awake agent of the order that marked the root 👀, '' for none (or not readable)."""
     seen = a2a.receipt_reaction(Mark.SEEN)
-    eyes = {r.user_id for r in await _read(client.reactions(post.root_id), f"the reactions of {post.root_id}") or ()
+    eyes = {r.user_id for r in await _read(client.reactions(root_id), f"the reactions of {root_id}") or ()
             if r.emoji_name == seen}
-    first = next((name for name, *_rest in lease.open_order() if name in eyes and name in awake), "")
-    return True, root.user_id if asked and root is not None else "", first
+    return next((name for name, *_rest in lease.open_order() if name in eyes and name in awake), "")
 
 
 async def _read(what: Awaitable[T], about: str) -> T | None:
