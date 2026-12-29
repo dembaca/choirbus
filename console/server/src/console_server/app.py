@@ -710,6 +710,8 @@ class Console:
             self.remark_bounds.forget(who, req)
             slot.cancel()
             raise
+        if sent == "refused":
+            self.remark_bounds.refused(who)
         if sent != "sent":
             return self._answer_not_sent(who, req, slot, sent, view, self.remark_bounds)
         log.info("console remark: home %s ask %s (%d bytes) by %s", req.home, req.ask,

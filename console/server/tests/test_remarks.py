@@ -171,6 +171,16 @@ async def test_thirty_an_hour() -> None:
     assert bounds.take("s", decoded(ask="n1:dev:99"), now=remarks.HOUR_SEC + 1) is not None
 
 
+async def test_a_refused_remark_is_not_counted_within_the_hour(console: Any, monkeypatch: Any) -> None:
+    """One NATS refused leaves the thirty as they were; one whose outcome is unclear counts."""
+    monkeypatch.setattr(answers, "PER_ASK_SEC", 0.0)
+    monkeypatch.setattr(remarks, "PER_HOUR", 2)
+    _view, sent, out = view_with(monkeypatch, console)
+    out.extend(["refused", "refused", "unavailable"])
+    got = [(await post(console, remark(f"text {n}")))[0] for n in range(5)]
+    assert got == [403, 403, 503, 200, 429] and len(sent) == 1
+
+
 @pytest.mark.parametrize("case", [("unavailable", 503, "unavailable"), ("refused", 403, "no_right")])
 async def test_nothing_sent_is_never_sent(console: Any, monkeypatch: Any,
                                                   case: tuple[str, int, str]) -> None:
@@ -236,7 +246,7 @@ async def test_sent_on_the_real_stream(remark_right: None, rig: Any) -> None:
 
 @live.pytestmark
 async def test_an_older_login_service_refuses_it(monkeypatch: Any, rig: Any) -> None:
-    """A login service before this one gives no right on the word: the remark is `refused`, never `sent`."""
+    """Without the publish right the remark is `refused`, never `sent`."""
     admin, r = rig["admin"], rig["good"]
     await live.make_consumers(admin, r)
     await live.publish_record(admin, r)

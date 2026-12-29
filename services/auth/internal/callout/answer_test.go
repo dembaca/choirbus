@@ -113,7 +113,7 @@ func TestAPersonAnswersOnlyUnderTheirOwnAnchorInATrustingHome(t *testing.T) {
 		"bus.ans.bobhome.ann~k.x",  // a token more
 		"bus.hu.bobhome.ann~k",     // the bridge's people subject
 		"bus.ch.bobhome.ann~k",     // an agent's post subject
-		"bus.remark.bobhome.ann~k", // the word before (ADR-031, 2026-12-29)
+		"bus.remark.bobhome.ann~k", // nobody has a right there (ADR-031)
 		"bus.hu.dm.agent-bob1.ann~k",
 	} {
 		if c.published(t, a, s, answerBody(0)) {
@@ -481,9 +481,8 @@ func TestAnOlderPeopleConsumerGetsTheFilterInPlace(t *testing.T) {
 	}
 }
 
-// #770, ADR-031: a host gets people's remarks only when its hello says it reads them. One
-// that does not gets the filter of its consumer taken away in place, as after a downgrade, and
-// what else waited arrives once.
+// #770, ADR-031: remarks only go to hosts that can read them. The filter comes and goes with
+// the hello in place.
 func TestOnlyAHostThatReadsRemarksGetsThem(t *testing.T) {
 	c := newConsumerLab(t, nil)
 	c.setup()
@@ -497,7 +496,7 @@ func TestOnlyAHostThatReadsRemarksGetsThem(t *testing.T) {
 	}
 	login := func(reads bool, want []string) *agent {
 		t.Helper()
-		bob, err := c.login("bob", host, Hello{Home: "home", Remarks: reads})
+		bob, err := c.login("bob", host, Hello{Home: "home", Remarks: remarksField(reads)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -529,7 +528,7 @@ func TestOnlyAHostThatReadsRemarksGetsThem(t *testing.T) {
 		t.Errorf("metadata %+v (%v)", md, err)
 	}
 
-	// The host updated: its remarks from here on, nothing twice.
+	// The hello says it again: remarks from here on, nothing twice.
 	bob = login(true, all)
 	c.publish("bus.note.home.alice", "remark three")
 	c.publish("bus.hu.home.alice", "post")
@@ -537,7 +536,7 @@ func TestOnlyAHostThatReadsRemarksGetsThem(t *testing.T) {
 		t.Fatalf("delivered %v", got)
 	}
 
-	// The login service rolled back, whose consumer has the word before, and forward again.
+	// A consumer with another filter gets the right one in place.
 	old := c.info("BUS", durable).Config
 	old.FilterSubjects = filters("hu", "ans", "remark")
 	if _, err := c.js.UpdateConsumer("BUS", &old); err != nil {
@@ -581,7 +580,7 @@ func TestAFilterThatComesLaterBringsNoRemarkBehindTheCursor(t *testing.T) {
 				}
 				cursor = md.Sequence.Stream
 			}
-			if _, err = c.login("bob", host, Hello{Home: "home", Remarks: true,
+			if _, err = c.login("bob", host, Hello{Home: "home", Remarks: remarksField(true),
 				Since: map[string]uint64{consumers.SinceHu + "home": cursor}}); err != nil {
 				t.Fatal(err)
 			}
@@ -593,11 +592,11 @@ func TestAFilterThatComesLaterBringsNoRemarkBehindTheCursor(t *testing.T) {
 	}
 }
 
-// The word before (ADR-031's addition of 2026-12-29) carries no right for anybody.
-func TestNobodyMayPublishOnTheWordBefore(t *testing.T) {
+// No credential carries a right on <bus>.remark (ADR-031).
+func TestNobodyMayPublishOnRemark(t *testing.T) {
 	c := newConsumerLab(t, nil)
 	c.setup()
-	bob, err := c.login("bob", newHost(), Hello{Home: "home", Remarks: true})
+	bob, err := c.login("bob", newHost(), Hello{Home: "home", Remarks: remarksField(true)})
 	if err != nil {
 		t.Fatal(err)
 	}

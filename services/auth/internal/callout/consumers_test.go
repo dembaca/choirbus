@@ -276,7 +276,7 @@ func TestEnsureStreamsRefusesAnUnsafeStream(t *testing.T) {
 func TestALoginMakesTheConsumers(t *testing.T) {
 	c := newConsumerLab(t, nil)
 	c.setup()
-	bob, err := c.login("bob", newHost(), Hello{Home: "home", Guests: []string{"secret"}, Remarks: true})
+	bob, err := c.login("bob", newHost(), Hello{Home: "home", Guests: []string{"secret"}, Remarks: remarksField(true)})
 	if err != nil {
 		t.Fatal(err)
 	}

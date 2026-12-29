@@ -68,19 +68,39 @@ func TestTheAttestationSaysWhetherAKeyListWasEverKeptForTheOwner(t *testing.T) {
 	}
 }
 
-// #770: the record says that the agent gets people's remarks exactly when its hello asked for them, so a
-// console sends none into a login from before the login service knew the word.
+// #770: the record says that the agent gets people's remarks exactly when its hello asked for them.
 func TestTheAttestationSaysWhetherTheAgentGetsRemarks(t *testing.T) {
 	l := newLab(t)
 	f := &fakeAttester{}
 	l.svc.SetAttester(f)
 	for _, reads := range []bool{false, true, false} {
-		if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home", Remarks: reads}, nil); err != nil {
+		if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home", Remarks: remarksField(reads)}, nil); err != nil {
 			t.Fatal(err)
 		}
 		p, att := lastAttestation(t, f)
 		if att.Remarks != reads || strings.Contains(string(p.body), "remarks") != reads {
 			t.Errorf("reads %v: %s", reads, p.body)
+		}
+	}
+}
+
+// remarksField is a hello's "remarks" with this value.
+func remarksField(reads bool) json.RawMessage {
+	return json.RawMessage(strconv.FormatBool(reads))
+}
+
+// A "remarks" that is no boolean is a no and never refuses the login.
+func TestARemarksFieldOfTheWrongTypeNeverRefusesTheLogin(t *testing.T) {
+	l := newLab(t)
+	f := &fakeAttester{}
+	l.svc.SetAttester(f)
+	for _, raw := range []string{`"true"`, `1`, `{}`, `[true]`, `null`} {
+		hello := Hello{Home: "home", Remarks: json.RawMessage(raw)}
+		if _, err := l.connect("alice", l.realm.Token("alice", nil), hello, nil); err != nil {
+			t.Fatalf("remarks %s: %v", raw, err)
+		}
+		if p, att := lastAttestation(t, f); att.Remarks {
+			t.Errorf("remarks %s: %s", raw, p.body)
 		}
 	}
 }

@@ -32,7 +32,8 @@ PATH = "/v1/asks/remark"
 REQUEST_MAX = 10 * 1024       # bytes of the browser's body
 PER_HOUR = 30                 # remarks a person publishes within HOUR_SEC
 HOUR_SEC = 3600.0
-# The first release whose MCP server reads a console remark (#1558): an older agent drops it.
+# The first release whose MCP server reads a console remark (#1558): remarks only go to hosts
+# that can read them.
 REMARK_RELEASE = (0, 134, 0)
 # Whether an ask past its 24 h still takes a remark while its agent holds it open: a remark
 # approves nothing, so the age that bounds an approval need not bound it. The one place of this
@@ -162,3 +163,9 @@ class Bounds(answers.Bounds):
         if slot is not None:
             seen.append(at)
         return slot
+
+    def refused(self, who: str) -> None:
+        """NATS refused the remark last taken for `who`: it does not count within the hour. The
+        minute's bound keeps it."""
+        if seen := self._hour.get(who):
+            seen.pop()
