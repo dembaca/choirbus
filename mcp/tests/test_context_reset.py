@@ -408,16 +408,25 @@ async def test_the_clear_closes_the_ask_and_brings_asks_and_handoff_back(bus, mo
     assert first["ask"] not in crowned and "Archive #60?" in crowned  # the crown's note lists the open ones
 
 
-async def test_a_clear_off_the_bus_is_noted(bus, monkeypatch):
-    """RT-6.68 step 5: without a bus client the ask closes and the count starts anew, under the kept key."""
+@pytest.mark.parametrize("client", [False, True])
+async def test_a_clear_off_the_bus_is_noted(bus, monkeypatch, client):
+    """RT-6.68 step 5: without a bus client, or a name from it, the ask closes and the count starts anew,
+    under the kept key."""
     monkeypatch.setattr(session_file, "_nats_name", (BOT, "proj"))
     ask = await _reset_ask()
 
     async def none():
         return None
 
-    monkeypatch.setattr(server, "_bus_client", none)
-    assert await server._rebind_handover("clear", at_prompt=False) == {}
+    async def no_name(_client):
+        raise RuntimeError("no NATS name yet")
+
+    monkeypatch.setattr(server.identity, "self_key", no_name)
+    if client:
+        await server._context_cleared(bus)
+    else:
+        monkeypatch.setattr(server, "_bus_client", none)
+        assert await server._rebind_handover("clear", at_prompt=False) == {}
     assert not asks.is_open(BOT, ask) and contextreset._read(BOT).keys() <= {"last", "handoff"}
 
 

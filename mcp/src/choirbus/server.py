@@ -4086,11 +4086,11 @@ contextreset.closed = _mark_reset_done
 
 
 async def _context_cleared(client: ChatPort | None) -> None:
-    """RT-6.68: a `/clear` was seen: the ask for it closes and the count starts anew. Without a bus client
-    it is noted under the kept state key all the same, and the ask gets no mark."""
+    """RT-6.68: a `/clear` was seen: the ask for it closes and the count starts anew. Noted under the kept
+    state key, so also while the bus gives no name; without a bus client the ask gets no mark."""
     try:
         usage.forget_ctx()
-        key = session_file.state_key("") if client is None else await identity.self_key(client)
+        key = session_file.state_key("") or (await identity.self_key(client) if client else "")
         for ask in contextreset.done(key):
             if client is not None:
                 _in_background(client.add_reaction(ask, a2a.done_reaction()))
