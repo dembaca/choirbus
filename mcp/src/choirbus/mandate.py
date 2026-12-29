@@ -184,6 +184,26 @@ async def _no_coordinator() -> bool:
     return await asyncio.to_thread(pattern.no_crown)
 
 
+async def _pattern_waits() -> bool:
+    """Whether the home's pattern is not read yet (pattern.waits, RT-6.62 step 5a)."""
+    from . import pattern
+
+    return await asyncio.to_thread(pattern.waits)
+
+
+async def unread_pattern(client: ChatPort, posts: Sequence[Post], now: float | None = None) -> set[str]:
+    """A mandate counts only once the home's pattern is read (RT-6.62 step 6): the ids of `posts` the mandate
+    would cover while it is not, for a caller to judge again later (foreignjudge.tasks_of); nothing kept.
+    Never raises: unsure, none."""
+    try:
+        if not posts or not await _pattern_waits():
+            return set()
+        return set(await _judge(client, posts, time.time() if now is None else now))
+    except Exception as exc:  # noqa: BLE001 — unsure: none
+        log.info("mandate: events not judged: %s", exc)
+        return set()
+
+
 NOT_KNOWN = ("the plan B switches of this home are not known (not read yet, or their record "
              "went stale): no mandate until they are")
 PIECES = (4, 5)
@@ -631,12 +651,16 @@ async def judge(client: ChatPort, posts: Sequence[Post],
                 now: float | None = None) -> dict[str, tuple[str, str]]:
     """Step 4, when the events arrive: of these posts by peer agents, the
     ones the home's mandate covers now, each with (mandate post id, the
-    human's name). A TASK root is judged once and kept so (step 5). Never
-    raises: unsure, no marker."""
+    human's name). A TASK root is judged once and kept so (step 5). A mandate
+    counts only once the home's pattern is read (RT-6.62 step 6): before, no
+    marker and nothing kept, so a later look judges again. Never raises:
+    unsure, no marker."""
     if not posts:
         return {}
     now = time.time() if now is None else now
     try:
+        if await _pattern_waits():  # a mandate counts only once the home's pattern is read: nothing kept
+            return {}
         out = await _judge(client, posts, now)
     except Exception as exc:  # noqa: BLE001 — unsure: no marker
         log.info("mandate: events not judged: %s", exc)

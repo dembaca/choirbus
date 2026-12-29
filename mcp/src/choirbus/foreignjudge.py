@@ -124,7 +124,8 @@ async def _answer_why(j: Judging, i: Item) -> str:
 
 async def tasks_of(client: ChatPort, posts: list[Any]) -> dict[str, str]:
     """Post id -> why it is a task (the home's mandate, a followed crown), LATER for one whose follow is not
-    settled; one batch for all `posts` (agents' posts)."""
+    settled or that the home's mandate covers once the home's pattern is read (a mandate counts only then,
+    RT-6.62 step 6); one batch for all `posts` (agents' posts)."""
     if not posts:
         return {}
     from . import follow, mandate  # late: they import the crown's view
@@ -135,6 +136,7 @@ async def tasks_of(client: ChatPort, posts: list[Any]) -> dict[str, str]:
     out.update(dict.fromkeys(await follow.judge(client, rest, unsure=unsure) if rest else {},
                              "a task of a followed crown"))
     out.update({p.id: LATER for p in rest if p.id not in out and "follow_pending" in unsure.get(p.id, {})})
+    out.update(dict.fromkeys(await mandate.unread_pattern(client, [p for p in rest if p.id not in out]), LATER))
     return out
 
 
