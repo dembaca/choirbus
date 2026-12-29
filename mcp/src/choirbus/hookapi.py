@@ -119,7 +119,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asklapse, asks, attach, channel, consoleid, ctxhandover, denials, files, foreignview, gate, hellocard, homeaccess, identity, joined, lease, life, model, owners, ownpost, promptorigin,
+    a2a, asklapse, asks, attach, channel, consoleid, ctxhandover, denials, files, foreignview, gate, hellocard, homeaccess, identity, joined, lease, life, model, opencall, owners, ownpost, promptorigin,
     rebind, release,
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
@@ -1099,6 +1099,8 @@ def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
         # RT-6.6 step 5: a human's reply in another agent's thread, that agent's, not the 👑's.
         "agent_thread": post.id in agent_threads,
         "absent": post.id in absent,
+        # RT-6.62 step 7: in an `ad-hoc` home the open call wakes this agent for it; the key only while ad-hoc counts.
+        **({"open_call": opencall.wakes(post)} if home and lease._no_crown_now() else {}),
         # RT-6.2 step 4: a reply in a thread this agent posted in / started, read from
         # the whole thread (?since= only), so also beyond the listener's last 200 posts.
         "my_thread": my_thread,
@@ -1238,7 +1240,7 @@ async def _agent_threads(client: ChatPort, raw: list[Post], uid: str) -> set[str
         log.info("hook API: reply authors unknown: %s", type(exc).__name__)
         return set()
     return {p.id for p in replies if await gate.other_agents_thread(
-        client, p.root_id, uid, circle=lease.plain_wake(uid, p.user_id) == lease.WAKE_CIRCLE)}
+        client, p.root_id, uid, circle=lease.plain_wake(uid, p.user_id, p) == lease.WAKE_CIRCLE)}
 
 
 def _marks_agent_threads(raw: list[Post], uid: str) -> bool:
@@ -1832,6 +1834,9 @@ async def _dealt_with(client: ChatPort, listed: Sequence[Mapping[str, Any]], uid
         if not _wakes_as_plain(p, uid, holds):
             continue
         pid = p["id"]
+        if p.get("open_call") and not await opencall.still_open(client, pid):
+            found.add(pid)  # RT-6.62 step 7: another agent took the open call meanwhile
+            continue
         if pid not in _dealt and await worked_on(client, pid):
             _dealt[pid] = None
             while len(_dealt) > DEALT_KEPT:
@@ -1850,6 +1855,13 @@ def _wakes_as_plain(p: Mapping[str, Any], uid: str, holds: bool) -> bool:
     """A listed post of another's that the rule for a plain post alone would wake this agent for."""
     if p.get("user_id") == uid or any(p.get(mark) for mark in _NOT_PLAIN):
         return False
+    return plain_listener(p, holds)
+
+
+def plain_listener(p: Mapping[str, Any], holds: bool) -> bool:
+    """lease.plain_wakes_listener for a listed post; in an `ad-hoc` home its open call (`open_call`, RT-6.62 step 7)."""
+    if "open_call" in p:
+        return bool(p["open_call"])
     return lease.plain_wakes_listener(str(p.get("user_id") or ""), holds)
 
 
@@ -1916,7 +1928,7 @@ async def _wake_posts(client: ChatPort, since: int, body: Mapping[str, Any]) -> 
                              username=who.username, since_ms=since,
                              coordinator=holds, digest_sec=channel.digest_sec(),
                              plain=lambda p: p.get("id") not in done
-                             and lease.plain_wakes_listener(str(p.get("user_id") or ""), holds))
+                             and plain_listener(p, holds))
 
 
 async def handoff(client: ChatPort, query: Mapping[str, str],

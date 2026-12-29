@@ -17,6 +17,8 @@ never gated. What the gate did lives next to asks-<uid>.env, in gate-<uid>.env:
     GATED=<post_id> <epoch>     a gated post: the listener does not wake for it
     GATED=<ask>:<user>:<emoji> <epoch>   a gated reaction to an open ask, likewise
     DEPARTED=<root_id>:<name> <epoch>  a thread told that agent is gone (RT-6.21)
+    OPENCALL=<root_id> <epoch>  an open call the watch answered "no agent took it" (RT-6.62 step 7)
+    NOCOORD=<root_id> <epoch>   a question for a coordinator answered "no coordinator" in `ad-hoc` (RT-6.62)
 
 Entries older than MAX_AGE_SEC are dropped.
 """
@@ -129,8 +131,9 @@ class _Root:
 
     def add(self, post: Post) -> None:
         """A post in the thread, the root aside: its author has posted, at its time; one that
-        names agents is a forward to them."""
-        if not post.user_id or post.from_webhook:
+        names agents is a forward to them. A post of the watch (a2a.of_watch, RT-6.62 step 9) is none: it makes
+        no thread its author's, also after a switch back to `coordinator`."""
+        if not post.user_id or post.from_webhook or a2a.of_watch(post):
             return
         self.posters.add(post.user_id)
         self.last[post.user_id] = max(self.last.get(post.user_id, 0), post.create_at)
@@ -413,7 +416,7 @@ def digest_only(uid: str, event: Any) -> bool:
         return False
     if event.guest or event.lobby:
         return True
-    return not lease.plain_wake(uid, event.post.user_id)
+    return not lease.plain_wake(uid, event.post.user_id, event.post)
 
 
 async def author_name(client: ChatPort, post: Post) -> str:
@@ -489,6 +492,16 @@ async def reply_text(client: ChatPort, author: str, *, dm: bool, guest: str = ""
     if coord:
         return f"{head}. {coord} ({a2a.symbol(Mark.CROWN)}) will look at it."
     where = f"~{(await client.get_channel(guest)).name}" if guest else "right now"
+    return await _ask_trusted(client, head, where)
+
+
+async def no_crown_text(client: ChatPort, author: str) -> str:
+    """RT-6.16 step 4's line for no crown holder, which the watch posts in an `ad-hoc` home (RT-6.62 step 7): an
+    older host's crown there is none (ADR-026 point 5)."""
+    return await _ask_trusted(client, f"Not woken: {author} is not on my trusted list", "right now")
+
+
+async def _ask_trusted(client: ChatPort, head: str, where: str) -> str:
     trusted = await client.trusted_humans()
     names = list(dict.fromkeys(n for n in trusted.values() if n)) or sorted(
         (await client.usernames(set(trusted))).values())
@@ -503,7 +516,9 @@ def _read(uid: str) -> dict[str, dict[str, float]]:
     # REPLIED: a thread the gate answered; GATED: a post held back; DEPARTED:
     # `<root>:<agent>`, a thread told about it (RT-6.21 step 4); ABSENT: a post
     # naming an absent agent that this server answers, so it wakes (step 5).
-    state: dict[str, dict[str, float]] = {"REPLIED": {}, "GATED": {}, "DEPARTED": {}, "ABSENT": {}}
+    # OPENCALL, NOCOORD: a thread the open call answered "no agent took it", "no coordinator" (RT-6.62 step 7).
+    state: dict[str, dict[str, float]] = {"REPLIED": {}, "GATED": {}, "DEPARTED": {}, "ABSENT": {}, "OPENCALL": {},
+                                          "NOCOORD": {}}
     try:
         lines = _path(uid).read_text().splitlines()
     except OSError:

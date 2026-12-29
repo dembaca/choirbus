@@ -1027,7 +1027,7 @@ async def test_a_plain_post_left_waiting_at_a_crash_still_comes_back(monkeypatch
     m = backlog.load_marks(path)
     assert m.seq == {"home": 40} and m.today == {"home": 41}
     await p2.end("kill")
-    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author: server.lease.WAKE_CROWN)
+    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author, post=None: server.lease.WAKE_CROWN)
     p3 = await back(monkeypatch, path)
     assert p3.backlog.fresh
     await p3.deliver(41, post_body(MM, "lunch at twelve?"), age=30.0)
@@ -1381,7 +1381,7 @@ async def test_a_plain_post_from_while_the_coordinator_was_off_reaches_it_once(
     history = Threads([])
     await away(monkeypatch, path, "bye", history)
     ended(path)
-    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author: server.lease.WAKE_CROWN)
+    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author, post=None: server.lease.WAKE_CROWN)
     history.posts.append(person_raw(now_ms() - 600_000, "b" * 26, "lunch at twelve?"))
     p2 = await back(monkeypatch, path, history)
     if consumer == "brings it too":
@@ -1436,7 +1436,7 @@ async def test_a_stale_reply_in_another_agents_thread_is_not_the_crowns(monkeypa
     history = Threads([])
     await away(monkeypatch, path, "bye", history)
     ended(path)
-    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author: server.lease.WAKE_CROWN)
+    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author, post=None: server.lease.WAKE_CROWN)
 
     async def peers(_client: Any, root: str, _uid: str, *, circle: bool = False) -> bool:
         return root == MM_COPY  # the thread of a peer that is reachable now (gate.other_agents_thread)

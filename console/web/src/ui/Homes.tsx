@@ -609,7 +609,7 @@ function liveName(home: HomeRecord): string | undefined {
 /** One own home as the canvas's compact row: name, state, agents and member count, the four summary
  * cells, "Add agent", "Edit" and "Remove"; its forms open below on Edit or on a
  * click on the row (`useHomeClose`). No hooks. */
-export function HomeRow({ home, names, agents, chat, open, onEdit, onAct, confirm, onAddAgent, retiredTermSec, now = Date.now(), approvals, children }: {
+export function HomeRow({ home, names, agents, adHoc, chat, open, onEdit, onAct, confirm, onAddAgent, retiredTermSec, now = Date.now(), approvals, children }: {
   home: HomeRecord
   /** The page's clock for the mandate's mark (#1264); now when left out. */
   now?: number
@@ -617,6 +617,8 @@ export function HomeRow({ home, names, agents, chat, open, onEdit, onAct, confir
   retiredTermSec?: number
   names: Record<string, string>
   agents?: number
+  /** The home's `ad-hoc` (adHocOf). */
+  adHoc?: { crowned?: string } | null
   /** Whether people are in the home's Mattermost channel (`chat_people`, #1192). */
   chat?: ChatPeopleRow
   open: boolean
@@ -641,6 +643,7 @@ export function HomeRow({ home, names, agents, chat, open, onEdit, onAct, confir
           {home.purpose && <span className="home-row__purpose">{home.purpose}</span>}
           <span className="home-row__sub">
             <StateChip home={home} />
+            {!retired && <AdHocMarks adHoc={adHoc} />}
             {noAgents && <Chip kind="wait">{noAgents}</Chip>}
             {count && <span>{count}</span>}
             <span>{membersText((home.members ?? []).length)}</span>
@@ -794,6 +797,25 @@ export function agentCounts(cards: AgentCard[] | undefined): ((home: string) => 
   const by = new Map<string, number>()
   for (const c of cards) if (c.state !== "offline") by.set(bare(c.home), (by.get(bare(c.home)) ?? 0) + 1)
   return (home) => by.get(bare(home)) ?? 0
+}
+
+/** A home's `ad-hoc` as its agents' cards show it (RT-6.62 step 10): null without one; `crowned` the
+ * owner's agent that still wears the crown there (an older host). */
+export function adHocOf(cards: AgentCard[] | undefined, home: string): { crowned?: string } | null {
+  const here = (cards ?? []).filter((c) => bare(c.home) === bare(home) && c.state !== "offline")
+  if (!here.some((c) => c.pattern === "ad-hoc")) return null
+  const older = here.find((c) => c.crownDespiteAdHoc)
+  return older ? { crowned: older.displayName } : {}
+}
+
+function AdHocMarks({ adHoc }: { adHoc?: { crowned?: string } | null }) {
+  if (!adHoc) return null
+  return (
+    <>
+      <Chip kind="idle">No coordinator</Chip>
+      {adHoc.crowned && <Chip kind="wait"><Crown /> still {adHoc.crowned}</Chip>}
+    </>
+  )
 }
 
 /** "3 min ago" for a span in milliseconds; seconds below a minute. */
@@ -987,7 +1009,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow, onMe }: {
             form={<CreateForm name={name} purpose={purpose} mattermost={mattermost} onName={setName} onPurpose={setPurpose}
               onMattermost={setMattermost} onAct={act} />}>
             <OwnedRows data={data} row={(home, d) => (
-              <HomeRow key={home.name} home={home} names={d.names} agents={count?.(home.name)} chat={d.chat_people?.[home.name]}
+              <HomeRow key={home.name} home={home} names={d.names} agents={count?.(home.name)} adHoc={adHocOf(cards, home.name)} chat={d.chat_people?.[home.name]}
                 open={openHome.open === home.name} onEdit={() => { openHome.toggle(home.name) }}
                 onAct={act} confirm={confirm} onAddAgent={onAddAgent} retiredTermSec={d.retired_term_sec} now={now}
                 approvals={cells(home.name, home.public)}>

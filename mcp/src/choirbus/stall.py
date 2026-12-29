@@ -49,13 +49,14 @@ between other agents are theirs: the coordinator sees the work channel only.
 from __future__ import annotations
 
 import logging
+import re
 import time
 import zlib
 from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, asklapse, asks, debug, gate, lease, mandate, owners, remind, session_file, stats, tasks
+from . import a2a, asklapse, asks, debug, gate, lease, mandate, owners, pattern, remind, session_file, stats, tasks
 from .model import Mark, Post
 
 if TYPE_CHECKING:
@@ -66,7 +67,12 @@ log = logging.getLogger(__name__)
 KIND = "stall"
 OPEN = ("open", "active", "blocked", "review")
 ADDRESSED_KEEP_SEC = 86400
+# A person's item the watch never reminded rests only this long after its last activity (RT-6.62 step 9): a weekend
+# with every host off, or an agent at work for a day, would let the one day pass unreminded. Capped, since after a
+# restart old 👀 are missing (#1841): uncapped, every 👀-only post of the read's 14 days would get a reminder.
+NEVER_REMINDED_KEEP_SEC = 3 * 86400
 MAX_ITEMS = 8
+NOBODY_TOOK = "nobody: assign it"  # items' `next` for an open task nobody took
 LINE = 200
 TITLE = 60
 MAX_TEXT = 2000
@@ -136,9 +142,12 @@ def answered_since(posts: Sequence[Post], names: Mapping[str, str],
 
 
 def _last(thread: Sequence[Post], names: Mapping[str, str]) -> tuple[int, str]:
-    if not thread:
+    """The thread's last activity: its newest post, a post of the watch (a2a.of_watch, also a bridge's copy) not
+    counted, so the watch's own reminders do not keep an item awake (RT-6.62 step 9); other system posts count."""
+    said = [p for p in thread if not a2a.of_watch(p)]
+    if not said:
         return 0, ""
-    p = max(thread, key=_at)
+    p = max(said, key=_at)
     who = names.get(p.user_id, "")
     return _at(p), f"{who} {p.kind or 'post'} {_hhmm(_at(p))}".strip()
 
@@ -190,8 +199,10 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
           rows: Sequence[Mapping[str, Any]], agents: Mapping[str, str], now_ms: int,
           trusted: Collection[str] = (), me: str = "",
           foreign: Collection[str] = (), unapproved: Collection[tuple[str, ...]] = (),
-          over_nats: bool = False, held: Mapping[str, bool] = tasks.NO_HELD) -> list[dict[str, Any]]:
-    """The open items, longest quiet first: {what, id, title, next, last, at}; `held`: tasks.open_asks.
+          over_nats: bool = False, held: Mapping[str, bool] = tasks.NO_HELD,
+          keep_sec: int = ADDRESSED_KEEP_SEC) -> list[dict[str, Any]]:
+    """The open items, longest quiet first: {what, id, title, next, last, at}; `held`: tasks.open_asks; a post
+    naming an agent for `keep_sec` (the watch's: NEVER_REMINDED_KEEP_SEC, `_adhoc_items` cuts it).
     An ask still within its 24 h by `me` (the crown holder) or by an agent in
     `agents` (_agents) is marked reminded: that agent's server reminds the human
     (remind.py), so it is listed but wakes nobody (RT-6.19 step 2). So is a
@@ -241,7 +252,7 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
         agent = r.get("agent")
         if _waits(r, thread, who, me):
             continue
-        nxt = {"open": agent or "nobody: assign it", "active": agent,
+        nxt = {"open": agent or NOBODY_TOOK, "active": agent,
                "blocked": r.get("by"), "review": r.get("by")}[status] or "–"
         at, last = _last(thread, names)
         item = {"what": f"task {status}", "id": r["task"], "title": r.get("title", ""),
@@ -256,7 +267,7 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
     for p in sorted(live, key=_at):
         pid = p.id
         kind = p.kind
-        if (cls.get(pid, gate.OTHER) == gate.OTHER or now_ms - _at(p) > ADDRESSED_KEEP_SEC * 1000
+        if (cls.get(pid, gate.OTHER) == gate.OTHER or now_ms - _at(p) > keep_sec * 1000
                 or kind in (a2a.ASK, a2a.PERMISSION, *a2a.SERVER_OWN)
                 or (kind in ("TASK", "DELEGATE") and not p.root_id)
                 or (cls[pid] in gate.AGENTS and p.intent == a2a.FYI)):
@@ -287,14 +298,7 @@ def digest(found: Sequence[Mapping[str, Any]], quiet_ms: int, now: float,
     if guests:  # the quiet times differ per channel: none in the head
         head = (f"Stall: {len(found)} open, items marked ~channel are in the guest channels of "
                 f"your mandate ({', '.join('~' + g for g in guests)}), the others in your home:")
-    lines = [head]
-    for i in found[:MAX_ITEMS]:
-        t = str(i.get("title") or "")
-        title = f' "{t[:TITLE - 1] + "…" if len(t) > TITLE else t}"' if t else ""
-        where = f"~{i['channel']}: " if i.get("channel") else ""
-        lines.append(f"- {where}{i['what']} {i['id']}{title} · next: {i['next']} · last: {i['last'] or '–'}"[:LINE])
-    if len(found) > MAX_ITEMS:
-        lines.append(f"- … and {len(found) - MAX_ITEMS} more (coordinator(\"tasks\"))")
+    lines = [head, *_item_lines(found)]
     lines.append("Per item nudge exactly one addressee in its thread (coordinator.md), "
                  "in the channel the item is from; if the wait is fine, do nothing."
                  if guests else
@@ -302,6 +306,54 @@ def digest(found: Sequence[Mapping[str, Any]], quiet_ms: int, now: float,
                  "if the wait is fine, do nothing.")
     text = "\n".join(lines)
     return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 1] + "…"
+
+
+def _item_lines(found: Sequence[Mapping[str, Any]]) -> list[str]:
+    """One line per open item, capped at MAX_ITEMS (the digest's and the handover's)."""
+    lines = []
+    for i in found[:MAX_ITEMS]:
+        t = str(i.get("title") or "")
+        title = f' "{t[:TITLE - 1] + "…" if len(t) > TITLE else t}"' if t else ""
+        where = f"~{i['channel']}: " if i.get("channel") else ""
+        lines.append(f"- {where}{i['what']} {i['id']}{title} · next: {i['next']} · last: {i['last'] or '–'}"[:LINE])
+    if len(found) > MAX_ITEMS:
+        lines.append(f"- … and {len(found) - MAX_ITEMS} more (coordinator(\"tasks\"))")
+    return lines
+
+
+# The holder's last post when its home's pattern becomes `ad-hoc` (RT-6.62 step 6).
+NO_CROWN_HANDOVER = "HANDOVER to nobody: this home has no coordinator now (its pattern is ad-hoc, RT-6.62)"
+
+
+def handover_text(found: Sequence[Mapping[str, Any]] | None) -> str:
+    """The holder's stall digest as a `HANDOVER` to nobody (RT-6.62 step 6): what is open, with who is next;
+    `found` None: the open items could not be read."""
+    if found is None:
+        return f"{NO_CROWN_HANDOVER}; the open items could not be read (coordinator(\"tasks\"))."
+    head = f"{NO_CROWN_HANDOVER}; {len(found)} open:" if found else f"{NO_CROWN_HANDOVER}; nothing open."
+    text = "\n".join([head, *(_unmentioned(line) for line in _item_lines(found))])
+    return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 1] + "…"
+
+
+# An @ before a name or @channel/@here/@all: the HANDOVER to nobody names whom it names as plain words, as the
+# tools' posts do (server._unmention), so a title quoted in it wakes and notifies nobody.
+_AT = re.compile(r"@(?=[\w.-])")
+
+
+def _unmentioned(line: str) -> str:
+    return _AT.sub("", line)
+
+
+async def handover(client: ChatPort, uid: str, now: float | None = None) -> str:
+    """The text of the holder's `HANDOVER` to nobody (RT-6.62 step 6): the home's open items as the stall check
+    finds them (`_look`), whether a wake is due or not; nothing of the stall state is written. A read that fails
+    still gives the text: the crown goes all the same."""
+    try:
+        look = await _look(client, uid, time.time() if now is None else now)
+    except Exception as exc:  # noqa: BLE001 — said in the text
+        log.info("stall: the open items for the HANDOVER to nobody not read: %s", exc)
+        return handover_text(None)
+    return handover_text(look.found if look is not None else [])
 
 
 # --- the state ---------------------------------------------------------------------
@@ -382,12 +434,12 @@ def _due(st: Mapping[str, float], key: int, quiet: int) -> tuple[int, float]:
 
 class _Look:
     """What one channel shows at a check: its open items and its place in
-    the quiet period (RT-6.19 steps 2 to 4)."""
+    the quiet period (RT-6.19 steps 2 to 4); `posts` the posts it read."""
 
     def __init__(self, uid: str, chan: str, name: str, found: list[dict[str, Any]],
-                 quiet: int, wakes: int, nxt: float) -> None:
+                 quiet: int, wakes: int, nxt: float, posts: Sequence[Post] = ()) -> None:
         self.uid, self.chan, self.name, self.found = uid, chan, name, found
-        self.quiet, self.wakes, self.nxt = quiet, wakes, nxt
+        self.quiet, self.wakes, self.nxt, self.posts = quiet, wakes, nxt, posts
 
     def save(self) -> None:
         """No wake at this look: what the last one left stays."""
@@ -402,11 +454,21 @@ class _Look:
         return gap
 
 
+Adjust = Callable[[list[dict[str, Any]], Sequence[Post], Mapping[str, str], int], list[dict[str, Any]]]
+
+
+def _as_is(found: list[dict[str, Any]], posts: Sequence[Post], names: Mapping[str, str],
+           now_ms: int) -> list[dict[str, Any]]:
+    return found
+
+
 async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: str = "",
-                frm: float = 0.0) -> _Look | None:
+                frm: float = 0.0, adjust: Adjust = _as_is, keep_sec: int = ADDRESSED_KEEP_SEC) -> _Look | None:
     """One channel: the home (`chan` empty) or a guest where this coordinator's
     mandate stands (step 6). None for a guest whose home has a reachable coordinator of
-    its own: that one looks first, this one only steps in when it is gone."""
+    its own: that one looks first, this one only steps in when it is gone. `adjust`: the
+    watch's items in an `ad-hoc` home (RT-6.62 step 9, `_adhoc_items`, with its `keep_sec`), else the items as
+    they are."""
     if chan and lease.guest_crown(name):
         return None
     now_ms = int(now * 1000)
@@ -440,10 +502,11 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
                        bots=await lease.bot_agents(client, posts))
     # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001).
     foreign = await owners.foreign(client, tasks.ask_closers(posts)) if gated else {}
-    found = items(posts, names, classes, rows, _agents(roster), now_ms, trusted,
-                  me=names.get(uid, ""), foreign=set(foreign), unapproved=unapproved,
-                  over_nats=await lease.channel_over_nats(client, chan),
-                  held={**await client.held_by_askers(posts), **asks.held_asks(uid)})
+    found = adjust(items(posts, names, classes, rows, _agents(roster), now_ms, trusted,
+                         me=names.get(uid, ""), foreign=set(foreign), unapproved=unapproved,
+                         over_nats=await lease.channel_over_nats(client, chan),
+                         held={**await client.held_by_askers(posts), **asks.held_asks(uid)}, keep_sec=keep_sec),
+                   posts, names, now_ms)
     if chan:
         for i in found:
             i["channel"] = name
@@ -453,7 +516,7 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     wakes, nxt = _due(st, _list_key(found), quiet)
     # Own posts and a fresh crown only push the next wake out; the backoff goes on.
     nxt = max(nxt, own / 1000 + stall_sec() if own else 0.0, frm)
-    return _Look(uid, chan, name, found, quiet, wakes, nxt)
+    return _Look(uid, chan, name, found, quiet, wakes, nxt, posts)
 
 
 async def check(client: ChatPort, uid: str, now: float | None = None) -> float | None:
@@ -502,9 +565,256 @@ async def check(client: ChatPort, uid: str, now: float | None = None) -> float |
     return min(waits + [lk.woke(now) for lk in due])
 
 
+# --- the watch of an `ad-hoc` home (RT-6.62 step 9, ADR-026 point 5, #807) ------------------
+
+_watching = False  # whether this server watched at its last heartbeat
+
+
+def watches() -> bool:
+    """This server is the watch of its home: `ad-hoc` counts here and its agent is the first of the home owner's
+    agents in the open call's order whose presence says `ad-hoc` (opencall.watch, the server that answers a call
+    nobody took). Never while `coordinator` counts, also in doubt."""
+    from . import opencall  # here: opencall imports lease
+
+    me = lease.own_name()
+    return bool(me) and lease._no_crown_now() and opencall.watch() == me
+
+
+def _stall_step(uid: str, held: bool) -> Callable[..., Any] | None:
+    """The heartbeat's stall step: the crown's check while holding it, the watch's in an `ad-hoc` home where this
+    server watches (`watches`), else none. Like a new crown, a new watch allows no reminder for CB_STALL_SEC
+    (FROM): the previous watch's backoff is not on the bus."""
+    global _watching
+    watching = not held and watches()
+    if watching and not _watching:
+        crowned(uid)
+        _save(uid, WAKES=0)  # the crown's backoff, if it held: the watch's is per item, in the home
+    _watching = watching
+    return check if held else watch_check if watching else None
+
+
+def _untaken(p: Post, by_thread: Mapping[str, Sequence[Post]], client: ChatPort | None = None) -> bool:
+    """A person's root post that is an open call (opencall.is_call), trusted by an agent of the order, and that no
+    counted agent (opencall.counted) marked 👀 or answered in its thread (`_answers`): live, backfilled or
+    `replayed` alike, since the watch reads the home's posts, not what the open call followed."""
+    from . import opencall  # here: opencall imports lease
+
+    author, seen = p.user_id, a2a.receipt_reaction(Mark.SEEN)
+    if (not author.startswith(lease.PERSON) or p.kind in ("TASK", "DELEGATE") or not opencall.is_call(p)
+            or not opencall.trusted_by_any(author)):
+        return False
+    thread = by_thread.get(p.id, ())
+    return not any(r.emoji_name == seen and opencall.counted(r.user_id, author) for r in p.reactions) and not any(
+        q.id != p.id and _answers(q, author, client, thread) for q in thread)
+
+
+def _answers(q: Post, author: str, client: ChatPort | None, thread: Sequence[Post]) -> bool:
+    """Whether a reply takes a person's call for the watch: one by a counted agent, a bridge's copy by the post it
+    mirrors (foreignview.original); in doubt taken: a copy whose original this session does not know (it started
+    later), an agent's reply whose login record is not (or no longer) usable. A system post, a person's and a
+    Mattermost account's take nothing, nor a post of the watch (a2a.of_watch: its reminder, the "No agent…" line),
+    also as a bridge's copy whose original is not known."""
+    from . import foreignview, natsbus, opencall  # late: foreignview reads the inbox; opencall imports lease
+
+    if a2a.of_watch(q):
+        return False
+    got = foreignview.original(client, q, thread) if client is not None else q
+    if got is None:
+        return True
+    if a2a.system(got) or not natsbus.is_nats_user(got.user_id):
+        return False
+    return lease.agent_circle(got.user_id) is None or opencall.counted(got.user_id, author)
+
+
+def _ended_by_author(p: Post, by_thread: Mapping[str, Sequence[Post]]) -> bool:
+    """The item's author ended it (RT-6.62 step 9): their ✅ on it, or for a person's post (not a `TASK`, which
+    ends by DONE or CANCEL: a follow-up "part 2: …" is common) a later reply of theirs in its thread ("done,
+    thanks"); an agent's reply ends none of its items (its ask's progress line). A system post of the author's
+    server ends nothing."""
+    done = a2a.done_reaction()
+    if any(r.user_id == p.user_id and r.emoji_name == done for r in p.reactions):
+        return True
+    return p.user_id.startswith(lease.PERSON) and p.kind not in ("TASK", "DELEGATE") and any(
+        q.id != p.id and q.user_id == p.user_id and _at(q) > _at(p) and not a2a.system(q)
+        for q in by_thread.get(p.thread, ()))
+
+
+def _addressed_done(i: Mapping[str, Any], by_id: Mapping[str, Post]) -> bool:
+    """RT-6.19 step 2's post naming an agent, which the watch leaves out: an agent's (only its `TASK`s are the
+    watch's, as task items), or a person's once the agent it names marked it 👀."""
+    p = by_id.get(i["id"]) if i["what"] == "post" else None
+    if p is None:
+        return False
+    seen = a2a.receipt_reaction(Mark.SEEN)
+    return not p.user_id.startswith(lease.PERSON) or any(
+        r.user_id == i["next"] and r.emoji_name == seen for r in p.reactions)
+
+
+def _adhoc_items(found: list[dict[str, Any]], posts: Sequence[Post], names: Mapping[str, str],
+                 now_ms: int, client: ChatPort | None = None) -> list[dict[str, Any]]:
+    """The watch's items (RT-6.62 step 9): RT-6.19 step 2's, an open task nobody took naming its author as next,
+    and every trusted person's open call nobody took, its author next; each with its thread. An item is the
+    watch's for one day from the last activity in its thread (`_last`), a person's never reminded for three
+    (`_awake`), then it rests until something new is written there; `coordinator("tasks")` still lists it."""
+    by_id = {p.id: p for p in posts}
+    had = _reminders(client, posts) if client is not None else {}
+    by_thread: dict[str, list[Post]] = {}
+    for p in posts:
+        by_thread.setdefault(p.thread, []).append(p)
+
+    def author(pid: str) -> str:
+        uid = by_id[pid].user_id if pid in by_id else ""
+        return names.get(uid) or uid or "–"
+
+    calls = _calls(posts, by_thread, author, now_ms, client)
+    found = [i for i in found if not _addressed_done(i, by_id)]
+    awake = [i for i in [*found, *calls] if _awake(i, by_id.get(i["id"]), had, now_ms)]
+    out = sorted([i for i in awake if i["id"] not in by_id or not _ended_by_author(by_id[i["id"]], by_thread)],
+                 key=lambda i: i["at"])
+    for i in out:
+        if i["next"] == NOBODY_TOOK:
+            i["next"] = f"{author(i['id'])} (its author)"
+        got = by_id.get(i["id"])
+        i["root"] = (got.root_id if got is not None else "") or i["id"]
+    return out
+
+
+def _calls(posts: Sequence[Post], by_thread: Mapping[str, Sequence[Post]], author: Callable[[str], str],
+           now_ms: int, client: ChatPort | None) -> list[dict[str, Any]]:
+    """The watch's open calls nobody took (`_untaken`) of the last NEVER_REMINDED_KEEP_SEC, their author next."""
+    return [{"what": "post", "id": p.id, "title": tasks.title(p.message), "next": f"{author(p.id)} (its author)",
+             "last": f"{author(p.id)} {_hhmm(_at(p))}", "at": _at(p)}
+            for p in posts if now_ms - _at(p) <= NEVER_REMINDED_KEEP_SEC * 1000 and _untaken(p, by_thread, client)]
+
+
+def _awake(i: Mapping[str, Any], p: Post | None, had: Mapping[str, tuple[int, int]], now_ms: int) -> bool:
+    """Whether an item is still the watch's (RT-6.62 step 9): one day from its last activity, three for a
+    person's item (post or `TASK`) the watch never reminded (NEVER_REMINDED_KEEP_SEC)."""
+    never = p is not None and p.user_id.startswith(lease.PERSON) and not had.get(i["id"], (0, 0))[0]
+    return not i["at"] or now_ms - i["at"] <= (NEVER_REMINDED_KEEP_SEC if never else ADDRESSED_KEEP_SEC) * 1000
+
+
+def _watch_mark(item: Mapping[str, Any], n: int) -> str:
+    """What names a reminder's item and number (ADR-026 point 5): the watch counts an item's reminders by them."""
+    return f"{item['id']}#{n}"
+
+
+def _marker(client: ChatPort, p: Post, posts: Sequence[Post], unplaced: bool = False) -> bool:
+    """Whether a post's watch mark counts: anyone can write props, so only one by an agent of the home's owner
+    (its login record), a bridge's copy by the NATS post it mirrors (foreignview.original); none by a person or
+    by another owner's agent. A copy whose original is not known counts as `unplaced` says."""
+    from . import foreignview, opencall  # late: foreignview reads the inbox's judgement; opencall imports lease
+
+    got = foreignview.original(client, p, posts)
+    if got is None:
+        return unplaced
+    if got.user_id.startswith(lease.PERSON):
+        return False
+    circle, owner = lease.agent_circle(got.user_id), opencall._home_owner()
+    return bool(owner) and circle is not None and circle[0] == owner
+
+
+def _reminders(client: ChatPort, posts: Sequence[Post]) -> dict[str, tuple[int, int]]:
+    """Item id -> (its reminders so far, ms of the last) by the watch marks standing in the home (props
+    `<prefix>watch`, which a bridge's copy keeps): each item's backoff, the same on every server and across a
+    change of the watch."""
+    key, out = f"{a2a.user_prefix()}watch", dict[str, tuple[int, int]]()
+    for p in posts:
+        mark = p.props.get(key)
+        item, _, n = mark.rpartition("#") if isinstance(mark, str) else ("", "", "")
+        if not (item and n.isdigit() and _marker(client, p, posts)):
+            continue
+        had, last = out.get(item, (0, 0))
+        out[item] = (max(had, int(n)), max(last, _at(p)))
+    return out
+
+
+def _due_items(found: Sequence[dict[str, Any]], had: Mapping[str, tuple[int, int]],
+               now: float) -> list[dict[str, Any]]:
+    """The items whose own backoff (RT-6.19 step 4's, per item) makes a reminder due now: people's posts first,
+    then those reminded least, the oldest first among equals; at most MAX_ITEMS."""
+    def due(i: Mapping[str, Any]) -> bool:
+        n, last = had.get(i["id"], (0, 0))
+        return not n or last / 1000 + backoff(n) <= now
+
+    got = [i for i in found if not i.get("reminded") and due(i)]
+    got.sort(key=lambda i: (i["what"] != "post", had.get(i["id"], (0, 0))[0], i["at"]))
+    return got[:MAX_ITEMS]
+
+
+def watch_text(item: Mapping[str, Any], n: int) -> str:
+    """A reminder of the watch: its item and who is next, mentions defused (no live `@`)."""
+    return _unmentioned(f"{a2a.symbol(Mark.REMINDER)} Still open: {item['what']} · next: {item['next']} · "
+                        f"last: {item['last'] or '–'} · reminder {n} (RT-6.62)")[:LINE]
+
+
+_noticed: set[int] = set()  # the `until`s whose notice this server found standing or posted
+
+
+def term_text(rec: pattern.Record) -> str:
+    """The owner's notice before `until` (RT-6.62 step 11): the pattern, the date, who renews it where."""
+    day = time.strftime("%Y-%m-%d", time.gmtime(rec.until))
+    return _unmentioned(f"{a2a.symbol(Mark.REMINDER)} Pattern {rec.pattern} of this home ends {day} (UTC): "
+                        f"{rec.by or 'its owner'} renews it in the console (RT-6.62)")[:LINE]
+
+
+async def term_notice(client: ChatPort) -> None:
+    """RT-6.62 step 11, #807: the watch posts one notice in the home when the `ad-hoc` record ends within 7 days
+    (pattern.notice_due), at once for one that comes with less: a system post of kind reminder (fyi), no live
+    `@`, no DM, waking no model. One per `until`: none where its mark (`<prefix>term`) stands in the home's
+    posts, so neither a restart nor a second watch posts it twice; a mark counts by `_marker`, a bridge's copy
+    whose original this session does not know included (else every restart posts it again). Never raises; a
+    failed post is tried again."""
+    rec = pattern.notice_due()
+    if rec is None or rec.until in _noticed:
+        return
+    key, mark = f"{a2a.user_prefix()}term", str(rec.until)
+    try:
+        posts = await client.posts_after(tasks.since_ms())
+        if not any(p.props.get(key) == mark and _marker(client, p, posts, unplaced=True) for p in posts):
+            props = {**(a2a.props(kind=a2a.REMINDER) or {}), a2a.system_key(): True, key: mark}
+            text = term_text(rec)
+            stats.record("post", chars=len(text), w="other")
+            await client.post(text, props=props)
+        _noticed.add(rec.until)
+    except Exception as exc:  # noqa: BLE001 — the next heartbeat tries again
+        log.info("watch: the term notice not posted: %s", exc)
+
+
+async def watch_check(client: ChatPort, uid: str, now: float | None = None) -> float | None:
+    """RT-6.62 step 9: one look of the watch of an `ad-hoc` home. Once the home was quiet for CB_STALL_SEC (RT-6.19
+    step 3), it posts one reminder in the thread of each item whose own backoff makes one due (`_due_items`: by
+    the marks of its reminders standing in the home, `_reminders`), as a system reply of kind reminder (fyi): it
+    wakes no model and grants nothing. A post that fails leaves its item due, so the next heartbeat tries again.
+    Seconds until the next look could post; None to look at the next tick."""
+    now = now or time.time()
+    await term_notice(client)
+    lk = await _look(client, uid, now, frm=_read(uid)["FROM"], keep_sec=NEVER_REMINDED_KEEP_SEC,
+                     adjust=lambda found, posts, names, now_ms: _adhoc_items(found, posts, names, now_ms, client))
+    if lk is None:
+        return None
+    lk.save()  # the watch keeps no backoff of its own: each item's is in the home
+    if lk.nxt > now:
+        return lk.nxt - now
+    had = _reminders(client, lk.posts)
+    key = f"{a2a.user_prefix()}watch"
+    try:
+        for i in _due_items(lk.found, had, now):
+            n = had.get(i["id"], (0, 0))[0] + 1
+            props = {**(a2a.props(kind=a2a.REMINDER) or {}), a2a.system_key(): True, key: _watch_mark(i, n)}
+            text = watch_text(i, n)
+            stats.record("post", chars=len(text), w="other")
+            await client.post(text, root_id=i["root"], props=props)
+    except Exception as exc:  # noqa: BLE001 — the next heartbeat tries again; what went out stands
+        log.info("watch: a reminder not posted: %s", exc)
+        return None
+    return float(stall_sec())
+
+
 async def watch(client: ChatPort) -> float | None:
     """The heartbeat's watch (lease.heartbeat): the own asks' reminders, a
-    day's overhead stats (RT-6.9), and with the crown the stall check. Seconds until one of them is due next;
+    day's overhead stats (RT-6.9), and with the crown the stall check, in an `ad-hoc` home
+    the watch's instead where this server watches (RT-6.62 step 9). Seconds until one of them is due next;
     never raises."""
     try:
         uid = await lease._user_id(client)
@@ -520,14 +830,19 @@ async def watch(client: ChatPort) -> float | None:
     if held and not _held:
         crowned(uid)
     _held = held
+    try:
+        stalled = _stall_step(uid, held)
+    except Exception as exc:  # noqa: BLE001 — the crown's check as before, no watch this tick
+        log.debug("watch: the stall step not chosen: %s", exc)
+        stalled = check if held else None
     waits: list[float] = []
     # RT-6.26 step 1: the home's pinned posts read again for a mandate; RT-6.31
     # step 2: the home's debug record read again; RT-6.9 step 2: a day's STATS part;
     # RT-6.6 step 7: the holder's header once the mode or the mandate changed.
     for name, step in (("lapsed asks", asklapse.tick), ("reminders", remind.tick), ("mandate", mandate.tick),
                        ("header", lease.header_tick), ("debug", debug.tick),
-                       ("stats", stats.tick), ("stall", check)):
-        if step is check and not held:
+                       ("stats", stats.tick), ("stall", stalled)):
+        if step is None:
             continue
         try:
             got = await step(client, uid)

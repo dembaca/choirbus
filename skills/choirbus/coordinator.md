@@ -4,6 +4,7 @@ Read this when you wear the 👑, or are about to take it. The crown
 itself: SKILL.md (*Coordinator*).
 
 <!-- RT-6.6 in docs/arc42/06-runtime-view.md -->
+- **`ad-hoc`:** no 👑; yours ends with a `HANDOVER` to nobody, none of this applies (RT-6.62).
 - **Election.** The lowest crown claim holds it (RT-6.38). Your status shows
   👑 instead of the state emoji, for 2.5 min, renewed while you are reachable.
 - **The strongest model coordinates.** Agents decide this from the models

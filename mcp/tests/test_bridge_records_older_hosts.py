@@ -46,6 +46,7 @@ READERS = {
 }
 JWS = ("bridge-crown.jws", "bridge-debug.jws", "bridge-mandate.jws", "bridge-mode.jws")
 PROVEN = {
+    # RT-6.62 step 10 (#807): the card gained `pattern`, a key an older reader ignores: the tags pass again
     # RT-6.67 (#1756): `decode_presence_card` joined the readers (the presence that states `person_dm`); the
     # tags pass with it, v0.131.0 and v0.132.0 too. RT-6.65 step 4: `decode_console_answer` joined them, likewise.
     # RT-6.37 step 6 (#1644): the card gained `posts` and `post_curve`, keys an older reader ignores:
@@ -352,6 +353,27 @@ PROVEN = {
         # reader reaches: the tags pass, only the digest moves
         # #1547 merged into that: the bus's record at the bye keeps the open asks (`_bye_ask_body`), which this
         # walk reaches; no reader of a bridge record changed: the tags pass again, v0.133.0 too
+        # #807 (0.134.0, ADR-026 point 3): signedobj gained the kind `pattern` and pinning its proofs, which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        # #807 (0.134.0, ADR-026 point 3): the trust handler hands a pattern record to pattern.py, which this walk
+        # reaches through natsbus; no reader of a bridge record changed: the tags pass again
+        # #807 review: pattern.py's wait restarts at each connection's trust subscribe (`opened`), which this walk
+        # reaches through natsbus; no reader of a bridge record changed: the tags pass again
+        # #807 second review: the wait starts anew only after an interrupted reading, a pattern counts only on its
+        # signer's subject, a tie of one second keeps the held record; no reader of a bridge record changed: the
+        # tags pass again
+        # #807 third review: the wait is kept only after an opening that stood (`pattern.stood`), a refusal counts
+        # only once the connection stood, a tie of one second is a total order; no reader of a bridge record
+        # changed: the tags pass again
+        # the digest is drawn on chain/0134-ad-hoc, the tree that merges #807's ADR texts and its pattern
+        # record on dev f952bc6e6: the tags pass
+        # #807 (RT-6.62 steps 7, 8): the open call and its pass-on (opencall.py, `pattern.on_change`), which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again
+        # #807 review: the open call's bounded reads, its hand-over and the carrier's end (`pattern.carrier_moved`,
+        # the trust handler), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # the digest is drawn on chain/0134-ad-hoc, the tree that merges feat/807-display (the presence's
+        # `pattern`, RT-6.62 step 10) with the open call's review fixes: the tags pass
+        # #807 round 5: `pattern.offer` tells no change, the carrier's end does on the loop: the tags pass again
         "5ae0f4fbca2ec51ff6dcab963b7b12ca210e509b833d8a436c18cc7890262172",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;

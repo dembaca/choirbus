@@ -50,6 +50,7 @@ NATS and was removed with the Mattermost election, #902.)
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -595,13 +596,32 @@ async def mode(client: ChatPort, uid: str) -> tuple[str, str]:
     switch, else the default; no post is read. An error leaves what is kept,
     else the default."""
     found, source, _ = await _mode(client, uid)
-    return found, source
+    return (DIRECT if found == COORDINATOR and await _no_crown() else found), source
+
+
+# RT-6.62 step 6: what bus_info's ask_mode says while ask mode `coordinator` falls back to `direct`.
+NO_CROWN_FALLBACK = "coordinator falls back to direct: this home's pattern is ad-hoc, it has no crown (RT-6.62)"
+
+
+async def _no_crown() -> bool:
+    """Whether the home's pattern `ad-hoc` counts here (pattern.no_crown): then no 👑 to ask."""
+    from . import pattern  # here: pattern imports follow, which imports lease
+
+    return await asyncio.to_thread(pattern.no_crown)
+
+
+async def _fallback(found: str) -> dict[str, object]:
+    """bus_info's ask_mode while `coordinator` falls back to `direct` (RT-6.62 step 6): the mode set and why."""
+    if found != COORDINATOR or not await _no_crown():
+        return {}
+    return {"mode": DIRECT, "set": COORDINATOR, "pattern": NO_CROWN_FALLBACK}
 
 
 async def info(client: ChatPort, uid: str) -> dict[str, object]:
     """bus_info's ask_mode: mode, source, set_by for the registrar's record,
     and whether the mode is signed; `from: bridge` when that record was read
-    from CB_RECORDS_URL (plan B gate 6; `source` stays "registrar")."""
+    from CB_RECORDS_URL (plan B gate 6; `source` stays "registrar"); while `ad-hoc`
+    counts, `coordinator` shows as `direct` with `set` and `pattern` (RT-6.62 step 6)."""
     found, source, who = await _mode(client, uid)
     kept = None
     home = ""
@@ -618,7 +638,8 @@ async def info(client: ChatPort, uid: str) -> dict[str, object]:
     return {"mode": found, "source": source, **({"set_by": who} if who else {}),
             "signed": source == REGISTRAR, **({"from": "bridge"} if bridge else {}),
             **({"unread": why, "warning": "the signed ask mode record was not taken; this is the "
-                                          "host's default, not the home's mode"} if why else {})}
+                                          "host's default, not the home's mode"} if why else {}),
+            **await _fallback(found)}
 
 
 async def _peer_holder(client: ChatPort, holder: str) -> bool:

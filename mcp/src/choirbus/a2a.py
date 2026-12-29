@@ -334,12 +334,15 @@ USER_PROPS_MAX = 2000  # serialised characters
 # of its own and drop it, or re-root a person's reply onto its ask (#441's Fable read).
 BRIDGE_KEYS = frozenset({"nats_id", "nats_root", "shown_as", "ask_card", "ask_answers", "ask_to",
                          "ask_signed", "ask_request", "a2a_kind", "answers_remark"})
+# The marks of an `ad-hoc` home's watch (`watch_key`, stall.term_notice): a caller's would make its own post the
+# watch's, so a thread it started would be nobody's and an "on it" with it no answer (RT-6.62 step 9).
+WATCH_KEYS = frozenset({"watch", "term"})
 
 
 def user_props(raw: object) -> tuple[dict[str, Any], str]:
     """The caller's props and "", or {} and why they are refused: not an
-    object, a key without the prefix, the bus's own `<prefix>system` or a key the bridge
-    sets on its copies (`BRIDGE_KEYS`), or too long."""
+    object, a key without the prefix, the bus's own `<prefix>system`, a key the bridge
+    sets on its copies (`BRIDGE_KEYS`) or a mark of the watch (`WATCH_KEYS`), or too long."""
     if raw is None or raw == {}:
         return {}, ""
     if not isinstance(raw, Mapping):
@@ -347,11 +350,12 @@ def user_props(raw: object) -> tuple[dict[str, Any], str]:
     prefix, system = user_prefix(), system_key()
     bad = sorted(str(k) for k in raw
                  if not str(k).startswith(prefix) or k == system
-                 or str(k)[len(prefix):] in BRIDGE_KEYS)
+                 or str(k)[len(prefix):] in BRIDGE_KEYS | WATCH_KEYS)
     if bad:
         return {}, (f"props: only keys starting with {prefix} are allowed, and {system} "
                     f"is the bus's own; so are the keys the bridge sets on copies "
-                    f"({', '.join(sorted(BRIDGE_KEYS))}) (refused: {', '.join(bad)})")
+                    f"({', '.join(sorted(BRIDGE_KEYS))}) and the watch's marks "
+                    f"({', '.join(sorted(WATCH_KEYS))}) (refused: {', '.join(bad)})")
     try:
         size = len(json.dumps(raw, ensure_ascii=False))
     except (TypeError, ValueError):
@@ -382,6 +386,22 @@ def visible(text: str) -> str:
 def defused(text: str) -> bool:
     """An @ with such a character right after it, as the bridge writes one in its copies: no mention in Mattermost."""
     return bool(text and _DEFUSED.search(text))
+
+
+def watch_key() -> str:
+    """The prop that marks a post of an `ad-hoc` home's watch (RT-6.62 steps 7 and 9): its reminders, with the
+    item and number, and the open call's line that no agent took a post. A bridge's copy keeps it."""
+    return f"{user_prefix()}watch"
+
+
+def of_watch(post: Post) -> bool:
+    """A post of the watch (`watch_key`): a system post, or a bridge's copy (a Mattermost post naming the NATS
+    post it mirrors), which loses `system` but keeps this prop. An agent's plain post with the prop is none."""
+    got = post.props.get(watch_key())
+    if not (isinstance(got, str) and got):
+        return False
+    copy = not post.id.startswith("n1:") and bool(post.props.get(user_prefix() + "nats_id"))
+    return system(post) or copy
 
 
 def system(post: Post) -> bool:

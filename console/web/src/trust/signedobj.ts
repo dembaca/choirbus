@@ -8,7 +8,8 @@
 // bytes a person signs (`encode`), to refuse what it would never send (`parse`), and to check
 // what it is shown (a MAC, an assertion) before it publishes anything. Three kinds for the
 // person's own key, the follow record (ADR-030, RT-6.54) and `chat-approvals`, which approvals need a
-// signature (ADR-025's amendment of 2026-12-23, #1379): the kinds that invited other
+// signature (ADR-025's amendment of 2026-12-23, #1379), `foreign-requests` (ADR-045, #1495) and
+// `pattern`, a home owner's organisation pattern (ADR-026 point 3, #807): the kinds that invited other
 // persons left with 0.123.0, and with them the code key and its WebAssembly module (Argon2id).
 
 export const V = 1
@@ -19,7 +20,7 @@ export const MAX_OBJECT_BYTES = 8 * 1024
 export const ALGS = ["ES256", "EdDSA", "RS256"] as const
 export type Alg = (typeof ALGS)[number]
 export const CLASSES = ["approach", "effect", "host"] as const
-export const KINDS = ["owner-key", "key-added", "key-removed", "follow", "chat-approvals", "foreign-requests"] as const
+export const KINDS = ["owner-key", "key-added", "key-removed", "follow", "chat-approvals", "foreign-requests", "pattern"] as const
 export type Kind = (typeof KINDS)[number]
 
 // Longest lives, in seconds (ADR-024 points 3, 5 and 6).
@@ -368,6 +369,11 @@ const PERSON: Check = (v) => {
     throw bad("an anchor is needed: lower case letters, digits and ._-, at most 64")
   }
 }
+// A home's organisation pattern (ADR-026 points 1 and 3; #807): today's crown, or none. Read by value, not by
+// shape: a record with a pattern this release does not know is refused whole.
+export const PATTERNS = ["coordinator", "ad-hoc"] as const
+export type Pattern = (typeof PATTERNS)[number]
+export const PARTNERS = ["allowed", "none"] as const // whether the home allows the owner's conversation partner
 // A key as a pin holds it (ADR-024 point 1): the credential's id, its public key as SPKI, the
 // algorithm and the device label.
 const KEY = isObj({ cred: isBytes(undefined, 1024), pub: isBytes(undefined, 1024),
@@ -396,12 +402,17 @@ export const SCHEMAS: Record<Kind, Schema> = {
   "foreign-requests": { signer: ANCHOR, signer_key: SIGNER_KEY, default: LEVEL,
     homes: isList(isObj({ home: HOME, level: LEVEL, people: isList(PERSON, 0, FOREIGN_PEOPLE_MAX) }), 0,
       FOREIGN_HOMES_MAX), until: isInt(), ...TIMES },
+  // ADR-026 point 3 (#807): the organisation pattern the home's owner sets for `home`, and whether it allows the
+  // owner's conversation partner; `until` at most 90 days after `iat`. Any other key refuses it whole.
+  pattern: { signer: ANCHOR, signer_key: SIGNER_KEY, home: HOME, pattern: isEnum(...PATTERNS),
+    partners: isEnum(...PARTNERS), until: isInt(), ...TIMES },
 }
 
 /** The longest life of each kind's `exp` after its `iat` (points 3 and 5). */
 export const LIFE: Record<Kind, number> = {
   "owner-key": OWNER_KEY_LIFE, "key-added": KEY_ADDED_LIFE, "key-removed": KEY_ADDED_LIFE,
   follow: KEY_ADDED_LIFE, "chat-approvals": KEY_ADDED_LIFE, "foreign-requests": KEY_ADDED_LIFE,
+  pattern: KEY_ADDED_LIFE,
 }
 
 export type SignedObject = { v: 1; kind: Kind; iat: number; exp: number; nonce: string } & Record<string, Json>
@@ -430,6 +441,7 @@ const KIND_RULES: Partial<Record<Kind, (o: Record<string, unknown>) => void>> = 
     if (people > FOREIGN_PEOPLE_MAX) throw bad(`more than ${FOREIGN_PEOPLE_MAX} approved persons`)
     if (bytesOf(write(o as Json)).length > FOREIGN_OBJECT_MAX) throw bad(`a record over ${FOREIGN_OBJECT_MAX} bytes`)
   },
+  pattern: (o) => checkTerm(o),
 }
 
 function checkHomes(o: Record<string, unknown>): void {
