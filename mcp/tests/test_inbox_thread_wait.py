@@ -254,6 +254,40 @@ async def test_the_wait_for_a_place_counts(world: Callable[..., Any]) -> None:
     await asyncio.gather(*others)
 
 
+async def test_a_thread_in_memory_waits_for_no_place(world: Callable[..., Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    w = await world()
+    client, bus = w.p.inbox.client, Thread("n1:home:9")
+    others = [asyncio.create_task(threadread.read(client, _root(n))) for n in range(threadread.MAX_READS)]
+    await until(lambda: len(w.asked) == threadread.MAX_READS, 10, "every place taken")
+
+    async def thread(_root_id: str) -> Thread:
+        return bus
+    monkeypatch.setattr(w.p.port, "thread", thread)
+    with threadread.bounded(threadread.Allowance()):
+        assert await asyncio.wait_for(threadread.read(client, "n1:home:9"), LONG) is bus
+    w.go.set()
+    await asyncio.gather(*others)
+
+
+@pytest.mark.parametrize("newer", [True, False], ids=["a newer post", "no newer post"])
+async def test_a_read_under_way_is_not_kept_past_a_newer_post(world: Callable[..., Any], newer: bool) -> None:
+    """Who waits for it still gets it; the next one reads afresh."""
+    w = await world()
+    client = w.p.inbox.client
+
+    async def waits() -> Thread:
+        with threadread.bounded(threadread.Allowance(_left=LONG)):
+            return await threadread.read(client, _root(0))
+    waiting = asyncio.create_task(waits())
+    await until(lambda: w.asked == [_root(0)], 10, "the read is under way")
+    if newer:
+        threadread.news(_root(0))
+    w.go.set()
+    assert (await waiting).root_id == _root(0)
+    await waits()
+    assert w.asked == [_root(0)] * (2 if newer else 1)
+
+
 async def test_with_the_time_used_up_only_what_is_there_is_read(world: Callable[..., Any]) -> None:
     w = await world()
     client, allowance = w.p.inbox.client, threadread.Allowance()

@@ -138,10 +138,12 @@ async def read(client: ChatPort, root_id: str) -> Thread:
 
 
 def news(root_id: str) -> None:
-    """A post of the thread came: it is not judged by a thread read before it."""
+    """A post of the thread came: no thread read before it is kept. One under way still serves who waits for it."""
     for key, task in list(_reads.items()):
         if key[2] == root_id and task.done():
             _drop(key, task)
+        elif key[2] == root_id:
+            task.add_done_callback(partial(_drop, key))
 
 
 async def told(judged: Awaitable[bool]) -> bool:
@@ -179,6 +181,8 @@ def _start(key: _Key) -> asyncio.Task[Thread]:
 
 
 async def _read(client: ChatPort, root_id: str) -> Thread:
+    if NATS_POST.fullmatch(root_id):
+        return await client.thread(root_id)  # in memory: it waits for no place
     async with _places, asyncio.timeout(READ_SEC):
         return await client.thread(root_id)
 
