@@ -430,8 +430,10 @@ async def step(client: ChatPort, post: Post, now: float | None = None) -> str:
     early = _not_here(post, me, order, age)
     if early:
         return early
-    if call.unchecked and not await _check(client, call):
-        return DONE
+    if call.unchecked:
+        if not await _check(client, call):
+            return DONE
+        call.since, age = now, 0.0  # the pass-on counts from the order: none is due at once after a long wait
     names = _names(call)
     signs = await _signs(client, call)
     if _taken(call, me, signs):

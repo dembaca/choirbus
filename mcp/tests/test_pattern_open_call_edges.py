@@ -163,6 +163,24 @@ async def test_a_sync_during_the_judging_read_leaves_the_post_unchecked(three: W
     assert opencall._calls[reply.id].unchecked and not opencall.wakes(reply)
 
 
+async def test_an_order_read_only_after_65_seconds_starts_the_pass_on_then(three: World) -> None:  # noqa: F811
+    """RT-6.62 step 7: a call noted before the sync, the order readable only 65 s later: the pass-on counts from
+    that first look, so the later agents are not due at once (two answers), this agent only 30 s after it."""
+    out = {}
+    for name in (NAME_ME, NAME_B):
+        opencall.reset()
+        _as(three, name)
+        three.fake.synced = False
+        post = call()
+        chat = Chat(posts=(post,))
+        await opencall.judge(chat, post, {"work"})
+        [t.cancel() for t in opencall._tasks.values()]
+        three.fake.synced = True
+        since = opencall._calls[post.id].since
+        out[name] = [await opencall.step(chat, post, since + 65), await opencall.step(chat, post, since + 96)]
+    assert out == {NAME_ME: [opencall.WAITING, opencall.PASSED], NAME_B: [opencall.WAITING, opencall.WAITING]}
+
+
 def _item(post: Post, home: str) -> Any:
     item = server._PushItem({"kind": "watched_channel", "from_trusted_human": True, channel.CHANNEL_ID: home,
                              "post": {"id": post.id, "root_id": post.root_id, "message": post.message}})
