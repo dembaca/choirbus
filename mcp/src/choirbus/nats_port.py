@@ -2898,8 +2898,12 @@ class NatsPort:
 
     def _open_ask(self, home: str, seq: int, *, waits: bool = False) -> bool | None:
         """Whether the home's post `seq` is an open ask of this session (`_asks`, RT-6.11 step 7), with `waits` one no
-        trusted human answered yet; None when the asks cannot be read."""
+        trusted human answered yet; None when the asks cannot be read, or not yet: until the session has its name
+        (`asks_known`), and from a file that cannot be read, `_asks` has none, open or not."""
+        if self.asks_known is not None and not self.asks_known.is_set():
+            return None
         try:
+            asks.must_read(identity.key_now(self))
             return any(a.mm == post_id(home, seq) and not (waits and a.answered) for a in self._asks())
         except Exception as exc:  # noqa: BLE001 — unknown: the caller decides
             log.info("nats: the open asks were not read (%s)", type(exc).__name__)
