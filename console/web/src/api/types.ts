@@ -117,8 +117,6 @@ export interface AgentsBy { by: string; by_anchor?: string; at: string }
 
 /** A home's agent settings as `GET /v1/homes` lists them; each field is absent when unset. */
 export interface HomeAgents {
-  ask_mode?: "direct" | "coordinator"
-  ask_mode_by?: AgentsBy
   mandate?: { home: string; until?: string; note?: string } & AgentsBy
   debug?: { categories: string[]; until: string } & AgentsBy
 }
@@ -267,7 +265,7 @@ export type HomeAct =
   | { act: "halt"; home: string; why?: string }
   | { act: "lift" | "retire" | "withdraw" | "accept" | "decline"; home: string }
   | { act: "handover"; home: string; to: string }
-  | { act: "agents"; home: string; ask_mode?: "direct" | "coordinator" | ""
+  | { act: "agents"; home: string
       mandate?: { home: string; until?: string; note?: string } | null
       debug?: { categories: string[]; for_sec?: number } | null }
   | { act: "members"; home: string; add_names?: string[]; remove_names?: string[]; remove?: string[] }

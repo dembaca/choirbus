@@ -14,7 +14,7 @@ const dec = (raw: Bytes) => loads(raw) as { object: string; proofs: Record<strin
 
 describe("RT-6.52 the page's objects", () => {
   it("builds the key list's objects, the follow, the chat-approvals and the foreign-requests record: no owner-key and no key-removed for a host's carrier (ADR-038), nothing for another person", () => {
-    expect(Object.keys(build).sort()).toEqual(["chatApprovalsEnvelope", "envelope", "firstKeyEnvelope", "followEnvelope", "foreignRequestsEnvelope", "keyAddedEnvelope", "text"].sort())
+    expect(Object.keys(build).sort()).toEqual(["chatApprovalsEnvelope", "envelope", "firstKeyEnvelope", "followEnvelope", "foreignRequestsEnvelope", "keyAddedEnvelope", "patternEnvelope", "text"].sort())
     expect(() => envelope({ a: "x".repeat(9000) }, {})).toThrow()
   })
 

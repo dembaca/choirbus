@@ -768,6 +768,33 @@ class Console:
             return self._trust_refused("keys_unread", 503)
         return None if trustsend.never_a_key(answer.doc) else self._trust_refused("passkey", 403)
 
+    async def _pattern_refused(self, headers: dict[str, str], view: View,
+                               req: trustsend.Request) -> httpd.Response | None:
+        """Why a `pattern` record is not sent, None when it may or the envelope is no such record. Only the
+        home's owner switches it: 403 `owner` unless the record names this home and the login's own anchor as
+        signer, and the login service's `GET /v1/homes`, asked anew for each send, lists the home as the
+        person's own and not retired. Membership and the operators group are no right here. 503 when the
+        login service gives no list."""
+        record = trustsend.pattern_record(req.envelope)
+        if record is None:
+            return None
+        if record.get("home") != req.home or record.get("signer") != view.anchor():
+            return self._trust_refused("owner", 403)
+        got = await self._as_person(headers)
+        if isinstance(got, httpd.Response):
+            return got
+        assert self.directory is not None
+        try:
+            answer = await self.directory.list(got[1])
+        except homes.Unreachable as exc:
+            log.warning("console trust: the homes: %s", exc)
+            return self._trust_refused("unavailable", 503)
+        if answer.status != 200 or not isinstance(answer.doc, dict):
+            return self._trust_refused("unavailable", 503)
+        if req.home not in _live_homes(answer.doc.get("owned")):
+            return self._trust_refused("owner", 403)
+        return None
+
     async def _trust_send(self, query: dict[str, str],
                           headers: dict[str, str]) -> httpd.Response:
         """`POST /v1/trust/send` (RT-6.52 step 6, ADR-024, #817 slice 5): a person's own
@@ -798,6 +825,8 @@ class Console:
         access = "" if person.operator else await self._outsider_access(headers, view, req)
         if isinstance(access, httpd.Response):
             return access
+        if no := await self._pattern_refused(headers, view, req):
+            return no
         sent = await view.trust_send(req, access)
         if sent == "sent":
             log.info("console trust: home %s by %s: sent", req.home, view.anchor())

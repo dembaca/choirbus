@@ -2,7 +2,8 @@
 step 6, ADR-024, #817 slice 5), signed with their passkey, or without a signature for two settings of a
 person who never had one (RT-6.64): the browser posts ``{"home":"<home>","envelope":"<text>"}``
 to ``POST /v1/trust/send``; the server publishes the envelope as it came on
-``<trust>.<home>.<anchor>`` with the person's own NATS credential. The body's ``side`` and the
+``<trust>.<home>.<anchor>`` with the person's own NATS credential. A `pattern` record (the Manage page's "Coordinator / No coordinator") it sends only for a
+home that the login service lists as the person's own, and only under that person's anchor. The body's ``side`` and the
 subject ``<trust>.in.<home>.<anchor>`` of an invited person left with 0.123.0: a body that
 still names a side is refused (400). The anchor comes from the login's own record, never
 from the browser; the console signs nothing, and a signed envelope it does not judge: the host checks every
@@ -108,6 +109,17 @@ def _lacks_signature(envelope: bytes) -> bool:
         return not env["proofs"] or not obj["signer_key"]
     except (SignedObjectError, KeyError, TypeError):
         return False
+
+
+def pattern_record(envelope: bytes) -> dict[str, Any] | None:
+    """The object of an envelope that says it is a `pattern` (ADR-026 point 3), None for any other. Read as
+    loosely as the question needs: whatever claims that kind must pass the owner rule, and what cannot be read
+    here no host reads either."""
+    try:
+        obj = signedobj.loads(signedobj.unb64u(signedobj.loads(envelope)["object"]))
+        return obj if obj["kind"] == "pattern" else None
+    except (SignedObjectError, KeyError, TypeError):
+        return None
 
 
 def never_a_key(doc: Any) -> bool:

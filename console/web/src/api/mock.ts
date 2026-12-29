@@ -803,8 +803,6 @@ export function mockApi(): ConsoleApi {
         owned: [{ name: "main", owner: "u-dion-0001", public: false, members: ["u-ann-0002"], purpose: "the shop's checkout",
                   bindings: { mattermost: "main" },
                   agents: {
-                    ask_mode: "coordinator",
-                    ask_mode_by: { by: "dion", at: "2026-12-08T09:00:00Z" },
                     mandate: { home: "web-app", until: "2026-12-20", note: "ship the console", by: "dion",
                                at: "2026-12-08T09:05:00Z" },
                     debug: { categories: ["wake", "asks"], until: "2026-12-08T10:00:00Z", by: "dion",
