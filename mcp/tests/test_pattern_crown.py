@@ -419,7 +419,7 @@ async def test_the_handover_to_nobody_mentions_nobody(w: World, monkeypatch: pyt
     await w.tick()
     sent = [x for x in w.fake.sent if x[0] == "post" and stall.NO_CROWN_HANDOVER in str(x[2])]
     assert len(sent) == 1 and "@" not in str(sent[0][2]) and f"{PREFIX}{NAME_A} channel do it" in str(sent[0][2])
-    assert "HANDOVER" in str(sent[0])
+    assert sent[0][4]["x_a2a_kind"] == "handover"  # the bus word on the wire (a2a.props)
 
 
 async def test_the_first_claim_comes_right_after_the_wait(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -534,3 +534,52 @@ async def test_a_release_whose_take_has_not_come_keeps_the_crown_for_its_taker(w
     _take(w, NAME_B, 20)
     view = w.view()
     assert view is not None and view.holder == NAME_B
+
+
+async def test_back_with_another_holder_no_move_from_this_agent_is_told(w: World,
+                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 steps 6 and 11 (#807): this agent held, withdrew in `ad-hoc`, and on the way back another agent
+    holds first: that is no move from this agent (it left by the withdrawal), so none is told."""
+    await _two(w, me_first=True)
+    await w.tick()
+    assert wears_crown(w)
+    told = moves(monkeypatch)
+    ad_hoc()
+    await w.tick()
+    w.fake.claims[HOME][NAME_A] = (1, w.fake.server_now)  # agent-a claims first on the way back
+    coordinator(60)
+    await w.tick()
+    await w.tick()
+    view = w.view()
+    assert view is not None and view.holder == NAME_A and told == []
+
+
+async def test_a_second_switch_posts_a_second_handover(w: World) -> None:
+    """RT-6.62 steps 6 and 11 (#807): `ad-hoc`, back to `coordinator` where this agent holds again, then `ad-hoc`
+    once more: each hold ends with its own HANDOVER to nobody."""
+    await _two(w, me_first=True)
+    w.fake.claims[HOME].pop(NAME_A)
+    await w.tick()
+    ad_hoc()
+    await w.tick()
+    coordinator(60)
+    await w.tick()
+    lease._save_coord(NAME_ME, 0, 0, 0)
+    await w.tick()
+    assert wears_crown(w)
+    ad_hoc(120)
+    await w.tick()
+    assert len(handovers(w)) == 2 and not wears_crown(w)
+
+
+async def test_the_crown_beat_waits_for_the_tick_s_lock(w: World) -> None:
+    """RT-6.62 step 6 (#807): the crown beat runs under the lock the tick holds, so it never reads a view the
+    withdrawal is changing."""
+    await _two(w, me_first=True)
+    await w.tick()
+    ad_hoc()
+    async with lease._lock():
+        beat = asyncio.create_task(lease.nats_beat(w.port))  # type: ignore[arg-type]
+        await asyncio.sleep(0.1)
+        assert not beat.done()
+    await asyncio.wait_for(beat, 5)
