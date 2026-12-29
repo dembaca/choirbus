@@ -37,6 +37,18 @@ ReadPage = Callable[[str], Awaitable[tuple[Mapping[str, Any] | None, list[Any]]]
 ReadThread = Callable[[str], Awaitable[tuple[Mapping[str, Any] | None, list[Any]]]]
 
 
+async def posts_with_reach(client: Any, since_ms: int, channel_id: str | None = None) -> tuple[list[Any], Reach | None]:
+    """A chat's task window read (`posts_after`) with how far this very read reached (#1861): the
+    port's `posts_after_reach` where it has one, else no reach (a whole read as far as is known)."""
+    read = getattr(client, "posts_after_reach", None)
+    if read is not None:
+        posts, reach = await (read(since_ms, channel_id=channel_id) if channel_id else read(since_ms))
+        return list(posts), reach
+    posts = await (client.posts_after(since_ms, channel_id=channel_id) if channel_id
+                   else client.posts_after(since_ms))
+    return list(posts), None
+
+
 class NoNewest(Exception):
     """The bridge is older and refuses the newest read: the caller walks forward instead."""
 
@@ -78,7 +90,8 @@ class Known:
     reason: str = ""
     cursor: str = ""
     at: float = 0.0
-    since: int = 0
+    since: int = 0  # never compared: every caller asks for the same 14-day window (the bridge's bound);
+    # a caller with an earlier `since` would be told `done` with older posts missing
     span: int = 0  # the pages that added raws to the range: below it only while fewer than the cap
     # An answer (never a kept range) whose newest pages failed before they met the range: what is
     # contiguous from now reaches back to this time only, though the older range is served too.
@@ -251,31 +264,32 @@ class _Cancelled(Exception):
         self.got = got
 
 
-async def _refresh(raws: list[Raw], touched: set[str], read_thread: ReadThread) -> list[Raw] | None:
-    """The range with each live-touched post read again by its thread (a reaction came or
-    went): None when one is no longer there or cannot be told (the range is dropped then)."""
+async def _refresh(raws: list[Raw], touched: set[str],
+                   read_thread: ReadThread) -> tuple[list[Raw] | None, set[str]]:
+    """The range with each live-touched post read again by its thread (a reaction came or went),
+    and the marked posts whose thread could not be read (a failed request: the range and their
+    marks stay, the next call reads them again). None when a marked post is missing from its
+    thread (deleted, or past the thread's limit: not told apart): the range is read anew."""
     by_id = {_rid(r): i for i, r in enumerate(raws)}
     out = list(raws)
-    left = set(touched)
+    left = {pid for pid in touched if pid in by_id}
     while left:
         pid = left.pop()
-        if pid not in by_id:
-            continue
         try:
             _last, got = await read_thread(pid)
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 — the range is read anew instead
-            log.info("history: a touched post's thread was not read (%s): the range is read anew", _why(exc))
-            return None
+        except Exception as exc:  # noqa: BLE001 — the range and the marks stay, partial
+            log.info("history: a touched post's thread was not read (%s): read again next time", _why(exc))
+            return out, {pid, *left}
         fresh = {i: r for r in got if (i := _rid(r))}
         if pid not in fresh:
-            return None  # deleted, or past the thread's limit: not told apart
+            return None, set()
         for i, raw in fresh.items():
             if i in by_id:
                 out[by_id[i]] = raw
                 left.discard(i)
-    return out
+    return out, set()
 
 
 def _merge(top: Sequence[Raw], below: Sequence[Raw], time_of: Callable[[Raw], int]) -> list[Raw]:
@@ -330,18 +344,34 @@ async def walk(read: ReadPage, old: Known | None, since: int, pages: int, *,
                                time_of=time_of))
         commit(known, touched)  # all read fresh: no mark is owed
         return known
-    below = old.raws
-    if touched and read_thread is not None:
-        got = await _refresh(old.raws, set(touched) - {_rid(r) for r in top.raws}, read_thread)
-        if got is None:
-            return await walk(read, None, since, pages, touched=touched, commit=commit, time_of=time_of)
-        below = got
+    below, unread = await _touched_again(old, top, touched, read_thread)
+    if below is None:
+        return await walk(read, None, since, pages, touched=touched, commit=commit, time_of=time_of)
+    applied = {mm: n for mm, n in touched.items() if mm not in unread}  # the unread stay owed
     known = Known(_merge(top.raws, below, time_of), old.ended, old.reason, old.cursor, old.at, old.since,
                   old.span + _new_span(top, old), time_of=time_of)
     budget = min(max(0, pages) - top.used, max(0, pages) - known.span)
-    known = _bounded(await _below(read, known, since, budget, lambda k: commit(k, touched)))
-    commit(known, touched)
-    return known
+    known = _bounded(await _below(read, known, since, budget, lambda k: commit(k, applied)))
+    commit(known, applied)
+    return _stale(known, unread)
+
+
+async def _touched_again(old: Known, top: _Pages, touched: Mapping[str, int],
+                         read_thread: ReadThread | None) -> tuple[list[Raw] | None, set[str]]:
+    """`_refresh` of the range below the fresh pages: the marked posts they do not hold."""
+    if not touched or read_thread is None:
+        return old.raws, set()
+    return await _refresh(old.raws, set(touched) - {_rid(r) for r in top.raws}, read_thread)
+
+
+def _stale(known: Known, unread: set[str]) -> Known:
+    """The answer when a marked post's thread could not be read: partial (a reaction on it may be
+    stale), reaching back to just after the newest such post; the range kept is `known` itself."""
+    times = [known.time_of(r) for r in known.raws if _rid(r) in unread]
+    if not times:
+        return known
+    return dataclasses.replace(known, ended=ERROR, reason="a reacted post's thread was not read again",
+                               reach_ms=max(times) + 1)
 
 
 async def _below(read: ReadPage, known: Known, since: int, budget: int,
@@ -394,7 +424,9 @@ class Flights:
         came = self._seq
         while True:
             flight = self._by.get(ch)
-            if flight is None:
+            if flight is None or flight.task.done():
+                # A walk that ended before its done callback ran is never joined: awaiting a done task
+                # does not yield, so the callback would never run and this loop would spin.
                 flight = self._start(ch, start)
             got = await self._join(flight)
             if got is not None and flight.seq > came:

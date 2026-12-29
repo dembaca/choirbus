@@ -1336,10 +1336,13 @@ async def test_a_history_read_blind_at_its_newest_page_wakes_nobody_and_looks_ag
     _open(bus, "task")  # a task of an hour ago, quiet since 50 min: a stall when read whole
     reach = {"r": Reach(int(NOW * 1000), ERROR, "timed out", newest_failed=True)}
 
-    async def history_reach(channel_id=None):
-        return reach["r"]
+    orig = bus.posts_after
 
-    bus.history_reach = history_reach
+    async def posts_after_reach(since_ms, channel_id=None):
+        posts = await (orig(since_ms, channel_id=channel_id) if channel_id else orig(since_ms))
+        return posts, reach["r"]
+
+    bus.posts_after_reach = posts_after_reach
     wait = await look(bus)
     assert bus.woken == [] and wait is not None and wait <= stall.RETRY_SEC
     assert stall._read(ME)["QUIET"] == 0  # nothing saved
@@ -1364,10 +1367,13 @@ async def test_a_failed_deep_page_still_alarms_inside_its_range_and_judges_nothi
 
     _two_tasks(bus)
 
-    async def history_reach(channel_id=None):
-        return Reach(int((NOW - 30 * 60) * 1000), ERROR, "timed out")
+    orig = bus.posts_after
 
-    bus.history_reach = history_reach
+    async def posts_after_reach(since_ms, channel_id=None):
+        posts = await (orig(since_ms, channel_id=channel_id) if channel_id else orig(since_ms))
+        return posts, Reach(int((NOW - 30 * 60) * 1000), ERROR, "timed out")
+
+    bus.posts_after_reach = posts_after_reach
     wait = await look(bus)
     assert len(bus.woken) == 1 and "Write the docs" in bus.woken[0] and "Fix the parser" not in bus.woken[0]
     assert wait is not None and wait <= stall.RETRY_SEC
@@ -1381,10 +1387,13 @@ async def test_an_alarm_sent_before_a_failed_deep_read_does_not_fire_again_after
     _two_tasks(bus)
     reach = {"r": Reach(0, DONE)}
 
-    async def history_reach(channel_id=None):
-        return reach["r"]
+    orig = bus.posts_after
 
-    bus.history_reach = history_reach
+    async def posts_after_reach(since_ms, channel_id=None):
+        posts = await (orig(since_ms, channel_id=channel_id) if channel_id else orig(since_ms))
+        return posts, reach["r"]
+
+    bus.posts_after_reach = posts_after_reach
     await look(bus)
     assert len(bus.woken) == 1  # the alarm, on a whole read
     before = stall._raw(ME)
@@ -1405,10 +1414,13 @@ async def test_a_partial_look_with_a_smaller_list_keeps_the_backoff(bus):
     _two_tasks(bus)
     reach = {"r": Reach(0, DONE)}
 
-    async def history_reach(channel_id=None):
-        return reach["r"]
+    orig = bus.posts_after
 
-    bus.history_reach = history_reach
+    async def posts_after_reach(since_ms, channel_id=None):
+        posts = await (orig(since_ms, channel_id=channel_id) if channel_id else orig(since_ms))
+        return posts, reach["r"]
+
+    bus.posts_after_reach = posts_after_reach
     await look(bus)
     assert len(bus.woken) == 1
     wakes = stall._read(ME)["WAKES"]

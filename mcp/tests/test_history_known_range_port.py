@@ -4,7 +4,7 @@ fake bridge on a real nats-server (CB_TEST_NATS=1, the rig of test_natsbus.py).
 The cached raws are mapped and judged again at every call (a record that ran out between two
 calls approves nothing on the second); a person's reaction that comes live reads its post's
 thread again at the next call; a reconnect, a lost channel and a closed home drop the range;
-`history_reach` says how far a read reached, and `coordinator("tasks")` and the stall check
+`posts_after_reach` says how far that very read reached, and `coordinator("tasks")` and the stall check
 follow it (test_stall.py, test_history_known_range.py for the walk itself).
 """
 
@@ -49,10 +49,9 @@ async def test_a_record_that_ran_out_between_two_calls_approves_nothing_on_the_s
     old = _post(OLD, anchor="trusted", account=record, create_at=now * 1000 - 5000)
     try:
         async with Bridge(rig, _two_pages(new, old)) as fake:
-            first = await port.posts_after(0, channel_id=WORK)
+            first, reach = await port.posts_after_reach(0, channel_id=WORK)
             assert {p.id for p in first} >= {NEW, OLD} and len(fake.asked) == 2
             assert ("post", OLD) not in await port.unapproved(first)
-            reach = await port.history_reach(WORK)
             assert reach is not None and reach.ended == "done" and reach.note() is None
             await asyncio.sleep(2.2)  # the record's exp passes
             second = await port.posts_after(0, channel_id=WORK)
@@ -113,7 +112,7 @@ async def test_a_reconnect_a_lost_channel_and_a_closed_home_drop_the_range(
                     await port._home_moved()
                 else:
                     drop()
-                assert port._known.fresh(HOME) is None and HOME not in port._reach
+                assert port._known.fresh(HOME) is None
                 await port.posts_after(0, channel_id=WORK)
                 assert len(fake.asked) == asked + 3  # the whole window again
     finally:
@@ -123,7 +122,7 @@ async def test_a_reconnect_a_lost_channel_and_a_closed_home_drop_the_range(
 async def test_a_failed_page_keeps_what_was_read_and_says_partial(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """#1861: before, any failed page read nothing and the caller was not told; now the first
-    page stands and `history_reach` says partial with its reason."""
+    page stands and `posts_after_reach` says partial with its reason."""
     port, _inner = await _setup(rig, monkeypatch)
     now = _now()
     new = _post(NEW, anchor="", create_at=now * 1000 - 1000)
@@ -137,12 +136,49 @@ async def test_a_failed_page_keeps_what_was_read_and_says_partial(
 
     try:
         async with Bridge(rig, answer):
-            got = await port.posts_after(0, channel_id=WORK)
+            got, reach = await port.posts_after_reach(0, channel_id=WORK)
             assert NEW in {p.id for p in got}
-            reach = await port.history_reach(WORK)
             assert reach is not None and reach.partial and "busy" in reach.reason
             assert reach.back_to_ms == now * 1000 - 1000
             note = reach.note()
             assert note is not None and note["kind"] == "partial"
+    finally:
+        await port.stop()
+
+
+async def test_two_callers_at_once_each_get_their_own_reach(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1861 (kg43's probe): A's walk fails at its second page; B came while it ran, so it reads
+    again afterwards and gets the whole window. A's answer still says partial: the reach comes with
+    the posts of the same read, never from the channel's last one."""
+    port, _inner = await _setup(rig, monkeypatch)
+    now = _now()
+    new = _post(NEW, anchor="", create_at=now * 1000 - 1000)
+    old = _post(OLD, anchor="", create_at=now * 1000 - 5000)
+    fails = [1]
+
+    def answer(payload: dict[str, Any]) -> Any:
+        if payload.get("before") == NEW:
+            if fails:
+                fails.pop()
+                return "busy: a history read for this agent is already running, ask again"
+            return _result([old])
+        out = _result([new], more=True)
+        out["before"] = NEW
+        return out
+
+    out: dict[str, Any] = {}
+
+    async def caller(name: str) -> None:
+        got, reach = await port.posts_after_reach(0, channel_id=WORK)
+        out[name] = ({p.id for p in got}, reach)
+
+    try:
+        async with Bridge(rig, answer):
+            first = asyncio.create_task(caller("A"))
+            await asyncio.sleep(0)
+            await asyncio.gather(first, caller("B"))
+        assert OLD not in out["A"][0] and out["A"][1].partial
+        assert OLD in out["B"][0] and not out["B"][1].partial
     finally:
         await port.stop()

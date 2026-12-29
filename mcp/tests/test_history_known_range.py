@@ -20,6 +20,8 @@ second, one new page       10      2
 """
 
 import asyncio
+import subprocess
+import sys
 from typing import Any
 
 import pytest
@@ -389,3 +391,71 @@ async def test_a_second_change_on_a_marked_post_during_the_walk_below_is_read_at
                      read_thread=ch.thread, commit=_keep(cache))
     shown = next(r for r in got.raws if r["id"] == _id(5))["metadata"]["reactions"]
     assert [r["emoji_name"] for r in shown] == ["eyes"] and not cache.marks("home")
+
+
+_SPIN = """
+import asyncio
+from choirbus.history_cache import DONE, Flights, Known
+
+
+async def scenario():
+    flights, gate = Flights(), asyncio.Event()
+
+    async def start():
+        await gate.wait()
+        return Known([], DONE)
+
+    first = asyncio.create_task(flights.run("c", start))
+    await asyncio.sleep(0.01)
+
+    async def late():
+        await gate.wait()  # woken in the pass in which the walk ends
+        return await flights.run("c", start)
+
+    second = asyncio.create_task(late())
+    await asyncio.sleep(0.01)
+    gate.set()
+    await asyncio.gather(first, second)
+    print("ok")
+
+
+asyncio.run(scenario())
+"""
+
+
+def test_a_caller_that_comes_as_the_walk_ends_does_not_spin() -> None:
+    """#1861 (kg43's probe): a caller that comes in the very loop pass in which the shared walk
+    ended, before its done callback ran, starts a walk of its own instead of awaiting the done task
+    over and over (that never yields, so the callback never ran and the server froze). Run in a
+    process of its own with a time limit, which ends it, so a regression fails here instead of
+    hanging the suite."""
+    try:
+        got = subprocess.run([sys.executable, "-c", _SPIN], capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        pytest.fail("Flights.run spins on a walk that ended before its done callback ran")
+    assert got.returncode == 0 and got.stdout.strip() == "ok", got.stderr
+
+
+async def test_a_failed_thread_read_keeps_the_range_and_the_mark_and_says_partial() -> None:
+    """#1861 (kg43's probe): a marked post's thread read fails (and the bridge stays slow): the
+    range and the mark stay, the answer is partial (a reaction on that post may be stale), and the
+    next call reads the thread again; nothing is read anew and nothing is lost."""
+    ch, cache = Chan(9), Cache()
+    await _walk(ch.read, None, 0, 25, commit=_keep(cache))
+    cache.touched("home", _id(1))
+
+    async def slow(_mm: str) -> Any:
+        ch.fail_at = len(ch.asked) + 1  # the next page fails too
+        raise TimeoutError("slow")
+
+    got = await _walk(ch.read, cache.fresh("home"), 0, 25, touched=cache.marks("home"),
+                      read_thread=slow, commit=_keep(cache))
+    kept = cache.fresh("home")
+    assert len(got.raws) == 9 and kept is not None and len(kept.raws) == 9 and kept.ended == DONE
+    assert set(cache.marks("home")) == {_id(1)}
+    reach = got.reach(0)
+    assert reach.partial and "thread" in reach.reason and reach.back_to_ms == _raw(1)["create_at"] + 1
+    ch.fail_at, ch.asked = None, []
+    again = await _walk(ch.read, cache.fresh("home"), 0, 25, touched=cache.marks("home"),
+                        read_thread=ch.thread, commit=_keep(cache))
+    assert ch.threads == [_id(1)] and not cache.marks("home") and again.reach(0).note() is None
