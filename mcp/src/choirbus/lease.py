@@ -2041,6 +2041,20 @@ def asleep_names() -> frozenset[str]:
         return frozenset()
 
 
+def here_names() -> frozenset[str] | None:
+    """Every name (lower case: its NATS name, username and other names) of the agents the home's NATS roster shows
+    now, any not offline, for RT-6.62 step 7 (a post naming only agents not among them is an open call); None off
+    NATS or while it is not readable."""
+    if not (_nats_home and _nats_source is not None) or nats_unreadable(_nats_home):
+        return None
+    try:
+        rows = _nats_source.roster_rows(_nats_home)
+    except Exception as exc:  # noqa: BLE001 — not known
+        log.debug("names here not read: %s", type(exc).__name__)
+        return None
+    return frozenset(str(n).lower() for r in rows for n in (r["id"], r.get("username"), *r.get("names", ())) if n)
+
+
 async def thread_agents(client: ChatPort) -> dict[str, frozenset[str]]:
     """The agents in the home's channel that answer in their own thread now (RT-6.6 step 5):
     home agents, guests and ambassadors alike (RT-6.22), each awake (_awake: reachable, not

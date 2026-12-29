@@ -75,7 +75,12 @@ def mentioned(message: str, me: str, own: Collection[str] = ()) -> list[str]:
 async def answers(client: ChatPort, uid: str, name: str, own: Collection[str] = ()) -> bool:
     """Whether this server is the one that answers (RT-6.21 step 2): it holds its home's 👑,
     or its row heads the roster as the coordinator, which lease.roster marks only by a live
-    👑 (#902); with no crown nobody answers."""
+    👑 (#902); with no crown nobody answers. While `ad-hoc` counts (RT-6.62 step 7) the server that answers a call
+    nobody took does (opencall.watch)."""
+    if lease._no_crown_now():
+        from . import opencall  # here: opencall imports gate, which departed's users import
+
+        return bool(lease.own_name()) and opencall.watch() == lease.own_name()
     if lease.crown_held(uid):
         return True
     if await gate.coordinator_name(client):

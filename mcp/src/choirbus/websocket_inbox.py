@@ -1327,6 +1327,11 @@ class WebSocketInbox:
             return
         if not found:
             return
+        if lease._no_crown_now():
+            # RT-6.62 step 7: in `ad-hoc` the open call wakes one agent for it; the answering server only tells
+            if tell:
+                self._spawn(departed.tell(self.client, post, me, tell))
+            return
         event.departed = ", ".join(d.username for d in found if isinstance(d, departed.Departure))
         event.not_here = departed.not_here(found)
         with contextlib.suppress(OSError):

@@ -19,7 +19,7 @@ from test_crown_nats import HOME, NAME_A, NAME_B, NAME_ME, World, claimant
 from test_pattern_crown import ad_hoc, alices_host, w  # noqa: F401 — the fixtures
 from unsigned_world import ALICE, BOB
 
-from choirbus import a2a, channel, hookapi, lease, life, natsbus, opencall, receipt, server, tasks
+from choirbus import a2a, channel, departed, hookapi, lease, life, natsbus, opencall, receipt, server, tasks
 from choirbus.model import Mark, Post, Reaction, Thread
 
 OWNER_POST = "hu:" + ALICE  # the home owner, a trusted human (dembaca-like)
@@ -367,6 +367,34 @@ def test_speaks_adhoc_reads_the_presence_s_pattern(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(natsbus, "home_pattern", home_pattern, raising=False)
     assert not opencall.speaks_adhoc(SimpleNamespace(pattern="ad-hoc"), "att", HOME) and seen[0][1:] == ("att", HOME)
+
+
+NAME_GONE = "g" * 25  # an agent that has left the bus: no presence, not in the roster
+
+
+def _reply(root: Post, by: str = OWNER_POST, message: str = "any news?") -> Post:
+    return Post(id=f"n1:{HOME}:30", root_id=root.id, channel_id="work", user_id=by, create_at=1_000_500,
+                message=message)
+
+
+async def test_a_post_naming_only_a_gone_agent_is_an_open_call(three: World) -> None:
+    """RT-6.62 step 7, #807: the owner names only an agent that has left: by tasks.mentions no call, and with no
+    crown nobody would get it. It is an open call; one naming an agent here is that agent's."""
+    gone = call(message=f"@{NAME_GONE} please fix the build")
+    assert opencall.is_call(gone)
+    assert judged_as(three, NAME_A, gone) == lease.WAKE_OPEN
+    here = call(message=f"@{NAME_B} please fix the build")
+    assert not opencall.is_call(here)
+    three.fake.synced = False  # the roster not readable: a named agent counts as here
+    assert not opencall.is_call(gone)
+
+
+async def test_the_watchs_server_tells_the_thread_the_named_agent_is_gone(three: World) -> None:
+    """RT-6.21 in an `ad-hoc` home (no 👑 answers it): the server that answers a call nobody took tells the thread
+    that the named agent is gone; the others do not."""
+    for name, answers in ((NAME_A, True), (NAME_ME, False)):
+        _as(three, name)
+        assert await departed.answers(three.port, name, name) is answers  # type: ignore[arg-type]
 
 
 async def test_all_gone_the_watch_answers_at_once(w: World) -> None:  # noqa: F811

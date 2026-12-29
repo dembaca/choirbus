@@ -2,7 +2,7 @@
 
 While the home owner's `ad-hoc` counts here (pattern.no_crown) nobody holds the crown, so a person's plain post, or a
 `TASK` that names nobody, would wake nobody. Instead it is an *open call*: a root post in the home, with no agent
-named, by a person or a peer agent (`is_call`). It wakes exactly one agent, marked `open_call`: the first awake agent
+named that is here, by a person or a peer agent (`is_call`). It wakes exactly one agent, marked `open_call`: the first awake agent
 in the open call's order (lease.open_order: presence start, oldest first, then NATS name) whose attested circle
 trusts the author (`eligible`). Every server reads the same presence cards and login records, so all compute the same
 list, and only the chosen one's server wakes its agent (`wakes`, read by lease.plain_wake).
@@ -93,13 +93,27 @@ def _anchor(author: str) -> str:
 
 
 def is_call(post: Post) -> bool:
-    """RT-6.62 step 7: a root post in the home naming no agent, by a person, or a peer agent's `TASK`; never a
-    bridge's copy (the original is the call) or a system post."""
-    if post.root_id or not post.id or post.type or tasks.mirrored(post) or a2a.system(post):
-        return False
-    if tasks.mentions(post.message):
+    """RT-6.62 step 7: a root post in the home naming no agent that is here (`_names_here`: one naming only agents
+    that are gone wakes nobody else), by a person, or a peer agent's `TASK`; never a bridge's copy (the original is
+    the call) or a system post."""
+    if post.root_id or not _own_post(post) or _names_here(post):
         return False
     return post.user_id.startswith(lease.PERSON) or post.kind == "TASK"
+
+
+def _own_post(post: Post) -> bool:
+    """A post of its own author: not a bridge's copy, not a system post."""
+    return bool(post.id) and not post.type and not tasks.mirrored(post) and not a2a.system(post)
+
+
+def _names_here(post: Post) -> bool:
+    """The post names an agent the home's roster shows now (not offline); where the roster cannot be read, any
+    named agent counts as here (today's rule: the post is the named agent's)."""
+    named = tasks.mentions(post.message)
+    if not named:
+        return False
+    here = lease.here_names()
+    return here is None or any(n in here for n in named)
 
 
 def eligible(author: str) -> list[str]:
@@ -357,7 +371,9 @@ async def judge(client: ChatPort, post: Post, home: Collection[str]) -> None:
     answered by the watch, a trusted one noted at once (before the post is judged for a wake: `wakes`) and
     followed here until it is taken, passed to this agent or answered as not taken. Never raises."""
     try:
-        if post.channel_id not in home or post.id in _calls or not lease._no_crown_now() or not is_call(post):
+        if post.channel_id not in home or post.id in _calls or not lease._no_crown_now():
+            return
+        if not is_call(post):
             return
         if not trusted_by_any(post.user_id):
             if post.user_id.startswith(lease.PERSON) and watch() == lease.own_name():
