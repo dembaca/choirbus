@@ -318,7 +318,13 @@ the bus started that read finds nothing newer than the marks), `call` is one `to
 `drain` calls `wait_for_events` until nothing came for a few seconds and returns the events
 (`catching_up`, `hint` and `more_pending` go to `controls`, and count as something that came);
 `drain(after=...)` also waits for an event outside the session, such as the bridge's answer to
-the history read (`BridgeStandIn.answered`), counts the quiet from it and fails without it; `end` closes
+the history read (`BridgeStandIn.answered`: a channel read forward from `since`, as the backfill
+asks, not a read from the newest post back or of one thread), counts the quiet from it and fails
+without it; `person_handled` waits until the running process's NATS port has handled a person's
+event (a test-only note the rig's shim writes once `NatsPort._on_person` returned,
+`natsserver.observe_people`, only for processes a `LocalLab` spawns, observing: the method runs
+unchanged), since the first `wait_for_events` sends its history request only for what the process
+already holds and `on_bus` proves the login, not that a person's post is in; `end` closes
 stdin (`bye`), `kill` SIGKILLs the process group, and `resume` (a `start` after either) is the
 same session as `claude --resume` gives it: same NATS name, same marks file, people file and
 asks. The agent gets a `spawn` callable for its processes and knows nothing else about NATS or

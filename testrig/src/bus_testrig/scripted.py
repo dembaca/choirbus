@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .bus import BusProcess, McpError
+from .natsserver import PEOPLE_SEEN
 from .natsrig import (
     CHANNEL,
     HOME,
@@ -114,11 +115,15 @@ class Arrival:
 
 class ScriptedAgent:
     """One session, its processes one after the other. Every pid it started is kept
-    (`pids`), so a test can show that none outlives its run."""
+    (`pids`), so a test can show that none outlives its run. `seen_file`, when given, is the
+    file its processes note each person's event in once their NATS port handled it
+    (`natsserver.observe_people`, the spawn's TESTRIG_PEOPLE_SEEN); each start begins it anew."""
 
-    def __init__(self, label: str, spawn: Callable[[str], BusProcess], state_dir: str) -> None:
+    def __init__(self, label: str, spawn: Callable[[str], BusProcess], state_dir: str,
+                 seen_file: str = "") -> None:
         self.label = label
         self.state_dir = state_dir
+        self.seen_file = seen_file
         self._spawn = spawn
         self.proc: BusProcess | None = None
         #: how many processes this session has had; the current one's number while it runs
@@ -134,6 +139,9 @@ class ScriptedAgent:
         the session has its NATS name (its bus is up)."""
         if self.proc is not None:
             raise RuntimeError(f"{self.label}: process {self.processes} still runs")
+        if self.seen_file:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(self.seen_file)  # what an earlier process handled is not this one's
         proc = self._spawn(self.state_dir)
         await proc.start()
         self.proc = proc
@@ -165,6 +173,28 @@ class ScriptedAgent:
         return False
 
     resume = start  # a start after an end or a kill is the resumed session
+
+    async def person_handled(self, mm: str, timeout: float = 30.0) -> None:
+        """Until the running process's NATS port has handled the person's event `mm` (its Mattermost
+        id: the person's post, or the post reacted to), at most `timeout` s. A row calls it before the
+        process's first `wait_for_events` where that read's history request rests on a person's post:
+        `on_bus` proves the login, not that the post is in the process (RT-6.36 step 4)."""
+        if not self.seen_file:
+            raise RuntimeError(f"{self.label}: its processes note no person's event (no seen_file)")
+        deadline = time.monotonic() + timeout
+        while mm not in self._handled():
+            if time.monotonic() >= deadline:
+                raise AssertionError(f"{self.label}: process {self.processes} did not handle the person's "
+                                     f"event {mm} within {timeout:.0f} s; it handled {sorted(self._handled())}")
+            await asyncio.sleep(0.1)
+
+    def _handled(self) -> set[str]:
+        """The Mattermost ids the running process noted as handled: whole lines only."""
+        try:
+            with open(self.seen_file, encoding="utf-8") as f:
+                return set(f.read().split("\n")[:-1])
+        except FileNotFoundError:
+            return set()
 
     async def end(self) -> None:
         """The graceful end: stdin closed, the server says `bye` and exits."""
@@ -475,8 +505,9 @@ class BridgeStandIn:
     #: what each history request asked, and the Mattermost ids of the copies it answered
     asked: list[dict[str, Any]] = field(default_factory=list)
     answered_copies: set[str] = field(default_factory=set)
-    #: each history answer as it was published: (`time.monotonic()` after its flush, its copies' ids)
-    answers: list[tuple[float, frozenset[str]]] = field(default_factory=list)
+    #: each history answer as it was published: (`time.monotonic()` after its flush, its copies' ids,
+    #: whether it answered a channel read forward from `since`, as the backfill reads: `_forward`)
+    answers: list[tuple[float, frozenset[str], bool]] = field(default_factory=list)
     #: each exception of the request handler, "<subject>: <repr>"
     failures: list[str] = field(default_factory=list)
     _next: int = 0
@@ -597,25 +628,27 @@ class BridgeStandIn:
             agent = msg.subject.rsplit(".", 1)[-1]
             # one part, the last (requests.Answer: `part`, `last`; `code` only for an error that names its case)
             envelope: dict[str, Any] = {"v": 1, "request": req["request"], "kind": req["kind"], "part": 1, "last": True}
+            payload = req.get("payload") or {}
             if req["kind"] == "history":
-                envelope["result"] = await self.history(req.get("payload") or {})
+                envelope["result"] = await self.history(payload)
             else:
                 envelope["error"] = "the testrig plays no bridge for this request"
             await self.nc.publish(f"deliver.{agent}.req.{req['request']}", json.dumps(envelope).encode())
             if "result" in envelope:
                 await self.nc.flush(timeout=5)
                 self.answers.append((time.monotonic(), frozenset(
-                    r["id"] for r in envelope["result"]["posts"] if r.get("bot"))))
+                    r["id"] for r in envelope["result"]["posts"] if r.get("bot")), _forward(payload)))
         except Exception as exc:  # noqa: BLE001 — kept for the lab's end, not raised into nats-py
             self.failures.append(f"{msg.subject}: {exc!r}")
 
     def answered(self, since: float, copies: Collection[str] = ()) -> float | None:
-        """When the history answers published after `since` (`time.monotonic()`) held all of
-        `copies` between them: the time of the answer that completed them (of the first answer for
-        none); None before."""
+        """When the answers to channel reads forward from `since` (the backfill's, `_forward`) published
+        after `since` (`time.monotonic()`) held all of `copies` between them: the time of the answer that
+        completed them (of the first such answer for none); None before. A read from the newest post back
+        or of one thread (a task or roster read, `get_thread`) does not count."""
         missing = set(copies)
-        for at, got in self.answers:
-            if at >= since:
+        for at, got, forward in self.answers:
+            if forward and at >= since:
                 missing -= got
                 if not missing:
                     return at
@@ -685,6 +718,12 @@ class BridgeStandIn:
         if more:
             out["more"], out["next"] = True, rows[-1]["create_at"] + 1
         return out
+
+
+def _forward(payload: dict[str, Any]) -> bool:
+    """Whether a history request is a channel read forward from `since`, as the inbox's backfill asks:
+    no `newest` or `before` (a read from the newest post back), no `thread` or `nats_thread` (one thread)."""
+    return not any(payload.get(k) for k in ("newest", "before", "thread", "nats_thread"))
 
 
 def _picked(rows: list[dict[str, Any]], thread: str, since: int) -> list[dict[str, Any]]:
@@ -922,13 +961,16 @@ class LocalLab:
         who = self.ids[label]
         state = tempfile.mkdtemp(prefix=f"bus-testrig-scripted-{label}-")
         self._stack.callback(shutil.rmtree, state, True)
+        seen_dir = tempfile.mkdtemp(prefix=f"bus-testrig-seen-{label}-")  # beside the state, not in it
+        self._stack.callback(shutil.rmtree, seen_dir, True)
+        seen = os.path.join(seen_dir, "people")
         relay = self.relay
         assert relay is not None
 
         def spawn(state_dir: str) -> BusProcess:
-            return nats_session(who, relay.url, state_dir=state_dir, extra=self.session_env)
+            return nats_session(who, relay.url, state_dir=state_dir, extra={**self.session_env, PEOPLE_SEEN: seen})
 
-        agent = ScriptedAgent(label, spawn, state)
+        agent = ScriptedAgent(label, spawn, state, seen)
         self._stack.push_async_callback(agent.end)
         self.agents[label] = agent
         return agent

@@ -268,6 +268,8 @@ async def _lab8(lab: LocalLab) -> dict[str, Any]:
     reply_mm, dm_text = await _off_events(lab, a, ask)
     since = time.monotonic()
     await a.resume()
+    # the person's reply is what makes the first wait_for_events read the history (RT-6.36 step 4): in the process first
+    await a.person_handled(reply_mm)
     # what a had comes back in the history read as the bridge's copies: the quiet counts from the answer
     second = await a.drain(quiet_sec=5, after=_answered(bridge, since, {scripted.mm_id("k", _seq(p)) for p in had}))
     return {"a": a, "b": b, "had": had, "ask": ask, "second": second, "reply": reply_mm, "dm": dm_text}
@@ -311,13 +313,39 @@ async def test_lab8_what_came_while_off_arrives_once_and_nothing_had_comes_again
         await asyncio.sleep(SKEW_SEC + 1)
         since = time.monotonic()
         await a.resume()
-        third = await a.drain(quiet_sec=5, after=_answered(bridge, since))  # b's post makes the read
+        await _holds(a, late["id"])  # b's post makes the first wait_for_events read the history: in the process first
+        third = await a.drain(quiet_sec=5, after=_answered(bridge, since))
         assert not _had_again(third, had), _had_again(third, had)
         back = _one(third, "the withdrawal", _ask_answer(run["ask"]))
         assert back.flag("withdrawn") and back.flag("from_trusted_human"), back.item
         _one(third, "b's post while a was off", lambda x: x.post_id == late["id"])
         assert len(third) == 2, [x.item for x in third]
         assert len(a.pids) == 3
+
+
+#: get_thread's refusal of a bus id the session's NATS memory does not hold (nats_port._NOT_HELD)
+NOT_HELD = "is not in this session's NATS memory"
+
+
+async def _holds(a: ScriptedAgent, post_id: str, timeout: float = 30.0) -> None:
+    """Until get_thread on the NATS post `post_id` shows it: the running process holds it. At most
+    `timeout` s; a refusal other than the post not being held is raised at once."""
+    deadline = time.monotonic() + timeout
+    while not await _shows(a, post_id):
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"{a.label}: process {a.processes} does not hold {post_id} after {timeout:.0f} s")
+        await asyncio.sleep(0.2)
+
+
+async def _shows(a: ScriptedAgent, post_id: str) -> bool:
+    """Whether get_thread on `post_id` shows that post; False while the session's NATS memory lacks it."""
+    try:
+        thread = await a.call("get_thread", post_id=post_id)
+    except scripted.McpError as exc:
+        if NOT_HELD not in str(exc):
+            raise
+        return False
+    return any(p.get("id") == post_id for p in thread.get("posts") or () if isinstance(p, dict))
 
 
 def _no_first_post(tmp_path: Path) -> dict[str, str]:
@@ -408,6 +436,7 @@ async def _asked_then_off(lab: LocalLab, off_sec: float) -> tuple[list[Arrival],
     reply = await bridge.person_post("lab8b yes", root_seq=ask)
     await asyncio.sleep(SKEW_SEC + 1)
     await a.resume()
+    await a.person_handled(reply.mm)  # the reply makes the first wait_for_events read the history (RT-6.36 step 4)
     return await a.drain(quiet_sec=5), ask, reply.mm
 
 
