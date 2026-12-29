@@ -191,7 +191,8 @@ async def test_the_connect_goes_on_when_the_check_s_caller_leaves(fresh: Fresh) 
     """RT-6.17 step 1 (#1702): the check is given up with its caller, the inbox's connect is everyone's."""
     fresh.source.delay = 0.5
     with pytest.raises(httpx.ReadTimeout):
-        await fresh.http.get(f"/v1/wake?since={fresh.started}&until={fresh.started // 1000 + 600}", timeout=0.2)
+        await fresh.http.get(f"/v1/wake?since={fresh.started}&until={fresh.started // 1000 + 600}",
+                             timeout=httpx.Timeout(5, read=0.2))  # the read alone: a slow connect is not the case
     assert not fresh.inbox.connected
     await asyncio.sleep(0.8)
     assert fresh.inbox.connected and fresh.source.opens == 1
@@ -202,7 +203,8 @@ async def test_a_connect_that_fails_after_the_caller_left_is_kept_for_the_agent(
     wait_for_events, which asks aloud, raises it."""
     fresh.source.delay, fresh.source.fail = 0.5, RuntimeError("bus down")
     with pytest.raises(httpx.ReadTimeout):
-        await fresh.http.get(f"/v1/wake?since={fresh.started}&until={fresh.started // 1000 + 600}", timeout=0.2)
+        await fresh.http.get(f"/v1/wake?since={fresh.started}&until={fresh.started // 1000 + 600}",
+                             timeout=httpx.Timeout(5, read=0.2))  # the read alone: a slow connect is not the case
     await asyncio.sleep(0.8)
     fresh.source.fail = None
     with pytest.raises(RuntimeError, match="bus down"):
