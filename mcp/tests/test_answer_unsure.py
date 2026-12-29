@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 from test_backlog_tried_again import _breaks, _post, _tick
-from test_console_answer import ASK_ID, SEQ, World
+from test_console_answer import ASK_ID, SEQ, World, _trust
 from test_nats_port import ME
 from test_two_people_marks import _reaction_body, _wired
 from test_withdrawn_marks import _back_body
@@ -375,6 +375,27 @@ async def test_not_where_the_person_said_more_after_it(begin: Begin, what: str, 
 async def test_but_where_another_answer_was_taken_back_it_lapses(begin: Begin, what: str) -> None:
     s = await _read_from_the_ask(begin, [TWO, THREE], [what, f"back {TWO}"])
     assert "ask_lapsed" in await s.told() and asks.lapsed(ME, ASK_ID)
+
+
+@unread
+@pytest.mark.parametrize("when", ["heard", "still in the inbox", "after the lapse"])
+async def test_the_no_of_another_person_reaches_the_agent_though_the_ask_lapses(begin: Begin, what: str, when: str) -> None:
+    """The whole ask lapses: a yes of anybody else counts on it no longer either."""
+    s, told = await _open_channel(begin), []
+    _trust(s.w, "bob", "eve")
+    await s.comes(61, "+1")
+    if when != "after the lapse":
+        await s.comes(62, "-1", who="bob")
+    if when == "heard":
+        told += await s.told()
+    await s.comes(63, what)
+    if when == "after the lapse":
+        told += await s.told()
+        await s.comes(64, "-1", who="bob")
+    await s.comes(65, "+1", who="eve")
+    told += await s.told()
+    assert asks.lapsed(ME, ASK_ID) and sorted(told) == sorted(
+        ["yes", "no", "ask_lapsed", "yes expired"] if when == "heard" else ["yes expired", "no expired", "ask_lapsed", "yes expired"])
 
 
 REPLIED = pytest.mark.parametrize("said", [["reply", "+1", "back +1"], ["+1", "reply", "back +1"]],
