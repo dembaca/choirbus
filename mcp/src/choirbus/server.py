@@ -4654,7 +4654,8 @@ async def wait_for_events(
     followed + followed_by (a followed crown's task, no approval; RT-6.54),
     gated, expired, stale, departed, intent (fyi: needs no answer; only when set),
     for_crown (yours only as the crown holder: answer or route it; RT-6.6), for_circle (a person
-    of your circle, not the holder's, posted with no mention: yours to answer; RT-6.53), kind agent_joined (the holder only: another agent's new HELLO, with agent, model, task, joined_for; foreign + owner for another owner's; an open task wakes you: give it a TASK or say nothing is free; RT-6.6 step 15), kind crown_ctx (holder: ctx, candidate; hint to hand over; RT-6.6 step 16), kind home_access (home/channels, granted; RT-6.10 step 8), post} with a
+    of your circle, not the holder's, posted with no mention: yours to answer; RT-6.53), open_call (ad-hoc: take
+    it with ACK or leave it; RT-6.62), kind agent_joined (the holder only: another agent's new HELLO, with agent, model, task, joined_for; foreign + owner for another owner's; an open task wakes you: give it a TASK or say nothing is free; RT-6.6 step 15), kind crown_ctx (holder: ctx, candidate; hint to hand over; RT-6.6 step 16), kind home_access (home/channels, granted; RT-6.10 step 8), post} with a
     slim post {id, root_id, channel, author, at, message, files, reactions, ask_card;
     cut, ending with where the rest is; raw=true: all} (empty list on
     timeout; raw=true for the full post and channel JSON). from_trusted_human is true only for posts by a trusted human
@@ -5639,7 +5640,7 @@ async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool 
     await _view_before_judging([] if event is None or look else [event])  # /v1/wake does not wait (#1577)
     # #618: the awaited taker too, for the window without a 👑; RT-6.53 step 6: a person's plain
     # post wakes the first agent of its author's circle, the holder only where none comes first.
-    wake = _plain_wake(uid, event.post if event is not None else None)
+    wake = await _open_wake(event, _plain_wake(uid, event.post if event is not None else None))
     if _new_agent_wakes(item, event, wake, uid, look):
         return channel.ADDRESSED  # RT-6.6 step 15: a new agent without a task wakes the holder; marked before any early return
     mine = await _in_my_thread(item, uid)
@@ -5648,12 +5649,45 @@ async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool 
             return in_doubt
         mine = False
     crown = bool(wake)
-    why = channel.wake_reason(item, coordinator=crown, in_my_thread=mine,
+    why = channel.wake_reason(_as_judged(item, wake), coordinator=crown, in_my_thread=mine,
                               my_root=bool(root) and root in _my_roots,
                               routes=await lease.routes(_get_client()) if crown else None,
                               agent_thread=crown and await _agent_thread(item, uid, wake))
     _mark_crown(item, why, wake)
     return why
+
+
+def _as_judged(item: dict[str, Any], wake: str) -> Mapping[str, Any]:
+    """The item as wake_reason judges it: an open call (RT-6.62 step 7) whose names are only agents that are gone
+    (opencall.is_call) names no agent that would take it from the open call."""
+    return {**item, channel.NAMES_ITSELF: True} if wake == lease.WAKE_OPEN else item
+
+
+async def _open_wake(event: Any, wake: str) -> str:
+    """RT-6.62 step 7: an open call the pass-on brought to this agent is handed over only between its turns
+    (opencall.held), and only while no other agent took it (opencall.still_open); else it stays held."""
+    if wake != lease.WAKE_OPEN or event is None:
+        return wake
+    pid = event.post.id
+    return "" if opencall.held(pid) or not await opencall.still_open(_get_client(), pid) else wake
+
+
+async def _still_open(event: Any, wake: str) -> bool:
+    """A post wait_for_events returns, marked as an open call: still this agent's (opencall.still_open)."""
+    return wake != lease.WAKE_OPEN or await opencall.still_open(_get_client(), event.post.id)
+
+
+def _open_turn_end(boundary: bool) -> None:
+    """RT-6.62 step 7: a turn ended while an open call passed to this agent waits: the held posts are judged again,
+    and it is handed over unless another agent took it meanwhile."""
+    if not boundary or life.in_turn() or not opencall.passed_here():
+        return
+    try:
+        task = asyncio.get_running_loop().create_task(_crown_returned())
+    except RuntimeError:
+        return  # no loop: the digest delivers it
+    _background.add(task)
+    task.add_done_callback(_background.discard)
 
 
 def _plain_wake(uid: str, post: Any) -> str:
@@ -5720,10 +5754,10 @@ async def _mark_returned(e: Any, item: dict[str, Any], uid: str, wake: str, rout
         return
     root = slim.root_of(item)
     _mark_crown(item, channel.wake_reason(
-        {**item, channel.CHANNEL_ID: e.post.channel_id}, coordinator=True, in_my_thread=mine,
+        _as_judged({**item, channel.CHANNEL_ID: e.post.channel_id}, wake), coordinator=True, in_my_thread=mine,
         my_root=bool(root) and root in _my_roots, routes=routes,
         agent_thread=await _agent_thread(item, uid, wake)), wake)
-    if _woken_plain(item) and await _worked_on(item):
+    if _woken_plain(item) and (await _worked_on(item) or not await _still_open(e, wake)):
         _mark_crown(item, "")
 
 
@@ -5762,6 +5796,33 @@ async def _pushed_later(item: dict[str, Any]) -> None:
 
 lease.on_crown(_crown_returned)
 opencall.on_due(_crown_returned)  # RT-6.62 step 7: the open call passed to this agent
+life.on_take_up(_open_turn_end)  # RT-6.62 step 7: and handed over at the turn's end
+pattern.on_change(lease.pattern_changed)  # RT-6.62: the one place a change of the pattern is acted on
+
+
+def _pattern_turned(ad_hoc: bool) -> None:
+    """RT-6.62 step 7: `ad-hoc` began: the posts held for the digest are looked at again as open calls."""
+    if not ad_hoc:
+        return
+    try:
+        task = asyncio.get_running_loop().create_task(_adhoc_began())
+    except RuntimeError:
+        return  # no loop: the digest delivers them
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
+async def _adhoc_began() -> None:
+    """The held posts (not `stale`) judged as open calls from now (opencall.judge), then re-judged for a wake."""
+    home = _inbox.watched_channel_ids if _inbox is not None else set()
+    for item in list(_pusher.held):
+        event = getattr(item, "event", None)
+        if event is not None and not getattr(event, "stale", ""):
+            await opencall.judge(_get_client(), event.post, home)
+    await _crown_returned()
+
+
+lease.on_pattern(_pattern_turned)
 
 
 async def _compact_bystander(payload: list[dict[str, Any]]) -> None:

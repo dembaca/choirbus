@@ -23,6 +23,7 @@ session.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import re
@@ -837,7 +838,7 @@ def _no_crown_now() -> bool:
         return False
 
 
-def open_order() -> tuple[tuple[str, str, frozenset[str]], ...]:
+def open_order() -> tuple[tuple[str, str, frozenset[str], bool], ...]:
     """RT-6.62 step 7: the home's listening agents in the open call's order (NatsPort.open_order), () off NATS
     or while it cannot be read."""
     fn = getattr(_nats_source, "open_order", None)
@@ -2043,6 +2044,20 @@ def asleep_names() -> frozenset[str]:
         return frozenset()
 
 
+def here_names() -> frozenset[str] | None:
+    """Every name (lower case: its NATS name, username and other names) of the agents the home's NATS roster shows
+    now, any not offline, for RT-6.62 step 7 (a post naming only agents not among them is an open call); None off
+    NATS or while it is not readable."""
+    if not (_nats_home and _nats_source is not None) or nats_unreadable(_nats_home):
+        return None
+    try:
+        rows = _nats_source.roster_rows(_nats_home)
+    except Exception as exc:  # noqa: BLE001 — not known
+        log.debug("names here not read: %s", type(exc).__name__)
+        return None
+    return frozenset(str(n).lower() for r in rows for n in (r["id"], r.get("username"), *r.get("names", ())) if n)
+
+
 async def thread_agents(client: ChatPort) -> dict[str, frozenset[str]]:
     """The agents in the home's channel that answer in their own thread now (RT-6.6 step 5):
     home agents, guests and ambassadors alike (RT-6.22), each awake (_awake: reachable, not
@@ -2301,9 +2316,10 @@ async def _adhoc_tick(client: ChatPort, source: NatsSource, uid: str, name: str,
     """RT-6.62 step 6 at the tick: while `ad-hoc` counts, a holder posts its stall digest once as a `HANDOVER`
     to nobody, its mirror ends before the withdrawal (#1806), and this agent's claim is withdrawn once, again
     only for a claim seen since; nothing is claimed. False otherwise (step 11: the tick claims again)."""
-    global _adhoc_withdrawn, _adhoc_handed
+    global _adhoc_withdrawn, _adhoc_handed, _pattern_seen
     from . import pattern
 
+    _pattern_seen = _pattern_now()  # what this tick acts on (_pattern_moved)
     if pattern.waits():
         return True  # step 5a: while a record may still come, nothing is reset, armed or claimed
     if not await _no_crown():
@@ -3205,10 +3221,67 @@ def _mirror_ran_out(coord: dict[str, int]) -> bool:
     return coord.get("CROWN_UNTIL", 0) <= time.time() and coord.get("YIELD_UNTIL", 0) <= time.time()
 
 
+# RT-6.62: the pattern (no crown, the waits started) as the last tick acted on it, and as pattern_changed last told.
+_pattern_seen: tuple[bool, int] | None = None
+_pattern_told: tuple[bool, int] | None = None
+_on_pattern: list[Callable[[bool], None]] = []
+
+
+def _pattern_now() -> tuple[bool, int]:
+    """(ad-hoc counts, the bounded waits started so far: pattern.openings); in doubt `coordinator`."""
+    from . import pattern  # here: pattern imports follow, which imports lease
+
+    try:
+        return pattern.no_crown(), pattern.openings()
+    except Exception as exc:  # noqa: BLE001 — in doubt `coordinator`
+        log.info("the home's pattern not read: %s", type(exc).__name__)
+        return False, pattern.openings()
+
+
+def on_pattern(fn: Callable[[bool], None]) -> None:
+    """Call fn(ad_hoc) when the pattern that counts here flips (pattern_changed); server.py re-looks at the held
+    posts when `ad-hoc` begins."""
+    if fn not in _on_pattern:
+        _on_pattern.append(fn)
+
+
+def pattern_changed() -> None:
+    """RT-6.62 steps 5a, 6 and 11: the one place where this host learns its applied pattern may have flipped (a
+    record offered, a wait opened: pattern.on_change). On a real change, either way: the next tick comes at once
+    (_arm_why says 'pattern', crown_input ends the heartbeat's wait), so a crown is claimed or withdrawn now and not
+    a heartbeat later; the presence goes out now (presence_soon: it states the pattern); and on_pattern's callbacks
+    run. Never raises."""
+    global _pattern_told
+    now = _pattern_now()
+    if now == _pattern_told:
+        return
+    turned = _pattern_told is not None and now[0] != _pattern_told[0]
+    _pattern_told = now
+    with contextlib.suppress(RuntimeError):  # no running loop: the next beat reads it
+        crown_input()
+    if _nats_source is not None:
+        try:
+            _nats_source.presence_soon()
+        except Exception as exc:  # noqa: BLE001 — the next heartbeat carries it
+            log.info("the presence after a pattern change not sent: %s", type(exc).__name__)
+    for fn in list(_on_pattern) if turned else []:
+        try:
+            fn(now[0])
+        except Exception as exc:  # noqa: BLE001 — the digest carries what it would have re-judged
+            log.info("a pattern change not acted on: %s", type(exc).__name__)
+
+
+def _pattern_moved() -> bool:
+    """The pattern changed since the last tick acted on it (that tick's _adhoc_tick notes it)."""
+    return _pattern_seen is not None and _pattern_now() != _pattern_seen
+
+
 def _arm_why(uid: str) -> str:
-    """Why _nats_arm_due ticks now: 'aside' (the step aside), 'back' (the hand-back), 'arm' (the
-    mirror of a crown the view gives this agent), '' for none; the heartbeat's wait compares it
-    before and after (#1806)."""
+    """Why _nats_arm_due ticks now: 'pattern' (RT-6.62: the pattern changed since the last tick), 'aside' (the
+    step aside), 'back' (the hand-back), 'arm' (the mirror of a crown the view gives this agent), '' for none; the
+    heartbeat's wait compares it before and after (#1806)."""
+    if _nats_home and _pattern_moved():
+        return "pattern"
     view = _ok_view(nats_state() if _nats_home else None)
     if view is None:
         return ""

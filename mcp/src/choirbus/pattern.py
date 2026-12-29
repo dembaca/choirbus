@@ -70,6 +70,8 @@ _opened: float | None = None  # monotonic time the wait started: the opening aft
 _reading: int | None = None   # follow.reading() at that opening: a planned renewal leaves it as it was
 _stood = False  # the connection of the last opening stood (`stood`): only then may the next opening keep the wait
 _ready = False  # the wait is over
+_on_change: list[Callable[[], None]] = []  # told when what counts may have changed (on_change)
+_openings = 0  # the waits started so far (`openings`)
 
 
 def bind(own: Callable[[], Attestation | None]) -> None:
@@ -107,7 +109,36 @@ def _record(c: pinning.Checked, state: trust.State, now: int) -> Record:
 
 # --- what the carrier brings ------------------------------------------------------------------------------
 
+def openings() -> int:
+    """How many bounded waits have started (`opened`): one more means the crown's claim waits anew (RT-6.62 step
+    5a), read without judging the wait (`ready` keeps what it judged)."""
+    return _openings
+
+
+def on_change(fn: Callable[[], None]) -> None:
+    """Call `fn` whenever what counts here may have changed: a record offered, a wait opened (server.py wires
+    lease.pattern_changed, which compares and acts once per real change)."""
+    if fn not in _on_change:
+        _on_change.append(fn)
+
+
+def _changed() -> None:
+    for fn in list(_on_change):
+        try:
+            fn()
+        except Exception as exc:  # noqa: BLE001 — the next tick reads the pattern anyway
+            log.info("pattern: a change not passed on: %s", type(exc).__name__)
+
+
 def offer(raw: bytes, now: float | None = None, *, sender: str = "") -> bool:
+    """An envelope from the carrier, passed on to `on_change` (`_offer`)."""
+    got = _offer(raw, now, sender=sender)
+    if got:
+        _changed()
+    return got
+
+
+def _offer(raw: bytes, now: float | None = None, *, sender: str = "") -> bool:
     """An envelope from the carrier. True when it is a pattern record, kept or not; False for anything else.
     `sender` is the anchor the carrier's subject names, '' when it names none: a record is taken only where it is its
     `signer`, and a suspension asks for it too. Compared as they are: the login service's directory admits only
@@ -204,13 +235,15 @@ def opened(now: float | None = None) -> None:
     After a loss with a replay proved before it, `follow.lost` has set the carrier back, so the new wait lasts
     until the replay's end or `WAIT_SEC`. A loss before any replay was proved (the first one, say) leaves the
     carrier read (`caught_up`): the record held counts on and the new wait is over at once."""
-    global _opened, _reading, _stood, _ready
+    global _opened, _reading, _stood, _ready, _openings
     at, went_on = follow.reading(), _stood
     _stood = False  # this opening's connection has not stood yet
     if _opened is not None and went_on and at == _reading:
         return  # a planned renewal: the carrier's reading went on
     _opened, _reading = (time.monotonic() if now is None else now), at
     _ready = False
+    _openings += 1
+    _changed()
 
 
 def stood() -> None:
