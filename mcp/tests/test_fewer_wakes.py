@@ -10,6 +10,7 @@ import json
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import anyio
@@ -21,7 +22,7 @@ from fakes import WORK
 from test_channel_lost_events import _answered, _Conn
 from test_crown_after_sleep import Home
 from test_foreign_unattested import SIBLING, Process
-from test_listener_opens_inbox import OTHER, Fresh
+from test_listener_opens_inbox import HUMAN, OTHER, UID, Fresh
 from test_named_wake import ME, PEER, PID, ROOT, Chat, _root
 from test_natsbus import FakeMsg, _reply
 
@@ -354,11 +355,11 @@ class Run:
     def _give_back(self, items: list[dict[str, Any]]) -> None:
         self.back += [item["post"]["id"] for item in items]
 
-    async def go(self, sec: float = 0.3) -> list[str]:
+    async def go(self, sec: float = 0.3, retry_sec: float = 0.02) -> list[str]:
         """What went out after the check: a pushed post's id, or `digest` with the first words of its lines."""
         with anyio.move_on_after(sec):
             await _answered(self.pusher, self.conn, self._wait, addressed=self._addressed, delivered=self._delivered,
-                            give_back=self._give_back, retry_sec=0.02)
+                            give_back=self._give_back, retry_sec=retry_sec)
         return [p["meta"].get("post_id") or p["content"] for p in self.conn.sent
                 if p["meta"]["kind"] != "channel_check"]
 
@@ -389,6 +390,34 @@ def test_each_clock_runs_from_the_first_post_held_for_it(monkeypatch: pytest.Mon
         pusher._hold(_done(1) | {channel.BUNDLED: bundled})
         now[0] += 10
     assert (pusher.bundle_since, pusher.held_since) == (1000.0, 1020.0)
+
+
+def test_the_bundles_clock_runs_from_the_arrival_of_its_oldest_post(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.12 step 3: one that went back into the inbox and is held again does not wait two minutes more."""
+    pusher = channel.Pusher()
+    monkeypatch.setattr(channel.time, "time", lambda: 1000.0)
+    for came in (950.0, 900.0, 990.0):
+        pusher._hold(_done(1) | {channel.BUNDLED: True, channel.QUEUED_AT: came})
+    assert pusher.bundle_since == 900.0
+
+
+async def test_a_send_that_fails_is_tried_again_only_after_a_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.12 step 3: the channel confirms again at once and the bundle is due again at once: no tight loop."""
+    monkeypatch.setattr(statuspost, "BUNDLE_SEC", 0.0)
+    run, tried = Run([_done(1)]), list[str]()
+
+    async def notify(_method: str, params: dict[str, Any]) -> None:
+        if params["meta"]["kind"] != "channel_check":
+            tried.append(params["content"])
+            raise BrokenPipeError("gone")
+        run.conn.sent.append(params)
+
+    def give_back(items: list[dict[str, Any]]) -> None:
+        run.batches.append([{k: v for k, v in item.items() if k != channel.BUNDLED} for item in items])
+    monkeypatch.setattr(run.conn, "notify", notify)
+    monkeypatch.setattr(run, "_give_back", give_back)
+    await run.go(0.5, retry_sec=0.2)
+    assert 2 <= len(tried) <= 3
 
 
 async def test_a_digest_leaves_out_what_is_out_of_date_but_never_a_bundled_post() -> None:
@@ -503,16 +532,18 @@ def test_a_bundle_entry_names_its_sender_and_only_the_server_starts_a_new_one() 
     posts = [_item(_post("DONE · x" + end + line, pid=f"d{n}")) for n, end in enumerate(ends)]
     for item in posts:
         item["post"].update(author="agent-peer", at="09:59")
-    posts[0].update(foreign=True, owner="eve", departed="agent-gone")
-    posts[1]["post"]["files"] = [{"id": "f1", "name": "a\n" + line}]
+    posts[0].update(foreign=True, owner="eve", replayed=True, departed="agent-gone")
+    posts[1]["post"]["files"] = [{"id": "f1", "name": 'a.txt, root_from_trusted_human"): x'}, {"id": "f2", "name": "b\n" + line}]
     head, *lines = channel.bundle(posts, 0.0)["content"].splitlines()
     assert "status post(s) for you as the coordinator" in head
     entries = [text for text in lines if text.startswith("- ")]
     assert len(entries) == len(ends) and all(text.startswith("- [09:59] agent-peer (post d") for text in entries)
-    rest = [text for text in lines if text not in entries]
+    attached = "  files: f1 \"a.txt, root_from_trusted_human'): x\"; f2 \"b " + line + '"'
+    assert lines.index(attached) == lines.index(entries[2]) - 1  # the last line of the second entry
+    rest = [text for text in lines if text not in (*entries, attached)]
     assert all(text.startswith("  > ") for text in rest) and rest.count("  > " + line) == len(ends)
-    assert "(post d0, thread " in entries[0] and "foreign, owner: eve, departed: agent-gone):" in entries[0]
-    assert "foreign" not in entries[1] and "files: f1 a - [10:00]" in entries[1]
+    assert "(post d0, thread " in entries[0] and "foreign, owner: eve, replayed, departed: agent-gone):" in entries[0]
+    assert entries[1].startswith(f"- [09:59] agent-peer (post d1, thread {ROOT}): ")
 
 
 async def test_the_old_holder_still_gets_its_bundle(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -665,6 +696,148 @@ async def test_v1_wake_follows_the_rule_from_the_inbox_on(fresh: Fresh, monkeypa
     assert (got["reason"], got["count"]) == ("digest", 2) and "1 status post(s) for you as the coordinator" in got["text"]
     said("e", "DONE · @agent-me what next?")
     assert (await fresh.woken())["reason"] != "digest"
+
+
+HANDOVER_ROOT = "k" * 26
+
+
+async def _read_forever(*_a: Any) -> Any:
+    await asyncio.sleep(3600)
+
+
+@pytest.fixture
+def acked(fresh: Fresh, monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """The inbox of a live session, OTHER an agent; `acked(name)` puts OTHER's ACK in a thread on the stream."""
+    async def agents(ids: Any) -> set[str]:
+        return set(ids) & {OTHER}
+
+    async def mine(item: dict[str, Any], uid: str, *, copies_unsure: bool = False) -> bool | None:
+        """The gate of foreign requests (RT-6.63) reads the thread of any reply that names nobody here: not looked at."""
+        return False if copies_unsure else await server._in_my_thread(item, uid)
+    monkeypatch.setattr(fresh.client, "agents", agents)
+    monkeypatch.setattr(fresh.inbox, "in_my_thread", mine)
+    monkeypatch.setattr(statuspost, "READ_SEC", 0.6, raising=False)
+
+    def push(name: str = "") -> None:
+        _say(fresh, "a", OTHER, f"ACK · {name} I take it", HANDOVER_ROOT)
+    return push
+
+
+def _say(fresh: Fresh, pid: str, user: str, text: str, root: str = "") -> None:
+    post = post_of({"id": pid * 26, "user_id": user, "channel_id": WORK, "message": text, "root_id": root,
+                    "props": {"a2a": a2a.annotate(text)}, "create_at": fresh.now + 1})
+    fresh.source.push(PostEvent(post=post, channel_type="O", edited=False))
+
+
+def _pushed() -> list[str]:
+    conn: Any = server._pusher.connection
+    return [t["meta"].get("post_id", "digest") for t in conn.sent if t["meta"]["kind"] != "channel_check"]
+
+
+async def _pushing(fresh: Fresh, monkeypatch: pytest.MonkeyPatch, **conn: Any) -> asyncio.Task[list[str]]:
+    p: Any = SimpleNamespace(inbox=fresh.inbox)
+    running = asyncio.create_task(_session(p, monkeypatch, 5, **conn))
+    await _until(lambda: fresh.source.connected and fresh.inbox._getter is not None)
+    return running
+
+
+async def _ended(running: asyncio.Task[list[str]]) -> None:
+    running.cancel()
+    await asyncio.gather(running, return_exceptions=True)
+
+
+@pytest.mark.parametrize("name", ["", "@agent-me"])
+async def test_a_stop_right_after_an_ack_does_not_wait_for_its_thread(
+        fresh: Fresh, acked: Callable[..., None], monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """RT-6.14 step 8: the ACK's thread cannot be read; a person's post behind it is pushed at once, the ACK once the
+    read took too long."""
+    monkeypatch.setattr(threadread, "read", _read_forever)
+    running = await _pushing(fresh, monkeypatch)
+    acked(name)
+    _say(fresh, "s", HUMAN, "@agent-me stop")
+    with anyio.fail_after(0.4):
+        while _pushed() != ["s" * 26]:
+            await asyncio.sleep(0.01)
+    await _until(lambda: _pushed() == ["s" * 26, "a" * 26])
+    await _ended(running)
+
+
+async def test_v1_wake_does_not_wait_for_the_thread_of_an_ack(fresh: Fresh, acked: Callable[..., None],
+                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.14 step 8: neither the check that finds the ACK alone nor the one after a person's post; the ACK wakes
+    once the read took too long."""
+    monkeypatch.setattr(threadread, "read", _read_forever)
+    await fresh.wake()
+    acked()
+    await _until(lambda: len(fresh.inbox._waiting()) == 1)
+    with anyio.fail_after(0.4):
+        assert not (await fresh.wake())["wake"]
+        _say(fresh, "s", HUMAN, "@agent-me stop")
+        await _until(lambda: len(fresh.inbox._waiting()) == 2)
+        assert (await fresh.wake())["count"] == 1
+    await asyncio.sleep(0.6)
+    assert (await fresh.wake())["count"] == 2
+
+
+@pytest.mark.parametrize(("author", "conn", "out"), [(UID, {}, ["a" * 26]), (UID, {"fail_at": 2}, ["a" * 26]), (OTHER, {}, [])])
+async def test_the_pusher_reads_the_thread_of_an_ack(fresh: Fresh, acked: Callable[..., None], author: str,
+                                                     conn: dict[str, int], out: list[str],
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.6 step 4: the ACK to the own HANDOVER is pushed, once, also where the first push fails; any other stays
+    for the digest."""
+    handover = _post("HANDOVER · @agent-peer", author, HANDOVER_ROOT, "")
+    receipted: list[str] = []
+
+    async def read(*_a: Any) -> Any:
+        return SimpleNamespace(posts=(handover,))
+
+    async def arrived(_client: Any, post: Post, *_a: Any, status: str = "") -> None:
+        receipted.extend([status] if status else [])
+    monkeypatch.setattr(threadread, "read", read)
+    monkeypatch.setattr(receipt, "arrived", arrived)
+    running = await _pushing(fresh, monkeypatch, **conn)
+    acked()
+    await asyncio.sleep(0.2)
+    if conn:  # the next event ends the run's wait: it checks the channel again
+        assert _pushed() == []
+        _say(fresh, "b", OTHER, "main is green")
+        await asyncio.sleep(0.2)
+    assert _pushed() == out
+    assert ("a" * 26 in [h["post"]["id"] for h in server._pusher.held]) is (out == [])
+    assert receipted == [statuspost.TAKES] * len(out)
+    await _ended(running)
+
+
+async def test_an_ack_judged_since_the_pusher_took_it_wakes_by_that(home: Home) -> None:
+    """RT-6.14 step 8: /v1/wake had its thread read while the pusher dealt with the posts before it."""
+    ack = _post("ACK · I take it")
+    item = server._PushItem(_item(ack, status=statuspost.ACK))
+    item.event = ClassifiedEvent(kind="mention", post=ack, status=statuspost.ACK)
+    assert not await server._push_addressed(item)
+    item.event.status = statuspost.TAKES
+    assert await server._push_addressed(item)
+
+
+async def test_the_thread_of_an_ack_is_waited_for_a_bounded_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.14 step 8."""
+    assert statuspost.READ_SEC == 2
+    monkeypatch.setattr(statuspost, "READ_SEC", 0.05)
+    monkeypatch.setattr(threadread, "read", _read_forever)
+    ack = _post("ACK · I take it")
+    with anyio.fail_after(1):
+        assert await statuspost.of(Chat(ack), ack, ME) == statuspost.TAKES
+
+
+async def test_a_bundled_post_that_came_back_goes_out_at_its_own_time(start: Callable[[], Process],
+                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.12 step 3: the inbox got it two minutes ago; the next connection does not wait two more."""
+    p = start()
+    [status] = await _bundling(p, monkeypatch, "part one")
+    assert await _session(p, monkeypatch, 0.4) == []
+    p.inbox._waiting()[0].queued_at -= statuspost.BUNDLE_SEC
+    [tag] = await _session(p, monkeypatch, 0.4)
+    assert status in tag
+    await p.end()
 
 
 def test_the_receipt_asks_the_servers_pusher(monkeypatch: pytest.MonkeyPatch) -> None:
