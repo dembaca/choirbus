@@ -2126,8 +2126,7 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
     _note_view(state)  # the tick's read counts too: a peer seen holding it between (#539)
     rows = _at_home(await _rows(client, cid, client.work_channel_name), client.work_channel_name)
     links = await _linked_owned(client, source, rows)
-    if not await _crownless():  # RT-6.62: no move is told while no crown counts, nor during the wait
-        await _nats_moves(client, uid, view, rows, links)  # ADR-007 amendment 2 point 2
+    await _moves_unless_crownless(client, uid, view, rows, links)  # ADR-007 amendment 2 point 2
     _nats_hold_track(view)
     if action == "tick":
         from . import debug  # here: debug imports modules that import lease (receipt sets hold_began)
@@ -2209,6 +2208,13 @@ async def _crownless() -> bool:
     from . import pattern
 
     return pattern.waits() or await _no_crown()
+
+
+async def _moves_unless_crownless(client: ChatPort, uid: str, view: CrownView, rows: list[dict[str, Any]],
+                                  links: Mapping[str, str]) -> None:
+    """_nats_moves, but no move is told while no crown counts, nor during the bounded wait (RT-6.62)."""
+    if not await _crownless():
+        await _nats_moves(client, uid, view, rows, links)
 
 
 async def _claim_due(view: CrownView) -> bool:
