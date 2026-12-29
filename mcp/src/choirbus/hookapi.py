@@ -450,8 +450,8 @@ class HookAPI:
     def _clash_text(self, conflict: Mapping[str, Any]) -> str:
         """The warning where the other server is of another installation (#1335): for the
         person, both consoles and the remedy."""
-        theirs = conflict.get("console") or "set by hand"
-        mine = consoleid.own() or "set by hand"
+        theirs = consoleid.shown(conflict.get("console") or "")
+        mine = consoleid.shown(consoleid.own())
         return (f"another MCP server (pid {conflict['pid']}) of another Choirbus installation owns "
                 f"{conflict['file']}: it follows the console {theirs}, this one {mine}. The hooks and "
                 "shell scripts here do not reach this server, and those that name no console are "

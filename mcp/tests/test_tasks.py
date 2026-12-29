@@ -994,7 +994,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # point 3 of the hourly check cut to "never one waiting on a human or a review" (the budget); recomputed.
 # fix/plugin-own-server (RT-6.17, RT-6.48) in chain/0134-console: the OpenCode plugin's and the pi extension's refusal
 # sentences (another installation's server, another session's), and the neutral title "Choirbus: warning"; recomputed.
-_MODEL_TEXT_SHA256 = "6d7e6e6d3ab39c6d7445e472d835433165401679d522622fc83191e8b55cf160"
+# RT-6.17: a note shows a console address only when it is a valid, short URL (both plugins' sentences); recomputed.
+_MODEL_TEXT_SHA256 = "a98e198541b93e775bf4109e8024980a22c4a4802256f8b52bfb0d7ab5378905"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

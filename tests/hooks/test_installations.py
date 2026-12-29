@@ -60,6 +60,19 @@ def probed():
         server.shutdown()
 
 
+@pytest.mark.parametrize(("value", "expected"), VECTORS["shown"])
+def test_the_servers_warning_shows_only_a_valid_short_console(value, expected, monkeypatch):
+    for name in ("CB_JOIN_URL", "CB_SETTINGS_URL"):
+        monkeypatch.delenv(name, raising=False)
+    api = hookapi.HookAPI(lambda: None)
+    conflict = {"pid": 1, "file": "endpoint.env", "console": value}
+    assert f"it follows the console {expected}, this one set by hand. " in api._clash_text(conflict)
+    # this server's own console, from the environment, which only ever holds a normalised one
+    if value and consoleid.console_id(value) == value:
+        monkeypatch.setenv("CB_JOIN_URL", value)
+        assert f", this one {expected}. " in api._clash_text(conflict)
+
+
 @pytest.mark.parametrize("case", VECTORS["verdicts"], ids=lambda c: c["name"])
 def test_the_shells_verdict_on_an_endpoint_file(case, probed, tmp_path):
     f = tmp_path / "endpoint-0123456789abcdef.env"
