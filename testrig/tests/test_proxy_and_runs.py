@@ -379,6 +379,55 @@ async def test_a_killed_server_reaches_the_client_as_an_abort(tmp_path):
             srv.kill()
 
 
+# --- halfopen (moved from test_gateway_and_stub.py, #1550) -----------------------------
+
+
+async def _echo(conn):
+    async for frame in conn:
+        await conn.send(frame)
+
+
+async def test_halfopen_stops_pongs_and_the_heartbeat_fails():
+    """A frozen line: the client with 0.5 s pings and a 0.5 s timeout sees the connection fail
+    because the pongs stop. `close_timeout` is the client's own wait for the close handshake,
+    which a frozen peer never answers."""
+    server = await websockets.serve(_echo, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        async with FrameProxy(f"ws://127.0.0.1:{port}",
+                              ProxyFault(kind="halfopen", after=1)) as proxy:
+            async with websockets.connect(proxy.url, ping_interval=0.5, ping_timeout=0.5,
+                                          close_timeout=1) as client:
+                await client.send("0")
+                assert await asyncio.wait_for(client.recv(), 1) == "0"
+                await client.send("1")  # the echo of this frame is the one frozen
+                began = asyncio.get_running_loop().time()
+                with pytest.raises((websockets.ConnectionClosed, ConnectionError)):
+                    while True:
+                        await asyncio.wait_for(client.recv(), 5)
+                assert asyncio.get_running_loop().time() - began >= 0.4
+    finally:
+        server.close()
+
+
+async def test_halfopen_keeps_the_transport_writable():
+    """A frozen line accepts a write and delivers nothing, which is what a peer sees before its
+    heartbeat dies."""
+    server = await websockets.serve(_echo, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        async with FrameProxy(f"ws://127.0.0.1:{port}",
+                              ProxyFault(kind="halfopen", after=0)) as proxy:
+            async with websockets.connect(proxy.url, ping_interval=None, close_timeout=1) as client:
+                await client.send("0")
+                with pytest.raises(asyncio.TimeoutError):
+                    await asyncio.wait_for(client.recv(), 0.5)
+                await asyncio.wait_for(client.send("while frozen"), 1)  # no error
+                assert proxy.altered == 1
+    finally:
+        server.close()
+
+
 def test_the_percentile_is_nearest_rank():
     """n = 1 gives its only value; n = 100 at p95 gives index 94 (review point 6)."""
     assert _pct([7.0], 95) == 7.0

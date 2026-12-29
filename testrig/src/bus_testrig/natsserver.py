@@ -21,16 +21,25 @@ Environment (set by `natsrig.session_env`):
   CB_NATS_URL, CB_LOGIN_ISSUER, CB_LOGIN_CLIENT_ID
                       the bus's own settings for a home over NATS; the issuer is
                       a loopback URL nobody serves, the login never calls it
+
+Set by `scripted.LocalLab` alone:
+  TESTRIG_PEOPLE_SEEN a file the process notes each person's event in once the
+                      NATS port has handled it (`observe_people`; removed from the
+                      environment at once)
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import os
 import sys
 from typing import Any
+
+#: the environment variable that names the file `observe_people` notes in
+PEOPLE_SEEN = "TESTRIG_PEOPLE_SEEN"
 
 
 def _token(owner: str) -> str:
@@ -137,8 +146,41 @@ def install() -> FakeLogin:
     return fake
 
 
+def observe_people() -> None:
+    """With TESTRIG_PEOPLE_SEEN set, each person's event the NATS port has handled (`NatsPort._on_person` returned)
+    adds its Mattermost id (`PersonMessage.mm`: the person's post, or the post reacted to) as a line to that file,
+    so a row can wait until the process holds a person's post before its first `wait_for_events`
+    (`ScriptedAgent.person_handled`). No tool says that. Observing only: the port's method runs as it is, before
+    the note, and its result and exceptions pass through unchanged; a note that cannot be written is left out.
+    Patched on the class before the server makes its port, which binds the method at its construction."""
+    path = os.environ.pop(PEOPLE_SEEN, "")
+    if not path:
+        return
+    from choirbus.nats_port import NatsPort
+
+    handle = NatsPort._on_person  # noqa: SLF001
+
+    async def noted(self: Any, ev: Any) -> Any:
+        result = await handle(self, ev)
+        _note(path, str(getattr(ev.message, "mm", "") or ""))
+        return result
+
+    NatsPort._on_person = noted  # type: ignore[method-assign]  # noqa: SLF001
+
+
+def _note(path: str, line: str) -> None:
+    """`line` and a newline appended to `path` in one write, so a reader never takes half a line for one."""
+    with contextlib.suppress(OSError):
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, (line + "\n").encode())
+        finally:
+            os.close(fd)
+
+
 def main() -> None:
     install()
+    observe_people()
     from choirbus.entry import main as serve
 
     serve(sys.argv[1:])
