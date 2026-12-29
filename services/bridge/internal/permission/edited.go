@@ -81,30 +81,51 @@ func (t *Teller) TellUnless(ctx context.Context, post mm.Post, carried func() bo
 	k := post.ID + "." + strconv.FormatInt(post.EditAt, 10)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.mem[k] || (carried != nil && carried()) {
+	if t.mem[k] || holds(carried) {
 		return false, nil
 	}
-	if t.Told != nil {
-		told, err := t.Told.EditedTold(ctx, post.ID, post.EditAt)
-		if err != nil {
-			return false, err
-		}
-		if told {
-			t.rememberLocked(k, post.ID)
-			return false, nil
-		}
+	if told, err := t.toldLocked(ctx, k, post); err != nil || told {
+		return false, err
 	}
 	if err := create(ctx, EditedYesText); err != nil {
 		return false, err
 	}
-	if t.Told != nil {
-		if err := t.Told.MarkEditedTold(ctx, post.ID, post.EditAt); err != nil {
-			t.log().Warn("permission: the key of the line on an edited yes was not written; kept in memory",
-				"post", post.ID, "error", err)
-		}
-	}
+	t.markToldLocked(ctx, post)
 	t.rememberLocked(k, post.ID)
 	return true, nil
+}
+
+// holds says whether carried is given and holds; nil holds nothing.
+func holds(carried func() bool) bool {
+	return carried != nil && carried()
+}
+
+// toldLocked reads whether the line on post's edit went out by its key, and keeps a
+// key it finds in memory (k); false without Told.
+func (t *Teller) toldLocked(ctx context.Context, k string, post mm.Post) (bool, error) {
+	if t.Told == nil {
+		return false, nil
+	}
+	told, err := t.Told.EditedTold(ctx, post.ID, post.EditAt)
+	if err != nil {
+		return false, err
+	}
+	if told {
+		t.rememberLocked(k, post.ID)
+	}
+	return told, nil
+}
+
+// markToldLocked writes the key of the line on post's edit; one that was not written
+// is logged, and the caller keeps it in memory.
+func (t *Teller) markToldLocked(ctx context.Context, post mm.Post) {
+	if t.Told == nil {
+		return
+	}
+	if err := t.Told.MarkEditedTold(ctx, post.ID, post.EditAt); err != nil {
+		t.log().Warn("permission: the key of the line on an edited yes was not written; kept in memory",
+			"post", post.ID, "error", err)
+	}
 }
 
 // Hold runs mark, the poll's note that it carries post, under the Teller's lock,
