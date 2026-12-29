@@ -547,6 +547,9 @@ PUSHED = "_pushed"
 # Set on an item that waits for the bundle: it counts as handed over only once the bundle
 # went out, so a restart brings it again (RT-6.12 step 3).
 BUNDLED = "_bundled"
+# Set on a held item whose wake is still being checked (an `ACK` whose thread is read, RT-6.14 step 8): not handed
+# over either, until `Pusher.settle`.
+CHECKING = "_checking"
 
 
 # The marks a pushed tag carries as ="true", in this order.
@@ -620,6 +623,11 @@ def skipped(item: Mapping[str, Any]) -> bool:
     a system post ("… joined the channel": Mattermost names the human who added a bot as its
     author, so it would wake as theirs) and an agent's context line (RT-6.6 step 9, quiet)."""
     return bool((item.get("post") or {}).get("type") or item.get("quiet"))
+
+
+def _unhandled(item: Mapping[str, Any]) -> bool:
+    """Held, but not handed over yet: a restart brings it again."""
+    return bool(item.get(BUNDLED) or item.get(CHECKING))
 
 
 class Pusher:
@@ -721,7 +729,7 @@ class Pusher:
 
     async def _rises(self, item: dict[str, Any], wakes: Callable[[dict[str, Any]], Awaitable[bool]]) -> bool:
         """The held item now wakes the agent, and went into no digest while that was asked."""
-        if item.get("gated") or item.get(BUNDLED) or not await wakes(item):
+        if item.get("gated") or _unhandled(item) or not await wakes(item):
             return False
         return any(h is item for h in self.held)
 
@@ -729,23 +737,45 @@ class Pusher:
         """The held items that wait for the bundle."""
         return [h for h in self.held if h.get(BUNDLED)]
 
+    def unhandled(self) -> list[dict[str, Any]]:
+        """The held items not handed over yet: the bundle's, and what is still being checked."""
+        return [h for h in self.held if _unhandled(h)]
+
     def unbundle(self) -> None:
-        """RT-6.12 step 3: the bundle goes back into the inbox, unhandled: no push takes it out any more (the run
-        ends, the channel is no longer confirmed), or the agent reads the inbox itself (wait_for_events)."""
-        waiting = self.bundled()
+        """RT-6.12 step 3: what is held but not handed over goes back into the inbox: no push takes it out any more
+        (the run ends, the channel is no longer confirmed), or the agent reads the inbox itself (wait_for_events)."""
+        waiting = self.unhandled()
         if waiting and self._give_back is not None:
             self.drop_bundle()
             self._give_back(waiting)
 
     def drop_bundle(self) -> None:
-        """The inbox the bundle came from is closed (RT-6.59): the next one reads its posts again."""
-        self.held = [h for h in self.held if not h.get(BUNDLED)]
+        """The inbox the unhandled items came from is closed (RT-6.59): the next one reads its posts again."""
+        self.held = [h for h in self.held if not _unhandled(h)]
+
+    async def settle(self, item: dict[str, Any], *, wakes: bool) -> None:
+        """The check of a held item (CHECKING) is through: it is pushed now or stays for the digest, and counts as
+        handed over from here. One no longer held went back into the inbox, where it is judged by the check."""
+        if not any(h is item for h in self.held):
+            return
+        if not self.confirmed.is_set() or (wakes and not await self._send_out([item], notification(item))):
+            self.unbundle()
+            return
+        del item[CHECKING]
+        if wakes:
+            item[PUSHED] = True
+        else:
+            self.held = [h for h in self.held if h is not item]
+            self._hold(item)
+        if self._delivered is not None:
+            await self._delivered(item)
+        if wakes:
+            await self._send_bundle()
 
     def _dues(self) -> tuple[float, float]:
         """When the digest and the bundle go out (epoch s); inf where nothing waits for it."""
-        waiting = len(self.bundled())
-        return (self.held_since + self.digest_sec if len(self.held) > waiting else math.inf,
-                self.bundle_since + min(statuspost.BUNDLE_SEC, self.digest_sec) if waiting else math.inf)
+        return (self.held_since + self.digest_sec if len(self.held) > len(self.unhandled()) else math.inf,
+                self.bundle_since + min(statuspost.BUNDLE_SEC, self.digest_sec) if self.bundled() else math.inf)
 
     def _timeout(self, cap: float) -> float:
         return max(0.0, min(cap, min(self._dues()) - time.time()))
@@ -777,7 +807,8 @@ class Pusher:
         ends or a push fails goes to `give_back(items)`, back into the inbox
         (RT-6.12 step 3): nothing is lost, and nothing pushed is pushed twice.
         One held for the bundle is delivered only once the bundle went out, all of
-        them by one `delivered(*items)`; until then it goes back like the others (`unbundle`).
+        them by one `delivered(*items)`, and an `ACK` in its check once that is through
+        (`settle`); until then they go back like the others (`unbundle`).
         """
         self._delivered, self._give_back = delivered, give_back
         conn = self.connection
@@ -823,12 +854,15 @@ class Pusher:
         woke = False
         try:
             batch = list(await wait())
+            if not self.confirmed.is_set():  # lost meanwhile, by a push beside the run: checked again first
+                self._return(batch)
+                return True
             while batch:
                 item = batch[0]
                 await self._deal(item, intercept, addressed)
                 batch.pop(0)  # dealt with: before anything can end the loop
                 woke = woke or bool(item.get(PUSHED))
-                if self._delivered is not None and not item.get(BUNDLED):
+                if self._delivered is not None and not _unhandled(item):
                     await self._delivered(item)
         except asyncio.CancelledError:
             self._return(batch)
@@ -856,11 +890,10 @@ class Pusher:
     def _hold(self, item: dict[str, Any]) -> None:
         """Held for the digest, whose time runs from the first one held for it, or for the bundle, whose
         time runs from the arrival of its oldest post."""
-        waiting = len(self.bundled())
         if item.get(BUNDLED):
             came = float(item.get(QUEUED_AT) or time.time())
-            self.bundle_since = min(self.bundle_since, came) if waiting else came
-        elif len(self.held) == waiting:
+            self.bundle_since = min(self.bundle_since, came) if self.bundled() else came
+        elif not item.get(CHECKING) and len(self.held) == len(self.unhandled()):
             self.held_since = time.time()
         self.held.append(item)
 
@@ -877,8 +910,8 @@ class Pusher:
 
     async def _send_digest(self) -> bool:
         """The held posts pushed as one digest, less those out of date by now (`stale`); none left, none sent."""
-        self.held = [h for h in self.held if h.get(BUNDLED) or not self.stale(h)]
-        held = [h for h in self.held if not h.get(BUNDLED)]
+        self.held = [h for h in self.held if _unhandled(h) or not self.stale(h)]
+        held = [h for h in self.held if not _unhandled(h)]
         return await self._send_held(held, digest(held, self.held_since)) if held else True
 
     async def _send_bundle(self) -> bool:
@@ -892,6 +925,13 @@ class Pusher:
         return True
 
     async def _send_held(self, items: list[dict[str, Any]], tag: dict[str, Any]) -> bool:
+        """The held `items` go out as `tag`, a digest's (`_send_out`)."""
+        sent = await self._send_out(items, tag)
+        if sent:
+            stats.record("inject", name="digest", chars=len(tag["content"]))  # RT-6.9 step 2
+        return sent
+
+    async def _send_out(self, items: list[dict[str, Any]], tag: dict[str, Any]) -> bool:
         """The held `items` go out as `tag`, once: out of the held list first, back in front if it failed."""
         self.held = [h for h in self.held if not any(h is i for i in items)]
         sent = False
@@ -900,8 +940,6 @@ class Pusher:
         finally:
             if not sent:
                 self.held = items + self.held
-        if sent:
-            stats.record("inject", name="digest", chars=len(tag["content"]))  # RT-6.9 step 2
         return sent
 
     async def _checked(self, check_after: tuple[float, ...], check_every: float) -> None:

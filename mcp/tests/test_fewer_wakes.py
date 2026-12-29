@@ -134,13 +134,35 @@ async def test_the_ack_to_the_own_handover_wakes(by: str, text: str, got: str) -
     assert woken == (channel.ADDRESSED if got == statuspost.TAKES else "")
 
 
-async def test_an_ack_whose_thread_cannot_be_read_wakes(monkeypatch: pytest.MonkeyPatch) -> None:
-    ack = _post("ACK · I take it")
+async def _broken(*_a: Any) -> Any:
+    raise TimeoutError
 
-    async def broken(*_a: Any) -> Any:
-        raise TimeoutError
-    monkeypatch.setattr(threadread, "read", broken)
-    assert await statuspost.of(Chat(ack), ack, ME) == statuspost.TAKES
+
+@pytest.mark.parametrize(("text", "mine", "own", "got"), [
+    ("ACK · I take it", None, "", "ACK"), ("ACK · @agent-peer x", None, "", "ACK"),
+    ("ACK · @agent-me x", None, "", statuspost.TAKES), ("ACK · I take it", True, "", statuspost.TAKES),
+    ("ACK · I take it", None, "HANDOVER · @agent-peer", statuspost.TAKES),
+    ("ACK · I take it", None, "HELLO · here", statuspost.TAKES)])
+async def test_an_ack_whose_thread_cannot_be_read_wakes_whom_it_may_be_for(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, text: str, mine: bool | None, own: str, got: str) -> None:
+    """RT-6.14 step 8: it names this agent, or its thread is known to be this agent's: seen since the start, or by
+    the kept record of its latest own post and its HELLO, after a restart too."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    if own:
+        ownpost.record(ME, WORK, _post(own, ME, ROOT, ""))
+        if own.startswith("HELLO"):
+            ownpost.record(ME, WORK, _post("ASK · x", ME, "y" * 26, ""))
+    monkeypatch.setattr(threadread, "read", _broken)
+    ack = _post(text)
+    assert await statuspost.of(Chat(ack), ack, ME, mine=mine) == got
+
+
+async def test_the_listeners_list_marks_an_unread_ack_the_same_way(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.14 step 8: a reply whose thread `_my_threads` could not read is not in its map."""
+    monkeypatch.setattr(threadread, "read", _broken)
+    ack = _post("ACK · I take it")
+    for mine, got in (({}, "ACK"), ({PID: (True, False)}, statuspost.TAKES), ({PID: (False, False)}, "ACK")):
+        assert await hookapi._statuses(Chat(ack), [ack], {PEER}, ME, mine) == {PID: {"status": got}}
 
 
 @pytest.mark.parametrize(("starter", "text", "last", "got"), [
@@ -572,9 +594,9 @@ async def _known(p: Process) -> None:
     await p.replayed(time.time())
 
 
-async def _post_over_nats(p: Process, seq: int, nth: int, text: str, at: float = 0.0) -> str:
+async def _post_over_nats(p: Process, seq: int, nth: int, text: str, at: float = 0.0, root: int | None = None) -> str:
     message = a2a.styled(text)
-    body = encode(Message("post", message))
+    body = encode(Message("post", message, root=root))
     await p.bus._handler("home")(FakeMsg(f"bus.ch.home.{SIBLING}",
                                          _reply(p.bus, "home", seq, nth, at or time.time() - 60 + seq / 1000), body))
     return f"n1:home:{seq}"
@@ -746,29 +768,108 @@ async def _ended(running: asyncio.Task[list[str]]) -> None:
     await asyncio.gather(running, return_exceptions=True)
 
 
-@pytest.mark.parametrize("name", ["", "@agent-me"])
+@pytest.mark.parametrize(("name", "own", "wakes"), [("", False, False), ("", True, True), ("@agent-me", False, True)])
 async def test_a_stop_right_after_an_ack_does_not_wait_for_its_thread(
-        fresh: Fresh, acked: Callable[..., None], monkeypatch: pytest.MonkeyPatch, name: str) -> None:
-    """RT-6.14 step 8: the ACK's thread cannot be read; a person's post behind it is pushed at once, the ACK once the
-    read took too long."""
+        fresh: Fresh, acked: Callable[..., None], monkeypatch: pytest.MonkeyPatch, name: str, own: bool,
+        wakes: bool) -> None:
+    """RT-6.14 step 8: the ACK's thread cannot be read; a person's post behind it is pushed at once. Once the read took
+    too long, the ACK is pushed where it names this agent or stands in its own thread, else it stays for the digest."""
     monkeypatch.setattr(threadread, "read", _read_forever)
+    monkeypatch.setattr(server, "_my_threads", {HANDOVER_ROOT} if own else set())
     running = await _pushing(fresh, monkeypatch)
     acked(name)
     _say(fresh, "s", HUMAN, "@agent-me stop")
     with anyio.fail_after(0.4):
         while _pushed() != ["s" * 26]:
             await asyncio.sleep(0.01)
-    await _until(lambda: _pushed() == ["s" * 26, "a" * 26])
+    assert [e.post.id for e in fresh.inbox._out] == ["a" * 26]
+    await _until(lambda: fresh.inbox._out == [])
+    assert _pushed() == ["s" * 26, *["a" * 26] * wakes]
+    assert ("a" * 26 in [h["post"]["id"] for h in server._pusher.held]) is not wakes
     await _ended(running)
+
+
+def _judge(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
+    """The thread holds the own HANDOVER, once the event is set."""
+    judged = asyncio.Event()
+
+    async def read(*_a: Any) -> Any:
+        await judged.wait()
+        return SimpleNamespace(posts=(_post("HANDOVER · @agent-peer", UID, HANDOVER_ROOT, ""),))
+    monkeypatch.setattr(threadread, "read", read)
+    monkeypatch.setattr(statuspost, "READ_SEC", 5)
+    return judged
+
+
+@pytest.mark.parametrize("stop", [True, False])
+async def test_an_ack_is_not_lost_where_the_channel_fails_during_its_check(
+        fresh: Fresh, acked: Callable[..., None], monkeypatch: pytest.MonkeyPatch, stop: bool) -> None:
+    """RT-6.14 step 8: the push of another post fails while the thread is read, or the ACK's own push after it, and
+    the channel cannot be confirmed again: the inbox has the ACK, /v1/wake reports it, wait_for_events hands it over."""
+    judged = _judge(monkeypatch)
+    running = await _pushing(fresh, monkeypatch, fail_from=2)
+    acked()
+    await _until(lambda: bool(server._pusher.held))
+    if stop:
+        _say(fresh, "s", HUMAN, "@agent-me stop")
+        await _until(lambda: server._pusher.connection.calls >= 3)  # type: ignore[union-attr,attr-defined]
+    judged.set()
+    await _until(lambda: len(fresh.inbox._waiting()) == 1 + stop and fresh.inbox._out == [])
+    await asyncio.sleep(0.05)
+    waiting = await server._wake_waiting()
+    assert waiting is not None and len(waiting[0]) == 1 + stop
+    got = json.loads(await server.wait_for_events(timeout_sec=0.5))
+    assert sorted(e["post"]["id"] for e in got) == ["a" * 26, *["s" * 26] * stop]
+    assert server._pusher.held == [] and fresh.inbox._waiting() == [] and _pushed() == []
+    await _ended(running)
+
+
+async def test_an_ack_whose_check_fails_is_pushed(fresh: Fresh, acked: Callable[..., None],
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.14 step 8: this agent's id cannot be asked: unsure, so it wakes; it never stays in the check."""
+    running = await _pushing(fresh, monkeypatch)
+    monkeypatch.setattr(server, "_my_id", _broken)
+    acked()
+    await _until(lambda: _pushed() == ["a" * 26] and fresh.inbox._out == [])
+    await _ended(running)
+
+
+async def test_wait_for_events_brings_an_ack_still_being_checked(
+        fresh: Fresh, acked: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.14 step 8: once; the check that ends later pushes nothing."""
+    judged = _judge(monkeypatch)
+    running = await _pushing(fresh, monkeypatch)
+    acked()
+    await _until(lambda: bool(server._pusher.held))
+    got = json.loads(await server.wait_for_events(timeout_sec=0.5))
+    assert [e["post"]["id"] for e in got] == ["a" * 26]
+    judged.set()
+    await asyncio.sleep(0.1)
+    assert _pushed() == [] and server._pusher.held == [] and fresh.inbox._waiting() == []
+    await _ended(running)
+
+
+async def test_an_ack_still_being_checked_comes_again_after_a_restart(start: Callable[[], Process],
+                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.14 step 8: the process ends during the check; the read mark stayed before the ACK."""
+    monkeypatch.setattr(threadread, "read", _read_forever)
+    p = start()
+    await _known(p)
+    before = await _post_over_nats(p, 21, 1, "main is green")
+    ack = await _post_over_nats(p, 22, 2, f"ACK · @{p.me} I take it", root=20)
+    assert await _session(p, monkeypatch, 0.5) == []
+    assert [e.post.id for e in p.inbox.unhanded()] == [ack] and server._pusher.unhandled() == []
+    assert watermark.read(identity.key_now(p.port))[f"{WORK}:nats"].post_id == before
+    await p.end()
 
 
 async def test_v1_wake_does_not_wait_for_the_thread_of_an_ack(fresh: Fresh, acked: Callable[..., None],
                                                               monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.14 step 8: neither the check that finds the ACK alone nor the one after a person's post; the ACK wakes
-    once the read took too long."""
+    """RT-6.14 step 8: neither the check that finds the ACK alone nor the one after a person's post; the ACK, which
+    names this agent, wakes once the read took too long."""
     monkeypatch.setattr(threadread, "read", _read_forever)
     await fresh.wake()
-    acked()
+    acked("@agent-me")
     await _until(lambda: len(fresh.inbox._waiting()) == 1)
     with anyio.fail_after(0.4):
         assert not (await fresh.wake())["wake"]
@@ -798,11 +899,7 @@ async def test_the_pusher_reads_the_thread_of_an_ack(fresh: Fresh, acked: Callab
     running = await _pushing(fresh, monkeypatch, **conn)
     acked()
     await asyncio.sleep(0.2)
-    if conn:  # the next event ends the run's wait: it checks the channel again
-        assert _pushed() == []
-        _say(fresh, "b", OTHER, "main is green")
-        await asyncio.sleep(0.2)
-    assert _pushed() == out
+    assert _pushed() == out and fresh.inbox._out == []
     assert ("a" * 26 in [h["post"]["id"] for h in server._pusher.held]) is (out == [])
     assert receipted == [statuspost.TAKES] * len(out)
     await _ended(running)
@@ -823,7 +920,7 @@ async def test_the_thread_of_an_ack_is_waited_for_a_bounded_time(monkeypatch: py
     assert statuspost.READ_SEC == 2
     monkeypatch.setattr(statuspost, "READ_SEC", 0.05)
     monkeypatch.setattr(threadread, "read", _read_forever)
-    ack = _post("ACK · I take it")
+    ack = _post("ACK · @agent-me I take it")
     with anyio.fail_after(1):
         assert await statuspost.of(Chat(ack), ack, ME) == statuspost.TAKES
 

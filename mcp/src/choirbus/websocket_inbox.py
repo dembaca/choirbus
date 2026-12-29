@@ -72,7 +72,9 @@ class ClassifiedEvent:
     # RT-6.14 step 8, #1843: another agent's pure status post in the home (statuspost.of), "" for any other.
     status: str = ""
     # ... and its `ACK` may answer the own HANDOVER by its thread, which the inbox does not read (server._settle_ack).
+    # `ack_asked`: its thread is being read; `ack_open` ends with the answer in `status`.
     ack_open: bool = False
+    ack_asked: bool = False
     # RT-6.21: the departed agents it mentions, for the agent that answers.
     departed: str = ""
     # RT-6.21: the live agents it mentions that are not in its channel,

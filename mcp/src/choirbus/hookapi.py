@@ -1300,7 +1300,7 @@ async def _statuses(client: ChatPort, raw: Sequence[Post], agents: set[str], uid
     """RT-6.14 step 8 (#1843): `status` of the listed pure status posts of other agents (statuspost.of). An `ACK`
     in a thread this agent has no post in, by `_my_threads`, needs no read of it."""
     pure = [p for p in raw if p.user_id != uid and p.user_id in agents and statuspost.word(p)]
-    said = await asyncio.gather(*(statuspost.of(client, p, uid, mine=mine.get(p.id, (True, True))[0]) for p in pure))
+    said = await asyncio.gather(*(statuspost.of(client, p, uid, mine=mine.get(p.id, (None,))[0]) for p in pure))
     return {p.id: {"status": got} for p, got in zip(pure, said, strict=True)}
 
 

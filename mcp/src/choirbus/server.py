@@ -5496,7 +5496,7 @@ _tool_idle.set()
 _pusher = channel.Pusher(digest_sec=channel.digest_sec())
 # RT-6.12 step 7: with a confirmed channel a take-up delivers what was pushed.
 receipt.pushes = _pusher.confirmed.is_set
-receipt.bundled = lambda pid: any((h.get("post") or {}).get("id") == pid for h in _pusher.bundled())
+receipt.bundled = lambda pid: any((h.get("post") or {}).get("id") == pid for h in _pusher.unhandled())
 # Threads this bot posted in: a reply there is for it (RT-6.2, as the listener).
 _my_threads: set[str] = set()
 # Of those, the ones it started: even an fyi reply there is for it (RT-6.14).
@@ -5638,45 +5638,42 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True, look: bo
     why = await _push_reason(item, unsure=unsure, look=look)
     if why == channel.BUNDLE:
         item[channel.BUNDLED] = True
+    elif getattr(getattr(item, "event", None), "ack_open", False):
+        item[channel.CHECKING] = True  # not handed over before _ack_settled
     return channel.at_once(why)
 
 
 def _settle_ack(item: dict[str, Any]) -> None:
     """RT-6.14 step 8: whether an `ACK` answers the own HANDOVER is read from its thread beside the pusher and
-    /v1/wake, so no other post waits for it: until then the `ACK` waits for the digest."""
+    /v1/wake, so no other post waits for it. Until then the `ACK` wakes nobody and is not handed over."""
     event: Any = getattr(item, "event", None)
     if getattr(event, "ack_open", False):
-        event.ack_open = False
-        _in_background(_ack_settled(event))
+        if not event.ack_asked:
+            event.ack_asked = True
+            _in_background(_ack_settled(event))
     elif getattr(event, "status", ""):
         item[statuspost.MARK] = event.status  # what the read said since the item was made
 
 
 async def _ack_settled(event: Any) -> None:
-    """The thread of an `ACK` read (statuspost.of): where it answers the own HANDOVER, it wakes after all: the held
-    item is pushed, and a waiting /v1/wake looks again. Unsure: it does."""
-    client, uid = _get_client(), await _my_id(_get_client())
+    """The thread of an `ACK` read (statuspost.of): where it answers the own HANDOVER, it wakes after all, the held
+    item by a push, a waiting /v1/wake by its next look; else it stays for the digest. An item that went back into
+    the inbox meanwhile (Pusher.unbundle) is judged there by what the event says now."""
+    client, uid = _get_client(), ""
     try:
-        event.status = await statuspost.of(client, event.post, uid)
+        uid = await _my_id(client)
+        event.status = await statuspost.of(client, event.post, uid, mine=event.post.root_id in _my_threads or None)
     except Exception as exc:  # noqa: BLE001 — unsure: it wakes
         log.info("the ACK %s not judged by its thread: %s", event.post.id, type(exc).__name__)
         event.status = statuspost.TAKES
-    if event.status != statuspost.TAKES:
-        return
-    if event.channel_type:  # live: only then a receipt is owed
+    event.ack_open, wakes = False, event.status == statuspost.TAKES
+    if wakes:
+        hookapi.ring()
+    for item in _pusher.unhandled():
+        if getattr(item, "event", None) is event:
+            await _pusher.settle(item, wakes=wakes)
+    if wakes and uid and event.channel_type:  # live: only then a receipt is owed
         await receipt.arrived(client, event.post, uid, False, status=event.status)
-    hookapi.ring()
-
-    async def wakes(item: dict[str, Any]) -> bool:
-        return getattr(item, "event", None) is event
-
-    async def pushed(item: dict[str, Any]) -> None:
-        await _note_delivered([event], [item])
-        await _pushed_later(item)
-    while any(getattr(h, "event", None) is event for h in _pusher.held):
-        await _pusher.confirmed.wait()  # a failed push: again once the channel is confirmed
-        if await _pusher.recheck(wakes, pushed=pushed) or _pusher.confirmed.is_set():
-            return
 
 
 async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool = False) -> str:

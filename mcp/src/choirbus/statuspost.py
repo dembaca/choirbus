@@ -88,26 +88,35 @@ def by_thread(post: Post) -> bool:
     return known(post) == ACK and bool(post.root_id) and dm_seq(post.id) is None  # a HANDOVER stands in a channel
 
 
-async def of(client: ChatPort, post: Post, uid: str, *, mine: bool = True) -> str:
-    """`known`, and for an `ACK` in a thread `uid` may have posted in (`mine`) what the thread says: at most
-    READ_SEC, so nobody who must not wait asks it."""
-    if not mine or not by_thread(post):
+async def of(client: ChatPort, post: Post, uid: str, *, mine: bool | None = None) -> str:
+    """`known`, and for an `ACK` in a thread what the thread says: at most READ_SEC, so nobody who must not wait
+    asks it. `mine`: `uid` posted in the thread, or not (then it is not read); None: not known."""
+    if mine is False or not by_thread(post):
         return known(post)
-    return TAKES if await _own_handover(client, post, uid) else ACK
+    return TAKES if await _own_handover(client, post, uid, bool(mine)) else ACK
 
 
-async def _own_handover(client: ChatPort, post: Post, uid: str) -> bool:
-    """`uid` posted a HANDOVER in the post's thread, by the thread itself: a restart forgets nothing. True too
-    where the thread cannot be read in time, and for a HANDOVER of an unknown author if the thread concerns `uid`."""
+async def _own_handover(client: ChatPort, post: Post, uid: str, mine: bool) -> bool:
+    """`uid` posted a HANDOVER in the post's thread, by the thread itself: a restart forgets nothing. Where the
+    thread cannot be read in time: it is `uid`'s own, or the post names `uid`. For a HANDOVER of an unknown author:
+    the thread concerns `uid`."""
     from . import threadread  # late: it reaches the modules that import this one
 
     try:
         async with asyncio.timeout(READ_SEC):
             posts = (await threadread.read(client, post.root_id)).posts
-    except Exception as exc:  # noqa: BLE001 — unsure: it wakes
+    except Exception as exc:  # noqa: BLE001 — unsure: it wakes whom it may be for
         log.info("the thread of an ACK was not read: %s", type(exc).__name__)
-        return True
+        return mine or _in_own_root(post, uid) or await _concerns(client, [post], uid)
     return await _handed(client, posts, post, uid)
+
+
+def _in_own_root(post: Post, uid: str) -> bool:
+    """The post's thread starts with `uid`'s latest own post in the home or its HELLO, by the kept record."""
+    from . import ownpost  # late, as above
+
+    kept = ownpost.read(uid)
+    return post.root_id in (kept.get("ID"), kept.get("HELLO"))
 
 
 async def _handed(client: ChatPort, posts: Sequence[Post], ack: Post, uid: str) -> bool:
