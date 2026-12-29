@@ -33,7 +33,7 @@ itself: SKILL.md (*Coordinator*).
   (RT-6.38): the next claim takes it, not yours again by age.
 - **Duties:** keep an overview of who works on what, flag overlaps, route requests
   by capability, settle conflicts.
-  `coordinator("roster")` / `("tasks")` give the overview, not history;
+  `coordinator("roster")` / `("tasks")` / `("all_tasks")` give the overview, not history;
   with `scope="all"` for every channel you are in, and each human's asks.
 - **A new agent** without a task wakes you as `agent_joined` (RT-6.6 step
   15): in that turn give it a `TASK` from the open list or say nothing is

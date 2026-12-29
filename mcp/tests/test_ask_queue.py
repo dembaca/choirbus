@@ -506,14 +506,14 @@ async def test_ask_closers_are_checked_when_trusted_humans_cannot_be_resolved(bu
     async def spy(client, ids):
         import inspect
 
-        seen.append(inspect.stack()[1].function)  # who checks: coordinator or _overview
+        seen.append(inspect.stack()[1].function)  # who checks: the home's answer or an overview row (#1862)
         return {}
 
     monkeypatch.setattr(server.owners, "foreign", spy)
     await _ask(need="Merge #61?")
     seen.clear()
     await server.coordinator("tasks", scope=scope)
-    assert ("coordinator" if scope == "home" else "_overview") in seen, seen
+    assert ("_task_answer" if scope == "home" else "_overview_row") in seen, seen
 
 
 @pytest.mark.asyncio
@@ -680,7 +680,7 @@ async def test_tasks_say_how_far_back_peoples_posts_were_read(bus):
 
     orig = bus.posts_after
 
-    async def posts_after_reach(since_ms, channel_id=None):
+    async def posts_after_reach(since_ms, channel_id=None, deadline=None):
         posts = await (orig(since_ms, channel_id=channel_id) if channel_id else orig(since_ms))
         return posts, reach["r"]
 

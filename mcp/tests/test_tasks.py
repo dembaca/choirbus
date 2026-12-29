@@ -1005,7 +1005,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # answer under a gone agent's ask, which approves nothing. #807 round 4: gone or asleep (or unknown), its asker
 # may act too.
 # The probe tree that merges the eight 0.134.0 chains (console, #770, #807 and the rest): recomputed.
-_MODEL_TEXT_SHA256 = "778521ac3a204bdc201d47977a783918e6b037e2b4ee614c49c7549e4ded2901"
+# #1862: the coordinator tool doc names `older` and "all_tasks" (other words shortened), coordinator.md
+# names ("all_tasks"), and the read notes say a read cut by time: recomputed.
+_MODEL_TEXT_SHA256 = "d99fd67b13633f9b4711cbdfeed9679c7fbc0b381ed50829fd9247504d2cb221"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

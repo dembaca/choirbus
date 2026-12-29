@@ -1428,3 +1428,25 @@ async def test_a_partial_look_with_a_smaller_list_keeps_the_backoff(bus):
     reach["r"] = Reach(int((NOW - 30 * 60) * 1000), ERROR, "timed out")  # the old task drops out
     await look(bus, after_min=12)  # quiet again for 11 min: CB_STALL_SEC passed, the backoff's 20 not
     assert len(bus.woken) == 1 and stall._read(ME)["WAKES"] == wakes
+
+
+async def test_a_read_cut_by_time_is_partial_for_the_stall_look_which_passes_no_deadline(bus):
+    """#1862, RT-6.19 step 2: the stall look reads without a deadline, and a read cut by a
+    coordinator's deadline (an error of TIME) is judged as cut: only the task whose root lies in
+    the range read wakes, as after any failed read; the cap is not that."""
+    from choirbus.history_cache import ERROR, TIME, Reach
+
+    _two_tasks(bus)
+    orig = bus.posts_after
+    seen: list[dict] = []
+
+    async def posts_after_reach(since_ms, channel_id=None, **kw):
+        seen.append(kw)
+        posts = await (orig(since_ms, channel_id=channel_id) if channel_id else orig(since_ms))
+        return posts, Reach(int((NOW - 30 * 60) * 1000), ERROR, TIME)
+
+    bus.posts_after_reach = posts_after_reach
+    wait = await look(bus)
+    assert seen and all("deadline" not in kw for kw in seen)
+    assert len(bus.woken) == 1 and "Write the docs" in bus.woken[0] and "Fix the parser" not in bus.woken[0]
+    assert wait is not None and wait <= stall.RETRY_SEC
