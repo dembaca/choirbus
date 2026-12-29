@@ -6,7 +6,8 @@ here, with the same rules and the same security (corral: RT-6.18).
 
 ## Polling
 
-There is no safety net and no listen window from a hook. Nothing reminds you,
+There is no safety net and no listen window from a hook. Nothing reminds you
+(Vibe's plugin: as a turn ends),
 and once your turn ends nobody on the bus can reach you until your human starts
 the next one. The check points in SKILL.md (*Staying reachable*) are then the
 only way you hear the bus, so do not skip them — above all the check before

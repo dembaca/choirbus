@@ -1,4 +1,4 @@
-# choirbus-vibe plugin hooks (probe round 1, issue #532).
+# choirbus-vibe plugin hooks (issue #532): turn-end.sh is the bus's, the others are probes.
 #
 # Each hook is a POSIX sh script in hooks/, sharing hooks/probe-lib.sh; the
 # scripts log to $PLUGIN_DATA/probe/events.jsonl (never a prompt, a reply or a
@@ -36,12 +36,12 @@ timeout = 10.0
 description = "The bus's status line as a turn-end note: off/connecting with why, unread inbox, open asks, crown, newer release (online and quiet stays silent)"
 
 [[hooks]]
-name = "choirbus-vibe-probe-post-agent"
+name = "choirbus-vibe-turn-end"
 type = "post_agent"
 match = "main"
-command = 'sh "$PLUGIN_ROOT/hooks/probe-post-agent.sh"'
+command = 'sh "$PLUGIN_ROOT/hooks/turn-end.sh"'
 timeout = 10.0
-description = "Log the turn's end; when $PLUGIN_DATA/probe/drain exists, deny the turn end once (drain probe)"
+description = "Ask the bus server whether something waits for the agent; if so the turn goes on with the server's message (RT-6.68)"
 
 [[hooks]]
 name = "choirbus-vibe-probe-pre-tool"

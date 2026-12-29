@@ -1,10 +1,11 @@
 #!/bin/sh
-# Common code of the choirbus-vibe probe hooks, sourced by each of them.
+# Common code of the choirbus-vibe hooks, sourced by each of them.
 #
 # A hook reads its payload (one JSON object) from stdin. Vibe runs a plugin
 # hook in the session's pinned copy of the plugin, with PLUGIN_ROOT and
 # PLUGIN_DATA in its environment; PLUGIN_DATA is stable per install, so the
-# probe log accumulates there. Nothing here calls the bus or holds a token.
+# probe log accumulates there. No hook holds a token; only turn_end.py asks the
+# session's bus server, over its hook API.
 
 # The log is the person's own: 0600, its folder 0700.
 umask 077
@@ -15,10 +16,17 @@ if [ -f "${PLUGIN_ROOT}/hooks/probe-env.sh" ]; then
   . "${PLUGIN_ROOT}/hooks/probe-env.sh"
 fi
 
-probe_json() {
+probe_python() {
+  # $1: a script of this folder, then its arguments
   py="${CB_PROBE_PYTHON:-python3}"
   command -v "$py" >/dev/null 2>&1 || py=python3
-  "$py" -IS "${PLUGIN_ROOT}/hooks/probe_json.py" "$@"
+  script="${PLUGIN_ROOT}/hooks/$1"
+  shift
+  "$py" -IS "$script" "$@"
+}
+
+probe_json() {
+  probe_python probe_json.py "$@"
 }
 
 log_payload() {

@@ -1,0 +1,258 @@
+"""RT-6.68 the Vibe plugin's turn-end hook (vibe/hooks/turn-end.sh) against the server's own hook
+API, with a stand-in only for the chat behind it: no Vibe, no bus. The hook in a real Vibe is
+checked in tests/vibe/test_vibe_e2e.py."""
+
+import asyncio
+import hashlib
+import json
+import os
+import shutil
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from choirbus import hookapi, identity, unanswered, unread
+from choirbus.mmjson import post_of
+from choirbus.model import UnreadChannel
+
+from fakes import HookClient
+
+ROOT = Path(__file__).resolve().parents[2]
+UID = "u" * 26
+OTHER = "o" * 26
+ASKED = "a" * 26
+
+
+@pytest.fixture(autouse=True)
+def _the_session_has_its_name(monkeypatch):
+    monkeypatch.setattr(identity, "nats_name", lambda client: UID)
+
+
+@pytest.fixture
+def waits(monkeypatch):
+    """Channel → unread posts, as the inbox counts them."""
+    rows = {}
+
+    async def detail(client, got):
+        return [{"id": r.channel.channel_id, "type": "D", "pending": r.waiting, "fyi": 0} for r in got]
+
+    monkeypatch.setattr(hookapi, "queued", lambda: [unread.Pending(UnreadChannel(c), n, []) for c, n in rows.items()])
+    monkeypatch.setattr(unread, "detail", detail)
+    return rows
+
+
+class Vibe:
+    """Runs the hook as Vibe does: a payload on stdin, PLUGIN_ROOT and PLUGIN_DATA set."""
+
+    def __init__(self, top: Path) -> None:
+        self.project, self.data, self.home = top / "project", top / "data", top / "home"
+        self.state = self.home / ".local/state/choirbus"
+        for folder in (self.project, self.data, self.home):
+            folder.mkdir()
+        self.root = top / "plugin"
+        shutil.copytree(ROOT / "vibe", self.root, ignore=shutil.ignore_patterns("skills"))
+        self.python = sys.executable
+
+    async def turn_ends(self, turn="t1", session="s1"):
+        """The hook's answer, {} for none."""
+        payload = {"hook_event_name": "post_agent", "session_id": session, "turn_id": turn,
+                   "cwd": str(self.project), "response_text": "SECRET-REPLY"}
+        hook = await asyncio.create_subprocess_exec(
+            "/bin/sh", str(self.root / "hooks/turn-end.sh"), cwd=self.root,
+            env={"PATH": os.environ["PATH"], "HOME": str(self.home), "PLUGIN_ROOT": str(self.root),
+                 "PLUGIN_DATA": str(self.data), "CB_PROBE_PYTHON": self.python,
+                 # neither may lead the hook away from its own server
+                 "HTTP_PROXY": "http://127.0.0.1:9", "XDG_STATE_HOME": "/nowhere"},
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        out, err = await asyncio.wait_for(hook.communicate(json.dumps(payload).encode()), 20)
+        assert (hook.returncode, err) == (0, b"")
+        return json.loads(out) if out else {}
+
+    def came(self):
+        """What the log says came of each turn end."""
+        lines = (self.data / "probe/events.jsonl").read_text()
+        assert "SECRET-REPLY" not in lines
+        return [e["payload"]["bus"] for e in map(json.loads, lines.splitlines()) if e["event"] == "turn_end"]
+
+    def kept(self):
+        return list((self.data / "turn-end").glob("*"))
+
+    def point_at(self, port, key="k"):
+        """An endpoint file as the server writes it, for a stand-in."""
+        self.state.mkdir(parents=True, exist_ok=True)
+        name = hashlib.sha1(str(self.project.resolve()).encode()).hexdigest()[:16]
+        (self.state / f"endpoint-{name}.env").write_text(
+            f"CB_BUS_ENDPOINT=http://127.0.0.1:{port}\nCB_BUS_KEY={key}\n")
+
+
+@pytest.fixture
+def vibe(tmp_path):
+    return Vibe(tmp_path)
+
+
+@pytest.fixture
+async def serve(vibe, monkeypatch):
+    """The server's hook API for a chat client, its endpoint file written by itself."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(vibe.home / ".local/state"))
+    monkeypatch.setenv("CB_WORKSPACE", str(vibe.project))
+    hookapi._own_cache.clear()
+    made = []
+
+    async def start(client):
+        async def get():
+            return client
+
+        api = hookapi.HookAPI(get)
+        await api.start()
+        made.append(api)
+        return api
+
+    yield start
+    for api in made:
+        await api.close()
+
+
+def chat(*messages):
+    """The work channel, newest first; the agent's own posts."""
+    return HookClient(uid=UID, agents=(), reactions=None, posts=[
+        {"id": f"p{n}", "user_id": UID, "message": m, "create_at": 2000 - n, "root_id": "", "type": "", "props": {}}
+        for n, m in enumerate(messages)])
+
+
+def asked_something():
+    unanswered.add(UID, post_of({"id": ASKED, "user_id": OTHER, "message": "@me why?", "create_at": 1000,
+                                 "root_id": "", "channel_id": "c", "type": "", "props": {}}),
+                   channel="work", author="nova", dm=False)
+
+
+async def test_what_waits_holds_the_turn_with_the_servers_words(vibe, serve, waits):
+    """RT-6.68: unread messages hold the turn, three times at most; with nothing left it ends."""
+    await serve(chat())
+    waits["dm"] = 2
+    got = await vibe.turn_ends()
+    assert got["decision"] == "deny"
+    assert got["reason"].startswith("You have 2 unread message(s) on the bus. Call wait_for_events")
+    assert got["system_message"].endswith("Collecting 2 unread bus message(s)")
+    assert waits == {"dm": 2}  # asked, not read
+    waits.clear()
+    assert await vibe.turn_ends() == {}
+    assert vibe.came() == ["drain", "idle"]
+    assert vibe.kept() == []
+
+
+async def test_a_fourth_retry_is_never_asked_for(vibe, serve, waits):
+    """RT-6.68: Vibe drops a fourth deny unseen, so the server is not asked then: a sign-off it
+    would count as asked waits for the next turn."""
+    await serve(chat("WORKING · on it"))
+    waits["dm"] = 1
+    assert [bool(await vibe.turn_ends()) for _ in range(4)] == [True, True, True, False]
+    assert vibe.came() == ["drain"] * 3 + ["no retry left"]
+    waits.clear()
+    got = await vibe.turn_ends(turn="t2")
+    assert got["reason"].startswith("Status due on the bus")
+    assert await vibe.turn_ends(turn="t2") == {}
+
+
+async def test_a_post_counts_as_told_only_once_the_model_read_it(vibe, serve, waits):
+    """RT-6.68: the posts a reason names are marked at the next end of the same turn. A new turn
+    without that end means Vibe dropped the retry or the person stopped it: asked again."""
+    await serve(chat())
+    asked_something()
+    assert ASKED in (await vibe.turn_ends(turn="t1"))["reason"]
+    assert [r["post_id"] for r in unanswered.due(UID)] == [ASKED]
+    assert ASKED in (await vibe.turn_ends(turn="t2"))["reason"]
+    assert await vibe.turn_ends(turn="t2") == {}
+    assert unanswered.due(UID) == []
+    assert vibe.came() == ["answer", "answer", "idle"]
+
+
+async def test_a_mark_that_fails_does_not_repeat_the_reason(vibe, serve, waits, monkeypatch):
+    await serve(chat())
+    asked_something()
+    monkeypatch.setattr(unanswered, "remind", lambda uid, ids: 0)
+    assert await vibe.turn_ends()
+    assert await vibe.turn_ends() == {}
+
+
+async def test_sessions_keep_their_own_count(vibe, serve, waits):
+    await serve(chat())
+    waits["dm"] = 1
+    for _ in range(3):
+        assert await vibe.turn_ends(session="s1")
+    assert await vibe.turn_ends(session="s2")
+    assert await vibe.turn_ends(session="s1") == {}
+
+
+async def test_the_server_is_found_by_the_workspace_the_installer_wrote(vibe, serve, waits):
+    """RT-6.68: a session in a folder below the project still asks the project's server."""
+    await serve(chat())
+    waits["dm"] = 1
+    config = json.loads((vibe.root / "mcp.json").read_text())
+    config["mcpServers"]["choirbus-vibe"]["env"]["CB_WORKSPACE"] = str(vibe.project)
+    (vibe.root / "mcp.json").write_text(json.dumps(config))
+    vibe.project = vibe.project / "below"
+    vibe.project.mkdir()
+    assert await vibe.turn_ends()
+
+
+async def test_off_the_bus_the_turn_ends(vibe, serve, waits):
+    """RT-6.68: no server, no bus session (503) and a key that is not the server's hold nothing."""
+    waits["dm"] = 1
+    assert await vibe.turn_ends() == {}
+    api = await serve(None)
+    assert await vibe.turn_ends() == {}
+    vibe.point_at(api.endpoint.rsplit(":", 1)[1], key="another")
+    assert await vibe.turn_ends() == {}
+    assert vibe.came() == ["no server", "status 503", "status 401"]
+
+
+@pytest.mark.parametrize("reply", [b"", b"no http at all", b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nnull",
+                                   b"HTTP/1.1 200 OK\r\nContent-Length: 90\r\n\r\n{\"action\": \"drain\""])
+async def test_a_broken_answer_ends_the_turn(vibe, reply):
+    async def answer(reader, writer):
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(reply)
+        writer.close()
+
+    async with await asyncio.start_server(answer, "127.0.0.1", 0) as stand_in:
+        vibe.point_at(stand_in.sockets[0].getsockname()[1])
+        assert await vibe.turn_ends() == {}
+    assert vibe.came() == ["status 0"]
+
+
+async def test_a_server_that_does_not_answer_ends_the_turn_in_the_hooks_time(vibe):
+    """RT-6.68: within the 10 s of hooks.toml, so Vibe shows no failed hook."""
+    gone = asyncio.Event()
+
+    async def silent(reader, writer):
+        await gone.wait()
+        writer.close()
+
+    async with await asyncio.start_server(silent, "127.0.0.1", 0) as stand_in:
+        vibe.point_at(stand_in.sockets[0].getsockname()[1])
+        began = time.monotonic()
+        assert await vibe.turn_ends() == {}
+        assert time.monotonic() - began < 9.5
+        gone.set()
+    assert vibe.came() == ["status 0"]
+
+
+async def test_without_a_place_for_its_state_the_turn_ends(vibe, serve, waits):
+    """RT-6.68: uncounted retries could loop, so none is asked for."""
+    await serve(chat())
+    waits["dm"] = 1
+    (vibe.data / "turn-end").write_text("in the way")
+    assert await vibe.turn_ends() == {}
+    assert vibe.came()[0].startswith("failed: ")
+
+
+async def test_a_state_folder_that_is_a_link_is_not_followed(vibe, serve, waits):
+    await serve(chat())
+    waits["dm"] = 1
+    moved = vibe.home / "elsewhere"
+    vibe.state.rename(moved)
+    vibe.state.symlink_to(moved)
+    assert await vibe.turn_ends() == {}
+    assert vibe.came() == ["no server"]

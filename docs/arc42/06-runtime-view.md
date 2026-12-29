@@ -3850,3 +3850,35 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 | 11 | The request is over the bus's 64 KiB, or the bus refuses the publish | Refused by the host: nothing sent |
 | 10 | The index of the file marks is full | The text is carried, its files refused; logged once |
 | 12 | `KV_BUS_BRIDGE` full | Notices kept in memory; a restart may send one again |
+
+---
+
+## 6.68 Vibe asks the bus at the end of a turn
+
+**Purpose:** Mistral Vibe 3.2.1 runs a plugin's hooks. The native Vibe plugin (a probe, #532, [vibe/README.md](../../vibe/README.md)) uses one of them for the first two checks of the Stop hook (RT-6.2 steps 1–2): before a turn ends it asks the session's MCP server over the hook API (RT-6.17) whether something waits for the agent. The server decides and words it, as for OpenCode (RT-6.20 step 4) and pi (RT-6.27 step 4).
+
+**Trigger:** The main agent of a Vibe session has answered and calls no more tools: Vibe runs its `post_agent` hooks. A sub-agent's end does not count.
+
+**Participants:** Turn hooks, MCP server, Agent skill; Agent runtime
+
+**Quality goal illustrated:** `#usable` Reachability — what came during a turn is read before it ends; `#reliable` Never wedges a coding session
+
+### Sequence
+
+1. The hook (`vibe/hooks/turn-end.sh`, `turn_end.py`) finds the server by the endpoint file keyed on the project the plugin is installed in (`CB_WORKSPACE` in the installed `mcp.json`, else the session's folder), in the state folder under `HOME`: Vibe hands a plugin's server no `XDG_STATE_HOME`. The folder must be the user's own and no link, and the key goes to `127.0.0.1` only, never through a proxy.
+2. It asks `GET /v1/turn-end` with the turn's drain rounds, whether the sign-off was asked, `unanswered=1`, `by_bus=0` and `push=0`: only a person starts a Vibe turn, and nothing wakes an idle session. All its calls share 8 s of the hook's 10 s.
+3. On `drain`, `answer` or `signoff` it refuses the turn's end (`decision: deny`). Vibe gives the server's reason to the model as a user message in the same turn, and the banner to the person. On `idle` the turn ends; the listen window in the answer is not used.
+4. Vibe allows a turn three such retries, for all `post_agent` and `post_llm` hooks together, and drops a further one without a word. So the hook counts its own (a file per session in the plugin's data folder, only while a turn is held) and after three asks the server nothing: a sign-off the server would count as asked waits for the next turn.
+5. Nothing counts as read that did not arrive. Asking moves no read mark: messages count as read when `wait_for_events` hands them over. The posts an `answer` names are marked (`POST /v1/reminded`) only at the next end of the same turn, which shows that the model got the reason; if Vibe dropped it or the person stopped the turn, they stay due and the next turn asks again.
+
+### Error Handling
+
+| Step | Failure | System Response |
+|------|---------|----------------|
+| 1 | No server: the agent has called no bus tool yet, so Vibe has not started it for good, or it has no bus settings and serves no hook API | The turn ends as without the plugin |
+| 2 | No bus session (`503`), another key (`401`), a broken answer, or none within 8 s | The turn ends normally; the next one asks again. The waiting login line a `503` carries (#198) is not shown: under Vibe the agent gives the link and code (`bus_info`) |
+| 2 | Two Vibe sessions in one project | The second one's hook finds the first one's server, as under pi: run one session per folder |
+| 3 | `vibe -p --max-turns N` and no step is left for a retry | Vibe fails the turn and names the hook and its reason; nothing is marked |
+| 4 | Another hook used up the three retries | Vibe drops the reason; posts stay due and messages unread. A sign-off dropped this way is asked again only after `CB_IDLE_ASK_SEC` |
+| 4 | The hook cannot keep its count | It does not refuse the turn's end: uncounted retries could loop |
+| 5 | The mark fails | The same posts hold the turn no second time; the next turn names them again |

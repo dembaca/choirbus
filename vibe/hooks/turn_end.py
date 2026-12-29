@@ -1,0 +1,176 @@
+"""What waits for the agent when a Vibe turn ends (RT-6.68), asked of the session's bus server
+over its hook API (RT-6.17): GET /v1/turn-end, the route the OpenCode and pi plugins ask.
+
+The hook's payload is on stdin. When something waits, one JSON object goes to stdout: Vibe
+takes its `deny` as a retry and gives the `reason` to the model as a user message. Every
+other way out prints nothing, and the turn ends: no server, no bus session, no answer, a file
+that cannot be written. Stdlib only; run by turn-end.sh.
+
+Vibe allows a turn three retries, for all hooks together, and drops a fourth `deny` unseen.
+So the turn's state is kept in $PLUGIN_DATA/turn-end, one file per session while a turn is
+held: after three retries the server is not asked again, and the posts a reason names are
+marked (POST /v1/reminded) only when the turn ends the next time, which shows that the reason
+reached the model. A `deny` Vibe dropped leaves them unmarked, and the next turn asks again.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import os
+import re
+import stat
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+sys.dont_write_bytecode = True  # Vibe keeps its copy of the plugin read-only
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import probe_json  # noqa: E402
+
+#: Vibe's budget of retries per turn (_MAX_POST_AGENT_RETRIES, Vibe 3.2.1).
+MAX_RETRIES = 3
+#: For all calls of one run, below the hook's 10 s in hooks.toml; the Stop hook has the same.
+DEADLINE_SEC = 8.0
+MARK_SEC = 3.0
+MAX_ANSWER = 1 << 20
+_ENDPOINT = re.compile(r"http://127\.0\.0\.1:(\d{1,5})/?")
+
+
+def workspace(payload: dict[str, Any]) -> str:
+    """The folder this plugin's server serves: CB_WORKSPACE of its own mcp.json, where the
+    installer wrote it, else the session's folder."""
+    try:
+        servers = json.loads((Path(os.environ["PLUGIN_ROOT"]) / "mcp.json").read_text())["mcpServers"]
+        named = servers["choirbus-vibe"]["env"].get("CB_WORKSPACE")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        named = None
+    return os.path.realpath(str(named or payload["cwd"]))
+
+
+def server(payload: dict[str, Any]) -> tuple[int, str] | None:
+    """Port and key from the endpoint file of the workspace's server (RT-6.17 step 2), None
+    without one. The state folder is the one under HOME: Vibe hands the server no
+    XDG_STATE_HOME. It must be this user's own directory; the key goes to 127.0.0.1 only."""
+    folder = os.environ.get("CB_PROBE_STATE_DIR") or os.path.join(os.environ["HOME"], ".local/state/choirbus")
+    key = hashlib.sha1(workspace(payload).encode()).hexdigest()[:16]
+    try:
+        own = os.lstat(folder)
+        if not stat.S_ISDIR(own.st_mode) or own.st_uid != os.geteuid():
+            return None
+        lines = (Path(folder) / f"endpoint-{key}.env").read_text().splitlines()
+    except OSError:
+        return None
+    values = dict(line.split("=", 1) for line in lines if "=" in line)
+    at = _ENDPOINT.fullmatch(values.get("CB_BUS_ENDPOINT", ""))
+    return (int(at[1]), values["CB_BUS_KEY"]) if at and values.get("CB_BUS_KEY") else None
+
+
+def call(to: tuple[int, str], method: str, path: str, timeout: float,
+         body: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+    """One call to the hook API, never through a proxy: its status and answer, 0 for none."""
+    port, key = to
+    link = http.client.HTTPConnection("127.0.0.1", port, timeout=max(timeout, 0.1))
+    try:
+        link.request(method, path, body=None if body is None else json.dumps(body),
+                     headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+        reply = link.getresponse()
+        got = json.loads(reply.read(MAX_ANSWER))
+        return (reply.status, got) if isinstance(got, dict) else (0, {})
+    except (OSError, ValueError, http.client.HTTPException):
+        return 0, {}
+    finally:
+        link.close()
+
+
+class Turn:
+    """What this turn's earlier ends asked: retries, drain rounds, the sign-off, the posts named
+    (`told`) and those of them not yet marked at the server (`unmarked`)."""
+
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self.id = str(payload["turn_id"])
+        session = hashlib.sha1(str(payload["session_id"]).encode()).hexdigest()[:16]
+        self.file = Path(os.environ["PLUGIN_DATA"]) / "turn-end" / f"{session}.json"
+        try:
+            kept = json.loads(self.file.read_text())
+        except (OSError, ValueError):
+            kept = {}
+        if not isinstance(kept, dict) or kept.get("turn") != self.id:
+            kept = {}  # an earlier turn's: what it did not mark is asked again
+        self.retries = int(kept.get("retries", 0))
+        self.drains = int(kept.get("drains", 0))
+        self.signoff = bool(kept.get("signoff"))
+        self.told: list[str] = list(kept.get("told", []))
+        self.unmarked: list[str] = list(kept.get("unmarked", []))
+
+    def save(self) -> None:
+        self.file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        new = self.file.with_suffix(".tmp")
+        new.write_text(json.dumps({"turn": self.id, "retries": self.retries, "drains": self.drains,
+                                   "signoff": self.signoff, "told": self.told, "unmarked": self.unmarked}))
+        os.replace(new, self.file)
+
+    def over(self) -> None:
+        self.file.unlink(missing_ok=True)
+
+    def query(self) -> str:
+        """No push: nothing wakes an idle Vibe session, and only a person starts its turns."""
+        return (f"/v1/turn-end?drains={self.drains}&signoff_asked={int(self.signoff)}"
+                "&by_bus=0&push=0&unanswered=1")
+
+    def hold(self, got: dict[str, Any]) -> bool:
+        """Notes the retry this answer asks for; False when it asks for none."""
+        action, posts = got.get("action"), [str(p) for p in got.get("posts") or []]
+        if action not in ("drain", "answer", "signoff") or not got.get("reason"):
+            return False
+        if action == "answer" and set(posts) <= set(self.told):
+            return False  # named in this turn already: the mark did not go through
+        self.retries += 1
+        self.drains += action == "drain"
+        self.signoff = self.signoff or action == "signoff"
+        self.unmarked = [p for p in posts if p not in self.told]
+        self.told += self.unmarked
+        return True
+
+
+def ask(payload: dict[str, Any]) -> tuple[str, dict[str, str] | None]:
+    """What came of it, for the log, and the hook's answer when the turn is held."""
+    until = time.monotonic() + DEADLINE_SEC
+    turn = Turn(payload)
+    to = server(payload)
+    if to is None:
+        turn.over()
+        return "no server", None
+    if turn.unmarked:  # this end follows our retry, so the model has read which posts they are
+        call(to, "POST", "/v1/reminded", MARK_SEC, {"post_ids": turn.unmarked})
+        turn.unmarked = []
+    if turn.retries >= MAX_RETRIES:
+        turn.over()
+        return "no retry left", None
+    turn.save()  # before the question: the server counts a sign-off as asked once it answers
+    status, got = call(to, "GET", turn.query(), until - time.monotonic())
+    if status != 200 or not turn.hold(got):
+        turn.over()
+        return (str(got.get("action")) if status == 200 else f"status {status}"), None
+    turn.save()
+    said = {"decision": "deny", "reason": str(got["reason"])}
+    if got.get("banner"):
+        said["system_message"] = str(got["banner"])
+    return str(got["action"]), said
+
+
+def main() -> None:
+    payload = probe_json.read()
+    try:
+        came, said = ask(payload)
+    except Exception as exc:  # noqa: BLE001 — whatever fails, the turn ends as without the bus
+        came, said = f"failed: {type(exc).__name__}", None
+    if said:
+        print(json.dumps(said), flush=True)
+    probe_json.write_log("turn_end", {**payload, "bus": came})
+
+
+if __name__ == "__main__":
+    main()

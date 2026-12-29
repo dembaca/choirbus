@@ -12,9 +12,13 @@ this process on 127.0.0.1; it is Vibe's proxy too, so a connection to anywhere e
 and is a red check. Vibe gets an environment built from nothing, with its own HOME and
 VIBE_HOME under $TMPDIR, and its process group ends with its run.
 
-One run has the real bus server in place of the dummy, put there by the real installer and
+Two runs have the real bus server in place of the dummy, put there by the real installer and
 without a bus or a login. Its environment is built by `uv` from the person's uv cache; what the
 cache lacks, `uv` downloads.
+
+The runs in which something waits at a turn's end (RT-6.68) have a stand-in for the server's hook
+API: without a bus the real one has nothing to say. The same hook against the server's own hook
+API, without Vibe: mcp/tests/test_vibe_turn_end.py.
 """
 
 from __future__ import annotations
@@ -32,7 +36,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -57,7 +61,13 @@ REPLY = "the last reply"
 #: What Vibe gives a plugin's MCP server to start; no setting of the plugin changes it.
 START_LIMIT_S = 10
 DENY_REASON = "TEST-DENY no posts"
-DRAIN_REASON = "choirbus-vibe probe drain"
+#: What the stand-in for the hook API says; the posts are ids it wants marked.
+DRAIN = {"action": "drain", "reason": "STAND-IN 2 unread", "banner": "collecting"}
+ANSWER = {"action": "answer", "reason": "STAND-IN no answer", "banner": "answering", "posts": ["p1"]}
+IDLE = {"action": "idle"}
+#: Vibe's retries per turn, for all hooks together.
+RETRIES = 3
+OTHER_REASON = "TEST-DENY another hook"
 
 pytestmark = pytest.mark.skipif(VIBE is None, reason="`vibe` is not on the PATH: nothing was checked")
 
@@ -161,6 +171,62 @@ def _message(step: Step) -> tuple[dict[str, Any], str]:
     return {"role": "assistant", "content": "", "tool_calls": [call]}, "tool_calls"
 
 
+# --- a stand-in for the bus server's hook API ------------------------------------------------
+
+
+class FakeBus(http.server.ThreadingHTTPServer):
+    """Answers GET /v1/turn-end by a plan, the last answer repeating; None: accepts and never
+    answers. It notes each call with what the model had been told by then."""
+
+    daemon_threads = True
+    key = "stand-in-key"
+
+    def __init__(self, plan: list[dict[str, Any] | None], told: Callable[[], str]) -> None:
+        super().__init__(("127.0.0.1", 0), _BusHandler)
+        self.plan = plan
+        self.told = told
+        self.calls: list[dict[str, Any]] = []
+        self.over = threading.Event()
+
+    def answer(self, call: dict[str, Any]) -> dict[str, Any] | None:
+        self.calls.append(call | {"told": self.told()})
+        if call["path"] != "/v1/turn-end":
+            return {"ok": True}
+        asked = sum(c["path"] == "/v1/turn-end" for c in self.calls)
+        return self.plan[min(asked, len(self.plan)) - 1]
+
+    def endpoint_file(self, world: World) -> None:
+        """Where the plugin's hook looks for the server of this project, as the server writes it."""
+        name = hashlib.sha1(str(world.project).encode()).hexdigest()[:16]
+        state = world.top / "home/.local/state/choirbus"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / f"endpoint-{name}.env").write_text(
+            f"CB_BUS_ENDPOINT=http://127.0.0.1:{self.server_address[1]}\nCB_BUS_KEY={self.key}\n")
+
+
+class _BusHandler(http.server.BaseHTTPRequestHandler):
+    server: FakeBus
+
+    def log_message(self, *_: Any) -> None:
+        pass
+
+    def _serve(self) -> None:
+        path, _, query = self.path.partition("?")
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        known = self.headers.get("Authorization") == f"Bearer {self.server.key}"
+        got = self.server.answer({"path": path, "query": query, "body": json.loads(body or b"{}")}) if known else {}
+        if got is None:
+            self.server.over.wait(RUN_LIMIT_S)
+            return
+        data = json.dumps(got).encode()
+        self.send_response(200 if known else 401)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_GET = do_POST = _serve
+
+
 # --- one isolated Vibe -----------------------------------------------------------------------
 
 
@@ -181,6 +247,15 @@ api_key_env_var = ""
 name = "fake"
 provider = "llamacpp"
 alias = "fake"
+"""
+
+#: A hook of the project's own that sends every turn back, as another plugin's may.
+RETRY_HOOK = f"""\
+[[hooks]]
+name = "test-retry"
+type = "post_agent"
+command = '''printf '{{"decision":"deny","reason":"{OTHER_REASON}"}}' '''
+timeout = 10.0
 """
 
 DENY_HOOK = f"""\
@@ -206,6 +281,7 @@ class Run:
     left_running: list[int]
     log_modes: set[int]
     server_started_s: float = 0.0
+    bus: list[dict[str, Any]] = field(default_factory=list)
 
     def payloads(self, event: str) -> list[dict[str, Any]]:
         return [e["payload"] for e in self.events if e["event"] == event]
@@ -248,7 +324,7 @@ class World:
         server.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{DUMMY}" "{self.top}/mcp.jsonl"\n')
         server.chmod(0o755)
 
-    def install(self) -> str:
+    def install(self, **settings: str) -> str:
         """The plugin as a person gets it: from the installer, the real server behind it."""
         cache = subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip()
         (self.top / "home/.cache").mkdir()
@@ -256,7 +332,7 @@ class World:
         env = {name: value for name, value in self.env("").items() if not name.endswith("_PROXY")}
         got = subprocess.run(
             [str(ROOT / "scripts/vibe-probe-install.sh"), "--checkout", str(ROOT), "--workspace", str(self.project)],
-            env=env | {"CB_AGENT_HOMES": "e2e-home"}, capture_output=True, text=True, timeout=300)
+            env=env | {"CB_AGENT_HOMES": "e2e-home"} | settings, capture_output=True, text=True, timeout=300)
         assert got.returncode == 0, got.stderr
         return got.stdout
 
@@ -268,13 +344,6 @@ class World:
         (state / f"status-{key}.json").write_text(json.dumps(
             {"written_at": int(time.time()), "name": "nova", "conn": "off", "why": "login"}))
 
-    def set_drain(self) -> None:
-        """The probe's drain marker, beside the log an earlier run has written."""
-        logs = list(self.top.glob("vibe-home/plugin-data/**/probe/events.jsonl"))
-        if len(logs) != 1:
-            pytest.fail(f"no single probe log to put the drain marker beside: {logs}")
-        logs[0].with_name("drain").touch()
-
     def env(self, proxy: str) -> dict[str, str]:
         return {
             "PATH": os.environ["PATH"], "LANG": "en_US.UTF-8", "TERM": "dumb",
@@ -283,10 +352,28 @@ class World:
             "HTTPS_PROXY": proxy, "HTTP_PROXY": proxy, "ALL_PROXY": proxy, "NO_PROXY": "127.0.0.1,localhost",
         }
 
-    def run(self, main: list[Step], child: list[Step] | None = None, trust: bool = True) -> Run:
+    def run_on_bus(self, plan: list[dict[str, Any] | None]) -> Run:
+        """One `vibe -p` whose only model answer is REPLY, beside a stand-in for the hook API."""
+        told: list[Callable[[], str]] = [str]
+        with FakeBus(plan, lambda: told[0]()) as bus:
+            threading.Thread(target=bus.serve_forever, daemon=True).start()
+            bus.endpoint_file(self)
+            try:
+                run = self.run([text(REPLY)], on_model=lambda m: told.__setitem__(
+                    0, lambda: json.dumps([r["messages"] for r in m.requests["main"]])))
+            finally:
+                bus.over.set()
+                bus.shutdown()
+        run.bus = bus.calls
+        return run
+
+    def run(self, main: list[Step], child: list[Step] | None = None, trust: bool = True,
+            on_model: Callable[[FakeModel], None] | None = None) -> Run:
         """One `vibe -p` from start to end; what it and its hooks wrote is read and cleared."""
         with FakeModel({"main": main, "child": child or [text("no child was planned")]}) as model:
             threading.Thread(target=model.serve_forever, daemon=True).start()
+            if on_model:
+                on_model(model)
             try:
                 (self.top / "vibe-home/config.toml").write_text(CONFIG.format(url=model.url))
                 status, stderr = self._vibe(model.url, trust)
@@ -386,12 +473,32 @@ def child() -> Iterator[Run]:
 
 
 @pytest.fixture(scope="module")
-def drained() -> Iterator[Run]:
-    """A turn whose end the drain marker refuses; the run before it makes the marker's folder."""
+def waiting() -> Iterator[Run]:
+    """A turn at whose end messages wait, then a post without an answer, then nothing."""
     with world() as w:
-        w.run([text("first run")])
-        w.set_drain()
-        yield w.run([text("done")])
+        yield w.run_on_bus([DRAIN, ANSWER, IDLE])
+
+
+@pytest.fixture(scope="module")
+def endless() -> Iterator[Run]:
+    """A turn at whose end something waits whatever the agent does."""
+    with world() as w:
+        yield w.run_on_bus([DRAIN])
+
+
+@pytest.fixture(scope="module")
+def crowded() -> Iterator[Run]:
+    """A turn whose retries another hook of the project uses up."""
+    with world() as w:
+        (w.project / ".vibe/hooks.toml").write_text(RETRY_HOOK)
+        yield w.run_on_bus([ANSWER])
+
+
+@pytest.fixture(scope="module")
+def unanswered() -> Iterator[Run]:
+    """A turn at whose end the server takes the question and never answers."""
+    with world() as w:
+        yield w.run_on_bus([None])
 
 
 @pytest.fixture(scope="module")
@@ -407,6 +514,17 @@ def real_server() -> Iterator[Run]:
         run.left_running += _groups_left(w.top / "server.pids")
         run.server_started_s = _start_real_server(w)
         yield run
+
+
+@pytest.fixture(scope="module")
+def gated_server() -> Iterator[Run]:
+    """The same with settings the server cannot fetch, from a closed port of this machine: it
+    stays off the bus, but serves its hook API, which a server without any bus settings does not."""
+    if shutil.which("uv") is None:
+        pytest.skip("`uv` is not on the PATH: the real server was not checked")
+    with world(with_dummy=False) as w:
+        w.install(CB_SETTINGS_URL="https://127.0.0.1:9")
+        yield w.run([program("return await tools.mcp_choirbus_vibe.bus_info({})"), text("done")])
 
 
 def _start_real_server(w: World) -> float:
@@ -543,20 +661,73 @@ def test_the_real_server_answers_bus_info(real_server: Run) -> None:
     assert real_server.told_model("on_bus"), str(real_server.requests["main"][-1]["messages"][-2:])
 
 
-def test_the_drain_reaches_the_model(drained: Run) -> None:
-    assert drained.told_model(DRAIN_REASON), str(drained)
+def came(run: Run) -> list[str]:
+    """What the turn-end hook's log says came of each end of the turn."""
+    return [p["bus"] for p in run.payloads("turn_end")]
 
 
-def test_the_drain_acts_once(drained: Run) -> None:
-    refused = drained.told_model(DRAIN_REASON)
-    if not refused:
-        pytest.fail(f"the drain never acted: {drained}")
-    assert refused == 1, str(drained)
+def test_what_waits_reaches_the_model_as_a_message(waiting: Run) -> None:
+    """RT-6.68"""
+    assert waiting.status == 0, str(waiting)
+    told = [m["role"] for m in waiting.requests["main"][-1]["messages"]
+            if DRAIN["reason"] in str(m.get("content")) or ANSWER["reason"] in str(m.get("content"))]
+    assert told == ["user", "user"], str(waiting)
+    assert len(waiting.requests["main"]) == 3
+    assert came(waiting) == ["drain", "answer", "idle"]
 
 
-def test_nothing_left_the_machine(turn: Run, denied: Run, child: Run, drained: Run, real_server: Run) -> None:
-    assert [r.egress for r in (turn, denied, child, drained, real_server)] == [[]] * 5
+def test_a_post_is_marked_only_after_the_model_was_told(waiting: Run) -> None:
+    """RT-6.68: also that the rounds of one turn are counted as one turn's."""
+    assert [c["path"] for c in waiting.bus] == ["/v1/turn-end"] * 2 + ["/v1/reminded", "/v1/turn-end"]
+    assert [c["query"].split("&")[0] for c in waiting.bus if c["query"]] == ["drains=0", "drains=1", "drains=1"]
+    marked = waiting.bus[2]
+    assert marked["body"] == {"post_ids": ["p1"]}
+    assert ANSWER["reason"] in marked["told"]
 
 
-def test_nothing_is_left_running(turn: Run, denied: Run, child: Run, drained: Run, real_server: Run) -> None:
-    assert [r.left_running for r in (turn, denied, child, drained, real_server)] == [[]] * 5
+def test_a_turn_ends_after_vibes_three_retries(endless: Run) -> None:
+    """RT-6.68: the fourth end asks the server nothing."""
+    assert endless.status == 0, str(endless)
+    assert endless.told_model(DRAIN["reason"]) == RETRIES
+    assert len(endless.bus) == RETRIES
+    assert came(endless) == ["drain"] * RETRIES + ["no retry left"]
+
+
+def test_a_reason_vibe_dropped_marks_nothing(crowded: Run) -> None:
+    """RT-6.68: Vibe drops our retry because another hook used them up."""
+    assert crowded.status == 0, str(crowded)
+    assert crowded.told_model(OTHER_REASON) == RETRIES
+    assert came(crowded) == ["answer"], str(crowded)
+    assert not crowded.told_model(ANSWER["reason"])
+    assert [c["path"] for c in crowded.bus] == ["/v1/turn-end"]
+
+
+def test_without_an_answer_the_turn_ends(unanswered: Run) -> None:
+    """RT-6.68"""
+    assert unanswered.status == 0, str(unanswered)
+    assert came(unanswered) == ["status 0"]
+    assert len(unanswered.requests["main"]) == 1
+
+
+def test_without_a_server_the_turn_ends(turn: Run, real_server: Run) -> None:
+    """RT-6.68: a server that knows no bus serves no hook API either."""
+    assert came(turn) == came(real_server) == ["no server"]
+
+
+def test_the_hook_asks_the_real_server(gated_server: Run) -> None:
+    """RT-6.68: found by the endpoint file the real server wrote; off the bus it says 503."""
+    assert came(gated_server) == ["status 503"], str(gated_server)
+    assert gated_server.status == 0, str(gated_server)
+
+
+RUNS = ("turn", "denied", "child", "waiting", "endless", "crowded", "unanswered", "real_server", "gated_server")
+
+
+@pytest.mark.parametrize("name", RUNS)
+def test_nothing_left_the_machine(name: str, request: pytest.FixtureRequest) -> None:
+    assert request.getfixturevalue(name).egress == []
+
+
+@pytest.mark.parametrize("name", RUNS)
+def test_nothing_is_left_running(name: str, request: pytest.FixtureRequest) -> None:
+    assert request.getfixturevalue(name).left_running == []

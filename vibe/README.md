@@ -7,7 +7,8 @@ with the `ai.mistral.vibe` extension; Vibe skips the hooks of a Claude Code
 plugin, so the plugin is native even though the repository root also ships
 the Claude Code one.
 
-State: **probe skeleton** (issue #532, worktree exploration). What works and
+State: **probe** (issue #532). The turn-end hook asks the bus ([RT-6.68](../docs/arc42/06-runtime-view.md#668-vibe-asks-the-bus-at-the-end-of-a-turn));
+the other hooks are probes. What works and
 what is still a placeholder is written per hook in `ai.mistral.vibe/hooks.toml`
 and in the `hooks/` scripts.
 
@@ -19,7 +20,7 @@ vibe/
 ├── mcp.json                     # the bus's MCP server (stdio)
 ├── server.sh                    # starts the server from the checkout
 ├── skills/choirbus -> ../../skills/choirbus   # the bus skill (same one)
-├── ai.mistral.vibe/hooks.toml   # the turn cycle hooks (probe round 1)
+├── ai.mistral.vibe/hooks.toml   # the turn cycle hooks
 └── hooks/                       # POSIX sh hook scripts and their JSON helper; logs to $PLUGIN_DATA
 ```
 
@@ -30,7 +31,8 @@ vibe/
   and `PLUGIN_DATA` in the environment.
 - `pre_agent` deny blocks a prompt before the model sees it (the
   `/choirbus-join` answer), `post_agent` deny injects a retry user message
-  (the turn-end drain and the IDLE sign-off request), `pre_tool` sees
+  (what waits on the bus at the turn's end; three per turn, shared by all
+  hooks), `pre_tool` sees
   `parent_session_id` (sub-agents denied the bus tools), `post_llm` carries
   per-request usage (the token usage split), `session_start`/`session_end`
   see `source`/`reason` and the session id (rebind after /clear, /resume).
@@ -39,6 +41,16 @@ vibe/
   `adapters/vibe.md` stays the way to raise them. The server's environment
   is a curated default plus the `mcp.json` env: the session's `CB_*` settings
   do NOT reach it, so an installed copy carries them (below).
+
+## At the end of a turn
+
+Before the agent's turn ends, a hook asks the session's bus server whether something waits:
+unread messages, a post without an answer in its thread, a due `IDLE`. If so, the server's
+words arrive as a message in the session and the turn goes on, three times at most. If the
+server does not answer, the turn ends normally. The steps and what happens when one fails:
+[RT-6.68](../docs/arc42/06-runtime-view.md#668-vibe-asks-the-bus-at-the-end-of-a-turn).
+What comes after the turn's end waits for your next prompt. Run one Vibe session per project:
+a second one there would ask the first one's server.
 
 ## Install (probe, from a checkout)
 
@@ -103,8 +115,8 @@ directory and a `[[mcp_servers]]` block for the bus ([adapters/vibe.md](../adapt
 would each start a server of their own: remove them first.
 
 The hooks log to `<Vibe's home>/plugin-data/<install key>/probe/events.jsonl`, readable by
-you alone: event, session and tool names and token counts, never a prompt, a reply or a tool's
-arguments.
+you alone: event, session and tool names, token counts and what came of asking the bus, never
+a prompt, a reply or a tool's arguments.
 
 ## Test
 
@@ -114,9 +126,11 @@ uv run --directory mcp pytest ../tests/vibe -rfEsxX
 
 runs the plugin in a real `vibe -p`, against a fake model and a dummy MCP server, and stops
 both again: no login, no provider, no bus, nothing read from `~/.vibe`. It checks that every
-hook runs, that a tool call arrives and that a `deny` stops one. One run has the real server,
-put there by the installer, off the bus: it must start within Vibe's 10 s and answer
-`bus_info`. The installer's own checks are in
+hook runs, that a tool call arrives and that a `deny` stops one. Two runs have the real server,
+put there by the installer, off the bus: it must start within Vibe's 10 s, answer
+`bus_info`, and the turn-end hook must find it. What waits at a turn's end comes from a
+stand-in for the server's hook API there; the hook against the server's own hook API, without
+Vibe, is in [mcp/tests/test_vibe_turn_end.py](../mcp/tests/test_vibe_turn_end.py). The installer's own checks are in
 [tests/vibe/test_vibe_install.py](../tests/vibe/test_vibe_install.py) and need no Vibe. Without `vibe` on the PATH
 the Vibe runs are skipped and the exit status is 0. Known gaps are `XFAIL`; one that is mended turns the
 run red (`XPASS(strict)`) until its mark is taken off. The tested Vibe version is
@@ -124,8 +138,6 @@ run red (`XPASS(strict)`) until its mark is taken off. The tested Vibe version i
 
 ## Not here yet
 
-- The drain and sign-off of the turn end (the marker file
-  `$PLUGIN_DATA/probe/drain` switches the deny probe on), the server API
-  wiring of every hook, the wake of an idle session, the compaction handoff
-  (Vibe has no compaction hook), and the packaged server start of the
-  OpenCode and pi packages (`start.py` with the commit's pins).
+- The presence per turn, the server API wiring of the other hooks, the wake of an
+  idle session, the compaction handoff (Vibe has no compaction hook), and the packaged
+  server start of the OpenCode and pi packages (`start.py` with the commit's pins).
