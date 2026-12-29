@@ -331,6 +331,25 @@ async def test_one_notice_per_until_across_two_hosts_and_a_restart(three: World,
     assert len(notices(chat)) == 1
 
 
+@pytest.mark.parametrize("by", [NAME_F, "hu:stranger", "copy"])
+async def test_only_an_owners_agents_term_mark_or_an_unplaced_copy_stops_the_notice(
+        three: World, alices_host: Any, by: str) -> None:  # noqa: F811
+    """RT-6.62 step 11: anyone can write props, so a `term` mark by another owner's agent (agent-f, bob's) or by a
+    person suppresses no notice; a bridge's copy whose original this session does not know (it started later)
+    counts, else the notice would come again after every restart."""
+    alices_host.now = UNTIL - 6 * DAY
+    props = {term_key(): str(UNTIL)}
+    if by == "copy":
+        mark = Post(id="mmcopy", channel_id="work", user_id="m" * 26, create_at=at_min(60), message="🔔",
+                    props={**props, f"{a2a.user_prefix()}nats_id": f"n1:{HOME}:960"})
+    else:
+        mark = Post(id=f"n1:{HOME}:960", channel_id="work", user_id=by, create_at=at_min(60), message="🔔",
+                    props=props)
+    chat = Chat(mark)
+    await stall.term_notice(chat)  # type: ignore[arg-type]
+    assert len(notices(chat)) == (0 if by == "copy" else 1)
+
+
 async def test_a_newer_record_with_a_new_until_gets_its_own_notice(three: World, alices_host: Any) -> None:  # noqa: F811
     """RT-6.62 step 11: the owner renews; once the new `until` is 7 days off, its own notice comes."""
     alices_host.now = UNTIL - 7 * DAY

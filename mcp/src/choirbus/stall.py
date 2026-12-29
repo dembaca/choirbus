@@ -674,14 +674,16 @@ def _watch_mark(item: Mapping[str, Any], n: int) -> str:
     return f"{item['id']}#{n}"
 
 
-def _marker(client: ChatPort, p: Post, posts: Sequence[Post]) -> bool:
+def _marker(client: ChatPort, p: Post, posts: Sequence[Post], unplaced: bool = False) -> bool:
     """Whether a post's watch mark counts: anyone can write props, so only one by an agent of the home's owner
-    (its login record), a bridge's copy by the NATS post it mirrors (foreignview.original); none whose original
-    is not known, by a person, or by another owner's agent."""
+    (its login record), a bridge's copy by the NATS post it mirrors (foreignview.original); none by a person or
+    by another owner's agent. A copy whose original is not known counts as `unplaced` says."""
     from . import foreignview, opencall  # late: foreignview reads the inbox's judgement; opencall imports lease
 
     got = foreignview.original(client, p, posts)
-    if got is None or got.user_id.startswith(lease.PERSON):
+    if got is None:
+        return unplaced
+    if got.user_id.startswith(lease.PERSON):
         return False
     circle, owner = lease.agent_circle(got.user_id), opencall._home_owner()
     return bool(owner) and circle is not None and circle[0] == owner
@@ -735,14 +737,16 @@ async def term_notice(client: ChatPort) -> None:
     """RT-6.62 step 11, #807: the watch posts one notice in the home when the `ad-hoc` record ends within 7 days
     (pattern.notice_due), at once for one that comes with less: a system post of kind reminder (fyi), no live
     `@`, no DM, waking no model. One per `until`: none where its mark (`<prefix>term`) stands in the home's
-    posts, so neither a restart nor a second watch posts it twice. Never raises; a failed post is tried again."""
+    posts, so neither a restart nor a second watch posts it twice; a mark counts by `_marker`, a bridge's copy
+    whose original this session does not know included (else every restart posts it again). Never raises; a
+    failed post is tried again."""
     rec = pattern.notice_due()
     if rec is None or rec.until in _noticed:
         return
     key, mark = f"{a2a.user_prefix()}term", str(rec.until)
     try:
         posts = await client.posts_after(tasks.since_ms())
-        if not any(p.props.get(key) == mark for p in posts):
+        if not any(p.props.get(key) == mark and _marker(client, p, posts, unplaced=True) for p in posts):
             props = {**(a2a.props(kind=a2a.REMINDER) or {}), a2a.system_key(): True, key: mark}
             text = term_text(rec)
             stats.record("post", chars=len(text), w="other")
