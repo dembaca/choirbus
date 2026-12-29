@@ -51,6 +51,11 @@ def handed_here(entry: str) -> bool:
     return entry in foreignentry._handed
 
 
+def not_handed(entry: str) -> None:
+    """The way of the released post to the agent's queue broke off after `take`: it is handed over again."""
+    foreignentry._handed.discard(entry)
+
+
 def collected(entry: str) -> None:
     """The agent collected the post this process handed over: a released one's entry is no longer `pending`, one
     handed on the inbox's way (`out`) goes."""
