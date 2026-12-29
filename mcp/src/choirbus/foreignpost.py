@@ -6,8 +6,9 @@ from __future__ import annotations
 from dataclasses import replace
 
 import asyncio
+import contextlib
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from typing import TYPE_CHECKING, Any
 
 from . import a2a, asks, foreignentry, foreignhold, foreignslot, stats
@@ -28,16 +29,30 @@ BUSY_RETRY_SEC = 0.2  # this many seconds apart (the lock itself waits foreignho
 async def off_loop(fn: Callable[..., Any], *args: Any, **kw: Any) -> Any:
     """A call into the store, whose lock may wait up to foreignhold.LOCK_SEC: in a thread, never in the loop. A
     write whose lock was not free or that failed (foreignhold.Busy: nothing counted) is tried again, BUSY_TRIES in
-    all; then Busy goes to the caller, which keeps the post to be judged again."""
+    all; then Busy goes to the caller, which keeps the post to be judged again. A cancel ends the caller once the call
+    under way is through: no write lands after the path that began it is over."""
     for n in range(BUSY_TRIES):
         try:
-            return await asyncio.to_thread(fn, *args, **kw)
+            return await _to_its_end(asyncio.to_thread(fn, *args, **kw))
         except foreignhold.Busy as exc:
             if n + 1 >= BUSY_TRIES:
                 raise
             log.info("foreign requests: the store waits (%s): tried again", exc)
             await asyncio.sleep(BUSY_RETRY_SEC)
     raise foreignhold.Busy("not tried")
+
+
+async def _to_its_end(call: Coroutine[Any, Any, Any]) -> Any:
+    task = asyncio.ensure_future(call)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait({task})
+        if not task.cancelled():
+            task.exception()  # taken note of: the cancel goes first
+        raise
 
 
 async def system_reply(client: ChatPort, held: Held, text: str) -> None:

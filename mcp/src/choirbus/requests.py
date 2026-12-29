@@ -258,7 +258,8 @@ async def _unsubscribe(sub: Any) -> None:
 async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = None, *,
                   timeout: float | None = None, prefix: str | None = None,
                   most: int | None = None, written: Callable[[], None] = _nothing,
-                  request_id: str | None = None, tell_wait: bool = False) -> dict[str, Any]:
+                  request_id: str | None = None, tell_wait: bool = False,
+                  headers: dict[str, str] | None = None) -> dict[str, Any]:
     """Ask the bridge for one ``kind`` and collect its answer (``default_timeout``:
     ``HISTORY_SEC`` for a history read, ``REQUEST_SEC`` for the other kinds).
 
@@ -274,7 +275,8 @@ async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = N
     the bridge does not have the request. ``request_id``: the id of a request sent before (``new_id``), for a
     repeat the bridge must know as one (RT-6.67 step 11); in any other form a ``ValueError``. Without it every
     call has an id of its own. ``tell_wait`` puts ``timeout`` into the envelope as ``wait_ms``, so the bridge posts
-    nothing after it (RT-6.13 step 7).
+    nothing after it (RT-6.13 step 7). ``headers``: filled with the NATS headers of the answer's first part, which
+    only the bridge may publish (RT-6.13 step 7: the prompt post's time); nothing in the body.
 
     Raises ``RequestError`` when the bus is not connected, when nothing answers within
     ``timeout`` (``Unanswered`` when no part came), when the bridge answers with an error (the scaffold
@@ -291,8 +293,13 @@ async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = N
     body = _body(request_id, kind, payload, round(timeout * 1000) if tell_wait else None)
     nc = _connection(bus)
     answers: asyncio.Queue[Any] = asyncio.Queue()
+    first = [headers is not None]
 
     async def on_answer(msg: Any) -> None:
+        if first[0] and headers is not None:
+            first[0] = False
+            got = getattr(msg, "headers", None)
+            headers.update(got if isinstance(got, Mapping) else {})
         answers.put_nowait(msg)
 
     sub = await _subscribed(nc, answer_subject, on_answer)

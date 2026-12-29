@@ -102,6 +102,8 @@
   --nav-avatar: #ffffff;
   --nav-avatar-text: #1c4dba;
   --live: #aeec46;
+  /* the light of an agent, a home and their line in the graph: something just happened; no state has it */
+  --blip: #0094b2;
   --nav-error: #ff8a82;
 
   /* the accent (cobalt here, light blue in dark) and the buttons */
@@ -189,6 +191,7 @@
     --step-check: #e6c35c;
     --state-waiting: #e6c35c;
     --on-step: #020618;
+    --blip: #4ee6ff;
   }
 }
 
@@ -227,6 +230,7 @@
   --step-check: #e6c35c;
   --state-waiting: #e6c35c;
   --on-step: #020618;
+  --blip: #4ee6ff;
 }
 
 * { box-sizing: border-box; }
@@ -425,6 +429,39 @@ button, input, select { font: inherit; color: inherit; }
 
 @media (max-width: 640px) {
   .stage { padding: 14px 16px 28px; }
+}
+
+/* The posts of an agent or a home, and the last hour's curve (#1644): no motion of their own. */
+.count { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.count b { color: var(--ink); font-weight: 600; }
+.count svg { flex: none; vertical-align: -2px; }
+.spark { display: block; color: var(--accent); }
+
+/* The light of an agent or a home (#1644). Transitions only, never a keyframe animation: a transition does
+   not run when an element appears, so a page load, a filter or another grouping moves nothing. */
+.led {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--idle);
+  border-radius: 50%;
+  transition: background-color .9s ease-out, border-color .9s ease-out, box-shadow .9s ease-out;
+}
+.led--lit {
+  border-color: var(--blip);
+  background-color: var(--blip);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blip) 28%, transparent), 0 0 9px 1px var(--blip);
+  transition-duration: .12s;
+}
+.led--none { border-color: transparent; }
+@media (prefers-reduced-motion: reduce) {
+  .led { transition: none; }
+}
+@media (forced-colors: active) {
+  .led--none { visibility: hidden; }
+  .led--lit { forced-color-adjust: none; border-color: Highlight; background-color: Highlight; }
 }
 
 @media (prefers-reduced-motion: reduce) {

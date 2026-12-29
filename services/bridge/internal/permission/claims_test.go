@@ -12,6 +12,8 @@ import (
 // its answer the poll carries once, and Claims says so for the person-DM reader,
 // which leaves exactly those posts; everything else in the DM is the reader's.
 // Each post is carried by one path: an answer once by the poll, never by the reader.
+// A yes from an edited post Claims takes beyond that, and nobody carries it
+// (TestRT667AnEditedYesIsClaimedWithOrWithoutAPromptAnEditedNoOnlyAsAnAnswer).
 func TestRT667ClaimsIsThePollsPredicate(t *testing.T) {
 	r := opened(t)
 	dm := "dm-" + acct

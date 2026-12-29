@@ -338,6 +338,17 @@ export interface AgentCard {
    * never the presence's own time. */
   helloAt: number | null
   lastPostAt: number | null
+  /** The agent is the person's own or trusts them, by its fresh attestation (the server's word): only
+   * such an agent has a light (#1644). Absent from an older server: no light. */
+  ownOrTrusted?: boolean
+  /** Changes with each post in its home the presence states; null for none yet, and on every card that is
+   * not `ownOrTrusted`. The post's time in the stream as the agent states it, unbounded: to compare, never to show. */
+  postMark?: number | null
+  /** Its own posts in its home of the last 24 hours and those of the last hour in twelve parts of five minutes,
+   * oldest first (#1644): null when the presence states none, on an offline card and on every card that is not
+   * `ownOrTrusted`. */
+  posts24h?: number | null
+  postCurve?: number[] | null
   /** Background work that outlives a turn, as its presence states it (#664): counts only,
    * `null` when none runs or an older MCP server states none. */
   background: { subagents: number; jobs: number } | null
@@ -496,7 +507,7 @@ export interface Ask {
   /** The ask's title line, plain text (at most 200 characters). */
   need: string
   at: number
-  /** `expired` after 24 h is a hint: the asking server decides. */
+  /** `expired` after 24 h without an answer is a hint: the asking server decides. */
   end: "open" | "answered" | "expired"
   /** The strongest mark: its asked human is the operator's anchor (ADR-015
    * point 4); null (n/a) until the login's own record, which gives the anchor,

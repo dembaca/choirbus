@@ -27,6 +27,15 @@ describe("the dialog after the first passkey (RT-6.64 step 8)", () => {
     expect(css).toMatch(/\.sign__row \.foreign-after__home \{[^}]*max-width: 100%;[^}]*overflow-wrap: break-word;/)
   })
 
+  it("starts what each home says in one column across the rows, below the name where the window is narrow", () => {
+    expect(html([row("recipes", "open"), foreign("open")])).toContain('<ul class="sign__list sign__list--cols">')
+    const css = sourceText("ui/Homes.css")
+    expect(css).toMatch(/\.sign__list--cols \{ display: grid; grid-template-columns: 28px fit-content\(45%\) minmax\(0, 1fr\) auto;/)
+    expect(css).toMatch(/\.sign__list--cols \.sign__row \{ grid-column: 1 \/ -1; grid-template-columns: subgrid; \}/)
+    expect(css).toMatch(/\.sign__list--cols \.foreign-after li \{ display: grid; grid-template-columns: subgrid; \}/)
+    expect(css).toMatch(/@media \(max-width: 420px\) \{ \.sign__list--cols [^{]*\.sign__says \{ grid-column: 1 \/ -1; \}/)
+  })
+
   it("lists a row per signature: a follow Off, the foreign requests On until their end, home by home", () => {
     const box = html([row("recipes", "open"), foreign("open")])
     for (const t of [

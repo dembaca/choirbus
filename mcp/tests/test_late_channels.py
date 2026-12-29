@@ -272,8 +272,8 @@ async def test_a_post_on_its_way_at_the_loss_does_not_move_the_read_mark_back(
     await until(lambda: lane in watermark.read(w.name), what="the mark at the loss")
     gone = watermark.read(w.name)[lane]
     puts: list[Any] = []
-    put = w.inbox._queue.put
-    monkeypatch.setattr(w.inbox._queue, "put", lambda e: (puts.append(e), put(e))[1])
+    put = w.inbox._queue.put_nowait
+    monkeypatch.setattr(w.inbox._queue, "put_nowait", lambda e: (puts.append(e), put(e))[1])
     free.set()
     await until(lambda: any(e.post.message == text for e in puts), what="the post in the inbox")
     assert watermark.read(w.name)[lane] == gone
@@ -434,7 +434,9 @@ async def test_two_renewals_in_quick_succession_end_in_the_last_ones_state(make:
     await w.renew("home", "guest")
     await w.renew("home", "lobby")
     await until(lambda: w.port._extra_ids() == {"lobby": LOBBY_ID}, what="the last record")
-    await until(lambda: w.port._others_was == {"lobby": LOBBY_ID}, what="the change worked off")
+    await until(lambda: w.port._others_was == {"lobby": LOBBY_ID}, what="the change taken")
+    async with asyncio.timeout(10), w.port._others_lock:
+        pass  # the changes taken are told in order under this lock: the last one is in the inbox now
     last: dict[str, str] = {}  # each change told, or both of a channel passed over: the last word is right
     for e in await w.inbox.take(timeout_sec=1, max_events=10):
         last[str(e.raw["channels"])] = str(e.raw["granted"])

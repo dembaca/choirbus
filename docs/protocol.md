@@ -68,7 +68,8 @@ which come from the directory's membership, not from a bot's.
 Suggested prefixes in threads: `HELLO` (session announcement), `TASK` (a
 top-level post whose thread is the task), `ACK`, `PROGRESS`, `BLOCKED`,
 `RESULT` (or `PR #n`), `IDLE` (turn ended, unreachable until resumed), `BYE`
-(sign-off), `HANDOVER` / `DELEGATE` (coordinator), `DONE` / `CANCEL`. As the
+(sign-off), `HANDOVER` / `DELEGATE` (coordinator), `DONE` / `CANCEL`, and
+`ANSWER` (an agent's answer to a person; the server sets it). As the
 first word of a post they are machine-readable: the MCP server keeps each
 task's state from them and writes `props.a2a` (an A2A TaskState and an intent)
 on its own posts (`post_message` and `reply_in_thread` take the word as
@@ -294,14 +295,18 @@ The three bodies, format v1:
 | `mm_root` | post | The Mattermost id of the thread's root, only in a thread |
 | `root` | post | The root's stream sequence, when the root is on NATS |
 | `files` | post | The files the post carries: their count, or, where the home's file handler is wired (plan B piece 15, on everywhere from 0.118.0), their Mattermost ids — a list of at most 10, each 26 characters of `[a-z0-9]`, none twice. The files stay on Mattermost; a session fetches one by id over its file request (RT-6.23). Without the file handler the count is what a host before the list reads |
-| `cut` | post | `true` when the text was cut: at 16 000 characters, and further until the body fits the stream's 64 KiB |
+| `cut` | post | `true` when the text was cut: at 16 000 characters, and further until the body fits the stream's 64 KiB less 256 bytes left for the headers |
 | `emoji` | reaction, unreaction | The emoji's name |
 | `ref` | reaction, unreaction | The reacted post's stream sequence, when it is on NATS (an ask on Mattermost has none; one over NATS, plan B piece 6, has, which is every ask from 0.118.0) |
 
 There is no `props`: a decoder refuses a `<bus>.hu` body that carries one, an
 unknown or duplicate key, an unknown kind or a malformed id, and a `files` list over
 10, an entry that is no file id, or one named twice. Edits and deletes are not
-carried. An operator switches piece 15 on in a home only once every host **and the bridge** run the release that reads it: an older host or bridge refuses the record and reads every piece of that channel as off at once (hosts first, then the piece).
+carried. Mattermost's times go as NATS headers, never as fields this decoder would refuse:
+`Cb-Edited` on a post the bridge's catch-up read after it was edited, `Cb-Written` on a
+person's DM (`<bus>.hu.dm`), each in ms; a host reads them only on these subjects
+([arc42 §6.42 steps 1 and 9](arc42/06-runtime-view.md#642-peoples-posts-onto-nats),
+[§8.3](arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights)). An operator switches piece 15 on in a home only once every host **and the bridge** run the release that reads it: an older host or bridge refuses the record and reads every piece of that channel as off at once (hosts first, then the piece).
 post, its text included.
 
 ## Over NATS: a person's answer from the operator console

@@ -9,17 +9,16 @@ receives with `wait_for_events` — with their home over NATS, against a real
 nats-server behind a byte proxy (ADR-014 phase 1), and `coord-run` hard-stops
 the coordinator and measures the take-over. Every number it prints is about that
 path: frames the sender handed to the server, frames the receiver's tool
-returned, the time between, and what the stub and the relay saw. It is the same
+returned, the time between, and what the relay saw. It is the same
 bookkeeping (`runner.Run`) and the same formulas the echo run uses, so the two
 runs' numbers compare directly. See [The NATS transport](#the-nats-transport)
 below.
 
 **NATS only.** Since 0.118.0 the server has no Mattermost path (ADR-032): a session
-without a NATS side (`CB_NATS_URL` and a login) refuses every tool. The rig's Mattermost transport, which ran
-the servers against the Mattermost stand-in (`stub.MattermostStub`) through the frame
-proxy (`proxy.GatewayProxy`), went with it: `--transport` takes `nats` alone, the
-default, and `--transport mattermost` exits 2. The stand-in still answers the HTTP
-calls a NATS-home session's tooling may make.
+without a NATS side (`CB_NATS_URL` and a login) refuses every tool. `--transport` takes
+`nats` alone, the default, and `--transport mattermost` exits 2. The rig's stand-in for
+Mattermost, and the proxy that passed HTTP through to it, are gone too (#1550): no host
+has a chat URL.
 
 **What it does not measure:** the 100 human posts under fault of the coordinator
 row, and whether an event was handled twice or not at all across a take-over:
@@ -43,7 +42,7 @@ Two kinds of fault, deliberately in two different places:
 |---|---|---|
 | Server killed (`SIGKILL`) | the operating system, on a process the harness started (`proc.kill_child`) | a fake kill leaves the victim running; the point is that the process is **gone** |
 | Network cut | the proxy aborts the transport with no close frame (`--fault cut`) | a socket the harness merely stops reading still accepts writes, and a clean close is not a cut; the peer must see the connection drop |
-| Frame dropped, duplicated, reordered, stalled, blackholed, half-open, cut (`echo-run`) | a WebSocket proxy in front of the endpoint (`proxy.FrameProxy`; `proxy.GatewayProxy` only in the rig's own tests since the Mattermost transport is gone) | a real endpoint cannot be made to duplicate or reorder a frame on demand. The proxy relays **the server's own bytes** and only decides whether, when and how often the client sees them: the message stays real, its delivery does not |
+| Frame dropped, duplicated, reordered, stalled, blackholed, half-open, cut (`echo-run`) | a WebSocket proxy in front of the endpoint (`proxy.FrameProxy`) | a real endpoint cannot be made to duplicate or reorder a frame on demand. The proxy relays **the server's own bytes** and only decides whether, when and how often the client sees them: the message stays real, its delivery does not |
 | NATS line cut, blackholed, stalled, half-open; server restarted or hung; client killed (`bus-run`) | a byte proxy in front of nats-server (`proxy.ByteProxy`), the operating system for the rest | NATS has no frames to count, so each fault is a window in time; see [The NATS transport](#the-nats-transport) |
 
 `stall` delays **application** frames. Control frames (ping/pong) are handled
@@ -61,12 +60,9 @@ line is not a close: nothing gets an error, the client only notices when its
 own heartbeat gives up. Accepted by a test that dials through the proxy with
 `ping_interval=0.5, ping_timeout=0.5` and sees the connection fail.
 
-The proxy is why "duplicated" and "reordered" are measurable at all. Until
-0.118.0 the bus was pointed at `proxy.GatewayProxy`, which forwarded every HTTP
-request unchanged to the stub and proxied only `/api/v4/websocket` frame by
-frame; with the Mattermost transport gone, the frame faults run in `echo-run`
-alone. `FrameProxy` serves that bare WebSocket endpoint. Both proxies share one
-implementation of the faults (`proxy.FaultRelay`).
+The proxy is why "duplicated" and "reordered" are measurable at all. `FrameProxy`
+serves a bare WebSocket endpoint; its faults are one implementation
+(`proxy.FaultRelay`). The frame faults run in `echo-run` alone.
 
 Invariant: a frame goes out **at most once** unless the fault is `duplicate`.
 Drop, reorder and stall change whether or when, never how often, which is what
@@ -112,19 +108,8 @@ round trip. `bus-run` needs `uv sync --directory mcp` and a nats-server: it runs
 the real server as a subprocess, found by asking each candidate interpreter
 whether it imports the package (this project's own venv does not, by design).
 
-The stub and the HTTP-passing proxy are exercised by the testrig's own tests. The scripts that ran
-the bus's Mattermost adapter against the stub (`stub_roundtrip.py`, `probe_status_shape.py`,
-`probe_bus_calls.py`, `probe_bus_frames.py`) are gone with that adapter (0.118.0, ADR-032): no host
-talks to Mattermost any more, so the stub only answers the calls a NATS-home session's
-tooling may still make.
-
-The stub's `KNOWN` table lists the calls it answers. A run reports any *other*
-call that reached it in `notes`, and `bus-run` exits 1 on it (a new gap is a
-broken rig, not a delivery number).
-
 `bus-run`'s exit code says whether its numbers can be compared: 0 for a run
-whose baseline lost nothing and whose stand-in answered every call, 1 when the
-stub did not know a call, when the receiver's inbox never opened, when the run
+whose baseline lost nothing, 1 when the receiver's inbox never opened, when the run
 sent no frame at all, when a baseline lost a frame, when a fault run whose
 session must come back never did (a send after the window under `restart`,
 `hang`, `cut` and `blackhole`; a post after the resume under `kill-client`: the
@@ -198,7 +183,6 @@ does. What stands in for what (`natsrig.py`):
 | the login service's credential | a static nkey user per agent with the rights `services/auth/internal/callout/perms.go` grants for the home |
 | the login service's streams and consumers | an admin user makes them, and remakes an agent's consumers from the `since` of its CONNECT, which the byte proxy hands it before the server sees it (the callout's part) |
 | the Keycloak login | `natsserver.py`, a shim that installs a stand-in login with the agent's nkey and then runs the server's normal entry point; product code unchanged |
-| Mattermost | the stub, for the half of a NATS-home session that still uses it (bot, roster, status) |
 | the bridge's records (only with `CB_PLANB_TEST=2`) | the admin writes the bridge's signal with the bot prefix `agent-`, a bot record per agent and the owner's account record, again every 60 s (`Admin.play_bridge`) |
 
 The config, the streams and the consumers copy the `rig` fixture and
@@ -239,7 +223,8 @@ Isolation: each run gets its own 0700 temporary directory, its own JetStream
 store and an ephemeral port, and the host's `CB_*`/`MM_*` are stripped. The
 nats-server ends with the rig, also when the rig is killed with SIGKILL
 (`natsproc.py`, which the bus's and the console's tests start theirs with, too;
-#1377). Session processes such a kill leaves behind are no process group of the
+#1377). Its `start` serves those tests: different free ports, new ones when the server
+ends at its start, and its last line after 20 s at most (#1846). Session processes such a kill leaves behind are no process group of the
 rig's own, but they hold no shared port or store, so the next run is unaffected:
 `pgrep -fl 'bus-testrig-'` lists them (their state directories name it) and
 `pkill -f 'bus-testrig-'` stops them; a stray one costs a process, not a run. If
@@ -300,27 +285,20 @@ holder's presence turned stale, a lower bound. A hard-stopped holder sends no
 old: three stops on 2026-11-26 measured 89, 90 and 120 s (the rig's `CB_HEARTBEAT_SEC=30` — the bus minimum, the default is 300 — adds the second beat), against the phase-4
 target of 30 s. The run exits 1 when any hard stop was not taken over within `--deadline-sec` (fewer take-overs than stops, #822), and when none was; the 30 s target at p95 is a reported number (`takeover_p95`), not an exit code, since today's NATS crown cannot meet it (90 to 150 s, above).
 
-`coord-run --no-bot` runs the same stops with sessions that have no Mattermost bot (plan B
-piece 14, RT-6.18 step 13): no token, no registrar, and the admin writes what the login
-service writes for a fully switched home (`Admin.play_planb`, again every 600 s): each
-agent's channel record and its attestation (no plan B record since 0.123.0, #1023)
-(with piece 4 on, a claimant without one does not stand, and every session would see only
-itself as the holder). Each session's `session_start` decides no bot from those records
-(`CB_PLANB_TEST` would not do, the decision ignores it), and its crown log is keyed by its
-NATS name. `--mixed` gives every other session its bot (the first has one). The report adds
-`bots`, `two_crowns` (samples in which two live sessions' crown logs both held the crown),
-`mattermost_calls` (what reached the stub) and each stop's `killed_bot`/`successor_bot`;
-the run exits 1 on two crowns, and with `--no-bot` on any request to the stub. The consumers
-follow `consumers/manager.go` here too: the attestations, the people's lanes and the channel
-record. `tests/test_coord_nobot.py` runs one stop of each against a real nats-server.
+The login service's records every session reads (RT-6.18 step 13) the admin writes too
+(`Admin.play_planb`, again every 600 s): each agent's channel record and its attestation
+(no plan B record since 0.123.0, #1023; with piece 4 on, a claimant without one does not
+stand, and every session would see only itself as the holder). The consumers follow
+`consumers/manager.go`: the attestations, the people's lanes and the channel record.
+The report adds `two_crowns` (samples in which two live sessions' crown logs both held
+the crown), and the run exits 1 on any. `tests/test_natsrig.py` runs one stop against a
+real nats-server.
 
-```
-uv run --directory testrig bus-testrig coord-run --no-bot --stops 1 --sessions 2 --summary
-uv run --directory testrig bus-testrig coord-run --mixed --stops 1 --sessions 2 --summary
-```
-
-CI (`.github/workflows/testrig.yml`): the `harness` job runs `--fault all --count
-10`, one hard stop and, with `CB_PLANB_TEST=2`, a cut of 20 posts on every PR; the
+CI (`.github/workflows/testrig.yml`): the `harness-suite` job runs the rig's tests and
+the `harness-rigs` job `--fault all --count 10`, one hard stop and, with
+`CB_PLANB_TEST=2`, a cut of 20 posts, both on every PR into `main` and push to `main`
+that touches `testrig/` or `mcp/` (a PR into `dev` only with the `ci` label) and on
+every dispatch; the
 `full-nats` job runs 100 messages per fault, hard stops of the coordinator and, with
 `CB_PLANB_TEST=2`, every fault with 100 messages again and one cut of 120 s (longer
 than a presence stays fresh, 90 s), only by dispatch (`workflow_dispatch`): by hand, and
@@ -330,6 +308,147 @@ presence timers) or 5 (`dev`'s run before a release). `coord-run`
 fails when any stop was not taken over (fewer take-overs than stops); ADR-014's 30 s at
 the 95th percentile is reported in the summary, not a failure.
 
+## Scripted agents (#1810)
+
+```
+CB_NATS_SERVER=/path/to/nats-server uv run --directory testrig pytest -q tests/test_scripted_agent.py
+```
+
+The first stage of the automated lab run, without Docker. `scripted.ScriptedAgent` is one
+session whose processes follow each other: `start` runs a real MCP server (the `natsserver`
+shim) on the session's identity and state directory and waits for its NATS name and until
+`bus_info` says it is on the bus (its first `wait_for_events` reads the backfill once, and before
+the bus started that read finds nothing newer than the marks), `call` is one `tools/call`,
+`drain` calls `wait_for_events` until nothing came for a few seconds and returns the events
+(`catching_up`, `hint` and `more_pending` go to `controls`, and count as something that came);
+`drain(after=...)` also waits for an event outside the session, such as the bridge's answer to
+the history read (`BridgeStandIn.answered`: a channel read forward from `since`, as the backfill
+asks, not a read from the newest post back or of one thread), counts the quiet from it and fails
+without it; `person_handled` waits until the running process's NATS port has handled a person's
+event (a test-only note the rig's shim writes once `NatsPort._on_person` returned,
+`natsserver.observe_people`, only for processes a `LocalLab` spawns, observing: the method runs
+unchanged), since the first `wait_for_events` sends its history request only for what the process
+already holds and `on_bus` proves the login, not that a person's post is in; `end` closes
+stdin (`bye`), `kill` SIGKILLs the process group, and `resume` (a `start` after either) is the
+same session as `claude --resume` gives it: same NATS name, same marks file, people file and
+asks. The agent gets a `spawn` callable for its processes and knows nothing else about NATS or
+the login, so a `dev/compose` provider can hand it its own.
+
+`scripted.LocalLab` is the local provider: the nats-server of `natsrig` (through
+`natsproc.popen`, 127.0.0.1), the byte proxy that hands each CONNECT to the login service's
+stand-in first, and three stand-ins on the admin connection:
+
+| Part | In the lab |
+|---|---|
+| the login service at each login | `LabLogin`: the consumers from the hello's `since`, the people consumer anew from `@hu.<channel>` (with `bus.ans`/`bus.remark`, as `consumers/manager.go`), the TRUST stream (`TrustStreamJSON`) and `<agent>_trust` (`trust.<home>.*`, from the stream's start) anew at every login, the channel record with `cut: {"for": <cuts>, "channels": []}` (nothing moved), and the attestation with `attest_sec` validity (`callout.Lifetime`, 15 min, unless a row shortens it), written before the login's answer or, with `attest_delay_sec`, that long after it: the agent's own owner (`LocalLab(owners=...)`, `testrig` by default), trusting that owner alone, `home_owner`, `home_public: false`, and `owner_key_list` where `key_lists` names a word for the owner; `unbound` waits until no ended process's subscription holds a consumer (#213) |
+| the bridge | `BridgeStandIn`: its signal (bot prefix `agent-`, pieces 6 and 7, the two the bridge always names; not 15, the agent's reply to a person's DM, which the stand-in does not answer), the anchor records of the person and of every agent's owner, and a bot record per agent whose `owner_account` is its owner's own Mattermost account (each person has one of their own); a person's post (with `files: 0`, the bridge's count for a post without files), reaction, unreaction and DM onto `<bus>.hu` / `<bus>.hu.dm`; the history read with each home NATS post's Mattermost copy under its agent's bridge bot (`x_nats_id`), the person's posts beside them (under the person's account, `type`, `props` and `bot` left out when empty, as `history.answerPost`), each answer noted with its time and copies (`answers`); every answer one part (`part: 1`, `last: true`, no `code`); every other request refused |
+| the console | `ConsoleStandIn`: a person's "Accept foreign requests from" and "Accept tasks from" (the `follow` record, RT-6.54 step 1) without a signature (RT-6.64: empty `signer_key` and `proofs`, the canonical bytes copied from `signedobj.py` and `pinning.make_envelope`) on `trust.<home>.<anchor>` |
+
+`BUS` gets one message in a channel no session has before the run, so a session's first post
+is never sequence 1 (no mark names sequence 0). A row waits `backlog.SKEW_SEC` (5 s) and one
+more after what happens while a session is off: an event stored within that before a login
+counts as new. `LocalLab.nats_down(sec)` ends the nats-server and starts it again `sec` later on
+the same port and store, while the session processes keep running and reconnect.
+
+Rows (`tests/test_scripted_agent.py`): **lab Test 8**, a person's yes on the ask, a reply in
+its thread and a DM while the session is off (a clean end); then, after a SIGKILL, the yes
+taken back and an agent's post: each arrives once with the right `replayed`/`stale`, and no post
+the session had comes again, by NATS or as the bridge's copy (#1807); of those copies its reads
+keep its own open ask's alone, which arrives once (its marks are past the ask, so the ask's NATS
+original does not come again in this row). A second run with
+`watermark.first` disabled in the session processes requires those copies to come: at least one
+arrival whose Mattermost id `k<seq>` names a NATS post the session had, by an agent's bridge bot. **8b**, the
+same answers after an attestation of 20 s ran out. Two rows pin the copy of the session's own
+ask: an open ask's copy arrives once after the resume (RT-6.36 step 4), and, after a resume that
+reads no history, the copy of an ask answered before the end (closed or not) does not come again. **9**, a person's DM to the
+session while it is ended (a clean end or a SIGKILL): after the resume it arrives once, `dm`
+with no channel, `task_only`, `replayed` and `stale`, not `from_trusted_human` (RT-6.67 step
+10); a DM after the resume arrives once, neither `stale` nor `replayed`, trusted. `LabLogin` keeps
+the DM consumer on the new session where the login service remakes it after what it delivered
+(`restartOf`). **17**, a DM from x (P's agent, wearing the home's crown) to y (Q's agent), one row
+per level of Q's unsigned "Accept foreign requests from" (RT-6.64): without a record it wakes y
+as a `foreign` request, "Home members" hands it over `foreign` and `request_ok`, "Nobody" holds it
+back (`held_back`, `gated`, "held back, from <who>"), and "People I approve" holds it back with the
+server's ask to Q in the home (card scope `foreign_request/1`, no text of a DM) and a system DM
+back to x (RT-6.63 steps 5 and 6); a held DM's text reaches y in no way, also after y ends and
+resumes, and y's new process closes the earlier process's ask with its ✅, asks no new one (a held
+DM cannot be read again) and tells x once to write anew (RT-6.63 step 7). **14**, unsigned: q (Q's agent) wears the crown of Q's home, and P's unsigned "Accept tasks
+from" Q's coordinator counts at a (P's agent; RT-6.64, RT-6.54 steps 2 to 4): q's `TASK` root and
+its reply in that thread arrive at a `followed` with the record's id and `followed_by` P, still
+`foreign` and never `from_trusted_human` (step 5), while a root that is no `TASK`, a reply under it,
+a `TASK` after the record ran out and a `TASK` with no record carry no follow mark. **8c**, the same process all along:
+after a yes, the NATS connection is gone longer than the attestation holds (12 s, the server
+away 14 s); as it comes back the person answers the ask again (no), takes the yes back,
+writes in its thread, or answers a new ask (asked after the first was closed, with two
+alternatives) yes and then no; the reconnect's login attests the session before its answer or
+8 s after it. Each event arrives once, in the order sent, by `wait_for_events`, and counts as
+the trusted human's (`from_trusted_human`, nothing `expired`, `unsigned`, `not_approver` or
+`gated`); after the yes and the no the session's ask record names the no as `chosen`. A row of
+its own keeps the connection up (RT-6.42 step 9a): the session takes a yes, the person's no on
+the same ask reaches its process while the attestation holds, the agent reads only once the
+attestation ran out, and a new one is written 8 s later (`LabLogin.attest_later`); a result
+before the no says in a hint that people's events wait, and the no arrives once, after the new
+attestation, and counts; the ask record and the ask's card in `get_thread` name the no. 8c runs
+only with `LAB_REPEAT=<n>`, n runs per variant (event × attestation timing, about 35 s each),
+and the summary tallies the runs per variant with each failure's message:
+
+```
+LAB_REPEAT=10 CB_NATS_SERVER=/path/to/nats-server uv run --directory testrig --with pytest-xdist \
+    pytest -q -n 3 tests/test_scripted_agent.py -k lab8c
+```
+
+Where the login service itself (`services/auth`) would differ in 8c: after a lost connection
+(the hello's `lost`) it creates every consumer it makes anew paused, 10 s
+(`consumers.DefaultPauseAfterLoss`) and the people's and the direct messages' 15 s (`pauseOf`,
+RT-6.35 step 3a), so a person's event reaches the host only that long after the reconnect's
+login; `LabLogin` reads no `lost` and makes no consumer paused. And the login service refuses
+a login whose attestation it cannot write (`callout.NATSAttester.Publish`: written only once
+PRESENCE returns exactly those bytes as the last message on its subject, else the login fails),
+so the variant `attest-8s-later` (`attest_delay_sec`) models a delay the login service does not
+produce: it stands for a host that reads the new attestation after the events.
+
+What the stand-ins leave out, beside the 8c differences above:
+
+- **The history read** (`BridgeStandIn.history` against `services/bridge/internal/history`): no
+  `metadata.reactions` (the bridge's read carries each post's reactions, a person's 👍 on an ask's
+  copy among them); the payload's `newest`, `before` and `nats_thread` are not read (no read from
+  the newest post back, no thread by its bus id, and piece 13 is not in the signal); no membership
+  check (the bridge answers only in a channel the agent announced a membership of); no strict
+  payload check (an unknown key or a bad channel token is not refused) and no error `code`; no
+  `file_count`, `file_ids` or `delete_at`, no deleted or edited post; a copy's `props` hold only
+  `x_nats_id` and its `message` is the NATS text as it is (no mirror props, no answer card); one
+  Mattermost channel id for every home; a copy exists for every NATS post of the home as soon as
+  BUS holds it, where the bridge's mirror posts each copy itself; a person's row names the anchor as
+  the name shown.
+- **The login service's consumers:** no consumer is made paused (no `lost`, no `pausedIfBound`);
+  a `bye` removes nothing, where the login service removes the agent's consumers made before the
+  bye's server time unless the agent logged in again since (`consumers.Manager.WatchByes`,
+  `RemoveBefore`), so after a clean end the stand-in's next login keeps each consumer whose position
+  the hello does not name, as after a SIGKILL;
+  the hello's `@unhandled` is not read (`restartOf`, #1446); a consumer the stand-in makes without
+  a position starts at "new" (DeliverNew), where the login service starts it at the stream's next
+  message by sequence (`startOf`), a start a later login can return to; at a new session's login
+  the DM consumer is kept where the login service remakes it after what it delivered. No KEYS
+  stream and no keys consumer (the key list records, RT-6.55): the attestation's `owner_key_list`
+  is the only word on a person's keys.
+- **The lab round:** of its tests (#1810) this round runs 8 (with 8b and 8c), 9, 14 and 17, and of
+  14 and 17 only the part with an unsigned setting (RT-6.64): a setting signed with a passkey needs
+  the console in a browser. Not covered here: every test of the console in a browser (asks and
+  permission cards, passkeys, a member's view, the console after a NATS restart), the crown moving
+  between two sessions, an answer in the first seconds after a start, a real Claude Code, a real
+  Mattermost and its mobile app.
+
+What the compose version adds: the real bridge's copies and history, the real login service's
+records, Mattermost people; the login service's `Lifetime` is a constant there, so 8b and 8c
+need a setting first.
+
+The lab removes what it made: state directories, the nats-server, the session processes. After
+every row, passed or failed, a fixture checks that each process its labs started (`LocalLab.pids`:
+the agents' processes and every nats-server, a restarted one too) is gone, in the teardown, so a
+row's own failure is not masked. A lab's end fails, when the row has not failed already, where a
+stand-in failed without failing a call: the bridge's request handler, or an agent whose last login
+the login stand-in refused (`ByteProxy.failures`).
+
 ## Layout
 
 ```
@@ -338,17 +457,16 @@ testrig/
   measurands.toml       the names, their acceptance row, their status
   src/bus_testrig/
     cli.py              bus-testrig measurands | echo-run | bus-run | coord-run
-    gateway.py          one port speaking HTTP and the WebSocket upgrade
-    stub.py             MattermostStub: the measured REST answers and a scripted socket
     bus.py              the MCP server as a subprocess
     measurands.py       reads measurands.toml; a run cannot report an undeclared name
-    proxy.py            the proxies (WebSocket-only, HTTP-passing, bytes for NATS) and the faults
+    proxy.py            the proxies (WebSocket frames, bytes for NATS) and the faults
     proc.py             the operating-system faults, and where they cannot be produced
     runner.py           a run's bookkeeping, the percentiles, the report, the summary
     natsrig.py          the NATS transport: nats-server, the login service's part, the run
     natsproc.py         starts a nats-server that ends with its process, on 127.0.0.1 only (also the tests')
     natsserver.py       the shim a NATS-home session runs (a stand-in login)
     coord.py            hard stops of the coordinator and the take-over
+    scripted.py         scripted agents (end, resume) and the local lab's login and bridge stand-ins
   scripts/ci_fault_check.py  the CI check that a fault changes the numbers
   tests/              against the real websockets library, a real killed process
                       and, in test_bus_process.py, the real MCP server

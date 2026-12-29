@@ -3,12 +3,15 @@ import { useEffect, useMemo, useState, type ReactNode } from "react"
 import type { AgentCard, AgentStatsRow, Ask, ConsoleApi, Post, ThreadPage } from "../api/types"
 import { clock, since } from "../clock"
 import {
-  NO_AGENT_ROW, NO_LAST_POST, STATS_ROWS_NOTE, agentName, askerName, equivalentsFact, harnessAndModel, type Fact, isOpen,
-  rowTokensToday, stateClass, stateText, tokenCount,
+  NO_LAST_POST, STATS_ROWS_NOTE, agentName, askerName, equivalentsFact, harnessAndModel, type Fact, isOpen,
+  missingNumbers, rowTokensToday, stateClass, stateText, tokenCount,
 } from "./agents"
 import { AgentLabel, Context, NameSub, SharedMark, nameTitle } from "./AgentList"
 import { AskLink } from "./AskLink"
 import { CrownIcon } from "./icons"
+import { Led } from "./Led"
+import { PostCount, agentPosts } from "./PostCount"
+import type { Light } from "../live"
 import { running } from "./gaps"
 import { MarkdownInline } from "./markdown"
 import "./Detail.css"
@@ -48,13 +51,23 @@ function Threads({ api, card, ask, itsAsks, onFail }: {
   )
 }
 
+/** The agent's asks nobody answered: the threads of an expired one stay too, until its agent ends it. */
+function unansweredOf(card: AgentCard | null, asks: Ask[]): Ask[] {
+  return card ? asks.filter((a) => a.by === card.name && a.end !== "answered") : []
+}
+
+/** The light before the title; no gap for an agent without one. */
+function TitleLed({ light }: { light?: Light }) {
+  return light === undefined || light === "none" ? null : <Led light={light} />
+}
+
 /** An agent's detail, the content of the drawer from the right (#283; ADR-015
  * points 3 and 6): the full card, the task rows it holds, the session's age,
- * the time since its last post, its HELLO thread and the threads of its open
- * asks. An ask opened from a list shows on top of its agent's detail, or alone
+ * the time since its last post, its HELLO thread and the threads of its
+ * unanswered asks. An ask opened from a list shows on top of its agent's detail, or alone
  * when its agent is gone. Read-only: no answer button (stage 1). The cross
  * closes it; the drawer around it handles Esc and the arrow keys (App). */
-export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, onShowAsk, threads = true }: {
+export function Detail({ api, card, ask, asks, stats = null, light, onClose, onFail, onShowAsk, threads = true }: {
   api: ConsoleApi
   card: AgentCard | null
   ask: Ask | null
@@ -62,6 +75,8 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, on
   /** The per-agent rows of `GET /v1/agent-stats` by agent (#201); null
    * while none was read. */
   stats?: ReadonlyMap<string, AgentStatsRow> | null
+  /** The agent's light (#1644). */
+  light?: Light
   onClose: () => void
   onFail: Fail
   /** A click on an ask here: the Asks page with that ask unfolded (#669); without
@@ -73,9 +88,9 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, on
   // #199: the agent's name; its id on the bus in the title and the facts
   const named = card ? agentName(card) : ask ? askerName(ask, []) : null
   const title = named?.text ?? ""
-  const itsAsks = card ? asks.filter((a) => a.by === card.name && isOpen(a)) : []
+  const itsAsks = unansweredOf(card, asks)
   // its other open asks, beside the one opened; tinted when one is yours
-  const others = itsAsks.filter((a) => a.id !== ask?.id)
+  const others = itsAsks.filter((a) => isOpen(a) && a.id !== ask?.id)
   const othersForYou = others.some((a) => a.forMe === true)
   return (
     <div className="detail">
@@ -88,6 +103,7 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, on
       </div>
       <div className="detail__head">
         <div className="detail__title">
+          <TitleLed light={light} />
           <h1 className="mono" title={card ? nameTitle(card) : named?.id}>{title}</h1>
           <NameSub name={named} />
           {named?.shared && <SharedMark />}
@@ -98,6 +114,7 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, on
             </span>
           )}
           {!card && ask?.agentGone && <span className="pill pill--offline">agent gone</span>}
+          <PostCount of={agentPosts(card)} />
         </div>
         {card && (
           <span className="detail__sub">
@@ -172,7 +189,7 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, on
               </ul>
             </section>
           )}
-          {card && <Today row={stats === null ? undefined : stats.get(card.name) ?? null} />}
+          {card && <Today card={card} row={stats === null ? undefined : stats.get(card.name) ?? null} />}
           {card && <Facts card={card} />}
         </aside>
       </div>
@@ -185,18 +202,13 @@ function kicker(card: AgentCard | null | undefined): string {
   return card ? `Agent · for ${card.for}` : "Ask"
 }
 
-/** The agent's numbers of the last 24 hours (#201, `GET /v1/agent-stats`):
- * tokens (in input-token equivalents, as the stats page counts, and raw) with the split by type, posts, wakes and tool calls. `row`: undefined
- * while none was read, null when the agent has none (another owner's, not
- * running now, or an own one before its first STATS part). A number no part states is n/a, never 0; no share of the
- * overhead is computed here (its sums cover only the parts that state it). */
-function Today({ row }: { row: AgentStatsRow | null | undefined }) {
-  const tok = row?.tok24h ?? null
-  const n = (v: number | null | undefined) => (v === null || v === undefined ? "n/a" : String(v))
+/** The Today section's facts of one row. */
+function todayFacts(row: AgentStatsRow): Fact[] {
+  const tok = row.tok24h
+  const n = (v: number | null) => (v === null ? "n/a" : String(v))
   const t = (v: number | null | undefined) => tokenCount(v ?? null)
-  const day = rowTokensToday(row)
-  const facts: Fact[] = row ? [
-    equivalentsFact(day),
+  return [
+    equivalentsFact(rowTokensToday(row)),
     ["Tokens (raw)", t(tok?.all)],
     ["Input", t(tok?.in)],
     ["Cache read", t(tok?.read)],
@@ -206,16 +218,26 @@ function Today({ row }: { row: AgentStatsRow | null | undefined }) {
     ["Posts", n(row.posts24h)],
     ["Wakes", n(row.wakes24h)],
     ["Tool calls", n(row.tools24h)],
-  ] : []
+  ]
+}
+
+/** The agent's numbers of the last 24 hours (#201, `GET /v1/agent-stats`):
+ * tokens (in input-token equivalents, as the stats page counts, and raw) with the split by type, posts, wakes and tool calls. `row`: undefined
+ * while none was read, null when the agent has none (another owner's, not
+ * running now, or an own one before its first STATS part; no section for an offline one). A number no part states
+ * is n/a, never 0; no share of the overhead is computed here (its sums cover only the parts that state it). */
+function Today({ card, row }: { card: AgentCard; row: AgentStatsRow | null | undefined }) {
+  const missing = missingNumbers(card, row)
+  if (missing === null) return null
   return (
     <section className="panel detail__facts" aria-label="Today">
       <h2 className="section-title">Today</h2>
       {row === undefined && <p className="muted small">Not read yet.</p>}
-      {row === null && <p className="muted small">{NO_AGENT_ROW}</p>}
+      {missing && <p className="muted small">{missing}</p>}
       {row && (
         <>
           <dl>
-            {facts.map(([k, v, title]) => (
+            {todayFacts(row).map(([k, v, title]) => (
               <div key={k} className="detail__fact"><dt>{k}</dt><dd title={title}>{v}</dd></div>
             ))}
           </dl>
@@ -265,6 +287,12 @@ function Facts({ card }: { card: AgentCard }) {
   )
 }
 
+/** Whose an ask that has not expired is to answer: yours, or one you may answer. */
+function WhoseChip({ ask }: { ask: Ask }) {
+  if (ask.forMe) return <span className="chip chip--for-me">for you</span>
+  return ask.mayAnswer ? <span className="chip chip--may-answer">may answer</span> : null
+}
+
 /** One ask on the page: its title, kind, who asked whom. Read-only: it is
  * answered on the Asks page, where its link leads (#669), or in its thread in
  * the chat. */
@@ -273,10 +301,11 @@ function AskBlock({ ask, by, onShow }: {
   by: { text: string; shared: boolean; id: string }
   onShow?: (ask: Pick<Ask, "id" | "by">) => void
 }) {
+  const expired = ask.end === "expired"
   return (
     <section className="detail__ask" aria-label="The ask">
       <h2 className="section-title detail__ask-title">
-        {ask.forMe ? "Waiting on you" : "Open ask"}
+        {expired ? "Expired ask" : ask.forMe ? "Waiting on you" : "Open ask"}
       </h2>
       <strong className="detail__ask-need"><MarkdownInline text={ask.need} /></strong>
       <span className="muted">
@@ -284,18 +313,16 @@ function AskBlock({ ask, by, onShow }: {
         {ask.human && <> to {ask.human}</>} · asked {since(ask.at)} ago
       </span>
       <span className="detail__ask-marks">
-        {ask.forMe && <span className="chip chip--for-me">for you</span>}
-        {!ask.forMe && ask.mayAnswer && <span className="chip chip--may-answer">may answer</span>}
-        {ask.end === "expired" && <span className="chip chip--expired">expired</span>}
+        {!expired && <WhoseChip ask={ask} />}
         {ask.agentGone && <span className="chip chip--expired">agent gone</span>}
       </span>
-      <span className="detail__ask-note">
+      {!expired && <span className="detail__ask-note">
         {ask.forMe === null
           ? "Read-only; whether it is yours is n/a until your own credential gives your anchor."
           : ask.forMe
           ? "Answer it in its thread in the chat; the console shows it until the agent ends it."
           : "Another human's ask, shown read-only."}
-      </span>
+      </span>}
       <AskLink ask={ask} onShow={onShow} className="detail__ask-open">Open on the Asks page</AskLink>
     </section>
   )
@@ -303,8 +330,8 @@ function AskBlock({ ask, by, onShow }: {
 
 /** The bus's words (protocol.md): only these become a chip. */
 export const BUS_WORDS: ReadonlySet<string> = new Set([
-  "ACK", "NO", "PROGRESS", "RESULT", "DONE", "WAITING", "IDLE", "BYE", "TASK",
-  "ASSIGNMENTS", "HELLO", "BLOCKED", "DELEGATE", "HANDOVER",
+  "ACK", "NO", "PROGRESS", "RESULT", "ANSWER", "DONE", "WAITING", "IDLE", "BYE", "TASK",
+  "ASSIGNMENTS", "HELLO", "BLOCKED", "DELEGATE", "HANDOVER", "CANCEL",
 ])
 
 /** The bus word a post starts with, bare or in backticks as the agents

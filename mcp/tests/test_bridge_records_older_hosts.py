@@ -30,7 +30,7 @@ from older_hosts import (
     tag_source,
 )
 
-from choirbus import attest, natsbus, permission
+from choirbus import attest, backlog, natsbus, permission
 from choirbus import requests as bus_requests
 
 RECORDS = TESTDATA / "bridge_records"
@@ -40,16 +40,22 @@ TODAY = {"natsbus": natsbus, "requests": bus_requests, "attest": attest}
 # module-level name it reaches (older_hosts.reader_digest).
 READERS = {
     "natsbus": ("decode_bot_record", "decode_bridge_signal_pieces", "decode_person", "decode_relay",
-                "decode_goal", "decode_presence_card"),
+                "decode_goal", "decode_presence_card", "decode_console_answer"),
     "requests": ("_decode_answer",),
     "attest": ("pinned", "verify_mode", "verify_mandate", "verify_debug", "verify_crown"),
 }
 JWS = ("bridge-crown.jws", "bridge-debug.jws", "bridge-mandate.jws", "bridge-mode.jws")
 PROVEN = {
     # RT-6.67 (#1756): `decode_presence_card` joined the readers (the presence that states `person_dm`); the
-    # tags pass with it, v0.131.0 and v0.132.0 too
-    "natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card":
-        "4b7c0583d7a5f6c2d825e7e64076b222703d19464f3465bbb366a3412c4fee6a",
+    # tags pass with it, v0.131.0 and v0.132.0 too. RT-6.37 step 6 (#1644): the card gained `posts` and
+    # `post_curve`, keys an older reader ignores: the tags pass again. RT-6.42 step 1, RT-6.13 step 7: PersonMessage
+    # gained `edit_at` and `mm_at`, filled from the bridge's headers outside `decode_person`; the body is unchanged
+    # and the tags pass again. RT-6.65 step 4: `decode_console_answer` joined them, likewise (both sides, recomputed)
+    ("natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card"
+     "+decode_console_answer"):
+        "486d21d49a90435100d3c40af84795ab1470cb8d3b70dcd0e9807d88ccc0633d",
+    # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
+    # which this walk reaches; no reader of a bridge record changed: the tags pass again
     "requests.py _decode_answer":
         # #352: natsbus's presence card gained `hello` and `capabilities`, which the walk reaches
         # from here; the older readers pass with the tags, so only the digest moves. #831: planb.py
@@ -297,20 +303,59 @@ PROVEN = {
         # bus writes it, no host reads it, and no reader of a bridge record changed: the tags pass again
         # RT-6.65 step 4: the backlog is handed on only once the session knows its own asks (`NatsBus._knows_asks`),
         # which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1749 (RT-6.65 step 4): natsbus counts the failed ticks at one backlog entry for bus_info
+        # (`NatsBus._backlog_fails`), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # RT-6.65 step 4: natsbus tries a backlog entry whose callback fails again, then skips it (`_backlog_skip`,
+        # handover.py), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # RT-6.65 step 4 and dev's changes of 0.133.0 together: no reader of an answer changed; the tags pass again
+        # RT-6.65 step 4: natsbus tries a live event whose callback fails again (`_hand_live`, handover.py), which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again
+        # RT-6.11, RT-6.65: an ask lapses, a permission answer is tried again; no wire form moves, the tags pass
+        # RT-6.65 step 4: a person's live event waits for the session's name and keeps its place; the tags pass
         # RT-6.65 step 4: a lost connection before the verdict (`Backlog.lost`, `backlog._doubtful`), which this walk
         # reaches; no reader of a bridge record changed: the tags pass again
         # #1548 PR 3 (0.133.0): natsbus lost the outgoing `unreact` and `remove=` (no caller since
         # #1775), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # the digest is drawn on the tree that merges #1548 PR 3 with dev (#1767, #1777) and #1782: the tags pass
         # the digest is drawn on the tree that merges the #1756 chain with dev f6ef5e9d7: the tags pass
+        # RT-6.11, RT-6.65: the ask that lapses and dev together; no wire form moves, the tags pass
+        # RT-6.65 step 4 (0.134.0): what NatsBus does with a verdict of the backlog as the connection is lost, which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        # RT-6.65 step 4: `NatsBus` lets an ask lapse by an unsure reply too and counts a repeat as a consumer's first
+        # delivery; no older reader reaches either and no record changes: the tags pass, only the digest moves
+        # RT-6.65 step 4: `NatsBus` lets the answered asks of a channel lapse where people's events are missing for certain;
+        # no older reader reaches it and no record changes: the tags pass, only the digest moves
+        # the digest is drawn on the tree that merges the lapse of asks with dev 3b05c498f: the tags pass
+        # RT-6.35 step 3a: `NatsBus` holds what a lane drops for a new try and hands it on where the try does not bring it;
+        # no older reader reaches it and no record changes: the tags pass, only the digest moves
+        # ... and ends a range of what may be missing only as far as the lane was read again whole: the same
+        # RT-6.65 step 4: `_backlog_item` counts an entry that cannot be read as read; the tags pass again
+        # an entry that cannot be read is told from a verdict (`_backlog_item`), which this walk reaches: the tags pass again
         # RT-6.65 step 4: a choice also replaces an answer that only the asks file names (`Backlog.heard`,
         # `asks.heard_answer`), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # RT-6.42 steps 9a, 9b: what people send waits for the own attestation (`NatsBus.people_known`), which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1690: a gap within PRESENCE_GAP_SEC reconnects at its end (`_presence_gap`, `_presence_gap_due`),
+        # which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1819 (RT-6.36 step 2): natsbus's reconnect waits (`reconnect.py`, `outage.up`), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        # RT-6.37 (#1644): the presence states the agent's posts (postcount.py) and the gap after an early presence
+        # grows with the agents, which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # the digest is drawn on chain/0134-host, the tree that merges #1687, #1690, #1819, #1806, #666, #1787,
+        # #1644 and #311 on dev 01c840808: the tags pass
+        # CodeScene (#1819): `_presence_gap_due` checks its two reasons to stay quiet one by one, which this
+        # walk reaches; no reader's behaviour: the tags pass again
+        # RT-6.42 step 1, RT-6.13 step 7: natsbus reads the bridge's headers on a person's post (`person_times`,
+        # `with_times`) and `request` takes the answer's (`headers`), which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again
+        # test/edited-catchup on chain/0134-dm: both sides above, recomputed
+        # ... and an entry that cannot be read and waits so lets its person's yes lapse; the tags pass again
+        # Helpers split out of asks, backlog and `NatsBus`, no behaviour: the tags pass again
         # #1743 (0.134.0, RT-6.13 step 7): requests.py gained `Unanswered`, PROMPT_SEC and the envelope's
         # `wait_ms`, which this walk reaches; no reader of a bridge record changed: the tags pass again
         # merged with the 0.134.0 permission-prompt chain (14ccf9ee2), the digest recomputed: the tags pass again
-        "25b3d30e9624edd0176090abe8ff691e52dfd461469ea84a8250f7c3105e2ffa",
+        # both chains in one tree: requests.py takes `headers` and `tell_wait`; recomputed, the tags pass
+        "2d18dc33ac31918a9d9f2afac3b20378bd5d57d2bb949d854ba9d10fd7aa457e",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -479,6 +524,34 @@ def test_every_host_reads_a_person_s_post_and_reaction(host: str, monkeypatch: p
     check_proven(from_tag, _digests, PROVEN)
 
 
+PEOPLE = {
+    "hu": ("decode_person", {"v": 1, "kind": "reaction", "mm": "pst0000000000000000000000r", "name": "alice", "emoji": "+1", "ref": 41}),
+    "ans": ("decode_console_answer", {"v": 1, "kind": "answer", "ask": 41, "choice": "go", "card": "0" * 64, "name": "alice"}),
+}
+
+
+@pytest.mark.parametrize("host", (*HOSTS, "v0.131.0", "v0.132.0"))
+@pytest.mark.parametrize("lane", PEOPLE)
+def test_a_kind_a_host_does_not_know_ends_a_yes(host: str, lane: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.65 step 4: no host reads a kind of event it does not know, whatever else the body holds, and today's lets an
+    earlier yes of its person lapse then. So a new kind goes onto a subject of its own, or `Needs:` names the host."""
+    mods, from_tag = _readers(host, monkeypatch)
+    nb, (reader, known) = mods["natsbus"], PEOPLE[lane]
+    if lane == "ans" and from_tag and host in OLDER_HOSTS:
+        assert not hasattr(nb, reader)  # they read no `<bus>.ans`
+    else:
+        body = json.dumps(known | {"kind": "of a later release"}).encode()
+        getattr(nb, reader)(json.dumps(known).encode())
+        with pytest.raises(nb.MessageError, match="unknown kind"):
+            getattr(nb, reader)(body)
+    if host == "today":
+        ack = natsbus.parse_ack("$JS.ACK.BUS.a_hu_home.1.62.1.1800000000000000000.0")
+        assert ack is not None
+        got = natsbus._backlog_item(natsbus._Delivery("home", "hu.home", "alice", ack, body, lane == "ans"))
+        assert (got.kind, got.anchor) == (backlog.UNREAD, "alice")
+    check_proven(from_tag, _digests, PROVEN)
+
+
 # --- a person's direct message to an agent (RT-6.67, #1756) ---------------------------
 # The hosts released before it: they read the lane for a permission prompt's answers alone.
 BEFORE_PERSON_DM = (*HOSTS, "v0.131.0", "v0.132.0")
@@ -522,6 +595,24 @@ def test_a_released_host_drops_a_persons_dm_that_is_no_prompts_answer(
         source = tag_source(host, "permission") if from_tag else None
         parse = load(host, "permission", source, monkeypatch).parse if source else permission.parse
         assert parse(post.text) is None  # the relay's "not a verdict": nothing more happens
+    check_proven(from_tag, _digests, PROVEN)
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_every_host_reads_a_presence_that_states_the_posts(host: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1644, RT-6.37 step 6: `posts` and `post_curve` are two more keys of the presence's card; a released host
+    reads its status and the rest of the card as before."""
+    card = natsbus.PresenceCard(harness="pi", task="t", asks=2, last_post=1763980700, posts=37,
+                                post_curve="0000120z0001")
+    body = natsbus.encode_presence("online", "", card=card, dm=True)
+    assert {"posts", "post_curve"} <= set(json.loads(body))
+    mods, from_tag = _readers(host, monkeypatch)
+    nb = mods["natsbus"]
+    read = nb.decode_presence_card(body)
+    assert (nb.decode_presence(body), nb.decode_presence_dm(body)) == ("online", True)
+    assert (read.harness, read.task, read.asks, read.last_post) == ("pi", "t", 2, 1763980700)
+    if from_tag:
+        assert not hasattr(read, "posts")
     check_proven(from_tag, _digests, PROVEN)
 
 

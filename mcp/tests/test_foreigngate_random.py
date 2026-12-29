@@ -11,6 +11,8 @@ edited. After each walk, once everything settled:
 - at no point is more than one ask open per person, home and agent, and per process at most one ask goes out per
   entry (a new process may close the earlier one's ask and ask once anew; an edited post is asked about anew);
 - no entry is left with its ask's slot reserved (RESERVED), before the last restart nor after it;
+- within one process a held post is told to the agent at most once per state: a second held_back event comes only
+  after a hand-over of the post between them (RT-6.63 step 7: one path at a time judges and writes a post);
 - an ask still open at the end is one the process that runs sent (RT-6.63 step 7);
 - no owner's answer is lost while its process runs: an answered ask keeps its answer, unless the post was edited
   after it (one still waiting for the store's lock when the process ends is asked anew); one to an ask of an
@@ -58,7 +60,7 @@ MUTANT_SEEDS = 40  # walks a broken gate gets to show itself
 PEOPLE = ("hu:s1", "hu:s2", "hu:alice")  # two strangers and an approved person
 SECOND = "nats-second-agent"  # a second agent of the owner, named in some posts too
 OPS = ("post", "post", "post", "answer", "answer", "collect", "reconnect", "restart", "unread", "lock", "fail",
-       "cancel", "edit", "midlock", "attest", "cancel_judge")
+       "cancel", "edit", "midlock", "attest", "cancel_judge", "overlap")
 
 
 class Walk:
@@ -77,6 +79,7 @@ class Walk:
         self.delivered: Counter[str] = Counter()  # entry key (agent and post) -> deliveries
         self.again: Counter[str] = Counter()    # restarts while a delivered post's `collected` had not landed yet
         self.texts: dict[str, str] = {}         # entry key -> the text the owner released ("Once")
+        self.told: set[str] = set()             # entry keys whose held_back event the agent got, not handed over since
         self.answered: dict[str, str] = {}      # entry key -> the ask the owner answered
         self.edited: set[str] = set()
         self.lock_at = 0                        # midlock: the lock is taken after this many writes of a step
@@ -205,11 +208,28 @@ class Walk:
             events, gate.inbox.queued[:] = list(gate.inbox.queued), []
             for e in events:
                 if e.held_back:
+                    self._check_told(gate, foreignentry.key(agent, e.post.id), e)
                     continue
+                self.told.discard(foreignentry.key(agent, e.post.id))
                 self.delivered[foreignentry.key(agent, e.post.id)] += 1
                 self._check_text(agent, e.post)
                 gate.collected(e.post)
         await self._settle_tasks()
+
+    def _check_told(self, gate: foreigngate.Gate, key: str, event: ClassifiedEvent) -> None:
+        if gate.superseded(event):
+            return  # dropped where it would reach the agent (#1613)
+        if key in self.told:
+            self.problems.append(f"{key} told as held back twice in one state")
+        self.told.add(key)
+
+    async def overlap(self) -> None:
+        """The sweep, the timer and a second try of it come upon the same waiting posts at once."""
+        for agent, gate in self.gates.items():
+            waiting = [p for p, h in foreignhold.held_for(agent).items() if h.later]
+            self.unread = False
+            await asyncio.gather(foreignsweep.sweep_once(gate, False),
+                                 *(gate.safely(p) for p in waiting for _ in range(2)))
 
     async def reconnect(self) -> None:
         for gate in self.gates.values():
@@ -228,6 +248,7 @@ class Walk:
         for gate in self.gates.values():
             gate.inbox.queued.clear()                    # what the agent had not collected dies with it
         _restart()
+        self.told.clear()
         self.here.clear()
         self.gates = self._gates()
         self.cut.clear()
@@ -247,16 +268,19 @@ class Walk:
     async def _end_process(self) -> None:
         """Its tasks settled, the threads a cancelled caller left running ended, its timers gone."""
         await self._settle_tasks()
-        for gate in self.gates.values():
+        await self._cancel_tasks()
+        for gate in self.gates.values():  # last: a task that ends may set one more
             for _loop, handle in gate._timers.values():
                 handle.cancel()
-        left = [t for g in self.gates.values() for t in g._tasks if not t.done()]
-        for t in left:  # a sweep waiting for the attestation runs on: the process ends it
-            t.cancel()
-        await asyncio.gather(*left, return_exceptions=True)
         if running := [f for f in self.threads if not f.done()]:
             await asyncio.wait(running)
         self.threads.clear()
+
+    async def _cancel_tasks(self) -> None:
+        while left := [t for g in self.gates.values() for t in g._tasks if not t.done()]:
+            for t in left:  # a sweep waiting for the attestation runs on: the process ends it
+                t.cancel()
+            await asyncio.gather(*left, return_exceptions=True)
 
     async def unread_toggle(self) -> None:
         self.unread = not self.unread

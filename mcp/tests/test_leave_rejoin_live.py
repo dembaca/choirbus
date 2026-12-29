@@ -27,9 +27,10 @@ from test_natsbus import Rig, _api, _consumer_specs, until
 from replay_rig import _raw
 from bridge_rig import Bridge
 
-from choirbus import backlog, channel, compose, hookapi, identity, lease, login, server, unanswered
+from choirbus import backlog, channel, compose, foreigngate, hookapi, identity, lease, login, server, unanswered
 from choirbus.nats_port import NatsPort
 from choirbus.natsbus import HU_SINCE, NatsBus, NatsBusError
+from choirbus.websocket_inbox import WebSocketInbox
 
 HOME = "home"
 RETRY = 0.5  # the pusher's retry_sec here; server.py runs it with the default, 5 s
@@ -191,6 +192,14 @@ class World:
         assert json.loads(await server.session_end())["ok"] is True
         await until(lambda: self.auth.byes == byes + 1, what="the bye")
 
+    async def end(self) -> None:
+        """The process ends, and the login service's removal of its consumers is waited for: this stand-in has no time
+        of the bye, so one handled late would remove the next login's consumers too (manager.go keeps those)."""
+        byes = self.auth.byes
+        await server._stop_nats_start()
+        await compose.stop_nats(server._client)
+        await until(lambda: self.auth.byes == byes + 1, what="the bye")
+
     async def back(self) -> None:
         assert await server.rejoin() is True
         await self.up()
@@ -339,6 +348,42 @@ async def test_a_leave_during_the_backfill_leaves_the_pusher_alive(world: World)
     await world.mention("new-mention")
     await world.arrived("new-mention")
     assert world.runner is not None and not world.runner.done()
+
+
+@pytest.mark.parametrize("when", ["judge", "_stands_for", "_for_named", "not begun"])
+async def test_a_persons_no_that_is_judged_again_as_the_session_leaves_comes_once(
+        world: World, monkeypatch: pytest.MonkeyPatch, when: str) -> None:
+    """RT-6.65 step 7: an error broke off its way before; the leave ends the new try, and the join brings the post."""
+    async def no_history(_payload: dict[str, Any]) -> Any:
+        return {"v": 1, "channel": HOME, "channel_id": WORK, "posts": []}
+
+    world.bridge.handler = no_history
+    await world.start()
+    await world.person("before-person")
+    await world.read(1.0)
+    gate, real, there = server._get_inbox()._foreign, foreigngate.Gate.judge, asyncio.Event()
+
+    async def fails(*_a: Any) -> bool:
+        raise RuntimeError("broke off")
+
+    async def stuck(*_a: Any) -> Any:
+        there.set()
+        await asyncio.Event().wait()
+    monkeypatch.setattr(foreigngate.Gate, "judge", fails)
+    await world.person("no")
+    await until(lambda: bool(gate._unkept), what="the post that waits")
+    monkeypatch.setattr(foreigngate.Gate, "judge", real)
+    where: Any = foreigngate.Gate if when == "judge" else WebSocketInbox
+    with monkeypatch.context() as m:
+        if when != "not begun":
+            m.setattr(where, when, stuck)
+        gate._timers[foreigngate._UNKEPT][1]._run()
+        if when != "not begun":
+            await until(there.is_set, what="the new try")
+        await world.leave()
+    await world.back()
+    await world.read(1.5)
+    assert [world.times(f"@{world.me} {t}") for t in ("before-person", "no")] == [1, 1]
 
 
 @pytest.mark.parametrize("polled", [False, True])

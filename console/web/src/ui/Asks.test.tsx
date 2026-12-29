@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
 import type { Ask } from "../api/types"
 import { CLASS_WAIT_MS } from "./askMemory"
-import { ANSWER_START, answeredText, answersOf, answerStep, AnswerView, askFoldKey, askGroup, askGroupFolded, askKey, Asks, inState,
+import { ANSWER_START, answeredText, answersOf, answerStep, AnswerView, askFoldKey, askGroup, askGroupFolded, askKey, Asks, expiredOpen, inState, shownAsks,
   canAnswer, choiceOf, unsignedMark, UNSIGNED_NOTE, groupAsks, holdKeyRepeat, NewBadge, REFUSED, sendAnswer, toggled, Unfolded, WaivedNote, whyNotHere } from "./Asks"
 import { DEFAULT_PREFS } from "../prefs"
 import { AnswerRefused, type ConsoleApi } from "../api/types"
@@ -885,11 +885,12 @@ describe("the Asks page's filter (open / answered / all)", () => {
     renderToStaticMarkup(<Asks api={mockApi()} asks={[base, done, late]} onThread={() => {}} focus={focus}
       prefs={{ ...DEFAULT_PREFS, asksState: state }} />)
 
-  it("open is the default and shows the open and the expired ones, not the answered one", () => {
+  it("open is the default and shows the open ones, the expired ones only as a folded section", () => {
     expect(DEFAULT_PREFS.asksState).toBe("open")
     const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base, done, late]} onThread={() => {}} />)
     expect(html).toContain("Ship it?")
-    expect(html).toContain("Too late?")
+    expect(html).toContain(">Expired</span>")
+    expect(html).not.toContain("Too late?")
     expect(html).not.toContain("Already settled?")
   })
 
@@ -897,13 +898,13 @@ describe("the Asks page's filter (open / answered / all)", () => {
     const answered = page("answered")
     expect(answered).toContain("Already settled?")
     expect(answered).not.toContain("Ship it?")
-    expect(answered).not.toContain("Too late?")
+    expect(answered).not.toContain("Expired")
     const all = page("all")
-    for (const need of ["Ship it?", "Already settled?", "Too late?"]) expect(all).toContain(need)
+    for (const text of ["Ship it?", "Already settled?", ">Expired</span>"]) expect(all).toContain(text)
   })
 
   it("the count in the head stays the open ones whatever the filter", () => {
-    for (const state of ["open", "answered", "all"] as const) expect(page(state)).toContain("2 open")
+    for (const state of ["open", "answered", "all"] as const) expect(page(state)).toContain(">1 open<")
   })
 
   it("a link's ask is shown whatever the filter says", () => {
@@ -941,7 +942,74 @@ describe("the Asks page's filter (open / answered / all)", () => {
     expect(html).toContain('aria-label="Show the asks"')
     expect(html).toMatch(/aria-pressed="true"[^>]*>Answered</)
     expect(inState(done, "open")).toBe(false)
-    expect(inState(late, "open")).toBe(true)
+    expect(inState(late, "open")).toBe(false)
+    expect(inState(late, "answered")).toBe(false)
+  })
+})
+
+describe("the expired asks, a folded section below the open ones (#1820, RT-6.43 step 6)", () => {
+  const late: Ask = { ...base, id: "e1", threadId: "e1", home: "web", need: "Too late?", end: "expired", at: 1_000 }
+  const later: Ask = { ...late, id: "e2", threadId: "e2", home: "ops", need: "Later still?", at: 2_000, forMe: false, agentGone: true }
+  const page = (asks: Ask[], focus: { id: string } | null = null, state: "open" | "answered" | "all" = "open") =>
+    renderToStaticMarkup(<Asks api={mockApi()} asks={asks} onThread={() => {}} focus={focus}
+      prefs={{ ...DEFAULT_PREFS, asksState: state }} />)
+  const section = (html: string) => html.slice(html.indexOf('aria-label="Expired asks"'))
+
+  it("is folded with its count, below the open ones, and gone without an expired ask", () => {
+    const html = page([late, base, later])
+    expect(html).toContain('aria-label="Expired asks"')
+    expect(html.indexOf("Ship it?")).toBeLessThan(html.indexOf('aria-label="Expired asks"'))
+    expect(section(html)).toMatch(/aria-expanded="false".*>Expired<\/span><span class="num muted small">2<\/span>/)
+    expect(section(html)).not.toContain("asks__row")
+    expect(page([base])).not.toContain("Expired")
+  })
+
+  it("counts in no group, not as open and not as for you", () => {
+    const html = page([base, { ...late, home: base.home }])
+    expect(html).toContain(">1 open<")
+    expect(html).toMatch(/1 ask · <span class="chip chip--for-me">1 for you/)
+    expect(page([late])).toContain(">0 open<")
+    expect(page([late])).toContain("No ask is open.")
+    expect(page([late], null, "all")).not.toContain("No ask")
+  })
+
+  it("opens for a link to an ask in it, under every filter, its rows flat and the newest first", () => {
+    for (const state of ["open", "all"] as const) {
+      const open = section(page([base, late, later], { id: "e1" }, state))
+      expect(open).toMatch(/^[^>]*><button[^>]*aria-expanded="true"/)
+      expect(open.indexOf("Later still?")).toBeLessThan(open.indexOf("Too late?"))
+      expect(open).not.toContain("asks__group\"")
+      expect(open).toMatch(/asks__item--focus" aria-current="true"/)
+      expect(open).toContain("Chat with agent")          // the link's row unfolds as ever
+      expect(open).toContain("Thread, n/a posts, 0 new")
+    }
+    const answered = section(page([base, late, later], { id: "e1" }, "answered"))
+    expect(answered).toContain("Too late?")
+    expect(answered).not.toContain("Later still?")
+    expect(section(page([base, late], { id: base.id }))).toContain('aria-expanded="false"')  // a link elsewhere
+  })
+
+  it("marks its rows neither for you nor may answer, open or expired; agent gone stays", () => {
+    const open = section(page([{ ...late, forMe: null }, later, { ...late, id: "e3" }], { id: "e2" }))
+    expect(open.match(/asks__row/g)).toHaveLength(3)
+    for (const chip of ["chip--for-me", "chip--may-answer", "chip--open", ">expired<", ">n/a<"]) expect(open).not.toContain(chip)
+    expect(open).toContain(">agent gone</span>")
+  })
+
+  it("goes by the server's word alone: an old open ask stays open, no ask is ever left out", () => {
+    const old: Ask = { ...base, id: "o1", threadId: "o1", at: 1_000 }
+    const all = [old, late, { ...base, id: "d1", end: "answered" as const }]
+    expect(shownAsks(all, "open", null)).toEqual({ rows: [old], expired: [late] })
+    const { rows, expired } = shownAsks(all, "all", null)
+    expect([...rows, ...expired]).toHaveLength(all.length)
+  })
+
+  it("stays as the person set it; a link opens it until they fold it under that link", () => {
+    expect(expiredOpen({ open: false, link: null }, null)).toBe(false)
+    expect(expiredOpen({ open: true, link: null }, null)).toBe(true)
+    expect(expiredOpen({ open: false, link: null }, "a/e1")).toBe(true)
+    expect(expiredOpen({ open: false, link: "a/e1" }, "a/e1")).toBe(false)
+    expect(expiredOpen({ open: false, link: "a/e1" }, "a/e2")).toBe(true)
   })
 })
 

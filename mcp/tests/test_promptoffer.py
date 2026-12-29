@@ -340,12 +340,13 @@ def test_too_many_words_are_a_doubt(workspace: Path, monkeypatch: pytest.MonkeyP
 
 
 def test_the_longest_command_is_judged_in_time() -> None:
-    """The bound of 4096 bytes keeps the look at the file system far under its second."""
+    """The bound of 4096 bytes keeps the look at the file system far under its second: this thread's computing
+    time, since the clock also counts a machine that stands still (#1847)."""
     for command in ("a " * 2030, "'" * 4000, '"\\' * 2000, "$(" * 2000, "{a," * 1300, "a/b=c:" * 660, "`" * 3999, "${" * 2000,
                     "(|" * 2000):
-        start = time.monotonic()
+        start = time.thread_time()
         assert shellpaths.names_credentials(command) is False
-        assert time.monotonic() - start < permission.CHECK_SEC / 2, command[:9]
+        assert time.thread_time() - start < permission.CHECK_SEC / 2, command[:9]
 
 
 @pytest.mark.parametrize("sign", [",", "[", "{", "(", "$(", "'"])

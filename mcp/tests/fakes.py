@@ -408,6 +408,9 @@ class FakeChat:
     async def held_by_askers(self, posts: Sequence[Post]) -> dict[str, bool]:
         return dict(getattr(self, "held_records", {}))
 
+    async def asks_waiting(self) -> dict[str, set[str]]:
+        return {}
+
     async def bot_accounts(self, user_ids: set[str]) -> set[str]:
         return set(user_ids) & (self._agents | {u.id for u in self.bots.values()})
 
