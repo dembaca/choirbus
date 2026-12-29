@@ -195,6 +195,21 @@ def test_so_does_every_other_write(request: pytest.FixtureRequest, write: Callab
     assert {*kept} <= {*watermark.path(UID).read_text().splitlines()}
 
 
+@pytest.mark.parametrize(("first", "missing"), [(15, ((10, 14),)), (11, ((10, 10),)), (10, ()), (4, ())])
+def test_what_lies_between_its_mark_and_the_first_post_of_a_process_that_could_not_read_it_may_be_missing(
+        request: pytest.FixtureRequest, first: int, missing: tuple[tuple[int, int], ...]) -> None:
+    """No login of that process asked for what follows the mark."""
+    watermark.advance(UID, MARK, "n1:home:9", 2000)
+    readable = request.getfixturevalue("unreadable")
+    watermark.first(UID, WORK, f"n1:home:{first}", 3000)
+    watermark.advance(UID, MARK, f"n1:home:{first}", 3000)
+    readable()
+    assert watermark.missing(UID, "home") == missing
+    watermark.advance(UID, MARK, "n1:home:16", 4000)
+    watermark._unwritten.clear()  # the next process
+    assert watermark.missing(UID, "home") == missing and watermark.read(UID)[MARK].post_id == "n1:home:16"
+
+
 def test_what_was_written_meanwhile_counts_in_this_process(request: pytest.FixtureRequest) -> None:
     watermark.advance(UID, MARK, "n1:home:9", 2000)
     readable = request.getfixturevalue("unreadable")

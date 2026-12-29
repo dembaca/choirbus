@@ -3102,7 +3102,7 @@ def _lane(key: str) -> str:
 
 
 def _backlog_item(d: _Delivery) -> backlog.Item:
-    """The backlog's view of a delivery (RT-6.65): kind, the ask it bears on, the emoji or choice; `OTHER` for
+    """The backlog's view of a delivery (RT-6.65): kind, the ask it bears on, the emoji or choice; `UNREAD` for
     one that does not decode."""
     seq = d.ack.stream_seq
     try:
@@ -3110,8 +3110,8 @@ def _backlog_item(d: _Delivery) -> backlog.Item:
             return _answer_item(d)
         m = decode_person(d.data)
     except MessageError:
-        # an event that says nothing: it is no answer and takes none back, so the others need not wait for it
-        return backlog.Item(seq, d.anchor, backlog.OTHER, payload=d, at=d.ack.time)
+        # it may have ended an answer of its person, never anybody else's: the others need not wait for it
+        return backlog.Item(seq, d.anchor, backlog.UNREAD, payload=d, at=d.ack.time)
     target = m.root if m.kind == "post" else m.ref
     return backlog.Item(seq, d.anchor, m.kind, target or 0, m.emoji or "", payload=d, at=d.ack.time)
 
@@ -3492,6 +3492,8 @@ class NatsBus:
     # RT-6.65 step 4: the open asks of the session in a channel, by stream sequence, that the agent holds an answer to;
     # None while nobody can tell
     answered_asks: Callable[[str], list[int] | None] | None = None
+    # RT-6.65 step 4: those of them to which it holds a yes of that person; None while nobody can tell
+    yes_of: Callable[[str, str], list[int] | None] | None = None
 
     def _backlog_cuts(self) -> str:
         """The hello's `cuts`: a new id for each login, a reconnect's too, while the backlog waits for its
@@ -3679,10 +3681,24 @@ class NatsBus:
 
     def lapses_unsure(self, ch: str, i: BacklogItem) -> None:
         """`i` may be its person's last word, an answer or a reply. Its ask lapses where the agent holds an earlier answer
-        by now: neither holds for sure (RT-6.65 step 4, RT-6.11)."""
-        if self.agent_has is not None and self.agent_has(ch, i):
+        by now: neither holds for sure (RT-6.65 step 4, RT-6.11). An entry that cannot be read names no ask: `_unread_lapses`."""
+        if i.kind == backlog.UNREAD:
+            if not self._unread_lapses(ch, i):
+                self._lapse_waits(ch, i, time.time())
+        elif self.agent_has is not None and self.agent_has(ch, i):
             log.info("backlog: what a person wrote on an ask in ~%s may not be their last word: the ask lapses", ch)
             self._lapses_now(ch, i)
+
+    def _unread_lapses(self, ch: str, i: BacklogItem) -> bool:
+        """The entry `i` cannot be read, so it may have ended any yes its person gave in `ch` before it: in doubt the yes
+        lapses, and with it each ask to which the agent holds one of theirs by now (RT-6.65 step 4, RT-6.11). False while
+        nobody can tell which asks these are: looked for again (`_lapses_again`)."""
+        held = self.yes_of(ch, i.anchor) if self.yes_of is not None else []
+        for ask in held or ():
+            if ask not in i.spared:
+                log.info("backlog: something a person wrote in ~%s cannot be read: the ask they said yes to lapses", ch)
+                self._lapses_now(ch, replace(i, target=ask))
+        return held is not None
 
     def _backlog_skip(self, ch: str, i: BacklogItem, error: Exception) -> None:
         """The callback failed at `i`: raises its `error`, so the next tick tries `i` again, until it is given up
@@ -3772,8 +3788,10 @@ class NatsBus:
         for ask in held:
             self._lapses_now(ch, BacklogItem(0, "", backlog.POST, ask))
 
-    def _gap_again(self, ch: str) -> bool:
-        """Whether it is known now which asks lapse by a gap in `ch`; then they do."""
+    def _gap_again(self, ch: str, i: BacklogItem) -> bool:
+        """Whether it is known now which asks lapse by a gap in `ch`, or by the entry `i` that cannot be read; then they do."""
+        if i.kind == backlog.UNREAD:
+            return self._unread_lapses(ch, i)
         held = self._answered(ch)
         if held is None:
             return False
@@ -3785,7 +3803,7 @@ class NatsBus:
         event: until then the next process reads it again."""
         for entry in list(self._lapses):
             ch, i, at, pin = entry
-            if self._gap_again(ch) if not i.target else self.lapse_ask is not None and self.lapse_ask(ch, i, at):
+            if self._gap_again(ch, i) if not i.target else self.lapse_ask is not None and self.lapse_ask(ch, i, at):
                 self._lapses.remove(entry)
                 backlog.let_go(pin)
 
@@ -6267,6 +6285,8 @@ class NatsBus:
                            unheard: tuple[float, float] = (0.0, 0.0)) -> None:
         """A person's event or console answer past the checks of _on_person_deliver, handed on (`unheard`:
         backlog.Item)."""
+        if (i := _backlog_item(d)).kind == backlog.UNREAD:
+            self.lapses_unsure(d.channel, i)  # before the cursor passes it
         if d.answer:
             await self._on_answer_deliver(d.channel, d.key, d.anchor, d.ack, d.at, d.data, replayed)
             return

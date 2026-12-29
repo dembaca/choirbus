@@ -80,6 +80,7 @@ TOLD_CAP = 1024          # and at most so many of them, the newest
 OFF, CUT, TODAY, REPLY = "off", "cut", "today", "reply"
 NEVER = 1 << 62          # no sequence: nothing past the position counts as today
 POST, REACTION, UNREACTION, ANSWER, OTHER = "post", "reaction", "unreaction", "answer", "other"
+UNREAD = "unread"  # an entry that cannot be read: in doubt an earlier yes of its person lapses (`Backlog._in_doubt`)
 
 
 def new_cuts_id() -> str:
@@ -236,6 +237,8 @@ class Item:
     # Of a withdrawal (_undone): when the unheard answer it takes back was given, and the person's latest unheard
     # one that said something else (0: none).
     unheard: tuple[float, float] = (0.0, 0.0)
+    # Of an UNREAD entry that is `unsure`: the asks on which no earlier yes of its person stands any more (`_spared`).
+    spared: frozenset[int] = frozenset()
 
     @property
     def answer(self) -> bool:
@@ -468,6 +471,39 @@ def _reply_in_doubt(c: _Channel, i: Item, processed: int) -> bool:
     if i.live:
         return not i.done and not (c.whole and i.seq not in c.broke)
     return _while_off(i, processed)
+
+
+def _unread(dropped: list[Item], items: list[Item], keep: list[Item], processed: int, whole: bool) -> list[Item]:
+    """`dropped`, each entry marked `unsure` that cannot be read: a yes of its person that the agent holds lapses, but on
+    the asks it has `spared` (RT-6.65 step 4). Never one the process before handed on."""
+    return [replace(i, unsure=i.seq > processed and not i.done, spared=_spared(i, items, keep, whole))
+            if i.kind == UNREAD else i for i in dropped]
+
+
+def _before_unread(c: _Channel, keep: list[Item]) -> list[Item]:
+    """Of `keep` what a person said on an open ask before something of theirs that cannot be read."""
+    last = {i.anchor: i.seq for i in sorted(c.items, key=lambda i: i.seq) if i.kind == UNREAD}
+    return [i for i in keep if i.target in c.asks and i.seq < last.get(i.anchor, 0)]
+
+
+def _spared(u: Item, items: list[Item], keep: list[Item], whole: bool) -> frozenset[int]:
+    """The asks which the person of `u`, an entry that cannot be read, answered anew after it, or, where the backlog is
+    `whole`, on which every answer of theirs from before it was taken back: it has them all, since it begins at the ask."""
+    on = {i.seq for i in keep}
+    mine = _groups(i for i in items if i.answer and i.anchor == u.anchor)
+    return frozenset(group[0].target for group in mine
+                     if _anew(u.seq, group, on) or (whole and _all_back(u.seq, group)))
+
+
+def _anew(seq: int, group: list[Item], on: set[int]) -> bool:
+    """An answer after `seq` that goes `on`, or that the process before handed on."""
+    return any(i.kind != UNREACTION and i.seq > seq and (i.done or i.seq in on) for i in group)
+
+
+def _all_back(seq: int, group: list[Item]) -> bool:
+    """There are answers before `seq`, and none of them stands."""
+    before = [i for i in group if i.seq < seq or i.kind == UNREACTION]
+    return any(i.kind != UNREACTION for i in before) and not _standing(before)
 
 
 def _ends(g: Item) -> bool:
@@ -847,15 +883,32 @@ class Backlog:
         keep = survivors(c.items, c.asks, processed, today) if whole else self._lapsed(ch, processed, today)
         if whole:
             c.off.update({i.seq: how for i in keep if (how := _how_off(i, c.asks, today))})
+        keep = self._in_doubt(ch, c, keep)
         self._note(ch, whole)
-        dropped, c.items = _others(c.items, keep), []
+        items, dropped, c.items = c.items, _others(c.items, keep), []
         c.judged, c.noted, c.sure = True, self.gap(ch), whole
         c.owed = c.missed and not c.noted
         if c.owed:
             log.info("backlog: the first people event of %s after the login was not its consumer's first, and no record of "
                      "this login says that any is missing: the asks answered there stay", ch)
         self.whole = self.whole and whole
-        return keep, dropped if whole else _unsure(dropped, keep, processed)
+        dropped = dropped if whole else _unsure(dropped, keep, processed)
+        return keep, _unread(dropped, items, keep, processed, whole)
+
+    def _is_yes(self, ch: str, i: Item) -> bool:
+        """An answer that is no refusal, whatever it picks."""
+        return i.answer and i.kind != UNREACTION and not self.is_no(ch, i)
+
+    def _in_doubt(self, ch: str, c: _Channel, keep: list[Item]) -> list[Item]:
+        """`keep` without the yes on an open ask after which something of its person came that cannot be read, which is
+        dropped itself: in doubt the yes lapses. A reply there goes on marked REPLY. A no and a withdrawal stand, and so
+        does what the person said after it and what others said (RT-6.65 step 4)."""
+        before = _before_unread(c, keep)
+        replies = [replace(i, live=False) for i in before if i.kind == POST]
+        c.off.update({i.seq: REPLY for i in replies})
+        yes = [i for i in before if self._is_yes(ch, i)]
+        gone = [*yes, *replies, *(i for i in keep if i.kind == UNREAD)]
+        return sorted([*_others(keep, gone), *replies], key=lambda i: i.seq)
 
     def _processed(self, ch: str) -> tuple[int, int]:
         """The previous process's handled position of `ch`, and the first sequence past it that counts as today:
@@ -871,9 +924,9 @@ class Backlog:
         c = self._chans[ch]
         self._relive(ch, c)
         processed, today = self._processed(ch)
-        keep = self._lapsed(ch, processed, today)
-        dropped, c.items = _others(c.items, keep), []
-        return keep, _unsure(dropped, keep, processed)
+        keep = self._in_doubt(ch, c, self._lapsed(ch, processed, today))
+        items, dropped, c.items = c.items, _others(c.items, keep), []
+        return keep, _unread(_unsure(dropped, keep, processed), items, keep, processed, False)
 
     def _from_before(self, i: Item) -> bool:
         """In a start tried again: stored before its first login, so the connection was lost since (`broke`). By the
