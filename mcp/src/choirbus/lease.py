@@ -2069,7 +2069,8 @@ async def nats_beat(client: ChatPort) -> None:
             if not session_file.key_ok(uid) or state.kind != "ok" or state.view is None or source is None:
                 return
             view = state.view
-            if view.held and not await _no_crown():  # in `ad-hoc` the tick hands it to nobody (RT-6.62 step 6)
+            crownless = await _crownless()  # RT-6.62: in `ad-hoc` the tick hands it to nobody, no move is told
+            if view.held and not crownless:
                 rows = _at_home(await _rows(client, await home_id(client), client.work_channel_name),
                                 client.work_channel_name)
                 links = await _linked_owned(client, source, rows)
@@ -2077,7 +2078,8 @@ async def nats_beat(client: ChatPort) -> None:
                 _nats_hold_track(view)
                 await _nats_holder_checks(client, source, uid, client.work_channel_name.lower(), view, rows, links)
             else:  # a non-holder reads the roster only when the holder changed (#1037); its event
-                await _nats_moves(client, uid, view)  # comes at this beat (_tell_moves below)
+                if not crownless:
+                    await _nats_moves(client, uid, view)  # comes at this beat (_tell_moves below)
                 _nats_hold_track(view)
     except asyncio.CancelledError:
         raise
@@ -2124,7 +2126,8 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
     _note_view(state)  # the tick's read counts too: a peer seen holding it between (#539)
     rows = _at_home(await _rows(client, cid, client.work_channel_name), client.work_channel_name)
     links = await _linked_owned(client, source, rows)
-    await _nats_moves(client, uid, view, rows, links)  # ADR-007 amendment 2 point 2
+    if not await _crownless():  # RT-6.62: no move is told while no crown counts, nor during the wait
+        await _nats_moves(client, uid, view, rows, links)  # ADR-007 amendment 2 point 2
     _nats_hold_track(view)
     if action == "tick":
         from . import debug  # here: debug imports modules that import lease (receipt sets hold_began)
@@ -2200,6 +2203,14 @@ async def _no_crown() -> bool:
     return await asyncio.to_thread(pattern.no_crown)
 
 
+async def _crownless() -> bool:
+    """No crown move is told and nothing is armed (RT-6.62 steps 5a and 6): `ad-hoc` counts, or the bounded wait
+    for the trust carrier runs (a record may still say `ad-hoc`)."""
+    from . import pattern
+
+    return pattern.waits() or await _no_crown()
+
+
 async def _claim_due(view: CrownView) -> bool:
     """The tick claims (RT-6.38 step 1): a member without a claim or with one older than CLAIM_RENEW_SEC, once
     the bounded wait for the trust carrier is over (RT-6.62 step 5a), so a start in `ad-hoc` makes no claim."""
@@ -2241,13 +2252,15 @@ async def _adhoc_tick(client: ChatPort, source: NatsSource, uid: str, name: str,
 
 
 async def _adhoc_leave(client: ChatPort, uid: str, view: CrownView, now: int) -> None:
-    """RT-6.62 step 6: a holder posts its HANDOVER to nobody once; its mirror, or one still running, ends
-    before the withdrawal (#1806)."""
+    """RT-6.62 step 6: a holder that wore the 👑 (its mirror armed, or the crown log holding) posts its HANDOVER
+    to nobody once; one the view names only since another withdrew posts none. Its mirror, or one still running,
+    ends before the withdrawal (#1806)."""
     global _adhoc_handed, _adhoc_lost
-    if view.held and not _adhoc_handed:
+    worn = view.held and (_coord(uid).get("CROWN_UNTIL", 0) > now or crownlog.holding())
+    if worn and not _adhoc_handed:
         _adhoc_handed = True  # once, posted or not: the release does not wait for it
         await _post_no_crown(client, uid)
-    if view.held and not _adhoc_lost:
+    if worn and not _adhoc_lost:
         crownlog.note("lost", "release")  # once per hold, also while a withdrawal keeps failing
     _adhoc_lost = view.held
     if view.held or _coord(uid).get("CROWN_UNTIL", 0) > now:

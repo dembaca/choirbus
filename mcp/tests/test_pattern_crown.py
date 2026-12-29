@@ -21,7 +21,7 @@ from test_pattern import OWN_ATT, rec
 from test_pinning import DAY, NOW, OWN, _pin, _state
 from unsigned_world import ALICE, BOB, signed
 
-from choirbus import askroute, follow, lease, pattern, stall, trust
+from choirbus import askroute, crownmove, follow, lease, pattern, stall, trust
 
 T0 = NOW + 120  # the pattern module's clock: the records are made at NOW
 
@@ -358,3 +358,44 @@ async def test_ask_mode_coordinator_falls_back_to_direct_and_bus_info_says_so(mo
     assert (await pattern.info())["effect"] == "no crown"
     monkeypatch.setenv(askroute.ENV, "direct")
     assert "set" not in await askroute.info(client, NAME_ME)
+
+
+# --- the switch with several agents of the owner (the second reader's probes, #807) -----------------------------
+
+
+def moves(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
+    """The crown-move events told to this agent's model (crownmove.sink)."""
+    got: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(crownmove, "sink", lambda text, fields: got.append((text, fields)))
+    return got
+
+
+def posts(w: World) -> list[str]:
+    return [str(s[2]) for s in w.fake.sent if s[0] == "post"]
+
+
+@pytest.mark.parametrize("place", [0, 1, 2])
+@pytest.mark.parametrize("via", ["tick", "beat"])
+async def test_the_owners_agents_switch_one_after_another(w: World, monkeypatch: pytest.MonkeyPatch,
+                                                          place: int, via: str) -> None:
+    """RT-6.62 step 6 (#807): three agents of the owner switch to `ad-hoc` one after another, the holder first.
+    This agent, at `place` in the claim order, sees the ones before it withdraw (their claims gone) and becomes
+    the view's holder by no hold of its own: it tells no crown move, posts no 👑 line and no HANDOVER; only the
+    holder that wore the 👑 posts one. At the end no claim stands."""
+    order = [NAME_A, NAME_B]
+    order.insert(place, NAME_ME)
+    await _three(w, {name: 5 + i for i, name in enumerate(order)})
+    await w.tick()
+    told = moves(monkeypatch)
+    ad_hoc()
+    for name in order:
+        if name == NAME_ME:
+            if via == "beat":
+                await lease.nats_beat(w.port)  # type: ignore[arg-type]
+            await w.tick()
+            await w.tick()
+        else:
+            w.fake.claims[HOME].pop(name, None)  # that host withdrew at its tick; this one has not ticked since
+    assert told == [] and not any(CROWN in p and "moved" in p for p in posts(w))
+    assert len(handovers(w)) == (1 if place == 0 else 0) and not wears_crown(w)
+    assert w.fake.claims[HOME] == {} and w.fake.withdrawn == [HOME]  # type: ignore[attr-defined]
