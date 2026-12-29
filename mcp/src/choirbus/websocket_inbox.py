@@ -95,9 +95,10 @@ class ClassifiedEvent:
     request_ok: bool = False
     # ... or one held back: its post is blanked to "held back, from <who>", and it is gated.
     held_back: bool = False
-    # ... and when, in this process's order of holds and hand-overs (foreigngate.stamp): a release of the post
-    # after it supersedes the event, dropped where it would reach the agent (Gate.superseded; #1613).
+    # ... its number among this process's holds (Gate.blanked), and whether the post was handed over since: then
+    # the event is dropped where it would reach the agent (Gate.superseded; #1613).
     held_stamp: int = 0
+    handed_since: bool = False
     # RT-6.63: judged again (foreigngate.Gate.rejudge): it acts only while its entry still waits.
     rejudged: bool = False
     # RT-6.65: a person's event over NATS (backlog.Pin): the durable people position stays before it while the
@@ -524,6 +525,7 @@ class WebSocketInbox:
         self._catch_left = 0
         self._told = comeback.Told()
         self._seen_ids |= self._told.earlier(self.client)  # RT-6.65 step 8: handed over before, by either path
+        self._foreign.begins()  # RT-6.63 step 7: before the first event, so nothing this session hands on comes twice
         await self._before_backfill()
         self._reader = asyncio.create_task(self._read_loop())
         await self._backfill()
@@ -843,8 +845,13 @@ class WebSocketInbox:
                 # that newly wakes this agent (it passed `_edit_may_wake`, once per post) is receipted
                 # like a new post (#892).
                 await self._receipt(event, event.kind, channel_type)
-            self._foreign.queued(event)  # RT-6.63 step 7: a post handed on counts once it is in the queue
-            await self._put(event)
+            if self._foreign.queued(event):  # RT-6.63 step 7: a post handed on counts once it is in the queue
+                await self._put(event)
+            else:
+                self._foreign.broken_off(event, channel_type)  # the session ended meanwhile
+        except BaseException:
+            self._foreign.broken_off(event, channel_type)  # RT-6.63 step 7: a cancel too, the post is looked at again
+            raise
         finally:
             self._foreign.done(event)
             backlog.let_go(event.mark)

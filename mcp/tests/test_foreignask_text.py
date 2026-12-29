@@ -21,7 +21,7 @@ import pytest
 from test_ask_queue import _Bus, _Inbox
 from test_foreigngate import AGENT, HOME, OWNER_ID, STRANGER, _setting, gatehost  # noqa: F401
 from test_foreigngate_rejudge import _judging
-from test_foreigngate_release import MM_POST, Port, _arrive, _gate, _person_post, _restart, quick  # noqa: F401
+from test_foreigngate_release import MM_POST, Port, _arrive, _gate, _person_post, _restart, _through, quick  # noqa: F401
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 from test_natsbus import _unit_bus
@@ -432,7 +432,7 @@ def test_an_inbox_that_does_not_know_its_channels_yet_shows_no_text(chat: _Bus) 
 # --- an edit ----------------------------------------------------------------------------------------------------
 
 def _answer_once(g: foreigngate.Gate, ask: str) -> None:
-    asyncio.run(g.for_model(ask, OWNER_ID, "two"))
+    _through(g, ask, OWNER_ID, "two")
 
 
 def test_after_an_edit_the_new_ask_shows_the_new_text_and_once_releases_exactly_that(chat: _Bus) -> None:
