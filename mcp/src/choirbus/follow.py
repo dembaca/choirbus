@@ -616,7 +616,7 @@ async def _judge(ask: _Ask, posts: Sequence[Post]) -> dict[str, tuple[str, str]]
     out: dict[str, tuple[str, str]] = {}
     mark = (rec.id, _by(ask.client, rec))
     for p in posts:
-        if _holders_post(p, holder, home_id, rec) and await _in_task(ask, p, home_id, holder):
+        if _holders_post(p, holder, home_id, rec) and await threadread.told(_in_task(ask, p, home_id, holder)):
             out[p.id] = mark
     return out
 

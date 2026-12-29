@@ -607,6 +607,7 @@ class WebSocketInbox:
         for entry, posts in unhandled:
             for unlinked in posts:
                 post = self.client.with_links(unlinked)
+                threadread.news(post.thread)
                 with threadread.bounded(self._thread_time):
                     await self._backfill_one(post, entry.channel_type)
                 self._unqueue(post)
@@ -768,6 +769,7 @@ class WebSocketInbox:
         elif isinstance(event, MembershipEvent):
             await self._on_membership(event)
         else:
+            threadread.news(event.post.thread)
             with threadread.bounded(self._thread_time):  # a person's post waits for no read made for an agent's
                 await self._on_post(event)
 

@@ -1024,7 +1024,7 @@ async def _marks(client: ChatPort, m: Mandate, name: str, home: str,
     out: dict[str, tuple[str, str]] = {}
     for p in mine:
         if (p.channel_id == home and not p.type and not p.from_webhook and not p.delete_at
-                and m.at_ms <= p.create_at < m.until_ms and await _in_task(client, p, home)):
+                and m.at_ms <= p.create_at < m.until_ms and await threadread.told(_in_task(client, p, home))):
             out[p.id] = (m.post, m.by)
     return out
 

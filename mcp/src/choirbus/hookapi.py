@@ -123,7 +123,7 @@ from . import config
 from . import (
     a2a, asklapse, asks, attach, channel, consoleid, contextreset, ctxhandover, denials, files, foreignview, gate, hellocard, homeaccess, identity, joined, lease, life, model, opencall, owners, ownpost, promptorigin,
     rebind, release, rolewake,
-    session_file, stall, startstage, stats, statuspost, tasks, turnend, unanswered, unread, usage,
+    session_file, stall, startstage, stats, statuspost, tasks, threadread, turnend, unanswered, unread, usage,
 )
 from .homes import watched_channel_ids
 from .ids import NATS_DM, NATS_POST, InvalidId, mm_name, post_id_arg
@@ -1848,7 +1848,7 @@ async def worked_on(client: ChatPort, pid: str, root: str = "") -> bool:
     lost. Owners are read only where the thread shows an answer to judge, and only for its
     authors: a read for nothing would change what is remembered of them (owners.mine)."""
     try:
-        by = tasks.answerers(pid, (await client.thread(root or pid)).posts)
+        by = tasks.answerers(pid, (await threadread.read(client, root or pid)).posts)
         if not by:
             return False
         agents = tasks.agents_of(by, await client.usernames(by))

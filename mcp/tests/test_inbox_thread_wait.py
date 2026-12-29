@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -275,16 +276,28 @@ async def test_with_the_time_used_up_only_what_is_there_is_read(world: Callable[
         assert await threadread.read(client, "n1:home:9") is bus
 
 
-def test_the_time_comes_back_evenly_and_after_a_read_that_ran_out_whole(monkeypatch: pytest.MonkeyPatch) -> None:
-    clock = [100.0]
-    monkeypatch.setattr(threadread.time, "monotonic", lambda: clock[0])
+async def test_the_time_comes_back_evenly_and_after_a_read_that_ran_out_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock, ended = [100.0], [True]
+
+    class Read:
+        def done(self) -> bool:
+            return ended[0]
+    task: Any = Read()
+
+    async def wait(_tasks: Any, *, timeout: float) -> None:
+        clock[0] += min(timeout, WAIT / 2) if ended[0] else timeout
+    monkeypatch.setattr(threadread, "asyncio", SimpleNamespace(wait=wait, Semaphore=asyncio.Semaphore))
+    monkeypatch.setattr(threadread, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     a = threadread.Allowance(_at=100.0)
-    a.used(WAIT / 2, out=False)
+    assert await a.wait(task)
     assert a.left() == pytest.approx(WAIT / 2)
     clock[0] += threadread.AGAIN_SEC / 4
     assert a.left() == pytest.approx(0.75 * WAIT)
-    a.used(0.75 * WAIT, out=True)
-    clock[0] += threadread.AGAIN_SEC * 0.99
+    ended[0] = False
+    assert not await a.wait(task)
+    clock[0] += threadread.AGAIN_SEC / 2
+    assert not await a.wait(task) and a.left() == 0  # the time comes back all the same
+    clock[0] += threadread.AGAIN_SEC * 0.49
     assert a.left() == 0
     clock[0] += threadread.AGAIN_SEC * 0.02
     assert a.left() == WAIT

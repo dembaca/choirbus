@@ -6,15 +6,16 @@ that is cancelled ends only its waiting, the others still get the thread, and on
 with nobody waiting is kept KEEP_SEC for the next to ask. Nothing is kept of a read that fails
 or runs out of time: the next call reads again (gate.py keeps its own short memory of it).
 
-The inbox judges its posts one at a time, so a person's post waits for no read made for an
-agent's (RT-6.63 step 7): what the inbox waits for reads is bounded in sum (`Allowance`, `bounded`)."""
+The inbox judges its posts one at a time, and so does the hand-over to the agent, so a person's post
+waits for no read made for an agent's (RT-6.63 step 7): what both wait for reads is bounded in one sum
+(`Allowance`, `bounded`)."""
 
 from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Awaitable, Iterator
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import partial
@@ -55,24 +56,35 @@ _UNREAD = "the inbox waits no longer for the thread"
 
 @dataclass
 class Allowance:
-    """The time one inbox may still wait for thread reads. It comes back evenly, INBOX_SEC in AGAIN_SEC; once a read
-    ran out of it there is none until it is whole again. So posts in a row wait for little more than INBOX_SEC in all,
-    however many they are."""
+    """The time one session's inbox and hand-over may still wait for thread reads. It comes back evenly, INBOX_SEC in
+    AGAIN_SEC; once a read ran out of it there is none until it is whole again. So posts in a row wait for little more
+    than INBOX_SEC in all, however many they are. Who waits at the same time spends the same seconds."""
 
     _left: float = field(default_factory=lambda: INBOX_SEC)
     _at: float = field(default_factory=time.monotonic)
     _out: bool = False
+    _waiting: int = 0
 
     def left(self) -> float:
         now = time.monotonic()
-        self._left = min(INBOX_SEC, self._left + (now - self._at) * INBOX_SEC / AGAIN_SEC)
+        rate = -1.0 if self._waiting else INBOX_SEC / AGAIN_SEC
+        self._left = max(0.0, min(INBOX_SEC, self._left + (now - self._at) * rate))
         self._at = now
         self._out = self._out and self._left < INBOX_SEC
         return 0.0 if self._out else self._left
 
-    def used(self, sec: float, *, out: bool) -> None:
-        self._left = 0.0 if out else max(0.0, self._left - sec)
-        self._out = self._out or out
+    async def wait(self, task: asyncio.Task[Any]) -> bool:
+        """Whether the task ended in what is left."""
+        sec = self.left()
+        self._waiting += 1
+        try:
+            await asyncio.wait({task}, timeout=sec)
+        finally:
+            self.left()
+            self._waiting -= 1
+        if sec and not task.done():
+            self._left, self._out = 0.0, True
+        return task.done()
 
 
 @dataclass
@@ -110,7 +122,7 @@ def unread() -> bool:
 
 async def read(client: ChatPort, root_id: str) -> Thread:
     """client.thread(root_id), joined when it is under way. Raises what the read raises, and Unread in the inbox's
-    way (`bounded`)."""
+    way (`bounded`), where one already read does for the post's whole way (`news`)."""
     key = (client, identity.nats_name(client), root_id)
     bound = _here()
     if bound is None:
@@ -118,25 +130,35 @@ async def read(client: ChatPort, root_id: str) -> Thread:
         await asyncio.wait({task})  # cancelled here, the task goes on
     else:
         task = await _within(bound, key)
-    _drop(key, task)  # taken: the next call reads afresh
+    if bound is None or NATS_POST.fullmatch(root_id):
+        _drop(key, task)  # taken, or in memory anyway: the next call reads afresh
     if task.cancelled():
         raise Ended("the bus stopped")
     return task.result()
 
 
+def news(root_id: str) -> None:
+    """A post of the thread came: it is not judged by a thread read before it."""
+    for key, task in list(_reads.items()):
+        if key[2] == root_id and task.done():
+            _drop(key, task)
+
+
+async def told(judged: Awaitable[bool]) -> bool:
+    """A judgement by a thread, no where that was not read in time: the other posts of a batch keep theirs."""
+    with suppress(Unread):
+        return await judged
+    return False
+
+
 async def _within(bound: _Bound, key: _Key) -> asyncio.Task[Thread]:
     """The read, ended within what the allowance has left. With nothing left no read of the bridge begins: only one
     under way that has ended, or a bus post's thread, which is in memory, is taken."""
-    sec = bound.allowance.left()
     task = _reads.get(key)
-    if task is None and (sec or NATS_POST.fullmatch(key[2])):
+    if task is None and (bound.allowance.left() or NATS_POST.fullmatch(key[2])):
         task = _start(key)
-    if task is not None:
-        began = time.monotonic()
-        await asyncio.wait({task}, timeout=sec)
-        bound.allowance.used(time.monotonic() - began, out=not task.done())
-        if task.done():
-            return task
+    if task is not None and await bound.allowance.wait(task):
+        return task
     bound.unread = True
     raise Unread(_UNREAD)
 
