@@ -131,21 +131,16 @@ def _changed() -> None:
 
 
 def carrier_moved() -> None:
-    """The trust consumer delivered (NatsBus._on_trust_msg, after follow.delivered): a record offered before the
-    carrier was read to its end may count only now (RT-6.62 step 5a), so `on_change` is told again; it compares."""
+    """The trust consumer delivered (NatsBus._on_trust_msg, after follow.delivered, on the bus's loop): a record
+    offered, and one offered before the carrier was read to its end that may count only now (RT-6.62 steps 5a and
+    6), are told to `on_change` here; it compares. Not in `offer`: the carrier judges there in a thread
+    (asyncio.to_thread), where `on_change` finds no loop for the next tick or the held posts."""
     _changed()
 
 
 def offer(raw: bytes, now: float | None = None, *, sender: str = "") -> bool:
-    """An envelope from the carrier, passed on to `on_change` (`_offer`)."""
-    got = _offer(raw, now, sender=sender)
-    if got:
-        _changed()
-    return got
-
-
-def _offer(raw: bytes, now: float | None = None, *, sender: str = "") -> bool:
-    """An envelope from the carrier. True when it is a pattern record, kept or not; False for anything else.
+    """An envelope from the carrier, told to `on_change` by `carrier_moved`. True when it is a pattern record, kept
+    or not; False for anything else.
     `sender` is the anchor the carrier's subject names, '' when it names none: a record is taken only where it is its
     `signer`, and a suspension asks for it too. Compared as they are: the login service's directory admits only
     anchors in the form the subject carries (`anchorRE`, services/auth/internal/directory/directory.go, "Exactly

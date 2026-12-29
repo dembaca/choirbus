@@ -341,7 +341,8 @@ PROVEN = {
         # the trust handler), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # the digest is drawn on chain/0134-ad-hoc, the tree that merges feat/807-display (the presence's
         # `pattern`, RT-6.62 step 10) with the open call's review fixes: the tags pass
-        "87742a65932024883fb15e4a7c7c20168110916fafdb0fc30c08af2dd173b2ab",
+        # #807 round 5: `pattern.offer` tells no change, the carrier's end does on the loop: the tags pass again
+        "dd96c8c9d320c03a45a77567285d0c3dac77772bc742901a9312019d04ce8991",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

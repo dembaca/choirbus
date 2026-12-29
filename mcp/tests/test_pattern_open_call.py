@@ -18,7 +18,8 @@ from typing import Any
 import pytest
 from test_crown_nats import HOME, NAME_A, NAME_B, NAME_ME, World, claimant
 from test_pattern_crown import T0, ad_hoc, alices_host, coordinator, w  # noqa: F401 — the fixtures
-from unsigned_world import ALICE, BOB
+from test_pattern import rec
+from unsigned_world import ALICE, BOB, signed
 
 from choirbus import a2a, channel, departed, hookapi, lease, life, natsbus, opencall, pattern, receipt, server, tasks
 from choirbus.model import BusNotFound, Mark, Post, Reaction, Thread
@@ -717,6 +718,46 @@ async def test_the_held_posts_are_judged_as_open_calls_when_ad_hoc_begins(
     _as(three, NAME_A)
     await server._adhoc_began()
     assert lease.plain_wake(NAME_A, post.user_id, post) == lease.WAKE_OPEN and rejudged == [1]
+
+
+async def test_a_switch_to_ad_hoc_from_the_carrier_rejudges_the_held_posts_and_ticks_at_once(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """RT-6.62 steps 6 and 7 live: the `ad-hoc` record arrives through the trust consumer (NatsBus._on_trust_msg,
+    which judges it in a thread) with the carrier already read. The change is told on the bus's loop: the held
+    posts are judged as open calls (the real server._pattern_turned), the heartbeat's wait ends at once
+    (crown_input), the presence goes out once."""
+    from choirbus.websocket_inbox import ClassifiedEvent
+
+    _agents(w, {NAME_A: 100, NAME_ME: 200, NAME_B: 300})
+    _as(w, NAME_A)
+    sent: list[int] = []
+    monkeypatch.setattr(w.port, "presence_soon", lambda: sent.append(1))
+    monkeypatch.setattr(lease, "_on_pattern", [server._pattern_turned])
+    post = call()
+    item = server._PushItem({"post": {"id": post.id}})
+    item.event = ClassifiedEvent(kind="watched_channel", post=post)
+    monkeypatch.setattr(server, "_pusher", SimpleNamespace(held=[item]))
+    monkeypatch.setattr(server, "_inbox", SimpleNamespace(watched_channel_ids={"work"}))
+    monkeypatch.setattr(server, "_get_client", lambda: Chat(posts=(post,)))
+    rejudged: list[int] = []
+
+    async def crown_returned() -> None:
+        rejudged.append(1)
+
+    monkeypatch.setattr(server, "_crown_returned", crown_returned)
+    lease.pattern_changed()  # the coordinator home as the host starts
+    await w.tick()
+    sent.clear()
+    lease._input_event().clear()
+    reply = "$JS.ACK.TRUST.me_trust.1.2.2." + str(int(T0) * 10**9) + ".0"
+    subject = "trust." + HOME + "." + ALICE.replace(".", "~")
+    await natsbus.NatsBus._on_trust_msg(  # type: ignore[arg-type]
+        SimpleNamespace(name="me", _later_login=False),
+        SimpleNamespace(reply=reply, data=signed(rec("ad-hoc", 0)), subject=subject))
+    assert pattern.no_crown(T0)
+    assert lease._input_event().is_set() and sent == [1]
+    await asyncio.gather(*list(server._background))
+    assert rejudged == [1] and lease.plain_wake(NAME_A, post.user_id, post) == lease.WAKE_OPEN
 
 
 def test_wait_for_events_names_the_open_call_mark() -> None:

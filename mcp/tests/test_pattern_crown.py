@@ -78,11 +78,13 @@ async def w() -> World:
 
 def ad_hoc(at: int = 0) -> None:
     assert pattern.offer(signed(rec("ad-hoc", at)), T0 + at, sender=ALICE)
+    pattern.carrier_moved()  # as NatsBus._on_trust_msg after the offer
     assert pattern.no_crown(T0 + at)
 
 
 def coordinator(at: int) -> None:
     assert pattern.offer(signed(rec("coordinator", at)), T0 + at, sender=ALICE)
+    pattern.carrier_moved()
 
 
 def handovers(w: World) -> list[str]:
