@@ -2858,7 +2858,7 @@ async def _debug_card(client: ChatPort, uid: str, props: dict[str, Any] | None, 
 
 
 # RT-6.31 step 3: the most the lines of one event may take (their reads: a thread,
-# an owner, an attestation, the ask mode, the mandate); the event never waits longer.
+# an owner, an attestation, the mandate); the event never waits longer.
 DEBUG_EVENT_SEC = 2.0
 
 

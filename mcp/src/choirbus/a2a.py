@@ -70,7 +70,8 @@ REMINDER = "reminder"
 # humans read as `🙋 <headline>` linked (RT-6.15 step 2): a pointer to the ask,
 # never an ask itself (RT-6.11 step 1, RT-6.19).
 ASK_LINK = "ask_link"
-# The 👑's acknowledgement of an ask mode switch (RT-6.25 step 2): fyi.
+# The 👑's answer to an `ask-mode …` post that there is no ask mode any more (RT-6.25 step 8,
+# #1867; before 0.134.0 its acknowledgement of a switch): fyi.
 ASK_MODE = "ask_mode"
 # The coordinator's one hint under a pinned mandate post when the registrar's keys are
 # pinned and the post mandates nothing (RT-6.26 step 8): fyi.

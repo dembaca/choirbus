@@ -274,11 +274,13 @@ async def observe(client: ChatPort, post: Post, uid: str) -> bool:
     """A post the inbox sees, live or in its backfill: True when it is a trusted
     human's `ask-mode …` post in the home, which goes to no agent's model; the 👑's
     server answers it once in its thread (GONE) and nothing is kept or switched.
-    Anyone else's is a post like any other. Fails open: False on any error."""
+    Anyone else's is a post like any other, and so is every one while `ad-hoc` counts
+    (no 👑 to answer it: it reaches the agents as a person's post). Fails open: False
+    on any error."""
     if command(post.message) is None:
         return False
     try:
-        if not await _by_trusted_human(client, post, await lease.home_id(client)):
+        if await no_crown() or not await _by_trusted_human(client, post, await lease.home_id(client)):
             return False
         if lease.crown_held(uid):  # the crown of this home only (ADR-002, #258)
             posts = (await client.thread(post.id)).posts

@@ -198,6 +198,24 @@ async def test_the_crown_answers_an_ask_mode_post_that_there_is_none(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_in_an_ad_hoc_home_an_ask_mode_post_is_a_post_like_any_other(monkeypatch):
+    """RT-6.25 step 8 (#1867): while `ad-hoc` counts there is no 👑 to answer it, so a trusted human's
+    `ask-mode …` post is not the server's: it reaches the agents as a person's post, unanswered by the
+    server; back in `coordinator` it is the server's again."""
+    c = _Client()
+    monkeypatch.setattr(lease, "crown_held", lambda uid: True)
+    monkeypatch.setattr(pattern, "no_crown", lambda now=None: True)
+    inbox = WebSocketInbox(client=c, watched_channel_ids={WORK})
+    inbox._bot_user_id, inbox._bot_username = BOT, "agent-worker"
+    await read_frames(inbox, _posted(SWITCH, HUMAN))
+    assert inbox._queue.qsize() == 1 and c.posted == []
+    monkeypatch.setattr(pattern, "no_crown", lambda now=None: False)
+    switch = post_of({"id": "t" * 26, "message": "ask-mode direct", "user_id": HUMAN,
+                      "channel_id": WORK, "create_at": 2000})
+    assert await askroute.observe(c, switch, BOT) is True and len(c.posted) == 1
+
+
+@pytest.mark.asyncio
 async def test_without_a_coordinator_every_question_goes_to_the_human_at_once(monkeypatch):
     """RT-6.25 step 2, RT-6.62 step 6: while `ad-hoc` counts, a question goes to the human with
     the route note that says why, even where a roster still names a holder; back in `coordinator`
