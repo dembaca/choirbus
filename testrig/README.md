@@ -293,8 +293,11 @@ The report adds `two_crowns` (samples in which two live sessions' crown logs bot
 the crown), and the run exits 1 on any. `tests/test_natsrig.py` runs one stop against a
 real nats-server.
 
-CI (`.github/workflows/testrig.yml`): the `harness` job runs `--fault all --count
-10`, one hard stop and, with `CB_PLANB_TEST=2`, a cut of 20 posts on every PR; the
+CI (`.github/workflows/testrig.yml`): the `harness-suite` job runs the rig's tests and
+the `harness-rigs` job `--fault all --count 10`, one hard stop and, with
+`CB_PLANB_TEST=2`, a cut of 20 posts, both on every PR into `main` and push to `main`
+that touches `testrig/` or `mcp/` (a PR into `dev` only with the `ci` label) and on
+every dispatch; the
 `full-nats` job runs 100 messages per fault, hard stops of the coordinator and, with
 `CB_PLANB_TEST=2`, every fault with 100 messages again and one cut of 120 s (longer
 than a presence stays fresh, 90 s), only by dispatch (`workflow_dispatch`): by hand, and
