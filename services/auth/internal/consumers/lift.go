@@ -116,13 +116,18 @@ func (m *Manager) listPauses(ctx context.Context, stream string) error {
 		if err != nil {
 			return fmt.Errorf("consumers of %s: %w", stream, err)
 		}
-		for _, ci := range r.Consumers {
-			if agent := ci.Config.Metadata[metaAgent]; agent != "" && ci.Config.PauseUntil != nil {
-				m.notePause(named{stream, ci.Name}, agent, m.cfg.Now().Add(ci.Remaining))
-			}
-		}
+		m.noteListed(stream, r.Consumers)
 		if offset += len(r.Consumers); len(r.Consumers) == 0 || offset >= r.Total {
 			return nil
+		}
+	}
+}
+
+// noteListed remembers every pause of an agent's consumer in one page of the stream's list.
+func (m *Manager) noteListed(stream string, page []pauseState) {
+	for _, ci := range page {
+		if agent := ci.Config.Metadata[metaAgent]; agent != "" && ci.Config.PauseUntil != nil {
+			m.notePause(named{stream, ci.Name}, agent, m.cfg.Now().Add(ci.Remaining))
 		}
 	}
 }
