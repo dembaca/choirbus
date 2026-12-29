@@ -36,8 +36,8 @@ func sessionSubs(agent string) []string {
 	return out
 }
 
-// boundLab is keysLab with the lab's short PauseAfterLoss, ann's key list in the directory and a
-// trust object for her in TRUST.
+// boundLab is keysLab with the lab's short PauseAfterLoss and the pauses lifted at their end as in
+// the service, ann's key list in the directory and a trust object for her in TRUST.
 func boundLab(t *testing.T) *cl {
 	c, dir := keysLab(t)
 	mgr, err := consumers.New(c.nc, consumers.Config{Bus: "bus", Presence: "presence", Log: slogTo(c.logs), PauseAfterLoss: lostPause})
@@ -48,6 +48,7 @@ func boundLab(t *testing.T) *cl {
 		t.Fatal(err)
 	}
 	c.svc.SetConsumers(mgr)
+	c.liftPauses(mgr)
 	if _, err := dir.PutPersonKeys(ctx5(t), annKeys(), 0); err != nil {
 		t.Fatal(err)
 	}
