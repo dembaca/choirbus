@@ -22,8 +22,7 @@ import choirbus
 from choirbus import pattern, pinning, trust
 from choirbus.signedobj import SignedObjectError
 
-STATE_0133 = "4ab11ad59a6f9800801d8407396dc7b90563a431"  # the commit the kind was added on, before 0.133.0's tag
-HOSTS = ("v0.131.0", "v0.132.0", STATE_0133)
+HOSTS = ("v0.131.0", "v0.132.0", "v0.133.0")
 
 
 def pattern_obj(pattern: str = "ad-hoc", at: int = 0, **kw: Any) -> dict[str, Any]:
