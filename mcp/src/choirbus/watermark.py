@@ -70,7 +70,7 @@ FIRST = "@first."
 BORN_SLACK_MS = 60_000  # this host's clock against a post's server's: just before the start counts as after
 # Where posts of a lane may be missing, `@gap.<lane>.<low>`; alone: a line that cannot be read (read).
 GAP = "@gap"
-GAPS_MAX = 4  # ranges per lane; beyond it the two nearest become one, and what lies between them counts as missing too
+GAPS_MAX = 32  # ranges per lane; beyond it the two nearest become one, and what lies between them counts as missing too
 GAP_KEEP_MS = 14 * 86_400_000  # the BUS stream's history
 ALL = ((0, sys.maxsize),)  # `missing` where it cannot be told
 _KEY = re.compile(r"@dm|@born|@gap|@first\.[a-z0-9]{1,64}|[a-z0-9]{1,64}(?::nats)?")
@@ -80,7 +80,8 @@ _GAP_END = re.compile(r"n1:(@dm|(?:hu\.)?[a-z0-9_-]+):([0-9]{1,19})")
 _restarted: dict[tuple[Path, str], int] = {}
 # Where a lane's mark stops for the rest of this process, alike (pin).
 _pinned: dict[tuple[Path, str], Mark] = {}
-# The gap lines a write that failed left out, by the marks' file: every read has them, so the next write brings them.
+# What is not in the marks' file, by the file: the gap lines a write that failed left out, all lines while the file cannot
+# be read. Every read has them, so the next write brings them.
 _unwritten: dict[Path, dict[str, Mark]] = {}
 
 
@@ -116,9 +117,14 @@ def read(uid: str) -> dict[str, Mark]:
     for parts in filter(None, map(str.split, [GAP] if lines is None else lines)):
         mark = _mark_of(parts)
         marks[GAP if mark is None else parts[0]] = mark or Mark("-", int(time.time() * 1000))
-    marks |= _unwritten.get(path(uid), {})
+    marks |= _left_out(uid, marks)
     old = int(time.time() * 1000) - GAP_KEEP_MS
     return {k: m for k, m in marks.items() if not k.startswith(GAP) or m.at > old}
+
+
+def _left_out(uid: str, marks: dict[str, Mark]) -> dict[str, Mark]:
+    """What the file does not have yet (`_unwritten`), beside the `marks` it has: of what is kept once, its own line stays."""
+    return {k: m for k, m in _unwritten.get(path(uid), {}).items() if not (k in marks and k.startswith((BORN, FIRST)))}
 
 
 def _lines_in(file: Path) -> list[str] | None:
@@ -162,12 +168,23 @@ def _of_lane(marks: dict[str, Mark], lane: str) -> dict[str, Gap]:
 def missing(uid: str, lane: str) -> tuple[tuple[int, int], ...]:
     """The stream sequences of `lane` that count not as had (RT-6.36 step 4), ends included; ALL where a line cannot
     be read."""
-    return ALL if GAP in read(uid) else noted(uid, lane)
+    marks = read(uid)
+    return ALL if GAP in marks else ranges_in(marks, lane)
 
 
 def noted(uid: str, lane: str) -> tuple[tuple[int, int], ...]:
     """The ranges of `lane` whose lines can be read, whatever another line may say: what a replay hands on (RT-6.63 step 7)."""
-    return tuple((g.low, g.high) for g in sorted(_of_lane(read(uid), lane).values()))
+    return ranges_in(read(uid), lane)
+
+
+def ranges_in(marks: dict[str, Mark], lane: str) -> tuple[tuple[int, int], ...]:
+    """`noted` of marks read already."""
+    return tuple((g.low, g.high) for g in sorted(_of_lane(marks, lane).values()))
+
+
+def before_start(marks: dict[str, Mark], at: int) -> bool:
+    """A post created at `at` (ms) is from before the session began (born), so not for it; False where no start is kept."""
+    return BORN in marks and at < marks[BORN].at - BORN_SLACK_MS
 
 
 def within(ranges: Iterable[tuple[int, int]], seq: int) -> bool:
@@ -176,18 +193,13 @@ def within(ranges: Iterable[tuple[int, int]], seq: int) -> bool:
 
 def gap(uid: str, lane: str, ranges: Iterable[tuple[int, int]], at: int) -> None:
     """Posts of `lane` may be missing in `ranges` (RT-6.35 step 3a), noted at `at` (ms). Called before a later post is
-    handed on, so that no mark passes them first. Ranges that touch become one, and beyond GAPS_MAX the two nearest. A file
-    that cannot be read now is left as it is, with the marks in it: the next write brings them."""
+    handed on, so that no mark passes them first. Ranges that touch become one, and beyond GAPS_MAX the two nearest."""
     if not uid:
         return
     marks = read(uid)
     was = _of_lane(marks, lane)
     kept = _fewest([*was.values(), *(Gap(lane, low, high, at) for low, high in ranges)])
-    marks = {k: m for k, m in marks.items() if k not in was} | _lines(kept)
-    if _lines_in(path(uid)) is None:
-        _unwritten[path(uid)] = {k: m for k, m in marks.items() if _gap_of(k, m) is not None}
-    else:
-        _write(uid, marks)
+    _write(uid, {k: m for k, m in marks.items() if k not in was} | _lines(kept))
 
 
 def _fewest(ranges: Iterable[Gap]) -> list[Gap]:
@@ -253,6 +265,11 @@ def _settled(marks: dict[str, Mark], started: int) -> bool:
 
 
 def _write(uid: str, marks: dict[str, Mark]) -> None:
+    """A file that cannot be read now is left as it is, with the lines in it: this process goes by its own marks, and the
+    next write that can brings them."""
+    if _lines_in(path(uid)) is None:
+        _unwritten[path(uid)] = {k: m for k, m in marks.items() if k != GAP}
+        return
     text = "".join(f"{cid} {m.post_id or '-'} {m.at}\n" for cid, m in sorted(marks.items()))
     try:
         session_file.write_private(path(uid), text)

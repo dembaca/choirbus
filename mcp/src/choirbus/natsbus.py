@@ -3101,8 +3101,8 @@ def _lane(key: str) -> str:
     return f"hu.{key.removeprefix(HU_SINCE)}" if key.startswith(HU_SINCE) else key
 
 
-def _backlog_item(d: _Delivery) -> backlog.Item | None:
-    """The backlog's view of a delivery (RT-6.65): kind, the ask it bears on, the emoji or choice; None for
+def _backlog_item(d: _Delivery) -> backlog.Item:
+    """The backlog's view of a delivery (RT-6.65): kind, the ask it bears on, the emoji or choice; `OTHER` for
     one that does not decode."""
     seq = d.ack.stream_seq
     try:
@@ -3110,7 +3110,8 @@ def _backlog_item(d: _Delivery) -> backlog.Item | None:
             return _answer_item(d)
         m = decode_person(d.data)
     except MessageError:
-        return None
+        # an event that says nothing: it is no answer and takes none back, so the others need not wait for it
+        return backlog.Item(seq, d.anchor, backlog.OTHER, payload=d, at=d.ack.time)
     target = m.root if m.kind == "post" else m.ref
     return backlog.Item(seq, d.anchor, m.kind, target or 0, m.emoji or "", payload=d, at=d.ack.time)
 
@@ -3696,14 +3697,12 @@ class NatsBus:
         since = fails.since if fails is not None and fails.front == self._backlog_front() else time.time()
         self._skip(i.payload, type(error).__name__, since, now.times)
 
-    def _tried_enough(self, ch: str, i: BacklogItem | None, times: int, started: float) -> bool:
+    def _tried_enough(self, ch: str, i: BacklogItem, times: int, started: float) -> bool:
         """Whether the event `i` of `ch`, which failed `times` times in a row since `started`, is tried no more: after
         BACKLOG_STUCK_AFTER, but one that bears on an open ask (`bears_on_ask`, asked anew at each try) only once
         ASK_LAPSES_SEC are over: it may end or change an answer, so its ask lapses (RT-6.11) before it is skipped."""
         if times < BACKLOG_STUCK_AFTER:
             return False
-        if i is None:
-            return True
         on_ask = self.bears_on_ask is not None and self.bears_on_ask(ch, i)
         if on_ask and time.monotonic() - started < ASK_LAPSES_SEC:
             return False
@@ -3809,7 +3808,7 @@ class NatsBus:
         is not whole (RT-6.65 step 4). A no and a withdrawal only end an answer: they go on, as everything else does."""
         await self._live_known(d)
         i = _backlog_item(d)
-        if i is None or not self._answers_ask(d.channel, i):
+        if not self._answers_ask(d.channel, i):
             await self._hand_live(d)
             return
         self._lapses_now(d.channel, i)
@@ -3918,8 +3917,6 @@ class NatsBus:
         if not held:
             b.delivered(d.channel, d.ack.consumer_seq)  # a consumer begun past number 1 is no whole backlog
         item = _backlog_item(d)
-        if item is None:
-            return False  # does not decode: dropped the way it always was
         b.add(d.channel, item, -1 if held else d.ack.pending)
         if held:
             b.broken(d.channel, item.seq)

@@ -289,6 +289,12 @@ def update(entry: str, **fields: Any) -> None:
     _change(lambda s: _set(s, entry, **fields), local=True, strict=True)
 
 
+def only_here(entry: str) -> bool:
+    """The entry is kept for this session alone, since no store took it: no later process reads it."""
+    with _lock:
+        return entry in _local.held
+
+
 def held_for(agent: str, now: float | None = None) -> dict[str, Held]:
     """The posts held for `agent` and those released to it, by post id (the store keys them by `key`)."""
     return {h.post: h for h in load(now).held.values() if h.agent == agent and not h.out}
