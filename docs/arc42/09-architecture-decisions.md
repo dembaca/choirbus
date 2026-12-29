@@ -2302,7 +2302,7 @@ from the login's own record, never from the browser.
   `auth_time` + 600 s. The remark right kept it at first (ADR-031 point 1, accepted; the decision of 2026-12-16 was
   about answers); the owner took it out for remarks too on 2026-12-17 (bus thread `n1:ai-agent-bus-dev:24800`,
   "Für remarks 10 min Fenster auch rausnehmen. Keys bleibt."), in the same release: the login service grants
-  `<bus>.remark` in the same homes as `<bus>.ans`, for the credential's life. Rollout: the login service before the console, or the console's answers after 10 minutes
+  `<bus>.note` in the same homes as `<bus>.ans`, for the credential's life. Rollout: the login service before the console, or the console's answers after 10 minutes
   end as `login_stale` from the old service's `answer_until`; an older console against a new login service keeps
   its own 10-minute check. The console from 0.133.0 accepts `answer_grace` in the own record (an integer of seconds,
   0 to 7 days) and ignores it, so the login service of 0.134.0 may add it; a console before 0.133.0 drops such a
