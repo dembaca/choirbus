@@ -5796,6 +5796,8 @@ async def _pushed_later(item: dict[str, Any]) -> None:
 lease.on_crown(_crown_returned)
 opencall.on_due(_crown_returned)  # RT-6.62 step 7: the open call passed to this agent
 life.on_take_up(_open_turn_end)  # RT-6.62 step 7: and handed over at the turn's end
+pattern.on_change(lease.pattern_changed)  # RT-6.62: the one place a change of the pattern is acted on
+
 
 
 async def _compact_bystander(payload: list[dict[str, Any]]) -> None:

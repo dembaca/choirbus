@@ -16,10 +16,10 @@ from typing import Any
 
 import pytest
 from test_crown_nats import HOME, NAME_A, NAME_B, NAME_ME, World, claimant
-from test_pattern_crown import ad_hoc, alices_host, w  # noqa: F401 — the fixtures
+from test_pattern_crown import T0, ad_hoc, alices_host, coordinator, w  # noqa: F401 — the fixtures
 from unsigned_world import ALICE, BOB
 
-from choirbus import a2a, channel, departed, hookapi, lease, life, natsbus, opencall, receipt, server, tasks
+from choirbus import a2a, channel, departed, hookapi, lease, life, natsbus, opencall, pattern, receipt, server, tasks
 from choirbus.model import Mark, Post, Reaction, Thread
 
 OWNER_POST = "hu:" + ALICE  # the home owner, a trusted human (dembaca-like)
@@ -582,3 +582,45 @@ def test_coordinator_keeps_today_s_for_crown(w: World) -> None:  # noqa: F811
     assert lease.plain_wake(NAME_ME, post.user_id, post) != lease.WAKE_OPEN
     _as(w, NAME_A)
     assert lease.plain_wake(NAME_A, post.user_id, post) != lease.WAKE_OPEN
+
+
+# --- through the inbox (websocket_inbox.WebSocketInbox._classified), as a live and a backfilled post arrive ------------
+
+def _inbox(world: World, name: str, chat: Chat) -> Any:
+    from fakes import FakeEvents
+
+    from choirbus.websocket_inbox import WebSocketInbox
+
+    _as(world, name)
+    inbox = WebSocketInbox(client=chat, watched_channel_ids={"work"}, source=FakeEvents(connected=False))
+    inbox._bot_user_id, inbox._bot_username = name, name
+    return inbox
+
+
+# --- the one place a change of the pattern is acted on (lease.pattern_changed, wired by pattern.on_change) ---------
+
+async def test_a_pattern_change_either_way_ticks_at_once_and_sends_the_presence(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """RT-6.62 steps 6 and 11: a record that turns the home to `ad-hoc`, and a newer one back to `coordinator`,
+    each make the next tick due at once (`_arm_why` 'pattern', not a heartbeat later) and send the presence once
+    (it states the pattern); on the turn to `ad-hoc` the held posts are looked at again (on_pattern)."""
+    sent: list[int] = []
+    monkeypatch.setattr(w.port, "presence_soon", lambda: sent.append(1))
+    turned: list[bool] = []
+    monkeypatch.setattr(lease, "_on_pattern", [turned.append])
+    lease.pattern_changed()  # the coordinator home as the host starts
+    await w.tick()
+    sent.clear()
+    assert lease._arm_why(NAME_ME) == ""
+    ad_hoc()
+    assert sent == [1] and turned == [True]
+    assert lease._arm_why(NAME_ME) == "pattern" and lease._nats_arm_due(NAME_ME)
+    await w.tick()
+    assert lease._arm_why(NAME_ME) == ""
+    lease.pattern_changed()  # the same pattern offered again: nothing
+    assert sent == [1]
+    coordinator(60)
+    assert not pattern.no_crown(T0 + 60)
+    assert sent == [1, 1] and turned == [True, False]
+    assert lease._arm_why(NAME_ME) == "pattern"
+

@@ -236,6 +236,8 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_lease, "_adhoc_withdrawn", False)
     monkeypatch.setattr(_lease, "_adhoc_handed", False)
     monkeypatch.setattr(_lease, "_adhoc_lost", False)
+    monkeypatch.setattr(_lease, "_pattern_seen", None)  # RT-6.62: the pattern the last tick acted on
+    monkeypatch.setattr(_lease, "_pattern_told", None)
     from choirbus import opencall as _opencall
 
     _opencall.reset()
