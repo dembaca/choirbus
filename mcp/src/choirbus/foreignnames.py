@@ -143,6 +143,12 @@ def _watch(g: fg.Gate, post: str) -> None:
     g.once_in(_PREFIX_READ, foreignsweep.RETRY_SEC, lambda: _prefix_read(g))
 
 
+def watch_on(g: fg.Gate) -> None:
+    """A session begins: the posts an earlier one of the agent watched (`_watch`) are its own now."""
+    if _HELD_BY_TAIL.get(g.me):
+        g.once_in(_PREFIX_READ, foreignsweep.RETRY_SEC, lambda: _prefix_read(g))
+
+
 async def _prefix_read(g: fg.Gate) -> None:
     """`_watch`'s timer: nothing while no prefix is read; then each such post is judged again, once."""
     held, now = _HELD_BY_TAIL.get(g.me, {}), time.time()

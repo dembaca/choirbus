@@ -116,7 +116,17 @@ def _held(client: Port, event: Any | None = None) -> tuple[Post, Held]:
 
 def _react(g: foreigngate.Gate, held: Held, emoji: str, user: str = OWNER_ID) -> bool:
     asks.add(AGENT, held.ask, "dembaca", kind="question")
-    return asyncio.run(g.for_model(held.ask, user, emoji))
+    return _through(g, held.ask, user, emoji)
+
+
+def _through(g: foreigngate.Gate, ask: str, user: str, emoji: str) -> bool:
+    """The reaction judged, and the tasks it started (the next asks) through."""
+    async def run() -> bool:
+        got = await g.for_model(ask, user, emoji)
+        while tasks := [t for t in g._tasks if not t.done()]:
+            await asyncio.gather(*tasks)
+        return got
+    return asyncio.run(run())
 
 
 def _restart() -> None:
@@ -356,7 +366,7 @@ def test_a_post_edited_after_the_hold_is_released_by_the_next_once(gatehost: Sim
     for asked, delivered in ((2, []), (2, [edited.message]), (2, [edited.message])):
         ask = foreignhold.held_for(AGENT).get(original.id, held).ask
         asks.add(AGENT, ask, "dembaca", kind="question")
-        asyncio.run(g.for_model(ask, OWNER_ID, "two"))
+        _through(g, ask, OWNER_ID, "two")
         assert (len(gatehost.asked), [e.post.message for e in g.inbox.queued]) == (asked, delivered)
 
 
