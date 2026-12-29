@@ -511,9 +511,10 @@ function MandateActs({ home, open, now, onEdit, onAct }: CellProps) {
 }
 
 /** "Tasks from": the home's own coordinator, or under a mandate the coordinator of the home it names, its end
- * date and mark on the same line where they fit. */
+ * date and mark on the same line where they fit. With no coordinator a mandate does not apply (it is only kept
+ * for switching back): the cell says just that. */
 function TasksCell(p: CellProps) {
-  const m = p.home.agents?.mandate
+  const m = p.noCoordinator ? undefined : p.home.agents?.mandate
   const dated = m?.until && mandateLook(m, p.now)?.tone !== "expired"
   return (
     <div className="home-row__cell home-row__tasks">
@@ -523,7 +524,7 @@ function TasksCell(p: CellProps) {
         {dated && <MandateUntil m={m} now={p.now} />}
         <MandateMark m={m} now={p.now} />
       </span>
-      <MandateActs {...p} />
+      {!p.noCoordinator && <MandateActs {...p} />}
     </div>
   )
 }

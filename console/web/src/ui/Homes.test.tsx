@@ -98,6 +98,15 @@ describe("the Homes page", () => {
     expect(html).toContain('<span class="home-row__label">Tasks from</span><span class="home-row__value">No coordinator</span>')
   })
 
+  it("shows a mandate's home without a coordinator as just that: no coordinator of it, date, Renew or Remove", () => {
+    for (const until of ["2026-12-01", "2999-01-01"]) {
+      const h = home({ agents: { mandate: { home: "ops", until, by: "dion", at: "2026-11-25T00:00:00Z" } } })
+      const html = renderToStaticMarkup(<HomeRow home={h} names={names} noCoordinator open={false} onEdit={noop} onAct={noop} confirm={() => true} />)
+      expect(html).toContain('<span class="home-row__label">Tasks from</span><span class="home-row__value">No coordinator</span></div>')
+      for (const gone of ["of ops", "the mandate of", "homes-mandate", "until "]) expect(html).not.toContain(gone)
+    }
+  })
+
   it("says when a home carries no agents (#855)", () => {
     expect(noAgentsText(home({ public: false, members: ["a"] }))).toBeNull()
     expect(noAgentsText(home({ public: true, members: [] }))).toBeNull()
