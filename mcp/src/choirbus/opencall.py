@@ -78,6 +78,7 @@ _calls: dict[str, Call] = {}  # insertion order = age
 _tasks: dict[str, asyncio.Task[None]] = {}
 _spawned: set[asyncio.Task[None]] = set()
 _on_due: list[Callable[[], Awaitable[None]]] = []
+_on_left: list[Callable[[str], Awaitable[None]]] = []
 _unread: dict[str, float] = {}  # roots whose thread could not be read, when (monotonic)
 
 
@@ -94,6 +95,11 @@ def reset() -> None:
 def on_due(fn: Callable[[], Awaitable[None]]) -> None:
     """server.py: re-judge the held posts when the pass-on reaches this agent (as lease.on_crown)."""
     _on_due.append(fn)
+
+
+def on_left(fn: Callable[[str], Awaitable[None]]) -> None:
+    """server.py: judge a held post again as any post once the open call lets it go (`_check`: no call after all)."""
+    _on_left.append(fn)
 
 
 def _anchor(author: str) -> str:
@@ -438,7 +444,9 @@ async def step(client: ChatPort, post: Post, now: float | None = None) -> str:
 async def _check(client: ChatPort, call: Call) -> bool:
     """The first look with the order readable at a call noted without it (`judge`): whether it is a call (a reply in
     an awake agent's thread is not), with its asker and first 👀 read again, and trusted (else the watch's answer,
-    `untrusted`). One that is not wakes nobody."""
+    `untrusted`). One that is not wakes nobody as an open call: a reply in an awake agent's thread is no longer
+    followed here, and the held post is judged again as any post (`on_left`), so that agent wakes for its thread
+    even where the push held it back as the open call's (server._open_followed)."""
     call.unchecked = False
     is_one, asker, first = await _is_call_now(client, call.post)
     if is_one and trusted_by_any(call.post.user_id):
@@ -447,7 +455,18 @@ async def _check(client: ChatPort, call: Call) -> bool:
     call.ended = True
     if is_one:
         _untrusted_call(client, call.post)
+    else:
+        _calls.pop(call.post.id, None)
+        await _left(call.post.id)
     return False
+
+
+async def _left(post_id: str) -> None:
+    for fn in _on_left:
+        try:
+            await fn(post_id)
+        except Exception as exc:  # noqa: BLE001 — the post waits for the digest then
+            log.info("the open call did not hand back the held post %s: %s", post_id, exc)
 
 
 def _not_here(post: Post, me: str, order: Collection[object], age: float) -> str:

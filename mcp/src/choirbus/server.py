@@ -5803,6 +5803,16 @@ async def _crown_returned() -> None:
     await _pusher.recheck(_wakes_unworked, pushed=_pushed_later)
 
 
+async def _open_left(post_id: str) -> None:
+    """RT-6.62 step 7: a post followed as an open call is none after all (opencall._check: a reply in an awake
+    agent's thread, judged before the bus was synced). Held while it was the open call's, it is judged again as any
+    post, in doubt waking (unsure, as the push itself asks): a thread still unreadable keeps it no longer held."""
+    async def wakes(item: dict[str, Any]) -> bool:
+        return str((item.get("post") or {}).get("id") or "") == post_id and await _push_addressed(item)
+
+    await _pusher.recheck(wakes, pushed=_pushed_later)
+
+
 async def _wakes_unworked(item: dict[str, Any]) -> bool:
     """A held post as the crown or a circle moves: one that wakes the agent only as for_crown or
     for_circle, or as an `ANSWER`, which has neither mark, stays for the digest once an agent has
@@ -5829,6 +5839,7 @@ async def _pushed_later(item: dict[str, Any]) -> None:
 
 lease.on_crown(_crown_returned)
 opencall.on_due(_crown_returned)  # RT-6.62 step 7: the open call passed to this agent
+opencall.on_left(_open_left)  # RT-6.62 step 7: a post the open call followed turned out no call
 life.on_take_up(_open_turn_end)  # RT-6.62 step 7: and handed over at the turn's end
 pattern.on_change(lease.pattern_changed)  # RT-6.62: the one place a change of the pattern is acted on
 

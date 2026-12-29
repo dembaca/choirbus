@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -33,15 +34,20 @@ async def test_a_post_judged_before_the_bus_is_synced_is_judged_at_the_first_loo
         three: World, monkeypatch: pytest.MonkeyPatch, case: str) -> None:  # noqa: F811
     """RT-6.62 step 7: after a reconnect the order is empty until the bus is synced. A post judged then is noted
     unchecked and wakes nobody yet; the first look with the order judges it: a call goes to the first agent (its
-    held posts re-judged), a reply in an awake agent's thread stays that agent's, an untrusted author gets the
-    watch's answer."""
+    held posts re-judged), a reply in an awake agent's thread stays that agent's (no longer followed, its held post
+    judged again as any post: on_left), an untrusted author gets the watch's answer."""
     monkeypatch.setattr(opencall, "WAIT_SEC", 0.3)
     rejudged: list[int] = []
+    left: list[str] = []
 
     async def rejudge() -> None:
         rejudged.append(1)
 
+    async def let_go(post_id: str) -> None:
+        left.append(post_id)
+
     monkeypatch.setattr(opencall, "_on_due", [rejudge])
+    monkeypatch.setattr(opencall, "_on_left", [let_go])
     root = call(by=NAME_B, message="RESULT: built")
     post = {"call": call(), "awake-thread": _reply(root), "untrusted": call(by="hu:stranger")}[case]
     chat = Chat(posts=(root, post) if case == "awake-thread" else (post,))
@@ -58,6 +64,44 @@ async def test_a_post_judged_before_the_bus_is_synced_is_judged_at_the_first_loo
     else:
         assert not opencall.wakes(post) and not rejudged
         assert len(chat.sent) == (1 if case == "untrusted" else 0)
+        assert left == ([post.id] if case == "awake-thread" else [])
+        assert opencall.followed(post.id) == (case == "untrusted")
+
+
+async def test_a_reply_held_as_a_call_before_the_sync_wakes_the_threads_agent_once_it_is_none(
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """RT-6.62 step 7: on agent-b's server, the owner's reply in agent-b's thread comes before the bus is synced
+    (noted unchecked) and the thread cannot be read at the push: held as the open call's. The first look with the
+    order finds it no call; the held post is judged again as any post, in doubt waking: agent-b wakes for it."""
+    async def unread(*_a: Any, **_k: Any) -> Any:
+        raise BusNotFound("no")
+
+    monkeypatch.setattr(server, "_get_client", lambda: three.port)
+    monkeypatch.setattr(threadread, "read", unread)
+    home = next(iter(await lease.routes(three.port)))
+    root = Post(id=f"n1:{HOME}:5", channel_id=home, user_id=NAME_B, message="RESULT: built", create_at=1)
+    reply = Post(id=f"n1:{HOME}:6", channel_id=home, root_id=root.id, user_id=OWNER_POST, message="any news?",
+                 create_at=5)
+    chat = Chat(posts=(root, reply))
+    _as(three, NAME_B)
+    server._my_threads.clear()
+    monkeypatch.setattr(lease, "_user_id", _uid(NAME_B))
+    three.fake.synced = False
+    await opencall.judge(chat, reply, {home})
+    assert opencall.followed(reply.id)
+    item = _item(reply, home)
+    assert await server._push_reason(item) == ""  # held: the open call's
+    woken: list[Any] = []
+
+    async def recheck(wakes: Any, pushed: Any = None) -> int:
+        woken.extend([i for i in list(held.held) if await wakes(i)])
+        return len(woken)
+
+    held = SimpleNamespace(held=[item], recheck=recheck)
+    monkeypatch.setattr(server, "_pusher", held)
+    three.fake.synced = True
+    assert await opencall.step(chat, reply) == opencall.DONE
+    assert not opencall.followed(reply.id) and woken == [item]
 
 
 def _item(post: Post, home: str) -> Any:
