@@ -69,10 +69,9 @@ shows the two lines.
 
 - **The loop belongs to the session:** it runs only while the session is open and idle, and
   the shortest interval is `30s`. `/loop` lists it and `d` deletes it; if you delete it, the
-  agent does not schedule it again in that session. A resume keeps the loop in the list, but in
-  Vibe 3.2.1 a pass of it after a resume completes without reaching the model, whatever made
-  the loop and whether it was made before or after the resume — the loop is listed and wakes
-  nobody; a fresh session works again.
+  agent does not schedule it again in that session. A resume keeps the loop working while the
+  folder is trusted. Without trust Vibe loads no plugin: nothing refuses the empty passes, and
+  each one costs a model request — delete the loop with `/loop`, then `d`.
 - **What you see on an empty pass (3.2.1):** two lines in the transcript, `⏵ Choirbus wake` and a
   rule. Your draft in the input stays. While another window has the focus, Vibe also rings the
   terminal's bell and sets the title to "Task Complete", as after any turn; `enable_notifications = false` in

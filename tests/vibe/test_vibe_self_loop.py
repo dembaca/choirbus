@@ -1,11 +1,11 @@
 """The agent sets up the wake loop itself (RT-6.69, #532) in a real Vibe session, against the
 fake model and the stand-in bus of test_vibe_e2e.py: the session_start text has the agent
-schedule the loop with Vibe's `cron` tool, the loop is still listed after a resume of the
-session (created once, not twice), a pass of it while nothing waits is refused — the deny
-sends `hide_message`, which Vibe 3.2.1 ignores — and a prompt of the person is never refused.
+schedule the loop with Vibe's `cron` tool, the loop survives a resume of the session (created
+once, still listed), a pass of it while nothing waits is refused — the deny sends
+`hide_message`, which Vibe 3.2.1 ignores — and a prompt of the person is never refused.
 
-In Vibe 3.2.1 a loop pass after a resume runs no hook and reaches no model, whatever made
-the loop: the pass is refused here before any resume, and the resume only checks the list.
+The resume is driven with the folder trusted, as Vibe asks the person: without trust it loads
+no plugin, and nothing refuses the empty passes.
 
     uv run --directory mcp pytest ../tests/vibe/test_vibe_self_loop.py -rs
 
@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 
 from test_vibe_e2e import CONFIG, REPLY, ROOT, VIBE, FakeModel, text, world
-from test_vibe_wake import CALL_LIMIT_S, LOOP, OWN, AppServer, WakeBus
+from test_vibe_wake import CALL_LIMIT_S, LOOP, OWN, AppServer, WakeBus, WAITS
 
 #: What the session_start text has the agent schedule, every 5 minutes; the test asks for
 #: 30 s so the pass comes sooner, the shortest interval Vibe allows.
@@ -64,7 +64,8 @@ def _turn(vibe: AppServer, sid: str, message: str, name: str, got: SelfLoop, mod
 
 @pytest.fixture(scope="module")
 def self_loop() -> Iterator[SelfLoop]:
-    """One session whose agent schedules the loop; its pass is refused; then a resume of it."""
+    """One session whose agent schedules the loop; its pass is refused; then a trusted resume
+    of it, whose quiet pass is refused and whose waiting pass reaches the model."""
     got = SelfLoop()
     with (world() as w, FakeModel({"main": [SCHEDULE, text(REPLY), text(REPLY), LIST, text(REPLY)],
                                    "child": [text("no child was planned")]}) as model,
@@ -81,23 +82,27 @@ def self_loop() -> Iterator[SelfLoop]:
             _turn(vibe, sid, OWN, "own prompt", got, model)
             got.turns["fired pass"] = vibe.ended.get(timeout=90)  # 30 s after the schedule
         finally:
-            got.asked = [e["payload"]["bus"] for e in w._take("vibe-home/plugin-data/**/probe/events.jsonl")
-                         if e["event"] == "wake"]
             vibe.end()  # the app server dies; the session and its loops stay in VIBE_HOME
         vibe = AppServer(w, model.url)
         try:
             vibe.call("initialize", clientInfo={"name": "test", "version": "1"})
             vibe._send({"method": "initialized", "params": {}})
-            resumed = vibe.call("session/resume", sessionId=sid)
+            resumed = vibe.call("session/resume", sessionId=sid, agentConfig={
+                "cwd": str(w.project), "trustWorkspace": True, "autoApprove": True})
             rid = resumed.get("state", {}).get("session", {}).get("id", sid)
             got.loops["after resume"] = vibe.call("loops/list", sessionId=rid)["loops"]
             _turn(vibe, rid, "is the wake loop still there?", "lists", got, model)
+            got.turns["quiet pass"] = vibe.ended.get(timeout=90)    # the next pass, nothing waits
+            bus.wake = WAITS
+            got.turns["waiting pass"] = vibe.ended.get(timeout=90)  # the pass after that
         finally:
             vibe.end()
             bus.over.set()
             for server in (model, bus):
                 server.shutdown()
         got.requests["all"] = model.requests["main"]
+        got.asked = [e["payload"]["bus"] for e in w._take("vibe-home/plugin-data/**/probe/events.jsonl")
+                     if e["event"] == "wake"]
         got.egress = model.egress
         got.left_running = [m["pid"] for m in w._take("mcp.jsonl") if "pid" in m and _ends(m["pid"])]
         yield got
@@ -147,11 +152,26 @@ def test_a_prompt_of_the_human_is_never_refused(self_loop: SelfLoop) -> None:
 
 def test_the_pass_of_the_agent_made_loop_is_refused(self_loop: SelfLoop) -> None:
     """RT-6.69: the deny carries hide_message, which 3.2.1 ignores; the pass never reaches
-    the model, and the bus was asked once."""
+    the model, and the bus was asked."""
     turn = self_loop.turns["fired pass"]
     assert (turn.get("skipReason") or "").startswith("Choirbus: "), turn
-    assert len(self_loop.requests["all"]) == 5, "two turns with a tool call, none for the pass"
-    assert self_loop.asked == ["nothing"]
+    assert self_loop.asked[0] == "nothing"
+
+
+def test_after_a_resume_the_quiet_pass_is_refused_and_the_waiting_pass_reaches_the_model(
+        self_loop: SelfLoop) -> None:
+    """RT-6.69: with the folder trusted, the loop keeps working over a resume."""
+    quiet, waiting = self_loop.turns["quiet pass"], self_loop.turns["waiting pass"]
+    assert (quiet.get("skipReason") or "").startswith("Choirbus: "), quiet
+    assert waiting.get("skipReason") is None, waiting
+    prompts = [str([m for m in r["messages"] if m["role"] == "user"][-1]["content"])
+               for r in self_loop.requests["all"]]
+    assert LOOP in prompts[-1], "the waiting pass reached the model"
+    assert self_loop.asked == ["nothing", "nothing", "dm"]
+
+
+def test_only_the_turns_reached_the_model(self_loop: SelfLoop) -> None:
+    assert len(self_loop.requests["all"]) == 6, "create 2, own 1, lists 2, the waiting pass 1"
 
 
 def test_nothing_left_the_machine(self_loop: SelfLoop) -> None:
