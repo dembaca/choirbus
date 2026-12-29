@@ -517,8 +517,9 @@ def _read(uid: str) -> dict[str, dict[str, float]]:
     # `<root>:<agent>`, a thread told about it (RT-6.21 step 4); ABSENT: a post
     # naming an absent agent that this server answers, so it wakes (step 5).
     # OPENCALL, NOCOORD: a thread the open call answered "no agent took it", "no coordinator" (RT-6.62 step 7).
+    # PENDING: `<key>:<root>`, an answer claimed and not posted yet (`claim_reply`).
     state: dict[str, dict[str, float]] = {"REPLIED": {}, "GATED": {}, "DEPARTED": {}, "ABSENT": {}, "OPENCALL": {},
-                                          "NOCOORD": {}}
+                                          "NOCOORD": {}, "PENDING": {}}
     try:
         lines = _path(uid).read_text().splitlines()
     except OSError:
@@ -602,8 +603,32 @@ def first_reply(uid: str, root_id: str, key: str = "REPLIED", *, every: float = 
     return True
 
 
+CLAIM_SEC = 120.0  # an answer claimed but never posted (its host gone on the way) frees the thread after this long
+
+
+def claim_reply(uid: str, root_id: str, key: str) -> bool:
+    """Claim the thread for the one answer before it is posted: False when it had it, or another look's claim
+    is younger than CLAIM_SEC (it may be posting now). The claim holds for good only once posted (`confirm_reply`);
+    one not posted goes (`forget_reply`), and one whose host ended before its post lapses: a later look posts it."""
+    state = _read(uid)
+    if root_id in state[key] or _claimed(state["PENDING"].get(f"{key}:{root_id}"), CLAIM_SEC):
+        return False
+    state["PENDING"][f"{key}:{root_id}"] = time.time()
+    _write(uid, state)
+    return True
+
+
+def confirm_reply(uid: str, root_id: str, key: str) -> None:
+    """The claimed answer is posted: the thread had its one answer."""
+    state = _read(uid)
+    state["PENDING"].pop(f"{key}:{root_id}", None)
+    state[key][root_id] = time.time()
+    _write(uid, state)
+
+
 def forget_reply(uid: str, root_id: str, key: str = "REPLIED") -> None:
     """The answer was not posted: the next gated post there may try again."""
     state = _read(uid)
-    if state[key].pop(root_id, None) is not None:
+    done, pending = state[key].pop(root_id, None), state["PENDING"].pop(f"{key}:{root_id}", None)
+    if done is not None or pending is not None:
         _write(uid, state)

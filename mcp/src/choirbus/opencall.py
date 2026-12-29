@@ -333,15 +333,15 @@ def _after(p: Post, call: Post) -> bool:
 def _taken(call: Call, me: str, signs: tuple[set[str], set[str]]) -> bool:
     """Whether the call is no longer this agent's to wait for or to take: any other counted agent's 👀 or post,
     from whatever place in the order, since a 👀 for a call passed on comes only at its real hand-over to the model
-    (`unhanded`); once its turn came that ends the turn (`ended`). Hand-overs that cross all keep it: a short
+    (`unhanded`); once its turn came that ends the turn for good (`ended`). Hand-overs that cross all keep it: a short
     window, but where every busy agent's turn ends before any new one begins, each answers. Its own post ends the
     looks."""
     eyes, posters = signs
     if me in posters:
         return True
     taken = bool(posters or eyes - {me})
-    if call.due:
-        call.ended = taken
+    if call.due and taken:  # once taken, it stays taken: an older read that ends later, or a failed one, finds nothing
+        call.ended = True
     return taken
 
 
@@ -535,38 +535,43 @@ NOBODY = "No agent is here for this post by {who} (RT-6.62)."
 async def none_left(client: ChatPort, post: Post, awake: bool = False) -> bool:
     """RT-6.62 step 7: no agent took the call: the watch says so once in its thread, naming its author: BUSY where
     agents are awake (`awake`), NOBODY where none is. Whether it said so now."""
-    uid = lease.own_name()
-    if not gate.first_reply(uid, post.root_id or post.id, NONE_LEFT_KEY):
-        return False
-    who = await gate.author_name(client, post)
-    return await _system_reply(client, post, (BUSY if awake else NOBODY).format(who=who), uid, NONE_LEFT_KEY,
-                               {a2a.watch_key(): NONE_LEFT_MARK})
+    async def text() -> str:
+        return (BUSY if awake else NOBODY).format(who=await gate.author_name(client, post))
+
+    return await _system_reply(client, post, text, NONE_LEFT_KEY, {a2a.watch_key(): NONE_LEFT_MARK})
 
 
 async def untrusted(client: ChatPort, post: Post) -> None:
     """RT-6.62 step 7, ADR-026 point 5: a post by someone no agent trusts wakes no model; the watch answers its
     thread once with RT-6.16 step 4's line for no crown holder."""
-    uid = lease.own_name()
-    if not gate.first_reply(uid, post.id):
-        return
-    text = await gate.no_crown_text(client, await gate.author_name(client, post))
-    await _system_reply(client, post, text, uid, "REPLIED")
+    async def text() -> str:
+        return await gate.no_crown_text(client, await gate.author_name(client, post))
+
+    await _system_reply(client, post, text, "REPLIED")
 
 
-async def _system_reply(client: ChatPort, post: Post, text: str, uid: str, key: str,
+async def _system_reply(client: ChatPort, post: Post, text: Callable[[], Awaitable[str]], key: str,
                         props: Mapping[str, Any] | None = None) -> bool:
-    """A system reply (RT-6.16 step 9: it wakes no agent), with `props` besides; one not posted lets the next look
-    try again."""
+    """The one system reply (RT-6.16 step 9: it wakes no agent) of `key` in the post's thread, with `props`
+    besides: claimed first (`gate.claim_reply`), for good once posted. One not posted, its look cancelled on the
+    way too, frees the claim for the next look; one whose host ends on the way lapses (gate.CLAIM_SEC): two
+    answers beat none. Whether it was posted now."""
+    uid, root = lease.own_name(), post.root_id or post.id
+    if not gate.claim_reply(uid, root, key):
+        return False
     try:
-        stats.record("post", chars=len(text), w="other")
-        await client.post(text, channel_id=post.channel_id or None, root_id=post.root_id or post.id,
+        body = await text()
+        stats.record("post", chars=len(body), w="other")
+        await client.post(body, channel_id=post.channel_id or None, root_id=root,
                           props={**(props or {}), a2a.system_key(): True})
     except asyncio.CancelledError:
+        gate.forget_reply(uid, root, key)
         raise
     except Exception as exc:  # noqa: BLE001 — tried again at the next look
         log.info("the open call's answer was not posted in %s: %s", post.id, exc)
-        gate.forget_reply(uid, post.root_id or post.id, key)
+        gate.forget_reply(uid, root, key)
         return False
+    gate.confirm_reply(uid, root, key)
     return True
 
 
@@ -585,10 +590,11 @@ def coordinator_question(post: Post) -> bool:
 
 async def no_coordinator(client: ChatPort, post: Post) -> None:
     """Decision b (#807): answer such a question once in its thread; it is no task. Never raises."""
-    uid = lease.own_name()
+    async def text() -> str:
+        return NO_COORDINATOR
+
     try:
-        if gate.first_reply(uid, post.root_id or post.id, NO_COORDINATOR_KEY):
-            await _system_reply(client, post, NO_COORDINATOR, uid, NO_COORDINATOR_KEY)
+        await _system_reply(client, post, text, NO_COORDINATOR_KEY)
     except Exception as exc:  # noqa: BLE001 — the question is gated all the same
         log.info("open call: the question %s not answered: %s", post.id or None, exc)
 
@@ -606,7 +612,7 @@ async def judge(client: ChatPort, post: Post, home: Collection[str]) -> None:
             return
         unchecked = not lease.open_order()  # not synced yet (a reconnect): the first look with the order judges it
         is_one, asker, first = await _is_call_now(client, post, named_in_doubt=not unchecked)
-        if not is_one:
+        if not is_one or post.id in _calls:  # judged meanwhile (live and read back): the first one counts
             return
         if not unchecked and not trusted_by_any(post.user_id):
             _untrusted_call(client, post)
