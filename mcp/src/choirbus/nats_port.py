@@ -51,7 +51,10 @@ out of the memory does not. A reply whose root is a post
 of another channel is dropped; one whose root is not in the memory keeps that root's id in
 its own channel (RT-6.22 step 7, #430), so it stays in its thread; a
 reaction to a post not known is ignored. Reactions are kept by (post, emoji,
-sender); an unreaction removes the reaction of its own sender only.
+sender); an unreaction removes the reaction of its own sender only. An agent's reaction on
+a person's post (a Mattermost id) is kept the same way per channel, at most MM_REACTS_MAX
+posts for MM_REACTS_SEC, and shown beside the bridge's history, which has no bot's (#845,
+RT-6.62 step 7); a restart forgets them.
 
 The bridge's copies (RT-6.36 step 4). The central bridge (services/bridge) mirrors every
 NATS post and reaction of the home into its Mattermost channel with one bot, which
@@ -235,6 +238,8 @@ FILES_PIECE = 8  # plan B's piece of files over the bridge (RT-6.23, RT-6.33)
 MM_WHERE_MAX = 10_000  # Mattermost posts whose channel the session remembers (plan B piece 7)
 RELAY_NAMES_MAX = 1000  # bot ids whose username a relayed DM stated (RT-6.47)
 MM_REACTORS_MAX = 1000  # senders per channel of reactions on Mattermost posts (plan B piece 7)
+MM_REACTS_MAX = 2000  # Mattermost posts whose agents' reactions the session keeps for its reads (_mm_reacts)
+MM_REACTS_SEC = 86_400  # how long such a post's reactions are kept after its newest one (the watch's day)
 PERSON = "hu:"  # the author id of a person over NATS: PERSON + anchor (RT-6.42)
 PEOPLE_KEY_SEC = 3600.0  # how long a person's event key drops its repeat (RT-6.42 step 9)
 PEOPLE_KEYS_MAX = 100_000  # keys held at most; the oldest go first
@@ -1217,6 +1222,9 @@ class NatsPort:
         # seen: the post stays top-level for waking and trust; `posts_after` hangs it back (RT-6.14)
         self._mm_claims: OrderedDict[int, str] = OrderedDict()
         self._mm_reactors: dict[str, set[str]] = {}
+        # (channel, Mattermost post id) -> {(emoji, author id): ms}: agents' reactions on a person's post as
+        # they came over NATS, for the reads of that very channel (the bridge's history has no bot's, #845)
+        self._mm_reacts: OrderedDict[tuple[str, str], dict[tuple[str, str], int]] = OrderedDict()
         # RT-6.47: the bot ids a relayed DM named, so a bot-less session can show and answer it,
         # and the bot description the bridge stated, for the owner's rule
         self._relay_names: dict[str, str] = {}
@@ -3923,14 +3931,16 @@ class NatsPort:
 
     def _on_mm_reaction(self, ev: Event, channel_id: str) -> None:
         """Plan B piece 7 (RT-6.42 step 13): an agent's reaction on a Mattermost post (a
-        person's), as the reaction event it was on Mattermost, by the sender's NATS name. Not kept
-        for the reads (Mattermost has the bridge's copy of it); dropped with the piece off and on a
-        direct message, as a reaction without `ref` was before, and on a post the session did not
-        see in that channel (the id is the sender's word)."""
+        person's), as the reaction event it was on Mattermost, by the sender's NATS name (the subject's,
+        never the body's). Kept for the reads of that channel (`_keep_mm_reaction`): the bridge's history
+        leaves out every bot's reaction (#845). Dropped with the piece off and on a direct message, as a
+        reaction without `ref` was before; on a post the session did not see in that channel (the id is
+        the sender's word) kept, since the post may come after it, but not told."""
         m, ch = ev.message, ev.where
         if ch == DM_SINCE or not self._piece7(ch) or m.mm_ref is None or m.emoji is None:
             log.debug("nats: a reaction on a Mattermost post in ~%s is dropped: piece 7 is off", ch)
             return
+        self._keep_mm_reaction(ch, m.mm_ref, (m.emoji, self._uid(ev.sender)), m.kind, int(ev.time * 1000))
         if not (self._mm_seen_in(m.mm_ref, ch) or self._own_sender(ev.sender)):
             log.info("nats: a reaction on a Mattermost post not seen in ~%s is dropped", ch)
             return
@@ -3942,6 +3952,42 @@ class NatsPort:
         self._tell(ReactionEvent(
             Reaction(user_id=self._uid(ev.sender), post_id=m.mm_ref, emoji_name=m.emoji,
                      create_at=int(ev.time * 1000)), channel_id))
+
+    def _keep_mm_reaction(self, ch: str, mm: str, key: tuple[str, str], kind: str, ms: int) -> None:
+        """Keep an agent's reaction on a Mattermost post, or drop it on its sender's unreaction:
+        at most MM_REACTS_MAX posts and MAX_REACTIONS each, none MM_REACTS_SEC after its newest."""
+        at = (ch, mm)
+        if kind == "unreaction":
+            gone = self._mm_reacts.get(at)
+            if gone is not None:
+                gone.pop(key, None)  # the sender's own, nobody else's
+                if not gone:
+                    del self._mm_reacts[at]
+            return
+        bucket = self._mm_reacts.setdefault(at, {})
+        self._mm_reacts.move_to_end(at)
+        if key in bucket or len(bucket) < MAX_REACTIONS:
+            bucket[key] = ms
+        floor = int(time.time() * 1000) - MM_REACTS_SEC * 1000
+        while self._mm_reacts:
+            oldest = next(iter(self._mm_reacts.values()))
+            if len(self._mm_reacts) <= MM_REACTS_MAX and max(oldest.values(), default=0) >= floor:
+                break
+            self._mm_reacts.popitem(last=False)
+
+    def _with_kept_mm(self, ch: str, post_id: str, reactions: Iterable[Reaction]) -> list[Reaction]:
+        """A Mattermost post's reactions as read in channel `ch`, with the agents' ones kept from NATS
+        for that channel (`_keep_mm_reaction`) that the read lacks, oldest first; none past MM_REACTS_SEC."""
+        out = list(reactions)
+        bucket = self._mm_reacts.get((ch, post_id))
+        if not bucket:
+            return out
+        floor = int(time.time() * 1000) - MM_REACTS_SEC * 1000
+        have = {(r.emoji_name, r.user_id) for r in out}
+        out += [Reaction(user_id=uid, post_id=post_id, emoji_name=emoji, create_at=ms)
+                for (emoji, uid), ms in sorted(bucket.items(), key=lambda kv: kv[1])
+                if (emoji, uid) not in have and ms >= floor]
+        return out
 
     # --- people over NATS (RT-6.42) -----------------------------------------------------------
     def _people_channels(self) -> list[str]:
@@ -5502,7 +5548,8 @@ class NatsPort:
         anchor = _text(raw, "anchor")
         record = self._history_record(raw, anchor, str(raw.get("user_id") or ""))
         target = copies.get(pid, pid)  # a copy's reactions are the NATS post's
-        reactions = tuple(self._history_reaction_list(channel, target, raw))
+        # with the agents' kept from NATS (none under a copy's NATS id: those are in the memory)
+        reactions = tuple(self._with_kept_mm(channel, target, self._history_reaction_list(channel, target, raw)))
         if anchor and not raw.get("bot"):
             # A person's post: the live path's shape, Mattermost's props dropped.
             uid = person_id(anchor)
@@ -5907,9 +5954,10 @@ class NatsPort:
         except Exception as exc:  # noqa: BLE001 — nothing read, never Mattermost
             log.warning("nats: the history read of reactions on %s in ~%s failed (%s): nothing read",
                         post_id, channel, str(exc)[:200])
-            return []
+            return self._with_kept_mm(channel, post_id, ())
         raw = next((row for row in got if isinstance(row, Mapping) and row.get("id") == post_id), None)
-        return self._history_reaction_list(channel, post_id, raw) if raw is not None else []
+        read = self._history_reaction_list(channel, post_id, raw) if raw is not None else []
+        return self._with_kept_mm(channel, post_id, read)
 
     async def thread(self, post_id: str) -> Thread:
         got = parse_post_id(post_id)
