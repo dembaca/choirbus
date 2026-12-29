@@ -30,7 +30,7 @@ from older_hosts import (
     tag_source,
 )
 
-from choirbus import attest, natsbus, permission
+from choirbus import attest, backlog, natsbus, permission
 from choirbus import requests as bus_requests
 
 RECORDS = TESTDATA / "bridge_records"
@@ -40,16 +40,17 @@ TODAY = {"natsbus": natsbus, "requests": bus_requests, "attest": attest}
 # module-level name it reaches (older_hosts.reader_digest).
 READERS = {
     "natsbus": ("decode_bot_record", "decode_bridge_signal_pieces", "decode_person", "decode_relay",
-                "decode_goal", "decode_presence_card"),
+                "decode_goal", "decode_presence_card", "decode_console_answer"),
     "requests": ("_decode_answer",),
     "attest": ("pinned", "verify_mode", "verify_mandate", "verify_debug", "verify_crown"),
 }
 JWS = ("bridge-crown.jws", "bridge-debug.jws", "bridge-mandate.jws", "bridge-mode.jws")
 PROVEN = {
     # RT-6.67 (#1756): `decode_presence_card` joined the readers (the presence that states `person_dm`); the
-    # tags pass with it, v0.131.0 and v0.132.0 too
-    "natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card":
-        "4b7c0583d7a5f6c2d825e7e64076b222703d19464f3465bbb366a3412c4fee6a",
+    # tags pass with it, v0.131.0 and v0.132.0 too. RT-6.65 step 4: `decode_console_answer` joined them, likewise
+    ("natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card"
+     "+decode_console_answer"):
+        "3188ae037179e95aceb116a6c2f27f4850c312e8ecfeef58d9dca6bcefef2eb3",
     "requests.py _decode_answer":
         # #352: natsbus's presence card gained `hello` and `capabilities`, which the walk reaches
         # from here; the older readers pass with the tags, so only the digest moves. #831: planb.py
@@ -491,6 +492,34 @@ def test_every_host_reads_a_person_s_post_and_reaction(host: str, monkeypatch: p
     reaction = mods["natsbus"].decode_person(_raw("person_reaction.json"))
     assert (reaction.kind, reaction.mm, reaction.name, reaction.emoji, reaction.ref) == (
         "reaction", "pst0000000000000000000000r", "alice", "white_check_mark", 41)
+    check_proven(from_tag, _digests, PROVEN)
+
+
+PEOPLE = {
+    "hu": ("decode_person", {"v": 1, "kind": "reaction", "mm": "pst0000000000000000000000r", "name": "alice", "emoji": "+1", "ref": 41}),
+    "ans": ("decode_console_answer", {"v": 1, "kind": "answer", "ask": 41, "choice": "go", "card": "0" * 64, "name": "alice"}),
+}
+
+
+@pytest.mark.parametrize("host", (*HOSTS, "v0.131.0", "v0.132.0"))
+@pytest.mark.parametrize("lane", PEOPLE)
+def test_a_kind_a_host_does_not_know_ends_a_yes(host: str, lane: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.65 step 4: no host reads a kind of event it does not know, whatever else the body holds, and today's lets an
+    earlier yes of its person lapse then. So a new kind goes onto a subject of its own, or `Needs:` names the host."""
+    mods, from_tag = _readers(host, monkeypatch)
+    nb, (reader, known) = mods["natsbus"], PEOPLE[lane]
+    if lane == "ans" and from_tag and host in OLDER_HOSTS:
+        assert not hasattr(nb, reader)  # they read no `<bus>.ans`
+    else:
+        body = json.dumps(known | {"kind": "of a later release"}).encode()
+        getattr(nb, reader)(json.dumps(known).encode())
+        with pytest.raises(nb.MessageError, match="unknown kind"):
+            getattr(nb, reader)(body)
+    if host == "today":
+        ack = natsbus.parse_ack("$JS.ACK.BUS.a_hu_home.1.62.1.1800000000000000000.0")
+        assert ack is not None
+        got = natsbus._backlog_item(natsbus._Delivery("home", "hu.home", "alice", ack, body, lane == "ans"))
+        assert (got.kind, got.anchor) == (backlog.UNREAD, "alice")
     check_proven(from_tag, _digests, PROVEN)
 
 
