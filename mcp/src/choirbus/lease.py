@@ -896,15 +896,17 @@ async def _claim_again(source: NatsSource, name: str, *, to: str = "", left: boo
     """This agent claims again and moves behind (a yield, a release, a step aside, the 23 h
     renewal): from here no unknown view keeps a crown for it (#539, fcae45's read of 6bf1cb90).
     left: its own release or step aside, whose loss is no move to tell (ADR-007 amendment 2
-    point 2); a self-yield of its server and the renewal are."""
+    point 2); a self-yield of its server and the renewal are. It is told only once the claim
+    returned: a claim that raised is no own leaving (#1836). The unknown view's keeping ends before
+    the claim all the same, whether it returns or not."""
     global _nats_mine_at
     _nats_mine_at = 0.0
-    if left:
-        crownmove.left()
     if to:
         await source.claim(name, to=to)
     else:
         await source.claim(name)
+    if left:
+        crownmove.left()
 
 
 def _mirror_off(user_id: str, now: int) -> None:
@@ -2034,18 +2036,18 @@ async def _nats_holder_checks(client: ChatPort, source: NatsSource, uid: str, na
         return
     if not _nats_reachable(rows, uid):
         if _awake_peers(uid, view, rows, links):
-            _nats_yielded = True
             _mirror_off(uid, int(time.time()))
             await _claim_again(source, name)
+            _nats_yielded = True  # only once the claim is out: a failed one is tried again (#1836)
             log.info("crown yielded: this holder is not reachable, another member is awake (RT-6.38)")
             await _render(client)
     elif (any(c != view.me for c in view.candidates) and not _in_grace(uid)
           and await unreceipted(client, uid)):
         # A post that needs the holder got neither 👀 nor ⏳ in time (RT-6.6 step 10, the
         # promise of coordinator.md): the holder's own server claims again, once.
-        _nats_yielded = True
         _mirror_off(uid, int(time.time()))
         await _claim_again(source, name)
+        _nats_yielded = True  # only once the claim is out: a failed one is tried again (#1836)
         log.info("crown yielded: a post that needs this holder has no receipt (RT-6.38)")
         await _render(client)
 
@@ -2161,14 +2163,7 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
     if view.handover is not None and _step_aside_due(view):
         # step 12: a claim ahead of the agent a holder's release named, whose take is pending,
         # moves behind it, once per handover; no mirror is armed for the crown meanwhile
-        if len(_stepped_aside) >= 64:
-            _stepped_aside.discard(min(_stepped_aside, key=lambda h: h[2]))
-        if view.held or _coord(uid).get("CROWN_UNTIL", 0) > now:
-            _mirror_off(uid, now)  # before the claim (#1806)
-            await _render(client)
-        await _claim_again(source, name, left=True)
-        _stepped_aside.add(view.handover)  # only once the claim is out: a failed one is tried again
-        log.info("crown: stepped aside for the handover to %s (RT-6.38)", view.handover[1])
+        await _step_aside(client, source, uid, name, view.handover, view.held, now)
         return ""
     state_file = _coord(uid)
     crown, yield_until = state_file.get("CROWN_UNTIL", 0), state_file.get("YIELD_UNTIL", 0)
@@ -2198,6 +2193,26 @@ def _handover_target(me: str) -> tuple[str, str] | None:
     if got is None or time.time() - got[2] >= HANDOVER_KEEP_SEC or got[0] == me:
         return None
     return got[0], got[1]
+
+
+async def _step_aside(client: ChatPort, source: NatsSource, uid: str, name: str,
+                      handover: tuple[str, str, float], held: bool, now: int) -> None:
+    """RT-6.38 step 12: the mirror ends before the claim (#1806). A claim that raises (#1836) leaves
+    the mirror off (better briefly no 👑 than two) and the handover not stepped aside for, so the
+    next tick claims again; the step aside still due returns before the tick arms the mirror."""
+    if held or _coord(uid).get("CROWN_UNTIL", 0) > now:
+        _mirror_off(uid, now)  # before the claim (#1806)
+        await _render(client)
+    try:
+        await _claim_again(source, name, left=True)
+    except Exception as err:  # noqa: BLE001 — the bus gone or a timeout: tried again at the next tick
+        log.warning("crown: the step aside's claim failed (%s); tried again at the next tick (RT-6.38)",
+                    type(err).__name__)
+        return
+    if len(_stepped_aside) >= 64:
+        _stepped_aside.discard(min(_stepped_aside, key=lambda h: h[2]))
+    _stepped_aside.add(handover)  # only once the claim is out: a failed one is tried again
+    log.info("crown: stepped aside for the handover to %s (RT-6.38)", handover[1])
 
 
 def _forget_handover() -> None:
@@ -2449,7 +2464,6 @@ async def _release_nats(client: ChatPort, source: NatsSource, uid: str, view: Cr
         return "not held by you: nothing to release"
     others = [c for c in view.candidates if c != view.me]
     target, note = _nats_target(source, view, rows, links, to)
-    _forget_handover()
     if others:
         # #618: the crown leaves here, as on the Mattermost path; without the line the log still held
         # it, so a crown that came back before the beat noted it lapsed wrote no `gained` (crownlog).
@@ -2457,14 +2471,32 @@ async def _release_nats(client: ChatPort, source: NatsSource, uid: str, view: Cr
         crownlog.note("lost", "release")
         _mirror_off(uid, now)
     if view.member:
-        await _claim_again(source, client.work_channel_name.lower(), to=target[0] if target else "",
-                           left=bool(others))
+        try:
+            await _claim_again(source, client.work_channel_name.lower(), to=target[0] if target else "",
+                               left=bool(others))
+        except Exception as err:  # noqa: BLE001 — the bus gone or a timeout: the claim may have landed
+            return await _release_unconfirmed(client, err, bool(others))  # the HANDOVER's agent kept
+    _forget_handover()  # only once the claim is out: a release tried again still names it (#1836)
     if not others:
         return "released; no other fresh claim here, the crown stays with you"
     await _render(client)
     if target and view.member:
         return f"released, handed to {target[1]}: {target[2]}"
     return "released" + note
+
+
+async def _release_unconfirmed(client: ChatPort, err: Exception, off: bool) -> str:
+    """A release whose claim raised (#1836, RT-6.38 step 4). It may still have reached the stream
+    (only the ack timed out), so the mirror stays off (`off`: it ended before the claim) and the
+    tick decides once NATS_YIELD_SEC passed: it arms the mirror again only while the view still
+    names this agent; the `lost` line stays, a mirror armed again writes `gained`."""
+    name = type(err).__name__
+    log.warning("crown: the release's claim failed (%s); the next look decides (RT-6.38)", name)
+    if not off:
+        return f"not released: the claim may not have reached the bus ({name}); the crown stays with you"
+    await _render(client)
+    return (f"release not confirmed: the claim may not have reached the bus ({name}); the crown mark is off,"
+            ' the next look decides; check coordinator("who")')
 
 
 def _nats_target(source: NatsSource, view: CrownView, rows: list[dict[str, Any]], links: Mapping[str, str],
