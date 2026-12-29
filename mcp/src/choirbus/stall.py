@@ -56,7 +56,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, asks, debug, gate, lease, mandate, owners, remind, session_file, stats, tasks
+from . import a2a, asks, debug, gate, lease, mandate, owners, pattern, remind, session_file, stats, tasks
 from .model import Mark, Post
 
 if TYPE_CHECKING:
@@ -632,6 +632,37 @@ def watch_text(item: Mapping[str, Any], n: int) -> str:
                         f"last: {item['last'] or '–'} · reminder {n} (RT-6.62)")[:LINE]
 
 
+_noticed: set[int] = set()  # the `until`s whose notice this server found standing or posted
+
+
+def term_text(rec: pattern.Record) -> str:
+    """The owner's notice before `until` (RT-6.62 step 11): the pattern, the date, who renews it where."""
+    day = time.strftime("%Y-%m-%d", time.gmtime(rec.until))
+    return _unmentioned(f"{a2a.symbol(Mark.REMINDER)} Pattern {rec.pattern} of this home ends {day} (UTC): "
+                        f"{rec.by or 'its owner'} renews it in the console (RT-6.62)")[:LINE]
+
+
+async def term_notice(client: ChatPort) -> None:
+    """RT-6.62 step 11, #807: the watch posts one notice in the home when the `ad-hoc` record ends within 7 days
+    (pattern.notice_due), at once for one that comes with less: a system post of kind reminder (fyi), no live
+    `@`, no DM, waking no model. One per `until`: none where its mark (`<prefix>term`) stands in the home's
+    posts, so neither a restart nor a second watch posts it twice. Never raises; a failed post is tried again."""
+    rec = pattern.notice_due()
+    if rec is None or rec.until in _noticed:
+        return
+    key, mark = f"{a2a.user_prefix()}term", str(rec.until)
+    try:
+        posts = await client.posts_after(tasks.since_ms())
+        if not any(p.props.get(key) == mark for p in posts):
+            props = {**(a2a.props(kind=a2a.REMINDER) or {}), a2a.system_key(): True, key: mark}
+            text = term_text(rec)
+            stats.record("post", chars=len(text), w="other")
+            await client.post(text, props=props)
+        _noticed.add(rec.until)
+    except Exception as exc:  # noqa: BLE001 — the next heartbeat tries again
+        log.info("watch: the term notice not posted: %s", exc)
+
+
 async def watch_check(client: ChatPort, uid: str, now: float | None = None) -> float | None:
     """RT-6.62 step 9: one look of the watch of an `ad-hoc` home. Where RT-6.19 step 4's backoff makes a wake
     due, it posts one reminder in each item's thread (oldest first, at most MAX_ITEMS), as a system reply of
@@ -639,6 +670,7 @@ async def watch_check(client: ChatPort, uid: str, now: float | None = None) -> f
     whose mark (`_watch_mark`) already stands is not posted again. A post that fails leaves the wake undone, so
     the next heartbeat tries again. Seconds until the next could be due; None to look at the next tick."""
     now = now or time.time()
+    await term_notice(client)
     lk = await _look(client, uid, now, frm=_read(uid)["FROM"], adjust=_adhoc_items)
     if lk is None or all(i.get("reminded") for i in lk.found):
         if lk is not None:

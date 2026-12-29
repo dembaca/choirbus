@@ -15,10 +15,13 @@ from typing import Any
 import pytest
 from test_crown_nats import HOME, NAME_A, NAME_B, NAME_ME, World
 from test_pattern_crown import ad_hoc, alices_host, coordinator, w  # noqa: F401 — the fixtures
+from test_pattern import rec
 from test_pattern_open_call import NAME_F, OWNER_POST, _agents, _as
-from unsigned_world import BOB
+from test_pinning import DAY
+from test_pinning import NOW as SIGNED
+from unsigned_world import ALICE, BOB, signed
 
-from choirbus import a2a, lease, opencall, stall
+from choirbus import a2a, lease, opencall, pattern, stall
 from choirbus.mmjson import post_of
 from choirbus.model import Mark, Me, Post, Reaction, RosterEntry, Thread
 
@@ -114,6 +117,7 @@ def three(w: World, monkeypatch: pytest.MonkeyPatch) -> World:  # noqa: F811 —
     monkeypatch.setattr(stall, "sink", lambda text: woken.append(text) or True)
     monkeypatch.setattr(stall, "waiting", lambda: False)
     monkeypatch.setattr(stall, "_watching", False)
+    monkeypatch.setattr(stall, "_noticed", set())
     w.woken = woken  # type: ignore[attr-defined]
     return w
 
@@ -253,3 +257,98 @@ def test_coordinator_has_no_watch_and_the_switch_back_stops_it(w: World) -> None
     coordinator(5)
     assert not stall.watches()
     assert stall._stall_step(NAME_ME, held=False) is None
+
+
+# --- the owner's notice before `until` (RT-6.62 step 11, #807) ------------------------------------------------
+
+UNTIL = SIGNED + 30 * DAY  # the term of ad_hoc()'s record
+
+
+def term_key() -> str:
+    return f"{a2a.user_prefix()}term"
+
+
+def notices(chat: Chat) -> list[dict[str, Any]]:
+    return [s for s in chat.sent if (s["props"] or {}).get(term_key())]
+
+
+def stands(chat: Chat, sent: dict[str, Any]) -> None:
+    """The notice posted is in the home now, as every server's next read finds it."""
+    chat.posts.append(Post(id=f"n1:{HOME}:{950 + len(chat.posts)}", channel_id="work", user_id=NAME_A,
+                           create_at=at_min(0), message=sent["message"], props=sent["props"]))
+
+
+def renewed(clock: Any, until: int, kind: str = "ad-hoc") -> None:
+    """A newer record of the owner, signed at the clock's time."""
+    at = int(clock.now) - SIGNED
+    assert pattern.offer(signed(rec(kind, at, until=until)), clock.now, sender=ALICE)
+    pattern.carrier_moved()
+
+
+async def test_one_notice_seven_days_before_until_none_before(three: World, alices_host: Any) -> None:  # noqa: F811
+    """RT-6.62 step 11, #807: 7 days before `until` the watch posts one notice in the home (a root post): the
+    pattern, the date, that the owner renews it in the console; a system post of kind reminder (fyi), no live
+    `@`, no DM, no model woken. Before that, none; at the next looks, no second."""
+    chat = Chat()
+    alices_host.now = UNTIL - 7 * DAY - 60
+    await reminded(chat)
+    assert notices(chat) == []
+    alices_host.now = UNTIL - 7 * DAY
+    await reminded(chat)
+    await reminded(chat, after_min=1)
+    sent = notices(chat)
+    assert len(sent) == 1 and sent[0]["root_id"] == ""
+    text = sent[0]["message"]
+    assert "ad-hoc" in text and time.strftime("%Y-%m-%d", time.gmtime(UNTIL)) in text
+    assert "renews it in the console" in text and "@" not in text
+    props = sent[0]["props"]
+    assert a2a.system(Post(id="n1:x:2", user_id=NAME_A, props=props))
+    assert props["a2a"]["kind"] == a2a.REMINDER and props["a2a"]["intent"] == a2a.FYI
+    assert three.woken == []  # type: ignore[attr-defined]
+
+
+async def test_a_record_with_less_than_seven_days_left_gets_it_at_once(three: World, alices_host: Any) -> None:  # noqa: F811
+    """RT-6.62 step 11: a record that comes with 3 days left gets its notice at the next look."""
+    renewed(alices_host, int(alices_host.now) + 3 * DAY)
+    chat = Chat()
+    await reminded(chat)
+    assert len(notices(chat)) == 1
+
+
+async def test_one_notice_per_until_across_two_hosts_and_a_restart(three: World, alices_host: Any) -> None:  # noqa: F811
+    """RT-6.62 step 11, #807: only the watch posts it (the first of the order, agent-a); a second server that
+    thinks it watches, and the watch after a restart, find its mark standing in the home and post none."""
+    alices_host.now = UNTIL - 6 * DAY
+    chat = Chat()
+    for name in (NAME_A, NAME_ME, NAME_B):
+        _as(three, name)
+        if stall._stall_step(name, held=False) is stall.watch_check:
+            await stall.term_notice(chat)  # type: ignore[arg-type]
+    assert len(notices(chat)) == 1
+    stands(chat, notices(chat)[0])
+    stall._noticed.clear()  # another server, or this one restarted
+    await stall.term_notice(chat)  # type: ignore[arg-type]
+    assert len(notices(chat)) == 1
+
+
+async def test_a_newer_record_with_a_new_until_gets_its_own_notice(three: World, alices_host: Any) -> None:  # noqa: F811
+    """RT-6.62 step 11: the owner renews; once the new `until` is 7 days off, its own notice comes."""
+    alices_host.now = UNTIL - 7 * DAY
+    chat = Chat()
+    await stall.term_notice(chat)  # type: ignore[arg-type]
+    stands(chat, notices(chat)[0])
+    renewed(alices_host, UNTIL + DAY)
+    await stall.term_notice(chat)  # type: ignore[arg-type]
+    assert len(notices(chat)) == 1  # 8 days left: not yet
+    alices_host.now += DAY
+    await stall.term_notice(chat)  # type: ignore[arg-type]
+    marks = [s["props"][term_key()] for s in notices(chat)]
+    assert marks == [str(UNTIL), str(UNTIL + DAY)]
+
+
+async def test_a_coordinator_record_gets_no_notice(three: World, alices_host: Any) -> None:  # noqa: F811
+    """RT-6.62 step 11: only while `ad-hoc` counts; a record saying `coordinator` gets none."""
+    renewed(alices_host, int(alices_host.now) + 3 * DAY, kind="coordinator")
+    chat = Chat()
+    await stall.term_notice(chat)  # type: ignore[arg-type]
+    assert notices(chat) == []
