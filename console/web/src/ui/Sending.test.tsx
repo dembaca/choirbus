@@ -112,7 +112,7 @@ describe("#1598 a permission prompt's buttons", () => {
     agent: "agent1", name: "Agent One", home: "web-app", id: "abcde", text: "Bash: ls", cut: false,
     asked: 1, state: "open", closed: 0, where: "answer in the DM or the terminal",
     tool: "Bash", allow: "signed", salt: "AAECAwQFBgcICQoLDA0ODw", call: '{"command":"ls"}', description: "List the files",
-    answerable: true, last: null, outcome: null }
+    answerable: true, doubt: false, last: null, outcome: null }
 
   it("give way to Sending… at the first tap, send once, and come back after a failure", async () => {
     const call = held<never>()

@@ -345,6 +345,9 @@ PROVEN = {
         # CodeScene (#1819): `_presence_gap_due` checks its two reasons to stay quiet one by one, which this
         # walk reaches; no reader's behaviour: the tags pass again
         # ... and an entry that cannot be read and waits so lets its person's yes lapse; the tags pass again
+        # #1743 (0.134.0, RT-6.13 step 7): requests.py gained `Unanswered`, PROMPT_SEC and the envelope's
+        # `wait_ms`, which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # merged with the 0.134.0 permission-prompt chain (14ccf9ee2), the digest recomputed: the tags pass again
         "5ae0f4fbca2ec51ff6dcab963b7b12ca210e509b833d8a436c18cc7890262172",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;

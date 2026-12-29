@@ -243,7 +243,7 @@ func TestRT613PlanBPiece10PromptRefusals(t *testing.T) {
 		{"empty", nil, "a", prompt10(rid, "alice", "alice", "  "), "empty"},
 		{"unknown field", nil, "a", `{"op":"prompt","channel":"home","id":"abcde","to":"alice","name":"alice","text":"x","more":1}`, "payload is"},
 		{"trailing", nil, "a", prompt10(rid, "alice", "alice", "x") + ` {}`, "payload is"},
-		{"bad op", nil, "a", `{"op":"x","channel":"home","id":"abcde"}`, "not prompt or note"},
+		{"bad op", nil, "a", `{"op":"x","channel":"home","id":"abcde"}`, "not prompt, note or doubt"},
 		{"bad anchor", nil, "a", prompt10(rid, "Alice!", "alice", "x"), "no anchor"},
 		{"no account", nil, "a", prompt10(rid, "bob", "bob", "x"), "no single Mattermost account"},
 		{"ambiguous", func(r *rig) { r.acc.owner = map[string]string{} }, "a", prompt10(rid, "alice", "alice", "x"), "no single Mattermost account"},

@@ -116,6 +116,13 @@ type vecFile struct {
 		} `json:"cases"`
 		Denies vecDenies `json:"denies"`
 	} `json:"prompt_refs"`
+	Doubts struct {
+		Cases []struct {
+			vecBody
+			Why  string `json:"why"`
+			Rule string `json:"rule"`
+		} `json:"cases"`
+	} `json:"doubts"`
 	Outcomes struct {
 		Cases []vecOutcome `json:"cases"`
 	} `json:"outcomes"`
