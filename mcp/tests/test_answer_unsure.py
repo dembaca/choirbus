@@ -401,7 +401,7 @@ async def test_a_withdrawal_the_agent_heard_opened_the_ask_again(begin: Begin, w
 
 
 @unread
-@pytest.mark.parametrize(("then", "told"), [(["+1"], ["yes"]), (["-1"], ["no"]), (["reply again"], ["mention"]),
+@pytest.mark.parametrize(("then", "told"), [(["+1"], ["yes"]), (["-1"], ["no"]), (["reply again"], ["mention expired"]),
                                             (["+1", "back +1"], [])], ids=["a yes", "a no", "a reply", "a yes taken back"])
 async def test_after_a_reply_a_new_answer_alone_keeps_the_ask(begin: Begin, what: str, then: list[str],
                                                               told: list[str]) -> None:
