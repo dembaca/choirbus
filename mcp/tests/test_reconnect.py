@@ -241,6 +241,7 @@ async def test_a_presence_gap_reconnect_is_no_quick_abort(monkeypatch: pytest.Mo
     bus._stopping = bus._planned = bus._lost = bus._close_chosen = False
     bus._wake, bus._ready, bus._renew_task = asyncio.Event(), asyncio.Event(), None
     bus._presence_gap_timer, bus._last_presence_gap = None, -1e18
+    bus._gap_task = None  # RT-6.35 step 3a: the held-back gap's try, which `_supervise` cancels
     bus._connected, bus.left_source = True, None
     bus._reconnect.wait = lambda now: 0.0  # type: ignore[method-assign]
     opened = asyncio.Event()
