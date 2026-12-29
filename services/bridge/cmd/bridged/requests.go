@@ -96,14 +96,7 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 	if cfg.AdminToken != "" {
 		perm.Users = mm.New(cfg.MMURL, cfg.AdminToken)
 	}
-	if d.seen != nil {
-		// the line on a yes from an edited post, once per post and edit in the seen
-		// bucket, shared with the person-DM reader (RT-6.13 step 7, RT-6.67 step 7)
-		perm.Edited = &permission.Teller{Told: d.seen, Log: log}
-		// an answer the poll carried is judged for the person-DM reader, which then
-		// sends no line on a later edit of it (RT-6.67 step 7)
-		perm.Judged = d.seen
-	}
+	wireSeen(perm, d.seen, log)
 	if bots != nil {
 		perm.Bots = permissionBots{bots}
 	}
@@ -192,6 +185,20 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 		}
 	}()
 	return out
+}
+
+// wireSeen gives the prompts' handler the seen bucket, when there is one: never a nil
+// *store.Seen in the Judged interface.
+func wireSeen(perm *permission.Handler, seen *store.Seen, log *slog.Logger) {
+	if seen == nil {
+		return
+	}
+	// the line on a yes from an edited post, once per post and edit in the seen
+	// bucket, shared with the person-DM reader (RT-6.13 step 7, RT-6.67 step 7)
+	perm.Edited = &permission.Teller{Told: seen, Log: log}
+	// an answer the poll carried is judged for the person-DM reader, which then
+	// sends no line on a later edit of it (RT-6.67 step 7)
+	perm.Judged = seen
 }
 
 // wirePersonDM starts the person-DM reader (RT-6.67) when the bridge has the agents'
