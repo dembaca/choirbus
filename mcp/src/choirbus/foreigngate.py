@@ -74,6 +74,7 @@ class Gate:
     _handing: dict[str, list[Any]] = field(default_factory=dict, repr=False)  # entry -> the events handing it on now
     _unfound: dict[str, int] = field(default_factory=dict, repr=False)  # entry marked `out` -> sweeps that missed it
     _unkept: dict[str, tuple[Any, str | None]] = field(default_factory=dict, repr=False)  # waits, no entry (wait)
+    _judging: set[Any] = field(default_factory=set, repr=False)  # the tasks that judge those again (_judge_unkept)
     _pins: dict[str, Any] = field(default_factory=dict, repr=False)  # post id -> its backlog.Pin held here (RT-6.65)
     _waiting: dict[str, Held] = field(default_factory=dict, repr=False)  # not judged, nobody acted (foreignsweep.claim)
     _acting: dict[str, Any] = field(default_factory=dict, repr=False)  # post -> the event that took it, until done
@@ -204,15 +205,34 @@ class Gate:
         self._wait_unkept(event, channel_type)
 
     async def _judge_unkept(self) -> None:
-        waiting, self._unkept = self._unkept, {}
-        for event, channel_type in waiting.values():
-            try:
-                await self._judge_again(event, channel_type)
-            except Exception as exc:  # noqa: BLE001 — the next ones are judged; this one waits again, but in the queue
-                if any(e is event for e in self.inbox._waiting()):
-                    continue
-                log.info("foreign requests: post %s not judged again: %s", event.post.id, type(exc).__name__)
-                self._wait_unkept(event, channel_type)
+        waiting, self._unkept, task = self._unkept, {}, asyncio.current_task()
+        self._judging.add(task)
+        try:
+            while waiting:
+                await self._judge_waiting(*waiting.pop(next(iter(waiting))))
+        finally:
+            self._judging.discard(task)
+            self._unkept = waiting | self._unkept  # what a cancel (`rests`) left
+
+    async def _judge_waiting(self, event: Any, channel_type: str | None) -> None:
+        try:
+            await self._judge_again(event, channel_type)
+        except Exception as exc:  # noqa: BLE001 — the next ones are judged; this one waits again, but in the queue
+            if any(e is event for e in self.inbox._waiting()):
+                return
+            log.info("foreign requests: post %s not judged again: %s", event.post.id, type(exc).__name__)
+            self._wait_unkept(event, channel_type)
+
+    async def rests(self) -> None:
+        """The inbox closes: none of the posts that wait with no entry is judged after it, so none goes into a queue
+        nobody reads. Their place stays: this inbox's next connect goes on with them (`connected`), else the next
+        process reads them."""
+        judging = list(self._judging)
+        for task in judging:
+            task.cancel()
+        await asyncio.gather(*judging, return_exceptions=True)
+        if (timer := self._timers.pop(_UNKEPT, None)) is not None:
+            timer[1].cancel()
 
     async def _judge_again(self, event: Any, channel_type: str | None) -> None:
         """A waiting post the store did not keep, judged from its timer: by its entry where one was written since,
@@ -502,6 +522,8 @@ class Gate:
             _ENDED.discard(self.me)  # an earlier session of the agent ended in this process: this one is new
             foreignhandover.new_session(self.me)
             foreignsweep._SWEPT.discard(self.me)
+        if self._unkept:
+            self.once_in(_UNKEPT, foreignsweep.RETRY_SEC, self._judge_unkept)
         await self.sweep()
 
     def ended(self) -> None:
