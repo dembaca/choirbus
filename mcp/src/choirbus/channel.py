@@ -278,6 +278,34 @@ def wakes_starter(post: Post) -> bool:
     return (post.kind or a2a.word(post.message) or "").upper() in ("BLOCKED", "NO", "CANCEL")
 
 
+# An item's or a listed post's mark: an agent's `ANSWER` that also wakes the coordinator (answers_person).
+ANSWERS_PERSON = "answers_person"
+
+
+def answers_person(post: Post) -> bool:
+    """RT-6.14 step 8 (#1787): an `ANSWER` without the fyi intent: it wakes the coordinator, which checks that
+    the person's question is settled, and its thread's starter, not the others in the thread. The caller
+    knows whether the author is an agent."""
+    return (post.kind or "").upper() == a2a.ANSWER and post.intent != a2a.FYI
+
+
+# An item's mark: the agents such an `ANSWER` @-mentions are its author alone (names_agent).
+NAMES_ITSELF = "names_itself"
+
+
+def names_agent(post: Post) -> bool:
+    """RT-6.6 step 5: the text @-mentions an agent, so it is not the coordinator's to route. An `ANSWER` for
+    the coordinator (answers_person) that names its own author alone does not (RT-6.14 step 8)."""
+    if answers_person(post):
+        return tasks.names_beside(post.message, post.user_id)
+    return bool(tasks.mentions(post.message))
+
+
+def item_names_agent(item: Mapping[str, Any]) -> bool:
+    """names_agent for a delivered item, by its mark."""
+    return not item.get(NAMES_ITSELF) and bool(tasks.mentions(str((item.get("post") or {}).get("message", ""))))
+
+
 def for_the_named(item: Mapping[str, Any], my_root: bool) -> bool:
     """RT-6.14 step 8: the item is an agent's post for the agents it names (names_others), which
     leaves this thread asleep; a BLOCKED, NO or CANCEL one not where this agent started it
@@ -304,7 +332,20 @@ def _guest_reason(item: Mapping[str, Any], in_my_thread: bool, my_root: bool) ->
         return ADDRESSED
     if not in_my_thread:
         return ""
-    return ADDRESSED if my_root or item.get("intent") != a2a.FYI else ""
+    fyi = item.get("intent") == a2a.FYI or item.get(ANSWERS_PERSON)
+    return "" if fyi and not my_root else ADDRESSED
+
+
+def _in_thread_or_plain(item: Mapping[str, Any], coordinator: bool, in_my_thread: bool, my_root: bool) -> str:
+    """wake_reason for a post that wakes by its thread or as a plain one: an fyi post only the thread's
+    starter, an ANSWER without that intent the starter and the coordinator (RT-6.14 step 8)."""
+    if my_root:
+        return ADDRESSED if in_my_thread else CROWN if coordinator else ""
+    if item.get("intent") == a2a.FYI:
+        return ""
+    if in_my_thread and not item.get(ANSWERS_PERSON):
+        return ADDRESSED
+    return CROWN if coordinator else ""
 
 
 def _held(item: Mapping[str, Any]) -> bool:
@@ -339,6 +380,9 @@ def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: boo
     digest. An agent's post that names agents (item names_others,
     RT-6.14 step 8) wakes only those: the rest of its thread, its starter
     included, gets it in the digest; a BLOCKED or NO one still wakes the starter.
+    An agent's ANSWER without the fyi intent (item answers_person, #1787) wakes the
+    thread's starter and the coordinator, not the others in the thread; its author's own
+    name in it names no agent (item names_itself).
     In a guest channel (item guest, RT-6.22) only a mention, a DM, a
     reaction or a reply in its own thread wakes it: no broadcast, no
     coordinator, and what does not wake goes into no digest either. In the
@@ -364,13 +408,11 @@ def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: boo
         coordinator = False  # RT-6.22 step 3: not the home, no routing here
     if coordinator and routes is not None and where and where not in routes:
         coordinator = False  # a guest here: this channel has its own crown
-    if coordinator and tasks.mentions(str((item.get("post") or {}).get("message", ""))):
+    if coordinator and item_names_agent(item):
         coordinator = False  # RT-6.6 step 5: for the agent it names, not to route
     if coordinator and agent_thread and not my_root:
         return ""  # RT-6.6 step 5: a human's reply in another agent's thread is that agent's
-    if not (coordinator or in_my_thread) or (not my_root and item.get("intent") == a2a.FYI):
-        return ""
-    return ADDRESSED if in_my_thread else CROWN
+    return _in_thread_or_plain(item, coordinator, in_my_thread, my_root)
 
 
 # A digest lists at most this many posts, the rest as one line (RT-6.12 step 3).
@@ -470,6 +512,7 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
                 "stale_hint",  # RT-6.65 step 8: why a post read back is not trusted, and to ask again
                 "asks_unread_hint",  # RT-6.11: the asks file could not judge the answer: it approves nothing
                 "expired_hint",  # RT-6.56 step 5a (#1656): a signed approval that ran out before it was read
+                "edited_hint",  # RT-6.42 step 1: an edited post's yes approves nothing: close the ask, ask anew
                 "signature_waived",  # RT-6.11 step 12: the answer needs no signature, by which level and setting; its words may say no
                 *joined.FIELDS):  # RT-6.6 step 15: a new agent's card (agent_joined)
         if item.get(key):

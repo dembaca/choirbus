@@ -116,6 +116,8 @@ type Answer struct {
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   string          `json:"error,omitempty"`
 	Code    string          `json:"code,omitempty"`
+	// Header is the part's NATS headers (Reply.Header), never in the body.
+	Header nats.Header `json:"-"`
 }
 
 // Coder is an error that names its case in machine-readable form: a caller
@@ -135,6 +137,9 @@ const notBuilt = "not built"
 // parts until `last` gets every one (the MCP client does).
 type Reply struct {
 	Result json.RawMessage
+	// Header is the NATS headers the part goes out with (nil: none), such as the
+	// prompt post's time on a permission answer (RT-6.13 step 7).
+	Header nats.Header
 }
 
 // Piece answers one validated request of one kind. It returns the answer's
@@ -405,7 +410,7 @@ func (r *runner) answer(ctx context.Context, j job) {
 	}
 	a := Answer{V: 1, Request: j.req.Request, Kind: j.req.Kind}
 	for i, part := range parts {
-		a.Result, a.Part, a.Last = part.Result, i+1, i == len(parts)-1
+		a.Result, a.Header, a.Part, a.Last = part.Result, part.Header, i+1, i == len(parts)-1
 		if ctx.Err() != nil || !r.sendAnswer(ctx, j.agent, a) {
 			r.log.Debug("requests: the rest of an answer is given up", "agent", clip(j.agent),
 				"part", a.Part, "of", len(parts))
@@ -478,7 +483,7 @@ func (r *runner) publish(ctx context.Context, subject string, a Answer) error {
 	if err != nil {
 		return err
 	}
-	if err := r.nc.Publish(subject, body); err != nil {
+	if err := r.nc.PublishMsg(&nats.Msg{Subject: subject, Data: body, Header: a.Header}); err != nil {
 		return err
 	}
 	if _, ok := ctx.Deadline(); !ok {

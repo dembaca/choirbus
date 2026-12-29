@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -15,7 +16,8 @@ import (
 // Seen is the bucket of the keys of people's events the bridge carried onto
 // NATS (RT-6.42 step 1, `BUS_BRIDGE_SEEN`): `p.<post>` for a person's post it
 // carried, `r.<post>` the kind it last carried per emoji and sender of that
-// post's reactions. An event of the opposite kind replaces the kind, which is
+// post's reactions, `e.<post>.<edit_at>` that a person was told a yes from that
+// post's edit does not count (RT-6.13 step 7, RT-6.67 step 7). An event of the opposite kind replaces the kind, which is
 // what clears a reaction's key: a 👍 taken back and given again counts again.
 // The bucket keeps a key one hour (`max_age`) and drops the oldest when it is
 // full (`discard: old`), so the keys never fill BUS_BRIDGE, whose `discard:
@@ -148,5 +150,38 @@ func (s *Seen) MarkDMPost(ctx context.Context, post, value string) error {
 		return fmt.Errorf("store: post id %q", post)
 	}
 	_, err := s.kv.Put(ctx, "pdm."+post, []byte(value))
+	return err
+}
+
+// editedKey is the key of the line on a yes from an edited post (`e.<post>.<edit_at>`).
+func editedKey(post string, editAt int64) (string, error) {
+	if !validKey(post) || editAt <= 0 {
+		return "", fmt.Errorf("store: edited post %q at %d", post, editAt)
+	}
+	return "e." + post + "." + strconv.FormatInt(editAt, 10), nil
+}
+
+// EditedTold says whether the person was told that a yes from this post's edit
+// at editAt (ms, Mattermost's `edit_at`) does not count (RT-6.13 step 7, RT-6.67
+// step 7); false when no such line went out within the bucket's hour.
+func (s *Seen) EditedTold(ctx context.Context, post string, editAt int64) (bool, error) {
+	key, err := editedKey(post, editAt)
+	if err != nil {
+		return false, err
+	}
+	_, err = s.kv.Get(ctx, key)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// MarkEditedTold remembers that the line on a yes from this post's edit went out.
+func (s *Seen) MarkEditedTold(ctx context.Context, post string, editAt int64) error {
+	key, err := editedKey(post, editAt)
+	if err != nil {
+		return err
+	}
+	_, err = s.kv.Put(ctx, key, []byte("1"))
 	return err
 }

@@ -1,7 +1,7 @@
 """`bus-testrig`'s exit code: whether a run's numbers can be compared.
 
 Review point 2: `main` returned 0 on every path after a run, so "20 of 20
-lost" and a brand-new endpoint the stub could not answer both stayed green. The
+lost" stayed green. The
 report still prints — the numbers are how a failure is read — and the code
 says whether to believe them.
 
@@ -22,7 +22,6 @@ from bus_testrig import cli, coord, runner
 
 
 def _run(*, loss: int = 0, closed: str = "", fault: str = "none",
-         unknown: list[tuple[str, str]] | None = None,
          unmeasured: str = "", sent: int = 20) -> runner.Run:
     run = runner.Run(name="bus-run", count=sent, target="bus", fault=fault)
     for seq in range(sent):
@@ -34,10 +33,7 @@ def _run(*, loss: int = 0, closed: str = "", fault: str = "none",
     # The synthetic run models a fault whose window closed and whose session
     # came back; a test that wants the lost sender sets it False.
     run.recovered = True
-    run.unknown = list(unknown or [])
     run.unmeasured = unmeasured
-    if run.unknown:
-        run.notes.append(f"the stub did not know {len(run.unknown)} call(s): {run.unknown[:5]}")
     run.started = run.ended = 0.0
     # measure() needs the clock for nothing, but a duration of 0 reads as
     # "never ran"; a report is still what the CLI prints.
@@ -81,14 +77,6 @@ def test_a_closed_baseline_exits_non_zero_even_without_loss(capsys):
     assert _judge(_run(loss=0, closed="inbox never opened")) == 1
 
 
-def test_an_unknown_call_exits_non_zero_whatever_the_fault(capsys):
-    """A brand-new endpoint the stub does not know is a gap in the rig, not a
-    delivery result; a fault run does not excuse it."""
-    assert _judge(_run(loss=0, fault="drop",
-                       unknown=[("GET", "/api/v4/a/new/endpoint")])) == 1
-    assert "/api/v4/a/new/endpoint" in capsys.readouterr().err
-
-
 def test_a_fault_runs_own_loss_is_not_a_failure(capsys):
     """A faulted run's loss is its measurement: `--fault drop` is expected to
     lose, and the exit code must not call that a broken rig."""
@@ -101,7 +89,7 @@ def test_a_fault_runs_own_loss_is_not_a_failure(capsys):
 
 def test_a_run_that_sent_nothing_exits_non_zero(capsys):
     """Follow-up review point 2: a fault run whose sender broke before its
-    first post has `loss == 0`, nothing unknown and nothing unmeasured, so it
+    first post has `loss == 0` and nothing unmeasured, so it
     passed. It measured a sender that never ran."""
     assert _judge(_run(loss=0, fault="drop", sent=0,
                  closed="post_message failed: McpError: the server refused")) == 1

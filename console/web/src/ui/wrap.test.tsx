@@ -6,6 +6,7 @@ import { Decision } from "./Decision"
 import { Calm, Drawn } from "./Drawn"
 import { CallView } from "./promptDraw"
 import { parseCall } from "../trust/promptCall"
+import { Markdown } from "./markdown"
 import { lineStarts } from "./wrap"
 
 const COMMAND = "kubectl --context lab -n choirbus-production set image deployment/choirbus-console --record=false"
@@ -44,7 +45,7 @@ describe("a command wraps at spaces only, and what wraps stands indented", () =>
   it("is a box of its own in the order of its characters, under a hanging indent", () => {
     const css = sourceText("ui/wrap.css")
     expect(css).toMatch(/\.wrap-word \{[^}]*display: inline-block;[^}]*max-width: 100%;[^}]*direction: ltr;\s*unicode-bidi: isolate-override;/)
-    expect(css).toContain(":is(.asks__cmd, .prompts__command, .prompts__text) .wrap-start { margin-left: -2ch; }")
+    expect(css).toContain(":is(.asks__cmd, .prompts__command, .prompts__text, .md pre) .wrap-start { margin-left: -2ch; }")
     expect(css).toContain(".prompts__command { padding-left: 2ch; }")
     expect(css).toContain("div.asks__cmd, pre.prompts__text { padding-left: calc(10px + 2ch); }")
   })
@@ -66,6 +67,33 @@ describe("a real line of a text with several has a dot in the margin, a wrapped 
   it("draws the dot beside the text, not in it", () => {
     expect(textOf(boxed("a\n  b\n"))).toBe("a\n  b\n")
     expect(sourceText("ui/wrap.css")).toMatch(/\.wrap-start--marked::before \{\s*content: "";\s*position: absolute;/)
+  })
+})
+
+describe("a code block of an ask's context wraps as the decision's box (#1815)", () => {
+  const blocks = (text: string) => all(dom(renderToStaticMarkup(<Markdown text={text} />)), "md")[0]
+
+  it("keeps each word with a hyphen whole, with the same words and line starts as the box", () => {
+    const body = `gh issue create --labels="theme:console,enhancement"\n  echo done`
+    const el = blocks("Run:\n```bash\n" + body + "\n```")
+    expect(words(el)).toEqual(words(boxed(`${body}\n`)))
+    expect(words(el)).toContain(`--labels="theme:console,enhancement"`)
+    expect(textOf(el)).toBe(`Run:bash\n${body}`)
+    expect([all(el, "wrap-start").length, all(el, "wrap-start--marked").length]).toEqual([2, 2])
+  })
+
+  it("starts no line within a named run of blank lines", () => {
+    const el = blocks("```\na-b\n\n\n\nc-d\n```")
+    expect(textOf(el)).toBe("a-b\n\n\n\nc-d")
+    expect(all(el, "wrap-start")).toHaveLength(2)
+    expect(all(el, "asks__gap")).toHaveLength(1)
+  })
+
+  it("hangs its lines indented, its words in the order of their characters", () => {
+    const css = sourceText("ui/wrap.css")
+    expect(css).toContain("div.md pre { padding-left: calc(10px + 2ch); }")
+    expect(css).toContain(":is(.asks__cmd, .prompts__command, .prompts__text, .md pre) .wrap-start { margin-left: -2ch; }")
+    expect(sourceText("ui/markdown.css")).toMatch(/\.md pre \{[^}]*direction: ltr;\s*unicode-bidi: isolate-override;/)
   })
 })
 

@@ -21,6 +21,7 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/mmws"
+	"github.com/nats-io/nats.go"
 )
 
 // Mattermost is what the bridge reads there.
@@ -37,6 +38,8 @@ type Mattermost interface {
 // missing right) is an error, before anything is marked carried (Confirmed).
 type Publisher interface {
 	Publish(subject string, data []byte) error
+	// PublishMsg is Publish for a message with headers (headers.go).
+	PublishMsg(m *nats.Msg) error
 }
 
 // Store is the part of BUS_BRIDGE this step reads and writes.
@@ -650,6 +653,17 @@ func (b *Bridge) dropReason(p post, caught bool) string {
 	return ""
 }
 
+// caughtHeader is the header of a post the catch-up read after it was edited
+// (RT-6.42 step 1): carried with its text as it is now and its edit_at in
+// Cb-Edited, so a host shows it edited and a yes in it approves nothing; nil for
+// any other post (a live frame of an edit is dropped, dropReason).
+func caughtHeader(p post, caught bool) nats.Header {
+	if !caught {
+		return nil
+	}
+	return Header(map[string]int64{HeaderEdited: p.editAt})
+}
+
 // post carries one person's post once. In a catch-up it carries only what was
 // created after lower; `since` also returns older posts that were edited, and
 // those never go out again.
@@ -706,7 +720,7 @@ func (b *Bridge) post(ctx context.Context, h *home, p post, caught bool, lower i
 	if err != nil {
 		return err
 	}
-	if err := b.publish(h, anchor, raw, "post", p.id); err != nil {
+	if err := b.publish(h, anchor, &nats.Msg{Data: raw, Header: caughtHeader(p, caught)}, "post", p.id); err != nil {
 		return err
 	}
 	if err := b.Seen.MarkPost(ctx, p.id); err != nil {
@@ -768,7 +782,7 @@ func (b *Bridge) reaction(ctx context.Context, h *home, postID, userID, emoji st
 	if err != nil {
 		return err
 	}
-	if err := b.publish(h, anchor, raw, kind, postID); err != nil {
+	if err := b.publish(h, anchor, &nats.Msg{Data: raw}, kind, postID); err != nil {
 		return err
 	}
 	kinds[key] = kind
@@ -785,9 +799,10 @@ func (b *Bridge) reaction(ctx context.Context, h *home, postID, userID, emoji st
 // logs one INFO line once NATS has taken it: the home, what it was (post,
 // reaction or unreaction), the Mattermost post id and the subject, never the
 // text or a name beyond the anchor in the subject (RT-6.42 step 4).
-func (b *Bridge) publish(h *home, anchor string, body []byte, what, mmPost string) error {
+func (b *Bridge) publish(h *home, anchor string, m *nats.Msg, what, mmPost string) error {
 	subject := b.BusPrefix + ".hu." + h.name + "." + SenderToken(anchor)
-	if err := b.NATS.Publish(subject, body); err != nil {
+	m.Subject = subject
+	if err := b.NATS.PublishMsg(m); err != nil {
 		return fmt.Errorf("publish %s: %w", subject, err)
 	}
 	b.Log.Info("inbound: carried", "home", h.name, "what", what, "post", mmPost, "subject", subject)

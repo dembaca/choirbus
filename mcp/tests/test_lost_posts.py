@@ -31,7 +31,7 @@ from replay_rig import MM2, History, _ids, _raw, _reaction, _setup
 from replay_rig import _events, _queued, _settle
 from test_renewal_drain import _renew, _slow_bob
 
-from choirbus import asks, natsbus, server
+from choirbus import asks, natsbus, reconnect, server
 from choirbus.nats_port import person_id
 from choirbus.natsbus import HU_SINCE, NatsBus, NatsSettings, PersonEvent
 
@@ -144,6 +144,7 @@ async def test_lost_stays_through_failed_logins_until_one_succeeds(
     a connection that logged in and subscribed clears it."""
     hellos = _spy_hellos(monkeypatch)
     monkeypatch.setattr(natsbus, "reconnect_waits", lambda jitter=None, cap=0.0: iter(lambda: 0.05, None))
+    monkeypatch.setattr(reconnect, "FAST_WAIT_SEC", (0.05, 0.05))  # the server-away waits (#1819)
     login = rig.logins["bob"]
     bob, _ = await rig.agent("bob", bus_kw={"renew_sec": 2.0})
     real_dial, fails = bob._dial, {"left": 0}
@@ -484,6 +485,7 @@ async def test_a_first_connect_that_failed_sends_no_lost(rig: Rig, monkeypatch: 
     once); after that connection a lost one says it."""
     hellos = _spy_hellos(monkeypatch)
     monkeypatch.setattr(natsbus, "reconnect_waits", lambda jitter=None, cap=0.0: iter(lambda: 0.05, None))
+    monkeypatch.setattr(reconnect, "FAST_WAIT_SEC", (0.05, 0.05))  # the server-away waits (#1819)
     login = rig.logins["bob"]
     bob = NatsBus(NatsSettings(servers=(rig.url,), home="home"), login, "bob", lambda e: None, heartbeat_sec=0.2)
     await _login_service(rig.admin, bob.name, ["home"], {})
@@ -511,6 +513,8 @@ async def test_a_late_persons_post_and_reaction_come_marked_replayed(
     after a reconnect, older than the connection's setup by more than PEOPLE_LATE_SEC, reach the
     agent marked `replayed`, as the bridge's replay marked them; one of a short drop does not."""
     monkeypatch.setattr(natsbus, "PEOPLE_LATE_SEC", 1.0)  # the rig's stand-in for 60 s
+    monkeypatch.setattr(natsbus, "reconnect_waits", lambda jitter=None, cap=0.0: iter(lambda: 1.5, None))
+    monkeypatch.setattr(reconnect, "FAST_WAIT_SEC", (1.5, 1.5))  # the server-away waits (#1819)
     port, _inner, fake = _setup(monkeypatch, History([]))
     ev = await _events(port)
     told: list[Any] = []

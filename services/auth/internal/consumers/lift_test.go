@@ -141,14 +141,7 @@ func TestAPauseIsLiftedAtItsEnd(t *testing.T) {
 	stop := l.run(m)
 	time.Sleep(liftEvery) // its look at the start is over: what it lifts, the login told it
 	l.login(m, true)
-	made := map[named]time.Time{}
-	for _, c := range agentConsumers {
-		ci := l.read(c)
-		if ci.Config.PauseUntil.IsZero() {
-			t.Fatalf("%s is not made paused", c.name)
-		}
-		made[c] = ci.Created
-	}
+	made := l.madePaused()
 	if err := l.nc.Publish("bus.ch.dev.agent-b", []byte("waited")); err != nil {
 		t.Fatal(err)
 	}
@@ -173,6 +166,43 @@ func TestAPauseIsLiftedAtItsEnd(t *testing.T) {
 	}
 }
 
+// madePaused is when each of agent-a's consumers was made; it fails for one not made paused.
+func (l *liftLab) madePaused() map[named]time.Time {
+	l.Helper()
+	made := map[named]time.Time{}
+	for _, c := range agentConsumers {
+		ci := l.read(c)
+		if ci.Config.PauseUntil.IsZero() {
+			l.Fatalf("%s is not made paused", c.name)
+		}
+		made[c] = ci.Created
+	}
+	return made
+}
+
+// wantUntil fails for each of the consumers whose pause_until (zero: none) is not ok.
+func (l *liftLab) wantUntil(cs []named, ok func(time.Time) bool, otherwise string) {
+	l.Helper()
+	for _, c := range cs {
+		if u := l.until(c); !ok(u) {
+			l.Errorf("%s: %s (pause_until %v)", c.name, otherwise, u)
+		}
+	}
+}
+
+// everyPause says whether ok holds for each pause m remembers.
+func everyPause(m *Manager, ok func(pause) bool) bool {
+	for _, p := range m.pauses {
+		if !ok(p) {
+			return false
+		}
+	}
+	return true
+}
+
+// farOff is a time that only the later pause of an hour gives.
+func farOff(at time.Time) bool { return time.Until(at) >= 50*time.Minute }
+
 // A consumer deleted and made anew with a later pause keeps that pause, although this process
 // remembers the old one's end: made anew here by another process, which this one knows nothing of.
 func TestANewerPauseOfARemadeConsumerStays(t *testing.T) {
@@ -180,33 +210,21 @@ func TestANewerPauseOfARemadeConsumerStays(t *testing.T) {
 	first, second := l.manager(liftPause), l.manager(time.Hour)
 	l.login(first, true)
 	l.login(second, true)
-	for _, c := range agentConsumers[3:] { // those a login after a loss makes anew
-		if time.Until(l.until(c)) < 50*time.Minute {
-			t.Fatalf("%s: not made anew with the later pause", c.name)
-		}
+	l.wantUntil(agentConsumers[3:], farOff, "not made anew with the later pause") // those a login after a loss makes anew
+	if t.Failed() {
+		return
 	}
 	time.Sleep(2 * liftPause)   // the first pause is over
 	l.look(first, func() bool { // the three lifted, the others noted at their newer end
-		for _, p := range first.pauses {
-			if time.Until(p.look) < 50*time.Minute {
-				return false
-			}
-		}
-		return true
+		return everyPause(first, func(p pause) bool { return farOff(p.look) })
 	})
+	l.wantUntil(agentConsumers[3:], farOff, "the newer pause was lifted")
 	for _, c := range agentConsumers[3:] {
-		if time.Until(l.until(c)) < 50*time.Minute {
-			t.Errorf("%s: the newer pause was lifted", c.name)
-		}
-		if p, ok := first.pauses[c]; !ok || time.Until(p.look) < 50*time.Minute {
+		if p, ok := first.pauses[c]; !ok || !farOff(p.look) {
 			t.Errorf("%s: not looked at again at the newer end: %v", c.name, p)
 		}
 	}
-	for _, c := range agentConsumers[:3] {
-		if !l.until(c).IsZero() {
-			t.Errorf("%s: its pause, the first one, is over and not lifted", c.name)
-		}
-	}
+	l.wantUntil(agentConsumers[:3], time.Time.IsZero, "its pause, the first one, is over and not lifted")
 }
 
 // The service's clock ahead of the server's: over by its own, a pause still runs by the server's,
@@ -216,18 +234,9 @@ func TestAPauseThatStillRunsByTheServersClockStays(t *testing.T) {
 	m := l.manager(time.Minute)
 	l.login(m, true)
 	l.ahead.Store(int64(time.Hour))
-	l.look(m, func() bool {
-		for _, p := range m.pauses {
-			if p.tries > 0 {
-				return false
-			}
-		}
-		return true
-	})
+	l.look(m, func() bool { return everyPause(m, func(p pause) bool { return p.tries == 0 }) })
+	l.wantUntil(agentConsumers, func(u time.Time) bool { return !u.IsZero() }, "lifted before its end by the server's clock")
 	for _, c := range agentConsumers {
-		if l.until(c).IsZero() {
-			t.Errorf("%s: lifted before its end by the server's clock", c.name)
-		}
 		if left := m.pauses[c].look.Sub(m.cfg.Now()); left < 50*time.Second || left > 90*time.Second {
 			t.Errorf("%s: looked at again in %v, want what the server says remains", c.name, left)
 		}
@@ -253,26 +262,7 @@ func TestAPauseOfAnEarlierProcessIsLifted(t *testing.T) {
 // A refused lift is tried again, the log says so once, a login goes through all the same, and
 // once the server takes the request the pause goes.
 func TestAFailedLiftIsTriedAgain(t *testing.T) {
-	srv, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, JetStream: true,
-		StoreDir: t.TempDir(), NoLog: true, NoSigs: true,
-		Users: []*server.User{{Username: "all", Password: "pwd"}, {Username: "nopause", Password: "pwd",
-			Permissions: &server.Permissions{Publish: &server.SubjectPermission{Deny: []string{"$JS.API.CONSUMER.PAUSE.>"}}}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	go srv.Start()
-	if !srv.ReadyForConnections(5 * time.Second) {
-		t.Fatal("nats-server not ready")
-	}
-	t.Cleanup(srv.Shutdown)
-	connect := func(user string) *nats.Conn {
-		nc, err := nats.Connect(srv.ClientURL(), nats.UserInfo(user, "pwd"), nats.ErrorHandler(func(*nats.Conn, *nats.Subscription, error) {}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(nc.Close)
-		return nc
-	}
+	connect := refusingPauses(t)
 	l := newLiftLab(t, connect("nopause"))
 	m := l.manager(liftPause)
 	l.login(m, true)
@@ -291,13 +281,35 @@ func TestAFailedLiftIsTriedAgain(t *testing.T) {
 	l.login(m, false)
 	m.nc = connect("all")
 	l.look(m, func() bool { return len(m.pauses) == 0 })
-	for _, c := range agentConsumers[:4] {
-		if !l.until(c).IsZero() {
-			t.Errorf("%s: not lifted once the request was taken", c.name)
-		}
-	}
+	l.wantUntil(agentConsumers[:4], time.Time.IsZero, "not lifted once the request was taken")
 	if len(m.pauses) != 0 {
 		t.Errorf("still remembered: %v", m.pauses)
+	}
+}
+
+// refusingPauses connects to a server as the user "all", or as "nopause", whose requests that
+// change a pause it refuses.
+func refusingPauses(t *testing.T) (connect func(user string) *nats.Conn) {
+	t.Helper()
+	srv, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, JetStream: true,
+		StoreDir: t.TempDir(), NoLog: true, NoSigs: true,
+		Users: []*server.User{{Username: "all", Password: "pwd"}, {Username: "nopause", Password: "pwd",
+			Permissions: &server.Permissions{Publish: &server.SubjectPermission{Deny: []string{"$JS.API.CONSUMER.PAUSE.>"}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Start()
+	if !srv.ReadyForConnections(5 * time.Second) {
+		t.Fatal("nats-server not ready")
+	}
+	t.Cleanup(srv.Shutdown)
+	return func(user string) *nats.Conn {
+		nc, err := nats.Connect(srv.ClientURL(), nats.UserInfo(user, "pwd"), nats.ErrorHandler(func(*nats.Conn, *nats.Subscription, error) {}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(nc.Close)
+		return nc
 	}
 }
 

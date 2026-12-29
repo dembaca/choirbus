@@ -268,16 +268,19 @@ class Walk:
     async def _end_process(self) -> None:
         """Its tasks settled, the threads a cancelled caller left running ended, its timers gone."""
         await self._settle_tasks()
-        while left := [t for g in self.gates.values() for t in g._tasks if not t.done()]:
-            for t in left:  # a sweep waiting for the attestation runs on: the process ends it
-                t.cancel()
-            await asyncio.gather(*left, return_exceptions=True)
+        await self._cancel_tasks()
         for gate in self.gates.values():  # last: a task that ends may set one more
             for _loop, handle in gate._timers.values():
                 handle.cancel()
         if running := [f for f in self.threads if not f.done()]:
             await asyncio.wait(running)
         self.threads.clear()
+
+    async def _cancel_tasks(self) -> None:
+        while left := [t for g in self.gates.values() for t in g._tasks if not t.done()]:
+            for t in left:  # a sweep waiting for the attestation runs on: the process ends it
+                t.cancel()
+            await asyncio.gather(*left, return_exceptions=True)
 
     async def unread_toggle(self) -> None:
         self.unread = not self.unread

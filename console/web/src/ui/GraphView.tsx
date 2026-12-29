@@ -9,6 +9,7 @@ import type { AgentCard, ConsoleApi, GraphData, Scope } from "../api/types"
 import { reconcile, toFlow } from "./graph/model"
 import { nodeTypes } from "./graph/nodes"
 import type { Theme } from "../theme"
+import type { Lit } from "../live"
 import { answerShown, unknownYet, useReading, type Read } from "./BusReading"
 import "./GraphView.css"
 
@@ -30,6 +31,8 @@ export type GraphProps = {
   fleetSeen: boolean
   /** The agent whose detail is open. */
   selected: string | null
+  /** The agents that are lit (#1644): their node, their home and the line between. */
+  lit?: Lit
   /** The theme in use: React Flow draws its controls in it. */
   theme: Theme
   onOpenAgent: (card: AgentCard) => void
@@ -45,7 +48,7 @@ export type GraphProps = {
  * when a node or an edge comes or goes, and the nodes already shown keep their
  * place. A click on an agent opens the same detail drawer as the list. */
 export default function GraphView({
-  api, scope, query, listed, cards, fleetSeen, selected, theme, onOpenAgent, onFail,
+  api, scope, query, listed, cards, fleetSeen, selected, lit, theme, onOpenAgent, onFail,
 }: GraphProps) {
   const reading = useReading()
   const [got, setGot] = useState<Read<GraphData>>({ answer: null, under: reading })
@@ -84,7 +87,7 @@ export default function GraphView({
   return (
     <ReactFlowProvider>
       <LiveGraph graph={graph} cards={cards} fleetSeen={fleetSeen} query={query} selected={selected}
-        theme={theme} onNodeClick={onNodeClick} />
+        lit={lit} theme={theme} onNodeClick={onNodeClick} />
     </ReactFlowProvider>
   )
 }
@@ -96,12 +99,13 @@ export function NoNodes({ searching, read = true }: { searching: boolean; read?:
   return <p className="hint">{searching ? "No agent matches this search." : "No agent in this scope."}</p>
 }
 
-function LiveGraph({ graph, cards, fleetSeen, query, selected, theme, onNodeClick }: {
+function LiveGraph({ graph, cards, fleetSeen, query, selected, lit, theme, onNodeClick }: {
   graph: GraphData | null
   cards: AgentCard[]
   fleetSeen: boolean
   query: string
   selected: string | null
+  lit?: Lit
   theme: Theme
   onNodeClick: (event: unknown, node: Node) => void
 }) {
@@ -115,12 +119,12 @@ function LiveGraph({ graph, cards, fleetSeen, query, selected, theme, onNodeClic
 
   useEffect(() => {
     if (!graph) return
-    const next = toFlow({ graph, cards, fleetSeen, query, selected })
+    const next = toFlow({ graph, cards, fleetSeen, query, selected, lit })
     const r = reconcile(shown.current.nodes, shown.current.edges, next.nodes, next.edges)
     setNodes(r.nodes)
     setEdges(r.edges)
     if (r.relayout) fitted.current = false  // a new set of nodes is fitted again
-  }, [graph, cards, fleetSeen, query, selected, setNodes, setEdges])
+  }, [graph, cards, fleetSeen, query, selected, lit, setNodes, setEdges])
 
   const { fitView } = useReactFlow()
   const ready = useNodesInitialized()

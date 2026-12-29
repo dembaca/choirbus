@@ -20,7 +20,7 @@ from typing import Any
 from . import (a2a, asklapse, askroute, asks, backlog, comeback, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost, persondm,
                latepost, receipt, remind, stats, takenback, unread, watermark, refusals)
 from .buserror import BusRuntimeError
-from .channel import broadcast, names_others
+from .channel import answers_person, broadcast, names_others
 from .compose import BusClient
 from .events import ChatEvent, EventSource, MembershipEvent, PostEvent, ReactionEvent
 from .homes import guest_ids, lobby_ids, watched_channel_ids
@@ -62,7 +62,8 @@ class ClassifiedEvent:
     channel_type: str | None = None
     # RT-6.16: why the post wakes nobody here; "" when it is not gated.
     gated: str = ""
-    # RT-6.16 step 4: the gate judged it and it addresses nobody here; whether it counts is asked at each count.
+    # RT-6.16 step 4: the gate judged it and it addresses nobody here, or it is an ANSWER in a thread this agent
+    # did not start (RT-6.14 step 8); whether it counts is asked at each count.
     unaddressed: bool = False
     # RT-6.14 step 8: the post named an agent that was awake when it arrived here (channel.names_others), so it wakes
     # only those: kept for every later judging of this event, whatever that agent does since. None: not yet told.
@@ -845,6 +846,7 @@ class WebSocketInbox:
             await self._stands_for(event)  # before it counts as judged: a copy without the post's place would come beside it
             judged = True
             event.for_named = await self._for_named(event)
+            event.unaddressed = event.unaddressed or await self._for_crown(event)
             if not event.stale:
                 await self._departed(event)
             if kind:
@@ -1339,7 +1341,9 @@ class WebSocketInbox:
         home = not (event.guest or event.lobby)  # a broadcast is receipted in the home only (#893)
         if event.kind == "mention" or (home and (broadcast(post.message) or post.to == a2a.ALL)):
             return True
-        return bool(await self._in_own_thread(post, event.kind)) and not event.for_named
+        if event.for_named or event.unaddressed:
+            return False
+        return bool(await self._in_own_thread(post, event.kind))
 
     async def _for_named(self, event: ClassifiedEvent) -> bool:
         """RT-6.14 step 8: another agent's post for the agents it names, not this one
@@ -1353,6 +1357,18 @@ class WebSocketInbox:
             return await gate.left_to_named(self.client, event.post, self._bot_user_id, named=True)
         except Exception as exc:  # noqa: BLE001 — unsure: it counts as before
             log.info("named agents of post %s not judged: %s", event.post.id or None, type(exc).__name__)
+            return False
+
+    async def _for_crown(self, event: ClassifiedEvent) -> bool:
+        """RT-6.14 step 8 (#1787): another agent's `ANSWER` that wakes the coordinator and the thread's
+        starter, not this agent for its thread (gate.left_to_crown). Unsure: not."""
+        if event.kind in (*ADDRESSED, "reaction") or not answers_person(event.post):
+            return False
+        try:
+            return bool(await self.client.agents({event.post.user_id})) and await gate.left_to_crown(
+                self.client, event.post, self._bot_user_id)
+        except Exception as exc:  # noqa: BLE001 — unsure: it counts as before
+            log.info("the thread of the answer %s not judged: %s", event.post.id or None, exc)
             return False
 
     async def _departed(self, event: ClassifiedEvent) -> None:

@@ -54,7 +54,8 @@ from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 from nats.errors import Error as NatsError, SlowConsumerError
 
-from . import a2a, askhint, askstate, backlog, foreignmark, handover, ids, outage, refusals, secret_scan
+from . import (a2a, askhint, askstate, backlog, foreignmark, handover, ids, outage, reconnect, refusals,
+               secret_scan)
 from .backlog import Backlog, Item as BacklogItem, Pin, Skipped, Stuck
 from .login import LoginError, NKey
 from .model import StatusMark
@@ -72,7 +73,8 @@ DRAIN_SEC = 5.0
 
 MAX_BODY = 65536  # the BUS stream's max_msg_size
 HEARTBEAT_SEC = 30.0
-PRESENCE_SOON_SEC = 2.0  # plan B piece 9: the least time after an early presence (presence_soon)
+PRESENCE_SOON_SEC = 2.0  # plan B piece 9: the least time after an early presence (presence_soon) ...
+PRESENCE_SOON_AGENTS = 20  # ... with up to this many agents on the bus; with more it grows (presence_gap)
 PRESENCE_RETRY_SEC = 1.0  # #699: how often an early presence not yet sent (no connection) is tried
 PRESENCE_FRESH_SEC = 90.0  # a holder's last presence must be younger than this
 # The crown's handover (RT-6.38 step 12, #454): a claim marked `take` is a pending take for this
@@ -92,7 +94,7 @@ ECHO_MAX_SEC = 10.0  # an echo that took longer since its sending says nothing: 
 OWN_ECHO_SEC = 75.0  # the echo of this agent's own presence must be younger than this (monotonic), else the view is unknown
 GAP_RECONNECT_SEC = 30.0  # at most one reconnect for a gap within this time
 # A jump in the presence consumer's delivery number (#1401, RT-6.38 step 2) reconnects as lost, at
-# most once within this time; one within it marks the next login lost (at the latest the renewal).
+# most once within this time; one within it reconnects when the time is over (#1690).
 PRESENCE_GAP_SEC = 120.0
 # RT-6.35 step 3a: of what a lane drops while it is read again, the newest so many are kept, as many as a closed inbox
 # keeps. The newest: what is missing then stays one range, and the last word is among them.
@@ -100,13 +102,9 @@ GAP_HELD_MAX = 200
 # RT-6.35 step 3a: how long a first delivery that is not number 1 waits, at the first login of a process, for the
 # channel record, which tells whether the login service makes the consumers anew.
 RECORD_WAIT_SEC = 3.0
-# The wait between reconnect attempts doubles from a second, but a server that comes
-# back must be noticed soon: with a cap of 30 s a restarted nats-server was unreachable
-# for up to 20 s beyond its downtime (#222). 5 s keeps a long outage to ~16 attempts a
-# minute, less than nats-py's own 2 s default (30).
-RECONNECT_MAX_SEC = 5.0
-# A login failure is not the server being away: the login service may need longer (a
-# human, a restarted service), so that path keeps the slower growth.
+# The waits while the server is away are reconnect.Schedule's: fast for 90 s, then slower to 2 min
+# (#222, #1819). A login failure is not the server being away: the login service may need longer (a
+# human, a restarted service), so that path keeps its own growth to 30 s.
 LOGIN_RECONNECT_MAX_SEC = 30.0
 # A flush that does not hear its PONG within this fails the send instead of holding the
 # send lock for nats-py's 10 s default: a post in flight under a fault blocked every
@@ -353,12 +351,10 @@ def nats_refused(exc: Exception) -> bool:
 
 
 def reconnect_waits(jitter: Callable[[], float] | None = None, *,
-                    cap: float = RECONNECT_MAX_SEC) -> Iterator[float]:
-    """The wait before each reconnect attempt (RT-6.36 step 2): one second, doubling to
-    `cap`, each stretched by 0.5 to 1.0 so a home's agents do not retry in step. The cap
-    is what a server that comes back needs: with 30 s, a restarted nats-server stayed
-    unreachable for up to 20 s beyond its downtime in the rig; with 5 s the sender was
-    back within 1 to 5 s. A login failure keeps the slower growth (#222)."""
+                    cap: float = LOGIN_RECONNECT_MAX_SEC) -> Iterator[float]:
+    """The wait before each reconnect attempt after a failed login (RT-6.36 step 2): one
+    second, doubling to `cap`, each stretched by 0.5 to 1.0 so a home's agents do not retry
+    in step (#222). A server that is away takes reconnect.Schedule's waits (#1819)."""
     jitter = jitter or (lambda: random.uniform(0.5, 1.0))
     delay = 1.0
     while True:
@@ -675,8 +671,16 @@ class PresenceCard:
     # of its last sign; None while it is alive and for an older server (#848). Over NATS no
     # status text carries the 💤 `silent`, so a peer reads it here, for the reason of a move.
     silent: int | None = None
+    # The agent's own posts in its home of the last 24 hours, and those of the last hour as twelve
+    # base-36 digits of five minutes each, oldest first, `z` for 35 or more (postcount.py, #1644);
+    # posts without a curve: none in the last hour.
+    # None for an older server and while the number is not known for sure; 0 is a number.
+    posts: int | None = None
+    post_curve: str | None = None
 
 
+CARD_POSTS_MAX = 9999
+CARD_CURVE_RE = re.compile(r"[0-9a-z]{12}")
 CARD_USAGE_MAX = 80
 CARD_CAPABILITIES_MAX = 120  # characters, one line, as the task
 CARD_BACKGROUND_MAX = 99
@@ -815,6 +819,18 @@ def card_asks(v: object) -> int | None:
     return min(v, CARD_ASKS_MAX)
 
 
+def card_posts(v: object) -> int | None:
+    """A non-negative int, capped at CARD_POSTS_MAX; None for anything else."""
+    if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+        return None
+    return min(v, CARD_POSTS_MAX)
+
+
+def card_curve(v: object) -> str | None:
+    """Twelve base-36 digits; None for anything else (dropped, never repaired)."""
+    return v if isinstance(v, str) and CARD_CURVE_RE.fullmatch(v) else None
+
+
 def card_background(v: object) -> tuple[int, int] | None:
     """`{"subagents": n, "jobs": m}` (or the pair) as two ints, each 0 to
     CARD_BACKGROUND_MAX (capped); None for anything else, or when both are 0 (#664)."""
@@ -863,16 +879,25 @@ def clean_card(card: PresenceCard) -> PresenceCard:
                         state=card_state(card.state), background=card_background(card.background),
                         hello=card_hello(card.hello),
                         capabilities=card_text(card.capabilities, CARD_CAPABILITIES_MAX) or None,
-                        silent=card_epoch(card.silent) or None)
+                        silent=card_epoch(card.silent) or None,
+                        posts=card_posts(card.posts), post_curve=card_curve(card.post_curve))
 
 
 _CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release",
-              "state", "project", "since", "background", "hello", "capabilities", "silent")
+              "state", "project", "since", "background", "hello", "capabilities", "silent", "posts", "post_curve")
 # What the encoder makes at most, as ASK_BODY_MAX: the stream's 4096 with a margin for headers a
 # client library may add. Past it the card's text fields go, least needed first (#352); the
 # status, the names, the switches, the counts and the times always stay.
 PRESENCE_BODY_MAX = 3840
-_CARD_SHED = ("capabilities", "usage", "release", "project", "task", "model", "branch")
+_CARD_SHED = ("posts", "post_curve", "capabilities", "usage", "release", "project", "task", "model", "branch")
+
+
+def presence_gap(agents: int) -> float:
+    """The least time between two early presences of one agent (RT-6.37 step 1, #1644), growing with the
+    agents on the bus, since each reads every presence: 2 s up to 20 agents, a tenth of a second an agent
+    above (10 s with 100), at most the heartbeat's 30 s. So all the agents together send at most ten a second
+    from 20 agents up to 300, and beyond that no more than their heartbeats would."""
+    return min(HEARTBEAT_SEC, PRESENCE_SOON_SEC * max(1.0, agents / PRESENCE_SOON_AGENTS))
 
 
 def encode_presence(status: str, bot: str = "", bot_name: str = "",
@@ -1866,6 +1891,41 @@ class PersonMessage:
     cut: bool = False  # post: the bridge cut the text
     emoji: str | None = None
     ref: int | None = None  # reaction: the reacted post's stream sequence, when it is on NATS
+    # post: Mattermost's times (ms) from the bridge's headers, never from the body (with_times): `edit_at` of a post
+    # read after it was edited (Cb-Edited, RT-6.42 step 1), `mm_at` its create_at (Cb-Written, a DM's, RT-6.67
+    # step 7); 0 for none
+    edit_at: int = 0
+    mm_at: int = 0
+
+
+# --- the bridge's headers on a person's post (RT-6.42 step 1, RT-6.13 step 7, RT-6.67 step 7) -----------
+# Mattermost's times in ms, as NATS headers and never in the body, which every host decodes strictly
+# (decode_person) and would drop with a new field; an older host reads only the body. A host reads them only
+# past the subject check of `<bus>.hu.<home>.*` and `<bus>.hu.dm.<name>.*`, where the bridge alone may publish
+# (section 8.3), never on `<bus>.ans`, an agent's DM or another agent's post, and the prompt's on the bridge's
+# answer to the prompt's request. Names are case-sensitive, as the bridge writes them.
+EDITED_HEADER = "Cb-Edited"
+WRITTEN_HEADER = "Cb-Written"
+PROMPT_WRITTEN_HEADER = "Cb-Prompt-Written"
+_MS_RE = re.compile(r"[1-9][0-9]{0,15}")
+
+
+def header_ms(headers: Mapping[str, str] | None, name: str) -> int:
+    """A header's time in ms: a positive decimal of at most 16 digits, else 0 (none, or one not of that form)."""
+    value = headers.get(name) if isinstance(headers, Mapping) else None
+    return int(value) if isinstance(value, str) and _MS_RE.fullmatch(value) else 0
+
+
+def person_times(headers: Mapping[str, str] | None) -> tuple[int, int]:
+    """(edit_at, mm_at) from a person's message's headers (Cb-Edited, Cb-Written), (0, 0) for none."""
+    return header_ms(headers, EDITED_HEADER), header_ms(headers, WRITTEN_HEADER)
+
+
+def with_times(message: PersonMessage, times: tuple[int, int]) -> PersonMessage:
+    """A person's post with the times its headers named (person_times); a reaction takes none."""
+    if message.kind != "post" or times == (0, 0):
+        return message
+    return dataclasses.replace(message, edit_at=times[0], mm_at=times[1])
 
 
 def _exact(obj: dict[str, Any], required: set[str], optional: Iterable[str] = ()) -> None:
@@ -3043,6 +3103,9 @@ class _Delivery(NamedTuple):
     ack: Ack
     data: bytes
     answer: bool  # a console answer (`<bus>.ans`), not a person's event
+    # a person's event: the bridge's headers' times (person_times), kept for a replay, a wait and a read-back
+    # (RT-6.65); (0, 0) for a console answer, whose headers are never read
+    times: tuple[int, int] = (0, 0)
 
     @property
     def at(self) -> int:
@@ -3094,6 +3157,7 @@ class _Held(NamedTuple):
     ack: Ack
     data: bytes
     login: str  # `NatsBus._cuts` then: consumer numbers of two logins do not compare
+    times: tuple[int, int] = (0, 0)  # its headers' (person_times): what goes on later is judged with them too
 
 
 def _holes(start: int, came: Iterable[_Held]) -> list[tuple[int, int]]:
@@ -3111,6 +3175,11 @@ def _lane(key: str) -> str:
     return f"hu.{key.removeprefix(HU_SINCE)}" if key.startswith(HU_SINCE) else key
 
 
+def _person_of(d: _Delivery) -> PersonMessage:
+    """A person's event of a delivery, decoded strictly, with its headers' times (with_times)."""
+    return with_times(decode_person(d.data), d.times)
+
+
 def _backlog_item(d: _Delivery) -> backlog.Item:
     """The backlog's view of a delivery (RT-6.65): kind, the ask it bears on, the emoji or choice; `UNREAD` for
     one that does not decode."""
@@ -3118,7 +3187,7 @@ def _backlog_item(d: _Delivery) -> backlog.Item:
     try:
         if d.answer:
             return _answer_item(d)
-        m = decode_person(d.data)
+        m = _person_of(d)
     except MessageError:
         # it may have ended an answer of its person, never anybody else's: the others need not wait for it
         return backlog.Item(seq, d.anchor, backlog.UNREAD, payload=d, at=d.ack.time)
@@ -3130,7 +3199,7 @@ def _off_event(d: _Delivery, off: str) -> PersonEvent | None:
     """A held post from while no process ran as the port is handed it (RT-6.65 step 8); None for one that does
     not decode, which the hand-over drops."""
     try:
-        return PersonEvent(d.channel, d.anchor, d.ack.stream_seq, d.ack.time, decode_person(d.data), True, off)
+        return PersonEvent(d.channel, d.anchor, d.ack.stream_seq, d.ack.time, _person_of(d), True, off)
     except MessageError:
         return None
 
@@ -3186,6 +3255,8 @@ class NatsBus:
         self.on_gap: Callable[[str, list[tuple[int, int]]], None] | None = None
         self.on_gap_over: Callable[[str, int, int], bool] | None = None
         self.on_synced: Callable[[], None] | None = None  # the presence replay read again (#1401)
+        # A presence or claim message was read: the crown view may have changed (#1806).
+        self.on_presence_read: Callable[[], None] = _nothing
         # A person's direct message to this agent (plan B piece 10, RT-6.13): `where` is DM_SINCE.
         self.on_person_dm: PersonCallback | None = None
         # RT-6.67 step 9: whoever reads that lane makes a person's direct message the agent's event `dm`; the
@@ -3236,11 +3307,13 @@ class NatsBus:
         self._tasks: list[asyncio.Task[None]] = []
         self._renew_task: asyncio.Task[None] | None = None
         self._gap_task: asyncio.Task[None] | None = None
+        self._presence_gap_timer: asyncio.TimerHandle | None = None  # for the window's end
         self._send_lock = asyncio.Lock()
         self._denied: list[str] = []  # subjects the server refused a publish on
         self._gaps = GapTracker()
         self._last_gap_reconnect = -1e18
         self._last_presence_gap = -1e18  # the last reconnect for a presence gap (PRESENCE_GAP_SEC)
+        self._close_chosen = False  # the bus closes the connection itself (a presence gap): no quick abort
         self._last_flush_reconnect = -1e18  # storm control for flush-triggered reconnects
         self._flush_task: asyncio.Task[None] | None = None
         self._given_up = False  # `_nc` was given up by _give_up: open, maybe, but its flushes prove nothing
@@ -3423,6 +3496,9 @@ class NatsBus:
         self._home_judged: tuple[int, int] | None = None
         self._home_known = asyncio.Event()
         self._opened_at = 0.0  # when the connection was made (monotonic): its credential's age
+        self._reconnect = reconnect.Schedule()  # the waits of this outage (#1819, RT-6.36 step 2)
+        self._up_at = 0.0  # when the standing connection was logged in and subscribed (monotonic); 0: none
+        self._dial_at = 0.0  # when the latest dial began (monotonic): a close soon after is a fast one
         self._looks_until = 0.0  # till when a missing home is looked for sooner; 0: not (any more)
         self._client_ip = ""  # this host as the server's INFO last named it; never logged
         self.on_home_grant: Callable[[str], None] | None = None  # the verdict changed (the port)
@@ -4270,6 +4346,7 @@ class NatsBus:
             if t is not None and t is not asyncio.current_task():
                 t.cancel()
         self._renew_task = self._gap_task = self._flush_task = None
+        self._cancel_presence_gap_timer()
 
     # --- connection ----------------------------------------------------------------
     def _backlog_asks(self) -> tuple[str, list[str]]:
@@ -4281,6 +4358,7 @@ class NatsBus:
     async def _open(self) -> None:
         """One connection with a fresh access token, `since` and the literal subscriptions."""
         self._synced = False  # the stored presences are read again from this connection
+        self._dial_at = 0.0  # a failure before the dial (the login) closed no accepted connection
         self._sendings.clear()  # RT-6.13 step 7: an echo of the old connection's presence says nothing here
         self._echo = (0.0, 0.0, 0.0, 0.0)
         self._own_echo = time.monotonic()  # a new connection gets the window to see its own presence
@@ -4313,6 +4391,7 @@ class NatsBus:
         self._note_address(nc.client_ip)
         self._numbers_anew(since, cuts)
         self._cancel_flush_timer()  # a held-back flush reconnect was for the old connection
+        self._cancel_presence_gap_timer()  # this login said lost, if the old connection had a gap
         name = self.name
         try:
             for ch in self.channels:
@@ -4369,7 +4448,8 @@ class NatsBus:
             self._connected = False
             self._wake.set()
         else:
-            self.outage.connected()
+            self.outage.up()  # the outage ends once this connection lived reconnect.STEADY_SEC (#1819)
+            self._up_at = time.monotonic()
             self._schedule_renew()
 
     def _before_login(self) -> None:
@@ -4388,6 +4468,7 @@ class NatsBus:
     async def _dial(self, servers: tuple[str, ...], window: float | None, hooks: _DialHooks) -> NatsClient:
         """One NATS client connected to `servers` (one scheme), within `window` seconds (None: the
         session's connect timeout); closed again when it fails."""
+        self._dial_at = time.monotonic()
         timeout = self._connect_timeout if window is None else window
         hello, key, refused = hooks.hello, hooks.key, hooks.refused
         nc = NatsClient()
@@ -4531,10 +4612,21 @@ class NatsBus:
             self._planned = True
             self._wake.set()
 
+    def _cancel_renew_timer(self) -> None:
+        if self._renew_task is not None and self._renew_task is not asyncio.current_task():
+            self._renew_task.cancel()
+        self._renew_task = None
+        self._planned = False
+
     def _cancel_gap_timer(self) -> None:
         if self._gap_task is not None and self._gap_task is not asyncio.current_task():
             self._gap_task.cancel()
         self._gap_task = None
+
+    def _cancel_presence_gap_timer(self) -> None:
+        if self._presence_gap_timer is not None:
+            self._presence_gap_timer.cancel()
+        self._presence_gap_timer = None
 
     def _cancel_flush_timer(self) -> None:
         if self._flush_task is not None and self._flush_task is not asyncio.current_task():
@@ -4551,22 +4643,25 @@ class NatsBus:
             self._cancel_gap_timer()  # the login that comes now covers it
             planned = self._planned
             self._lost |= not planned  # a lost connection (a gap, an echo, a flush, a dead socket)
+            self._note_close(planned or self._close_chosen)  # a presence gap's close is the bus's own
+            self._close_chosen = False
             if planned:
                 await self._close_for_renewal()
             else:
+                self._cancel_renew_timer()  # the lost connection's: with the longer waits it came during them (#1819)
                 await self._close_old()
                 if self._stood:
                     self.outage.lost()
-            # The server being away is retried soon; a login failure, which may need a
-            # human or a restarted login service, keeps growing to 30 s (#222 review).
-            server_waits = reconnect_waits()
+            # The server being away takes reconnect.Schedule's waits; a login failure, which may
+            # need a human or a restarted login service, keeps growing to 30 s (#222 review).
             login_waits = reconnect_waits(cap=LOGIN_RECONNECT_MAX_SEC)
             failures = 0
             if not planned:
                 # A jittered moment before the first attempt: a home whose agents lost
                 # the same server must not knock in step (#222 review); a CONNECT over the
                 # server's limit waits its long pause (#1447).
-                await asyncio.sleep(_control_line_wait() if self.too_large else next(server_waits))
+                await asyncio.sleep(_control_line_wait() if self.too_large
+                                    else self._reconnect.wait(time.monotonic()))
             try:
                 while not self._stopping:
                     try:
@@ -4584,12 +4679,26 @@ class NatsBus:
                         return
                     except Exception as exc:
                         failures += 1
-                        await asyncio.sleep(self._reconnect_failed(exc, failures, login_waits, server_waits))
+                        await asyncio.sleep(self._reconnect_failed(exc, failures, login_waits))
             finally:
                 self._ready.set()
 
-    def _reconnect_failed(self, exc: Exception, failures: int, login_waits: Iterator[float],
-                          server_waits: Iterator[float]) -> float:
+    def _note_close(self, planned: bool) -> None:
+        """The standing connection ends (#1819, RT-6.36 step 2): one that lived reconnect.STEADY_SEC
+        ends the outage and its waits; a lost one closed within REJECTED_FAST_SEC of its login counts
+        as closed at once (a limiter in front of NATS), a longer one ends such a run. A brief one
+        resets neither the waits nor the outage clock."""
+        if not self._up_at:
+            return
+        now = time.monotonic()
+        lived, self._up_at = now - self._up_at, 0.0
+        if lived >= reconnect.STEADY_SEC:
+            self._reconnect.reset()
+            self.outage.connected()
+        elif not planned:
+            self._reconnect.closed(now, fast=lived < reconnect.REJECTED_FAST_SEC)
+
+    def _reconnect_failed(self, exc: Exception, failures: int, login_waits: Iterator[float]) -> float:
         """A reconnect that failed: what the bus keeps of it, its log line, and the wait before the
         next. A CONNECT over the server's max_control_line waits about five minutes and is logged
         once until its reason changes (#1447)."""
@@ -4605,7 +4714,10 @@ class NatsBus:
                 "nats bus: reconnect failed, next in %.0f s: %s", wait, connect_reason(exc))
             return wait
         login_failed = login_failure(exc)
-        wait = next(login_waits if login_failed else server_waits)
+        now = time.monotonic()
+        self._reconnect.closed(now, fast=not login_failed and reconnect.accepted_then_closed(exc)
+                               and now - self._dial_at < reconnect.REJECTED_FAST_SEC)
+        wait = next(login_waits) if login_failed else self._reconnect.wait(now)
         # The first tries are news; a long outage is not a warning a turn; a changed reason is.
         if was_large or _news(failures):
             log.warning("nats bus: reconnect failed (%s), next in %.1f s: %s",
@@ -4718,11 +4830,13 @@ class NatsBus:
             log.warning("nats bus: on_fatal callback failed: %s", type(err).__name__)
 
     async def _heartbeat(self) -> None:
+        slept = 0.0
         while True:
-            try:
-                await asyncio.wait_for(self._presence_soon.wait(), self._heartbeat_sec)
+            try:  # the gap after an early presence is part of the heartbeat's wait, never on top of it
+                await asyncio.wait_for(self._presence_soon.wait(), max(0.0, self._heartbeat_sec - slept))
             except asyncio.TimeoutError:
                 pass
+            slept = 0.0
             soon = self._presence_soon.is_set()
             self._presence_soon.clear()
             opened = self._open_presences
@@ -4747,7 +4861,8 @@ class NatsBus:
                 await asyncio.sleep(PRESENCE_RETRY_SEC)
                 continue
             if soon:
-                await asyncio.sleep(PRESENCE_SOON_SEC)  # a burst of changes sends one a while
+                slept = presence_gap(self._agents_here())
+                await asyncio.sleep(slept)  # a burst of changes sends one a while
 
     async def _watch_level(self) -> dict[str, Any] | None:
         """RT-6.52 step 12: a new host's entry of the signed approvals starts once the owner's keys are
@@ -4770,7 +4885,7 @@ class NatsBus:
 
     def presence_soon(self) -> None:
         """Plan B piece 9: the status this presence states changed, so the next presence goes
-        out now (PRESENCE_SOON_SEC after the last early one at most), not at the next
+        out now (presence_gap after the last early one at most), not at the next
         heartbeat. Safe from any thread: the event is set in the bus's own loop."""
         loop = self._loop
         if loop is None or loop.is_closed():
@@ -5468,7 +5583,20 @@ class NatsBus:
 
     def claimed(self, channel: str, agent: str) -> bool:
         """Whether the agent holds a crown claim in the channel (not its membership)."""
-        return agent in self._claims.get(channel, {})
+        return agent in self._live_claims(channel)
+
+    def _in_view(self, channel: str, agent: str, at: float) -> bool:
+        """Whether the agent's claim is in view at server time `at`: its newest claim or renewal is
+        younger than MAX_AGE_SEC, as the bridge's ClaimKeep. Computed on each read, never left to
+        the prune of _see, which runs at most once a minute (#1687, RT-6.38 step 1)."""
+        key = (channel, agent)
+        seen = max(self._claim_at.get(key, 0.0), self._claim_seen.get(key, 0.0))
+        return agent in self._claims.get(channel, {}) and at - seen < MAX_AGE_SEC
+
+    def _live_claims(self, channel: str, now: float | None = None) -> dict[str, int]:
+        """agent -> stream sequence of the channel's claims in view (_in_view)."""
+        at = self._server_now if now is None else now
+        return {a: seq for a, seq in self._claims.get(channel, {}).items() if self._in_view(channel, a, at)}
 
     def is_member(self, channel: str, agent: str) -> bool:
         """Whether the agent announced its membership of the channel within the last 24 h."""
@@ -5642,6 +5770,10 @@ class NatsBus:
         rec = self._goal.get(home)
         return rec[2] if rec is not None else None
 
+    def _agents_here(self) -> int:
+        """How many agents are on the bus, in every home, by their presences."""
+        return sum(self.presence_of(agent) != "offline" for agent in self._presence)
+
     def presence_of(self, agent: str) -> str:
         """online or away while the agent's last presence is younger than
         PRESENCE_FRESH_SEC by the server's clock (never this host's) and no bye;
@@ -5776,7 +5908,7 @@ class NatsBus:
     def claim_info(self, channel: str) -> dict[str, tuple[int, float]]:
         """agent -> (stream sequence, server time) of its crown claim in the channel."""
         return {a: (seq, self._claim_at.get((channel, a), 0.0))
-                for a, seq in self._claims.get(channel, {}).items()}
+                for a, seq in self._live_claims(channel).items()}
 
     def claim_seen(self, channel: str) -> dict[str, float]:
         """agent -> server time of its newest claim or renewal in the channel: what the claim's
@@ -5786,7 +5918,7 @@ class NatsBus:
 
     def claim_flags(self, channel: str) -> dict[str, tuple[bool, str]]:
         """agent -> (take, to) of its latest crown claim in the channel (RT-6.38 step 12)."""
-        return {a: self._claim_flags.get((channel, a), (False, "")) for a in self._claims.get(channel, {})}
+        return {a: self._claim_flags.get((channel, a), (False, "")) for a in self._live_claims(channel)}
 
     def _spend_handover(self, channel: str, agent: str, take: bool, at: float) -> None:
         """#618 (the read of #604): a handover counts for its taker's first take after it; once
@@ -5820,21 +5952,21 @@ class NatsBus:
         wall = time.time() - self._own_echo_wall
         return float("inf") if wall < 0 else max(self.own_echo_age(), wall)
 
-    def claim_times(self, channel: str) -> dict[str, float]:
-        return {a: self._claim_at.get((channel, a), 0.0) for a in self._claims.get(channel, {})}
+    def claim_times(self, channel: str, now: float | None = None) -> dict[str, float]:
+        return {a: self._claim_at.get((channel, a), 0.0) for a in self._live_claims(channel, now)}
 
     def candidates(self, channel: str, now: float | None = None) -> list[str]:
         """The agents that may hold the channel's crown, in claim order: fresh presence and
         a membership of the channel (RT-6.38); the standing-peer rule is the port's."""
-        return crown_candidates(self._claims.get(channel, {}), self._presence,
+        return crown_candidates(self._live_claims(channel, now), self._presence,
                                 self._server_now if now is None else now,
-                                lambda a: self.is_member(channel, a), at=self.claim_times(channel))
+                                lambda a: self.is_member(channel, a), at=self.claim_times(channel, now))
 
     def holder(self, channel: str, now: float | None = None) -> str | None:
         """The crown of a channel. "Now" is the newest server timestamp this host has seen,
         never its own clock (which may be wrong)."""
-        return crown_holder(self._claims.get(channel, {}), self._presence,
-                            self._server_now if now is None else now, at=self.claim_times(channel))
+        return crown_holder(self._live_claims(channel, now), self._presence,
+                            self._server_now if now is None else now, at=self.claim_times(channel, now))
 
     # --- people over NATS (RT-6.42) ------------------------------------------------------
     def people_switched(self, channel: str) -> bool:
@@ -6080,7 +6212,7 @@ class NatsBus:
     # --- receiving ----------------------------------------------------------------------
     def _handler(self, where: str) -> Callable[[Any], Awaitable[None]]:
         async def handle(msg: Any) -> None:
-            await self._on_deliver(where, msg.subject, msg.reply, msg.data)
+            await self._on_deliver(where, msg.subject, msg.reply, msg.data, getattr(msg, "headers", None))
         return handle
 
     def _see(self, server_time: float) -> None:
@@ -6155,6 +6287,12 @@ class NatsBus:
         self._forget_claim(channel, agent)
         self._drop_handover(channel, agent)
 
+    def _withdrawal_in_view(self, key: tuple[str, str]) -> tuple[float, int] | None:
+        """The (channel, agent)'s withdrawal while younger than MAX_AGE_SEC, computed on read as
+        _in_view (#1687)."""
+        mark = self._withdrawn.get(key)
+        return mark if mark is not None and self._server_now - mark[0] < MAX_AGE_SEC else None
+
     def _on_claim(self, channel: str, agent: str, data: bytes, ack: Any) -> None:
         """A crown claim (RT-6.38): a renewal keeps the place it names (_on_renewal), any other
         claim counts when it is newer than the one in view and moves behind; a withdrawal drops it
@@ -6163,7 +6301,7 @@ class NatsBus:
             self._on_withdrawal(channel, agent, ack)
             return
         take, to = decode_claim(data)
-        if withdrawn_before(self._withdrawn.get((channel, agent)), ack.time, ack.stream_seq,
+        if withdrawn_before(self._withdrawal_in_view((channel, agent)), ack.time, ack.stream_seq,
                             decode_claim_since(data)):
             return
         if self._on_renewal(channel, agent, decode_claim_since(data), ack):
@@ -6193,7 +6331,7 @@ class NatsBus:
         A renewal carries no flags: a pending take does not survive it. False: a plain claim."""
         claims = self._claims.setdefault(channel, {})
         key = (channel, agent)
-        in_view = agent in claims
+        in_view = self._in_view(channel, agent, ack.time)
         if renewal_place(since, ack.time, self._claim_at.get(key, 0.0) if in_view else None) is None:
             return False
         if in_view:
@@ -6205,21 +6343,25 @@ class NatsBus:
         self._claim_flags[key] = (False, "")
         return True
 
-    async def _on_deliver(self, where: str, subject: str, reply: str | None, data: bytes) -> None:
+    async def _on_deliver(self, where: str, subject: str, reply: str | None, data: bytes,
+                          headers: Mapping[str, str] | None = None) -> None:
         consumer = f"{self.name}_dm" if where == DM_SINCE else f"{self.name}_ch_{where}"
         ack = parse_ack(reply, BUS_STREAM, consumer)
         if ack is None:
             log.warning("nats bus: dropped a message on %s without this consumer's JetStream metadata", where)
             return
         self._see(ack.time)
-        if await self._gap_skips(where, _Held(subject, ack, data, self._cuts)):
+        times = person_times(headers)
+        if await self._gap_skips(where, _Held(subject, ack, data, self._cuts, times)):
             return  # every delivery of this connection counts, dropped or not
-        await self._deliver_agents(where, subject, ack, data)
+        await self._deliver_agents(where, subject, ack, data, times)
 
-    async def _deliver_agents(self, where: str, subject: str, ack: Ack, data: bytes) -> None:
-        """A delivery of a channel's agents or the direct messages past the check for a gap."""
+    async def _deliver_agents(self, where: str, subject: str, ack: Ack, data: bytes,
+                              times: tuple[int, int] = (0, 0)) -> None:
+        """A delivery of a channel's agents or the direct messages past the check for a gap; `times` counts for a
+        person's direct message alone."""
         tokens = subject.split(".")
-        if where == DM_SINCE and await self._deliver_carried(tokens, ack, data):
+        if where == DM_SINCE and await self._deliver_carried(tokens, ack, data, times):
             return
         sender = tokens[-1]
         expect = [self._s.bus, "ch", where] if where != DM_SINCE else [self._s.bus, "dm", self.name]
@@ -6240,12 +6382,13 @@ class NatsBus:
         if await self._hands_event(Event(where, sender, ack.stream_seq, ack.time, message)):
             self._handed(where, ack.stream_seq, at)
 
-    async def _deliver_carried(self, tokens: list[str], ack: Any, data: bytes) -> bool:
+    async def _deliver_carried(self, tokens: list[str], ack: Any, data: bytes, times: tuple[int, int]) -> bool:
         """What the bridge carries on the DM consumer's other two filters; False for an agent's own direct message."""
         if tokens[:4] == [self._s.bus, "hu", "dm", self.name]:
             # Plan B piece 10 (RT-6.13): a person's direct message to this very agent, which the
-            # bridge carries on the DM consumer's second filter, `<bus>.hu.dm.<name>.<anchor>`.
-            await self._on_person_dm_deliver(tokens, ack, data)
+            # bridge carries on the DM consumer's second filter, `<bus>.hu.dm.<name>.<anchor>`. Only here its
+            # headers count: an agent's DM on the same consumer has none that do.
+            await self._on_person_dm_deliver(tokens, ack, data, times)
             return True
         if tokens[:4] == [self._s.bus, "relay", "dm", self.name]:
             # RT-6.47: another agent's DM, relayed by the bridge from that agent's Mattermost
@@ -6269,12 +6412,14 @@ class NatsBus:
             return False
         return True
 
-    async def _on_person_dm_deliver(self, tokens: list[str], ack: Any, data: bytes) -> None:
+    async def _on_person_dm_deliver(self, tokens: list[str], ack: Any, data: bytes,
+                                    times: tuple[int, int] = (0, 0)) -> None:
         """A person's direct message to this agent (plan B piece 10, RT-6.13) from `<name>_dm`:
         the subject is `<bus>.hu.dm.<name>.<anchor>`, the person its last token, never the
         body's; the body is a person's event of format v1 (decode_person, strict). It shares
         the DM consumer's sequence: a gap is the DMs' gap, a repeat after a restart from `since`
-        is dropped, and it is handed like a DM so the cursor passes it."""
+        is dropped, and it is handed like a DM so the cursor passes it. `times`: the bridge's headers' Mattermost
+        times (person_times), on the post (with_times)."""
         at = int(ack.time * 1000)
         if len(tokens) != 5:
             log.warning("nats bus: dropped a person's direct message with an unexpected subject")
@@ -6287,7 +6432,7 @@ class NatsBus:
         if ack.stream_seq <= self._last_seq.get(DM_SINCE, 0):
             return  # a repeat after a restart from `since`
         try:
-            message = decode_person(data)
+            message = with_times(decode_person(data), times)
         except MessageError as exc:
             log.warning("nats bus: dropped a malformed person's direct message (seq %d): %s", ack.stream_seq, exc)
             self._handed(DM_SINCE, ack.stream_seq, at)
@@ -6341,7 +6486,7 @@ class NatsBus:
 
     def _person_handler(self, channel: str) -> Callable[[Any], Awaitable[None]]:
         async def handle(msg: Any) -> None:
-            await self._on_person_deliver(channel, msg.subject, msg.reply, msg.data)
+            await self._on_person_deliver(channel, msg.subject, msg.reply, msg.data, getattr(msg, "headers", None))
         return handle
 
     async def _on_relay_dm_deliver(self, tokens: list[str], ack: Any, data: bytes) -> None:
@@ -6381,12 +6526,14 @@ class NatsBus:
                 return  # not handed: the cursor stays before it
         self._handed(DM_SINCE, ack.stream_seq, at)
 
-    async def _on_person_deliver(self, channel: str, subject: str, reply: str | None, data: bytes) -> None:
+    async def _on_person_deliver(self, channel: str, subject: str, reply: str | None, data: bytes,
+                                 headers: Mapping[str, str] | None = None) -> None:
         """A person's event (RT-6.42) from `<name>_hu_<channel>`: the subject is
         `<bus>.hu.<channel>.<anchor>`, the person its last token, never the body's. The same
         consumer's second filter, `<bus>.ans.<channel>.*`, brings a person's answer from the
         console (RT-6.11 step 8): the anchor its last token too, never `-`, the body strict
-        (decode_console_answer), handed to `on_answer`; it shares the people's gaps and repeats."""
+        (decode_console_answer), handed to `on_answer`; it shares the people's gaps and repeats. The bridge's
+        headers (person_times) are read for `<bus>.hu` alone, never for a console answer."""
         key = f"hu.{channel}"  # its gaps and repeats, apart from the channel's agents
         ack = parse_ack(reply, BUS_STREAM, f"{self.name}_hu_{channel}")
         if ack is None:
@@ -6394,14 +6541,16 @@ class NatsBus:
                         channel)
             return
         self._see(ack.time)
-        if await self._gap_skips(key, _Held(subject, ack, data, self._cuts)):
+        times = person_times(headers)
+        if await self._gap_skips(key, _Held(subject, ack, data, self._cuts, times)):
             return
         if self.backlog is not None:  # before a repeat or a message without a sender is dropped: it is its number 1 too
             self.backlog.delivered(channel, ack.consumer_seq)
             self._late_gaps()
-        await self._deliver_people(channel, subject, ack, data)
+        await self._deliver_people(channel, subject, ack, data, times)
 
-    async def _deliver_people(self, channel: str, subject: str, ack: Ack, data: bytes, held: bool = False) -> None:
+    async def _deliver_people(self, channel: str, subject: str, ack: Ack, data: bytes,
+                              times: tuple[int, int] = (0, 0), *, held: bool = False) -> None:
         """A delivery of a channel's people past the check for a gap; `held`: dropped for a try that did not bring it."""
         key = f"hu.{channel}"
         sender = self._person_sender(channel, subject)
@@ -6411,7 +6560,7 @@ class NatsBus:
         at = int(ack.time * 1000)  # ms, as `_last_time` holds server time
         if self._person_repeat(key, ack, at):
             return
-        d = _Delivery(channel, key, anchor, ack, data, answer)
+        d = _Delivery(channel, key, anchor, ack, data, answer, (0, 0) if answer else times)
         if self._backlog_holds(d, held):
             if self._backlog_kick is not None:  # RT-6.65 step 4: handed on by `_backlog_wait`, never in this
                 self._backlog_kick.set()  # callback, which nats-py cancels at the connection's close
@@ -6446,7 +6595,7 @@ class NatsBus:
             await self._on_answer_deliver(d.channel, d.key, d.anchor, d.ack, d.at, d.data, replayed)
             return
         try:
-            message = decode_person(d.data)
+            message = _person_of(d)
         except MessageError as exc:
             log.warning("nats bus: dropped a malformed person's message on %s (seq %d): %s",
                         d.channel, d.ack.stream_seq, exc)
@@ -6592,9 +6741,9 @@ class NatsBus:
             if self._stopping:
                 return
             if lane.startswith("hu."):
-                await self._deliver_people(lane[3:], d.subject, d.ack, d.data, held=True)
+                await self._deliver_people(lane[3:], d.subject, d.ack, d.data, d.times, held=True)
             else:
-                await self._deliver_agents(lane, d.subject, d.ack, d.data)
+                await self._deliver_agents(lane, d.subject, d.ack, d.data, d.times)
             self._gap_held.get(lane, {}).pop(d.ack.stream_seq, None)
 
     def _gap_noted(self, lane: str, upto: _Held) -> list[_Held]:
@@ -6896,15 +7045,32 @@ class NatsBus:
     def _presence_gap(self, last: int, seq: int) -> None:
         """A jump in the presence consumer's delivery numbers (_presence_order): the next login says
         lost; a reconnect at once, at most one within PRESENCE_GAP_SEC, so a replay that jumps again
-        does not loop. One within it waits for the next login (at the latest the renewal)."""
+        does not loop. One within it reconnects when that time is over (#1690)."""
         self._lost = True
         now = time.monotonic()
         if now - self._last_presence_gap < PRESENCE_GAP_SEC:
             log.warning("nats bus: gap on presence (delivery %d after %d) within %.0f s of the last: "
-                        "the next login says lost", seq, last, PRESENCE_GAP_SEC)
+                        "reconnecting as lost when that time is over", seq, last, PRESENCE_GAP_SEC)
+            if self._presence_gap_timer is None:
+                wait = self._last_presence_gap + PRESENCE_GAP_SEC - now
+                self._presence_gap_timer = asyncio.get_running_loop().call_later(wait, self._presence_gap_due)
             return
         log.warning("nats bus: gap on presence (delivery %d after %d), reconnecting as lost", seq, last)
+        self._cancel_presence_gap_timer()
         self._last_presence_gap = now
+        self._close_chosen = True  # the bus's own choice, no limiter's quick abort (#1819)
+        self._wake.set()
+
+    def _presence_gap_due(self) -> None:
+        """The window's end for a gap held back by _presence_gap. Nothing to do when the connection
+        went meanwhile (its successor says lost) or the session is leaving (RT-6.59 step 2)."""
+        self._presence_gap_timer = None
+        if self._stopping or not self._connected:
+            return
+        if self.left_source is not None and self.left_source():
+            return
+        self._last_presence_gap = time.monotonic()
+        self._close_chosen = True  # the bus's own choice, no limiter's quick abort (#1819)
         self._wake.set()
 
     async def _on_presence_msg(self, msg: Any) -> None:
@@ -6993,6 +7159,7 @@ class NatsBus:
                 log.warning("nats bus: dropped a presence message with an unexpected subject")
         except MessageError as exc:
             log.warning("nats bus: dropped a malformed presence message (seq %d): %s", ack.stream_seq, exc)
+        self.on_presence_read()
 
 
 # The per-channel records of an agent, `<presence>.<kind>.<channel>.<agent>`, by kind: the crown

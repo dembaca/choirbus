@@ -402,7 +402,7 @@ describe("Coordination Settings and Debug", () => {
     const late = both(home({ agents: set }), Date.parse("2026-12-08T11:00:00Z"))
     expect(late).toContain("Debug: none")
     const bare = both(home())
-    expect(bare).toContain("Ask mode: not set")
+    expect(bare).toContain("Ask mode: not set</span>")     // nobody set it: no "set by" bracket (#1800)
     expect(bare).toContain("Accept tasks from: Coordinator")
     expect(bare).not.toContain("End mandate")
   })

@@ -3,6 +3,7 @@ import type { NodeProps, NodeTypes } from "@xyflow/react"
 import type { FlowData } from "./model"
 import { CrownIcon } from "../icons"
 import { stateText } from "../agents"
+import { Led } from "../Led"
 
 /** The two fixed ends of a node: edges come in on the left, go out on the
  * right. Read-only: nothing connects by hand. */
@@ -36,6 +37,7 @@ function AgentNode(props: NodeProps) {
          title={`${d.label}: ${d.state ? stateText(d.state) : "n/a"}`}>
       <Ends />
       <span className="gnode__label">
+        {d.light && <Led light={d.light} />}
         {d.crown && <span className="gnode__crown"><CrownIcon size={11} label="coordinator" /></span>}
         {d.label}
       </span>
@@ -52,7 +54,7 @@ function ChannelNode(props: NodeProps) {
   return (
     <div className={`gnode gnode--channel gnode--${d.role ?? "home"}`} title={`${d.label} (${d.role ?? "home"})`}>
       <Ends />
-      <span className="gnode__label">{d.label}</span>
+      <span className="gnode__label">{d.label}{d.light && <Led light={d.light} />}</span>
     </div>
   )
 }

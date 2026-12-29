@@ -9,8 +9,8 @@ and piece runs over NATS (RT-6.18 step 13), its login, the crown over NATS betwe
 without a bot and in a mixed home, and its hand-over at a hard stop (RT-6.38), an ask and its
 answer by a trusted person (RT-6.11), the inbox, and a restart that takes the state over
 (RT-6.2 step 9). The other sessions of a home are bare NATS buses of the same rig (one server
-process holds one session's module state); the testrig's `coord-run --no-bot` and `--mixed`
-run whole server processes (testrig/tests/test_coord_nobot.py).
+process holds one session's module state); the testrig's `coord-run` runs whole server
+processes (testrig/tests/test_natsrig.py).
 """
 
 from __future__ import annotations

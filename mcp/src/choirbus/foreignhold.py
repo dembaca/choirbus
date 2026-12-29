@@ -239,20 +239,21 @@ def hold(h: Held, now: float | None = None, *, handed_on: bool = False) -> bool:
     (`handed_on`). False also for a person with PER_PERSON unanswered entries: the post is held all the same, with
     no entry and no ask."""
     took: list[bool] = []
+    done = _change(lambda s: took.append(_take(s, h, handed_on)), now, strict=True)
+    return done and any(took) and h.key in load(now).held  # _fit may drop it at once
 
-    def put(s: _State) -> None:
-        kept = s.held.get(h.key)
-        if kept is not None and not kept.later and not (kept.out and handed_on):
-            if not kept.out:
-                took.append(True)
-            return
-        if _full(s, h.person()):
-            if kept is not None and kept.later:
-                del s.held[h.key]  # judged: held with no entry, never left waiting to be judged
-            return
+
+def _take(s: _State, h: Held, handed_on: bool) -> bool:
+    """`hold`'s write in the state: True when that post is held in it, by `h` or by the entry it had."""
+    kept = s.held.get(h.key)
+    if kept is not None and not kept.later and not (kept.out and handed_on):
+        return not kept.out
+    if not _full(s, h.person()):
         s.held[h.key] = h
-        took.append(True)
-    return _change(put, now, strict=True) and bool(took) and h.key in load(now).held  # _fit may drop it at once
+        return True
+    if kept is not None and kept.later:
+        del s.held[h.key]  # judged: held with no entry, never left waiting to be judged
+    return False
 
 
 def wait(h: Held, now: float | None = None, *, handed_on: bool = False) -> bool:

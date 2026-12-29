@@ -99,13 +99,18 @@ async def _remember(port: ChatPort, bot_id: str, channel_id: str, post: Post) ->
     exit handler (ownpost.py); a post in a thread (or DM) answers the posts
     there that waited for it (unanswered.py, RT-6.2 step 2) — not a line the
     server writes on its own, nor a pure status such as an IDLE
-    (unanswered.answers). Bookkeeping: never fails the post (#255)."""
+    (unanswered.answers). A post in the work channel shows at once: the presence that states it goes out
+    now (RT-6.37 step 6, #1644), but for a goodbye, whose presence is the bye that follows. Bookkeeping:
+    never fails the post (#255)."""
     try:
         if not bot_id:
             return
         unanswered.answered(bot_id, channel_id, post)
         if channel_id == await port.work_channel_id():
             ownpost.record(bot_id, channel_id, post)
+            nats = nats_port_of(port)
+            if nats is not None and post.kind not in a2a.SERVER_OWN and a2a.status_word(post.message) != "BYE":
+                nats.presence_soon()
     except Exception as exc:  # noqa: BLE001
         log.info("own post not remembered: %s", exc)
 

@@ -194,7 +194,15 @@ async def _names(client: ChatPort, posts: Sequence[Post]) -> tuple[dict[str, str
 FOREIGN_MAX = 4
 # What of a post's facts stands beside its card, under its own name.
 _FOREIGN_KEYS = ("foreign_console_answers", "foreign_console_answers_total")
-_NOT_CARD = ("reactions", "reactions_total", "not_approver", *_FOREIGN_KEYS)
+# A trusted human's post that approves nothing, beside its card (`_approver_fields`).
+_APPROVER_KEYS = ("not_approver", "edited_hint")
+_NOT_CARD = ("reactions", "reactions_total", *_APPROVER_KEYS, *_FOREIGN_KEYS)
+
+# RT-6.42 step 1: what an agent does with a trusted human's edited post (`edited_hint`), on the event
+# (server._edited_marks) and on the reads alike.
+EDITED_HINT = ("this post was edited, and a yes counts only from a post never edited, a no always: a yes in it "
+               "approves nothing; where it says yes to your ask, close that ask with resolve_ask and ask again in "
+               "a new one (RT-6.42 step 1)")
 
 
 async def _answerers(client: ChatPort, ids: set[str]) -> tuple[Mapping[str, str], Mapping[str, str]]:
@@ -278,8 +286,8 @@ async def _facts(client: ChatPort, posts: Sequence[Post], users: dict[str, str],
     for p in posts:
         if p.reactions:
             out[p.id] = _reactions(p, users, trusted, unapproved)
-        if p.user_id in trusted and ("post", p.id) in unapproved:
-            out.setdefault(p.id, {})["not_approver"] = True
+        if marks := _approver_marks(p, trusted, unapproved):
+            out.setdefault(p.id, {}).update(marks)
     asks_only = [p for p in posts if p.kind == a2a.ASK]
     if not asks_only:
         return out
@@ -303,6 +311,22 @@ async def _facts(client: ChatPort, posts: Sequence[Post], users: dict[str, str],
             facts["answers"] = answers
         await _judged_answer(p, answers, trusted, unapproved, facts, judge)
     return {pid: facts for pid, facts in out.items() if facts}
+
+
+def _approver_marks(p: Post, trusted: Mapping[str, str],
+                    unapproved: AbstractSet[tuple[str, ...]]) -> dict[str, Any]:
+    """A trusted human's post that approves nothing, shown `not_approver`: one judged so as it came (RT-6.42 step
+    9), or one edited, with `edited_hint` (step 1: a yes counts only from a post never edited, a no always; as the
+    event marks it, server._edited_marks). Someone else's approves nothing anyway: no mark."""
+    if p.user_id not in trusted:
+        return {}
+    if p.edit_at:
+        return {"not_approver": True, "edited_hint": EDITED_HINT}
+    return {"not_approver": True} if ("post", p.id) in unapproved else {}
+
+
+def _approver_fields(got: Mapping[str, Any]) -> dict[str, Any]:
+    return {k: got[k] for k in _APPROVER_KEYS if got.get(k)}
 
 
 async def _judged_answer(p: Post, answers: list[str], trusted: Mapping[str, str],
@@ -433,8 +457,8 @@ def _one(p: Post, users: dict[str, str], channels: dict[str, str],
         if got.get("reactions"):
             out["reactions"] = got["reactions"]  # RT-6.11: who answered, on any post
             out["reactions_total"] = got["reactions_total"]
-        if got.get("not_approver"):
-            out["not_approver"] = True  # RT-6.42: a person over NATS without the approvers' group
+        # RT-6.42: a person over NATS without the approvers' group, or an edited post (step 1, `edited_hint`)
+        out.update(_approver_fields(got))
         out.update(_foreign_fields(got))
         card = {k: v for k, v in got.items() if k not in _NOT_CARD}
         if card.pop("answer_not_approver", False):

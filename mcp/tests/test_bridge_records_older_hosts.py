@@ -47,10 +47,15 @@ READERS = {
 JWS = ("bridge-crown.jws", "bridge-debug.jws", "bridge-mandate.jws", "bridge-mode.jws")
 PROVEN = {
     # RT-6.67 (#1756): `decode_presence_card` joined the readers (the presence that states `person_dm`); the
-    # tags pass with it, v0.131.0 and v0.132.0 too. RT-6.65 step 4: `decode_console_answer` joined them, likewise
+    # tags pass with it, v0.131.0 and v0.132.0 too. RT-6.37 step 6 (#1644): the card gained `posts` and
+    # `post_curve`, keys an older reader ignores: the tags pass again. RT-6.42 step 1, RT-6.13 step 7: PersonMessage
+    # gained `edit_at` and `mm_at`, filled from the bridge's headers outside `decode_person`; the body is unchanged
+    # and the tags pass again. RT-6.65 step 4: `decode_console_answer` joined them, likewise (both sides, recomputed)
     ("natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card"
      "+decode_console_answer"):
-        "3188ae037179e95aceb116a6c2f27f4850c312e8ecfeef58d9dca6bcefef2eb3",
+        "486d21d49a90435100d3c40af84795ab1470cb8d3b70dcd0e9807d88ccc0633d",
+    # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
+    # which this walk reaches; no reader of a bridge record changed: the tags pass again
     "requests.py _decode_answer":
         # #352: natsbus's presence card gained `hello` and `capabilities`, which the walk reaches
         # from here; the older readers pass with the tags, so only the digest moves. #831: planb.py
@@ -330,9 +335,23 @@ PROVEN = {
         # `asks.heard_answer`), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # RT-6.42 steps 9a, 9b: what people send waits for the own attestation (`NatsBus.people_known`), which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1690: a gap within PRESENCE_GAP_SEC reconnects at its end (`_presence_gap`, `_presence_gap_due`),
+        # which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1819 (RT-6.36 step 2): natsbus's reconnect waits (`reconnect.py`, `outage.up`), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        # RT-6.37 (#1644): the presence states the agent's posts (postcount.py) and the gap after an early presence
+        # grows with the agents, which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # the digest is drawn on chain/0134-host, the tree that merges #1687, #1690, #1819, #1806, #666, #1787,
+        # #1644 and #311 on dev 01c840808: the tags pass
+        # CodeScene (#1819): `_presence_gap_due` checks its two reasons to stay quiet one by one, which this
+        # walk reaches; no reader's behaviour: the tags pass again
+        # RT-6.42 step 1, RT-6.13 step 7: natsbus reads the bridge's headers on a person's post (`person_times`,
+        # `with_times`) and `request` takes the answer's (`headers`), which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again
+        # test/edited-catchup on chain/0134-dm: both sides above, recomputed
         # ... and an entry that cannot be read and waits so lets its person's yes lapse; the tags pass again
         # Helpers split out of asks, backlog and `NatsBus`, no behaviour: the tags pass again
-        "00579a68d2dd724c977edabd35f06050bc41bc37f56aeabbc43fd963755d2adc",
+        "bd94fa15fdba0c5e3f93f1f64879cf6da0b78b7cc09f39c7e26c93fc0f96ba5b",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -572,6 +591,24 @@ def test_a_released_host_drops_a_persons_dm_that_is_no_prompts_answer(
         source = tag_source(host, "permission") if from_tag else None
         parse = load(host, "permission", source, monkeypatch).parse if source else permission.parse
         assert parse(post.text) is None  # the relay's "not a verdict": nothing more happens
+    check_proven(from_tag, _digests, PROVEN)
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_every_host_reads_a_presence_that_states_the_posts(host: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1644, RT-6.37 step 6: `posts` and `post_curve` are two more keys of the presence's card; a released host
+    reads its status and the rest of the card as before."""
+    card = natsbus.PresenceCard(harness="pi", task="t", asks=2, last_post=1763980700, posts=37,
+                                post_curve="0000120z0001")
+    body = natsbus.encode_presence("online", "", card=card, dm=True)
+    assert {"posts", "post_curve"} <= set(json.loads(body))
+    mods, from_tag = _readers(host, monkeypatch)
+    nb = mods["natsbus"]
+    read = nb.decode_presence_card(body)
+    assert (nb.decode_presence(body), nb.decode_presence_dm(body)) == ("online", True)
+    assert (read.harness, read.task, read.asks, read.last_post) == ("pi", "t", 2, 1763980700)
+    if from_tag:
+        assert not hasattr(read, "posts")
     check_proven(from_tag, _digests, PROVEN)
 
 
