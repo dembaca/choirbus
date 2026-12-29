@@ -494,23 +494,39 @@ def digest(items: Sequence[Mapping[str, Any]], since: float) -> dict[str, Any]:
     return {"content": "\n".join([head, *lines]), "meta": {"kind": "digest", "count": str(len(items))}}
 
 
+# What a bundle entry says of its sender and its mentions, as a pushed tag of its own would.
+_ENTRY_MARKS = ("foreign", "owner", "owner_reason", "request_ok", "root_from_trusted_human", "departed", "not_here")
+# What every line of a post but its first begins with in a bundle.
+_ENTRY_LINE = "  > "
+
+
+def _entry_head(item: Mapping[str, Any], post: Mapping[str, Any]) -> str:
+    """Who sent the entry's post, and what its tag would say, on one line."""
+    said = [f"post {post.get('id') or ''}"]
+    if post.get("root_id"):
+        said.append(f"thread {post['root_id']}")
+    said += [key if item[key] is True else f"{key}: {item[key]}" for key in _ENTRY_MARKS if item.get(key)]
+    if attached := files.attribute(post.get("files")):
+        said.append(f"files: {attached}")
+    return " ".join(f"- [{post.get('at', '')}] {post.get('author') or 'unknown author'} ({', '.join(said)}):".split())
+
+
+def _entry(item: Mapping[str, Any]) -> str:
+    """A bundle entry names its sender, and only the server starts a new one (RT-6.12 step 3)."""
+    post = item.get("post") or {}
+    first, *rest = slim.cut(str(post.get("message", "")), str(post.get("id") or "")).splitlines() or [""]
+    return inert("\n".join([f"{_entry_head(item, post)} {first}", *(_ENTRY_LINE + line for line in rest)]))
+
+
 def bundle(items: Sequence[Mapping[str, Any]], since: float) -> dict[str, Any]:
     """The coordinator's status posts as one push (RT-6.12 step 3), each whole up to a push's own cut:
     they would have come as pushes of their own."""
-    parts = []
-    for item in items[:DIGEST_LINES]:
-        post = item.get("post") or {}
-        pid = str(post.get("id") or "")
-        where = f"post {pid}" + (f", thread {post['root_id']}" if post.get("root_id") else "")
-        attached = files.attribute(post.get("files"))
-        parts.append(f"- [{post.get('at', '')}] {post.get('author', '')} ({where}): "
-                     + inert(slim.cut(str(post.get("message", "")), pid))
-                     + (f" · files: {attached}" if attached else ""))
+    parts = [_entry(item) for item in items[:DIGEST_LINES]]
     if len(items) > DIGEST_LINES:
         parts.append(_more(items[DIGEST_LINES:]))
     head = (f"Digest: {len(items)} status post(s) for you as the coordinator since "
-            f"{time.strftime('%H:%M', time.localtime(since))}. Act only on what needs you, "
-            "then finish your turn without another word.")
+            f"{time.strftime('%H:%M', time.localtime(since))}; `>` leads a post's further lines. "
+            "Act only on what needs you, then finish your turn without another word.")
     return {"content": "\n".join([head, *parts]), "meta": {"kind": "digest", "count": str(len(items))}}
 
 
