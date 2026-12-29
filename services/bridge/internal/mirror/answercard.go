@@ -107,14 +107,14 @@ type question struct {
 	at              uint64
 	answered        map[string]bool
 	remark          string    // the id of the console remark it is, "" for a post
-	before          *question // under a remark: what stood in the thread before it
+	before          *question // what stood in the thread before it (trim)
 }
 
 // answersRemark is the flat prop (after the props prefix) by which the asking agent's
 // server says which console remark its reply follows: the one it took (RT-6.11 step 14).
 const answersRemark = "answers_remark"
 
-// maxRemarks bounds the remarks kept on top of each other in a thread.
+// maxRemarks bounds the remarks kept in a thread, beside its last post.
 const maxRemarks = 16
 
 type answerCards struct {
@@ -184,20 +184,29 @@ func (a *answerCards) keep(root string, q *question) {
 	if _, ok := a.threads[root]; !ok && len(a.threads) >= MaxAnswerThreads {
 		a.evict()
 	}
-	if q.remark != "" {
-		q.before = a.threads[root]
-		cut := q
-		for range maxRemarks - 1 {
-			if cut = cut.before; cut == nil {
-				break
-			}
-		}
-		if cut != nil {
-			cut.before = nil
-		}
-	}
+	q.before = a.threads[root]
+	q.trim()
 	q.at, q.answered = a.tick, map[string]bool{}
 	a.threads[root] = q
+}
+
+// trim keeps the newest maxRemarks remarks and the last post, which remarks never push out.
+func (q *question) trim() {
+	last, remarks, posts := (*question)(nil), 0, 0
+	for ; q != nil; q = q.before {
+		count, most := &posts, 1
+		if q.remark != "" {
+			count, most = &remarks, maxRemarks
+		}
+		if *count++; *count > most {
+			continue
+		}
+		if last != nil {
+			last.before = q
+		}
+		last = q
+	}
+	last.before = nil
 }
 
 // evict drops the thread whose person's post is the oldest.
@@ -211,14 +220,19 @@ func (a *answerCards) evict() {
 	delete(a.threads, oldest)
 }
 
-// questionOf is the thread's last question that counts for a reply: a console remark only
-// when the reply names it (taken, its answersRemark), else what stood there before.
+// questionOf is the question a reply answers: the console remark it names (taken, its
+// answersRemark), also under a later post, else the thread's last post.
 func (a *answerCards) questionOf(root, taken string) *question {
-	q := a.threads[root]
-	for q != nil && q.remark != "" && q.remark != taken {
-		q = q.before
+	var post *question
+	for q := a.threads[root]; q != nil; q = q.before {
+		if q.remark != "" && q.remark == taken {
+			return q
+		}
+		if q.remark == "" && post == nil {
+			post = q
+		}
 	}
-	return q
+	return post
 }
 
 // taken is the console remark msg follows by its agent's server, "" for none.

@@ -106,6 +106,18 @@ func TestARemarkThatIsNotCopiedStillNamesItsPersonOnTheCard(t *testing.T) {
 	wantCard(t, answerTo(t, m, sink, 41, 40), "Answer to alice", "Answer to alice: on Monday", "> the last")
 }
 
+// Somebody posts after the remark the host took: the reply that names the remark is its
+// writer's, and the next one, which names none, answers the post.
+func TestAReplyThatNamesARemarkAnswersItUnderALaterPost(t *testing.T) {
+	m, sink := remarkCard(t)
+	consoleRemark(t, m, sent{seq: 9, body: remarkBody(7, "When?")})
+	m.PersonPosted("askpost", "bobspost2", "bob", "bob again")
+	wantCard(t, answerTo(t, m, sink, 10, 9), "Answer to alice", "Answer to alice: on Monday", "> When?")
+	if c := answerTo(t, m, sink, 11, 0); c["title"] != "Answer to bob" || c["text"] != "> bob again" {
+		t.Errorf("card %v", c)
+	}
+}
+
 // The copy failed and is tried again: an agent that answered in between gets no second card.
 func TestARemarkCopiedAtTheSecondTryGivesOneCard(t *testing.T) {
 	m, sink := remarkCard(t)
@@ -171,7 +183,7 @@ func TestTheCardNeverNamesTheWriterOfARemarkTheHostDropped(t *testing.T) {
 		}
 	})
 	t.Run("more dropped ones than are kept", func(t *testing.T) {
-		m, _ := remarkCard(t)
+		m, sink := remarkCard(t)
 		for i := range uint64(3 * maxRemarks) {
 			m.remarkAsked("askpost", "alice.k", remarkIn{ConsoleRemark: ConsoleRemark{Ask: 7, Text: "x"}, token: "alice~k", seq: 100 + i})
 		}
@@ -179,8 +191,9 @@ func TestTheCardNeverNamesTheWriterOfARemarkTheHostDropped(t *testing.T) {
 		for q := m.asked.threads["askpost"]; q != nil; q = q.before {
 			n++
 		}
-		if n != maxRemarks {
+		if n != maxRemarks+1 {
 			t.Errorf("%d kept", n)
 		}
+		want(t, answerTo(t, m, sink, 200, 0), "Answer to bob", "> bob's question")
 	})
 }

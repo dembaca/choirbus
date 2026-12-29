@@ -33,7 +33,9 @@ a login service on 0.134.0, else none.
 The bridge copies a person's free text from the console into the ask's Mattermost thread (#770). A `bridge_<home>`
 consumer the login service made gets the filter `bus.note.<home>.*` from the service. One you made yourself needs it: the bridge logs an error with
 the `nats consumer edit` command and `/healthz` says `texts not copied: ~<home>`
-([installing without the chart, the bridge](install-guide.md#the-bridge)). The console publishes such
+([installing without the chart, the bridge](install-guide.md#the-bridge)). Until the login service is updated too, the
+new bridge reports the missing filter this way for the homes whose consumer that service made: that is expected and
+needs no `edit`; the line goes at the bridge's next hourly check or its restart. The console publishes such
 texts from 0.134.0, so update the bridge before it: a bridge before 0.134.0 copies none and warns for each, and a
 text it moved past is not copied after its update. A filter `bus.remark.<home>.*` from before may stay: nobody can publish there.
 After a bridge rollback, a waiting fold note of texts looks like an odd "answers" note.
