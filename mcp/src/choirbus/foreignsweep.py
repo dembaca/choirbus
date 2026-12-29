@@ -421,28 +421,40 @@ def flying(g: Any, entry: str, event: Any = None) -> bool:
     return any(e is event for e in events) if event is not None else bool(events)
 
 
-def queued(g: Any, event: Any) -> None:
+def queued(g: Any, event: Any) -> bool:
     """The inbox puts `event` in the agent's queue: the post waits no more. Where it hands on an entry marked `out`,
     that entry counts as handed on in this process from now (`foreignhandover.queued`), never before; one held back
-    is told to the agent from now (`Gate.told`)."""
-    if g.over:
-        g.now().keep_sweeping()  # the session ended meanwhile: its queue reaches nobody, the next one judges the post
-        return
+    is told to the agent from now (`Gate.told`). False: not handed on, the session ended meanwhile and its queue
+    reaches nobody; the next one judges the post, or this inbox opened again (`broken_off`)."""
     pid = event.post.id
     entry = foreignentry.key(g.me, pid)
+    if g.over and not event.held_back:  # "held back" hands nothing on, and is told where this inbox opens again
+        g.now().keep_sweeping()  # the next session judges the post
+        return not _its_own(g, event)
     flying, mine = g.flying(entry, event), g._acting.get(pid)
     if (g._waiting.pop(pid, None) is not None or flying) and mine is not None and not g.superseded(event):
         g.note_queued(pid, mine.text, event.held_back)
     if not event.held_back:
-        g.pins_queued(event)
-    if flying and not event.held_back:
+        _goes_on(g, event, entry if flying else "")
+    return True
+
+
+def _goes_on(g: Any, event: Any, entry: str) -> None:
+    """`event`, not held back, is queued: its pins go with it, and the `entry` it hands on counts as handed on."""
+    g.pins_queued(event)
+    if entry:
         foreignhandover.queued(entry)
+
+
+def _its_own(g: Any, event: Any) -> bool:
+    """The gate waits for the post, or `event` hands its entry on."""
+    return event.post.id in g._waiting or g.flying(foreignentry.key(g.me, event.post.id), event)
 
 
 def broken_off(g: Any, event: Any, channel_type: str | None) -> None:
     """An error or a cancel ended `event`'s way: a post that still waits, or that it was handing on, is looked at
     again, from its timer and by the sweep, with nothing of the verdict it had; the people position waits for it."""
-    if event.post.id in g._waiting or g.flying(foreignentry.key(g.me, event.post.id), event):
+    if _its_own(g, event):
         g._pin(event)
         again = None if event.held_back else replace(event, request_ok=False, gated="", unaddressed=False)
         g.look_again(again, channel_type, event.post.id)
