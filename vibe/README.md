@@ -67,6 +67,19 @@ plugins dir on the host.
 Then run `/reload-plugins` in Vibe and check `/plugins`, `/hooks` and the
 probe log at `~/.vibe/plugin-data/<install key>/probe/events.jsonl`.
 
+## Test
+
+```bash
+uv run --directory mcp pytest ../tests/vibe -rfEsxX
+```
+
+runs the plugin in a real `vibe -p`, against a fake model and a dummy MCP server, and stops
+both again: no login, no provider, no bus, nothing read from `~/.vibe`. It checks that every
+hook runs, that a tool call arrives and that a `deny` stops one. Without `vibe` on the PATH
+all is skipped and the exit status is 0. Known gaps are `XFAIL`; one that is mended turns the
+run red (`XPASS(strict)`) until its mark is taken off. The tested Vibe version is
+`VIBE_VERSION` in [tests/vibe/test_vibe_e2e.py](../tests/vibe/test_vibe_e2e.py).
+
 ## Not here yet
 
 - The drain and sign-off of the turn end (the marker file
