@@ -138,10 +138,9 @@ def answered_since(posts: Sequence[Post], names: Mapping[str, str],
 
 
 def _last(thread: Sequence[Post], names: Mapping[str, str]) -> tuple[int, str]:
-    """The thread's last activity: its newest post, an agent's system post and a post of the watch (a2a.of_watch,
-    also a bridge's copy) not counted, so the watch's own reminders do not keep an item awake (RT-6.62 step 9)."""
-    said = [p for p in thread
-            if not a2a.of_watch(p) and not (a2a.system(p) and not p.user_id.startswith(lease.PERSON))]
+    """The thread's last activity: its newest post, a post of the watch (a2a.of_watch, also a bridge's copy) not
+    counted, so the watch's own reminders do not keep an item awake (RT-6.62 step 9); other system posts count."""
+    said = [p for p in thread if not a2a.of_watch(p)]
     if not said:
         return 0, ""
     p = max(said, key=_at)

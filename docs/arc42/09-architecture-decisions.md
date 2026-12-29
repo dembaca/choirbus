@@ -6083,8 +6083,8 @@ paper differs from this record.
        is next: the assignee, or for an open call nobody took its author.
      - It uses RT-6.19 step 4's backoff.
      - An item is the watch's for one day from the last activity in its
-       thread, as a person's post is; the watch's own reminders and other
-       system posts are no activity. After that day it rests until something
+       thread, as a person's post is; only the watch's reminders are no
+       activity, other system posts are. After that day it rests until something
        new is written there; `coordinator("tasks")` still lists it (#807).
      - The watch grants nothing: no `for_crown`, no mandate, no routing of asks.
        When it leaves, the next in order watches.

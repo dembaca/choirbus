@@ -489,6 +489,17 @@ async def test_the_watchs_own_reminders_do_not_extend_the_day(three: World) -> N
     assert await reminded(Chat(old, standing(old, 6, ago=60))) == []
 
 
+async def test_only_the_watchs_posts_are_no_activity_other_system_posts_are(three: World) -> None:
+    """RT-6.62 step 9: of the system posts only the watch's reminders are no activity: an agent's other system
+    line in a task's thread an hour ago keeps the task of two days ago the watch's; a reminder there does not."""
+    old = task(165, ago=2 * 1440)
+    line = Post(id=f"n1:{HOME}:166", channel_id="work", root_id=old.id, user_id=NAME_A, create_at=at_min(60),
+                message="Not woken: …", props={a2a.system_key(): True})
+    assert stall._last([old, standing(old, 2, ago=30)], {})[0] == old.create_at
+    assert stall._last([old, line], {})[0] == line.create_at
+    assert [s["root_id"] for s in await reminded(Chat(old, line))] == [old.id]
+
+
 @pytest.mark.parametrize("end", ["reply", "done"])
 async def test_the_author_ends_the_reminder_by_a_reply_or_a_check_mark(three: World, end: str) -> None:
     """RT-6.62 step 9: the author's own later reply in the thread ("done, thanks") or their ✅ on the post ends
