@@ -182,3 +182,36 @@ async def test_two_callers_at_once_each_get_their_own_reach(
         assert OLD in out["B"][0] and not out["B"][1].partial
     finally:
         await port.stop()
+
+
+async def test_a_marked_post_deleted_meanwhile_is_read_anew(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1861, RT-6.42 step 11 (kg43's probe): the bridge answers a deleted post's thread with an error
+    ("the thread is not in ~home"), never with an empty thread. The marked post then counts as missing,
+    the range is read anew, and the deleted post is gone at the next call, without `partial`."""
+    port, _inner = await _setup(rig, monkeypatch)
+    now = _now()
+    new = _post(NEW, anchor="", create_at=now * 1000 - 1000)
+    old = _post(OLD, anchor="", create_at=now * 1000 - 5000)
+    gone = [False]
+
+    def answer(payload: dict[str, Any]) -> Any:
+        if "thread" in payload:
+            return "the thread is not in ~home"
+        if payload.get("before") == NEW:
+            return _result([] if gone[0] else [old])
+        out = _result([new], more=True)
+        out["before"] = NEW
+        return out
+
+    try:
+        async with Bridge(rig, answer):
+            first, _reach = await port.posts_after_reach(0, channel_id=WORK)
+            assert OLD in {p.id for p in first}
+            gone[0] = True
+            port._known.touched(HOME, OLD)
+            got, reach = await port.posts_after_reach(0, channel_id=WORK)
+            assert OLD not in {p.id for p in got}
+            assert reach is None or not reach.partial
+            assert OLD not in port._known.marks(HOME)
+    finally:
+        await port.stop()

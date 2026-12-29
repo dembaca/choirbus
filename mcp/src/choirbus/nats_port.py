@@ -1314,7 +1314,7 @@ class NatsPort:
         self._history_lock = asyncio.Lock()  # one history request at a time: the bridge answers busy to two
         self._no_newest_at: float | None = None  # when an older bridge refused the newest read (#457)
         # #1861: the task window's known range per channel (raws only, judged at each call), the one
-        # walk per channel that callers share, and how far the last read reached
+        # walk per channel that callers share (each read returns its own reach: posts_after_reach)
         self._known = history_cache.Cache()
         self._flights = history_cache.Flights()
         self._posts: dict[str, OrderedDict[int, Post]] = {}  # channel -> seq -> post
@@ -6339,7 +6339,12 @@ class NatsPort:
                 raise
 
         async def thread(mm: str) -> tuple[Mapping[str, Any] | None, list[Any]]:
-            return await self._history(channel, thread=mm, limit=HISTORY_LIMIT)
+            try:
+                return await self._history(channel, thread=mm, limit=HISTORY_LIMIT)
+            except Exception as exc:
+                if self._thread_not_in(exc):  # deleted: the bridge answers with an error, not an empty thread
+                    return None, []
+                raise
 
         return await history_cache.walk(page, old, since, max(0, pages), touched=touched, time_of=_raw_at,
                                         read_thread=thread,
