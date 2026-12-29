@@ -422,8 +422,11 @@ async def taken(client: ChatPort, post: Post) -> bool:
 
 async def step(client: ChatPort, post: Post, now: float | None = None) -> str:
     """One look at an open call (`now` monotonic): TAKEN, PASSED (this agent's turn came now), NONE_LEFT (the
-    watch answered), WAITING (look again later) or DONE (nothing more for this server). The order or this
-    session's name not readable now: WAITING, the next look tries again."""
+    watch answered), WAITING (look again later) or DONE (nothing more for this server, also once the home is back
+    to `coordinator`: the crown takes its posts). The order or this session's name not readable now: WAITING, the
+    next look tries again."""
+    if not lease._no_crown_now():
+        return DONE
     now = time.monotonic() if now is None else now
     call, me, order = note(post, now), lease.own_name(), lease.open_order()
     age = now - call.since

@@ -181,6 +181,20 @@ async def test_an_order_read_only_after_65_seconds_starts_the_pass_on_then(three
     assert out == {NAME_ME: [opencall.WAITING, opencall.PASSED], NAME_B: [opencall.WAITING, opencall.WAITING]}
 
 
+async def test_back_to_coordinator_the_looks_end_without_the_watchs_answer(three: World) -> None:  # noqa: F811
+    """RT-6.62 steps 6 and 7: the home turns back to `coordinator` while a call is followed; the looks end there
+    (the crown takes the post), and the watch posts no "No agent has taken this post" once the wait is over."""
+    post = call()
+    chat = Chat(posts=(post,))
+    _as(three, NAME_A)
+    opencall.note(post, 0.0)
+    coordinator(60)
+    assert not lease._no_crown_now()
+    assert await opencall.step(chat, post, 95) == opencall.DONE
+    await opencall.drain()
+    assert chat.sent == []
+
+
 def _item(post: Post, home: str) -> Any:
     item = server._PushItem({"kind": "watched_channel", "from_trusted_human": True, channel.CHANNEL_ID: home,
                              "post": {"id": post.id, "root_id": post.root_id, "message": post.message}})
