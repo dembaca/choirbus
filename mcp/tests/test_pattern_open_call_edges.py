@@ -121,6 +121,29 @@ async def test_a_post_naming_only_a_gone_agent_before_the_sync_is_judged_at_the_
     assert opencall.wakes(post) and lease.plain_wake(NAME_A, post.user_id, post) == lease.WAKE_OPEN
 
 
+async def test_the_first_look_reads_a_thread_again_that_failed_before_the_sync(three: World) -> None:  # noqa: F811
+    """RT-6.62 step 7: a reply's thread could not be read while the bus was away (before the sync); the first look
+    with the order reads it again rather than the session's memory of the failure: the thread is agent-b's, awake,
+    so the reply is no call and wakes no second agent."""
+    root = call(by=NAME_B, message="RESULT: built")
+    reply = _reply(root)
+
+    class Away(Chat):
+        async def thread(self, post_id: str) -> Thread:
+            if not three.fake.synced:
+                raise BusNotFound("away")
+            return await super().thread(post_id)
+
+    chat = Away(posts=(root, reply))
+    _as(three, NAME_A)
+    three.fake.synced = False
+    await opencall.judge(chat, reply, {"work"})
+    [t.cancel() for t in opencall._tasks.values()]
+    three.fake.synced = True
+    assert await opencall.step(chat, reply, opencall._calls[reply.id].since + 10) == opencall.DONE
+    assert not opencall.wakes(reply)
+
+
 def _item(post: Post, home: str) -> Any:
     item = server._PushItem({"kind": "watched_channel", "from_trusted_human": True, channel.CHANNEL_ID: home,
                              "post": {"id": post.id, "root_id": post.root_id, "message": post.message}})

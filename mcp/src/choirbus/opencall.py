@@ -450,6 +450,7 @@ async def _check(client: ChatPort, call: Call) -> bool:
     followed here, and the held post is judged again as any post (`on_left`), so that agent wakes for its thread
     even where the push held it back as the open call's (server._open_followed)."""
     call.unchecked = False
+    _unread.pop(call.post.root_id, None)  # read the thread again: it failed while the bus was away, perhaps
     is_one, asker, first = await _is_call_now(client, call.post)
     if is_one and trusted_by_any(call.post.user_id):
         call.ask_of, call.first = asker, first
