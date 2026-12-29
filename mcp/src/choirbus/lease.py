@@ -2200,8 +2200,6 @@ async def _step_aside(client: ChatPort, source: NatsSource, uid: str, name: str,
     """RT-6.38 step 12: the mirror ends before the claim (#1806). A claim that raises (#1836) leaves
     the mirror off (better briefly no 👑 than two) and the handover not stepped aside for, so the
     next tick claims again; the step aside still due returns before the tick arms the mirror."""
-    if len(_stepped_aside) >= 64:
-        _stepped_aside.discard(min(_stepped_aside, key=lambda h: h[2]))
     if held or _coord(uid).get("CROWN_UNTIL", 0) > now:
         _mirror_off(uid, now)  # before the claim (#1806)
         await _render(client)
@@ -2211,6 +2209,8 @@ async def _step_aside(client: ChatPort, source: NatsSource, uid: str, name: str,
         log.warning("crown: the step aside's claim failed (%s); tried again at the next tick (RT-6.38)",
                     type(err).__name__)
         return
+    if len(_stepped_aside) >= 64:
+        _stepped_aside.discard(min(_stepped_aside, key=lambda h: h[2]))
     _stepped_aside.add(handover)  # only once the claim is out: a failed one is tried again
     log.info("crown: stepped aside for the handover to %s (RT-6.38)", handover[1])
 
