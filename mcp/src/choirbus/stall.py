@@ -666,9 +666,7 @@ def _adhoc_items(found: list[dict[str, Any]], posts: Sequence[Post], names: Mapp
         uid = by_id[pid].user_id if pid in by_id else ""
         return names.get(uid) or uid or "–"
 
-    calls = [{"what": "post", "id": p.id, "title": tasks.title(p.message), "next": f"{author(p.id)} (its author)",
-              "last": f"{author(p.id)} {_hhmm(_at(p))}", "at": _at(p)}
-             for p in posts if now_ms - _at(p) <= NEVER_REMINDED_KEEP_SEC * 1000 and _untaken(p, by_thread, client)]
+    calls = _calls(posts, by_thread, author, now_ms, client)
     found = [i for i in found if not _addressed_done(i, by_id)]
     awake = [i for i in [*found, *calls] if _awake(i, by_id.get(i["id"]), had, now_ms)]
     out = sorted([i for i in awake if i["id"] not in by_id or not _ended_by_author(by_id[i["id"]], by_thread)],
@@ -679,6 +677,14 @@ def _adhoc_items(found: list[dict[str, Any]], posts: Sequence[Post], names: Mapp
         got = by_id.get(i["id"])
         i["root"] = (got.root_id if got is not None else "") or i["id"]
     return out
+
+
+def _calls(posts: Sequence[Post], by_thread: Mapping[str, Sequence[Post]], author: Callable[[str], str],
+           now_ms: int, client: ChatPort | None) -> list[dict[str, Any]]:
+    """The watch's open calls nobody took (`_untaken`) of the last NEVER_REMINDED_KEEP_SEC, their author next."""
+    return [{"what": "post", "id": p.id, "title": tasks.title(p.message), "next": f"{author(p.id)} (its author)",
+             "last": f"{author(p.id)} {_hhmm(_at(p))}", "at": _at(p)}
+            for p in posts if now_ms - _at(p) <= NEVER_REMINDED_KEEP_SEC * 1000 and _untaken(p, by_thread, client)]
 
 
 def _awake(i: Mapping[str, Any], p: Post | None, had: Mapping[str, tuple[int, int]], now_ms: int) -> bool:
