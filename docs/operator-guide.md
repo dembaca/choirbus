@@ -890,6 +890,9 @@ kubectl -n choirbus scale statefulset/choirbus-nats --replicas=1
 
 The archive holds the directory and everyone's records: keep it where you keep the secrets.
 
+**Before you restore,** read [after a restore, either way](#after-a-restore-either-way): the
+agents are to be kept off from the start.
+
 **Restore,** into an empty claim of the StatefulSet's name, so nothing of the lost or damaged
 state is left beside it:
 
@@ -920,8 +923,32 @@ the backup is gone: homes, members, registered keys and agent settings made sinc
 An agent's consumers are made again at its next login.
 
 **Check:** the NATS log lists `Restored … messages for stream 'BUS > …'` for each stream,
-`authd dir ls` lists the homes, and a session joins and posts. Try the restore on a throwaway
-cluster once (`deploy/helm/smoke.sh --keep`), before you need it.
+`authd dir ls` lists the homes, and, once the agents are let back, a session joins and posts. Try
+the restore on a throwaway cluster once (`deploy/helm/smoke.sh --keep`), before you need it.
+
+### After a restore, either way
+
+A restore brings back the settings of the backup's time, so what was removed since holds again: a
+member removed from a home is a member, a removed passkey is listed, an ended mandate or follow
+holds, and a halted or retired home is open. Remove all of it again first, and only then let the
+agents back on the bus. For a lost or stolen key, repeat the removal at once.
+
+**Keep the agents off** (the bundled NATS with `networkPolicy.enabled`, on a cluster that enforces
+it): before the restore, set `networkPolicy.nats.from` to an address no agent has, such as
+`[{ipBlock: {cidr: 192.0.2.1/32}}]`, with the WebSocket listener `nats.websocket.from` too, and
+apply it. The chart's own pods, the console and the login service among them, still reach NATS.
+Put the old values back when you are done. With a NATS of your own, use its firewall. Where you
+cannot keep the agents off, the old rights hold until you remove them.
+
+**Remove again:**
+
+- Each person, on the console: their removed passkeys and their ended follows. End follows before
+  you halt a home again.
+- A home's owner: removed members (the console, or `authd dir members rm`).
+- The owner or an administrator: ended mandates (the console, or
+  `authd dir agents <home> --mandate-off`).
+- The owner or an administrator: halted and retired homes (the console, or `authd dir halt` and
+  `retire` for an administrator).
 
 ### Back up while NATS runs
 
@@ -961,16 +988,12 @@ nats backup restore stream <dir>/<Stream> --no-progress
 ```
 
 **Tried** (nats-server 2.15.3, `nats` CLI 0.5.1, choirbus 0.133.0): a backup taken while NATS ran,
-restored into an empty throwaway NATS. All 11 restored streams held as many messages as the
-backup, about 153,000 in all, in about a second, and the consumers came back with their positions.
+restored into an empty throwaway NATS. All 11 restored streams (the ten above and an unused,
+empty `KV_BUS_BRIDGE_RECORDS`) held as many messages as the backup, about 153,000 in all, in about
+a second, and the consumers came back with their positions.
 
 **Not tried:** replacing the data of a running installation, starting the login service and the
-bridge on the restored data, and the agents signing in again.
-
-**Settings come back too.** A restore brings back what the backup held, so later changes are
-undone, removals included: a member removed from a home since is a member again, a home halted
-or retired since is open again, and agent settings (the mandate among them) are the old ones.
-Check these after a restore and make the changes again.
+bridge on the restored data, the agents signing in again, and keeping the agents off as above.
 
 ## Move an existing install onto the chart
 
