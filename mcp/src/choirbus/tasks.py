@@ -344,13 +344,13 @@ def one_thread(posts: Sequence[Post], bots: Mapping[str, str]) -> list[Post]:
     """The read with each post once and each thread in one piece (RT-6.19 step 2, #1851): a copy goes where the
     read holds its NATS original or an older copy of it; one whose original the read lacks (after a restart)
     stays under its own id, a reply to either hangs under the post that stands, the bus's note on it (kind,
-    intent) is read as its original's (`_noted`), and it is no newer than the NATS posts after it (`_in_order`)."""
+    intent) is read as its original's (`a2a.noted`), and it is no newer than the NATS posts after it (`_in_order`)."""
     copied = originals(posts, bots)
     stands = {p.id: p.id for p in posts}  # a post's id, or its original's -> the id of the one that stands for it
     for p in sorted(posts, key=lambda p: p.create_at):
         if p.id in copied:
             stands[p.id] = stands.setdefault(copied[p.id], p.id)
-    kept = [_hung(_noted(p) if p.id in copied else p, stands) for p in posts if stands[p.id] == p.id]
+    kept = [_hung(a2a.noted(p) if p.id in copied else p, stands) for p in posts if stands[p.id] == p.id]
     return _in_order(kept, copied)
 
 
@@ -386,16 +386,6 @@ def _hung(p: Post, stands: Mapping[str, str]) -> Post:
     """`p` under the post that stands for its root (`one_thread`)."""
     root = stands.get(p.root_id, p.root_id)
     return p if root == p.root_id else dataclasses.replace(p, root_id=root)
-
-
-def _noted(p: Post) -> Post:
-    """An agent's copy with the kind, the intent and the mentions of its original: the bridge breaks a mention
-    with a character nobody sees, and writes the bus's note flat (`<props prefix>a2a_…`), which a Mattermost post is not read by, as anyone can
-    write props. Never its crown: a copy's is no server's word (`_crown`, #1307)."""
-    flat = f"{a2a.user_prefix()}a2a_"
-    note = {"message": p.message, "props": {"a2a": {k: p.props.get(flat + k) for k in ("kind", "intent")}}}
-    return dataclasses.replace(p, message=a2a.visible(p.message), kind=a2a.kind_of(note) or p.kind,
-                               intent=a2a.intent_of(note) or p.intent)
 
 
 # Bus status → A2A TaskState (a2a.WORDS, read the other way round).
