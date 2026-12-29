@@ -516,3 +516,21 @@ async def test_after_the_way_back_a_real_loss_is_told(w: World, monkeypatch: pyt
     w.fake.claims[HOME][NAME_A] = (1, w.fake.server_now)  # the crown moves to agent-a, by no release
     await w.tick()
     assert [f.get("to_me") for _t, f in told] == [False]
+
+
+async def test_a_release_whose_take_has_not_come_keeps_the_crown_for_its_taker(w: World) -> None:
+    """RT-6.62 step 6 (#807): a release named a taker whose take has not come (`awaited`, no recorded handover
+    that counts): the giver does not withdraw until it came, so the taker holds, not a third agent."""
+    await _three(w, {NAME_ME: 5, NAME_A: 6, NAME_B: 7})
+    await w.tick()
+    assert await lease.note_handover(w.port, [PREFIX + NAME_B], "") == NAME_B  # type: ignore[arg-type]
+    w.fake.server_now += 60
+    await lease.command(w.port, "release")  # type: ignore[arg-type]
+    view = w.view()
+    assert view is not None and view.awaited == NAME_B
+    ad_hoc()
+    await w.tick()
+    assert w.fake.withdrawn == []  # type: ignore[attr-defined]
+    _take(w, NAME_B, 20)
+    view = w.view()
+    assert view is not None and view.holder == NAME_B

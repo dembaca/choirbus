@@ -2222,9 +2222,10 @@ async def _claim_due(view: CrownView) -> bool:
 
 
 def _handing_over(view: CrownView) -> bool:
-    """A handover this agent gave still counts (CrownView.handover: its taker's take is pending): its
-    withdrawal would drop it (natsbus._drop_handover), so it waits (RT-6.62 step 6: the taker keeps the crown)."""
-    return view.handover is not None and view.handover[0] == view.me
+    """A handover this agent gave still counts (CrownView.handover: its taker's take is pending), or a release
+    named a taker whose take has not come yet (`awaited`, #618): its withdrawal would drop it
+    (natsbus._drop_handover), so it waits (RT-6.62 step 6: the taker keeps the crown)."""
+    return (view.handover is not None and view.handover[0] == view.me) or bool(view.awaited and view.awaited != view.me)
 
 
 async def _adhoc_tick(client: ChatPort, source: NatsSource, uid: str, name: str, view: CrownView, now: int) -> bool:
