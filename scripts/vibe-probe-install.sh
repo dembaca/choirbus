@@ -75,6 +75,14 @@ mkdir -p "$plugins_dir"
 # -L dereferences the skill symlink, so the installed plugin is self-contained.
 cp -RL "$source_dir" "$target"
 
+# The status line hook needs the server's state directory (the server's HOME is
+# pinned in mcp.json below, so this names it whatever HOME the session runs
+# with); the repository copy has no machine paths.
+if [ -n "$server_home" ]; then
+  printf 'CB_PROBE_STATE_DIR="%s/.local/state/choirbus"\n' "$server_home" \
+    > "$target/hooks/probe-env.sh"
+fi
+
 python3 - "$target/mcp.json" \
   --checkout "$checkout" \
   --workspace "$workspace" \

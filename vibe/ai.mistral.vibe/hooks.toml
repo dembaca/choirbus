@@ -28,6 +28,14 @@ timeout = 10.0
 description = "Log the prompt; answer /choirbus-join in the terminal alone"
 
 [[hooks]]
+name = "choirbus-vibe-probe-statusline"
+type = "post_agent"
+match = "main"
+command = 'sh "$PLUGIN_ROOT/hooks/probe-statusline.sh"'
+timeout = 10.0
+description = "The bus's status line as a turn-end note: off/connecting with why, unread inbox, open asks, crown, newer release (online and quiet stays silent)"
+
+[[hooks]]
 name = "choirbus-vibe-probe-post-agent"
 type = "post_agent"
 match = "main"
