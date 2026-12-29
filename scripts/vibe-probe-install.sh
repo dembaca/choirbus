@@ -18,6 +18,10 @@ Usage: vibe-probe-install.sh --checkout /ABS/PATH/choirbus --workspace /ABS/PATH
                              [--responsible-human NAME] [--venv DIR]
   --plugins-dir       Vibe plugins directory (default: ${VIBE_HOME:-~/.vibe}/plugins)
   --checkout          the choirbus checkout the server runs from (CB_AGENT_BUS_ROOT)
+  --source            the vibe/ plugin directory to copy (default: <checkout>/vibe)
+  --server-home       HOME for the MCP server process, pinned into its env: the
+                      server's login store is $HOME/.local/state/choirbus, so pinning
+                      it keeps one login across sandboxed and bare sessions
   --workspace         the project directory the bus session serves (CB_WORKSPACE)
   --join-url          CB_JOIN_URL of the console (default: $CB_JOIN_URL from the
                       environment, if set)
@@ -30,6 +34,8 @@ EOF
 
 plugins_dir="${VIBE_HOME:-$HOME/.vibe}/plugins"
 checkout=""
+source_dir=""
+server_home=""
 workspace=""
 join_url="${CB_JOIN_URL:-}"
 responsible_human=""
@@ -39,6 +45,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --plugins-dir) plugins_dir="$2"; shift 2 ;;
     --checkout) checkout="$2"; shift 2 ;;
+    --source) source_dir="$2"; shift 2 ;;
+    --server-home) server_home="$2"; shift 2 ;;
     --workspace) workspace="$2"; shift 2 ;;
     --join-url) join_url="$2"; shift 2 ;;
     --responsible-human) responsible_human="$2"; shift 2 ;;
@@ -53,11 +61,12 @@ if [ -z "$checkout" ] || [ -z "$workspace" ]; then
   exit 2
 fi
 checkout="$(cd "$checkout" && pwd)"
-source_dir="$checkout/vibe"
+[ -n "$source_dir" ] || source_dir="$checkout/vibe"
+source_dir="$(cd "$source_dir" && pwd)"
 target="$plugins_dir/choirbus-vibe"
 
 if [ ! -f "$source_dir/plugin.json" ]; then
-  echo "no vibe/ plugin in $checkout" >&2
+  echo "no plugin.json in $source_dir" >&2
   exit 1
 fi
 
@@ -69,6 +78,7 @@ cp -RL "$source_dir" "$target"
 python3 - "$target/mcp.json" \
   --checkout "$checkout" \
   --workspace "$workspace" \
+  --server-home "$server_home" \
   --join-url "$join_url" \
   --responsible-human "$responsible_human" \
   --venv "$venv" <<'PY'
@@ -87,6 +97,8 @@ server = config["mcpServers"]["choirbus-vibe"]
 env = server.setdefault("env", {})
 env["CB_AGENT_BUS_ROOT"] = values["checkout"]
 env["CB_WORKSPACE"] = values["workspace"]
+if values.get("server_home"):
+    env["HOME"] = values["server_home"]
 # As under OpenCode and pi: a workspace-keyed server, never a Claude Code one.
 env["CLAUDE_CODE_SESSION_ID"] = ""
 env["CLAUDE_PROJECT_DIR"] = ""
