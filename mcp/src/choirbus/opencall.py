@@ -14,8 +14,8 @@ once, unless the call is taken: a counted agent (`counted`) marked it 👀 or po
 then re-judges its held posts (`on_due`); once its turn came only another's post or the 👀 of one ahead of it ends it
 (`ended`); one passed on while its turn runs is held to the turn's end (`held`), and the hand-over to the model
 asks again (`still_open`). After the last place the watch (the first of the
-home owner's agents in the order, awake or not: `watch`) answers the thread once that no agent took it, naming its
-author; with nobody eligible at once. A look that fails, or finds the order or the own name unreadable, waits for the
+home owner's agents in the order, awake or not: `watch`) answers the thread once, naming its author, that no agent has
+taken it yet and all are busy, or, with nobody eligible awake, at once that no agent is here. A look that fails, or finds the order or the own name unreadable, waits for the
 next; the looks end once the call is taken, LINGER turns past the order's last place or after MAX_SEC. A post by
 someone no agent of the order trusts wakes no model: the watch answers its thread once with RT-6.16 step 4's line
 for no crown holder (gate.no_crown_text). Two servers that briefly both think they watch post at most twice.
@@ -257,7 +257,7 @@ async def step(client: ChatPort, post: Post, now: float | None = None) -> str:
         call.due = call.passed = True
         await _passed(client, post)
         out = PASSED
-    if is_watch and not any(signs) and age >= WAIT_SEC * len(names) and await none_left(client, post):
+    if is_watch and not any(signs) and age >= WAIT_SEC * len(names) and await none_left(client, post, bool(names)):
         out = NONE_LEFT
     return DONE if age > WAIT_SEC * (len(order) + LINGER) else out
 
@@ -273,15 +273,19 @@ async def _passed(client: ChatPort, post: Post) -> None:
             log.info("the open call's pass-on did not re-judge the held posts: %s", exc)
 
 
-async def none_left(client: ChatPort, post: Post) -> bool:
-    """RT-6.62 step 7: no agent took the call: the watch says so once in its thread, naming its author. Whether
-    it said so now."""
+# RT-6.62 step 7: the watch's one answer in a call's thread: agents awake but none took it, or none awake at all.
+BUSY = "No agent has taken this post by {who} yet; all are busy and see it when they are free (RT-6.62)."
+NOBODY = "No agent is here for this post by {who} (RT-6.62)."
+
+
+async def none_left(client: ChatPort, post: Post, awake: bool = False) -> bool:
+    """RT-6.62 step 7: no agent took the call: the watch says so once in its thread, naming its author: BUSY where
+    agents are awake (`awake`), NOBODY where none is. Whether it said so now."""
     uid = lease.own_name()
     if not gate.first_reply(uid, post.root_id or post.id, NONE_LEFT_KEY):
         return False
     who = await gate.author_name(client, post)
-    return await _system_reply(client, post, f"No agent took this post by {who}: none is free for it now (RT-6.62).",
-                               uid, NONE_LEFT_KEY)
+    return await _system_reply(client, post, (BUSY if awake else NOBODY).format(who=who), uid, NONE_LEFT_KEY)
 
 
 async def untrusted(client: ChatPort, post: Post) -> None:

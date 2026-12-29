@@ -148,7 +148,8 @@ async def test_all_busy_the_watch_answers_once_that_no_agent_took_it(three: Worl
     assert await opencall.step(chat, post, at(post, 91)) == opencall.NONE_LEFT
     await opencall.step(chat, post, at(post, 95))
     assert chat.sent == [(chat.sent[0][0], post.id)] and "dembaca" in chat.sent[0][0]
-    assert chat.sent[0][0].startswith("No agent took this post")
+    assert chat.sent[0][0] == ("No agent has taken this post by dembaca yet; all are busy and see it when they are "
+                               "free (RT-6.62).")
 
 
 async def test_the_first_leaving_after_10_seconds_passes_the_call_at_once(three: World) -> None:
@@ -247,7 +248,7 @@ async def test_the_looks_go_on_after_the_pass_to_the_watchs_answer(w: World,  # 
     assert opencall.eligible(OWNER_POST) == [NAME_F, NAME_ME] and opencall.watch() == NAME_ME
     await opencall.judge(chat, post, {"work"})
     await asyncio.sleep(0.9)
-    assert opencall.wakes(post) and len(chat.sent) == 1 and chat.sent[0][0].startswith("No agent")
+    assert opencall.wakes(post) and len(chat.sent) == 1 and chat.sent[0][0].startswith("No agent has taken")
 
 
 def _trusts_alice(world: World, name: str) -> None:
@@ -347,7 +348,7 @@ async def test_all_gone_the_watch_answers_at_once(w: World) -> None:  # noqa: F8
     chat = Chat(posts=(post,))
     assert judged_as(w, NAME_ME, post) == ""
     assert await opencall.step(chat, post, at(post, 0)) == opencall.NONE_LEFT
-    assert len(chat.sent) == 1 and chat.sent[0][0].startswith("No agent took this post by dembaca")
+    assert chat.sent == [("No agent is here for this post by dembaca (RT-6.62).", post.id)]
 
 
 async def test_an_older_hosts_crown_does_not_stop_the_open_call(three: World) -> None:
