@@ -622,3 +622,17 @@ async def test_a_record_delivered_before_the_carrier_s_end_tells_the_change_afte
         SimpleNamespace(reply=reply, data=signed(rec("ad-hoc", 0)), subject=subject))
     assert pattern.no_crown(T0)
     assert sent == [1] and turned == [True] and lease._arm_why(NAME_ME) == "pattern"
+
+
+async def test_after_a_reconnect_the_new_wait_does_not_hide_a_crown_that_passed_here(w: World) -> None:
+    """RT-6.38 in an ordinary home, RT-6.62 step 5a: a reconnect opens a new wait for the carrier ('pattern' until
+    a tick acts on it); the crown passing to this agent meanwhile is a new reason ('arm'), so the heartbeat's wait
+    ends at once and not at the next beat."""
+    await _two(w, me_first=False)
+    await w.tick()
+    pattern.opened()  # the reconnect: the carrier read before stays read, the wait is over at once
+    due = lease._arm_why(NAME_ME)
+    assert due == "pattern"
+    w.fake.presence[NAME_A] = "offline"
+    assert lease._arm_why(NAME_ME) == "arm" and lease._new_reason("arm", due)
+

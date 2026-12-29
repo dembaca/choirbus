@@ -3275,24 +3275,25 @@ def _pattern_moved() -> bool:
 
 
 def _arm_why(uid: str) -> str:
-    """Why _nats_arm_due ticks now: 'pattern' (RT-6.62: the pattern changed since the last tick), 'aside' (the
-    step aside), 'back' (the hand-back), 'arm' (the mirror of a crown the view gives this agent), '' for none; the
-    heartbeat's wait compares it before and after (#1806)."""
-    if _nats_home and _pattern_moved():
-        return "pattern"
+    """Why _nats_arm_due ticks now: 'aside' (the step aside), 'back' (the hand-back), 'arm' (the mirror of a
+    crown the view gives this agent), 'pattern' (RT-6.62: the pattern changed since the last tick; after the
+    crown's own reasons, so a reconnect's new wait does not hide an 'arm' that comes once the view is read), ''
+    for none; the heartbeat's wait compares it before and after (#1806)."""
+    moved = "pattern" if _nats_home and _pattern_moved() else ""
     view = _ok_view(nats_state() if _nats_home else None)
     if view is None:
-        return ""
+        return moved
     if _step_aside_due(view):
         return "aside"
     if _hand_back_due_nats(view):
         return "back"
     if not view.held:
-        return ""
+        return moved
     coord = _coord(uid)
     judged, _ = _judged(uid)
     due = _mirror_ran_out(coord) and judged and not _silent(uid)
-    return "arm" if due else ""
+    return "arm" if due else moved
+
 
 
 # The shortest wait between two rounds of the heartbeat (#1806).
