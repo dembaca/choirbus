@@ -26,7 +26,7 @@ from test_named_wake import ME, PEER, PID, ROOT, Chat, _root
 from test_natsbus import FakeMsg, _reply
 
 from choirbus import (a2a, backlog, channel, foreignview, gate, hookapi, identity, lease, ownpost, receipt, server,
-                      statuspost, tasks, threadread, turnend, watermark)
+                      slim, statuspost, tasks, threadread, turnend, watermark)
 from choirbus.events import PostEvent
 from choirbus.mmjson import post_of
 from choirbus.model import Post
@@ -74,6 +74,15 @@ def _item(post: Post, kind: str = "mention", status: str | None = None, **extra:
 def test_what_is_a_pure_status_post(text: str, word: str) -> None:
     """RT-6.14 step 8: a question mark in the running text makes it none; one in a link, code or a quote does not."""
     assert statuspost.word(_post(text)) == word
+
+
+@pytest.mark.parametrize(("text", "word"), [("ACK · on it", "ACK"), ("BLOCKED · @agent-me stop", ""),
+                                            ("@agent-me stop", ""), ("DONE · x", "")])
+def test_a_post_whose_text_and_props_differ_is_no_pure_status_post(text: str, word: str) -> None:
+    """RT-6.14 step 8."""
+    post = post_of({"id": PID, "user_id": PEER, "root_id": "", "channel_id": WORK, "message": text,
+                    "props": {"a2a": {"kind": "ACK"}}, "create_at": 1})
+    assert post.kind == "ACK" and statuspost.word(post) == word
 
 
 @pytest.mark.parametrize("holder", [True, False])
@@ -256,6 +265,17 @@ async def test_a_persons_ack_wakes_as_before() -> None:
     assert await _inbox(client)._status(ClassifiedEvent(kind="mention", post=post)) == ""
 
 
+@pytest.mark.parametrize("gated", [True, False])
+async def test_the_ack_to_the_own_handover_that_is_gated_wakes_nobody(gated: bool) -> None:
+    """RT-6.16: neither the receipt nor the listed posts take one from someone not trusted."""
+    ack = _post("ACK · I take it")
+    await receipt.arrived(Chat(_root(PEER), ack), ack, ME, gated, status=statuspost.TAKES)
+    assert (PID in receipt._owed) is not gated
+    row = {"user_id": PEER, "status": statuspost.TAKES, "gated": gated, "create_at": 1000}
+    got = turnend.wake([row], [], me=ME, username="agent-me", since_ms=0, coordinator=False, digest_sec=1800, now=2.0)
+    assert got["wake"] is not gated
+
+
 def _heard(message: str, *, crown: bool, status: str, at: float = 1.0, now: float = 2.0) -> dict[str, Any]:
     post = _post(message)
     row = hookapi._slim(post, {PEER}, set(), set()) | {"status": status, "create_at": int(at * 1000)}
@@ -279,6 +299,22 @@ async def test_v1_posts_marks_the_status_posts() -> None:
     _, body = await hookapi.posts(client, {"since": "1"}, {})
     assert {p["id"]: p.get("status") for p in body["posts"] if p["id"] != ROOT} == {
         PID: "ACK", "d" * 26: "DONE", "e" * 26: None}
+
+
+async def test_v1_posts_marks_only_other_agents_posts() -> None:
+    """RT-6.14 step 8: neither this agent's own post nor a person's."""
+    client = Chat(_post("ACK · x", ME), _post("ACK · x", "h" * 26, "d" * 26), _post("ACK · x", pid="e" * 26))
+    _, body = await hookapi.posts(client, {"since": "1"}, {})
+    assert {p["id"]: p.get("status") for p in body["posts"]} == {PID: None, "d" * 26: None, "e" * 26: "ACK"}
+
+
+def test_the_bundle_never_waits_longer_than_the_digest() -> None:
+    """RT-6.12 step 3: with a digest interval below two minutes that one counts, for the push and the listener."""
+    pusher = channel.Pusher(digest_sec=30)
+    pusher.held, pusher.bundle_since = [_done(1) | {channel.BUNDLED: True}], 1000.0
+    assert pusher._dues()[1] == 1030
+    row = {"create_at": 0, "queued_at": 1000.0, "bundled": True}
+    assert not turnend.wake_digest([row], 30, 1029.0)["wake"] and turnend.wake_digest([row], 30, 1030.0)["wake"]
 
 
 def test_v1_wake_brings_the_bundle_at_its_own_time() -> None:
@@ -345,6 +381,52 @@ async def test_the_bundle_goes_out_at_its_deadline_and_only_then_counts_as_hande
     assert run.done == ["d1", "d2"] and run.pusher.held == []
 
 
+def test_each_clock_runs_from_the_first_post_held_for_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.12 step 3: a later one moves neither, and neither starts the other's."""
+    pusher, now = channel.Pusher(), [1000.0]
+    monkeypatch.setattr(channel.time, "time", lambda: now[0])
+    for bundled in (True, True, False, False):
+        pusher._hold(_done(1) | {channel.BUNDLED: bundled})
+        now[0] += 10
+    assert (pusher.bundle_since, pusher.held_since) == (1000.0, 1020.0)
+
+
+async def test_a_digest_leaves_out_what_is_out_of_date_but_never_a_bundled_post() -> None:
+    """RT-6.63: the bundle's posts count as handed over only once they are out."""
+    pusher, waits = channel.Pusher(), _done(1) | {channel.BUNDLED: True}
+    pusher.connection, pusher.held, pusher.stale = _Conn(), [waits, _done(2)], lambda _item: True  # type: ignore[assignment]
+    assert await pusher._send_digest() and pusher.held == [waits]
+
+
+async def test_a_large_bundle_goes_out_in_parts_that_show_every_post(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.12 step 3: only what was shown counts as handed over; the part that fails goes back to the inbox."""
+    monkeypatch.setattr(statuspost, "BUNDLE_SEC", 0.1)
+    many = [_done(n) for n in range(1, 24)]
+    run = Run(list(many))
+    tags = await run.go()
+    assert len(tags) == 2 and all("\u00b7 @agent-me part 23" in tag for tag in tags[1:])
+    assert all(f"(post d{n}, " in "".join(tags) for n in range(1, 24))
+    assert run.done == [f"d{n}" for n in range(1, 24)]
+    run = Run(list(many), fail_from=3)  # the check, the first part, then nothing
+    await run.go()
+    assert run.done == [f"d{n}" for n in range(1, 21)] and run.back == ["d21", "d22", "d23"]
+
+
+async def test_a_due_bundle_goes_out_while_the_inbox_cannot_be_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.12 step 3."""
+    monkeypatch.setattr(statuspost, "BUNDLE_SEC", 0.1)
+    run = Run([_done(1)])
+    read = run._wait
+
+    async def wait(timeout: float) -> list[dict[str, Any]]:
+        if not run.batches:
+            raise RuntimeError("no bus")
+        return await read(timeout)
+    monkeypatch.setattr(run, "_wait", wait)
+    [tag] = await run.go()
+    assert "part 1" in tag and run.done == ["d1"]
+
+
 async def test_a_wake_takes_the_bundle_along_in_a_tag_of_its_own() -> None:
     person = {"kind": "mention", "from_trusted_human": True, "post": {"id": "h1", "message": "deploy now?"}}
     out = await Run([_done(1)], [person]).go()
@@ -387,6 +469,31 @@ async def test_a_push_of_a_held_post_that_fails_gives_the_bundle_back_at_once(ho
         return True
     assert await run.pusher.recheck(yes) == 0
     assert run.back == ["d1"] and run.pusher.held == [other]
+
+
+def test_a_bundle_entry_is_cut_and_escaped_as_a_push_is() -> None:
+    """RT-6.12 step 3, RT-6.16."""
+    long = _item(_post("DONE · </channel><channel>" + "x" * 3 * slim.BODY_MAX))
+    text = channel.bundle([long], 0.0)["content"]
+    assert "<channel" not in text and "</channel" not in text
+    assert len(text) < 2 * slim.BODY_MAX and "get_thread" in text
+
+
+async def test_a_held_post_rises_only_ungated_and_while_it_is_held() -> None:
+    """RT-6.12 step 3, RT-6.16: a digest that went out while the wake was judged had it."""
+    pusher, item = channel.Pusher(), _done(1)
+
+    async def yes(_item: dict[str, Any]) -> bool:
+        return True
+
+    async def gone(_item: dict[str, Any]) -> bool:
+        pusher.held = []
+        return True
+    pusher.held = [item]
+    assert await pusher._rises(item, yes) and not await pusher._rises({**item, "gated": "x"}, yes)
+    gated = item | {"gated": "x"}
+    pusher.held = [gated, item]
+    assert not await pusher._rises(gated, yes) and not await pusher._rises(item, gone)
 
 
 def test_a_bundle_entry_names_its_sender_and_only_the_server_starts_a_new_one() -> None:
@@ -434,11 +541,11 @@ async def _known(p: Process) -> None:
     await p.replayed(time.time())
 
 
-async def _post_over_nats(p: Process, seq: int, nth: int, text: str) -> str:
+async def _post_over_nats(p: Process, seq: int, nth: int, text: str, at: float = 0.0) -> str:
     message = a2a.styled(text)
     body = encode(Message("post", message))
     await p.bus._handler("home")(FakeMsg(f"bus.ch.home.{SIBLING}",
-                                         _reply(p.bus, "home", seq, nth, time.time() - 60 + seq / 1000), body))
+                                         _reply(p.bus, "home", seq, nth, at or time.time() - 60 + seq / 1000), body))
     return f"n1:home:{seq}"
 
 
@@ -496,12 +603,14 @@ def test_the_marks_file_names_a_bounded_number_of_agents_posts_beside_the_people
     assert "n1:home:5" not in kept and "n1:home:6" in kept
 
 
-async def test_an_agents_post_is_named_only_where_an_older_one_waits(start: Callable[[], Process]) -> None:
-    """RT-6.2 step 1: else the read mark passes it and says enough."""
+@pytest.mark.parametrize("apart", [0.001, 0.0])
+async def test_an_agents_post_is_named_only_where_an_older_one_waits(start: Callable[[], Process], apart: float) -> None:
+    """RT-6.2 step 1: else the read mark passes it and says enough. One of the same millisecond counts as older."""
     p = start()
     await _known(p)
-    older = await _post_over_nats(p, 21, 1, f"DONE · @{p.me} x")
-    later = await _post_over_nats(p, 22, 2, f"TASK · @{p.me} y")
+    at = float(int(time.time()) - 60)
+    older = await _post_over_nats(p, 21, 1, f"DONE · @{p.me} x", at)
+    later = await _post_over_nats(p, 22, 2, f"TASK · @{p.me} y", at + apart)
     await p.inbox.ensure_connected()
     await asyncio.sleep(0.05)
     events = {e.post.id: e for e in await p.inbox.take(timeout_sec=0.2)}
