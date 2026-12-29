@@ -9,6 +9,8 @@ for the coordinator answered "no coordinator", a person's `@crown-<home>` an ord
 """
 from __future__ import annotations
 
+import asyncio
+import time
 from typing import Any
 
 import pytest
@@ -72,8 +74,17 @@ def call(at_ms: int = 1_000_000, by: str = OWNER_POST, message: str = "please fi
 
 
 def at(post: Post, sec: float) -> float:
-    """The wall time `sec` seconds after the post."""
-    return post.create_at / 1000 + sec
+    """The monotonic time `sec` seconds after the post arrived here (noted at 0 on its first use)."""
+    opencall.note(post, 0.0)
+    return sec
+
+
+def judged_as(world: World, name: str, post: Post) -> str:
+    """How the post wakes agent `name`, judged on its own server: the call noted there on arrival."""
+    _as(world, name)
+    opencall.reset()
+    opencall.note(post, 0.0)
+    return lease.plain_wake(name, post.user_id, post)
 
 
 @pytest.fixture
@@ -88,10 +99,7 @@ def test_one_agent_is_woken_marked_open_call_the_same_on_every_server(three: Wor
     """RT-6.62 step 7, #807: the owner's plain post wakes exactly the agent present longest; every server
     computes the same one, and its item is marked `open_call`, not `for_crown`."""
     post = call()
-    woken = {}
-    for name in (NAME_A, NAME_ME, NAME_B):
-        _as(three, name)
-        woken[name] = lease.plain_wake(name, post.user_id, post)
+    woken = {name: judged_as(three, name, post) for name in (NAME_A, NAME_ME, NAME_B)}
     assert woken == {NAME_A: lease.WAKE_OPEN, NAME_ME: "", NAME_B: ""}
     item: dict[str, Any] = {}
     server._mark_crown(item, channel.CROWN, lease.WAKE_OPEN)
@@ -110,7 +118,7 @@ async def test_a_busy_agent_passes_the_call_on_after_30_seconds(three: World) ->
     woken then (its receipt owed), not before."""
     post = call()
     chat = Chat(posts=(post,))
-    assert lease.plain_wake(NAME_ME, post.user_id, post) == ""
+    assert judged_as(three, NAME_ME, post) == ""
     assert await opencall.step(chat, post, at(post, 10)) == opencall.WAITING
     assert lease.plain_wake(NAME_ME, post.user_id, post) == ""
     assert await opencall.step(chat, post, at(post, 31)) == opencall.PASSED
@@ -142,6 +150,136 @@ async def test_all_busy_the_watch_answers_once_that_no_agent_took_it(three: Worl
     assert chat.sent[0][0].startswith("No agent took this post")
 
 
+async def test_the_first_leaving_after_10_seconds_passes_the_call_at_once(three: World) -> None:
+    """RT-6.62 step 7: agent-a, the first, leaves 10 s after the post without 👀: this agent, now first, is woken
+    at its next look (its held posts re-judged), not left to the watch; agent-b's turn stays 30 s away."""
+    post = call()
+    chat = Chat(posts=(post,))
+    rejudged: list[int] = []
+
+    async def due() -> None:
+        rejudged.append(1)
+
+    opencall.on_due(due)
+    try:
+        assert judged_as(three, NAME_ME, post) == ""
+        assert await opencall.step(chat, post, 0.0) == opencall.WAITING
+        three.fake.presence[NAME_A] = "offline"
+        assert await opencall.step(chat, post, 10.0) == opencall.PASSED
+        assert opencall.wakes(post) and rejudged == [1] and chat.sent == []
+        assert judged_as(three, NAME_B, post) == ""
+        assert await opencall.step(chat, post, 10.0) == opencall.WAITING and not opencall.wakes(post)
+    finally:
+        opencall._on_due.remove(due)
+
+
+async def test_a_look_without_the_bus_waits_for_the_next(three: World) -> None:
+    """RT-6.62 step 7: a look while the bus is not synced (no order) neither ends the pass-on nor answers; the
+    next one, with the bus back, passes the call on."""
+    post = call()
+    chat = Chat(posts=(post,))
+    assert judged_as(three, NAME_ME, post) == ""
+    three.fake.synced = False
+    assert await opencall.step(chat, post, 31.0) == opencall.WAITING
+    three.fake.synced = True
+    assert await opencall.step(chat, post, 32.0) == opencall.PASSED
+
+
+async def test_a_post_5_minutes_old_on_arrival_wakes_only_the_first(three: World) -> None:
+    """RT-6.62 step 7: the pass-on counts from the post's arrival here, not from its `create_at`: a post 5 minutes
+    old (an outage, a skewed clock) wakes the first agent only, the next 30 s after the arrival."""
+    post = call(at_ms=int((time.time() - 300) * 1000))
+    chat = Chat(posts=(post,))
+    assert judged_as(three, NAME_A, post) == lease.WAKE_OPEN
+    for name in (NAME_ME, NAME_B):
+        assert judged_as(three, name, post) == ""
+        assert await opencall.step(chat, post, 1.0) == opencall.WAITING and not opencall.wakes(post)
+    _as(three, NAME_ME)
+    assert await opencall.step(chat, post, 31.0) == opencall.PASSED
+
+
+def test_a_post_that_never_arrived_here_as_a_call_wakes_nobody(three: World) -> None:
+    """RT-6.62 step 7: an old post listed later (the hook API's list, a digest's re-judging once the first goes
+    💤) is no call followed here: it wakes nobody, also the agent that is first now."""
+    post = call()
+    _as(three, NAME_A)
+    three.fake.cards[NAME_A] = natsbus.PresenceCard(since=100, state="idle")
+    _as(three, NAME_ME)
+    assert opencall.eligible(OWNER_POST)[0] == NAME_ME
+    assert lease.plain_wake(NAME_ME, post.user_id, post) == ""
+
+
+async def test_a_raising_first_look_does_not_end_the_pass_on(three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 7: the first look's read times out; the looks go on and pass the call on in time."""
+    monkeypatch.setattr(opencall, "WAIT_SEC", 0.3)
+    post = call()
+    chat = Chat(posts=(post,))
+    reads: list[int] = []
+    real = chat.reactions
+
+    async def flaky(post_id: str) -> list[Reaction]:
+        reads.append(1)
+        if len(reads) == 1:
+            raise TimeoutError("reactions timed out")
+        return await real(post_id)
+
+    chat.reactions = flaky  # type: ignore[method-assign]
+    _as(three, NAME_ME)
+    await opencall.judge(chat, post, {"work"})
+    assert not opencall.wakes(post)
+    await asyncio.sleep(0.6)
+    assert opencall.wakes(post) and len(reads) > 1
+
+
+async def test_the_looks_go_on_after_the_pass_to_the_watchs_answer(w: World,  # noqa: F811
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 7: the first agent is of another owner (bob, trusting the owner too); this agent, the owner's
+    and the watch, gets its turn after 30 s and its server goes on looking: after its own 30 s it answers that no
+    agent took it."""
+    _agents(w, {NAME_F: 50, NAME_ME: 200}, owners={NAME_F: BOB})
+    ad_hoc()
+    _trusts_alice(w, NAME_F)
+    monkeypatch.setattr(opencall, "WAIT_SEC", 0.3)
+    post = call()
+    chat = Chat(posts=(post,))
+    _as(w, NAME_ME)
+    assert opencall.eligible(OWNER_POST) == [NAME_F, NAME_ME] and opencall.watch() == NAME_ME
+    await opencall.judge(chat, post, {"work"})
+    await asyncio.sleep(0.9)
+    assert opencall.wakes(post) and len(chat.sent) == 1 and chat.sent[0][0].startswith("No agent")
+
+
+def _trusts_alice(world: World, name: str) -> None:
+    """Agent `name` of bob whose login record trusts alice too."""
+    fake: Any = world.fake
+    kept = fake.attestation_of
+
+    def att(agent: str) -> natsbus.Attestation | None:
+        if agent == name:
+            return natsbus.Attestation(BOB, BOB, ((BOB, BOB), (ALICE, ALICE)), False, fake.server_now + 3600,
+                                       home_owner=ALICE)
+        return kept(agent)
+
+    fake.attestation_of = att
+
+
+@pytest.mark.parametrize("sign", ["eyes", "answer"])
+async def test_only_a_counted_agent_s_eyes_or_post_take_the_call(three: World, sign: str) -> None:
+    """RT-6.62 steps 7 and 8: the 👀 or a post of an agent whose circle does not trust the author takes nothing;
+    an answer without `ACK` by a counted agent takes it."""
+    _agents(three, {NAME_F: 50}, owners={NAME_F: BOB})
+    post = call()
+    foreign = (Chat(posts=(post,), reactions=(Reaction(NAME_F, post.id, a2a.receipt_reaction(Mark.SEEN)),))
+               if sign == "eyes" else
+               Chat(posts=(post, Post(id=f"n1:{HOME}:11", root_id=post.id, user_id=NAME_F, message="on it"))))
+    assert not await opencall.taken(foreign, post)
+    answer = Post(id=f"n1:{HOME}:12", root_id=post.id, user_id=NAME_A, kind="ANSWER", message="it is open")
+    assert await opencall.taken(Chat(posts=(post, answer)), post)
+    system = Post(id=f"n1:{HOME}:13", root_id=post.id, user_id=NAME_A, message="No agent took",
+                  props={a2a.system_key(): True})
+    assert not await opencall.taken(Chat(posts=(post, system)), post)
+
+
 async def test_all_gone_the_watch_answers_at_once(w: World) -> None:  # noqa: F811
     """RT-6.62 step 7, #807: nobody awake (the others gone, this agent 💤): a trusted human's post wakes nobody,
     and the watch (this agent's server) answers at once: never silently nobody."""
@@ -149,8 +287,8 @@ async def test_all_gone_the_watch_answers_at_once(w: World) -> None:  # noqa: F8
     ad_hoc()
     post = call()
     chat = Chat(posts=(post,))
-    assert lease.plain_wake(NAME_ME, post.user_id, post) == ""
-    await opencall.arrived(chat, post, {"work"})
+    assert judged_as(w, NAME_ME, post) == ""
+    assert await opencall.step(chat, post, at(post, 0)) == opencall.NONE_LEFT
     assert len(chat.sent) == 1 and chat.sent[0][0].startswith("No agent took this post by dembaca")
 
 
@@ -161,8 +299,7 @@ async def test_an_older_hosts_crown_does_not_stop_the_open_call(three: World) ->
     view = three.view()
     assert view is not None and view.holder == NAME_B
     post = call()
-    _as(three, NAME_A)
-    assert lease.plain_wake(NAME_A, post.user_id, post) == lease.WAKE_OPEN
+    assert judged_as(three, NAME_A, post) == lease.WAKE_OPEN
 
 
 def test_a_record_after_the_start_turns_the_crown_into_the_open_call(w: World) -> None:  # noqa: F811
@@ -170,10 +307,9 @@ def test_a_record_after_the_start_turns_the_crown_into_the_open_call(w: World) -
     open call); once it counts, the same post wakes the agent present longest."""
     _agents(w, {NAME_A: 100, NAME_ME: 200})
     post = call()
-    _as(w, NAME_A)
-    assert lease.plain_wake(NAME_A, post.user_id, post) != lease.WAKE_OPEN
+    assert judged_as(w, NAME_A, post) != lease.WAKE_OPEN
     ad_hoc()
-    assert lease.plain_wake(NAME_A, post.user_id, post) == lease.WAKE_OPEN
+    assert judged_as(w, NAME_A, post) == lease.WAKE_OPEN
 
 
 async def test_an_untrusted_author_is_answered_once_and_wakes_nobody(three: World) -> None:
@@ -182,15 +318,17 @@ async def test_an_untrusted_author_is_answered_once_and_wakes_nobody(three: Worl
     post = call(by="hu:stranger")
     chat = Chat(posts=(post,))
     _as(three, NAME_A)
+    for _ in range(2):
+        await opencall.judge(chat, post, {"work"})
+        await opencall.drain()
     assert lease.plain_wake(NAME_A, post.user_id, post) == ""
-    await opencall.arrived(chat, post, {"work"})
-    await opencall.arrived(chat, post, {"work"})
     assert len(chat.sent) == 1
     assert chat.sent[0][0] == ("Not woken: hu:stranger is not on my trusted list, and no agent coordinates right "
                                "now. Ask dembaca.")
     _as(three, NAME_ME)  # not the watch: says nothing
     other = Chat(posts=(post,))
-    await opencall.arrived(other, post, {"work"})
+    await opencall.judge(other, post, {"work"})
+    await opencall.drain()
     assert other.sent == []
 
 
@@ -199,7 +337,7 @@ def test_an_agents_task_naming_nobody_is_an_open_call(three: World) -> None:
     agent, or a plain reply, is none."""
     task = call(by=NAME_A, message="TASK: fix the build", kind="TASK")
     assert opencall.eligible(NAME_A) == [NAME_ME, NAME_B]
-    assert lease.plain_wake(NAME_ME, task.user_id, task) == lease.WAKE_OPEN
+    assert judged_as(three, NAME_ME, task) == lease.WAKE_OPEN
     named = call(by=NAME_A, message=f"TASK: @{NAME_B} fix it", kind="TASK")
     reply = Post(id=f"n1:{HOME}:12", root_id=task.id, user_id=OWNER_POST, message="and the docs")
     assert not opencall.is_call(named) and not opencall.is_call(reply)
@@ -273,8 +411,7 @@ def test_a_persons_crown_alias_is_an_open_call(three: World) -> None:
     the open call wakes one agent, never "ask your human"."""
     post = call(message=f"@crown-{HOME} what is open?")
     assert opencall.is_call(post) and not opencall.coordinator_question(post)
-    _as(three, NAME_A)
-    assert lease.plain_wake(NAME_A, post.user_id, post) == lease.WAKE_OPEN
+    assert judged_as(three, NAME_A, post) == lease.WAKE_OPEN
 
 
 def test_coordinator_keeps_today_s_for_crown(w: World) -> None:  # noqa: F811

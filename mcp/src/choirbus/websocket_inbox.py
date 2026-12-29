@@ -837,7 +837,7 @@ class WebSocketInbox:
             event.for_named = await self._for_named(event)
             event.unaddressed = event.unaddressed or await self._for_crown(event)
             if kind and not (event.stale or event.edited or event.replayed):
-                self._open_call(event)
+                await self._open_call(event)
             if not event.stale:
                 await self._departed(event)
             if kind:
@@ -851,9 +851,10 @@ class WebSocketInbox:
             self._foreign.done(event)
             backlog.let_go(event.mark)
 
-    def _open_call(self, event: ClassifiedEvent) -> None:
+    async def _open_call(self, event: ClassifiedEvent) -> None:
         """RT-6.62 step 7 while `ad-hoc` counts: a question an agent routes to this one as its 👑 is answered and
-        gated (decision b of #807); a post of the home is followed as an open call (opencall.arrived)."""
+        gated (decision b of #807); a post of the home is noted as an open call before it is queued, so its wake is
+        judged by it, and followed (opencall.judge)."""
         post = event.post
         if event.kind == "mention" and not event.gated and opencall.coordinator_question(post) \
                 and lease._no_crown_now():
@@ -862,7 +863,7 @@ class WebSocketInbox:
             self._spawn(opencall.no_coordinator(self.client, post))
             return
         if event.kind == "watched_channel" and self._home_channel(post.channel_id):
-            self._spawn(opencall.arrived(self.client, post, self.watched_channel_ids))
+            await opencall.judge(self.client, post, self.watched_channel_ids)
 
     def _spawn(self, coro: Any) -> None:
         task = asyncio.create_task(coro)

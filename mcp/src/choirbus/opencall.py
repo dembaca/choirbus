@@ -7,10 +7,15 @@ in the open call's order (lease.open_order: presence start, oldest first, then N
 trusts the author (`eligible`). Every server reads the same presence cards and login records, so all compute the same
 list, and only the chosen one's server wakes its agent (`wakes`, read by lease.plain_wake).
 
-The pass-on (`step`, run by `arrived`'s timer on each server): the agent at place k of the list is woken WAIT_SEC * k
-after the post unless an agent of the order marked it 👀 (its receipt, the agent has it) or a counted `ACK` is in its
-thread (`taken`). After the last place the watch (the first of the home owner's agents in the order, awake or not:
-`watch`) answers the thread once that no agent took it, naming its author; with nobody eligible at once. A post by
+The pass-on (`step`, the looks every WAIT_SEC / 3 that `judge` starts on each server): a call is noted when it
+arrives here (`note`, before its wake is judged), and the pass-on counts from that arrival on a monotonic clock. The
+agent at place k of the list now has its turn WAIT_SEC * k after it, one that moves to place 0 (the first left) at
+once, unless the call is taken: a counted agent (`counted`) marked it 👀 or posted in its thread after it. Its server
+then re-judges its held posts (`on_due`); once its turn came only another's post or the 👀 of one ahead of it ends it
+(`ended`). After the last place the watch (the first of the
+home owner's agents in the order, awake or not: `watch`) answers the thread once that no agent took it, naming its
+author; with nobody eligible at once. A look that fails, or finds the order or the own name unreadable, waits for the
+next; the looks end once the call is taken, LINGER turns past the order's last place or after MAX_SEC. A post by
 someone no agent of the order trusts wakes no model: the watch answers its thread once with RT-6.16 step 4's line
 for no crown holder (gate.no_crown_text). Two servers that briefly both think they watch post at most twice.
 
@@ -23,34 +28,54 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable, Collection
-from typing import TYPE_CHECKING
+from collections.abc import Awaitable, Callable, Collection, Coroutine
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 from . import a2a, gate, lease, stats, tasks
 from .model import Mark
 
+from .model import Post  # noqa: TC001 — a dataclass field's type
+
 if TYPE_CHECKING:
-    from .model import Post
     from .port import ChatPort
 
 log = logging.getLogger(__name__)
 
-WAIT_SEC = 30.0  # the pass-on: no 👀 and no counted ACK within this long, the next agent is woken (ADR-026 point 5)
-KEPT = 256       # open calls followed and woken here, the oldest goes first
+WAIT_SEC = 30.0  # the pass-on: no 👀 and no counted take within this long, the next agent is woken (ADR-026 point 5)
+LINGER = 10      # looks go on this many WAIT_SEC past the order's last place: a take still ends a turn passed on
+MAX_SEC = 3600.0  # and never longer than this, whatever the order
+KEPT = 256       # open calls known here, the oldest goes first
 NONE_LEFT_KEY = "OPENCALL"  # gate's once-per-thread record for "no agent took it"
 PASSED, NONE_LEFT, TAKEN, WAITING, DONE = "passed", "none-left", "taken", "waiting", "done"
 
-_due: dict[str, None] = {}  # posts the pass-on reached this agent with (insertion order = age)
+
+@dataclass
+class Call:
+    """An open call as this server follows it: `since` its arrival here (monotonic: a post that arrives late or
+    a skewed clock starts the pass-on from here, not from its `create_at`); `due` this agent's turn came (the
+    first at once, a later one by the pass-on: `passed`); `ended` another agent took it."""
+
+    post: Post
+    since: float
+    due: bool = False
+    passed: bool = False
+    ended: bool = False
+
+
+_calls: dict[str, Call] = {}  # insertion order = age
 _tasks: dict[str, asyncio.Task[None]] = {}
+_spawned: set[asyncio.Task[None]] = set()
 _on_due: list[Callable[[], Awaitable[None]]] = []
 
 
 def reset() -> None:
     """Forget everything (tests)."""
-    _due.clear()
-    for t in _tasks.values():
+    _calls.clear()
+    for t in [*_tasks.values(), *_spawned]:
         t.cancel()
     _tasks.clear()
+    _spawned.clear()
 
 
 def on_due(fn: Callable[[], Awaitable[None]]) -> None:
@@ -79,18 +104,21 @@ def is_call(post: Post) -> bool:
 def eligible(author: str) -> list[str]:
     """The agents an open call by `author` may wake, in order: awake (lease.asleep_names), not the author, and
     trusting the author by their attested circle."""
+    asleep = lease.asleep_names()
+    return [name for name in _trusting(author) if name not in asleep]
+
+
+def _trusting(author: str) -> list[str]:
+    """The agents of the order, awake or not, but the author, whose attested circle trusts the author."""
     anchor = _anchor(author)
     if not anchor:
         return []
-    asleep = lease.asleep_names()
-    return [name for name, _owner, circle in lease.open_order()
-            if name != author and name not in asleep and anchor in circle]
+    return [name for name, _owner, circle in lease.open_order() if name != author and anchor in circle]
 
 
 def trusted_by_any(author: str) -> bool:
     """Some agent of the order, awake or not, trusts the author: else the post is untrusted (RT-6.16 step 4)."""
-    anchor = _anchor(author)
-    return bool(anchor) and any(anchor in circle for _n, _o, circle in lease.open_order())
+    return bool(_trusting(author))
 
 
 def watch() -> str:
@@ -106,14 +134,25 @@ def _home_owner() -> str:
     return pattern.home_owner()
 
 
-def wakes(post: Post) -> bool:
-    """Whether the open call wakes this session for `post` now: it is the first eligible agent, or the pass-on
-    reached it (`step`)."""
-    if not is_call(post):
-        return False
+def note(post: Post, now: float | None = None) -> Call:
+    """Follow `post` as an open call from now (its arrival here); the first eligible agent's turn is at once."""
+    got = _calls.get(post.id)
+    if got is not None:
+        return got
+    call = _calls[post.id] = Call(post, time.monotonic() if now is None else now)
+    while len(_calls) > KEPT:
+        del _calls[next(iter(_calls))]
     me = lease.own_name()
-    names = eligible(post.user_id)
-    return bool(me) and me in names and (names.index(me) == 0 or post.id in _due)
+    call.due = bool(me) and eligible(post.user_id)[:1] == [me]
+    return call
+
+
+def wakes(post: Post) -> bool:
+    """Whether the open call wakes this session for `post` now: a call followed here whose turn came to this agent
+    (the first at its arrival, a later one by the pass-on: `step`) and that no other agent took. A post that never
+    arrived here as a call (one listed later, an old one) wakes nobody."""
+    call = _calls.get(post.id)
+    return call is not None and call.due and not call.ended
 
 
 def counted(taker: str, root_author: str) -> bool:
@@ -124,42 +163,71 @@ def counted(taker: str, root_author: str) -> bool:
     return bool(anchor) and got is not None and anchor in got[1]
 
 
-async def taken(client: ChatPort, post: Post) -> bool:
-    """An agent of the order marked the call 👀, or a counted take is in its thread."""
-    agents = {name for name, _o, _c in lease.open_order()}
+async def _signs(client: ChatPort, call: Call) -> tuple[set[str], set[str]]:
+    """Who of the agents that count for the call (`counted`) marked it 👀, and who posted in its thread after it
+    (an `ACK`, an answer, any post but a server's own)."""
+    post, author = call.post, call.post.user_id
     seen = a2a.receipt_reaction(Mark.SEEN)
-    if any(r.emoji_name == seen and r.user_id in agents for r in await client.reactions(post.id)):
+    eyes = {r.user_id for r in await client.reactions(post.id)
+            if r.emoji_name == seen and counted(r.user_id, author)}
+    thread = await client.thread(post.root_id or post.id)
+    posters = {p.user_id for p in thread.posts
+               if _after(p, post) and not a2a.system(p) and counted(p.user_id, author)}
+    return eyes, posters
+
+
+def _after(p: Post, call: Post) -> bool:
+    """A post of the call's thread that came after the call: for a root any reply, for a reply-call a later one."""
+    return p.id != call.id and (not call.root_id or p.create_at > call.create_at)
+
+
+def _taken(call: Call, names: list[str], me: str, signs: tuple[set[str], set[str]]) -> bool:
+    """Whether the call is no longer this agent's to wait for or to take: before its turn any counted 👀 or post;
+    once its turn came, a post by another counted agent, or the 👀 of one ahead of it in the order (one behind it
+    may have marked a call it holds back, waiting for its own turn's end: the one ahead takes it), which ends the
+    turn (`ended`). Its own post ends the looks."""
+    eyes, posters = signs
+    if me in posters:
         return True
-    return any(p.kind in tasks.TAKES and p.id != post.id and counted(p.user_id, post.user_id)
-               for p in (await client.thread(post.id)).posts)
+    if not call.due:
+        return bool(posters or eyes - {me})
+    ahead = set(names[:names.index(me)]) if me in names else set(names)
+    call.ended = bool(posters or eyes & ahead)
+    return call.ended
 
 
-def _mark_due(pid: str) -> None:
-    _due[pid] = None
-    while len(_due) > KEPT:
-        del _due[next(iter(_due))]
+async def taken(client: ChatPort, post: Post) -> bool:
+    """A counted agent marked the call 👀 or posted in its thread after it."""
+    eyes, posters = await _signs(client, note(post))
+    return bool(eyes or posters)
 
 
 async def step(client: ChatPort, post: Post, now: float | None = None) -> str:
-    """One look at an open call: TAKEN, PASSED (this agent is woken now), NONE_LEFT (the watch answered),
-    WAITING (look again later) or DONE (nothing more for this server)."""
-    now = time.time() if now is None else now
-    names, me = eligible(post.user_id), lease.own_name()
-    place = names.index(me) if me in names else -1
-    is_watch = bool(me) and watch() == me
-    if place <= 0 and not is_watch:
+    """One look at an open call (`now` monotonic): TAKEN, PASSED (this agent's turn came now), NONE_LEFT (the
+    watch answered), WAITING (look again later) or DONE (nothing more for this server). The order or this
+    session's name not readable now: WAITING, the next look tries again."""
+    now = time.monotonic() if now is None else now
+    call, me, order = note(post, now), lease.own_name(), lease.open_order()
+    age = now - call.since
+    if age > MAX_SEC:
         return DONE
-    if await taken(client, post):
+    if not me or not order:
+        return WAITING
+    is_watch = watch() == me
+    if me not in _trusting(post.user_id) and not is_watch:
+        return DONE
+    names = eligible(post.user_id)
+    signs = await _signs(client, call)
+    if _taken(call, names, me, signs):
         return TAKEN
-    age = now - post.create_at / 1000
-    if place > 0 and post.id not in _due and age >= WAIT_SEC * place:
-        _mark_due(post.id)
+    out = WAITING
+    if me in names and not call.due and age >= WAIT_SEC * names.index(me):
+        call.due = call.passed = True
         await _passed(client, post)
-        return PASSED
-    if is_watch and age >= WAIT_SEC * len(names):
-        await none_left(client, post)
-        return NONE_LEFT
-    return WAITING if is_watch or (place > 0 and post.id not in _due) else DONE
+        out = PASSED
+    if is_watch and not any(signs) and age >= WAIT_SEC * len(names) and await none_left(client, post):
+        out = NONE_LEFT
+    return DONE if age > WAIT_SEC * (len(order) + LINGER) else out
 
 
 async def _passed(client: ChatPort, post: Post) -> None:
@@ -173,14 +241,15 @@ async def _passed(client: ChatPort, post: Post) -> None:
             log.info("the open call's pass-on did not re-judge the held posts: %s", exc)
 
 
-async def none_left(client: ChatPort, post: Post) -> None:
-    """RT-6.62 step 7: no agent took the call: the watch says so once in its thread, naming its author."""
+async def none_left(client: ChatPort, post: Post) -> bool:
+    """RT-6.62 step 7: no agent took the call: the watch says so once in its thread, naming its author. Whether
+    it said so now."""
     uid = lease.own_name()
-    if not gate.first_reply(uid, post.id, NONE_LEFT_KEY):
-        return
+    if not gate.first_reply(uid, post.root_id or post.id, NONE_LEFT_KEY):
+        return False
     who = await gate.author_name(client, post)
-    await _system_reply(client, post, f"No agent took this post by {who}: none is free for it now (RT-6.62).",
-                        uid, NONE_LEFT_KEY)
+    return await _system_reply(client, post, f"No agent took this post by {who}: none is free for it now (RT-6.62).",
+                               uid, NONE_LEFT_KEY)
 
 
 async def untrusted(client: ChatPort, post: Post) -> None:
@@ -193,7 +262,7 @@ async def untrusted(client: ChatPort, post: Post) -> None:
     await _system_reply(client, post, text, uid, "REPLIED")
 
 
-async def _system_reply(client: ChatPort, post: Post, text: str, uid: str, key: str) -> None:
+async def _system_reply(client: ChatPort, post: Post, text: str, uid: str, key: str) -> bool:
     """A system reply (RT-6.16 step 9: it wakes no agent); one not posted lets the next look try again."""
     try:
         stats.record("post", chars=len(text), w="other")
@@ -204,6 +273,8 @@ async def _system_reply(client: ChatPort, post: Post, text: str, uid: str, key: 
     except Exception as exc:  # noqa: BLE001 — tried again at the next look
         log.info("the open call's answer was not posted in %s: %s", post.id, exc)
         gate.forget_reply(uid, post.root_id or post.id, key)
+        return False
+    return True
 
 
 # Decision b of #807 (RT-6.62 step 7): an older peer still routes a question to this withdrawn agent as its 👑.
@@ -229,38 +300,56 @@ async def no_coordinator(client: ChatPort, post: Post) -> None:
         log.info("open call: the question %s not answered: %s", post.id or None, exc)
 
 
-async def arrived(client: ChatPort, post: Post, home: Collection[str]) -> None:
-    """A live post in a channel of `home`: while `ad-hoc` counts, an untrusted call is answered by the watch, a
-    trusted one followed here until it is taken, passed to this agent or answered as not taken. Never raises."""
+async def judge(client: ChatPort, post: Post, home: Collection[str]) -> None:
+    """A post in a channel of `home`, live or read back (not `stale`): while `ad-hoc` counts, an untrusted call is
+    answered by the watch, a trusted one noted at once (before the post is judged for a wake: `wakes`) and
+    followed here until it is taken, passed to this agent or answered as not taken. Never raises."""
     try:
-        if post.channel_id not in home or not lease._no_crown_now() or not is_call(post):
+        if post.channel_id not in home or post.id in _calls or not lease._no_crown_now() or not is_call(post):
             return
         if not trusted_by_any(post.user_id):
             if post.user_id.startswith(lease.PERSON) and watch() == lease.own_name():
-                await untrusted(client, post)
+                _spawn(untrusted(client, post))
             return
-        if post.id not in _tasks and await step(client, post) == WAITING:
-            _follow(client, post)
+        note(post)
+        _follow(client, post)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — the post is as it was without the open call
         log.info("open call: post %s not followed: %s", post.id or None, exc)
 
 
+def _spawn(coro: Coroutine[Any, Any, None]) -> None:
+    task = asyncio.get_running_loop().create_task(coro)
+    _spawned.add(task)
+    task.add_done_callback(_spawned.discard)
+
+
+async def drain() -> None:
+    """Wait for the one-off answers under way (tests)."""
+    while _spawned:
+        await asyncio.gather(*list(_spawned), return_exceptions=True)
+
+
 def _follow(client: ChatPort, post: Post) -> None:
+    """The looks at a call, the first at once, then every WAIT_SEC / 3. A look that fails (a read timed out, the
+    bus away) is logged and the next one tries again; they end once the call is taken or DONE."""
     async def run() -> None:
         try:
-            for _ in range(64):  # bounded: the order changes, a call is never followed for ever
+            for _ in range(int(MAX_SEC * 3 / WAIT_SEC) + 1):
+                try:
+                    if await step(client, post) in (TAKEN, DONE):
+                        return
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 — the next look tries again
+                    log.info("open call: a look at %s failed: %s", post.id, exc)
                 await asyncio.sleep(WAIT_SEC / 3)
-                if await step(client, post) != WAITING:
-                    return
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 — the call ends here; the watch's reminders follow (step 9)
-            log.info("open call: following %s ended: %s", post.id, exc)
         finally:
             _tasks.pop(post.id, None)
 
+    if post.id in _tasks:
+        return
     while len(_tasks) >= KEPT:
         _tasks.pop(next(iter(_tasks))).cancel()
     _tasks[post.id] = asyncio.get_running_loop().create_task(run())
