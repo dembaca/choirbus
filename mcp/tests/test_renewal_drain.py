@@ -83,13 +83,13 @@ class _Trace:
             self.raw.setdefault(_text(data), []).append((c, ack.stream_seq, ack.consumer_seq))
             self.cseqs[kind].append((c, ack.consumer_seq))
 
-        async def deliver(where: str, subject: str, reply: str | None, data: bytes) -> None:
+        async def deliver(where: str, subject: str, reply: str | None, data: bytes, headers: Any = None) -> None:
             note("a", reply, data)
-            await on_deliver(where, subject, reply, data)
+            await on_deliver(where, subject, reply, data, headers)
 
-        async def person(channel: str, subject: str, reply: str | None, data: bytes) -> None:
+        async def person(channel: str, subject: str, reply: str | None, data: bytes, headers: Any = None) -> None:
             note("p", reply, data)
-            await on_person(channel, subject, reply, data)
+            await on_person(channel, subject, reply, data, headers)
 
         bus._on_deliver = deliver  # type: ignore[method-assign]
         bus._on_person_deliver = person  # type: ignore[method-assign]
