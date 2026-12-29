@@ -854,14 +854,15 @@ class Gate:
         except foreignhold.Busy:
             self._own_in(ask)
             return
-        waiting = len(self._unjudged.get(ask, []))
+        before = list(self._unjudged.get(ask, []))
         newest = None if own else await self._owners_newest(ask)
-        if len(self._unjudged.get(ask, [])) > waiting:
+        if any(r not in before for r in self._unjudged.get(ask, [])):
             return  # a newer one came to wait meanwhile, under a timer of its own
         waited = self._unjudged.pop(ask, [])
         for r in waited if not own else []:
             if r is not newest:
                 r.again.drop()
+        # side by side: should an older one wait once more and come after a newer, the inbox tells it no more (asks.is_news)
         await asyncio.gather(*(r.again() for r in waited if own or r is newest))
 
     async def _owners_newest(self, ask: str) -> foreignanswer.Reaction | None:

@@ -293,6 +293,36 @@ def test_an_answer_that_comes_to_wait_during_the_choice_counts(monkeypatch: pyte
     assert _released(g) == []
 
 
+def test_an_answer_that_waits_after_another_was_judged_during_the_choice_counts(monkeypatch: pytest.MonkeyPatch,
+                                                                                gatehost: SimpleNamespace) -> None:
+    """While two waiting reactions are looked at, a "Once" is judged and both drop out; then the store is busy again
+    and a "No" comes to wait: fewer wait than before, and the "No" counts all the same."""
+    client, lock = Port(), Lock()
+    original, held = _held(client)
+    g = _gate(client)
+    busy, ask, real, looks = _unreadable(monkeypatch), _asked_without_card(held), foreignanswer.counts, []
+
+    async def counts(*a: Any) -> bool:
+        looks.append(a)
+        if len(looks) == 1:
+            await _react(g, ask, OWNER_ID, "two")  # judged, its write waits for the lock
+            busy[0] = True
+            await _react(g, ask, OWNER_ID, "three")
+            busy[0] = False
+        return await real(*a)
+    monkeypatch.setattr(foreignanswer, "counts", counts)
+
+    async def run() -> None:
+        lock.take()
+        await _react(g, ask, OWNER_ID, "+1")
+        await _react(g, ask, OWNER_ID, "two")
+        busy[0] = False
+        await _held_then_free(lock, foreignsweep.RETRY_SEC * 4)
+    asyncio.run(run())
+    assert foreignhold.held_for(AGENT)[original.id].answer == foreignentry.NO
+    assert _released(g) == []
+
+
 @pytest.mark.parametrize("card", [True, False])
 def test_each_answer_to_the_agents_own_ask_arrives_once_the_store_is_read(card: bool, monkeypatch: pytest.MonkeyPatch,
                                                                           gatehost: SimpleNamespace) -> None:
