@@ -71,7 +71,7 @@ SKEW_SEC = 5.0           # stored up to this long before the login is new still:
 DONE_CAP = 256           # the events past the durable position the file names as handled; past it the position moves
 TOLD_SEC = 14 * 86400.0  # a person's post handed over is named so long (`Marks.told`): the stream's and the history's 14 days
 TOLD_CAP = 1024          # and at most so many of them, the newest
-AHEAD_CAP = 256          # and so many of the agents' (`n1:` ids), which push out no person's: past it one comes twice
+AHEAD_CAP = 256          # and so many of the agents' (`Marks.ahead`), which push out no person's: past it one comes twice
 # A post that is not live, on no open ask (`Backlog.off`): from while no process ran, of a whole backlog (OFF) or
 # of one that is not (CUT); or one that counts as today after a crash (TODAY). The port judges each (comeback).
 OFF, CUT, TODAY = "off", "cut", "today"
@@ -94,8 +94,9 @@ class Marks:
     `done` the sequences past the position already handed over or dropped, `stamp` the server time (epoch s) of
     the newest event handled there. `told`: the ids of the people's posts handed over to the agent, by whichever
     path (the people's consumer or the bridge's history), each with the time of its hand-over (epoch s): the next
-    process hands none of them over again (RT-6.65 step 8). An agent's post too, where it was handed over
-    ahead of an older one that waited (RT-6.2 step 1): the read mark stays before both."""
+    process hands none of them over again (RT-6.65 step 8). `ahead`: the same for an agent's post handed over
+    ahead of an older one that waited (RT-6.2 step 1), where the read mark stays before both; a list of its own,
+    since a direct message's id does not say whether a person wrote it."""
 
     seq: dict[str, int] = field(default_factory=dict)
     at: float = 0.0
@@ -104,6 +105,7 @@ class Marks:
     done: dict[str, list[int]] = field(default_factory=dict)
     stamp: dict[str, float] = field(default_factory=dict)
     told: dict[str, int] = field(default_factory=dict)
+    ahead: dict[str, int] = field(default_factory=dict)
 
     def fresh_crash(self, now: float) -> bool:
         """A crash whose consumer would still run today: what came past `seq` counts as today. A last sign of life
@@ -125,7 +127,7 @@ def load_marks(path: Path) -> Marks:
                 for k, v in raw.get("done", {}).items()}
         stamp = {str(k): float(v) for k, v in raw.get("stamp", {}).items()}
         return Marks(seq, float(raw["at"]), raw["clean"] is True, _today_of(raw, seq),
-                     {k: v[-DONE_CAP:] for k, v in done.items() if v}, stamp, _told_of(raw))
+                     {k: v[-DONE_CAP:] for k, v in done.items() if v}, stamp, _told_of(raw, "told"), _told_of(raw, "ahead"))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return Marks()
 
@@ -137,18 +139,16 @@ def _today_of(raw: dict[str, Any], seq: dict[str, int]) -> dict[str, int]:
     return {ch: s + 1 for ch, s in seq.items() if ch not in carried}
 
 
-def _told_of(raw: dict[str, Any]) -> dict[str, int]:
-    """The file's `told` (none in a file of before it): post id -> the time of its hand-over."""
-    return {str(k): int(v) for k, v in raw.get("told", {}).items()}
+def _told_of(raw: dict[str, Any], name: str) -> dict[str, int]:
+    """The file's `told` or `ahead` (none in a file of before it): post id -> the time of its hand-over."""
+    return {str(k): int(v) for k, v in raw.get(name, {}).items()}
 
 
-def _told_kept(told: dict[str, int], now: float) -> dict[str, int]:
-    """`told` without what is older than TOLD_SEC, of the rest the newest TOLD_CAP of the people's and the
-    newest AHEAD_CAP of the agents': one that falls out may come twice, never not at all."""
+def _told_kept(told: dict[str, int], now: float, cap: int) -> dict[str, int]:
+    """`told` without what is older than TOLD_SEC, the newest `cap` of the rest: one that falls out may come
+    twice, never not at all."""
     fresh = sorted((at, pid) for pid, at in told.items() if now - at < TOLD_SEC)
-    agents = [f for f in fresh if f[1].startswith("n1:")]
-    people = [f for f in fresh if not f[1].startswith("n1:")]
-    return {pid: at for at, pid in (*people[-TOLD_CAP:], *agents[-AHEAD_CAP:])}
+    return {pid: at for at, pid in fresh[-cap:]}
 
 
 def save_marks(path: Path, marks: Marks) -> None:
@@ -157,7 +157,8 @@ def save_marks(path: Path, marks: Marks) -> None:
     lies ahead of the time it stands for."""
     carried = sorted(ch for ch, s in marks.seq.items() if marks.today.get(ch, NEVER) > s + 1)
     body = json.dumps({"seq": marks.seq, "at": math.floor(marks.at * 1000) / 1000, "clean": marks.clean, "carried": carried,
-                       "today": marks.today, "done": marks.done, "stamp": marks.stamp, "told": marks.told})
+                       "today": marks.today, "done": marks.done, "stamp": marks.stamp, "told": marks.told,
+                       "ahead": marks.ahead})
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
@@ -455,7 +456,8 @@ def _marks_of(path: Path, prior: Marks | None, now: float) -> tuple[Marks, Marks
     found = load_marks(path)
     today = dict(found.today) if found.fresh_crash(now) else {}
     done = {ch: list(v) for ch, v in found.done.items()}
-    return found, Marks(dict(found.seq), now, False, today, done, dict(found.stamp), _told_kept(found.told, now))
+    return found, Marks(dict(found.seq), now, False, today, done, dict(found.stamp),
+                        _told_kept(found.told, now, TOLD_CAP), _told_kept(found.ahead, now, AHEAD_CAP))
 
 
 def _forget_all_but(marks: Marks, named: set[str]) -> bool:
@@ -769,17 +771,20 @@ class Backlog:
         c = self._chans.get(ch)
         return c.off.get(seq, "") if c is not None else ""
 
-    def told(self, post_id: str, now: float | None = None) -> None:
-        """A post was handed over to the agent, a person's by the people's consumer or the bridge's history: the
-        file names it (`Marks.told`), so no later process hands it over again by the other path (#1645)."""
+    def told(self, post_id: str, now: float | None = None, *, ahead: bool = False) -> None:
+        """A person's post was handed over to the agent, by the people's consumer or the bridge's history: the
+        file names it (`Marks.told`), so no later process hands it over again by the other path (#1645). `ahead`:
+        an agent's, handed over ahead of an older one, named apart (`Marks.ahead`)."""
         at = now if now is not None else time.time()
-        self.marks.told[post_id] = int(at)
-        self.marks.told = _told_kept(self.marks.told, at)
+        if ahead:
+            self.marks.ahead = _told_kept({**self.marks.ahead, post_id: int(at)}, at, AHEAD_CAP)
+        else:
+            self.marks.told = _told_kept({**self.marks.told, post_id: int(at)}, at, TOLD_CAP)
         save_marks(self.path, self.marks)
 
     def told_ids(self) -> frozenset[str]:
         """The posts this process or one before it handed over (`told`)."""
-        return frozenset(self.marks.told)
+        return frozenset((*self.marks.told, *self.marks.ahead))
 
     def close(self, ch: str) -> None:
         """The channel's verdict and what came meanwhile are handed on: its deliveries go the usual way."""

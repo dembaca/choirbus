@@ -1421,10 +1421,12 @@ class WebSocketInbox:
         """The queued edits that made a post name this bot (RT-6.12 step 3),
         not gated, per channel. Their posts are behind the read watermark the
         count reads from (RT-6.2 step 1), so the hooks' count adds them
-        (hookapi.counted): the Stop hook drains them, the listener wakes."""
+        (hookapi.counted): the Stop hook drains them, the listener wakes. Not
+        an agent's pure status post that waits, as in `queued`."""
         found: dict[str, list[ClassifiedEvent]] = {}
+        me = self._bot_user_id or ""
         for e in self._waiting():
-            if e.edited and not e.gated:
+            if e.edited and not e.gated and not self._rests(me, e):
                 found.setdefault(e.post.channel_id, []).append(e)
         return [unread.Pending(UnreadChannel(cid, channel_type(events[0])), len(events),
                                [e.post for e in events]) for cid, events in found.items()]

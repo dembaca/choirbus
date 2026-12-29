@@ -4760,11 +4760,12 @@ class NatsPort:
         """A person's post was handed over to the agent: named in the marks file, so the next process hands it
         over by neither path again (`backlog.Backlog.told`, RT-6.65 step 8). An agent's only where it went
         `ahead` of an older one that waits, which keeps the read mark before both (RT-6.2 step 1)."""
-        if not post.id or not (ahead or is_person(post.user_id)):
+        person = is_person(post.user_id)
+        if not post.id or not (ahead or person):
             return
         b = self._backlog()
         if b is not None:
-            b.told(post.id)
+            b.told(post.id, ahead=not person)
 
     def told_ids(self) -> frozenset[str] | None:
         """The posts an earlier process of this session handed over (`told`, `backlog.Marks.told`); None while
