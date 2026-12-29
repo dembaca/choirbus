@@ -124,7 +124,7 @@ from . import (
     session_file, stall, startstage, stats, statuspost, tasks, turnend, unanswered, unread, usage,
 )
 from .homes import watched_channel_ids
-from .ids import NATS_POST, InvalidId, mm_name, post_id_arg
+from .ids import NATS_DM, NATS_POST, InvalidId, mm_name, post_id_arg
 # model.NotAllowed and model.NotFound stay qualified below: attach.NotAllowed,
 # a refused file, is a different one.
 from .model import Post, Refused
@@ -1504,8 +1504,8 @@ async def reminded(client: ChatPort, query: Mapping[str, str], body: Mapping[str
     so a check whose answer was dropped leaves them due."""
     ids = body.get("post_ids")
     if (not isinstance(ids, list) or len(ids) > MAX_REMINDED
-            or not all(isinstance(i, str) and (_UID.fullmatch(i) or NATS_POST.fullmatch(i)) for i in ids)):
-        # A Mattermost post id or a NATS one (n1:<channel>:<seq>): a NATS home's posts wait too.
+            or not all(isinstance(i, str) and any(r.fullmatch(i) for r in (_UID, NATS_POST, NATS_DM)) for i in ids)):
+        # A Mattermost post id or a NATS one (n1:<channel>:<seq>, n1:@dm:<seq>): a NATS home's posts and DMs wait too.
         raise BadRequest(f"post_ids: at most {MAX_REMINDED} post ids")
     return 200, {"ok": True, "marked": unanswered.remind(await _uid(client), ids)}
 

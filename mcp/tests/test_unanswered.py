@@ -150,6 +150,16 @@ def test_the_words_match_the_stop_hook():
     assert said == turnend.answer([{"channel": "x", "post_id": "r", "root_id": "r", "author": "a"}])["reason"]
 
 
+@pytest.mark.parametrize(("author", "to"), [("a" * 26, True), ("hu:alice", False)], ids=["an agent", "a person"])
+def test_an_agents_direct_message_is_answered_with_post_message(author, to):
+    """RT-6.2 step 2, #1860: it has no thread, so reply_in_thread is refused; a person's takes it (RT-6.67)."""
+    unanswered.add(UID, server.Post(id="n1:@dm:5", user_id=author, message="please"), channel="", author="x", dm=True)
+    [row] = unanswered.due(UID)
+    assert row.get("to") == ("x" if to else None)
+    where = turnend.answer([row])["reason"].split(". Answer it there")[0].split(": ", 1)[1]
+    assert where == "DM post n1:@dm:5 by x" + (", no thread: post_message(to=x)" if to else "")
+
+
 def test_the_reason_names_the_post_that_waits_and_its_thread():
     """RT-6.2 step 2, #1860: a newer post in a thread answered before is named itself, with the thread to answer in;
     a root is named once."""

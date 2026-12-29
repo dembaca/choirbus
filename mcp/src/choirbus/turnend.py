@@ -100,11 +100,14 @@ def no_wake() -> dict[str, Any]:
 
 def _waiting(row: Mapping[str, Any]) -> str:
     """The post that waits, and its thread where that is another id: an answer given earlier in the thread does not
-    count for it (#1860)."""
+    count for it (#1860). An agent's direct message has no thread (`to`, unanswered.due)."""
     root = str(row.get("root_id", ""))
     post = str(row.get("post_id") or root)
     channel = "DM" if row.get("channel") == "DM" else f"~{row.get('channel', '')}"
-    return f"{channel} post {post} by {row.get('author', '')}" + (f", thread {root}" if root != post else "")
+    said = f"{channel} post {post} by {row.get('author', '')}"
+    if row.get("to"):
+        return f"{said}, no thread: post_message(to={row['to']})"
+    return said + (f", thread {root}" if root != post else "")
 
 
 def answer(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:

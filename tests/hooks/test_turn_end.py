@@ -1187,11 +1187,14 @@ def test_a_newer_post_in_an_answered_thread_is_named_with_its_thread(mm, run):
     newer = "n1:proj:7"
     unanswered(run, newer, root)
     unanswered(run, "d" * 26, "d" * 26)
+    unanswered(run, "n1:@dm:5", "n1:@dm:5", "@agent", "DM", "bob", dm=1)
     r = run(STOP, CB_LISTEN_SEC="0")
     assert r.blocked and r.reason.count(root) == 1 and ASKED not in r.reason
-    assert f"~proj post {newer} by dembaca, thread {root}; ~proj post {'d' * 26} by dembaca. Answer" in r.reason
+    assert (f"~proj post {newer} by dembaca, thread {root}; ~proj post {'d' * 26} by dembaca; "
+            "DM post n1:@dm:5 by bob, no thread: post_message(to=bob). Answer") in r.reason
     rows = [{"channel": "proj", "post_id": p, "root_id": t, "author": "dembaca"}
             for p, t in ((newer, root), ("d" * 26, "d" * 26))]
+    rows.append({"channel": "DM", "post_id": "n1:@dm:5", "root_id": "n1:@dm:5", "author": "bob", "to": "bob"})
     assert r.reason == turnend.answer(rows)["reason"]
 
 

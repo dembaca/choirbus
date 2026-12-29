@@ -281,7 +281,8 @@ my_last_post() {
   cb_bus GET '/v1/last-post?unanswered=1' || return 1
   UNANSWERED="$(jq -r '[(.unanswered // [])[] | (if .channel == "DM" then "DM" else "~\(.channel)" end)
                        + " post \(.post_id // .root_id) by \(.author)"
-                       + (if (.post_id // .root_id) == .root_id then "" else ", thread \(.root_id)" end)] | join("; ")' <<<"$CB_BUS_BODY" 2>/dev/null \
+                       + (if .to then ", no thread: post_message(to=\(.to))"
+                          elif (.post_id // .root_id) == .root_id then "" else ", thread \(.root_id)" end)] | join("; ")' <<<"$CB_BUS_BODY" 2>/dev/null \
     | head -n1 | cut -c1-1000)" || UNANSWERED=""
   UNANSWERED_N="$(jq -r '(.unanswered // []) | length' <<<"$CB_BUS_BODY" 2>/dev/null)" || UNANSWERED_N=0
   [[ "$UNANSWERED_N" =~ ^[0-9]+$ ]] || UNANSWERED_N=0
