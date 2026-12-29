@@ -811,3 +811,35 @@ async def test_the_push_holds_a_call_passed_on_while_the_turn_runs_and_a_gone_na
     opencall._calls[post.id].passed = True
     monkeypatch.setattr(life, "in_turn", lambda: True)
     assert await server._push_reason(item(), unsure=False) == ""
+
+
+class _Remembers(Chat):
+    """A chat whose NATS memory still holds the originals of the bridge's copies (NatsPort.known_post)."""
+
+    def __init__(self, posts: tuple[Post, ...], known: tuple[Post, ...]) -> None:
+        super().__init__(posts=posts)
+        self.known = {p.id: p for p in known}
+
+    def known_post(self, post_id: str) -> Post | None:
+        return self.known.get(post_id)
+
+
+@pytest.mark.parametrize("memory", ["known", "after-restart"])
+async def test_a_bridge_copy_of_an_agents_post_counts_as_that_agent_where_known(three: World, memory: str) -> None:
+    """RT-6.62 step 7, #807: in a person's thread read through the bridge, agent-b's reply stands as the bridge's
+    copy. Where the session knows its original (foreignview.original) the thread is agent-b's: the owner's reply is
+    no call, and agent-b's copied ACK takes a call; after a restart the copy is nobody's (a known limit)."""
+    root = Post(id="mmroot0000000000000000000a", channel_id="work", user_id=OWNER_POST, message="the build",
+                create_at=999_000)
+    original = Post(id=f"n1:{HOME}:20", root_id=root.id, channel_id="work", user_id=NAME_B, kind="ACK",
+                    message="ACK", create_at=1_000_100)
+    copy = Post(id="mmcopy0000000000000000000a", root_id=root.id, channel_id="work", user_id="bridgebot",
+                message="ACK", create_at=1_000_100, props={f"{a2a.user_prefix()}nats_id": original.id})
+    reply = _reply(root)
+    chat = _Remembers((root, copy, reply), (original,) if memory == "known" else ())
+    _as(three, NAME_A)
+    await opencall.judge(chat, reply, {"work"})
+    assert (lease.plain_wake(NAME_A, reply.user_id, reply) == "") == (memory == "known")
+    opencall.reset()
+    late = Post(**{**vars(reply), "create_at": 1_000_000})
+    assert await opencall.taken(chat, late) == (memory == "known")

@@ -151,12 +151,17 @@ async def _read(what: Awaitable[T], about: str) -> T | None:
 
 async def _thread_posts(client: ChatPort, root: str) -> list[Post]:
     """The posts of `root`'s thread: read (`_read`), else those the session's NATS memory holds
-    (nats_port.NatsPort.thread_in_memory), else none."""
+    (nats_port.NatsPort.thread_in_memory), else none. A bridge's copy of an agent's post stands as its original
+    where the session knows that (foreignview.original); one it does not (after a restart) counts as nobody's."""
+    from . import foreignview  # late: it reads much of the bus
+
     thread = await _read(client.thread(root), f"the thread {root}")
     if thread is not None:
-        return list(thread.posts)
-    memory = getattr(client, "thread_in_memory", None)
-    return list(memory(root)) if callable(memory) else []
+        posts = list(thread.posts)
+    else:
+        memory = getattr(client, "thread_in_memory", None)
+        posts = list(memory(root)) if callable(memory) else []
+    return [got for p in posts if (got := foreignview.original(client, p, posts)) is not None]
 
 
 def eligible(author: str) -> list[str]:
