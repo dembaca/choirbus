@@ -84,6 +84,7 @@ class Gate:
     over: bool = field(default=False, repr=False)  # the inbox is closed (`ended`) and not connected again
     answers: dict[str, Any] = field(default_factory=dict, repr=False)  # post -> the owner's answer waiting for the lock
     _reacted: dict[str, Any] = field(default_factory=dict, repr=False)  # server's ask -> its newest answer not read yet
+    _unjudged: dict[str, list[Any]] = field(default_factory=dict, repr=False)  # ask -> its reactions that wait (_own_anew)
     # the held_back events that may still reach the agent, by their `held_stamp`: one nobody holds any more is gone
     _blanked: weakref.WeakValueDictionary[int, Any] = field(default_factory=weakref.WeakValueDictionary, repr=False)
     _text_at: dict[str, int] = field(default_factory=dict, repr=False)  # post -> `edit_at` of its newest text judged here
@@ -801,9 +802,13 @@ class Gate:
         return False
 
     async def _judged(self, r: foreignanswer.Reaction) -> bool:
-        """True: the agent's own ask, no entry names it. Busy where the store cannot tell."""
-        if r.own and foreignopenask.entry_of_ask(self.me, r.ask) is None:
-            return True
+        """True: the agent's own ask, no entry names it. Busy where the store cannot tell. An ask an entry names is the
+        server's also where its card is gone from the asks file: from here on the reaction is an answer to that one."""
+        if r.own:
+            if foreignopenask.entry_of_ask(self.me, r.ask) is None:
+                return True
+            r.own = False
+            await self._newest(r)
         await foreignanswer.answer(self, r)
         if self._reacted.get(r.ask) is r:
             del self._reacted[r.ask]  # judged: nothing of it is left to take anew
@@ -819,20 +824,52 @@ class Gate:
         if not await foreignanswer.counts(self.client, r.user, r.emoji):
             return
         self._reacted[r.ask] = r
+        for older in self._unjudged.pop(r.ask, []):
+            older.again.drop()
         for post in [p for p, a in self.answers.items() if a.held.ask == r.ask]:
             del self.answers[post]
 
     def _anew(self, r: foreignanswer.Reaction) -> None:
-        """A reaction the store could not judge, taken anew in RETRY_SEC: on the agent's own ask each one, on the
-        server's ask only the newest answer, under the ask's one timer. Only the own ask's reaction holds the durable
-        people position while it waits (`_retry_waits`): since #1707 an answer to the server's ask counts only in the
-        process that sent that ask, so after a restart it releases nothing and the request is asked anew."""
+        """A reaction the store could not judge, taken anew in RETRY_SEC, under the ask's one timer: on the agent's own
+        ask each one, in the order they came (`_own_anew`), on the server's ask only the newest answer. Only the own
+        ask's reaction holds the durable people position while it waits (`_retry`): since #1707 an answer to the
+        server's ask counts only in the process that sent that ask, so after a restart it releases nothing and the
+        request is asked anew."""
         if r.own and r.again is not None:
-            _retry_waits(r.again)
-            self.once_in(f"{_AGAIN}{r.ask} {r.user} {r.emoji}", foreignsweep.RETRY_SEC, r.again)
+            r.again = _retry(r.again)
+            self._unjudged.setdefault(r.ask, []).append(r)
+            self._own_in(r.ask)
         elif self._reacted.get(r.ask) is r:
             self.once_in(_AGAIN + r.ask, foreignsweep.RETRY_SEC, lambda: self._retake(r.ask), closed=True)
         log.info("answer to ask %s not judged: the store is busy; taken anew in %ss", r.ask, foreignsweep.RETRY_SEC)
+
+    def _own_in(self, ask: str) -> None:
+        self.once_in(f"{_AGAIN}{ask} own", foreignsweep.RETRY_SEC, lambda: self._own_anew(ask))
+
+    async def _own_anew(self, ask: str) -> None:
+        """What waited on an ask with no card of the server's: each reaction is taken anew where no entry names the ask,
+        else only the owner's newest answer, so that an older one never counts before it."""
+        try:
+            own = foreignopenask.entry_of_ask(self.me, ask) is None
+        except foreignhold.Busy:
+            self._own_in(ask)
+            return
+        before = list(self._unjudged.get(ask, []))
+        newest = None if own else await self._owners_newest(ask)
+        if any(r not in before for r in self._unjudged.get(ask, [])):
+            return  # a newer one came to wait meanwhile, under a timer of its own
+        waited = self._unjudged.pop(ask, [])
+        for r in waited if not own else []:
+            if r is not newest:
+                r.again.drop()
+        # side by side: should an older one wait once more and come after a newer, the inbox tells it no more (asks.is_news)
+        await asyncio.gather(*(r.again() for r in waited if own or r is newest))
+
+    async def _owners_newest(self, ask: str) -> foreignanswer.Reaction | None:
+        for r in reversed(self._unjudged.get(ask, []).copy()):
+            if await foreignanswer.counts(self.client, r.user, r.emoji):
+                return r  # type: ignore[no-any-return]
+        return None
 
     async def _retake(self, ask: str) -> None:
         r = self._reacted.pop(ask, None)
@@ -841,10 +878,11 @@ class Gate:
         await (r.again() if r.again is not None else self.for_model(ask, r.user, r.emoji))
 
 
-def _retry_waits(again: Any) -> None:
+def _retry(again: Any) -> Retry:
     """RT-6.65: a reaction taken anew later holds the durable people position while it waits."""
-    if isinstance(again, Retry):
-        again.wait()
+    retry = again if isinstance(again, Retry) else Retry(again, None)
+    retry.wait()
+    return retry
 
 
 def _remember(kept: dict[str, Any], pid: str, what: Any) -> None:

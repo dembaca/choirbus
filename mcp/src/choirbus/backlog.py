@@ -288,21 +288,31 @@ def _groups(items: Iterable[Item]) -> list[list[Item]]:
     return list(groups.values())
 
 
+def _answers_by_ask(items: list[Item]) -> list[list[Item]]:
+    """The answers among `items`, by person and ask (`_groups`)."""
+    return _groups(i for i in items if i.answer)
+
+
+def _new_read_back(i: Item, processed: int) -> bool:
+    """An event past `processed` that was read back and is not `done`."""
+    return i.seq > processed and not (i.live or i.done)
+
+
 def _last_noes(items: list[Item], processed: int) -> list[Item]:
     """Of a backlog that is not whole the noes read back that are their person's last word on the ask that stands, as in
     one that is whole (`_latest`)."""
-    last = [i for group in _groups(i for i in items if i.answer) for i in _latest(_standing(group))]
-    return [i for i in last if i.no and i.seq > processed and not (i.live or i.done)]
+    last = [i for group in _answers_by_ask(items) for i in _latest(_standing(group))]
+    return [i for i in last if i.no and _new_read_back(i, processed)]
 
 
 def _ending(items: list[Item], processed: int) -> list[Item]:
     """Of a backlog that is not whole the noes and the withdrawals read back (a live one goes on anyway), each a
     withdrawal as in one that is whole (`_told_back`, `_undone`): either may end an answer the agent holds."""
     out: list[Item] = []
-    for group in _groups(i for i in items if i.answer):
+    for group in _answers_by_ask(items):
         out += [i for i in group if _told_back(i, group, processed) or (i.kind != UNREACTION and _ends(i))]
         out += _undone(group, processed)
-    return [i for i in out if i.seq > processed and not (i.live or i.done)]
+    return [i for i in out if _new_read_back(i, processed)]
 
 
 def _goes_on(i: Item, today: int) -> bool:
@@ -456,6 +466,30 @@ def _others(items: list[Item], keep: list[Item]) -> list[Item]:
 def _read_back(c: _Channel, i: Item) -> Item:
     """`i`, but a reply from before a lost connection (`broke`) as one read back."""
     return replace(i, live=False) if i.kind == POST and i.target and i.seq in c.broke else i
+
+
+def _survives(c: _Channel, processed: int, today: int) -> list[Item]:
+    """The `survivors` of a whole backlog, each noted with how it goes on (`_how_off`)."""
+    keep = survivors(c.items, c.asks, processed, today)
+    c.off.update({i.seq: how for i in keep if (how := _how_off(i, c.asks, today))})
+    return keep
+
+
+def _made_anew(c: _Channel, named: bool) -> None:
+    """A login succeeded, whose hello `named` the channel's start or not (`Backlog.logged_in`)."""
+    c.last, c.noted = 0, False  # its hello asked for the start again: the consumer is made anew
+    c.asked = named and c.start > 0 and not c.judged
+    c.missed = c.missed and (c.owed or not c.asked)
+
+
+def _replies_in_doubt(c: _Channel, processed: int) -> list[Item]:
+    """The replies of a backlog that is not whole that go on marked REPLY (`_reply_in_doubt`)."""
+    return [replace(i, live=False, unsure=True) for i in c.items if _reply_in_doubt(c, i, processed)]
+
+
+def _cut(c: _Channel, keep: list[Item], processed: int) -> list[Item]:
+    """The posts of a backlog that is not whole that go on marked CUT beside `keep`."""
+    return [i for i in _others(c.items, keep) if _while_off(i, processed) and (i.remark or i.target not in c.asks)]
 
 
 def _doubtful(c: _Channel, i: Item) -> bool:
@@ -623,6 +657,11 @@ class Retry:
         if self.mark is not None:
             self.mark.held = True
 
+    def drop(self) -> None:
+        """Not taken anew: a newer one counts."""
+        judging(self.mark)
+        let_go(self.mark)
+
     async def __call__(self) -> None:
         try:
             await self.job()
@@ -748,9 +787,7 @@ class Backlog:
         self.live_from = self.prior.began = self.live_from or self._began
         named = frozenset(self._waiting() if asked is None else asked)
         for ch, c in self._chans.items():
-            c.last, c.noted = 0, False  # its hello asked for the start again: the consumer is made anew
-            c.asked = ch in named and c.start > 0 and not c.judged
-            c.missed = c.missed and (c.owed or not c.asked)
+            _made_anew(c, ch in named)
 
     def knows(self, open_asks: Mapping[str, Iterable[int]]) -> None:
         """The session's open asks, read once it has its name: those copied to it only then count too."""
@@ -892,9 +929,7 @@ class Backlog:
         c.off = {}  # a verdict before the last login may have said it otherwise
         self._relive(ch, c)
         processed, today = self._processed(ch)
-        keep = survivors(c.items, c.asks, processed, today) if whole else self._lapsed(ch, processed, today)
-        if whole:
-            c.off.update({i.seq: how for i in keep if (how := _how_off(i, c.asks, today))})
+        keep = _survives(c, processed, today) if whole else self._lapsed(ch, processed, today)
         keep = self._in_doubt(ch, c, keep)
         self._note(ch, whole)
         items, dropped, c.items = c.items, _others(c.items, keep), []
@@ -969,10 +1004,10 @@ class Backlog:
         c = self._chans[ch]
         self._note_noes(ch, c)
         c.broke.update(i.seq for i in c.items if self._from_before(i))
-        replies = [replace(i, live=False, unsure=True) for i in c.items if _reply_in_doubt(c, i, processed)]
+        replies = _replies_in_doubt(c, processed)
         keep = [_read_back(c, i) for i in _others(lapsed(c.items, today), replies) if not _doubtful(c, i)] + replies
         keep += self._ends_read_back(ch, c, processed)
-        cut = [i for i in _others(c.items, keep) if _while_off(i, processed) and (i.remark or i.target not in c.asks)]
+        cut = _cut(c, keep, processed)
         c.off.update({i.seq: CUT for i in cut} | {i.seq: REPLY for i in replies})
         if not c.sure:
             keep = _backs_marked(keep, c.items, processed)
@@ -981,11 +1016,15 @@ class Backlog:
     def _ends_read_back(self, ch: str, c: _Channel, processed: int) -> list[Item]:
         """The withdrawals and the noes read back that go on: where the agent holds what they end, and a no that is the
         last word that stands of somebody who may approve (`_last_noes`) also where it holds nothing, on an open ask."""
-        has, may = self.agent_has, self.may_count
+        has = self.agent_has
         out = [i for i in _ending(c.items, processed) if has is not None and has(ch, i)]
-        seqs = {i.seq for i in out}
-        noes = [i for i in _last_noes(c.items, processed) if i.target in c.asks and i.seq not in seqs]
-        return out + [i for i in noes if may is None or may(i.anchor)]
+        return out + self._more_noes(c, processed, {i.seq for i in out})
+
+    def _more_noes(self, c: _Channel, processed: int, but: set[int]) -> list[Item]:
+        """The `_last_noes` on an open ask of somebody who may approve, without the sequences `but`."""
+        may = self.may_count
+        noes = [i for i in _last_noes(c.items, processed) if i.target in c.asks and i.seq not in but]
+        return [i for i in noes if may is None or may(i.anchor)]
 
     def off(self, ch: str, seq: int) -> str:
         """How a kept event of `ch` goes on where it is a person's post that is not live, on no open ask (#1645),

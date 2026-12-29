@@ -4568,14 +4568,7 @@ class NatsPort:
             if m.files or m.file_count:
                 post = await self._with_files(post)
             if parse_post_id(post.root_id) and self._piece6(ch):
-                # Plan B piece 6 (RT-6.11): a reply in the thread of an agent's NATS post (an ask's)
-                # is read with that thread (`thread`, the reminders' answer check).
-                self._person_replies[post.id] = post
-                handover.undo(partial(self._person_replies.pop, post.id, None))
-                while len(self._person_replies) > self._memory:
-                    self._person_replies.popitem(last=False)
-                if not back.stale:
-                    self._reply_goes_out(post)
+                self._keep_person_reply(post, back.stale)
             await self._note_question(ev, post)
             self._tell_person(PostEvent(post=post, channel_type=None, edited=False, replayed=ev.replayed,
                                         stale=back.stale, mark=self._pin(ch, ev.stream_seq)))
@@ -4644,6 +4637,16 @@ class NatsPort:
         asks.must_read(key)
         return _open_ask_seqs(key, time.time())
 
+    def _keep_person_reply(self, post: Post, stale: str) -> None:
+        """Plan B piece 6 (RT-6.11): a reply in the thread of an agent's NATS post (an ask's) is read with that
+        thread (`thread`, the reminders' answer check)."""
+        self._person_replies[post.id] = post
+        handover.undo(partial(self._person_replies.pop, post.id, None))
+        while len(self._person_replies) > self._memory:
+            self._person_replies.popitem(last=False)
+        if not stale:
+            self._reply_goes_out(post)
+
     def _agent_has(self, ch: str, i: backlog.Item) -> bool:
         """RT-6.65 step 4: whether the agent holds an answer of the person of `i` on its ask in `ch` that `i` ends (a no,
         a withdrawal) or, an answer itself, replaces: the last one this process told, which may still wait in the
@@ -4654,7 +4657,7 @@ class NatsPort:
         key, target = identity.key_now(self), post_id(ch, i.target)
         if i.kind == backlog.UNREACTION and i.unsure:
             return self._ended_unheard(key, target, i)
-        ends = i.kind == backlog.UNREACTION or self._is_no(ch, i)
+        ends = self._ends_one(ch, i)
         if not (ends or self._may_count(i.anchor)):
             return False
         if not key or not asks.readable(key):
@@ -4663,6 +4666,10 @@ class NatsPort:
             return self._holds_any(key, target)
         said = {_answer_key(i.emoji)} if i.kind != backlog.UNREACTION else set()
         return self._holds_other(key, target, i.anchor, said, ends=ends)
+
+    def _ends_one(self, ch: str, i: backlog.Item) -> bool:
+        """A withdrawal or a no."""
+        return i.kind == backlog.UNREACTION or self._is_no(ch, i)
 
     def _holds_other(self, key: str, target: str, anchor: str, said: set[str], *, ends: bool) -> bool:
         """Whether the agent holds an answer of `anchor` to its ask `target` that is none of `said`."""
@@ -5141,6 +5148,15 @@ class NatsPort:
         handover.undo(mark.settle)
         return mark
 
+    def _replay_reaction(self, given: tuple[str, ...], *, back: bool) -> None:
+        """The replay need not bring the reaction `given`; one taken `back` and given again counts again, also for it."""
+        if not back:
+            self._replay_saw(given)
+            return
+        if given in self._replay_seen:
+            handover.undo(partial(self._replay_saw, given))
+        self._replay_seen.pop(given, None)
+
     def _on_person_reaction(self, ev: natsbus.PersonEvent, cid: str) -> None:
         """_on_person's reaction or its removal (_on_taken_back): judged, kept for the reads and told, unless
         its key is held. A chat answer on an open ask of this session that repeats its person's
@@ -5153,13 +5169,7 @@ class NatsPort:
             asks.must_read(identity.key_now(self))
         if not self._keys.take_reaction(m.kind, m.mm, m.emoji, ev.anchor):
             return
-        if m.kind == "reaction":
-            self._replay_saw(("reaction", m.mm, m.emoji, ev.anchor))
-        else:  # taken back: given again it counts again, also for the replay
-            given = ("reaction", m.mm, m.emoji, ev.anchor)
-            if given in self._replay_seen:
-                handover.undo(partial(self._replay_saw, given))
-            self._replay_seen.pop(given, None)
+        self._replay_reaction(("reaction", m.mm, m.emoji, ev.anchor), back=m.kind != "reaction")
         self._people_at[ch] = max(self._people_at.get(ch, 0), ms)
         seq = m.ref if m.ref is not None and self._on_nats(ch, m.ref) else None
         if m.kind == "unreaction":
@@ -7770,14 +7780,19 @@ class NatsPort:
             watermark.reply_from(me, dm_post_id(first), ms)  # RT-6.67 step 11: where the next process reads again
         self._keep_dm_post(seq, post)
         if self._replayed_for_gate(DM_SINCE, seq, ms):
-            if (late := self._late(DM_SINCE, seq, ms)) is not None:
-                self._tell_late(PostEvent(post=self.with_links(post), channel_type="D", edited=False, mark=late,
-                                          **({"replayed": True} | self.dm_read_back(post))))
-                return
-            await self._hold_replayed(post)
-            return  # RT-6.63 step 7: read again for a held post's release, handed to nobody
+            await self._replayed_dm(seq, ms, post)
+            return
         self._tell_dm(PostEvent(post=self.with_links(post), channel_type="D", edited=False,
                                 **self.dm_read_back(post)))
+
+    async def _replayed_dm(self, seq: int, ms: int, post: Post) -> None:
+        """A person's direct message of a replay: told where it was missing (RT-6.35 step 3a), else read again for a
+        held post's release and handed to nobody (RT-6.63 step 7)."""
+        if (late := self._late(DM_SINCE, seq, ms)) is not None:
+            self._tell_late(PostEvent(post=self.with_links(post), channel_type="D", edited=False, mark=late,
+                                      **({"replayed": True} | self.dm_read_back(post))))
+            return
+        await self._hold_replayed(post)
 
     async def _hold_replayed(self, post: Post) -> None:
         """The rule of RT-6.63 step 5 for a direct message read again for the gate: the files of a post that is

@@ -782,9 +782,13 @@ def expired(uid: str, post_id: str, at: float = 0, *, thread: bool = False) -> b
     asks, seen, whom = _read_all(uid)
     when = at or time.time()
     gone = _lapsed_of(uid, asks, seen, whom)
-    hits = [pid in gone or when - t >= APPROVAL_SEC for pid, t in asks.items()
-            if pid == post_id or (thread and whom.get(pid, "").split(" ")[1:] == [post_id])]
+    hits = [pid in gone or when - t >= APPROVAL_SEC for pid, t in asks.items() if _meant(whom, pid, post_id, thread)]
     return bool(hits) and all(hits)
+
+
+def _meant(whom: Mapping[str, str], pid: str, post_id: str, thread: bool) -> bool:
+    """Whether the open ask `pid` is the post `post_id` or, with `thread`, in the thread with that root."""
+    return pid == post_id or (thread and whom.get(pid, "").split(" ")[1:] == [post_id])
 
 
 def approval_open(uid: str, post_id: str, *, thread: bool = False) -> bool:
@@ -816,13 +820,19 @@ def held_by(uid: str, ask: str, told: Mapping[str, str]) -> dict[str, bool]:
     """RT-6.65 step 4: the people whose answer to the open ask the agent holds, no refusal and not taken back, each with
     whether it counted: by the last word this process `told` of them, else as `holds` knows it. "" for one given as a
     reply, which names nobody."""
-    none, start = {WITHDRAWN, *noes(uid, ask)}, f"{ask}:"
-    said = {who: {w.answer} for (pid, who), w in last_words(uid).items() if pid == ask}
-    seen = {s.removeprefix(start).rpartition(":")[0] for s in _read(uid)[1] if s.startswith(start)}
-    said |= {who: _heard(uid, ask, who) for who in seen - said.keys()} | {who: {a} for who, a in told.items()}
+    none = {WITHDRAWN, *noes(uid, ask)}
+    said = _said_on(uid, ask) | {who: {a} for who, a in told.items()}
     counted = {who for pid, who in last_words(uid, COUNTED) if pid == ask}
     out = {who: who in counted for who, answers in said.items() if answers - none}
     return out | ({"": True} if ask in _read_answered(uid) and not counted else {})
+
+
+def _said_on(uid: str, ask: str) -> dict[str, set[str]]:
+    """What the people said on the ask as the file knows it: each one's last word, without one their `_heard`."""
+    start = f"{ask}:"
+    said = {who: {w.answer} for (pid, who), w in last_words(uid).items() if pid == ask}
+    seen = {s.removeprefix(start).rpartition(":")[0] for s in _read(uid)[1] if s.startswith(start)}
+    return said | {who: _heard(uid, ask, who) for who in seen - said.keys()}
 
 
 def _heard(uid: str, ask: str, person: str) -> set[str]:
@@ -913,12 +923,24 @@ def refuses(uid: str, post_id: str) -> bool:
     return len(answers) != 2 or go_no_go_of(answers)
 
 
+def _servers_own(uid: str, post_id: str) -> bool:
+    """`is_foreign`, and of an ask whose card is gone from the file whether a held request's entry names it. While the
+    store cannot tell it is taken as the agent's: its third answer may be a go."""
+    if typed_of(_all_cards(uid).get(post_id, "")):
+        return is_foreign(uid, post_id)
+    from . import foreignhold, foreignopenask  # late: a hook reads this module without the signatures' library
+    try:
+        return foreignopenask.entry_of_ask(uid, post_id) is not None
+    except foreignhold.Busy:
+        return False
+
+
 def noes(uid: str, post_id: str) -> frozenset[str]:
     """The words that are a no to that ask: 👎 where it `refuses`; 3️⃣ too on the server's own for a held request, 2️⃣
     where the ask offers go and no-go, nothing, or the file does not say what."""
     if not refuses(uid, post_id):
         return frozenset()
-    if is_foreign(uid, post_id):
+    if _servers_own(uid, post_id):
         return frozenset({"no", "choice 3"})
     return frozenset({"no", "choice 2"} if len(answers_of(uid, post_id)) in (0, 2) else {"no"})
 
@@ -1177,16 +1199,22 @@ def queued(uid: str, target: str = "") -> list[dict[str, Any]]:
     out = [e for e in _returned.get(_path(uid), ()) if not target or e["target"] == target.lower()]
     now = time.time()
     for v in _lines(uid, "QUEUED"):
-        who, _, blob = v.partition(" ")
-        try:
-            entry = json.loads(base64.b64decode(blob))
-        except ValueError:
-            continue
-        if (isinstance(entry, dict) and entry.get("target") == who
-                and now - float(entry.get("at", now)) < MAX_AGE_SEC
-                and (not target or who == target.lower())):
+        entry = _queued_entry(v, now)
+        if entry is not None and (not target or entry["target"] == target.lower()):
             out.append(entry)
     return out
+
+
+def _queued_entry(line: str, now: float) -> dict[str, Any] | None:
+    """The waiting ask of a QUEUED line, None for one that does not read or is older than MAX_AGE_SEC."""
+    who, _, blob = line.partition(" ")
+    try:
+        entry = json.loads(base64.b64decode(blob))
+    except ValueError:
+        return None
+    good = (isinstance(entry, dict) and entry.get("target") == who
+            and now - float(entry.get("at", now)) < MAX_AGE_SEC)
+    return entry if good else None
 
 
 @contextlib.contextmanager

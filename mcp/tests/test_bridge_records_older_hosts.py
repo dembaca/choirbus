@@ -376,6 +376,7 @@ PROVEN = {
         # `pattern`, RT-6.62 step 10) with the open call's review fixes: the tags pass
         # #807 round 5: `pattern.offer` tells no change, the carrier's end does on the loop: the tags pass again
         # the digest is drawn on the probe tree that merges the eight 0.134.0 chains: the tags pass
+        # Helpers split out of asks, backlog and `NatsBus`, no behaviour: the tags pass again
         "e2464848d7fe9cdf9374eb5d2bbd04ad8e16984cfa46932fd40b8ccfe311299f",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
