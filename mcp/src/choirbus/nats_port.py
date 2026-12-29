@@ -2935,11 +2935,13 @@ class NatsPort:
         author only the bridge posts under: an agent's bot of the bridge's records (fresh, or kept 24 h for one
         that left, `_agent_bot`), whichever agent it is (the sender of a post before this process is not known).
         The prop alone hides nothing: a person's post, or any account no bot record names, is no such copy.
-        An open ask's copy stays (RT-6.11 step 7), and so does one of a post that may be `missing`."""
+        An open ask's copy stays (RT-6.11 step 7), where the asks cannot be read that of any post of the session's own,
+        and so does one of a post that may be `missing`."""
         got = parse_post_id(str(post.props.get(f"{self._s.props_prefix}{_NATS_ID}", "")))
         if got is None or got[0] != home or not handed[0] <= got[1] <= handed[1] or watermark.within(missing, got[1]):
             return False
-        if self._open_ask(home, got[1]) is not False:
+        ask = self._open_ask(home, got[1])
+        if ask or (ask is None and await self._own_copy(post, home) is not None):
             return False
         agent = self._recorded_agent(post.user_id)
         return bool(agent) and await self._agent_bot(post.user_id, home, {agent})
