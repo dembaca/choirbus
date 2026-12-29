@@ -25,7 +25,8 @@ import pytest
 from test_vibe_e2e import CONFIG, REPLY, ROOT, VIBE, FakeModel, text, world
 from test_vibe_wake import CALL_LIMIT_S, LOOP, OWN, AppServer, WakeBus
 
-#: The session_start text has the agent schedule exactly this, every 5 minutes.
+#: What the session_start text has the agent schedule, every 5 minutes; the test asks for
+#: 30 s so the pass comes sooner, the shortest interval Vibe allows.
 SCHEDULE = {"tool": "cron", "args": {"action": "schedule", "interval_seconds": 30, "prompt": LOOP}}
 LIST = {"tool": "cron", "args": {"action": "list"}}
 
@@ -124,9 +125,10 @@ def test_the_loop_is_created_once(self_loop: SelfLoop) -> None:
     assert [l.get("prompt") for l in self_loop.loops["after create"]] == [LOOP]
 
 
-def test_the_loop_is_not_created_twice_after_a_resume(self_loop: SelfLoop) -> None:
-    """The loop belongs to the session; a resume keeps it — once, its next fire time aside —
-    and `cron`'s list still sees it."""
+def test_a_resume_keeps_the_loop_listed(self_loop: SelfLoop) -> None:
+    """What this can show with a stand-in model: the loop itself survives a resume — still
+    one entry, its next fire time aside — and the agent's `cron` list still sees it. That a
+    real model would not schedule a second one is obedience, not mechanics."""
     shape = [{k: l.get(k) for k in ("id", "prompt", "intervalSeconds")}
              for l in self_loop.loops["after resume"]]
     assert shape == [{k: l.get(k) for k in ("id", "prompt", "intervalSeconds")}

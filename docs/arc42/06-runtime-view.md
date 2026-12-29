@@ -3886,6 +3886,6 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 | 4 | The hook cannot keep its count | It does not refuse the turn's end: uncounted retries could loop |
 | 5 | The mark fails | The same posts hold the turn no second time; the next turn names them again |
 | 6 | The loop's text differs from the fixed one, for one because the model worded it (`/loop 5m …` on one line) | Not recognised: every pass starts the agent and costs a turn. The agent's `session_start` words are the fixed ones; by hand the person copies them into the form |
-| 6 | The session was resumed (Vibe 3.2.1) | A pass of the loop runs no hook and reaches no model, whatever made the loop: the loop stays listed and does nothing; not the plugin's to fix |
+| 6 | The session was resumed (Vibe 3.2.1) | A pass of the loop completes without reaching the model, whatever made the loop and whether it was made before or after the resume: the loop stays listed and wakes nobody; not the plugin's to fix |
 | 6 | The person types exactly the loop's two lines | Treated as a pass; refused while nothing waits, and Vibe shows the hook's reason |
 | 7 | No server, no bus session (`503`), a broken answer, none within 8 s, no Python, or the hook itself fails | The pass is refused, never let through; the next one asks again. The hook ends itself after 10 s of its 15 s, since Vibe lets a prompt through when its hook times out |

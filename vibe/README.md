@@ -57,12 +57,8 @@ Run one Vibe session per project: a second one there would ask the first one's s
 Nothing on the bus can wake an idle Vibe session, but Vibe can repeat a prompt on a schedule.
 The `session_start` hook has the agent set up one wake loop as soon as it is on the bus: it
 lists its loops with Vibe's `cron` tool and schedules ours only if it is missing, every 5
-minutes, and tells you in one line that the loop exists.
-
-```
-Choirbus wake
-Read what waits for you on the bus with wait_for_events and deal with it.
-```
+minutes, and tells you in one line that the loop exists. The loop's title and instructions
+are the form's words under "By hand instead" below.
 
 On each pass a hook asks the session's bus server whether something waits. If so, the prompt
 starts the agent, which costs a turn. If not, or if the server does not answer, the hook refuses the
@@ -74,8 +70,9 @@ shows the two lines.
 - **The loop belongs to the session:** it runs only while the session is open and idle, and
   the shortest interval is `30s`. `/loop` lists it and `d` deletes it; if you delete it, the
   agent does not schedule it again in that session. A resume keeps the loop in the list, but in
-  Vibe 3.2.1 a pass of it after a resume runs no hook and reaches no model, whatever made the
-  loop — the loop is listed and does nothing until the session runs without a resume again.
+  Vibe 3.2.1 a pass of it after a resume completes without reaching the model, whatever made
+  the loop and whether it was made before or after the resume — the loop is listed and wakes
+  nobody; a fresh session works again.
 - **What you see on an empty pass (3.2.1):** two lines in the transcript, `⏵ Choirbus wake` and a
   rule. Your draft in the input stays. While another window has the focus, Vibe also rings the
   terminal's bell and sets the title to "Task Complete", as after any turn; `enable_notifications = false` in
