@@ -199,6 +199,24 @@ async def test_a_handover_pending_at_the_switch_is_not_broken(w: World) -> None:
     assert w.fake.withdrawn == [HOME]  # type: ignore[attr-defined]
 
 
+async def test_a_handover_posted_but_not_released_at_the_switch(w: World) -> None:
+    """RT-6.62 step 6 (#807): the holder posted a `HANDOVER` naming an agent but has not released when `ad-hoc`
+    starts: it posts its `HANDOVER` to nobody as well and withdraws; the named agent's `take` (on its own host in
+    `ad-hoc`, the same command) answers "no crown", and at the end no claim of this agent stands."""
+    await _three(w, {NAME_ME: 5, NAME_A: 6, NAME_B: 7})
+    await w.tick()
+    assert lease.crown_held(NAME_ME)
+    assert await lease.note_handover(w.port, [PREFIX + NAME_B], "") == NAME_B  # type: ignore[arg-type]
+    ad_hoc()
+    await w.tick()
+    assert len(handovers(w)) == 1 and not wears_crown(w)
+    assert w.fake.withdrawn == [HOME] and NAME_ME not in w.fake.claims[HOME]  # type: ignore[attr-defined]
+    assert HOME not in w.fake.handovers
+    assert await lease.command(w.port, "take") == lease.NO_CROWN_TAKE  # type: ignore[arg-type]
+    await w.tick()
+    assert NAME_ME not in w.fake.claims[HOME] and len(handovers(w)) == 1
+
+
 async def test_no_claim_before_the_wait_and_a_claim_made_meanwhile_is_withdrawn(w: World) -> None:
     """RT-6.62 step 5a (#807): before the trust carrier has caught up (or 30 s passed) the tick claims nothing;
     after the wait `coordinator` holds and it claims; a record that arrives later counts at the next tick and the
