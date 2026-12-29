@@ -21,6 +21,8 @@ from test_pattern import OWN_ATT, rec
 from test_pinning import DAY, NOW, OWN, _pin, _state
 from unsigned_world import ALICE, BOB, signed
 
+import asyncio
+
 from choirbus import askroute, crownmove, follow, lease, pattern, stall, trust
 
 T0 = NOW + 120  # the pattern module's clock: the records are made at NOW
@@ -418,3 +420,25 @@ async def test_the_handover_to_nobody_mentions_nobody(w: World, monkeypatch: pyt
     sent = [x for x in w.fake.sent if x[0] == "post" and stall.NO_CROWN_HANDOVER in str(x[2])]
     assert len(sent) == 1 and "@" not in str(sent[0][2]) and f"{PREFIX}{NAME_A} channel do it" in str(sent[0][2])
     assert "HANDOVER" in str(sent[0])
+
+
+async def test_the_first_claim_comes_right_after_the_wait(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 5a (#807): with an empty carrier and a long heartbeat the first claim comes when the bounded
+    wait ends, not a heartbeat later."""
+    monkeypatch.setenv("CB_HEARTBEAT_SEC", "60")
+    monkeypatch.setattr(pattern, "WAIT_SEC", 1.0)
+    _member(w)
+    follow.reset()
+    pattern.opened()
+
+    async def client() -> Any:
+        return w.port
+
+    t0 = time.monotonic()
+    task = asyncio.create_task(lease.heartbeat(client))
+    try:
+        while time.monotonic() - t0 < 8 and not w.fake.claimed_homes:
+            await asyncio.sleep(0.05)
+    finally:
+        task.cancel()
+    assert w.fake.claimed_homes == [HOME] and time.monotonic() - t0 < 4

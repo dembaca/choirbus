@@ -241,6 +241,15 @@ def waits(now: float | None = None) -> bool:
     return _opened is not None and _could_count() and not ready(now)
 
 
+def wait_left(now: float | None = None) -> float | None:
+    """Seconds until the bounded wait ends by its time (`WAIT_SEC` from the opening), None while none runs
+    (RT-6.62 step 5a: the heartbeat ticks then)."""
+    if not waits(now) or _opened is None:
+        return None
+    now = time.monotonic() if now is None else now
+    return max(0.0, _opened + WAIT_SEC - now)
+
+
 def _could_count() -> bool:
     """Whether a pattern record could count for this session (RT-6.62 step 5a): not on a host without a pinned
     key, nor where the session's own login record is there and names no home owner, or one that is not its own

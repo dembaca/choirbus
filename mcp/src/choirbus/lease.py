@@ -3073,7 +3073,7 @@ async def heartbeat(get_client: Callable[[], Awaitable[ChatPort | None]],
                         due = await watch(client)
                         if due is not None:
                             delay = min(delay, max(PENDING_POLL_SEC, due))
-                    next_tick = time.time() + delay
+                    next_tick = time.time() + min(delay, _wait_left())
                 elif crown_held(uid):
                     await set_status(client, "renew")  # the beat: no roster read, no watch
                     if _nats_home:
@@ -3098,6 +3098,15 @@ async def heartbeat(get_client: Callable[[], Awaitable[ChatPort | None]],
         except Exception as exc:  # noqa: BLE001
             log.debug("lease heartbeat skipped: %s", exc)
         await _pause(max(0.0, min(delay, crown_beat_sec())))
+
+
+def _wait_left() -> float:
+    """RT-6.62 step 5a: seconds until the bounded wait for the trust carrier ends, so the next tick claims right
+    then and not a heartbeat later; infinity while none runs."""
+    from . import pattern
+
+    left = pattern.wait_left()
+    return float("inf") if left is None else max(0.5, left)
 
 
 def _nats_arm_due(uid: str) -> bool:
