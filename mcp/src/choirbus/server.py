@@ -5585,14 +5585,15 @@ def _mine_in(posts: Sequence[Post], root: str, uid: str) -> bool | None:
     return None if unsure else False
 
 
-def _as_remembered(uid: str, root: str, mine: bool | None) -> tuple[bool | None, bool]:
-    """(in_my_thread, my_root) to judge a wake by (#1858): what _in_my_thread said, with what mine-<key>.env
-    remembers (ownpost.remembered). Only for waking: what is let through asks the thread itself. A thread
-    remembered as started is this agent's, read or not; one only written in leaves an unread thread in doubt,
+async def _thread_to_wake(item: dict[str, Any], uid: str, root: str) -> tuple[bool | None, bool]:
+    """(in_my_thread, my_root) to judge a wake by (#1858): what mine-<key>.env remembers (ownpost.remembered),
+    else or with it what _in_my_thread says. Only for waking: what is let through asks the thread itself. A thread
+    remembered as started is this agent's and is not read; one only written in leaves an unread thread in doubt,
     since the agent may have started it and a BLOCKED, NO or CANCEL post there would be lost."""
     kind = ownpost.remembered(uid, root)
     if kind == ownpost.STARTED:
         return True, True
+    mine = await _in_my_thread(item, uid)
     return (True if kind and mine is False else mine), root in _my_roots
 
 
@@ -5680,9 +5681,7 @@ async def _ack_settled(event: Any) -> None:
     client, uid = _get_client(), ""
     try:
         uid = await _my_id(client)
-        root = event.post.root_id
-        mine = root in _my_threads or bool(ownpost.remembered(uid, root)) or None
-        event.status = await statuspost.of(client, event.post, uid, mine=mine)
+        event.status = await statuspost.of(client, event.post, uid, mine=event.post.root_id in _my_threads or None)
     except Exception as exc:  # noqa: BLE001 — unsure: it wakes
         log.info("the ACK %s not judged by its thread: %s", event.post.id, type(exc).__name__)
         event.status = statuspost.TAKES
@@ -5716,7 +5715,7 @@ async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool 
     wake = await _open_wake(event, _plain_wake(uid, event.post if event is not None else None))
     if _new_agent_wakes(item, event, wake, uid, look):
         return channel.ADDRESSED  # RT-6.6 step 15: a new agent without a task wakes the holder; marked before any early return
-    mine, my_root = _as_remembered(uid, root, await _in_my_thread(item, uid))
+    mine, my_root = await _thread_to_wake(item, uid, root)
     if mine is None:
         if unsure and _wakes_in_doubt(item, event):
             return in_doubt
@@ -5863,7 +5862,7 @@ async def _mark_returned(e: Any, item: dict[str, Any], uid: str, wake: str, rout
     """_crown_events for one post that would wake as the crown or for a circle; no mark where its
     thread is unsure, or an agent has dealt with it (#1614: the listener's sessions read here)."""
     root = slim.root_of(item)
-    mine, my_root = _as_remembered(uid, root, await _in_my_thread(item, uid))
+    mine, my_root = await _thread_to_wake(item, uid, root)
     if mine is None:
         return
     _mark_crown(item, channel.wake_reason(
