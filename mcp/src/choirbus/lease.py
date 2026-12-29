@@ -2464,7 +2464,6 @@ async def _release_nats(client: ChatPort, source: NatsSource, uid: str, view: Cr
         return "not held by you: nothing to release"
     others = [c for c in view.candidates if c != view.me]
     target, note = _nats_target(source, view, rows, links, to)
-    _forget_handover()
     if others:
         # #618: the crown leaves here, as on the Mattermost path; without the line the log still held
         # it, so a crown that came back before the beat noted it lapsed wrote no `gained` (crownlog).
@@ -2476,7 +2475,8 @@ async def _release_nats(client: ChatPort, source: NatsSource, uid: str, view: Cr
             await _claim_again(source, client.work_channel_name.lower(), to=target[0] if target else "",
                                left=bool(others))
         except Exception as err:  # noqa: BLE001 — the bus gone or a timeout: the claim may have landed
-            return await _release_unconfirmed(client, err, bool(others))
+            return await _release_unconfirmed(client, err, bool(others))  # the HANDOVER's agent kept
+    _forget_handover()  # only once the claim is out: a release tried again still names it (#1836)
     if not others:
         return "released; no other fresh claim here, the crown stays with you"
     await _render(client)
