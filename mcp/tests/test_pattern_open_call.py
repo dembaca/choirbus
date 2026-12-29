@@ -339,6 +339,36 @@ async def test_a_turn_passed_on_is_handed_over_at_the_turns_end(three: World,
     assert await server._open_wake(SimpleNamespace(post=post), lease.WAKE_OPEN) == lease.WAKE_OPEN
 
 
+def test_the_watch_is_the_first_owner_agent_whose_presence_says_ad_hoc(three: World,
+                                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 7, question 3 of #807: agent-a, the owner's first, is an older host (no `pattern` in its
+    presence); this agent's says `ad-hoc`: its server answers a call nobody took. While no presence says it yet,
+    the first of the owner's agents as before."""
+    assert opencall.watch() == NAME_A
+    says = {200}  # the presence start of this agent's card (fake presences: opencall.speaks_adhoc reads them)
+    monkeypatch.setattr(opencall, "speaks_adhoc", lambda card, att, home: card.since in says)
+    assert opencall.watch() == NAME_ME
+    says.add(100)
+    assert opencall.watch() == NAME_A
+
+
+def test_speaks_adhoc_reads_the_presence_s_pattern(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 10's presence field `pattern`, only `"ad-hoc"` or absent: natsbus.home_pattern where it exists
+    (the home and owner checked), else the card's field; an older card without it says no."""
+    monkeypatch.delattr(natsbus, "home_pattern", raising=False)
+    assert opencall.speaks_adhoc(SimpleNamespace(pattern="ad-hoc"), None, HOME)
+    assert not opencall.speaks_adhoc(SimpleNamespace(pattern=None), None, HOME)
+    assert not opencall.speaks_adhoc(natsbus.PresenceCard(since=1), None, HOME)
+    seen: list[tuple[Any, Any, str]] = []
+
+    def home_pattern(card: Any, att: Any, home: str) -> str:
+        seen.append((card, att, home))
+        return ""
+
+    monkeypatch.setattr(natsbus, "home_pattern", home_pattern, raising=False)
+    assert not opencall.speaks_adhoc(SimpleNamespace(pattern="ad-hoc"), "att", HOME) and seen[0][1:] == ("att", HOME)
+
+
 async def test_all_gone_the_watch_answers_at_once(w: World) -> None:  # noqa: F811
     """RT-6.62 step 7, #807: nobody awake (the others gone, this agent 💤): a trusted human's post wakes nobody,
     and the watch (this agent's server) answers at once: never silently nobody."""

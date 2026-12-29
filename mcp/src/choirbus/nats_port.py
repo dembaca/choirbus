@@ -6790,25 +6790,30 @@ class NatsPort:
                                circles=_attested_circles([*order, holder], agents),
                                my_anchor=_holder_owner(agents.get(me))[1])
 
-    def open_order(self, home: str) -> tuple[tuple[str, str, frozenset[str]], ...]:
+    def open_order(self, home: str) -> tuple[tuple[str, str, frozenset[str], bool], ...]:
         """RT-6.62 step 7 (ADR-026 point 5): the listening agents of `home` in the open call's order, the start of
         their presence (the card's `since`, oldest first; one that states none last) and then their NATS name, each
-        as (name, owner anchor, owner and trusted anchors) from its login record. Only home agents that are not
-        offline and have a usable record (`_circle`), so every server that reads the same records orders alike.
-        () while the bus cannot be read."""
+        as (name, owner anchor, owner and trusted anchors, whether its presence says it runs `ad-hoc`:
+        opencall.speaks_adhoc) from its login record. Only home agents that are not offline and have a usable
+        record (`_circle`), so every server that reads the same records orders alike. () while the bus cannot be
+        read."""
+        from . import opencall  # here: opencall imports lease, which nats_port's users import
+
         bus = self._live()
         if bus is None or not bus.connected or not bus.synced:
             return ()
-        rows: list[tuple[tuple[float, str], tuple[str, str, frozenset[str]]]] = []
+        rows: list[tuple[tuple[float, str], tuple[str, str, frozenset[str], bool]]] = []
         for name in bus.member_names(home):
             stated = bus.home_of(name)
             if bus.presence_of(name) == "offline" or (stated is not None and stated != home):
                 continue
             if (circle := self._circle(name)) is None:
                 continue
-            since = bus.card_of(name).since
+            card = bus.card_of(name)
+            since = card.since
             rows.append(((float("inf") if since is None else float(since), name),
-                         (name, circle.owner_anchor, frozenset({circle.owner_anchor, *circle.trusted_anchors}))))
+                         (name, circle.owner_anchor, frozenset({circle.owner_anchor, *circle.trusted_anchors}),
+                          opencall.speaks_adhoc(card, bus.attestation_of(name), home))))
         return tuple(entry for _, entry in sorted(rows))
 
     def agent_circle(self, agent: str) -> tuple[str, frozenset[str]] | None:

@@ -837,7 +837,7 @@ def _no_crown_now() -> bool:
         return False
 
 
-def open_order() -> tuple[tuple[str, str, frozenset[str]], ...]:
+def open_order() -> tuple[tuple[str, str, frozenset[str], bool], ...]:
     """RT-6.62 step 7: the home's listening agents in the open call's order (NatsPort.open_order), () off NATS
     or while it cannot be read."""
     fn = getattr(_nats_source, "open_order", None)

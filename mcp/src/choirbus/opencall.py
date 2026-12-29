@@ -33,7 +33,7 @@ from collections.abc import Awaitable, Callable, Collection, Coroutine
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, gate, lease, life, stats, tasks
+from . import a2a, gate, lease, life, natsbus, stats, tasks
 from .model import Mark
 
 from .model import Post  # noqa: TC001 — a dataclass field's type
@@ -114,7 +114,7 @@ def _trusting(author: str) -> list[str]:
     anchor = _anchor(author)
     if not anchor:
         return []
-    return [name for name, _owner, circle in lease.open_order() if name != author and anchor in circle]
+    return [name for name, _owner, circle, _adhoc in lease.open_order() if name != author and anchor in circle]
 
 
 def trusted_by_any(author: str) -> bool:
@@ -123,10 +123,26 @@ def trusted_by_any(author: str) -> bool:
 
 
 def watch() -> str:
-    """The watch's server (RT-6.62 step 9's order): the first of the home owner's agents in the open call's
-    order, awake or not; '' when none is known."""
+    """The server that answers a call nobody took (RT-6.62 step 9's order): the first of the home owner's agents in
+    the open call's order, awake or not, whose presence says it runs the open call (`speaks_adhoc`: an older host
+    does not); while no presence of the order says so yet (hosts before the field), the first of them. '' when
+    none is known."""
     owner = _home_owner()
-    return next((name for name, own, _c in lease.open_order() if owner and own == owner), "")
+    order = lease.open_order()
+    own = [(name, adhoc) for name, o, _c, adhoc in order if owner and o == owner]
+    if any(adhoc for *_, adhoc in order):
+        return next((name for name, adhoc in own if adhoc), "")
+    return own[0][0] if own else ""
+
+
+def speaks_adhoc(card: Any, att: Any, home: str) -> bool:
+    """An agent's presence says it runs `ad-hoc` in `home` (its `pattern`, RT-6.62 step 10), read through
+    natsbus.home_pattern (the home and its owner checked against the login record) where that exists, else the
+    card's own field; a card without it (an older host) says no."""
+    read = getattr(natsbus, "home_pattern", None)
+    if read is not None:
+        return bool(read(card, att, home) == "ad-hoc")
+    return getattr(card, "pattern", None) == "ad-hoc"
 
 
 def _home_owner() -> str:
