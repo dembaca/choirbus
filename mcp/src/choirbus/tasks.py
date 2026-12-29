@@ -217,6 +217,7 @@ def build(
     counted: Callable[[str], bool] | None = None,
     calls: Collection[str] = (),
     moved: dict[str, int] | None = None,
+    threads: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """The tasks of the work channel: top-level TASK / DELEGATE posts and
     their threads, newest change last. Only the task's own thread moves it:
@@ -229,7 +230,9 @@ def build(
     -> the follow record that covered it (RT-6.54 step 5). `bots`: the bridge's bot records, bot
     id -> the agent's NATS name (`_author`). `counted` (RT-6.62 step 8, an `ad-hoc` home): whether a take by
     that author id counts, None for any; `calls`: roots that are open calls, taken like a TASK.
-    `moved` gets each task's movement (#1862): the time of the newest post in its thread, by anyone."""
+    `moved` gets each task's movement (#1862): the time of the newest post in its thread, by anyone;
+    `threads` each post of a task's thread -> its task id, by the same aliases (a reply over NATS
+    under a copied root's NATS post included)."""
     now_ms = now_ms or int(time.time() * 1000)
     order = _live(posts)
 
@@ -252,14 +255,14 @@ def build(
             tasks[p.id] = {
                 "task": p.id, "title": title(msg), "by": who(p), "agent": None,
                 "status": "open", "spec": ", ".join(dict.fromkeys(refs).keys()) or None,
-                "pr": None, "branch": None, "updated": p.create_at, "_moved": p.create_at,
+                "pr": None, "branch": None, "updated": p.create_at, "_moved": p.create_at, "_thread": [p.id],
                 "mandated": (mandated or {}).get(p.id),
                 "followed": followed.get(p.id),
                 "_candidates": _candidates(msg, bot_named, who(p)),
                 "_counted": counted,
             }
     _follow(tasks, order, _aliases(order, tasks, names, bots), who, coordinators)
-    _movement(tasks, moved)
+    _movement(tasks, moved, threads)
 
     out = []
     for t in tasks.values():
@@ -293,14 +296,19 @@ def _follow(tasks: dict[str, dict[str, Any]], order: Sequence[Post], alias: Mapp
         if t is None:
             continue
         t["_moved"] = max(t["_moved"], p.create_at)  # any post in its thread (#1862)
+        t["_thread"].append(p.id)
         if _moves(t, p):
             _apply(t, p, who(p), coordinators)
 
 
-def _movement(tasks: Mapping[str, Mapping[str, Any]], moved: dict[str, int] | None) -> None:
-    """`build`'s `moved`: task id -> its newest thread post's time (#1862)."""
+def _movement(tasks: Mapping[str, Mapping[str, Any]], moved: dict[str, int] | None,
+              threads: dict[str, str] | None) -> None:
+    """`build`'s `moved`: task id -> its newest thread post's time, and `threads`: post id -> its
+    task id (#1862)."""
     if moved is not None:
         moved.update({tid: int(t["_moved"]) for tid, t in tasks.items()})
+    if threads is not None:
+        threads.update({pid: tid for tid, t in tasks.items() for pid in t["_thread"]})
 
 
 def _moves(t: Mapping[str, Any], p: Post) -> bool:

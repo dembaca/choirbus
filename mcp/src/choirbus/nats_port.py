@@ -273,6 +273,7 @@ HISTORY_MARGIN_MS = 60_000  # inside that bound, so the bridge's clock never ref
 # page per request (#457); an older bridge refuses the key, and the read walks forward as before
 # until it is asked again after HISTORY_NEWEST_RETRY_SEC.
 HISTORY_NEWEST_RETRY_SEC = 3600.0
+HISTORY_BUSY_RETRY_SEC = 0.5  # a `busy` history answer within a deadline is asked again this often (#1862)
 # An older bridge's strict decode refuses the key: Go's `json: unknown field "newest"`, matched
 # by its two parts so a rewording of either side of the message still falls back.
 _NO_NEWEST = ("unknown field", '"newest"')
@@ -1031,6 +1032,13 @@ def _send_end(exc: Exception, written: bool) -> str:
     if isinstance(exc, bridge_requests.RequestError) and exc.refused:
         return _DOUBT if exc.code == "retry" else _SURE
     return _DOUBT if written else _UNSENT
+
+
+def _history_busy(exc: Exception) -> bool:
+    """The bridge's answer to a second history read while one of this agent's still runs
+    (`errBusy` in services/bridge/internal/history, no code of its own)."""
+    return (isinstance(exc, bridge_requests.RequestError) and exc.refused
+            and (exc.code == "busy" or str(exc).startswith("busy: a history read")))
 
 
 def _busy(exc: Exception) -> bool:
@@ -5961,16 +5969,16 @@ class NatsPort:
         back, one Mattermost page, `before` its cursor (#457). One request runs at a time (the bridge answers `busy` to
         a second read). A failed or malformed answer raises, which the reads turn into nothing:
         never Mattermost for a channel whose people are on the bus. `timeout` (#1862: the time a
-        deadline leaves) bounds the wait for the lock and the request, at most HISTORY_SEC.
+        deadline leaves) bounds the wait for the lock and the request, at most HISTORY_SEC, and
+        within it a `busy` answer is asked again every HISTORY_BUSY_RETRY_SEC: a read cut at its
+        deadline still runs on the bridge, which refuses the next one while it does.
         """
         bus = self._live()
         if bus is None or getattr(bus, "_nc", None) is None:
             raise _HistoryError("the bus is not connected")
         payload = _history_payload(channel, since=since, thread=thread, limit=limit, newest=newest,
                                    before=before, nats_thread=nats_thread)
-        wait = None if timeout is None else min(bridge_requests.HISTORY_SEC, max(0.0, timeout))
-        async with asyncio.timeout(wait), self._history_lock:
-            answer = await bridge_requests.request(cast(NatsBus, bus), "history", payload, timeout=wait)
+        answer = await self._history_ask(cast(NatsBus, bus), payload, timeout)
         parts: Any = answer.get("parts") if isinstance(answer, Mapping) and "parts" in answer else [answer]
         if not isinstance(parts, list) or not parts:
             raise _HistoryError("the bridge's history answer has no parts")
@@ -6112,6 +6120,19 @@ class NatsPort:
                 continue
             out[raw_id] = post_id(channel, got[1])
         return out
+
+    async def _history_ask(self, bus: NatsBus, payload: Mapping[str, Any], timeout: float | None) -> Any:
+        """`_history`'s request; with a `timeout`, a `busy` answer is asked again while time is left (#1862)."""
+        end = None if timeout is None else time.monotonic() + timeout
+        while True:
+            wait = None if end is None else min(bridge_requests.HISTORY_SEC, max(0.0, end - time.monotonic()))
+            try:
+                async with asyncio.timeout(wait), self._history_lock:
+                    return await bridge_requests.request(bus, "history", payload, timeout=wait)
+            except bridge_requests.RequestError as exc:
+                if end is None or not _history_busy(exc) or end - time.monotonic() <= HISTORY_BUSY_RETRY_SEC:
+                    raise
+            await asyncio.sleep(HISTORY_BUSY_RETRY_SEC)
 
     @staticmethod
     def _history_record(raw: Mapping[str, Any], anchor: str, account: str) -> Mapping[str, Any] | None:

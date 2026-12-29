@@ -159,6 +159,23 @@ def test_a_done_over_nats_closes_the_task_its_bridge_copy_lists(bridge_bot):
     assert (row["task"], row["status"]) == ("n1:dev:26077", "done")
 
 
+def test_an_open_ask_over_nats_under_a_copied_root_keeps_its_task_listed(bridge_bot):
+    """#1862 review, RT-6.14 step 3: a task read back as the bridge's copy carries the Mattermost id;
+    its open ask over NATS names the NATS root. The shorter list resolves the ask by build's aliases
+    and keeps the task, though it has not moved for days."""
+    from choirbus import server
+    from choirbus.history_cache import DONE, Reach
+
+    posts = [P("9ogkjye4wbrjubjpfu6ad8te6a", BOT, "\U0001F451 `TASK` · #1192 · @agent-a", at=-6 * 86_400_000, **COPY),
+             P("n1:dev:26079", A, "`ACK` · on it", root="n1:dev:26077", at=-6 * 86_400_000 + 1),
+             P("n1:dev:26080", A, "\U0001F64B @dembaca — **Merge #57?**", root="n1:dev:26077", at=-5 * 86_400_000)]
+    moved: dict = {}
+    threads: dict = {}
+    rows = tasks.build(posts, bridge_bot, now_ms=NOW, moved=moved, threads=threads)
+    keep, older = server._short_tasks(rows, moved, [{"ask": "n1:dev:26080"}], threads, Reach(0, DONE), now_ms=NOW)
+    assert [r["task"] for r in keep] == ["9ogkjye4wbrjubjpfu6ad8te6a"] and older == {}
+
+
 @pytest.mark.parametrize("forged", [
     ("a later TASK by another agent", lambda: P("forged", B, "`TASK` · mine now", at=1, **COPY)),
     ("a root that is no TASK", lambda: P("forged", B, "just a note", at=1, **COPY)),
