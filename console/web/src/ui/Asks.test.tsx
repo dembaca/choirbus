@@ -989,11 +989,11 @@ describe("the expired asks, a folded section below the open ones (#1820, RT-6.43
     expect(section(page([base, late], { id: base.id }))).toContain('aria-expanded="false"')  // a link elsewhere
   })
 
-  it("marks its rows neither for you nor may answer, open or expired; agent gone stays", () => {
+  it("marks its rows neither for you nor may answer, open or expired; away stays", () => {
     const open = section(page([{ ...late, forMe: null }, later, { ...late, id: "e3" }], { id: "e2" }))
     expect(open.match(/asks__row/g)).toHaveLength(3)
     for (const chip of ["chip--for-me", "chip--may-answer", "chip--open", ">expired<", ">n/a<"]) expect(open).not.toContain(chip)
-    expect(open).toContain(">agent gone</span>")
+    expect(open).toContain(">away</span>")
   })
 
   it("goes by the server's word alone: an old open ask stays open, no ask is ever left out", () => {

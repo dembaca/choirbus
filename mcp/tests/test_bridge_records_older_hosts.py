@@ -350,6 +350,8 @@ PROVEN = {
         # merged with the 0.134.0 permission-prompt chain (14ccf9ee2), the digest recomputed: the tags pass again
         # #770: natsbus reads a console remark beside the answer (`_on_remark_deliver`), which no older
         # reader reaches: the tags pass, only the digest moves
+        # #1547 merged into that: the bus's record at the bye keeps the open asks (`_bye_ask_body`), which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again, v0.133.0 too
         "5ae0f4fbca2ec51ff6dcab963b7b12ca210e509b833d8a436c18cc7890262172",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;

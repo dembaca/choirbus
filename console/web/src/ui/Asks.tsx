@@ -191,7 +191,7 @@ export function answeredText(ask: Ask): string {
  * the operator last opened the thread. A click on the
  * row unfolds it: the need's decision, the answer box and "Chat with agent". Asks
  * the server calls expired (24 h without an answer) stand in a folded section below
- * (ExpiredAsks); those of an agent without fresh presence are "agent gone" (RT-6.43 step 6). The answer buttons send (RT-6.43 step 14) only where the server
+ * (ExpiredAsks); those of an agent without fresh presence are "away" (RT-6.43 step 6). The answer buttons send (RT-6.43 step 14) only where the server
  * says the console may answer (`consoleAnswer`: an ask over NATS, whole, open, of a
  * reachable agent on 0.111.0 or later); elsewhere they are disabled and say where to
  * answer (whyNotHere). The need is plain text, never markup. */
@@ -539,9 +539,9 @@ function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, chil
         </span>
         <span className="asks__age num muted">{since(ask.at)}</span>
         <span className="asks__state">
-          {ask.end === "open" && <span className="chip chip--open">open</span>}
+          {ask.end === "open" && <OpenChip ask={ask} />}
           {ask.end === "answered" && answeredText(ask)}
-          {ask.agentGone && <span className="chip chip--expired" title="no fresh presence of the asking agent">agent gone</span>}
+          {ask.agentGone && <span className="chip chip--away">away</span>}
           <UnsignedChip ask={ask} />
         </span>
         {onThread && <button type="button" className="asks__thread" title="Open the thread"
@@ -555,6 +555,11 @@ function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, chil
       {box ?? (open && children)}
     </li>
   )
+}
+
+/** An open ask's state: "sent" once this login answered an ended agent's ask (#1547), else "open". */
+function OpenChip({ ask }: { ask: Ask }) {
+  return ask.sent ? <span className="chip chip--sent">sent</span> : <span className="chip chip--open">open</span>
 }
 
 /** A row's item: the ask a link pointed at (#669) is marked, current, and held for
@@ -723,23 +728,47 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, th
       )}
       {!ask.forMe && ask.human &&
         <p className="muted small">Meant for {ask.human}; you may answer because the asking agent trusts you.</p>}
-      {!expired && answers.length > 0 && (!here
-        ? <AnswerButtons answers={answers} why={whyNotHere(ask)} />
-        : login.stale ? <LoginAgain href={login.href} />
-        : <AnswerHere api={api} ask={ask} answers={answers} onAnswered={onAnswered} who={who}
-            onLoginStale={onLoginStale} />)}
+      {!expired && answers.length > 0 && <AnswerArea api={api} ask={ask} answers={answers} onAnswered={onAnswered}
+        who={who} login={login} onLoginStale={onLoginStale} />}
       <DisabledWhy ask={ask} expired={expired} here={here} waited={waited && !login.stale ? answers : null} />
       {remark}
     </div>
   )
 }
 
+/** The buttons of an answer box: those that send, else disabled ones (those of a sent answer keep it
+ * pressed), else the way to a fresh login. */
+function AnswerArea({ api, ask, answers, onAnswered, who, login, onLoginStale }: {
+  api: ConsoleApi
+  ask: Ask
+  answers: string[]
+  onAnswered: () => void
+  who: string | null
+  login: LoginGate
+  onLoginStale: (href: string | null) => void
+}) {
+  const here = canAnswer(ask)
+  if (here && !login.stale) {
+    return <AnswerHere api={api} ask={ask} answers={answers} onAnswered={onAnswered} who={who}
+      onLoginStale={onLoginStale} />
+  }
+  if (ask.sent) {
+    // after a yes the "no" still goes: with a login too old for it, the way to a fresh one stands below
+    return (<>
+      <SentButtons answers={answers} sent={ask.sent} />
+      {here && stillGoes(answers, ask.sent, 1) && <LoginAgain href={login.href} />}
+    </>)
+  }
+  return here ? <LoginAgain href={login.href} /> : <AnswerButtons answers={answers} why={whyNotHere(ask)} />
+}
+
 /** The line under disabled buttons: an expired ask, one the console cannot answer, and one whose class has
- * not come for long (#1767; `waited`: its answers). */
+ * not come for long (#1767; `waited`: its answers). None for an ended agent once this login sent an answer
+ * (#1547), nor the class line for one: its terminal is gone. */
 function DisabledWhy({ ask, expired, here, waited }: {
   ask: Ask; expired: boolean; here: boolean; waited: readonly string[] | null
 }) {
-  if (!expired && here && waited === null) return null
+  if (!expired && (ask.sent || (here && (waited === null || ask.agentGone)))) return null
   return (
     <p className="muted small asks__why">
       {expired ? "Expired: older than 24 hours, an answer approves nothing."
@@ -857,10 +886,14 @@ export type Outcome =
 
 /** What the answer buttons hold: the picked answer's position and the card hash it was
  * picked on, a send under way, and what the last send came to. */
-export interface AnswerState { picked: number | null; card: string | null; busy: boolean; outcome: Outcome | null }
+export interface AnswerState {
+  picked: number | null; card: string | null; busy: boolean; outcome: Outcome | null
+  /** The server has said `sent` for this ask (#1547, serverSays). */
+  serverSent?: boolean
+}
 export type AnswerAction =
-  | { type: "pick"; at: number; card?: string } | { type: "cancel" } | { type: "sending" }
-  | { type: "card"; card: string } | { type: "done"; outcome: Outcome }
+  | { type: "pick"; at: number; card?: string; again?: boolean } | { type: "cancel" } | { type: "sending" }
+  | { type: "card"; card: string } | { type: "server"; sent: boolean } | { type: "done"; outcome: Outcome }
 export const ANSWER_START: AnswerState = { picked: null, card: null, busy: false, outcome: null }
 
 const sentAlready = (s: AnswerState): boolean =>
@@ -871,13 +904,25 @@ const sentAlready = (s: AnswerState): boolean =>
  * outcome and clears the pick. A pick or a Cancel while a send runs, or a pick after one
  * went out, changes nothing. A new card (the ask's wording read again and changed) clears
  * a pick made on the old one: the person decides again on what is shown now. */
+/** No answer is picked while one is being sent, nor after one went out; `again`: the server says the ask
+ * still takes one (#1547). */
+const noPick = (s: AnswerState, again = false): boolean => s.busy || (sentAlready(s) && !again)
+
+/** The server's word on an ended agent's ask (#1547): once it said "sent" and says it no more (a signed
+ * approval's `exp` passed, or the agent published a newer record), the open card forgets what it sent. */
+function serverSays(s: AnswerState, sent: boolean): AnswerState {
+  if (sent) return s.serverSent ? s : { ...s, serverSent: true }
+  return s.serverSent ? ANSWER_START : s
+}
+
 export function answerStep(s: AnswerState, a: AnswerAction): AnswerState {
   switch (a.type) {
-    case "pick": return s.busy || sentAlready(s) ? s : { ...s, picked: a.at, card: a.card ?? null, outcome: null }
+    case "pick": return noPick(s, a.again) ? s : { ...s, picked: a.at, card: a.card ?? null, outcome: null }
     case "cancel": return s.busy ? s : { ...s, picked: null, card: null }
     case "card": return s.picked === null || s.busy || s.card === a.card ? s : { ...s, picked: null, card: null }
     case "sending": return s.picked === null || s.busy ? s : { ...s, busy: true }
-    case "done": return { picked: null, card: null, busy: false, outcome: a.outcome }
+    case "done": return { picked: null, card: null, busy: false, outcome: a.outcome, serverSent: s.serverSent }
+    case "server": return serverSays(s, a.sent)
   }
 }
 
@@ -976,6 +1021,10 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
   const [andFollow, setAndFollow] = useState(false)
   const { sign, pick } = useAnswerSign(ask)
   useEffect(() => { dispatch({ type: "card", card }) }, [card])
+  useEffect(() => {
+    if (ask.sent === undefined) last.current = null   // buttons that come back take no focus
+    dispatch({ type: "server", sent: ask.sent !== undefined })
+  }, [ask.sent])
   useAnswerFocus(state, { buttons, sendButton, status, last })
   const send = async (at: number, pickedOn: string | null) => {
     dispatch({ type: "sending" })
@@ -989,10 +1038,16 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
   return (<>
     <AskSigns ask={ask} pick={pick} />
     <AnswerView answers={answers} state={state} buttons={buttons} sendButton={sendButton} status={status} who={who}
+      away={ask.agentGone}
+      sent={ask.sent}
       follow={offer ? { offer, picked: andFollow } : undefined}
       held={(at) => awaitsClass(ask, choiceOf(answers, at))}
       earlier={sentBefore(api, ask)}
-      onPick={(at, follow = false) => { last.current = at; setAndFollow(follow); dispatch({ type: "pick", at, card }) }}
+      onPick={(at, follow = false) => {
+        last.current = at
+        setAndFollow(follow)
+        dispatch({ type: "pick", at, card, again: ask.sent !== undefined })
+      }}
       onSend={(at) => { void send(at, state.card) }}
       onCancel={() => { setAndFollow(false); dispatch({ type: "cancel" }) }} />
   </>)
@@ -1006,8 +1061,13 @@ function wentOf({ busy, outcome }: AnswerState, earlier: Sent | undefined): Sent
 }
 
 /** What the answer buttons show for a state (AnswerHere keeps the state). */
-export function AnswerView({ answers, state, buttons, sendButton, status, who = null, follow, held, earlier, onPick, onSend, onCancel }: {
+export function AnswerView({ answers, state, buttons, sendButton, status, who = null, away = false, sent, follow, held, earlier, onPick, onSend, onCancel }: {
   answers: readonly string[]
+  /** The asking agent's session ended (#1547): a sent answer gets no line; the row's chips say it. */
+  away?: boolean
+  /** The answer this login already sent to an ended agent's ask (#1547): pressed, and after a yes of two
+   * answers only the "no" still goes. */
+  sent?: AnswerChoice
   /** The answers that wait for the ask's class (#1767): their buttons are disabled. */
   held?: (at: number) => boolean
   /** An answer that went out on this card before the box was drawn anew: its line stays, the buttons answer
@@ -1031,13 +1091,14 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
   return (
     <>
       {!busy && <AnswerChoices answers={answers} state={state} buttons={buttons} sendButton={sendButton}
-        follow={follow} held={held} onPick={onPick} onSend={onSend} onCancel={onCancel} />}
+        sent={sent} follow={follow} held={held} onPick={onPick} onSend={onSend} onCancel={onCancel} />}
       {/* One live region, there from the start, so its new text is announced; focus goes here
           while a send runs (#1598) and after it, since the buttons are gone or disabled then. */}
       <div role="status" tabIndex={-1} ref={(el) => { if (status) status.current = el }}>
         {busy && <p className="small muted">Sending…</p>}
         {went === "confirmed" && <p className="small asks__why">Answered: the agent took it.</p>}
-        {went === "sent" && <p className="small asks__why">
+        {away && outcome?.kind === "sent" && <p className="sr-only">Sent</p>}
+        {went === "sent" && !away && <p className="small asks__why">
           Sent {as}. The agent has not shown it yet; its server decides whether it counts.</p>}
         {outcome?.kind === "unsure" && <p className="small asks__why">{outcome.text}</p>}
       </div>
@@ -1047,23 +1108,27 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
 }
 
 /** The answer buttons, the follow offer and the second step that sends; gone while a send runs (#1598). */
-function AnswerChoices({ answers, state, buttons, sendButton, follow, held = () => false, onPick, onSend, onCancel }:
+function AnswerChoices({ answers, state, buttons, sendButton, sent: earlier, follow, held = () => false, onPick,
+  onSend, onCancel }:
   Omit<Parameters<typeof AnswerView>[0], "status" | "who">) {
   const { picked } = state
   const following = follow?.picked === true && picked === 0
   const sent = sentAlready(state)
+  const off = (at: number) => earlier === undefined ? sent : !stillGoes(answers, earlier, at)
+  const pressed = (at: number) => picked === null && earlier !== undefined
+    ? choiceOf(answers, at) === earlier : picked === at && !(following && at === 0)
   return (
     <>
       <div className={`asks__answers asks__answers--${answers.length === 2 ? "side" : "stack"}`}>
         {answers.map((a, i) => (
-          <button key={i} type="button" disabled={sent || held(i)} aria-pressed={picked === i && !(following && i === 0)}
+          <button key={i} type="button" disabled={off(i) || held(i)} aria-pressed={pressed(i)}
             ref={(el) => { if (buttons) buttons.current[i] = el }}
             onClick={() => onPick(i)}>
             {answers.length > 2 && <kbd className="asks__key">{KEYS[i]}</kbd>}<span>{a}</span>
           </button>
         ))}
       </div>
-      <FollowButton follow={follow} sent={sent} held={held(0)} pressed={following} onPick={onPick} />
+      <FollowButton follow={follow} sent={sent || earlier !== undefined} held={held(0)} pressed={following} onPick={onPick} />
       {picked !== null && !sent && (
         <div className="asks__confirm" role="group" aria-label="Send the answer">
           <p className="small">
@@ -1079,6 +1144,11 @@ function AnswerChoices({ answers, state, buttons, sendButton, follow, held = () 
       )}
     </>
   )
+}
+
+/** After a yes this login sent to an ended agent, the "no" still goes (#1547); nothing after another answer. */
+function stillGoes(answers: readonly string[], sent: AnswerChoice, at: number): boolean {
+  return sent === "go" && choiceOf(answers, at) === "no"
 }
 
 /** "Yes, and accept tasks from <owner> here" (RT-6.54 step 9), where it is offered. */
@@ -1137,6 +1207,20 @@ function AnswerButtons({ answers, why }: { answers: string[]; why: string }) {
       {answers.map((a, i) => (
         <button key={i} type="button" disabled title={why}>
           <kbd className="asks__key">{KEYS[i]}</kbd><span>{a}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** The answers of an ended agent's ask once this login sent one (#1547): disabled, the sent one
+ * pressed. */
+function SentButtons({ answers, sent }: { answers: string[]; sent: AnswerChoice }) {
+  return (
+    <div className={`asks__answers asks__answers--${answers.length === 2 ? "side" : "stack"}`}>
+      {answers.map((a, i) => (
+        <button key={i} type="button" disabled aria-pressed={choiceOf(answers, i) === sent}>
+          {answers.length > 2 && <kbd className="asks__key">{KEYS[i]}</kbd>}<span>{a}</span>
         </button>
       ))}
     </div>

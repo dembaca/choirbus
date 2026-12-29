@@ -324,6 +324,55 @@ async def test_the_bus_reads_a_go_signed_while_away_back_after_11_minutes_and_te
     assert _store_files(tmp_path) == {}
 
 
+async def test_a_go_signed_anew_while_the_session_is_still_away_counts_beside_the_one_that_ran_out(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """#1547: the console frees the buttons of an ended agent at the signature's `exp`, so a person may sign the
+    go again before the session is back. The next process reads both: the fresh one approves."""
+    from test_two_people_marks import _reaction_body, _wired
+
+    from choirbus import keystore
+    from choirbus.approvals import NonceStore
+
+    path, signed_at = tmp_path / "m.json", time.time()
+
+    def body(card: str, env: bytes) -> bytes:
+        return json.dumps({"v": 1, "kind": "answer", "ask": SEQ, "choice": "go", "card": card, "name": "Ann",
+                           "proof": b64u(env)}).encode()
+
+    seed = _world(monkeypatch, tmp_path)
+    old = body(*_approval(seed))
+    w, bus, _b = _wired(monkeypatch, path, None, ask=False)
+    try:
+        await w.inbox.ensure_connected()
+        await bus._on_person_deliver("home", "bus.hu.home.dembaca",
+                                     f"$JS.ACK.BUS.{bus.name}_hu_home.1.59.1.{int((signed_at - 60) * 1e9)}.0",
+                                     _reaction_body(SEQ + 400, "eyes"))
+        assert await w.inbox.take(timeout_sec=0.3, max_events=10) == []
+    finally:
+        await w.inbox.close()
+    _later(monkeypatch)  # the person signs again 11 minutes later, the session still away
+    new = body(*_approval(seed, nonce=b64u(bytes(range(1, 17)))))
+    later = time.time()
+    w, bus, b = _wired(monkeypatch, path, {"home": [SEQ]}, ask=False)
+    w.port._nonces = NonceStore(keystore.HostFile(tmp_path / "login"))
+    attested(bus)
+    bus._presence_read = True
+    b.cuts_id = "a" * 32
+    b.cut = (b.cuts_id, frozenset())
+    try:
+        await w.inbox.ensure_connected()
+        for seq, at, data in ((60, signed_at + 1, old), (61, later + 1, new)):
+            await bus._on_person_deliver(
+                "home", f"bus.ans.home.{OWNER}",
+                f"$JS.ACK.BUS.{bus.name}_hu_home.1.{seq}.{seq - 59}.{int(at * 1e9)}.{61 - seq}", data)
+        await bus._backlog_tick()
+        ((e, go),) = await w.items()
+        assert go["signed"] is True and "expired" not in go and server._ask_answer(e, go)
+        assert asks.chosen_answers(ME)[ASK_ID] == "go"
+    finally:
+        await w.inbox.close()
+
+
 # --- the notice and a person's other answers (the review of #1657) --------------------------------
 
 @pytest.mark.parametrize("thumb_first", [False, True])

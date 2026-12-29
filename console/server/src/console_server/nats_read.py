@@ -47,6 +47,7 @@ import base64
 import contextlib
 import json
 import logging
+import math
 import os
 import re
 import ssl
@@ -62,14 +63,14 @@ from nats.errors import Error as NatsError
 
 import hmac
 
-from choirbus import natsbus
+from choirbus import natsbus, signedobj
 from choirbus.natsbus import NO_OWNER
 from choirbus.natsbus import connect_reason as _connect_reason
 
 from . import answers, askcards, config, early, goals, groups, notices, prompt_answer, prompts, reading, service_health, trustsend, verdicts
 from .auth import Refused, Tokens
 from .dedupe import Dedupe
-from .fleet import ASK_EXPIRED_SEC, Fleet
+from .fleet import ASK_EXPIRED_SEC, Fleet, Sent
 from .stats_view import StatsBook
 
 T = TypeVar("T")
@@ -208,6 +209,7 @@ class OwnRecord(NamedTuple):
     exp: int               # the credential's end (Unix seconds)
     answer_until: int | None   # the answer right's end; 0 none; None: the record names none
     iat: int               # the credential's issue (Unix seconds)
+    answer_grace: int = 0  # #1547: seconds past an agent's credential its person may answer; 0 none
 
 
 _RECORD_KEYS = frozenset({"v", "name", "anchor", "iat", "exp"})
@@ -254,7 +256,7 @@ def decode_record(data: bytes, now: float | None = None) -> OwnRecord | None:
     fields, or those and ``answer_until`` or ``answer_grace``, ``v`` the integer 1,
     ``iat`` not ahead (a minute's leeway), ``exp`` still ahead and at most 20 minutes
     after ``iat``, ``answer_until`` 0 or within ``iat`` and ``exp``, ``answer_grace``
-    an integer from 0 to 7 days (#1547, ignored); anything else is None and dropped."""
+    an integer from 0 to 7 days (#1547), 0 when absent; anything else is None and dropped."""
     if len(data) > RECORD_MAX:
         return None
     try:
@@ -269,7 +271,23 @@ def decode_record(data: bytes, now: float | None = None) -> OwnRecord | None:
     if not (_int(v) and v == 1 and _names_ok(name, anchor) and _times_ok(iat, exp, at)
             and _until_ok(doc, iat, exp) and _grace_ok(doc)):
         return None
-    return OwnRecord(name, anchor, exp, until, iat)
+    return OwnRecord(name, anchor, exp, until, iat, doc.get("answer_grace", 0))
+
+
+def _signed_until(proof: str, now: float) -> float:
+    """When "sent" ends for an answer (#1547): without a proof never; with a signed approval at its `exp`,
+    past which the host takes it for no approval (RT-6.56 step 5a), and at the latest the longest life an
+    approval has from `now` (the server's time), which also stands for an `exp` that does not read. Never
+    raises: the proof is the page's own bytes."""
+    if not proof:
+        return float("inf")
+    latest = now + signedobj.APPROVAL_LIFE + signedobj.SKEW_SEC
+    try:
+        env = json.loads(signedobj.unb64u(proof))
+        exp = float(json.loads(signedobj.unb64u(env["object"]))["exp"])
+    except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
+        return latest
+    return latest if math.isnan(exp) else min(exp, latest)
 
 
 class View:
@@ -363,7 +381,16 @@ class View:
         """The open asks this session's consumers delivered (RT-6.43 step 6): "for me" and
         "may answer" compare the operator's anchor from the login's own record, never the
         login name; n/a until that record came."""
-        return self.fleet.asks(self.anchor())
+        rows = self.fleet.asks(self.anchor())
+        if self.fleet.synced:
+            shown = {row["id"] for row in rows}
+            self.fleet.sent_answers = {k: v for k, v in self.fleet.sent_answers.items() if k in shown}
+        return rows
+
+    @property
+    def sent_answers(self) -> dict[str, Sent]:
+        """The answers this login sent to ended agents' asks (#1547), in this server's memory alone."""
+        return self.fleet.sent_answers
 
     def notices(self) -> list[dict[str, Any]]:
         """`/v1/notices`: the login service's theft notices about the operator's own anchor
@@ -526,7 +553,7 @@ class View:
         whole = self.fleet.full_card(agent, ask)
         if ask.cut and whole is None:
             return "cut", None
-        if self.fleet.state_of(agent) == "offline":
+        if not self.fleet.reachable(agent, ask):
             return "agent_gone", None
         if not answers.release_answers(self.fleet.release_of(agent)):
             return "agent_release", None
@@ -595,9 +622,17 @@ class View:
             return now is not None and now.answered and now.chosen == want
 
         before = shown()
+        mark = self.fleet.record_mark(agent)   # the record the person answered, not one that lands meanwhile
+        until = _signed_until(req.proof, self.fleet.server_now)   # read before the answer is out
         if self.reader is None:
             return "unavailable"
         out = await self.reader.answer(req, name)
+        if self.fleet.state_of(agent) == "offline":
+            # an ended agent's record shows nothing before its host runs again (#1547): `sent` at
+            # once, kept for the page; a refusal shows on the button, which stays
+            if out == "sent":
+                self.fleet.sent_answers[req.ask] = Sent(req.choice, mark, until)
+            return out
         if out != "sent":
             return out   # refused (403 login_stale) or unavailable: nothing reached the agent
         if before or not want:
@@ -1370,7 +1405,8 @@ class PersonReader(_Publisher):
                 if record is None:
                     log.warning("console: login %.10s…: an unreadable own record", login)
                 else:
-                    self.name, self.anchor, self.credential_exp, self.answer_until, self.credential_iat = record
+                    self.name, self.anchor, self.credential_exp, self.answer_until, self.credential_iat, \
+                        view.fleet.answer_grace = record
                     self.early.issued(record.iat, record.exp)
                     self._record.set()
                     self._issued.set()

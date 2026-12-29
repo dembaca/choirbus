@@ -40,6 +40,27 @@ texts from 0.134.0, so update the bridge before it: a bridge before 0.134.0 copi
 text it moved past is not copied after its update. A filter `bus.remark.<home>.*` from before may stay: nobody can publish there.
 After a bridge rollback, a waiting fold note of texts looks like an odd "answers" note.
 
+## Upgrading to 0.134.0: a console of 0.133.0 or later before the login service
+
+**Order: every console at 0.133.0 or later, then the login service, then the hosts.** The longer answer right needs
+nothing of the bridge; the remarks above need the bridge before any host. From 0.133.0 on every console
+nothing else is needed for the answer right. From an older console, hold the login service back and upgrade in two steps
+([update to a new release](../operator-guide.md#update-to-a-new-release), step 4).
+
+**Why:** the login service now writes `answer_grace` into the record it makes for a person's own login. A console
+before 0.133.0 refuses a record with a field it does not know and drops all of it. It then does not know who is
+logged in: nobody answers from it, and it shows no theft notices and no permission prompts, until it is updated.
+
+**Rolling back** the console below 0.133.0: the login service first, for the same reason.
+
+**A longer right.** From 0.134.0 the console takes an answer to the ask of an agent whose session ended.
+Whoever may answer an agent's asks now keeps that right until 24 h after the agent's last
+credential, also after Keycloak's "Remove access" for the agent or after its host stopped trusting them; an
+operator's remark right lasts as long. Halting or retiring the home, or removing the person from the bus, still ends it
+at their next credential, within 15 minutes, and so does removing a member who is no operator from the home; an
+operator's right hangs on the agent's trust, not on membership
+([RISK-56](../arc42/11-risks-and-technical-debt.md#111-risk-register)).
+
 ## Upgrading to 0.133.0: the console and the bridge first
 
 **Order: the console and the bridge, then the login service, then the hosts**, as for 0.132.0. The console goes

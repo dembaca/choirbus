@@ -28,7 +28,7 @@ import logging
 import secrets
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Collection, Iterable
+from typing import Any, Callable, Collection, Iterable, NamedTuple
 
 from choirbus import askhint, ids, natsbus, release, usage
 from choirbus.natsbus import (
@@ -134,6 +134,13 @@ def _count_for(counts: dict[str, int] | None, agent: str) -> int | None:
     return None if counts is None else counts.get(agent, 0)
 
 
+class Sent(NamedTuple):
+    """An answer this login sent to an ended agent's ask (#1547)."""
+    choice: str
+    mark: tuple[int, float] | None    # the ask record it was sent for (Fleet.record_mark)
+    until: float                      # a signed approval's `exp`; inf for none
+
+
 @dataclass
 class Fleet:
     """The whole tenant as one read-only view over presence deliveries."""
@@ -190,6 +197,12 @@ class Fleet:
     # /healthz reads them; None says "never synced" and reads red
     last_sync_at: float | None = None
     last_delivery_at: float = 0.0
+    # #1547: the login's own record's `answer_grace`, the seconds past an agent's credential its
+    # person may still answer it; 0 (none named, a login service before 0.134.0): no answer to an
+    # ended agent
+    answer_grace: int = 0
+    # #1547: the answers this login sent to ended agents' asks, by ask id
+    sent_answers: dict[str, Sent] = field(default_factory=dict)
 
     @property
     def server_now(self) -> float:
@@ -387,7 +400,7 @@ class Fleet:
         self._attests = {a: row for a, row in self._attests.items()
                          if row[1] >= edge}
         self._prune_claims(edge)
-        self._asks = {a: row for a, row in self._asks.items() if self._ask_exp(row) > self.server_now}
+        self._asks = {a: row for a, row in self._asks.items() if self._ask_exp(a, row) > self.server_now}
         self._prune_hints()
         self._notices = {k: row for k, row in self._notices.items()
                          if row[1].exp > self.server_now}
@@ -409,19 +422,35 @@ class Fleet:
         Display only: the state word is the agent's own claim, never used here for
         routing, trust or any decision."""
         seen = self._presence.get(agent)
-        if (seen is None or seen[1] == "bye"
-                or self.server_now - seen[0] >= natsbus.PRESENCE_FRESH_SEC):
+        if seen is None or self._offline(agent):
             return "offline"
         if self._waits_on_a_human(agent):
             return "waiting"
         stated = self._cards.get(agent, PresenceCard()).state
         return SHOWN_STATE.get(stated or "", seen[1])
 
+    def _offline(self, agent: str) -> bool:
+        """No sign that it runs: no presence, a `bye`, one older than PRESENCE_FRESH_SEC, or
+        any before the first complete read (#1547): until the consumer delivered all it holds,
+        the newest stamp seen may be the agent's own last presence, so an ended agent alone would
+        show as running; the read ends with the login's own record, stored at the connect. A later
+        replay (a new consumer, a renewal) changes nothing: the server's clock runs on."""
+        seen = self._presence.get(agent)
+        return (seen is None or seen[1] == "bye" or self.last_sync_at is None
+                or self.server_now - seen[0] >= natsbus.PRESENCE_FRESH_SEC)
+
+    def away(self, agent: str) -> bool:
+        """An ended agent whose last presence names a release that reads answers back after its
+        session ended (#1547, answers.AWAY_RELEASE): its last ask record is kept, and answered,
+        until each ask is 24 h old. An older release, or no presence at all (a console started
+        after the stream dropped it), keeps the record's 30 min."""
+        return self._offline(agent) and answers.release_away(self.release_of(agent))
+
     def _waits_on_a_human(self, agent: str) -> bool:
         """An ask of its fresh ask record that no trusted human answered yet (one past
         24 h too: the asks list shows it as still waiting, RT-6.11 step 5)."""
         row = self._asks.get(agent)
-        return (row is not None and self._ask_exp(row) > self.server_now
+        return (row is not None and self._ask_exp(agent, row) > self.server_now
                 and any(not ask.answered for ask in row[3].asks))
 
     def holder_of(self, channel: str) -> str | None:
@@ -585,7 +614,7 @@ class Fleet:
             return None
         counts: dict[str, int] = {}
         for row in self.asks(anchor):
-            if row["for_me"] is True and row["end"] == "open":
+            if row["for_me"] is True and row["end"] == "open" and "sent" not in row:
                 counts[row["by"]] = counts.get(row["by"], 0) + 1
         return counts
 
@@ -718,10 +747,38 @@ class Fleet:
                      for h in row[3] if h.ask == ask_id), {})
 
     @staticmethod
-    def _ask_exp(row: tuple[int, float, str, AskRecord]) -> float:
+    def _live_exp(row: tuple[int, float, str, AskRecord]) -> float:
         """When a record runs out: its `exp`, but never later than ASK_VALID_SEC after the
         server stored it (the agent's own clock is not trusted)."""
         return min(row[3].exp, row[1] + natsbus.ASK_VALID_SEC)
+
+    def _ask_exp(self, agent: str, row: tuple[int, float, str, AskRecord]) -> float:
+        """`_live_exp`; for an agent `away` (#1547) the record stands until its newest ask is
+        24 h old, by the asked time and at most by the time the server stored it."""
+        live = self._live_exp(row)
+        if not row[3].asks or not self.away(agent):
+            return live
+        newest = max(ask.asked for ask in row[3].asks)
+        return max(live, min(float(newest), row[1]) + ASK_EXPIRED_SEC)
+
+    def record_mark(self, agent: str) -> tuple[int, float] | None:
+        """Which ask record of `agent` is held, by its stream sequence and server time; None for none."""
+        row = self._asks.get(agent)
+        return None if row is None else (row[0], row[1])
+
+    def _shown_asks(self, agent: str, row: tuple[int, float, str, AskRecord]
+                    ) -> tuple[natsbus.OpenAsk, ...]:
+        """The record's asks; of a record kept past its live `exp` (#1547) only the open ones under 24 h
+        that somebody can still answer here (not free text, not a held foreign request's, none without an
+        `answer_grace` and a last attestation): only the host's last record says which asks are open,
+        never ASKCARDS."""
+        if self._live_exp(row) > self.server_now:
+            return tuple(row[3].asks)
+        now = self.server_now
+        if self._answer_attestation(agent) is None:
+            return ()
+        return tuple(a for a in row[3].asks
+                     if not a.answered and now - a.asked < ASK_EXPIRED_SEC and self.reachable(agent, a))
 
     def _fresh_attestation(self, agent: str) -> Attestation | None:
         att = self._attests.get(agent)
@@ -731,6 +788,39 @@ class Fleet:
         """Whether a remark reaches `agent` now: the login service says its consumers carry them (#770)."""
         att = self._fresh_attestation(agent)
         return att is not None and att.remarks
+
+    def _answer_attestation(self, agent: str) -> Attestation | None:
+        """Who may answer `agent`'s asks: its fresh attestation; for an agent `away` (#1547) its
+        last one from before the end, until a newer one comes and at most `answer_grace` past its
+        `exp` (the login's own record's word). The host judges trust again when it reads the
+        answer back (RT-6.65)."""
+        att = self._fresh_attestation(agent)
+        if att is not None or not self.away(agent):
+            return att
+        row = self._attests.get(agent)
+        return row[2] if row and row[2].exp + self.answer_grace > self.server_now else None
+
+    def _may_answer(self, agent: str, anchor: str | None) -> bool:
+        """`anchor` is the owner or a trusted person by `_answer_attestation`."""
+        att = self._answer_attestation(agent)
+        if att is None or not anchor or anchor == natsbus.NO_OWNER:
+            return False
+        return anchor in {owner_token(a) for a in [att.owner_anchor, *(a for a, _n in att.trusted)]}
+
+    def reachable(self, agent: str, ask: natsbus.OpenAsk) -> bool:
+        """An answer to `ask` reaches `agent`: it runs, or it is `away` (#1547) and the ask takes
+        a choice, never free text (answers.free_text; told by the full card where one is read: a `cut`
+        record lists no answers, so without the card it is unknown, not free text), is no held foreign request's (ADR-045; the
+        host keeps none at its bye), and the login's own record grants an `answer_grace` (none or
+        0: no answer to an ended agent)."""
+        if not self._offline(agent):
+            return True
+        if self.answer_grace <= 0 or not self.away(agent):
+            return False
+        whole = self.full_card(agent, ask)
+        shown = ask if whole is None else whole
+        unknown = whole is None and ask.cut
+        return not foreign.is_marked(shown) and (unknown or not answers.free_text(shown))
 
     def own(self, anchor: str | None) -> set[str]:
         """The agents whose fresh attestation names `anchor` as owner: the "Mine" of the
@@ -944,15 +1034,15 @@ class Fleet:
         now = self.server_now
         rows = []
         for agent, row in sorted(self._asks.items()):
-            _seq, _at, home, record = row
-            if self._ask_exp(row) <= now:
+            home = row[2]
+            if self._ask_exp(agent, row) <= now:
                 continue
-            att = self._fresh_attestation(agent)
+            att = self._answer_attestation(agent)
             people = ([(att.owner_anchor, att.owner_name), *att.trusted] if att else [])
             names = {owner_token(anchor): named for anchor, named in people}
             gone = self.state_of(agent) == "offline"
             repo, owner = self._ask_group(agent, att)
-            for ask in record.asks:
+            for ask in self._shown_asks(agent, row):
                 human = None if ask.human == natsbus.NO_OWNER else ask.human
                 rows.append({
                     "id": ask.mm,
@@ -982,11 +1072,29 @@ class Fleet:
                 if rows[-1]["for_me"] is True or rows[-1]["may_answer"] is True:
                     rows[-1]["card"] = self._answer_card(agent, home, ask, rows[-1])
                     self._foreign(agent, ask, rows[-1], me)
+        return self._ranked(rows)
+
+    def _ranked(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The rows as the page lists them, "for me" first and then by age, each with its `sent`."""
+        for row in rows:
+            self._mark_sent(row)
         return sorted(rows, key=lambda r: (not r["for_me"], r["at"]))
 
     def remark_in_time(self, ask: natsbus.OpenAsk) -> bool:
         """Whether the age of `ask` lets it take a remark (remarks.EXPIRED_TAKES_REMARK)."""
         return remarks.EXPIRED_TAKES_REMARK or not self._too_late(ask)
+
+    def _mark_sent(self, row: dict[str, Any]) -> None:
+        """An ended agent's row (#1547): `sent` with the choice this login sent it. It holds for the record it
+        was sent for alone (a newer one: the agent ran again and the ask stayed open) and, for a signed
+        approval, until its `exp`; after either the person may answer anew."""
+        sent = self.sent_answers.get(row["id"])
+        if sent is None:
+            return
+        if sent.mark != self.record_mark(row["by"]) or self.server_now >= sent.until:
+            del self.sent_answers[row["id"]]
+        elif row["agent_gone"]:
+            row["sent"] = sent.choice
 
     def _too_late(self, ask: natsbus.OpenAsk) -> bool:
         """Whether `ask` is past its 24 h, answered or not: no answer to it approves anything."""
@@ -1039,7 +1147,7 @@ class Fleet:
             card["outside_home"] = True   # no key otherwise: the page says where to answer
         card["console_answer"] = (
             in_home and ask.mm.startswith(f"n1:{home}:") and (not ask.cut or whole is not None)
-            and not row["agent_gone"]
+            and self.reachable(agent, ask)
             and not self._too_late(ask) and answers.release_answers(self.release_of(agent))
             and self.holders(ask.mm) == [agent])
         card["console_remark"] = self._takes_remark(agent, home, ask, whole, row["agent_gone"])
@@ -1094,7 +1202,7 @@ class Fleet:
         it and so the only one a person's credential may answer in (`indexTrust`, RT-6.43 step
         2). An ask the agent posted in the lobby or a guest channel is answered in the chat:
         NATS would refuse the answer (the lab of 2026-12-15, n1:ai-agent-bus-dev:22740)."""
-        att = self._fresh_attestation(agent)
+        att = self._answer_attestation(agent)
         return att is not None and bool(att.home) and att.home == home
 
     def verdict_home(self, agent: str, anchor: str | None) -> str:
@@ -1106,12 +1214,13 @@ class Fleet:
             return ""
         return att.home or ""
 
-    def _answerable_by(self, anchor: str, agent: str, record: AskRecord) -> tuple[natsbus.OpenAsk, ...]:
-        """`record`'s asks `anchor` may answer: the server's ask about a foreign request is its owner's
+    def _answerable_by(self, anchor: str, agent: str, asks: tuple[natsbus.OpenAsk, ...]
+                       ) -> tuple[natsbus.OpenAsk, ...]:
+        """Those of `asks` `anchor` may answer: the server's ask about a foreign request is its owner's
         alone (ADR-045)."""
         if agent in self.own(anchor):
-            return record.asks
-        return tuple(a for a in record.asks if not foreign.is_marked(a))
+            return asks
+        return tuple(a for a in asks if not foreign.is_marked(a))
 
     def answer_target(self, anchor: str | None, ask_id: str
                       ) -> tuple[str, natsbus.OpenAsk] | None:
@@ -1125,12 +1234,11 @@ class Fleet:
         if not anchor or anchor == natsbus.NO_OWNER:
             return None
         now = self.server_now
-        allowed = self.own_or_trusted(anchor)
         for agent, row in self._asks.items():
-            _seq, _at, home, record = row
-            if agent not in allowed or self._ask_exp(row) <= now:
+            home = row[2]
+            if not self._may_answer(agent, anchor) or self._ask_exp(agent, row) <= now:
                 continue
-            for ask in self._answerable_by(anchor, agent, record):
+            for ask in self._answerable_by(anchor, agent, self._shown_asks(agent, row)):
                 if (ask.mm == ask_id and ask_id.startswith(f"n1:{home}:")
                         and self.answers_in(agent, home)):
                     return agent, ask
@@ -1146,15 +1254,15 @@ class Fleet:
         keeps a record to its own home's ids, and this checks the home again."""
         now = self.server_now
         return sorted(agent for agent, row in self._asks.items()
-                      if ask_id.startswith(f"n1:{row[2]}:") and self._ask_exp(row) > now
-                      and any(a.mm == ask_id for a in row[3].asks))
+                      if ask_id.startswith(f"n1:{row[2]}:") and self._ask_exp(agent, row) > now
+                      and any(a.mm == ask_id for a in self._shown_asks(agent, row)))
 
     def open_ask(self, agent: str, ask_id: str) -> natsbus.OpenAsk | None:
         """`agent`'s own fresh record's ask `ask_id`, None when it lists none."""
         row = self._asks.get(agent)
-        if row is None or self._ask_exp(row) <= self.server_now:
+        if row is None or self._ask_exp(agent, row) <= self.server_now:
             return None
-        return next((a for a in row[3].asks if a.mm == ask_id), None)
+        return next((a for a in self._shown_asks(agent, row) if a.mm == ask_id), None)
 
     def release_of(self, agent: str) -> str:
         """The release version an agent's presence states, "" for none."""

@@ -222,7 +222,8 @@ def groups(cards: list[dict[str, Any]], asks: list[dict[str, Any]],
     if by not in BY:
         raise ValueError(f"by is one of {', '.join(BY)}")
     allowed = scope_agents(scope, own, own_or_trusted)
-    open_asks = [a for a in asks if a["end"] == "open"]   # an expired one waits on nobody (#1820)
+    # an expired one waits on nobody (#1820), nor does one this login sent an answer to (#1547)
+    open_asks = [a for a in asks if a["end"] == "open" and "sent" not in a]
     tokens, tokens_eq = _token_maps(agent_rows)
     seen = set(own_or_trusted)
     shown = [c for c in cards if allowed is None or c["name"] in allowed]
