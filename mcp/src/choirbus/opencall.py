@@ -69,7 +69,7 @@ class Call:
     passed: bool = False
     ended: bool = False
     handed: bool = False
-    ask_of: str = ""  # the (gone) agent whose ask the reply-call answers (`ask_of`)
+    ask_of: str = ""  # the agent (gone or asleep) whose ask the reply-call answers (`ask_of`)
     first: str = ""   # the agent that marked the thread's root 👀: first in the order (`_names`)
     unchecked: bool = False  # noted while the order could not be read: the first look with it judges it (`_check`)
 
@@ -130,7 +130,7 @@ def _names_here(post: Post) -> bool:
 
 async def _is_call_now(client: ChatPort, post: Post) -> tuple[bool, str, str]:
     """`is_call`, or a person's reply (RT-6.62 step 7) that names no agent here and wakes no awake agent of its
-    thread (`_reply_call`): its author gone, or a thread with no agent in it. Beside it the agent whose ask the
+    thread (`_reply_call`): its author gone or asleep, or a thread with no agent in it. Beside it the agent whose ask the
     reply answers and the agent that marked its root 👀 ('' none, `_reply_call`)."""
     if is_call(post):
         return True, "", ""
@@ -324,8 +324,9 @@ def _after(p: Post, call: Post) -> bool:
 def _taken(call: Call, me: str, signs: tuple[set[str], set[str]]) -> bool:
     """Whether the call is no longer this agent's to wait for or to take: any other counted agent's 👀 or post,
     from whatever place in the order, since a 👀 for a call passed on comes only at its real hand-over to the model
-    (`unhanded`); once its turn came that ends the turn (`ended`). Two hand-overs that cross both keep it (at most
-    two answer). Its own post ends the looks."""
+    (`unhanded`); once its turn came that ends the turn (`ended`). Hand-overs that cross all keep it: a short
+    window, but where every busy agent's turn ends before any new one begins, each answers. Its own post ends the
+    looks."""
     eyes, posters = signs
     if me in posters:
         return True
@@ -345,7 +346,9 @@ def followed(post_id: str) -> bool:
 
 def ask_of(post_id: str) -> str:
     """RT-6.62 step 7: the agent whose ask the open call `post_id` answers (a person's yes or no under the ask of an
-    agent that is gone), '' for none. The push marks it `answers_ask_of`: it approves nothing for the agent woken."""
+    agent gone or asleep: without a valid login record, or 💤), '' for none, UNKNOWN where the root cannot be read.
+    The push marks it `answers_ask_of`: it approves nothing for the agent woken. The asker may still get the
+    answer later (it wakes, its record comes back), so both may act on it."""
     call = _calls.get(post_id)
     return call.ask_of if call is not None else ""
 

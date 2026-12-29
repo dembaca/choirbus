@@ -998,8 +998,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # point 3 of the hourly check cut to "never one waiting on a human or a review" (the budget); recomputed.
 # #807 (RT-6.62 steps 7 and 8): SKILL.md, coordinator.md and the instructions say an `ad-hoc` home has no crown and an
 # `open_call` is taken with `ACK`. #807 review: the instructions and wait_for_events name `answers_ask_of`, a person's
-# answer under a gone agent's ask, which approves nothing.
-_MODEL_TEXT_SHA256 = "3a65b88b634d978807df92a57813f7a81ac3ec7111cbe1a8b59d72998cc63f4e"
+# answer under a gone agent's ask, which approves nothing. #807 round 4: gone or asleep (or unknown), its asker
+# may act too.
+_MODEL_TEXT_SHA256 = "2184aa1bd6ed9cfde6650ec5f53324d90be63855c7894d1ac53a4b0c749ede9f"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
