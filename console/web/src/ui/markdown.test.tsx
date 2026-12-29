@@ -12,7 +12,9 @@ const css = sourceText("ui/markdown.css")
 
 // the at sign kept apart, so the userinfo cases read the same in every tool
 const AT = "@"
+/** Without a code block's line starts and word boxes, which hold no character (wrap.test.tsx). */
 const md = (text: string) => renderToStaticMarkup(<Markdown text={text} />)
+  .replace(/<span class="wrap-start[^"]*"><\/span>|<span class="wrap-word">([^<]*)<\/span>/g, "$1")
 const one = (text: string) => renderToStaticMarkup(<MarkdownInline text={text} />)
 const a = (href: string, text: string) =>
   `<a href="${href}" title="${href}" rel="noopener noreferrer" target="_blank" class="md__label">${text}</a>`

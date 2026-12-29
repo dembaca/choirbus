@@ -291,6 +291,18 @@ describe("the agents list (#283)", () => {
     expect(cards.some((c) => c.name === asker)).toBe(true)
   })
 
+  it("shows no 'waits on you' for an expired ask, and leaves the agent's state to the server (#1820)", async () => {
+    const { cards, asks } = await fleet()
+    const agent: AgentCard = { ...cards[0], state: "waiting", asksForOperator: 0 }
+    const row = (end: Ask["end"]) => list({ cards: [agent], asks: [{ ...asks[0], by: agent.name, forMe: true, end }],
+      prefs: { folded: { [`home:${agent.home}`]: false } } })
+    expect(await row("open")).toContain(">waits on you</span>")
+    const late = await row("expired")
+    expect(late).not.toContain("waits on you")
+    expect(late).not.toContain("for you")
+    expect(late).toContain("pill--waiting")
+  })
+
   it("leaves out what the API does not carry: no context, repo, branch or PR, no invented value", async () => {
     const { cards } = await fleet()
     const bare: AgentCard = { ...cards[0], ctx: null, project: "", branch: null, pr: null,

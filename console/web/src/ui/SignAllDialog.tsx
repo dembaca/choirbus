@@ -97,7 +97,7 @@ export function SignAllDialog({ run, act, busy, note }: { run: SignRun | null; a
     <div className="approvals-scrim" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); act.later() } }}>
       <section className="approvals-ask sign" role="dialog" aria-modal="true" aria-label={title}>
         <h3>{title}</h3>
-        <ul className="sign__list">{run.rows.map((r) => <Row key={r.item.id} row={r} />)}</ul>
+        <ul className="sign__list sign__list--cols">{run.rows.map((r) => <Row key={r.item.id} row={r} />)}</ul>
         <NoteLine note={note} />
         <div className="sign__foot"><Buttons foot={footOf(run)} busy={busy} act={act} /></div>
       </section>

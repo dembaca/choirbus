@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react"
+import { boxLines, words } from "./wrap"
 import "./gaps.css"
 
 /* White space long enough to hide what comes after it is named and takes no room
@@ -72,10 +73,17 @@ function drawn(text: string, found: Gap[], draw: (from: number, to: number) => R
 export const gapped = (text: string, draw: (from: number, to: number) => ReactNode): ReactNode[] =>
   drawn(text, gaps(text), draw)
 
-/** A code block's or its info's `text` in the Markdown. `scanned` is `text`, or, where
- * `text` lacks the line break of its last line, `text` with it. */
-export const codeText = (text: string, scanned = text): ReactNode[] =>
-  drawn(text, gaps(scanned, UNSEEN_RUNS), (a, b) => text.slice(a, b))
+/** A code block's info `text` in the Markdown. */
+export const codeText = (text: string): ReactNode[] =>
+  drawn(text, gaps(text, UNSEEN_RUNS), (a, b) => text.slice(a, b))
+
+/** A code block's `text` in the Markdown, which lacks the line break of its last line: its words stay
+ * whole and its lines hang indented as in the decision's box (wrap.tsx, #1815). */
+export function codeLines(text: string): ReactNode[] {
+  const found = gaps(`${text}\n`, UNSEEN_RUNS)
+  const lines = boxLines(text, found)
+  return drawn(text, found, (from, to) => words(text, from, to, lines, (a, b) => text.slice(a, b)))
+}
 
 /** Running text, where the browser collapses ASCII white space itself: only a run that
  * holds another character is named. A text without one stays the string it is. */

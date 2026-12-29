@@ -2249,7 +2249,8 @@ agent.
   the margin (CSS only, no part of the text or of a copy), so a line without one always continues the line above,
   also where the text's own leading spaces look like the indent. The characters are the call's, unchanged
   (`console/web/src/ui/wrap.tsx`).
-- A code block of an ask's context or recommendation is drawn like the decision's box.
+- A code block of an ask's context, recommendation or where is drawn like the decision's box, and wraps by the same
+  rule (#1815).
 
 **Answering an ask from the console** (#285, the owner's go of 2026-11-29 on the design, ask n1:ai-agent-bus-dev:2341,
 built 0.111.0; [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 14). Way A's write:
@@ -2716,6 +2717,18 @@ signed, sent or checked changes.
 **Note 2026-12-26: a connection that did not answer a send is replaced.** The console's server used it on, and the late
 answer ended its reading unseen; now it counts as a lost one
 ([RT-6.43 step 4](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
+
+**Note 2026-12-28 (#1820, approved by the owner): an expired ask waits on nobody.** An ask past its 24 h stood among the
+open ones and counted in the tab until its agent ended it, for days when that agent hung, though a yes to it approves
+nothing. Now it stands in a folded section "Expired" below the open asks and no longer counts in the tab or among the
+open ones (the metrics `choirbus_bus_asks_open` and the oldest ask's age still count it until its agent closes it); it
+is never removed there, and nobody can put it away, since only its agent ends an ask
+([RT-6.43 step 6](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
+
+**Note 2026-12-28: a POST over its cap gets its 413** (#1783). The console's server closed right after the `413`, so a
+body still arriving could reset the connection and the client lost the answer. It now reads and discards the rest
+first: the declared length, at most 256 KiB and at most 1 s in all. A refused request therefore keeps its place among
+the 64 connections for up to 1 s longer. A body past 256 KiB, or one still arriving after 1 s, is cut off as before.
 
 ## ADR-016: The bus without a chat as its source
 
@@ -8646,7 +8659,13 @@ who are no operators see more in the console (#927).
    operator's reader). The member group is the login service's check alone (amended in the
    build: the console holds no setting of it, `CB_AUTH_MEMBER_GROUP` is the login service's):
    a token without it gets no credential at the next issue, and the reading shows the refusal
-   as an operator's does. The login service decides each
+   as an operator's does. **Amended 2026-12-28 (#1818, from 0.134.0):** a first login the bus
+   refuses is tried for 15 minutes, as an operator's, no longer for two: NATS says the same for
+   too many logins, a login service that is down and a person who is no member, so a member's page
+   comes back by itself. A person who is no member costs the login service 21 refused tries a login
+   at most (8 before), after the first six one a minute, only while a page is open, and each weighs
+   on their own bucket (point 3's limits), one request on the console's address
+   ([RT-6.43 step 4](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)). The login service decides each
    issue by the token's groups as well, so a renewal of a member's reader never yields the
    operator's. A person whom the brake holds gets no credential and the session ends, as an
    operator's does (RT-6.43 step 4). A sphere that changed (a home joined or left, an agent

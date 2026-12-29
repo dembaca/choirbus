@@ -504,7 +504,7 @@ export interface Ask {
   /** The ask's title line, plain text (at most 200 characters). */
   need: string
   at: number
-  /** `expired` after 24 h is a hint: the asking server decides. */
+  /** `expired` after 24 h without an answer is a hint: the asking server decides. */
   end: "open" | "answered" | "expired"
   /** The strongest mark: its asked human is the operator's anchor (ADR-015
    * point 4); null (n/a) until the login's own record, which gives the anchor,
