@@ -817,7 +817,7 @@ function AdHocMarks({ adHoc }: { adHoc?: { crowned?: string } | null }) {
   if (!adHoc) return null
   return (
     <>
-      <Chip kind="idle">ad-hoc</Chip>
+      <Chip kind="idle">No coordinator</Chip>
       {adHoc.crowned && <Chip kind="wait"><Crown /> still {adHoc.crowned}</Chip>}
     </>
   )

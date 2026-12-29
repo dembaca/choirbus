@@ -209,10 +209,10 @@ describe("the Homes page", () => {
     expect(adHoc).toEqual({ crowned: "old-one" })
     const row = (over: { adHoc?: { crowned?: string } | null }) => renderToStaticMarkup(
       <HomeRow home={home()} names={names} open={false} onEdit={noop} onAct={noop} confirm={() => false} {...over} />)
-    expect(row({ adHoc })).toContain(">ad-hoc<")
+    expect(row({ adHoc })).toContain(">No coordinator<")
     expect(row({ adHoc })).toContain("still old-one")
     expect(row({ adHoc: {} })).not.toContain("still ")
-    expect(row({})).not.toContain("ad-hoc")
+    expect(row({})).not.toContain("No coordinator")
   })
 
   it("lists the homes she belongs to, read-only, with the owner's name and a closed state (#927)", () => {

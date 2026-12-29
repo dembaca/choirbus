@@ -2686,7 +2686,7 @@ by. Unsaved input keeps the home open with no confirmation dialog.
 **Addition (2026-12-29): a home's `ad-hoc` on its row (0.134.0, #807).** An agent's card carries `pattern`
 and `crownDespiteAdHoc` as the presences and the login records show them
 ([RT-6.62 step 10](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)); an own home's
-row on the Manage page shows an `ad-hoc` chip and, beside the 👑, the owner's older host that still wears it.
+row on the Manage page shows a "No coordinator" chip and, beside the 👑, the owner's older host that still wears it.
 Display only: no function or route is added or gated.
 
 **Note 2026-12-25 (#1598): a send under way is shown.** From the tap on a button that answers (an ask's "Send", a foreign
