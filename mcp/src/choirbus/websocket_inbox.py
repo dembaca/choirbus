@@ -98,6 +98,9 @@ class ClassifiedEvent:
     # ... and when, in this process's order of holds and hand-overs (foreigngate.stamp): a release of the post
     # after it supersedes the event, dropped where it would reach the agent (Gate.superseded; #1613).
     held_stamp: int = 0
+    # RT-6.63 step 7: the foreign gate's entry brings the post back until it is collected (foreignsweep.entry_owes), so the
+    # lane's read mark, which may be past it, neither waits for it nor goes back.
+    owed: bool = False
     # RT-6.63: judged again (foreigngate.Gate.rejudge): it acts only while its entry still waits.
     rejudged: bool = False
     # RT-6.65: a person's event over NATS (backlog.Pin): the durable people position stays before it while the
@@ -1528,16 +1531,6 @@ class WebSocketInbox:
             if p != pid:
                 del behind[p]
 
-    def _returns_to(self, lane: str, created: int) -> None:
-        """The newest NATS post an earlier process handed over is remembered as one of this process is
-        (`handled`): the mark returns to it once an older post, created at `created`, that the foreign gate
-        releases (RT-6.63 step 7) is handed over."""
-        if lane in self._behind or not lane.endswith(watermark.NATS_LANE):
-            return
-        mark = watermark.read(self._bot_user_id).get(lane)
-        if mark is not None and mark.at > created:
-            self._behind[lane] = {mark.post_id: mark.at}
-
     def _hold(self, lane: str, post: Post) -> None:
         """The lane's mark stays before `post`, which waits."""
         if lane.endswith(watermark.NATS_LANE) and lane not in watermark.read(self._bot_user_id):
@@ -1550,7 +1543,6 @@ class WebSocketInbox:
                 pid, at = self._oldest_unhanded(lane, post)
                 watermark.hold(self._bot_user_id, lane, at, pid)
             return
-        self._returns_to(lane, post.create_at)
         watermark.hold(self._bot_user_id, lane, post.create_at, post.id)
 
     async def _stands_for(self, event: ClassifiedEvent) -> bool:
@@ -1572,7 +1564,8 @@ class WebSocketInbox:
         pending until it is handed over (RT-6.2). An edit (RT-6.12 step 3)
         holds nothing: its post is behind the mark, and pulling the mark back
         would count again what was handed over after it. Nor does a post that was missing
-        (latepost.under_mark): its range on disk brings it again."""
+        (latepost.under_mark): its range on disk brings it again; nor one the foreign gate hands over (`owed`): its
+        entry does."""
         if not await self._stands_for(event):
             return
         if _holds_mark(event) and not event.edited and event.post.channel_id:
@@ -1787,8 +1780,9 @@ class WebSocketInbox:
 
 
 def _holds_mark(e: ClassifiedEvent) -> bool:
-    """Whether the lane's mark waits for the post: not gated, no reaction, and not one the mark is past (latepost)."""
-    return not (e.gated or e.kind == "reaction" or latepost.under_mark(e))
+    """Whether the lane's mark waits for the post: not gated, no reaction, not one the mark is past (latepost), nor one the
+    foreign gate's entry brings back (`owed`)."""
+    return not (e.gated or e.owed or e.kind == "reaction" or latepost.under_mark(e))
 
 
 def _later(a: asks.Word | None, b: asks.Word | None) -> asks.Word | None:
