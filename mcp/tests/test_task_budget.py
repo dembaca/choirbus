@@ -23,7 +23,7 @@ from test_history_known_range import Chan, _at, _id, _ids, _keep
 from choirbus import history_cache, server
 from choirbus.history_cache import DONE, ERROR, TIME, Cache, Flights, Known, Reach, walk
 from choirbus.mmjson import post_of
-from bridge_rig import Bridge, _now, _post, _result, _setup
+from bridge_rig import HOME, Bridge, _now, _post, _result, _setup
 
 
 class SlowChan(Chan):
@@ -481,10 +481,12 @@ async def test_an_older_walk_taken_just_before_the_deadline_is_partial() -> None
 
 async def test_busy_is_asked_again_within_the_deadline(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """#1862 review: a read cut at its deadline still runs on the bridge, which answers the next one
-    `busy`; within its deadline the port asks again shortly instead of ending partial at once.
-    Without a deadline a `busy` ends the read as before."""
+    `busy`; the window walk's pages ask again shortly instead of ending partial at once, within the
+    deadline and, for a caller without one (ASSIGNMENTS, the hand-over, the hooks' roster), for
+    HISTORY_SEC at most. A thread read at delivery is not asked again: a person's post waits no longer."""
     from bridge_rig import Refused
     from choirbus import nats_port
+    from choirbus.requests import RequestError
 
     monkeypatch.setattr(nats_port, "HISTORY_BUSY_RETRY_SEC", 0.05)
     port, _inner = await _setup(rig, monkeypatch)
@@ -502,9 +504,13 @@ async def test_busy_is_asked_again_within_the_deadline(rig: Rig, monkeypatch: py
             got, reach = await port.posts_after_reach(0, channel_id=WORK, deadline=_soon(3))
             assert reach is not None and not reach.partial and len(got) == 3 and len(fake.asked) == 3
             port._forget_known()
-            busy[0] = 1
-            _got, reach = await port.posts_after_reach(0, channel_id=WORK)
-            assert reach is not None and reach.partial and "busy" in reach.reason
+            busy[0], first = 2, len(fake.asked)
+            got, reach = await port.posts_after_reach(0, channel_id=WORK)
+            assert reach is not None and not reach.partial and len(got) == 3 and len(fake.asked) == first + 3
+            busy[0], first = 1, len(fake.asked)
+            with pytest.raises(RequestError, match="busy"):  # a thread read, as at delivery
+                await port._history(HOME, thread="z" * 26)
+            assert len(fake.asked) == first + 1
     finally:
         await port.stop()
 
@@ -515,3 +521,20 @@ async def test_no_reach_cuts_no_task(chat) -> None:
     chat(_old_and_new(), reach=None)
     out = json.loads(await server.coordinator("tasks"))
     assert "quiet4d" in {r["task"] for r in out["tasks"]} and "older" not in out
+
+
+async def test_one_new_post_per_call_does_not_count_as_a_page_each() -> None:
+    """#1862 second review (a probe): a cap of 8 pages, one new post at each call and a page below
+    that fails: each new post counted as a whole page, so the third call said `cap` with old pages
+    still unread (6 pages read), and tasks were counted away. New posts count as full pages
+    (`pages_held`)."""
+    ch, kept = Chan(30), _Kept()
+    ch.fail_at = 3
+    await walk(ch.read, kept.k, 0, 8, commit=kept, time_of=_at)  # two pages, cut
+    got = None
+    for _ in range(3):
+        ch.add()
+        ch.fail_at, ch.asked = 3, []  # the newest page, one below, then a failure
+        got = await walk(ch.read, kept.k, 0, 8, commit=kept, time_of=_at)
+        assert got.ended != history_cache.CAP, (len(got.raws), kept.k and kept.k.pages_held)
+    assert got is not None and kept.k is not None and kept.k.top_posts == 3 and kept.k.span == 5 and kept.k.pages_held == 6

@@ -5914,7 +5914,8 @@ class NatsPort:
     async def _history(self, channel: str, *, since: int | None = None, thread: str = "",
                        limit: int = HISTORY_LIMIT, newest: bool = False,
                        before: str = "", nats_thread: str = "",
-                       timeout: float | None = None) -> tuple[Mapping[str, Any] | None, list[Any]]:
+                       timeout: float | None = None,
+                       retry_busy: bool = False) -> tuple[Mapping[str, Any] | None, list[Any]]:
         """One history request, its parts collected: the last result and every part's posts.
 
         `since` is a channel read's lower bound, `thread` a Mattermost post id's thread; the
@@ -5924,14 +5925,16 @@ class NatsPort:
         never Mattermost for a channel whose people are on the bus. `timeout` (#1862: the time a
         deadline leaves) bounds the wait for the lock and the request, at most HISTORY_SEC, and
         within it a `busy` answer is asked again every HISTORY_BUSY_RETRY_SEC: a read cut at its
-        deadline still runs on the bridge, which refuses the next one while it does.
+        deadline still runs on the bridge, which refuses the next one while it does. `retry_busy`
+        (the window walk's pages only, never a thread read at delivery): without a `timeout` too,
+        for HISTORY_SEC at most, so a caller without a deadline after a cut one still reads whole.
         """
         bus = self._live()
         if bus is None or getattr(bus, "_nc", None) is None:
             raise _HistoryError("the bus is not connected")
         payload = _history_payload(channel, since=since, thread=thread, limit=limit, newest=newest,
                                    before=before, nats_thread=nats_thread)
-        answer = await self._history_ask(cast(NatsBus, bus), payload, timeout)
+        answer = await self._history_ask(cast(NatsBus, bus), payload, timeout, retry_busy)
         parts: Any = answer.get("parts") if isinstance(answer, Mapping) and "parts" in answer else [answer]
         if not isinstance(parts, list) or not parts:
             raise _HistoryError("the bridge's history answer has no parts")
@@ -5974,16 +5977,20 @@ class NatsPort:
             out[raw_id] = post_id(channel, got[1])
         return out
 
-    async def _history_ask(self, bus: NatsBus, payload: Mapping[str, Any], timeout: float | None) -> Any:
-        """`_history`'s request; with a `timeout`, a `busy` answer is asked again while time is left (#1862)."""
+    async def _history_ask(self, bus: NatsBus, payload: Mapping[str, Any], timeout: float | None,
+                           retry_busy: bool = False) -> Any:
+        """`_history`'s request; a `busy` answer is asked again while time is left (#1862): within
+        a `timeout`, else with `retry_busy` for HISTORY_SEC."""
         end = None if timeout is None else time.monotonic() + timeout
+        retry_end = end if end is not None or not retry_busy else time.monotonic() + bridge_requests.HISTORY_SEC
         while True:
             wait = None if end is None else min(bridge_requests.HISTORY_SEC, max(0.0, end - time.monotonic()))
             try:
                 async with asyncio.timeout(wait), self._history_lock:
                     return await bridge_requests.request(bus, "history", payload, timeout=wait)
             except bridge_requests.RequestError as exc:
-                if end is None or not _history_busy(exc) or end - time.monotonic() <= HISTORY_BUSY_RETRY_SEC:
+                if (retry_end is None or not _history_busy(exc)
+                        or retry_end - time.monotonic() <= HISTORY_BUSY_RETRY_SEC):
                     raise
             await asyncio.sleep(HISTORY_BUSY_RETRY_SEC)
 
@@ -6212,7 +6219,8 @@ class NatsPort:
 
         async def page(before: str, timeout: float | None = None) -> tuple[Mapping[str, Any] | None, list[Any]]:
             try:
-                return await self._history(channel, since=since, newest=True, before=before, timeout=timeout)
+                return await self._history(channel, since=since, newest=True, before=before, timeout=timeout,
+                                           retry_busy=True)
             except Exception as exc:
                 if all(part in str(exc) for part in _NO_NEWEST):  # at any page: old and new bridges may answer in turn
                     raise history_cache.NoNewest(str(exc)) from exc

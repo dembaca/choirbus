@@ -129,7 +129,7 @@ async def test_a_failed_page_keeps_what_was_read_and_says_partial(
 
     def answer(payload: dict[str, Any]) -> Any:
         if payload.get("before") == NEW:
-            return "busy: a history read for this agent is already running, ask again"
+            return "mattermost: 502 bad gateway"  # a failure (a `busy` is asked again since #1862)
         out = _result([new], more=True)
         out["before"] = NEW
         return out
@@ -138,7 +138,7 @@ async def test_a_failed_page_keeps_what_was_read_and_says_partial(
         async with Bridge(rig, answer):
             got, reach = await port.posts_after_reach(0, channel_id=WORK)
             assert NEW in {p.id for p in got}
-            assert reach is not None and reach.partial and "busy" in reach.reason
+            assert reach is not None and reach.partial and "502" in reach.reason
             assert reach.back_to_ms == now * 1000 - 1000
             note = reach.note()
             assert note is not None and note["kind"] == "partial"
@@ -161,7 +161,7 @@ async def test_two_callers_at_once_each_get_their_own_reach(
         if payload.get("before") == NEW:
             if fails:
                 fails.pop()
-                return "busy: a history read for this agent is already running, ask again"
+                return "mattermost: 502 bad gateway"  # a failure (a `busy` is asked again since #1862)
             return _result([old])
         out = _result([new], more=True)
         out["before"] = NEW
